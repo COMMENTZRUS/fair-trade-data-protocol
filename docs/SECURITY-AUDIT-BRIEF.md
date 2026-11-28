@@ -38,7 +38,28 @@ This document prepares the **Fair Trade Data Protocol (`fair-trade-data-protocol
 5. **Compute-to-Data Escrow Solvency**: Escrowed buyer funds can only transition `OPEN → COMPLETED` (paid to `job.beneficiary` by an authorized worker/admin) or `OPEN → REFUNDED` (reclaimed by `job.buyer` strictly at or after `job.deadline`).
 6. **Off-Chain PII Isolation & Wallet Auth (`node/`)**: PII is AES-256-GCM encrypted per `(deploymentId, kmsKeyVersion)` with `deploymentId` AAD, isolated in `FtdpPiiVault`, hard-blocked from DefraDB P2P replication, and stripped from all `anon` and Compute-to-Data responses. Solana Ed25519 wallet authentication (`POST /api/v1/auth/solana/nonce` + `POST /api/v1/auth/solana/verify` in `node/src/solanaAuth.ts`) enforces single-use expiring nonces and standard Ed25519 signature verification before issuing 24h JWT sessions.
 
-## 3. Reproducing Verification Locally & On-Chain
+## 3. Pre-Audit Internal Security Remediation Log
+
+Before engaging an independent external auditor, an internal line-by-line review of both standalone Solana programs (`contracts-solana/admin-union` and `contracts-solana/spl-union`) identified and patched 5 findings:
+
+| ID | Severity | Location | Finding & Resolution |
+| --- | --- | --- | --- |
+| **INT-01** | Critical | `spl-union/.../transfer_hook.rs` | `if source_owner == dest_owner` previously skipped hook accounting across *two different* token accounts owned by the same wallet, enabling repeated claims because `BalanceInfo` is keyed by `token_account_key`. Fixed to skip strictly when `source_token.key() == destination_token.key()`, plus added explicit PDA derivation checks on `remaining_accounts[0..4]`. |
+| **INT-02** | Critical | `spl-union/.../withdraw.rs` | Missing `owner == token_2022::ID` check on `user_token_account`, missing `token_program == spl_token::ID` CPI check, missing `remaining_accounts.len() >= 3` bounds check, and missing `initial_lamports` rent-exempt reserve guard on SOL withdrawals. All checks added. |
+| **INT-03** | High | `spl-union/.../transfer_hook.rs` | `read_verified_token_balance` verified mint/authority bytes without checking SPL Token / Token-2022 program ownership. Added explicit program-owner enforcement. |
+| **INT-04** | Medium | `admin-union/.../{add_user,modify_shares,withdraw}.rs` & `spl-union/.../withdraw.rs` | Replaced unchecked `+=` / `-=` arithmetic on `total_shares`, `total_users`, `withdrawn`, and `total_withdrawn` with `checked_add` / `checked_sub`, and required `shares > 0` in `add_user` to prevent double-counting `total_users`. |
+| **INT-05** | Low | `admin-union/.../transfer_ownership.rs` | Blocked accidental ownership transfer to `Pubkey::default()`. |
+
+## 4. External Auditor Engagement (RFP Template)
+
+Recommended Solana-specialized auditors: **OtterSec**, **Neodyme**, **Zellic**, **Sec3**, **Halborn**, or a public competitive audit on **Cantina / Code4rena**.
+
+- **Primary Scope (Solana Mainnet-Beta Gate)**: ~520 nSLOC Rust across `contracts-solana/admin-union/` and `contracts-solana/spl-union/` (estimated 1–2 week focused Solana audit).
+- **Secondary Scope (Off-Chain Privacy & Optional EVM)**: `node/src/piiCrypto.ts`, `node/src/solanaAuth.ts`, `node/src/domains.ts`, `sdk/scripts/build-snippet.js`, and optional reference EVM suite in `contracts/contracts/`.
+- **Ready-to-Send Outreach Summary**:
+  > *"We are seeking a focused pre-mainnet security audit of the open-source Fair Trade Data Protocol (`https://github.com/COMMENTZRUS/fair-trade-data-protocol`). Primary mainnet scope is ~520 nSLOC of two Anchor/Solana MultiSplitter Data Union programs (`contracts-solana/admin-union` and `contracts-solana/spl-union`, checked `u128` fixed-point RPS + Token-2022 Transfer Hook), already live and E2E-tested on Solana Devnet. Full scope, invariants, and live Devnet tx proofs are in `docs/SECURITY-AUDIT-BRIEF.md`. Please share timeline and quote."*
+
+## 5. Reproducing Verification Locally & On-Chain
 
 ```bash
 npm run verify:all

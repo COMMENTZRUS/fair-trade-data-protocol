@@ -11,6 +11,7 @@ use anchor_spl::{
 use borsh::BorshSerialize;
 use spl_transfer_hook_interface::error::TransferHookError;
 
+use crate::errors::MultiSplitterErrors;
 use crate::state::balance_info::*;
 use crate::state::splitter_info::*;
 use crate::state::token_stats::*;
@@ -29,12 +30,17 @@ fn check_token_account_is_transferring(account_data: &[u8]) -> Result<()> {
     }
 }
 
-/// Read & verify SPL token account balance (checks mint & owner match splitter PDA before trusting balance).
+/// Read & verify SPL token account balance (checks token program owner, mint & authority match splitter PDA).
 fn read_verified_token_balance(
     account_info: &AccountInfo,
     expected_mint: &Pubkey,
     expected_owner: &Pubkey,
 ) -> Result<u64> {
+    if *account_info.owner != anchor_spl::token::ID
+        && *account_info.owner != anchor_spl::token_2022::ID
+    {
+        return err!(MultiSplitterErrors::InvalidAccountOwner);
+    }
     let data = account_info.try_borrow_data()?;
     if data.len() < 72 {
         return Err(ProgramError::InvalidAccountData.into());
@@ -131,16 +137,34 @@ pub fn transfer_hook<'info>(ctx: Context<'_, '_, 'info, 'info, TransferHookCtx<'
         return Err(ProgramError::NotEnoughAccountKeys.into());
     }
 
-    // Extract owners for self-transfer check
-    let source_owner = ctx.accounts.owner.key();
-    let dest_account_info = ctx.accounts.destination_token.to_account_info();
-    let dest_data = dest_account_info.try_borrow_data()?;
-    let dest_owner = Pubkey::try_from(&dest_data[32..64]).unwrap();
-
-    // Self-transfer: no-op
-    if source_owner == dest_owner {
+    // Same token-account self-transfer: true no-op.
+    // IMPORTANT: Never skip when source_owner == dest_owner across TWO DIFFERENT token accounts,
+    // because BalanceInfo PDAs are keyed by token_account_key (skipping would allow double-claiming!).
+    let source_token_key = ctx.accounts.source_token.key();
+    let dest_token_key = ctx.accounts.destination_token.key();
+    if source_token_key == dest_token_key {
         return Ok(());
     }
+
+    // Explicitly verify PDA derivations on remaining_accounts[0..4] (defense-in-depth beyond ExtraAccountMetaList)
+    let mint_key = ctx.accounts.mint.key();
+    let (expected_splitter, _) = Pubkey::find_program_address(&[b"splitter", mint_key.as_ref()], ctx.program_id);
+    require_keys_eq!(ctx.remaining_accounts[0].key(), expected_splitter, MultiSplitterErrors::InvalidPda);
+
+    let (expected_stats, _) = Pubkey::find_program_address(&[expected_splitter.as_ref(), b"SOL"], ctx.program_id);
+    require_keys_eq!(ctx.remaining_accounts[1].key(), expected_stats, MultiSplitterErrors::InvalidPda);
+
+    let (expected_src_bal, _) = Pubkey::find_program_address(
+        &[expected_splitter.as_ref(), source_token_key.as_ref(), b"SOL"],
+        ctx.program_id,
+    );
+    require_keys_eq!(ctx.remaining_accounts[2].key(), expected_src_bal, MultiSplitterErrors::InvalidPda);
+
+    let (expected_dst_bal, _) = Pubkey::find_program_address(
+        &[expected_splitter.as_ref(), dest_token_key.as_ref(), b"SOL"],
+        ctx.program_id,
+    );
+    require_keys_eq!(ctx.remaining_accounts[3].key(), expected_dst_bal, MultiSplitterErrors::InvalidPda);
 
     // Compute old shares from post-transfer token balances
     // The hook fires AFTER the transfer, so:
@@ -149,10 +173,20 @@ pub fn transfer_hook<'info>(ctx: Context<'_, '_, 'info, 'info, TransferHookCtx<'
     let source_token_info = ctx.accounts.source_token.to_account_info();
     let source_data = source_token_info.try_borrow_data()?;
     let source_token_account = StateWithExtensions::<Token2022Account>::unpack(&source_data)?;
-    let source_old_shares = source_token_account.base.amount.checked_add(amount).unwrap();
+    let source_old_shares = source_token_account
+        .base
+        .amount
+        .checked_add(amount)
+        .ok_or(MultiSplitterErrors::MathOverflow)?;
 
+    let dest_account_info = ctx.accounts.destination_token.to_account_info();
+    let dest_data = dest_account_info.try_borrow_data()?;
     let dest_token_account = StateWithExtensions::<Token2022Account>::unpack(&dest_data)?;
-    let dest_old_shares = dest_token_account.base.amount.checked_sub(amount).unwrap();
+    let dest_old_shares = dest_token_account
+        .base
+        .amount
+        .checked_sub(amount)
+        .ok_or(MultiSplitterErrors::MathOverflow)?;
 
     drop(source_data);
     drop(dest_data);
@@ -163,9 +197,7 @@ pub fn transfer_hook<'info>(ctx: Context<'_, '_, 'info, 'info, TransferHookCtx<'
     drop(splitter_info_temp);
 
     // Auto-create BalanceInfo PDAs if they don't exist (funded by vault)
-    let splitter_key = ctx.remaining_accounts[0].key();
-    let source_token_key = ctx.accounts.source_token.key();
-    let dest_token_key = ctx.accounts.destination_token.key();
+    let splitter_key = expected_splitter;
     create_balance_info_if_needed(
         &ctx.remaining_accounts[2],
         &splitter_key,

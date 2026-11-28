@@ -1,3 +1,4 @@
+use crate::errors::MultiSplitterErrors;
 use crate::state::balance_info::*;
 use crate::state::splitter_info::*;
 use crate::state::token_stats::*;
@@ -115,15 +116,25 @@ pub fn modify_shares(
     save_rps(&ctx.accounts.splitter_info, &mut ctx.accounts.sol_token_stats);
     save_accrual(&ctx.accounts.splitter_info, &ctx.accounts.user_info, &ctx.accounts.sol_token_stats, &mut ctx.accounts.sol_balance_info);
     if ctx.accounts.user_info.shares == 0 && shares != 0 {
-        ctx.accounts.splitter_info.total_users += 1;
+        ctx.accounts.splitter_info.total_users = ctx.accounts.splitter_info.total_users
+            .checked_add(1)
+            .ok_or(MultiSplitterErrors::MathOverflow)?;
     } else if ctx.accounts.user_info.shares != 0 && shares == 0 {
-        ctx.accounts.splitter_info.total_users -= 1;
+        ctx.accounts.splitter_info.total_users = ctx.accounts.splitter_info.total_users
+            .checked_sub(1)
+            .ok_or(MultiSplitterErrors::MathOverflow)?;
     }
     if shares > ctx.accounts.user_info.shares {
         // add shares
-        ctx.accounts.splitter_info.total_shares += shares - ctx.accounts.user_info.shares;
+        let delta = shares - ctx.accounts.user_info.shares;
+        ctx.accounts.splitter_info.total_shares = ctx.accounts.splitter_info.total_shares
+            .checked_add(delta)
+            .ok_or(MultiSplitterErrors::MathOverflow)?;
     } else {
-        ctx.accounts.splitter_info.total_shares -= ctx.accounts.user_info.shares - shares;
+        let delta = ctx.accounts.user_info.shares - shares;
+        ctx.accounts.splitter_info.total_shares = ctx.accounts.splitter_info.total_shares
+            .checked_sub(delta)
+            .ok_or(MultiSplitterErrors::MathOverflow)?;
     }
     ctx.accounts.user_info.shares = shares;
     Ok(())

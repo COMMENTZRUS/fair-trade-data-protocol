@@ -1,7 +1,21 @@
 {
   "name": "@ftdp/sdk",
   "version": "1.0.0",
-  "description": "Fair Trade Data Protocol (FTDP) TypeScript SDK, Data Union EVM client, Merkle consent engine, and embeddable web snippet",
+  "description": "Fair Trade Data Protocol (FTDP) TypeScript SDK, Data Union client, Merkle consent engine, and embeddable web snippet",
+  "homepage": "https://fairtradedata.xyz",
+  "keywords": [
+    "fair-trade-data",
+    "ftdp",
+    "data-union",
+    "solana",
+    "defradb",
+    "privacy",
+    "consent",
+    "compute-to-data"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "license": "MIT",
@@ -12,6 +26,7 @@
   },
   "files": [
     "dist",
+    "README.md",
     "!dist/test/**"
   ],
   "scripts": {

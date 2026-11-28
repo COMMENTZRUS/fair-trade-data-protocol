@@ -20,6 +20,13 @@ pub fn withdraw<'info>(ctx: Context<'_, '_, 'info, 'info, Withdraw<'info>>, toke
         return err!(MultiSplitterErrors::InvalidTokenIndex);
     }
 
+    // Verify share token account is genuinely owned by Token-2022 before unpacking
+    require_keys_eq!(
+        *ctx.accounts.user_token_account.owner,
+        anchor_spl::token_2022::ID,
+        MultiSplitterErrors::InvalidAccountOwner
+    );
+
     // Read token balance as shares
     let token_account_data = ctx.accounts.user_token_account.try_borrow_data()?;
     let token_account = StateWithExtensions::<Token2022Account>::unpack(&token_account_data)?;
@@ -42,9 +49,20 @@ pub fn withdraw<'info>(ctx: Context<'_, '_, 'info, 'info, Withdraw<'info>>, toke
     let (balance, initial) = if split_mint == Pubkey::default() {
         (splitter_info.get_lamports(), splitter_info.initial_lamports)
     } else {
-        // SPL: verify splitter ATA mint & authority match (split_mint, splitter_info) before reading balance
+        if ctx.remaining_accounts.len() < 3 {
+            return Err(ProgramError::NotEnoughAccountKeys.into());
+        }
+        // SPL: verify splitter ATA program owner, mint & authority match (split_mint, splitter_info)
         let splitter_ata = &ctx.remaining_accounts[0];
+        require!(
+            *splitter_ata.owner == anchor_spl::token::ID
+                || *splitter_ata.owner == anchor_spl::token_2022::ID,
+            MultiSplitterErrors::InvalidAccountOwner
+        );
         let vault_data = splitter_ata.try_borrow_data()?;
+        if vault_data.len() < 72 {
+            return Err(ProgramError::InvalidAccountData.into());
+        }
         let vault_mint = Pubkey::try_from(&vault_data[0..32]).unwrap();
         let vault_owner = Pubkey::try_from(&vault_data[32..64]).unwrap();
         require_keys_eq!(vault_mint, split_mint, MultiSplitterErrors::MintMismatch);
@@ -73,9 +91,13 @@ pub fn withdraw<'info>(ctx: Context<'_, '_, 'info, 'info, Withdraw<'info>>, toke
     drop(token_account_data);
 
     if split_mint == Pubkey::default() {
-        // SOL: direct lamport transfer
+        // SOL: direct lamport transfer while preserving rent-exempt reserve (`initial_lamports`)
         let from_pubkey = ctx.accounts.splitter_info.to_account_info();
         let to_pubkey = ctx.accounts.user.to_account_info();
+        require!(
+            from_pubkey.lamports().saturating_sub(to_withdraw) >= splitter_info.initial_lamports,
+            MultiSplitterErrors::InsufficientBalance
+        );
         **from_pubkey.try_borrow_mut_lamports()? -= to_withdraw;
         **to_pubkey.try_borrow_mut_lamports()? += to_withdraw;
     } else {
@@ -85,9 +107,29 @@ pub fn withdraw<'info>(ctx: Context<'_, '_, 'info, 'info, Withdraw<'info>>, toke
         let user_ata = ctx.remaining_accounts[1].clone();
         let token_program = ctx.remaining_accounts[2].clone();
 
+        // Enforce genuine SPL Token program CPI and matching account program owners
+        require_keys_eq!(
+            token_program.key(),
+            anchor_spl::token::ID,
+            MultiSplitterErrors::InvalidTokenProgram
+        );
+        require_keys_eq!(
+            *splitter_ata.owner,
+            token_program.key(),
+            MultiSplitterErrors::InvalidAccountOwner
+        );
+        require_keys_eq!(
+            *user_ata.owner,
+            token_program.key(),
+            MultiSplitterErrors::InvalidAccountOwner
+        );
+
         // Verify recipient ATA belongs to `user` and holds `split_mint`
         {
             let user_ata_data = user_ata.try_borrow_data()?;
+            if user_ata_data.len() < 72 {
+                return Err(ProgramError::InvalidAccountData.into());
+            }
             let user_ata_mint = Pubkey::try_from(&user_ata_data[0..32]).unwrap();
             let user_ata_owner = Pubkey::try_from(&user_ata_data[32..64]).unwrap();
             require_keys_eq!(user_ata_mint, split_mint, MultiSplitterErrors::MintMismatch);
@@ -112,8 +154,12 @@ pub fn withdraw<'info>(ctx: Context<'_, '_, 'info, 'info, Withdraw<'info>>, toke
         )?;
     }
 
-    ctx.accounts.balance_info.withdrawn[i] += to_withdraw;
-    ctx.accounts.token_stats.total_withdrawn[i] += to_withdraw;
+    ctx.accounts.balance_info.withdrawn[i] = ctx.accounts.balance_info.withdrawn[i]
+        .checked_add(to_withdraw)
+        .ok_or(MultiSplitterErrors::MathOverflow)?;
+    ctx.accounts.token_stats.total_withdrawn[i] = ctx.accounts.token_stats.total_withdrawn[i]
+        .checked_add(to_withdraw)
+        .ok_or(MultiSplitterErrors::MathOverflow)?;
 
     Ok(())
 }

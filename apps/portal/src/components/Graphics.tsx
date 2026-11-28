@@ -235,3 +235,75 @@ export function DataUnionCoopDiagram() {
     </svg>
   );
 }
+
+/**
+ * Horizontal Protocol Roadmap Timeline Diagram (SVG)
+ * Visualizes M1-M4 Live -> Gate 1-3 Mainnet Launch -> Phase 2 Decentralized Network Upgrades.
+ */
+export function RoadmapTimelineDiagram() {
+  const nodes = [
+    { x: 16, phase: "M1–M2", status: "LIVE", done: true, title: "Core + DefraDB", sub1: "Open-source CI green", sub2: "defradb.rs + volumes" },
+    { x: 204, phase: "M3–M4", status: "E2E PASS", done: true, title: "Solana Devnet", sub1: "u128 splitters live", sub2: "Ed25519 auth + CORS" },
+    { x: 392, phase: "M5", status: "NEXT GATE", done: false, title: "External Audit", sub1: "Solana + PII firewall", sub2: "Public audit report" },
+    { x: 580, phase: "M6", status: "LAUNCH", done: false, title: "Mainnet-Beta", sub1: "Squads v4 Multisig", sub2: "@ftdp/sdk on npm" },
+    { x: 768, phase: "PHASE 2", status: "UPGRADES", done: false, title: "P2P & Orbis", sub1: "Multi-node libp2p", sub2: "SourceHub + C2D" },
+  ];
+
+  return (
+    <svg
+      viewBox="0 0 960 198"
+      role="img"
+      aria-label="Fair Trade Data Protocol Roadmap from Devnet E2E to Mainnet-Beta and Phase 2 P2P Upgrades"
+      style={{ width: "100%", height: "auto", display: "block" }}
+    >
+      {/* Track line */}
+      <line x1="90" y1="36" x2="870" y2="36" stroke="rgba(146,186,211,0.35)" strokeWidth="4" strokeLinecap="round" />
+      <line x1="90" y1="36" x2="430" y2="36" stroke="#92BAD3" strokeWidth="4" strokeLinecap="round" />
+
+      {nodes.map((n) => (
+        <g key={n.phase}>
+          <circle
+            cx={n.x + 88}
+            cy="36"
+            r="11"
+            fill={n.done ? "#92BAD3" : "#223440"}
+            stroke="#92BAD3"
+            strokeWidth="2.5"
+          />
+          {n.done && (
+            <path
+              d={`M${n.x + 83} 36 L${n.x + 87} 40 L${n.x + 94} 32`}
+              fill="none"
+              stroke="#124E73"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          )}
+          <rect
+            x={n.x}
+            y="60"
+            width="176"
+            height="122"
+            rx="6"
+            fill={n.done ? "#223440" : "rgba(34,52,64,0.62)"}
+            stroke={n.done ? "#92BAD3" : "rgba(146,186,211,0.35)"}
+            strokeWidth="1.5"
+          />
+          <text x={n.x + 12} y="82" fill="#92BAD3" fontFamily="Source Sans 3, sans-serif" fontSize="10.5" fontWeight="600" letterSpacing="0.5">
+            {n.phase} • {n.status}
+          </text>
+          <text x={n.x + 12} y="108" fill="#FFFFFF" fontFamily="MuseoModerno, sans-serif" fontSize="16" fontWeight="500">
+            {n.title}
+          </text>
+          <text x={n.x + 12} y="134" fill="rgba(255,255,255,0.82)" fontFamily="Source Sans 3, sans-serif" fontSize="12.2">
+            • {n.sub1}
+          </text>
+          <text x={n.x + 12} y="156" fill="rgba(255,255,255,0.82)" fontFamily="Source Sans 3, sans-serif" fontSize="12.2">
+            • {n.sub2}
+          </text>
+        </g>
+      ))}
+    </svg>
+  );
+}

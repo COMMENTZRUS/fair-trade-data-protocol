@@ -10,4 +10,12 @@ pub enum MultiSplitterErrors {
     TokenAccountOwnerMismatch,
     #[msg("Invalid token index")]
     InvalidTokenIndex,
+    #[msg("Invalid token program")]
+    InvalidTokenProgram,
+    #[msg("Invalid account program owner")]
+    InvalidAccountOwner,
+    #[msg("Invalid PDA derivation")]
+    InvalidPda,
+    #[msg("Math overflow")]
+    MathOverflow,
 }

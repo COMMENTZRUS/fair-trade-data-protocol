@@ -436,6 +436,9 @@ export default function App() {
     setView("learn");
     setLearnMenuOpen(false);
     setMobileMenuOpen(false);
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", topic === "roadmap" ? "#roadmap" : `#${topic}`);
+    }
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -443,8 +446,34 @@ export default function App() {
     setView("developers");
     setLearnMenuOpen(false);
     setMobileMenuOpen(false);
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", "#developers");
+    }
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
+
+  useEffect(() => {
+    const syncHash = () => {
+      const h = (window.location.hash || "").replace(/^#/, "").toLowerCase();
+      if (h === "roadmap") {
+        setLearnTopic("roadmap");
+        setView("learn");
+      } else if (h === "developers" || h === "api") {
+        setView("developers");
+      } else if (
+        h === "how-it-works" ||
+        h === "data-unions" ||
+        h === "privacy-defradb" ||
+        h === "ecosystem"
+      ) {
+        setLearnTopic(h as LearnTopic);
+        setView("learn");
+      }
+    };
+    syncHash();
+    window.addEventListener("hashchange", syncHash);
+    return () => window.removeEventListener("hashchange", syncHash);
+  }, []);
 
   async function refreshFromNode() {
     const clean = nodeUrl.replace(/\/+$/, "");
@@ -879,7 +908,7 @@ export default function App() {
             className={`ftd-mobile-link ${view === "learn" && learnTopic === "roadmap" ? "active" : ""}`}
             onClick={() => openLearn("roadmap")}
           >
-            Delivery Roadmap
+            Roadmap &amp; Upgrades
           </button>
 
           <div style={{ marginTop: "10px", display: "flex", gap: "8px", flexWrap: "wrap" }}>

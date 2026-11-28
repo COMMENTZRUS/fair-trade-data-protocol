@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { DataUnionCoopDiagram, ProtocolFlowDiagram } from "./Graphics";
+import { DataUnionCoopDiagram, ProtocolFlowDiagram, RoadmapTimelineDiagram } from "./Graphics";
 import { SOLANA_DEVNET_PROGRAMS } from "../demoData";
 
 export type LearnTopic = "how-it-works" | "data-unions" | "privacy-defradb" | "ecosystem" | "roadmap";
@@ -451,31 +451,34 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers, onOpenOptIn
           </div>
         )}
 
-        {/* ==================== 5. HONEST DELIVERY ROADMAP ==================== */}
+        {/* ==================== 5. HONEST DELIVERY ROADMAP & FUTURE UPGRADES ==================== */}
         {topic === "roadmap" && (
           <div>
-            <span className="ftd-badge live">TRANSPARENT DELIVERY TRACKER</span>
+            <span className="ftd-badge live">TRANSPARENT DELIVERY TRACKER &amp; UPGRADE ROADMAP</span>
             <h1 className="ftd-section-title" style={{ marginTop: "0.35em" }}>
-              Where Fair Trade Data Protocol Stands Today
+              Protocol Roadmap &amp; Post-Mainnet Upgrades
             </h1>
-            <p style={{ fontSize: "1.1rem", maxWidth: 820 }}>
-              An honest, verifiable look at what is already shipped and live today, what is running
-              on testnet, and what comes next before Mainnet-Beta launch.
+            <p style={{ fontSize: "1.1rem", maxWidth: 840 }}>
+              An open, verifiable tracker of what is already live in production &amp; Solana Devnet
+              today, the final 3 gates to Solana Mainnet-Beta, and the decentralized upgrades planned
+              after Mainnet launch.
             </p>
 
-            {/* Visual Progress Bar */}
-            <div className="ftd-card-box" style={{ margin: "1.4em 0" }}>
-              <div className="ftd-row ftd-between" style={{ marginBottom: "0.5em" }}>
-                <strong>Overall Mainnet Readiness</strong>
-                <span className="mono" style={{ color: "var(--ftd-heading-light)", fontWeight: 600 }}>
-                  4 of 6 Milestones Shipped / Live on Staging &amp; Devnet
+            {/* Visual SVG Roadmap Diagram */}
+            <div className="ftd-card-box" style={{ margin: "1.4em 0", background: "#2B4150", borderColor: "#2B4150" }}>
+              <div className="ftd-row ftd-between" style={{ marginBottom: "0.8em" }}>
+                <strong style={{ color: "#FFFFFF" }}>Overall Pre-Mainnet Readiness</strong>
+                <span className="mono" style={{ color: "#92BAD3", fontWeight: 600, fontSize: "0.88rem" }}>
+                  85% Automated Complete · 3 Human / External Launch Gates Left
                 </span>
               </div>
-              <div style={{ height: 12, background: "#E8E2D5", borderRadius: 999, overflow: "hidden" }}>
-                <div style={{ width: "72%", height: "100%", background: "var(--ftd-accent)", borderRadius: 999 }} />
-              </div>
+              <RoadmapTimelineDiagram />
             </div>
 
+            {/* Phase 1: Shipped & Active Launch Milestones */}
+            <h2 style={{ fontSize: "1.55em", color: "var(--ftd-heading-light)", margin: "1.4em 0 0.65em" }}>
+              Phase 1: Core Protocol, Solana Devnet &amp; Mainnet-Beta Launch
+            </h2>
             <div className="ftd-grid-2">
               {[
                 {
@@ -484,37 +487,38 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers, onOpenOptIn
                   title: "M1: Open-Source Protocol Suite & Automated CI",
                   items: [
                     "MIT / Apache-2.0 monorepo published on GitHub (COMMENTZRUS/fair-trade-data-protocol).",
-                    "All 6 GitHub Actions CI jobs green (Solidity + 60-step fuzz, SDK 5/5, Node 7/7, E2E + Examples, Rust LensVM WASM, Solana Anchor check, Portal build).",
+                    "All 6 GitHub Actions CI jobs green (Solidity + 60-step fuzz, SDK, Node 8/8, Cross-stack E2E + Examples, Rust LensVM WASM, Solana Anchor check, Portal build).",
+                    "Internal pre-audit security review complete across both Solana programs (checked u128 RPS, Token-2022 owner checks, same-owner multi-ATA guard, rent-exempt reserve checks).",
                   ],
                 },
                 {
                   badge: "LIVE NOW",
                   live: true,
-                  title: "M2: Live Node, Source Network defradb.rs & Portal",
+                  title: "M2: Hardened Node, Source defradb.rs & Portal",
                   items: [
-                    "ftdp-node + Source Network defradb.rs v0.20.0 live on Railway with 6 bootstrapped collections.",
-                    "DNS TXT domain ownership lock + auto-capture <head> snippet live at /sdk/ftdp-snippet.js.",
-                    "Standalone Gamma-free site live on Vercel and bound to fairtradedata.xyz.",
+                    "Self-hosted Source Network defradb.rs v0.20.0 (Apache-2.0/MIT — zero Source account required) + ftdp-node live on Railway with persistent volumes (/data/defradb & /data).",
+                    "Native Solana Ed25519 wallet auth (/api/v1/auth/solana/nonce + /verify), strict multi-origin CORS, DNS TXT domain lock, and live /sdk/ftdp-snippet.js.",
+                    "Standalone Gamma-free site live on Vercel at fairtradedata.xyz.",
                   ],
                 },
                 {
-                  badge: "LIVE ON DEVNET",
+                  badge: "LIVE & E2E VERIFIED",
                   live: true,
                   title: "M3: Standalone Solana Devnet Data Unions",
                   items: [
-                    `Admin MultiSplitter (u128 RPS): ${SOLANA_DEVNET_PROGRAMS.adminUnion.programId}`,
-                    `SPL Token-2022 Transfer-Hook Union (u128 RPS): ${SOLANA_DEVNET_PROGRAMS.splUnion.programId}`,
-                    "Compiled with synced declare_id!() and on-chain Anchor IDL.",
+                    `Admin MultiSplitter (Anchor 0.30.1, checked u128 RPS): ${SOLANA_DEVNET_PROGRAMS.adminUnion.programId}`,
+                    `SPL Token-2022 Transfer-Hook Union (Anchor 0.32.1 + on-chain IDL): ${SOLANA_DEVNET_PROGRAMS.splUnion.programId}`,
+                    "Live on-chain Devnet E2E verified 2-stream SOL payouts (42M / 28M / 20M lamports), 0 retroactive dilution for late joiners, and 0 dust.",
                   ],
                 },
                 {
-                  badge: "IN PROGRESS",
+                  badge: "FINAL 3 GATES",
                   live: false,
-                  title: "M4–M6: npm Publish, External Audit & Mainnet-Beta",
+                  title: "M4–M6: External Audit, Squads v4 Mainnet & npm Publish",
                   items: [
-                    "Publish @ftdp/sdk@1.0.0 tarball (13.1 kB, packed & verified) to npm.",
-                    "External security audit covering Solana u128 splitters + privacy firewall (docs/SECURITY-AUDIT-BRIEF.md).",
-                    "Solana Mainnet-Beta launch behind FTDF Squads v4 Multisig.",
+                    "Gate 1 — External Security Audit: Independent audit sign-off covering Solana programs, privacy firewall, and PII vault (docs/SECURITY-AUDIT-BRIEF.md).",
+                    "Gate 2 — Mainnet-Beta + Squads v4 Multisig: Trigger automated .github/workflows/solana-mainnet-deploy.yml with FTDF Squads v4 upgrade authority & flip FTDP_SOLANA_CLUSTER=mainnet-beta.",
+                    "Gate 3 — Publish @ftdp/sdk@1.0.0 to npm registry alongside the hosted CDN snippet.",
                   ],
                 },
               ].map((m) => (
@@ -532,6 +536,104 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers, onOpenOptIn
                   </ul>
                 </div>
               ))}
+            </div>
+
+            {/* Live Proof Links Strip */}
+            <div className="ftd-sub-box" style={{ marginTop: "1.2em", display: "flex", flexWrap: "wrap", gap: "0.7em", alignItems: "center", justifyContent: "space-between" }}>
+              <div>
+                <strong style={{ color: "var(--ftd-heading-light)" }}>Verify Live On-Chain Devnet Proofs</strong>
+                <div style={{ fontSize: "0.86rem", color: "var(--ftd-text-light-muted)" }}>
+                  Inspect both deployed Solana programs and our real multi-stream E2E payout transactions on Solscan.
+                </div>
+              </div>
+              <div className="ftd-row">
+                <a
+                  className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                  href={SOLANA_DEVNET_PROGRAMS.adminUnion.solscanUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Admin Union Program
+                </a>
+                <a
+                  className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                  href={SOLANA_DEVNET_PROGRAMS.splUnion.solscanUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  SPL Token-2022 Program
+                </a>
+                <a
+                  className="ftd-btn ftd-btn-primary ftd-btn-sm"
+                  href="https://solscan.io/tx/2W6sSkjp6qAnhFh9jretA5mcEHr9tZMMfR1SsDUU2T2YcFaW8cUmF6AECWK6Ba4KT7pJXKPgSW2tGSGkNotQ99dm?cluster=devnet"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Verified Devnet E2E Payout Tx
+                </a>
+              </div>
+            </div>
+
+            {/* Phase 2: Post-Mainnet Protocol Upgrades */}
+            <h2 style={{ fontSize: "1.55em", color: "var(--ftd-heading-light)", margin: "1.8em 0 0.45em" }}>
+              Phase 2: Post-Mainnet Decentralized Network Upgrades
+            </h2>
+            <p style={{ fontSize: "0.98rem", color: "var(--ftd-text-light-muted)", maxWidth: 840, marginBottom: "1.1em" }}>
+              FTDP launches on Mainnet-Beta with a sovereign, self-hosted Source Network{" "}
+              <code>defradb.rs</code> node (requiring zero third-party SaaS accounts). After Mainnet
+              launch, the protocol scales progressively toward full multi-operator decentralization:
+            </p>
+
+            <div className="ftd-grid-2">
+              {[
+                {
+                  tag: "UPGRADE 1 · STORAGE & P2P",
+                  title: "Multi-Node Self-Hosted defradb.rs P2P Mesh",
+                  desc: "Community operators and partner apps spin up additional Apache-2.0/MIT defradb.rs nodes linked over libp2p. Anonymized datasets (FtdpAnonRecord, CommentRecord, RatingRecord, VoteRecord) replicate seamlessly across peers while FtdpPiiVault remains strictly local-only and hard-blocked from P2P sync.",
+                },
+                {
+                  tag: "UPGRADE 2 · DECENTRALIZED KMS & ACP",
+                  title: "Optional SourceHub L1 & Orbis Threshold KMS",
+                  desc: "Gradual, opt-in upgrade path from single-operator KMS + local Zanzibar ACP to Source Network's validator-backed SourceHub L1 for on-chain ACP anchoring and Orbis decentralized threshold key management — eliminating single-operator key custody without breaking existing apps.",
+                },
+                {
+                  tag: "UPGRADE 3 · SCHEMA EVOLUTION",
+                  title: "LensVM Zero-Downtime WASM Schema Migrations",
+                  desc: "Deploy FTDP's 20 KB Rust LensVM WebAssembly transforms (1.0.0 ↔ 1.1.0 ↔ 2.0.0) directly inside live defradb.rs peers so apps and AI buyers can evolve data schemas on the fly without re-indexing historical datasets or halting ingestion.",
+                },
+                {
+                  tag: "UPGRADE 4 · COMPUTE & ECOSYSTEM UNIONS",
+                  title: "Decentralized Compute-to-Data Workers & Flagship Unions",
+                  desc: "Expand live SPL Token-2022 Data Unions across Gaming AI Coaching, Streamy Video & Ethical Ads, and TTN Web3 Discussion Boards, paired with permissionless Compute-to-Data worker nodes settled automatically via on-chain escrow.",
+                },
+                {
+                  tag: "UPGRADE 5 · MOBILE & EDGE PRODUCERS",
+                  title: "FTD Mobile Producer Nodes & Portable ZK Karma",
+                  desc: "Lightweight mobile & browser edge nodes allowing everyday users to verify consent proofs locally, earn FTD rewards passively, and carry zk-verified reputation across every participating FTDP application.",
+                },
+                {
+                  tag: "UPGRADE 6 · FOUNDATION GOVERNANCE",
+                  title: "Squads v4 Multisig → Decentralized FTDF Governance",
+                  desc: "Progressive handover from the FTDF Squads v4 Multisig to community-governed protocol parameters, transparent 5% public-goods treasury accounting, and open grants for independent Data Union builders.",
+                },
+              ].map((u) => (
+                <div key={u.title} className="ftd-card-box">
+                  <span className="ftd-badge" style={{ marginBottom: "0.5em" }}>{u.tag}</span>
+                  <h4 style={{ marginBottom: "0.45em" }}>{u.title}</h4>
+                  <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)", marginBottom: 0 }}>
+                    {u.desc}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            <div className="ftd-btn-group" style={{ marginTop: "1.8em" }}>
+              <button type="button" className="ftd-btn ftd-btn-primary" onClick={onOpenDevelopers}>
+                Explore Developer Docs &amp; Live API
+              </button>
+              <button type="button" className="ftd-btn ftd-btn-outline" onClick={onOpenOptIn}>
+                Join the FTD Node Program
+              </button>
             </div>
           </div>
         )}

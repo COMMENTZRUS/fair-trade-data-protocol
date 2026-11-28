@@ -36,8 +36,12 @@ pub fn withdraw(ctx: Context<Withdraw>, amount: u64) -> Result<()> {
     );
     **from_pubkey.try_borrow_mut_lamports()? -= to_withdraw;
     **to_pubkey.try_borrow_mut_lamports()? += to_withdraw;
-    ctx.accounts.sol_balance_info.withdrawn += to_withdraw;
-    ctx.accounts.sol_token_stats.total_withdrawn += to_withdraw;
+    ctx.accounts.sol_balance_info.withdrawn = ctx.accounts.sol_balance_info.withdrawn
+        .checked_add(to_withdraw)
+        .ok_or(MultiSplitterErrors::MathOverflow)?;
+    ctx.accounts.sol_token_stats.total_withdrawn = ctx.accounts.sol_token_stats.total_withdrawn
+        .checked_add(to_withdraw)
+        .ok_or(MultiSplitterErrors::MathOverflow)?;
 
     Ok(())
 }
