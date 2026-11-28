@@ -7,10 +7,12 @@ This runbook covers the final live-infrastructure, credential, and handover step
 ## 1. Custom Domains & Live Hosting (Milestone 2 — Final DNS Cutover)
 
 ### Live Staging & Production Deployments Already Running
-- **Portal (Vercel `fair-trade-data-portal`)**: `https://fair-trade-data-portal.vercel.app`
-- **Hosted Auto-Capture Snippet (Vercel CDN)**: `https://fair-trade-data-portal.vercel.app/sdk/ftdp-snippet.js`
-- **Reference Node (Railway `ftdp-staging` / `ftdp-node`)**: `https://ftdp-node-production.up.railway.app`
-- **Apache-2.0/MIT DefraDB Sidecar (Railway `ftdp-staging` / `defradb-rs`)**: `http://defradb-rs.railway.internal:9181`
+- **Portal (Vercel `fair-trade-data-portal`)**: `https://fairtradedata.xyz` (and `https://fair-trade-data-portal.vercel.app`)
+- **Hosted Auto-Capture Snippet (Vercel CDN)**: `https://fairtradedata.xyz/sdk/ftdp-snippet.js`
+- **Reference Node (Railway `ftdp-staging` / `ftdp-node`, persistent `/data` volume, multi-origin CORS, Solana Ed25519 wallet auth)**: `https://ftdp-node-production.up.railway.app`
+- **Apache-2.0/MIT DefraDB Sidecar (Railway `ftdp-staging` / `defradb`, `sourcenetwork/defradb.rs v0.20.0`, persistent `/data/defradb` volume)**: `http://defradb.railway.internal:9181`
+- **Solana Devnet Admin MultiSplitter Union (Anchor 0.30.1, checked `u128` RPS)**: `ERFSmNHga5Dn56fVtqrrJ4bF4z9tk8VaY91E8HXeZra8` (live on-chain E2E verified via `.github/workflows/solana-devnet-e2e.yml`)
+- **Solana Devnet SPL Token-2022 Transfer-Hook Union (Anchor 0.32.1 + on-chain IDL)**: `9qYPc7fP7Veb2MRhXTXJo3gDjjG2ZJKGfVbez46eeQFg`
 
 ### DNS Records to Add at Your Registrar (`domaincontrol.com` / GoDaddy)
 1. **Apex Portal (`fairtradedata.org`)** — already registered in Vercel project `fair-trade-data-portal`:
@@ -87,11 +89,16 @@ Hand off [`docs/SECURITY-AUDIT-BRIEF.md`](./SECURITY-AUDIT-BRIEF.md) covering:
 
 ## 6. Mainnet Launch & FTDF Multisig Handover (Milestone 6)
 
-1. Provision production **Squads v4 Multisig** on Solana `mainnet-beta`.
-2. Deploy audited standalone Solana programs (`contracts-solana/admin-union` & `contracts-solana/spl-union`) to `mainnet-beta` and transfer upgrade authority to the FTDF Squads Multisig (or lock immutable with `--final`).
-3. *(Optional EVM)* If deploying the optional EVM suite on Gnosis Chain or Ethereum, deploy behind a Gnosis Safe (`FTDF_MULTISIG_ADDRESS`):
+1. Complete external security audit sign-off using [`docs/SECURITY-AUDIT-BRIEF.md`](./SECURITY-AUDIT-BRIEF.md).
+2. Provision production **Squads v4 Multisig** on Solana `mainnet-beta` and fund the Mainnet deployer keypair (stored as GitHub Actions secret `SOLANA_MAINNET_KEYPAIR_JSON`).
+3. Run the automated GitHub Actions workflow **`.github/workflows/solana-mainnet-deploy.yml`** with:
+   - `confirm`: `DEPLOY-MAINNET-BETA`
+   - `squads_multisig_authority`: `<FTDF Squads v4 Vault / Authority Pubkey>`
+   - `program`: `both`
+   The workflow automatically runs `anchor build && anchor keys sync && anchor build && anchor deploy --provider.cluster mainnet` and transfers program upgrade authority to the Squads v4 Multisig via `solana program set-upgrade-authority`.
+4. *(Optional EVM)* If deploying the optional EVM suite on Gnosis Chain or Ethereum, deploy behind a Gnosis Safe (`FTDF_MULTISIG_ADDRESS`):
    ```bash
    FTDF_MULTISIG_ADDRESS=0x... USDC_ADDRESS=0x... \
      node contracts/scripts/deploy-live-evm.js --network gnosis --with-3tier-union
    ```
-4. Flip `FTDP_SEED_DEMO=false`, `FTDP_ENABLE_WORKERS=true`, `FTDP_SOLANA_CLUSTER=mainnet-beta`, and `FTDP_CORS_ORIGIN=https://fairtradedata.org` on `ftdp-node`, and update `VITE_FTDP_NODE_URL` on Vercel.
+5. Flip `FTDP_SEED_DEMO=false`, `FTDP_ENABLE_WORKERS=true`, `FTDP_SOLANA_CLUSTER=mainnet-beta`, and `FTDP_CORS_ORIGIN=https://fairtradedata.xyz,https://fairtradedata.org` on `ftdp-node`, and publish the Mainnet Program IDs & Solscan links in `apps/portal`.

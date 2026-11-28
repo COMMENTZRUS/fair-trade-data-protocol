@@ -576,6 +576,14 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`}<
                   >
                     SPL Union on Solscan
                   </a>
+                  <a
+                    className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                    href="https://solscan.io/tx/2W6sSkjp6qAnhFh9jretA5mcEHr9tZMMfR1SsDUU2T2YcFaW8cUmF6AECWK6Ba4KT7pJXKPgSW2tGSGkNotQ99dm?cluster=devnet"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Live E2E Payout Proof
+                  </a>
                 </div>
                 {props.meterResult && (
                   <pre className="ftd-code" style={{ maxHeight: 180 }}>
