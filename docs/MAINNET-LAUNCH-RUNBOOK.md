@@ -11,8 +11,8 @@ This runbook covers the final live-infrastructure, credential, and handover step
 - **Hosted Auto-Capture Snippet (Vercel CDN)**: `https://fairtradedata.xyz/sdk/ftdp-snippet.js`
 - **Reference Node (Railway `ftdp-staging` / `ftdp-node`, persistent `/data` volume, multi-origin CORS, Solana Ed25519 wallet auth)**: `https://ftdp-node-production.up.railway.app`
 - **Apache-2.0/MIT DefraDB Sidecar (Railway `ftdp-staging` / `defradb`, `sourcenetwork/defradb.rs v0.20.0`, persistent `/data/defradb` volume)**: `http://defradb.railway.internal:9181`
-- **Solana Devnet Admin MultiSplitter Union (Anchor 0.30.1, checked `u128` RPS)**: `ERFSmNHga5Dn56fVtqrrJ4bF4z9tk8VaY91E8HXeZra8` (live on-chain E2E verified via `.github/workflows/solana-devnet-e2e.yml`)
-- **Solana Devnet SPL Token-2022 Transfer-Hook Union (Anchor 0.32.1 + on-chain IDL)**: `9qYPc7fP7Veb2MRhXTXJo3gDjjG2ZJKGfVbez46eeQFg`
+- **Solana Devnet Admin MultiSplitter Union (Anchor 0.30.1, security-hardened `u128` RPS)**: `4bPqi6X1iADz1WwqFXAZyevc543USjE47ujEfRjB43f7` (live on-chain E2E verified via `.github/workflows/solana-devnet-e2e.yml`)
+- **Solana Devnet SPL Token-2022 Transfer-Hook Union (Anchor 0.32.1 + on-chain IDL, security-hardened)**: `CUD5rXRHyd3t1U5LLMw2v5orcur2i9i9VDi7FmYUw5NF`
 
 ### DNS Records to Add at Your Registrar (`domaincontrol.com` / GoDaddy)
 1. **Apex Portal (`fairtradedata.org`)** — already registered in Vercel project `fair-trade-data-portal`:

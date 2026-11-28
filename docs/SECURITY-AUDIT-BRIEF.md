@@ -13,10 +13,10 @@ This document prepares the **Fair Trade Data Protocol (`fair-trade-data-protocol
    - `FtdToken.sol`, `FtdAccessStaking.sol`, `DataUnionGovernor.sol`, `ComputeToDataEscrow.sol`
 
 ### Standalone Solana Anchor Programs (`contracts-solana/`)
-1. `contracts-solana/admin-union/` — Admin-controlled O(1) SOL splitter (Anchor 0.30.1), upgraded to checked **`u128` fixed-point `RPS_PRECISION = 1e18`**, rent-exempt reserve guard, and `mut` `sol_token_stats` fix.
-   - **Live Solana Devnet Program ID**: `ERFSmNHga5Dn56fVtqrrJ4bF4z9tk8VaY91E8HXeZra8`
-2. `contracts-solana/spl-union/` — Token-2022 Transfer-Hook multi-token SPL splitter (Anchor 0.32.1 + on-chain IDL), upgraded to checked **`u128` fixed-point `RPS_PRECISION = 1e18`** with SPL ATA mint/owner verification in both `withdraw.rs` and `transfer_hook.rs`.
-   - **Live Solana Devnet Program ID**: `9qYPc7fP7Veb2MRhXTXJo3gDjjG2ZJKGfVbez46eeQFg`
+1. `contracts-solana/admin-union/` — Admin-controlled O(1) SOL splitter (Anchor 0.30.1), upgraded to checked **`u128` fixed-point `RPS_PRECISION = 1e18`**, checked arithmetic, `shares > 0` guard, non-zero owner guard, rent-exempt reserve guard, and `mut` `sol_token_stats` fix.
+   - **Live Solana Devnet Program ID (Hardened)**: `4bPqi6X1iADz1WwqFXAZyevc543USjE47ujEfRjB43f7`
+2. `contracts-solana/spl-union/` — Token-2022 Transfer-Hook multi-token SPL splitter (Anchor 0.32.1 + on-chain IDL), upgraded to checked **`u128` fixed-point `RPS_PRECISION = 1e18`** with Token-2022 account owner enforcement, SPL CPI program enforcement, multi-ATA self-transfer bypass fix, explicit PDA checks, and SOL rent-exempt reserve guard.
+   - **Live Solana Devnet Program ID (Hardened)**: `CUD5rXRHyd3t1U5LLMw2v5orcur2i9i9VDi7FmYUw5NF`
 
 ### Verified Live Solana Devnet E2E Evidence (`contracts-solana/scripts/test-devnet-e2e.mjs`)
 - **Test Splitter PDA**: `8AcwB21XcmXMaA8AP2GYDH7SfU8os93pWHqPWhzrundQ` (GitHub Actions run `46167897535`)
