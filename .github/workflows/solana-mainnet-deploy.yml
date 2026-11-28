@@ -1,0 +1,102 @@
+name: Deploy FTDP Standalone Solana Programs (Mainnet-Beta + Squads v4 Handover)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type DEPLOY-MAINNET-BETA to authorize live Solana Mainnet-Beta deployment"
+        required: true
+        type: string
+      squads_multisig_authority:
+        description: "FTDF Squads v4 Multisig Pubkey (MANDATORY — receives program upgrade authority)"
+        required: true
+        type: string
+      program:
+        description: "Which audited standalone FTDP Solana program to deploy"
+        required: true
+        default: "both"
+        type: choice
+        options:
+          - both
+          - admin-union
+          - spl-union
+
+jobs:
+  deploy-solana-mainnet:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Safety Gate — Verify Confirmation & Mandatory Squads Multisig
+        run: |
+          if [ "${{ inputs.confirm }}" != "DEPLOY-MAINNET-BETA" ]; then
+            echo "Aborted: confirmation string did not match DEPLOY-MAINNET-BETA"
+            exit 1
+          fi
+          if [ -z "${{ inputs.squads_multisig_authority }}" ]; then
+            echo "Aborted: squads_multisig_authority is mandatory for Mainnet-Beta"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Install Agave / Solana CLI (x86_64 Linux)
+        run: |
+          sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> $GITHUB_PATH
+
+      - name: Install Anchor CLI via AVM
+        run: |
+          cargo install --git https://github.com/coral-xyz/anchor avm --force
+          avm install 0.30.1
+          avm install 0.32.1
+
+      - name: Configure Mainnet-Beta Deployer Keypair
+        env:
+          SOLANA_MAINNET_KEYPAIR_JSON: ${{ secrets.SOLANA_MAINNET_KEYPAIR_JSON }}
+          SOLANA_MAINNET_RPC_URL: ${{ secrets.SOLANA_MAINNET_RPC_URL }}
+        run: |
+          if [ -z "$SOLANA_MAINNET_KEYPAIR_JSON" ]; then
+            echo "Missing GitHub secret SOLANA_MAINNET_KEYPAIR_JSON"
+            exit 1
+          fi
+          mkdir -p ~/.config/solana
+          printf '%s' "$SOLANA_MAINNET_KEYPAIR_JSON" > ~/.config/solana/id.json
+          RPC="${SOLANA_MAINNET_RPC_URL:-https://api.mainnet-beta.solana.com}"
+          solana config set --url "$RPC"
+          solana address
+          solana balance
+
+      - name: Build, Deploy & Transfer Authority — FTDP Admin Union (Mainnet-Beta)
+        if: ${{ inputs.program == 'both' || inputs.program == 'admin-union' }}
+        working-directory: contracts-solana/admin-union
+        run: |
+          avm use 0.30.1
+          anchor build
+          anchor keys sync
+          anchor build
+          anchor deploy --provider.cluster mainnet
+          ADMIN_PID=$(solana address -k target/deploy/multi_splitter_solana-keypair.json)
+          solana program set-upgrade-authority "$ADMIN_PID" \
+            --new-upgrade-authority "${{ inputs.squads_multisig_authority }}" \
+            --skip-new-upgrade-authority-signer-check
+          echo "### FTDP Admin Union (Mainnet-Beta)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Program ID: \`$ADMIN_PID\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Upgrade Authority (Squads v4): \`${{ inputs.squads_multisig_authority }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Solscan: https://solscan.io/account/$ADMIN_PID" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build, Deploy & Transfer Authority — FTDP SPL Transfer-Hook Union (Mainnet-Beta)
+        if: ${{ inputs.program == 'both' || inputs.program == 'spl-union' }}
+        working-directory: contracts-solana/spl-union
+        run: |
+          avm use 0.32.1
+          anchor build
+          anchor keys sync
+          anchor build
+          anchor deploy --provider.cluster mainnet
+          SPL_PID=$(solana address -k target/deploy/multi_splitter_solana-keypair.json)
+          solana program set-upgrade-authority "$SPL_PID" \
+            --new-upgrade-authority "${{ inputs.squads_multisig_authority }}" \
+            --skip-new-upgrade-authority-signer-check
+          echo "### FTDP SPL Transfer-Hook Union (Mainnet-Beta)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Program ID: \`$SPL_PID\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Upgrade Authority (Squads v4): \`${{ inputs.squads_multisig_authority }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Solscan: https://solscan.io/account/$SPL_PID" >> "$GITHUB_STEP_SUMMARY"

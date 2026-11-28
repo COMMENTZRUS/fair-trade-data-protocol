@@ -402,6 +402,7 @@ export default function App() {
   const [nodeOnline, setNodeOnline] = useState(false);
   const [defradbConnected, setDefradbConnected] = useState(false);
   const [solanaWallet, setSolanaWallet] = useState("");
+  const [solanaJwt, setSolanaJwt] = useState("");
   const [deployments, setDeployments] = useState<Deployment[]>(DEMO_DEPLOYMENTS);
   const [unions, setUnions] = useState<DataUnion[]>(DEMO_UNIONS);
 
@@ -499,7 +500,10 @@ export default function App() {
   async function connectSolanaWallet() {
     const sol = (
       window as unknown as {
-        solana?: { connect: () => Promise<{ publicKey: { toString: () => string } }> };
+        solana?: {
+          connect: () => Promise<{ publicKey: { toString: () => string } }>;
+          signMessage?: (msg: Uint8Array, encoding?: string) => Promise<{ signature: Uint8Array }>;
+        };
       }
     ).solana;
     if (!sol) {
@@ -511,6 +515,38 @@ export default function App() {
       const pubkey = res.publicKey.toString();
       setSolanaWallet(pubkey);
       setOptInAddress(pubkey);
+
+      // Perform cryptographic Ed25519 sign-in against live ftdp-node if available
+      if (nodeOnline && sol.signMessage) {
+        try {
+          const clean = nodeUrl.replace(/\/+$/, "");
+          const nonceRes = await fetch(`${clean}/api/v1/auth/solana/nonce`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ publicKey: pubkey }),
+          });
+          if (nonceRes.ok) {
+            const { nonce } = (await nonceRes.json()) as { nonce: string };
+            const signed = await sol.signMessage(new TextEncoder().encode(nonce), "utf8");
+            let bin = "";
+            for (const b of signed.signature) bin += String.fromCharCode(b);
+            const sigB64 = btoa(bin);
+            const verifyRes = await fetch(`${clean}/api/v1/auth/solana/verify`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ publicKey: pubkey, signature: sigB64 }),
+            });
+            if (verifyRes.ok) {
+              const auth = (await verifyRes.json()) as { token: string };
+              setSolanaJwt(auth.token);
+              notify(`Verified Solana Ed25519 sign-in for ${pubkey.slice(0, 6)}...${pubkey.slice(-4)}!`);
+              return;
+            }
+          }
+        } catch {
+          // User declined optional signMessage — keep wallet connected
+        }
+      }
       notify(`Connected Solana wallet ${pubkey.slice(0, 6)}...${pubkey.slice(-4)}`);
     } catch (err) {
       notify(`Solana wallet connection cancelled: ${String(err)}`, true);
@@ -752,7 +788,9 @@ export default function App() {
               className="ftd-btn ftd-btn-outline ftd-btn-sm"
               onClick={connectSolanaWallet}
             >
-              {solanaWallet ? `SOL ${solanaWallet.slice(0, 4)}...${solanaWallet.slice(-4)}` : "Connect Solana"}
+              {solanaWallet
+                ? `SOL ${solanaWallet.slice(0, 4)}...${solanaWallet.slice(-4)}${solanaJwt ? " ✓" : ""}`
+                : "Connect Solana"}
             </button>
           </nav>
 
@@ -865,7 +903,9 @@ export default function App() {
                 connectSolanaWallet();
               }}
             >
-              {solanaWallet ? `SOL ${solanaWallet.slice(0, 4)}...${solanaWallet.slice(-4)}` : "Connect Solana"}
+              {solanaWallet
+                ? `SOL ${solanaWallet.slice(0, 4)}...${solanaWallet.slice(-4)}${solanaJwt ? " ✓" : ""}`
+                : "Connect Solana"}
             </button>
           </div>
         </div>

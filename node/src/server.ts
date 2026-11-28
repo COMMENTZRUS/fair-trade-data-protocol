@@ -26,6 +26,7 @@ import {
   TxtResolver,
   verifyDomainTxtRecord,
 } from "./domains";
+import { verifySolanaEd25519Signature } from "./solanaAuth";
 
 export type CanReadVerifier = (params: {
   grantee: string;
@@ -168,9 +169,22 @@ export function createFtdpServer(options: FtdpServerOptions) {
   ): Promise<{ status: number; headers: Record<string, string>; body: string }> {
     metrics.totalRequests += 1;
 
+    const reqOrigin = typeof headers.origin === "string" ? headers.origin : undefined;
+    const allowedOrigins = corsOrigin
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const resolvedCorsOrigin =
+      allowedOrigins.includes("*")
+        ? "*"
+        : reqOrigin && allowedOrigins.includes(reqOrigin)
+        ? reqOrigin
+        : allowedOrigins[0] || "*";
+
     const baseHeaders: Record<string, string> = {
       "Content-Type": "application/json; charset=utf-8",
-      "Access-Control-Allow-Origin": corsOrigin,
+      "Access-Control-Allow-Origin": resolvedCorsOrigin,
+      ...(allowedOrigins.includes("*") ? {} : { Vary: "Origin" }),
       "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization, x-ftdp-api-key",
       "X-Content-Type-Options": "nosniff",
@@ -212,7 +226,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
       const auth = headers.authorization;
       if (typeof auth !== "string" || !auth.startsWith("Bearer ")) return null;
       const payload = verifyJwt(auth.slice(7), jwtSecret);
-      return typeof payload?.wallet === "string" ? payload.wallet : null;
+      if (typeof payload?.wallet === "string") return payload.wallet;
+      if (typeof payload?.publicKey === "string") return payload.publicKey;
+      return null;
     };
 
     const parseBody = (): unknown => {
@@ -590,6 +606,44 @@ export function createFtdpServer(options: FtdpServerOptions) {
           jwtSecret
         );
         return reply(200, { token, wallet: ethers.getAddress(body.address) });
+      }
+
+      // Solana Native Ed25519 Wallet Auth (Phantom / Solflare signMessage -> JWT)
+      if (method === "POST" && pathname === "/api/v1/auth/solana/nonce") {
+        const body = parseBody() as { publicKey?: string };
+        if (!body.publicKey || !isValidSolanaPubkey(body.publicKey)) {
+          return reply(400, { error: "Valid Solana publicKey is required" });
+        }
+        const nonce = `Fair Trade Data Protocol Sign-In\nWallet: ${body.publicKey}\nNonce: ${crypto.randomBytes(16).toString("hex")}`;
+        nonces.set(`sol:${body.publicKey}`, { nonce, expiresAt: Date.now() + 5 * 60_000 });
+        return reply(200, { publicKey: body.publicKey, nonce });
+      }
+
+      if (method === "POST" && pathname === "/api/v1/auth/solana/verify") {
+        const body = parseBody() as { publicKey?: string; signature?: string };
+        if (!body.publicKey || !isValidSolanaPubkey(body.publicKey) || typeof body.signature !== "string") {
+          return reply(400, { error: "publicKey and signature are required" });
+        }
+        const key = `sol:${body.publicKey}`;
+        const entry = nonces.get(key);
+        if (!entry || Date.now() > entry.expiresAt) {
+          return reply(401, { error: "Nonce missing or expired" });
+        }
+        const valid = verifySolanaEd25519Signature(body.publicKey, entry.nonce, body.signature);
+        if (!valid) {
+          return reply(401, { error: "Invalid Solana Ed25519 signature" });
+        }
+        nonces.delete(key);
+        const token = signJwt(
+          {
+            publicKey: body.publicKey,
+            chain: "solana",
+            iat: Math.floor(Date.now() / 1000),
+            exp: Math.floor(Date.now() / 1000) + 86400,
+          },
+          jwtSecret
+        );
+        return reply(200, { token, publicKey: body.publicKey, chain: "solana" });
       }
 
       // Marketplace Public Catalog

@@ -1,0 +1,20 @@
+name: Test FTDP Solana Devnet Programs (Live E2E)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  devnet-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install @solana/web3.js
+        run: npm install --no-save --no-audit --no-fund @solana/web3.js
+      - name: Run live on-chain Solana Devnet E2E test against ERFSmNHga5Dn56fVtqrrJ4bF4z9tk8VaY91E8HXeZra8
+        env:
+          SOLANA_DEVNET_KEYPAIR_JSON: ${{ secrets.SOLANA_DEVNET_KEYPAIR_JSON }}
+          FTDP_ADMIN_UNION_PROGRAM_ID: ERFSmNHga5Dn56fVtqrrJ4bF4z9tk8VaY91E8HXeZra8
+        run: node contracts-solana/scripts/test-devnet-e2e.mjs
