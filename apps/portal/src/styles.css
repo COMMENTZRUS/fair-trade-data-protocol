@@ -1027,6 +1027,42 @@ pre,
   display: inline-block;
 }
 
+.ftd-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.25em;
+}
+
+.ftd-pill-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5em;
+}
+
+.ftd-pill-tab {
+  background: #ffffff;
+  color: var(--ftd-text-light);
+  border: 1px solid var(--ftd-border-light);
+  border-radius: 999px;
+  padding: 0.45em 1em;
+  font-family: var(--ftd-font-body);
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease;
+}
+
+.ftd-pill-tab:hover {
+  border-color: var(--ftd-accent);
+  color: var(--ftd-heading-light);
+}
+
+.ftd-pill-tab.active {
+  background: var(--ftd-accent);
+  border-color: var(--ftd-accent);
+  color: #ffffff;
+}
+
 @media (max-width: 960px) {
   .ftd-firewall-grid {
     grid-template-columns: 1fr;
@@ -1045,7 +1081,8 @@ pre,
   .ftd-features-grid,
   .ftd-market-grid,
   .ftd-footer-grid,
-  .ftd-grid-2 {
+  .ftd-grid-2,
+  .ftd-grid-3 {
     grid-template-columns: 1fr;
   }
   .ftd-roadmap-steps {

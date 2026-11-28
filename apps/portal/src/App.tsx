@@ -462,6 +462,7 @@ export default function App() {
         setView("developers");
       } else if (
         h === "how-it-works" ||
+        h === "user-journey" ||
         h === "data-unions" ||
         h === "privacy-defradb" ||
         h === "ecosystem"
@@ -769,7 +770,9 @@ export default function App() {
             <div className="ftd-dropdown">
               <button
                 type="button"
-                className={`ftd-nav-link ${view === "learn" && learnTopic !== "roadmap" ? "active" : ""}`}
+                className={`ftd-nav-link ${
+                  view === "learn" && learnTopic !== "roadmap" && learnTopic !== "user-journey" ? "active" : ""
+                }`}
                 onClick={() => setLearnMenuOpen((o) => !o)}
               >
                 Learn ▾
@@ -779,6 +782,10 @@ export default function App() {
                   <button type="button" className="ftd-dropdown-item" onClick={() => openLearn("how-it-works")}>
                     <strong>How It Works (Plain English)</strong>
                     <span>Everyday analogy, 4-stage flow &amp; what changes</span>
+                  </button>
+                  <button type="button" className="ftd-dropdown-item" onClick={() => openLearn("user-journey")}>
+                    <strong>Example User Journey</strong>
+                    <span>Follow Maya from opt-in consent to instant Solana payout</span>
                   </button>
                   <button type="button" className="ftd-dropdown-item" onClick={() => openLearn("data-unions")}>
                     <strong>Data Unions &amp; O(1) Payouts</strong>
@@ -795,6 +802,14 @@ export default function App() {
                 </div>
               )}
             </div>
+
+            <button
+              type="button"
+              className={`ftd-nav-link ${view === "learn" && learnTopic === "user-journey" ? "active" : ""}`}
+              onClick={() => openLearn("user-journey")}
+            >
+              User Journey
+            </button>
 
             <button
               type="button"
@@ -872,6 +887,13 @@ export default function App() {
             onClick={() => openLearn("how-it-works")}
           >
             How It Works
+          </button>
+          <button
+            type="button"
+            className={`ftd-mobile-link sub ${view === "learn" && learnTopic === "user-journey" ? "active" : ""}`}
+            onClick={() => openLearn("user-journey")}
+          >
+            Example User Journey
           </button>
           <button
             type="button"

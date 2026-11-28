@@ -1,8 +1,19 @@
 import React, { useState } from "react";
-import { DataUnionCoopDiagram, ProtocolFlowDiagram, RoadmapTimelineDiagram } from "./Graphics";
+import {
+  DataUnionCoopDiagram,
+  ProtocolFlowDiagram,
+  RoadmapTimelineDiagram,
+  UserJourneyDiagram,
+} from "./Graphics";
 import { SOLANA_DEVNET_PROGRAMS } from "../demoData";
 
-export type LearnTopic = "how-it-works" | "data-unions" | "privacy-defradb" | "ecosystem" | "roadmap";
+export type LearnTopic =
+  | "how-it-works"
+  | "user-journey"
+  | "data-unions"
+  | "privacy-defradb"
+  | "ecosystem"
+  | "roadmap";
 
 interface LearnProps {
   topic: LearnTopic;
@@ -13,11 +24,334 @@ interface LearnProps {
 
 const LEARN_TABS: Array<{ id: LearnTopic; label: string }> = [
   { id: "how-it-works", label: "How It Works" },
+  { id: "user-journey", label: "User Journey" },
   { id: "data-unions", label: "Data Unions & Splits" },
   { id: "privacy-defradb", label: "Privacy & Source DefraDB" },
   { id: "ecosystem", label: "Ecosystem & Comment Protocol" },
-  { id: "roadmap", label: "Delivery Roadmap" },
+  { id: "roadmap", label: "Roadmap & Upgrades" },
 ];
+
+const JOURNEY_STEPS = [
+  {
+    step: 1,
+    short: "1. Clear Consent",
+    badge: "STEP 1 · NO DARK PATTERNS",
+    title: "Maya Visits PixelGuild.gg & Chooses What to Share",
+    mayaSees:
+      "Instead of a sneaky 40-page cookie wall, Maya sees a clean Fair Trade Data toggle: 'Join the Gaming AI Coaching Data Union & split licensing revenue?' She connects her Phantom wallet (or uses an anonymous session) and opts into Gaming AI Coaching + Community Karma — leaving Ad Tracking OFF.",
+    underTheHood:
+      "PixelGuild.gg verified its domain via DNS TXT (_ftdp-verify.pixelguild.gg) and runs FTDP's 1-tag <head> snippet. Maya's choices set her exact consent bitmask (0b10100) and sign a one-time Solana Ed25519 challenge via POST /api/v1/auth/solana/verify.",
+    ledger: {
+      piiStatus: "Not submitted yet",
+      consentMask: "0b10100 (AI Coaching + Karma ON; Ads OFF)",
+      unionShares: "0 shares",
+      claimable: "$0.00 (0 SOL)",
+      privacyGuarantee: "Zero hidden third-party tracking pixels loaded.",
+    },
+  },
+  {
+    step: 2,
+    short: "2. Privacy Firewall",
+    badge: "STEP 2 · BROWSER + SOURCE DEFRADB.RS",
+    title: "Maya Posts a Match Review & Signs Up — Zero PII Leaks",
+    mayaSees:
+      "Maya creates an account with her email + password, enters a card for tournament merch, and posts a 5-star match breakdown. She doesn't have to configure anything technical — the privacy protection runs automatically.",
+    underTheHood:
+      "Inside Maya's browser, ftdp-snippet.js hard-drops her password, CVV, and auth cookies before any packet leaves her device. On ftdp-node + Source Network defradb.rs, her email is AES-256-GCM encrypted into PixelGuild's local-only FtdpPiiVault (never replicated). Only her anonymized match stats & rating enter FtdpAnonRecord + CommentRecord with a fresh Merkle Consent Proof.",
+    ledger: {
+      piiStatus: "Password/CVV DROPPED · Email AES-256-GCM local-only",
+      consentMask: "0b10100 (Anchored in Merkle Root)",
+      unionShares: "120 shares accrued",
+      claimable: "$0.00 (awaiting buyer license)",
+      privacyGuarantee: "Buyers physically cannot read FtdpPiiVault — only anonymized signals exist in the pool.",
+    },
+  },
+  {
+    step: 3,
+    short: "3. Cross-App Union",
+    badge: "STEP 3 · PORTABLE KARMA & METERING",
+    title: "Maya's Weekly Contributions Earn Data Union Shares Automatically",
+    mayaSees:
+      "Later that week, Maya rates two esports coaching videos on Streamy and upvotes tactical guides on TTN discussion boards. Her portable Web3 Karma follows her seamlessly, and her contributor dashboard shows her growing Data Union share weight.",
+    underTheHood:
+      "Every participating app anchors posts to universal targetUris (streamy://, news://) under Comment Protocol v1. FTDP's background metering worker runs POST /api/v1/unions/:id/meter, tallying consented anonymized records into deterministic contributor share updates on the Solana Data Union.",
+    ledger: {
+      piiStatus: "Still 100% isolated per website",
+      consentMask: "0b10100 (Verified across 3 apps)",
+      unionShares: "600 shares (6% of active Gaming Union)",
+      claimable: "$0.00 (ready for revenue stream)",
+      privacyGuarantee: "No cross-site ad profile — only pseudonymous uidHash & verifiable Karma.",
+    },
+  },
+  {
+    step: 4,
+    short: "4. Ethical AI Query",
+    badge: "STEP 4 · COMPUTE-TO-DATA & LICENSING",
+    title: "CoachAI Licenses the Pooled Dataset Without Seeing Maya's Identity",
+    mayaSees:
+      "An AI coaching startup (CoachAI) wants clean, legally consented gameplay analytics — not scraped spam. CoachAI pays $10,000 USDC (or equivalent SOL) directly into the Gaming Data Union smart contract to run a Compute-to-Data training job.",
+    underTheHood:
+      "FTDP verifies CoachAI's time-bounded access grant and checks every included record against the live Opt-In Merkle Root. CoachAI submits POST /v1/compute/jobs, receiving privacy-safe aggregate outputs with zero raw PII rows exported, while the $10,000 payment lands on-chain in the Solana MultiSplitter PDA.",
+    ledger: {
+      piiStatus: "Zero raw PII exposed to CoachAI",
+      consentMask: "Merkle Proof Verified (canRead = true)",
+      unionShares: "600 shares locked at pre-deposit RPS",
+      claimable: "$570.00 USDC (Maya's 6% of $9,500 contributor pool)",
+      privacyGuarantee: "95% ($9,500) goes to contributors & publishers; 5% ($500) funds FTDF public goods.",
+    },
+  },
+  {
+    step: 5,
+    short: "5. O(1) Solana Payout",
+    badge: "STEP 5 · ZERO DILUTION, < $0.001 FEE",
+    title: "Maya Claims Her Exact Share in One Constant-Time Transaction",
+    mayaSees:
+      "Even though 5,000 new players join the Gaming Data Union the next morning, Maya's $570.00 from CoachAI's license is untouched. She taps 'Claim Rewards' and receives her payout directly in her Phantom wallet in under 1 second.",
+    underTheHood:
+      "FTDP's Solana MultiSplitter (checked u128 fixed-point RPS scaled by 1e18, live on Devnet) computes Maya's allotment in O(1) constant compute — zero loops over thousands of members, zero retroactive dilution for late joiners, and zero dust left behind.",
+    ledger: {
+      piiStatus: "Still 100% private & local-only",
+      consentMask: "0b10100 (Active for future licenses)",
+      unionShares: "600 shares (continuing to accrue)",
+      claimable: "$0.00 ($570.00 claimed straight to wallet ✓)",
+      privacyGuarantee: "Verified on-chain — zero middleman brokers or opaque platform cuts.",
+    },
+  },
+  {
+    step: 6,
+    short: "6. Revoke Anytime",
+    badge: "STEP 6 · TRUE DATA SOVEREIGNTY",
+    title: "Maya Changes Her Mind Later — One Click Stops All Future Sharing",
+    mayaSees:
+      "Next month, Maya decides she wants a break from AI training. She flips the 'AI Coaching' switch OFF. Future buyers can no longer include her records — yet she keeps 100% of her past payouts and her portable community Karma.",
+    underTheHood:
+      "Toggling consent OFF immediately updates Maya's leaf in the Opt-In Consent Merkle Tree (new bitmask 0b10000). Any future buyer query requiring bit 2 (AI Training) automatically fails AccessPermissions.canRead() for Maya's records, while her already-accrued MultiSplitter earnings remain permanently claimable.",
+    ledger: {
+      piiStatus: "Zero PII ever left PixelGuild's encrypted vault",
+      consentMask: "0b10000 (AI Training REVOKED; Karma stays ON)",
+      unionShares: "Past rewards kept 100% · Excluded from future AI pools",
+      claimable: "All historical earnings safely withdrawn ✓",
+      privacyGuarantee: "Cryptographic revocation — not a polite 'unsubscribe' email.",
+    },
+  },
+];
+
+/** Interactive 6-Step Example User Journey Component */
+function UserJourneyWalkthrough({
+  onOpenDevelopers,
+  onOpenOptIn,
+}: {
+  onOpenDevelopers: () => void;
+  onOpenOptIn: () => void;
+}) {
+  const [stepIdx, setStepIdx] = useState(0);
+  const current = JOURNEY_STEPS[stepIdx];
+
+  return (
+    <div>
+      <span className="ftd-badge live">EXAMPLE USER JOURNEY · PLAIN ENGLISH</span>
+      <h1 className="ftd-section-title" style={{ marginTop: "0.35em" }}>
+        A Day in the Life of Fair Trade Data
+      </h1>
+      <p style={{ fontSize: "1.1rem", maxWidth: 840 }}>
+        Follow <strong>Maya</strong> (an everyday gamer &amp; reader),{" "}
+        <strong>PixelGuild.gg</strong> (an independent community site), and{" "}
+        <strong>CoachAI</strong> (an ethical AI startup) through 6 real steps — from opt-in
+        consent to an instant Solana payout.
+      </p>
+
+      {/* Interactive SVG Diagram Band */}
+      <div
+        className="ftd-card-box"
+        style={{ margin: "1.4em 0", background: "#2B4150", borderColor: "#2B4150" }}
+      >
+        <div className="ftd-row ftd-between" style={{ marginBottom: "0.85em" }}>
+          <strong style={{ color: "#FFFFFF" }}>
+            Click Any Stage Below to Step Through Maya&apos;s Journey
+          </strong>
+          <div className="ftd-row">
+            <button
+              type="button"
+              className="ftd-btn ftd-btn-dark-outline ftd-btn-sm"
+              disabled={stepIdx === 0}
+              onClick={() => setStepIdx((i) => Math.max(0, i - 1))}
+            >
+              ← Previous
+            </button>
+            <button
+              type="button"
+              className="ftd-btn ftd-btn-primary ftd-btn-sm"
+              disabled={stepIdx === JOURNEY_STEPS.length - 1}
+              onClick={() => setStepIdx((i) => Math.min(JOURNEY_STEPS.length - 1, i + 1))}
+            >
+              Next Step →
+            </button>
+          </div>
+        </div>
+        <UserJourneyDiagram activeStep={stepIdx} onSelectStep={setStepIdx} />
+      </div>
+
+      {/* Step Pill Selector */}
+      <div className="ftd-pill-tabs" style={{ marginBottom: "1.2em" }}>
+        {JOURNEY_STEPS.map((s, idx) => (
+          <button
+            key={s.step}
+            type="button"
+            className={`ftd-pill-tab ${idx === stepIdx ? "active" : ""}`}
+            onClick={() => setStepIdx(idx)}
+          >
+            {s.short}
+          </button>
+        ))}
+      </div>
+
+      {/* Active Step Deep-Dive Card */}
+      <div className="ftd-card-box" style={{ marginBottom: "1.5em" }}>
+        <div className="ftd-row ftd-between" style={{ marginBottom: "0.4em" }}>
+          <span className="ftd-badge solana">{current.badge}</span>
+          <span className="mono" style={{ fontSize: "0.82rem", color: "var(--ftd-text-light-muted)" }}>
+            Stage {current.step} of {JOURNEY_STEPS.length}
+          </span>
+        </div>
+        <h2 style={{ fontSize: "1.6em", color: "var(--ftd-heading-light)", margin: "0.3em 0 0.9em" }}>
+          {current.title}
+        </h2>
+
+        <div className="ftd-grid-2" style={{ marginBottom: "1.1em" }}>
+          <div className="ftd-sub-box" style={{ background: "#FFFFFF" }}>
+            <span className="ftd-badge live" style={{ marginBottom: "0.5em" }}>
+              What Maya Sees (Plain English)
+            </span>
+            <p style={{ fontSize: "0.95rem", marginBottom: 0 }}>{current.mayaSees}</p>
+          </div>
+
+          <div className="ftd-sub-box" style={{ background: "#F3EEE3" }}>
+            <span className="ftd-badge" style={{ marginBottom: "0.5em" }}>
+              What FTDP Does Under the Hood
+            </span>
+            <p style={{ fontSize: "0.95rem", marginBottom: 0 }}>{current.underTheHood}</p>
+          </div>
+        </div>
+
+        {/* Live Privacy & Payout State Ledger */}
+        <div
+          style={{
+            background: "#2B4150",
+            color: "#FFFFFF",
+            borderRadius: 6,
+            padding: "1em 1.2em",
+          }}
+        >
+          <div
+            style={{
+              fontSize: "0.78rem",
+              textTransform: "uppercase",
+              letterSpacing: "0.08em",
+              color: "#92BAD3",
+              fontWeight: 600,
+              marginBottom: "0.65em",
+            }}
+          >
+            Maya&apos;s Live Privacy &amp; Payout State at Step {current.step}
+          </div>
+          <div className="ftd-grid-2" style={{ gap: "0.75em" }}>
+            <div>
+              <div style={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.7)" }}>Personal Data (PII)</div>
+              <div className="mono" style={{ fontSize: "0.84rem", color: "#FFFFFF" }}>
+                {current.ledger.piiStatus}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.7)" }}>Consent Bitmask</div>
+              <div className="mono" style={{ fontSize: "0.84rem", color: "#92BAD3" }}>
+                {current.ledger.consentMask}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.7)" }}>Data Union Shares</div>
+              <div className="mono" style={{ fontSize: "0.84rem", color: "#FFFFFF" }}>
+                {current.ledger.unionShares}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.7)" }}>Claimable Rewards</div>
+              <div className="mono" style={{ fontSize: "0.84rem", color: "#A9E8C4", fontWeight: 600 }}>
+                {current.ledger.claimable}
+              </div>
+            </div>
+          </div>
+          <div
+            style={{
+              marginTop: "0.75em",
+              paddingTop: "0.65em",
+              borderTop: "1px solid rgba(146,186,211,0.25)",
+              fontSize: "0.86rem",
+              color: "rgba(255,255,255,0.88)",
+            }}
+          >
+            <strong>Protocol Guarantee:</strong> {current.ledger.privacyGuarantee}
+          </div>
+        </div>
+      </div>
+
+      {/* Why All 3 Sides Win */}
+      <h2 style={{ fontSize: "1.55em", color: "var(--ftd-heading-light)", margin: "1.6em 0 0.65em" }}>
+        Why Every Participant Wins vs. Big Tech Brokers
+      </h2>
+      <div className="ftd-grid-3">
+        <div className="ftd-card-box">
+          <span className="ftd-badge live" style={{ marginBottom: "0.5em" }}>
+            Everyday User (Maya)
+          </span>
+          <h4>Zero Creepy Tracking + Real Payouts</h4>
+          <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)", marginBottom: 0 }}>
+            Instead of getting $0 while shadow brokers resell her profile, Maya controls exact
+            consent flags, keeps her PII encrypted, and claims verifiable Solana rewards anytime.
+          </p>
+        </div>
+
+        <div className="ftd-card-box">
+          <span className="ftd-badge" style={{ marginBottom: "0.5em" }}>
+            Publisher (PixelGuild.gg)
+          </span>
+          <h4>5-Minute Setup + New Ethical Revenue</h4>
+          <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)", marginBottom: 0 }}>
+            One DNS TXT record and one <code>&lt;script&gt;</code> tag unlock GDPR-friendly consent
+            proofs and automatic publisher Data Union shares — no ad-tech bloat required.
+          </p>
+        </div>
+
+        <div className="ftd-card-box">
+          <span className="ftd-badge solana" style={{ marginBottom: "0.5em" }}>
+            Ethical Buyer (CoachAI)
+          </span>
+          <h4>Clean, Compliant, Audit-Ready Data</h4>
+          <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)", marginBottom: 0 }}>
+            Every dataset comes with cryptographic Merkle consent proofs and privacy-safe
+            Compute-to-Data access — zero scraped legal liability and zero PII custody risk.
+          </p>
+        </div>
+      </div>
+
+      <div className="ftd-btn-group" style={{ marginTop: "1.8em" }}>
+        <button type="button" className="ftd-btn ftd-btn-primary" onClick={onOpenDevelopers}>
+          Connect Your Site in 5 Minutes
+        </button>
+        <button type="button" className="ftd-btn ftd-btn-outline" onClick={onOpenOptIn}>
+          Join as an FTD Data Producer
+        </button>
+        <a
+          className="ftd-btn ftd-btn-outline"
+          href="https://solscan.io/tx/2W6sSkjp6qAnhFh9jretA5mcEHr9tZMMfR1SsDUU2T2YcFaW8cUmF6AECWK6Ba4KT7pJXKPgSW2tGSGkNotQ99dm?cluster=devnet"
+          target="_blank"
+          rel="noreferrer"
+        >
+          Inspect Live Solana E2E Payout Proof
+        </a>
+      </div>
+    </div>
+  );
+}
 
 /** Interactive O(1) Constant-Time MultiSplitter Simulator (in layman's terms!) */
 function MultiSplitterSimulator() {
@@ -201,6 +535,14 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers, onOpenOptIn
             </button>
           ))}
         </div>
+
+        {/* ==================== 1B. EXAMPLE USER JOURNEY ==================== */}
+        {topic === "user-journey" && (
+          <UserJourneyWalkthrough
+            onOpenDevelopers={onOpenDevelopers}
+            onOpenOptIn={onOpenOptIn}
+          />
+        )}
 
         {/* ==================== 1. HOW IT WORKS (PLAIN ENGLISH) ==================== */}
         {topic === "how-it-works" && (

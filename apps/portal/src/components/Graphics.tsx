@@ -307,3 +307,115 @@ export function RoadmapTimelineDiagram() {
     </svg>
   );
 }
+
+/**
+ * Interactive 6-Stage User Journey SVG Diagram
+ * Highlights Maya's active stage (0..5) as visitors step through her Fair Trade Data journey.
+ */
+export function UserJourneyDiagram({
+  activeStep,
+  onSelectStep,
+}: {
+  activeStep: number;
+  onSelectStep?: (idx: number) => void;
+}) {
+  const nodes = [
+    { x: 14, num: "1", title: "Opt-In", sub: "Consent choice" },
+    { x: 172, num: "2", title: "Firewall", sub: "Zero PII leak" },
+    { x: 330, num: "3", title: "Earn Shares", sub: "Cross-app union" },
+    { x: 488, num: "4", title: "C2D Query", sub: "Verified buyer" },
+    { x: 646, num: "5", title: "O(1) Payout", sub: "Solana claim" },
+    { x: 804, num: "6", title: "Revoke / Keep", sub: "Full control" },
+  ];
+
+  const progressX = 85 + activeStep * 158;
+
+  return (
+    <svg
+      viewBox="0 0 960 166"
+      role="img"
+      aria-label="Example Fair Trade Data User Journey from Consent Opt-In to Solana O(1) Payout and Full Revocation Control"
+      style={{ width: "100%", height: "auto", display: "block" }}
+    >
+      {/* Background & Active Progress Line */}
+      <line x1="85" y1="34" x2="875" y2="34" stroke="rgba(146,186,211,0.3)" strokeWidth="4" strokeLinecap="round" />
+      <line x1="85" y1="34" x2={progressX} y2="34" stroke="#92BAD3" strokeWidth="4" strokeLinecap="round" />
+
+      {nodes.map((n, idx) => {
+        const isDone = idx < activeStep;
+        const isActive = idx === activeStep;
+        return (
+          <g
+            key={n.num}
+            onClick={() => onSelectStep?.(idx)}
+            style={{ cursor: onSelectStep ? "pointer" : "default" }}
+          >
+            <circle
+              cx={n.x + 71}
+              cy="34"
+              r={isActive ? 15 : 12}
+              fill={isActive ? "#FFFFFF" : isDone ? "#92BAD3" : "#223440"}
+              stroke="#92BAD3"
+              strokeWidth={isActive ? 3 : 2}
+            />
+            <text
+              x={n.x + 71}
+              y="38.5"
+              textAnchor="middle"
+              fill={isActive || isDone ? "#124E73" : "#FFFFFF"}
+              fontFamily="Source Sans 3, sans-serif"
+              fontSize="12.5"
+              fontWeight="700"
+            >
+              {isDone ? "✓" : n.num}
+            </text>
+
+            <rect
+              x={n.x}
+              y="60"
+              width="142"
+              height="92"
+              rx="6"
+              fill={isActive ? "#FFFFFF" : isDone ? "#223440" : "rgba(34,52,64,0.58)"}
+              stroke={isActive ? "#92BAD3" : isDone ? "rgba(146,186,211,0.65)" : "rgba(146,186,211,0.28)"}
+              strokeWidth={isActive ? 2.2 : 1.3}
+            />
+            <text
+              x={n.x + 71}
+              y="84"
+              textAnchor="middle"
+              fill={isActive ? "#325F7B" : "#92BAD3"}
+              fontFamily="Source Sans 3, sans-serif"
+              fontSize="10.5"
+              fontWeight="600"
+              letterSpacing="0.5"
+            >
+              STEP {n.num}
+            </text>
+            <text
+              x={n.x + 71}
+              y="110"
+              textAnchor="middle"
+              fill={isActive ? "#124E73" : "#FFFFFF"}
+              fontFamily="MuseoModerno, sans-serif"
+              fontSize="16"
+              fontWeight="500"
+            >
+              {n.title}
+            </text>
+            <text
+              x={n.x + 71}
+              y="133"
+              textAnchor="middle"
+              fill={isActive ? "#2B4150" : "rgba(255,255,255,0.78)"}
+              fontFamily="Source Sans 3, sans-serif"
+              fontSize="12"
+            >
+              {n.sub}
+            </text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
