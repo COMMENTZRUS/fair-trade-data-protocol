@@ -578,7 +578,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`}<
                   </a>
                   <a
                     className="ftd-btn ftd-btn-outline ftd-btn-sm"
-                    href="https://solscan.io/tx/2W6sSkjp6qAnhFh9jretA5mcEHr9tZMMfR1SsDUU2T2YcFaW8cUmF6AECWK6Ba4KT7pJXKPgSW2tGSGkNotQ99dm?cluster=devnet"
+                    href="https://solscan.io/tx/65SMETZon4gB6aXBHb6BrqKzqAwQ24spaRuEHEdAn2HLHtE6uRSQTaiD5mVayJzRfG47jd3BJGunxTjbzqthsdnN?cluster=devnet"
                     target="_blank"
                     rel="noreferrer"
                   >

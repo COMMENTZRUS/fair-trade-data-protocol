@@ -19,13 +19,13 @@ This document prepares the **Fair Trade Data Protocol (`fair-trade-data-protocol
    - **Live Solana Devnet Program ID (Hardened)**: `CUD5rXRHyd3t1U5LLMw2v5orcur2i9i9VDi7FmYUw5NF`
 
 ### Verified Live Solana Devnet E2E Evidence (`contracts-solana/scripts/test-devnet-e2e.mjs`)
-- **Test Splitter PDA**: `8AcwB21XcmXMaA8AP2GYDH7SfU8os93pWHqPWhzrundQ` (GitHub Actions run `46167897535`)
-- **Initialize**: `https://solscan.io/tx/5w9XxeAYMnbKcZnszVac99S6Yt3bhvjHvU55QoZg4DsR16mdiE88L6YptArWkiYK2SD1NPhfgQWDmXuCdbY3QWBR?cluster=devnet`
-- **Deposit 1 (0.05 SOL)**: `https://solscan.io/tx/2eW57ciHcv8tsjFgMTzN3s2kuq5M6mNQ9btVunY21BbeQ61PPQ4hGs68iQsetnrP3t1mDwY12ANCcaAmJJnv9F3k?cluster=devnet`
-- **Late Joiner Carol Added (1000 shares) & Zero Retroactive Claim Proof (`0` lamports)**: `https://solscan.io/tx/D1T5o3769LhgFWJbMLBwmrSwqcmjS6TTt8BCeWy7UWocsSCT5ShojBvwZ5mex8nPecLhq51bH1ooJkD78JfKb8a?cluster=devnet`
-- **Alice Stream 1 Claim (0.03 SOL)**: `https://solscan.io/tx/2e3XhAQbFn2VoBF4rU3cxD1JBemk2ubwcFixvzvHMwo4FtRb44FzLKkuWmT8g91SDEGegnu33rWCE4NCZqskkj7Y?cluster=devnet`
-- **Bob Stream 1 Claim (0.02 SOL)**: `https://solscan.io/tx/4ATHtR6djsPek2gDL2RcvJNxgwAJojDHHGgtBRwaebFRcjVdT3YNHqnyD3gNBJ5i7CRq35eSsDRJuzbeckdZSV2p?cluster=devnet`
-- **Stream 2 (0.04 SOL) Carol Claim (0.02 SOL; exact totals 42M / 28M / 20M lamports, 0 dust, exact `1,788,160` rent-exempt reserve preserved)**: `https://solscan.io/tx/2W6sSkjp6qAnhFh9jretA5mcEHr9tZMMfR1SsDUU2T2YcFaW8cUmF6AECWK6Ba4KT7pJXKPgSW2tGSGkNotQ99dm?cluster=devnet`
+- **Test Splitter PDA**: `DY9u97NSphoAg2QD5dVT8a93H9tTuRJBEMUURUqB9BU6` (GitHub Actions run `46178611515` on hardened `4bPqi6X1iADz1WwqFXAZyevc543USjE47ujEfRjB43f7`)
+- **Initialize**: `https://solscan.io/tx/4o71cPBRAYFfWieEDQy3pzyyqXTTnKhdrNFmta6DMjFX6x65HrUMqmPB4mX8t7rGmPTfrdRxviqPHmtT6R3BKbvC?cluster=devnet`
+- **Deposit 1 (0.05 SOL)**: `https://solscan.io/tx/2nQNU7UH956b9kK8LYL5t9qCYQr6MAYfwwbL6evX4pHDoxFexeJ9UA88Q1PDwaUZPHiKLrTHMan9p1dB8LsjD4WF?cluster=devnet`
+- **Late Joiner Carol Added (1000 shares) & Zero Retroactive Claim Proof (`0` lamports)**: `https://solscan.io/tx/5Cdtd3mb9iShpYGjzrY1jtEiBPkBS1Lh5aMrxV5PsxzGH75upZzjobHTL45ByFNh2yRsqrWFMUC3KfTgx1gJkwkJ?cluster=devnet`
+- **Alice Stream 1 Claim (0.03 SOL)**: `https://solscan.io/tx/5HnzEfFKjUc5RwWtG18ZjSVTSz8qa7P9ZksFRjbUbLP5HAL4ArEyTbynZAgXNVVRHkb7r3PNkq1NgJi7SLSdwFis?cluster=devnet`
+- **Bob Stream 1 Claim (0.02 SOL)**: `https://solscan.io/tx/58cEj4xGqfyMcJjoZ7YDzREucvv56GD6qXToCH4qgQiSKZLfEvnRjvArAMGLQAEaT8KHgzKDpnq4G8FNw9LMaTmc?cluster=devnet`
+- **Stream 2 (0.04 SOL) Carol Claim (0.02 SOL; exact totals 42M / 28M / 20M lamports, 0 dust, exact `1,788,160` rent-exempt reserve preserved)**: `https://solscan.io/tx/65SMETZon4gB6aXBHb6BrqKzqAwQ24spaRuEHEdAn2HLHtE6uRSQTaiD5mVayJzRfG47jd3BJGunxTjbzqthsdnN?cluster=devnet`
 
 ## 2. Core Security Invariants to Verify
 

@@ -342,7 +342,7 @@ function UserJourneyWalkthrough({
         </button>
         <a
           className="ftd-btn ftd-btn-outline"
-          href="https://solscan.io/tx/2W6sSkjp6qAnhFh9jretA5mcEHr9tZMMfR1SsDUU2T2YcFaW8cUmF6AECWK6Ba4KT7pJXKPgSW2tGSGkNotQ99dm?cluster=devnet"
+          href="https://solscan.io/tx/65SMETZon4gB6aXBHb6BrqKzqAwQ24spaRuEHEdAn2HLHtE6uRSQTaiD5mVayJzRfG47jd3BJGunxTjbzqthsdnN?cluster=devnet"
           target="_blank"
           rel="noreferrer"
         >
@@ -907,7 +907,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers, onOpenOptIn
                 </a>
                 <a
                   className="ftd-btn ftd-btn-primary ftd-btn-sm"
-                  href="https://solscan.io/tx/2W6sSkjp6qAnhFh9jretA5mcEHr9tZMMfR1SsDUU2T2YcFaW8cUmF6AECWK6Ba4KT7pJXKPgSW2tGSGkNotQ99dm?cluster=devnet"
+                  href="https://solscan.io/tx/65SMETZon4gB6aXBHb6BrqKzqAwQ24spaRuEHEdAn2HLHtE6uRSQTaiD5mVayJzRfG47jd3BJGunxTjbzqthsdnN?cluster=devnet"
                   target="_blank"
                   rel="noreferrer"
                 >
