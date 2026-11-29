@@ -160,6 +160,30 @@ export function createFtdpServer(options: FtdpServerOptions) {
     return new ConsentMerkleTree(entries);
   }
 
+  function isVerifiedDomainOrigin(origin: string): boolean {
+    let parsed: URL;
+    try {
+      parsed = new URL(origin);
+    } catch {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase();
+    const isLocalHttp = parsed.protocol === "http:" && (host === "localhost" || host === "127.0.0.1");
+    if (parsed.protocol !== "https:" && !isLocalHttp) {
+      return false;
+    }
+    for (const list of Object.values(store.state.domains || {})) {
+      for (const rec of list) {
+        if (!rec.verified) continue;
+        const d = rec.domain.toLowerCase();
+        if (host === d || host.endsWith(`.${d}`)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   async function handleRequest(
     method: string,
     rawUrl: string,
@@ -177,7 +201,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
     const resolvedCorsOrigin =
       allowedOrigins.includes("*")
         ? "*"
-        : reqOrigin && allowedOrigins.includes(reqOrigin)
+        : reqOrigin && (allowedOrigins.includes(reqOrigin) || isVerifiedDomainOrigin(reqOrigin))
         ? reqOrigin
         : allowedOrigins[0] || "*";
 
@@ -199,7 +223,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
     });
 
     if (method === "OPTIONS") {
-      return reply(204, {});
+      return { status: 204, headers: baseHeaders, body: "" };
     }
 
     const now = Date.now();
@@ -1189,7 +1213,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
     const rawBody = typeof init?.body === "string" ? init.body : "";
     const parsedUrl = new URL(urlStr);
     const out = await handleRequest(method, `${parsedUrl.pathname}${parsedUrl.search}`, hdrs, rawBody, "in-process");
-    return new Response(out.body, { status: out.status, headers: out.headers });
+    return new Response(out.status === 204 ? null : out.body, { status: out.status, headers: out.headers });
   };
 
   const server = http.createServer(async (req: IncomingMessage, res: ServerResponse) => {

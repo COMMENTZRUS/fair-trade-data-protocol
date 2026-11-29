@@ -20,6 +20,7 @@ interface DeveloperHubProps {
   deployments: Deployment[];
   selectedDepId: string;
   setSelectedDepId: (id: string) => void;
+  onCreateDeployment: (siteName: string, orgName: string) => Promise<void>;
   domains: DomainRecord[];
   activeDomain: DomainRecord | null;
   setActiveDomain: (d: DomainRecord | null) => void;
@@ -87,6 +88,21 @@ type DevTab = "onboarding" | "api" | "architecture";
 
 export function DeveloperHub(props: DeveloperHubProps) {
   const [devTab, setDevTab] = useState<DevTab>("onboarding");
+  const [newSiteName, setNewSiteName] = useState("");
+  const [newOrgName, setNewOrgName] = useState("");
+  const [creatingDep, setCreatingDep] = useState(false);
+
+  async function handleCreateDep(e: React.FormEvent) {
+    e.preventDefault();
+    setCreatingDep(true);
+    try {
+      await props.onCreateDeployment(newSiteName, newOrgName);
+      setNewSiteName("");
+      setNewOrgName("");
+    } finally {
+      setCreatingDep(false);
+    }
+  }
 
   const activeFlagMask = useMemo(
     () => props.flagBits.reduce((acc, b) => acc | (1n << BigInt(b)), 0n),
@@ -261,12 +277,51 @@ const plans = solUnion.buildAdminShareUpdates("${SOLANA_MAINNET_PROGRAMS.upgrade
           <>
             <div className="ftd-grid-2">
               <div className="ftd-card-box">
-                <h3 style={{ marginBottom: "0.35em" }}>Step 1 &amp; 2: Domain Ownership (DNS TXT)</h3>
+                <span className="ftd-badge live" style={{ marginBottom: "0.45em" }}>100% Permissionless Self-Service</span>
+                <h3 style={{ marginBottom: "0.35em" }}>Step 1 &amp; 2: Create Deployment &amp; Verify Domain (DNS TXT)</h3>
                 <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)" }}>
-                  Prove domain ownership with one DNS TXT record. Once verified, browser{" "}
-                  <code>Origin</code> spoofing from any other domain is rejected with{" "}
-                  <code>403</code>.
+                  Spin up your own isolated deployment ID below and verify your domain with one DNS
+                  TXT record. Once verified, your HTTPS domain is{" "}
+                  <strong>automatically allowed by CORS</strong> while spoofed origins are rejected
+                  with <code>403</code>.
                 </p>
+
+                <div className="ftd-sub-box" style={{ marginBottom: "1em" }}>
+                  <div style={{ fontSize: "0.78rem", color: "var(--ftd-text-light-muted)", marginBottom: "0.35em" }}>
+                    Active Deployment (or Create Your Own Below)
+                  </div>
+                  <select
+                    className="ftd-input"
+                    value={props.selectedDepId}
+                    onChange={(e) => props.setSelectedDepId(e.target.value)}
+                    style={{ width: "100%", marginBottom: "0.65em" }}
+                  >
+                    {props.deployments.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name} ({d.id.slice(0, 10)}...)
+                      </option>
+                    ))}
+                  </select>
+                  <form onSubmit={handleCreateDep} className="ftd-row">
+                    <input
+                      className="ftd-input"
+                      value={newSiteName}
+                      onChange={(e) => setNewSiteName(e.target.value)}
+                      placeholder="Your Site / App Name (e.g. PixelGuild.gg)"
+                      style={{ flex: 2, minWidth: 160 }}
+                    />
+                    <input
+                      className="ftd-input"
+                      value={newOrgName}
+                      onChange={(e) => setNewOrgName(e.target.value)}
+                      placeholder="Org slug (optional)"
+                      style={{ flex: 1, minWidth: 110 }}
+                    />
+                    <button type="submit" disabled={creatingDep} className="ftd-btn ftd-btn-primary ftd-btn-sm">
+                      {creatingDep ? "Creating..." : "+ Create Deployment"}
+                    </button>
+                  </form>
+                </div>
 
                 <div className="ftd-sub-box" style={{ marginBottom: "1em" }}>
                   <div style={{ fontSize: "0.78rem", color: "var(--ftd-text-light-muted)" }}>Active FTDP Node Endpoint</div>

@@ -604,6 +604,51 @@ export default function App() {
     notify(`Opt-in confirmed! Your referral code is ${code}.`);
   }
 
+  async function createSelfServiceDeployment(siteName: string, orgName: string) {
+    const trimmedName = siteName.trim();
+    if (!trimmedName) {
+      notify("Enter a name for your website or app.", true);
+      return;
+    }
+    const slug = (orgName.trim() || trimmedName)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "community-app";
+    const depId = ethers.keccak256(ethers.toUtf8Bytes(`ftdp:${slug}:${Date.now()}`));
+    const organizationId = `org-${slug}`;
+    const adminAddress = solanaWallet || SOLANA_MAINNET_PROGRAMS.upgradeAuthority;
+    const clean = nodeUrl.replace(/\/+$/, "");
+    try {
+      const res = await fetch(`${clean}/api/v1/deployments`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: depId,
+          organizationId,
+          name: trimmedName,
+          adminAddress,
+          flags: [
+            { bit: 0, name: "Analytics", description: "De-identified app telemetry" },
+            { bit: 1, name: "News Data Union", description: "Consented engagement & curation" },
+            { bit: 2, name: "AI Training", description: "License anonymized signals to AI labs" },
+            { bit: 3, name: "Ad Personalization", description: "Fair Trade Data Ad Network preferences" },
+            { bit: 4, name: "Karma / Reputation", description: "Portable Web3 karma union" },
+          ],
+        }),
+      });
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload.error || "Failed to create deployment");
+      const created = payload.data as Deployment;
+      setDeployments((prev) => [created, ...prev.filter((d) => d.id !== created.id)]);
+      setSelectedDepId(created.id);
+      setDomains([]);
+      setActiveDomain(null);
+      notify(`Created your isolated FTDP deployment "${created.name}" (${created.id.slice(0, 10)}...)!`);
+    } catch (err) {
+      notify(String(err), true);
+    }
+  }
+
   async function registerDomainChallenge(e: React.FormEvent) {
     e.preventDefault();
     const cleaned = domainInput
@@ -1295,6 +1340,7 @@ export default function App() {
             deployments={deployments}
             selectedDepId={selectedDepId}
             setSelectedDepId={setSelectedDepId}
+            onCreateDeployment={createSelfServiceDeployment}
             domains={domains}
             activeDomain={activeDomain}
             setActiveDomain={setActiveDomain}
