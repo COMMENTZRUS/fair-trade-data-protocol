@@ -1063,6 +1063,47 @@ pre,
   color: #ffffff;
 }
 
+/* ==================== FOOTER BOTTOM LEGAL BAR ==================== */
+.ftd-footer-legal-bar {
+  margin-top: 2.5em;
+  padding-top: 1.25em;
+  border-top: 1px solid rgba(146, 186, 211, 0.22);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.9em 1.5em;
+  font-size: 0.84rem;
+}
+
+.ftd-footer-legal-copy {
+  color: rgba(255, 255, 255, 0.68);
+}
+
+.ftd-footer-legal-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5em 1.25em;
+}
+
+.ftd-footer-legal-link {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: rgba(255, 255, 255, 0.8);
+  font-family: var(--ftd-font-body);
+  font-size: 0.84rem;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 180ms ease;
+}
+
+.ftd-footer-legal-link:hover {
+  color: var(--ftd-dark-accent);
+  text-decoration: underline;
+}
+
 @media (max-width: 960px) {
   .ftd-firewall-grid {
     grid-template-columns: 1fr;

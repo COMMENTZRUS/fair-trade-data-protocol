@@ -11,8 +11,9 @@ import { FeatureIcon, ProtocolFlowDiagram } from "./components/Graphics";
 import { LearnPages, LearnTopic } from "./components/LearnPages";
 import { DeveloperHub, DomainRecord } from "./components/DeveloperHub";
 import { OnboardWizard } from "./components/OnboardWizard";
+import { LegalPages, LegalTopic } from "./components/LegalPages";
 
-type ViewMode = "home" | "onboard" | "learn" | "developers";
+type ViewMode = "home" | "onboard" | "learn" | "developers" | "legal";
 
 const DEFAULT_NODE_URL =
   (import.meta.env.VITE_FTDP_NODE_URL as string) || "https://ftdp-node-production.up.railway.app";
@@ -401,6 +402,7 @@ function DataEconomicsCalculator({ onOpenDataUnions }: { onOpenDataUnions: () =>
 export default function App() {
   const [view, setView] = useState<ViewMode>("home");
   const [learnTopic, setLearnTopic] = useState<LearnTopic>("how-it-works");
+  const [legalTopic, setLegalTopic] = useState<LegalTopic>("privacy");
   const [learnMenuOpen, setLearnMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [openFaqs, setOpenFaqs] = useState<Record<number, boolean>>({});
@@ -457,6 +459,17 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  function openLegal(topic: LegalTopic) {
+    setLegalTopic(topic);
+    setView("legal");
+    setLearnMenuOpen(false);
+    setMobileMenuOpen(false);
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", `#${topic}`);
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   function openDevelopers() {
     setView("developers");
     setLearnMenuOpen(false);
@@ -472,6 +485,9 @@ export default function App() {
       const h = (window.location.hash || "").replace(/^#/, "").toLowerCase();
       if (h === "onboard" || h === "get-started") {
         setView("onboard");
+      } else if (h === "privacy" || h === "terms" || h === "cookies" || h === "security") {
+        setLegalTopic(h as LegalTopic);
+        setView("legal");
       } else if (h === "roadmap") {
         setLearnTopic("roadmap");
         setView("learn");
@@ -1548,7 +1564,18 @@ export default function App() {
         </div>
       )}
 
-      {/* ==================== SECTION 7: FOOTER (Exact 3-Column Dark #2B4150) ==================== */}
+      {/* ==================== LEGAL & COMPLIANCE PAGES ==================== */}
+      {view === "legal" && (
+        <div onClick={() => learnMenuOpen && setLearnMenuOpen(false)}>
+          <LegalPages
+            topic={legalTopic}
+            onSelectTopic={(t) => openLegal(t)}
+            githubUrl={GITHUB_URL}
+          />
+        </div>
+      )}
+
+      {/* ==================== SECTION 7: FOOTER (Exact 3-Column Dark #2B4150 + Bottom Legal Bar) ==================== */}
       <footer id="contact" className="ftd-section ftd-section-dark">
         <div className="ftd-container">
           <div className="ftd-footer-grid">
@@ -1557,17 +1584,20 @@ export default function App() {
               <button type="button" className="ftd-footer-link" onClick={() => jumpToSection("home")}>
                 I home
               </button>
+              <button type="button" className="ftd-footer-link" onClick={openOnboard}>
+                I onboard your website
+              </button>
               <button type="button" className="ftd-footer-link" onClick={() => openLearn("how-it-works")}>
                 I how it works
+              </button>
+              <button type="button" className="ftd-footer-link" onClick={() => openLearn("user-journey")}>
+                I b2b user journey
               </button>
               <button type="button" className="ftd-footer-link" onClick={() => openLearn("data-unions")}>
                 I data unions
               </button>
               <button type="button" className="ftd-footer-link" onClick={() => openLearn("roadmap")}>
                 I roadmap
-              </button>
-              <button type="button" className="ftd-footer-link" onClick={() => openLearn("user-journey")}>
-                I b2b user journey
               </button>
               <button type="button" className="ftd-footer-link" onClick={openDevelopers}>
                 I developer docs &amp; api
@@ -1591,7 +1621,7 @@ export default function App() {
                 enterprises
               </p>
               <p style={{ fontSize: "0.78rem", color: "var(--ftd-text-dark-muted)", marginTop: "1.1em", marginBottom: 0 }}>
-                Fair Trade Data Protocol · Standalone Solana MultiSplitter Data Unions · Open HTTP API · Source Network defradb.rs (Apache-2.0 / MIT) · Zero PII Shared
+                Fair Trade Data Protocol · Standalone Solana Mainnet-Beta Data Unions · Open HTTP API · Source Network defradb.rs (Apache-2.0 / MIT) · Zero PII Shared
               </p>
             </Reveal>
 
@@ -1602,6 +1632,35 @@ export default function App() {
                 className="ftd-footer-emblem"
               />
             </Reveal>
+          </div>
+
+          {/* Bottom Legal & Policy Menu Bar */}
+          <div className="ftd-footer-legal-bar">
+            <div className="ftd-footer-legal-copy">
+              © {new Date().getFullYear()} Fair Trade Data Foundation · Open Source (MIT / Apache-2.0)
+            </div>
+            <nav className="ftd-footer-legal-links" aria-label="Legal and policy links">
+              <button type="button" className="ftd-footer-legal-link" onClick={() => openLegal("privacy")}>
+                Privacy Policy
+              </button>
+              <button type="button" className="ftd-footer-legal-link" onClick={() => openLegal("terms")}>
+                Terms of Service
+              </button>
+              <button type="button" className="ftd-footer-legal-link" onClick={() => openLegal("cookies")}>
+                Cookie &amp; Data Notice
+              </button>
+              <button type="button" className="ftd-footer-legal-link" onClick={() => openLegal("security")}>
+                Security &amp; Disclosure
+              </button>
+              <a
+                className="ftd-footer-legal-link"
+                href="https://panoramaprotocol.com"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Panorama Protocol
+              </a>
+            </nav>
           </div>
         </div>
       </footer>
