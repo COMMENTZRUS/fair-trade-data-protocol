@@ -10,8 +10,9 @@ import {
 import { FeatureIcon, ProtocolFlowDiagram } from "./components/Graphics";
 import { LearnPages, LearnTopic } from "./components/LearnPages";
 import { DeveloperHub, DomainRecord } from "./components/DeveloperHub";
+import { OnboardWizard } from "./components/OnboardWizard";
 
-type ViewMode = "home" | "learn" | "developers";
+type ViewMode = "home" | "onboard" | "learn" | "developers";
 
 const DEFAULT_NODE_URL =
   (import.meta.env.VITE_FTDP_NODE_URL as string) || "https://ftdp-node-production.up.railway.app";
@@ -446,6 +447,16 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  function openOnboard() {
+    setView("onboard");
+    setLearnMenuOpen(false);
+    setMobileMenuOpen(false);
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", "#onboard");
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   function openDevelopers() {
     setView("developers");
     setLearnMenuOpen(false);
@@ -459,7 +470,9 @@ export default function App() {
   useEffect(() => {
     const syncHash = () => {
       const h = (window.location.hash || "").replace(/^#/, "").toLowerCase();
-      if (h === "roadmap") {
+      if (h === "onboard" || h === "get-started") {
+        setView("onboard");
+      } else if (h === "roadmap") {
         setLearnTopic("roadmap");
         setView("learn");
       } else if (h === "developers" || h === "api") {
@@ -592,6 +605,132 @@ export default function App() {
       notify(`Copied ${label} to clipboard.`);
     } catch {
       notify(`Select and copy ${label} manually.`, true);
+    }
+  }
+
+  async function quickOnboardWebsite(params: {
+    siteName: string;
+    domain: string;
+    payoutWallet: string;
+    unionId: string;
+  }): Promise<{ deploymentId: string; domainRecord: DomainRecord } | null> {
+    const slug =
+      params.domain
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") || "store";
+    const depId = ethers.keccak256(ethers.toUtf8Bytes(`ftdp:${slug}:${Date.now()}`));
+    const organizationId = `org-${slug}`;
+    const adminAddress = params.payoutWallet || solanaWallet || SOLANA_MAINNET_PROGRAMS.upgradeAuthority;
+    const clean = nodeUrl.replace(/\/+$/, "");
+
+    try {
+      const depRes = await fetch(`${clean}/api/v1/deployments`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: depId,
+          organizationId,
+          name: params.siteName,
+          adminAddress,
+          unionId: params.unionId,
+          flags: [
+            { bit: 0, name: "Analytics", description: "De-identified behavioral telemetry" },
+            { bit: 1, name: "News Data Union", description: "Consented engagement & curation" },
+            { bit: 2, name: "AI Training", description: "License anonymized signals to AI labs" },
+            { bit: 3, name: "Ad Personalization", description: "Panorama Protocol privacy-safe behavioral cohorts" },
+            { bit: 4, name: "Karma / Reputation", description: "Portable Web3 karma union" },
+          ],
+        }),
+      });
+      const depPayload = await depRes.json();
+      if (!depRes.ok) throw new Error(depPayload.error || "Could not register website");
+      const created = depPayload.data as Deployment;
+
+      const domRes = await fetch(`${clean}/api/v1/deployments/${encodeURIComponent(created.id)}/domains`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ domain: params.domain }),
+      });
+      const domPayload = await domRes.json();
+      if (!domRes.ok) throw new Error(domPayload.error || "Could not generate DNS verification record");
+      const rec = domPayload.data as DomainRecord;
+
+      setDeployments((prev) => [created, ...prev.filter((d) => d.id !== created.id)]);
+      setSelectedDepId(created.id);
+      setDomains([rec]);
+      setActiveDomain(rec);
+      setDomainInput(rec.domain);
+      notify(`Account created for ${params.siteName}! Now add the DNS TXT record in Step 2.`);
+      return { deploymentId: created.id, domainRecord: rec };
+    } catch (err) {
+      notify(String(err), true);
+      return null;
+    }
+  }
+
+  async function verifyDomainForDeployment(depId: string, targetDomain: string): Promise<DomainRecord | null> {
+    const clean = nodeUrl.replace(/\/+$/, "");
+    try {
+      const res = await fetch(
+        `${clean}/api/v1/deployments/${encodeURIComponent(depId)}/domains/verify`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ domain: targetDomain }),
+        }
+      );
+      const payload = await res.json();
+      if (!res.ok) {
+        notify(
+          "We didn't see the TXT record on DNS yet — wait 1–2 minutes after saving at your domain host and click Verify again.",
+          true
+        );
+        return null;
+      }
+      const rec = payload.data as DomainRecord;
+      setDomains((prev) => prev.map((d) => (d.domain === rec.domain ? rec : d)));
+      setActiveDomain(rec);
+      notify(`Verified ${rec.domain}! Your store is authorized to stream behavioral data.`);
+      return rec;
+    } catch (err) {
+      notify(String(err), true);
+      return null;
+    }
+  }
+
+  async function sendTestEventForDeployment(depId: string, payoutWallet: string): Promise<boolean> {
+    const clean = nodeUrl.replace(/\/+$/, "");
+    try {
+      const uidHash = ethers.keccak256(ethers.toUtf8Bytes(`store-test:${depId}:${Date.now()}`));
+      const res = await fetch(`${clean}/v1/records`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          meta: {
+            recordId: `ftdp-test-${Date.now()}`,
+            deploymentId: depId,
+            uidHash,
+            schemaVersion: "1.0.0",
+            timestamp: Math.floor(Date.now() / 1000),
+            source: "webSdk",
+          },
+          flags: "11",
+          anon: {
+            event: "product_category_view",
+            topic: "ecommerce-onboarding-test",
+            contributorSolanaWallet: payoutWallet || solanaWallet || SOLANA_MAINNET_PROGRAMS.upgradeAuthority,
+          },
+          pii: { hint: "encrypted-local-only" },
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Test event failed");
+      notify("Connection live! Test behavioral event committed safely with zero PII shared.");
+      return true;
+    } catch (err) {
+      notify(String(err), true);
+      return false;
     }
   }
 
@@ -864,6 +1003,14 @@ export default function App() {
 
             <button
               type="button"
+              className={`ftd-nav-link ${view === "onboard" ? "active" : ""}`}
+              onClick={openOnboard}
+            >
+              Get Started
+            </button>
+
+            <button
+              type="button"
               className={`ftd-nav-link ${view === "developers" ? "active" : ""}`}
               onClick={openDevelopers}
             >
@@ -989,7 +1136,7 @@ export default function App() {
               type="button"
               className="ftd-btn ftd-btn-primary ftd-btn-sm"
               style={{ flex: 1 }}
-              onClick={openDevelopers}
+              onClick={openOnboard}
             >
               Onboard Website
             </button>
@@ -1042,7 +1189,7 @@ export default function App() {
                     <button
                       type="button"
                       className="ftd-btn ftd-btn-primary"
-                      onClick={openDevelopers}
+                      onClick={openOnboard}
                     >
                       Onboard Your Website
                     </button>
@@ -1132,7 +1279,7 @@ export default function App() {
           </section>
 
           {/* SECTION 2B: INTERACTIVE PLAIN-ENGLISH PRIVACY FIREWALL SANDBOX */}
-          <LivePrivacyFirewallWidget onOpenDevelopers={openDevelopers} />
+          <LivePrivacyFirewallWidget onOpenDevelopers={openOnboard} />
 
           {/* SECTION 3: B2B WEBSITE ONBOARDING + PANORAMA PROTOCOL CTA BANNER */}
           <section id="onboard" className="ftd-section ftd-section-light">
@@ -1154,7 +1301,7 @@ export default function App() {
                   <button
                     type="button"
                     className="ftd-btn ftd-btn-primary"
-                    onClick={openDevelopers}
+                    onClick={openOnboard}
                   >
                     Onboard Your Website (DNS + Snippet)
                   </button>
@@ -1333,6 +1480,23 @@ export default function App() {
         </main>
       )}
 
+      {/* ==================== SIMPLE 3-STEP E-COMMERCE / WEBSITE ONBOARDING WIZARD ==================== */}
+      {view === "onboard" && (
+        <div onClick={() => learnMenuOpen && setLearnMenuOpen(false)}>
+          <OnboardWizard
+            nodeUrl={nodeUrl}
+            solanaWallet={solanaWallet}
+            onConnectWallet={connectSolanaWallet}
+            unions={unions}
+            onQuickOnboard={quickOnboardWebsite}
+            onVerifyDomain={verifyDomainForDeployment}
+            onSendTestEvent={sendTestEventForDeployment}
+            copyText={copyText}
+            onOpenDevelopers={openDevelopers}
+          />
+        </div>
+      )}
+
       {/* ==================== LEARN & ROADMAP PAGES ==================== */}
       {view === "learn" && (
         <div onClick={() => learnMenuOpen && setLearnMenuOpen(false)}>
@@ -1342,7 +1506,7 @@ export default function App() {
               setLearnTopic(t);
               window.scrollTo({ top: 0, behavior: "smooth" });
             }}
-            onOpenDevelopers={openDevelopers}
+            onOpenDevelopers={openOnboard}
           />
         </div>
       )}
