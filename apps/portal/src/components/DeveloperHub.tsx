@@ -185,7 +185,7 @@ const plans = solUnion.buildAdminShareUpdates("${SOLANA_MAINNET_PROGRAMS.upgrade
                 │ GraphQL /api/v0 (private internal net)  │ Solana Anchor RPC
                 ▼                                         ▼
 ┌─────────────────────────────────────────┐ ┌──────────────────────────────────────┐
-│ 3. SOURCE NETWORK defradb.rs v0.20.0    │ │ 4. SOLANA DEVNET DATA UNIONS (u128)  │
+│ 3. SOURCE NETWORK defradb.rs v0.20.0    │ │ 4. SOLANA MAINNET DATA UNIONS (u128) │
 │    (Apache-2.0 / MIT • Regolith + P2P)  │ │  • Admin Union (Anchor 0.30.1):      │
 │  • FtdpAnonRecord (P2P Merkle-CRDT)     │ │    ERFSmNHga5Dn56fVtqrrJ4bF4z9tk...  │
 │  • FtdpPiiVault (LOCAL ONLY — no P2P)   │ │  • SPL Transfer-Hook (Anchor 0.32.1):│
@@ -226,7 +226,7 @@ const plans = solUnion.buildAdminShareUpdates("${SOLANA_MAINNET_PROGRAMS.upgrade
               target="_blank"
               rel="noreferrer"
             >
-              Solscan Devnet
+              Solscan Mainnet
             </a>
           </div>
         </div>

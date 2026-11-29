@@ -108,7 +108,7 @@ const JOURNEY_STEPS = [
     mayaSees:
       "Even though 5,000 new players join the Gaming Data Union the next morning, Maya's $570.00 from CoachAI's license is untouched. She taps 'Claim Rewards' and receives her payout directly in her Phantom wallet in under 1 second.",
     underTheHood:
-      "FTDP's Solana MultiSplitter (checked u128 fixed-point RPS scaled by 1e18, live on Devnet) computes Maya's allotment in O(1) constant compute — zero loops over thousands of members, zero retroactive dilution for late joiners, and zero dust left behind.",
+      "FTDP's Solana MultiSplitter (checked u128 fixed-point RPS scaled by 1e18, live on Solana Mainnet-Beta) computes Maya's allotment in O(1) constant compute — zero loops over thousands of members, zero retroactive dilution for late joiners, and zero dust left behind.",
     ledger: {
       piiStatus: "Still 100% private & local-only",
       consentMask: "0b10100 (Active for future licenses)",
@@ -342,11 +342,11 @@ function UserJourneyWalkthrough({
         </button>
         <a
           className="ftd-btn ftd-btn-outline"
-          href="https://solscan.io/tx/65SMETZon4gB6aXBHb6BrqKzqAwQ24spaRuEHEdAn2HLHtE6uRSQTaiD5mVayJzRfG47jd3BJGunxTjbzqthsdnN?cluster=devnet"
+          href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl}
           target="_blank"
           rel="noreferrer"
         >
-          Inspect Live Solana E2E Payout Proof
+          Inspect Live Solana Mainnet Program
         </a>
       </div>
     </div>
@@ -620,7 +620,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers, onOpenOptIn
         {/* ==================== 2. DATA UNIONS & O(1) SPLITS ==================== */}
         {topic === "data-unions" && (
           <div>
-            <span className="ftd-badge solana">SOLANA DEVNET LIVE • DATA UNIONS</span>
+            <span className="ftd-badge solana">SOLANA MAINNET-BETA LIVE • DATA UNIONS</span>
             <h1 className="ftd-section-title" style={{ marginTop: "0.35em" }}>
               Data Unions: A Cooperative for Digital Signals
             </h1>
@@ -801,9 +801,9 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers, onOpenOptIn
               Protocol Roadmap &amp; Post-Mainnet Upgrades
             </h1>
             <p style={{ fontSize: "1.1rem", maxWidth: 840 }}>
-              An open, verifiable tracker of what is already live in production &amp; Solana Devnet
-              today, the final 3 gates to Solana Mainnet-Beta, and the decentralized upgrades planned
-              after Mainnet launch.
+              An open, verifiable tracker of what is live on Solana Mainnet-Beta &amp; production
+              today, upcoming external audit &amp; governance milestones, and the decentralized
+              network upgrades planned next.
             </p>
 
             {/* Visual SVG Roadmap Diagram */}

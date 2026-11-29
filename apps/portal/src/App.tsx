@@ -38,7 +38,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "How does a Data Union pay thousands of contributors without huge blockchain fees?",
-    a: "FTDP uses Constant-Time MultiSplitter programs on Solana (live on Devnet using checked u128 fixed-point precision). Each contributor claims their exact share in one O(1) transaction regardless of how many thousands of members are in the union, with zero retroactive dilution for early contributors.",
+    a: "FTDP uses Constant-Time MultiSplitter programs on Solana (live on Solana Mainnet-Beta using checked u128 fixed-point precision). Each contributor claims their exact share in one O(1) transaction regardless of how many thousands of members are in the union, with zero retroactive dilution for early contributors.",
   },
   {
     q: "Do I need to be a crypto developer to connect my website?",
