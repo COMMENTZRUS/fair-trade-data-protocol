@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       squads_multisig_authority:
-        description: "FTDF Squads v4 Multisig Pubkey (MANDATORY — receives program upgrade authority)"
+        description: "Upgrade Authority Pubkey (Squads v4 Multisig or single-signer wallet; deployer stays authority if matching deployer)"
         required: true
         type: string
       program:
@@ -68,7 +68,9 @@ jobs:
           RPC="${SOLANA_MAINNET_RPC_URL:-https://api.mainnet-beta.solana.com}"
           echo "SOLANA_RPC_RESOLVED=$RPC" >> "$GITHUB_ENV"
           solana config set --url "$RPC"
-          solana address
+          DEPLOYER_PUBKEY=$(solana address)
+          echo "DEPLOYER_PUBKEY=$DEPLOYER_PUBKEY" >> "$GITHUB_ENV"
+          echo "Deployer Mainnet address: $DEPLOYER_PUBKEY"
           BAL_SOL=$(solana balance | awk '{print $1}')
           echo "Deployer Mainnet balance: ${BAL_SOL} SOL"
           awk -v bal="$BAL_SOL" 'BEGIN { if (bal + 0 < 3.5) { print "Aborted: need at least 3.5 SOL on Mainnet-Beta to deploy safely"; exit 1 } }'
@@ -83,12 +85,17 @@ jobs:
           anchor build
           anchor deploy --provider.cluster "$SOLANA_RPC_RESOLVED"
           ADMIN_PID=$(solana address -k target/deploy/multi_splitter_solana-keypair.json)
-          solana program set-upgrade-authority "$ADMIN_PID" \
-            --new-upgrade-authority "${{ inputs.squads_multisig_authority }}" \
-            --skip-new-upgrade-authority-signer-check
+          TARGET_AUTH="${{ inputs.squads_multisig_authority }}"
+          if [ "$TARGET_AUTH" != "$DEPLOYER_PUBKEY" ]; then
+            solana program set-upgrade-authority "$ADMIN_PID" \
+              --new-upgrade-authority "$TARGET_AUTH" \
+              --skip-new-upgrade-authority-signer-check
+          else
+            echo "Keeping deployer ($DEPLOYER_PUBKEY) as single-signer upgrade authority for now."
+          fi
           echo "### FTDP Admin Union (Mainnet-Beta)" >> "$GITHUB_STEP_SUMMARY"
           echo "- Program ID: \`$ADMIN_PID\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Upgrade Authority (Squads v4): \`${{ inputs.squads_multisig_authority }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Upgrade Authority: \`$TARGET_AUTH\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Solscan: https://solscan.io/account/$ADMIN_PID" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build, Deploy & Transfer Authority — FTDP SPL Transfer-Hook Union (Mainnet-Beta)
@@ -101,10 +108,15 @@ jobs:
           anchor build
           anchor deploy --provider.cluster "$SOLANA_RPC_RESOLVED"
           SPL_PID=$(solana address -k target/deploy/multi_splitter_solana-keypair.json)
-          solana program set-upgrade-authority "$SPL_PID" \
-            --new-upgrade-authority "${{ inputs.squads_multisig_authority }}" \
-            --skip-new-upgrade-authority-signer-check
+          TARGET_AUTH="${{ inputs.squads_multisig_authority }}"
+          if [ "$TARGET_AUTH" != "$DEPLOYER_PUBKEY" ]; then
+            solana program set-upgrade-authority "$SPL_PID" \
+              --new-upgrade-authority "$TARGET_AUTH" \
+              --skip-new-upgrade-authority-signer-check
+          else
+            echo "Keeping deployer ($DEPLOYER_PUBKEY) as single-signer upgrade authority for now."
+          fi
           echo "### FTDP SPL Transfer-Hook Union (Mainnet-Beta)" >> "$GITHUB_STEP_SUMMARY"
           echo "- Program ID: \`$SPL_PID\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Upgrade Authority (Squads v4): \`${{ inputs.squads_multisig_authority }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Upgrade Authority: \`$TARGET_AUTH\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Solscan: https://solscan.io/account/$SPL_PID" >> "$GITHUB_STEP_SUMMARY"
