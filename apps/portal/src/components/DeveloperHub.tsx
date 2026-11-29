@@ -20,7 +20,7 @@ interface DeveloperHubProps {
   deployments: Deployment[];
   selectedDepId: string;
   setSelectedDepId: (id: string) => void;
-  onCreateDeployment: (siteName: string, orgName: string) => Promise<void>;
+  onCreateDeployment: (siteName: string, orgName: string, unionId: string) => Promise<void>;
   domains: DomainRecord[];
   activeDomain: DomainRecord | null;
   setActiveDomain: (d: DomainRecord | null) => void;
@@ -80,7 +80,8 @@ const API_ENDPOINTS = [
   { group: "Comment v1", method: "GET", path: "/api/v1/comments/thread?targetUri=...", desc: "Read threaded discussions, average ratings, and aggregate vote score" },
   { group: "Comment v1", method: "GET", path: "/api/v1/comments/karma/:uidHash", desc: "Query portable cross-app user karma across all participating deployments" },
   { group: "Data Unions", method: "GET / POST", path: "/api/v1/unions", desc: "List or register Solana / dual-chain MultiSplitter Data Unions" },
-  { group: "Data Unions", method: "POST", path: "/api/v1/unions/:id/meter", desc: "Compute deterministic contributor share weights (Solana modify_shares & EVM EIP-712)" },
+  { group: "Data Unions", method: "POST", path: "/api/v1/unions/:id/deployments", desc: "Enroll a verified website deployment into a target Data Union for metering" },
+  { group: "Data Unions", method: "POST", path: "/api/v1/unions/:id/meter", desc: "Compute deterministic publisher share weights (Solana modify_shares & EVM EIP-712)" },
   { group: "Compute-to-Data", method: "POST", path: "/v1/compute/jobs", desc: "Run privacy-preserving aggregate analytics over opted-in anon records without exporting raw rows" },
 ];
 
@@ -90,13 +91,14 @@ export function DeveloperHub(props: DeveloperHubProps) {
   const [devTab, setDevTab] = useState<DevTab>("onboarding");
   const [newSiteName, setNewSiteName] = useState("");
   const [newOrgName, setNewOrgName] = useState("");
+  const [targetUnionId, setTargetUnionId] = useState("ftdp-panorama-behavioral-ad-union");
   const [creatingDep, setCreatingDep] = useState(false);
 
   async function handleCreateDep(e: React.FormEvent) {
     e.preventDefault();
     setCreatingDep(true);
     try {
-      await props.onCreateDeployment(newSiteName, newOrgName);
+      await props.onCreateDeployment(newSiteName, newOrgName, targetUnionId);
       setNewSiteName("");
       setNewOrgName("");
     } finally {
@@ -288,7 +290,7 @@ const plans = solUnion.buildAdminShareUpdates("${SOLANA_MAINNET_PROGRAMS.upgrade
 
                 <div className="ftd-sub-box" style={{ marginBottom: "1em" }}>
                   <div style={{ fontSize: "0.78rem", color: "var(--ftd-text-light-muted)", marginBottom: "0.35em" }}>
-                    Active Deployment (or Create Your Own Below)
+                    Active Website Deployment (or Create &amp; Enroll Yours Below)
                   </div>
                   <select
                     className="ftd-input"
@@ -302,24 +304,41 @@ const plans = solUnion.buildAdminShareUpdates("${SOLANA_MAINNET_PROGRAMS.upgrade
                       </option>
                     ))}
                   </select>
-                  <form onSubmit={handleCreateDep} className="ftd-row">
-                    <input
-                      className="ftd-input"
-                      value={newSiteName}
-                      onChange={(e) => setNewSiteName(e.target.value)}
-                      placeholder="Your Site / App Name (e.g. PixelGuild.gg)"
-                      style={{ flex: 2, minWidth: 160 }}
-                    />
-                    <input
-                      className="ftd-input"
-                      value={newOrgName}
-                      onChange={(e) => setNewOrgName(e.target.value)}
-                      placeholder="Org slug (optional)"
-                      style={{ flex: 1, minWidth: 110 }}
-                    />
-                    <button type="submit" disabled={creatingDep} className="ftd-btn ftd-btn-primary ftd-btn-sm">
-                      {creatingDep ? "Creating..." : "+ Create Deployment"}
-                    </button>
+                  <form onSubmit={handleCreateDep}>
+                    <div className="ftd-row" style={{ marginBottom: "0.5em" }}>
+                      <input
+                        className="ftd-input"
+                        value={newSiteName}
+                        onChange={(e) => setNewSiteName(e.target.value)}
+                        placeholder="Your Website / Publisher Name (e.g. ApexSportsNews.com)"
+                        style={{ flex: 2, minWidth: 180 }}
+                      />
+                      <input
+                        className="ftd-input"
+                        value={newOrgName}
+                        onChange={(e) => setNewOrgName(e.target.value)}
+                        placeholder="Org slug (optional)"
+                        style={{ flex: 1, minWidth: 110 }}
+                      />
+                    </div>
+                    <div className="ftd-row">
+                      <select
+                        className="ftd-input"
+                        value={targetUnionId}
+                        onChange={(e) => setTargetUnionId(e.target.value)}
+                        style={{ flex: 1, minWidth: 200 }}
+                        aria-label="Target Data Union to stream into"
+                      >
+                        {props.unions.map((u) => (
+                          <option key={u.id} value={u.id}>
+                            Stream into: {u.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button type="submit" disabled={creatingDep} className="ftd-btn ftd-btn-primary ftd-btn-sm">
+                        {creatingDep ? "Creating..." : "+ Create & Enroll Site"}
+                      </button>
+                    </div>
                   </form>
                 </div>
 
@@ -619,7 +638,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`}<
                   <button
                     type="button"
                     className="ftd-btn ftd-btn-primary ftd-btn-sm"
-                    onClick={() => props.runUnionMetering(props.unions[0]?.id || "ftdp-admin-data-union-mainnet")}
+                    onClick={() => props.runUnionMetering(props.unions[0]?.id || "ftdp-panorama-behavioral-ad-union")}
                   >
                     Run Live Union Metering
                   </button>

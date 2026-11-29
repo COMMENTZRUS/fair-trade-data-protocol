@@ -100,8 +100,8 @@ export const DEMO_DEPLOYMENTS: Deployment[] = [
 
 export const DEMO_UNIONS: DataUnion[] = [
   {
-    id: "ftdp-admin-data-union-mainnet",
-    name: "FTDP Media & Social Data Union (Solana Mainnet-Beta — Admin MultiSplitter)",
+    id: "ftdp-panorama-behavioral-ad-union",
+    name: "Panorama Behavioral Ad Data Union (Solana Mainnet-Beta — Admin MultiSplitter)",
     chainMode: "solana",
     solana: {
       cluster: "mainnet-beta",

@@ -355,8 +355,30 @@ export function createFtdpServer(options: FtdpServerOptions) {
           createdAt: Math.floor(Date.now() / 1000),
         };
         store.state.deployments[dep.id] = dep;
+
+        // Optional B2B auto-enrollment: attach this website deployment directly to one or more Data Unions
+        const requestedUnions: string[] = [];
+        if (typeof body.unionId === "string" && body.unionId.trim()) {
+          requestedUnions.push(body.unionId.trim());
+        }
+        if (Array.isArray(body.unionIds)) {
+          for (const u of body.unionIds) {
+            if (typeof u === "string" && u.trim()) requestedUnions.push(u.trim());
+          }
+        }
+        const enrolledUnionIds: string[] = [];
+        for (const uid of requestedUnions) {
+          const union = store.state.unions[uid];
+          if (union) {
+            if (!union.deploymentIds.includes(dep.id)) {
+              union.deploymentIds.push(dep.id);
+            }
+            enrolledUnionIds.push(uid);
+          }
+        }
+
         store.persist();
-        return reply(201, { data: dep });
+        return reply(201, { data: dep, enrolledUnionIds });
       }
 
       // Deployment Flags
@@ -540,6 +562,23 @@ export function createFtdpServer(options: FtdpServerOptions) {
       }
 
       // Dual-Chain Data Union Metering -> produces EVM HolderAndShares[] AND Solana share updates
+      const unionEnrollMatch = pathname.match(/^\/api\/v1\/unions\/([^/]+)\/deployments$/);
+      if (unionEnrollMatch && method === "POST") {
+        if (!requireKey()) return reply(401, { error: "Unauthorized" });
+        const unionId = decodeURIComponent(unionEnrollMatch[1]);
+        const union = store.state.unions[unionId];
+        if (!union) return reply(404, { error: "Union not found" });
+        const body = parseBody() as { deploymentId?: string };
+        if (typeof body.deploymentId !== "string" || !store.state.deployments[body.deploymentId]) {
+          return reply(400, { error: "Valid existing deploymentId is required" });
+        }
+        if (!union.deploymentIds.includes(body.deploymentId)) {
+          union.deploymentIds.push(body.deploymentId);
+          store.persist();
+        }
+        return reply(200, { data: union });
+      }
+
       const meterMatch = pathname.match(/^\/api\/v1\/unions\/([^/]+)\/meter$/);
       if (meterMatch && method === "POST") {
         const unionId = decodeURIComponent(meterMatch[1]);

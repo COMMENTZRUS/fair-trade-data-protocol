@@ -78,3 +78,41 @@ test("Dynamic CORS allows static origins and HTTPS DNS-verified third-party doma
   });
   assert.equal(r6.headers.get("access-control-allow-origin"), "https://fairtradedata.xyz");
 });
+
+test("B2B deployment creation auto-enrolls website into target Solana Data Union for metering", async () => {
+  const store = new FtdpStore();
+  store.state.unions["ftdp-panorama-behavioral-ad-union"] = {
+    id: "ftdp-panorama-behavioral-ad-union",
+    name: "Panorama Behavioral Ad Data Union (Solana Mainnet-Beta)",
+    chainMode: "solana",
+    solana: {
+      cluster: "mainnet-beta",
+      programId: "4oo3DPXPuCiAYEdwatSFi498G1o2ZBCe1uqJmCSBuGSz",
+      splitterPda: "4oo3DPXPuCiAYEdwatSFi498G1o2ZBCe1uqJmCSBuGSz",
+      variant: "admin",
+    },
+    kind: "ADMIN_CONTROLLED",
+    deploymentIds: [],
+    createdAt: Math.floor(Date.now() / 1000),
+  };
+
+  const server = createFtdpServer({ store });
+  const newDepId = "0x" + "cd".repeat(32);
+
+  const createRes = await server.fetchImpl("http://ftdp.local/api/v1/deployments", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: newDepId,
+      organizationId: "org-apexsports",
+      name: "ApexSportsNews.com",
+      adminAddress: "8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui",
+      unionId: "ftdp-panorama-behavioral-ad-union",
+      flags: [{ bit: 3, name: "Ad Personalization", description: "Behavioral ad cohorts" }],
+    }),
+  });
+  assert.equal(createRes.status, 201);
+  const created = (await createRes.json()) as { enrolledUnionIds: string[] };
+  assert.deepEqual(created.enrolledUnionIds, ["ftdp-panorama-behavioral-ad-union"]);
+  assert.ok(store.state.unions["ftdp-panorama-behavioral-ad-union"].deploymentIds.includes(newDepId));
+});

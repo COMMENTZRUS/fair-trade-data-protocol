@@ -177,7 +177,7 @@ export function DataUnionCoopDiagram() {
 
       {/* Top Row: Data Producers (Apps & Websites) */}
       <text x="16" y="22" fill="#124E73" fontFamily="Source Sans 3, sans-serif" fontSize="12" fontWeight="600" letterSpacing="1">
-        1. CONSENTED DATA PRODUCERS (WEBSITES, APPS &amp; MOBILE NODES)
+        1. CONSENTED DATA PRODUCERS (WEBSITES, PUBLISHERS &amp; APPS)
       </text>
       {[
         { x: 16, title: "Client Websites", sub: "DNS TXT + <head> snippet" },

@@ -296,14 +296,23 @@ function DataEconomicsCalculator({ onOpenDataUnions }: { onOpenDataUnions: () =>
     <section className="ftd-section ftd-section-light">
       <div className="ftd-container">
         <Reveal>
-          <span className="ftd-badge">TRANSPARENT ECONOMICS</span>
+          <span className="ftd-badge">TRANSPARENT B2B AD-DATA ECONOMICS</span>
           <h2 className="ftd-section-title" style={{ marginTop: "0.35em", marginBottom: "0.35em" }}>
-            Where Does Data Licensing Value Actually Go?
+            Where Does Behavioral Ad-Data Spend Actually Go?
           </h2>
-          <p style={{ maxWidth: 760 }}>
-            Today&apos;s data brokers quietly take 35%–50% while paying everyday contributors{" "}
-            <strong>$0</strong>. Slide the monthly dataset value below to compare legacy brokers
-            against an open Fair Trade Data Union on Solana.
+          <p style={{ maxWidth: 780 }}>
+            Legacy ad-tech data brokers quietly extract 35%–50% in middleman markups while exposing
+            raw user PII. Slide the monthly campaign budget below to compare legacy brokers against
+            an open Fair Trade Data Union powering privacy-safe targeting on{" "}
+            <a
+              href="https://panoramaprotocol.com"
+              target="_blank"
+              rel="noreferrer"
+              style={{ color: "var(--ftd-accent)", fontWeight: 600 }}
+            >
+              Panorama Protocol
+            </a>
+            .
           </p>
 
           <div className="ftd-row ftd-between" style={{ margin: "1.2em 0" }}>
@@ -313,19 +322,19 @@ function DataEconomicsCalculator({ onOpenDataUnions }: { onOpenDataUnions: () =>
                 className={`ftd-btn ftd-btn-sm ${role === "publisher" ? "ftd-btn-primary" : "ftd-btn-outline"}`}
                 onClick={() => setRole("publisher")}
               >
-                I&apos;m a Publisher / Community
+                I&apos;m a Website / Publisher
               </button>
               <button
                 type="button"
                 className={`ftd-btn ftd-btn-sm ${role === "buyer" ? "ftd-btn-primary" : "ftd-btn-outline"}`}
                 onClick={() => setRole("buyer")}
               >
-                I&apos;m an AI Lab / Data Buyer
+                I&apos;m an Advertiser (Panorama)
               </button>
             </div>
             <div className="ftd-row" style={{ flex: 1, maxWidth: 420 }}>
               <span style={{ fontSize: "0.88rem", whiteSpace: "nowrap" }}>
-                Monthly Dataset Budget: <strong className="mono">${monthlyValue.toLocaleString()}/mo</strong>
+                Monthly Campaign Spend: <strong className="mono">${monthlyValue.toLocaleString()}/mo</strong>
               </span>
               <input
                 type="range"
@@ -342,37 +351,37 @@ function DataEconomicsCalculator({ onOpenDataUnions }: { onOpenDataUnions: () =>
           <div className="ftd-grid-2">
             <div className="ftd-card-box">
               <span className="ftd-badge" style={{ background: "rgba(185, 28, 28, 0.1)", color: "#991b1b" }}>
-                Legacy Data Brokers &amp; Scrapers
+                Legacy Ad-Tech Data Brokers
               </span>
               <div className="ftd-econ-metric" style={{ color: "#7f1d1d" }}>
-                ~55% <span style={{ fontSize: "0.48em", fontFamily: "var(--ftd-font-body)" }}>reaches originators</span>
+                ~55% <span style={{ fontSize: "0.48em", fontFamily: "var(--ftd-font-body)" }}>reaches publisher sites</span>
               </div>
               <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)" }}>
                 {role === "publisher"
-                  ? `Brokers & intermediaries extract ~$${web2BrokerCut.toLocaleString()}/mo; individual opted-in users receive $${web2UserShare}.`
-                  : `You pay ~$${web2BrokerCut.toLocaleString()}/mo in opaque broker markups with zero cryptographic proof of user consent.`}
+                  ? `Ad-tech brokers & intermediaries extract ~$${web2BrokerCut.toLocaleString()}/mo from your site's behavioral audience stream (netting you ~$${web2PublisherKeep.toLocaleString()}/mo with $${web2UserShare} in verifiable consent proofs).`
+                  : `You lose ~$${web2BrokerCut.toLocaleString()}/mo to opaque broker markups and decaying third-party cookies with zero cryptographic proof of consent.`}
               </p>
               <div className="ftd-sub-box" style={{ fontSize: "0.84rem" }}>
                 • Payout timing: Net-60 to Net-90 invoices + disputes<br />
                 • Consent provenance: Unverifiable &ldquo;trust me&rdquo; PDFs<br />
-                • PII liability: Raw personal data frequently commingled
+                • PII liability: Raw emails &amp; identities frequently commingled
               </div>
             </div>
 
             <div className="ftd-card-box" style={{ borderColor: "var(--ftd-accent)", borderWidth: 2 }}>
               <span className="ftd-badge live">Fair Trade Data Union (Solana O(1) Split)</span>
               <div className="ftd-econ-metric" style={{ color: "var(--ftd-heading-light)" }}>
-                95% <span style={{ fontSize: "0.48em", fontFamily: "var(--ftd-font-body)" }}>direct to contributors &amp; apps</span>
+                95% <span style={{ fontSize: "0.48em", fontFamily: "var(--ftd-font-body)" }}>direct to streaming websites</span>
               </div>
               <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)" }}>
                 {role === "publisher"
-                  ? `$${ftdCommunityShare.toLocaleString()}/mo flows directly to your app & contributors (+$${recoveredValue.toLocaleString()}/mo recovered), with $${ftdTreasuryCut.toLocaleString()}/mo (5%) funding open-source FTDF public goods.`
-                  : `$${ftdCommunityShare.toLocaleString()}/mo goes straight to verified opted-in contributors & publishers with cryptographic Merkle consent proofs and zero PII exposure.`}
+                  ? `$${ftdCommunityShare.toLocaleString()}/mo flows directly to participating websites (+$${recoveredValue.toLocaleString()}/mo recovered vs. brokers), with $${ftdTreasuryCut.toLocaleString()}/mo (5%) funding open-source FTDF public goods.`
+                  : `$${ftdCommunityShare.toLocaleString()}/mo pays verified publisher Data Unions directly on Solana while Panorama Protocol targets behavioral cohorts with zero PII exposure.`}
               </p>
               <div className="ftd-sub-box" style={{ fontSize: "0.84rem" }}>
                 • Payout timing: Real-time on-chain O(1) claim anytime<br />
                 • Consent provenance: Verifiable Merkle proof + Zanzibar ACP<br />
-                • PII liability: Zero PII in buyer streams (strictly segregated)
+                • PII liability: Zero PII in advertiser streams (strictly segregated)
               </div>
             </div>
           </div>
@@ -394,7 +403,6 @@ export default function App() {
   const [learnMenuOpen, setLearnMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [openFaqs, setOpenFaqs] = useState<Record<number, boolean>>({});
-  const [optInModal, setOptInModal] = useState<null | "optin" | "refer">(null);
   const [statusMsg, setStatusMsg] = useState<{ text: string; isError?: boolean } | null>(null);
 
   // Live node & Solana state
@@ -405,10 +413,6 @@ export default function App() {
   const [solanaJwt, setSolanaJwt] = useState("");
   const [deployments, setDeployments] = useState<Deployment[]>(DEMO_DEPLOYMENTS);
   const [unions, setUnions] = useState<DataUnion[]>(DEMO_UNIONS);
-
-  // Mobile node modal state
-  const [optInAddress, setOptInAddress] = useState("");
-  const [referralCode, setReferralCode] = useState("");
 
   // Developer Hub & Website Onboarding state
   const [selectedDepId, setSelectedDepId] = useState<string>(DEMO_DEPLOYMENTS[0].id);
@@ -544,7 +548,6 @@ export default function App() {
       const res = await sol.connect();
       const pubkey = res.publicKey.toString();
       setSolanaWallet(pubkey);
-      setOptInAddress(pubkey);
 
       // Perform cryptographic Ed25519 sign-in against live ftdp-node if available
       if (nodeOnline && sol.signMessage) {
@@ -592,19 +595,7 @@ export default function App() {
     }
   }
 
-  function submitOptIn(e: React.FormEvent) {
-    e.preventDefault();
-    const id = (optInAddress || solanaWallet).trim();
-    if (!id) {
-      notify("Enter your Solana wallet address or email to opt in.", true);
-      return;
-    }
-    const code = "FTD-" + ethers.keccak256(ethers.toUtf8Bytes(id)).slice(2, 10).toUpperCase();
-    setReferralCode(code);
-    notify(`Opt-in confirmed! Your referral code is ${code}.`);
-  }
-
-  async function createSelfServiceDeployment(siteName: string, orgName: string) {
+  async function createSelfServiceDeployment(siteName: string, orgName: string, unionId: string) {
     const trimmedName = siteName.trim();
     if (!trimmedName) {
       notify("Enter a name for your website or app.", true);
@@ -613,7 +604,7 @@ export default function App() {
     const slug = (orgName.trim() || trimmedName)
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "") || "community-app";
+      .replace(/^-|-$/g, "") || "publisher-site";
     const depId = ethers.keccak256(ethers.toUtf8Bytes(`ftdp:${slug}:${Date.now()}`));
     const organizationId = `org-${slug}`;
     const adminAddress = solanaWallet || SOLANA_MAINNET_PROGRAMS.upgradeAuthority;
@@ -627,11 +618,12 @@ export default function App() {
           organizationId,
           name: trimmedName,
           adminAddress,
+          unionId,
           flags: [
-            { bit: 0, name: "Analytics", description: "De-identified app telemetry" },
+            { bit: 0, name: "Analytics", description: "De-identified behavioral telemetry" },
             { bit: 1, name: "News Data Union", description: "Consented engagement & curation" },
             { bit: 2, name: "AI Training", description: "License anonymized signals to AI labs" },
-            { bit: 3, name: "Ad Personalization", description: "Fair Trade Data Ad Network preferences" },
+            { bit: 3, name: "Ad Personalization", description: "Panorama Protocol privacy-safe behavioral cohorts" },
             { bit: 4, name: "Karma / Reputation", description: "Portable Web3 karma union" },
           ],
         }),
@@ -639,11 +631,25 @@ export default function App() {
       const payload = await res.json();
       if (!res.ok) throw new Error(payload.error || "Failed to create deployment");
       const created = payload.data as Deployment;
+      const enrolled = Array.isArray(payload.enrolledUnionIds) ? (payload.enrolledUnionIds as string[]) : [];
       setDeployments((prev) => [created, ...prev.filter((d) => d.id !== created.id)]);
+      if (enrolled.length > 0) {
+        setUnions((prev) =>
+          prev.map((u) =>
+            enrolled.includes(u.id) && !u.deploymentIds.includes(created.id)
+              ? { ...u, deploymentIds: [...u.deploymentIds, created.id] }
+              : u
+          )
+        );
+      }
       setSelectedDepId(created.id);
       setDomains([]);
       setActiveDomain(null);
-      notify(`Created your isolated FTDP deployment "${created.name}" (${created.id.slice(0, 10)}...)!`);
+      notify(
+        enrolled.length > 0
+          ? `Created "${created.name}" & enrolled in ${enrolled[0]}! Next: verify your domain DNS TXT.`
+          : `Created your isolated FTDP deployment "${created.name}" (${created.id.slice(0, 10)}...)!`
+      );
     } catch (err) {
       notify(String(err), true);
     }
@@ -983,12 +989,9 @@ export default function App() {
               type="button"
               className="ftd-btn ftd-btn-primary ftd-btn-sm"
               style={{ flex: 1 }}
-              onClick={() => {
-                setMobileMenuOpen(false);
-                setOptInModal("optin");
-              }}
+              onClick={openDevelopers}
             >
-              Join Community
+              Onboard Website
             </button>
             <button
               type="button"
@@ -1039,16 +1042,16 @@ export default function App() {
                     <button
                       type="button"
                       className="ftd-btn ftd-btn-primary"
-                      onClick={() => setOptInModal("optin")}
+                      onClick={openDevelopers}
                     >
-                      Join the FTD Community
+                      Onboard Your Website
                     </button>
                     <button
                       type="button"
                       className="ftd-btn ftd-btn-outline"
-                      onClick={openDevelopers}
+                      onClick={() => openLearn("user-journey")}
                     >
-                      For Developers
+                      B2B User Journey
                     </button>
                     <button
                       type="button"
@@ -1131,28 +1134,45 @@ export default function App() {
           {/* SECTION 2B: INTERACTIVE PLAIN-ENGLISH PRIVACY FIREWALL SANDBOX */}
           <LivePrivacyFirewallWidget onOpenDevelopers={openDevelopers} />
 
-          {/* SECTION 3: MOBILE NODE CTA BANNER (Exact fairtradedata.org Light #FFFCF5) */}
-          <section id="community" className="ftd-section ftd-section-light">
+          {/* SECTION 3: B2B WEBSITE ONBOARDING + PANORAMA PROTOCOL CTA BANNER */}
+          <section id="onboard" className="ftd-section ftd-section-light">
             <div className="ftd-container ftd-cta-section">
               <Reveal>
+                <span className="ftd-badge live" style={{ marginBottom: "0.75em" }}>
+                  5-MINUTE B2B PUBLISHER ONBOARDING
+                </span>
                 <h1 className="ftd-cta-title">
-                  Opt In to the FTD Mobile Node Program to Fight Spam and Prevent Data Abuse
+                  Stream Your Website&apos;s Behavioral Data to Privacy-Safe Panorama Protocol Ad Unions
                 </h1>
+                <p style={{ maxWidth: 720, margin: "0 auto 1.4em", color: "var(--ftd-text-light-muted)", fontSize: "1.05rem" }}>
+                  Create your deployment, verify one DNS TXT record, and paste one{" "}
+                  <code>&lt;head&gt;</code> tag. Passwords and personal PII stay locked out while
+                  your site earns transparent Solana Mainnet-Beta revenue from privacy-preserving
+                  behavioral targeting.
+                </p>
                 <div className="ftd-btn-group centered">
                   <button
                     type="button"
                     className="ftd-btn ftd-btn-primary"
-                    onClick={() => setOptInModal("optin")}
+                    onClick={openDevelopers}
                   >
-                    Opt-In
+                    Onboard Your Website (DNS + Snippet)
                   </button>
                   <button
                     type="button"
                     className="ftd-btn ftd-btn-outline"
-                    onClick={() => setOptInModal("refer")}
+                    onClick={() => openLearn("user-journey")}
                   >
-                    Refer a Friend
+                    See the B2B User Journey
                   </button>
+                  <a
+                    className="ftd-btn ftd-btn-outline"
+                    href="https://panoramaprotocol.com"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Panorama Protocol Ads →
+                  </a>
                 </div>
               </Reveal>
             </div>
@@ -1323,7 +1343,6 @@ export default function App() {
               window.scrollTo({ top: 0, behavior: "smooth" });
             }}
             onOpenDevelopers={openDevelopers}
-            onOpenOptIn={() => setOptInModal("optin")}
           />
         </div>
       )}
@@ -1383,8 +1402,8 @@ export default function App() {
               <button type="button" className="ftd-footer-link" onClick={() => openLearn("roadmap")}>
                 I roadmap
               </button>
-              <button type="button" className="ftd-footer-link" onClick={() => jumpToSection("community")}>
-                I community
+              <button type="button" className="ftd-footer-link" onClick={() => openLearn("user-journey")}>
+                I b2b user journey
               </button>
               <button type="button" className="ftd-footer-link" onClick={openDevelopers}>
                 I developer docs &amp; api
@@ -1422,63 +1441,6 @@ export default function App() {
           </div>
         </div>
       </footer>
-
-      {/* ==================== MOBILE NODE OPT-IN / REFERRAL MODAL ==================== */}
-      {optInModal && (
-        <div className="ftd-modal-backdrop" onClick={() => setOptInModal(null)}>
-          <div className="ftd-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="ftd-row ftd-between" style={{ marginBottom: "0.8em" }}>
-              <h3 style={{ margin: 0 }}>
-                {optInModal === "refer"
-                  ? "Refer a Friend to FTD Mobile Nodes"
-                  : "Opt In to the FTD Mobile Node Program"}
-              </h3>
-              <button
-                type="button"
-                className="ftd-btn ftd-btn-outline ftd-btn-sm"
-                onClick={() => setOptInModal(null)}
-              >
-                Close
-              </button>
-            </div>
-            <p style={{ fontSize: "0.92rem", color: "var(--ftd-text-light-muted)" }}>
-              Connect your Solana wallet or enter an address/email to join the FTD Mobile Node
-              network and generate your shareable referral link.
-            </p>
-            <form onSubmit={submitOptIn}>
-              <div className="ftd-row" style={{ marginBottom: "0.9em" }}>
-                <input
-                  className="ftd-input"
-                  value={optInAddress}
-                  onChange={(e) => setOptInAddress(e.target.value)}
-                  placeholder={solanaWallet || "Solana Wallet Address or Email"}
-                  style={{ flex: 1, minWidth: 220 }}
-                />
-                <button type="submit" className="ftd-btn ftd-btn-primary ftd-btn-sm">
-                  {optInModal === "refer" ? "Generate Referral" : "Confirm Opt-In"}
-                </button>
-              </div>
-            </form>
-            {referralCode && (
-              <div className="ftd-sub-box">
-                <div style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)" }}>
-                  Your FTD Referral Link
-                </div>
-                <div className="mono" style={{ fontSize: "0.84rem", margin: "0.3em 0 0.6em" }}>
-                  https://fairtradedata.xyz/?ref={referralCode}
-                </div>
-                <button
-                  type="button"
-                  className="ftd-btn ftd-btn-outline ftd-btn-sm"
-                  onClick={() => copyText("referral link", `https://fairtradedata.xyz/?ref=${referralCode}`)}
-                >
-                  Copy Referral Link
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
 
       {/* ==================== TOAST NOTIFICATION ==================== */}
       {statusMsg && (

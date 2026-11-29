@@ -19,7 +19,6 @@ interface LearnProps {
   topic: LearnTopic;
   onSelectTopic: (t: LearnTopic) => void;
   onOpenDevelopers: () => void;
-  onOpenOptIn: () => void;
 }
 
 const LEARN_TABS: Array<{ id: LearnTopic; label: string }> = [
@@ -139,10 +138,8 @@ const JOURNEY_STEPS = [
 /** Interactive 6-Step B2B Example User Journey Component */
 function UserJourneyWalkthrough({
   onOpenDevelopers,
-  onOpenOptIn,
 }: {
   onOpenDevelopers: () => void;
-  onOpenOptIn: () => void;
 }) {
   const [stepIdx, setStepIdx] = useState(0);
   const current = JOURNEY_STEPS[stepIdx];
@@ -372,69 +369,66 @@ function UserJourneyWalkthrough({
         >
           Inspect Live Solana Mainnet Program
         </a>
-        <button type="button" className="ftd-btn ftd-btn-outline" onClick={onOpenOptIn}>
-          Join as an FTD Data Producer
-        </button>
       </div>
     </div>
   );
 }
 
-/** Interactive O(1) Constant-Time MultiSplitter Simulator (in layman's terms!) */
+/** Interactive O(1) Constant-Time MultiSplitter Simulator (B2B Publisher Data Union) */
 function MultiSplitterSimulator() {
   const [poolRevenue, setPoolRevenue] = useState(0);
-  const [aliceShares, setAliceShares] = useState(500);
-  const [bobShares, setBobShares] = useState(300);
-  const [carolJoined, setCarolJoined] = useState(false);
-  const [aliceAccrued, setAliceAccrued] = useState(0);
-  const [bobAccrued, setBobAccrued] = useState(0);
-  const [carolAccrued, setCarolAccrued] = useState(0);
+  const [apexShares, setApexShares] = useState(500);
+  const [techShares, setTechShares] = useState(300);
+  const [travelJoined, setTravelJoined] = useState(false);
+  const [apexAccrued, setApexAccrued] = useState(0);
+  const [techAccrued, setTechAccrued] = useState(0);
+  const [travelAccrued, setTravelAccrued] = useState(0);
   const [ftdfTreasury, setFtdfTreasury] = useState(0);
   const [claimedTotal, setClaimedTotal] = useState(0);
   const [log, setLog] = useState<string[]>([
-    "Pool initialized with Alice (500 shares), Bob (300 shares), and 5% FTDF public-goods treasury.",
+    "Data Union initialized with ApexSportsNews.com (500 shares), TechPulseDaily.io (300 shares), and 5% FTDF public-goods treasury.",
   ]);
 
   function dropPayment(amount: number) {
     const treasuryCut = amount * 0.05;
     const distributable = amount - treasuryCut;
-    const totalShares = aliceShares + bobShares + (carolJoined ? 200 : 0);
+    const totalShares = apexShares + techShares + (travelJoined ? 200 : 0);
     if (totalShares <= 0) return;
-    const aGain = (distributable * aliceShares) / totalShares;
-    const bGain = (distributable * bobShares) / totalShares;
-    const cGain = carolJoined ? (distributable * 200) / totalShares : 0;
+    const aGain = (distributable * apexShares) / totalShares;
+    const bGain = (distributable * techShares) / totalShares;
+    const cGain = travelJoined ? (distributable * 200) / totalShares : 0;
 
     setPoolRevenue((v) => v + amount);
     setFtdfTreasury((v) => v + treasuryCut);
-    setAliceAccrued((v) => v + aGain);
-    setBobAccrued((v) => v + bGain);
-    setCarolAccrued((v) => v + cGain);
+    setApexAccrued((v) => v + aGain);
+    setTechAccrued((v) => v + bGain);
+    setTravelAccrued((v) => v + cGain);
     setLog((prev) => [
-      `Buyer licensed dataset for $${amount.toLocaleString()} USDC -> Alice +$${aGain.toFixed(2)}, Bob +$${bGain.toFixed(2)}${
-        carolJoined ? `, Carol +$${cGain.toFixed(2)}` : ""
+      `Panorama Protocol advertiser settled $${amount.toLocaleString()} USDC -> ApexSportsNews +$${aGain.toFixed(2)}, TechPulseDaily +$${bGain.toFixed(2)}${
+        travelJoined ? `, TravelScout +$${cGain.toFixed(2)}` : ""
       }, FTDF +$${treasuryCut.toFixed(2)}.`,
       ...prev.slice(0, 4),
     ]);
   }
 
-  function joinCarol() {
-    if (carolJoined) return;
-    setCarolJoined(true);
+  function joinTravel() {
+    if (travelJoined) return;
+    setTravelJoined(true);
     setLog((prev) => [
-      "Carol joined with 200 shares! Zero retroactive dilution: Alice & Bob keep 100% of past revenue; Carol earns on all future licenses.",
+      "TravelScout.co enrolled with 200 shares! Zero retroactive dilution: ApexSportsNews & TechPulseDaily keep 100% of past campaign revenue; TravelScout earns on all future Panorama campaigns.",
       ...prev.slice(0, 4),
     ]);
   }
 
   function claimAll() {
-    const payout = aliceAccrued + bobAccrued + carolAccrued;
+    const payout = apexAccrued + techAccrued + travelAccrued;
     if (payout <= 0) return;
     setClaimedTotal((v) => v + payout);
-    setAliceAccrued(0);
-    setBobAccrued(0);
-    setCarolAccrued(0);
+    setApexAccrued(0);
+    setTechAccrued(0);
+    setTravelAccrued(0);
     setLog((prev) => [
-      `Claimed $${payout.toFixed(2)} USDC in O(1) constant compute — zero loops over shareholders.`,
+      `Publishers claimed $${payout.toFixed(2)} USDC in O(1) constant compute — zero loops over union websites.`,
       ...prev.slice(0, 4),
     ]);
   }
@@ -443,27 +437,27 @@ function MultiSplitterSimulator() {
     <div className="ftd-card-box" style={{ marginTop: "1.5em" }}>
       <div className="ftd-row ftd-between" style={{ marginBottom: "0.75em" }}>
         <div>
-          <span className="ftd-badge solana">Interactive O(1) MultiSplitter Simulator</span>
-          <h3 style={{ margin: "0.4em 0 0.2em" }}>Try a Data Union Payout Right Here</h3>
+          <span className="ftd-badge solana">Interactive B2B O(1) MultiSplitter Simulator</span>
+          <h3 style={{ margin: "0.4em 0 0.2em" }}>Simulate a Panorama Ad Campaign Split</h3>
           <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)", marginBottom: 0 }}>
-            Drop a buyer payment, add a late joiner (Carol), and verify that past contributors are
-            never diluted.
+            Drop a Panorama Protocol advertiser payment, onboard a new website (TravelScout.co), and
+            verify that existing publisher websites are never diluted.
           </p>
         </div>
         <div className="ftd-row">
-          <button type="button" className="ftd-btn ftd-btn-primary ftd-btn-sm" onClick={() => dropPayment(10000)}>
-            + Drop $10,000 License
+          <button type="button" className="ftd-btn ftd-btn-primary ftd-btn-sm" onClick={() => dropPayment(25000)}>
+            + Drop $25,000 Ad Spend
           </button>
           <button
             type="button"
             className="ftd-btn ftd-btn-outline ftd-btn-sm"
-            disabled={carolJoined}
-            onClick={joinCarol}
+            disabled={travelJoined}
+            onClick={joinTravel}
           >
-            {carolJoined ? "Carol Joined (200 shares)" : "+ Add Late Joiner (Carol)"}
+            {travelJoined ? "TravelScout.co Enrolled (200 shares)" : "+ Onboard New Site (TravelScout.co)"}
           </button>
           <button type="button" className="ftd-btn ftd-btn-outline ftd-btn-sm" onClick={claimAll}>
-            Claim All Payouts
+            Claim Publisher Payouts
           </button>
         </div>
       </div>
@@ -471,48 +465,48 @@ function MultiSplitterSimulator() {
       <div className="ftd-grid-2" style={{ marginTop: "1em" }}>
         <div className="ftd-sub-box">
           <div className="ftd-row ftd-between" style={{ marginBottom: "0.6em" }}>
-            <strong>Alice (Website Contributor)</strong>
+            <strong>ApexSportsNews.com (Publisher)</strong>
             <span className="mono" style={{ color: "var(--ftd-heading-light)", fontWeight: 600 }}>
-              Claimable: ${aliceAccrued.toFixed(2)}
+              Claimable: ${apexAccrued.toFixed(2)}
             </span>
           </div>
           <label className="ftd-row" style={{ fontSize: "0.85rem" }}>
-            <span>Shares: {aliceShares}</span>
+            <span>Shares: {apexShares}</span>
             <input
               type="range"
               min={100}
               max={1000}
               step={50}
-              value={aliceShares}
-              onChange={(e) => setAliceShares(Number(e.target.value))}
+              value={apexShares}
+              onChange={(e) => setApexShares(Number(e.target.value))}
               style={{ flex: 1 }}
             />
           </label>
 
           <div className="ftd-row ftd-between" style={{ margin: "0.9em 0 0.6em" }}>
-            <strong>Bob (Mobile Node / Reader)</strong>
+            <strong>TechPulseDaily.io (Publisher)</strong>
             <span className="mono" style={{ color: "var(--ftd-heading-light)", fontWeight: 600 }}>
-              Claimable: ${bobAccrued.toFixed(2)}
+              Claimable: ${techAccrued.toFixed(2)}
             </span>
           </div>
           <label className="ftd-row" style={{ fontSize: "0.85rem" }}>
-            <span>Shares: {bobShares}</span>
+            <span>Shares: {techShares}</span>
             <input
               type="range"
               min={100}
               max={1000}
               step={50}
-              value={bobShares}
-              onChange={(e) => setBobShares(Number(e.target.value))}
+              value={techShares}
+              onChange={(e) => setTechShares(Number(e.target.value))}
               style={{ flex: 1 }}
             />
           </label>
 
-          {carolJoined && (
+          {travelJoined && (
             <div className="ftd-row ftd-between" style={{ marginTop: "0.9em", paddingTop: "0.6em", borderTop: "1px solid var(--ftd-border-light)" }}>
-              <strong>Carol (Late Joiner • 200 shares)</strong>
+              <strong>TravelScout.co (Newly Onboarded • 200 shares)</strong>
               <span className="mono" style={{ color: "#166534", fontWeight: 600 }}>
-                Claimable: ${carolAccrued.toFixed(2)}
+                Claimable: ${travelAccrued.toFixed(2)}
               </span>
             </div>
           )}
@@ -520,7 +514,7 @@ function MultiSplitterSimulator() {
 
         <div className="ftd-sub-box">
           <div className="ftd-row ftd-between" style={{ marginBottom: "0.4em", fontSize: "0.9rem" }}>
-            <span>Total Licensed Volume</span>
+            <span>Total Panorama Campaign Volume</span>
             <strong className="mono">${poolRevenue.toLocaleString()} USDC</strong>
           </div>
           <div className="ftd-row ftd-between" style={{ marginBottom: "0.4em", fontSize: "0.9rem" }}>
@@ -528,7 +522,7 @@ function MultiSplitterSimulator() {
             <strong className="mono">${ftdfTreasury.toFixed(2)} USDC</strong>
           </div>
           <div className="ftd-row ftd-between" style={{ marginBottom: "0.8em", fontSize: "0.9rem" }}>
-            <span>Total Claimed by Contributors</span>
+            <span>Total Claimed by Publishers</span>
             <strong className="mono" style={{ color: "#166534" }}>${claimedTotal.toFixed(2)} USDC</strong>
           </div>
           <div style={{ fontSize: "0.78rem", color: "var(--ftd-text-light-muted)" }}>
@@ -545,7 +539,7 @@ function MultiSplitterSimulator() {
   );
 }
 
-export function LearnPages({ topic, onSelectTopic, onOpenDevelopers, onOpenOptIn }: LearnProps) {
+export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProps) {
   return (
     <main className="ftd-section ftd-section-light ftd-portal-panel">
       <div className="ftd-container">
@@ -567,7 +561,6 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers, onOpenOptIn
         {topic === "user-journey" && (
           <UserJourneyWalkthrough
             onOpenDevelopers={onOpenDevelopers}
-            onOpenOptIn={onOpenOptIn}
           />
         )}
 
@@ -810,12 +803,17 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers, onOpenOptIn
             </div>
 
             <div className="ftd-btn-group" style={{ marginTop: "1.8em" }}>
-              <button type="button" className="ftd-btn ftd-btn-primary" onClick={onOpenOptIn}>
-                Join the FTD Mobile Node Program
+              <button type="button" className="ftd-btn ftd-btn-primary" onClick={onOpenDevelopers}>
+                Onboard Your Website (DNS + Snippet)
               </button>
-              <button type="button" className="ftd-btn ftd-btn-outline" onClick={onOpenDevelopers}>
-                Read Developer Docs &amp; API
-              </button>
+              <a
+                className="ftd-btn ftd-btn-outline"
+                href="https://panoramaprotocol.com"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Explore Panorama Protocol Ads →
+              </a>
             </div>
           </div>
         )}
@@ -976,9 +974,9 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers, onOpenOptIn
                   desc: "Expand live SPL Token-2022 Data Unions across Gaming AI Coaching, Streamy Video & Ethical Ads, and TTN Web3 Discussion Boards, paired with permissionless Compute-to-Data worker nodes settled automatically via on-chain escrow.",
                 },
                 {
-                  tag: "UPGRADE 5 · MOBILE & EDGE PRODUCERS",
-                  title: "FTD Mobile Producer Nodes & Portable ZK Karma",
-                  desc: "Lightweight mobile & browser edge nodes allowing everyday users to verify consent proofs locally, earn FTD rewards passively, and carry zk-verified reputation across every participating FTDP application.",
+                  tag: "UPGRADE 5 · PUBLISHER ANALYTICS & COHORT SDK",
+                  title: "Self-Serve Behavioral Cohort Builder & ZK Consent Receipts",
+                  desc: "Turnkey publisher dashboards and zero-knowledge consent proofs so enterprise websites can define high-value behavioral segments for Panorama Protocol advertisers with automated GDPR/CCPA compliance reporting.",
                 },
                 {
                   tag: "UPGRADE 6 · FOUNDATION GOVERNANCE",
@@ -998,11 +996,16 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers, onOpenOptIn
 
             <div className="ftd-btn-group" style={{ marginTop: "1.8em" }}>
               <button type="button" className="ftd-btn ftd-btn-primary" onClick={onOpenDevelopers}>
-                Explore Developer Docs &amp; Live API
+                Onboard Your Website &amp; Live API
               </button>
-              <button type="button" className="ftd-btn ftd-btn-outline" onClick={onOpenOptIn}>
-                Join the FTD Node Program
-              </button>
+              <a
+                className="ftd-btn ftd-btn-outline"
+                href="https://panoramaprotocol.com"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Explore Panorama Protocol Ads →
+              </a>
             </div>
           </div>
         )}

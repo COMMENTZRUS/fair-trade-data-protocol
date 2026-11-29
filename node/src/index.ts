@@ -8,6 +8,55 @@ import { EthersChainBridge } from "./chainBridge";
 import { GrantExpirationReaper } from "./reaper";
 import { DualChainMeteringWorker, MerkleCommitWorker } from "./workers";
 
+function ensureCanonicalSolanaUnions(store: FtdpStore) {
+  const cluster = (process.env.FTDP_SOLANA_CLUSTER || "mainnet-beta") as "mainnet-beta" | "devnet" | "localnet";
+  const adminPid =
+    process.env.FTDP_SOLANA_ADMIN_UNION_PROGRAM_ID || "4oo3DPXPuCiAYEdwatSFi498G1o2ZBCe1uqJmCSBuGSz";
+  const splPid =
+    process.env.FTDP_SOLANA_SPL_UNION_PROGRAM_ID || "412hhEqVzEcx6xhWemRP4TZcaffzensarnnzpCmHXgo9";
+  let changed = false;
+
+  if (!store.state.unions["ftdp-panorama-behavioral-ad-union"]) {
+    store.state.unions["ftdp-panorama-behavioral-ad-union"] = {
+      id: "ftdp-panorama-behavioral-ad-union",
+      name: "Panorama Behavioral Ad Data Union (Solana Mainnet-Beta — Admin MultiSplitter)",
+      chainMode: "solana",
+      solana: {
+        cluster,
+        programId: adminPid,
+        splitterPda: adminPid,
+        variant: "admin",
+      },
+      kind: "ADMIN_CONTROLLED",
+      deploymentIds: Object.keys(store.state.deployments),
+      createdAt: Math.floor(Date.now() / 1000),
+    };
+    changed = true;
+  }
+
+  if (!store.state.unions["ftdp-spl-transfer-hook-union-mainnet"]) {
+    store.state.unions["ftdp-spl-transfer-hook-union-mainnet"] = {
+      id: "ftdp-spl-transfer-hook-union-mainnet",
+      name: "FTDP Token-2022 Transfer-Hook Data Union (Solana Mainnet-Beta — SPL MultiSplitter)",
+      chainMode: "solana",
+      solana: {
+        cluster,
+        programId: splPid,
+        splitterPda: splPid,
+        variant: "spl-transfer-hook",
+      },
+      kind: "ERC20_SHARES",
+      deploymentIds: Object.keys(store.state.deployments),
+      createdAt: Math.floor(Date.now() / 1000),
+    };
+    changed = true;
+  }
+
+  if (changed) {
+    store.persist();
+  }
+}
+
 function seedDemoData(store: FtdpStore) {
   if (Object.keys(store.state.deployments).length > 0) return;
 
@@ -148,6 +197,7 @@ const store = new FtdpStore(process.env.FTDP_DATA_DIR || undefined);
 if (process.env.FTDP_SEED_DEMO === "true") {
   seedDemoData(store);
 }
+ensureCanonicalSolanaUnions(store);
 
 const defraClient =
   process.env.FTDP_STORAGE_DRIVER === "defradb" || process.env.DEFRADB_URL
