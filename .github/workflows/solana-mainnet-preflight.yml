@@ -1,0 +1,27 @@
+name: Preflight Check — Solana Mainnet-Beta Readiness
+
+on:
+  workflow_dispatch:
+    inputs:
+      squads_multisig_authority:
+        description: "Optional FTDF Squads v4 Multisig Pubkey to validate on Mainnet-Beta"
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  mainnet-preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install @solana/web3.js (v1)
+        run: npm install --no-save --no-audit --no-fund @solana/web3.js@1.98.4
+      - name: Check Mainnet Deployer Balance, RPC Health & Squads Pubkey (Read-Only)
+        env:
+          SOLANA_MAINNET_KEYPAIR_JSON: ${{ secrets.SOLANA_MAINNET_KEYPAIR_JSON }}
+          SOLANA_MAINNET_RPC_URL: ${{ secrets.SOLANA_MAINNET_RPC_URL }}
+          SQUADS_MULTISIG_AUTHORITY: ${{ inputs.squads_multisig_authority }}
+        run: node contracts-solana/scripts/check-mainnet-readiness.mjs

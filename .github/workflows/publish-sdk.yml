@@ -1,0 +1,67 @@
+name: Publish @ftdp/sdk to npm
+
+on:
+  workflow_dispatch:
+    inputs:
+      package_name:
+        description: "npm package name (@ftdp/sdk requires npm @ftdp org; or use unscoped ftdp-sdk)"
+        required: true
+        default: "@ftdp/sdk"
+        type: choice
+        options:
+          - "@ftdp/sdk"
+          - "ftdp-sdk"
+      dry_run:
+        description: "Run npm publish --dry-run without publishing"
+        required: true
+        default: false
+        type: boolean
+
+jobs:
+  publish-sdk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Install, Build & Test SDK
+        working-directory: sdk
+        run: |
+          npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+          npm run build
+          npm test
+
+      - name: Apply Selected Package Name
+        working-directory: sdk
+        env:
+          TARGET_PKG: ${{ inputs.package_name }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const p = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            p.name = process.env.TARGET_PKG;
+            fs.writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
+            console.log('Publishing package:', p.name + '@' + p.version);
+          "
+
+      - name: Publish to npm
+        working-directory: sdk
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            npm publish --access public --dry-run
+          else
+            if [ -z "$NODE_AUTH_TOKEN" ]; then
+              echo "Missing GitHub secret NPM_TOKEN. Create an Automation token at https://www.npmjs.com/settings/~/tokens and add it as NPM_TOKEN."
+              exit 1
+            fi
+            npm publish --access public --provenance
+          fi
