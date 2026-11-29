@@ -1,0 +1,41 @@
+name: Sweep Remaining SOL from Mainnet Deployer
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type SWEEP-MAINNET-SOL to transfer remaining deployer SOL"
+        required: true
+        type: string
+      recipient:
+        description: "Destination Solana wallet pubkey"
+        required: true
+        type: string
+
+jobs:
+  sweep-sol:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Safety Gate
+        run: |
+          if [ "${{ inputs.confirm }}" != "SWEEP-MAINNET-SOL" ]; then
+            echo "Aborted: confirmation did not match SWEEP-MAINNET-SOL"
+            exit 1
+          fi
+          if ! printf '%s' "${{ inputs.recipient }}" | grep -Eq '^[1-9A-HJ-NP-Za-km-z]{32,44}$'; then
+            echo "Aborted: invalid Solana pubkey"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install @solana/web3.js (v1)
+        run: npm install --no-save --no-audit --no-fund @solana/web3.js@1.98.4
+      - name: Sweep remaining SOL to recipient
+        env:
+          SOLANA_MAINNET_KEYPAIR_JSON: ${{ secrets.SOLANA_MAINNET_KEYPAIR_JSON }}
+          SOLANA_MAINNET_RPC_URL: ${{ secrets.SOLANA_MAINNET_RPC_URL }}
+          SWEEP_RECIPIENT: ${{ inputs.recipient }}
+        run: node contracts-solana/scripts/sweep-mainnet-deployer.mjs
