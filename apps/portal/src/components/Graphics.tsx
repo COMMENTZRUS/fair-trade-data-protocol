@@ -309,8 +309,8 @@ export function RoadmapTimelineDiagram() {
 }
 
 /**
- * Interactive 6-Stage User Journey SVG Diagram
- * Highlights Maya's active stage (0..5) as visitors step through her Fair Trade Data journey.
+ * Interactive 6-Stage B2B Publisher -> Data Union -> Panorama Protocol Advertiser SVG Diagram
+ * Highlights the active stage (0..5) as visitors step through the B2B Fair Trade Data journey.
  */
 export function UserJourneyDiagram({
   activeStep,
@@ -320,12 +320,12 @@ export function UserJourneyDiagram({
   onSelectStep?: (idx: number) => void;
 }) {
   const nodes = [
-    { x: 14, num: "1", title: "Opt-In", sub: "Consent choice" },
-    { x: 172, num: "2", title: "Firewall", sub: "Zero PII leak" },
-    { x: 330, num: "3", title: "Earn Shares", sub: "Cross-app union" },
-    { x: 488, num: "4", title: "C2D Query", sub: "Verified buyer" },
-    { x: 646, num: "5", title: "O(1) Payout", sub: "Solana claim" },
-    { x: 804, num: "6", title: "Revoke / Keep", sub: "Full control" },
+    { x: 14, num: "1", title: "Sign Up", sub: "Create deployment" },
+    { x: 172, num: "2", title: "DNS & Tag", sub: "TXT + <head> tag" },
+    { x: 330, num: "3", title: "Stream Data", sub: "PII-free signals" },
+    { x: 488, num: "4", title: "Panorama Ads", sub: "Behavioral target" },
+    { x: 646, num: "5", title: "O(1) Payout", sub: "Publisher split" },
+    { x: 804, num: "6", title: "Scale", sub: "Audit & control" },
   ];
 
   const progressX = 85 + activeStep * 158;
@@ -334,7 +334,7 @@ export function UserJourneyDiagram({
     <svg
       viewBox="0 0 960 166"
       role="img"
-      aria-label="Example Fair Trade Data User Journey from Consent Opt-In to Solana O(1) Payout and Full Revocation Control"
+      aria-label="B2B Fair Trade Data User Journey from Website Signup and DNS TXT Snippet to Privacy-Safe Panorama Protocol Ad Targeting and Solana O(1) Payouts"
       style={{ width: "100%", height: "auto", display: "block" }}
     >
       {/* Background & Active Progress Line */}

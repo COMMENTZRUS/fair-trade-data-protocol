@@ -829,8 +829,8 @@ export default function App() {
                     <span>Everyday analogy, 4-stage flow &amp; what changes</span>
                   </button>
                   <button type="button" className="ftd-dropdown-item" onClick={() => openLearn("user-journey")}>
-                    <strong>Example User Journey</strong>
-                    <span>Follow Maya from opt-in consent to instant Solana payout</span>
+                    <strong>B2B User Journey</strong>
+                    <span>Website signup &amp; snippet → Panorama Protocol privacy-safe ads</span>
                   </button>
                   <button type="button" className="ftd-dropdown-item" onClick={() => openLearn("data-unions")}>
                     <strong>Data Unions &amp; O(1) Payouts</strong>
@@ -938,7 +938,7 @@ export default function App() {
             className={`ftd-mobile-link sub ${view === "learn" && learnTopic === "user-journey" ? "active" : ""}`}
             onClick={() => openLearn("user-journey")}
           >
-            Example User Journey
+            B2B User Journey
           </button>
           <button
             type="button"

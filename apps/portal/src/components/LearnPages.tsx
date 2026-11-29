@@ -34,109 +34,109 @@ const LEARN_TABS: Array<{ id: LearnTopic; label: string }> = [
 const JOURNEY_STEPS = [
   {
     step: 1,
-    short: "1. Clear Consent",
-    badge: "STEP 1 · NO DARK PATTERNS",
-    title: "Maya Visits PixelGuild.gg & Chooses What to Share",
-    mayaSees:
-      "Instead of a sneaky 40-page cookie wall, Maya sees a clean Fair Trade Data toggle: 'Join the Gaming AI Coaching Data Union & split licensing revenue?' She connects her Phantom wallet (or uses an anonymous session) and opts into Gaming AI Coaching + Community Karma — leaving Ad Tracking OFF.",
+    short: "1. Website Sign-Up",
+    badge: "STEP 1 · PERMISSIONLESS B2B ONBOARDING",
+    title: "A Website With a Live Data Stream Signs Up on fairtradedata.xyz",
+    publisherSees:
+      "ApexSportsNews.com (a sports & fitness publisher with 250k monthly visitors) wants to monetize its behavioral audience signals ethically without handing user PII to ad-tech brokers. Their team visits fairtradedata.xyz/#developers, connects their Solana treasury wallet, and clicks '+ Create Deployment' — zero sales calls or gatekeepers.",
     underTheHood:
-      "PixelGuild.gg verified its domain via DNS TXT (_ftdp-verify.pixelguild.gg) and runs FTDP's 1-tag <head> snippet. Maya's choices set her exact consent bitmask (0b10100) and sign a one-time Solana Ed25519 challenge via POST /api/v1/auth/solana/verify.",
+      "FTDP registers an isolated bytes32 deploymentId via POST /api/v1/deployments bound to the publisher's Solana admin address (verified via Ed25519 sign-in) and standard behavioral consent flags (Analytics, Ad Personalization, Data Union).",
     ledger: {
-      piiStatus: "Not submitted yet",
-      consentMask: "0b10100 (AI Coaching + Karma ON; Ads OFF)",
-      unionShares: "0 shares",
-      claimable: "$0.00 (0 SOL)",
-      privacyGuarantee: "Zero hidden third-party tracking pixels loaded.",
+      piiStatus: "Zero PII collected or exposed",
+      domainAndCors: "Deployment created · Ready for DNS TXT",
+      unionShares: "0 shares (stream not started yet)",
+      b2bRevenue: "$0.00 USDC",
+      privacyGuarantee: "Isolated per-website encryption domain provisioned automatically.",
     },
   },
   {
     step: 2,
-    short: "2. Privacy Firewall",
-    badge: "STEP 2 · BROWSER + SOURCE DEFRADB.RS",
-    title: "Maya Posts a Match Review & Signs Up — Zero PII Leaks",
-    mayaSees:
-      "Maya creates an account with her email + password, enters a card for tournament merch, and posts a 5-star match breakdown. She doesn't have to configure anything technical — the privacy protection runs automatically.",
+    short: "2. DNS TXT & Snippet",
+    badge: "STEP 2 · 5-MINUTE INTEGRATION",
+    title: "Publisher Adds One DNS TXT Record & Pastes the <head> Code Snippet",
+    publisherSees:
+      "ApexSportsNews.com enters apexsportsnews.com, copies one _ftdp-verify.apexsportsnews.com TXT record into their DNS registrar, clicks 'Verify DNS', and pastes the single <script src=\"https://fairtradedata.xyz/sdk/ftdp-snippet.js\"> tag into their website <head>.",
     underTheHood:
-      "Inside Maya's browser, ftdp-snippet.js hard-drops her password, CVV, and auth cookies before any packet leaves her device. On ftdp-node + Source Network defradb.rs, her email is AES-256-GCM encrypted into PixelGuild's local-only FtdpPiiVault (never replicated). Only her anonymized match stats & rating enter FtdpAnonRecord + CommentRecord with a fresh Merkle Consent Proof.",
+      "ftdp-node resolves the DNS TXT challenge via POST /api/v1/deployments/:id/domains/verify, immediately unlocks dynamic HTTPS CORS for https://apexsportsnews.com (and subdomains), and rejects spoofed browser Origin headers from unverified domains with 403.",
     ledger: {
-      piiStatus: "Password/CVV DROPPED · Email AES-256-GCM local-only",
-      consentMask: "0b10100 (Anchored in Merkle Root)",
-      unionShares: "120 shares accrued",
-      claimable: "$0.00 (awaiting buyer license)",
-      privacyGuarantee: "Buyers physically cannot read FtdpPiiVault — only anonymized signals exist in the pool.",
+      piiStatus: "Browser privacy firewall armed in <head>",
+      domainAndCors: "apexsportsnews.com Verified ✓ · Dynamic CORS Active",
+      unionShares: "Ready to meter live traffic",
+      b2bRevenue: "$0.00 USDC",
+      privacyGuarantee: "Only cryptographically DNS-verified HTTPS origins can stream into this deployment.",
     },
   },
   {
     step: 3,
-    short: "3. Cross-App Union",
-    badge: "STEP 3 · PORTABLE KARMA & METERING",
-    title: "Maya's Weekly Contributions Earn Data Union Shares Automatically",
-    mayaSees:
-      "Later that week, Maya rates two esports coaching videos on Streamy and upvotes tactical guides on TTN discussion boards. Her portable Web3 Karma follows her seamlessly, and her contributor dashboard shows her growing Data Union share weight.",
+    short: "3. Stream Behavioral Data",
+    badge: "STEP 3 · PRIVACY FIREWALL + SOURCE DEFRADB.RS",
+    title: "Behavioral Data Streams to the Data Union While PII Stays Locked Down",
+    publisherSees:
+      "As visitors browse running-shoe reviews, read marathon training guides, and interact with pages, ApexSportsNews.com automatically streams clean behavioral cohorts (topic affinity, scroll depth, click intent, locale) into the Sports & Lifestyle Data Union — with zero extra engineering.",
     underTheHood:
-      "Every participating app anchors posts to universal targetUris (streamy://, news://) under Comment Protocol v1. FTDP's background metering worker runs POST /api/v1/unions/:id/meter, tallying consented anonymized records into deterministic contributor share updates on the Solana Data Union.",
+      "Before any packet leaves the visitor's browser, ftdp-snippet.js hard-drops passwords, credit cards/CVVs, SSNs, and auth/session cookies. On ftdp-node + Source Network defradb.rs, any personal fields (like email or name) are AES-256-GCM encrypted into the publisher's local-only FtdpPiiVault (hard-blocked from P2P replication). Only anonymized behavioral signals (FtdpAnonRecord) + Merkle Consent Proofs enter the Data Union.",
     ledger: {
-      piiStatus: "Still 100% isolated per website",
-      consentMask: "0b10100 (Verified across 3 apps)",
-      unionShares: "600 shares (6% of active Gaming Union)",
-      claimable: "$0.00 (ready for revenue stream)",
-      privacyGuarantee: "No cross-site ad profile — only pseudonymous uidHash & verifiable Karma.",
+      piiStatus: "Passwords/CVV DROPPED · Emails AES-256-GCM local-only",
+      domainAndCors: "Streaming live into Source Network defradb.rs",
+      unionShares: "1,400 shares metered (14% of Sports Union)",
+      b2bRevenue: "$0.00 USDC (awaiting campaign settlement)",
+      privacyGuarantee: "Zero raw PII ever enters the shared Data Union or touches advertiser systems.",
     },
   },
   {
     step: 4,
-    short: "4. Ethical AI Query",
-    badge: "STEP 4 · COMPUTE-TO-DATA & LICENSING",
-    title: "CoachAI Licenses the Pooled Dataset Without Seeing Maya's Identity",
-    mayaSees:
-      "An AI coaching startup (CoachAI) wants clean, legally consented gameplay analytics — not scraped spam. CoachAI pays $10,000 USDC (or equivalent SOL) directly into the Gaming Data Union smart contract to run a Compute-to-Data training job.",
+    short: "4. Panorama Protocol Ads",
+    badge: "STEP 4 · PRIVACY-SAFE BEHAVIORAL TARGETING",
+    title: "Advertisers on Panorama Protocol Target Behavioral Cohorts Privately",
+    publisherSees:
+      "Running-gear brands and media buyers on Panorama Protocol (panoramaprotocol.com) want high-intent behavioral targeting — such as 'active marathon & trail-running readers with >70% article scroll depth' — without relying on invasive third-party cookies or touching personal identities.",
     underTheHood:
-      "FTDP verifies CoachAI's time-bounded access grant and checks every included record against the live Opt-In Merkle Root. CoachAI submits POST /v1/compute/jobs, receiving privacy-safe aggregate outputs with zero raw PII rows exported, while the $10,000 payment lands on-chain in the Solana MultiSplitter PDA.",
+      "Panorama Protocol's demand-side ad engine queries verified, anonymized behavioral segments gated by FTDP's Opt-In Consent Merkle Tree (AccessPermissions.canRead() == true) and privacy-safe Compute-to-Data jobs (POST /v1/compute/jobs). Advertisers pay $25,000 USDC directly into the Data Union's Solana Mainnet-Beta MultiSplitter contract.",
     ledger: {
-      piiStatus: "Zero raw PII exposed to CoachAI",
-      consentMask: "Merkle Proof Verified (canRead = true)",
-      unionShares: "600 shares locked at pre-deposit RPS",
-      claimable: "$570.00 USDC (Maya's 6% of $9,500 contributor pool)",
-      privacyGuarantee: "95% ($9,500) goes to contributors & publishers; 5% ($500) funds FTDF public goods.",
+      piiStatus: "100% PII-preserved — zero emails/names visible to advertisers",
+      domainAndCors: "Merkle Consent Root & Access Grant Verified ✓",
+      unionShares: "1,400 publisher shares locked at pre-deposit RPS",
+      b2bRevenue: "$3,325.00 USDC accrued (14% of $23,750 publisher pool)",
+      privacyGuarantee: "95% ($23,750) goes to participating websites; 5% ($1,250) funds FTDF public goods.",
     },
   },
   {
     step: 5,
-    short: "5. O(1) Solana Payout",
-    badge: "STEP 5 · ZERO DILUTION, < $0.001 FEE",
-    title: "Maya Claims Her Exact Share in One Constant-Time Transaction",
-    mayaSees:
-      "Even though 5,000 new players join the Gaming Data Union the next morning, Maya's $570.00 from CoachAI's license is untouched. She taps 'Claim Rewards' and receives her payout directly in her Phantom wallet in under 1 second.",
+    short: "5. Solana O(1) B2B Payout",
+    badge: "STEP 5 · SOLANA MAINNET-BETA SETTLEMENT",
+    title: "Publishers Claim Exact Pro-Rata Ad Revenue in One Constant-Time Tx",
+    publisherSees:
+      "Even if 500 new publisher websites join the Sports & Lifestyle Data Union next week, ApexSportsNews.com's accrued $3,325.00 USDC from Panorama Protocol campaigns is never diluted. Their finance team claims directly to their Solana treasury wallet in under 1 second for < $0.001 in fees.",
     underTheHood:
-      "FTDP's Solana MultiSplitter (checked u128 fixed-point RPS scaled by 1e18, live on Solana Mainnet-Beta) computes Maya's allotment in O(1) constant compute — zero loops over thousands of members, zero retroactive dilution for late joiners, and zero dust left behind.",
+      "FTDP's live Solana Mainnet-Beta MultiSplitter (checked u128 fixed-point RPS scaled by 1e18) settles every publisher's share in O(1) constant compute — zero loops over union members, zero retroactive dilution for late joiners, and zero opaque ad-tech intermediary cuts.",
     ledger: {
-      piiStatus: "Still 100% private & local-only",
-      consentMask: "0b10100 (Active for future licenses)",
-      unionShares: "600 shares (continuing to accrue)",
-      claimable: "$0.00 ($570.00 claimed straight to wallet ✓)",
-      privacyGuarantee: "Verified on-chain — zero middleman brokers or opaque platform cuts.",
+      piiStatus: "Zero PII ever left the publisher's encrypted vault",
+      domainAndCors: "Settled on Solana Mainnet-Beta (4oo3DP...BuGSz)",
+      unionShares: "1,400 shares (continuing to accrue on new campaigns)",
+      b2bRevenue: "$3,325.00 USDC claimed to Publisher Treasury ✓",
+      privacyGuarantee: "Transparent on-chain accounting — every dollar verifiable on Solscan Mainnet.",
     },
   },
   {
     step: 6,
-    short: "6. Revoke Anytime",
-    badge: "STEP 6 · TRUE DATA SOVEREIGNTY",
-    title: "Maya Changes Her Mind Later — One Click Stops All Future Sharing",
-    mayaSees:
-      "Next month, Maya decides she wants a break from AI training. She flips the 'AI Coaching' switch OFF. Future buyers can no longer include her records — yet she keeps 100% of her past payouts and her portable community Karma.",
+    short: "6. Scale & Compliance",
+    badge: "STEP 6 · RECURRING B2B REVENUE & AUDITABILITY",
+    title: "Continuous Passive Revenue With Cryptographic Privacy Compliance",
+    publisherSees:
+      "ApexSportsNews.com continues streaming behavioral signals passively as more Panorama Protocol advertisers bid on the union. If the publisher ever pauses a category, updates regional consent rules, or chooses to self-host its own node, control is instant with zero vendor lock-in.",
     underTheHood:
-      "Toggling consent OFF immediately updates Maya's leaf in the Opt-In Consent Merkle Tree (new bitmask 0b10000). Any future buyer query requiring bit 2 (AI Training) automatically fails AccessPermissions.canRead() for Maya's records, while her already-accrued MultiSplitter earnings remain permanently claimable.",
+      "Time-bounded buyer grants auto-expire via GrantExpirationReaper, Opt-In Merkle roots provide verifiable GDPR/CCPA consent audit trails, and any enterprise publisher can spin up its own sovereign ftdp-node + defradb.rs stack via Docker Compose.",
     ledger: {
-      piiStatus: "Zero PII ever left PixelGuild's encrypted vault",
-      consentMask: "0b10000 (AI Training REVOKED; Karma stays ON)",
-      unionShares: "Past rewards kept 100% · Excluded from future AI pools",
-      claimable: "All historical earnings safely withdrawn ✓",
-      privacyGuarantee: "Cryptographic revocation — not a polite 'unsubscribe' email.",
+      piiStatus: "End-to-end PII isolation enforced cryptographically",
+      domainAndCors: "24/7 verified stream · Instant grant/consent control",
+      unionShares: "Growing automatically with site traffic",
+      b2bRevenue: "Recurring B2B ad-data revenue stream active ✓",
+      privacyGuarantee: "Full compliance audit trail + zero middleman lock-in.",
     },
   },
 ];
 
-/** Interactive 6-Step Example User Journey Component */
+/** Interactive 6-Step B2B Example User Journey Component */
 function UserJourneyWalkthrough({
   onOpenDevelopers,
   onOpenOptIn,
@@ -149,15 +149,24 @@ function UserJourneyWalkthrough({
 
   return (
     <div>
-      <span className="ftd-badge live">EXAMPLE USER JOURNEY · PLAIN ENGLISH</span>
+      <span className="ftd-badge live">B2B EXAMPLE USER JOURNEY · PUBLISHER TO ADVERTISER</span>
       <h1 className="ftd-section-title" style={{ marginTop: "0.35em" }}>
-        A Day in the Life of Fair Trade Data
+        How a Website Monetizes Behavioral Data Without Exposing PII
       </h1>
-      <p style={{ fontSize: "1.1rem", maxWidth: 840 }}>
-        Follow <strong>Maya</strong> (an everyday gamer &amp; reader),{" "}
-        <strong>PixelGuild.gg</strong> (an independent community site), and{" "}
-        <strong>CoachAI</strong> (an ethical AI startup) through 6 real steps — from opt-in
-        consent to an instant Solana payout.
+      <p style={{ fontSize: "1.1rem", maxWidth: 860 }}>
+        Follow a real B2B flow: <strong>ApexSportsNews.com</strong> (a website with a live
+        behavioral data stream) signs up on <strong>fairtradedata.xyz</strong>, adds one DNS TXT
+        record and <code>&lt;head&gt;</code> snippet, and streams PII-free behavioral cohorts into a
+        Data Union that advertisers on{" "}
+        <a
+          href="https://panoramaprotocol.com"
+          target="_blank"
+          rel="noreferrer"
+          style={{ color: "var(--ftd-accent)", fontWeight: 600 }}
+        >
+          Panorama Protocol
+        </a>{" "}
+        use for privacy-preserving ad targeting.
       </p>
 
       {/* Interactive SVG Diagram Band */}
@@ -167,7 +176,7 @@ function UserJourneyWalkthrough({
       >
         <div className="ftd-row ftd-between" style={{ marginBottom: "0.85em" }}>
           <strong style={{ color: "#FFFFFF" }}>
-            Click Any Stage Below to Step Through Maya&apos;s Journey
+            Click Any Stage Below to Step Through the B2B Data Stream Flow
           </strong>
           <div className="ftd-row">
             <button
@@ -220,20 +229,20 @@ function UserJourneyWalkthrough({
         <div className="ftd-grid-2" style={{ marginBottom: "1.1em" }}>
           <div className="ftd-sub-box" style={{ background: "#FFFFFF" }}>
             <span className="ftd-badge live" style={{ marginBottom: "0.5em" }}>
-              What Maya Sees (Plain English)
+              What the Business Sees (Plain English)
             </span>
-            <p style={{ fontSize: "0.95rem", marginBottom: 0 }}>{current.mayaSees}</p>
+            <p style={{ fontSize: "0.95rem", marginBottom: 0 }}>{current.publisherSees}</p>
           </div>
 
           <div className="ftd-sub-box" style={{ background: "#F3EEE3" }}>
             <span className="ftd-badge" style={{ marginBottom: "0.5em" }}>
-              What FTDP Does Under the Hood
+              What FTDP &amp; Panorama Do Under the Hood
             </span>
             <p style={{ fontSize: "0.95rem", marginBottom: 0 }}>{current.underTheHood}</p>
           </div>
         </div>
 
-        {/* Live Privacy & Payout State Ledger */}
+        {/* Live B2B Privacy & Settlement State Ledger */}
         <div
           style={{
             background: "#2B4150",
@@ -252,31 +261,31 @@ function UserJourneyWalkthrough({
               marginBottom: "0.65em",
             }}
           >
-            Maya&apos;s Live Privacy &amp; Payout State at Step {current.step}
+            Live B2B Stream, Privacy &amp; Payout State at Step {current.step}
           </div>
           <div className="ftd-grid-2" style={{ gap: "0.75em" }}>
             <div>
-              <div style={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.7)" }}>Personal Data (PII)</div>
+              <div style={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.7)" }}>Visitor PII Protection</div>
               <div className="mono" style={{ fontSize: "0.84rem", color: "#FFFFFF" }}>
                 {current.ledger.piiStatus}
               </div>
             </div>
             <div>
-              <div style={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.7)" }}>Consent Bitmask</div>
+              <div style={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.7)" }}>Domain &amp; Protocol Status</div>
               <div className="mono" style={{ fontSize: "0.84rem", color: "#92BAD3" }}>
-                {current.ledger.consentMask}
+                {current.ledger.domainAndCors}
               </div>
             </div>
             <div>
-              <div style={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.7)" }}>Data Union Shares</div>
+              <div style={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.7)" }}>Data Union Share Weight</div>
               <div className="mono" style={{ fontSize: "0.84rem", color: "#FFFFFF" }}>
                 {current.ledger.unionShares}
               </div>
             </div>
             <div>
-              <div style={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.7)" }}>Claimable Rewards</div>
+              <div style={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.7)" }}>Publisher Revenue</div>
               <div className="mono" style={{ fontSize: "0.84rem", color: "#A9E8C4", fontWeight: 600 }}>
-                {current.ledger.claimable}
+                {current.ledger.b2bRevenue}
               </div>
             </div>
           </div>
@@ -294,52 +303,67 @@ function UserJourneyWalkthrough({
         </div>
       </div>
 
-      {/* Why All 3 Sides Win */}
+      {/* Why Every B2B Stakeholder Wins */}
       <h2 style={{ fontSize: "1.55em", color: "var(--ftd-heading-light)", margin: "1.6em 0 0.65em" }}>
-        Why Every Participant Wins vs. Big Tech Brokers
+        Why Every Side Wins vs. Legacy Ad-Tech Brokers
       </h2>
       <div className="ftd-grid-3">
         <div className="ftd-card-box">
           <span className="ftd-badge live" style={{ marginBottom: "0.5em" }}>
-            Everyday User (Maya)
+            Websites &amp; Publishers
           </span>
-          <h4>Zero Creepy Tracking + Real Payouts</h4>
+          <h4>5-Minute Setup + New B2B Revenue</h4>
           <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)", marginBottom: 0 }}>
-            Instead of getting $0 while shadow brokers resell her profile, Maya controls exact
-            consent flags, keeps her PII encrypted, and claims verifiable Solana rewards anytime.
-          </p>
-        </div>
-
-        <div className="ftd-card-box">
-          <span className="ftd-badge" style={{ marginBottom: "0.5em" }}>
-            Publisher (PixelGuild.gg)
-          </span>
-          <h4>5-Minute Setup + New Ethical Revenue</h4>
-          <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)", marginBottom: 0 }}>
-            One DNS TXT record and one <code>&lt;script&gt;</code> tag unlock GDPR-friendly consent
-            proofs and automatic publisher Data Union shares — no ad-tech bloat required.
+            Add one DNS TXT record and one <code>&lt;head&gt;</code> snippet to turn existing
+            traffic streams into recurring Solana payouts — without selling out reader PII or
+            bloating pages with third-party trackers.
           </p>
         </div>
 
         <div className="ftd-card-box">
           <span className="ftd-badge solana" style={{ marginBottom: "0.5em" }}>
-            Ethical Buyer (CoachAI)
+            Panorama Protocol Advertisers
           </span>
-          <h4>Clean, Compliant, Audit-Ready Data</h4>
+          <h4>High-Intent Behavioral Targeting, Zero PII Risk</h4>
           <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)", marginBottom: 0 }}>
-            Every dataset comes with cryptographic Merkle consent proofs and privacy-safe
-            Compute-to-Data access — zero scraped legal liability and zero PII custody risk.
+            Target verified, real-time behavioral cohorts across participating publishers via{" "}
+            <a
+              href="https://panoramaprotocol.com"
+              target="_blank"
+              rel="noreferrer"
+              style={{ color: "var(--ftd-accent)", fontWeight: 600 }}
+            >
+              Panorama Protocol
+            </a>{" "}
+            with cryptographic consent proofs and zero PII custody liability.
+          </p>
+        </div>
+
+        <div className="ftd-card-box">
+          <span className="ftd-badge" style={{ marginBottom: "0.5em" }}>
+            Website Visitors
+          </span>
+          <h4>Privacy Preserved by Math, Not Policies</h4>
+          <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)", marginBottom: 0 }}>
+            Passwords, payment cards, and auth cookies are hard-dropped in-browser, and personal
+            emails stay AES-256-GCM encrypted locally — visitors get relevant ads without PII ever
+            reaching advertisers.
           </p>
         </div>
       </div>
 
       <div className="ftd-btn-group" style={{ marginTop: "1.8em" }}>
         <button type="button" className="ftd-btn ftd-btn-primary" onClick={onOpenDevelopers}>
-          Connect Your Site in 5 Minutes
+          Onboard Your Website Now (DNS + Snippet)
         </button>
-        <button type="button" className="ftd-btn ftd-btn-outline" onClick={onOpenOptIn}>
-          Join as an FTD Data Producer
-        </button>
+        <a
+          className="ftd-btn ftd-btn-outline"
+          href="https://panoramaprotocol.com"
+          target="_blank"
+          rel="noreferrer"
+        >
+          Explore Panorama Protocol
+        </a>
         <a
           className="ftd-btn ftd-btn-outline"
           href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl}
@@ -348,6 +372,9 @@ function UserJourneyWalkthrough({
         >
           Inspect Live Solana Mainnet Program
         </a>
+        <button type="button" className="ftd-btn ftd-btn-outline" onClick={onOpenOptIn}>
+          Join as an FTD Data Producer
+        </button>
       </div>
     </div>
   );
