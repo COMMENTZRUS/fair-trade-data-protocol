@@ -5,7 +5,7 @@ import {
   DEMO_DEPLOYMENTS,
   DEMO_UNIONS,
   Deployment,
-  SOLANA_DEVNET_PROGRAMS,
+  SOLANA_MAINNET_PROGRAMS,
 } from "./demoData";
 import { FeatureIcon, ProtocolFlowDiagram } from "./components/Graphics";
 import { LearnPages, LearnTopic } from "./components/LearnPages";
@@ -537,7 +537,7 @@ export default function App() {
       }
     ).solana;
     if (!sol) {
-      notify("No Solana wallet detected. Install Phantom or Solflare to connect on Solana Devnet.", true);
+      notify("No Solana wallet detected. Install Phantom or Solflare to connect on Solana Mainnet-Beta.", true);
       return;
     }
     try {
@@ -678,7 +678,7 @@ export default function App() {
           anon: {
             event: "producer_signal",
             topic: eventTopic,
-            contributorSolanaWallet: solanaWallet || SOLANA_DEVNET_PROGRAMS.deployer,
+            contributorSolanaWallet: solanaWallet || SOLANA_MAINNET_PROGRAMS.upgradeAuthority,
           },
           pii: { hint: "aes-256-gcm-encrypted-in-defradb-pii-vault" },
         }),
@@ -709,13 +709,13 @@ export default function App() {
         setMeterResult({
           unionId,
           chainMode: "solana",
-          cluster: "devnet",
-          programId: SOLANA_DEVNET_PROGRAMS.adminUnion.programId,
+          cluster: "mainnet-beta",
+          programId: SOLANA_MAINNET_PROGRAMS.adminUnion.programId,
           solanaUpdates: [
-            { shareholder: solanaWallet || SOLANA_DEVNET_PROGRAMS.deployer, shares: "1000" },
+            { shareholder: solanaWallet || SOLANA_MAINNET_PROGRAMS.upgradeAuthority, shares: "1000" },
           ],
         });
-        notify(`Previewed Solana Devnet metering for ${unionId}.`);
+        notify(`Previewed Solana Mainnet-Beta metering for ${unionId}.`);
         return;
       }
       setMeterResult(data);
@@ -789,7 +789,7 @@ export default function App() {
                   </button>
                   <button type="button" className="ftd-dropdown-item" onClick={() => openLearn("data-unions")}>
                     <strong>Data Unions &amp; O(1) Payouts</strong>
-                    <span>Solana Devnet programs + interactive split simulator</span>
+                    <span>Solana Mainnet-Beta programs + interactive split simulator</span>
                   </button>
                   <button type="button" className="ftd-dropdown-item" onClick={() => openLearn("privacy-defradb")}>
                     <strong>Privacy &amp; Source defradb.rs</strong>
@@ -972,7 +972,7 @@ export default function App() {
                 <Reveal className="ftd-hero-copy">
                   <div className="ftd-hero-status-pill">
                     <span className="ftd-live-dot" />
-                    <span>Live on Solana Devnet · Powered by Source Network defradb.rs</span>
+                    <span>Live on Solana Mainnet-Beta · Powered by Source Network defradb.rs</span>
                   </div>
                   <h1 className="ftd-hero-title">
                     Fair Trade Data

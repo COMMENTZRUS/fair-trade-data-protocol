@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { DataUnion, Deployment, SOLANA_DEVNET_PROGRAMS } from "../demoData";
+import { DataUnion, Deployment, SOLANA_MAINNET_PROGRAMS } from "../demoData";
 import { ProtocolFlowDiagram } from "./Graphics";
 
 export interface DomainRecord {
@@ -158,14 +158,14 @@ await ftdp.trackEvent({
   pii: { email: "alice@example.com" } // AES-256-GCM encrypted into FtdpPiiVault
 });
 
-// 2. Build Solana Devnet MultiSplitter instructions (checked u128 fixed-point RPS)
+// 2. Build Solana Mainnet-Beta MultiSplitter instructions (checked u128 fixed-point RPS)
 const solUnion = new SolanaDataUnionClient({
-  cluster: "devnet",
-  programId: "${SOLANA_DEVNET_PROGRAMS.adminUnion.programId}",
-  splitterPda: "${SOLANA_DEVNET_PROGRAMS.adminUnion.programId}",
+  cluster: "mainnet-beta",
+  programId: "${SOLANA_MAINNET_PROGRAMS.adminUnion.programId}",
+  splitterPda: "${SOLANA_MAINNET_PROGRAMS.adminUnion.programId}",
   variant: "admin"
 });
-const plans = solUnion.buildAdminShareUpdates("${SOLANA_DEVNET_PROGRAMS.deployer}", [
+const plans = solUnion.buildAdminShareUpdates("${SOLANA_MAINNET_PROGRAMS.upgradeAuthority}", [
   { shareholder: "ContributorSolanaPubkey...", shares: "500" }
 ]);`;
 
@@ -206,7 +206,7 @@ const plans = solUnion.buildAdminShareUpdates("${SOLANA_DEVNET_PROGRAMS.deployer
               <span className={`ftd-badge ${props.defradbConnected ? "live" : ""}`}>
                 {props.defradbConnected ? "● Source defradb.rs v0.20.0 Connected" : "○ Local Store"}
               </span>
-              <span className="ftd-badge solana">● Solana Devnet Live (2 Programs)</span>
+              <span className="ftd-badge solana">● Solana Mainnet-Beta Live (2 Programs)</span>
             </div>
             <h1 className="ftd-section-title" style={{ marginBottom: "0.2em" }}>
               Developer Documentation &amp; Live Sandbox
@@ -222,7 +222,7 @@ const plans = solUnion.buildAdminShareUpdates("${SOLANA_DEVNET_PROGRAMS.deployer
             </a>
             <a
               className="ftd-btn ftd-btn-outline ftd-btn-sm"
-              href={SOLANA_DEVNET_PROGRAMS.adminUnion.solscanUrl}
+              href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl}
               target="_blank"
               rel="noreferrer"
             >
@@ -559,18 +559,18 @@ const plans = solUnion.buildAdminShareUpdates("${SOLANA_DEVNET_PROGRAMS.deployer
 cd fair-trade-data-protocol/node
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`}</pre>
 
-                <h4 style={{ marginTop: "1.2em", marginBottom: "0.4em" }}>Live Solana Devnet Metering Test</h4>
+                <h4 style={{ marginTop: "1.2em", marginBottom: "0.4em" }}>Live Solana Mainnet-Beta Metering Test</h4>
                 <div className="ftd-row">
                   <button
                     type="button"
                     className="ftd-btn ftd-btn-primary ftd-btn-sm"
-                    onClick={() => props.runUnionMetering(props.unions[0]?.id || "ftdp-admin-data-union-devnet")}
+                    onClick={() => props.runUnionMetering(props.unions[0]?.id || "ftdp-admin-data-union-mainnet")}
                   >
                     Run Live Union Metering
                   </button>
                   <a
                     className="ftd-btn ftd-btn-outline ftd-btn-sm"
-                    href={SOLANA_DEVNET_PROGRAMS.splUnion.solscanUrl}
+                    href={SOLANA_MAINNET_PROGRAMS.splUnion.solscanUrl}
                     target="_blank"
                     rel="noreferrer"
                   >

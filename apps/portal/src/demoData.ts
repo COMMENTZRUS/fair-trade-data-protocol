@@ -1,3 +1,20 @@
+export const SOLANA_MAINNET_PROGRAMS = {
+  cluster: "mainnet-beta" as const,
+  deployer: "F492nBY4JzRBaYWtM2uXj3v6Eu4twj9tyiHkg5uXrAJP",
+  upgradeAuthority: "8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui",
+  adminUnion: {
+    programId: "4oo3DPXPuCiAYEdwatSFi498G1o2ZBCe1uqJmCSBuGSz",
+    deployTx: "2jHmw7mQ1oy9tUkifogtciPxHprh9Xpb2tXhpPt4qb2pTpwkQHdPNKoU9rkBpALt4HF9p8xV35q9z99jKkMWJ6Gt",
+    solscanUrl: "https://solscan.io/account/4oo3DPXPuCiAYEdwatSFi498G1o2ZBCe1uqJmCSBuGSz",
+  },
+  splUnion: {
+    programId: "412hhEqVzEcx6xhWemRP4TZcaffzensarnnzpCmHXgo9",
+    deployTx: "5WUjgW3LfzsHn71AjWQ9X5aYUZKRxrxQEor9Do9nuf9LSeZsxoR1VeHdiphRaWKHAyeTykCNTJPR6wvwgj7UVCxy",
+    idlAccount: "Adus2UNX7gxG6r3p1vsM99jFfweGngPBGW8Uyz5sZGkN",
+    solscanUrl: "https://solscan.io/account/412hhEqVzEcx6xhWemRP4TZcaffzensarnnzpCmHXgo9",
+  },
+};
+
 export const SOLANA_DEVNET_PROGRAMS = {
   cluster: "devnet" as const,
   deployer: "BAXfj2RNPgi5oyoDtm1T4gagZ9ZRh2xvuf5nAQ3enY5Q",
@@ -83,26 +100,26 @@ export const DEMO_DEPLOYMENTS: Deployment[] = [
 
 export const DEMO_UNIONS: DataUnion[] = [
   {
-    id: "ftdp-admin-data-union-devnet",
-    name: "FTDP Media & Social Data Union (Solana Devnet — Admin MultiSplitter)",
+    id: "ftdp-admin-data-union-mainnet",
+    name: "FTDP Media & Social Data Union (Solana Mainnet-Beta — Admin MultiSplitter)",
     chainMode: "solana",
     solana: {
-      cluster: "devnet",
-      programId: SOLANA_DEVNET_PROGRAMS.adminUnion.programId,
-      splitterPda: SOLANA_DEVNET_PROGRAMS.adminUnion.programId,
+      cluster: "mainnet-beta",
+      programId: SOLANA_MAINNET_PROGRAMS.adminUnion.programId,
+      splitterPda: SOLANA_MAINNET_PROGRAMS.adminUnion.programId,
       variant: "admin",
     },
     kind: "ADMIN_CONTROLLED",
     deploymentIds: [DEMO_DEPLOYMENTS[0].id, DEMO_DEPLOYMENTS[1].id],
   },
   {
-    id: "ftdp-spl-transfer-hook-union-devnet",
-    name: "FTDP Token-2022 Transfer-Hook Data Union (Solana Devnet — SPL MultiSplitter)",
+    id: "ftdp-spl-transfer-hook-union-mainnet",
+    name: "FTDP Token-2022 Transfer-Hook Data Union (Solana Mainnet-Beta — SPL MultiSplitter)",
     chainMode: "solana",
     solana: {
-      cluster: "devnet",
-      programId: SOLANA_DEVNET_PROGRAMS.splUnion.programId,
-      splitterPda: SOLANA_DEVNET_PROGRAMS.splUnion.programId,
+      cluster: "mainnet-beta",
+      programId: SOLANA_MAINNET_PROGRAMS.splUnion.programId,
+      splitterPda: SOLANA_MAINNET_PROGRAMS.splUnion.programId,
       variant: "spl-transfer-hook",
     },
     kind: "ERC20_SHARES",
@@ -122,7 +139,7 @@ export const DEMO_OFFERS: MarketOffer[] = [
     pricePerSecond: "10000000",
     minDuration: 86400,
     maxDuration: 31536000,
-    beneficiary: SOLANA_DEVNET_PROGRAMS.adminUnion.programId,
+    beneficiary: SOLANA_MAINNET_PROGRAMS.adminUnion.programId,
     requiredFlags: "6",
     active: true,
   },
@@ -137,7 +154,7 @@ export const DEMO_OFFERS: MarketOffer[] = [
     pricePerSecond: "8000000",
     minDuration: 86400,
     maxDuration: 31536000,
-    beneficiary: SOLANA_DEVNET_PROGRAMS.adminUnion.programId,
+    beneficiary: SOLANA_MAINNET_PROGRAMS.adminUnion.programId,
     requiredFlags: "10",
     active: true,
   },
@@ -152,7 +169,7 @@ export const DEMO_OFFERS: MarketOffer[] = [
     pricePerSecond: "6000000",
     minDuration: 86400,
     maxDuration: 31536000,
-    beneficiary: SOLANA_DEVNET_PROGRAMS.splUnion.programId,
+    beneficiary: SOLANA_MAINNET_PROGRAMS.splUnion.programId,
     requiredFlags: "18",
     active: true,
   },

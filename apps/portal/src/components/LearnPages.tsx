@@ -5,7 +5,7 @@ import {
   RoadmapTimelineDiagram,
   UserJourneyDiagram,
 } from "./Graphics";
-import { SOLANA_DEVNET_PROGRAMS } from "../demoData";
+import { SOLANA_DEVNET_PROGRAMS, SOLANA_MAINNET_PROGRAMS } from "../demoData";
 
 export type LearnTopic =
   | "how-it-works"
@@ -652,22 +652,22 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers, onOpenOptIn
                 </p>
               </div>
               <div className="ftd-card-box">
-                <h4>Live Standalone Solana Devnet Programs</h4>
+                <h4>Live Standalone Solana Mainnet-Beta Programs</h4>
                 <p style={{ fontSize: "0.9rem" }}>
-                  Deployed under FTDP&apos;s own open-source MIT / Apache-2.0 Anchor codebase:
+                  Deployed on Solana Mainnet-Beta under FTDP&apos;s own open-source MIT / Apache-2.0 Anchor codebase:
                 </p>
                 <div className="ftd-sub-box mono" style={{ fontSize: "0.78rem", wordBreak: "break-all", marginBottom: "0.75em" }}>
                   <strong>Admin MultiSplitter Union (Anchor 0.30.1):</strong>
-                  <div>{SOLANA_DEVNET_PROGRAMS.adminUnion.programId}</div>
-                  <a href={SOLANA_DEVNET_PROGRAMS.adminUnion.solscanUrl} target="_blank" rel="noreferrer" style={{ color: "var(--ftd-accent)" }}>
-                    Inspect on Solscan Devnet →
+                  <div>{SOLANA_MAINNET_PROGRAMS.adminUnion.programId}</div>
+                  <a href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl} target="_blank" rel="noreferrer" style={{ color: "var(--ftd-accent)" }}>
+                    Inspect on Solscan Mainnet →
                   </a>
                 </div>
                 <div className="ftd-sub-box mono" style={{ fontSize: "0.78rem", wordBreak: "break-all" }}>
-                  <strong>SPL Token-2022 Transfer-Hook Union (Anchor 0.32.1):</strong>
-                  <div>{SOLANA_DEVNET_PROGRAMS.splUnion.programId}</div>
-                  <a href={SOLANA_DEVNET_PROGRAMS.splUnion.solscanUrl} target="_blank" rel="noreferrer" style={{ color: "var(--ftd-accent)" }}>
-                    Inspect on Solscan Devnet →
+                  <strong>SPL Token-2022 Transfer-Hook Union (Anchor 0.32.1 + IDL):</strong>
+                  <div>{SOLANA_MAINNET_PROGRAMS.splUnion.programId}</div>
+                  <a href={SOLANA_MAINNET_PROGRAMS.splUnion.solscanUrl} target="_blank" rel="noreferrer" style={{ color: "var(--ftd-accent)" }}>
+                    Inspect on Solscan Mainnet →
                   </a>
                 </div>
               </div>
@@ -809,9 +809,9 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers, onOpenOptIn
             {/* Visual SVG Roadmap Diagram */}
             <div className="ftd-card-box" style={{ margin: "1.4em 0", background: "#2B4150", borderColor: "#2B4150" }}>
               <div className="ftd-row ftd-between" style={{ marginBottom: "0.8em" }}>
-                <strong style={{ color: "#FFFFFF" }}>Overall Pre-Mainnet Readiness</strong>
+                <strong style={{ color: "#FFFFFF" }}>Live Production Status</strong>
                 <span className="mono" style={{ color: "#92BAD3", fontWeight: 600, fontSize: "0.88rem" }}>
-                  85% Automated Complete · 3 Human / External Launch Gates Left
+                  LIVE ON SOLANA MAINNET-BETA · Phase 2 Upgrades Next
                 </span>
               </div>
               <RoadmapTimelineDiagram />
@@ -819,7 +819,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers, onOpenOptIn
 
             {/* Phase 1: Shipped & Active Launch Milestones */}
             <h2 style={{ fontSize: "1.55em", color: "var(--ftd-heading-light)", margin: "1.4em 0 0.65em" }}>
-              Phase 1: Core Protocol, Solana Devnet &amp; Mainnet-Beta Launch
+              Phase 1: Core Protocol, Solana Mainnet-Beta Launch &amp; Hardening
             </h2>
             <div className="ftd-grid-2">
               {[
@@ -844,23 +844,23 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers, onOpenOptIn
                   ],
                 },
                 {
-                  badge: "LIVE & E2E VERIFIED",
+                  badge: "LIVE ON MAINNET-BETA",
                   live: true,
-                  title: "M3: Standalone Solana Devnet Data Unions",
+                  title: "M3–M4: Standalone Solana Mainnet-Beta Data Unions",
                   items: [
-                    `Admin MultiSplitter (Anchor 0.30.1, checked u128 RPS): ${SOLANA_DEVNET_PROGRAMS.adminUnion.programId}`,
-                    `SPL Token-2022 Transfer-Hook Union (Anchor 0.32.1 + on-chain IDL): ${SOLANA_DEVNET_PROGRAMS.splUnion.programId}`,
-                    "Live on-chain Devnet E2E verified 2-stream SOL payouts (42M / 28M / 20M lamports), 0 retroactive dilution for late joiners, and 0 dust.",
+                    `Mainnet Admin MultiSplitter (Anchor 0.30.1, checked u128 RPS): ${SOLANA_MAINNET_PROGRAMS.adminUnion.programId}`,
+                    `Mainnet SPL Token-2022 Transfer-Hook Union (Anchor 0.32.1 + on-chain IDL): ${SOLANA_MAINNET_PROGRAMS.splUnion.programId}`,
+                    `Devnet E2E Verified on hardened ${SOLANA_DEVNET_PROGRAMS.adminUnion.programId} (42M / 28M / 20M lamports, 0 retroactive dilution, 0 dust).`,
                   ],
                 },
                 {
-                  badge: "FINAL 3 GATES",
+                  badge: "NEXT MILESTONES",
                   live: false,
-                  title: "M4–M6: External Audit, Squads v4 Mainnet & npm Publish",
+                  title: "M5–M6: External Audit, Squads v4 Handover & npm Publish",
                   items: [
-                    "Gate 1 — External Security Audit: Independent audit sign-off covering Solana programs, privacy firewall, and PII vault (docs/SECURITY-AUDIT-BRIEF.md).",
-                    "Gate 2 — Mainnet-Beta + Squads v4 Multisig: Trigger automated .github/workflows/solana-mainnet-deploy.yml with FTDF Squads v4 upgrade authority & flip FTDP_SOLANA_CLUSTER=mainnet-beta.",
-                    "Gate 3 — Publish @ftdp/sdk@1.0.0 to npm registry alongside the hosted CDN snippet.",
+                    "Independent External Security Audit: Publish 3rd-party audit report covering Solana programs & privacy firewall (docs/SECURITY-AUDIT-BRIEF.md).",
+                    "Squads v4 Multisig Handover: Transition program upgrade authority from single-signer guarded beta to FTDF Squads v4 Multisig.",
+                    "Publish @ftdp/sdk@1.0.0 to npm registry via automated .github/workflows/publish-sdk.yml alongside the hosted CDN snippet.",
                   ],
                 },
               ].map((m) => (
@@ -883,30 +883,30 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers, onOpenOptIn
             {/* Live Proof Links Strip */}
             <div className="ftd-sub-box" style={{ marginTop: "1.2em", display: "flex", flexWrap: "wrap", gap: "0.7em", alignItems: "center", justifyContent: "space-between" }}>
               <div>
-                <strong style={{ color: "var(--ftd-heading-light)" }}>Verify Live On-Chain Devnet Proofs</strong>
+                <strong style={{ color: "var(--ftd-heading-light)" }}>Verify Live On-Chain Solana Mainnet-Beta Programs &amp; E2E Proofs</strong>
                 <div style={{ fontSize: "0.86rem", color: "var(--ftd-text-light-muted)" }}>
-                  Inspect both deployed Solana programs and our real multi-stream E2E payout transactions on Solscan.
+                  Inspect both live Solana Mainnet-Beta programs and our verified multi-stream Devnet E2E payout proof on Solscan.
                 </div>
               </div>
               <div className="ftd-row">
                 <a
-                  className="ftd-btn ftd-btn-outline ftd-btn-sm"
-                  href={SOLANA_DEVNET_PROGRAMS.adminUnion.solscanUrl}
+                  className="ftd-btn ftd-btn-primary ftd-btn-sm"
+                  href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl}
                   target="_blank"
                   rel="noreferrer"
                 >
-                  Admin Union Program
-                </a>
-                <a
-                  className="ftd-btn ftd-btn-outline ftd-btn-sm"
-                  href={SOLANA_DEVNET_PROGRAMS.splUnion.solscanUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  SPL Token-2022 Program
+                  Mainnet Admin Union
                 </a>
                 <a
                   className="ftd-btn ftd-btn-primary ftd-btn-sm"
+                  href={SOLANA_MAINNET_PROGRAMS.splUnion.solscanUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Mainnet SPL Token-2022 Union
+                </a>
+                <a
+                  className="ftd-btn ftd-btn-outline ftd-btn-sm"
                   href="https://solscan.io/tx/65SMETZon4gB6aXBHb6BrqKzqAwQ24spaRuEHEdAn2HLHtE6uRSQTaiD5mVayJzRfG47jd3BJGunxTjbzqthsdnN?cluster=devnet"
                   target="_blank"
                   rel="noreferrer"

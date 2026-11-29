@@ -213,7 +213,7 @@ export function DataUnionCoopDiagram() {
       {/* Bottom Row: Solana MultiSplitter Data Unions + Buyers */}
       <rect x="16" y="260" width="452" height="86" rx="6" fill="#F3EEE3" stroke="#325F7B" strokeWidth="1.5" />
       <text x="34" y="288" fill="#124E73" fontFamily="MuseoModerno, sans-serif" fontSize="17" fontWeight="500">
-        Solana O(1) MultiSplitter Data Unions (Live on Devnet)
+        Solana O(1) MultiSplitter Data Unions (Live on Mainnet-Beta)
       </text>
       <text x="34" y="312" fill="#2B4150" fontFamily="Source Sans 3, sans-serif" fontSize="13">
         Admin Union (u128 RPS) &amp; SPL Token-2022 Transfer-Hook Union
@@ -243,9 +243,9 @@ export function DataUnionCoopDiagram() {
 export function RoadmapTimelineDiagram() {
   const nodes = [
     { x: 16, phase: "M1–M2", status: "LIVE", done: true, title: "Core + DefraDB", sub1: "Open-source CI green", sub2: "defradb.rs + volumes" },
-    { x: 204, phase: "M3–M4", status: "E2E PASS", done: true, title: "Solana Devnet", sub1: "u128 splitters live", sub2: "Ed25519 auth + CORS" },
-    { x: 392, phase: "M5", status: "NEXT GATE", done: false, title: "External Audit", sub1: "Solana + PII firewall", sub2: "Public audit report" },
-    { x: 580, phase: "M6", status: "LAUNCH", done: false, title: "Mainnet-Beta", sub1: "Squads v4 Multisig", sub2: "@ftdp/sdk on npm" },
+    { x: 204, phase: "M3", status: "E2E PASS", done: true, title: "Solana Devnet", sub1: "5 pre-audit fixes", sub2: "0 dust & 0 dilution" },
+    { x: 392, phase: "M4–M5", status: "LIVE NOW", done: true, title: "Mainnet-Beta", sub1: "2 Solana programs live", sub2: "Ed25519 + strict CORS" },
+    { x: 580, phase: "M6", status: "NEXT", done: false, title: "Audit & Squads", sub1: "3rd-party audit report", sub2: "Squads v4 + npm 1.0" },
     { x: 768, phase: "PHASE 2", status: "UPGRADES", done: false, title: "P2P & Orbis", sub1: "Multi-node libp2p", sub2: "SourceHub + C2D" },
   ];
 
@@ -258,7 +258,7 @@ export function RoadmapTimelineDiagram() {
     >
       {/* Track line */}
       <line x1="90" y1="36" x2="870" y2="36" stroke="rgba(146,186,211,0.35)" strokeWidth="4" strokeLinecap="round" />
-      <line x1="90" y1="36" x2="430" y2="36" stroke="#92BAD3" strokeWidth="4" strokeLinecap="round" />
+      <line x1="90" y1="36" x2="540" y2="36" stroke="#92BAD3" strokeWidth="4" strokeLinecap="round" />
 
       {nodes.map((n) => (
         <g key={n.phase}>
