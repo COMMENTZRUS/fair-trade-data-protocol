@@ -56,13 +56,26 @@ function loadDeployer() {
   return Keypair.fromSecretKey(Uint8Array.from(arr));
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 async function sendIx(connection, payer, ix, label, extraSigners = []) {
-  const tx = new Transaction().add(ix);
-  const sig = await sendAndConfirmTransaction(connection, tx, [payer, ...extraSigners], {
-    commitment: "confirmed",
-  });
-  console.log(`  [TX] ${label}: https://solscan.io/tx/${sig}?cluster=devnet`);
-  return sig;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      await sleep(700);
+      const tx = new Transaction().add(ix);
+      const sig = await sendAndConfirmTransaction(connection, tx, [payer, ...extraSigners], {
+        commitment: "confirmed",
+      });
+      console.log(`  [TX] ${label}: https://solscan.io/tx/${sig}?cluster=devnet`);
+      return sig;
+    } catch (err) {
+      if (String(err).includes("429") && attempt < 4) {
+        await sleep(2000 * (attempt + 1));
+        continue;
+      }
+      throw err;
+    }
+  }
 }
 
 async function main() {
