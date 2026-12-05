@@ -13,21 +13,16 @@ This document prepares the **Fair Trade Data Protocol (`fair-trade-data-protocol
    - `FtdToken.sol`, `FtdAccessStaking.sol`, `DataUnionGovernor.sol`, `ComputeToDataEscrow.sol`
 
 ### Standalone Solana Anchor Programs (`contracts-solana/`)
-1. `contracts-solana/admin-union/` — Admin-controlled O(1) SOL splitter (Anchor 0.30.1), upgraded to checked **`u128` fixed-point `RPS_PRECISION = 1e18`**, checked arithmetic, `shares > 0` guard, non-zero owner guard, rent-exempt reserve guard, and `mut` `sol_token_stats` fix.
-   - **Live Solana Mainnet-Beta Program ID**: `4oo3DPXPuCiAYEdwatSFi498G1o2ZBCe1uqJmCSBuGSz` (upgrade authority: `8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui`)
-   - **Live Solana Devnet Program ID (Hardened)**: `4bPqi6X1iADz1WwqFXAZyevc543USjE47ujEfRjB43f7`
-2. `contracts-solana/spl-union/` — Token-2022 Transfer-Hook multi-token SPL splitter (Anchor 0.32.1 + on-chain IDL), upgraded to checked **`u128` fixed-point `RPS_PRECISION = 1e18`** with Token-2022 account owner enforcement, SPL CPI program enforcement, multi-ATA self-transfer bypass fix, explicit PDA checks, and SOL rent-exempt reserve guard.
-   - **Live Solana Mainnet-Beta Program ID**: `412hhEqVzEcx6xhWemRP4TZcaffzensarnnzpCmHXgo9` (on-chain IDL: `Adus2UNX7gxG6r3p1vsM99jFfweGngPBGW8Uyz5sZGkN`, upgrade authority: `8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui`)
-   - **Live Solana Devnet Program ID (Hardened)**: `CUD5rXRHyd3t1U5LLMw2v5orcur2i9i9VDi7FmYUw5NF`
+1. `contracts-solana/admin-union/` — Admin-controlled O(1) SOL splitter (`sBPFv3`), upgraded with checked **`u128` ceiling-accounted RPS**, `unallocated` parking + `release_unallocated` (FTDP-M1), self-signed withdraw guard (FTDP-L2), `shares > 0` guard, non-zero owner guard, and rent-exempt reserve guard.
+   - **Live Solana Mainnet-Beta Program ID**: `ENHUBZnTAaLhnWhmqBkcJzhiZWpXGZXa6L1e1DBy95FN` (upgrade authority: `8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui`)
+   - **Live Solana Devnet Program ID (Audited)**: `5Dp7jJzYJnpUsTj8prsRdVMBbLj3wgBcvNzFMTW83taj`
+2. `contracts-solana/spl-union/` — Token-2022 Transfer-Hook multi-token SPL splitter (`sBPFv3`), upgraded with checked **`u128` ceiling-accounted RPS** (FTDP-H3), TransferHook authority & fixed-supply enforcement, RPS-synced `register`, user-funded BalanceInfo (FTDP-H4), self-signed withdraw (FTDP-L2), and delegated Token-2022 transfer support (FTDP-L3).
+   - **Live Solana Mainnet-Beta Program ID**: `7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw` (upgrade authority: `8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui`)
+   - **Live Solana Devnet Program ID (Audited)**: `2EyvVisEXxGqySZ58QdWxhAN6HSME8eBSFhKkSc2z5r9`
 
-### Verified Live Solana Devnet E2E Evidence (`contracts-solana/scripts/test-devnet-e2e.mjs`)
-- **Test Splitter PDA**: `DY9u97NSphoAg2QD5dVT8a93H9tTuRJBEMUURUqB9BU6` (GitHub Actions run `46178611515` on hardened `4bPqi6X1iADz1WwqFXAZyevc543USjE47ujEfRjB43f7`)
-- **Initialize**: `https://solscan.io/tx/4o71cPBRAYFfWieEDQy3pzyyqXTTnKhdrNFmta6DMjFX6x65HrUMqmPB4mX8t7rGmPTfrdRxviqPHmtT6R3BKbvC?cluster=devnet`
-- **Deposit 1 (0.05 SOL)**: `https://solscan.io/tx/2nQNU7UH956b9kK8LYL5t9qCYQr6MAYfwwbL6evX4pHDoxFexeJ9UA88Q1PDwaUZPHiKLrTHMan9p1dB8LsjD4WF?cluster=devnet`
-- **Late Joiner Carol Added (1000 shares) & Zero Retroactive Claim Proof (`0` lamports)**: `https://solscan.io/tx/5Cdtd3mb9iShpYGjzrY1jtEiBPkBS1Lh5aMrxV5PsxzGH75upZzjobHTL45ByFNh2yRsqrWFMUC3KfTgx1gJkwkJ?cluster=devnet`
-- **Alice Stream 1 Claim (0.03 SOL)**: `https://solscan.io/tx/5HnzEfFKjUc5RwWtG18ZjSVTSz8qa7P9ZksFRjbUbLP5HAL4ArEyTbynZAgXNVVRHkb7r3PNkq1NgJi7SLSdwFis?cluster=devnet`
-- **Bob Stream 1 Claim (0.02 SOL)**: `https://solscan.io/tx/58cEj4xGqfyMcJjoZ7YDzREucvv56GD6qXToCH4qgQiSKZLfEvnRjvArAMGLQAEaT8KHgzKDpnq4G8FNw9LMaTmc?cluster=devnet`
-- **Stream 2 (0.04 SOL) Carol Claim (0.02 SOL; exact totals 42M / 28M / 20M lamports, 0 dust, exact `1,788,160` rent-exempt reserve preserved)**: `https://solscan.io/tx/65SMETZon4gB6aXBHb6BrqKzqAwQ24spaRuEHEdAn2HLHtE6uRSQTaiD5mVayJzRfG47jd3BJGunxTjbzqthsdnN?cluster=devnet`
+### Verified Live Solana Devnet E2E Evidence (`test-devnet-e2e.mjs` & `test-devnet-spl-e2e.mjs`, Run `47550032761`)
+- **Admin Union Splitter PDA**: `Gn7dtD1ZTURNPLBnMwBYi6NfT49U37jYYSt9P8TKU47W` on `5Dp7jJzYJnpUsTj8prsRdVMBbLj3wgBcvNzFMTW83taj` (FTDP-M1 pre-fund & release, FTDP-L2 unauthorized block, zero dilution, 0 dust, exact `906,400` reserve)
+- **SPL Token-2022 Union**: `2EyvVisEXxGqySZ58QdWxhAN6HSME8eBSFhKkSc2z5r9` (FTDP-H4 active mint_authority / unauthorized init / unregistered recipient rejected, FTDP-L3 delegated transfer `npstRGxS2jev9oAMucBHRF9GryZgv2WfxktQ4xFoo2Aa74JqSTombUU7Mjw6W8u5XZJV79i7vKoRbP7wmyU4VNi`, FTDP-L2 self-signed claim `3rwTUX5FNu4t2KPS8Fj3evAV4nyV1pfakepwMC18LQcDXjbiPTN2FD98uHVDJXjpx2nNYu3HarzqsTjhmZKbKivB`)
 
 ## 2. Core Security Invariants to Verify
 

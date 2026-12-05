@@ -6,12 +6,12 @@ on:
       admin_program_id:
         description: "Solana Devnet Admin Union Program ID to test"
         required: false
-        default: "4bPqi6X1iADz1WwqFXAZyevc543USjE47ujEfRjB43f7"
+        default: "5Dp7jJzYJnpUsTj8prsRdVMBbLj3wgBcvNzFMTW83taj"
         type: string
       spl_program_id:
         description: "Solana Devnet SPL Transfer-Hook Union Program ID to test"
         required: false
-        default: ""
+        default: "2EyvVisEXxGqySZ58QdWxhAN6HSME8eBSFhKkSc2z5r9"
         type: string
 
 jobs:
@@ -27,7 +27,7 @@ jobs:
       - name: Run live on-chain Solana Devnet E2E test against audited Admin Union
         env:
           SOLANA_DEVNET_KEYPAIR_JSON: ${{ secrets.SOLANA_DEVNET_KEYPAIR_JSON }}
-          FTDP_ADMIN_UNION_PROGRAM_ID: ${{ inputs.admin_program_id || '4bPqi6X1iADz1WwqFXAZyevc543USjE47ujEfRjB43f7' }}
+          FTDP_ADMIN_UNION_PROGRAM_ID: ${{ inputs.admin_program_id || '5Dp7jJzYJnpUsTj8prsRdVMBbLj3wgBcvNzFMTW83taj' }}
         run: node contracts-solana/scripts/test-devnet-e2e.mjs
       - name: Run live on-chain Solana Devnet E2E test against audited SPL Transfer-Hook Union
         if: ${{ inputs.spl_program_id != '' }}

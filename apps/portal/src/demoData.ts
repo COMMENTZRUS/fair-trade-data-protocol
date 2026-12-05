@@ -3,15 +3,14 @@ export const SOLANA_MAINNET_PROGRAMS = {
   deployer: "F492nBY4JzRBaYWtM2uXj3v6Eu4twj9tyiHkg5uXrAJP",
   upgradeAuthority: "8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui",
   adminUnion: {
-    programId: "4oo3DPXPuCiAYEdwatSFi498G1o2ZBCe1uqJmCSBuGSz",
-    deployTx: "2jHmw7mQ1oy9tUkifogtciPxHprh9Xpb2tXhpPt4qb2pTpwkQHdPNKoU9rkBpALt4HF9p8xV35q9z99jKkMWJ6Gt",
-    solscanUrl: "https://solscan.io/account/4oo3DPXPuCiAYEdwatSFi498G1o2ZBCe1uqJmCSBuGSz",
+    programId: "ENHUBZnTAaLhnWhmqBkcJzhiZWpXGZXa6L1e1DBy95FN",
+    deployTx: "3tRNf6xMqSxiMLN5b8DP6hB6TR4Q9B6KNSgjWmu92KY1g75Hk4T832ZPwaphVE4rn7ij7UvCV39A5SJCP3haJVNa",
+    solscanUrl: "https://solscan.io/account/ENHUBZnTAaLhnWhmqBkcJzhiZWpXGZXa6L1e1DBy95FN",
   },
   splUnion: {
-    programId: "412hhEqVzEcx6xhWemRP4TZcaffzensarnnzpCmHXgo9",
-    deployTx: "5WUjgW3LfzsHn71AjWQ9X5aYUZKRxrxQEor9Do9nuf9LSeZsxoR1VeHdiphRaWKHAyeTykCNTJPR6wvwgj7UVCxy",
-    idlAccount: "Adus2UNX7gxG6r3p1vsM99jFfweGngPBGW8Uyz5sZGkN",
-    solscanUrl: "https://solscan.io/account/412hhEqVzEcx6xhWemRP4TZcaffzensarnnzpCmHXgo9",
+    programId: "7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw",
+    deployTx: "52prNA7JfGBiTKVR7mk1FYLhQwtWbJt5qgv66oSDHZk6rVQxicoGUvHF6XmCNieXNnykDhc5BnbsEwrP4ppvfqwi",
+    solscanUrl: "https://solscan.io/account/7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw",
   },
 };
 
@@ -19,14 +18,14 @@ export const SOLANA_DEVNET_PROGRAMS = {
   cluster: "devnet" as const,
   deployer: "BAXfj2RNPgi5oyoDtm1T4gagZ9ZRh2xvuf5nAQ3enY5Q",
   adminUnion: {
-    programId: "4bPqi6X1iADz1WwqFXAZyevc543USjE47ujEfRjB43f7",
-    deployTx: "FWbo3fpbPQm9pMEA5BVJkWuZ4PcdaeKp6TCPcwBU9icHctSYGn8oTR21TDut4esGnV2fXF8s87vPB4HhpeAbG6B",
-    solscanUrl: "https://solscan.io/account/4bPqi6X1iADz1WwqFXAZyevc543USjE47ujEfRjB43f7?cluster=devnet",
+    programId: "5Dp7jJzYJnpUsTj8prsRdVMBbLj3wgBcvNzFMTW83taj",
+    deployTx: "5ZVtaSVXJZMHp5eWsjoXwcPLh4w6L7rmFs5ZvCj7HnMMGy5WWgDt9vzUpKwLWGi3myrocBKYiFPqr8Va62nThHPE",
+    solscanUrl: "https://solscan.io/account/5Dp7jJzYJnpUsTj8prsRdVMBbLj3wgBcvNzFMTW83taj?cluster=devnet",
   },
   splUnion: {
-    programId: "CUD5rXRHyd3t1U5LLMw2v5orcur2i9i9VDi7FmYUw5NF",
-    deployTx: "5eoomxWe5LYoBde9JHaJq7kiMgQmHp4QqhyVdaBsNd5uaCix8ZhcFeHbn795o38WYA6dCx5A9KauUW7LzbMk2Fy3",
-    solscanUrl: "https://solscan.io/account/CUD5rXRHyd3t1U5LLMw2v5orcur2i9i9VDi7FmYUw5NF?cluster=devnet",
+    programId: "2EyvVisEXxGqySZ58QdWxhAN6HSME8eBSFhKkSc2z5r9",
+    deployTx: "5SENtw2XcLgi6Uhq8KgmaMMFhrrzthU3TU9TRB1RLRywge7JrZwuMtqViXYF8xVRnXKMkAVqCkELrzvT8Q5z3knk",
+    solscanUrl: "https://solscan.io/account/2EyvVisEXxGqySZ58QdWxhAN6HSME8eBSFhKkSc2z5r9?cluster=devnet",
   },
 };
 

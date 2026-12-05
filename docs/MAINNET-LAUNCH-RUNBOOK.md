@@ -11,9 +11,9 @@ This runbook covers the final live-infrastructure, credential, and handover step
 - **Hosted Auto-Capture Snippet (Vercel CDN)**: `https://fairtradedata.xyz/sdk/ftdp-snippet.js`
 - **Reference Node (Railway `ftdp-staging` / `ftdp-node`, persistent `/data` volume, multi-origin CORS, Solana Ed25519 wallet auth)**: `https://ftdp-node-production.up.railway.app`
 - **Apache-2.0/MIT DefraDB Sidecar (Railway `ftdp-staging` / `defradb`, `sourcenetwork/defradb.rs v0.20.0`, persistent `/data/defradb` volume)**: `http://defradb.railway.internal:9181`
-- **Solana Mainnet-Beta Admin MultiSplitter Union (Anchor 0.30.1, security-hardened `u128` RPS)**: `4oo3DPXPuCiAYEdwatSFi498G1o2ZBCe1uqJmCSBuGSz` (upgrade authority: `8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui`, https://solscan.io/account/4oo3DPXPuCiAYEdwatSFi498G1o2ZBCe1uqJmCSBuGSz)
-- **Solana Mainnet-Beta SPL Token-2022 Transfer-Hook Union (Anchor 0.32.1 + on-chain IDL `Adus2UNX7gxG6r3p1vsM99jFfweGngPBGW8Uyz5sZGkN`)**: `412hhEqVzEcx6xhWemRP4TZcaffzensarnnzpCmHXgo9` (upgrade authority: `8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui`, https://solscan.io/account/412hhEqVzEcx6xhWemRP4TZcaffzensarnnzpCmHXgo9)
-- **Solana Devnet Test Programs (E2E Verified)**: Admin `4bPqi6X1iADz1WwqFXAZyevc543USjE47ujEfRjB43f7` & SPL `CUD5rXRHyd3t1U5LLMw2v5orcur2i9i9VDi7FmYUw5NF`
+- **Solana Mainnet-Beta Admin MultiSplitter Union (Audited sBPFv3, `u128` RPS + `unallocated` + self-signed withdraw)**: `ENHUBZnTAaLhnWhmqBkcJzhiZWpXGZXa6L1e1DBy95FN` (upgrade authority: `8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui`, https://solscan.io/account/ENHUBZnTAaLhnWhmqBkcJzhiZWpXGZXa6L1e1DBy95FN)
+- **Solana Mainnet-Beta SPL Token-2022 Transfer-Hook Union (Audited sBPFv3, fixed supply + hook authority + delegated transfers)**: `7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw` (upgrade authority: `8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui`, https://solscan.io/account/7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw)
+- **Solana Devnet Test Programs (Audited sBPFv3, Live E2E Verified)**: Admin `5Dp7jJzYJnpUsTj8prsRdVMBbLj3wgBcvNzFMTW83taj` & SPL `2EyvVisEXxGqySZ58QdWxhAN6HSME8eBSFhKkSc2z5r9`
 
 ### DNS Records to Add at Your Registrar (`domaincontrol.com` / GoDaddy)
 1. **Apex Portal (`fairtradedata.org`)** — already registered in Vercel project `fair-trade-data-portal`:

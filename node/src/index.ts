@@ -11,12 +11,13 @@ import { DualChainMeteringWorker, MerkleCommitWorker } from "./workers";
 function ensureCanonicalSolanaUnions(store: FtdpStore) {
   const cluster = (process.env.FTDP_SOLANA_CLUSTER || "mainnet-beta") as "mainnet-beta" | "devnet" | "localnet";
   const adminPid =
-    process.env.FTDP_SOLANA_ADMIN_UNION_PROGRAM_ID || "4oo3DPXPuCiAYEdwatSFi498G1o2ZBCe1uqJmCSBuGSz";
+    process.env.FTDP_SOLANA_ADMIN_UNION_PROGRAM_ID || "ENHUBZnTAaLhnWhmqBkcJzhiZWpXGZXa6L1e1DBy95FN";
   const splPid =
-    process.env.FTDP_SOLANA_SPL_UNION_PROGRAM_ID || "412hhEqVzEcx6xhWemRP4TZcaffzensarnnzpCmHXgo9";
+    process.env.FTDP_SOLANA_SPL_UNION_PROGRAM_ID || "7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw";
   let changed = false;
 
-  if (!store.state.unions["ftdp-panorama-behavioral-ad-union"]) {
+  const existingAdmin = store.state.unions["ftdp-panorama-behavioral-ad-union"];
+  if (!existingAdmin) {
     store.state.unions["ftdp-panorama-behavioral-ad-union"] = {
       id: "ftdp-panorama-behavioral-ad-union",
       name: "Panorama Behavioral Ad Data Union (Solana Mainnet-Beta — Admin MultiSplitter)",
@@ -32,9 +33,16 @@ function ensureCanonicalSolanaUnions(store: FtdpStore) {
       createdAt: Math.floor(Date.now() / 1000),
     };
     changed = true;
+  } else if (existingAdmin.solana && existingAdmin.solana.programId !== adminPid) {
+    existingAdmin.solana.programId = adminPid;
+    if (existingAdmin.solana.splitterPda === "4oo3DPXPuCiAYEdwatSFi498G1o2ZBCe1uqJmCSBuGSz") {
+      existingAdmin.solana.splitterPda = adminPid;
+    }
+    changed = true;
   }
 
-  if (!store.state.unions["ftdp-spl-transfer-hook-union-mainnet"]) {
+  const existingSpl = store.state.unions["ftdp-spl-transfer-hook-union-mainnet"];
+  if (!existingSpl) {
     store.state.unions["ftdp-spl-transfer-hook-union-mainnet"] = {
       id: "ftdp-spl-transfer-hook-union-mainnet",
       name: "FTDP Token-2022 Transfer-Hook Data Union (Solana Mainnet-Beta — SPL MultiSplitter)",
@@ -49,6 +57,12 @@ function ensureCanonicalSolanaUnions(store: FtdpStore) {
       deploymentIds: Object.keys(store.state.deployments),
       createdAt: Math.floor(Date.now() / 1000),
     };
+    changed = true;
+  } else if (existingSpl.solana && existingSpl.solana.programId !== splPid) {
+    existingSpl.solana.programId = splPid;
+    if (existingSpl.solana.splitterPda === "412hhEqVzEcx6xhWemRP4TZcaffzensarnnzpCmHXgo9") {
+      existingSpl.solana.splitterPda = splPid;
+    }
     changed = true;
   }
 

@@ -1,6 +1,6 @@
 /**
  * Live On-Chain Solana Devnet End-to-End Test for FTDP Standalone Admin MultiSplitter
- * Program ID: 4bPqi6X1iADz1WwqFXAZyevc543USjE47ujEfRjB43f7 (Solana Devnet, security-hardened u128 RPS)
+ * Program ID: 5Dp7jJzYJnpUsTj8prsRdVMBbLj3wgBcvNzFMTW83taj (Solana Devnet, audited sBPFv3 u128 RPS)
  *
  * Verifies real on-chain transactions:
  *   1. initialize(splitter_id)
@@ -25,7 +25,7 @@ import {
 } from "@solana/web3.js";
 
 const PROGRAM_ID = new PublicKey(
-  process.env.FTDP_ADMIN_UNION_PROGRAM_ID || "4bPqi6X1iADz1WwqFXAZyevc543USjE47ujEfRjB43f7"
+  process.env.FTDP_ADMIN_UNION_PROGRAM_ID || "5Dp7jJzYJnpUsTj8prsRdVMBbLj3wgBcvNzFMTW83taj"
 );
 const RPC_URL = process.env.SOLANA_RPC_URL || "https://api.devnet.solana.com";
 
