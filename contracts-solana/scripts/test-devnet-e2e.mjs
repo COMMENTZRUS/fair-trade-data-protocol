@@ -130,6 +130,18 @@ async function main() {
   const initialSplitterLamports = await connection.getBalance(splitterInfo);
   console.log("Initial rent-exempt reserve on splitter PDA:", initialSplitterLamports, "lamports");
 
+  // 1b. FTDP-M1: Pre-fund 0.02 SOL while total_shares == 0 -> MUST park in unallocated, NOT 100% to Alice!
+  const preFundSig = await sendIx(
+    connection,
+    owner,
+    SystemProgram.transfer({
+      fromPubkey: owner.publicKey,
+      toPubkey: splitterInfo,
+      lamports: 20_000_000,
+    }),
+    "pre-fund 0.02 SOL before any members (FTDP-M1)"
+  );
+
   // 2. Add Alice (600 shares) and Bob (400 shares)
   const addUserIx = (userPubkey, pdas, shares) =>
     new TransactionInstruction({
@@ -148,26 +160,11 @@ async function main() {
   await sendIx(connection, owner, addUserIx(alice, alicePdas, 600), "add_user(Alice, 600)");
   await sendIx(connection, owner, addUserIx(bob, bobPdas, 400), "add_user(Bob, 400)");
 
-  // 3. Deposit 0.05 SOL (50,000,000 lamports) into splitter PDA
-  const deposit1Sig = await sendIx(
-    connection,
-    owner,
-    SystemProgram.transfer({
-      fromPubkey: owner.publicKey,
-      toPubkey: splitterInfo,
-      lamports: 50_000_000,
-    }),
-    "deposit_1 (0.05 SOL)"
-  );
-
-  // 4. Add late-joiner Carol (1000 shares) AFTER deposit_1 -> MUST have 0 claimable from deposit_1
-  await sendIx(connection, owner, addUserIx(carol, carolPdas, 1000), "add_user(Carol, 1000 late joiner)");
-
-  const withdrawIx = (userPubkey, pdas, amount = 0) =>
+  const withdrawIx = (userPubkey, pdas, amount = 0, signerPubkey = userPubkey) =>
     new TransactionInstruction({
       programId: PROGRAM_ID,
       keys: [
-        { pubkey: userPubkey, isSigner: true, isWritable: false },
+        { pubkey: signerPubkey, isSigner: true, isWritable: false },
         { pubkey: userPubkey, isSigner: false, isWritable: true },
         { pubkey: splitterInfo, isSigner: false, isWritable: true },
         { pubkey: pdas.userInfo, isSigner: false, isWritable: true },
@@ -176,6 +173,47 @@ async function main() {
       ],
       data: Buffer.concat([anchorDisc("withdraw"), encodeU64(amount)]),
     });
+
+  // 2b. FTDP-L2: Third-party signer (owner) attempting to withdraw for Alice MUST fail with Unauthorized!
+  let unauthorizedWithdrawFailed = false;
+  try {
+    await sendIx(connection, owner, withdrawIx(alice, alicePdas, 0, owner.publicKey), "unauthorized third-party withdraw");
+  } catch {
+    unauthorizedWithdrawFailed = true;
+  }
+  assert.equal(unauthorizedWithdrawFailed, true, "FTDP-L2: third-party withdraw must fail on-chain");
+  console.log("  [OK] FTDP-L2 verified: third-party withdraw rejected on-chain");
+
+  // 2c. FTDP-M1: Verify Alice cannot claim pre-funded 0.02 SOL before release_unallocated()
+  await sendIx(connection, owner, withdrawIx(alice, alicePdas, 0), "withdraw(Alice before release_unallocated)", [aliceKp]);
+  assert.equal(await connection.getBalance(alice), 0, "FTDP-M1: Alice must NOT capture pre-funded pool before release");
+
+  // 2d. FTDP-M1: Owner calls release_unallocated() -> splits 0.02 SOL 60/40 (12M Alice, 8M Bob)
+  const releaseIx = new TransactionInstruction({
+    programId: PROGRAM_ID,
+    keys: [
+      { pubkey: owner.publicKey, isSigner: true, isWritable: false },
+      { pubkey: splitterInfo, isSigner: false, isWritable: true },
+      { pubkey: solTokenStats, isSigner: false, isWritable: true },
+    ],
+    data: anchorDisc("release_unallocated"),
+  });
+  const releaseSig = await sendIx(connection, owner, releaseIx, "release_unallocated (FTDP-M1)");
+
+  // 3. Deposit 0.03 SOL (30,000,000 lamports) -> combined Stream 1 = 0.05 SOL (30M Alice, 20M Bob)
+  const deposit1Sig = await sendIx(
+    connection,
+    owner,
+    SystemProgram.transfer({
+      fromPubkey: owner.publicKey,
+      toPubkey: splitterInfo,
+      lamports: 30_000_000,
+    }),
+    "deposit_1 (0.03 SOL + 0.02 SOL released = 0.05 SOL)"
+  );
+
+  // 4. Add late-joiner Carol (1000 shares) AFTER deposit_1 -> MUST have 0 claimable from deposit_1
+  await sendIx(connection, owner, addUserIx(carol, carolPdas, 1000), "add_user(Carol, 1000 late joiner)");
 
   // 5. Carol withdraws before deposit_2 -> 0 lamports (zero retroactive dilution!)
   await sendIx(connection, owner, withdrawIx(carol, carolPdas, 0), "withdraw(Carol before stream 2)", [carolKp]);
@@ -230,7 +268,10 @@ async function main() {
         `- **Program ID**: \`${PROGRAM_ID.toBase58()}\``,
         `- **Test Splitter PDA**: \`${splitterInfo.toBase58()}\``,
         `- **Initialize Tx**: https://solscan.io/tx/${initSig}?cluster=devnet`,
-        `- **Deposit 1 (0.05 SOL) Tx**: https://solscan.io/tx/${deposit1Sig}?cluster=devnet`,
+        `- **FTDP-M1 Pre-Fund (0.02 SOL @ 0 shares) Tx**: https://solscan.io/tx/${preFundSig}?cluster=devnet`,
+        `- **FTDP-M1 Release Unallocated Tx**: https://solscan.io/tx/${releaseSig}?cluster=devnet`,
+        `- **FTDP-L2 Unauthorized Third-Party Withdraw**: Blocked on-chain (Unauthorized)`,
+        `- **Deposit 1 (0.03 SOL) Tx**: https://solscan.io/tx/${deposit1Sig}?cluster=devnet`,
         `- **Alice Claim (0.03 SOL) Tx**: https://solscan.io/tx/${aliceW1Sig}?cluster=devnet`,
         `- **Bob Claim (0.02 SOL) Tx**: https://solscan.io/tx/${bobW1Sig}?cluster=devnet`,
         `- **Carol Late-Joiner Claim (0.02 SOL from Stream 2 only) Tx**: https://solscan.io/tx/${carolW2Sig}?cluster=devnet`,

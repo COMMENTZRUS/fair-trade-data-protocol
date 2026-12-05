@@ -2,6 +2,17 @@ name: Test FTDP Solana Devnet Programs (Live E2E)
 
 on:
   workflow_dispatch:
+    inputs:
+      admin_program_id:
+        description: "Solana Devnet Admin Union Program ID to test"
+        required: false
+        default: "4bPqi6X1iADz1WwqFXAZyevc543USjE47ujEfRjB43f7"
+        type: string
+      spl_program_id:
+        description: "Solana Devnet SPL Transfer-Hook Union Program ID to test"
+        required: false
+        default: ""
+        type: string
 
 jobs:
   devnet-e2e:
@@ -11,10 +22,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install @solana/web3.js (v1)
-        run: npm install --no-save --no-audit --no-fund @solana/web3.js@1.98.4
-      - name: Run live on-chain Solana Devnet E2E test against hardened Admin Union
+      - name: Install @solana/web3.js & @solana/spl-token
+        run: npm install --no-save --no-audit --no-fund @solana/web3.js@1.98.4 @solana/spl-token@0.4.9
+      - name: Run live on-chain Solana Devnet E2E test against audited Admin Union
         env:
           SOLANA_DEVNET_KEYPAIR_JSON: ${{ secrets.SOLANA_DEVNET_KEYPAIR_JSON }}
-          FTDP_ADMIN_UNION_PROGRAM_ID: 4bPqi6X1iADz1WwqFXAZyevc543USjE47ujEfRjB43f7
+          FTDP_ADMIN_UNION_PROGRAM_ID: ${{ inputs.admin_program_id || '4bPqi6X1iADz1WwqFXAZyevc543USjE47ujEfRjB43f7' }}
         run: node contracts-solana/scripts/test-devnet-e2e.mjs
+      - name: Run live on-chain Solana Devnet E2E test against audited SPL Transfer-Hook Union
+        if: ${{ inputs.spl_program_id != '' }}
+        env:
+          SOLANA_DEVNET_KEYPAIR_JSON: ${{ secrets.SOLANA_DEVNET_KEYPAIR_JSON }}
+          FTDP_SPL_UNION_PROGRAM_ID: ${{ inputs.spl_program_id }}
+        run: node contracts-solana/scripts/test-devnet-spl-e2e.mjs
