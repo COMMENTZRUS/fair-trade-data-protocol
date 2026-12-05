@@ -11,6 +11,7 @@ pub fn initialize(ctx: Context<InitSplitter>, _splitter_id: String) -> Result<()
     ctx.accounts.sol_token_stats.last_recorded_rps = 0u128;
     ctx.accounts.sol_token_stats.last_recorded_total_received = 0;
     ctx.accounts.sol_token_stats.total_withdrawn = 0;
+    ctx.accounts.sol_token_stats.unallocated = 0;
     
     
     Ok(())

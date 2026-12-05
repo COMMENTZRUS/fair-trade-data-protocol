@@ -18,4 +18,14 @@ pub enum MultiSplitterErrors {
     InvalidPda,
     #[msg("Math overflow")]
     MathOverflow,
+    #[msg("Unauthorized")]
+    Unauthorized,
+    #[msg("Invalid or duplicate split mints")]
+    InvalidSplitMints,
+    #[msg("Share mint must have non-zero fixed supply with revoked mint authority")]
+    InvalidMintSupply,
+    #[msg("Token account BalanceInfo is not registered")]
+    AccountNotRegistered,
+    #[msg("Cannot register non-zero balance account after revenue distribution has started")]
+    NonZeroBalanceRegistration,
 }

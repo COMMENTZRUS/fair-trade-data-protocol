@@ -1,4 +1,6 @@
-import { keccak256, solidityPackedKeccak256, toUtf8Bytes } from "ethers";
+import { AbiCoder, keccak256, solidityPackedKeccak256, toUtf8Bytes } from "ethers";
+
+const abiCoder = AbiCoder.defaultAbiCoder();
 
 export interface ConsentLeafInput {
   uidHash: string;
@@ -13,11 +15,12 @@ export function hashUserId(namespace: string, userId: string): string {
 }
 
 /**
- * Computes the bytes32 leaf matching AccessPermissions.sol:
- * keccak256(abi.encodePacked(uidHash, merkleFlags))
+ * Computes the bytes32 leaf matching AccessPermissions.sol (FTDP-L1 double-hash convention):
+ * keccak256(bytes.concat(keccak256(abi.encode(uidHash, merkleFlags))))
  */
 export function computeConsentLeaf(uidHash: string, flags: bigint): string {
-  return solidityPackedKeccak256(["bytes32", "uint256"], [uidHash, flags]);
+  const inner = keccak256(abiCoder.encode(["bytes32", "uint256"], [uidHash, flags]));
+  return keccak256(inner);
 }
 
 function hashSortedPair(a: string, b: string): string {

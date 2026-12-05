@@ -41,14 +41,16 @@ class MultiSplitterClient {
         return {
             payer: this.signer,
             splitterInfo: this.splitterInfoPda,
+            tokenStats: this.tokenStatsPda(),
+            shareTokenAccount: tokenAccount,
             balanceInfo: this.balancePda(tokenAccount),
             systemProgram: anchor.web3.SystemProgram.programId,
         }
     }
 
-    public accountsWithdraw(user: anchor.web3.PublicKey, userTokenAccount: anchor.web3.PublicKey) {
+    public accountsWithdraw(user: anchor.web3.PublicKey, userTokenAccount: anchor.web3.PublicKey, signer: anchor.web3.PublicKey = user) {
         return {
-            signer: this.signer,
+            signer,
             mint: this.mint,
             splitterInfo: this.splitterInfoPda,
             userTokenAccount,
@@ -135,22 +137,24 @@ class MultiSplitterClient {
                 initial = new BN(0)
             }
 
+            const RPS_PRECISION = new BN("1000000000000000000")
             const totalWithdrawn = tokenStats.totalWithdrawn[i] as BN
             const lastRecordedTotalReceived = tokenStats.lastRecordedTotalReceived[i] as BN
-            const lastRecordedRps = tokenStats.lastRecordedRps[i] as number
+            const lastRecordedRps = new BN(tokenStats.lastRecordedRps[i].toString())
 
-            const totalReceived = totalWithdrawn.addn(balance).sub(initial)
+            const totalReceived = totalWithdrawn.add(new BN(balance)).sub(initial)
             const unaccounted = totalReceived.sub(lastRecordedTotalReceived)
             let rps = lastRecordedRps
             if (!splitterInfo.totalShares.eqn(0)) {
-                rps += unaccounted.toNumber() / splitterInfo.totalShares.toNumber()
+                const deltaRps = unaccounted.mul(RPS_PRECISION).div(splitterInfo.totalShares)
+                rps = rps.add(deltaRps)
             }
 
             const balAccrual = balInfo.accrual[i] as BN
             const balWithdrawn = balInfo.withdrawn[i] as BN
-            const balRps = balInfo.rpsAtLastShareChange[i] as number
+            const balRps = new BN(balInfo.rpsAtLastShareChange[i].toString())
 
-            const unrecorded = shares.muln(rps - balRps)
+            const unrecorded = shares.mul(rps.sub(balRps)).div(RPS_PRECISION)
             const total = unrecorded.add(balAccrual)
             results.push(total.sub(balWithdrawn))
         }

@@ -50,6 +50,12 @@ contract ERC20SharesSplitter is AutoPullSplitter, InitializableSplitter {
         return IERC20(sharesToken).totalSupply();
     }
 
+    /// @notice Release funds parked while totalShares == 0 into distributable RPS across current share holders.
+    function releaseUnallocated() external {
+        if (initializer == address(0) || msg.sender != initializer) revert NotOwner();
+        _releaseUnallocated();
+    }
+
     function recoverFrozenTokens(
         address token,
         address recipient,

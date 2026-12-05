@@ -39,4 +39,8 @@ pub mod multi_splitter_solana {
     ) -> Result<()> {
         instructions::transfer_ownership(ctx, new_owner)
     }
+
+    pub fn release_unallocated(ctx: Context<ReleaseUnallocated>) -> Result<()> {
+        instructions::release_unallocated(ctx)
+    }
 }

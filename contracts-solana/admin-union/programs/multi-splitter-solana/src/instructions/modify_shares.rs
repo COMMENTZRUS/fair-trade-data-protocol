@@ -72,23 +72,69 @@ pub fn save_rps<'info>(
     splitter_info: &Account<'info, SplitterInfo>,
     token_stats: &mut TokenStats,
 ) {
-    if splitter_info.total_shares == 0 {
-        return;
-    }
     let unaccounted = unaccounted_tokens(splitter_info, token_stats);
     if unaccounted == 0 {
         return;
     }
+    if splitter_info.total_shares == 0 {
+        // FTDP-M1: park pre-existing funds until shareholders exist & owner releases them
+        token_stats.unallocated = token_stats.unallocated.saturating_add(unaccounted);
+        token_stats.last_recorded_total_received = token_stats
+            .last_recorded_total_received
+            .saturating_add(unaccounted);
+        return;
+    }
+    let ts = splitter_info.total_shares as u128;
     let delta_rps = (unaccounted as u128)
         .saturating_mul(RPS_PRECISION)
-        / (splitter_info.total_shares as u128);
+        / ts;
     if delta_rps == 0 {
         return;
     }
+    // FTDP-H3: ceiling-accounted receipts ensure strict solvency while carrying sub-unit remainder forward
+    let accounted_u128 = delta_rps
+        .saturating_mul(ts)
+        .saturating_add(RPS_PRECISION - 1)
+        / RPS_PRECISION;
+    let accounted = u64::try_from(accounted_u128)
+        .unwrap_or(unaccounted)
+        .min(unaccounted);
     token_stats.last_recorded_total_received = token_stats
         .last_recorded_total_received
-        .saturating_add(unaccounted);
+        .saturating_add(accounted);
     token_stats.last_recorded_rps = token_stats.last_recorded_rps.saturating_add(delta_rps);
+}
+
+pub fn release_unallocated(ctx: Context<ReleaseUnallocated>) -> Result<()> {
+    require!(
+        ctx.accounts.splitter_info.total_shares > 0,
+        MultiSplitterErrors::NoSharesToDistribute
+    );
+    save_rps(&ctx.accounts.splitter_info, &mut ctx.accounts.sol_token_stats);
+    let parked = ctx.accounts.sol_token_stats.unallocated;
+    if parked > 0 {
+        ctx.accounts.sol_token_stats.unallocated = 0;
+        ctx.accounts.sol_token_stats.last_recorded_total_received = ctx
+            .accounts
+            .sol_token_stats
+            .last_recorded_total_received
+            .saturating_sub(parked);
+        save_rps(&ctx.accounts.splitter_info, &mut ctx.accounts.sol_token_stats);
+    }
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct ReleaseUnallocated<'info> {
+    pub signer: Signer<'info>,
+    #[account(mut, constraint = splitter_info.owner == signer.key() @ MultiSplitterErrors::Unauthorized)]
+    pub splitter_info: Account<'info, SplitterInfo>,
+    #[account(
+        mut,
+        seeds = [splitter_info.key().as_ref(), "SOL".as_bytes()],
+        bump
+    )]
+    pub sol_token_stats: Account<'info, TokenStats>,
 }
 
 pub fn save_accrual<'info>(
@@ -165,4 +211,61 @@ pub struct ModifyShares<'info> {
         bump
     )]
     pub sol_token_stats: Account<'info, TokenStats>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn save_rps_pure(total_shares: u64, total_received_val: u64, token_stats: &mut TokenStats) {
+        let unaccounted = total_received_val.saturating_sub(token_stats.last_recorded_total_received);
+        if unaccounted == 0 {
+            return;
+        }
+        if total_shares == 0 {
+            token_stats.unallocated = token_stats.unallocated.saturating_add(unaccounted);
+            token_stats.last_recorded_total_received = token_stats
+                .last_recorded_total_received
+                .saturating_add(unaccounted);
+            return;
+        }
+        let ts = total_shares as u128;
+        let delta_rps = (unaccounted as u128).saturating_mul(RPS_PRECISION) / ts;
+        if delta_rps == 0 {
+            return;
+        }
+        let accounted_u128 = delta_rps
+            .saturating_mul(ts)
+            .saturating_add(RPS_PRECISION - 1)
+            / RPS_PRECISION;
+        let accounted = u64::try_from(accounted_u128)
+            .unwrap_or(unaccounted)
+            .min(unaccounted);
+        token_stats.last_recorded_total_received = token_stats
+            .last_recorded_total_received
+            .saturating_add(accounted);
+        token_stats.last_recorded_rps = token_stats.last_recorded_rps.saturating_add(delta_rps);
+    }
+
+    #[test]
+    fn ftdp_m1_and_h3_unallocated_parking_and_ceiling_accounting() {
+        let mut stats = TokenStats::default();
+        // Pre-fund 1_000_000 lamports while total_shares == 0 -> parked in unallocated
+        save_rps_pure(0, 1_000_000, &mut stats);
+        assert_eq!(stats.unallocated, 1_000_000);
+        assert_eq!(stats.last_recorded_total_received, 1_000_000);
+        assert_eq!(stats.last_recorded_rps, 0);
+
+        // Member A joins (500) and Member B joins (500) -> neither captures parked funds
+        save_rps_pure(500, 1_000_000, &mut stats);
+        assert_eq!(stats.last_recorded_rps, 0);
+
+        // Release unallocated across 1000 total shares -> 50/50 split!
+        let parked = stats.unallocated;
+        stats.unallocated = 0;
+        stats.last_recorded_total_received -= parked;
+        save_rps_pure(1000, 1_000_000, &mut stats);
+        assert_eq!(stats.last_recorded_rps, 1_000u128 * RPS_PRECISION);
+        assert_eq!(stats.last_recorded_total_received, 1_000_000);
+    }
 }

@@ -5,12 +5,22 @@ use spl_tlv_account_resolution::{
 };
 use spl_transfer_hook_interface::instruction::ExecuteInstruction;
 
+use crate::errors::MultiSplitterErrors;
 use crate::state::splitter_info::*;
+use super::verify_transfer_hook_authority;
 
 pub fn initialize_extra_account_meta_list(
     ctx: Context<InitializeExtraAccountMetaList>,
 ) -> Result<()> {
+    // FTDP-H4: prevent unauthorized squatting of extra-account-metas PDA
+    verify_transfer_hook_authority(
+        &ctx.accounts.mint.to_account_info(),
+        &ctx.accounts.payer.key(),
+        ctx.program_id,
+    )?;
+
     let splitter_info = &ctx.accounts.splitter_info;
+    require_keys_eq!(splitter_info.mint, ctx.accounts.mint.key(), MultiSplitterErrors::MintMismatch);
 
     // Extra accounts resolved by Token-2022 before invoking our hook:
     // [0..4] = source_token, mint, dest_token, owner, extra_account_meta_list
@@ -18,9 +28,8 @@ pub fn initialize_extra_account_meta_list(
     // [6]    = token_stats PDA: seeds = [splitter_info, "SOL"]
     // [7]    = source_balance_info PDA: seeds = [splitter_info, source_token, "SOL"]
     // [8]    = dest_balance_info PDA: seeds = [splitter_info, dest_token, "SOL"]
-    // [9]    = vault PDA: seeds = ["vault", splitter_info]
-    // [10]   = system_program
-    // [11..] = SPL splitter ATAs (one per non-SOL split token, literal pubkeys)
+    // [9..]  = SPL splitter ATAs (one per non-SOL split token, literal pubkeys)
+    // Note: vault & system_program removed (FTDP-H4: users pre-register BalanceInfo via register()).
     let mut account_metas: Vec<ExtraAccountMeta> = vec![
         // [5] splitter_info: seeds = ["splitter", mint] on this program
         ExtraAccountMeta::new_with_seeds(
@@ -68,22 +77,9 @@ pub fn initialize_extra_account_meta_list(
             false,
             true,
         )?,
-        // [9] vault PDA: seeds = ["vault", splitter_info] — system-owned, holds SOL for auto-creating BalanceInfo
-        ExtraAccountMeta::new_with_seeds(
-            &[
-                Seed::Literal {
-                    bytes: b"vault".to_vec(),
-                },
-                Seed::AccountKey { index: 5 }, // splitter_info
-            ],
-            false,
-            true,
-        )?,
-        // [10] system_program — needed for create_account CPI
-        ExtraAccountMeta::new_with_pubkey(&system_program::ID, false, false)?,
     ];
 
-    // [11..] Add splitter ATAs for each non-SOL split token (literal pubkeys, read-only)
+    // [9..] Add splitter ATAs for each non-SOL split token (literal pubkeys, read-only)
     let splitter_info_pda = splitter_info.key();
     let ata_program_id = anchor_spl::associated_token::ID;
     let token_program_id = anchor_spl::token::ID; // assumes regular SPL Token for split tokens
@@ -144,6 +140,10 @@ pub struct InitializeExtraAccountMetaList<'info> {
 
     pub mint: InterfaceAccount<'info, Mint>,
 
+    #[account(
+        seeds = [b"splitter", mint.key().as_ref()],
+        bump,
+    )]
     pub splitter_info: Account<'info, SplitterInfo>,
 
     pub system_program: Program<'info, System>,

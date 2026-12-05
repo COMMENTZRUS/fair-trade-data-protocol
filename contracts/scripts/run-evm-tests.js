@@ -447,8 +447,10 @@ test("FTDP End-to-End: Panorama + Top News Cascading Data Unions + SLS Consent M
   const REQUIRED_FLAGS = 6n; // Bit 1 (News Union) | Bit 2 (AI Training)
   const uidOptedIn = ethers.keccak256(ethers.toUtf8Bytes("user:panorama-1"));
   const uidOptedOutOfAI = ethers.keccak256(ethers.toUtf8Bytes("user:panorama-2-no-ai"));
-  const leaf0 = ethers.solidityPackedKeccak256(["bytes32", "uint256"], [uidOptedIn, 7n]);
-  const leaf1 = ethers.solidityPackedKeccak256(["bytes32", "uint256"], [uidOptedOutOfAI, 3n]);
+  const doubleHashLeaf = (uid, flags) =>
+    ethers.keccak256(ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(["bytes32", "uint256"], [uid, flags])));
+  const leaf0 = doubleHashLeaf(uidOptedIn, 7n);
+  const leaf1 = doubleHashLeaf(uidOptedOutOfAI, 3n);
   const tree = buildMerkleTree([leaf0, leaf1]);
   await accessPermissions.tx(ftdfAdmin, "setOptInMerkleRoot", [unionDeploymentId, tree.root]);
 
@@ -784,6 +786,9 @@ test("Phase 4 v2: ComputeToDataEscrow enforces AccessPermissions, pays Data Unio
   await clientConfig.tx(grantorAdmin, "registerDeployment", [grantorDepId, grantorAdmin.address, 0n]);
   await clientConfig.tx(buyerAdmin, "registerDeployment", [buyerDepId, buyerAdmin.address, 0n]);
 
+  // FTDP-H2: grantor admin registers canonical Data Union beneficiary for grantorDepId
+  await escrow.tx(grantorAdmin, "setDeploymentBeneficiary", [grantorDepId, unionAddr]);
+
   const fee = ethers.parseUnits("2000", 6);
   await usdc.tx(buyerAdmin, "approve", [escrow.address, ethers.parseUnits("5000", 6)]);
 
@@ -894,6 +899,263 @@ test("3-Tier Cascading AutoPull Data Union: Tier-1 Root -> Tier-2 Comment Protoc
   assert.strictEqual(await usdc.call("balanceOf", commentAddr), 0n);
   assert.strictEqual(await usdc.call("balanceOf", topNewsAddr), 0n);
   assert.strictEqual(await usdc.call("balanceOf", rmvAddr), 0n);
+});
+
+test("Audit Remediation (FTDP-H1): blocks permissionless key hijacking and cleanly unbinds on revoke", async () => {
+  const env = await createTestEnv(6);
+  const [owner, victimAdmin, attackerAdmin, victimKey] = env.wallets;
+  const clientConfig = await env.deploy(owner, "ClientConfigManager", [owner.address]);
+
+  const victimDep = ethers.keccak256(ethers.toUtf8Bytes("dep:victim"));
+  const attackerDep = ethers.keccak256(ethers.toUtf8Bytes("dep:attacker"));
+  const dummyDep = ethers.keccak256(ethers.toUtf8Bytes("dep:dummy"));
+
+  await clientConfig.tx(victimAdmin, "registerDeployment", [victimDep, victimAdmin.address, 0n]);
+  await clientConfig.tx(victimAdmin, "setKey", [victimDep, victimKey.address, 4n, 0n]);
+  await clientConfig.tx(attackerAdmin, "registerDeployment", [attackerDep, attackerAdmin.address, 0n]);
+
+  // Attacker cannot steal victimAdmin via registerDeployment
+  await expectRevert(
+    clientConfig.tx(attackerAdmin, "registerDeployment", [dummyDep, victimAdmin.address, 0n]),
+    "KeyAlreadyBound",
+    clientConfig.iface
+  );
+
+  // Attacker cannot steal victimKey via setKey
+  await expectRevert(
+    clientConfig.tx(attackerAdmin, "setKey", [attackerDep, victimKey.address, 4n, 0n]),
+    "KeyAlreadyBound",
+    clientConfig.iface
+  );
+
+  // Victim revoking roles (roles == 0) cleanly unbinds victimKey so it can join another deployment
+  await clientConfig.tx(victimAdmin, "setKey", [victimDep, victimKey.address, 0n, 0n]);
+  assert.strictEqual(await clientConfig.call("getDeploymentId", victimKey.address), ethers.ZeroHash);
+  await clientConfig.tx(attackerAdmin, "setKey", [attackerDep, victimKey.address, 4n, 0n]);
+  assert.strictEqual(await clientConfig.call("getDeploymentId", victimKey.address), attackerDep);
+});
+
+test("Audit Remediation (FTDP-H2): blocks buyer self-beneficiary routing and fee-on-transfer tokens", async () => {
+  const env = await createTestEnv(6);
+  const [owner, grantorAdmin, buyerAdmin, worker] = env.wallets;
+
+  const usdc = await env.deploy(owner, "MockERC20", ["USD Coin", "USDC", 6]);
+  const fot = await env.deploy(owner, "MockFeeOnTransferERC20", ["Tax Token", "TAX", 6]);
+  await usdc.tx(owner, "mint", [buyerAdmin.address, ethers.parseUnits("10000", 6)]);
+  await fot.tx(owner, "mint", [buyerAdmin.address, ethers.parseUnits("10000", 6)]);
+
+  const clientConfig = await env.deploy(owner, "ClientConfigManager", [owner.address]);
+  const accessPermissions = await env.deploy(owner, "AccessPermissions", [clientConfig.address, owner.address]);
+  const escrow = await env.deploy(owner, "ComputeToDataEscrow", [clientConfig.address, accessPermissions.address, owner.address]);
+  const factory = await env.deploy(owner, "DataUnionFactory", [[ethers.ZeroAddress, usdc.address], owner.address]);
+  await factory.tx(grantorAdmin, "createAdminDataUnion", ["h2-union", "H2 Union", grantorAdmin.address, [ethers.ZeroAddress, usdc.address], ethers.ZeroAddress, 0n]);
+  const unionAddr = await factory.call("allUnions", 0);
+
+  const grantorDep = ethers.keccak256(ethers.toUtf8Bytes("dep:h2-grantor"));
+  const buyerDep = ethers.keccak256(ethers.toUtf8Bytes("dep:h2-buyer"));
+  const dataId = ethers.keccak256(ethers.toUtf8Bytes("dataset:h2"));
+  const algoHash = ethers.keccak256(ethers.toUtf8Bytes("algo:h2"));
+
+  await clientConfig.tx(grantorAdmin, "registerDeployment", [grantorDep, grantorAdmin.address, 0n]);
+  await clientConfig.tx(buyerAdmin, "registerDeployment", [buyerDep, buyerAdmin.address, 0n]);
+  await accessPermissions.tx(grantorAdmin, "setPermissions", [grantorDep, buyerDep, dataId, 0n, 4n, env.getTimestamp() + 7200n]);
+
+  const fee = ethers.parseUnits("1000", 6);
+  await usdc.tx(buyerAdmin, "approve", [escrow.address, fee]);
+  await fot.tx(buyerAdmin, "approve", [escrow.address, fee]);
+
+  // Must revert if beneficiary is not configured yet
+  await expectRevert(
+    escrow.tx(buyerAdmin, "submitJob", [grantorDep, dataId, algoHash, usdc.address, fee, unionAddr, env.getTimestamp() + 3600n]),
+    "BeneficiaryNotConfigured",
+    escrow.iface
+  );
+
+  // Grantor registers canonical Data Union beneficiary
+  await escrow.tx(grantorAdmin, "setDeploymentBeneficiary", [grantorDep, unionAddr]);
+
+  // Buyer routing payout to themselves MUST revert with BeneficiaryMismatch
+  await expectRevert(
+    escrow.tx(buyerAdmin, "submitJob", [grantorDep, dataId, algoHash, usdc.address, fee, buyerAdmin.address, env.getTimestamp() + 3600n]),
+    "BeneficiaryMismatch",
+    escrow.iface
+  );
+
+  // Fee-on-transfer token MUST revert with FeeOnTransferNotSupported
+  await expectRevert(
+    escrow.tx(buyerAdmin, "submitJob", [grantorDep, dataId, algoHash, fot.address, fee, unionAddr, env.getTimestamp() + 3600n]),
+    "FeeOnTransferNotSupported",
+    escrow.iface
+  );
+
+  // Passing address(0) resolves cleanly to registered unionAddr and pays it on completion
+  await escrow.tx(owner, "setAuthorizedWorker", [worker.address, true]);
+  await escrow.tx(buyerAdmin, "submitJob", [grantorDep, dataId, algoHash, usdc.address, fee, ethers.ZeroAddress, env.getTimestamp() + 3600n]);
+  await escrow.tx(worker, "completeJob", [1n, ethers.keccak256(ethers.toUtf8Bytes("cid")), ethers.keccak256(ethers.toUtf8Bytes("att"))]);
+  assert.strictEqual(await usdc.call("balanceOf", unionAddr), fee);
+});
+
+test("Audit Remediation (FTDP-H3): 1e27 RPS + ceiling accounting eliminates rounding trap for 1M and 1B 18-dec shares", async () => {
+  const env = await createTestEnv(5);
+  const [owner, admin, holder1, holder2] = env.wallets;
+  const usdc = await env.deploy(owner, "MockERC20", ["USD Coin", "USDC", 6]);
+  await usdc.tx(owner, "mint", [owner.address, ethers.parseUnits("100000", 6)]);
+
+  const tokens = [ethers.ZeroAddress, usdc.address];
+  const factory = await env.deploy(owner, "DataUnionFactory", [tokens, owner.address]);
+
+  // Case 1: 1M 18-decimal shares (1e24) with 1.9 USDC deposit
+  await factory.tx(admin, "createVotesDataUnion", [
+    "h3-1m", "H3 1M", "H3M", ethers.parseEther("1000000"), holder1.address, admin.address, tokens, ethers.ZeroAddress, 0n,
+  ]);
+  const splitter1mAddr = await factory.call("allUnions", 0);
+  const splitter1m = env.bind(splitter1mAddr, "ERC20SharesSplitter");
+
+  const dep1 = ethers.parseUnits("1.9", 6);
+  await usdc.tx(owner, "transfer", [splitter1mAddr, dep1]);
+  await splitter1m.tx(owner, "saveRPS", []);
+  await splitter1m.tx(owner, "saveRPS", []); // idempotent
+  const claim1m = await splitter1m.call("availableAllotment", holder1.address, usdc.address);
+  assert.ok(dep1 - claim1m <= 1n, `Expected within 1 wei, got loss ${dep1 - claim1m}`);
+
+  // Case 2: 1B 18-decimal shares (1e27) with 500 USDC deposit split 50/50
+  await factory.tx(admin, "createVotesDataUnion", [
+    "h3-1b", "H3 1B", "H3B", ethers.parseEther("500000000"), holder1.address, admin.address, tokens, ethers.ZeroAddress, 0n,
+  ]);
+  const splitter1bAddr = await factory.call("allUnions", 1);
+  const info1b = await factory.call("unionInfo", splitter1bAddr);
+  const share1b = env.bind(info1b.sharesToken, "VotesSplitterShare");
+  await share1b.tx(admin, "mint", [holder2.address, ethers.parseEther("500000000")]);
+  const splitter1b = env.bind(splitter1bAddr, "ERC20SharesSplitter");
+
+  const dep2 = ethers.parseUnits("500", 6);
+  await usdc.tx(owner, "transfer", [splitter1bAddr, dep2]);
+  await splitter1b.tx(owner, "saveRPS", []);
+  await splitter1b.tx(owner, "saveRPS", []); // idempotent
+  const c1 = await splitter1b.call("availableAllotment", holder1.address, usdc.address);
+  const c2 = await splitter1b.call("availableAllotment", holder2.address, usdc.address);
+  assert.ok(dep2 - (c1 + c2) <= 1n, `Expected within 1 wei, got loss ${dep2 - (c1 + c2)}`);
+});
+
+test("Audit Remediation (FTDP-M1): pre-funded AdminControlledSplitter parks unallocated funds and splits 50/50 on release", async () => {
+  const env = await createTestEnv(5);
+  const [owner, admin, memberA, memberB] = env.wallets;
+  const usdc = await env.deploy(owner, "MockERC20", ["USD Coin", "USDC", 6]);
+  await usdc.tx(owner, "mint", [owner.address, ethers.parseUnits("10000", 6)]);
+  const tokens = [ethers.ZeroAddress, usdc.address];
+
+  const factory = await env.deploy(owner, "DataUnionFactory", [tokens, owner.address]);
+  await factory.tx(admin, "createAdminDataUnion", ["m1-seq", "M1 Seq", admin.address, tokens, ethers.ZeroAddress, 0n]);
+  const seqAddr = await factory.call("allUnions", 0);
+  const seq = env.bind(seqAddr, "AdminControlledSplitter");
+
+  // Pre-fund 1,000 USDC while totalShares == 0
+  const preFund = ethers.parseUnits("1000", 6);
+  await usdc.tx(owner, "transfer", [seqAddr, preFund]);
+
+  // Add Member A then Member B sequentially -> Member A MUST NOT capture 100%
+  await seq.tx(admin, "setShares", [memberA.address, 500n]);
+  await seq.tx(admin, "setShares", [memberB.address, 500n]);
+  assert.strictEqual(await seq.call("unallocated", usdc.address), preFund);
+  assert.strictEqual(await seq.call("availableAllotment", memberA.address, usdc.address), 0n);
+  assert.strictEqual(await seq.call("availableAllotment", memberB.address, usdc.address), 0n);
+
+  // Release unallocated -> exact 50/50 split!
+  await seq.tx(admin, "releaseUnallocated", []);
+  assert.strictEqual(await seq.call("unallocated", usdc.address), 0n);
+  assert.strictEqual(await seq.call("availableAllotment", memberA.address, usdc.address), ethers.parseUnits("500", 6));
+  assert.strictEqual(await seq.call("availableAllotment", memberB.address, usdc.address), ethers.parseUnits("500", 6));
+
+  // Same test with setSharesMulti batch
+  await factory.tx(admin, "createAdminDataUnion", ["m1-batch", "M1 Batch", admin.address, tokens, ethers.ZeroAddress, 0n]);
+  const batchAddr = await factory.call("allUnions", 1);
+  const batch = env.bind(batchAddr, "AdminControlledSplitter");
+  await usdc.tx(owner, "transfer", [batchAddr, preFund]);
+  await batch.tx(admin, "setSharesMulti", [[
+    { shareholder: memberA.address, shares: 500n },
+    { shareholder: memberB.address, shares: 500n },
+  ]]);
+  await batch.tx(admin, "releaseUnallocated", []);
+  assert.strictEqual(await batch.call("availableAllotment", memberA.address, usdc.address), ethers.parseUnits("500", 6));
+  assert.strictEqual(await batch.call("availableAllotment", memberB.address, usdc.address), ethers.parseUnits("500", 6));
+});
+
+test("Audit Remediation (FTDP-M2 & FTDP-L1): blocks unauthorized/conflicting Market.purchase and rejects Merkle second-preimage forgery", async () => {
+  const env = await createTestEnv(6);
+  const [owner, grantorAdmin, buyerAdmin, attacker] = env.wallets;
+  const usdc = await env.deploy(owner, "MockERC20", ["USD Coin", "USDC", 6]);
+  await usdc.tx(owner, "mint", [buyerAdmin.address, ethers.parseUnits("10000", 6)]);
+  await usdc.tx(owner, "mint", [attacker.address, ethers.parseUnits("10000", 6)]);
+
+  const clientConfig = await env.deploy(owner, "ClientConfigManager", [owner.address]);
+  const accessPermissions = await env.deploy(owner, "AccessPermissions", [clientConfig.address, owner.address]);
+  const market = await env.deploy(owner, "Market", [clientConfig.address, accessPermissions.address]);
+  await accessPermissions.tx(owner, "setAuthorizedMarket", [market.address, true]);
+
+  const grantorDep = ethers.keccak256(ethers.toUtf8Bytes("dep:m2-grantor"));
+  const buyerDep = ethers.keccak256(ethers.toUtf8Bytes("dep:m2-buyer"));
+  const attackerDep = ethers.keccak256(ethers.toUtf8Bytes("dep:m2-attacker"));
+  const dataId = ethers.keccak256(ethers.toUtf8Bytes("dataset:m2"));
+
+  await clientConfig.tx(grantorAdmin, "registerDeployment", [grantorDep, grantorAdmin.address, 0n]);
+  await clientConfig.tx(buyerAdmin, "registerDeployment", [buyerDep, buyerAdmin.address, 0n]);
+  await clientConfig.tx(attacker, "registerDeployment", [attackerDep, attacker.address, 0n]);
+
+  const roleRead = await clientConfig.call("ROLE_READ");
+  await market.tx(grantorAdmin, "addOffer", [grantorDep, dataId, usdc.address, 10n, 10n, 10000n, grantorAdmin.address, 2n, roleRead]);
+  await market.tx(grantorAdmin, "addOffer", [grantorDep, dataId, usdc.address, 1n, 10n, 10000n, grantorAdmin.address, 6n, roleRead]);
+
+  await usdc.tx(buyerAdmin, "approve", [market.address, ethers.parseUnits("5000", 6)]);
+  await usdc.tx(attacker, "approve", [market.address, ethers.parseUnits("5000", 6)]);
+
+  // FTDP-M2a: Attacker cannot purchase on behalf of victim's buyerDep
+  await expectRevert(
+    market.tx(attacker, "purchase", [[1n], buyerDep, 100n]),
+    "Unauthorized",
+    market.iface
+  );
+
+  // Legitimate buyer purchases offer #1 (requiredFlags = 2)
+  await market.tx(buyerAdmin, "purchase", [[1n], buyerDep, 100n]);
+
+  // FTDP-M2b: Buying incompatible offer #2 (requiredFlags = 6) while offer #1 grant is active MUST revert
+  await expectRevert(
+    market.tx(buyerAdmin, "purchase", [[2n], buyerDep, 10n]),
+    "ConflictingActiveGrant",
+    market.iface
+  );
+
+  // FTDP-L1: Internal node pair (64 bytes) MUST fail verification as a leaf while double-hashed leaves pass
+  const doubleHashLeaf = (uid, flags) =>
+    ethers.keccak256(ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(["bytes32", "uint256"], [uid, flags])));
+  const uidA = ethers.keccak256(ethers.toUtf8Bytes("uA"));
+  const uidB = ethers.keccak256(ethers.toUtf8Bytes("uB"));
+  const uidC = ethers.keccak256(ethers.toUtf8Bytes("uC"));
+  const uidD = ethers.keccak256(ethers.toUtf8Bytes("uD"));
+  const leaves = [
+    doubleHashLeaf(uidA, 7n),
+    doubleHashLeaf(uidB, 7n),
+    doubleHashLeaf(uidC, 7n),
+    doubleHashLeaf(uidD, 7n),
+  ];
+  const tree = buildMerkleTree(leaves);
+  await accessPermissions.tx(grantorAdmin, "setOptInMerkleRoot", [grantorDep, tree.root]);
+
+  // Valid double-hashed leaf passes
+  assert.strictEqual(
+    await accessPermissions.call("canRead", buyerAdmin.address, grantorDep, uidA, dataId, 7n, tree.getProof(0)),
+    true
+  );
+
+  // Second-preimage forgery attempt: treat sorted leaf pair (leaves[0], leaves[1]) as (uid, merkleFlags) with sibling internal node!
+  const [lo, hi] = BigInt(leaves[0]) <= BigInt(leaves[1]) ? [leaves[0], leaves[1]] : [leaves[1], leaves[0]];
+  const siblingInternal = BigInt(leaves[2]) <= BigInt(leaves[3])
+    ? ethers.solidityPackedKeccak256(["bytes32", "bytes32"], [leaves[2], leaves[3]])
+    : ethers.solidityPackedKeccak256(["bytes32", "bytes32"], [leaves[3], leaves[2]]);
+  assert.strictEqual(
+    await accessPermissions.call("canRead", buyerAdmin.address, grantorDep, lo, dataId, BigInt(hi), [siblingInternal]),
+    false
+  );
 });
 
 (async () => {

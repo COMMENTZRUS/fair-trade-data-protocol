@@ -12,8 +12,11 @@ import {
   getExtraAccountMetaAddress,
   getMintLen,
   ExtensionType,
+  AuthorityType,
   createInitializeTransferHookInstruction,
   createInitializeMintInstruction,
+  createSetAuthorityInstruction,
+  createApproveCheckedInstruction,
   createAssociatedTokenAccountInstruction,
   getAssociatedTokenAddressSync,
   createMintToInstruction,
@@ -150,6 +153,15 @@ describe("multi-splitter with transfer hook (multi-token)", () => {
         100,
         [],
         TOKEN_2022_PROGRAM_ID
+      ),
+      // FTDP-H4: revoke mint_authority so share supply is fixed prior to initialize
+      createSetAuthorityInstruction(
+        mintKeypair.publicKey,
+        payer.publicKey,
+        AuthorityType.MintTokens,
+        null,
+        [],
+        TOKEN_2022_PROGRAM_ID
       )
     );
 
@@ -227,6 +239,34 @@ describe("multi-splitter with transfer hook (multi-token)", () => {
       payer,
       mockSplMintKeypair,
     ]);
+  });
+
+  it("FTDP-H4: rejects unauthorized initialize and duplicate/empty split_mints", async () => {
+    // Unauthorized attacker attempting to squat initialize
+    let failed = false;
+    try {
+      await program.methods
+        .initialize([PublicKey.default])
+        .accounts({ ...viewer.accountsInitialize(), signer: alice.publicKey })
+        .signers([alice])
+        .rpc();
+    } catch {
+      failed = true;
+    }
+    assert.isTrue(failed, "Unauthorized initialize must fail");
+
+    // Duplicate split_mints must fail
+    failed = false;
+    try {
+      await program.methods
+        .initialize([PublicKey.default, PublicKey.default])
+        .accounts(viewer.accountsInitialize())
+        .signers([payer])
+        .rpc();
+    } catch {
+      failed = true;
+    }
+    assert.isTrue(failed, "Duplicate split_mints must fail");
   });
 
   it("initializes the multisplitter with [SOL, mockSPL]", async () => {
@@ -500,14 +540,28 @@ describe("multi-splitter with transfer hook (multi-token)", () => {
     assert.equal(bobBals[1].toNumber(), 30_000, "Bob SPL: 30000");
   });
 
-  it("Alice withdraws 500 lamports (SOL, token_index=0)", async () => {
+  it("FTDP-L2: rejects third-party withdraw trigger, allows Alice to withdraw 500 lamports (SOL, token_index=0)", async () => {
     const aliceBalsBefore = await viewer.getBalances(alice.publicKey, aliceAta);
     console.log(`Alice SOL before withdraw: ${aliceBalsBefore[0]}`);
 
+    // Third-party signer (payer) trying to force-withdraw for Alice MUST fail
+    let unauthorizedFailed = false;
+    try {
+      await program.methods
+        .withdraw(0, new anchor.BN(500))
+        .accounts(viewer.accountsWithdraw(alice.publicKey, aliceAta, payer.publicKey))
+        .signers([payer])
+        .rpc();
+    } catch {
+      unauthorizedFailed = true;
+    }
+    assert.isTrue(unauthorizedFailed, "Third-party withdraw trigger must fail with Unauthorized");
+
+    // Alice signs her own withdrawal
     await program.methods
       .withdraw(0, new anchor.BN(500))
-      .accounts(viewer.accountsWithdraw(alice.publicKey, aliceAta))
-      .signers([payer])
+      .accounts(viewer.accountsWithdraw(alice.publicKey, aliceAta, alice.publicKey))
+      .signers([alice])
       .rpc();
 
     const aliceBalsAfter = await viewer.getBalances(alice.publicKey, aliceAta);
@@ -538,13 +592,13 @@ describe("multi-splitter with transfer hook (multi-token)", () => {
 
     await program.methods
       .withdraw(1, new anchor.BN(10_000))
-      .accounts(viewer.accountsWithdraw(alice.publicKey, aliceAta))
+      .accounts(viewer.accountsWithdraw(alice.publicKey, aliceAta, alice.publicKey))
       .remainingAccounts([
         { pubkey: splSplitterAta, isSigner: false, isWritable: true },
         { pubkey: aliceSplAta, isSigner: false, isWritable: true },
         { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
       ])
-      .signers([payer])
+      .signers([alice])
       .rpc();
 
     const aliceBalsAfter = await viewer.getBalances(alice.publicKey, aliceAta);
@@ -556,8 +610,9 @@ describe("multi-splitter with transfer hook (multi-token)", () => {
     assert.equal(Number(aliceSplAccount.amount), 10_000, "Alice should have 10000 mock SPL tokens");
   });
 
-  it("transfers 10 tokens alice -> charlie (auto-creates BalanceInfo via vault)", async () => {
+  it("FTDP-H4 & FTDP-L3: rejects unregistered dust transfer, syncs register RPS, and supports delegated transfer", async () => {
     const charlie = Keypair.generate();
+    const delegate = Keypair.generate();
     const charlieAta = getAssociatedTokenAddressSync(
       mintKeypair.publicKey,
       charlie.publicKey,
@@ -565,7 +620,7 @@ describe("multi-splitter with transfer hook (multi-token)", () => {
       TOKEN_2022_PROGRAM_ID
     );
 
-    // Create ATA for charlie but do NOT register — hook should auto-create BalanceInfo
+    // Create ATA for charlie WITHOUT registering BalanceInfo
     const createAtaTx = new Transaction().add(
       createAssociatedTokenAccountInstruction(
         payer.publicKey,
@@ -577,45 +632,103 @@ describe("multi-splitter with transfer hook (multi-token)", () => {
     );
     await sendAndConfirmTransaction(provider.connection, createAtaTx, [payer]);
 
-    const transferAmount = 10;
-    const transferIx = createTransferCheckedInstruction(
+    // 1. Transferring to unregistered charlieAta MUST revert (AccountNotRegistered) with zero vault drain
+    const vaultBefore = await provider.connection.getBalance(viewer.vaultPda());
+    const unregIx = createTransferCheckedInstruction(
       aliceAta,
       mintKeypair.publicKey,
       charlieAta,
       alice.publicKey,
-      transferAmount,
+      1,
       decimals,
       [],
       TOKEN_2022_PROGRAM_ID
     );
-
     await addExtraAccountMetasForExecute(
       provider.connection,
-      transferIx,
+      unregIx,
       program.programId,
       aliceAta,
       mintKeypair.publicKey,
       charlieAta,
       alice.publicKey,
-      transferAmount,
+      1,
       "confirmed"
     );
+    let unregFailed = false;
+    try {
+      await sendAndConfirmTransaction(
+        provider.connection,
+        new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), unregIx),
+        [payer, alice]
+      );
+    } catch {
+      unregFailed = true;
+    }
+    assert.isTrue(unregFailed, "Unregistered recipient transfer must fail");
+    assert.equal(await provider.connection.getBalance(viewer.vaultPda()), vaultBefore, "Vault lamports unchanged");
 
-    const tx = new Transaction().add(
-      ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }),
-      transferIx
+    // 2. Register charlieAta -> rps_at_last_share_change starts at current token_stats.last_recorded_rps
+    await program.methods
+      .register(charlieAta)
+      .accounts(viewer.accountsRegister(charlieAta))
+      .signers([payer])
+      .rpc();
+
+    const statsNow = await viewer.tokenStatsInfo();
+    const charlieBalPre = await viewer.balanceInfo(charlieAta);
+    assert.equal(
+      charlieBalPre.rpsAtLastShareChange[0].toString(),
+      statsNow.lastRecordedRps[0].toString(),
+      "Newly registered zero-balance account starts at current RPS"
     );
 
-    await sendAndConfirmTransaction(provider.connection, tx, [payer, alice]);
-    console.log("Transfer 10 tokens alice -> charlie completed (auto-created BalanceInfo)");
+    // 3. FTDP-L3: Approve delegate on aliceAta and execute delegated transfer of 10 shares to charlieAta
+    const approveTx = new Transaction().add(
+      createApproveCheckedInstruction(
+        aliceAta,
+        mintKeypair.publicKey,
+        delegate.publicKey,
+        alice.publicKey,
+        10,
+        decimals,
+        [],
+        TOKEN_2022_PROGRAM_ID
+      )
+    );
+    await sendAndConfirmTransaction(provider.connection, approveTx, [payer, alice]);
+
+    const delegatedIx = createTransferCheckedInstruction(
+      aliceAta,
+      mintKeypair.publicKey,
+      charlieAta,
+      delegate.publicKey,
+      10,
+      decimals,
+      [],
+      TOKEN_2022_PROGRAM_ID
+    );
+    await addExtraAccountMetasForExecute(
+      provider.connection,
+      delegatedIx,
+      program.programId,
+      aliceAta,
+      mintKeypair.publicKey,
+      charlieAta,
+      delegate.publicKey,
+      10,
+      "confirmed"
+    );
+    await sendAndConfirmTransaction(
+      provider.connection,
+      new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), delegatedIx),
+      [payer, delegate]
+    );
 
     const charlieAccount = await getAccount(provider.connection, charlieAta, undefined, TOKEN_2022_PROGRAM_ID);
-    assert.equal(Number(charlieAccount.amount), 10, "Charlie should have 10 tokens");
-
-    // Verify charlie's BalanceInfo PDA was auto-created with Vec arrays
+    assert.equal(Number(charlieAccount.amount), 10, "Charlie should have 10 tokens via delegated transfer");
     const charlieBal = await viewer.balanceInfo(charlieAta);
-    assert.equal(charlieBal.accrual.length, 2, "Charlie should have 2 accrual entries");
-    assert.equal(charlieBal.accrual[0].toNumber(), 0, "Charlie SOL accrual = 0");
-    assert.equal(charlieBal.accrual[1].toNumber(), 0, "Charlie SPL accrual = 0");
+    assert.equal(charlieBal.accrual[0].toNumber(), 0, "Charlie SOL accrual = 0 (no backdated claim)");
+    assert.equal(charlieBal.accrual[1].toNumber(), 0, "Charlie SPL accrual = 0 (no backdated claim)");
   });
 });

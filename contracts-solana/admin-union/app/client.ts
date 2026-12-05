@@ -41,10 +41,22 @@ class MultiSplitterClient {
         }
     }
 
-    public async accountsWithdraw(user: anchor.web3.PublicKey) {
+    public async accountsReleaseUnallocated() {
         return {
-            ...await this.accountsAddModifyUser(user),
-            user
+            signer: this.signer,
+            splitterInfo: this.splitterInfoPda,
+            solTokenStats: await this.solPda(),
+        }
+    }
+
+    public async accountsWithdraw(user: anchor.web3.PublicKey, signer: anchor.web3.PublicKey = user) {
+        return {
+            signer,
+            splitterInfo: this.splitterInfoPda,
+            solTokenStats: await this.solPda(),
+            userInfo: await this.userPda(user),
+            solBalanceInfo: await this.solBalPda(user),
+            user,
         }
     }
     public async splitterInfo() {

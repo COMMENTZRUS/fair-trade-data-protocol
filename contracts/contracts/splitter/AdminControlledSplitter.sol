@@ -82,9 +82,28 @@ contract AdminControlledSplitter is AutoPullSplitter, InitializableSplitter {
         _setSharesMulti(hs);
     }
 
+    /// @notice Release funds parked while totalShares == 0 into distributable RPS across all current shareholders.
+    function releaseUnallocated() external onlyOwner {
+        _releaseUnallocated();
+    }
+
     function _setSharesMulti(HolderAndShares[] calldata hs) internal {
+        saveRPS();
         for (uint256 i = 0; i < hs.length; i++) {
-            _setShares(hs[i].shareholder, hs[i].shares);
+            saveAccrual(hs[i].shareholder);
+        }
+        for (uint256 i = 0; i < hs.length; i++) {
+            address shareholder = hs[i].shareholder;
+            uint256 newShares = hs[i].shares;
+            uint256 current = _shares[shareholder];
+            if (newShares == current) continue;
+            if (newShares > current) {
+                _totalShares += newShares - current;
+            } else {
+                _totalShares -= current - newShares;
+            }
+            emit SetShares(shareholder, current, newShares);
+            _shares[shareholder] = newShares;
         }
     }
 

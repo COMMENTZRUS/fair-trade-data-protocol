@@ -10,4 +10,8 @@ pub enum MultiSplitterErrors {
     InvalidShares,
     #[msg("Invalid owner pubkey")]
     InvalidOwner,
+    #[msg("Unauthorized")]
+    Unauthorized,
+    #[msg("No shares to distribute")]
+    NoSharesToDistribute,
 }

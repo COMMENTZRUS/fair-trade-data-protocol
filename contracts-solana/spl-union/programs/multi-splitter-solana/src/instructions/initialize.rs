@@ -1,10 +1,66 @@
 use anchor_lang::prelude::*;
-use anchor_spl::token_interface::Mint;
+use anchor_spl::{
+    token_2022::spl_token_2022::{
+        extension::{transfer_hook::TransferHook, BaseStateWithExtensions, StateWithExtensions},
+        state::Mint as Token2022Mint,
+    },
+    token_interface::Mint,
+};
+use crate::errors::MultiSplitterErrors;
 use crate::state::splitter_info::*;
 use crate::state::token_stats::*;
 
+/// Verifies that `mint_info` is a Token-2022 mint pointing its TransferHook extension at `program_id`
+/// and that `signer` matches the mint's TransferHook authority (preventing permissionless setup squatting).
+pub fn verify_transfer_hook_authority(
+    mint_info: &AccountInfo,
+    signer: &Pubkey,
+    program_id: &Pubkey,
+) -> Result<()> {
+    require_keys_eq!(
+        *mint_info.owner,
+        anchor_spl::token_2022::ID,
+        MultiSplitterErrors::InvalidAccountOwner
+    );
+    let mint_data = mint_info.try_borrow_data()?;
+    let mint_state = StateWithExtensions::<Token2022Mint>::unpack(&mint_data)?;
+    let hook_ext = mint_state
+        .get_extension::<TransferHook>()
+        .map_err(|_| error!(MultiSplitterErrors::InvalidAccountOwner))?;
+    let hook_program = Option::<Pubkey>::from(hook_ext.program_id);
+    require!(hook_program == Some(*program_id), MultiSplitterErrors::InvalidTokenProgram);
+
+    let hook_authority = Option::<Pubkey>::from(hook_ext.authority);
+    let mint_authority = Option::<Pubkey>::from(mint_state.base.mint_authority);
+    let is_authorized = match hook_authority {
+        Some(auth) => auth == *signer,
+        None => mint_authority == Some(*signer),
+    };
+    require!(is_authorized, MultiSplitterErrors::Unauthorized);
+    Ok(())
+}
+
 pub fn initialize(ctx: Context<InitSplitter>, split_mints: Vec<Pubkey>) -> Result<()> {
+    // FTDP-H4: prevent setup squatting by enforcing TransferHook authority
+    verify_transfer_hook_authority(
+        &ctx.accounts.mint.to_account_info(),
+        &ctx.accounts.signer.key(),
+        ctx.program_id,
+    )?;
+
+    // FTDP-H4: reject empty or duplicate split_mints
     let n = split_mints.len();
+    require!(n > 0, MultiSplitterErrors::InvalidSplitMints);
+    for i in 0..n {
+        for j in (i + 1)..n {
+            require!(split_mints[i] != split_mints[j], MultiSplitterErrors::InvalidSplitMints);
+        }
+    }
+
+    // FTDP-H4: enforce non-zero fixed supply (revoked mint_authority) so total_shares cannot go stale
+    require!(ctx.accounts.mint.supply > 0, MultiSplitterErrors::InvalidMintSupply);
+    require!(ctx.accounts.mint.mint_authority.is_none(), MultiSplitterErrors::InvalidMintSupply);
+
     ctx.accounts.splitter_info.mint = ctx.accounts.mint.key();
     ctx.accounts.splitter_info.initial_lamports = ctx.accounts.splitter_info.get_lamports();
     ctx.accounts.splitter_info.total_shares = ctx.accounts.mint.supply;

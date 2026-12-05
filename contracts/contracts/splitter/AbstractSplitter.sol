@@ -5,6 +5,7 @@ pragma solidity ^0.8.24;
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import "@openzeppelin/contracts/utils/math/Math.sol";
 import "../interfaces/IShared.sol";
 import "../interfaces/ISplitter.sol";
 import "./Beneficiary.sol";
@@ -17,12 +18,17 @@ uint256 constant CONFIG_REQUIRE_SELF_WITHDRAW = 1;
 /// @notice Constant-Time Splitting (CTS) accounting engine for multi-token FTDP Data Unions.
 /// @dev Hardened vs upstream:
 ///  - Fixed `saveRPS()` early-return bug (`continue` instead of `return`) so all supported tokens account properly.
-///  - Guarded against sub-precision dust truncation (`deltaRPS == 0` skips accounting until dust accumulates).
+///  - Upgraded RPS fixed-point scale to `1e27` with `Math.mulDiv` & ceiling-accounted receipts (FTDP-H3).
+///  - Parks receipts arriving when `totalShares == 0` into `unallocated[token]` until released (FTDP-M1).
 ///  - Uses `SafeERC20`, low-level ETH `.call`, and `ReentrancyGuard`.
 abstract contract AbstractSplitter is IShared, Beneficiary, ISplitter, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
+    uint256 public constant RPS_SCALE = 1e27;
+
     event NewAmountAccounted(address indexed token, uint256 amount);
+    event FundsParkedUnallocated(address indexed token, uint256 amount);
+    event UnallocatedReleased(address indexed token, uint256 amount);
     event Withdrawal(
         address indexed shareholder,
         address indexed token,
@@ -42,11 +48,14 @@ abstract contract AbstractSplitter is IShared, Beneficiary, ISplitter, Reentranc
 
     function shares(address shareholder) public view virtual override returns (uint256);
 
-    // Fixed-point Receipts Per Share (scaled by 1e18)
+    // Fixed-point Receipts Per Share (scaled by RPS_SCALE = 1e27)
     mapping(address => uint256) internal lastRecordedRPS;
 
-    // Total lifetime token receipts already folded into lastRecordedRPS
+    // Total lifetime token receipts already folded into lastRecordedRPS (or parked in unallocated)
     mapping(address => uint256) internal lastRecordedTotalReceipts;
+
+    // Receipts parked while totalShares() == 0 so the first added member cannot capture 100%
+    mapping(address => uint256) public unallocated;
 
     mapping(address => uint256) public override totalWithdrawn;
     // (shareholder => (token => BalanceInfo))
@@ -86,11 +95,11 @@ abstract contract AbstractSplitter is IShared, Beneficiary, ISplitter, Reentranc
         return received > recorded ? received - recorded : 0;
     }
 
-    /// @notice Current global Receipts Per Share (1e18 fixed point).
+    /// @notice Current global Receipts Per Share (1e27 fixed point).
     function receiptsPerShare(address tokenAddress) public view virtual returns (uint256) {
         uint256 ts = totalShares();
         if (ts == 0) return lastRecordedRPS[tokenAddress];
-        uint256 unaccountedRPS = (1e18 * _unaccountedTokens(tokenAddress)) / ts;
+        uint256 unaccountedRPS = Math.mulDiv(_unaccountedTokens(tokenAddress), RPS_SCALE, ts);
         return lastRecordedRPS[tokenAddress] + unaccountedRPS;
     }
 
@@ -100,7 +109,7 @@ abstract contract AbstractSplitter is IShared, Beneficiary, ISplitter, Reentranc
     ) internal view returns (uint256) {
         if (totalShares() == 0) return 0;
         BalanceInfo storage bal = balanceInfo[shareholder][tokenAddress];
-        return (shares(shareholder) * (receiptsPerShare(tokenAddress) - bal.RPS_atLastShareChange)) / 1e18;
+        return Math.mulDiv(shares(shareholder), receiptsPerShare(tokenAddress) - bal.RPS_atLastShareChange, RPS_SCALE);
     }
 
     function totalAllotment(
@@ -178,20 +187,49 @@ abstract contract AbstractSplitter is IShared, Beneficiary, ISplitter, Reentranc
     }
 
     /// @notice Fold unaccounted token receipts into `lastRecordedRPS`. MUST be called before `totalShares()` changes.
+    /// @dev When `totalShares() == 0`, receipts are parked in `unallocated[token]` until released by `releaseUnallocated()`.
+    ///      When `totalShares() > 0`, ceiling-accounted receipts ensure sub-unit remainders carry forward without trapping funds.
     function saveRPS() public virtual override {
         uint256 ts = totalShares();
-        if (ts == 0) return;
         uint256 len = supportedTokens.length;
+        if (ts == 0) {
+            for (uint256 i = 0; i < len; i++) {
+                address token = supportedTokens[i];
+                uint256 unaccountedTokens = _unaccountedTokens(token);
+                if (unaccountedTokens == 0) continue;
+                unallocated[token] += unaccountedTokens;
+                lastRecordedTotalReceipts[token] += unaccountedTokens;
+                emit FundsParkedUnallocated(token, unaccountedTokens);
+            }
+            return;
+        }
         for (uint256 i = 0; i < len; i++) {
             address token = supportedTokens[i];
             uint256 unaccountedTokens = _unaccountedTokens(token);
             if (unaccountedTokens == 0) continue;
-            uint256 deltaRPS = (1e18 * unaccountedTokens) / ts;
+            uint256 deltaRPS = Math.mulDiv(unaccountedTokens, RPS_SCALE, ts);
             if (deltaRPS == 0) continue;
-            lastRecordedTotalReceipts[token] += unaccountedTokens;
-            emit NewAmountAccounted(token, unaccountedTokens);
+            uint256 accountedTokens = Math.mulDiv(deltaRPS, ts, RPS_SCALE, Math.Rounding.Ceil);
+            lastRecordedTotalReceipts[token] += accountedTokens;
+            emit NewAmountAccounted(token, accountedTokens);
             lastRecordedRPS[token] += deltaRPS;
         }
+    }
+
+    /// @dev Moves all parked `unallocated[token]` balances back into distributable RPS across current shareholders.
+    function _releaseUnallocated() internal {
+        if (totalShares() == 0) revert NoSharesToDistribute();
+        saveRPS();
+        uint256 len = supportedTokens.length;
+        for (uint256 i = 0; i < len; i++) {
+            address token = supportedTokens[i];
+            uint256 parked = unallocated[token];
+            if (parked == 0) continue;
+            unallocated[token] = 0;
+            lastRecordedTotalReceipts[token] -= parked;
+            emit UnallocatedReleased(token, parked);
+        }
+        saveRPS();
     }
 
     /// @notice Checkpoint `shareholder`'s unrecorded allotment into `accrual`. MUST be called before shares change.

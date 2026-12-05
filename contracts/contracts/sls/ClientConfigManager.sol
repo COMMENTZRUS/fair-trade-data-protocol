@@ -34,6 +34,7 @@ contract ClientConfigManager is Ownable, EIP712, Nonces, IClientConfigManager {
 
     error DeploymentAlreadyExists(bytes32 deploymentId);
     error DeploymentNotFound(bytes32 deploymentId);
+    error KeyAlreadyBound(address key, bytes32 existingDeploymentId);
     error Unauthorized();
     error InvalidAddress();
     error InvalidDeploymentId();
@@ -51,6 +52,8 @@ contract ClientConfigManager is Ownable, EIP712, Nonces, IClientConfigManager {
         if (deploymentId == bytes32(0)) revert InvalidDeploymentId();
         if (adminKey == address(0)) revert InvalidAddress();
         if (deploymentExists[deploymentId]) revert DeploymentAlreadyExists(deploymentId);
+        bytes32 existingDep = keyConfigs[adminKey].deploymentId;
+        if (existingDep != bytes32(0)) revert KeyAlreadyBound(adminKey, existingDep);
 
         deploymentExists[deploymentId] = true;
         uint256 initialRoles = ROLE_ADMIN | ROLE_GRANT | ROLE_READ | ROLE_WRITE;
@@ -75,7 +78,7 @@ contract ClientConfigManager is Ownable, EIP712, Nonces, IClientConfigManager {
         if (key == address(0)) revert InvalidAddress();
         if (!_canAdminDeployment(deploymentId, msg.sender)) revert Unauthorized();
 
-        _setKey(deploymentId, key, roles, expires);
+        _setKey(deploymentId, msg.sender, key, roles, expires);
     }
 
     /// @notice Gasless EIP-712 key role update signed by a deployment admin.
@@ -103,10 +106,21 @@ contract ClientConfigManager is Ownable, EIP712, Nonces, IClientConfigManager {
             revert InvalidSignature();
         }
 
-        _setKey(deploymentId, key, roles, expires);
+        _setKey(deploymentId, signer, key, roles, expires);
     }
 
-    function _setKey(bytes32 deploymentId, address key, uint256 roles, uint256 expires) internal {
+    function _setKey(bytes32 deploymentId, address actor, address key, uint256 roles, uint256 expires) internal {
+        bytes32 existingDep = keyConfigs[key].deploymentId;
+        if (existingDep != bytes32(0) && existingDep != deploymentId && !_canAdminDeployment(existingDep, actor)) {
+            revert KeyAlreadyBound(key, existingDep);
+        }
+
+        if (roles == 0) {
+            delete keyConfigs[key];
+            emit KeyUpdated(deploymentId, key, 0, 0);
+            return;
+        }
+
         keyConfigs[key] = KeyConfig({
             deploymentId: deploymentId,
             roles: roles,

@@ -84,7 +84,16 @@ describe("multi-splitter-solana", () => {
     const splitterPre = await provider.connection.getBalance(splitterInfoPda)
     console.log(`splitterPre ${splitterPre}`)
 
-    await program.methods.withdraw(new anchor.BN(1000)).accounts(await viewer.accountsWithdraw(u2.publicKey)).rpc();
+    // FTDP-L2: third-party signer cannot force-withdraw for u2
+    let unauthFailed = false;
+    try {
+      await program.methods.withdraw(new anchor.BN(1000)).accounts(await viewer.accountsWithdraw(u2.publicKey, keypair)).rpc();
+    } catch {
+      unauthFailed = true;
+    }
+    if (!unauthFailed) throw new Error("Third-party withdraw must fail with Unauthorized");
+
+    await program.methods.withdraw(new anchor.BN(1000)).accounts(await viewer.accountsWithdraw(u2.publicKey, u2.publicKey)).signers([u2]).rpc();
     const u2PostWithdraw = await provider.connection.getBalance(u2.publicKey)
     console.log(`u2 withdrew ${u2PostWithdraw - u2PreWithdraw}`)
     b1 = await viewer.getBalance(u1.publicKey)

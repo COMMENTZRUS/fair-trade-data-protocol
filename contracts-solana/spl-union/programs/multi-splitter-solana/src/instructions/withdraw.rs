@@ -166,6 +166,7 @@ pub fn withdraw<'info>(ctx: Context<'_, '_, 'info, 'info, Withdraw<'info>>, toke
 
 #[derive(Accounts)]
 pub struct Withdraw<'info> {
+    #[account(constraint = signer.key() == user.key() @ MultiSplitterErrors::Unauthorized)]
     pub signer: Signer<'info>,
     #[account(mut)]
     pub user: SystemAccount<'info>,

@@ -134,11 +134,11 @@ contract AccessPermissions is Ownable, IAccessPermissions {
         // Verify user's opt-in bitmask satisfies all flags required by the grant
         if ((merkleFlags & grant.requiredFlags) != grant.requiredFlags) return false;
 
-        // Verify Merkle proof against the grantor's committed opt-in root
+        // Verify Merkle proof against the grantor's committed opt-in root (OpenZeppelin StandardMerkleTree double-hash)
         bytes32 root = optInMerkleRoots[grantorDeploymentId];
         if (grant.requiredFlags != 0 || root != bytes32(0)) {
             if (root == bytes32(0)) return false;
-            bytes32 leaf = keccak256(abi.encodePacked(uid, merkleFlags));
+            bytes32 leaf = keccak256(bytes.concat(keccak256(abi.encode(uid, merkleFlags))));
             if (!MerkleProof.verify(merkleProof, root, leaf)) return false;
         }
 

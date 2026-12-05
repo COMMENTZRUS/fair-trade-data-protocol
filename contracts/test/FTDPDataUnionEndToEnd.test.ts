@@ -1,6 +1,11 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import { keccak256, parseEther, parseUnits, solidityPackedKeccak256, ZeroAddress } from "ethers";
+import { AbiCoder, keccak256, parseEther, parseUnits, solidityPackedKeccak256, ZeroAddress } from "ethers";
+
+function hashConsentLeaf(uid: string, flags: bigint): string {
+  const inner = keccak256(AbiCoder.defaultAbiCoder().encode(["bytes32", "uint256"], [uid, flags]));
+  return keccak256(inner);
+}
 
 // Minimal sorted-pair Merkle tree matching OpenZeppelin MerkleProof.verify
 function buildMerkleTree(leaves: string[]) {
@@ -148,8 +153,8 @@ describe("FTDP End-to-End: Panorama + Top News Cascading Data Unions + SLS Marke
     const uidOptedIn = keccak256(ethers.toUtf8Bytes("user:panorama-1"));
     const uidOptedOutOfAI = keccak256(ethers.toUtf8Bytes("user:panorama-2-no-ai"));
 
-    const leafOptedIn = solidityPackedKeccak256(["bytes32", "uint256"], [uidOptedIn, 7n]); // bits 0,1,2
-    const leafOptedOut = solidityPackedKeccak256(["bytes32", "uint256"], [uidOptedOutOfAI, 3n]); // bits 0,1 only
+    const leafOptedIn = hashConsentLeaf(uidOptedIn, 7n); // bits 0,1,2
+    const leafOptedOut = hashConsentLeaf(uidOptedOutOfAI, 3n); // bits 0,1 only
     const tree = buildMerkleTree([leafOptedIn, leafOptedOut]);
 
     await accessPermissions.connect(ftdfAdmin).setOptInMerkleRoot(unionDeploymentId, tree.root);

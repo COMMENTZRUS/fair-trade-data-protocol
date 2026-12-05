@@ -18,3 +18,4 @@ error WithdrawProhibited();
 error InsufficientFunds(uint256 requested, uint256 available);
 error TokenAlreadySupported(address token);
 error EmptyTokenList();
+error NoSharesToDistribute();

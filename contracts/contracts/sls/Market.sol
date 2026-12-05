@@ -57,6 +57,7 @@ contract Market is ReentrancyGuard {
     error InvalidAddress();
     error InvalidOffer();
     error OfferInactive(uint256 offerId);
+    error ConflictingActiveGrant(uint256 offerId);
     error InvalidDuration(uint256 duration, uint256 minDuration, uint256 maxDuration);
     error InsufficientNativePayment(uint256 required, uint256 provided);
     error TransferFailed();
@@ -138,6 +139,16 @@ contract Market is ReentrancyGuard {
         expires = block.timestamp + duration;
     }
 
+    function _verifyPurchaseCaller(bytes32 recipientDeploymentId) internal view {
+        if (
+            clientConfig.getDeploymentId(msg.sender) != recipientDeploymentId &&
+            !clientConfig.hasRole(recipientDeploymentId, msg.sender, clientConfig.ROLE_ADMIN()) &&
+            !clientConfig.hasRole(recipientDeploymentId, msg.sender, clientConfig.ROLE_GRANT())
+        ) {
+            revert Unauthorized();
+        }
+    }
+
     /// @notice Purchase access to one or more offers. Funds route directly to each offer's Data Union beneficiary.
     function purchase(
         uint256[] calldata offerIds,
@@ -146,6 +157,7 @@ contract Market is ReentrancyGuard {
     ) external payable nonReentrant {
         if (offerIds.length == 0) revert EmptyOfferList();
         if (!clientConfig.deploymentExists(recipientDeploymentId)) revert InvalidOffer();
+        _verifyPurchaseCaller(recipientDeploymentId);
 
         uint256 totalNativeRequired = 0;
 
@@ -153,6 +165,18 @@ contract Market is ReentrancyGuard {
             uint256 offerId = offerIds[i];
             Offer storage offer = _offers[offerId];
             (uint256 cost, address paymentToken, uint256 expires) = getCost(offerId, duration);
+
+            // Prevent overwriting an active grant with incompatible requiredFlags or readRoles
+            IAccessPermissions.PermissionGrant memory existing = accessPermissions.getPermissions(
+                offer.deploymentId,
+                recipientDeploymentId,
+                offer.dataId
+            );
+            if (existing.expires > block.timestamp) {
+                if (existing.requiredFlags != offer.requiredFlags || existing.readRoles != offer.readRoles) {
+                    revert ConflictingActiveGrant(offerId);
+                }
+            }
 
             if (paymentToken == address(0)) {
                 totalNativeRequired += cost;
@@ -167,12 +191,7 @@ contract Market is ReentrancyGuard {
                 IERC20(paymentToken).safeTransferFrom(msg.sender, offer.beneficiary, cost);
             }
 
-            // Extend existing grant expiration if the buyer already holds an active grant
-            IAccessPermissions.PermissionGrant memory existing = accessPermissions.getPermissions(
-                offer.deploymentId,
-                recipientDeploymentId,
-                offer.dataId
-            );
+            // Extend existing compatible grant expiration if the buyer already holds an active grant
             uint256 newExpires = existing.expires > block.timestamp ? existing.expires + duration : expires;
 
             accessPermissions.setPermissionsAdmin(

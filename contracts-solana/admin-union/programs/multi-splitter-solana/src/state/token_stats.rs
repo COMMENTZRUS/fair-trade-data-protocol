@@ -7,4 +7,5 @@ pub struct TokenStats {
     pub last_recorded_total_received: u64,
     pub total_withdrawn: u64,
     pub last_recorded_rps: u128,
+    pub unallocated: u64,
 }

@@ -56,9 +56,9 @@ function loadDeployer() {
   return Keypair.fromSecretKey(Uint8Array.from(arr));
 }
 
-async function sendIx(connection, payer, ix, label) {
+async function sendIx(connection, payer, ix, label, extraSigners = []) {
   const tx = new Transaction().add(ix);
-  const sig = await sendAndConfirmTransaction(connection, tx, [payer], {
+  const sig = await sendAndConfirmTransaction(connection, tx, [payer, ...extraSigners], {
     commitment: "confirmed",
   });
   console.log(`  [TX] ${label}: https://solscan.io/tx/${sig}?cluster=devnet`);
@@ -85,9 +85,12 @@ async function main() {
     PROGRAM_ID
   );
 
-  const alice = Keypair.generate().publicKey;
-  const bob = Keypair.generate().publicKey;
-  const carol = Keypair.generate().publicKey;
+  const aliceKp = Keypair.generate();
+  const bobKp = Keypair.generate();
+  const carolKp = Keypair.generate();
+  const alice = aliceKp.publicKey;
+  const bob = bobKp.publicKey;
+  const carol = carolKp.publicKey;
 
   const userPdas = (u) => {
     const [userInfo] = PublicKey.findProgramAddressSync(
@@ -164,7 +167,7 @@ async function main() {
     new TransactionInstruction({
       programId: PROGRAM_ID,
       keys: [
-        { pubkey: owner.publicKey, isSigner: true, isWritable: false },
+        { pubkey: userPubkey, isSigner: true, isWritable: false },
         { pubkey: userPubkey, isSigner: false, isWritable: true },
         { pubkey: splitterInfo, isSigner: false, isWritable: true },
         { pubkey: pdas.userInfo, isSigner: false, isWritable: true },
@@ -175,12 +178,12 @@ async function main() {
     });
 
   // 5. Carol withdraws before deposit_2 -> 0 lamports (zero retroactive dilution!)
-  await sendIx(connection, owner, withdrawIx(carol, carolPdas, 0), "withdraw(Carol before stream 2)");
+  await sendIx(connection, owner, withdrawIx(carol, carolPdas, 0), "withdraw(Carol before stream 2)", [carolKp]);
   assert.equal(await connection.getBalance(carol), 0, "Late joiner Carol must receive 0 from past deposit");
 
   // 6. Alice & Bob withdraw from deposit_1 -> exact 30,000,000 and 20,000,000 lamports!
-  const aliceW1Sig = await sendIx(connection, owner, withdrawIx(alice, alicePdas, 0), "withdraw(Alice stream 1)");
-  const bobW1Sig = await sendIx(connection, owner, withdrawIx(bob, bobPdas, 0), "withdraw(Bob stream 1)");
+  const aliceW1Sig = await sendIx(connection, owner, withdrawIx(alice, alicePdas, 0), "withdraw(Alice stream 1)", [aliceKp]);
+  const bobW1Sig = await sendIx(connection, owner, withdrawIx(bob, bobPdas, 0), "withdraw(Bob stream 1)", [bobKp]);
 
   const aliceBal1 = await connection.getBalance(alice);
   const bobBal1 = await connection.getBalance(bob);
@@ -200,9 +203,9 @@ async function main() {
     "deposit_2 (0.04 SOL)"
   );
 
-  await sendIx(connection, owner, withdrawIx(alice, alicePdas, 0), "withdraw(Alice stream 2)");
-  await sendIx(connection, owner, withdrawIx(bob, bobPdas, 0), "withdraw(Bob stream 2)");
-  const carolW2Sig = await sendIx(connection, owner, withdrawIx(carol, carolPdas, 0), "withdraw(Carol stream 2)");
+  await sendIx(connection, owner, withdrawIx(alice, alicePdas, 0), "withdraw(Alice stream 2)", [aliceKp]);
+  await sendIx(connection, owner, withdrawIx(bob, bobPdas, 0), "withdraw(Bob stream 2)", [bobKp]);
+  const carolW2Sig = await sendIx(connection, owner, withdrawIx(carol, carolPdas, 0), "withdraw(Carol stream 2)", [carolKp]);
 
   const aliceBal2 = await connection.getBalance(alice);
   const bobBal2 = await connection.getBalance(bob);

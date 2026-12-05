@@ -42,9 +42,11 @@ contract ComputeToDataEscrow is Ownable, ReentrancyGuard {
 
     uint256 public nextJobId = 1;
     mapping(address => bool) public authorizedWorkers;
+    mapping(bytes32 => address) public deploymentBeneficiaries;
     mapping(uint256 => ComputeJob) public jobs;
 
     event WorkerAuthorized(address indexed worker, bool authorized);
+    event DeploymentBeneficiarySet(bytes32 indexed deploymentId, address indexed beneficiary);
     event JobSubmitted(
         uint256 indexed jobId,
         address indexed buyer,
@@ -70,6 +72,9 @@ contract ComputeToDataEscrow is Ownable, ReentrancyGuard {
     error InvalidParams();
     error Unauthorized();
     error NoActiveAccessGrant();
+    error BeneficiaryNotConfigured(bytes32 deploymentId);
+    error BeneficiaryMismatch(address provided, address registered);
+    error FeeOnTransferNotSupported(uint256 expected, uint256 received);
     error JobNotOpen(uint256 jobId);
     error DeadlineNotReached(uint256 nowTs, uint256 deadline);
     error InsufficientNativePayment(uint256 required, uint256 provided);
@@ -87,6 +92,17 @@ contract ComputeToDataEscrow is Ownable, ReentrancyGuard {
         emit WorkerAuthorized(worker, authorized);
     }
 
+    /// @notice Register the canonical payout beneficiary (Data Union MultiSplitter) for a grantor deployment.
+    function setDeploymentBeneficiary(bytes32 deploymentId, address beneficiary) external {
+        if (deploymentId == bytes32(0)) revert InvalidParams();
+        if (beneficiary == address(0)) revert InvalidAddress();
+        bool isGrantorAdmin = clientConfig.hasRole(deploymentId, msg.sender, clientConfig.ROLE_ADMIN());
+        if (!isGrantorAdmin && msg.sender != owner()) revert Unauthorized();
+
+        deploymentBeneficiaries[deploymentId] = beneficiary;
+        emit DeploymentBeneficiarySet(deploymentId, beneficiary);
+    }
+
     function submitJob(
         bytes32 grantorDeploymentId,
         bytes32 dataId,
@@ -96,9 +112,15 @@ contract ComputeToDataEscrow is Ownable, ReentrancyGuard {
         address beneficiary,
         uint256 deadline
     ) external payable nonReentrant returns (uint256 jobId) {
-        if (beneficiary == address(0)) revert InvalidAddress();
         if (algorithmHash == bytes32(0) || paymentAmount == 0 || deadline <= block.timestamp) {
             revert InvalidParams();
+        }
+
+        address registeredBeneficiary = deploymentBeneficiaries[grantorDeploymentId];
+        if (registeredBeneficiary == address(0)) revert BeneficiaryNotConfigured(grantorDeploymentId);
+        address resolvedBeneficiary = beneficiary == address(0) ? registeredBeneficiary : beneficiary;
+        if (resolvedBeneficiary != registeredBeneficiary) {
+            revert BeneficiaryMismatch(resolvedBeneficiary, registeredBeneficiary);
         }
 
         bytes32 buyerDepId = clientConfig.getDeploymentId(msg.sender);
@@ -115,7 +137,7 @@ contract ComputeToDataEscrow is Ownable, ReentrancyGuard {
         }
         if (grant.expires <= block.timestamp) revert NoActiveAccessGrant();
 
-        // Lock payment in escrow
+        // Lock payment in escrow (rejecting fee-on-transfer ERC-20 tokens via balance-delta check)
         if (paymentToken == address(0)) {
             if (msg.value < paymentAmount) revert InsufficientNativePayment(paymentAmount, msg.value);
             if (msg.value > paymentAmount) {
@@ -124,7 +146,10 @@ contract ComputeToDataEscrow is Ownable, ReentrancyGuard {
             }
         } else {
             if (msg.value != 0) revert InvalidParams();
+            uint256 balBefore = IERC20(paymentToken).balanceOf(address(this));
             IERC20(paymentToken).safeTransferFrom(msg.sender, address(this), paymentAmount);
+            uint256 received = IERC20(paymentToken).balanceOf(address(this)) - balBefore;
+            if (received != paymentAmount) revert FeeOnTransferNotSupported(paymentAmount, received);
         }
 
         jobId = nextJobId++;
@@ -137,7 +162,7 @@ contract ComputeToDataEscrow is Ownable, ReentrancyGuard {
             algorithmHash: algorithmHash,
             paymentToken: paymentToken,
             paymentAmount: paymentAmount,
-            beneficiary: beneficiary,
+            beneficiary: resolvedBeneficiary,
             deadline: deadline,
             resultCidHash: bytes32(0),
             attestationHash: bytes32(0),
@@ -150,7 +175,7 @@ contract ComputeToDataEscrow is Ownable, ReentrancyGuard {
             grantorDeploymentId,
             dataId,
             algorithmHash,
-            beneficiary,
+            resolvedBeneficiary,
             paymentToken,
             paymentAmount,
             deadline

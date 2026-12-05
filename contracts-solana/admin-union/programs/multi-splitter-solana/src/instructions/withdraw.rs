@@ -49,6 +49,7 @@ pub fn withdraw(ctx: Context<Withdraw>, amount: u64) -> Result<()> {
 #[derive(Accounts)]
 #[instruction()]
 pub struct Withdraw<'info> {
+    #[account(constraint = signer.key() == user.key() @ MultiSplitterErrors::Unauthorized)]
     pub signer: Signer<'info>,
     #[account(mut)]
     pub user: SystemAccount<'info>,
