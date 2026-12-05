@@ -24,16 +24,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Agave / Solana CLI (x86_64 Linux)
+      - name: Install Agave / Solana CLI & sBPFv3 Platform Tools (x86_64 Linux)
         run: |
           sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"
           echo "$HOME/.local/share/solana/install/active_release/bin" >> $GITHUB_PATH
-
-      - name: Install Anchor CLI via AVM
-        run: |
-          cargo install --git https://github.com/coral-xyz/anchor avm --force
-          avm install 0.30.1
-          avm install 0.32.1
+          export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
+          solana --version
+          cargo build-sbf --tools-version v1.58 --install-only
 
       - name: Configure Solana Devnet Deployer Keypair
         env:
@@ -48,6 +45,7 @@ jobs:
             solana airdrop 2 --url devnet || true
           fi
           solana config set --url devnet
+          solana program close --buffers || true
           if [ -n "$RECLAIM_IDS" ]; then
             for pid in $RECLAIM_IDS; do
               echo "Reclaiming Devnet rent from old program $pid..."
@@ -57,33 +55,39 @@ jobs:
           solana address
           solana balance
 
-      - name: Build & Deploy FTDP Admin Union (Anchor 0.30.1)
+      - name: Build & Deploy FTDP Admin Union (sBPFv3)
         if: ${{ inputs.program == 'both' || inputs.program == 'admin-union' }}
         working-directory: contracts-solana/admin-union
         run: |
-          avm use 0.30.1
-          anchor build
-          anchor keys sync
-          # Rebuild so the synced declare_id!() matches the freshly generated program keypair
-          anchor build
-          anchor deploy --provider.cluster devnet
+          mkdir -p target/deploy
+          solana-keygen new --no-bip39-passphrase --force -o target/deploy/multi_splitter_solana-keypair.json
           ADMIN_PID=$(solana address -k target/deploy/multi_splitter_solana-keypair.json)
+          sed -i "s/declare_id!(\"[^\"]*\")/declare_id!(\"$ADMIN_PID\")/" programs/multi-splitter-solana/src/lib.rs
+          cargo build-sbf --tools-version v1.58 --arch v3 \
+            --manifest-path programs/multi-splitter-solana/Cargo.toml \
+            --sbf-out-dir target/deploy
+          solana program deploy target/deploy/multi_splitter_solana.so \
+            --program-id target/deploy/multi_splitter_solana-keypair.json \
+            --url devnet
           echo "ADMIN_UNION_PROGRAM_ID=$ADMIN_PID"
           echo "### FTDP Admin Union (Devnet)" >> "$GITHUB_STEP_SUMMARY"
           echo "- Program ID: \`$ADMIN_PID\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Solscan: https://solscan.io/account/$ADMIN_PID?cluster=devnet" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Build & Deploy FTDP SPL Transfer-Hook Union (Anchor 0.32.1)
+      - name: Build & Deploy FTDP SPL Transfer-Hook Union (sBPFv3)
         if: ${{ inputs.program == 'both' || inputs.program == 'spl-union' }}
         working-directory: contracts-solana/spl-union
         run: |
-          avm use 0.32.1
-          anchor build
-          anchor keys sync
-          # Rebuild so the synced declare_id!() matches the freshly generated program keypair (prevents 0x1004 on IDL init)
-          anchor build
-          anchor deploy --provider.cluster devnet
+          mkdir -p target/deploy
+          solana-keygen new --no-bip39-passphrase --force -o target/deploy/multi_splitter_solana-keypair.json
           SPL_PID=$(solana address -k target/deploy/multi_splitter_solana-keypair.json)
+          sed -i "s/declare_id!(\"[^\"]*\")/declare_id!(\"$SPL_PID\")/" programs/multi-splitter-solana/src/lib.rs
+          cargo build-sbf --tools-version v1.58 --arch v3 \
+            --manifest-path programs/multi-splitter-solana/Cargo.toml \
+            --sbf-out-dir target/deploy
+          solana program deploy target/deploy/multi_splitter_solana.so \
+            --program-id target/deploy/multi_splitter_solana-keypair.json \
+            --url devnet
           echo "SPL_UNION_PROGRAM_ID=$SPL_PID"
           echo "### FTDP SPL Transfer-Hook Union (Devnet)" >> "$GITHUB_STEP_SUMMARY"
           echo "- Program ID: \`$SPL_PID\`" >> "$GITHUB_STEP_SUMMARY"
