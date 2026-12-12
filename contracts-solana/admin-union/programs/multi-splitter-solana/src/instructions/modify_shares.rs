@@ -11,9 +11,9 @@ pub const RPS_PRECISION: u128 = 1_000_000_000_000_000_000;
 /// - When `payout_mint == Pubkey::default()` (SOL mode): `splitter_info.lamports - initial_lamports`.
 /// - When `payout_mint != Pubkey::default()` (USDC / SPL Token mode): verifies `remaining_accounts[0]`
 ///   is an SPL Token account owned by `anchor_spl::token::ID` with `mint == payout_mint` and `owner == splitter_info`.
-pub fn read_payout_balance<'info>(
-    splitter_info: &Account<'info, SplitterInfo>,
-    remaining_accounts: &[AccountInfo<'info>],
+pub fn read_payout_balance<'a, 'b>(
+    splitter_info: &Account<'a, SplitterInfo>,
+    remaining_accounts: &[AccountInfo<'b>],
 ) -> Result<u64> {
     if splitter_info.payout_mint == Pubkey::default() {
         return Ok(splitter_info
