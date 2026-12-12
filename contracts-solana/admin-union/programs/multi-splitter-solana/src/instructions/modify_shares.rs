@@ -7,25 +7,60 @@ use anchor_lang::prelude::*;
 
 pub const RPS_PRECISION: u128 = 1_000_000_000_000_000_000;
 
-pub fn total_received<'info>(splitter_info: &Account<'info, SplitterInfo>, token_stats: &TokenStats) -> u64 {
-    splitter_info
-        .get_lamports()
-        .saturating_add(token_stats.total_withdrawn)
-        .saturating_sub(splitter_info.initial_lamports)
+/// Reads the verified net payout balance held by `splitter_info`:
+/// - When `payout_mint == Pubkey::default()` (SOL mode): `splitter_info.lamports - initial_lamports`.
+/// - When `payout_mint != Pubkey::default()` (USDC / SPL Token mode): verifies `remaining_accounts[0]`
+///   is an SPL Token account owned by `anchor_spl::token::ID` with `mint == payout_mint` and `owner == splitter_info`.
+pub fn read_payout_balance<'info>(
+    splitter_info: &Account<'info, SplitterInfo>,
+    remaining_accounts: &[AccountInfo<'info>],
+) -> Result<u64> {
+    if splitter_info.payout_mint == Pubkey::default() {
+        return Ok(splitter_info
+            .get_lamports()
+            .saturating_sub(splitter_info.initial_lamports));
+    }
+    if remaining_accounts.is_empty() {
+        return Err(ProgramError::NotEnoughAccountKeys.into());
+    }
+    let vault = &remaining_accounts[0];
+    require_keys_eq!(
+        *vault.owner,
+        anchor_spl::token::ID,
+        MultiSplitterErrors::InvalidAccountOwner
+    );
+    let data = vault.try_borrow_data()?;
+    if data.len() < 72 {
+        return Err(ProgramError::InvalidAccountData.into());
+    }
+    let mint = Pubkey::try_from(&data[0..32]).unwrap();
+    let owner = Pubkey::try_from(&data[32..64]).unwrap();
+    require_keys_eq!(mint, splitter_info.payout_mint, MultiSplitterErrors::MintMismatch);
+    require_keys_eq!(
+        owner,
+        splitter_info.key(),
+        MultiSplitterErrors::TokenAccountOwnerMismatch
+    );
+    Ok(u64::from_le_bytes(data[64..72].try_into().unwrap()))
 }
 
-pub fn unaccounted_tokens<'info>(splitter_info: &Account<'info, SplitterInfo>, token_stats: &TokenStats) -> u64 {
-    total_received(splitter_info, token_stats).saturating_sub(token_stats.last_recorded_total_received)
+pub fn total_received(current_balance: u64, token_stats: &TokenStats) -> u64 {
+    current_balance.saturating_add(token_stats.total_withdrawn)
+}
+
+pub fn unaccounted_tokens(current_balance: u64, token_stats: &TokenStats) -> u64 {
+    total_received(current_balance, token_stats).saturating_sub(token_stats.last_recorded_total_received)
 }
 
 pub fn rps<'info>(
+    current_balance: u64,
     splitter_info: &Account<'info, SplitterInfo>,
     token_stats: &TokenStats,
 ) -> u128 {
     if splitter_info.total_shares == 0 {
         return token_stats.last_recorded_rps;
     }
-    let unaccounted = unaccounted_tokens(splitter_info, token_stats) as u128;
+    let unaccounted = unaccounted_tokens(current_balance, token_stats) as u128;
     let unaccounted_rps = unaccounted
         .saturating_mul(RPS_PRECISION)
         / (splitter_info.total_shares as u128);
@@ -33,6 +68,7 @@ pub fn rps<'info>(
 }
 
 pub fn unrecorded_allotment<'info>(
+    current_balance: u64,
     splitter_info: &Account<'info, SplitterInfo>,
     user_info: &UserInfo,
     token_stats: &TokenStats,
@@ -41,7 +77,7 @@ pub fn unrecorded_allotment<'info>(
     if splitter_info.total_shares == 0 || user_info.shares == 0 {
         return 0;
     }
-    let delta_rps = rps(splitter_info, token_stats).saturating_sub(balance_info.rps_at_last_share_change);
+    let delta_rps = rps(current_balance, splitter_info, token_stats).saturating_sub(balance_info.rps_at_last_share_change);
     let earned = (user_info.shares as u128)
         .saturating_mul(delta_rps)
         / RPS_PRECISION;
@@ -49,6 +85,7 @@ pub fn unrecorded_allotment<'info>(
 }
 
 pub fn total_allotment<'info>(
+    current_balance: u64,
     splitter_info: &Account<'info, SplitterInfo>,
     user_info: &UserInfo,
     token_stats: &TokenStats,
@@ -56,23 +93,25 @@ pub fn total_allotment<'info>(
 ) -> u64 {
     balance_info
         .accrual
-        .saturating_add(unrecorded_allotment(splitter_info, user_info, token_stats, balance_info))
+        .saturating_add(unrecorded_allotment(current_balance, splitter_info, user_info, token_stats, balance_info))
 }
 
 pub fn available_allotment<'info>(
+    current_balance: u64,
     splitter_info: &Account<'info, SplitterInfo>,
     user_info: &UserInfo,
     token_stats: &TokenStats,
     balance_info: &BalanceInfo,
 ) -> u64 {
-    total_allotment(splitter_info, user_info, token_stats, balance_info).saturating_sub(balance_info.withdrawn)
+    total_allotment(current_balance, splitter_info, user_info, token_stats, balance_info).saturating_sub(balance_info.withdrawn)
 }
 
 pub fn save_rps<'info>(
+    current_balance: u64,
     splitter_info: &Account<'info, SplitterInfo>,
     token_stats: &mut TokenStats,
 ) {
-    let unaccounted = unaccounted_tokens(splitter_info, token_stats);
+    let unaccounted = unaccounted_tokens(current_balance, token_stats);
     if unaccounted == 0 {
         return;
     }
@@ -110,7 +149,8 @@ pub fn release_unallocated(ctx: Context<ReleaseUnallocated>) -> Result<()> {
         ctx.accounts.splitter_info.total_shares > 0,
         MultiSplitterErrors::NoSharesToDistribute
     );
-    save_rps(&ctx.accounts.splitter_info, &mut ctx.accounts.sol_token_stats);
+    let current_balance = read_payout_balance(&ctx.accounts.splitter_info, ctx.remaining_accounts)?;
+    save_rps(current_balance, &ctx.accounts.splitter_info, &mut ctx.accounts.sol_token_stats);
     let parked = ctx.accounts.sol_token_stats.unallocated;
     if parked > 0 {
         ctx.accounts.sol_token_stats.unallocated = 0;
@@ -119,7 +159,7 @@ pub fn release_unallocated(ctx: Context<ReleaseUnallocated>) -> Result<()> {
             .sol_token_stats
             .last_recorded_total_received
             .saturating_sub(parked);
-        save_rps(&ctx.accounts.splitter_info, &mut ctx.accounts.sol_token_stats);
+        save_rps(current_balance, &ctx.accounts.splitter_info, &mut ctx.accounts.sol_token_stats);
     }
     Ok(())
 }
@@ -138,6 +178,7 @@ pub struct ReleaseUnallocated<'info> {
 }
 
 pub fn save_accrual<'info>(
+    current_balance: u64,
     splitter_info: &Account<'info, SplitterInfo>,
     user_info: &UserInfo,
     token_stats: &TokenStats,
@@ -145,8 +186,8 @@ pub fn save_accrual<'info>(
 ) {
     balance_info.accrual = balance_info
         .accrual
-        .saturating_add(unrecorded_allotment(splitter_info, user_info, token_stats, balance_info));
-    balance_info.rps_at_last_share_change = rps(splitter_info, token_stats);
+        .saturating_add(unrecorded_allotment(current_balance, splitter_info, user_info, token_stats, balance_info));
+    balance_info.rps_at_last_share_change = rps(current_balance, splitter_info, token_stats);
 }
 
 /*
@@ -159,8 +200,9 @@ pub fn modify_shares(
     _shareholder: Pubkey,
     shares: u64
 ) -> Result<()> {
-    save_rps(&ctx.accounts.splitter_info, &mut ctx.accounts.sol_token_stats);
-    save_accrual(&ctx.accounts.splitter_info, &ctx.accounts.user_info, &ctx.accounts.sol_token_stats, &mut ctx.accounts.sol_balance_info);
+    let current_balance = read_payout_balance(&ctx.accounts.splitter_info, ctx.remaining_accounts)?;
+    save_rps(current_balance, &ctx.accounts.splitter_info, &mut ctx.accounts.sol_token_stats);
+    save_accrual(current_balance, &ctx.accounts.splitter_info, &ctx.accounts.user_info, &ctx.accounts.sol_token_stats, &mut ctx.accounts.sol_balance_info);
     if ctx.accounts.user_info.shares == 0 && shares != 0 {
         ctx.accounts.splitter_info.total_users = ctx.accounts.splitter_info.total_users
             .checked_add(1)

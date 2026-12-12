@@ -14,56 +14,79 @@ function ensureCanonicalSolanaUnions(store: FtdpStore) {
     process.env.FTDP_SOLANA_ADMIN_UNION_PROGRAM_ID || "ENHUBZnTAaLhnWhmqBkcJzhiZWpXGZXa6L1e1DBy95FN";
   const splPid =
     process.env.FTDP_SOLANA_SPL_UNION_PROGRAM_ID || "7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw";
+  const usdcMint =
+    process.env.FTDP_SOLANA_USDC_MINT || "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
   let changed = false;
 
   const existingAdmin = store.state.unions["ftdp-panorama-behavioral-ad-union"];
   if (!existingAdmin) {
     store.state.unions["ftdp-panorama-behavioral-ad-union"] = {
       id: "ftdp-panorama-behavioral-ad-union",
-      name: "Panorama Behavioral Ad Data Union (Solana Mainnet-Beta — Admin MultiSplitter)",
+      name: "Panorama Behavioral Ad Data Union (Solana Mainnet-Beta — USDC MultiSplitter)",
       chainMode: "solana",
       solana: {
         cluster,
         programId: adminPid,
         splitterPda: adminPid,
         variant: "admin",
+        payoutMint: usdcMint,
+        payoutSymbol: "USDC",
       },
       kind: "ADMIN_CONTROLLED",
       deploymentIds: Object.keys(store.state.deployments),
       createdAt: Math.floor(Date.now() / 1000),
     };
     changed = true;
-  } else if (existingAdmin.solana && existingAdmin.solana.programId !== adminPid) {
-    existingAdmin.solana.programId = adminPid;
-    if (existingAdmin.solana.splitterPda === "4oo3DPXPuCiAYEdwatSFi498G1o2ZBCe1uqJmCSBuGSz") {
-      existingAdmin.solana.splitterPda = adminPid;
+  } else if (existingAdmin.solana) {
+    if (existingAdmin.solana.programId !== adminPid) {
+      existingAdmin.solana.programId = adminPid;
+      if (existingAdmin.solana.splitterPda === "4oo3DPXPuCiAYEdwatSFi498G1o2ZBCe1uqJmCSBuGSz") {
+        existingAdmin.solana.splitterPda = adminPid;
+      }
+      changed = true;
     }
-    changed = true;
+    if (existingAdmin.solana.payoutMint !== usdcMint || existingAdmin.solana.payoutSymbol !== "USDC") {
+      existingAdmin.solana.payoutMint = usdcMint;
+      existingAdmin.solana.payoutSymbol = "USDC";
+      existingAdmin.name = "Panorama Behavioral Ad Data Union (Solana Mainnet-Beta — USDC MultiSplitter)";
+      changed = true;
+    }
   }
 
   const existingSpl = store.state.unions["ftdp-spl-transfer-hook-union-mainnet"];
   if (!existingSpl) {
     store.state.unions["ftdp-spl-transfer-hook-union-mainnet"] = {
       id: "ftdp-spl-transfer-hook-union-mainnet",
-      name: "FTDP Token-2022 Transfer-Hook Data Union (Solana Mainnet-Beta — SPL MultiSplitter)",
+      name: "FTDP Token-2022 Transfer-Hook Data Union (Solana Mainnet-Beta — USDC SPL)",
       chainMode: "solana",
       solana: {
         cluster,
         programId: splPid,
         splitterPda: splPid,
         variant: "spl-transfer-hook",
+        payoutMint: usdcMint,
+        payoutSymbol: "USDC",
+        splitMints: [usdcMint],
       },
       kind: "ERC20_SHARES",
       deploymentIds: Object.keys(store.state.deployments),
       createdAt: Math.floor(Date.now() / 1000),
     };
     changed = true;
-  } else if (existingSpl.solana && existingSpl.solana.programId !== splPid) {
-    existingSpl.solana.programId = splPid;
-    if (existingSpl.solana.splitterPda === "412hhEqVzEcx6xhWemRP4TZcaffzensarnnzpCmHXgo9") {
-      existingSpl.solana.splitterPda = splPid;
+  } else if (existingSpl.solana) {
+    if (existingSpl.solana.programId !== splPid) {
+      existingSpl.solana.programId = splPid;
+      if (existingSpl.solana.splitterPda === "412hhEqVzEcx6xhWemRP4TZcaffzensarnnzpCmHXgo9") {
+        existingSpl.solana.splitterPda = splPid;
+      }
+      changed = true;
     }
-    changed = true;
+    if (existingSpl.solana.payoutMint !== usdcMint || existingSpl.solana.payoutSymbol !== "USDC") {
+      existingSpl.solana.payoutMint = usdcMint;
+      existingSpl.solana.payoutSymbol = "USDC";
+      existingSpl.solana.splitMints = [usdcMint];
+      changed = true;
+    }
   }
 
   if (changed) {
@@ -303,6 +326,8 @@ const { server } = createFtdpServer({
   piiCrypto: new PiiEnvelopeCrypto(process.env.FTDP_PII_MASTER_KEY || undefined),
   chainBridge,
   reaper,
+  privyAppId: process.env.PRIVY_APP_ID || undefined,
+  privyVerificationKey: process.env.PRIVY_VERIFICATION_KEY || undefined,
 });
 
 server.listen(port, host, () => {

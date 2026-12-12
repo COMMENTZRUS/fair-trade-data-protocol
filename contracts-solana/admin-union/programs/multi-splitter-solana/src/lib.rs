@@ -12,8 +12,8 @@ pub mod multi_splitter_solana {
 
     use super::*;
 
-    pub fn initialize(ctx: Context<InitSplitter>, splitter_id: String) -> Result<()> {
-        instructions::initialize(ctx, splitter_id)
+    pub fn initialize(ctx: Context<InitSplitter>, splitter_id: String, payout_mint: Pubkey) -> Result<()> {
+        instructions::initialize(ctx, splitter_id, payout_mint)
     }
 
     pub fn add_user(ctx: Context<AddUser>, user: Pubkey, shares: u64) -> Result<()> {
@@ -28,8 +28,7 @@ pub mod multi_splitter_solana {
     }
 
     // amount 0 means withdraw ALL
-
-    pub fn withdraw(ctx: Context<Withdraw>, amount: u64) -> Result<()> {
+    pub fn withdraw<'info>(ctx: Context<'_, '_, 'info, 'info, Withdraw<'info>>, amount: u64) -> Result<()> {
         instructions::withdraw(ctx, amount)
     }
 

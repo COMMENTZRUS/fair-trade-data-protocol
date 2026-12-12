@@ -1,15 +1,17 @@
 /**
- * Live On-Chain Solana Devnet End-to-End Test for FTDP Standalone Admin MultiSplitter
- * Program ID: 5Dp7jJzYJnpUsTj8prsRdVMBbLj3wgBcvNzFMTW83taj (Solana Devnet, audited sBPFv3 u128 RPS)
+ * Live On-Chain Solana Devnet End-to-End Test for FTDP USDC-Native Admin MultiSplitter
  *
- * Verifies real on-chain transactions:
- *   1. initialize(splitter_id)
- *   2. add_user(Alice, 600) & add_user(Bob, 400)
- *   3. Deposit 0.05 SOL into splitter PDA
- *   4. Late joiner Carol added AFTER deposit (1000 shares) -> withdraw(0) yields 0 lamports (zero dilution!)
- *   5. Alice & Bob withdraw(0) -> exact 0.03 SOL (30,000,000 lamports) and 0.02 SOL (20,000,000 lamports)
- *   6. Second deposit 0.04 SOL -> Alice (+0.012 SOL), Bob (+0.008 SOL), Carol (+0.02 SOL)
- *   7. Rent-exempt reserve on splitter PDA remains intact
+ * Verifies real on-chain SPL USDC (6-decimal) transactions:
+ *   1. Creates a 6-decimal Devnet mock USDC mint + splitter vault ATA + Alice/Bob/Carol USDC ATAs
+ *   2. initialize(splitter_id, usdcMint)
+ *   3. FTDP-M1: Pre-fund 20.00 USDC while total_shares == 0 -> parked in unallocated (Alice withdraws 0!)
+ *   4. add_user(Alice, 600) & add_user(Bob, 400)
+ *   5. FTDP-L2: Unauthorized third-party withdraw rejected on-chain
+ *   6. release_unallocated() + deposit 30.00 USDC (total 50.00 USDC -> 30.00 Alice, 20.00 Bob)
+ *   7. Late joiner Carol (1000 shares) added AFTER Stream 1 -> withdraws 0 USDC (zero retroactive dilution!)
+ *   8. Alice & Bob self-sign withdraw(0) -> receive exact 30,000,000 & 20,000,000 micro-USDC
+ *   9. Stream 2: deposit 40.00 USDC -> Alice (+12.00 = 42.00), Bob (+8.00 = 28.00), Carol (+20.00 = 20.00)
+ *  10. Vault USDC balance == 0 (zero dust!)
  */
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -23,6 +25,15 @@ import {
   TransactionInstruction,
   sendAndConfirmTransaction,
 } from "@solana/web3.js";
+import {
+  TOKEN_PROGRAM_ID,
+  createAssociatedTokenAccountInstruction,
+  createInitializeMintInstruction,
+  createMintToInstruction,
+  createTransferInstruction,
+  getAccount,
+  getAssociatedTokenAddressSync,
+} from "@solana/spl-token";
 
 const PROGRAM_ID = new PublicKey(
   process.env.FTDP_ADMIN_UNION_PROGRAM_ID || "5Dp7jJzYJnpUsTj8prsRdVMBbLj3wgBcvNzFMTW83taj"
@@ -48,21 +59,19 @@ function encodeU64(n) {
 
 function loadDeployer() {
   if (process.env.SOLANA_DEVNET_KEYPAIR_JSON) {
-    const arr = JSON.parse(process.env.SOLANA_DEVNET_KEYPAIR_JSON);
-    return Keypair.fromSecretKey(Uint8Array.from(arr));
+    return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(process.env.SOLANA_DEVNET_KEYPAIR_JSON)));
   }
   const keyPath = process.env.SOLANA_KEYPAIR_PATH || `${process.env.HOME}/.config/solana/id.json`;
-  const arr = JSON.parse(fs.readFileSync(keyPath, "utf8"));
-  return Keypair.fromSecretKey(Uint8Array.from(arr));
+  return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(fs.readFileSync(keyPath, "utf8"))));
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function sendIx(connection, payer, ix, label, extraSigners = []) {
+async function sendIxs(connection, payer, ixs, label, extraSigners = []) {
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
       await sleep(700);
-      const tx = new Transaction().add(ix);
+      const tx = new Transaction().add(...ixs);
       const sig = await sendAndConfirmTransaction(connection, tx, [payer, ...extraSigners], {
         commitment: "confirmed",
       });
@@ -86,9 +95,9 @@ async function main() {
   console.log("Program ID:   ", PROGRAM_ID.toBase58());
   console.log("Owner Wallet: ", owner.publicKey.toBase58());
   console.log("Owner Balance:", (startBal / 1e9).toFixed(4), "SOL");
-  assert.ok(startBal >= 150_000_000, "Need at least 0.15 Devnet SOL to run live E2E test");
+  assert.ok(startBal >= 100_000_000, "Need at least 0.10 Devnet SOL for rent/gas");
 
-  const splitterId = `ftdp-${Date.now().toString(36)}`;
+  const splitterId = `ftdp-usdc-${Date.now().toString(36)}`;
   const [splitterInfo] = PublicKey.findProgramAddressSync(
     [Buffer.from(splitterId), owner.publicKey.toBuffer()],
     PROGRAM_ID
@@ -98,64 +107,77 @@ async function main() {
     PROGRAM_ID
   );
 
+  const usdcMintKp = Keypair.generate();
   const aliceKp = Keypair.generate();
   const bobKp = Keypair.generate();
   const carolKp = Keypair.generate();
-  const alice = aliceKp.publicKey;
-  const bob = bobKp.publicKey;
-  const carol = carolKp.publicKey;
 
-  const userPdas = (u) => {
-    const [userInfo] = PublicKey.findProgramAddressSync(
-      [splitterInfo.toBuffer(), u.toBuffer()],
-      PROGRAM_ID
-    );
-    const [solBalanceInfo] = PublicKey.findProgramAddressSync(
-      [splitterInfo.toBuffer(), u.toBuffer(), Buffer.from("SOL")],
-      PROGRAM_ID
-    );
-    return { userInfo, solBalanceInfo };
-  };
+  const ownerUsdcAta = getAssociatedTokenAddressSync(usdcMintKp.publicKey, owner.publicKey, false, TOKEN_PROGRAM_ID);
+  const vaultUsdcAta = getAssociatedTokenAddressSync(usdcMintKp.publicKey, splitterInfo, true, TOKEN_PROGRAM_ID);
+  const aliceUsdcAta = getAssociatedTokenAddressSync(usdcMintKp.publicKey, aliceKp.publicKey, false, TOKEN_PROGRAM_ID);
+  const bobUsdcAta = getAssociatedTokenAddressSync(usdcMintKp.publicKey, bobKp.publicKey, false, TOKEN_PROGRAM_ID);
+  const carolUsdcAta = getAssociatedTokenAddressSync(usdcMintKp.publicKey, carolKp.publicKey, false, TOKEN_PROGRAM_ID);
 
-  const alicePdas = userPdas(alice);
-  const bobPdas = userPdas(bob);
-  const carolPdas = userPdas(carol);
+  const userPdas = (u) => ({
+    userInfo: PublicKey.findProgramAddressSync([splitterInfo.toBuffer(), u.toBuffer()], PROGRAM_ID)[0],
+    solBalanceInfo: PublicKey.findProgramAddressSync([splitterInfo.toBuffer(), u.toBuffer(), Buffer.from("SOL")], PROGRAM_ID)[0],
+  });
+  const alicePdas = userPdas(aliceKp.publicKey);
+  const bobPdas = userPdas(bobKp.publicKey);
+  const carolPdas = userPdas(carolKp.publicKey);
 
-  console.log("Splitter PDA: ", splitterInfo.toBase58());
-
-  // 1. Initialize Data Union PDA
-  const initSig = await sendIx(
+  // 1. Create 6-decimal Devnet mock USDC mint + ATAs + mint 100.00 USDC to owner
+  const mintRent = await connection.getMinimumBalanceForRentExemption(82);
+  await sendIxs(
     connection,
     owner,
-    new TransactionInstruction({
-      programId: PROGRAM_ID,
-      keys: [
-        { pubkey: owner.publicKey, isSigner: true, isWritable: true },
-        { pubkey: splitterInfo, isSigner: false, isWritable: true },
-        { pubkey: solTokenStats, isSigner: false, isWritable: true },
-        { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-      ],
-      data: Buffer.concat([anchorDisc("initialize"), encodeString(splitterId)]),
-    }),
-    "initialize"
+    [
+      SystemProgram.createAccount({
+        fromPubkey: owner.publicKey,
+        newAccountPubkey: usdcMintKp.publicKey,
+        space: 82,
+        lamports: mintRent,
+        programId: TOKEN_PROGRAM_ID,
+      }),
+      createInitializeMintInstruction(usdcMintKp.publicKey, 6, owner.publicKey, null, TOKEN_PROGRAM_ID),
+      createAssociatedTokenAccountInstruction(owner.publicKey, ownerUsdcAta, owner.publicKey, usdcMintKp.publicKey, TOKEN_PROGRAM_ID),
+      createAssociatedTokenAccountInstruction(owner.publicKey, vaultUsdcAta, splitterInfo, usdcMintKp.publicKey, TOKEN_PROGRAM_ID),
+      createAssociatedTokenAccountInstruction(owner.publicKey, aliceUsdcAta, aliceKp.publicKey, usdcMintKp.publicKey, TOKEN_PROGRAM_ID),
+      createAssociatedTokenAccountInstruction(owner.publicKey, bobUsdcAta, bobKp.publicKey, usdcMintKp.publicKey, TOKEN_PROGRAM_ID),
+      createAssociatedTokenAccountInstruction(owner.publicKey, carolUsdcAta, carolKp.publicKey, usdcMintKp.publicKey, TOKEN_PROGRAM_ID),
+      createMintToInstruction(usdcMintKp.publicKey, ownerUsdcAta, owner.publicKey, 100_000_000, [], TOKEN_PROGRAM_ID),
+    ],
+    "create 6-dec Devnet USDC mint + vault/publisher ATAs",
+    [usdcMintKp]
   );
 
-  const initialSplitterLamports = await connection.getBalance(splitterInfo);
-  console.log("Initial rent-exempt reserve on splitter PDA:", initialSplitterLamports, "lamports");
-
-  // 1b. FTDP-M1: Pre-fund 0.02 SOL while total_shares == 0 -> MUST park in unallocated, NOT 100% to Alice!
-  const preFundSig = await sendIx(
+  // 2. Initialize USDC Data Union Splitter PDA
+  const initSig = await sendIxs(
     connection,
     owner,
-    SystemProgram.transfer({
-      fromPubkey: owner.publicKey,
-      toPubkey: splitterInfo,
-      lamports: 20_000_000,
-    }),
-    "pre-fund 0.02 SOL before any members (FTDP-M1)"
+    [
+      new TransactionInstruction({
+        programId: PROGRAM_ID,
+        keys: [
+          { pubkey: owner.publicKey, isSigner: true, isWritable: true },
+          { pubkey: splitterInfo, isSigner: false, isWritable: true },
+          { pubkey: solTokenStats, isSigner: false, isWritable: true },
+          { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+        ],
+        data: Buffer.concat([anchorDisc("initialize"), encodeString(splitterId), usdcMintKp.publicKey.toBuffer()]),
+      }),
+    ],
+    "initialize(USDC mint)"
   );
 
-  // 2. Add Alice (600 shares) and Bob (400 shares)
+  // 3. FTDP-M1: Pre-fund 20.00 USDC while total_shares == 0 -> parked in unallocated
+  const preFundSig = await sendIxs(
+    connection,
+    owner,
+    [createTransferInstruction(ownerUsdcAta, vaultUsdcAta, owner.publicKey, 20_000_000, [], TOKEN_PROGRAM_ID)],
+    "pre-fund 20.00 USDC @ 0 shares (FTDP-M1)"
+  );
+
   const addUserIx = (userPubkey, pdas, shares) =>
     new TransactionInstruction({
       programId: PROGRAM_ID,
@@ -166,14 +188,15 @@ async function main() {
         { pubkey: pdas.solBalanceInfo, isSigner: false, isWritable: true },
         { pubkey: solTokenStats, isSigner: false, isWritable: true },
         { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+        { pubkey: vaultUsdcAta, isSigner: false, isWritable: false },
       ],
       data: Buffer.concat([anchorDisc("add_user"), userPubkey.toBuffer(), encodeU64(shares)]),
     });
 
-  await sendIx(connection, owner, addUserIx(alice, alicePdas, 600), "add_user(Alice, 600)");
-  await sendIx(connection, owner, addUserIx(bob, bobPdas, 400), "add_user(Bob, 400)");
+  await sendIxs(connection, owner, [addUserIx(aliceKp.publicKey, alicePdas, 600)], "add_user(Alice, 600)");
+  await sendIxs(connection, owner, [addUserIx(bobKp.publicKey, bobPdas, 400)], "add_user(Bob, 400)");
 
-  const withdrawIx = (userPubkey, pdas, amount = 0, signerPubkey = userPubkey) =>
+  const withdrawIx = (userPubkey, userAta, pdas, amount = 0, signerPubkey = userPubkey) =>
     new TransactionInstruction({
       programId: PROGRAM_ID,
       keys: [
@@ -183,112 +206,102 @@ async function main() {
         { pubkey: pdas.userInfo, isSigner: false, isWritable: true },
         { pubkey: pdas.solBalanceInfo, isSigner: false, isWritable: true },
         { pubkey: solTokenStats, isSigner: false, isWritable: true },
+        { pubkey: vaultUsdcAta, isSigner: false, isWritable: true },
+        { pubkey: userAta, isSigner: false, isWritable: true },
+        { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
       ],
       data: Buffer.concat([anchorDisc("withdraw"), encodeU64(amount)]),
     });
 
-  // 2b. FTDP-L2: Third-party signer (owner) attempting to withdraw for Alice MUST fail with Unauthorized!
-  let unauthorizedWithdrawFailed = false;
+  // 4. FTDP-L2: Unauthorized third-party withdraw rejected on-chain
+  let unauthFailed = false;
   try {
-    await sendIx(connection, owner, withdrawIx(alice, alicePdas, 0, owner.publicKey), "unauthorized third-party withdraw");
+    await sendIxs(connection, owner, [withdrawIx(aliceKp.publicKey, aliceUsdcAta, alicePdas, 0, owner.publicKey)], "unauth withdraw");
   } catch {
-    unauthorizedWithdrawFailed = true;
+    unauthFailed = true;
   }
-  assert.equal(unauthorizedWithdrawFailed, true, "FTDP-L2: third-party withdraw must fail on-chain");
-  console.log("  [OK] FTDP-L2 verified: third-party withdraw rejected on-chain");
+  assert.equal(unauthFailed, true, "FTDP-L2: third-party USDC withdraw must revert");
+  console.log("  [OK] FTDP-L2 verified: third-party USDC withdraw rejected");
 
-  // 2c. FTDP-M1: Verify Alice cannot claim pre-funded 0.02 SOL before release_unallocated()
-  await sendIx(connection, owner, withdrawIx(alice, alicePdas, 0), "withdraw(Alice before release_unallocated)", [aliceKp]);
-  assert.equal(await connection.getBalance(alice), 0, "FTDP-M1: Alice must NOT capture pre-funded pool before release");
+  // 5. FTDP-M1: Alice withdraws 0 before release_unallocated()
+  await sendIxs(connection, owner, [withdrawIx(aliceKp.publicKey, aliceUsdcAta, alicePdas, 0)], "withdraw(Alice before release)", [aliceKp]);
+  assert.equal(Number((await getAccount(connection, aliceUsdcAta)).amount), 0, "Alice must get 0 USDC before release");
 
-  // 2d. FTDP-M1: Owner calls release_unallocated() -> splits 0.02 SOL 60/40 (12M Alice, 8M Bob)
-  const releaseIx = new TransactionInstruction({
-    programId: PROGRAM_ID,
-    keys: [
-      { pubkey: owner.publicKey, isSigner: true, isWritable: false },
-      { pubkey: splitterInfo, isSigner: false, isWritable: true },
-      { pubkey: solTokenStats, isSigner: false, isWritable: true },
+  // 6. Owner releases unallocated 20.00 USDC + deposits 30.00 USDC (Stream 1 total = 50.00 USDC)
+  const releaseSig = await sendIxs(
+    connection,
+    owner,
+    [
+      new TransactionInstruction({
+        programId: PROGRAM_ID,
+        keys: [
+          { pubkey: owner.publicKey, isSigner: true, isWritable: false },
+          { pubkey: splitterInfo, isSigner: false, isWritable: true },
+          { pubkey: solTokenStats, isSigner: false, isWritable: true },
+          { pubkey: vaultUsdcAta, isSigner: false, isWritable: false },
+        ],
+        data: anchorDisc("release_unallocated"),
+      }),
     ],
-    data: anchorDisc("release_unallocated"),
-  });
-  const releaseSig = await sendIx(connection, owner, releaseIx, "release_unallocated (FTDP-M1)");
-
-  // 3. Deposit 0.03 SOL (30,000,000 lamports) -> combined Stream 1 = 0.05 SOL (30M Alice, 20M Bob)
-  const deposit1Sig = await sendIx(
-    connection,
-    owner,
-    SystemProgram.transfer({
-      fromPubkey: owner.publicKey,
-      toPubkey: splitterInfo,
-      lamports: 30_000_000,
-    }),
-    "deposit_1 (0.03 SOL + 0.02 SOL released = 0.05 SOL)"
+    "release_unallocated (20.00 USDC)"
   );
 
-  // 4. Add late-joiner Carol (1000 shares) AFTER deposit_1 -> MUST have 0 claimable from deposit_1
-  await sendIx(connection, owner, addUserIx(carol, carolPdas, 1000), "add_user(Carol, 1000 late joiner)");
-
-  // 5. Carol withdraws before deposit_2 -> 0 lamports (zero retroactive dilution!)
-  await sendIx(connection, owner, withdrawIx(carol, carolPdas, 0), "withdraw(Carol before stream 2)", [carolKp]);
-  assert.equal(await connection.getBalance(carol), 0, "Late joiner Carol must receive 0 from past deposit");
-
-  // 6. Alice & Bob withdraw from deposit_1 -> exact 30,000,000 and 20,000,000 lamports!
-  const aliceW1Sig = await sendIx(connection, owner, withdrawIx(alice, alicePdas, 0), "withdraw(Alice stream 1)", [aliceKp]);
-  const bobW1Sig = await sendIx(connection, owner, withdrawIx(bob, bobPdas, 0), "withdraw(Bob stream 1)", [bobKp]);
-
-  const aliceBal1 = await connection.getBalance(alice);
-  const bobBal1 = await connection.getBalance(bob);
-  console.log(`Stream 1 verified balances -> Alice: ${aliceBal1}, Bob: ${bobBal1}, Carol: 0`);
-  assert.equal(aliceBal1, 30_000_000, "Alice must receive exact 60% of 0.05 SOL");
-  assert.equal(bobBal1, 20_000_000, "Bob must receive exact 40% of 0.05 SOL");
-
-  // 7. Second deposit 0.04 SOL (40,000,000 lamports) -> split across 2000 total shares (Alice 30%, Bob 20%, Carol 50%)
-  await sendIx(
+  await sendIxs(
     connection,
     owner,
-    SystemProgram.transfer({
-      fromPubkey: owner.publicKey,
-      toPubkey: splitterInfo,
-      lamports: 40_000_000,
-    }),
-    "deposit_2 (0.04 SOL)"
+    [createTransferInstruction(ownerUsdcAta, vaultUsdcAta, owner.publicKey, 30_000_000, [], TOKEN_PROGRAM_ID)],
+    "deposit Stream 1 (+30.00 USDC -> 50.00 USDC total)"
   );
 
-  await sendIx(connection, owner, withdrawIx(alice, alicePdas, 0), "withdraw(Alice stream 2)", [aliceKp]);
-  await sendIx(connection, owner, withdrawIx(bob, bobPdas, 0), "withdraw(Bob stream 2)", [bobKp]);
-  const carolW2Sig = await sendIx(connection, owner, withdrawIx(carol, carolPdas, 0), "withdraw(Carol stream 2)", [carolKp]);
+  // 7. Add late joiner Carol (1000 shares) AFTER Stream 1 -> MUST receive 0 USDC from Stream 1
+  await sendIxs(connection, owner, [addUserIx(carolKp.publicKey, carolPdas, 1000)], "add_user(Carol, 1000 late joiner)");
+  await sendIxs(connection, owner, [withdrawIx(carolKp.publicKey, carolUsdcAta, carolPdas, 0)], "withdraw(Carol before stream 2)", [carolKp]);
+  assert.equal(Number((await getAccount(connection, carolUsdcAta)).amount), 0, "Carol must receive 0 USDC from Stream 1");
 
-  const aliceBal2 = await connection.getBalance(alice);
-  const bobBal2 = await connection.getBalance(bob);
-  const carolBal2 = await connection.getBalance(carol);
-  const finalSplitterLamports = await connection.getBalance(splitterInfo);
+  // 8. Alice & Bob claim Stream 1 -> exact 30.00 USDC and 20.00 USDC
+  const aliceS1 = await sendIxs(connection, owner, [withdrawIx(aliceKp.publicKey, aliceUsdcAta, alicePdas, 0)], "withdraw(Alice 30.00 USDC)", [aliceKp]);
+  const bobS1 = await sendIxs(connection, owner, [withdrawIx(bobKp.publicKey, bobUsdcAta, bobPdas, 0)], "withdraw(Bob 20.00 USDC)", [bobKp]);
+  assert.equal(Number((await getAccount(connection, aliceUsdcAta)).amount), 30_000_000);
+  assert.equal(Number((await getAccount(connection, bobUsdcAta)).amount), 20_000_000);
 
-  console.log(`Stream 2 verified totals -> Alice: ${aliceBal2}, Bob: ${bobBal2}, Carol: ${carolBal2}`);
-  console.log(`Final splitter PDA lamports: ${finalSplitterLamports} (initial reserve: ${initialSplitterLamports})`);
+  // 9. Stream 2: deposit 40.00 USDC -> split across 2000 shares (Alice +12.00, Bob +8.00, Carol +20.00)
+  await sendIxs(
+    connection,
+    owner,
+    [createTransferInstruction(ownerUsdcAta, vaultUsdcAta, owner.publicKey, 40_000_000, [], TOKEN_PROGRAM_ID)],
+    "deposit Stream 2 (40.00 USDC)"
+  );
+  await sendIxs(connection, owner, [withdrawIx(aliceKp.publicKey, aliceUsdcAta, alicePdas, 0)], "withdraw(Alice stream 2)", [aliceKp]);
+  await sendIxs(connection, owner, [withdrawIx(bobKp.publicKey, bobUsdcAta, bobPdas, 0)], "withdraw(Bob stream 2)", [bobKp]);
+  const carolS2 = await sendIxs(connection, owner, [withdrawIx(carolKp.publicKey, carolUsdcAta, carolPdas, 0)], "withdraw(Carol stream 2)", [carolKp]);
 
-  assert.equal(aliceBal2, 42_000_000, "Alice total must equal 30M + 12M = 42,000,000 lamports");
-  assert.equal(bobBal2, 28_000_000, "Bob total must equal 20M + 8M = 28,000,000 lamports");
-  assert.equal(carolBal2, 20_000_000, "Carol total must equal 0 + 20M = 20,000,000 lamports");
-  assert.equal(finalSplitterLamports, initialSplitterLamports, "Zero dust left; rent-exempt reserve preserved exactly");
+  const aFinal = Number((await getAccount(connection, aliceUsdcAta)).amount);
+  const bFinal = Number((await getAccount(connection, bobUsdcAta)).amount);
+  const cFinal = Number((await getAccount(connection, carolUsdcAta)).amount);
+  const vaultFinal = Number((await getAccount(connection, vaultUsdcAta)).amount);
 
-  console.log("\n  PASS  Solana Devnet Live E2E: exact u128 multi-stream payouts, 0 retroactive dilution, 0 dust!");
+  console.log(`Final USDC balances -> Alice: ${aFinal / 1e6}, Bob: ${bFinal / 1e6}, Carol: ${cFinal / 1e6}, Vault Dust: ${vaultFinal}`);
+  assert.equal(aFinal, 42_000_000, "Alice must total exact 42.00 USDC");
+  assert.equal(bFinal, 28_000_000, "Bob must total exact 28.00 USDC");
+  assert.equal(cFinal, 20_000_000, "Carol must total exact 20.00 USDC");
+  assert.equal(vaultFinal, 0, "Zero USDC dust remaining in splitter vault");
+
+  console.log("\n  PASS  Solana Devnet USDC Admin Union Live E2E: exact 42/28/20 USDC payouts, 0 retroactive dilution, 0 dust!");
 
   if (process.env.GITHUB_STEP_SUMMARY) {
     fs.appendFileSync(
       process.env.GITHUB_STEP_SUMMARY,
       [
-        "### Solana Devnet Live On-Chain E2E Verification — PASS",
+        "### Solana Devnet Native USDC Admin Union Live E2E — PASS",
         `- **Program ID**: \`${PROGRAM_ID.toBase58()}\``,
-        `- **Test Splitter PDA**: \`${splitterInfo.toBase58()}\``,
+        `- **USDC Mint**: \`${usdcMintKp.publicKey.toBase58()}\``,
+        `- **Splitter PDA**: \`${splitterInfo.toBase58()}\``,
         `- **Initialize Tx**: https://solscan.io/tx/${initSig}?cluster=devnet`,
-        `- **FTDP-M1 Pre-Fund (0.02 SOL @ 0 shares) Tx**: https://solscan.io/tx/${preFundSig}?cluster=devnet`,
+        `- **FTDP-M1 Pre-Fund (20.00 USDC @ 0 shares) Tx**: https://solscan.io/tx/${preFundSig}?cluster=devnet`,
         `- **FTDP-M1 Release Unallocated Tx**: https://solscan.io/tx/${releaseSig}?cluster=devnet`,
-        `- **FTDP-L2 Unauthorized Third-Party Withdraw**: Blocked on-chain (Unauthorized)`,
-        `- **Deposit 1 (0.03 SOL) Tx**: https://solscan.io/tx/${deposit1Sig}?cluster=devnet`,
-        `- **Alice Claim (0.03 SOL) Tx**: https://solscan.io/tx/${aliceW1Sig}?cluster=devnet`,
-        `- **Bob Claim (0.02 SOL) Tx**: https://solscan.io/tx/${bobW1Sig}?cluster=devnet`,
-        `- **Carol Late-Joiner Claim (0.02 SOL from Stream 2 only) Tx**: https://solscan.io/tx/${carolW2Sig}?cluster=devnet`,
-        `- **Accounting**: 0 lamports dust, exact rent-exempt reserve preserved (\`${finalSplitterLamports}\` lamports).`,
+        `- **Alice Stream 1 (30.00 USDC) Tx**: https://solscan.io/tx/${aliceS1}?cluster=devnet`,
+        `- **Bob Stream 1 (20.00 USDC) Tx**: https://solscan.io/tx/${bobS1}?cluster=devnet`,
+        `- **Carol Stream 2 (20.00 USDC; totals 42/28/20 USDC, 0 dust) Tx**: https://solscan.io/tx/${carolS2}?cluster=devnet`,
         "",
       ].join("\n")
     );
@@ -296,6 +309,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error("Solana Devnet E2E failed:", err);
+  console.error("Solana Devnet USDC E2E failed:", err);
   process.exit(1);
 });

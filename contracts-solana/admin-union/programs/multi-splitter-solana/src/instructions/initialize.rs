@@ -1,19 +1,27 @@
 use anchor_lang::prelude::*;
+use crate::errors::MultiSplitterErrors;
 use crate::state::splitter_info::*;
 use crate::state::token_stats::*;
 
-pub fn initialize(ctx: Context<InitSplitter>, _splitter_id: String) -> Result<()> {
-    msg!("Greetings from: {:?}", ctx.program_id);
+pub fn initialize(ctx: Context<InitSplitter>, splitter_id: String, payout_mint: Pubkey) -> Result<()> {
+    require!(
+        !splitter_id.is_empty() && splitter_id.len() <= 48,
+        MultiSplitterErrors::InvalidSplitterId
+    );
+    msg!("Initializing FTDP Admin Union: {:?}, payout_mint: {:?}", splitter_id, payout_mint);
     ctx.accounts.splitter_info.owner = ctx.accounts.signer.key();
+    ctx.accounts.splitter_info.creator = ctx.accounts.signer.key();
+    ctx.accounts.splitter_info.payout_mint = payout_mint;
     ctx.accounts.splitter_info.initial_lamports = ctx.accounts.splitter_info.get_lamports();
     ctx.accounts.splitter_info.total_users = 0;
     ctx.accounts.splitter_info.total_shares = 0;
+    ctx.accounts.splitter_info.bump = ctx.bumps.splitter_info;
+    ctx.accounts.splitter_info.splitter_id = splitter_id;
     ctx.accounts.sol_token_stats.last_recorded_rps = 0u128;
     ctx.accounts.sol_token_stats.last_recorded_total_received = 0;
     ctx.accounts.sol_token_stats.total_withdrawn = 0;
     ctx.accounts.sol_token_stats.unallocated = 0;
-    
-    
+
     Ok(())
 }
 

@@ -1,5 +1,12 @@
+export const SOLANA_MAINNET_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+export const ETH_MAINNET_USDC_ADDRESS = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
+export type UsdcPayoutRail = "solana-usdc" | "ethereum-usdc";
+
 export const SOLANA_MAINNET_PROGRAMS = {
   cluster: "mainnet-beta" as const,
+  settlementCurrency: "USDC" as const,
+  usdcMint: SOLANA_MAINNET_USDC_MINT,
+  ethereumUsdcAddress: ETH_MAINNET_USDC_ADDRESS,
   deployer: "F492nBY4JzRBaYWtM2uXj3v6Eu4twj9tyiHkg5uXrAJP",
   upgradeAuthority: "8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui",
   adminUnion: {
@@ -34,6 +41,8 @@ export interface Deployment {
   organizationId: string;
   name: string;
   adminAddress: string;
+  payoutRail?: UsdcPayoutRail;
+  payoutWallet?: string;
   flags: Array<{ bit: number; mask: string; name: string; description: string }>;
 }
 
@@ -113,7 +122,7 @@ export const DEMO_UNIONS: DataUnion[] = [
   },
   {
     id: "ftdp-spl-transfer-hook-union-mainnet",
-    name: "FTDP Token-2022 Transfer-Hook Data Union (Solana Mainnet-Beta — SPL MultiSplitter)",
+    name: "FTDP Transfer-Hook USDC Data Union (Solana Mainnet-Beta — MultiSplitter)",
     chainMode: "solana",
     solana: {
       cluster: "mainnet-beta",
@@ -133,8 +142,8 @@ export const DEMO_OFFERS: MarketOffer[] = [
     dataId: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     title: "Open Knowledgebase for Gaming Community + Agentic AI Coaching",
     description:
-      "Consented gameplay telemetry, strategy guides, and agentic coaching signals pooled into a Solana Constant-Time MultiSplitter Data Union.",
-    paymentToken: "USDC (Solana SPL)",
+      "Consented gameplay telemetry, strategy guides, and agentic coaching signals pooled into a Solana Constant-Time MultiSplitter USDC Data Union.",
+    paymentToken: "USDC (Solana / Ethereum)",
     pricePerSecond: "10000000",
     minDuration: 86400,
     maxDuration: 31536000,
@@ -149,7 +158,7 @@ export const DEMO_OFFERS: MarketOffer[] = [
     title: "Fair Trade Data Ad Network + Video Streaming via Decentralized Storage",
     description:
       "Consented Streamy view receipts and ethical ad preferences backed by Apache-2.0/MIT Source Network defradb.rs.",
-    paymentToken: "USDC (Solana SPL)",
+    paymentToken: "USDC (Solana / Ethereum)",
     pricePerSecond: "8000000",
     minDuration: 86400,
     maxDuration: 31536000,
@@ -163,8 +172,8 @@ export const DEMO_OFFERS: MarketOffer[] = [
     dataId: "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
     title: "Web 3 Native Discussion Boards for zk Voting + User Karma Data Unions via TTN",
     description:
-      "Comment Protocol v1 threads, star ratings, and portable user karma streaming directly into Token-2022 Transfer-Hook Data Unions.",
-    paymentToken: "USDC (Solana SPL)",
+      "Comment Protocol v1 threads, star ratings, and portable user karma streaming directly into Solana USDC Data Unions.",
+    paymentToken: "USDC (Solana / Ethereum)",
     pricePerSecond: "6000000",
     minDuration: 86400,
     maxDuration: 31536000,

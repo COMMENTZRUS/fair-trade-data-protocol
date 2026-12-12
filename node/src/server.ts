@@ -27,6 +27,10 @@ import {
   verifyDomainTxtRecord,
 } from "./domains";
 import { verifySolanaEd25519Signature } from "./solanaAuth";
+import { verifyPrivyAccessToken } from "./privyAuth";
+
+export const SOLANA_MAINNET_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+export const ETH_MAINNET_USDC_ADDRESS = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
 
 export type CanReadVerifier = (params: {
   grantee: string;
@@ -52,6 +56,8 @@ export interface FtdpServerOptions {
   reaper?: GrantExpirationReaper;
   requireWriterSignature?: boolean;
   txtResolver?: TxtResolver;
+  privyAppId?: string;
+  privyVerificationKey?: string;
 }
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB
@@ -289,12 +295,22 @@ export function createFtdpServer(options: FtdpServerOptions) {
       }
       if (method === "GET" && pathname === "/health") {
         const defradbConnected = defraClient ? await defraClient.healthCheck() : false;
+        const solanaUsdcMint = process.env.FTDP_SOLANA_USDC_MINT || SOLANA_MAINNET_USDC_MINT;
         return reply(200, {
           status: "ok",
           service: "ftdp-node",
           version: "1.0.0",
           storageDriver: defraClient ? "defradb" : "local",
           defradbConnected,
+          settlementCurrency: "USDC",
+          settlementMint: solanaUsdcMint,
+          settlementRails: {
+            primary: "solana-usdc",
+            supported: ["solana-usdc", "ethereum-usdc"],
+            solanaUsdcMint,
+            ethereumUsdcAddress: ETH_MAINNET_USDC_ADDRESS,
+          },
+          privyEnabled: Boolean(options.privyAppId),
         });
       }
       if (method === "GET" && pathname === "/ready") {
@@ -341,11 +357,23 @@ export function createFtdpServer(options: FtdpServerOptions) {
           return reply(400, { error: "id, organizationId, and name are required" });
         }
         const rawFlags = Array.isArray(body.flags) ? body.flags : [];
+        const payoutRail =
+          body.payoutRail === "ethereum-usdc" || body.payoutRail === "solana-usdc"
+            ? body.payoutRail
+            : "solana-usdc";
+        const rawPayoutWallet = typeof body.payoutWallet === "string" ? body.payoutWallet.trim() : "";
+        const validPayoutWallet =
+          (payoutRail === "ethereum-usdc" && ethers.isAddress(rawPayoutWallet)) ||
+          (payoutRail === "solana-usdc" && isValidSolanaPubkey(rawPayoutWallet))
+            ? rawPayoutWallet
+            : undefined;
         const dep: DeploymentConfig = {
           id: body.id,
           organizationId: body.organizationId,
           name: body.name,
           adminAddress: typeof body.adminAddress === "string" ? body.adminAddress : ethers.ZeroAddress,
+          payoutRail,
+          ...(validPayoutWallet ? { payoutWallet: validPayoutWallet } : {}),
           flags: rawFlags.map((f: Record<string, unknown>) => ({
             bit: Number(f.bit),
             mask: (1n << BigInt(Number(f.bit))).toString(),
@@ -707,6 +735,70 @@ export function createFtdpServer(options: FtdpServerOptions) {
           jwtSecret
         );
         return reply(200, { token, publicKey: body.publicKey, chain: "solana" });
+      }
+
+      // Privy Auth Verification (Email / Google / Embedded Solana + Ethereum Wallets -> 24h FTDP Bearer JWT)
+      if (method === "POST" && pathname === "/api/v1/auth/privy/verify") {
+        if (!options.privyAppId) {
+          return reply(503, { error: "Privy authentication is not configured on this node (missing PRIVY_APP_ID)" });
+        }
+        const body = parseBody() as {
+          accessToken?: string;
+          walletAddress?: string;
+          evmWalletAddress?: string;
+          email?: string;
+        };
+        if (typeof body.accessToken !== "string" || !body.accessToken.trim()) {
+          return reply(400, { error: "accessToken is required" });
+        }
+        const claims = await verifyPrivyAccessToken(body.accessToken.trim(), {
+          appId: options.privyAppId,
+          verificationKeyPem: options.privyVerificationKey,
+        });
+        if (!claims) {
+          return reply(401, { error: "Invalid or expired Privy access token" });
+        }
+        const walletAddress =
+          typeof body.walletAddress === "string" && isValidSolanaPubkey(body.walletAddress.trim())
+            ? body.walletAddress.trim()
+            : undefined;
+        const evmWalletAddress =
+          typeof body.evmWalletAddress === "string" && ethers.isAddress(body.evmWalletAddress.trim())
+            ? ethers.getAddress(body.evmWalletAddress.trim())
+            : undefined;
+        const email =
+          typeof body.email === "string" && body.email.includes("@")
+            ? body.email.trim().toLowerCase()
+            : undefined;
+        const nowSec = Math.floor(Date.now() / 1000);
+        const token = signJwt(
+          {
+            sub: claims.sub,
+            privyUserId: claims.sub,
+            ...(walletAddress
+              ? { publicKey: walletAddress, wallet: walletAddress }
+              : evmWalletAddress
+              ? { wallet: evmWalletAddress }
+              : { wallet: claims.sub }),
+            ...(evmWalletAddress ? { evmWallet: evmWalletAddress } : {}),
+            ...(email ? { email } : {}),
+            authProvider: "privy",
+            chain: "solana",
+            iat: nowSec,
+            exp: nowSec + 86400,
+          },
+          jwtSecret
+        );
+        return reply(200, {
+          token,
+          privyUserId: claims.sub,
+          publicKey: walletAddress || null,
+          evmWallet: evmWalletAddress || null,
+          email: email || null,
+          authProvider: "privy",
+          chain: "solana",
+          settlementRails: ["solana-usdc", "ethereum-usdc"],
+        });
       }
 
       // Marketplace Public Catalog

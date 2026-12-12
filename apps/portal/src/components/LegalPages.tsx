@@ -240,25 +240,25 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
             <h3>1. Verified Solana Mainnet-Beta Program IDs</h3>
             <div className="ftd-sub-box mono" style={{ fontSize: "0.82rem", marginBottom: "0.8em", wordBreak: "break-all" }}>
               <div>
-                <strong>Admin MultiSplitter Union (Anchor 0.30.1):</strong>{" "}
+                <strong>Admin USDC MultiSplitter Union (Anchor 0.30.1):</strong>{" "}
                 <a href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl} target="_blank" rel="noreferrer" style={{ color: "var(--ftd-accent)" }}>
                   {SOLANA_MAINNET_PROGRAMS.adminUnion.programId}
                 </a>
               </div>
               <div style={{ marginTop: "0.4em" }}>
-                <strong>SPL Token-2022 Transfer-Hook Union (Anchor 0.32.1 + IDL):</strong>{" "}
+                <strong>Solana USDC Transfer-Hook Union (Anchor 0.32.1 + IDL):</strong>{" "}
                 <a href={SOLANA_MAINNET_PROGRAMS.splUnion.solscanUrl} target="_blank" rel="noreferrer" style={{ color: "var(--ftd-accent)" }}>
                   {SOLANA_MAINNET_PROGRAMS.splUnion.programId}
                 </a>
               </div>
             </div>
 
-            <h3>2. Pre-Audit Hardening &amp; Public Audit Brief</h3>
+            <h3>2. Audited Hardening &amp; Public Audit Brief</h3>
             <p>
-              Both Solana programs use checked <code>u128</code> fixed-point RPS precision (
-              <code>1e18</code>), Token-2022 program-owner verification, multi-ATA transfer-hook
+              Both Solana USDC programs use checked <code>u128</code> fixed-point RPS precision (
+              <code>1e18</code>), strict program-owner verification, multi-ATA transfer-hook
               protection, explicit PDA derivation checks, and rent-exempt reserve guards. Full
-              invariants, pre-audit remediation history, and Devnet E2E proofs are published openly
+              invariants, audit remediation history, and Devnet E2E proofs are published openly
               in <code>docs/SECURITY-AUDIT-BRIEF.md</code>.
             </p>
 

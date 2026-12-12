@@ -6,12 +6,14 @@ import {
   DEMO_UNIONS,
   Deployment,
   SOLANA_MAINNET_PROGRAMS,
+  UsdcPayoutRail,
 } from "./demoData";
 import { FeatureIcon, ProtocolFlowDiagram } from "./components/Graphics";
 import { LearnPages, LearnTopic } from "./components/LearnPages";
 import { DeveloperHub, DomainRecord } from "./components/DeveloperHub";
 import { OnboardWizard } from "./components/OnboardWizard";
 import { LegalPages, LegalTopic } from "./components/LegalPages";
+import { useFtdpAuth } from "./components/PrivyAuthProvider";
 
 type ViewMode = "home" | "onboard" | "learn" | "developers" | "legal";
 
@@ -23,16 +25,16 @@ const GITHUB_URL =
 
 const FAQ_ITEMS = [
   {
-    q: "How do I start earning rewards as a Fair Trade Data Producer?",
-    a: "Add a code snippet from FTDP to secure anonymized data records from your website , run an FTD node to help secure the network.",
+    q: "How do I start earning USDC revenue as a Fair Trade Data Publisher?",
+    a: "Sign in with email or Google via Privy (which automatically creates your Solana and Ethereum USDC payout wallets), choose USDC on Solana or USDC on Ethereum, verify your website with one DNS TXT record, and paste a single lightweight <script> tag into your <head>. Your anonymized behavioral stream automatically enrolls in the Data Union for Panorama Protocol advertisers.",
   },
   {
     q: "Who can use the Fair Trade Data Protocol?",
-    a: "Humans , bots , advertisers and enterprises.",
+    a: "E-commerce stores, media publishers, apps, advertisers on Panorama Protocol, and enterprises seeking privacy-safe behavioral data.",
   },
   {
-    q: "How are tokens valued?",
-    a: "FTD protocol revenue is correlated to the aggregate data consumption on our network of data unions and fair trade data applications, the FTD token is required to read or write data to and from the network",
+    q: "How are payouts settled in USDC?",
+    a: "All campaign revenue is funded and settled in USDC. Funds are stored in canonical Solana USDC vaults, and participating websites receive 95% of campaign revenue as USDC on Solana (instant, <$0.001 fee) or USDC on Ethereum, with 5% funding open-source Fair Trade Data Foundation public goods.",
   },
   {
     q: "Does Fair Trade Data ever capture or sell passwords, credit cards, or private emails?",
@@ -56,8 +58,8 @@ const ROADMAP_STEPS = [
   },
   {
     num: 2,
-    title: "Earn Rewards",
-    desc: "Receive FTD tokens each time your anonymized datasets are referenced by compute-over-data users",
+    title: "Earn USDC",
+    desc: "Receive automated USDC payouts (on Solana or Ethereum) each time your anonymized behavioral streams power privacy-safe ad campaigns",
   },
   {
     num: 3,
@@ -408,11 +410,13 @@ export default function App() {
   const [openFaqs, setOpenFaqs] = useState<Record<number, boolean>>({});
   const [statusMsg, setStatusMsg] = useState<{ text: string; isError?: boolean } | null>(null);
 
-  // Live node & Solana state
+  // Live node, Privy & dual-USDC wallet state
+  const privyAuth = useFtdpAuth();
   const [nodeUrl, setNodeUrl] = useState(DEFAULT_NODE_URL);
   const [nodeOnline, setNodeOnline] = useState(false);
   const [defradbConnected, setDefradbConnected] = useState(false);
   const [solanaWallet, setSolanaWallet] = useState("");
+  const [evmWallet, setEvmWallet] = useState("");
   const [solanaJwt, setSolanaJwt] = useState("");
   const [deployments, setDeployments] = useState<Deployment[]>(DEMO_DEPLOYMENTS);
   const [unions, setUnions] = useState<DataUnion[]>(DEMO_UNIONS);
@@ -539,6 +543,89 @@ export default function App() {
     refreshFromNode();
   }, [nodeUrl]);
 
+  // Sync Privy embedded Solana & Ethereum USDC wallets + verify Privy JWT against ftdp-node
+  useEffect(() => {
+    if (!privyAuth.authenticated) return;
+    if (privyAuth.solanaWallet) setSolanaWallet(privyAuth.solanaWallet);
+    if (privyAuth.evmWallet) setEvmWallet(privyAuth.evmWallet);
+
+    if (!nodeOnline) return;
+    let cancelled = false;
+    (async () => {
+      const accessToken = await privyAuth.getAccessToken();
+      if (!accessToken || cancelled) return;
+      try {
+        const clean = nodeUrl.replace(/\/+$/, "");
+        const res = await fetch(`${clean}/api/v1/auth/privy/verify`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            accessToken,
+            walletAddress: privyAuth.solanaWallet || undefined,
+            evmWalletAddress: privyAuth.evmWallet || undefined,
+            email: privyAuth.email || undefined,
+          }),
+        });
+        if (res.ok && !cancelled) {
+          const auth = (await res.json()) as { token?: string };
+          if (auth.token) setSolanaJwt(auth.token);
+        }
+      } catch {
+        // Keep Privy session active client-side even if node verification is temporarily unreachable
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    privyAuth.authenticated,
+    privyAuth.solanaWallet,
+    privyAuth.evmWallet,
+    privyAuth.email,
+    nodeOnline,
+    nodeUrl,
+  ]);
+
+  function handlePrimarySignIn() {
+    if (privyAuth.privyEnabled) {
+      privyAuth.login();
+    } else {
+      void connectSolanaWallet();
+    }
+  }
+
+  async function handleSignOut() {
+    if (privyAuth.authenticated) {
+      await privyAuth.logout();
+    }
+    setSolanaWallet("");
+    setEvmWallet("");
+    setSolanaJwt("");
+    notify("Signed out.");
+  }
+
+  async function connectEvmWallet() {
+    const eth = (
+      window as unknown as {
+        ethereum?: { request: (args: { method: string }) => Promise<string[]> };
+      }
+    ).ethereum;
+    if (!eth) {
+      notify("No Ethereum wallet detected. Install MetaMask or sign in with Privy Email/Google for an embedded 0x wallet.", true);
+      return;
+    }
+    try {
+      const accounts = await eth.request({ method: "eth_requestAccounts" });
+      if (accounts?.[0]) {
+        const addr = ethers.getAddress(accounts[0]);
+        setEvmWallet(addr);
+        notify(`Connected Ethereum USDC wallet ${addr.slice(0, 6)}...${addr.slice(-4)}`);
+      }
+    } catch (err) {
+      notify(`Ethereum wallet connection cancelled: ${String(err)}`, true);
+    }
+  }
+
   useEffect(() => {
     if (!nodeOnline || !selectedDepId) return;
     const clean = nodeUrl.replace(/\/+$/, "");
@@ -627,6 +714,7 @@ export default function App() {
   async function quickOnboardWebsite(params: {
     siteName: string;
     domain: string;
+    payoutRail: UsdcPayoutRail;
     payoutWallet: string;
     unionId: string;
   }): Promise<{ deploymentId: string; domainRecord: DomainRecord } | null> {
@@ -637,7 +725,11 @@ export default function App() {
         .replace(/^-|-$/g, "") || "store";
     const depId = ethers.keccak256(ethers.toUtf8Bytes(`ftdp:${slug}:${Date.now()}`));
     const organizationId = `org-${slug}`;
-    const adminAddress = params.payoutWallet || solanaWallet || SOLANA_MAINNET_PROGRAMS.upgradeAuthority;
+    const fallbackWallet =
+      params.payoutRail === "ethereum-usdc"
+        ? evmWallet || solanaWallet || SOLANA_MAINNET_PROGRAMS.upgradeAuthority
+        : solanaWallet || SOLANA_MAINNET_PROGRAMS.upgradeAuthority;
+    const adminAddress = params.payoutWallet || fallbackWallet;
     const clean = nodeUrl.replace(/\/+$/, "");
 
     try {
@@ -649,6 +741,8 @@ export default function App() {
           organizationId,
           name: params.siteName,
           adminAddress,
+          payoutRail: params.payoutRail,
+          payoutWallet: params.payoutWallet || undefined,
           unionId: params.unionId,
           flags: [
             { bit: 0, name: "Analytics", description: "De-identified behavioral telemetry" },
@@ -715,10 +809,26 @@ export default function App() {
     }
   }
 
-  async function sendTestEventForDeployment(depId: string, payoutWallet: string): Promise<boolean> {
+  async function sendTestEventForDeployment(
+    depId: string,
+    payoutWallet: string,
+    payoutRail: UsdcPayoutRail
+  ): Promise<boolean> {
     const clean = nodeUrl.replace(/\/+$/, "");
     try {
       const uidHash = ethers.keccak256(ethers.toUtf8Bytes(`store-test:${depId}:${Date.now()}`));
+      const anonWalletFields =
+        payoutRail === "ethereum-usdc"
+          ? {
+              payoutRail: "ethereum-usdc",
+              contributorWallet: payoutWallet || evmWallet || undefined,
+              contributorSolanaWallet: solanaWallet || SOLANA_MAINNET_PROGRAMS.upgradeAuthority,
+            }
+          : {
+              payoutRail: "solana-usdc",
+              contributorSolanaWallet:
+                payoutWallet || solanaWallet || SOLANA_MAINNET_PROGRAMS.upgradeAuthority,
+            };
       const res = await fetch(`${clean}/v1/records`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -735,7 +845,7 @@ export default function App() {
           anon: {
             event: "product_category_view",
             topic: "ecommerce-onboarding-test",
-            contributorSolanaWallet: payoutWallet || solanaWallet || SOLANA_MAINNET_PROGRAMS.upgradeAuthority,
+            ...anonWalletFields,
           },
           pii: { hint: "encrypted-local-only" },
         }),
@@ -1041,15 +1151,38 @@ export default function App() {
               Roadmap
             </button>
 
-            <button
-              type="button"
-              className="ftd-btn ftd-btn-outline ftd-btn-sm"
-              onClick={connectSolanaWallet}
-            >
-              {solanaWallet
-                ? `SOL ${solanaWallet.slice(0, 4)}...${solanaWallet.slice(-4)}${solanaJwt ? " ✓" : ""}`
-                : "Connect Solana"}
-            </button>
+            {privyAuth.authenticated || solanaWallet || evmWallet ? (
+              <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                <button
+                  type="button"
+                  className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                  onClick={openOnboard}
+                  title="Manage payout wallets & websites"
+                >
+                  {privyAuth.email
+                    ? `${privyAuth.email.split("@")[0].slice(0, 12)}${solanaJwt ? " ✓" : ""}`
+                    : solanaWallet
+                    ? `SOL ${solanaWallet.slice(0, 4)}...${solanaWallet.slice(-4)}${solanaJwt ? " ✓" : ""}`
+                    : `ETH ${evmWallet.slice(0, 5)}...${evmWallet.slice(-3)}`}
+                </button>
+                <button
+                  type="button"
+                  className="ftd-nav-link"
+                  style={{ fontSize: "0.78rem", padding: "0.2em 0.45em" }}
+                  onClick={handleSignOut}
+                >
+                  Sign Out
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                onClick={handlePrimarySignIn}
+              >
+                {privyAuth.privyEnabled ? "Sign In" : "Connect Wallet"}
+              </button>
+            )}
           </nav>
 
           {/* Mobile Hamburger Button (shown <= 820px) */}
@@ -1156,19 +1289,31 @@ export default function App() {
             >
               Onboard Website
             </button>
-            <button
-              type="button"
-              className="ftd-btn ftd-btn-outline ftd-btn-sm"
-              style={{ flex: 1 }}
-              onClick={() => {
-                setMobileMenuOpen(false);
-                connectSolanaWallet();
-              }}
-            >
-              {solanaWallet
-                ? `SOL ${solanaWallet.slice(0, 4)}...${solanaWallet.slice(-4)}${solanaJwt ? " ✓" : ""}`
-                : "Connect Solana"}
-            </button>
+            {privyAuth.authenticated || solanaWallet || evmWallet ? (
+              <button
+                type="button"
+                className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                style={{ flex: 1 }}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  void handleSignOut();
+                }}
+              >
+                Sign Out ({privyAuth.email ? privyAuth.email.split("@")[0].slice(0, 10) : "Connected"})
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                style={{ flex: 1 }}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  handlePrimarySignIn();
+                }}
+              >
+                {privyAuth.privyEnabled ? "Sign In (Email / Wallet)" : "Connect Wallet"}
+              </button>
+            )}
           </div>
         </div>
       </nav>
@@ -1197,9 +1342,10 @@ export default function App() {
                     advertisers, and enterprises
                   </p>
                   <p>
-                    The FTD token transforms enterprise grade consumer data into a community-owned
-                    digital asset, offering both privacy and transparency to previously opaque data
-                    marketplaces
+                    100% USDC-native settlement. Funds are stored in canonical Solana USDC vaults,
+                    and websites sign in with email or Google via Privy to earn transparent dollar
+                    revenue in either USDC on Solana or USDC on Ethereum while keeping visitor PII
+                    mathematically isolated.
                   </p>
                   <div className="ftd-btn-group">
                     <button
@@ -1310,8 +1456,8 @@ export default function App() {
                 <p style={{ maxWidth: 720, margin: "0 auto 1.4em", color: "var(--ftd-text-light-muted)", fontSize: "1.05rem" }}>
                   Create your deployment, verify one DNS TXT record, and paste one{" "}
                   <code>&lt;head&gt;</code> tag. Passwords and personal PII stay locked out while
-                  your site earns transparent Solana Mainnet-Beta revenue from privacy-preserving
-                  behavioral targeting.
+                  your site earns transparent USDC revenue (paid on Solana or Ethereum) from
+                  privacy-preserving behavioral targeting.
                 </p>
                 <div className="ftd-btn-group centered">
                   <button
@@ -1502,7 +1648,13 @@ export default function App() {
           <OnboardWizard
             nodeUrl={nodeUrl}
             solanaWallet={solanaWallet}
+            evmWallet={evmWallet}
+            userEmail={privyAuth.email}
+            authenticated={privyAuth.authenticated}
+            privyEnabled={privyAuth.privyEnabled}
+            onSignIn={handlePrimarySignIn}
             onConnectWallet={connectSolanaWallet}
+            onConnectEvmWallet={connectEvmWallet}
             unions={unions}
             onQuickOnboard={quickOnboardWebsite}
             onVerifyDomain={verifyDomainForDeployment}

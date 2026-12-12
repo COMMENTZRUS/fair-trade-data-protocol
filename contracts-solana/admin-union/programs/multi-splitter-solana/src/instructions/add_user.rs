@@ -5,16 +5,18 @@ use crate::state::user_info::*;
 use crate::state::balance_info::*;
 
 use crate::errors::MultiSplitterErrors;
+use super::read_payout_balance;
 use super::save_accrual;
 use super::save_rps;
 
 
 pub fn add_user(ctx: Context<AddUser>, _user: Pubkey, shares: u64) -> Result<()> {
     require!(shares > 0, MultiSplitterErrors::InvalidShares);
+    let current_balance = read_payout_balance(&ctx.accounts.splitter_info, ctx.remaining_accounts)?;
     ctx.accounts.sol_balance_info.accrual = 0;
     ctx.accounts.sol_balance_info.withdrawn = 0;
-    save_rps(&ctx.accounts.splitter_info, &mut ctx.accounts.sol_token_stats);
-    save_accrual(&ctx.accounts.splitter_info, &ctx.accounts.user_info, &ctx.accounts.sol_token_stats, &mut ctx.accounts.sol_balance_info);
+    save_rps(current_balance, &ctx.accounts.splitter_info, &mut ctx.accounts.sol_token_stats);
+    save_accrual(current_balance, &ctx.accounts.splitter_info, &ctx.accounts.user_info, &ctx.accounts.sol_token_stats, &mut ctx.accounts.sol_balance_info);
     ctx.accounts.splitter_info.total_users = ctx.accounts.splitter_info.total_users
         .checked_add(1)
         .ok_or(MultiSplitterErrors::MathOverflow)?;

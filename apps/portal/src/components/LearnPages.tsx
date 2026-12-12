@@ -37,9 +37,9 @@ const JOURNEY_STEPS = [
     badge: "STEP 1 · PERMISSIONLESS B2B ONBOARDING",
     title: "A Website With a Live Data Stream Signs Up on fairtradedata.xyz",
     publisherSees:
-      "ApexSportsNews.com (a sports & fitness publisher with 250k monthly visitors) wants to monetize its behavioral audience signals ethically without handing user PII to ad-tech brokers. Their team visits fairtradedata.xyz/#developers, connects their Solana treasury wallet, and clicks '+ Create Deployment' — zero sales calls or gatekeepers.",
+      "ApexSportsNews.com (a sports & fitness publisher with 250k monthly visitors) wants to monetize its behavioral audience signals ethically without handing user PII to ad-tech brokers. Their team visits fairtradedata.xyz/#onboard, signs in with Email or Google via Privy (or connects Phantom/MetaMask), picks USDC on Solana or USDC on Ethereum, and creates their deployment in under 2 minutes — zero sales calls or gatekeepers.",
     underTheHood:
-      "FTDP registers an isolated bytes32 deploymentId via POST /api/v1/deployments bound to the publisher's Solana admin address (verified via Ed25519 sign-in) and standard behavioral consent flags (Analytics, Ad Personalization, Data Union).",
+      "FTDP registers an isolated bytes32 deploymentId via POST /api/v1/deployments bound to the publisher's chosen USDC payout rail (canonical Solana USDC vault, with optional Ethereum USDC payout routing) and standard behavioral consent flags (Analytics, Ad Personalization, Data Union).",
     ledger: {
       piiStatus: "Zero PII collected or exposed",
       domainAndCors: "Deployment created · Ready for DNS TXT",
@@ -105,15 +105,15 @@ const JOURNEY_STEPS = [
     badge: "STEP 5 · SOLANA MAINNET-BETA SETTLEMENT",
     title: "Publishers Claim Exact Pro-Rata Ad Revenue in One Constant-Time Tx",
     publisherSees:
-      "Even if 500 new publisher websites join the Sports & Lifestyle Data Union next week, ApexSportsNews.com's accrued $3,325.00 USDC from Panorama Protocol campaigns is never diluted. Their finance team claims directly to their Solana treasury wallet in under 1 second for < $0.001 in fees.",
+      "Even if 500 new publisher websites join the Sports & Lifestyle Data Union next week, ApexSportsNews.com's accrued $3,325.00 USDC from Panorama Protocol campaigns is never diluted. Their finance team claims directly in USDC on Solana in under 1 second for < $0.001 in fees (or routes payouts to their Ethereum USDC wallet).",
     underTheHood:
-      "FTDP's live Solana Mainnet-Beta MultiSplitter (checked u128 fixed-point RPS scaled by 1e18) settles every publisher's share in O(1) constant compute — zero loops over union members, zero retroactive dilution for late joiners, and zero opaque ad-tech intermediary cuts.",
+      "FTDP's live Solana Mainnet-Beta USDC MultiSplitter (checked u128 fixed-point RPS scaled by 1e18) settles every publisher's USDC share in O(1) constant compute — zero loops over union members, zero retroactive dilution for late joiners, and zero opaque ad-tech intermediary cuts.",
     ledger: {
       piiStatus: "Zero PII ever left the publisher's encrypted vault",
-      domainAndCors: "Settled on Solana Mainnet-Beta (4oo3DP...BuGSz)",
+      domainAndCors: "Settled in USDC on Solana Mainnet-Beta (ENHUBZ...95FN)",
       unionShares: "1,400 shares (continuing to accrue on new campaigns)",
       b2bRevenue: "$3,325.00 USDC claimed to Publisher Treasury ✓",
-      privacyGuarantee: "Transparent on-chain accounting — every dollar verifiable on Solscan Mainnet.",
+      privacyGuarantee: "Transparent on-chain USDC accounting — every dollar verifiable on Solscan Mainnet.",
     },
   },
   {
@@ -684,7 +684,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                   </a>
                 </div>
                 <div className="ftd-sub-box mono" style={{ fontSize: "0.78rem", wordBreak: "break-all" }}>
-                  <strong>SPL Token-2022 Transfer-Hook Union (Anchor 0.32.1 + IDL):</strong>
+                  <strong>Solana USDC Transfer-Hook Union (Anchor 0.32.1 + IDL):</strong>
                   <div>{SOLANA_MAINNET_PROGRAMS.splUnion.programId}</div>
                   <a href={SOLANA_MAINNET_PROGRAMS.splUnion.solscanUrl} target="_blank" rel="noreferrer" style={{ color: "var(--ftd-accent)" }}>
                     Inspect on Solscan Mainnet →
@@ -855,27 +855,27 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                   items: [
                     "MIT / Apache-2.0 monorepo published on GitHub (COMMENTZRUS/fair-trade-data-protocol).",
                     "All 6 GitHub Actions CI jobs green (Solidity + 60-step fuzz, SDK, Node 8/8, Cross-stack E2E + Examples, Rust LensVM WASM, Solana Anchor check, Portal build).",
-                    "Internal pre-audit security review complete across both Solana programs (checked u128 RPS, Token-2022 owner checks, same-owner multi-ATA guard, rent-exempt reserve checks).",
+                    "All 9 external security audit findings remediated across EVM and Solana programs (checked u128 RPS with ceiling accounting, pre-funded unallocated parking, program-owner checks, self-signed withdraws).",
                   ],
                 },
                 {
                   badge: "LIVE NOW",
                   live: true,
-                  title: "M2: Hardened Node, Source defradb.rs & Portal",
+                  title: "M2: Hardened Node, Source defradb.rs, Privy Login & USDC Portal",
                   items: [
                     "Self-hosted Source Network defradb.rs v0.20.0 (Apache-2.0/MIT — zero Source account required) + ftdp-node live on Railway with persistent volumes (/data/defradb & /data).",
-                    "Native Solana Ed25519 wallet auth (/api/v1/auth/solana/nonce + /verify), strict multi-origin CORS, DNS TXT domain lock, and live /sdk/ftdp-snippet.js.",
-                    "Standalone Gamma-free site live on Vercel at fairtradedata.xyz.",
+                    "Privy Email/Google/Wallet login with automatic embedded Solana & Ethereum USDC payout wallets, native Solana Ed25519 auth, strict multi-origin CORS, DNS TXT domain lock, and live /sdk/ftdp-snippet.js.",
+                    "100% USDC-native portal live on Vercel at fairtradedata.xyz.",
                   ],
                 },
                 {
                   badge: "LIVE ON MAINNET-BETA",
                   live: true,
-                  title: "M3–M4: Standalone Solana Mainnet-Beta Data Unions",
+                  title: "M3–M4: Standalone Solana Mainnet-Beta USDC Data Unions",
                   items: [
-                    `Mainnet Admin MultiSplitter (Anchor 0.30.1, checked u128 RPS): ${SOLANA_MAINNET_PROGRAMS.adminUnion.programId}`,
-                    `Mainnet SPL Token-2022 Transfer-Hook Union (Anchor 0.32.1 + on-chain IDL): ${SOLANA_MAINNET_PROGRAMS.splUnion.programId}`,
-                    `Devnet E2E Verified on hardened ${SOLANA_DEVNET_PROGRAMS.adminUnion.programId} (42M / 28M / 20M lamports, 0 retroactive dilution, 0 dust).`,
+                    `Mainnet Admin USDC MultiSplitter (Anchor 0.30.1, checked u128 RPS): ${SOLANA_MAINNET_PROGRAMS.adminUnion.programId}`,
+                    `Mainnet Solana USDC Transfer-Hook Union (Anchor 0.32.1 + on-chain IDL): ${SOLANA_MAINNET_PROGRAMS.splUnion.programId}`,
+                    `Devnet E2E Verified on hardened ${SOLANA_DEVNET_PROGRAMS.adminUnion.programId} (0 retroactive dilution, 0 dust, exact pro-rata payouts).`,
                   ],
                 },
                 {
@@ -928,7 +928,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                   target="_blank"
                   rel="noreferrer"
                 >
-                  Mainnet SPL Token-2022 Union
+                  Mainnet Transfer-Hook USDC Union
                 </a>
                 <a
                   className="ftd-btn ftd-btn-outline ftd-btn-sm"
@@ -971,7 +971,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                 {
                   tag: "UPGRADE 4 · COMPUTE & ECOSYSTEM UNIONS",
                   title: "Decentralized Compute-to-Data Workers & Flagship Unions",
-                  desc: "Expand live SPL Token-2022 Data Unions across Gaming AI Coaching, Streamy Video & Ethical Ads, and TTN Web3 Discussion Boards, paired with permissionless Compute-to-Data worker nodes settled automatically via on-chain escrow.",
+                  desc: "Expand live Solana USDC Data Unions across Gaming AI Coaching, Streamy Video & Ethical Ads, and TTN Web3 Discussion Boards, paired with permissionless Compute-to-Data worker nodes settled automatically in USDC via on-chain escrow.",
                 },
                 {
                   tag: "UPGRADE 5 · PUBLISHER ANALYTICS & COHORT SDK",

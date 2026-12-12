@@ -76,11 +76,11 @@ export function ProtocolFlowDiagram({ dark = true }: { dark?: boolean }) {
     },
     {
       x: 744,
-      badge: "STEP 4 • REWARD",
-      title: "Solana Data Union",
-      line1: "Buyer pays SOL / USDC",
+      badge: "STEP 4 • USDC PAYOUT",
+      title: "Solana USDC Union",
+      line1: "Buyer pays in USDC",
       line2: "O(1) u128 MultiSplitter",
-      line3: "Contributors claim anytime",
+      line3: "Claim USDC (SOL or ETH)",
     },
   ];
 
@@ -216,7 +216,7 @@ export function DataUnionCoopDiagram() {
         Solana O(1) MultiSplitter Data Unions (Live on Mainnet-Beta)
       </text>
       <text x="34" y="312" fill="#2B4150" fontFamily="Source Sans 3, sans-serif" fontSize="13">
-        Admin Union (u128 RPS) &amp; SPL Token-2022 Transfer-Hook Union
+        Admin USDC Union (u128 RPS) &amp; Transfer-Hook USDC Union
       </text>
       <text x="34" y="332" fill="#325F7B" fontFamily="Source Sans 3, sans-serif" fontSize="12.5" fontWeight="600">
         95% streams directly to contributors &amp; publishers • 5% FTDF public goods

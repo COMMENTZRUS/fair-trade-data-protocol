@@ -25,11 +25,15 @@ export interface OptInFlagDefinition {
   description: string;
 }
 
+export type UsdcPayoutRail = "solana-usdc" | "ethereum-usdc";
+
 export interface DeploymentConfig {
   id: string; // bytes32
   organizationId: string;
   name: string;
   adminAddress: string;
+  payoutRail?: UsdcPayoutRail;
+  payoutWallet?: string;
   flags: OptInFlagDefinition[];
   createdAt: number;
 }
@@ -51,6 +55,8 @@ export interface SolanaUnionBinding {
   variant: "admin" | "spl-transfer-hook";
   shareMint?: string;
   splitMints?: string[];
+  payoutMint?: string;
+  payoutSymbol?: string;
 }
 
 export interface DataUnionRecord {

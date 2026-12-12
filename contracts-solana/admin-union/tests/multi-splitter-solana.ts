@@ -36,8 +36,8 @@ describe("multi-splitter-solana", () => {
     const viewer : MultiSplitterClient = new MultiSplitterClient(program, splitterInfoPda, keypair)
 
 
-    // mk new splitter
-    let tx = await program.methods.initialize(splitterName).accounts(await viewer.accountsInitialize()).rpc();
+    // mk new splitter (SOL mode = PublicKey.default; pass Solana USDC mint EPjFWdd5... for USDC mode)
+    let tx = await program.methods.initialize(splitterName, web3.PublicKey.default).accounts(await viewer.accountsInitialize()).rpc();
 
     // add u1 , 100 shares
     await program.methods.addUser(u1.publicKey, new anchor.BN(100)

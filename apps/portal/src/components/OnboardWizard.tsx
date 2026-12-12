@@ -1,20 +1,31 @@
-import React, { useState } from "react";
-import { DataUnion } from "../demoData";
+import React, { useEffect, useState } from "react";
+import { DataUnion, UsdcPayoutRail } from "../demoData";
 import { DomainRecord } from "./DeveloperHub";
 
 interface OnboardWizardProps {
   nodeUrl: string;
   solanaWallet: string;
+  evmWallet: string;
+  userEmail?: string;
+  authenticated?: boolean;
+  privyEnabled?: boolean;
+  onSignIn: () => void;
   onConnectWallet: () => Promise<void>;
+  onConnectEvmWallet: () => Promise<void>;
   unions: DataUnion[];
   onQuickOnboard: (params: {
     siteName: string;
     domain: string;
+    payoutRail: UsdcPayoutRail;
     payoutWallet: string;
     unionId: string;
   }) => Promise<{ deploymentId: string; domainRecord: DomainRecord } | null>;
   onVerifyDomain: (deploymentId: string, domain: string) => Promise<DomainRecord | null>;
-  onSendTestEvent: (deploymentId: string, payoutWallet: string) => Promise<boolean>;
+  onSendTestEvent: (
+    deploymentId: string,
+    payoutWallet: string,
+    payoutRail: UsdcPayoutRail
+  ) => Promise<boolean>;
   copyText: (label: string, text: string) => void;
   onOpenDevelopers: () => void;
 }
@@ -25,6 +36,7 @@ export function OnboardWizard(props: OnboardWizardProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [siteName, setSiteName] = useState("");
   const [domain, setDomain] = useState("");
+  const [payoutRail, setPayoutRail] = useState<UsdcPayoutRail>("solana-usdc");
   const [payoutWallet, setPayoutWallet] = useState(props.solanaWallet || "");
   const [unionId, setUnionId] = useState(
     props.unions[0]?.id || "ftdp-panorama-behavioral-ad-union"
@@ -36,14 +48,29 @@ export function OnboardWizard(props: OnboardWizardProps) {
   const [platform, setPlatform] = useState<PlatformGuide>("shopify");
   const [testSent, setTestSent] = useState(false);
 
-  const effectiveWallet = payoutWallet.trim() || props.solanaWallet;
+  // Auto-sync wallet field when user switches USDC payout rail or finishes Privy/wallet login
+  useEffect(() => {
+    if (payoutRail === "solana-usdc" && props.solanaWallet) {
+      setPayoutWallet((prev) => (!prev || prev.startsWith("0x") ? props.solanaWallet : prev));
+    } else if (payoutRail === "ethereum-usdc" && props.evmWallet) {
+      setPayoutWallet((prev) => (!prev || !prev.startsWith("0x") ? props.evmWallet : prev));
+    }
+  }, [payoutRail, props.solanaWallet, props.evmWallet]);
+
+  const effectiveWallet =
+    payoutWallet.trim() || (payoutRail === "solana-usdc" ? props.solanaWallet : props.evmWallet);
   const cleanNodeUrl = props.nodeUrl.replace(/\/+$/, "");
   const snippetHost =
     typeof window !== "undefined" && window.location.origin.startsWith("http")
       ? window.location.origin
       : "https://fairtradedata.xyz";
 
-  const snippetCode = `<!-- Fair Trade Data Protocol — Privacy-Safe Behavioral Stream -->
+  const walletSnippetLine =
+    payoutRail === "ethereum-usdc"
+      ? `    payoutRail: "ethereum-usdc",\n    contributorWallet: "${effectiveWallet || ""}",`
+      : `    payoutRail: "solana-usdc",\n    contributorSolanaWallet: "${effectiveWallet || ""}",`;
+
+  const snippetCode = `<!-- Fair Trade Data Protocol — Privacy-Safe Behavioral Stream (100% USDC) -->
 <script src="${snippetHost}/sdk/ftdp-snippet.js"></script>
 <script>
   FTDP.init({
@@ -51,7 +78,7 @@ export function OnboardWizard(props: OnboardWizardProps) {
     deploymentId: "${deploymentId || "YOUR_DEPLOYMENT_ID"}",
     namespace: "${domainRecord?.domain || domain.trim() || "your-store.com"}",
     consentFlags: "11", // Anonymous browsing & privacy-safe ad cohorts (zero PII)
-    contributorSolanaWallet: "${effectiveWallet || ""}",
+${walletSnippetLine}
     autoCapture: {
       pageViews: true,
       clicks: true,
@@ -82,6 +109,7 @@ export function OnboardWizard(props: OnboardWizardProps) {
       const result = await props.onQuickOnboard({
         siteName: siteName.trim(),
         domain: cleanedDomain,
+        payoutRail,
         payoutWallet: effectiveWallet,
         unionId,
       });
@@ -118,7 +146,7 @@ export function OnboardWizard(props: OnboardWizardProps) {
     if (!deploymentId) return;
     setBusy(true);
     try {
-      const ok = await props.onSendTestEvent(deploymentId, effectiveWallet);
+      const ok = await props.onSendTestEvent(deploymentId, effectiveWallet, payoutRail);
       if (ok) setTestSent(true);
     } finally {
       setBusy(false);
@@ -229,27 +257,150 @@ export function OnboardWizard(props: OnboardWizardProps) {
                 </div>
               </div>
 
-              <div style={{ marginBottom: "1em" }}>
-                <label style={{ display: "block", fontWeight: 600, fontSize: "0.9rem", marginBottom: "0.35em" }}>
-                  Where Should Your Ad Revenue Payouts Go? (Optional — You Can Add Later)
+              {/* Privy One-Click Account Banner */}
+              <div
+                className="ftd-sub-box"
+                style={{
+                  background: "#F3EEE3",
+                  marginBottom: "1.2em",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "0.75em",
+                }}
+              >
+                <div style={{ flex: 1, minWidth: 220 }}>
+                  <strong style={{ color: "var(--ftd-heading-light)", fontSize: "0.94rem" }}>
+                    {props.authenticated
+                      ? `Signed in${props.userEmail ? ` as ${props.userEmail}` : ""} via Privy ✓`
+                      : "New to crypto wallets? Sign in with Email or Google"}
+                  </strong>
+                  <div style={{ fontSize: "0.82rem", color: "var(--ftd-text-light-muted)", marginTop: "0.2em" }}>
+                    {props.authenticated
+                      ? "Your embedded Solana & Ethereum USDC payout wallets are ready below."
+                      : "Privy automatically creates your Solana & Ethereum USDC payout wallets in 1 click — zero seed phrases required."}
+                  </div>
+                </div>
+                {!props.authenticated && props.privyEnabled && (
+                  <button
+                    type="button"
+                    className="ftd-btn ftd-btn-primary ftd-btn-sm"
+                    onClick={props.onSignIn}
+                  >
+                    Sign In with Email / Google
+                  </button>
+                )}
+              </div>
+
+              <div style={{ marginBottom: "1.1em" }}>
+                <label style={{ display: "block", fontWeight: 600, fontSize: "0.9rem", marginBottom: "0.45em" }}>
+                  Choose Your USDC Payout Network (Stored in Solana USDC Vault)
+                </label>
+                <div className="ftd-grid-2" style={{ gap: "0.75em", marginBottom: "0.75em" }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPayoutRail("solana-usdc");
+                      if (props.solanaWallet) setPayoutWallet(props.solanaWallet);
+                      else if (payoutWallet.startsWith("0x")) setPayoutWallet("");
+                    }}
+                    style={{
+                      textAlign: "left",
+                      padding: "0.85em 1em",
+                      borderRadius: 6,
+                      border:
+                        payoutRail === "solana-usdc"
+                          ? "2px solid var(--ftd-accent)"
+                          : "1px solid var(--ftd-border-light)",
+                      background: payoutRail === "solana-usdc" ? "#FFFDF7" : "#FFFFFF",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <strong style={{ color: "var(--ftd-heading-light)", fontSize: "0.94rem" }}>
+                        USDC on Solana
+                      </strong>
+                      <span className="ftd-badge live" style={{ fontSize: "0.7rem" }}>
+                        Recommended
+                      </span>
+                    </div>
+                    <div style={{ fontSize: "0.78rem", color: "var(--ftd-text-light-muted)", marginTop: "0.25em" }}>
+                      Direct O(1) claim from Solana USDC vault · sub-second · &lt;$0.001 fee
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPayoutRail("ethereum-usdc");
+                      if (props.evmWallet) setPayoutWallet(props.evmWallet);
+                      else if (payoutWallet && !payoutWallet.startsWith("0x")) setPayoutWallet("");
+                    }}
+                    style={{
+                      textAlign: "left",
+                      padding: "0.85em 1em",
+                      borderRadius: 6,
+                      border:
+                        payoutRail === "ethereum-usdc"
+                          ? "2px solid var(--ftd-accent)"
+                          : "1px solid var(--ftd-border-light)",
+                      background: payoutRail === "ethereum-usdc" ? "#FFFDF7" : "#FFFFFF",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <strong style={{ color: "var(--ftd-heading-light)", fontSize: "0.94rem" }}>
+                        USDC on Ethereum (ERC-20)
+                      </strong>
+                      <span className="ftd-badge" style={{ fontSize: "0.7rem" }}>
+                        0x Wallet
+                      </span>
+                    </div>
+                    <div style={{ fontSize: "0.78rem", color: "var(--ftd-text-light-muted)", marginTop: "0.25em" }}>
+                      Stored in canonical Solana USDC pool · routed to your Ethereum 0x wallet
+                    </div>
+                  </button>
+                </div>
+
+                <label style={{ display: "block", fontWeight: 600, fontSize: "0.86rem", marginBottom: "0.35em" }}>
+                  {payoutRail === "solana-usdc"
+                    ? "Solana USDC Payout Address (Optional — Auto-Filled When Signed In)"
+                    : "Ethereum USDC (0x) Payout Address (Optional — Auto-Filled When Signed In)"}
                 </label>
                 <div className="ftd-row">
                   <input
                     className="ftd-input"
                     value={payoutWallet}
                     onChange={(e) => setPayoutWallet(e.target.value)}
-                    placeholder={props.solanaWallet || "Paste Solana wallet address (e.g. Phantom) or leave blank for now"}
+                    placeholder={
+                      payoutRail === "solana-usdc"
+                        ? props.solanaWallet || "Paste Solana wallet address (e.g. Phantom) or sign in above"
+                        : props.evmWallet || "Paste Ethereum 0x address (e.g. MetaMask) or sign in above"
+                    }
                     style={{ flex: 1, minWidth: 220 }}
                   />
-                  <button
-                    type="button"
-                    className="ftd-btn ftd-btn-outline ftd-btn-sm"
-                    onClick={async () => {
-                      await props.onConnectWallet();
-                    }}
-                  >
-                    {props.solanaWallet ? "Wallet Connected ✓" : "Connect Phantom"}
-                  </button>
+                  {payoutRail === "solana-usdc" ? (
+                    <button
+                      type="button"
+                      className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                      onClick={async () => {
+                        await props.onConnectWallet();
+                      }}
+                    >
+                      {props.solanaWallet ? "SOL Wallet Ready ✓" : "Connect Phantom"}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                      onClick={async () => {
+                        await props.onConnectEvmWallet();
+                      }}
+                    >
+                      {props.evmWallet ? "ETH Wallet Ready ✓" : "Connect MetaMask"}
+                    </button>
+                  )}
                 </div>
               </div>
 
