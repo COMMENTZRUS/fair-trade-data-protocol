@@ -91,4 +91,61 @@ test("Privy ES256 auth verification issues FTDP Bearer JWT and rejects forged/ex
   assert.equal(health.settlementRails.primary, "solana-usdc");
   assert.deepEqual(health.settlementRails.supported, ["solana-usdc", "ethereum-usdc"]);
   assert.equal(health.privyEnabled, true);
+
+  // 5. Deployment analytics returns zero-PII stream metrics, timeline & event breakdown for Dashboard
+  const depId = "0x" + "11".repeat(32);
+  const depRes = await app.handleRequest(
+    "POST",
+    "/api/v1/deployments",
+    { "content-type": "application/json" },
+    JSON.stringify({
+      id: depId,
+      organizationId: "org-myshop",
+      name: "My Shop",
+      adminAddress: "8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui",
+      ownerEmail: "owner@myshop.com",
+      payoutRail: "solana-usdc",
+      payoutWallet: "8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui",
+      flags: [{ bit: 0, name: "Analytics", description: "Anon telemetry" }],
+    }),
+    "127.0.0.1"
+  );
+  assert.equal(depRes.status, 201);
+
+  await app.handleRequest(
+    "POST",
+    "/v1/records",
+    { "content-type": "application/json" },
+    JSON.stringify({
+      meta: {
+        recordId: "rec-analytics-1",
+        deploymentId: depId,
+        uidHash: "0x" + "22".repeat(32),
+        schemaVersion: "1.0.0",
+        timestamp: now,
+        source: "webSdk",
+      },
+      flags: "1",
+      anon: { event: "page_view", topic: "running-shoes" },
+      pii: { email: "secret@buyer.com" },
+    }),
+    "127.0.0.1"
+  );
+
+  const analyticsRes = await app.handleRequest(
+    "GET",
+    `/api/v1/deployments/${encodeURIComponent(depId)}/analytics`,
+    {},
+    "",
+    "127.0.0.1"
+  );
+  assert.equal(analyticsRes.status, 200);
+  const analytics = JSON.parse(analyticsRes.body);
+  assert.equal(analytics.totals.totalEvents, 1);
+  assert.equal(analytics.totals.rawPiiShared, 0);
+  assert.equal(analytics.totals.piiVaultEncryptedCount, 1);
+  assert.equal(analytics.byEventType[0].event, "page_view");
+  assert.equal(analytics.recentEvents.length, 1);
+  assert.equal(analytics.timeline.length, 8);
+  assert.ok(!analyticsRes.body.includes("secret@buyer.com"));
 });

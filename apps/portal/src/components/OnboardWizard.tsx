@@ -27,13 +27,15 @@ interface OnboardWizardProps {
     payoutRail: UsdcPayoutRail
   ) => Promise<boolean>;
   copyText: (label: string, text: string) => void;
+  onOpenDashboard: (deploymentId?: string) => void;
   onOpenDevelopers: () => void;
 }
 
 type PlatformGuide = "shopify" | "wordpress" | "custom";
 
 export function OnboardWizard(props: OnboardWizardProps) {
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const isSignedIn = Boolean(props.authenticated || props.solanaWallet || props.evmWallet);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(isSignedIn ? 2 : 1);
   const [siteName, setSiteName] = useState("");
   const [domain, setDomain] = useState("");
   const [payoutRail, setPayoutRail] = useState<UsdcPayoutRail>("solana-usdc");
@@ -47,8 +49,9 @@ export function OnboardWizard(props: OnboardWizardProps) {
   const [domainRecord, setDomainRecord] = useState<DomainRecord | null>(null);
   const [platform, setPlatform] = useState<PlatformGuide>("shopify");
   const [testSent, setTestSent] = useState(false);
+  const [streamCount, setStreamCount] = useState(0);
 
-  // Auto-sync wallet field when user switches USDC payout rail or finishes Privy/wallet login
+  // Auto-fill matching payout wallet when user signs in or switches Solana/Ethereum USDC rail
   useEffect(() => {
     if (payoutRail === "solana-usdc" && props.solanaWallet) {
       setPayoutWallet((prev) => (!prev || prev.startsWith("0x") ? props.solanaWallet : prev));
@@ -89,7 +92,9 @@ ${walletSnippetLine}
   });
 </script>`;
 
-  async function handleStep1Submit(e: React.FormEvent) {
+  const selectedUnion = props.unions.find((u) => u.id === unionId) || props.unions[0];
+
+  async function handleGenerateDns(e: React.FormEvent) {
     e.preventDefault();
     const cleanedDomain = domain
       .trim()
@@ -117,8 +122,6 @@ ${walletSnippetLine}
         setDeploymentId(result.deploymentId);
         setDomainRecord(result.domainRecord);
         setDomain(result.domainRecord.domain);
-        setStep(2);
-        window.scrollTo({ top: 0, behavior: "smooth" });
       }
     } finally {
       setBusy(false);
@@ -142,43 +145,68 @@ ${walletSnippetLine}
     }
   }
 
-  async function handleTestConnection() {
+  async function handleStartStreamingTest() {
     if (!deploymentId) return;
     setBusy(true);
     try {
       const ok = await props.onSendTestEvent(deploymentId, effectiveWallet, payoutRail);
-      if (ok) setTestSent(true);
+      if (ok) {
+        setTestSent(true);
+        setStreamCount((c) => c + 1);
+      }
     } finally {
       setBusy(false);
     }
   }
 
+  const stepsMeta = [
+    { n: 1 as const, title: "1. Sign Up", sub: "Privy email, Google or wallet", done: isSignedIn },
+    { n: 2 as const, title: "2. Add DNS Record", sub: "Verify your website domain", done: Boolean(domainRecord?.verified) },
+    { n: 3 as const, title: "3. Get Code Snippet", sub: "1 copy-paste <script> tag", done: step > 3 },
+    { n: 4 as const, title: "4. Stream to Union", sub: "Live data & USDC dashboard", done: testSent },
+  ];
+
   return (
     <main className="ftd-section ftd-section-light ftd-portal-panel">
-      <div className="ftd-container" style={{ maxWidth: 880 }}>
+      <div className="ftd-container" style={{ maxWidth: 920 }}>
         {/* Header */}
-        <div style={{ marginBottom: "1.6em" }}>
-          <span className="ftd-badge live">5-MINUTE STORE &amp; WEBSITE SETUP · FREE TO START</span>
-          <h1 className="ftd-section-title" style={{ marginTop: "0.35em", marginBottom: "0.3em" }}>
-            Connect Your Website to Fair Trade Data
-          </h1>
-          <p style={{ fontSize: "1.06rem", color: "var(--ftd-text-light-muted)", maxWidth: 740, marginBottom: 0 }}>
-            Just like adding Google Analytics — tell us your domain, confirm you own it with one
-            copy-paste record, and add one tag to your site. Customer passwords, cards, and emails
-            are <strong>never</strong> shared with advertisers.
-          </p>
+        <div className="ftd-row ftd-between" style={{ marginBottom: "1.4em", alignItems: "flex-end" }}>
+          <div>
+            <span className="ftd-badge live">4 SIMPLE STEPS · 5-MINUTE SETUP · 100% USDC</span>
+            <h1 className="ftd-section-title" style={{ marginTop: "0.35em", marginBottom: "0.25em" }}>
+              Start Streaming Data &amp; Earning USDC
+            </h1>
+            <p style={{ fontSize: "1.02rem", color: "var(--ftd-text-light-muted)", maxWidth: 680, marginBottom: 0 }}>
+              Sign up with Privy, verify your domain with one DNS record, paste one tag into your
+              site, and watch your privacy-safe behavioral stream live in your dashboard.
+            </p>
+          </div>
+          {isSignedIn && (
+            <button
+              type="button"
+              className="ftd-btn ftd-btn-outline ftd-btn-sm"
+              onClick={() => props.onOpenDashboard(deploymentId || undefined)}
+            >
+              Open Live Dashboard →
+            </button>
+          )}
         </div>
 
-        {/* 3-Step Visual Stepper */}
-        <div className="ftd-grid-3" style={{ marginBottom: "1.6em" }}>
-          {[
-            { n: 1 as const, title: "1. Your Website", sub: "Name, domain & payout wallet" },
-            { n: 2 as const, title: "2. Confirm Ownership", sub: "Copy-paste 1 DNS record" },
-            { n: 3 as const, title: "3. Add One Tag", sub: "Paste into Shopify / WP / HTML" },
-          ].map((s) => {
+        {/* 4-Step Visual Progress Bar */}
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(185px, 1fr))",
+            gap: "0.75em",
+            marginBottom: "1.6em",
+          }}
+        >
+          {stepsMeta.map((s) => {
             const isCurrent = step === s.n;
-            const isDone = step > s.n || (s.n === 2 && Boolean(domainRecord?.verified));
-            const canJump = s.n === 1 || Boolean(deploymentId);
+            const canJump =
+              s.n === 1 ||
+              s.n === 2 ||
+              (s.n >= 3 && Boolean(deploymentId));
             return (
               <button
                 key={s.n}
@@ -187,25 +215,27 @@ ${walletSnippetLine}
                 onClick={() => canJump && setStep(s.n)}
                 style={{
                   textAlign: "left",
-                  padding: "0.95em 1.1em",
+                  padding: "0.9em 1em",
                   borderRadius: 6,
                   border: isCurrent
                     ? "2px solid var(--ftd-accent)"
+                    : s.done
+                    ? "1px solid #166534"
                     : "1px solid var(--ftd-border-light)",
-                  background: isCurrent ? "#FFFFFF" : isDone ? "#F3EEE3" : "rgba(255,255,255,0.55)",
+                  background: isCurrent ? "#FFFFFF" : s.done ? "#F3EEE3" : "rgba(255,255,255,0.55)",
                   cursor: canJump ? "pointer" : "not-allowed",
-                  opacity: canJump ? 1 : 0.65,
+                  opacity: canJump ? 1 : 0.6,
                 }}
               >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <strong style={{ color: "var(--ftd-heading-light)", fontSize: "0.96rem" }}>
+                  <strong style={{ color: "var(--ftd-heading-light)", fontSize: "0.94rem" }}>
                     {s.title}
                   </strong>
-                  {isDone && (
-                    <span style={{ color: "#166534", fontWeight: 700, fontSize: "0.88rem" }}>✓</span>
+                  {s.done && (
+                    <span style={{ color: "#166534", fontWeight: 700, fontSize: "0.9rem" }}>✓</span>
                   )}
                 </div>
-                <div style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)", marginTop: "0.2em" }}>
+                <div style={{ fontSize: "0.78rem", color: "var(--ftd-text-light-muted)", marginTop: "0.2em" }}>
                   {s.sub}
                 </div>
               </button>
@@ -213,354 +243,386 @@ ${walletSnippetLine}
           })}
         </div>
 
-        {/* ==================== STEP 1: STORE DETAILS ==================== */}
+        {/* ==================== STEP 1: SIGN UP WITH PRIVY ==================== */}
         {step === 1 && (
           <div className="ftd-card-box">
-            <h2 style={{ fontSize: "1.45em", color: "var(--ftd-heading-light)", marginBottom: "0.35em" }}>
-              Step 1: Enter Your Website or Store Details
+            <span className="ftd-badge solana" style={{ marginBottom: "0.6em" }}>
+              STEP 1 OF 4 · PRIVY ACCOUNT &amp; USDC PAYOUT RAIL
+            </span>
+            <h2 style={{ fontSize: "1.5em", color: "var(--ftd-heading-light)", marginBottom: "0.35em" }}>
+              Sign Up with Email, Google, or Wallet
             </h2>
-            <p style={{ fontSize: "0.94rem", color: "var(--ftd-text-light-muted)", marginBottom: "1.2em" }}>
-              We&apos;ll automatically create your private account, enroll your site in the
-              Panorama Protocol behavioral ad network, and generate your ownership verification
-              record in one step.
+            <p style={{ fontSize: "0.96rem", color: "var(--ftd-text-light-muted)", maxWidth: 720, marginBottom: "1.2em" }}>
+              Privy automatically creates your <strong>Solana USDC</strong> and{" "}
+              <strong>Ethereum USDC</strong> payout wallets in one click — no browser extensions or
+              seed phrases required. Revenue is stored in canonical Solana USDC vaults and paid out
+              on whichever network you pick below.
             </p>
 
-            <form onSubmit={handleStep1Submit}>
-              <div style={{ marginBottom: "1em" }}>
-                <label style={{ display: "block", fontWeight: 600, fontSize: "0.9rem", marginBottom: "0.35em" }}>
-                  Store or Website Name *
-                </label>
-                <input
-                  className="ftd-input"
-                  required
-                  value={siteName}
-                  onChange={(e) => setSiteName(e.target.value)}
-                  placeholder="e.g. Peak Running Supply"
-                  style={{ width: "100%" }}
-                />
-              </div>
-
-              <div style={{ marginBottom: "1em" }}>
-                <label style={{ display: "block", fontWeight: 600, fontSize: "0.9rem", marginBottom: "0.35em" }}>
-                  Your Website Domain *
-                </label>
-                <input
-                  className="ftd-input"
-                  required
-                  value={domain}
-                  onChange={(e) => setDomain(e.target.value)}
-                  placeholder="e.g. peakrunningsupply.com"
-                  style={{ width: "100%" }}
-                />
-                <div style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)", marginTop: "0.3em" }}>
-                  Don&apos;t include <code>https://</code> — just your domain name.
-                </div>
-              </div>
-
-              {/* Privy One-Click Account Banner */}
+            {!isSignedIn ? (
               <div
                 className="ftd-sub-box"
                 style={{
                   background: "#F3EEE3",
+                  padding: "1.5em",
+                  textAlign: "center",
                   marginBottom: "1.2em",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  gap: "0.75em",
                 }}
               >
-                <div style={{ flex: 1, minWidth: 220 }}>
-                  <strong style={{ color: "var(--ftd-heading-light)", fontSize: "0.94rem" }}>
-                    {props.authenticated
-                      ? `Signed in${props.userEmail ? ` as ${props.userEmail}` : ""} via Privy ✓`
-                      : "New to crypto wallets? Sign in with Email or Google"}
-                  </strong>
-                  <div style={{ fontSize: "0.82rem", color: "var(--ftd-text-light-muted)", marginTop: "0.2em" }}>
-                    {props.authenticated
-                      ? "Your embedded Solana & Ethereum USDC payout wallets are ready below."
-                      : "Privy automatically creates your Solana & Ethereum USDC payout wallets in 1 click — zero seed phrases required."}
-                  </div>
+                <button
+                  type="button"
+                  className="ftd-btn ftd-btn-primary"
+                  style={{ fontSize: "1.02rem", padding: "0.85em 2em" }}
+                  onClick={props.onSignIn}
+                >
+                  Continue with Privy (Email · Google · Wallet) →
+                </button>
+                <div style={{ fontSize: "0.82rem", color: "var(--ftd-text-light-muted)", marginTop: "0.8em" }}>
+                  Takes 10 seconds · Free to start · Unlock your live analytics dashboard immediately
                 </div>
-                {!props.authenticated && props.privyEnabled && (
+                <div style={{ marginTop: "1em", display: "flex", justifyContent: "center", gap: "0.6em", flexWrap: "wrap" }}>
                   <button
                     type="button"
-                    className="ftd-btn ftd-btn-primary ftd-btn-sm"
-                    onClick={props.onSignIn}
+                    className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                    onClick={props.onConnectWallet}
                   >
-                    Sign In with Email / Google
+                    Or Connect Phantom (Solana)
                   </button>
-                )}
+                  <button
+                    type="button"
+                    className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                    onClick={props.onConnectEvmWallet}
+                  >
+                    Or Connect MetaMask (Ethereum)
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div
+                className="ftd-sub-box"
+                style={{
+                  background: "#F0FDF4",
+                  borderColor: "#86EFAC",
+                  marginBottom: "1.25em",
+                }}
+              >
+                <strong style={{ color: "#166534", fontSize: "0.98rem" }}>
+                  ✓ Account Ready{props.userEmail ? ` (${props.userEmail})` : ""}
+                </strong>
+                <div style={{ fontSize: "0.84rem", color: "#166534", marginTop: "0.35em" }}>
+                  {props.solanaWallet && (
+                    <div className="mono">
+                      Solana USDC Wallet: {props.solanaWallet}
+                    </div>
+                  )}
+                  {props.evmWallet && (
+                    <div className="mono" style={{ marginTop: "0.2em" }}>
+                      Ethereum USDC Wallet: {props.evmWallet}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Simple Dual USDC Payout Rail Selector */}
+            <div style={{ marginBottom: "1.35em" }}>
+              <label style={{ display: "block", fontWeight: 600, fontSize: "0.9rem", marginBottom: "0.5em" }}>
+                Where Would You Like Your USDC Revenue Delivered?
+              </label>
+              <div className="ftd-grid-2" style={{ gap: "0.75em" }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPayoutRail("solana-usdc");
+                    if (props.solanaWallet) setPayoutWallet(props.solanaWallet);
+                    else if (payoutWallet.startsWith("0x")) setPayoutWallet("");
+                  }}
+                  style={{
+                    textAlign: "left",
+                    padding: "0.9em 1.05em",
+                    borderRadius: 6,
+                    border:
+                      payoutRail === "solana-usdc"
+                        ? "2px solid var(--ftd-accent)"
+                        : "1px solid var(--ftd-border-light)",
+                    background: payoutRail === "solana-usdc" ? "#FFFDF7" : "#FFFFFF",
+                    cursor: "pointer",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <strong style={{ color: "var(--ftd-heading-light)", fontSize: "0.95rem" }}>
+                      USDC on Solana
+                    </strong>
+                    <span className="ftd-badge live" style={{ fontSize: "0.7rem" }}>
+                      Recommended
+                    </span>
+                  </div>
+                  <div style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)", marginTop: "0.25em" }}>
+                    Instant O(1) payouts directly from the Solana USDC vault · &lt;$0.001 fee
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPayoutRail("ethereum-usdc");
+                    if (props.evmWallet) setPayoutWallet(props.evmWallet);
+                    else if (payoutWallet && !payoutWallet.startsWith("0x")) setPayoutWallet("");
+                  }}
+                  style={{
+                    textAlign: "left",
+                    padding: "0.9em 1.05em",
+                    borderRadius: 6,
+                    border:
+                      payoutRail === "ethereum-usdc"
+                        ? "2px solid var(--ftd-accent)"
+                        : "1px solid var(--ftd-border-light)",
+                    background: payoutRail === "ethereum-usdc" ? "#FFFDF7" : "#FFFFFF",
+                    cursor: "pointer",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <strong style={{ color: "var(--ftd-heading-light)", fontSize: "0.95rem" }}>
+                      USDC on Ethereum
+                    </strong>
+                    <span className="ftd-badge" style={{ fontSize: "0.7rem" }}>
+                      0x Wallet
+                    </span>
+                  </div>
+                  <div style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)", marginTop: "0.25em" }}>
+                    Stored in Solana USDC vault · routed to your Ethereum 0x wallet
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <div className="ftd-btn-group">
+              <button
+                type="button"
+                className="ftd-btn ftd-btn-primary"
+                onClick={() => {
+                  setStep(2);
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+              >
+                {isSignedIn
+                  ? "Continue to Step 2: Add Your Website & DNS →"
+                  : "Continue to Step 2 (Or Sign In Later) →"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== STEP 2: ADD WEBSITE & DNS RECORD ==================== */}
+        {step === 2 && (
+          <div className="ftd-card-box">
+            <div className="ftd-row ftd-between" style={{ marginBottom: "0.4em" }}>
+              <span className="ftd-badge solana">STEP 2 OF 4 · DOMAIN OWNERSHIP (DNS TXT)</span>
+              <button
+                type="button"
+                className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                onClick={() => setStep(1)}
+              >
+                ← Back to Step 1
+              </button>
+            </div>
+
+            <h2 style={{ fontSize: "1.45em", color: "var(--ftd-heading-light)", marginBottom: "0.35em" }}>
+              Add Your Website &amp; Verify With 1 DNS Record
+            </h2>
+            <p style={{ fontSize: "0.94rem", color: "var(--ftd-text-light-muted)", marginBottom: "1.15em" }}>
+              Enter your website below to generate your unique <code>TXT</code> record. This proves
+              you own your domain so nobody else can spoof traffic under your store&apos;s name.
+            </p>
+
+            <form onSubmit={handleGenerateDns} style={{ marginBottom: domainRecord ? "1.4em" : 0 }}>
+              <div className="ftd-grid-2" style={{ gap: "0.9em", marginBottom: "0.9em" }}>
+                <div>
+                  <label style={{ display: "block", fontWeight: 600, fontSize: "0.88rem", marginBottom: "0.3em" }}>
+                    Website or Store Name *
+                  </label>
+                  <input
+                    className="ftd-input"
+                    required
+                    value={siteName}
+                    onChange={(e) => setSiteName(e.target.value)}
+                    placeholder="e.g. Peak Running Supply"
+                    style={{ width: "100%" }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: "block", fontWeight: 600, fontSize: "0.88rem", marginBottom: "0.3em" }}>
+                    Domain Name *
+                  </label>
+                  <input
+                    className="ftd-input"
+                    required
+                    value={domain}
+                    onChange={(e) => setDomain(e.target.value)}
+                    placeholder="e.g. peakrunningsupply.com"
+                    style={{ width: "100%" }}
+                  />
+                </div>
               </div>
 
-              <div style={{ marginBottom: "1.1em" }}>
-                <label style={{ display: "block", fontWeight: 600, fontSize: "0.9rem", marginBottom: "0.45em" }}>
-                  Choose Your USDC Payout Network (Stored in Solana USDC Vault)
-                </label>
-                <div className="ftd-grid-2" style={{ gap: "0.75em", marginBottom: "0.75em" }}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPayoutRail("solana-usdc");
-                      if (props.solanaWallet) setPayoutWallet(props.solanaWallet);
-                      else if (payoutWallet.startsWith("0x")) setPayoutWallet("");
-                    }}
-                    style={{
-                      textAlign: "left",
-                      padding: "0.85em 1em",
-                      borderRadius: 6,
-                      border:
-                        payoutRail === "solana-usdc"
-                          ? "2px solid var(--ftd-accent)"
-                          : "1px solid var(--ftd-border-light)",
-                      background: payoutRail === "solana-usdc" ? "#FFFDF7" : "#FFFFFF",
-                      cursor: "pointer",
-                    }}
+              <div className="ftd-grid-2" style={{ gap: "0.9em", marginBottom: "1.1em" }}>
+                <div>
+                  <label style={{ display: "block", fontWeight: 600, fontSize: "0.88rem", marginBottom: "0.3em" }}>
+                    Target Data Union (USDC Pool)
+                  </label>
+                  <select
+                    className="ftd-input"
+                    value={unionId}
+                    onChange={(e) => setUnionId(e.target.value)}
+                    style={{ width: "100%" }}
                   >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <strong style={{ color: "var(--ftd-heading-light)", fontSize: "0.94rem" }}>
-                        USDC on Solana
-                      </strong>
-                      <span className="ftd-badge live" style={{ fontSize: "0.7rem" }}>
-                        Recommended
-                      </span>
-                    </div>
-                    <div style={{ fontSize: "0.78rem", color: "var(--ftd-text-light-muted)", marginTop: "0.25em" }}>
-                      Direct O(1) claim from Solana USDC vault · sub-second · &lt;$0.001 fee
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPayoutRail("ethereum-usdc");
-                      if (props.evmWallet) setPayoutWallet(props.evmWallet);
-                      else if (payoutWallet && !payoutWallet.startsWith("0x")) setPayoutWallet("");
-                    }}
-                    style={{
-                      textAlign: "left",
-                      padding: "0.85em 1em",
-                      borderRadius: 6,
-                      border:
-                        payoutRail === "ethereum-usdc"
-                          ? "2px solid var(--ftd-accent)"
-                          : "1px solid var(--ftd-border-light)",
-                      background: payoutRail === "ethereum-usdc" ? "#FFFDF7" : "#FFFFFF",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <strong style={{ color: "var(--ftd-heading-light)", fontSize: "0.94rem" }}>
-                        USDC on Ethereum (ERC-20)
-                      </strong>
-                      <span className="ftd-badge" style={{ fontSize: "0.7rem" }}>
-                        0x Wallet
-                      </span>
-                    </div>
-                    <div style={{ fontSize: "0.78rem", color: "var(--ftd-text-light-muted)", marginTop: "0.25em" }}>
-                      Stored in canonical Solana USDC pool · routed to your Ethereum 0x wallet
-                    </div>
-                  </button>
+                    {props.unions.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
-                <label style={{ display: "block", fontWeight: 600, fontSize: "0.86rem", marginBottom: "0.35em" }}>
-                  {payoutRail === "solana-usdc"
-                    ? "Solana USDC Payout Address (Optional — Auto-Filled When Signed In)"
-                    : "Ethereum USDC (0x) Payout Address (Optional — Auto-Filled When Signed In)"}
-                </label>
-                <div className="ftd-row">
+                <div>
+                  <label style={{ display: "block", fontWeight: 600, fontSize: "0.88rem", marginBottom: "0.3em" }}>
+                    {payoutRail === "solana-usdc"
+                      ? "Solana USDC Payout Address"
+                      : "Ethereum USDC (0x) Payout Address"}
+                  </label>
                   <input
                     className="ftd-input"
                     value={payoutWallet}
                     onChange={(e) => setPayoutWallet(e.target.value)}
                     placeholder={
                       payoutRail === "solana-usdc"
-                        ? props.solanaWallet || "Paste Solana wallet address (e.g. Phantom) or sign in above"
-                        : props.evmWallet || "Paste Ethereum 0x address (e.g. MetaMask) or sign in above"
+                        ? props.solanaWallet || "Auto-filled from Privy or paste Solana address"
+                        : props.evmWallet || "Auto-filled from Privy or paste 0x address"
                     }
-                    style={{ flex: 1, minWidth: 220 }}
+                    style={{ width: "100%" }}
                   />
-                  {payoutRail === "solana-usdc" ? (
-                    <button
-                      type="button"
-                      className="ftd-btn ftd-btn-outline ftd-btn-sm"
-                      onClick={async () => {
-                        await props.onConnectWallet();
-                      }}
-                    >
-                      {props.solanaWallet ? "SOL Wallet Ready ✓" : "Connect Phantom"}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="ftd-btn ftd-btn-outline ftd-btn-sm"
-                      onClick={async () => {
-                        await props.onConnectEvmWallet();
-                      }}
-                    >
-                      {props.evmWallet ? "ETH Wallet Ready ✓" : "Connect MetaMask"}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div style={{ marginBottom: "1.35em" }}>
-                <label style={{ display: "block", fontWeight: 600, fontSize: "0.9rem", marginBottom: "0.35em" }}>
-                  Ad Network Pool (Data Union)
-                </label>
-                <select
-                  className="ftd-input"
-                  value={unionId}
-                  onChange={(e) => setUnionId(e.target.value)}
-                  style={{ width: "100%" }}
-                >
-                  {props.unions.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name}
-                    </option>
-                  ))}
-                </select>
-                <div style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)", marginTop: "0.3em" }}>
-                  Advertisers on{" "}
-                  <a href="https://panoramaprotocol.com" target="_blank" rel="noreferrer" style={{ color: "var(--ftd-accent)" }}>
-                    Panorama Protocol
-                  </a>{" "}
-                  bid on anonymous behavioral cohorts from this pool and pay 95% straight to enrolled websites.
                 </div>
               </div>
 
               <button type="submit" disabled={busy} className="ftd-btn ftd-btn-primary">
-                {busy ? "Setting Up Your Website..." : "Continue — Get My Verification Record →"}
+                {busy
+                  ? "Generating DNS Record..."
+                  : domainRecord
+                  ? "Regenerate DNS Record"
+                  : "Generate My DNS Verification Record →"}
               </button>
             </form>
-          </div>
-        )}
 
-        {/* ==================== STEP 2: VERIFY DOMAIN OWNERSHIP ==================== */}
-        {step === 2 && domainRecord && (
-          <div className="ftd-card-box">
-            <div className="ftd-row ftd-between" style={{ marginBottom: "0.4em" }}>
-              <span className="ftd-badge live">Website Enrolled ✓</span>
-              <button
-                type="button"
-                className="ftd-btn ftd-btn-outline ftd-btn-sm"
-                onClick={() => setStep(1)}
-              >
-                ← Edit Website Details
-              </button>
-            </div>
-            <h2 style={{ fontSize: "1.45em", color: "var(--ftd-heading-light)", marginBottom: "0.35em" }}>
-              Step 2: Confirm You Own <code>{domainRecord.domain}</code>
-            </h2>
-            <p style={{ fontSize: "0.94rem", color: "var(--ftd-text-light-muted)" }}>
-              This quick one-time check proves nobody else can send fake traffic under your store&apos;s
-              name. Log in to your domain provider (<strong>GoDaddy</strong>,{" "}
-              <strong>Cloudflare</strong>, <strong>Namecheap</strong>, or{" "}
-              <strong>Shopify Domains</strong>), open <strong>DNS Settings</strong>, and add this
-              one record:
-            </p>
+            {domainRecord && (
+              <div style={{ borderTop: "1px solid var(--ftd-border-light)", paddingTop: "1.25em" }}>
+                <div className="ftd-row ftd-between" style={{ marginBottom: "0.6em" }}>
+                  <strong style={{ color: "var(--ftd-heading-light)", fontSize: "1.02rem" }}>
+                    Paste this 1 TXT record into GoDaddy, Cloudflare, Namecheap, or Shopify Domains:
+                  </strong>
+                  {domainRecord.verified && <span className="ftd-badge live">DNS Verified ✓</span>}
+                </div>
 
-            <div className="ftd-sub-box" style={{ background: "#FFFFFF", margin: "1.1em 0" }}>
-              <div style={{ overflowX: "auto" }}>
-                <table className="ftd-table" style={{ marginBottom: 0 }}>
-                  <thead>
-                    <tr>
-                      <th>Record Type</th>
-                      <th>Host / Name</th>
-                      <th>Value / Content</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td><strong>TXT</strong></td>
-                      <td>
-                        <div className="mono" style={{ fontSize: "0.86rem", color: "var(--ftd-heading-light)" }}>
-                          _ftdp-verify
-                        </div>
-                        <button
-                          type="button"
-                          className="ftd-btn ftd-btn-outline ftd-btn-sm"
-                          style={{ marginTop: "0.4em", padding: "0.25em 0.65em", fontSize: "0.78rem" }}
-                          onClick={() => props.copyText("DNS Host", "_ftdp-verify")}
-                        >
-                          Copy Host
-                        </button>
-                      </td>
-                      <td>
-                        <div className="mono" style={{ fontSize: "0.82rem", wordBreak: "break-all" }}>
-                          {domainRecord.txtValue}
-                        </div>
-                        <button
-                          type="button"
-                          className="ftd-btn ftd-btn-outline ftd-btn-sm"
-                          style={{ marginTop: "0.4em", padding: "0.25em 0.65em", fontSize: "0.78rem" }}
-                          onClick={() => props.copyText("DNS TXT Value", domainRecord.txtValue)}
-                        >
-                          Copy Value
-                        </button>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
+                <div className="ftd-sub-box" style={{ background: "#FFFFFF", marginBottom: "1.1em" }}>
+                  <div style={{ overflowX: "auto" }}>
+                    <table className="ftd-table" style={{ marginBottom: 0 }}>
+                      <thead>
+                        <tr>
+                          <th>Type</th>
+                          <th>Host / Name</th>
+                          <th>Value / Content</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td><strong>TXT</strong></td>
+                          <td>
+                            <div className="mono" style={{ fontSize: "0.86rem", color: "var(--ftd-heading-light)" }}>
+                              _ftdp-verify
+                            </div>
+                            <button
+                              type="button"
+                              className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                              style={{ marginTop: "0.4em", padding: "0.25em 0.65em", fontSize: "0.78rem" }}
+                              onClick={() => props.copyText("DNS Host", "_ftdp-verify")}
+                            >
+                              Copy Host
+                            </button>
+                          </td>
+                          <td>
+                            <div className="mono" style={{ fontSize: "0.82rem", wordBreak: "break-all" }}>
+                              {domainRecord.txtValue}
+                            </div>
+                            <button
+                              type="button"
+                              className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                              style={{ marginTop: "0.4em", padding: "0.25em 0.65em", fontSize: "0.78rem" }}
+                              onClick={() => props.copyText("DNS TXT Value", domainRecord.txtValue)}
+                            >
+                              Copy Value
+                            </button>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <p style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)", margin: "0.8em 0 0" }}>
+                    Tip: If your host requires the full name, use <code>{domainRecord.txtHost}</code>{" "}
+                    (or add the TXT value on root <code>@</code> — both work automatically).
+                  </p>
+                </div>
+
+                <div className="ftd-btn-group">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="ftd-btn ftd-btn-primary"
+                    onClick={handleVerifyClick}
+                  >
+                    {busy
+                      ? "Checking Live DNS..."
+                      : domainRecord.verified
+                      ? "✓ Verified! Continue to Step 3: Code Snippet →"
+                      : "I Added It — Verify DNS Now"}
+                  </button>
+                  <button
+                    type="button"
+                    className="ftd-btn ftd-btn-outline"
+                    onClick={() => {
+                      setStep(3);
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                    }}
+                  >
+                    Continue to Step 3: Generate Snippet →
+                  </button>
+                </div>
               </div>
-              <p style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)", margin: "0.85em 0 0" }}>
-                Tip: If your DNS provider requires the full host name, use{" "}
-                <code>{domainRecord.txtHost}</code> (or paste the TXT value on your root domain{" "}
-                <code>@</code> — both work automatically). DNS usually updates in 1–3 minutes.
-              </p>
-            </div>
-
-            <div className="ftd-btn-group">
-              <button
-                type="button"
-                disabled={busy}
-                className="ftd-btn ftd-btn-primary"
-                onClick={handleVerifyClick}
-              >
-                {busy
-                  ? "Checking DNS..."
-                  : domainRecord.verified
-                  ? "✓ Verified! Continue to Step 3 →"
-                  : "I Added It — Verify My Website"}
-              </button>
-              <button
-                type="button"
-                className="ftd-btn ftd-btn-outline"
-                onClick={() => {
-                  setStep(3);
-                  window.scrollTo({ top: 0, behavior: "smooth" });
-                }}
-              >
-                Preview My Code Snippet First →
-              </button>
-            </div>
+            )}
           </div>
         )}
 
-        {/* ==================== STEP 3: PASTE ONE TAG INTO YOUR STORE ==================== */}
+        {/* ==================== STEP 3: GENERATE & PASTE CODE SNIPPET ==================== */}
         {step === 3 && (
           <div className="ftd-card-box">
             <div className="ftd-row ftd-between" style={{ marginBottom: "0.4em" }}>
-              <span className={`ftd-badge ${domainRecord?.verified ? "live" : ""}`}>
-                {domainRecord?.verified
-                  ? `✓ ${domainRecord.domain} Verified & Authorized`
-                  : `Final Step · Remember to Finish DNS Verification in Step 2`}
-              </span>
+              <span className="ftd-badge solana">STEP 3 OF 4 · GENERATE WEBSITE CODE SNIPPET</span>
               <button
                 type="button"
                 className="ftd-btn ftd-btn-outline ftd-btn-sm"
                 onClick={() => setStep(2)}
               >
-                ← Back to DNS Check
+                ← Back to DNS Record
               </button>
             </div>
 
             <h2 style={{ fontSize: "1.45em", color: "var(--ftd-heading-light)", marginBottom: "0.35em" }}>
-              Step 3: Paste One Tag Into Your Store
+              Paste One Privacy-Safe Tag Into <code>{domainRecord?.domain || "Your Website"}</code>
             </h2>
             <p style={{ fontSize: "0.94rem", color: "var(--ftd-text-light-muted)" }}>
-              Pick your store platform below for exact copy-paste instructions — takes under 2
-              minutes and requires zero coding.
+              Your snippet is already pre-configured with your deployment ID and{" "}
+              <strong>{payoutRail === "solana-usdc" ? "Solana USDC" : "Ethereum USDC"}</strong>{" "}
+              payout address. Passwords, credit cards, and auth cookies are hard-blocked inside the
+              browser.
             </p>
 
             {/* Platform Tabs */}
@@ -590,153 +652,174 @@ ${walletSnippetLine}
 
             <div className="ftd-sub-box" style={{ background: "#F3EEE3", marginBottom: "1em" }}>
               {platform === "shopify" && (
-                <ol style={{ margin: 0, paddingLeft: "1.25em", fontSize: "0.92rem" }}>
-                  <li style={{ marginBottom: "0.35em" }}>
-                    In your Shopify Admin, go to <strong>Online Store → Themes</strong>.
+                <ol style={{ margin: 0, paddingLeft: "1.25em", fontSize: "0.9rem" }}>
+                  <li style={{ marginBottom: "0.3em" }}>
+                    In Shopify Admin, open <strong>Online Store → Themes → ⋯ → Edit code</strong>.
                   </li>
-                  <li style={{ marginBottom: "0.35em" }}>
-                    Click the <strong>⋯</strong> menu next to your live theme and choose{" "}
-                    <strong>Edit code</strong>.
+                  <li style={{ marginBottom: "0.3em" }}>
+                    Open <code>layout/theme.liquid</code> and paste the snippet right before{" "}
+                    <code>&lt;/head&gt;</code>.
                   </li>
-                  <li style={{ marginBottom: "0.35em" }}>
-                    Open <code>layout/theme.liquid</code>, paste the snippet below right before{" "}
-                    <code>&lt;/head&gt;</code>, and click <strong>Save</strong>.
-                  </li>
+                  <li>Click <strong>Save</strong> — your site begins streaming anonymized signals automatically.</li>
                 </ol>
               )}
               {platform === "wordpress" && (
-                <ol style={{ margin: 0, paddingLeft: "1.25em", fontSize: "0.92rem" }}>
-                  <li style={{ marginBottom: "0.35em" }}>
-                    In WordPress Admin, open <strong>WPCode</strong> (or any free Header Scripts
-                    plugin).
+                <ol style={{ margin: 0, paddingLeft: "1.25em", fontSize: "0.9rem" }}>
+                  <li style={{ marginBottom: "0.3em" }}>
+                    In WP Admin, open <strong>WPCode → Header &amp; Footer</strong> (or your theme header settings).
                   </li>
-                  <li style={{ marginBottom: "0.35em" }}>
-                    Go to <strong>Code Snippets → Header &amp; Footer</strong>.
+                  <li style={{ marginBottom: "0.3em" }}>
+                    Paste the snippet into the <strong>Header</strong> box.
                   </li>
-                  <li style={{ marginBottom: "0.35em" }}>
-                    Paste the snippet below into the <strong>Header</strong> box and click{" "}
-                    <strong>Save Changes</strong>.
-                  </li>
+                  <li>Click <strong>Save Changes</strong> — zero PHP editing required.</li>
                 </ol>
               )}
               {platform === "custom" && (
-                <ol style={{ margin: 0, paddingLeft: "1.25em", fontSize: "0.92rem" }}>
-                  <li style={{ marginBottom: "0.35em" }}>
-                    Open your site&apos;s global <strong>Header / Custom Code</strong> settings (or
-                    your HTML template).
+                <ol style={{ margin: 0, paddingLeft: "1.25em", fontSize: "0.9rem" }}>
+                  <li style={{ marginBottom: "0.3em" }}>
+                    Open your site&apos;s <strong>Custom Code → Head Code</strong> settings (or <code>index.html</code>).
                   </li>
-                  <li style={{ marginBottom: "0.35em" }}>
-                    Paste the snippet below anywhere inside your <code>&lt;head&gt;</code> section
-                    and publish your site.
-                  </li>
+                  <li>Paste the snippet right before <code>&lt;/head&gt;</code> and publish.</li>
                 </ol>
               )}
             </div>
 
-            {/* Code Snippet Box */}
-            <div style={{ marginBottom: "1.1em" }}>
-              <div className="ftd-row ftd-between" style={{ marginBottom: "0.4em" }}>
-                <strong style={{ fontSize: "0.9rem" }}>Your Ready-to-Paste Website Tag</strong>
-                <button
-                  type="button"
-                  className="ftd-btn ftd-btn-primary ftd-btn-sm"
-                  onClick={() => props.copyText("website code snippet", snippetCode)}
-                >
-                  Copy Code Snippet
-                </button>
-              </div>
-              <pre className="ftd-code" style={{ marginTop: 0 }}>{snippetCode}</pre>
-            </div>
-
-            {/* Plain-English Privacy Promise */}
-            <div
-              style={{
-                background: "#2B4150",
-                color: "#FFFFFF",
-                borderRadius: 6,
-                padding: "1em 1.2em",
-                marginBottom: "1.2em",
-                fontSize: "0.9rem",
-              }}
-            >
-              <strong style={{ color: "#92BAD3", display: "block", marginBottom: "0.4em" }}>
-                Built-In Customer Privacy Guarantee
+            <div className="ftd-row ftd-between" style={{ marginBottom: "0.45em" }}>
+              <strong style={{ fontSize: "0.9rem", color: "var(--ftd-heading-light)" }}>
+                Your Ready-to-Paste Snippet
               </strong>
-              <div>✓ Passwords, credit cards, CVVs &amp; checkout details are shredded inside the browser — never transmitted.</div>
-              <div>✓ Customer emails &amp; names stay encrypted inside your store&apos;s private vault — invisible to advertisers.</div>
-              <div>✓ Only anonymous shopping &amp; browsing behavior streams to Panorama Protocol advertisers.</div>
+              <button
+                type="button"
+                className="ftd-btn ftd-btn-primary ftd-btn-sm"
+                onClick={() => props.copyText("FTDP Website Snippet", snippetCode)}
+              >
+                Copy Snippet
+              </button>
             </div>
+            <pre className="ftd-code" style={{ marginBottom: "1.25em" }}>
+              {snippetCode}
+            </pre>
 
-            {/* 1-Click Live Connection Test */}
             <div className="ftd-btn-group">
               <button
                 type="button"
-                disabled={busy}
                 className="ftd-btn ftd-btn-primary"
-                onClick={handleTestConnection}
-              >
-                {busy
-                  ? "Testing Live Stream..."
-                  : testSent
-                  ? "✓ Connection Live! Send Another Test"
-                  : "Send 1-Click Test Event"}
-              </button>
-              <a
-                className="ftd-btn ftd-btn-outline"
-                href="https://panoramaprotocol.com"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Explore Panorama Protocol Ads →
-              </a>
-            </div>
-            {testSent && (
-              <div
-                style={{
-                  marginTop: "0.85em",
-                  padding: "0.75em 1em",
-                  borderRadius: 6,
-                  background: "rgba(22, 163, 74, 0.12)",
-                  color: "#166534",
-                  fontWeight: 600,
-                  fontSize: "0.9rem",
+                onClick={() => {
+                  setStep(4);
+                  window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
               >
-                ✓ Test behavioral event received and saved live! Once you paste the tag into your
-                store, your traffic will stream automatically.
-              </div>
-            )}
+                I Pasted It — Step 4: Start Streaming to Data Union →
+              </button>
+            </div>
           </div>
         )}
 
-        {/* Footer link for engineers */}
-        <div
-          style={{
-            marginTop: "1.4em",
-            textAlign: "center",
-            fontSize: "0.88rem",
-            color: "var(--ftd-text-light-muted)",
-          }}
-        >
-          Integrating programmatically or self-hosting?{" "}
-          <button
-            type="button"
-            onClick={props.onOpenDevelopers}
-            style={{
-              background: "none",
-              border: 0,
-              color: "var(--ftd-accent)",
-              fontWeight: 600,
-              cursor: "pointer",
-              textDecoration: "underline",
-              padding: 0,
-              fontFamily: "inherit",
-              fontSize: "inherit",
-            }}
-          >
-            Open the Developer Hub, HTTP API &amp; Technical Sandbox →
-          </button>
-        </div>
+        {/* ==================== STEP 4: START STREAMING + OPEN DASHBOARD ==================== */}
+        {step === 4 && (
+          <div className="ftd-card-box">
+            <div className="ftd-row ftd-between" style={{ marginBottom: "0.4em" }}>
+              <span className={`ftd-badge ${testSent ? "live" : "solana"}`}>
+                {testSent
+                  ? `● STREAMING LIVE (${streamCount} EVENT${streamCount > 1 ? "S" : ""} COMMITTED)`
+                  : "STEP 4 OF 4 · START STREAMING TO DATA UNION"}
+              </span>
+              <button
+                type="button"
+                className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                onClick={() => setStep(3)}
+              >
+                ← Back to Snippet
+              </button>
+            </div>
+
+            <h2 style={{ fontSize: "1.5em", color: "var(--ftd-heading-light)", marginBottom: "0.35em" }}>
+              Stream Anonymized Behavioral Data &amp; View Your Live Dashboard
+            </h2>
+            <p style={{ fontSize: "0.95rem", color: "var(--ftd-text-light-muted)", marginBottom: "1.2em" }}>
+              <strong>{siteName || domainRecord?.domain}</strong> is enrolled in{" "}
+              <strong>{selectedUnion?.name}</strong>. Send a live test behavioral signal below to
+              watch it flow through the privacy firewall into Source Network <code>defradb.rs</code>{" "}
+              and light up your dashboard charts!
+            </p>
+
+            <div className="ftd-grid-3" style={{ marginBottom: "1.25em" }}>
+              <div className="ftd-sub-box" style={{ background: "#FFFFFF" }}>
+                <div style={{ fontSize: "0.78rem", color: "var(--ftd-text-light-muted)" }}>Website</div>
+                <strong style={{ color: "var(--ftd-heading-light)", fontSize: "0.96rem" }}>
+                  {domainRecord?.domain || siteName}
+                </strong>
+                <div style={{ fontSize: "0.76rem", color: domainRecord?.verified ? "#166534" : "var(--ftd-text-light-muted)", marginTop: "0.2em" }}>
+                  {domainRecord?.verified ? "DNS Verified ✓" : "DNS Pending (verify anytime)"}
+                </div>
+              </div>
+              <div className="ftd-sub-box" style={{ background: "#FFFFFF" }}>
+                <div style={{ fontSize: "0.78rem", color: "var(--ftd-text-light-muted)" }}>USDC Payout Rail</div>
+                <strong style={{ color: "var(--ftd-heading-light)", fontSize: "0.96rem" }}>
+                  {payoutRail === "solana-usdc" ? "USDC on Solana" : "USDC on Ethereum"}
+                </strong>
+                <div className="mono" style={{ fontSize: "0.72rem", color: "var(--ftd-text-light-muted)", marginTop: "0.2em" }}>
+                  {effectiveWallet ? `${effectiveWallet.slice(0, 8)}...${effectiveWallet.slice(-6)}` : "Add anytime"}
+                </div>
+              </div>
+              <div className="ftd-sub-box" style={{ background: "#FFFFFF" }}>
+                <div style={{ fontSize: "0.78rem", color: "var(--ftd-text-light-muted)" }}>Privacy Firewall</div>
+                <strong style={{ color: "#166534", fontSize: "0.96rem" }}>0% Raw PII Shared</strong>
+                <div style={{ fontSize: "0.76rem", color: "var(--ftd-text-light-muted)", marginTop: "0.2em" }}>
+                  AES-256-GCM local vault active
+                </div>
+              </div>
+            </div>
+
+            <div
+              className="ftd-sub-box"
+              style={{
+                background: testSent ? "#F0FDF4" : "#F3EEE3",
+                borderColor: testSent ? "#86EFAC" : "var(--ftd-border-light)",
+                marginBottom: "1.25em",
+              }}
+            >
+              <div className="ftd-row ftd-between" style={{ gap: "0.8em" }}>
+                <div>
+                  <strong style={{ color: testSent ? "#166534" : "var(--ftd-heading-light)" }}>
+                    {testSent
+                      ? `✓ Live Stream Active! ${streamCount} anonymized behavioral event${streamCount > 1 ? "s" : ""} recorded.`
+                      : "Test Your Live Data Union Stream Now"}
+                  </strong>
+                  <div style={{ fontSize: "0.84rem", color: "var(--ftd-text-light-muted)", marginTop: "0.2em" }}>
+                    Sends a real privacy-safe behavioral event to <code>ftdp-node</code> + Source Network{" "}
+                    <code>defradb.rs</code> and updates your Consent Merkle Root.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                  onClick={handleStartStreamingTest}
+                >
+                  {busy ? "Streaming..." : testSent ? "Send Another Event +" : "Start Streaming (Send Test Event)"}
+                </button>
+              </div>
+            </div>
+
+            <div className="ftd-btn-group">
+              <button
+                type="button"
+                className="ftd-btn ftd-btn-primary"
+                onClick={() => props.onOpenDashboard(deploymentId || undefined)}
+              >
+                Open My Live Data Visualization Dashboard →
+              </button>
+              <button
+                type="button"
+                className="ftd-btn ftd-btn-outline"
+                onClick={props.onOpenDevelopers}
+              >
+                Advanced API &amp; Developer Console
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </main>
   );

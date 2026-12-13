@@ -32,6 +32,7 @@ export interface DeploymentConfig {
   organizationId: string;
   name: string;
   adminAddress: string;
+  ownerEmail?: string;
   payoutRail?: UsdcPayoutRail;
   payoutWallet?: string;
   flags: OptInFlagDefinition[];

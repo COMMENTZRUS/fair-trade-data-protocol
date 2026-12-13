@@ -348,7 +348,17 @@ export function createFtdpServer(options: FtdpServerOptions) {
 
       // Deployments
       if (method === "GET" && pathname === "/api/v1/deployments") {
-        return reply(200, { data: Object.values(store.state.deployments) });
+        const ownerParam = (url.searchParams.get("owner") || "").trim().toLowerCase();
+        const all = Object.values(store.state.deployments);
+        const filtered = ownerParam
+          ? all.filter(
+              (d) =>
+                (d.adminAddress || "").toLowerCase() === ownerParam ||
+                (d.payoutWallet || "").toLowerCase() === ownerParam ||
+                (d.ownerEmail || "").toLowerCase() === ownerParam
+            )
+          : all;
+        return reply(200, { data: filtered });
       }
       if (method === "POST" && pathname === "/api/v1/deployments") {
         if (!requireKey()) return reply(401, { error: "Unauthorized" });
@@ -367,11 +377,16 @@ export function createFtdpServer(options: FtdpServerOptions) {
           (payoutRail === "solana-usdc" && isValidSolanaPubkey(rawPayoutWallet))
             ? rawPayoutWallet
             : undefined;
+        const ownerEmail =
+          typeof body.ownerEmail === "string" && body.ownerEmail.includes("@")
+            ? body.ownerEmail.trim().toLowerCase()
+            : undefined;
         const dep: DeploymentConfig = {
           id: body.id,
           organizationId: body.organizationId,
           name: body.name,
           adminAddress: typeof body.adminAddress === "string" ? body.adminAddress : ethers.ZeroAddress,
+          ...(ownerEmail ? { ownerEmail } : {}),
           payoutRail,
           ...(validPayoutWallet ? { payoutWallet: validPayoutWallet } : {}),
           flags: rawFlags.map((f: Record<string, unknown>) => ({
@@ -407,6 +422,113 @@ export function createFtdpServer(options: FtdpServerOptions) {
 
         store.persist();
         return reply(201, { data: dep, enrolledUnionIds });
+      }
+
+      // Live Deployment Analytics (zero PII — powers logged-in Publisher Dashboard visualizations)
+      const analyticsMatch = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/analytics$/);
+      if (analyticsMatch && method === "GET") {
+        const deploymentId = decodeURIComponent(analyticsMatch[1]);
+        const dep = store.state.deployments[deploymentId];
+        if (!dep) return reply(404, { error: "Deployment not found" });
+
+        const recs = store.state.anonRecords[deploymentId] || [];
+        const domains = store.state.domains?.[deploymentId] || [];
+        const tree = buildDeploymentTree(deploymentId);
+        const enrolledUnions = Object.values(store.state.unions)
+          .filter((u) => u.deploymentIds.includes(deploymentId))
+          .map((u) => ({
+            id: u.id,
+            name: u.name,
+            programId: u.solana?.programId || u.splitterAddress || "",
+            payoutMint: u.solana?.payoutMint || SOLANA_MAINNET_USDC_MINT,
+            payoutSymbol: u.solana?.payoutSymbol || "USDC",
+          }));
+
+        const uniqueUids = new Set<string>();
+        const eventCounts = new Map<string, number>();
+        const topicCounts = new Map<string, number>();
+        for (const r of recs) {
+          uniqueUids.add(r.meta.uidHash);
+          const ev = typeof r.anon.event === "string" && r.anon.event.trim() ? r.anon.event.trim() : "behavioral_signal";
+          eventCounts.set(ev, (eventCounts.get(ev) || 0) + 1);
+          const tp = typeof r.anon.topic === "string" && r.anon.topic.trim() ? r.anon.topic.trim() : "general";
+          topicCounts.set(tp, (topicCounts.get(tp) || 0) + 1);
+        }
+
+        const totalEvents = recs.length;
+        const byEventType = Array.from(eventCounts.entries())
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 6)
+          .map(([event, count]) => ({
+            event,
+            count,
+            pct: totalEvents > 0 ? Math.round((count / totalEvents) * 100) : 0,
+          }));
+
+        const byTopic = Array.from(topicCounts.entries())
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 6)
+          .map(([topic, count]) => ({ topic, count }));
+
+        // Build 8 chronological time buckets across the last 24 hours (3h each)
+        const nowSec = Math.floor(Date.now() / 1000);
+        const bucketSec = 3 * 3600;
+        const timeline: Array<{ label: string; events: number; usdcEstimate: number }> = [];
+        for (let i = 7; i >= 0; i--) {
+          const end = nowSec - i * bucketSec;
+          const start = end - bucketSec;
+          const count = recs.filter((r) => r.meta.timestamp >= start && r.meta.timestamp <= end).length;
+          const hoursAgo = i * 3;
+          timeline.push({
+            label: hoursAgo === 0 ? "Now" : `-${hoursAgo}h`,
+            events: count,
+            usdcEstimate: Number((count * 0.042).toFixed(3)),
+          });
+        }
+
+        const recentEvents = recs
+          .slice(-12)
+          .reverse()
+          .map((r) => ({
+            recordId: r.meta.recordId,
+            timestamp: r.meta.timestamp,
+            event: typeof r.anon.event === "string" ? r.anon.event : "behavioral_signal",
+            topic: typeof r.anon.topic === "string" ? r.anon.topic : "general",
+            flags: r.flags,
+            source: r.meta.source || "webSdk",
+            piiIsolated: true,
+          }));
+
+        const piiVaultCount = (store.piiVault.piiRecords[deploymentId] || []).length;
+        const unionShareUnits = totalEvents * 100;
+        const estimatedUsdcAccrued = Number((totalEvents * 0.042).toFixed(2));
+
+        return reply(200, {
+          deployment: {
+            id: dep.id,
+            name: dep.name,
+            payoutRail: dep.payoutRail || "solana-usdc",
+            payoutWallet: dep.payoutWallet || dep.adminAddress,
+            ownerEmail: dep.ownerEmail || null,
+            createdAt: dep.createdAt,
+          },
+          domains,
+          enrolledUnions,
+          totals: {
+            totalEvents,
+            uniqueSessions: uniqueUids.size,
+            merkleLeaves: tree.leaves.length,
+            merkleRoot: tree.root,
+            unionShareUnits,
+            estimatedUsdcAccrued,
+            piiVaultEncryptedCount: piiVaultCount,
+            rawPiiShared: 0,
+          },
+          timeline,
+          byEventType,
+          byTopic,
+          recentEvents,
+        });
       }
 
       // Deployment Flags

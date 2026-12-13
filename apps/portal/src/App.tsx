@@ -12,10 +12,11 @@ import { FeatureIcon, ProtocolFlowDiagram } from "./components/Graphics";
 import { LearnPages, LearnTopic } from "./components/LearnPages";
 import { DeveloperHub, DomainRecord } from "./components/DeveloperHub";
 import { OnboardWizard } from "./components/OnboardWizard";
+import { PublisherDashboard } from "./components/PublisherDashboard";
 import { LegalPages, LegalTopic } from "./components/LegalPages";
 import { useFtdpAuth } from "./components/PrivyAuthProvider";
 
-type ViewMode = "home" | "onboard" | "learn" | "developers" | "legal";
+type ViewMode = "home" | "onboard" | "dashboard" | "learn" | "developers" | "legal";
 
 const DEFAULT_NODE_URL =
   (import.meta.env.VITE_FTDP_NODE_URL as string) || "https://ftdp-node-production.up.railway.app";
@@ -463,6 +464,17 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  function openDashboard(targetDepId?: string) {
+    if (targetDepId) setSelectedDepId(targetDepId);
+    setView("dashboard");
+    setLearnMenuOpen(false);
+    setMobileMenuOpen(false);
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", "#dashboard");
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   function openLegal(topic: LegalTopic) {
     setLegalTopic(topic);
     setView("legal");
@@ -489,6 +501,8 @@ export default function App() {
       const h = (window.location.hash || "").replace(/^#/, "").toLowerCase();
       if (h === "onboard" || h === "get-started") {
         setView("onboard");
+      } else if (h === "dashboard") {
+        setView("dashboard");
       } else if (h === "privacy" || h === "terms" || h === "cookies" || h === "security") {
         setLegalTopic(h as LegalTopic);
         setView("legal");
@@ -741,6 +755,7 @@ export default function App() {
           organizationId,
           name: params.siteName,
           adminAddress,
+          ownerEmail: privyAuth.email || undefined,
           payoutRail: params.payoutRail,
           payoutWallet: params.payoutWallet || undefined,
           unionId: params.unionId,
@@ -812,7 +827,9 @@ export default function App() {
   async function sendTestEventForDeployment(
     depId: string,
     payoutWallet: string,
-    payoutRail: UsdcPayoutRail
+    payoutRail: UsdcPayoutRail,
+    eventType = "product_category_view",
+    topic = "ecommerce-onboarding-test"
   ): Promise<boolean> {
     const clean = nodeUrl.replace(/\/+$/, "");
     try {
@@ -843,8 +860,8 @@ export default function App() {
           },
           flags: "11",
           anon: {
-            event: "product_category_view",
-            topic: "ecommerce-onboarding-test",
+            event: eventType,
+            topic,
             ...anonWalletFields,
           },
           pii: { hint: "encrypted-local-only" },
@@ -1137,6 +1154,14 @@ export default function App() {
 
             <button
               type="button"
+              className={`ftd-nav-link ${view === "dashboard" ? "active" : ""}`}
+              onClick={() => openDashboard()}
+            >
+              Dashboard
+            </button>
+
+            <button
+              type="button"
               className={`ftd-nav-link ${view === "developers" ? "active" : ""}`}
               onClick={openDevelopers}
             >
@@ -1156,8 +1181,8 @@ export default function App() {
                 <button
                   type="button"
                   className="ftd-btn ftd-btn-outline ftd-btn-sm"
-                  onClick={openOnboard}
-                  title="Manage payout wallets & websites"
+                  onClick={() => openDashboard()}
+                  title="Open your Live Data Union Dashboard"
                 >
                   {privyAuth.email
                     ? `${privyAuth.email.split("@")[0].slice(0, 12)}${solanaJwt ? " ✓" : ""}`
@@ -1265,6 +1290,13 @@ export default function App() {
           </button>
 
           <div className="ftd-mobile-section-label">Build &amp; Track</div>
+          <button
+            type="button"
+            className={`ftd-mobile-link ${view === "dashboard" ? "active" : ""}`}
+            onClick={() => openDashboard()}
+          >
+            Live Data Dashboard
+          </button>
           <button
             type="button"
             className={`ftd-mobile-link ${view === "developers" ? "active" : ""}`}
@@ -1642,7 +1674,7 @@ export default function App() {
         </main>
       )}
 
-      {/* ==================== SIMPLE 3-STEP E-COMMERCE / WEBSITE ONBOARDING WIZARD ==================== */}
+      {/* ==================== SIMPLE 4-STEP PRIVY -> DNS -> SNIPPET -> STREAM WIZARD ==================== */}
       {view === "onboard" && (
         <div onClick={() => learnMenuOpen && setLearnMenuOpen(false)}>
           <OnboardWizard
@@ -1660,7 +1692,34 @@ export default function App() {
             onVerifyDomain={verifyDomainForDeployment}
             onSendTestEvent={sendTestEventForDeployment}
             copyText={copyText}
+            onOpenDashboard={openDashboard}
             onOpenDevelopers={openDevelopers}
+          />
+        </div>
+      )}
+
+      {/* ==================== LOGGED-IN PUBLISHER LIVE DATA VISUALIZATION DASHBOARD ==================== */}
+      {view === "dashboard" && (
+        <div onClick={() => learnMenuOpen && setLearnMenuOpen(false)}>
+          <PublisherDashboard
+            nodeUrl={nodeUrl}
+            nodeOnline={nodeOnline}
+            defradbConnected={defradbConnected}
+            authenticated={privyAuth.authenticated}
+            privyEnabled={privyAuth.privyEnabled}
+            userEmail={privyAuth.email}
+            solanaWallet={solanaWallet}
+            evmWallet={evmWallet}
+            deployments={deployments}
+            selectedDepId={selectedDepId}
+            setSelectedDepId={setSelectedDepId}
+            unions={unions}
+            onSignIn={handlePrimarySignIn}
+            onStartOnboard={openOnboard}
+            onSendLiveSampleEvent={sendTestEventForDeployment}
+            onRunMetering={runUnionMetering}
+            meterResult={meterResult}
+            copyText={copyText}
           />
         </div>
       )}
