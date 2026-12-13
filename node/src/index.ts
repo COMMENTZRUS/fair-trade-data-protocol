@@ -11,7 +11,7 @@ import { DualChainMeteringWorker, MerkleCommitWorker } from "./workers";
 function ensureCanonicalSolanaUnions(store: FtdpStore) {
   const cluster = (process.env.FTDP_SOLANA_CLUSTER || "mainnet-beta") as "mainnet-beta" | "devnet" | "localnet";
   const adminPid =
-    process.env.FTDP_SOLANA_ADMIN_UNION_PROGRAM_ID || "ENHUBZnTAaLhnWhmqBkcJzhiZWpXGZXa6L1e1DBy95FN";
+    process.env.FTDP_SOLANA_ADMIN_UNION_PROGRAM_ID || "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK";
   const splPid =
     process.env.FTDP_SOLANA_SPL_UNION_PROGRAM_ID || "7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw";
   const usdcMint =
@@ -40,7 +40,10 @@ function ensureCanonicalSolanaUnions(store: FtdpStore) {
   } else if (existingAdmin.solana) {
     if (existingAdmin.solana.programId !== adminPid) {
       existingAdmin.solana.programId = adminPid;
-      if (existingAdmin.solana.splitterPda === "4oo3DPXPuCiAYEdwatSFi498G1o2ZBCe1uqJmCSBuGSz") {
+      if (
+        existingAdmin.solana.splitterPda === "4oo3DPXPuCiAYEdwatSFi498G1o2ZBCe1uqJmCSBuGSz" ||
+        existingAdmin.solana.splitterPda === "ENHUBZnTAaLhnWhmqBkcJzhiZWpXGZXa6L1e1DBy95FN"
+      ) {
         existingAdmin.solana.splitterPda = adminPid;
       }
       changed = true;
@@ -57,7 +60,7 @@ function ensureCanonicalSolanaUnions(store: FtdpStore) {
   if (!existingSpl) {
     store.state.unions["ftdp-spl-transfer-hook-union-mainnet"] = {
       id: "ftdp-spl-transfer-hook-union-mainnet",
-      name: "FTDP Token-2022 Transfer-Hook Data Union (Solana Mainnet-Beta — USDC SPL)",
+      name: "FTDP Transfer-Hook USDC Data Union (Solana Mainnet-Beta — MultiSplitter)",
       chainMode: "solana",
       solana: {
         cluster,

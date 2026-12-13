@@ -10,9 +10,9 @@ export const SOLANA_MAINNET_PROGRAMS = {
   deployer: "F492nBY4JzRBaYWtM2uXj3v6Eu4twj9tyiHkg5uXrAJP",
   upgradeAuthority: "8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui",
   adminUnion: {
-    programId: "ENHUBZnTAaLhnWhmqBkcJzhiZWpXGZXa6L1e1DBy95FN",
-    deployTx: "3tRNf6xMqSxiMLN5b8DP6hB6TR4Q9B6KNSgjWmu92KY1g75Hk4T832ZPwaphVE4rn7ij7UvCV39A5SJCP3haJVNa",
-    solscanUrl: "https://solscan.io/account/ENHUBZnTAaLhnWhmqBkcJzhiZWpXGZXa6L1e1DBy95FN",
+    programId: "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK",
+    deployTx: "t8mtCpkQLrKLBXWmNH7cNfSqhfhSrfTZXxhB4dWs6R5M4Jk582CxjHcpkDhckFEsu93KS6kViFu2JVMuSoywbnX",
+    solscanUrl: "https://solscan.io/account/5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK",
   },
   splUnion: {
     programId: "7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw",
@@ -25,9 +25,9 @@ export const SOLANA_DEVNET_PROGRAMS = {
   cluster: "devnet" as const,
   deployer: "BAXfj2RNPgi5oyoDtm1T4gagZ9ZRh2xvuf5nAQ3enY5Q",
   adminUnion: {
-    programId: "5Dp7jJzYJnpUsTj8prsRdVMBbLj3wgBcvNzFMTW83taj",
-    deployTx: "5ZVtaSVXJZMHp5eWsjoXwcPLh4w6L7rmFs5ZvCj7HnMMGy5WWgDt9vzUpKwLWGi3myrocBKYiFPqr8Va62nThHPE",
-    solscanUrl: "https://solscan.io/account/5Dp7jJzYJnpUsTj8prsRdVMBbLj3wgBcvNzFMTW83taj?cluster=devnet",
+    programId: "22fCzmUfZDyEK8rYvAUsvAwdxgbreooZsnUfYLBU4hfh",
+    deployTx: "5LpvsvaurB3urqXbzo797Aot5rLd1npgFNFRWwjd22hZpm4GWTYczeDoh54eYaumGTDTmgvzLoV4BofuMh9nm8Uw",
+    solscanUrl: "https://solscan.io/account/22fCzmUfZDyEK8rYvAUsvAwdxgbreooZsnUfYLBU4hfh?cluster=devnet",
   },
   splUnion: {
     programId: "2EyvVisEXxGqySZ58QdWxhAN6HSME8eBSFhKkSc2z5r9",

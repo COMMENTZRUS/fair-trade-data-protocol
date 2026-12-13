@@ -87,8 +87,8 @@ test("B2B deployment creation auto-enrolls website into target Solana Data Union
     chainMode: "solana",
     solana: {
       cluster: "mainnet-beta",
-      programId: "ENHUBZnTAaLhnWhmqBkcJzhiZWpXGZXa6L1e1DBy95FN",
-      splitterPda: "ENHUBZnTAaLhnWhmqBkcJzhiZWpXGZXa6L1e1DBy95FN",
+      programId: "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK",
+      splitterPda: "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK",
       variant: "admin",
     },
     kind: "ADMIN_CONTROLLED",

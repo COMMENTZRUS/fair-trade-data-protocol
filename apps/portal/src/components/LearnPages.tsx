@@ -110,7 +110,7 @@ const JOURNEY_STEPS = [
       "FTDP's live Solana Mainnet-Beta USDC MultiSplitter (checked u128 fixed-point RPS scaled by 1e18) settles every publisher's USDC share in O(1) constant compute — zero loops over union members, zero retroactive dilution for late joiners, and zero opaque ad-tech intermediary cuts.",
     ledger: {
       piiStatus: "Zero PII ever left the publisher's encrypted vault",
-      domainAndCors: "Settled in USDC on Solana Mainnet-Beta (ENHUBZ...95FN)",
+      domainAndCors: "Settled in USDC on Solana Mainnet-Beta (5wHkEu...y8uK)",
       unionShares: "1,400 shares (continuing to accrue on new campaigns)",
       b2bRevenue: "$3,325.00 USDC claimed to Publisher Treasury ✓",
       privacyGuarantee: "Transparent on-chain USDC accounting — every dollar verifiable on Solscan Mainnet.",
@@ -932,11 +932,11 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                 </a>
                 <a
                   className="ftd-btn ftd-btn-outline ftd-btn-sm"
-                  href="https://solscan.io/tx/65SMETZon4gB6aXBHb6BrqKzqAwQ24spaRuEHEdAn2HLHtE6uRSQTaiD5mVayJzRfG47jd3BJGunxTjbzqthsdnN?cluster=devnet"
+                  href="https://solscan.io/tx/5TT2nLNkonUKXG2XEi6mma6KhxAiWqg7du2VcQQHBP9PyShaXNAG2pWSsRkMM9BMyjsEqpNJ8yHQWLrJisjHrUUv?cluster=devnet"
                   target="_blank"
                   rel="noreferrer"
                 >
-                  Verified Devnet E2E Payout Tx
+                  Verified Devnet USDC E2E Payout Tx
                 </a>
               </div>
             </div>
