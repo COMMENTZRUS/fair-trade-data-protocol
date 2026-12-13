@@ -168,39 +168,40 @@ ${walletSnippetLine}
 
   return (
     <main className="ftd-section ftd-section-light ftd-portal-panel">
-      <div className="ftd-container" style={{ maxWidth: 920 }}>
-        {/* Header */}
-        <div className="ftd-row ftd-between" style={{ marginBottom: "1.4em", alignItems: "flex-end" }}>
-          <div>
-            <span className="ftd-badge live">4 SIMPLE STEPS · 5-MINUTE SETUP · 100% USDC</span>
-            <h1 className="ftd-section-title" style={{ marginTop: "0.35em", marginBottom: "0.25em" }}>
-              Start Streaming Data &amp; Earning USDC
-            </h1>
-            <p style={{ fontSize: "1.02rem", color: "var(--ftd-text-light-muted)", maxWidth: 680, marginBottom: 0 }}>
-              Sign up with Privy, verify your domain with one DNS record, paste one tag into your
-              site, and watch your privacy-safe behavioral stream live in your dashboard.
-            </p>
+      <div className="ftd-container" style={{ maxWidth: 960 }}>
+        {/* Elevated Maritime Slate Header */}
+        <section className="ftd-wizard-hero">
+          <div className="ftd-row ftd-between" style={{ alignItems: "flex-end", gap: "1em" }}>
+            <div>
+              <div style={{ display: "flex", gap: "0.45em", flexWrap: "wrap" }}>
+                <span className="ftd-dash-pill-dark live">
+                  <span className="ftd-dash-live-dot" />
+                  4 Simple Steps · 5-Minute Setup
+                </span>
+                <span className="ftd-dash-pill-dark gold">100% USDC Settlement</span>
+              </div>
+              <h1 className="ftd-dash-hero-title" style={{ marginTop: "0.35em" }}>
+                Start Streaming Data &amp; Earning USDC
+              </h1>
+              <p className="ftd-dash-hero-sub">
+                Sign up with Privy, add one DNS record, paste one lightweight tag, and watch your
+                privacy-safe behavioral stream live in your dashboard.
+              </p>
+            </div>
+            {isSignedIn && (
+              <button
+                type="button"
+                className="ftd-btn ftd-btn-primary ftd-btn-sm"
+                onClick={() => props.onOpenDashboard(deploymentId || undefined)}
+              >
+                Open Live Dashboard →
+              </button>
+            )}
           </div>
-          {isSignedIn && (
-            <button
-              type="button"
-              className="ftd-btn ftd-btn-outline ftd-btn-sm"
-              onClick={() => props.onOpenDashboard(deploymentId || undefined)}
-            >
-              Open Live Dashboard →
-            </button>
-          )}
-        </div>
+        </section>
 
-        {/* 4-Step Visual Progress Bar */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(185px, 1fr))",
-            gap: "0.75em",
-            marginBottom: "1.6em",
-          }}
-        >
+        {/* Elevated 4-Step Visual Stepper */}
+        <div className="ftd-wizard-stepper">
           {stepsMeta.map((s) => {
             const isCurrent = step === s.n;
             const canJump =
@@ -213,30 +214,16 @@ ${walletSnippetLine}
                 type="button"
                 disabled={!canJump}
                 onClick={() => canJump && setStep(s.n)}
-                style={{
-                  textAlign: "left",
-                  padding: "0.9em 1em",
-                  borderRadius: 6,
-                  border: isCurrent
-                    ? "2px solid var(--ftd-accent)"
-                    : s.done
-                    ? "1px solid #166534"
-                    : "1px solid var(--ftd-border-light)",
-                  background: isCurrent ? "#FFFFFF" : s.done ? "#F3EEE3" : "rgba(255,255,255,0.55)",
-                  cursor: canJump ? "pointer" : "not-allowed",
-                  opacity: canJump ? 1 : 0.6,
-                }}
+                className={`ftd-wizard-step-btn ${isCurrent ? "active" : s.done ? "done" : ""}`}
               >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <strong style={{ color: "var(--ftd-heading-light)", fontSize: "0.94rem" }}>
-                    {s.title}
-                  </strong>
-                  {s.done && (
-                    <span style={{ color: "#166534", fontWeight: 700, fontSize: "0.9rem" }}>✓</span>
-                  )}
-                </div>
-                <div style={{ fontSize: "0.78rem", color: "var(--ftd-text-light-muted)", marginTop: "0.2em" }}>
-                  {s.sub}
+                <span className="ftd-wizard-step-num">{s.done && !isCurrent ? "✓" : s.n}</span>
+                <div>
+                  <div style={{ color: "var(--ftd-heading-light)", fontWeight: 700, fontSize: "0.9rem", lineHeight: 1.2 }}>
+                    {s.title.replace(/^\d+\.\s*/, "")}
+                  </div>
+                  <div style={{ fontSize: "0.74rem", color: "var(--ftd-text-light-muted)", marginTop: "0.18em" }}>
+                    {s.sub}
+                  </div>
                 </div>
               </button>
             );
@@ -245,7 +232,7 @@ ${walletSnippetLine}
 
         {/* ==================== STEP 1: SIGN UP WITH PRIVY ==================== */}
         {step === 1 && (
-          <div className="ftd-card-box">
+          <div className="ftd-viz-card">
             <span className="ftd-badge solana" style={{ marginBottom: "0.6em" }}>
               STEP 1 OF 4 · PRIVY ACCOUNT &amp; USDC PAYOUT RAIL
             </span>
@@ -329,68 +316,86 @@ ${walletSnippetLine}
               <label style={{ display: "block", fontWeight: 600, fontSize: "0.9rem", marginBottom: "0.5em" }}>
                 Where Would You Like Your USDC Revenue Delivered?
               </label>
-              <div className="ftd-grid-2" style={{ gap: "0.75em" }}>
+              <div className="ftd-grid-2" style={{ gap: "0.85em" }}>
                 <button
                   type="button"
+                  className={`ftd-rail-card ${payoutRail === "solana-usdc" ? "selected" : ""}`}
                   onClick={() => {
                     setPayoutRail("solana-usdc");
                     if (props.solanaWallet) setPayoutWallet(props.solanaWallet);
                     else if (payoutWallet.startsWith("0x")) setPayoutWallet("");
                   }}
-                  style={{
-                    textAlign: "left",
-                    padding: "0.9em 1.05em",
-                    borderRadius: 6,
-                    border:
-                      payoutRail === "solana-usdc"
-                        ? "2px solid var(--ftd-accent)"
-                        : "1px solid var(--ftd-border-light)",
-                    background: payoutRail === "solana-usdc" ? "#FFFDF7" : "#FFFFFF",
-                    cursor: "pointer",
-                  }}
                 >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <strong style={{ color: "var(--ftd-heading-light)", fontSize: "0.95rem" }}>
-                      USDC on Solana
-                    </strong>
-                    <span className="ftd-badge live" style={{ fontSize: "0.7rem" }}>
-                      Recommended
-                    </span>
-                  </div>
-                  <div style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)", marginTop: "0.25em" }}>
-                    Instant O(1) payouts directly from the Solana USDC vault · &lt;$0.001 fee
+                  <span
+                    style={{
+                      width: 38,
+                      height: 38,
+                      borderRadius: 10,
+                      flexShrink: 0,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      background: "linear-gradient(135deg, #1B3446, #325F7B)",
+                      color: "#FDE68A",
+                      fontWeight: 700,
+                      fontSize: "0.82rem",
+                    }}
+                  >
+                    SOL
+                  </span>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                      <strong style={{ color: "var(--ftd-heading-light)", fontSize: "0.96rem" }}>
+                        USDC on Solana
+                      </strong>
+                      <span className="ftd-badge live" style={{ fontSize: "0.68rem" }}>
+                        Recommended
+                      </span>
+                    </div>
+                    <div style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)", marginTop: "0.25em" }}>
+                      Instant O(1) payouts directly from the Solana USDC vault · &lt;$0.001 fee
+                    </div>
                   </div>
                 </button>
 
                 <button
                   type="button"
+                  className={`ftd-rail-card ${payoutRail === "ethereum-usdc" ? "selected" : ""}`}
                   onClick={() => {
                     setPayoutRail("ethereum-usdc");
                     if (props.evmWallet) setPayoutWallet(props.evmWallet);
                     else if (payoutWallet && !payoutWallet.startsWith("0x")) setPayoutWallet("");
                   }}
-                  style={{
-                    textAlign: "left",
-                    padding: "0.9em 1.05em",
-                    borderRadius: 6,
-                    border:
-                      payoutRail === "ethereum-usdc"
-                        ? "2px solid var(--ftd-accent)"
-                        : "1px solid var(--ftd-border-light)",
-                    background: payoutRail === "ethereum-usdc" ? "#FFFDF7" : "#FFFFFF",
-                    cursor: "pointer",
-                  }}
                 >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <strong style={{ color: "var(--ftd-heading-light)", fontSize: "0.95rem" }}>
-                      USDC on Ethereum
-                    </strong>
-                    <span className="ftd-badge" style={{ fontSize: "0.7rem" }}>
-                      0x Wallet
-                    </span>
-                  </div>
-                  <div style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)", marginTop: "0.25em" }}>
-                    Stored in Solana USDC vault · routed to your Ethereum 0x wallet
+                  <span
+                    style={{
+                      width: 38,
+                      height: 38,
+                      borderRadius: 10,
+                      flexShrink: 0,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      background: "linear-gradient(135deg, #334155, #475569)",
+                      color: "#E2E8F0",
+                      fontWeight: 700,
+                      fontSize: "0.82rem",
+                    }}
+                  >
+                    ETH
+                  </span>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                      <strong style={{ color: "var(--ftd-heading-light)", fontSize: "0.96rem" }}>
+                        USDC on Ethereum
+                      </strong>
+                      <span className="ftd-badge" style={{ fontSize: "0.68rem" }}>
+                        0x Wallet
+                      </span>
+                    </div>
+                    <div style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)", marginTop: "0.25em" }}>
+                      Stored in Solana USDC vault · routed to your Ethereum 0x wallet
+                    </div>
                   </div>
                 </button>
               </div>
@@ -415,7 +420,7 @@ ${walletSnippetLine}
 
         {/* ==================== STEP 2: ADD WEBSITE & DNS RECORD ==================== */}
         {step === 2 && (
-          <div className="ftd-card-box">
+          <div className="ftd-viz-card">
             <div className="ftd-row ftd-between" style={{ marginBottom: "0.4em" }}>
               <span className="ftd-badge solana">STEP 2 OF 4 · DOMAIN OWNERSHIP (DNS TXT)</span>
               <button
@@ -603,7 +608,7 @@ ${walletSnippetLine}
 
         {/* ==================== STEP 3: GENERATE & PASTE CODE SNIPPET ==================== */}
         {step === 3 && (
-          <div className="ftd-card-box">
+          <div className="ftd-viz-card">
             <div className="ftd-row ftd-between" style={{ marginBottom: "0.4em" }}>
               <span className="ftd-badge solana">STEP 3 OF 4 · GENERATE WEBSITE CODE SNIPPET</span>
               <button
@@ -717,7 +722,7 @@ ${walletSnippetLine}
 
         {/* ==================== STEP 4: START STREAMING + OPEN DASHBOARD ==================== */}
         {step === 4 && (
-          <div className="ftd-card-box">
+          <div className="ftd-viz-card">
             <div className="ftd-row ftd-between" style={{ marginBottom: "0.4em" }}>
               <span className={`ftd-badge ${testSent ? "live" : "solana"}`}>
                 {testSent

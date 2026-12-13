@@ -75,7 +75,7 @@ interface PublisherDashboardProps {
   copyText: (label: string, text: string) => void;
 }
 
-const CHART_COLORS = ["#E49C30", "#124E73", "#325F7B", "#16A34A", "#92BAD3", "#64748B"];
+const CHART_COLORS = ["#E49C30", "#124E73", "#16A34A", "#0EA5E9", "#8B5CF6", "#64748B"];
 
 const SAMPLE_STREAMS: Array<{ event: string; topic: string }> = [
   { event: "page_view", topic: "running-shoes" },
@@ -85,12 +85,68 @@ const SAMPLE_STREAMS: Array<{ event: string; topic: string }> = [
   { event: "form_submit", topic: "newsletter-opt-in" },
 ];
 
+/** Builds a smooth cubic Bezier SVG path through points (Catmull-Rom tangent interpolation) */
+function buildSmoothSpline(pts: Array<{ x: number; y: number }>, baselineY: number): {
+  line: string;
+  area: string;
+} {
+  if (pts.length === 0) return { line: "", area: "" };
+  if (pts.length === 1) {
+    return {
+      line: `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`,
+      area: "",
+    };
+  }
+  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(pts.length - 1, i + 2)];
+    const cp1x = p1.x + (p2.x - p0.x) / 6;
+    const cp1y = Math.min(baselineY, p1.y + (p2.y - p0.y) / 6);
+    const cp2x = p2.x - (p3.x - p1.x) / 6;
+    const cp2y = Math.min(baselineY, p2.y - (p3.y - p1.y) / 6);
+    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  }
+  const area = `${d} L ${pts[pts.length - 1].x.toFixed(1)} ${baselineY.toFixed(1)} L ${pts[0].x.toFixed(1)} ${baselineY.toFixed(1)} Z`;
+  return { line: d, area };
+}
+
+function formatRelativeTime(tsSec: number): string {
+  const diff = Math.max(0, Math.floor(Date.now() / 1000) - tsSec);
+  if (diff < 45) return "Just now";
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  return `${Math.floor(diff / 86400)}d ago`;
+}
+
+function MiniSparkline({ values, color }: { values: number[]; color: string }) {
+  const w = 78;
+  const h = 26;
+  const max = Math.max(...values, 1);
+  const pts = values.map((v, i) => ({
+    x: 2 + (i / Math.max(1, values.length - 1)) * (w - 4),
+    y: h - 3 - (v / max) * (h - 6),
+  }));
+  const { line } = buildSmoothSpline(pts, h - 2);
+  return (
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true" style={{ flexShrink: 0 }}>
+      <path d={line} fill="none" stroke={color} strokeWidth="2.2" strokeLinecap="round" />
+      {pts.length > 0 && (
+        <circle cx={pts[pts.length - 1].x} cy={pts[pts.length - 1].y} r="2.8" fill={color} />
+      )}
+    </svg>
+  );
+}
+
 export function PublisherDashboard(props: PublisherDashboardProps) {
   const [analytics, setAnalytics] = useState<AnalyticsPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [chartMetric, setChartMetric] = useState<"events" | "usdc">("events");
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [hoveredSlice, setHoveredSlice] = useState<string | null>(null);
   const [sampleCursor, setSampleCursor] = useState(0);
 
   const isSignedIn = Boolean(props.authenticated || props.solanaWallet || props.evmWallet);
@@ -113,7 +169,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
         setAnalytics(data);
       }
     } catch {
-      // Fall back to graceful client preview when offline
+      // Graceful fallback when node is unreachable
     } finally {
       setLoading(false);
     }
@@ -150,7 +206,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
     }
   }
 
-  // Build SVG Area + Bar chart geometry
+  // Timeline data for Smooth Spline + Histogram Chart
   const timeline = analytics?.timeline || [
     { label: "-21h", events: 0, usdcEstimate: 0 },
     { label: "-18h", events: 0, usdcEstimate: 0 },
@@ -165,48 +221,48 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
   const chartValues = timeline.map((t) => (chartMetric === "events" ? t.events : t.usdcEstimate));
   const maxVal = Math.max(...chartValues, chartMetric === "events" ? 5 : 0.25);
 
-  const svgW = 540;
-  const svgH = 195;
-  const padL = 42;
-  const padR = 16;
-  const padT = 16;
-  const padB = 30;
+  const svgW = 680;
+  const svgH = 235;
+  const padL = 48;
+  const padR = 24;
+  const padT = 26;
+  const padB = 34;
   const plotW = svgW - padL - padR;
   const plotH = svgH - padT - padB;
+  const baselineY = padT + plotH;
 
   const points = timeline.map((t, i) => {
     const val = chartMetric === "events" ? t.events : t.usdcEstimate;
     const x = padL + (i / Math.max(1, timeline.length - 1)) * plotW;
-    const y = padT + plotH - (val / maxVal) * plotH;
+    const y = baselineY - (val / maxVal) * plotH;
     return { x, y, val, label: t.label, events: t.events, usdc: t.usdcEstimate };
   });
 
-  const linePath = points
-    .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
-    .join(" ");
-  const areaPath =
-    points.length > 0
-      ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${points[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`
-      : "";
+  const { line: splineLine, area: splineArea } = buildSmoothSpline(points, baselineY);
+  const strokeColor = chartMetric === "events" ? "#E49C30" : "#16A34A";
 
-  // Build SVG Donut chart segments
+  // Interactive Rounded Donut Chart geometry
   const eventMix = analytics?.byEventType || [];
   const totalMix = eventMix.reduce((acc, item) => acc + item.count, 0);
-  const donutRadius = 56;
+  const donutRadius = 62;
   const donutCirc = 2 * Math.PI * donutRadius;
   let runningOffset = 0;
   const donutSegments = eventMix.map((item, idx) => {
     const frac = totalMix > 0 ? item.count / totalMix : 0;
-    const dashLen = frac * donutCirc;
+    const dashLen = Math.max(0, frac * donutCirc - (eventMix.length > 1 ? 4 : 0));
     const seg = {
       ...item,
       color: CHART_COLORS[idx % CHART_COLORS.length],
       dashArray: `${dashLen.toFixed(2)} ${(donutCirc - dashLen).toFixed(2)}`,
       dashOffset: (-runningOffset).toFixed(2),
     };
-    runningOffset += dashLen;
+    runningOffset += frac * donutCirc;
     return seg;
   });
+
+  const activeSlice = donutSegments.find((s) => s.event === hoveredSlice) || null;
+  const topics = analytics?.byTopic || [];
+  const maxTopicCount = Math.max(...topics.map((t) => t.count), 1);
 
   const payoutRail: UsdcPayoutRail =
     analytics?.deployment.payoutRail || currentDep?.payoutRail || "solana-usdc";
@@ -236,97 +292,77 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
     rawPiiShared: 0,
   };
 
+  const eventColorMap = useMemo(() => {
+    const map = new Map<string, string>();
+    donutSegments.forEach((s) => map.set(s.event, s.color));
+    return map;
+  }, [donutSegments]);
+
+  const activeHoverPoint = hoveredIdx !== null ? points[hoveredIdx] : null;
+
   return (
     <main className="ftd-section ftd-section-light ftd-portal-panel">
-      <div className="ftd-container" style={{ maxWidth: 1120 }}>
-        {/* Header Bar */}
-        <div className="ftd-row ftd-between" style={{ marginBottom: "1.25em", alignItems: "flex-end", gap: "1em" }}>
-          <div>
-            <div style={{ display: "flex", gap: "0.5em", flexWrap: "wrap", alignItems: "center" }}>
-              <span className="ftd-badge live">
-                {props.nodeOnline ? "● LIVE STREAM CONNECTED" : "OFFLINE PREVIEW"}
-              </span>
-              {props.defradbConnected && (
-                <span className="ftd-badge solana">SOURCE DEFRADB.RS ACTIVE</span>
-              )}
-              <span className="ftd-badge">100% USDC SETTLEMENT</span>
-            </div>
-            <h1 className="ftd-section-title" style={{ marginTop: "0.3em", marginBottom: "0.15em" }}>
-              Publisher Data Union Dashboard
-            </h1>
-            <p style={{ fontSize: "0.96rem", color: "var(--ftd-text-light-muted)", marginBottom: 0 }}>
-              Real-time anonymized behavioral streams, privacy firewall telemetry, and Solana USDC
-              revenue tracking.
-            </p>
-          </div>
-
-          <div className="ftd-row" style={{ gap: "0.5em" }}>
-            <button
-              type="button"
-              className="ftd-btn ftd-btn-primary ftd-btn-sm"
-              onClick={props.onStartOnboard}
-            >
-              + Connect Website
-            </button>
-            <button
-              type="button"
-              disabled={streaming || !currentDep}
-              className="ftd-btn ftd-btn-outline ftd-btn-sm"
-              onClick={handleSimulateEvent}
-            >
-              {streaming ? "Streaming..." : "⚡ Send Live Event"}
-            </button>
-            <button
-              type="button"
-              disabled={loading}
-              className="ftd-btn ftd-btn-outline ftd-btn-sm"
-              onClick={() => void fetchAnalytics()}
-            >
-              {loading ? "Refreshing..." : "Refresh"}
-            </button>
-          </div>
-        </div>
-
-        {/* Sign-in Prompt if browsing Dashboard before logging in */}
-        {!isSignedIn && (
-          <div
-            className="ftd-sub-box"
-            style={{
-              background: "#F3EEE3",
-              marginBottom: "1.25em",
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              flexWrap: "wrap",
-              gap: "0.8em",
-            }}
-          >
+      <div className="ftd-container" style={{ maxWidth: 1160 }}>
+        {/* ==================== ELEVATED MARITIME SLATE HERO BANNER ==================== */}
+        <section className="ftd-dash-hero">
+          <div className="ftd-dash-hero-top">
             <div>
-              <strong style={{ color: "var(--ftd-heading-light)" }}>
-                Sign in with Privy to tie your websites &amp; USDC payout wallets to your account
-              </strong>
-              <div style={{ fontSize: "0.84rem", color: "var(--ftd-text-light-muted)" }}>
-                One click creates both your Solana USDC and Ethereum USDC payout wallets.
+              <div style={{ display: "flex", gap: "0.5em", flexWrap: "wrap", alignItems: "center" }}>
+                <span className="ftd-dash-pill-dark live">
+                  <span className="ftd-dash-live-dot" />
+                  {props.nodeOnline ? "Live Data Stream" : "Offline Preview"}
+                </span>
+                {props.defradbConnected && (
+                  <span className="ftd-dash-pill-dark">Source defradb.rs</span>
+                )}
+                <span className="ftd-dash-pill-dark gold">
+                  {payoutRail === "solana-usdc" ? "USDC · Solana" : "USDC · Ethereum"}
+                </span>
               </div>
+              <h1 className="ftd-dash-hero-title">Publisher Data Union Dashboard</h1>
+              <p className="ftd-dash-hero-sub">
+                Live privacy-safe behavioral telemetry, cryptographic PII isolation metrics, and
+                real-time Solana Mainnet-Beta USDC settlement.
+              </p>
             </div>
-            <button type="button" className="ftd-btn ftd-btn-primary ftd-btn-sm" onClick={props.onSignIn}>
-              Sign In with Privy →
-            </button>
-          </div>
-        )}
 
-        {/* Account & Active Website Selector Strip */}
-        <div className="ftd-card-box" style={{ marginBottom: "1.25em", padding: "1em 1.25em" }}>
-          <div className="ftd-row ftd-between" style={{ gap: "1em" }}>
-            <div style={{ flex: 1, minWidth: 240 }}>
-              <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 600, color: "var(--ftd-text-light-muted)", marginBottom: "0.3em" }}>
-                ACTIVE WEBSITE STREAM
-              </label>
+            <div className="ftd-row" style={{ gap: "0.55em" }}>
+              <button
+                type="button"
+                className="ftd-btn ftd-btn-primary ftd-btn-sm"
+                onClick={props.onStartOnboard}
+              >
+                + Connect Website
+              </button>
+              <button
+                type="button"
+                disabled={streaming || !currentDep}
+                className="ftd-btn ftd-btn-dark-outline ftd-btn-sm"
+                onClick={handleSimulateEvent}
+              >
+                {streaming ? "Streaming..." : "⚡ Send Live Event"}
+              </button>
+              <button
+                type="button"
+                disabled={loading}
+                className="ftd-btn ftd-btn-dark-outline ftd-btn-sm"
+                onClick={() => void fetchAnalytics()}
+              >
+                {loading ? "Syncing..." : "↻ Refresh"}
+              </button>
+            </div>
+          </div>
+
+          <div className="ftd-dash-controls-bar">
+            <div style={{ display: "flex", alignItems: "center", gap: "0.75em", flexWrap: "wrap" }}>
+              <span style={{ fontSize: "0.74rem", fontWeight: 700, letterSpacing: "0.06em", color: "rgba(255,255,255,0.68)" }}>
+                WEBSITE STREAM:
+              </span>
               <select
-                className="ftd-input"
+                className="ftd-dash-select-dark"
                 value={currentDep?.id || ""}
                 onChange={(e) => props.setSelectedDepId(e.target.value)}
-                style={{ width: "100%", maxWidth: 420 }}
+                aria-label="Select active website stream"
               >
                 {props.deployments.map((d) => (
                   <option key={d.id} value={d.id}>
@@ -336,123 +372,269 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
               </select>
             </div>
 
-            <div style={{ display: "flex", gap: "1.2em", flexWrap: "wrap", alignItems: "center" }}>
-              {props.userEmail && (
-                <div>
-                  <div style={{ fontSize: "0.74rem", color: "var(--ftd-text-light-muted)" }}>Account</div>
-                  <strong style={{ fontSize: "0.88rem", color: "var(--ftd-heading-light)" }}>
-                    {props.userEmail}
-                  </strong>
-                </div>
-              )}
-              <div>
-                <div style={{ fontSize: "0.74rem", color: "var(--ftd-text-light-muted)" }}>Payout Rail</div>
-                <strong style={{ fontSize: "0.88rem", color: "var(--ftd-heading-light)" }}>
-                  {payoutRail === "solana-usdc" ? "USDC on Solana" : "USDC on Ethereum"}
-                </strong>
-              </div>
-              {payoutWallet && (
-                <div>
-                  <div style={{ fontSize: "0.74rem", color: "var(--ftd-text-light-muted)" }}>Payout Wallet</div>
+            <div style={{ display: "flex", gap: "0.6em", flexWrap: "wrap", alignItems: "center" }}>
+              {props.userEmail ? (
+                <span className="ftd-dash-wallet-chip">
+                  <span style={{ opacity: 0.7 }}>Privy:</span>
+                  <strong>{props.userEmail}</strong>
+                </span>
+              ) : (
+                !isSignedIn && (
                   <button
                     type="button"
-                    className="mono"
-                    onClick={() => props.copyText("USDC Payout Wallet", payoutWallet)}
-                    style={{
-                      background: "transparent",
-                      border: "none",
-                      padding: 0,
-                      color: "var(--ftd-accent)",
-                      cursor: "pointer",
-                      fontWeight: 600,
-                      fontSize: "0.84rem",
-                    }}
-                    title="Click to copy wallet address"
+                    className="ftd-btn ftd-btn-primary ftd-btn-sm"
+                    onClick={props.onSignIn}
                   >
-                    {payoutWallet.slice(0, 6)}...{payoutWallet.slice(-4)} ⧉
+                    Sign In with Privy →
                   </button>
-                </div>
+                )
+              )}
+              {payoutWallet && (
+                <button
+                  type="button"
+                  className="ftd-dash-wallet-chip mono"
+                  onClick={() => props.copyText("USDC Payout Wallet", payoutWallet)}
+                  style={{ cursor: "pointer" }}
+                  title="Copy USDC payout wallet"
+                >
+                  <span style={{ color: "#fde68a", fontWeight: 700 }}>
+                    {payoutRail === "solana-usdc" ? "SOL" : "ETH"}
+                  </span>
+                  <span>
+                    {payoutWallet.slice(0, 6)}...{payoutWallet.slice(-4)}
+                  </span>
+                  <span style={{ opacity: 0.7 }}>⧉</span>
+                </button>
               )}
             </div>
           </div>
-        </div>
+        </section>
 
-        {/* 4 Live KPI Cards */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-            gap: "1em",
-            marginBottom: "1.35em",
-          }}
-        >
-          <div className="ftd-card-box">
-            <div style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)", fontWeight: 600 }}>
-              STREAMED BEHAVIORAL EVENTS
+        {/* ==================== 4 BENTO KPI CARDS WITH SPARKLINES ==================== */}
+        <section className="ftd-kpi-grid">
+          <div
+            className="ftd-kpi-card"
+            style={{ "--kpi-accent": "#E49C30", "--kpi-bg": "rgba(228, 156, 48, 0.14)" } as React.CSSProperties}
+          >
+            <div className="ftd-kpi-header">
+              <span className="ftd-kpi-label">Behavioral Events</span>
+              <span className="ftd-kpi-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+                </svg>
+              </span>
             </div>
-            <div style={{ fontSize: "2.05rem", fontWeight: 700, color: "var(--ftd-heading-light)", margin: "0.15em 0" }}>
-              {totals.totalEvents.toLocaleString()}
-            </div>
-            <div style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)" }}>
-              {totals.uniqueSessions.toLocaleString()} unique anonymous visitor hashes
+            <div className="ftd-kpi-value">{totals.totalEvents.toLocaleString()}</div>
+            <div className="ftd-kpi-foot">
+              <span>{totals.uniqueSessions.toLocaleString()} anon visitors</span>
+              <MiniSparkline values={timeline.map((t) => t.events)} color="#E49C30" />
             </div>
           </div>
 
-          <div className="ftd-card-box">
-            <div style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)", fontWeight: 600 }}>
-              ESTIMATED ACCRUED USDC
+          <div
+            className="ftd-kpi-card"
+            style={{ "--kpi-accent": "#16A34A", "--kpi-bg": "rgba(22, 163, 74, 0.12)" } as React.CSSProperties}
+          >
+            <div className="ftd-kpi-header">
+              <span className="ftd-kpi-label">Accrued USDC</span>
+              <span className="ftd-kpi-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8" />
+                  <path d="M12 18V6" />
+                </svg>
+              </span>
             </div>
-            <div style={{ fontSize: "2.05rem", fontWeight: 700, color: "#166534", margin: "0.15em 0" }}>
-              ${totals.estimatedUsdcAccrued.toFixed(2)} <span style={{ fontSize: "0.95rem" }}>USDC</span>
+            <div className="ftd-kpi-value" style={{ color: "#15803D" }}>
+              ${totals.estimatedUsdcAccrued.toFixed(2)}
+              <span style={{ fontSize: "0.9rem", marginLeft: 4, fontWeight: 500 }}>USDC</span>
             </div>
-            <div style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)" }}>
-              95% publisher pool · settled via {payoutRail === "solana-usdc" ? "Solana" : "Ethereum"}
+            <div className="ftd-kpi-foot">
+              <span>95% pool · {payoutRail === "solana-usdc" ? "Solana" : "Ethereum"}</span>
+              <MiniSparkline values={timeline.map((t) => t.usdcEstimate)} color="#16A34A" />
             </div>
           </div>
 
-          <div className="ftd-card-box">
-            <div style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)", fontWeight: 600 }}>
-              DATA UNION SHARE WEIGHT
+          <div
+            className="ftd-kpi-card"
+            style={{ "--kpi-accent": "#124E73", "--kpi-bg": "rgba(18, 78, 115, 0.12)" } as React.CSSProperties}
+          >
+            <div className="ftd-kpi-header">
+              <span className="ftd-kpi-label">Data Union Shares</span>
+              <span className="ftd-kpi-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+                </svg>
+              </span>
             </div>
-            <div style={{ fontSize: "2.05rem", fontWeight: 700, color: "var(--ftd-heading-light)", margin: "0.15em 0" }}>
-              {totals.unionShareUnits.toLocaleString()}
-            </div>
-            <div style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)" }}>
-              O(1) u128 MultiSplitter shares · 0 dilution
+            <div className="ftd-kpi-value">{totals.unionShareUnits.toLocaleString()}</div>
+            <div className="ftd-kpi-foot">
+              <span>O(1) u128 MultiSplitter · 0 dilution</span>
+              <span className="ftd-badge live" style={{ fontSize: "0.68rem" }}>MAINNET</span>
             </div>
           </div>
 
-          <div className="ftd-card-box">
-            <div style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)", fontWeight: 600 }}>
-              PRIVACY FIREWALL STATUS
+          <div
+            className="ftd-kpi-card"
+            style={{ "--kpi-accent": "#0EA5E9", "--kpi-bg": "rgba(14, 165, 233, 0.12)" } as React.CSSProperties}
+          >
+            <div className="ftd-kpi-header">
+              <span className="ftd-kpi-label">Privacy Firewall</span>
+              <span className="ftd-kpi-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  <polyline points="9 12 11 14 15 10" />
+                </svg>
+              </span>
             </div>
-            <div style={{ fontSize: "2.05rem", fontWeight: 700, color: "#166534", margin: "0.15em 0" }}>
-              0 PII Exposed
-            </div>
-            <div style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)" }}>
-              {totals.piiVaultEncryptedCount} local AES-256-GCM vaults · {totals.merkleLeaves} Merkle leaves
+            <div className="ftd-kpi-value" style={{ color: "#15803D" }}>0 PII Leaked</div>
+            <div className="ftd-kpi-foot">
+              <span>{totals.piiVaultEncryptedCount} AES-256 vaults · {totals.merkleLeaves} Merkle leaves</span>
             </div>
           </div>
-        </div>
+        </section>
 
-        {/* ==================== ROW 1: INTERACTIVE SVG DATA VISUALIZATIONS ==================== */}
-        <div className="ftd-grid-2" style={{ gap: "1.25em", marginBottom: "1.35em" }}>
-          {/* Chart 1: 24h Live Stream Volume & Accrued USDC Area Chart */}
-          <div className="ftd-card-box">
-            <div className="ftd-row ftd-between" style={{ marginBottom: "0.8em" }}>
+        {/* ==================== ANIMATED LIVE DATA PIPELINE GRAPHIC ==================== */}
+        <section className="ftd-viz-card-dark" style={{ marginBottom: "1.35em" }}>
+          <div className="ftd-row ftd-between" style={{ marginBottom: "0.85em" }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: "1.08rem", color: "#ffffff" }}>
+                Live Privacy-Preserving Data Pipeline
+              </h3>
+              <div style={{ fontSize: "0.8rem", color: "rgba(255,255,255,0.7)" }}>
+                Real-time cryptographic path from your website tag to Solana Mainnet-Beta USDC settlement
+              </div>
+            </div>
+            <span className="ftd-dash-pill-dark live">
+              <span className="ftd-dash-live-dot" />
+              Zero Raw PII Transmitted
+            </span>
+          </div>
+
+          <svg
+            viewBox="0 0 1040 128"
+            role="img"
+            aria-label="Animated live FTDP data pipeline showing Website Snippet to Privacy Firewall to Source defradb.rs to Solana USDC MultiSplitter to Publisher Wallet"
+            style={{ width: "100%", height: "auto", display: "block" }}
+          >
+            <defs>
+              <linearGradient id="pipeGold" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stopColor="#E49C30" />
+                <stop offset="100%" stopColor="#4ADE80" />
+              </linearGradient>
+            </defs>
+
+            {/* Animated flowing connector streams */}
+            {[188, 398, 608, 818].map((x) => (
+              <g key={x}>
+                <line x1={x} y1="64" x2={x + 34} y2="64" stroke="rgba(255,255,255,0.18)" strokeWidth="3" />
+                <line
+                  x1={x}
+                  y1="64"
+                  x2={x + 34}
+                  y2="64"
+                  stroke="url(#pipeGold)"
+                  strokeWidth="3"
+                  className="ftd-stream-flow-line"
+                />
+                <polygon points={`${x + 34},59 ${x + 42},64 ${x + 34},69`} fill="#4ADE80" />
+              </g>
+            ))}
+
+            {[
+              {
+                x: 8,
+                badge: "1 · WEBSITE TAG",
+                title: currentDep?.name.slice(0, 18) || "Your Website",
+                metric: `${totals.totalEvents} events captured`,
+                accent: "#92BAD3",
+              },
+              {
+                x: 218,
+                badge: "2 · BROWSER SHIELD",
+                title: "Privacy Firewall",
+                metric: "0 passwords/PII sent",
+                accent: "#4ADE80",
+              },
+              {
+                x: 428,
+                badge: "3 · DEFRADB.RS",
+                title: "Split Storage",
+                metric: `${totals.piiVaultEncryptedCount} local vaults · ${totals.merkleLeaves} proofs`,
+                accent: "#38BDF8",
+              },
+              {
+                x: 638,
+                badge: "4 · SOLANA MAINNET",
+                title: "USDC MultiSplitter",
+                metric: `${primaryUnion.programId.slice(0, 6)}...${primaryUnion.programId.slice(-4)} · 95/5`,
+                accent: "#E49C30",
+              },
+              {
+                x: 848,
+                badge: payoutRail === "solana-usdc" ? "5 · SOLANA USDC" : "5 · ETHEREUM USDC",
+                title: "Publisher Payout",
+                metric: `$${totals.estimatedUsdcAccrued.toFixed(2)} USDC est.`,
+                accent: "#4ADE80",
+              },
+            ].map((node) => (
+              <g key={node.badge}>
+                <rect
+                  x={node.x}
+                  y="14"
+                  width="180"
+                  height="100"
+                  rx="10"
+                  fill="rgba(15, 29, 40, 0.58)"
+                  stroke={node.accent}
+                  strokeOpacity="0.55"
+                  strokeWidth="1.5"
+                />
+                <rect x={node.x + 12} y="24" width="6" height="6" rx="3" fill={node.accent} />
+                <text
+                  x={node.x + 24}
+                  y="31"
+                  fill={node.accent}
+                  fontSize="9.5"
+                  fontWeight="700"
+                  letterSpacing="0.06em"
+                >
+                  {node.badge}
+                </text>
+                <text
+                  x={node.x + 12}
+                  y="62"
+                  fill="#FFFFFF"
+                  fontFamily="MuseoModerno, sans-serif"
+                  fontSize="14.5"
+                  fontWeight="500"
+                >
+                  {node.title}
+                </text>
+                <text x={node.x + 12} y="92" fill="rgba(255,255,255,0.78)" fontSize="11.5">
+                  {node.metric}
+                </text>
+              </g>
+            ))}
+          </svg>
+        </section>
+
+        {/* ==================== MAIN CHARTS ROW: SMOOTH SPLINE + INTERACTIVE DONUT ==================== */}
+        <section className="ftd-grid-2" style={{ gap: "1.25em", marginBottom: "1.35em", gridTemplateColumns: "minmax(0, 1.35fr) minmax(0, 1fr)" }}>
+          {/* Chart 1: Smooth Cubic Bezier Spline + Histogram Chart */}
+          <div className="ftd-viz-card">
+            <div className="ftd-row ftd-between" style={{ marginBottom: "0.9em" }}>
               <div>
-                <h3 style={{ margin: 0, fontSize: "1.12rem", color: "var(--ftd-heading-light)" }}>
-                  Live Data Stream Activity (Last 24h)
-                </h3>
-                <div style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)" }}>
-                  Hover any interval to inspect exact event volume &amp; estimated USDC
+                <h3 className="ftd-viz-title">24-Hour Stream Velocity &amp; USDC Accrual</h3>
+                <div className="ftd-viz-sub">
+                  Smooth spline momentum overlaid on 3-hour histogram buckets
                 </div>
               </div>
               <div className="ftd-pill-tabs" style={{ margin: 0 }}>
                 <button
                   type="button"
                   className={`ftd-pill-tab ${chartMetric === "events" ? "active" : ""}`}
-                  style={{ padding: "0.25em 0.7em", fontSize: "0.78rem" }}
+                  style={{ padding: "0.28em 0.78em", fontSize: "0.78rem" }}
                   onClick={() => setChartMetric("events")}
                 >
                   Events
@@ -460,10 +642,10 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                 <button
                   type="button"
                   className={`ftd-pill-tab ${chartMetric === "usdc" ? "active" : ""}`}
-                  style={{ padding: "0.25em 0.7em", fontSize: "0.78rem" }}
+                  style={{ padding: "0.28em 0.78em", fontSize: "0.78rem" }}
                   onClick={() => setChartMetric("usdc")}
                 >
-                  USDC
+                  USDC ($)
                 </button>
               </div>
             </div>
@@ -471,44 +653,87 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
             <svg
               viewBox={`0 0 ${svgW} ${svgH}`}
               role="img"
-              aria-label="Live behavioral event volume and USDC accrual chart over 24 hours"
+              aria-label="Smooth spline and bar chart of 24 hour behavioral events and USDC revenue"
               style={{ width: "100%", height: "auto", display: "block" }}
             >
               <defs>
-                <linearGradient id="ftdAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={chartMetric === "events" ? "#E49C30" : "#16A34A"} stopOpacity="0.38" />
-                  <stop offset="100%" stopColor={chartMetric === "events" ? "#E49C30" : "#16A34A"} stopOpacity="0.02" />
+                <linearGradient id="ftdSplineArea" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={strokeColor} stopOpacity="0.34" />
+                  <stop offset="100%" stopColor={strokeColor} stopOpacity="0.01" />
+                </linearGradient>
+                <linearGradient id="ftdBarGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={strokeColor} stopOpacity="0.22" />
+                  <stop offset="100%" stopColor={strokeColor} stopOpacity="0.04" />
                 </linearGradient>
               </defs>
 
-              {/* Horizontal grid lines */}
+              {/* Horizontal gridlines */}
               {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
-                const y = padT + plotH - frac * plotH;
+                const y = baselineY - frac * plotH;
                 const tickVal = maxVal * frac;
                 return (
                   <g key={frac}>
-                    <line x1={padL} y1={y} x2={svgW - padR} y2={y} stroke="#E8E2D6" strokeDasharray="3 3" />
-                    <text x={padL - 8} y={y + 4} textAnchor="end" fontSize="10" fill="#64748B">
+                    <line
+                      x1={padL}
+                      y1={y}
+                      x2={svgW - padR}
+                      y2={y}
+                      stroke="#EAE4D8"
+                      strokeDasharray={frac === 0 ? undefined : "4 4"}
+                    />
+                    <text x={padL - 10} y={y + 4} textAnchor="end" fontSize="10.5" fill="#64748B">
                       {chartMetric === "events" ? Math.round(tickVal) : `$${tickVal.toFixed(2)}`}
                     </text>
                   </g>
                 );
               })}
 
-              {/* Area fill + stroke */}
-              {areaPath && <path d={areaPath} fill="url(#ftdAreaGrad)" />}
-              {linePath && (
+              {/* Soft histogram bars behind spline */}
+              {points.map((p, idx) => {
+                const barH = Math.max(0, baselineY - p.y);
+                const isHover = hoveredIdx === idx;
+                return (
+                  <rect
+                    key={`bar-${p.label}`}
+                    x={p.x - 14}
+                    y={p.y}
+                    width="28"
+                    height={barH}
+                    rx="5"
+                    fill={isHover ? strokeColor : "url(#ftdBarGrad)"}
+                    fillOpacity={isHover ? 0.25 : 1}
+                  />
+                );
+              })}
+
+              {/* Smooth gradient area + glowing cubic spline */}
+              {splineArea && <path d={splineArea} fill="url(#ftdSplineArea)" />}
+              {splineLine && (
                 <path
-                  d={linePath}
+                  d={splineLine}
                   fill="none"
-                  stroke={chartMetric === "events" ? "#E49C30" : "#16A34A"}
-                  strokeWidth="2.8"
+                  stroke={strokeColor}
+                  strokeWidth="3.2"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
               )}
 
-              {/* Interactive points & X labels */}
+              {/* Hover crosshair line */}
+              {activeHoverPoint && (
+                <line
+                  x1={activeHoverPoint.x}
+                  y1={padT}
+                  x2={activeHoverPoint.x}
+                  y2={baselineY}
+                  stroke="#2B4150"
+                  strokeWidth="1.2"
+                  strokeDasharray="3 3"
+                  opacity="0.55"
+                />
+              )}
+
+              {/* Interactive nodes & axis labels */}
               {points.map((p, idx) => {
                 const active = hoveredIdx === idx;
                 return (
@@ -518,122 +743,133 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                     onMouseLeave={() => setHoveredIdx(null)}
                     style={{ cursor: "pointer" }}
                   >
-                    <rect
-                      x={p.x - 24}
-                      y={padT}
-                      width={48}
-                      height={plotH}
-                      fill="transparent"
-                    />
+                    <rect x={p.x - 32} y={padT} width="64" height={plotH + 22} fill="transparent" />
+                    {active && (
+                      <circle cx={p.x} cy={p.y} r="11" fill={strokeColor} fillOpacity="0.22" />
+                    )}
                     <circle
                       cx={p.x}
                       cy={p.y}
-                      r={active ? 6 : 4}
-                      fill={active ? "#2B4150" : chartMetric === "events" ? "#E49C30" : "#16A34A"}
+                      r={active ? 5.5 : 4}
+                      fill={active ? "#1B3446" : strokeColor}
                       stroke="#FFFFFF"
-                      strokeWidth="2"
+                      strokeWidth="2.2"
                     />
-                    <text x={p.x} y={svgH - 8} textAnchor="middle" fontSize="10.5" fill="#475569">
+                    <text
+                      x={p.x}
+                      y={svgH - 10}
+                      textAnchor="middle"
+                      fontSize="11"
+                      fontWeight={active ? "700" : "500"}
+                      fill={active ? "#124E73" : "#64748B"}
+                    >
                       {p.label}
                     </text>
                   </g>
                 );
               })}
-            </svg>
 
-            <div
-              style={{
-                marginTop: "0.6em",
-                padding: "0.5em 0.75em",
-                borderRadius: 5,
-                background: "#F8F5EE",
-                fontSize: "0.82rem",
-                display: "flex",
-                justifyContent: "space-between",
-                color: "var(--ftd-heading-light)",
-              }}
-            >
-              {hoveredIdx !== null && points[hoveredIdx] ? (
-                <>
-                  <span>
-                    Interval <strong>{points[hoveredIdx].label}</strong>
-                  </span>
-                  <span>
-                    <strong>{points[hoveredIdx].events}</strong> events ·{" "}
-                    <strong style={{ color: "#166534" }}>${points[hoveredIdx].usdc.toFixed(3)} USDC</strong>
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span>Click &ldquo;⚡ Send Live Event&rdquo; above to watch this chart update live</span>
-                  <strong style={{ color: "#166534" }}>Total: {totals.totalEvents} events</strong>
-                </>
-              )}
-            </div>
+              {/* Floating dark glass SVG tooltip */}
+              {activeHoverPoint && (() => {
+                const tipW = 154;
+                const tipH = 44;
+                const tipX = Math.min(
+                  svgW - padR - tipW,
+                  Math.max(padL, activeHoverPoint.x - tipW / 2)
+                );
+                const tipY = Math.max(4, activeHoverPoint.y - tipH - 14);
+                return (
+                  <g pointerEvents="none">
+                    <rect
+                      x={tipX}
+                      y={tipY}
+                      width={tipW}
+                      height={tipH}
+                      rx="7"
+                      fill="#1B3446"
+                      stroke="rgba(255,255,255,0.22)"
+                    />
+                    <text x={tipX + 10} y={tipY + 17} fill="#92BAD3" fontSize="10" fontWeight="700">
+                      WINDOW {activeHoverPoint.label.toUpperCase()}
+                    </text>
+                    <text x={tipX + 10} y={tipY + 34} fill="#FFFFFF" fontSize="11.5" fontWeight="600">
+                      {activeHoverPoint.events} events · ${activeHoverPoint.usdc.toFixed(3)} USDC
+                    </text>
+                  </g>
+                );
+              })()}
+            </svg>
           </div>
 
-          {/* Chart 2: Behavioral Signal Mix Donut Chart & Privacy Firewall Bar */}
-          <div className="ftd-card-box">
-            <h3 style={{ margin: "0 0 0.2em", fontSize: "1.12rem", color: "var(--ftd-heading-light)" }}>
-              Behavioral Signal Mix &amp; Privacy Firewall
-            </h3>
-            <div style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)", marginBottom: "0.9em" }}>
-              Breakdown of anonymized behavioral categories streamed to your Data Union
+          {/* Chart 2: Interactive Signal Mix Rounded Donut + Behavioral Cohorts */}
+          <div className="ftd-viz-card">
+            <h3 className="ftd-viz-title">Signal Mix &amp; Ad Cohorts</h3>
+            <div className="ftd-viz-sub" style={{ marginBottom: "0.9em" }}>
+              Hover any slice to inspect anonymized signal distribution
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: "1.25em", flexWrap: "wrap", marginBottom: "1.1em" }}>
-              <svg width="144" height="144" viewBox="0 0 144 144" role="img" aria-label="Behavioral signal category donut chart">
-                <circle cx="72" cy="72" r={donutRadius} fill="none" stroke="#EFEAE0" strokeWidth="18" />
-                {donutSegments.map((seg) => (
-                  <circle
-                    key={seg.event}
-                    cx="72"
-                    cy="72"
-                    r={donutRadius}
-                    fill="none"
-                    stroke={seg.color}
-                    strokeWidth="18"
-                    strokeDasharray={seg.dashArray}
-                    strokeDashoffset={seg.dashOffset}
-                    transform="rotate(-90 72 72)"
-                  />
-                ))}
-                <text x="72" y="68" textAnchor="middle" fontSize="20" fontWeight="700" fill="#124E73">
-                  {totals.totalEvents}
+            <div style={{ display: "flex", alignItems: "center", gap: "1.1em", flexWrap: "wrap", marginBottom: "1em" }}>
+              <svg width="156" height="156" viewBox="0 0 156 156" role="img" aria-label="Interactive donut chart of anonymized behavioral event types" style={{ flexShrink: 0 }}>
+                <circle cx="78" cy="78" r={donutRadius} fill="none" stroke="#F1ECE1" strokeWidth="18" />
+                {donutSegments.map((seg) => {
+                  const isFocused = !hoveredSlice || hoveredSlice === seg.event;
+                  return (
+                    <circle
+                      key={seg.event}
+                      cx="78"
+                      cy="78"
+                      r={donutRadius}
+                      fill="none"
+                      stroke={seg.color}
+                      strokeWidth={hoveredSlice === seg.event ? 21 : 18}
+                      strokeLinecap="round"
+                      strokeDasharray={seg.dashArray}
+                      strokeDashoffset={seg.dashOffset}
+                      transform="rotate(-90 78 78)"
+                      opacity={isFocused ? 1 : 0.3}
+                      style={{ cursor: "pointer", transition: "opacity 160ms ease, stroke-width 160ms ease" }}
+                      onMouseEnter={() => setHoveredSlice(seg.event)}
+                      onMouseLeave={() => setHoveredSlice(null)}
+                    />
+                  );
+                })}
+                <text x="78" y="72" textAnchor="middle" fontFamily="MuseoModerno, sans-serif" fontSize="22" fontWeight="600" fill="#124E73">
+                  {activeSlice ? `${activeSlice.pct}%` : totals.totalEvents}
                 </text>
-                <text x="72" y="85" textAnchor="middle" fontSize="10" fill="#64748B">
-                  ANON EVENTS
+                <text x="78" y="90" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#64748B">
+                  {activeSlice ? activeSlice.event.slice(0, 14).toUpperCase() : "ANON SIGNALS"}
                 </text>
               </svg>
 
-              <div style={{ flex: 1, minWidth: 180 }}>
+              <div style={{ flex: 1, minWidth: 155 }}>
                 {donutSegments.length === 0 ? (
-                  <div style={{ fontSize: "0.86rem", color: "var(--ftd-text-light-muted)" }}>
-                    No events streamed yet for this website. Click <strong>⚡ Send Live Event</strong>{" "}
-                    above or install your snippet to populate live category telemetry.
+                  <div style={{ fontSize: "0.84rem", color: "var(--ftd-text-light-muted)" }}>
+                    Click <strong>⚡ Send Live Event</strong> in the banner above to populate live
+                    signal categories.
                   </div>
                 ) : (
                   donutSegments.map((seg) => (
-                    <div key={seg.event} style={{ marginBottom: "0.5em" }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.82rem", marginBottom: "0.18em" }}>
+                    <div
+                      key={seg.event}
+                      onMouseEnter={() => setHoveredSlice(seg.event)}
+                      onMouseLeave={() => setHoveredSlice(null)}
+                      style={{
+                        marginBottom: "0.48em",
+                        padding: "0.22em 0.4em",
+                        borderRadius: 6,
+                        background: hoveredSlice === seg.event ? "#FAF7F0" : "transparent",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.8rem", marginBottom: "0.18em" }}>
                         <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-                          <span
-                            style={{
-                              width: 10,
-                              height: 10,
-                              borderRadius: "50%",
-                              background: seg.color,
-                              display: "inline-block",
-                            }}
-                          />
-                          <code style={{ fontSize: "0.8rem" }}>{seg.event}</code>
+                          <span style={{ width: 9, height: 9, borderRadius: "50%", background: seg.color }} />
+                          <code>{seg.event}</code>
                         </span>
-                        <strong>
-                          {seg.count} ({seg.pct}%)
-                        </strong>
+                        <strong>{seg.pct}%</strong>
                       </div>
-                      <div style={{ height: 6, background: "#EFEAE0", borderRadius: 4, overflow: "hidden" }}>
-                        <div style={{ width: `${seg.pct}%`, height: "100%", background: seg.color }} />
+                      <div style={{ height: 5, background: "#F1ECE1", borderRadius: 4, overflow: "hidden" }}>
+                        <div style={{ width: `${seg.pct}%`, height: "100%", background: seg.color, borderRadius: 4 }} />
                       </div>
                     </div>
                   ))
@@ -641,48 +877,90 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
               </div>
             </div>
 
-            {/* Privacy Firewall Isolation Meter */}
-            <div className="ftd-sub-box" style={{ background: "#F0FDF4", borderColor: "#86EFAC", padding: "0.75em 0.9em" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.82rem", marginBottom: "0.35em" }}>
-                <strong style={{ color: "#166534" }}>Privacy Isolation Ratio</strong>
-                <strong style={{ color: "#166534" }}>100% Anonymized · 0% Raw PII</strong>
+            {/* Top Behavioral Cohorts Pill Bars */}
+            {topics.length > 0 && (
+              <div style={{ borderTop: "1px solid #EFEAE0", paddingTop: "0.8em" }}>
+                <div style={{ fontSize: "0.74rem", fontWeight: 700, letterSpacing: "0.05em", color: "var(--ftd-text-light-muted)", marginBottom: "0.45em" }}>
+                  TOP PANORAMA PROTOCOL AD COHORTS
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.45em" }}>
+                  {topics.map((tp, idx) => (
+                    <span
+                      key={tp.topic}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "6px",
+                        padding: "4px 10px",
+                        borderRadius: 999,
+                        fontSize: "0.78rem",
+                        background: "#F8F5EE",
+                        border: "1px solid #E5DEC9",
+                        color: "var(--ftd-heading-light)",
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: 7,
+                          height: 7,
+                          borderRadius: "50%",
+                          background: CHART_COLORS[idx % CHART_COLORS.length],
+                        }}
+                      />
+                      <strong>{tp.topic}</strong>
+                      <span style={{ opacity: 0.7 }}>
+                        ({Math.round((tp.count / maxTopicCount) * 100)}% rel)
+                      </span>
+                    </span>
+                  ))}
+                </div>
               </div>
-              <div style={{ height: 8, background: "#DCFCE7", borderRadius: 5, overflow: "hidden" }}>
-                <div style={{ width: "100%", height: "100%", background: "#16A34A" }} />
-              </div>
-              <div className="mono" style={{ fontSize: "0.72rem", color: "#166534", marginTop: "0.4em", wordBreak: "break-all" }}>
-                Merkle Consent Root: {totals.merkleRoot}
-              </div>
-            </div>
+            )}
           </div>
-        </div>
+        </section>
 
-        {/* ==================== ROW 2: DATA UNION SETTLEMENT + LIVE STREAM LOG ==================== */}
-        <div className="ftd-grid-2" style={{ gap: "1.25em" }}>
-          {/* Live Solana Mainnet-Beta Data Union Card */}
-          <div className="ftd-card-box">
+        {/* ==================== BOTTOM ROW: DATA UNION SETTLEMENT + LIVE STREAM FEED ==================== */}
+        <section className="ftd-grid-2" style={{ gap: "1.25em" }}>
+          {/* Data Union Settlement & 95/5 Revenue Split Card */}
+          <div className="ftd-viz-card">
             <div className="ftd-row ftd-between" style={{ marginBottom: "0.5em" }}>
-              <span className="ftd-badge solana">SOLANA MAINNET-BETA · USDC DATA UNION</span>
+              <span className="ftd-badge solana">SOLANA MAINNET-BETA · USDC UNION</span>
               <a
                 href={`https://solscan.io/account/${primaryUnion.programId}`}
                 target="_blank"
                 rel="noreferrer"
-                style={{ fontSize: "0.82rem", color: "var(--ftd-accent)", fontWeight: 600 }}
+                style={{ fontSize: "0.82rem", color: "var(--ftd-accent)", fontWeight: 700 }}
               >
-                Inspect on Solscan →
+                Verify on Solscan ↗
               </a>
             </div>
-            <h3 style={{ margin: "0 0 0.45em", fontSize: "1.12rem", color: "var(--ftd-heading-light)" }}>
+            <h3 className="ftd-viz-title" style={{ marginBottom: "0.65em" }}>
               {primaryUnion.name}
             </h3>
-            <div className="ftd-sub-box mono" style={{ fontSize: "0.78rem", background: "#FFFFFF", marginBottom: "0.85em", wordBreak: "break-all" }}>
-              <div>
-                <strong>Mainnet USDC Program:</strong> {primaryUnion.programId}
+
+            {/* 95% / 5% Transparent Economics Bar */}
+            <div style={{ marginBottom: "0.95em" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.78rem", fontWeight: 600, marginBottom: "0.3em" }}>
+                <span style={{ color: "#15803D" }}>95% Participating Websites (USDC)</span>
+                <span style={{ color: "var(--ftd-text-light-muted)" }}>5% FTDF Public Goods</span>
               </div>
-              <div style={{ marginTop: "0.3em" }}>
+              <div style={{ display: "flex", height: 10, borderRadius: 999, overflow: "hidden", gap: 2 }}>
+                <div style={{ width: "95%", background: "linear-gradient(90deg, #16A34A, #22C55E)" }} />
+                <div style={{ width: "5%", background: "#E49C30" }} />
+              </div>
+            </div>
+
+            <div className="ftd-sub-box mono" style={{ fontSize: "0.76rem", background: "#FAF7F0", marginBottom: "0.9em", wordBreak: "break-all" }}>
+              <div>
+                <strong>Mainnet Program:</strong> {primaryUnion.programId}
+              </div>
+              <div style={{ marginTop: "0.28em" }}>
                 <strong>Solana USDC Mint:</strong> {primaryUnion.payoutMint}
               </div>
-              <div style={{ marginTop: "0.3em" }}>
+              <div style={{ marginTop: "0.28em" }}>
+                <strong>Consent Merkle Root:</strong> {totals.merkleRoot}
+              </div>
+              <div style={{ marginTop: "0.28em" }}>
                 <strong>Verified Domains:</strong>{" "}
                 {analytics?.domains?.length
                   ? analytics.domains.map((d) => `${d.domain}${d.verified ? " ✓" : " (pending)"}`).join(", ")
@@ -703,66 +981,104 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                 className="ftd-btn ftd-btn-outline ftd-btn-sm"
                 onClick={props.onStartOnboard}
               >
-                View Snippet / DNS Setup
+                Manage DNS &amp; Snippet
               </button>
             </div>
 
             {props.meterResult && (
-              <pre className="ftd-code" style={{ marginTop: "0.85em", maxHeight: 160, fontSize: "0.75rem" }}>
+              <pre className="ftd-code" style={{ marginTop: "0.85em", maxHeight: 165, fontSize: "0.74rem" }}>
                 {JSON.stringify(props.meterResult, null, 2)}
               </pre>
             )}
           </div>
 
-          {/* Live Anonymized Event Stream Feed */}
-          <div className="ftd-card-box">
-            <div className="ftd-row ftd-between" style={{ marginBottom: "0.6em" }}>
+          {/* Live Anonymized Stream Feed */}
+          <div className="ftd-viz-card">
+            <div className="ftd-row ftd-between" style={{ marginBottom: "0.75em" }}>
               <div>
-                <h3 style={{ margin: 0, fontSize: "1.12rem", color: "var(--ftd-heading-light)" }}>
-                  Live Anonymized Stream Feed
-                </h3>
-                <div style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)" }}>
-                  Most recent behavioral packets received by <code>ftdp-node</code> + <code>defradb.rs</code>
+                <h3 className="ftd-viz-title">Live Anonymized Stream Feed</h3>
+                <div className="ftd-viz-sub">
+                  Latest behavioral packets committed to <code>ftdp-node</code> + <code>defradb.rs</code>
                 </div>
               </div>
-              <span className="ftd-badge live">ZERO PII</span>
+              <span className="ftd-badge live">● LIVE</span>
             </div>
 
             {!analytics?.recentEvents?.length ? (
-              <div className="ftd-sub-box" style={{ background: "#F8F5EE", fontSize: "0.88rem", color: "var(--ftd-text-light-muted)" }}>
-                Waiting for your first behavioral signal. Click <strong>⚡ Send Live Event</strong>{" "}
-                at the top right to see events arrive in real time!
+              <div
+                className="ftd-sub-box"
+                style={{
+                  background: "#FAF7F0",
+                  textAlign: "center",
+                  padding: "1.6em 1em",
+                  fontSize: "0.88rem",
+                  color: "var(--ftd-text-light-muted)",
+                }}
+              >
+                <div style={{ marginBottom: "0.7em" }}>
+                  No behavioral signals recorded for this site yet.
+                </div>
+                <button
+                  type="button"
+                  disabled={streaming}
+                  className="ftd-btn ftd-btn-primary ftd-btn-sm"
+                  onClick={handleSimulateEvent}
+                >
+                  ⚡ Send First Live Event Now
+                </button>
               </div>
             ) : (
-              <div style={{ maxHeight: 280, overflowY: "auto" }}>
-                <table className="ftd-table" style={{ marginBottom: 0, fontSize: "0.82rem" }}>
-                  <thead>
-                    <tr>
-                      <th>Event</th>
-                      <th>Topic Cohort</th>
-                      <th>Consent</th>
-                      <th>Privacy</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {analytics.recentEvents.map((ev) => (
-                      <tr key={ev.recordId}>
-                        <td>
-                          <code style={{ color: "var(--ftd-heading-light)", fontWeight: 600 }}>{ev.event}</code>
-                        </td>
-                        <td>{ev.topic}</td>
-                        <td className="mono">flags={ev.flags}</td>
-                        <td>
-                          <span style={{ color: "#166534", fontWeight: 600 }}>PII Locked ✓</span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div style={{ maxHeight: 300, overflowY: "auto", display: "flex", flexDirection: "column", gap: "0.25em" }}>
+                {analytics.recentEvents.map((ev) => {
+                  const dotColor = eventColorMap.get(ev.event) || "#E49C30";
+                  return (
+                    <div key={ev.recordId} className="ftd-event-row">
+                      <span
+                        style={{
+                          width: 10,
+                          height: 10,
+                          borderRadius: "50%",
+                          background: dotColor,
+                          boxShadow: `0 0 0 3px ${dotColor}26`,
+                        }}
+                      />
+                      <div>
+                        <div style={{ display: "flex", alignItems: "center", gap: "0.5em", flexWrap: "wrap" }}>
+                          <code style={{ fontWeight: 700, fontSize: "0.82rem", color: "var(--ftd-heading-light)" }}>
+                            {ev.event}
+                          </code>
+                          <span style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)" }}>
+                            {ev.topic}
+                          </span>
+                        </div>
+                        <div className="mono" style={{ fontSize: "0.7rem", color: "var(--ftd-text-light-muted)" }}>
+                          consent_flags={ev.flags} · {ev.source}
+                        </div>
+                      </div>
+                      <span style={{ fontSize: "0.74rem", color: "var(--ftd-text-light-muted)" }}>
+                        {formatRelativeTime(ev.timestamp)}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: "0.72rem",
+                          fontWeight: 700,
+                          color: "#15803D",
+                          background: "#F0FDF4",
+                          border: "1px solid #BBF7D0",
+                          padding: "2px 8px",
+                          borderRadius: 999,
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        PII Locked ✓
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
-        </div>
+        </section>
       </div>
     </main>
   );
