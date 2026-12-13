@@ -420,6 +420,8 @@ export default function App() {
   const [evmWallet, setEvmWallet] = useState("");
   const [solanaJwt, setSolanaJwt] = useState("");
   const [deployments, setDeployments] = useState<Deployment[]>(DEMO_DEPLOYMENTS);
+  const [mySiteIds, setMySiteIds] = useState<string[]>([]);
+  const [wizardSessionKey, setWizardSessionKey] = useState(0);
   const [unions, setUnions] = useState<DataUnion[]>(DEMO_UNIONS);
 
   // Developer Hub & Website Onboarding state
@@ -455,6 +457,7 @@ export default function App() {
   }
 
   function openOnboard() {
+    setWizardSessionKey((k) => k + 1);
     setView("onboard");
     setLearnMenuOpen(false);
     setMobileMenuOpen(false);
@@ -556,6 +559,32 @@ export default function App() {
   useEffect(() => {
     refreshFromNode();
   }, [nodeUrl]);
+
+  // Restore all websites tied to the logged-in Privy email / Solana wallet / Ethereum wallet
+  useEffect(() => {
+    if (!nodeOnline) return;
+    const ownerKeys = [privyAuth.email, solanaWallet, evmWallet]
+      .map((s) => (s || "").trim())
+      .filter(Boolean);
+    if (ownerKeys.length === 0) return;
+
+    const clean = nodeUrl.replace(/\/+$/, "");
+    fetch(`${clean}/api/v1/deployments?owners=${encodeURIComponent(ownerKeys.join(","))}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((payload) => {
+        if (payload && Array.isArray(payload.data) && payload.data.length > 0) {
+          const owned = payload.data as Deployment[];
+          setDeployments((prev) => {
+            const byId = new Map<string, Deployment>();
+            for (const d of owned) byId.set(d.id, d);
+            for (const d of prev) if (!byId.has(d.id)) byId.set(d.id, d);
+            return Array.from(byId.values());
+          });
+          setMySiteIds((prev) => Array.from(new Set([...owned.map((d) => d.id), ...prev])));
+        }
+      })
+      .catch(() => {});
+  }, [nodeOnline, nodeUrl, privyAuth.email, solanaWallet, evmWallet]);
 
   // Sync Privy embedded Solana & Ethereum USDC wallets + verify Privy JWT against ftdp-node
   useEffect(() => {
@@ -782,6 +811,7 @@ export default function App() {
       const rec = domPayload.data as DomainRecord;
 
       setDeployments((prev) => [created, ...prev.filter((d) => d.id !== created.id)]);
+      setMySiteIds((prev) => [created.id, ...prev.filter((id) => id !== created.id)]);
       setSelectedDepId(created.id);
       setDomains([rec]);
       setActiveDomain(rec);
@@ -1069,6 +1099,21 @@ export default function App() {
       document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth" });
     }
   }
+
+  const ownerLookup = new Set(
+    [privyAuth.email, solanaWallet, evmWallet]
+      .map((s) => (s || "").trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const myDeployments = deployments.filter((d) => {
+    if (mySiteIds.includes(d.id)) return true;
+    if (ownerLookup.size === 0) return false;
+    return (
+      ownerLookup.has((d.ownerEmail || "").toLowerCase()) ||
+      ownerLookup.has((d.adminAddress || "").toLowerCase()) ||
+      ownerLookup.has((d.payoutWallet || "").toLowerCase())
+    );
+  });
 
   return (
     <>
@@ -1678,12 +1723,14 @@ export default function App() {
       {view === "onboard" && (
         <div onClick={() => learnMenuOpen && setLearnMenuOpen(false)}>
           <OnboardWizard
+            key={wizardSessionKey}
             nodeUrl={nodeUrl}
             solanaWallet={solanaWallet}
             evmWallet={evmWallet}
             userEmail={privyAuth.email}
             authenticated={privyAuth.authenticated}
             privyEnabled={privyAuth.privyEnabled}
+            connectedSiteCount={myDeployments.length}
             onSignIn={handlePrimarySignIn}
             onConnectWallet={connectSolanaWallet}
             onConnectEvmWallet={connectEvmWallet}
@@ -1711,6 +1758,7 @@ export default function App() {
             solanaWallet={solanaWallet}
             evmWallet={evmWallet}
             deployments={deployments}
+            myDeployments={myDeployments}
             selectedDepId={selectedDepId}
             setSelectedDepId={setSelectedDepId}
             unions={unions}

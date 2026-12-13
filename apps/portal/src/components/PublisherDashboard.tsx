@@ -58,6 +58,7 @@ interface PublisherDashboardProps {
   solanaWallet: string;
   evmWallet: string;
   deployments: Deployment[];
+  myDeployments: Deployment[];
   selectedDepId: string;
   setSelectedDepId: (id: string) => void;
   unions: DataUnion[];
@@ -150,13 +151,24 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [hoveredSlice, setHoveredSlice] = useState<string | null>(null);
   const [sampleCursor, setSampleCursor] = useState(0);
+  const [siteScope, setSiteScope] = useState<"mine" | "all">(
+    props.myDeployments.length > 0 ? "mine" : "all"
+  );
 
   const isSignedIn = Boolean(props.authenticated || props.solanaWallet || props.evmWallet);
   const cleanNodeUrl = props.nodeUrl.replace(/\/+$/, "");
 
+  const visibleDeployments =
+    siteScope === "mine" && props.myDeployments.length > 0
+      ? props.myDeployments
+      : props.deployments;
+
   const currentDep = useMemo(
-    () => props.deployments.find((d) => d.id === props.selectedDepId) || props.deployments[0],
-    [props.deployments, props.selectedDepId]
+    () =>
+      props.deployments.find((d) => d.id === props.selectedDepId) ||
+      visibleDeployments[0] ||
+      props.deployments[0],
+    [props.deployments, visibleDeployments, props.selectedDepId]
   );
 
   const fetchAnalytics = useCallback(async () => {
@@ -481,6 +493,86 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                 </button>
               )}
             </div>
+          </div>
+        </section>
+
+        {/* ==================== MULTI-WEBSITE ACCOUNT PORTFOLIO SWITCHER ==================== */}
+        <section className="ftd-site-portfolio">
+          <div className="ftd-row ftd-between" style={{ gap: "0.75em" }}>
+            <div>
+              <strong style={{ color: "var(--ftd-heading-light)", fontSize: "0.98rem" }}>
+                {siteScope === "mine" && props.myDeployments.length > 0
+                  ? `Your Connected Websites (${props.myDeployments.length})`
+                  : `Connected Websites (${visibleDeployments.length})`}
+              </strong>
+              <span style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)", marginLeft: "0.65em" }}>
+                Add unlimited websites to the same Privy account — click any site to switch live charts &amp; CSV export
+              </span>
+            </div>
+
+            {props.myDeployments.length > 0 && (
+              <div className="ftd-pill-tabs" style={{ margin: 0 }}>
+                <button
+                  type="button"
+                  className={`ftd-pill-tab ${siteScope === "mine" ? "active" : ""}`}
+                  style={{ padding: "0.22em 0.68em", fontSize: "0.76rem" }}
+                  onClick={() => setSiteScope("mine")}
+                >
+                  My Sites ({props.myDeployments.length})
+                </button>
+                <button
+                  type="button"
+                  className={`ftd-pill-tab ${siteScope === "all" ? "active" : ""}`}
+                  style={{ padding: "0.22em 0.68em", fontSize: "0.76rem" }}
+                  onClick={() => setSiteScope("all")}
+                >
+                  All Network ({props.deployments.length})
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="ftd-site-portfolio-grid">
+            {visibleDeployments.map((site) => {
+              const isSelected = site.id === currentDep?.id;
+              const railLabel = site.payoutRail === "ethereum-usdc" ? "ETH USDC" : "SOL USDC";
+              return (
+                <button
+                  key={site.id}
+                  type="button"
+                  className={`ftd-site-chip-card ${isSelected ? "active" : ""}`}
+                  onClick={() => props.setSelectedDepId(site.id)}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, width: "100%" }}>
+                    <strong style={{ color: "var(--ftd-heading-light)", fontSize: "0.88rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {site.name}
+                    </strong>
+                    {isSelected && (
+                      <span style={{ fontSize: "0.68rem", fontWeight: 700, color: "#15803D", whiteSpace: "nowrap" }}>
+                        ● Viewing
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "0.4em", width: "100%" }}>
+                    <span className="mono" style={{ fontSize: "0.7rem", color: "var(--ftd-text-light-muted)" }}>
+                      {site.id.slice(0, 10)}...
+                    </span>
+                    <span className="ftd-badge" style={{ fontSize: "0.66rem", padding: "1px 7px" }}>
+                      {railLabel}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              className="ftd-site-add-card"
+              onClick={props.onStartOnboard}
+            >
+              <span style={{ fontSize: "1.2rem", lineHeight: 1 }}>＋</span>
+              <span>Add Another Website</span>
+            </button>
           </div>
         </section>
 

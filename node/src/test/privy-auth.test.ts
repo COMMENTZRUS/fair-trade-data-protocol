@@ -167,4 +167,35 @@ test("Privy ES256 auth verification issues FTDP Bearer JWT and rejects forged/ex
   assert.ok(csvRes.body.includes("sha256:"));
   assert.ok(csvRes.body.includes("hashed_from_aes256_vault"));
   assert.ok(!csvRes.body.includes("secret@buyer.com"));
+
+  // 7. Same Privy account can attach multiple websites and list all of them via ?owners=
+  const depId2 = "0x" + "33".repeat(32);
+  const dep2Res = await app.handleRequest(
+    "POST",
+    "/api/v1/deployments",
+    { "content-type": "application/json" },
+    JSON.stringify({
+      id: depId2,
+      organizationId: "org-myshop-2",
+      name: "My Second Store",
+      adminAddress: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      ownerEmail: "owner@myshop.com",
+      payoutRail: "ethereum-usdc",
+      payoutWallet: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      flags: [{ bit: 0, name: "Analytics", description: "Anon telemetry" }],
+    }),
+    "127.0.0.1"
+  );
+  assert.equal(dep2Res.status, 201);
+
+  const ownedRes = await app.handleRequest(
+    "GET",
+    "/api/v1/deployments?owners=owner@myshop.com,8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui",
+    {},
+    "",
+    "127.0.0.1"
+  );
+  assert.equal(ownedRes.status, 200);
+  const ownedList = JSON.parse(ownedRes.body).data;
+  assert.equal(ownedList.length, 2);
 });

@@ -346,18 +346,23 @@ export function createFtdpServer(options: FtdpServerOptions) {
         return reply(201, { data: org });
       }
 
-      // Deployments
+      // Deployments (supports ?owner=<single> or ?owners=<comma-separated email,solWallet,evmWallet>)
       if (method === "GET" && pathname === "/api/v1/deployments") {
-        const ownerParam = (url.searchParams.get("owner") || "").trim().toLowerCase();
+        const ownersRaw = url.searchParams.get("owners") || url.searchParams.get("owner") || "";
+        const ownerKeys = ownersRaw
+          .split(",")
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean);
         const all = Object.values(store.state.deployments);
-        const filtered = ownerParam
-          ? all.filter(
-              (d) =>
-                (d.adminAddress || "").toLowerCase() === ownerParam ||
-                (d.payoutWallet || "").toLowerCase() === ownerParam ||
-                (d.ownerEmail || "").toLowerCase() === ownerParam
-            )
-          : all;
+        const filtered =
+          ownerKeys.length > 0
+            ? all.filter((d) => {
+                const admin = (d.adminAddress || "").toLowerCase();
+                const payout = (d.payoutWallet || "").toLowerCase();
+                const email = (d.ownerEmail || "").toLowerCase();
+                return ownerKeys.some((k) => k === admin || k === payout || k === email);
+              })
+            : all;
         return reply(200, { data: filtered });
       }
       if (method === "POST" && pathname === "/api/v1/deployments") {

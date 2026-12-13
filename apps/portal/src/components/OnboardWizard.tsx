@@ -9,6 +9,7 @@ interface OnboardWizardProps {
   userEmail?: string;
   authenticated?: boolean;
   privyEnabled?: boolean;
+  connectedSiteCount?: number;
   onSignIn: () => void;
   onConnectWallet: () => Promise<void>;
   onConnectEvmWallet: () => Promise<void>;
@@ -159,6 +160,17 @@ ${walletSnippetLine}
     }
   }
 
+  function handleResetForAnotherSite() {
+    setSiteName("");
+    setDomain("");
+    setDeploymentId("");
+    setDomainRecord(null);
+    setTestSent(false);
+    setStreamCount(0);
+    setStep(2);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   const stepsMeta = [
     { n: 1 as const, title: "1. Sign Up", sub: "Privy email, Google or wallet", done: isSignedIn },
     { n: 2 as const, title: "2. Add DNS Record", sub: "Verify your website domain", done: Boolean(domainRecord?.verified) },
@@ -179,6 +191,11 @@ ${walletSnippetLine}
                   4 Simple Steps · 5-Minute Setup
                 </span>
                 <span className="ftd-dash-pill-dark gold">100% USDC Settlement</span>
+                {Boolean(props.connectedSiteCount && props.connectedSiteCount > 0) && (
+                  <span className="ftd-dash-pill-dark">
+                    {props.connectedSiteCount} Website{props.connectedSiteCount === 1 ? "" : "s"} on Account
+                  </span>
+                )}
               </div>
               <h1 className="ftd-dash-hero-title" style={{ marginTop: "0.35em" }}>
                 Start Streaming Data &amp; Earning USDC
@@ -814,6 +831,13 @@ ${walletSnippetLine}
                 onClick={() => props.onOpenDashboard(deploymentId || undefined)}
               >
                 Open My Live Data Visualization Dashboard →
+              </button>
+              <button
+                type="button"
+                className="ftd-btn ftd-btn-outline"
+                onClick={handleResetForAnotherSite}
+              >
+                + Add Another Website
               </button>
               <button
                 type="button"
