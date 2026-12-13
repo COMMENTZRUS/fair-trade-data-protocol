@@ -71,7 +71,11 @@ jobs:
           echo "Deployer Mainnet address: $DEPLOYER_PUBKEY"
           BAL_SOL=$(solana balance | awk '{print $1}')
           echo "Deployer Mainnet balance: ${BAL_SOL} SOL"
-          awk -v bal="$BAL_SOL" 'BEGIN { if (bal + 0 < 3.5) { print "Aborted: need at least 3.5 SOL on Mainnet-Beta to deploy safely"; exit 1 } }'
+          MIN_SOL="3.5"
+          if [ "${{ inputs.program }}" != "both" ]; then
+            MIN_SOL="1.5"
+          fi
+          awk -v bal="$BAL_SOL" -v min="$MIN_SOL" 'BEGIN { if (bal + 0 < min + 0) { printf "Aborted: need at least %s SOL on Mainnet-Beta to deploy safely (have %s SOL)\n", min, bal; exit 1 } }'
 
       - name: Build, Deploy & Transfer Authority — FTDP Admin Union (Mainnet-Beta, sBPFv3)
         if: ${{ inputs.program == 'both' || inputs.program == 'admin-union' }}
