@@ -148,4 +148,23 @@ test("Privy ES256 auth verification issues FTDP Bearer JWT and rejects forged/ex
   assert.equal(analytics.recentEvents.length, 1);
   assert.equal(analytics.timeline.length, 8);
   assert.ok(!analyticsRes.body.includes("secret@buyer.com"));
+
+  // 6. Behavioral CSV export includes SHA-256 hashed PII and NEVER exposes raw PII
+  const csvRes = await app.handleRequest(
+    "GET",
+    `/api/v1/deployments/${encodeURIComponent(depId)}/export/csv`,
+    {},
+    "",
+    "127.0.0.1"
+  );
+  assert.equal(csvRes.status, 200);
+  assert.ok(csvRes.headers["Content-Type"].startsWith("text/csv"));
+  assert.ok(csvRes.headers["Content-Disposition"].includes("attachment; filename="));
+  assert.ok(csvRes.body.includes("record_id,timestamp_iso,unix_timestamp,deployment_id,uid_hash,pii_hash_sha256"));
+  assert.ok(csvRes.body.includes("rec-analytics-1"));
+  assert.ok(csvRes.body.includes("page_view"));
+  assert.ok(csvRes.body.includes("running-shoes"));
+  assert.ok(csvRes.body.includes("sha256:"));
+  assert.ok(csvRes.body.includes("hashed_from_aes256_vault"));
+  assert.ok(!csvRes.body.includes("secret@buyer.com"));
 });

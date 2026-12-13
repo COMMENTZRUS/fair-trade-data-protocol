@@ -144,6 +144,8 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
   const [analytics, setAnalytics] = useState<AnalyticsPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [streaming, setStreaming] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
+  const [csvDone, setCsvDone] = useState(false);
   const [chartMetric, setChartMetric] = useState<"events" | "usdc">("events");
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [hoveredSlice, setHoveredSlice] = useState<string | null>(null);
@@ -203,6 +205,65 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
       }
     } finally {
       setStreaming(false);
+    }
+  }
+
+  async function handleDownloadCsv() {
+    if (!currentDep?.id) return;
+    setExportingCsv(true);
+    setCsvDone(false);
+    const slug =
+      currentDep.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") || "ftdp";
+    const filename = `ftdp-${slug}-behavioral-hashed-pii.csv`;
+
+    try {
+      let csvText = "";
+      if (props.nodeOnline) {
+        const res = await fetch(
+          `${cleanNodeUrl}/api/v1/deployments/${encodeURIComponent(currentDep.id)}/export/csv`
+        );
+        if (res.ok) {
+          csvText = await res.text();
+        }
+      }
+      if (!csvText) {
+        // Offline / fallback CSV built from currently loaded anonymized events
+        const header =
+          "record_id,timestamp_iso,unix_timestamp,deployment_id,pii_status,consent_flags,source,event,topic";
+        const rows = (analytics?.recentEvents || []).map((ev) =>
+          [
+            ev.recordId,
+            new Date(ev.timestamp * 1000).toISOString(),
+            ev.timestamp,
+            currentDep.id,
+            "hashed_from_aes256_vault",
+            ev.flags,
+            ev.source,
+            ev.event,
+            ev.topic,
+          ]
+            .map((v) => `"${String(v).replace(/"/g, '""')}"`)
+            .join(",")
+        );
+        csvText = [header, ...rows].join("\r\n") + "\r\n";
+      }
+
+      const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setCsvDone(true);
+      setTimeout(() => setCsvDone(false), 3500);
+    } finally {
+      setExportingCsv(false);
     }
   }
 
@@ -341,6 +402,19 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                 onClick={handleSimulateEvent}
               >
                 {streaming ? "Streaming..." : "⚡ Send Live Event"}
+              </button>
+              <button
+                type="button"
+                disabled={exportingCsv || !currentDep}
+                className="ftd-btn ftd-btn-dark-outline ftd-btn-sm"
+                onClick={handleDownloadCsv}
+                title="Download behavioral dataset CSV with SHA-256 hashed PII (zero raw PII)"
+              >
+                {exportingCsv
+                  ? "Exporting..."
+                  : csvDone
+                  ? "✓ CSV Downloaded"
+                  : "⬇ Download CSV (Hashed PII)"}
               </button>
               <button
                 type="button"
@@ -1001,7 +1075,18 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                   Latest behavioral packets committed to <code>ftdp-node</code> + <code>defradb.rs</code>
                 </div>
               </div>
-              <span className="ftd-badge live">● LIVE</span>
+              <div style={{ display: "flex", alignItems: "center", gap: "0.5em" }}>
+                <button
+                  type="button"
+                  disabled={exportingCsv || !currentDep}
+                  className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                  style={{ padding: "0.3em 0.7em", fontSize: "0.76rem" }}
+                  onClick={handleDownloadCsv}
+                >
+                  {exportingCsv ? "Exporting..." : csvDone ? "✓ Downloaded" : "⬇ Export CSV"}
+                </button>
+                <span className="ftd-badge live">● LIVE</span>
+              </div>
             </div>
 
             {!analytics?.recentEvents?.length ? (

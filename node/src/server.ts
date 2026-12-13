@@ -531,6 +531,112 @@ export function createFtdpServer(options: FtdpServerOptions) {
         });
       }
 
+      // Behavioral Data CSV Export with SHA-256 Hashed PII (zero raw PII ever exported)
+      const csvExportMatch = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/export\/csv$/);
+      if (csvExportMatch && method === "GET") {
+        const deploymentId = decodeURIComponent(csvExportMatch[1]);
+        const dep = store.state.deployments[deploymentId];
+        if (!dep) return reply(404, { error: "Deployment not found" });
+
+        const recs = store.state.anonRecords[deploymentId] || [];
+        const piiRecs = store.piiVault.piiRecords[deploymentId] || [];
+        const piiByRecordId = new Map<string, Record<string, unknown>>();
+        for (const p of piiRecs) {
+          piiByRecordId.set(p.recordId, p.pii);
+        }
+
+        const csvEscape = (val: unknown): string => {
+          let s = val === null || val === undefined ? "" : String(val);
+          // Neutralize Excel / Sheets CSV formula injection
+          if (/^[=+\-@\t\r]/.test(s)) {
+            s = `'${s}`;
+          }
+          if (/[",\n\r]/.test(s)) {
+            return `"${s.replace(/"/g, '""')}"`;
+          }
+          return s;
+        };
+
+        const header = [
+          "record_id",
+          "timestamp_iso",
+          "unix_timestamp",
+          "deployment_id",
+          "uid_hash",
+          "pii_hash_sha256",
+          "pii_status",
+          "consent_flags",
+          "source",
+          "event",
+          "topic",
+          "payout_rail",
+          "payout_wallet",
+          "anon_payload_json",
+        ].join(",");
+
+        const rows = recs.map((r) => {
+          const piiObj = piiByRecordId.get(r.meta.recordId);
+          // Deterministic SHA-256 hash of isolated PII envelope (or uidHash when no PII present) — NEVER raw PII
+          const piiHash = piiObj
+            ? `sha256:${crypto
+                .createHash("sha256")
+                .update(`${deploymentId}:${r.meta.uidHash}:${JSON.stringify(piiObj)}`)
+                .digest("hex")}`
+            : `sha256:${crypto
+                .createHash("sha256")
+                .update(`${deploymentId}:${r.meta.uidHash}:no-pii`)
+                .digest("hex")}`;
+          const piiStatus = piiObj ? "hashed_from_aes256_vault" : "none_collected";
+          const payoutRail =
+            typeof r.anon.payoutRail === "string"
+              ? r.anon.payoutRail
+              : dep.payoutRail || "solana-usdc";
+          const payoutWallet =
+            typeof r.anon.contributorSolanaWallet === "string"
+              ? r.anon.contributorSolanaWallet
+              : typeof r.anon.contributorWallet === "string"
+              ? r.anon.contributorWallet
+              : dep.payoutWallet || dep.adminAddress;
+
+          return [
+            r.meta.recordId,
+            new Date(r.meta.timestamp * 1000).toISOString(),
+            r.meta.timestamp,
+            deploymentId,
+            r.meta.uidHash,
+            piiHash,
+            piiStatus,
+            r.flags,
+            r.meta.source || "webSdk",
+            typeof r.anon.event === "string" ? r.anon.event : "behavioral_signal",
+            typeof r.anon.topic === "string" ? r.anon.topic : "general",
+            payoutRail,
+            payoutWallet,
+            JSON.stringify(r.anon),
+          ]
+            .map(csvEscape)
+            .join(",");
+        });
+
+        const slug =
+          dep.name
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-|-$/g, "") || "ftdp";
+        const filename = `ftdp-${slug}-behavioral-hashed-pii.csv`;
+
+        return {
+          status: 200,
+          headers: {
+            ...baseHeaders,
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": `attachment; filename="${filename}"`,
+            "Cache-Control": "no-store",
+          },
+          body: [header, ...rows].join("\r\n") + "\r\n",
+        };
+      }
+
       // Deployment Flags
       const flagsMatch = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/flags$/);
       if (flagsMatch) {
