@@ -23,6 +23,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve pinned ftdp-sol-splitter submodule SHA
+        id: sol_sub
+        run: echo "sha=$(git ls-tree HEAD contracts-solana | awk '{print $3}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: COMMENTZRUS/ftdp-sol-splitter
+          ref: ${{ steps.sol_sub.outputs.sha }}
+          path: contracts-solana
+          ssh-key: ${{ secrets.SOL_SPLITTER_DEPLOY_KEY }}
 
       - name: Install Agave / Solana CLI & sBPFv3 Platform Tools (x86_64 Linux)
         run: |

@@ -1,0 +1,6 @@
+[submodule "packages/ftdp-eth-splitter"]
+	path = packages/ftdp-eth-splitter
+	url = https://github.com/COMMENTZRUS/ftdp-eth-splitter.git
+[submodule "contracts-solana"]
+	path = contracts-solana
+	url = https://github.com/COMMENTZRUS/ftdp-sol-splitter.git

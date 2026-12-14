@@ -3,12 +3,12 @@ pragma solidity ^0.8.24;
 
 import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/proxy/Clones.sol";
-import "./interfaces/InitializableSplitter.sol";
-import "./interfaces/InitializableShare.sol";
-import "./splitter/AdminControlledSplitter.sol";
-import "./splitter/ERC20SharesSplitter.sol";
-import "./splitter/DynamicSplitterShare.sol";
-import "./splitter/VotesSplitterShare.sol";
+import "@ftdp/eth-splitter/contracts/interfaces/InitializableSplitter.sol";
+import "@ftdp/eth-splitter/contracts/interfaces/InitializableShare.sol";
+import "@ftdp/eth-splitter/contracts/splitter/AdminControlledSplitter.sol";
+import "@ftdp/eth-splitter/contracts/splitter/ERC20SharesSplitter.sol";
+import "@ftdp/eth-splitter/contracts/splitter/DynamicSplitterShare.sol";
+import "@ftdp/eth-splitter/contracts/splitter/VotesSplitterShare.sol";
 
 /// @title DataUnionFactory
 /// @notice Deterministic EIP-1167 factory & on-chain registry for FTDP Data Unions

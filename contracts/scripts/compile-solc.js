@@ -5,6 +5,7 @@ const solc = require("solc");
 const rootDir = path.resolve(__dirname, "..");
 const contractsDir = path.join(rootDir, "contracts");
 const nodeModulesDir = path.join(rootDir, "node_modules");
+const ethSplitterPkgDir = path.resolve(rootDir, "../packages/ftdp-eth-splitter");
 const outDir = path.join(rootDir, "build");
 
 function collectSolFiles(dir, prefix = "") {
@@ -26,6 +27,9 @@ function findImports(importPath) {
     path.join(contractsDir, importPath),
     path.join(nodeModulesDir, importPath),
   ];
+  if (importPath.startsWith("@ftdp/eth-splitter/")) {
+    candidates.push(path.join(ethSplitterPkgDir, importPath.slice("@ftdp/eth-splitter/".length)));
+  }
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {
       return { contents: fs.readFileSync(candidate, "utf8") };

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import "../interfaces/ISplitter.sol";
+import "@ftdp/eth-splitter/contracts/interfaces/ISplitter.sol";
 
 /// @notice Malicious receiver attempting native ETH reentrancy during splitter withdrawal.
 contract ReentrantReceiver {

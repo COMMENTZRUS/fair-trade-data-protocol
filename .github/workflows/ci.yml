@@ -10,6 +10,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve pinned @ftdp/eth-splitter submodule SHA
+        id: eth_sub
+        run: echo "sha=$(git ls-tree HEAD packages/ftdp-eth-splitter | awk '{print $3}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: COMMENTZRUS/ftdp-eth-splitter
+          ref: ${{ steps.eth_sub.outputs.sha }}
+          path: packages/ftdp-eth-splitter
+          ssh-key: ${{ secrets.ETH_SPLITTER_DEPLOY_KEY }}
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -49,6 +58,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve pinned @ftdp/eth-splitter submodule SHA
+        id: eth_sub
+        run: echo "sha=$(git ls-tree HEAD packages/ftdp-eth-splitter | awk '{print $3}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: COMMENTZRUS/ftdp-eth-splitter
+          ref: ${{ steps.eth_sub.outputs.sha }}
+          path: packages/ftdp-eth-splitter
+          ssh-key: ${{ secrets.ETH_SPLITTER_DEPLOY_KEY }}
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -81,6 +99,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve pinned ftdp-sol-splitter submodule SHA
+        id: sol_sub
+        run: echo "sha=$(git ls-tree HEAD contracts-solana | awk '{print $3}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: COMMENTZRUS/ftdp-sol-splitter
+          ref: ${{ steps.sol_sub.outputs.sha }}
+          path: contracts-solana
+          ssh-key: ${{ secrets.SOL_SPLITTER_DEPLOY_KEY }}
       - name: Check & unit-test standalone FTDP Solana Admin MultiSplitter (u128 RPS)
         working-directory: contracts-solana/admin-union
         run: cargo test --lib
