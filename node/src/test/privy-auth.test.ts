@@ -198,4 +198,39 @@ test("Privy ES256 auth verification issues FTDP Bearer JWT and rejects forged/ex
   assert.equal(ownedRes.status, 200);
   const ownedList = JSON.parse(ownedRes.body).data;
   assert.equal(ownedList.length, 2);
+
+  // 8. Full Dashboard CRUD: PUT updates payoutRail/wallet/name; DELETE removes website cleanly
+  const putRes = await app.handleRequest(
+    "PUT",
+    `/api/v1/deployments/${encodeURIComponent(depId2)}`,
+    { "content-type": "application/json" },
+    JSON.stringify({
+      name: "My Second Store Renamed",
+      payoutRail: "solana-usdc",
+      payoutWallet: "8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui",
+    }),
+    "127.0.0.1"
+  );
+  assert.equal(putRes.status, 200);
+  const updatedDep = JSON.parse(putRes.body).data;
+  assert.equal(updatedDep.name, "My Second Store Renamed");
+  assert.equal(updatedDep.payoutRail, "solana-usdc");
+  assert.equal(updatedDep.payoutWallet, "8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui");
+
+  const delRes = await app.handleRequest(
+    "DELETE",
+    `/api/v1/deployments/${encodeURIComponent(depId2)}`,
+    {},
+    "",
+    "127.0.0.1"
+  );
+  assert.equal(delRes.status, 200);
+  const afterDelRes = await app.handleRequest(
+    "GET",
+    "/api/v1/deployments?owners=owner@myshop.com",
+    {},
+    "",
+    "127.0.0.1"
+  );
+  assert.equal(JSON.parse(afterDelRes.body).data.length, 1);
 });

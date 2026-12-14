@@ -933,6 +933,60 @@ test("Audit Remediation (FTDP-H1): blocks permissionless key hijacking and clean
   assert.strictEqual(await clientConfig.call("getDeploymentId", victimKey.address), ethers.ZeroHash);
   await clientConfig.tx(attackerAdmin, "setKey", [attackerDep, victimKey.address, 4n, 0n]);
   assert.strictEqual(await clientConfig.call("getDeploymentId", victimKey.address), attackerDep);
+
+  // Finding #1 extra coverage: EIP-712 setKeyMeta blocks unauthorized cross-deployment hijacking,
+  // while an admin of BOTH deployments (or contract owner) CAN move a bound key directly.
+  const domain = {
+    name: "FTDPClientConfig",
+    version: "1",
+    chainId: CHAIN_ID,
+    verifyingContract: clientConfig.address,
+  };
+  const types = {
+    SetKey: [
+      { name: "deploymentId", type: "bytes32" },
+      { name: "key", type: "address" },
+      { name: "roles", type: "uint256" },
+      { name: "expires", type: "uint256" },
+      { name: "nonce", type: "uint256" },
+      { name: "deadline", type: "uint256" },
+    ],
+  };
+  const deadline = env.getTimestamp() + 3600n;
+  // Re-bind victimKey to victimDep first via attacker revoking -> victim binding
+  await clientConfig.tx(attackerAdmin, "setKey", [attackerDep, victimKey.address, 0n, 0n]);
+  await clientConfig.tx(victimAdmin, "setKey", [victimDep, victimKey.address, 4n, 0n]);
+
+  // Attacker signing setKeyMeta for attackerDep cannot steal victimKey bound to victimDep
+  const attackerNonce = await clientConfig.call("nonces", attackerAdmin.address);
+  const badSig = await attackerAdmin.wallet.signTypedData(domain, types, {
+    deploymentId: attackerDep,
+    key: victimKey.address,
+    roles: 4n,
+    expires: 0n,
+    nonce: attackerNonce,
+    deadline,
+  });
+  const parsedBad = ethers.Signature.from(badSig);
+  await expectRevert(
+    clientConfig.tx(owner, "setKeyMeta", [
+      attackerDep,
+      attackerAdmin.address,
+      victimKey.address,
+      4n,
+      0n,
+      deadline,
+      parsedBad.v,
+      parsedBad.r,
+      parsedBad.s,
+    ]),
+    "KeyAlreadyBound",
+    clientConfig.iface
+  );
+
+  // Protocol owner (who can admin both victimDep and attackerDep) CAN move a bound key directly via _setKey
+  await clientConfig.tx(owner, "setKey", [attackerDep, victimKey.address, 4n, 0n]);
+  assert.strictEqual(await clientConfig.call("getDeploymentId", victimKey.address), attackerDep);
 });
 
 test("Audit Remediation (FTDP-H2): blocks buyer self-beneficiary routing and fee-on-transfer tokens", async () => {
@@ -993,6 +1047,25 @@ test("Audit Remediation (FTDP-H2): blocks buyer self-beneficiary routing and fee
   await escrow.tx(buyerAdmin, "submitJob", [grantorDep, dataId, algoHash, usdc.address, fee, ethers.ZeroAddress, env.getTimestamp() + 3600n]);
   await escrow.tx(worker, "completeJob", [1n, ethers.keccak256(ethers.toUtf8Bytes("cid")), ethers.keccak256(ethers.toUtf8Bytes("att"))]);
   assert.strictEqual(await usdc.call("balanceOf", unionAddr), fee);
+
+  // Finding #2 extra coverage: unauthorized caller cannot overwrite deployment beneficiary;
+  // native ETH job also rejects mismatched beneficiary; ERC-20 job rejects non-zero msg.value.
+  await expectRevert(
+    escrow.tx(buyerAdmin, "setDeploymentBeneficiary", [grantorDep, buyerAdmin.address]),
+    "Unauthorized",
+    escrow.iface
+  );
+  await expectRevert(
+    escrow.tx(buyerAdmin, "submitJob", [grantorDep, dataId, algoHash, ethers.ZeroAddress, ethers.parseEther("0.1"), buyerAdmin.address, env.getTimestamp() + 3600n], ethers.parseEther("0.1")),
+    "BeneficiaryMismatch",
+    escrow.iface
+  );
+  await usdc.tx(buyerAdmin, "approve", [escrow.address, fee]);
+  await expectRevert(
+    escrow.tx(buyerAdmin, "submitJob", [grantorDep, dataId, algoHash, usdc.address, fee, unionAddr, env.getTimestamp() + 3600n], 1n),
+    "InvalidParams",
+    escrow.iface
+  );
 });
 
 test("Audit Remediation (FTDP-H3): 1e27 RPS + ceiling accounting eliminates rounding trap for 1M and 1B 18-dec shares", async () => {
@@ -1078,6 +1151,34 @@ test("Audit Remediation (FTDP-M1): pre-funded AdminControlledSplitter parks unal
   await batch.tx(admin, "releaseUnallocated", []);
   assert.strictEqual(await batch.call("availableAllotment", memberA.address, usdc.address), ethers.parseUnits("500", 6));
   assert.strictEqual(await batch.call("availableAllotment", memberB.address, usdc.address), ethers.parseUnits("500", 6));
+
+  // Finding #5 & Low-severity extra coverage:
+  // 1) Non-owner cannot call releaseUnallocated; zero-share splitter reverts NoSharesToDistribute
+  // 2) Unequal shares (75/25) with CONFIG_REQUIRE_SELF_WITHDRAW blocks third-party withdraw calls
+  await factory.tx(admin, "createAdminDataUnion", ["m1-self", "M1 Self", admin.address, tokens, ethers.ZeroAddress, 1n]);
+  const selfAddr = await factory.call("allUnions", 2);
+  const selfSplitter = env.bind(selfAddr, "AdminControlledSplitter");
+  await usdc.tx(owner, "transfer", [selfAddr, preFund]);
+
+  await expectRevert(selfSplitter.tx(memberA, "releaseUnallocated", []), "NotOwner", selfSplitter.iface);
+  await expectRevert(selfSplitter.tx(admin, "releaseUnallocated", []), "NoSharesToDistribute", selfSplitter.iface);
+
+  await selfSplitter.tx(admin, "setSharesMulti", [[
+    { shareholder: memberA.address, shares: 750n },
+    { shareholder: memberB.address, shares: 250n },
+  ]]);
+  await selfSplitter.tx(admin, "releaseUnallocated", []);
+  assert.strictEqual(await selfSplitter.call("availableAllotment", memberA.address, usdc.address), ethers.parseUnits("750", 6));
+  assert.strictEqual(await selfSplitter.call("availableAllotment", memberB.address, usdc.address), ethers.parseUnits("250", 6));
+
+  // CONFIG_REQUIRE_SELF_WITHDRAW (1): third party cannot force withdrawal for memberA, but memberA succeeds
+  await expectRevert(
+    selfSplitter.tx(memberB, "withdrawAll", [memberA.address, usdc.address]),
+    "WithdrawProhibited",
+    selfSplitter.iface
+  );
+  await selfSplitter.tx(memberA, "withdrawAll", [memberA.address, usdc.address]);
+  assert.strictEqual(await usdc.call("balanceOf", memberA.address), ethers.parseUnits("750", 6));
 });
 
 test("Audit Remediation (FTDP-M2 & FTDP-L1): blocks unauthorized/conflicting Market.purchase and rejects Merkle second-preimage forgery", async () => {
@@ -1115,8 +1216,8 @@ test("Audit Remediation (FTDP-M2 & FTDP-L1): blocks unauthorized/conflicting Mar
     market.iface
   );
 
-  // Legitimate buyer purchases offer #1 (requiredFlags = 2)
-  await market.tx(buyerAdmin, "purchase", [[1n], buyerDep, 100n]);
+  // Legitimate buyer purchases offer #1 (requiredFlags = 2) for 1000s
+  await market.tx(buyerAdmin, "purchase", [[1n], buyerDep, 1000n]);
 
   // FTDP-M2b: Buying incompatible offer #2 (requiredFlags = 6) while offer #1 grant is active MUST revert
   await expectRevert(
@@ -1124,6 +1225,36 @@ test("Audit Remediation (FTDP-M2 & FTDP-L1): blocks unauthorized/conflicting Mar
     "ConflictingActiveGrant",
     market.iface
   );
+
+  // Finding #6 extra coverage:
+  // 1) Same requiredFlags (2) but conflicting readRoles (ROLE_READ | ROLE_WRITE = 12) MUST revert ConflictingActiveGrant
+  // 2) Compatible renewal (same offer #1) extends existing.expires by +duration
+  // 3) Unbound wallet reverts Unauthorized, while a member key of buyerDep CAN purchase
+  const roleWrite = await clientConfig.call("ROLE_WRITE");
+  await market.tx(grantorAdmin, "addOffer", [grantorDep, dataId, usdc.address, 5n, 10n, 10000n, grantorAdmin.address, 2n, roleRead | roleWrite]);
+  await expectRevert(
+    market.tx(buyerAdmin, "purchase", [[3n], buyerDep, 10n]),
+    "ConflictingActiveGrant",
+    market.iface
+  );
+
+  const grantBeforeRenew = await accessPermissions.call("getPermissions", grantorDep, buyerDep, dataId);
+  const buyerReader = env.wallets[4];
+  const unboundUser = env.wallets[5];
+  await usdc.tx(owner, "mint", [buyerReader.address, ethers.parseUnits("1000", 6)]);
+  await usdc.tx(owner, "mint", [unboundUser.address, ethers.parseUnits("1000", 6)]);
+  await usdc.tx(buyerReader, "approve", [market.address, ethers.parseUnits("1000", 6)]);
+  await usdc.tx(unboundUser, "approve", [market.address, ethers.parseUnits("1000", 6)]);
+
+  await expectRevert(
+    market.tx(unboundUser, "purchase", [[1n], buyerDep, 50n]),
+    "Unauthorized",
+    market.iface
+  );
+  await clientConfig.tx(buyerAdmin, "setKey", [buyerDep, buyerReader.address, roleRead, 0n]);
+  await market.tx(buyerReader, "purchase", [[1n], buyerDep, 50n]);
+  const grantAfterRenew = await accessPermissions.call("getPermissions", grantorDep, buyerDep, dataId);
+  assert.strictEqual(grantAfterRenew.expires, grantBeforeRenew.expires + 50n);
 
   // FTDP-L1: Internal node pair (64 bytes) MUST fail verification as a leaf while double-hashed leaves pass
   const doubleHashLeaf = (uid, flags) =>

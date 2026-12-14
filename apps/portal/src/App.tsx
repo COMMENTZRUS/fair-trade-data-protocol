@@ -76,10 +76,10 @@ const ROADMAP_STEPS = [
 
 const MARKETPLACE_CARDS = [
   {
-    image: "/images/market-gaming.jpg",
-    alt: "Open Knowledgebase for Gaming Community + Agentic AI Coaching",
-    title: "Open Knowledgebase for Gaming Community + Agentic AI Coaching",
-    blurb: "Players pool opted-in match signals to train AI coaching agents and split licensing payouts.",
+    image: "/images/features-servers.png",
+    alt: "Panorama Protocol Privacy-Safe Behavioral Ad Union",
+    title: "Panorama Protocol Privacy-Safe Behavioral Ad Union",
+    blurb: "E-commerce stores and publishers stream PII-isolated behavioral cohorts for privacy-preserving ads and earn transparent USDC payouts.",
   },
   {
     image: "/images/market-streamy.webp",
@@ -152,7 +152,7 @@ function Reveal({
 /** Interactive Plain-English Privacy Firewall Sandbox ("Show, Don't Tell") */
 function LivePrivacyFirewallWidget({ onOpenDevelopers }: { onOpenDevelopers: () => void }) {
   const [sampleEmail, setSampleEmail] = useState("alice@example.com");
-  const [sampleTopic, setSampleTopic] = useState("ai-coaching");
+  const [sampleTopic, setSampleTopic] = useState("ecommerce-running-gear");
   const [samplePlan, setSamplePlan] = useState("community-member");
   const [samplePassword, setSamplePassword] = useState("MySecretPassword!");
   const [sampleCvv, setSampleCvv] = useState("842");
@@ -644,6 +644,7 @@ export default function App() {
     setSolanaWallet("");
     setEvmWallet("");
     setSolanaJwt("");
+    setMySiteIds([]);
     notify("Signed out.");
   }
 
@@ -821,6 +822,115 @@ export default function App() {
     } catch (err) {
       notify(String(err), true);
       return null;
+    }
+  }
+
+  async function addDomainForWebsite(depId: string, domain: string): Promise<DomainRecord | null> {
+    const cleaned = domain
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//, "")
+      .split("/")[0]
+      .split(":")[0]
+      .replace(/\.$/, "");
+    if (!cleaned || !cleaned.includes(".")) {
+      notify("Enter a valid domain name (e.g. yourstore.com).", true);
+      return null;
+    }
+    const clean = nodeUrl.replace(/\/+$/, "");
+    try {
+      const res = await fetch(`${clean}/api/v1/deployments/${encodeURIComponent(depId)}/domains`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ domain: cleaned }),
+      });
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload.error || "Could not create DNS verification record");
+      const rec = payload.data as DomainRecord;
+      if (depId === selectedDepId) {
+        setDomains((prev) => [rec, ...prev.filter((d) => d.domain !== rec.domain)]);
+        setActiveDomain(rec);
+      }
+      notify(`DNS TXT record ready for ${rec.domain}. Add it at your domain host and click Verify.`);
+      return rec;
+    } catch (err) {
+      notify(String(err), true);
+      return null;
+    }
+  }
+
+  async function updateWebsiteFlags(
+    depId: string,
+    flags: Array<{ bit: number; name: string; description: string }>
+  ): Promise<boolean> {
+    const clean = nodeUrl.replace(/\/+$/, "");
+    try {
+      const res = await fetch(`${clean}/api/v1/deployments/${encodeURIComponent(depId)}/flags`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ flags }),
+      });
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload.error || "Failed to update consent flags");
+      const updated = payload.data as Deployment;
+      setDeployments((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+      notify(`Saved ${updated.flags.length} consent flag(s) to live ftdp-node.`);
+      return true;
+    } catch (err) {
+      notify(String(err), true);
+      return false;
+    }
+  }
+
+  async function updateWebsiteSettings(
+    depId: string,
+    updates: { name: string; payoutRail: UsdcPayoutRail; payoutWallet: string }
+  ): Promise<boolean> {
+    const clean = nodeUrl.replace(/\/+$/, "");
+    try {
+      const res = await fetch(`${clean}/api/v1/deployments/${encodeURIComponent(depId)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(updates),
+      });
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload.error || "Failed to update website settings");
+      const updated = payload.data as Deployment;
+      setDeployments((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+      notify(`Updated USDC payout settings for "${updated.name}".`);
+      return true;
+    } catch (err) {
+      notify(String(err), true);
+      return false;
+    }
+  }
+
+  async function deleteWebsite(depId: string): Promise<boolean> {
+    const clean = nodeUrl.replace(/\/+$/, "");
+    try {
+      const res = await fetch(`${clean}/api/v1/deployments/${encodeURIComponent(depId)}`, {
+        method: "DELETE",
+      });
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload.error || "Failed to remove website");
+      setDeployments((prev) => prev.filter((d) => d.id !== depId));
+      setMySiteIds((prev) => prev.filter((id) => id !== depId));
+      setUnions((prev) =>
+        prev.map((u) => ({
+          ...u,
+          deploymentIds: u.deploymentIds.filter((id) => id !== depId),
+        }))
+      );
+      if (selectedDepId === depId) {
+        setSelectedDepId("");
+        setDomains([]);
+        setActiveDomain(null);
+      }
+      notify("Website removed from your account and unenrolled from data unions.");
+      return true;
+    } catch (err) {
+      notify(String(err), true);
+      return false;
     }
   }
 
@@ -1175,19 +1285,11 @@ export default function App() {
                   </button>
                   <button type="button" className="ftd-dropdown-item" onClick={() => openLearn("ecosystem")}>
                     <strong>Ecosystem &amp; Comment Protocol</strong>
-                    <span>Gaming AI, Streamy video/ads &amp; TTN boards</span>
+                    <span>Panorama Protocol Ads, Streamy &amp; Top News</span>
                   </button>
                 </div>
               )}
             </div>
-
-            <button
-              type="button"
-              className={`ftd-nav-link ${view === "learn" && learnTopic === "user-journey" ? "active" : ""}`}
-              onClick={() => openLearn("user-journey")}
-            >
-              User Journey
-            </button>
 
             <button
               type="button"
@@ -1210,7 +1312,7 @@ export default function App() {
               className={`ftd-nav-link ${view === "developers" ? "active" : ""}`}
               onClick={openDevelopers}
             >
-              Developers &amp; API
+              Developers
             </button>
 
             <button
@@ -1225,7 +1327,7 @@ export default function App() {
               <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
                 <button
                   type="button"
-                  className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                  className="ftd-btn ftd-btn-primary ftd-btn-sm"
                   onClick={() => openDashboard()}
                   title="Open your Live Data Union Dashboard"
                 >
@@ -1247,35 +1349,57 @@ export default function App() {
             ) : (
               <button
                 type="button"
-                className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                className="ftd-btn ftd-btn-primary ftd-btn-sm"
                 onClick={handlePrimarySignIn}
+                data-testid="navbar-privy-login"
               >
-                {privyAuth.privyEnabled ? "Sign In" : "Connect Wallet"}
+                {privyAuth.privyEnabled ? "Log In" : "Connect Wallet"}
               </button>
             )}
           </nav>
 
-          {/* Mobile Hamburger Button (shown <= 820px) */}
-          <button
-            type="button"
-            className="ftd-hamburger-btn"
-            aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
-            aria-expanded={mobileMenuOpen}
-            onClick={() => setMobileMenuOpen((o) => !o)}
-          >
-            {mobileMenuOpen ? (
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
-                <line x1="18" y1="6" x2="6" y2="18" />
-                <line x1="6" y1="6" x2="18" y2="18" />
-              </svg>
+          {/* Always-Visible Mobile Log In + Hamburger Button (shown <= 820px) */}
+          <div className="ftd-mobile-header-actions">
+            {privyAuth.authenticated || solanaWallet || evmWallet ? (
+              <button
+                type="button"
+                className="ftd-btn ftd-btn-primary ftd-btn-sm"
+                onClick={() => openDashboard()}
+              >
+                Dashboard
+              </button>
             ) : (
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
-                <line x1="3" y1="6" x2="21" y2="6" />
-                <line x1="3" y1="12" x2="21" y2="12" />
-                <line x1="3" y1="18" x2="21" y2="18" />
-              </svg>
+              <button
+                type="button"
+                className="ftd-btn ftd-btn-primary ftd-btn-sm"
+                onClick={handlePrimarySignIn}
+                data-testid="mobile-privy-login"
+              >
+                {privyAuth.privyEnabled ? "Log In" : "Connect"}
+              </button>
             )}
-          </button>
+
+            <button
+              type="button"
+              className="ftd-hamburger-btn"
+              aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
+              aria-expanded={mobileMenuOpen}
+              onClick={() => setMobileMenuOpen((o) => !o)}
+            >
+              {mobileMenuOpen ? (
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              ) : (
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                  <line x1="3" y1="6" x2="21" y2="6" />
+                  <line x1="3" y1="12" x2="21" y2="12" />
+                  <line x1="3" y1="18" x2="21" y2="18" />
+                </svg>
+              )}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -1425,20 +1549,42 @@ export default function App() {
                     mathematically isolated.
                   </p>
                   <div className="ftd-btn-group">
-                    <button
-                      type="button"
-                      className="ftd-btn ftd-btn-primary"
-                      onClick={openOnboard}
-                    >
-                      Onboard Your Website
-                    </button>
-                    <button
-                      type="button"
-                      className="ftd-btn ftd-btn-outline"
-                      onClick={() => openLearn("user-journey")}
-                    >
-                      B2B User Journey
-                    </button>
+                    {privyAuth.authenticated || solanaWallet || evmWallet ? (
+                      <>
+                        <button
+                          type="button"
+                          className="ftd-btn ftd-btn-primary"
+                          onClick={() => openDashboard()}
+                        >
+                          Open My Dashboard →
+                        </button>
+                        <button
+                          type="button"
+                          className="ftd-btn ftd-btn-outline"
+                          onClick={openOnboard}
+                        >
+                          + Connect a Website
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="ftd-btn ftd-btn-primary"
+                          onClick={handlePrimarySignIn}
+                          data-testid="hero-privy-login"
+                        >
+                          {privyAuth.privyEnabled ? "Log In with Privy" : "Connect Wallet"}
+                        </button>
+                        <button
+                          type="button"
+                          className="ftd-btn ftd-btn-outline"
+                          onClick={openOnboard}
+                        >
+                          Onboard Your Website
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       className="ftd-btn ftd-btn-outline"
@@ -1757,13 +1903,17 @@ export default function App() {
             userEmail={privyAuth.email}
             solanaWallet={solanaWallet}
             evmWallet={evmWallet}
-            deployments={deployments}
             myDeployments={myDeployments}
             selectedDepId={selectedDepId}
             setSelectedDepId={setSelectedDepId}
             unions={unions}
             onSignIn={handlePrimarySignIn}
             onStartOnboard={openOnboard}
+            onAddDomain={addDomainForWebsite}
+            onVerifyDomain={verifyDomainForDeployment}
+            onUpdateFlags={updateWebsiteFlags}
+            onUpdateSettings={updateWebsiteSettings}
+            onDeleteWebsite={deleteWebsite}
             onSendLiveSampleEvent={sendTestEventForDeployment}
             onRunMetering={runUnionMetering}
             meterResult={meterResult}

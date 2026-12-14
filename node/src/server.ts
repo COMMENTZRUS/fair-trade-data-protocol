@@ -429,6 +429,61 @@ export function createFtdpServer(options: FtdpServerOptions) {
         return reply(201, { data: dep, enrolledUnionIds });
       }
 
+      // Single Deployment Management (PUT update payout rail/wallet/name, DELETE remove website)
+      const singleDepMatch = pathname.match(/^\/api\/v1\/deployments\/([^/]+)$/);
+      if (singleDepMatch) {
+        const deploymentId = decodeURIComponent(singleDepMatch[1]);
+        const dep = store.state.deployments[deploymentId];
+        if (!dep) return reply(404, { error: "Deployment not found" });
+
+        if (method === "GET") {
+          return reply(200, { data: dep });
+        }
+
+        if (method === "PUT") {
+          if (!requireKey()) return reply(401, { error: "Unauthorized" });
+          const body = parseBody() as Record<string, unknown>;
+          if (typeof body.name === "string" && body.name.trim()) {
+            dep.name = body.name.trim();
+          }
+          if (body.payoutRail === "solana-usdc" || body.payoutRail === "ethereum-usdc") {
+            dep.payoutRail = body.payoutRail;
+          }
+          if (typeof body.payoutWallet === "string") {
+            const w = body.payoutWallet.trim();
+            const targetRail = dep.payoutRail || "solana-usdc";
+            if (!w) {
+              dep.payoutWallet = undefined;
+            } else if (
+              (targetRail === "ethereum-usdc" && ethers.isAddress(w)) ||
+              (targetRail === "solana-usdc" && isValidSolanaPubkey(w))
+            ) {
+              dep.payoutWallet = w;
+            } else {
+              return reply(400, {
+                error:
+                  targetRail === "ethereum-usdc"
+                    ? "Valid Ethereum 0x wallet address is required for ethereum-usdc"
+                    : "Valid Solana Base58 wallet address is required for solana-usdc",
+              });
+            }
+          }
+          store.persist();
+          return reply(200, { data: dep });
+        }
+
+        if (method === "DELETE") {
+          if (!requireKey()) return reply(401, { error: "Unauthorized" });
+          delete store.state.deployments[deploymentId];
+          if (store.state.domains) delete store.state.domains[deploymentId];
+          for (const union of Object.values(store.state.unions)) {
+            union.deploymentIds = union.deploymentIds.filter((id) => id !== deploymentId);
+          }
+          store.persist();
+          return reply(200, { deleted: true, id: deploymentId });
+        }
+      }
+
       // Live Deployment Analytics (zero PII — powers logged-in Publisher Dashboard visualizations)
       const analyticsMatch = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/analytics$/);
       if (analyticsMatch && method === "GET") {

@@ -172,7 +172,7 @@ await ftdp.trackEvent({
   userId: "user-42",
   flags: STANDARD_CONSENT_FLAGS.ANALYTICS | STANDARD_CONSENT_FLAGS.NEWS_DATA_UNION,
   contributorSolanaWallet: "YourContributorSolanaPubkey...",
-  anon: { event: "guide_published", category: "ai-coaching" },
+  anon: { event: "product_category_view", category: "ecommerce-intent" },
   pii: { email: "alice@example.com" } // AES-256-GCM encrypted into FtdpPiiVault
 });
 

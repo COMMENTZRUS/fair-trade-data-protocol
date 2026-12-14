@@ -181,7 +181,7 @@ export function DataUnionCoopDiagram() {
       </text>
       {[
         { x: 16, title: "Client Websites", sub: "DNS TXT + <head> snippet" },
-        { x: 252, title: "Gaming & AI Coaching", sub: "Gameplay & strategy signals" },
+        { x: 252, title: "E-Commerce Stores", sub: "Privacy-safe shopping intent" },
         { x: 488, title: "Streamy Video & Ads", sub: "View receipts & ad choices" },
         { x: 724, title: "TTN / Comment Boards", sub: "Threads, votes & karma" },
       ].map((b) => (

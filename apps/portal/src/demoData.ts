@@ -141,9 +141,9 @@ export const DEMO_OFFERS: MarketOffer[] = [
     id: "1",
     deploymentId: DEMO_DEPLOYMENTS[0].id,
     dataId: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    title: "Open Knowledgebase for Gaming Community + Agentic AI Coaching",
+    title: "Panorama Protocol Privacy-Safe E-Commerce & Publisher Behavioral Ad Union",
     description:
-      "Consented gameplay telemetry, strategy guides, and agentic coaching signals pooled into a Solana Constant-Time MultiSplitter USDC Data Union.",
+      "Consented browsing intent, category affinity, and engagement cohorts pooled into a Solana Constant-Time MultiSplitter USDC Data Union with zero raw PII.",
     paymentToken: "USDC (Solana / Ethereum)",
     pricePerSecond: "10000000",
     minDuration: 86400,

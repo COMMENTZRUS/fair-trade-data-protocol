@@ -65,6 +65,10 @@ describe("FTDP Security Audit Remediation Suite (H1, H2, H3, M1, M2, L1)", funct
     expect(await clientConfig.getDeploymentId(victimKey.address)).to.equal(ethers.ZeroHash);
     await clientConfig.connect(attackerAdmin).setKey(attackerDep, victimKey.address, 4, 0);
     expect(await clientConfig.getDeploymentId(victimKey.address)).to.equal(attackerDep);
+
+    // Owner (admin of both deployments) CAN move a bound key across deployments via _setKey
+    await clientConfig.connect(owner).setKey(victimDep, victimKey.address, 4, 0);
+    expect(await clientConfig.getDeploymentId(victimKey.address)).to.equal(victimDep);
   });
 
   it("FTDP-H2: blocks buyer self-beneficiary routing and fee-on-transfer ERC-20 insolvency", async function () {
@@ -129,6 +133,11 @@ describe("FTDP Security Audit Remediation Suite (H1, H2, H3, M1, M2, L1)", funct
     await escrow.connect(buyerAdmin).submitJob(grantorDep, dataId, algoHash, usdcAddr, fee, unionAddr, now + 3600);
     await escrow.connect(worker).completeJob(1, keccak256(ethers.toUtf8Bytes("cid")), keccak256(ethers.toUtf8Bytes("att")));
     expect(await usdc.balanceOf(unionAddr)).to.equal(fee);
+
+    // Unauthorized caller cannot set deployment beneficiary
+    await expect(
+      escrow.connect(buyerAdmin).setDeploymentBeneficiary(grantorDep, buyerAdmin.address)
+    ).to.be.revertedWithCustomError(escrow, "Unauthorized");
   });
 
   it("FTDP-H3: 1e27 RPS + ceiling accounting prevents trapped funds for 1M and 1B 18-decimal ERC-20 shares", async function () {
@@ -224,6 +233,22 @@ describe("FTDP Security Audit Remediation Suite (H1, H2, H3, M1, M2, L1)", funct
     await batch.connect(admin).releaseUnallocated();
     expect(await batch.availableAllotment(memberA.address, usdcAddr)).to.equal(parseUnits("500", 6));
     expect(await batch.availableAllotment(memberB.address, usdcAddr)).to.equal(parseUnits("500", 6));
+
+    // Non-owner releaseUnallocated reverts; zero-share releaseUnallocated reverts; CONFIG_REQUIRE_SELF_WITHDRAW enforced
+    await factory.createAdminDataUnion("m1-self", "M1 Self", admin.address, tokens, ZeroAddress, 1);
+    const selfAddr = await factory.allUnions(2);
+    const selfSplitter = await ethers.getContractAt("AdminControlledSplitter", selfAddr);
+    await usdc.transfer(selfAddr, preFund);
+    await expect(selfSplitter.connect(memberA).releaseUnallocated()).to.be.revertedWithCustomError(selfSplitter, "NotOwner");
+    await expect(selfSplitter.connect(admin).releaseUnallocated()).to.be.revertedWithCustomError(selfSplitter, "NoSharesToDistribute");
+    await selfSplitter.connect(admin).setSharesMulti([
+      { shareholder: memberA.address, shares: 750 },
+      { shareholder: memberB.address, shares: 250 },
+    ]);
+    await selfSplitter.connect(admin).releaseUnallocated();
+    await expect(selfSplitter.connect(memberB).withdrawAll(memberA.address, usdcAddr)).to.be.revertedWithCustomError(selfSplitter, "WithdrawProhibited");
+    await selfSplitter.connect(memberA).withdrawAll(memberA.address, usdcAddr);
+    expect(await usdc.balanceOf(memberA.address)).to.equal(parseUnits("750", 6));
   });
 
   it("FTDP-M2 & FTDP-L1: blocks unauthorized/conflicting Market.purchase and rejects Merkle second-preimage forgery", async function () {
@@ -267,6 +292,17 @@ describe("FTDP Security Audit Remediation Suite (H1, H2, H3, M1, M2, L1)", funct
     await expect(
       market.connect(buyerAdmin).purchase([2], buyerDep, 10)
     ).to.be.revertedWithCustomError(market, "ConflictingActiveGrant");
+
+    // Conflicting readRoles also reverts, while compatible renewal extends existing grant
+    const roleWrite = await clientConfig.ROLE_WRITE();
+    await market.connect(grantorAdmin).addOffer(grantorDep, dataId, usdcAddr, 5, 10, 10000, grantorAdmin.address, 2, roleRead | roleWrite);
+    await expect(
+      market.connect(buyerAdmin).purchase([3], buyerDep, 10)
+    ).to.be.revertedWithCustomError(market, "ConflictingActiveGrant");
+    const beforeRenew = await accessPermissions.getPermissions(grantorDep, buyerDep, dataId);
+    await market.connect(buyerAdmin).purchase([1], buyerDep, 50);
+    const afterRenew = await accessPermissions.getPermissions(grantorDep, buyerDep, dataId);
+    expect(afterRenew.expires).to.equal(beforeRenew.expires + 50n);
 
     // FTDP-L1: second-preimage forgery with internal node pair fails while double-hashed leaves pass
     const uidA = keccak256(ethers.toUtf8Bytes("uA"));

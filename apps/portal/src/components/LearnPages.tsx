@@ -766,13 +766,14 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
             <div className="ftd-market-grid" style={{ marginTop: "1.5em" }}>
               <div className="ftd-card-box">
                 <div className="ftd-market-img-wrap" style={{ marginBottom: "0.8em" }}>
-                  <img src="/images/market-gaming.jpg" alt="Game Genus" className="ftd-market-img" />
+                  <img src="/images/features-servers.png" alt="Panorama Protocol Privacy-Safe Behavioral Ad Network" className="ftd-market-img" />
                 </div>
-                <span className="ftd-badge" style={{ marginBottom: "0.5em" }}>Gaming + Agentic AI</span>
-                <h4>Open Knowledgebase for Gaming Community + Agentic AI Coaching</h4>
+                <span className="ftd-badge" style={{ marginBottom: "0.5em" }}>B2B Behavioral Ad Union</span>
+                <h4>Panorama Protocol Privacy-Safe Behavioral Ad Union</h4>
                 <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)", marginBottom: 0 }}>
-                  Players opt in to share match telemetry, loadouts, and tactics. AI coaching agents
-                  license the anonymized union dataset and split payouts back to top contributors.
+                  E-commerce stores and publishers stream anonymized behavioral cohorts while keeping
+                  visitor PII encrypted locally. Panorama Protocol advertisers bid in USDC and settle
+                  95% directly back to participating websites.
                 </p>
               </div>
 
@@ -971,7 +972,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                 {
                   tag: "UPGRADE 4 · COMPUTE & ECOSYSTEM UNIONS",
                   title: "Decentralized Compute-to-Data Workers & Flagship Unions",
-                  desc: "Expand live Solana USDC Data Unions across Gaming AI Coaching, Streamy Video & Ethical Ads, and TTN Web3 Discussion Boards, paired with permissionless Compute-to-Data worker nodes settled automatically in USDC via on-chain escrow.",
+                  desc: "Expand live Solana USDC Data Unions across Panorama Protocol Behavioral Ads, Streamy Video & Ethical Ads, and Top News / TTN Web3 Discussion Boards, paired with permissionless Compute-to-Data worker nodes settled automatically in USDC via on-chain escrow.",
                 },
                 {
                   tag: "UPGRADE 5 · PUBLISHER ANALYTICS & COHORT SDK",
