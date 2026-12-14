@@ -1,5 +1,10 @@
 const assert = require("assert");
-const { ethers, Wallet } = require("../contracts/node_modules/ethers");
+const { ethers, Wallet } = (() => {
+  for (const p of ["ethers", "../contracts/node_modules/ethers", "../node/node_modules/ethers"]) {
+    try { return require(p); } catch {}
+  }
+  throw new Error("Could not resolve ethers");
+})();
 const { FtdpClient, CommentProtocolClient, STANDARD_CONSENT_FLAGS } = require("../sdk/dist/index.js");
 const { createFtdpServer } = require("../node/dist/server.js");
 const { FtdpStore } = require("../node/dist/store.js");

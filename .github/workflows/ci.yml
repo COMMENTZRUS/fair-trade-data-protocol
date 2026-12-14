@@ -65,6 +65,7 @@ jobs:
           npm run build --prefix node
       - name: Run full cross-stack, ecosystem examples, and live smoke tests
         run: |
+          npm test --prefix sdk
           node scripts/test-cross-stack.js
           node scripts/test-examples.js
           node scripts/smoke-live-node.js

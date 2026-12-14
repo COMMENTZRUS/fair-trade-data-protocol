@@ -9,7 +9,12 @@
  *   4. RateMyVideo (Layer 2 on Comment Protocol — streamy://<cid> star ratings & portable karma)
  */
 const assert = require("node:assert/strict");
-const { ethers } = require("../node/node_modules/ethers");
+const { ethers } = (() => {
+  for (const p of ["ethers", "../node/node_modules/ethers", "../contracts/node_modules/ethers"]) {
+    try { return require(p); } catch {}
+  }
+  throw new Error("Could not resolve ethers");
+})();
 const {
   CommentProtocolClient,
   FtdpClient,

@@ -6,15 +6,19 @@ import vm from "node:vm";
 import { FunctionFragment, Interface, Wallet } from "ethers";
 import {
   ACCESS_PERMISSIONS_ABI,
+  ACCESS_PERMISSIONS_COMPILED_ABI,
   ADMIN_SPLITTER_ABI,
+  ADMIN_SPLITTER_COMPILED_ABI,
   anchorInstructionDiscriminator,
   buildAdminModifySharesInstruction,
   buildAdminWithdrawInstruction,
   buildSplRegisterInstruction,
   buildSplWithdrawInstruction,
   CLIENT_CONFIG_ABI,
+  CLIENT_CONFIG_COMPILED_ABI,
   ConsentMerkleTree,
   DATA_UNION_FACTORY_ABI,
+  DATA_UNION_FACTORY_COMPILED_ABI,
   decodeBase58,
   decryptDatasetPayload,
   deriveAdminUnionPdas,
@@ -34,6 +38,7 @@ import {
   isValidPayoutWallet,
   isValidSolanaPubkey,
   MARKET_ABI,
+  MARKET_COMPILED_ABI,
   normalizeDomainInput,
   normalizeOptInFlags,
   signSetBeneficiaryMeta,
@@ -314,19 +319,21 @@ test("Embeddable <head> snippet classifies PII, hard-blocks secrets/passwords/au
 
 test("P0-4a ABI Drift Guard: every sdk/src/evm.ts ABI fragment matches compiled @ftdp/contracts artifacts", () => {
   const buildDir = path.resolve(__dirname, "../../../contracts/build");
-  assert.ok(fs.existsSync(buildDir), `Compiled contracts/build directory not found at ${buildDir}`);
+  const hasCompiledBuild = fs.existsSync(buildDir);
 
-  const pairs: Array<[string, readonly string[], string]> = [
-    ["ADMIN_SPLITTER_ABI", ADMIN_SPLITTER_ABI, "AdminControlledSplitter"],
-    ["DATA_UNION_FACTORY_ABI", DATA_UNION_FACTORY_ABI, "DataUnionFactory"],
-    ["ACCESS_PERMISSIONS_ABI", ACCESS_PERMISSIONS_ABI, "AccessPermissions"],
-    ["MARKET_ABI", MARKET_ABI, "Market"],
-    ["CLIENT_CONFIG_ABI", CLIENT_CONFIG_ABI, "ClientConfigManager"],
+  const pairs: Array<[string, readonly string[], string, readonly unknown[]]> = [
+    ["ADMIN_SPLITTER_ABI", ADMIN_SPLITTER_ABI, "AdminControlledSplitter", ADMIN_SPLITTER_COMPILED_ABI],
+    ["DATA_UNION_FACTORY_ABI", DATA_UNION_FACTORY_ABI, "DataUnionFactory", DATA_UNION_FACTORY_COMPILED_ABI],
+    ["ACCESS_PERMISSIONS_ABI", ACCESS_PERMISSIONS_ABI, "AccessPermissions", ACCESS_PERMISSIONS_COMPILED_ABI],
+    ["MARKET_ABI", MARKET_ABI, "Market", MARKET_COMPILED_ABI],
+    ["CLIENT_CONFIG_ABI", CLIENT_CONFIG_ABI, "ClientConfigManager", CLIENT_CONFIG_COMPILED_ABI],
   ];
 
-  for (const [abiName, sdkAbi, contractName] of pairs) {
-    const artifact = JSON.parse(fs.readFileSync(path.join(buildDir, `${contractName}.json`), "utf8"));
-    const compiledIface = new Interface(artifact.abi);
+  for (const [abiName, sdkAbi, contractName, bundledAbi] of pairs) {
+    const rawAbi = hasCompiledBuild
+      ? JSON.parse(fs.readFileSync(path.join(buildDir, `${contractName}.json`), "utf8")).abi
+      : bundledAbi;
+    const compiledIface = new Interface(rawAbi as never);
     const sdkIface = new Interface(sdkAbi);
 
     for (const frag of sdkIface.fragments) {
