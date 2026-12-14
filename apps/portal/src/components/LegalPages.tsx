@@ -1,5 +1,5 @@
 import React from "react";
-import { SOLANA_MAINNET_PROGRAMS } from "../demoData";
+import { SOLANA_MAINNET_PROGRAMS } from "../lib/constants";
 
 export type LegalTopic = "privacy" | "terms" | "cookies" | "security";
 
@@ -100,11 +100,14 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
 
             <h3>3. Information Provided During B2B Website Onboarding</h3>
             <p>
-              When a business operator signs up at <code>fairtradedata.xyz/#onboard</code>, we store
-              only the business metadata needed to operate the integration: website/store name,
-              domain name, DNS TXT verification status, selected Data Union ID, and optional public
-              Solana payout wallet address. Public Solana wallet addresses and on-chain settlement
-              transactions are inherently public on the Solana blockchain.
+              When a business operator signs up at <code>fairtradedata.xyz/#onboard</code> using
+              Privy (email, Google, or embedded Solana/Ethereum wallets) or an external wallet
+              (Phantom / MetaMask), we store only the account and business metadata needed to
+              operate the integration: your Privy user identifier, optional contact email,
+              website/store name, domain name, DNS TXT verification status, selected Data Union ID,
+              chosen USDC payout rail (<code>solana-usdc</code> or <code>ethereum-usdc</code>), and
+              public payout wallet address. Public blockchain addresses and on-chain USDC settlement
+              transactions are inherently public on Solana and Ethereum.
             </p>
 
             <h3>4. Consent Controls, GDPR &amp; CCPA / CPRA Rights</h3>
@@ -171,12 +174,14 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
               </li>
             </ul>
 
-            <h3>3. Non-Custodial Solana Smart Contracts &amp; No Financial Advice</h3>
+            <h3>3. Non-Custodial Smart Contracts, Privy Wallets &amp; No Financial Advice</h3>
             <p>
-              FTDP Data Union MultiSplitter programs on Solana Mainnet-Beta are non-custodial. You
-              are solely responsible for securing your Solana wallet private keys. Nothing on{" "}
-              <strong>fairtradedata.xyz</strong> constitutes investment, legal, or tax advice, nor a
-              guarantee of ad-campaign volume or payout amounts.
+              FTDP Data Union MultiSplitter programs on Solana Mainnet-Beta are non-custodial.
+              Whether you use a Privy embedded wallet (Solana or Ethereum) or connect an external
+              wallet such as Phantom or MetaMask, you are solely responsible for securing access to
+              your account and private keys. Nothing on <strong>fairtradedata.xyz</strong>{" "}
+              constitutes investment, legal, or tax advice, nor a guarantee of ad-campaign volume or
+              USDC payout amounts.
             </p>
 
             <h3>4. Disclaimer of Warranties &amp; Limitation of Liability</h3>

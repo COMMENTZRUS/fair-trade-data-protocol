@@ -26,17 +26,6 @@ export interface ChainBridge {
   commitOptInMerkleRoot(deploymentId: string, merkleRoot: string): Promise<{ txHash: string }>;
 }
 
-const EXTENDED_ACCESS_ABI = [
-  ...ACCESS_PERMISSIONS_ABI,
-  "function getPermissions(bytes32 grantorDeploymentId, bytes32 granteeDeploymentId, bytes32 dataId) view returns (uint256 requiredFlags, uint256 readRoles, uint256 expires)",
-  "event AccessSet(bytes32 indexed grantorDeploymentId, bytes32 indexed granteeDeploymentId, bytes32 indexed dataId, uint256 requiredFlags, uint256 readRoles, uint256 expires)",
-];
-
-const EXTENDED_CONFIG_ABI = [
-  ...CLIENT_CONFIG_ABI,
-  "function getDeploymentId(address key) view returns (bytes32)",
-];
-
 export class EthersChainBridge implements ChainBridge {
   private readonly clientConfig: ethers.Contract;
   private readonly accessPermissions: ethers.Contract;
@@ -49,8 +38,8 @@ export class EthersChainBridge implements ChainBridge {
     operatorPrivateKey?: string;
   }) {
     const provider = new ethers.JsonRpcProvider(params.rpcUrl);
-    this.clientConfig = new ethers.Contract(params.clientConfigAddress, EXTENDED_CONFIG_ABI, provider);
-    this.accessPermissions = new ethers.Contract(params.accessPermissionsAddress, EXTENDED_ACCESS_ABI, provider);
+    this.clientConfig = new ethers.Contract(params.clientConfigAddress, CLIENT_CONFIG_ABI, provider);
+    this.accessPermissions = new ethers.Contract(params.accessPermissionsAddress, ACCESS_PERMISSIONS_ABI, provider);
     if (params.operatorPrivateKey) {
       const signer = new ethers.Wallet(params.operatorPrivateKey, provider);
       this.accessPermissionsWriter = this.accessPermissions.connect(signer) as ethers.Contract;

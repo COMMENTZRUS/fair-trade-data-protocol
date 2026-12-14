@@ -113,25 +113,47 @@ class MultiSplitterClient {
 
     public async getBalance(user: anchor.web3.PublicKey) {
         const a = await this.allInfo(user)
-        
-        /*
-            let delta = ctx.accounts.splitter_info.get_lamportsrps_at_last_share_change()
-    + ctx.accounts.sol_token_stats.amount_withdrawn
-    - ctx.accounts.splitter_info.initial_lamports
-    - ctx.accounts.sol_token_stats.amount_received;
-        */
-        const lamports =  await this.program.provider.connection.getBalance(this.splitterInfoPda)
-        
-        const total_received =  a.solInfo.totalWithdrawn.addn(lamports).sub(a.splitterInfo.initialLamports)
-        const unaccounted_tokens = total_received.sub(a.solInfo.lastRecordedTotalReceived)
-        let rps = a.solInfo.lastRecordedRps
-        if(!a.splitterInfo.totalShares.eqn(0)) rps += unaccounted_tokens.toNumber()/a.splitterInfo.totalShares.toNumber()   
-        //console.log(`rps ${rps} rpsAtLastShareChange ${a.balInfo.rpsAtLastShareChange}`)
-        const unrecorded_allotment = a.userInfo.shares.muln(rps - a.balInfo.rpsAtLastShareChange)
-        const total_allotment = unrecorded_allotment.add(a.balInfo.accrual)
-        //const debug = {lamports, total_received, unaccounted_tokens, rps, unrecorded_allotment, total_allotment}
-        //console.log(JSON.stringify(debug, null, 2))
-        return total_allotment.sub(a.balInfo.withdrawn)
+        const RPS_PRECISION = new BN("1000000000000000000")
+        const payoutMint: anchor.web3.PublicKey = a.splitterInfo.payoutMint
+
+        let currentBalance: BN
+        if (payoutMint.equals(web3.PublicKey.default)) {
+            const lamports = await this.program.provider.connection.getBalance(this.splitterInfoPda)
+            const net = new BN(lamports).sub(a.splitterInfo.initialLamports)
+            currentBalance = net.isNeg() ? new BN(0) : net
+        } else {
+            const TOKEN_PROGRAM_ID = new web3.PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA")
+            const ASSOCIATED_TOKEN_PROGRAM_ID = new web3.PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL")
+            const [vaultAta] = web3.PublicKey.findProgramAddressSync(
+                [this.splitterInfoPda.toBuffer(), TOKEN_PROGRAM_ID.toBuffer(), payoutMint.toBuffer()],
+                ASSOCIATED_TOKEN_PROGRAM_ID
+            )
+            const acct = await this.program.provider.connection.getAccountInfo(vaultAta)
+            if (!acct || acct.data.length < 72) {
+                currentBalance = new BN(0)
+            } else {
+                currentBalance = new BN(acct.data.subarray(64, 72), "le")
+            }
+        }
+
+        const totalReceived = currentBalance.add(a.solInfo.totalWithdrawn)
+        const unaccountedRaw = totalReceived.sub(a.solInfo.lastRecordedTotalReceived)
+        const unaccountedTokens = unaccountedRaw.isNeg() ? new BN(0) : unaccountedRaw
+
+        let rps = new BN(a.solInfo.lastRecordedRps.toString())
+        if (!a.splitterInfo.totalShares.eqn(0)) {
+            const deltaRps = unaccountedTokens.mul(RPS_PRECISION).div(a.splitterInfo.totalShares)
+            rps = rps.add(deltaRps)
+        }
+
+        const userRps = new BN(a.balInfo.rpsAtLastShareChange.toString())
+        const rpsDiff = rps.sub(userRps)
+        const unrecordedAllotment = rpsDiff.isNeg()
+            ? new BN(0)
+            : a.userInfo.shares.mul(rpsDiff).div(RPS_PRECISION)
+        const totalAllotment = unrecordedAllotment.add(a.balInfo.accrual)
+        const available = totalAllotment.sub(a.balInfo.withdrawn)
+        return available.isNeg() ? new BN(0) : available
     }
 
     public async debugInfo(user: anchor.web3.PublicKey) {

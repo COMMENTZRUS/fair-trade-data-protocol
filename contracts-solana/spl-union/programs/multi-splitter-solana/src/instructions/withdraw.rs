@@ -2,7 +2,7 @@ use crate::errors::MultiSplitterErrors;
 use crate::state::balance_info::*;
 use crate::state::splitter_info::*;
 use crate::state::token_stats::*;
-use super::{save_accrual_at, save_rps_at};
+use super::{read_verified_token_account, save_accrual_at, save_rps_at};
 
 use anchor_lang::prelude::*;
 use anchor_spl::token_2022::spl_token_2022::{
@@ -53,22 +53,11 @@ pub fn withdraw<'info>(ctx: Context<'_, '_, 'info, 'info, Withdraw<'info>>, toke
             return Err(ProgramError::NotEnoughAccountKeys.into());
         }
         // SPL: verify splitter ATA program owner, mint & authority match (split_mint, splitter_info)
-        let splitter_ata = &ctx.remaining_accounts[0];
-        require!(
-            *splitter_ata.owner == anchor_spl::token::ID
-                || *splitter_ata.owner == anchor_spl::token_2022::ID,
-            MultiSplitterErrors::InvalidAccountOwner
-        );
-        let vault_data = splitter_ata.try_borrow_data()?;
-        if vault_data.len() < 72 {
-            return Err(ProgramError::InvalidAccountData.into());
-        }
-        let vault_mint = Pubkey::try_from(&vault_data[0..32]).unwrap();
-        let vault_owner = Pubkey::try_from(&vault_data[32..64]).unwrap();
-        require_keys_eq!(vault_mint, split_mint, MultiSplitterErrors::MintMismatch);
-        require_keys_eq!(vault_owner, splitter_info.key(), MultiSplitterErrors::TokenAccountOwnerMismatch);
-        let bal = u64::from_le_bytes(vault_data[64..72].try_into().unwrap());
-        drop(vault_data);
+        let bal = read_verified_token_account(
+            &ctx.remaining_accounts[0],
+            &split_mint,
+            &splitter_info.key(),
+        )?;
         (bal, 0u64)
     };
 
@@ -119,34 +108,14 @@ pub fn withdraw<'info>(ctx: Context<'_, '_, 'info, 'info, Withdraw<'info>>, toke
             let user_ata = ctx.remaining_accounts[1].clone();
             let token_program = ctx.remaining_accounts[2].clone();
 
-            // Enforce genuine SPL Token program CPI and matching account program owners
+            // Enforce genuine SPL Token program CPI and verify recipient ATA belongs to `user` for `split_mint`
+            // (`splitter_ata` was already verified by `read_verified_token_account` above)
             require_keys_eq!(
                 token_program.key(),
                 anchor_spl::token::ID,
                 MultiSplitterErrors::InvalidTokenProgram
             );
-            require_keys_eq!(
-                *splitter_ata.owner,
-                token_program.key(),
-                MultiSplitterErrors::InvalidAccountOwner
-            );
-            require_keys_eq!(
-                *user_ata.owner,
-                token_program.key(),
-                MultiSplitterErrors::InvalidAccountOwner
-            );
-
-            // Verify recipient ATA belongs to `user` and holds `split_mint`
-            {
-                let user_ata_data = user_ata.try_borrow_data()?;
-                if user_ata_data.len() < 72 {
-                    return Err(ProgramError::InvalidAccountData.into());
-                }
-                let user_ata_mint = Pubkey::try_from(&user_ata_data[0..32]).unwrap();
-                let user_ata_owner = Pubkey::try_from(&user_ata_data[32..64]).unwrap();
-                require_keys_eq!(user_ata_mint, split_mint, MultiSplitterErrors::MintMismatch);
-                require_keys_eq!(user_ata_owner, ctx.accounts.user.key(), MultiSplitterErrors::TokenAccountOwnerMismatch);
-            }
+            read_verified_token_account(&user_ata, &split_mint, &ctx.accounts.user.key())?;
 
             let mint_key = splitter_info.mint;
             let bump = ctx.bumps.splitter_info;

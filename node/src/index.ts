@@ -1,5 +1,13 @@
 import { ethers } from "ethers";
-import { ADMIN_SPLITTER_ABI, hashUserId, STANDARD_CONSENT_FLAGS } from "@ftdp/sdk";
+import {
+  ADMIN_SPLITTER_ABI,
+  ETH_MAINNET_USDC_ADDRESS,
+  hashUserId,
+  SOLANA_MAINNET_PROGRAMS,
+  SOLANA_MAINNET_USDC_MINT,
+  STANDARD_CONSENT_FLAG_DEFINITIONS,
+  STANDARD_CONSENT_FLAGS,
+} from "@ftdp/sdk";
 import { createFtdpServer } from "./server";
 import { FtdpStore } from "./store";
 import { DefraClient } from "./defraClient";
@@ -9,13 +17,20 @@ import { GrantExpirationReaper } from "./reaper";
 import { DualChainMeteringWorker, MerkleCommitWorker } from "./workers";
 
 function ensureCanonicalSolanaUnions(store: FtdpStore) {
-  const cluster = (process.env.FTDP_SOLANA_CLUSTER || "mainnet-beta") as "mainnet-beta" | "devnet" | "localnet";
+  const cluster = (process.env.FTDP_SOLANA_CLUSTER || SOLANA_MAINNET_PROGRAMS.cluster) as
+    | "mainnet-beta"
+    | "devnet"
+    | "localnet";
   const adminPid =
-    process.env.FTDP_SOLANA_ADMIN_UNION_PROGRAM_ID || "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK";
+    process.env.FTDP_SOLANA_ADMIN_UNION_PROGRAM_ID || SOLANA_MAINNET_PROGRAMS.adminUnion.programId;
+  // NOTE: On-chain transactions require an initialized SplitterInfo PDA (`FTDP_SOLANA_ADMIN_SPLITTER_PDA`).
+  // When unset, metadata records the deployed programId strictly as a discovery placeholder (NOT an initialized PDA).
+  const adminSplitterPda = process.env.FTDP_SOLANA_ADMIN_SPLITTER_PDA || adminPid;
   const splPid =
-    process.env.FTDP_SOLANA_SPL_UNION_PROGRAM_ID || "7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw";
-  const usdcMint =
-    process.env.FTDP_SOLANA_USDC_MINT || "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+    process.env.FTDP_SOLANA_SPL_UNION_PROGRAM_ID || SOLANA_MAINNET_PROGRAMS.splUnion.programId;
+  const splSplitterPda = process.env.FTDP_SOLANA_SPL_SPLITTER_PDA || splPid;
+  const splShareMint = process.env.FTDP_SOLANA_SPL_SHARE_MINT || undefined;
+  const usdcMint = process.env.FTDP_SOLANA_USDC_MINT || SOLANA_MAINNET_USDC_MINT;
   let changed = false;
 
   const existingAdmin = store.state.unions["ftdp-panorama-behavioral-ad-union"];
@@ -27,7 +42,7 @@ function ensureCanonicalSolanaUnions(store: FtdpStore) {
       solana: {
         cluster,
         programId: adminPid,
-        splitterPda: adminPid,
+        splitterPda: adminSplitterPda,
         variant: "admin",
         payoutMint: usdcMint,
         payoutSymbol: "USDC",
@@ -44,8 +59,12 @@ function ensureCanonicalSolanaUnions(store: FtdpStore) {
         existingAdmin.solana.splitterPda === "4oo3DPXPuCiAYEdwatSFi498G1o2ZBCe1uqJmCSBuGSz" ||
         existingAdmin.solana.splitterPda === "ENHUBZnTAaLhnWhmqBkcJzhiZWpXGZXa6L1e1DBy95FN"
       ) {
-        existingAdmin.solana.splitterPda = adminPid;
+        existingAdmin.solana.splitterPda = adminSplitterPda;
       }
+      changed = true;
+    }
+    if (process.env.FTDP_SOLANA_ADMIN_SPLITTER_PDA && existingAdmin.solana.splitterPda !== adminSplitterPda) {
+      existingAdmin.solana.splitterPda = adminSplitterPda;
       changed = true;
     }
     if (existingAdmin.solana.payoutMint !== usdcMint || existingAdmin.solana.payoutSymbol !== "USDC") {
@@ -65,8 +84,9 @@ function ensureCanonicalSolanaUnions(store: FtdpStore) {
       solana: {
         cluster,
         programId: splPid,
-        splitterPda: splPid,
+        splitterPda: splSplitterPda,
         variant: "spl-transfer-hook",
+        ...(splShareMint ? { shareMint: splShareMint } : {}),
         payoutMint: usdcMint,
         payoutSymbol: "USDC",
         splitMints: [usdcMint],
@@ -80,8 +100,16 @@ function ensureCanonicalSolanaUnions(store: FtdpStore) {
     if (existingSpl.solana.programId !== splPid) {
       existingSpl.solana.programId = splPid;
       if (existingSpl.solana.splitterPda === "412hhEqVzEcx6xhWemRP4TZcaffzensarnnzpCmHXgo9") {
-        existingSpl.solana.splitterPda = splPid;
+        existingSpl.solana.splitterPda = splSplitterPda;
       }
+      changed = true;
+    }
+    if (process.env.FTDP_SOLANA_SPL_SPLITTER_PDA && existingSpl.solana.splitterPda !== splSplitterPda) {
+      existingSpl.solana.splitterPda = splSplitterPda;
+      changed = true;
+    }
+    if (splShareMint && existingSpl.solana.shareMint !== splShareMint) {
+      existingSpl.solana.shareMint = splShareMint;
       changed = true;
     }
     if (existingSpl.solana.payoutMint !== usdcMint || existingSpl.solana.payoutSymbol !== "USDC") {
@@ -97,7 +125,7 @@ function ensureCanonicalSolanaUnions(store: FtdpStore) {
   }
 }
 
-function seedDemoData(store: FtdpStore) {
+function seedDemoData(store: FtdpStore, piiCrypto: PiiEnvelopeCrypto) {
   if (Object.keys(store.state.deployments).length > 0) return;
 
   const panoramaDepId = ethers.keccak256(ethers.toUtf8Bytes("deployment:panorama-web-v1"));
@@ -117,12 +145,7 @@ function seedDemoData(store: FtdpStore) {
     createdAt: Math.floor(Date.now() / 1000),
   };
 
-  const defaultFlags = [
-    { bit: 0, mask: "1", name: "Analytics", description: "Anonymous usage telemetry" },
-    { bit: 1, mask: "2", name: "News Data Union", description: "Share de-identified reading & curation signals" },
-    { bit: 2, mask: "4", name: "AI Training", description: "License anonymized signals to AI labs" },
-    { bit: 3, mask: "8", name: "Ad Personalization", description: "Fair Trade Data Ad Network preferences" },
-  ];
+  const defaultFlags = STANDARD_CONSENT_FLAG_DEFINITIONS.slice(0, 4).map((f) => ({ ...f }));
 
   store.state.deployments[panoramaDepId] = {
     id: panoramaDepId,
@@ -182,14 +205,18 @@ function seedDemoData(store: FtdpStore) {
       timestamp: Math.floor(Date.now() / 1000),
       source: "webSdk",
     },
-    flags: (STANDARD_CONSENT_FLAGS.ANALYTICS | STANDARD_CONSENT_FLAGS.NEWS_DATA_UNION | STANDARD_CONSENT_FLAGS.AI_TRAINING).toString(),
+    flags: (
+      STANDARD_CONSENT_FLAGS.ANALYTICS |
+      STANDARD_CONSENT_FLAGS.NEWS_DATA_UNION |
+      STANDARD_CONSENT_FLAGS.AI_TRAINING
+    ).toString(),
     anon: {
       event: "story_curated",
       topic: "ai-infrastructure",
       sentiment: 0.92,
       contributorWallet: "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
     },
-    pii: { email: "alice@example.com" },
+    pii: piiCrypto.encrypt(panoramaDepId, { email: "alice@example.com" }) as unknown as Record<string, unknown>,
   });
 
   store.addRecord(topNewsDepId, {
@@ -217,8 +244,9 @@ function seedDemoData(store: FtdpStore) {
       deploymentId: panoramaDepId,
       dataId: newsDataId,
       title: "News & Curation Data Union — Real-Time Engagement Feed",
-      description: "De-identified curation, topic velocity, and karma signals pooled from Panorama & Top News. Proceeds split in O(1) via Tier-1/Tier-2 MultiSplitters.",
-      paymentToken: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      description:
+        "De-identified curation, topic velocity, and karma signals pooled from Panorama & Top News. Proceeds split in O(1) via Tier-1/Tier-2 MultiSplitters.",
+      paymentToken: ETH_MAINNET_USDC_ADDRESS,
       pricePerSecond: "10000000",
       minDuration: 86400,
       maxDuration: 31536000,
@@ -233,9 +261,19 @@ function seedDemoData(store: FtdpStore) {
 const port = Number(process.env.PORT || 4000);
 const host = process.env.HOST || "0.0.0.0";
 const store = new FtdpStore(process.env.FTDP_DATA_DIR || undefined);
+const piiCrypto = new PiiEnvelopeCrypto(process.env.FTDP_PII_MASTER_KEY || undefined);
+
+if (piiCrypto.isEphemeralKey && (process.env.FTDP_DATA_DIR || process.env.DEFRADB_URL)) {
+  console.warn(
+    JSON.stringify({
+      level: "warn",
+      msg: "FTDP_PII_MASTER_KEY is unset while persistence is enabled; encrypted PII will not be decryptable after restart",
+    })
+  );
+}
 
 if (process.env.FTDP_SEED_DEMO === "true") {
-  seedDemoData(store);
+  seedDemoData(store, piiCrypto);
 }
 ensureCanonicalSolanaUnions(store);
 
@@ -273,36 +311,43 @@ if (process.env.FTDP_ENABLE_WORKERS === "true") {
 
   const rpcUrl = process.env.FTDP_RPC_URL;
   const operatorKey = process.env.FTDP_OPERATOR_PRIVATE_KEY;
-  if (rpcUrl && operatorKey) {
-    const provider = new ethers.JsonRpcProvider(rpcUrl);
-    const wallet = new ethers.Wallet(operatorKey, provider);
+  const solanaOwnerPubkey = process.env.FTDP_SOLANA_OWNER_PUBKEY || undefined;
+
+  // Start DualChainMeteringWorker when EITHER EVM credentials OR Solana owner pubkey are configured
+  if ((rpcUrl && operatorKey) || solanaOwnerPubkey) {
+    const provider = rpcUrl && operatorKey ? new ethers.JsonRpcProvider(rpcUrl) : undefined;
+    const wallet = provider && operatorKey ? new ethers.Wallet(operatorKey, provider) : undefined;
     meteringWorker = new DualChainMeteringWorker({
       store,
-      evmSigner: wallet,
-      evmChainId: BigInt(process.env.FTDP_CHAIN_ID || "100"),
-      getEvmNonce: async (splitterAddress) => {
-        const splitter = new ethers.Contract(splitterAddress, ADMIN_SPLITTER_ABI, provider);
-        return BigInt(await splitter.nonces(wallet.address));
-      },
-      onEvmRelay: async (payload) => {
-        const splitter = new ethers.Contract(payload.splitterAddress, ADMIN_SPLITTER_ABI, wallet);
-        const tx = await splitter.setSharesMultiMeta(
-          payload.updates.map((u) => ({ shareholder: u.shareholder, shares: u.shares })),
-          payload.deadline,
-          payload.v,
-          payload.r,
-          payload.s
-        );
-        console.log(
-          JSON.stringify({
-            level: "info",
-            msg: "relayed EVM setSharesMultiMeta",
-            unionId: payload.unionId,
-            txHash: tx.hash,
-          })
-        );
-      },
-      solanaOwnerPubkey: process.env.FTDP_SOLANA_OWNER_PUBKEY || undefined,
+      ...(wallet && provider
+        ? {
+            evmSigner: wallet,
+            evmChainId: BigInt(process.env.FTDP_CHAIN_ID || "100"),
+            getEvmNonce: async (splitterAddress) => {
+              const splitter = new ethers.Contract(splitterAddress, ADMIN_SPLITTER_ABI, provider);
+              return BigInt(await splitter.nonces(wallet.address));
+            },
+            onEvmRelay: async (payload) => {
+              const splitter = new ethers.Contract(payload.splitterAddress, ADMIN_SPLITTER_ABI, wallet);
+              const tx = await splitter.setSharesMultiMeta(
+                payload.updates.map((u) => ({ shareholder: u.shareholder, shares: u.shares })),
+                payload.deadline,
+                payload.v,
+                payload.r,
+                payload.s
+              );
+              console.log(
+                JSON.stringify({
+                  level: "info",
+                  msg: "relayed EVM setSharesMultiMeta",
+                  unionId: payload.unionId,
+                  txHash: tx.hash,
+                })
+              );
+            },
+          }
+        : {}),
+      solanaOwnerPubkey,
       onSolanaRelay: async (unionId, plans) => {
         console.log(
           JSON.stringify({
@@ -326,7 +371,7 @@ const { server } = createFtdpServer({
   rpcUrl: process.env.FTDP_RPC_URL || undefined,
   accessPermissionsAddress: process.env.FTDP_ACCESS_PERMISSIONS_ADDRESS || undefined,
   defraClient,
-  piiCrypto: new PiiEnvelopeCrypto(process.env.FTDP_PII_MASTER_KEY || undefined),
+  piiCrypto,
   chainBridge,
   reaper,
   privyAppId: process.env.PRIVY_APP_ID || undefined,

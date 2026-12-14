@@ -316,22 +316,6 @@ describe("multi-splitter with transfer hook (multi-token)", () => {
     assert.isNotNull(account, "Extra account meta list should exist");
   });
 
-  it("funds the vault PDA", async () => {
-    const vaultPda = viewer.vaultPda();
-    const fundTx = new Transaction().add(
-      SystemProgram.transfer({
-        fromPubkey: payer.publicKey,
-        toPubkey: vaultPda,
-        lamports: 100_000_000, // 0.1 SOL — enough for many auto-creates
-      })
-    );
-    await sendAndConfirmTransaction(provider.connection, fundTx, [payer]);
-
-    const balance = await provider.connection.getBalance(vaultPda);
-    console.log(`Vault PDA funded with ${balance} lamports`);
-    assert.isAbove(balance, 0, "Vault should have SOL");
-  });
-
   it("registers payer, alice, bob", async () => {
     await program.methods
       .register(payerAta)
@@ -632,8 +616,8 @@ describe("multi-splitter with transfer hook (multi-token)", () => {
     );
     await sendAndConfirmTransaction(provider.connection, createAtaTx, [payer]);
 
-    // 1. Transferring to unregistered charlieAta MUST revert (AccountNotRegistered) with zero vault drain
-    const vaultBefore = await provider.connection.getBalance(viewer.vaultPda());
+    // 1. Transferring to unregistered charlieAta MUST revert (AccountNotRegistered) with zero splitter lamport drain
+    const splitterBefore = await provider.connection.getBalance(viewer.splitterInfoPda);
     const unregIx = createTransferCheckedInstruction(
       aliceAta,
       mintKeypair.publicKey,
@@ -666,7 +650,7 @@ describe("multi-splitter with transfer hook (multi-token)", () => {
       unregFailed = true;
     }
     assert.isTrue(unregFailed, "Unregistered recipient transfer must fail");
-    assert.equal(await provider.connection.getBalance(viewer.vaultPda()), vaultBefore, "Vault lamports unchanged");
+    assert.equal(await provider.connection.getBalance(viewer.splitterInfoPda), splitterBefore, "Splitter lamports unchanged");
 
     // 2. Register charlieAta -> rps_at_last_share_change starts at current token_stats.last_recorded_rps
     await program.methods

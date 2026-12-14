@@ -25,12 +25,12 @@ interface CachedJwks {
 const jwksCache = new Map<string, CachedJwks>();
 const JWKS_TTL_MS = 10 * 60_000;
 
-async function fetchJwksKeys(url: string): Promise<Array<Record<string, unknown>>> {
+async function fetchJwksKeys(url: string, forceRefresh = false): Promise<Array<Record<string, unknown>>> {
   const cached = jwksCache.get(url);
-  if (cached && Date.now() - cached.fetchedAt < JWKS_TTL_MS) {
+  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < JWKS_TTL_MS) {
     return cached.keys;
   }
-  const res = await fetch(url);
+  const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
   if (!res.ok) {
     throw new Error(`Failed to fetch Privy JWKS (${res.status})`);
   }
@@ -86,10 +86,13 @@ export async function verifyPrivyAccessToken(
     }
 
     const jwksUrl = options.jwksUrl || `https://auth.privy.io/api/v1/apps/${encodeURIComponent(options.appId)}/jwks.json`;
-    const keys = await fetchJwksKeys(jwksUrl);
-    const matching = header.kid
-      ? keys.filter((k) => k.kid === header.kid)
-      : keys;
+    let keys = await fetchJwksKeys(jwksUrl);
+    let matching = header.kid ? keys.filter((k) => k.kid === header.kid) : keys;
+    // Force-refresh JWKS once on unknown kid to handle live Privy key rotation without a 10m outage
+    if (header.kid && matching.length === 0) {
+      keys = await fetchJwksKeys(jwksUrl, true);
+      matching = keys.filter((k) => k.kid === header.kid);
+    }
     const candidates = matching.length > 0 ? matching : keys;
 
     for (const jwk of candidates) {

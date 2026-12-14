@@ -151,7 +151,8 @@ test("DefraDB Gateway + Zanzibar ACP + Merkle Commit + GrantExpirationReaper end
   const buyerWallet = Wallet.createRandom();
 
   let committedRoot = ethers.ZeroHash;
-  let grantExpires = BigInt(Math.floor(Date.now() / 1000) + 300); // active for 300s
+  let fakeNowSec = Math.floor(Date.now() / 1000);
+  let grantExpires = BigInt(fakeNowSec + 300); // active for 300s
   const requiredFlags = 2n; // bit 1 = News Curation Data Union
 
   const chainBridge: ChainBridge = {
@@ -188,6 +189,7 @@ test("DefraDB Gateway + Zanzibar ACP + Merkle Commit + GrantExpirationReaper end
     chainBridge,
     reaper,
     requireWriterSignature: true,
+    nowSec: () => fakeNowSec,
   });
 
   const userAHash = hashUserId("panorama", "userA");
@@ -329,7 +331,8 @@ test("DefraDB Gateway + Zanzibar ACP + Merkle Commit + GrantExpirationReaper end
   assert.equal(mockDefra.relations.size, 0);
   assert.equal(mockDefra.replicators.size, 0);
 
-  // Expired buyer query on /v1/query/anon is immediately rejected (403)
+  // Expired buyer query on /v1/query/anon is immediately rejected (403), even if buyer tries to spoof body.nowSec: 1
+  fakeNowSec = Number(grantExpires) + 1;
   const expiredRes = await fetchImpl("http://ftdp.local/v1/query/anon", {
     method: "POST",
     headers: {
@@ -340,7 +343,7 @@ test("DefraDB Gateway + Zanzibar ACP + Merkle Commit + GrantExpirationReaper end
     body: JSON.stringify({
       deploymentId: panoramaDepId,
       dataId,
-      nowSec: Number(grantExpires) + 1,
+      nowSec: 1,
     }),
   });
   assert.equal(expiredRes.status, 403);

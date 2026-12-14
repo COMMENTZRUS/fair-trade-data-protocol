@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { DataUnionRecord, DeploymentConfig, FtdpRecord, MarketOfferSummary } from "@ftdp/sdk";
+import { ConsentMerkleTree, DataUnionRecord, DeploymentConfig, FtdpRecord, MarketOfferSummary } from "@ftdp/sdk";
 import { DomainVerificationRecord } from "./domains";
 
 export interface OrganizationRecord {
@@ -76,10 +76,20 @@ export class FtdpStore {
   private loadFromDisk() {
     fs.mkdirSync(this.dataDir!, { recursive: true });
     if (fs.existsSync(this.statePath)) {
-      this.state = JSON.parse(fs.readFileSync(this.statePath, "utf8")) as NodeSnapshot;
+      const loaded = JSON.parse(fs.readFileSync(this.statePath, "utf8")) as Partial<NodeSnapshot>;
+      this.state = {
+        organizations: loaded.organizations || {},
+        deployments: loaded.deployments || {},
+        unions: loaded.unions || {},
+        userFlags: loaded.userFlags || {},
+        anonRecords: loaded.anonRecords || {},
+        marketOffers: loaded.marketOffers || {},
+        domains: loaded.domains || {},
+      };
     }
     if (fs.existsSync(this.piiPath)) {
-      this.piiVault = JSON.parse(fs.readFileSync(this.piiPath, "utf8")) as PiiSnapshot;
+      const loadedPii = JSON.parse(fs.readFileSync(this.piiPath, "utf8")) as Partial<PiiSnapshot>;
+      this.piiVault = { piiRecords: loadedPii.piiRecords || {} };
     }
   }
 
@@ -96,9 +106,28 @@ export class FtdpStore {
     fs.renameSync(tmpPii, this.piiPath);
   }
 
-  addRecord(deploymentId: string, record: FtdpRecord) {
+  hasRecordId(deploymentId: string, recordId: string): boolean {
+    const recs = this.state.anonRecords[deploymentId];
+    if (!recs) return false;
+    return recs.some((r) => r.meta.recordId === recordId);
+  }
+
+  buildConsentTree(deploymentId: string): ConsentMerkleTree {
+    const map = this.state.userFlags[deploymentId] || {};
+    const entries = Object.entries(map).map(([uidHash, flags]) => ({
+      uidHash,
+      flags: BigInt(flags),
+    }));
+    return new ConsentMerkleTree(entries);
+  }
+
+  addRecord(deploymentId: string, record: FtdpRecord): { added: boolean; duplicate: boolean } {
     if (!this.state.anonRecords[deploymentId]) this.state.anonRecords[deploymentId] = [];
     if (!this.state.userFlags[deploymentId]) this.state.userFlags[deploymentId] = {};
+
+    if (this.hasRecordId(deploymentId, record.meta.recordId)) {
+      return { added: false, duplicate: true };
+    }
 
     this.state.anonRecords[deploymentId].push({
       meta: record.meta,
@@ -116,6 +145,19 @@ export class FtdpStore {
         pii: record.pii,
         storedAt: Math.floor(Date.now() / 1000),
       });
+    }
+    this.persist();
+    return { added: true, duplicate: false };
+  }
+
+  deleteDeploymentData(deploymentId: string) {
+    delete this.state.deployments[deploymentId];
+    if (this.state.domains) delete this.state.domains[deploymentId];
+    delete this.state.anonRecords[deploymentId];
+    delete this.state.userFlags[deploymentId];
+    delete this.piiVault.piiRecords[deploymentId];
+    for (const union of Object.values(this.state.unions)) {
+      union.deploymentIds = union.deploymentIds.filter((id) => id !== deploymentId);
     }
     this.persist();
   }

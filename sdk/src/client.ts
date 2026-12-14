@@ -1,4 +1,15 @@
-import { DataUnionRecord, DeploymentConfig, FtdpRecord, MarketOfferSummary, MeteringResult } from "./types";
+import {
+  DataUnionRecord,
+  DeploymentAnalyticsSummary,
+  DeploymentConfig,
+  DomainVerificationView,
+  FtdpRecord,
+  MarketOfferSummary,
+  MeteringResult,
+  NodeHealthSummary,
+  OptInFlagDefinition,
+  UsdcPayoutRail,
+} from "./types";
 import { hashUserId } from "./merkle";
 
 export interface FtdpClientOptions {
@@ -21,13 +32,14 @@ export class FtdpClient {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
   }
 
-  setBearerToken(token: string) {
+  setBearerToken(token: string | undefined) {
     this.bearerToken = token;
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  async request<T>(method: string, path: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<T> {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
+      ...(extraHeaders || {}),
     };
     if (this.apiKey) headers["x-ftdp-api-key"] = this.apiKey;
     if (this.bearerToken) headers["Authorization"] = `Bearer ${this.bearerToken}`;
@@ -44,8 +56,21 @@ export class FtdpClient {
     return data as T;
   }
 
+  async requestText(method: string, path: string, extraHeaders?: Record<string, string>): Promise<string> {
+    const headers: Record<string, string> = { ...(extraHeaders || {}) };
+    if (this.apiKey) headers["x-ftdp-api-key"] = this.apiKey;
+    if (this.bearerToken) headers["Authorization"] = `Bearer ${this.bearerToken}`;
+
+    const res = await this.fetchImpl(`${this.baseUrl}${path}`, { method, headers });
+    const text = await res.text();
+    if (!res.ok) {
+      throw new Error(`FTDP API ${method} ${path} failed (${res.status}): ${text}`);
+    }
+    return text;
+  }
+
   health() {
-    return this.request<{ status: string; version: string }>("GET", "/health");
+    return this.request<NodeHealthSummary>("GET", "/health");
   }
 
   createDeployment(payload: {
@@ -53,21 +78,112 @@ export class FtdpClient {
     organizationId: string;
     name: string;
     adminAddress: string;
+    ownerEmail?: string;
+    payoutRail?: UsdcPayoutRail;
+    payoutWallet?: string;
+    unionId?: string;
+    unionIds?: string[];
     flags?: Array<{ bit: number; name: string; description: string }>;
   }) {
-    return this.request<{ data: DeploymentConfig }>("POST", "/api/v1/deployments", payload);
+    return this.request<{ data: DeploymentConfig; enrolledUnionIds: string[] }>(
+      "POST",
+      "/api/v1/deployments",
+      payload
+    );
   }
 
-  listDeployments() {
-    return this.request<{ data: DeploymentConfig[] }>("GET", "/api/v1/deployments");
+  listDeployments(owners?: string[]) {
+    const query =
+      owners && owners.length > 0 ? `?owners=${encodeURIComponent(owners.join(","))}` : "";
+    return this.request<{ data: DeploymentConfig[] }>("GET", `/api/v1/deployments${query}`);
+  }
+
+  getDeployment(deploymentId: string) {
+    return this.request<{ data: DeploymentConfig }>(
+      "GET",
+      `/api/v1/deployments/${encodeURIComponent(deploymentId)}`
+    );
+  }
+
+  updateDeployment(
+    deploymentId: string,
+    payload: { name?: string; payoutRail?: UsdcPayoutRail; payoutWallet?: string }
+  ) {
+    return this.request<{ data: DeploymentConfig }>(
+      "PUT",
+      `/api/v1/deployments/${encodeURIComponent(deploymentId)}`,
+      payload
+    );
+  }
+
+  deleteDeployment(deploymentId: string) {
+    return this.request<{ deleted: boolean; id: string }>(
+      "DELETE",
+      `/api/v1/deployments/${encodeURIComponent(deploymentId)}`
+    );
+  }
+
+  updateFlags(
+    deploymentId: string,
+    flags: Array<{ bit: number; name: string; description: string }>
+  ) {
+    return this.request<{
+      deploymentId: string;
+      flags: OptInFlagDefinition[];
+      data: DeploymentConfig;
+    }>("PUT", `/api/v1/deployments/${encodeURIComponent(deploymentId)}/flags`, { flags });
+  }
+
+  getAnalytics(deploymentId: string) {
+    return this.request<DeploymentAnalyticsSummary>(
+      "GET",
+      `/api/v1/deployments/${encodeURIComponent(deploymentId)}/analytics`
+    );
+  }
+
+  exportCsv(deploymentId: string) {
+    return this.requestText(
+      "GET",
+      `/api/v1/deployments/${encodeURIComponent(deploymentId)}/export/csv`
+    );
+  }
+
+  addDomain(deploymentId: string, domain: string) {
+    return this.request<{ data: DomainVerificationView; instructions?: string }>(
+      "POST",
+      `/api/v1/deployments/${encodeURIComponent(deploymentId)}/domains`,
+      { domain }
+    );
+  }
+
+  verifyDomain(deploymentId: string, domain: string) {
+    return this.request<{
+      verified: boolean;
+      matchedHost?: string;
+      data: DomainVerificationView;
+    }>("POST", `/api/v1/deployments/${encodeURIComponent(deploymentId)}/domains/verify`, { domain });
   }
 
   ingestRecord(deploymentId: string, record: FtdpRecord) {
-    return this.request<{ accepted: boolean; recordId: string; merkleRoot: string }>(
-      "POST",
-      `/api/v1/deployments/${encodeURIComponent(deploymentId)}/records`,
-      record
-    );
+    return this.request<{
+      accepted: boolean;
+      recordId: string;
+      merkleRoot: string;
+      leafCount?: number;
+      defraDocId?: string;
+      defraCid?: string;
+    }>("POST", `/api/v1/deployments/${encodeURIComponent(deploymentId)}/records`, record);
+  }
+
+  ingestV1Record(record: FtdpRecord, extraHeaders?: Record<string, string>) {
+    return this.request<{
+      accepted: boolean;
+      recordId: string;
+      merkleRoot: string;
+      leafCount: number;
+      defraDocId?: string;
+      defraCid?: string;
+    }>("POST", "/v1/records", record, extraHeaders);
   }
 
   /**
@@ -154,11 +270,11 @@ export class FtdpClient {
     return this.request<{ data: DataUnionRecord[] }>("GET", "/api/v1/unions");
   }
 
-  meterDataUnion(unionId: string, requiredFlags = "0") {
+  meterDataUnion(unionId: string, requiredFlags = "0", weightPerRecord?: string) {
     return this.request<MeteringResult>(
       "POST",
       `/api/v1/unions/${encodeURIComponent(unionId)}/meter`,
-      { requiredFlags }
+      { requiredFlags, ...(weightPerRecord !== undefined ? { weightPerRecord } : {}) }
     );
   }
 

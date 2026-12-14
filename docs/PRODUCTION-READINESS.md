@@ -45,10 +45,11 @@ export USDC_ADDRESS="0x..."
 export FTD_TOKEN_ADDRESS="0x..."
 
 cd contracts
-npx hardhat run scripts/deploy-production.ts --network <target-network>
+npm run compile:solc
+node scripts/deploy-live-evm.js --network <gnosis|mainnet|gnosisChiado|sepolia> --with-3tier-union
 ```
 
-Verify the generated manifest in `contracts/deployments/chain-<id>.json`, confirm `owner()` on `ClientConfigManager`, `AccessPermissions`, and `DataUnionFactory` all equal `FTDF_MULTISIG_ADDRESS`, and publish verified contract source on the block explorer.
+Verify the generated manifest in `contracts/deployments/<network>.json`, confirm `owner()` on `ClientConfigManager`, `AccessPermissions`, and `DataUnionFactory` all equal `FTDF_MULTISIG_ADDRESS`, and publish verified contract source on the block explorer.
 
 ## 4. Onboarding Panorama & Top News as First-Party Deployments
 

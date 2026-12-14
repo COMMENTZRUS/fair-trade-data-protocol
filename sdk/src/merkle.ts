@@ -36,8 +36,10 @@ export class ConsentMerkleTree {
   public readonly root: string;
 
   constructor(entries: ConsentLeafInput[]) {
-    // Sort deterministically by uidHash so roots are reproducible across nodes
-    this.entries = [...entries].sort((a, b) => a.uidHash.localeCompare(b.uidHash));
+    // Sort deterministically by lowercase ASCII uidHash so roots are reproducible across nodes/locales
+    this.entries = entries
+      .map((e) => ({ uidHash: e.uidHash.toLowerCase(), flags: e.flags }))
+      .sort((a, b) => (a.uidHash < b.uidHash ? -1 : a.uidHash > b.uidHash ? 1 : 0));
     this.leaves = this.entries.map((e) => computeConsentLeaf(e.uidHash, e.flags));
 
     if (this.leaves.length === 0) {

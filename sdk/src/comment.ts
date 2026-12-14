@@ -48,7 +48,11 @@ export interface UserKarmaSummary {
  * and portable cross-app user karma.
  */
 export class CommentProtocolClient {
-  constructor(private readonly ftdp: FtdpClient, private readonly baseUrl: string, private readonly fetchImpl: typeof fetch = globalThis.fetch) {}
+  constructor(
+    private readonly ftdp: FtdpClient,
+    _baseUrl?: string,
+    _fetchImpl?: typeof fetch
+  ) {}
 
   postComment(params: {
     deploymentId: string;
@@ -137,17 +141,17 @@ export class CommentProtocolClient {
     });
   }
 
-  async getThread(targetUri: string): Promise<ThreadSummary> {
-    const cleanBase = this.baseUrl.replace(/\/+$/, "");
-    const res = await this.fetchImpl(`${cleanBase}/api/v1/comments/thread?targetUri=${encodeURIComponent(targetUri)}`);
-    if (!res.ok) throw new Error(`getThread failed (${res.status})`);
-    return (await res.json()) as ThreadSummary;
+  getThread(targetUri: string): Promise<ThreadSummary> {
+    return this.ftdp.request<ThreadSummary>(
+      "GET",
+      `/api/v1/comments/thread?targetUri=${encodeURIComponent(targetUri)}`
+    );
   }
 
-  async getUserKarma(uidHash: string): Promise<UserKarmaSummary> {
-    const cleanBase = this.baseUrl.replace(/\/+$/, "");
-    const res = await this.fetchImpl(`${cleanBase}/api/v1/comments/karma/${encodeURIComponent(uidHash)}`);
-    if (!res.ok) throw new Error(`getUserKarma failed (${res.status})`);
-    return (await res.json()) as UserKarmaSummary;
+  getUserKarma(uidHash: string): Promise<UserKarmaSummary> {
+    return this.ftdp.request<UserKarmaSummary>(
+      "GET",
+      `/api/v1/comments/karma/${encodeURIComponent(uidHash)}`
+    );
   }
 }

@@ -1,94 +1,12 @@
 const assert = require("assert");
-const fs = require("fs");
-const path = require("path");
-const { ethers } = require("../contracts/node_modules/ethers");
-const { createVM, runTx } = require("../contracts/node_modules/@ethereumjs/vm");
-const { createBlock } = require("../contracts/node_modules/@ethereumjs/block");
-const { Common, Mainnet, Hardfork } = require("../contracts/node_modules/@ethereumjs/common");
-const { createLegacyTx } = require("../contracts/node_modules/@ethereumjs/tx");
-const { Account, createAddressFromString, hexToBytes, bytesToHex } = require("../contracts/node_modules/@ethereumjs/util");
+const { ethers, createTestEnv } = require("../contracts/scripts/lib/vm-harness");
 
 const { FtdpClient, signSetSharesMultiMeta, STANDARD_CONSENT_FLAGS } = require("../sdk/dist/index.js");
 const { createFtdpServer } = require("../node/dist/server.js");
 const { FtdpStore } = require("../node/dist/store.js");
 
-const BUILD_DIR = path.resolve(__dirname, "..", "contracts", "build");
-const loadArtifact = (name) => JSON.parse(fs.readFileSync(path.join(BUILD_DIR, `${name}.json`), "utf8"));
-
 async function runCrossStackTest() {
-  const common = new Common({ chain: Mainnet, hardfork: Hardfork.Cancun });
-  const vm = await createVM({ common });
-
-  const wallets = [];
-  for (let i = 1; i <= 8; i++) {
-    const pk = "0x" + i.toString(16).padStart(64, "0");
-    const wallet = new ethers.Wallet(pk);
-    await vm.stateManager.putAccount(createAddressFromString(wallet.address), new Account(0n, ethers.parseEther("1000")));
-    wallets.push({ wallet, pkBytes: hexToBytes(pk), address: wallet.address });
-  }
-
-  let blockNumber = 1n;
-  let timestamp = BigInt(Math.floor(Date.now() / 1000));
-  const nextBlock = () => {
-    blockNumber += 1n;
-    timestamp += 12n;
-    return createBlock(
-      { header: { number: blockNumber, timestamp, gasLimit: 30_000_000n, baseFeePerGas: 0n } },
-      { common }
-    );
-  };
-
-  async function sendTx(signer, { to, data = "0x", value = 0n }) {
-    const acct = await vm.stateManager.getAccount(createAddressFromString(signer.address));
-    const tx = createLegacyTx(
-      {
-        nonce: acct ? acct.nonce : 0n,
-        gasPrice: 0n,
-        gasLimit: 15_000_000n,
-        to: to ? createAddressFromString(to) : undefined,
-        value,
-        data: hexToBytes(data),
-      },
-      { common }
-    ).sign(signer.pkBytes);
-    const res = await runTx(vm, { tx, block: nextBlock(), skipBlockGasLimitValidation: true });
-    if (res.execResult.exceptionError) {
-      throw new Error(`EVM revert: ${res.execResult.exceptionError.error}`);
-    }
-    return res;
-  }
-
-  async function staticCall(to, abi, fn, args = []) {
-    const iface = new ethers.Interface(abi);
-    const res = await vm.evm.runCall({
-      to: createAddressFromString(to),
-      data: hexToBytes(iface.encodeFunctionData(fn, args)),
-      gasLimit: 10_000_000n,
-      block: nextBlock(),
-      isStatic: true,
-    });
-    if (res.execResult.exceptionError) throw new Error(`StaticCall revert (${fn})`);
-    const decoded = iface.decodeFunctionResult(fn, bytesToHex(res.execResult.returnValue));
-    return decoded.length === 1 ? decoded[0] : decoded;
-  }
-
-  async function deploy(signer, name, args = []) {
-    const art = loadArtifact(name);
-    const iface = new ethers.Interface(art.abi);
-    const encoded = args.length > 0 ? iface.encodeDeploy(args).slice(2) : "";
-    const res = await sendTx(signer, { data: art.bytecode + encoded });
-    return bind(ethers.getAddress(res.createdAddress.toString()), name);
-  }
-
-  function bind(address, name) {
-    const art = loadArtifact(name);
-    const iface = new ethers.Interface(art.abi);
-    return {
-      address,
-      call: (fn, ...args) => staticCall(address, art.abi, fn, args),
-      tx: (signer, fn, args = [], value = 0n) => sendTx(signer, { to: address, data: iface.encodeFunctionData(fn, args), value }),
-    };
-  }
+  const { wallets, deploy, bind, getTimestamp } = await createTestEnv(8, "1000");
 
   const [ftdfAdmin, panoramaAdmin, user1, user2, buyerAdmin, buyerReader, relayer] = wallets;
 
@@ -193,7 +111,7 @@ async function runCrossStackTest() {
     chainId: 1n,
     updates,
     nonce,
-    deadline: timestamp + 3600n,
+    deadline: getTimestamp() + 3600n,
   });
   await splitter.tx(relayer, "setSharesMultiMeta", [updates, signed.deadline, signed.v, signed.r, signed.s]);
   assert.strictEqual(await splitter.call("shares", user1.address), 200n);

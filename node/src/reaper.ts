@@ -1,4 +1,5 @@
 import { DefraClient } from "./defraClient";
+import { IntervalRunner } from "./interval";
 
 export interface TrackedAcpGrant {
   grantKey: string;
@@ -25,9 +26,11 @@ export interface ReapSummary {
  */
 export class GrantExpirationReaper {
   private readonly grants = new Map<string, TrackedAcpGrant>();
-  private timer?: NodeJS.Timeout;
+  private readonly runner: IntervalRunner;
 
-  constructor(private readonly defra?: DefraClient) {}
+  constructor(private readonly defra?: DefraClient) {
+    this.runner = new IntervalRunner("reaper sweep", () => this.reapExpiredGrants());
+  }
 
   async activateGrant(grant: Omit<TrackedAcpGrant, "grantKey">): Promise<TrackedAcpGrant> {
     const grantKey = `${grant.grantorDeploymentId.toLowerCase()}:${grant.granteeDeploymentId.toLowerCase()}:${grant.buyerDid}`;
@@ -66,49 +69,44 @@ export class GrantExpirationReaper {
     for (const [key, grant] of Array.from(this.grants.entries())) {
       if (grant.expires > nowSec) continue;
 
-      if (this.defra) {
-        for (const docId of grant.docIds) {
-          await this.defra.deleteDocumentRelation({
-            collection: "FtdpAnonRecord",
-            docId,
-            relation: "licensed_reader",
-            actorDid: grant.buyerDid,
-          });
-          revokedRelations += 1;
+      try {
+        if (this.defra) {
+          for (const docId of grant.docIds) {
+            await this.defra.deleteDocumentRelation({
+              collection: "FtdpAnonRecord",
+              docId,
+              relation: "licensed_reader",
+              actorDid: grant.buyerDid,
+            });
+            revokedRelations += 1;
+          }
+          if (grant.peerMultiaddr) {
+            await this.defra.removeP2pReplicator({
+              collection: "FtdpAnonRecord",
+              peerMultiaddr: grant.peerMultiaddr,
+            });
+            droppedReplicators += 1;
+          }
+        } else {
+          revokedRelations += grant.docIds.length;
+          if (grant.peerMultiaddr) droppedReplicators += 1;
         }
-        if (grant.peerMultiaddr) {
-          await this.defra.removeP2pReplicator({
-            collection: "FtdpAnonRecord",
-            peerMultiaddr: grant.peerMultiaddr,
-          });
-          droppedReplicators += 1;
-        }
-      } else {
-        revokedRelations += grant.docIds.length;
-        if (grant.peerMultiaddr) droppedReplicators += 1;
-      }
 
-      this.grants.delete(key);
-      revokedGrants += 1;
+        this.grants.delete(key);
+        revokedGrants += 1;
+      } catch (err) {
+        console.error(JSON.stringify({ level: "error", msg: "failed to reap grant", grantKey: key, error: String(err) }));
+      }
     }
 
     return { checkedAt: nowSec, revokedGrants, revokedRelations, droppedReplicators };
   }
 
   startInterval(intervalMs = 60_000) {
-    if (this.timer) return;
-    this.timer = setInterval(() => {
-      this.reapExpiredGrants().catch((err) => {
-        console.error(JSON.stringify({ level: "error", msg: "reaper sweep failed", error: String(err) }));
-      });
-    }, intervalMs);
-    this.timer.unref();
+    this.runner.start(intervalMs);
   }
 
   stopInterval() {
-    if (this.timer) {
-      clearInterval(this.timer);
-      this.timer = undefined;
-    }
+    this.runner.stop();
   }
 }

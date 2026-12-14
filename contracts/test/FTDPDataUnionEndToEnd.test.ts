@@ -1,50 +1,7 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import { AbiCoder, keccak256, parseEther, parseUnits, solidityPackedKeccak256, ZeroAddress } from "ethers";
-
-function hashConsentLeaf(uid: string, flags: bigint): string {
-  const inner = keccak256(AbiCoder.defaultAbiCoder().encode(["bytes32", "uint256"], [uid, flags]));
-  return keccak256(inner);
-}
-
-// Minimal sorted-pair Merkle tree matching OpenZeppelin MerkleProof.verify
-function buildMerkleTree(leaves: string[]) {
-  const hashPair = (a: string, b: string) =>
-    BigInt(a) <= BigInt(b)
-      ? solidityPackedKeccak256(["bytes32", "bytes32"], [a, b])
-      : solidityPackedKeccak256(["bytes32", "bytes32"], [b, a]);
-
-  const layers: string[][] = [leaves.slice()];
-  while (layers[layers.length - 1].length > 1) {
-    const prev = layers[layers.length - 1];
-    const next: string[] = [];
-    for (let i = 0; i < prev.length; i += 2) {
-      if (i + 1 < prev.length) {
-        next.push(hashPair(prev[i], prev[i + 1]));
-      } else {
-        next.push(prev[i]);
-      }
-    }
-    layers.push(next);
-  }
-
-  const root = layers[layers.length - 1][0];
-  const getProof = (index: number): string[] => {
-    const proof: string[] = [];
-    let idx = index;
-    for (let level = 0; level < layers.length - 1; level++) {
-      const layer = layers[level];
-      const pairIdx = idx % 2 === 0 ? idx + 1 : idx - 1;
-      if (pairIdx < layer.length) {
-        proof.push(layer[pairIdx]);
-      }
-      idx = Math.floor(idx / 2);
-    }
-    return proof;
-  };
-
-  return { root, getProof };
-}
+import { keccak256, parseEther, parseUnits, ZeroAddress } from "ethers";
+import { buildMerkleTree, hashConsentLeaf } from "./helpers/merkle";
 
 describe("FTDP End-to-End: Panorama + Top News Cascading Data Unions + SLS Market", function () {
   it("Executes full lifecycle: Deployments -> Consent Merkle Proofs -> Market Purchase -> Cascading O(1) Payouts", async function () {

@@ -3,7 +3,7 @@ use crate::state::balance_info::*;
 use crate::state::splitter_info::*;
 use crate::state::token_stats::*;
 use crate::state::user_info::*;
-use crate::{available_allotment, read_payout_balance};
+use crate::{available_allotment, read_payout_balance, read_verified_token_account};
 
 use anchor_lang::prelude::*;
 
@@ -54,32 +54,9 @@ pub fn withdraw<'info>(ctx: Context<'_, '_, 'info, 'info, Withdraw<'info>>, amou
                 anchor_spl::token::ID,
                 MultiSplitterErrors::InvalidTokenProgram
             );
-            require_keys_eq!(
-                *splitter_ata.owner,
-                anchor_spl::token::ID,
-                MultiSplitterErrors::InvalidAccountOwner
-            );
-            require_keys_eq!(
-                *user_ata.owner,
-                anchor_spl::token::ID,
-                MultiSplitterErrors::InvalidAccountOwner
-            );
-
-            // Verify user's destination ATA holds `payout_mint` and belongs to `user`
-            {
-                let user_ata_data = user_ata.try_borrow_data()?;
-                if user_ata_data.len() < 72 {
-                    return Err(ProgramError::InvalidAccountData.into());
-                }
-                let user_ata_mint = Pubkey::try_from(&user_ata_data[0..32]).unwrap();
-                let user_ata_owner = Pubkey::try_from(&user_ata_data[32..64]).unwrap();
-                require_keys_eq!(user_ata_mint, payout_mint, MultiSplitterErrors::MintMismatch);
-                require_keys_eq!(
-                    user_ata_owner,
-                    ctx.accounts.user.key(),
-                    MultiSplitterErrors::TokenAccountOwnerMismatch
-                );
-            }
+            // Verify user's destination ATA is SPL Token owned, holds `payout_mint`, and belongs to `user`
+            // (`splitter_ata` was already verified by `read_payout_balance` above)
+            read_verified_token_account(&user_ata, &payout_mint, &ctx.accounts.user.key())?;
 
             let splitter_id_bytes = ctx.accounts.splitter_info.splitter_id.as_bytes();
             let creator_bytes = ctx.accounts.splitter_info.creator.as_ref();

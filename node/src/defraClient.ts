@@ -75,6 +75,7 @@ export class DefraClient {
       mutation CreateAnon($input: [FtdpAnonRecordMutationInputArg!]) {
         create_FtdpAnonRecord(input: $input) {
           _docID
+          _cid
           recordId
         }
       }
@@ -112,6 +113,7 @@ export class DefraClient {
       query QueryAnon($deploymentId: String!) {
         FtdpAnonRecord(filter: { deploymentId: { _eq: $deploymentId } }) {
           _docID
+          _cid
           recordId
           deploymentId
           uidHash
@@ -131,7 +133,7 @@ export class DefraClient {
     );
     const rows = data.FtdpAnonRecord || [];
     return rows.filter((row) => {
-      if (filter.dataId && row.dataId && row.dataId.toLowerCase() !== filter.dataId.toLowerCase()) return false;
+      if (filter.dataId && (row.dataId || "").toLowerCase() !== filter.dataId.toLowerCase()) return false;
       if (filter.sinceTimestamp !== undefined && row.timestamp < filter.sinceTimestamp) return false;
       return true;
     });

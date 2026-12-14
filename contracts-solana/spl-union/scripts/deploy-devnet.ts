@@ -121,12 +121,12 @@ async function main() {
   const info = await viewer.splitterInfo();
   console.log("Total shares:", info.totalShares.toString());
 
-  // 3. Register recipient
+  // 3. Register recipient's Token-2022 share ATA (BalanceInfo is keyed by token account pubkey)
   const sig3a = await program.methods
-    .register(RECIPIENT)
-    .accounts(viewer.accountsRegister(RECIPIENT))
+    .register(recipientAta)
+    .accounts(viewer.accountsRegister(recipientAta))
     .rpc();
-  console.log("Recipient registered:", sig3a);
+  console.log("Recipient ATA registered:", sig3a);
 
   // 4. Initialize extra account metas
   const sig3 = await program.methods
@@ -134,6 +134,7 @@ async function main() {
     .accounts({
       payer: payer.publicKey,
       mint: mintKeypair.publicKey,
+      splitterInfo: viewer.splitterInfoPda,
     })
     .rpc();
   console.log("Extra account metas initialized:", sig3);
@@ -142,8 +143,8 @@ async function main() {
   console.log("Mint:", mintKeypair.publicKey.toString());
   console.log("Splitter PDA:", viewer.splitterInfoPda.toString());
   console.log("Recipient:", RECIPIENT.toString());
+  console.log("Recipient ATA:", recipientAta.toString());
   console.log("Shares:", MINT_AMOUNT);
-  console.log("\nGUI URL: ?m=" + mintKeypair.publicKey.toString());
 }
 
 main().catch(console.error);

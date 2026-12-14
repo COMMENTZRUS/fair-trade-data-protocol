@@ -4,8 +4,6 @@ pragma solidity ^0.8.24;
 
 error AlreadyInitialized();
 error NotInitializer();
-error NotFound();
-error NotUpstreamAdmin();
 error NotOwner();
 error NotMinter();
 error InvalidAddress();

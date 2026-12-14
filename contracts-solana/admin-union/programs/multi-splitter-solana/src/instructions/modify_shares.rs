@@ -7,6 +7,33 @@ use anchor_lang::prelude::*;
 
 pub const RPS_PRECISION: u128 = 1_000_000_000_000_000_000;
 
+/// Verifies an SPL Token account is owned by `anchor_spl::token::ID`, matches `expected_mint`
+/// and `expected_owner`, and returns its `u64` token balance.
+pub fn read_verified_token_account(
+    account: &AccountInfo,
+    expected_mint: &Pubkey,
+    expected_owner: &Pubkey,
+) -> Result<u64> {
+    require_keys_eq!(
+        *account.owner,
+        anchor_spl::token::ID,
+        MultiSplitterErrors::InvalidAccountOwner
+    );
+    let data = account.try_borrow_data()?;
+    if data.len() < 72 {
+        return Err(ProgramError::InvalidAccountData.into());
+    }
+    let mint = Pubkey::try_from(&data[0..32]).unwrap();
+    let owner = Pubkey::try_from(&data[32..64]).unwrap();
+    require_keys_eq!(mint, *expected_mint, MultiSplitterErrors::MintMismatch);
+    require_keys_eq!(
+        owner,
+        *expected_owner,
+        MultiSplitterErrors::TokenAccountOwnerMismatch
+    );
+    Ok(u64::from_le_bytes(data[64..72].try_into().unwrap()))
+}
+
 /// Reads the verified net payout balance held by `splitter_info`:
 /// - When `payout_mint == Pubkey::default()` (SOL mode): `splitter_info.lamports - initial_lamports`.
 /// - When `payout_mint != Pubkey::default()` (USDC / SPL Token mode): verifies `remaining_accounts[0]`
@@ -23,25 +50,11 @@ pub fn read_payout_balance<'a, 'b>(
     if remaining_accounts.is_empty() {
         return Err(ProgramError::NotEnoughAccountKeys.into());
     }
-    let vault = &remaining_accounts[0];
-    require_keys_eq!(
-        *vault.owner,
-        anchor_spl::token::ID,
-        MultiSplitterErrors::InvalidAccountOwner
-    );
-    let data = vault.try_borrow_data()?;
-    if data.len() < 72 {
-        return Err(ProgramError::InvalidAccountData.into());
-    }
-    let mint = Pubkey::try_from(&data[0..32]).unwrap();
-    let owner = Pubkey::try_from(&data[32..64]).unwrap();
-    require_keys_eq!(mint, splitter_info.payout_mint, MultiSplitterErrors::MintMismatch);
-    require_keys_eq!(
-        owner,
-        splitter_info.key(),
-        MultiSplitterErrors::TokenAccountOwnerMismatch
-    );
-    Ok(u64::from_le_bytes(data[64..72].try_into().unwrap()))
+    read_verified_token_account(
+        &remaining_accounts[0],
+        &splitter_info.payout_mint,
+        &splitter_info.key(),
+    )
 }
 
 pub fn total_received(current_balance: u64, token_stats: &TokenStats) -> u64 {

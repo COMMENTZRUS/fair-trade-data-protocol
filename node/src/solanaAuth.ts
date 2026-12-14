@@ -1,52 +1,10 @@
 import crypto from "crypto";
+import { decodeBase58, encodeBase58 } from "@ftdp/sdk";
 
-const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-const BASE58_MAP = new Map<string, bigint>(
-  Array.from(BASE58_ALPHABET).map((ch, idx) => [ch, BigInt(idx)])
-);
+export { decodeBase58, encodeBase58 };
 
 // Standard ASN.1 DER SubjectPublicKeyInfo prefix for raw 32-byte Ed25519 public keys
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
-
-export function decodeBase58(input: string): Buffer {
-  if (!input || typeof input !== "string") {
-    throw new Error("Empty base58 string");
-  }
-  let num = 0n;
-  for (const ch of input) {
-    const digit = BASE58_MAP.get(ch);
-    if (digit === undefined) {
-      throw new Error(`Invalid base58 character: ${ch}`);
-    }
-    num = num * 58n + digit;
-  }
-
-  let leadingZeros = 0;
-  for (const ch of input) {
-    if (ch === "1") leadingZeros += 1;
-    else break;
-  }
-
-  let hex = num === 0n ? "" : num.toString(16);
-  if (hex.length % 2 === 1) hex = "0" + hex;
-  const body = hex ? Buffer.from(hex, "hex") : Buffer.alloc(0);
-  return Buffer.concat([Buffer.alloc(leadingZeros, 0), body]);
-}
-
-export function encodeBase58(buf: Buffer | Uint8Array): string {
-  const bytes = Buffer.from(buf);
-  let num = bytes.length ? BigInt("0x" + bytes.toString("hex")) : 0n;
-  let out = "";
-  while (num > 0n) {
-    out = BASE58_ALPHABET[Number(num % 58n)] + out;
-    num /= 58n;
-  }
-  for (const b of bytes) {
-    if (b === 0) out = "1" + out;
-    else break;
-  }
-  return out;
-}
 
 /**
  * Verifies a Solana Ed25519 off-chain message signature (Phantom / Solflare `signMessage`).

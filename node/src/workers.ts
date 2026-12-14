@@ -1,17 +1,16 @@
 import crypto from "crypto";
-import { ethers, Signer } from "ethers";
+import { Signer } from "ethers";
 import {
-  ConsentMerkleTree,
   HolderShareUpdate,
-  isValidSolanaPubkey,
   signSetSharesMultiMeta,
   SolanaDataUnionClient,
   SolanaInstructionPlan,
-  SolanaShareUpdate,
 } from "@ftdp/sdk";
 import { FtdpStore } from "./store";
 import { ChainBridge } from "./chainBridge";
 import { GrantExpirationReaper } from "./reaper";
+import { IntervalRunner } from "./interval";
+import { meterUnionContributions } from "./metering";
 
 export interface MerkleWorkerRunResult {
   checkedDeployments: number;
@@ -25,9 +24,11 @@ export interface MerkleWorkerRunResult {
  */
 export class MerkleCommitWorker {
   private readonly lastCommittedRoot = new Map<string, string>();
-  private timer?: NodeJS.Timeout;
+  private readonly runner: IntervalRunner;
 
-  constructor(private readonly store: FtdpStore, private readonly chainBridge: ChainBridge) {}
+  constructor(private readonly store: FtdpStore, private readonly chainBridge: ChainBridge) {
+    this.runner = new IntervalRunner("merkle commit worker", () => this.runOnce());
+  }
 
   async runOnce(): Promise<MerkleWorkerRunResult> {
     const depIds = Object.keys(this.store.state.userFlags);
@@ -35,42 +36,32 @@ export class MerkleCommitWorker {
     let skippedUnchanged = 0;
 
     for (const depId of depIds) {
-      const flagMap = this.store.state.userFlags[depId] || {};
-      const entries = Object.entries(flagMap).map(([uidHash, flags]) => ({
-        uidHash,
-        flags: BigInt(flags),
-      }));
-      if (entries.length === 0) continue;
+      const tree = this.store.buildConsentTree(depId);
+      if (tree.leaves.length === 0) continue;
 
-      const tree = new ConsentMerkleTree(entries);
       if (this.lastCommittedRoot.get(depId) === tree.root) {
         skippedUnchanged += 1;
         continue;
       }
 
-      const { txHash } = await this.chainBridge.commitOptInMerkleRoot(depId, tree.root);
-      this.lastCommittedRoot.set(depId, tree.root);
-      committed.push({ deploymentId: depId, merkleRoot: tree.root, txHash });
+      try {
+        const { txHash } = await this.chainBridge.commitOptInMerkleRoot(depId, tree.root);
+        this.lastCommittedRoot.set(depId, tree.root);
+        committed.push({ deploymentId: depId, merkleRoot: tree.root, txHash });
+      } catch (err) {
+        console.error(JSON.stringify({ level: "error", msg: "merkle commit failed", deploymentId: depId, error: String(err) }));
+      }
     }
 
     return { checkedDeployments: depIds.length, committed, skippedUnchanged };
   }
 
   start(intervalMs = 300_000) {
-    if (this.timer) return;
-    this.timer = setInterval(() => {
-      this.runOnce().catch((err) => {
-        console.error(JSON.stringify({ level: "error", msg: "merkle commit worker failed", error: String(err) }));
-      });
-    }, intervalMs);
-    this.timer.unref();
+    this.runner.start(intervalMs);
   }
 
   stop() {
-    if (this.timer) {
-      clearInterval(this.timer);
-      this.timer = undefined;
-    }
+    this.runner.stop();
   }
 }
 
@@ -105,120 +96,109 @@ export interface MeteringWorkerRunResult {
 
 /**
  * Periodically meters consented contributions across all registered Data Unions,
- * detects changes via deterministic digest, signs EIP-712 `SetSharesMulti` payloads for EVM
- * and builds Anchor `modify_shares` instruction plans for Solana/dual-chain unions.
+ * detects changes via deterministic per-chain digests, signs EIP-712 `SetSharesMulti` payloads for EVM
+ * and builds Anchor `modify_shares` instruction plans for Solana `admin` unions.
  */
 export class DualChainMeteringWorker {
-  private readonly lastDigest = new Map<string, string>();
-  private timer?: NodeJS.Timeout;
+  private readonly lastEvmDigest = new Map<string, string>();
+  private readonly lastSolanaDigest = new Map<string, string>();
+  private readonly runner: IntervalRunner;
 
-  constructor(private readonly opts: DualChainMeteringWorkerOptions) {}
+  constructor(private readonly opts: DualChainMeteringWorkerOptions) {
+    this.runner = new IntervalRunner("metering worker", () => this.runOnce());
+  }
 
   async runOnce(nowSec = Math.floor(Date.now() / 1000)): Promise<MeteringWorkerRunResult> {
     const unions = Object.values(this.opts.store.state.unions);
     const requiredFlags = this.opts.requiredFlags ?? 0n;
-    const weight = this.opts.weightPerRecord ?? 100n;
+    const weightPerRecord = this.opts.weightPerRecord ?? 100n;
 
     let evmRelayed = 0;
     let solanaRelayed = 0;
     let skippedUnchanged = 0;
 
     for (const union of unions) {
-      const evmTally = new Map<string, bigint>();
-      const solTally = new Map<string, bigint>();
+      const { evmUpdates, solanaUpdates } = meterUnionContributions(this.opts.store, union, {
+        requiredFlags,
+        weightPerRecord,
+      });
 
-      for (const depId of union.deploymentIds) {
-        const recs = this.opts.store.state.anonRecords[depId] || [];
-        const flagsByUid = this.opts.store.state.userFlags[depId] || {};
-        for (const rec of recs) {
-          const activeFlags = BigInt(flagsByUid[rec.meta.uidHash.toLowerCase()] || rec.flags);
-          if ((activeFlags & requiredFlags) !== requiredFlags) continue;
+      if (evmUpdates.length === 0 && solanaUpdates.length === 0) continue;
 
-          const evmWallet = rec.anon.contributorWallet;
-          if (typeof evmWallet === "string" && ethers.isAddress(evmWallet)) {
-            const addr = ethers.getAddress(evmWallet);
-            evmTally.set(addr, (evmTally.get(addr) || 0n) + weight);
-          }
-          const solWallet = rec.anon.contributorSolanaWallet;
-          if (typeof solWallet === "string" && isValidSolanaPubkey(solWallet)) {
-            solTally.set(solWallet, (solTally.get(solWallet) || 0n) + weight);
-          }
-        }
-      }
-
-      const evmUpdates: HolderShareUpdate[] = Array.from(evmTally.entries())
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([shareholder, shares]) => ({ shareholder, shares }));
-
-      const solUpdates: SolanaShareUpdate[] = Array.from(solTally.entries())
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([shareholder, shares]) => ({ shareholder, shares: shares.toString() }));
-
-      if (evmUpdates.length === 0 && solUpdates.length === 0) continue;
-
-      const digest = crypto
+      const evmDigest = crypto
         .createHash("sha256")
-        .update(
-          JSON.stringify({
-            evm: evmUpdates.map((u) => [u.shareholder, u.shares.toString()]),
-            sol: solUpdates.map((u) => [u.shareholder, u.shares]),
-          })
-        )
+        .update(JSON.stringify(evmUpdates.map((u) => [u.shareholder, u.shares.toString()])))
+        .digest("hex");
+      const solDigest = crypto
+        .createHash("sha256")
+        .update(JSON.stringify(solanaUpdates.map((u) => [u.shareholder, u.shares])))
         .digest("hex");
 
-      if (this.lastDigest.get(union.id) === digest) {
-        skippedUnchanged += 1;
+      const evmSplitter = union.evm?.splitterAddress || union.splitterAddress;
+      const canRelayEvm = Boolean(evmSplitter && evmUpdates.length > 0 && this.opts.evmSigner && this.opts.onEvmRelay);
+      // Skip `spl-transfer-hook` unions — they track shares via Token-2022 balances, not `modify_shares`
+      const canRelaySol = Boolean(
+        union.solana &&
+          union.solana.variant !== "spl-transfer-hook" &&
+          solanaUpdates.length > 0 &&
+          this.opts.solanaOwnerPubkey &&
+          this.opts.onSolanaRelay
+      );
+
+      const evmChanged = canRelayEvm && this.lastEvmDigest.get(union.id) !== evmDigest;
+      const solChanged = canRelaySol && this.lastSolanaDigest.get(union.id) !== solDigest;
+
+      if (!evmChanged && !solChanged) {
+        if (canRelayEvm || canRelaySol) skippedUnchanged += 1;
         continue;
       }
 
-      const evmSplitter = union.evm?.splitterAddress || union.splitterAddress;
-      if (evmSplitter && evmUpdates.length > 0 && this.opts.evmSigner && this.opts.onEvmRelay) {
-        const nonce = this.opts.getEvmNonce ? await this.opts.getEvmNonce(evmSplitter) : 0n;
-        const deadline = BigInt(nowSec + 3600);
-        const signed = await signSetSharesMultiMeta(this.opts.evmSigner, {
-          splitterAddress: evmSplitter,
-          chainId: this.opts.evmChainId ?? BigInt(union.evm?.chainId ?? 100),
-          updates: evmUpdates,
-          nonce,
-          deadline,
-        });
-        await this.opts.onEvmRelay({
-          unionId: union.id,
-          splitterAddress: evmSplitter,
-          updates: evmUpdates,
-          ...signed,
-        });
-        evmRelayed += 1;
+      if (evmChanged && evmSplitter && this.opts.evmSigner && this.opts.onEvmRelay) {
+        try {
+          const nonce = this.opts.getEvmNonce ? await this.opts.getEvmNonce(evmSplitter) : 0n;
+          const deadline = BigInt(nowSec + 3600);
+          const signed = await signSetSharesMultiMeta(this.opts.evmSigner, {
+            splitterAddress: evmSplitter,
+            chainId: this.opts.evmChainId ?? BigInt(union.evm?.chainId ?? 100),
+            updates: evmUpdates,
+            nonce,
+            deadline,
+          });
+          await this.opts.onEvmRelay({
+            unionId: union.id,
+            splitterAddress: evmSplitter,
+            updates: evmUpdates,
+            ...signed,
+          });
+          this.lastEvmDigest.set(union.id, evmDigest);
+          evmRelayed += 1;
+        } catch (err) {
+          console.error(JSON.stringify({ level: "error", msg: "EVM metering relay failed", unionId: union.id, error: String(err) }));
+        }
       }
 
-      if (union.solana && solUpdates.length > 0 && this.opts.solanaOwnerPubkey && this.opts.onSolanaRelay) {
-        const solClient = new SolanaDataUnionClient(union.solana);
-        const plans = solClient.buildAdminShareUpdates(this.opts.solanaOwnerPubkey, solUpdates);
-        await this.opts.onSolanaRelay(union.id, plans);
-        solanaRelayed += 1;
+      if (solChanged && union.solana && this.opts.solanaOwnerPubkey && this.opts.onSolanaRelay) {
+        try {
+          const solClient = new SolanaDataUnionClient(union.solana);
+          const plans = solClient.buildAdminShareUpdates(this.opts.solanaOwnerPubkey, solanaUpdates);
+          await this.opts.onSolanaRelay(union.id, plans);
+          this.lastSolanaDigest.set(union.id, solDigest);
+          solanaRelayed += 1;
+        } catch (err) {
+          console.error(JSON.stringify({ level: "error", msg: "Solana metering relay failed", unionId: union.id, error: String(err) }));
+        }
       }
-
-      this.lastDigest.set(union.id, digest);
     }
 
     return { checkedUnions: unions.length, evmRelayed, solanaRelayed, skippedUnchanged };
   }
 
   start(intervalMs = 600_000) {
-    if (this.timer) return;
-    this.timer = setInterval(() => {
-      this.runOnce().catch((err) => {
-        console.error(JSON.stringify({ level: "error", msg: "metering worker failed", error: String(err) }));
-      });
-    }, intervalMs);
-    this.timer.unref();
+    this.runner.start(intervalMs);
   }
 
   stop() {
-    if (this.timer) {
-      clearInterval(this.timer);
-      this.timer = undefined;
-    }
+    this.runner.stop();
   }
 }
 

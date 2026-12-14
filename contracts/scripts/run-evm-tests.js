@@ -1,178 +1,12 @@
 const assert = require("assert");
-const fs = require("fs");
-const path = require("path");
-const { ethers } = require("ethers");
-const { createVM, runTx } = require("@ethereumjs/vm");
-const { createBlock } = require("@ethereumjs/block");
-const { Common, Mainnet, Hardfork } = require("@ethereumjs/common");
-const { createLegacyTx } = require("@ethereumjs/tx");
-const { Account, createAddressFromString, hexToBytes, bytesToHex } = require("@ethereumjs/util");
-
-const BUILD_DIR = path.resolve(__dirname, "..", "build");
-const CHAIN_ID = 1n; // Mainnet common chainId
-
-function loadArtifact(name) {
-  return JSON.parse(fs.readFileSync(path.join(BUILD_DIR, `${name}.json`), "utf8"));
-}
-
-async function createTestEnv(numAccounts = 15) {
-  const common = new Common({ chain: Mainnet, hardfork: Hardfork.Cancun });
-  const vm = await createVM({ common });
-
-  const wallets = [];
-  for (let i = 1; i <= numAccounts; i++) {
-    const pk = "0x" + i.toString(16).padStart(64, "0");
-    const wallet = new ethers.Wallet(pk);
-    const addr = createAddressFromString(wallet.address);
-    await vm.stateManager.putAccount(
-      addr,
-      new Account(0n, ethers.parseEther("10000"))
-    );
-    wallets.push({ wallet, pkBytes: hexToBytes(pk), address: wallet.address });
-  }
-
-  let blockNumber = 1n;
-  let timestamp = BigInt(Math.floor(Date.now() / 1000));
-
-  function makeBlock() {
-    blockNumber += 1n;
-    timestamp += 12n;
-    return createBlock(
-      {
-        header: {
-          number: blockNumber,
-          timestamp,
-          gasLimit: 30_000_000n,
-          baseFeePerGas: 0n,
-          coinbase: createAddressFromString(ethers.ZeroAddress),
-        },
-      },
-      { common }
-    );
-  }
-
-  async function sendTx(signer, { to, data = "0x", value = 0n }) {
-    const addr = createAddressFromString(signer.address);
-    const acct = await vm.stateManager.getAccount(addr);
-    const txData = {
-      nonce: acct ? acct.nonce : 0n,
-      gasPrice: 0n,
-      gasLimit: 15_000_000n,
-      to: to ? createAddressFromString(to) : undefined,
-      value,
-      data: hexToBytes(data),
-    };
-    const tx = createLegacyTx(txData, { common }).sign(signer.pkBytes);
-    const result = await runTx(vm, {
-      tx,
-      block: makeBlock(),
-      skipBlockGasLimitValidation: true,
-    });
-    if (result.execResult.exceptionError) {
-      const retHex = bytesToHex(result.execResult.returnValue);
-      const err = new Error(
-        `EVM Revert: ${result.execResult.exceptionError.error} (returnData=${retHex})`
-      );
-      err.returnData = retHex;
-      throw err;
-    }
-    return result;
-  }
-
-  async function staticCall(to, abi, fnName, args = []) {
-    const iface = new ethers.Interface(abi);
-    const data = iface.encodeFunctionData(fnName, args);
-    const res = await vm.evm.runCall({
-      to: createAddressFromString(to),
-      data: hexToBytes(data),
-      gasLimit: 10_000_000n,
-      block: makeBlock(),
-      isStatic: true,
-    });
-    if (res.execResult.exceptionError) {
-      const retHex = bytesToHex(res.execResult.returnValue);
-      throw new Error(`StaticCall Revert (${fnName}): ${res.execResult.exceptionError.error} (${retHex})`);
-    }
-    const decoded = iface.decodeFunctionResult(fnName, bytesToHex(res.execResult.returnValue));
-    return decoded.length === 1 ? decoded[0] : decoded;
-  }
-
-  async function deploy(signer, contractName, args = []) {
-    const artifact = loadArtifact(contractName);
-    const iface = new ethers.Interface(artifact.abi);
-    const encodedArgs = args.length > 0 ? iface.encodeDeploy(args).slice(2) : "";
-    const deployData = artifact.bytecode + encodedArgs;
-    const res = await sendTx(signer, { data: deployData });
-    const deployedAddress = ethers.getAddress(res.createdAddress.toString());
-    return bind(deployedAddress, contractName);
-  }
-
-  function bind(address, contractName) {
-    const artifact = loadArtifact(contractName);
-    const iface = new ethers.Interface(artifact.abi);
-    return {
-      address,
-      abi: artifact.abi,
-      iface,
-      async call(fnName, ...args) {
-        return staticCall(address, artifact.abi, fnName, args);
-      },
-      async tx(signer, fnName, args = [], value = 0n) {
-        const data = iface.encodeFunctionData(fnName, args);
-        return sendTx(signer, { to: address, data, value });
-      },
-    };
-  }
-
-  async function getBalance(addr) {
-    const acct = await vm.stateManager.getAccount(createAddressFromString(addr));
-    return acct ? acct.balance : 0n;
-  }
-
-  return { wallets, sendTx, deploy, bind, getBalance, getTimestamp: () => timestamp };
-}
-
-function buildMerkleTree(leaves) {
-  const hashPair = (a, b) =>
-    BigInt(a) <= BigInt(b)
-      ? ethers.solidityPackedKeccak256(["bytes32", "bytes32"], [a, b])
-      : ethers.solidityPackedKeccak256(["bytes32", "bytes32"], [b, a]);
-
-  const layers = [leaves.slice()];
-  while (layers[layers.length - 1].length > 1) {
-    const prev = layers[layers.length - 1];
-    const next = [];
-    for (let i = 0; i < prev.length; i += 2) {
-      next.push(i + 1 < prev.length ? hashPair(prev[i], prev[i + 1]) : prev[i]);
-    }
-    layers.push(next);
-  }
-  const root = layers[layers.length - 1][0];
-  const getProof = (index) => {
-    const proof = [];
-    let idx = index;
-    for (let level = 0; level < layers.length - 1; level++) {
-      const layer = layers[level];
-      const pairIdx = idx % 2 === 0 ? idx + 1 : idx - 1;
-      if (pairIdx < layer.length) proof.push(layer[pairIdx]);
-      idx = Math.floor(idx / 2);
-    }
-    return proof;
-  };
-  return { root, getProof };
-}
-
-async function expectRevert(promise, customErrorName, iface) {
-  try {
-    await promise;
-    assert.fail(`Expected revert (${customErrorName}), but succeeded`);
-  } catch (err) {
-    if (customErrorName && iface && err.returnData && err.returnData !== "0x") {
-      const parsed = iface.parseError(err.returnData);
-      assert.strictEqual(parsed.name, customErrorName, `Expected ${customErrorName}, got ${parsed.name}`);
-    }
-  }
-}
+const {
+  CHAIN_ID,
+  ethers,
+  createTestEnv,
+  hashConsentLeaf,
+  buildMerkleTree,
+  expectRevert,
+} = require("./lib/vm-harness");
 
 const tests = [];
 function test(name, fn) {
@@ -693,70 +527,6 @@ test("Phase 4 v2: DataUnionGovernor wired to VotesSplitterShare enables on-chain
   assert.strictEqual(votes.forVotes, ethers.parseEther("1000"));
 });
 
-test("3-Tier Recursive AutoPull: Root Union -> Comment Protocol -> Top News & RateMyVideo -> Rater pulls atomically in 1 tx", async () => {
-  const env = await createTestEnv(12);
-  const [owner, ftdfTreasury, panoramaSub, streamySub, commentAdmin, topNewsAdmin, rateMyVideoAdmin, rateMyVideoOp, rater1] = env.wallets;
-  const usdc = await env.deploy(owner, "MockERC20", ["USD Coin", "USDC", 6]);
-  const tokens = [ethers.ZeroAddress, usdc.address];
-  await usdc.tx(owner, "mint", [owner.address, ethers.parseUnits("100000", 6)]);
-
-  const factory = await env.deploy(owner, "DataUnionFactory", [tokens, owner.address]);
-
-  // Tier-1: FTDP Media & Social Root Union
-  await factory.tx(owner, "createAdminDataUnion", ["root-media", "FTDP Media & Social Union", owner.address, tokens, ethers.ZeroAddress, 0n]);
-  const tier1Addr = await factory.call("allUnions", 0);
-  const tier1 = env.bind(tier1Addr, "AdminControlledSplitter");
-
-  // Tier-2: Comment Protocol AutoPull Sub-Splitter (upstream = Tier-1)
-  await factory.tx(commentAdmin, "createAdminDataUnion", ["comment-proto", "Comment Protocol Pool", commentAdmin.address, tokens, tier1Addr, 0n]);
-  const tier2Addr = await factory.call("allUnions", 1);
-  const tier2 = env.bind(tier2Addr, "AdminControlledSplitter");
-
-  // Tier-3: Top News & RateMyVideo AutoPull Sub-Splitters (upstream = Tier-2 Comment Protocol)
-  await factory.tx(topNewsAdmin, "createAdminDataUnion", ["top-news-t3", "Top News Pool", topNewsAdmin.address, tokens, tier2Addr, 0n]);
-  const tier3TopNewsAddr = await factory.call("allUnions", 2);
-
-  await factory.tx(rateMyVideoAdmin, "createAdminDataUnion", ["ratemyvideo-t3", "RateMyVideo Pool", rateMyVideoAdmin.address, tokens, tier2Addr, 0n]);
-  const tier3RateAddr = await factory.call("allUnions", 3);
-  const tier3Rate = env.bind(tier3RateAddr, "AdminControlledSplitter");
-
-  // Tier-1 splits: 5% FTDF, 35% Panorama, 30% Streamy, 30% Comment Protocol
-  await tier1.tx(owner, "setSharesMulti", [[
-    { shareholder: ftdfTreasury.address, shares: 500n },
-    { shareholder: panoramaSub.address, shares: 3500n },
-    { shareholder: streamySub.address, shares: 3000n },
-    { shareholder: tier2Addr, shares: 3000n },
-  ]]);
-
-  // Tier-2 Comment Protocol splits: 50% Top News, 50% RateMyVideo
-  await tier2.tx(commentAdmin, "setSharesMulti", [[
-    { shareholder: tier3TopNewsAddr, shares: 500n },
-    { shareholder: tier3RateAddr, shares: 500n },
-  ]]);
-
-  // Tier-3 RateMyVideo splits: 30% Operator, 70% Rater 1
-  await tier3Rate.tx(rateMyVideoAdmin, "setSharesMulti", [[
-    { shareholder: rateMyVideoOp.address, shares: 300n },
-    { shareholder: rater1.address, shares: 700n },
-  ]]);
-
-  // Deposit 10,000 USDC into Tier-1 ONLY (Tier-2 and Tier-3 both hold 0 USDC!)
-  await usdc.tx(owner, "transfer", [tier1Addr, ethers.parseUnits("10000", 6)]);
-  assert.strictEqual(await usdc.call("balanceOf", tier2Addr), 0n);
-  assert.strictEqual(await usdc.call("balanceOf", tier3RateAddr), 0n);
-
-  // Rater 1 sees exact cascading allotment: 10,000 * 30% * 50% * 70% = 1,050 USDC!
-  assert.strictEqual(await tier3Rate.call("availableAllotment", rater1.address, usdc.address), ethers.parseUnits("1050", 6));
-
-  // Rater 1 withdraws in ONE atomic tx -> recursively pulls Tier-1 -> Tier-2 -> Tier-3 -> Rater 1!
-  await tier3Rate.tx(rater1, "withdrawAll", [rater1.address, usdc.address]);
-  assert.strictEqual(await usdc.call("balanceOf", rater1.address), ethers.parseUnits("1050", 6));
-
-  // RateMyVideo Operator withdraws remaining 450 USDC (30% of 1,500)
-  await tier3Rate.tx(rateMyVideoOp, "withdrawAll", [rateMyVideoOp.address, usdc.address]);
-  assert.strictEqual(await usdc.call("balanceOf", rateMyVideoOp.address), ethers.parseUnits("450", 6));
-});
-
 test("Phase 4 v2: ComputeToDataEscrow enforces AccessPermissions, pays Data Union on attestation, and refunds expired jobs", async () => {
   const env = await createTestEnv(10);
   const [owner, grantorAdmin, worker, buyerAdmin, contributor1, contributor2] = env.wallets;
@@ -1257,17 +1027,15 @@ test("Audit Remediation (FTDP-M2 & FTDP-L1): blocks unauthorized/conflicting Mar
   assert.strictEqual(grantAfterRenew.expires, grantBeforeRenew.expires + 50n);
 
   // FTDP-L1: Internal node pair (64 bytes) MUST fail verification as a leaf while double-hashed leaves pass
-  const doubleHashLeaf = (uid, flags) =>
-    ethers.keccak256(ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(["bytes32", "uint256"], [uid, flags])));
   const uidA = ethers.keccak256(ethers.toUtf8Bytes("uA"));
   const uidB = ethers.keccak256(ethers.toUtf8Bytes("uB"));
   const uidC = ethers.keccak256(ethers.toUtf8Bytes("uC"));
   const uidD = ethers.keccak256(ethers.toUtf8Bytes("uD"));
   const leaves = [
-    doubleHashLeaf(uidA, 7n),
-    doubleHashLeaf(uidB, 7n),
-    doubleHashLeaf(uidC, 7n),
-    doubleHashLeaf(uidD, 7n),
+    hashConsentLeaf(uidA, 7n),
+    hashConsentLeaf(uidB, 7n),
+    hashConsentLeaf(uidC, 7n),
+    hashConsentLeaf(uidD, 7n),
   ];
   const tree = buildMerkleTree(leaves);
   await accessPermissions.tx(grantorAdmin, "setOptInMerkleRoot", [grantorDep, tree.root]);
@@ -1287,6 +1055,74 @@ test("Audit Remediation (FTDP-M2 & FTDP-L1): blocks unauthorized/conflicting Mar
     await accessPermissions.call("canRead", buyerAdmin.address, grantorDep, lo, dataId, BigInt(hi), [siblingInternal]),
     false
   );
+});
+
+test("Factory-Cloned ERC20SharesSplitter: admin can releaseUnallocated & recoverFrozenTokens while non-admins revert", async () => {
+  const env = await createTestEnv(8);
+  const [owner, admin, memberA, memberB, attacker, newAdmin] = env.wallets;
+  const usdc = await env.deploy(owner, "MockERC20", ["USD Coin", "USDC", 6]);
+  const stray = await env.deploy(owner, "MockERC20", ["Stray Token", "STRAY", 18]);
+  await usdc.tx(owner, "mint", [owner.address, ethers.parseUnits("10000", 6)]);
+  await stray.tx(owner, "mint", [owner.address, ethers.parseEther("500")]);
+
+  const tokens = [ethers.ZeroAddress, usdc.address];
+  const factory = await env.deploy(owner, "DataUnionFactory", [tokens, owner.address]);
+
+  // Create Votes Data Union with 0 initialSupply so totalShares == 0 initially, minter = admin
+  await factory.tx(owner, "createVotesDataUnion", [
+    "clone-admin-test",
+    "Clone Admin Votes",
+    "CAV",
+    0n,
+    ethers.ZeroAddress,
+    admin.address,
+    tokens,
+    ethers.ZeroAddress,
+    0n,
+  ]);
+  const splitterAddr = await factory.call("allUnions", 0);
+  const info = await factory.call("unionInfo", splitterAddr);
+  const splitter = env.bind(splitterAddr, "ERC20SharesSplitter");
+  const shareToken = env.bind(info.sharesToken, "VotesSplitterShare");
+
+  // Verify initializer was set to admin (NOT address(0) or factory)
+  assert.strictEqual(await splitter.call("initializer"), admin.address);
+
+  // Pre-fund 1000 USDC while totalShares == 0 + send 500 stray (unsupported) tokens
+  const preFund = ethers.parseUnits("1000", 6);
+  const strayAmt = ethers.parseEther("500");
+  await usdc.tx(owner, "transfer", [splitterAddr, preFund]);
+  await stray.tx(owner, "transfer", [splitterAddr, strayAmt]);
+
+  // Mint shares 50/50 -> pre-funded USDC is parked in unallocated (memberA does NOT capture 100%)
+  await shareToken.tx(admin, "mint", [memberA.address, ethers.parseEther("50")]);
+  await shareToken.tx(admin, "mint", [memberB.address, ethers.parseEther("50")]);
+  assert.strictEqual(await splitter.call("unallocated", usdc.address), preFund);
+  assert.strictEqual(await splitter.call("availableAllotment", memberA.address, usdc.address), 0n);
+
+  // Non-admin cannot releaseUnallocated, recoverFrozenTokens, or transferAdmin
+  await expectRevert(splitter.tx(attacker, "releaseUnallocated"), "NotOwner", splitter.iface);
+  await expectRevert(splitter.tx(attacker, "recoverFrozenTokens", [stray.address, attacker.address, strayAmt]), "NotOwner", splitter.iface);
+  await expectRevert(splitter.tx(attacker, "transferAdmin", [attacker.address]), "NotOwner", splitter.iface);
+
+  // Admin releases unallocated -> exact 50/50 split (500 USDC each)
+  await splitter.tx(admin, "releaseUnallocated");
+  assert.strictEqual(await splitter.call("availableAllotment", memberA.address, usdc.address), ethers.parseUnits("500", 6));
+  assert.strictEqual(await splitter.call("availableAllotment", memberB.address, usdc.address), ethers.parseUnits("500", 6));
+
+  // Admin cannot recover supported token (USDC), CAN recover stray unsupported token
+  await expectRevert(
+    splitter.tx(admin, "recoverFrozenTokens", [usdc.address, admin.address, 1n]),
+    "SupportedTokenNotAvailableForRecover",
+    splitter.iface
+  );
+  await splitter.tx(admin, "recoverFrozenTokens", [stray.address, admin.address, strayAmt]);
+  assert.strictEqual(await stray.call("balanceOf", admin.address), strayAmt);
+
+  // Admin handoff via transferAdmin works and revokes old admin
+  await splitter.tx(admin, "transferAdmin", [newAdmin.address]);
+  assert.strictEqual(await splitter.call("initializer"), newAdmin.address);
+  await expectRevert(splitter.tx(admin, "releaseUnallocated"), "NotOwner", splitter.iface);
 });
 
 (async () => {

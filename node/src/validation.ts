@@ -1,6 +1,5 @@
-import { FtdpRecord } from "@ftdp/sdk";
+import { BYTES32_RE, FtdpRecord } from "@ftdp/sdk";
 
-const BYTES32_RE = /^0x[0-9a-fA-F]{64}$/;
 const UINT_RE = /^(0x[0-9a-fA-F]+|[0-9]+)$/;
 const ALLOWED_SOURCES = new Set(["webSdk", "mobileNode", "serverApi", "csvImport", "webhook"]);
 

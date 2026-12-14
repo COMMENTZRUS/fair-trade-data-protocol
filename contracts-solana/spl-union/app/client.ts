@@ -4,6 +4,7 @@ import { MultiSplitterSolana } from "../target/types/multi_splitter_solana";
 import {
     getAccount,
     getAssociatedTokenAddressSync,
+    getMint,
     TOKEN_2022_PROGRAM_ID,
     TOKEN_PROGRAM_ID,
 } from "@solana/spl-token";
@@ -76,14 +77,6 @@ class MultiSplitterClient {
         return this.program.account.tokenStats.fetch(this.tokenStatsPda())
     }
 
-    public vaultPda() {
-        const [vaultPda] = web3.PublicKey.findProgramAddressSync(
-            [Buffer.from("vault"), this.splitterInfoPda.toBuffer()],
-            this.program.programId
-        );
-        return vaultPda
-    }
-
     // ATA for a split token owned by the splitter PDA (regular SPL Token)
     public splitterAta(splitMint: anchor.web3.PublicKey) {
         return getAssociatedTokenAddressSync(splitMint, this.splitterInfoPda, true, TOKEN_PROGRAM_ID)
@@ -113,27 +106,29 @@ class MultiSplitterClient {
         const balInfo = await this.balanceInfo(userTokenAccount)
         const connection = this.program.provider.connection
 
-        // Read shares from the user's share token account
+        // Read live shares and live mint.supply (matches on-chain burn reconciliation in withdraw.rs)
         const shareAccount = await getAccount(connection, userTokenAccount, undefined, TOKEN_2022_PROGRAM_ID)
-        const shares = new BN(Number(shareAccount.amount))
+        const mintAccount = await getMint(connection, this.mint, undefined, TOKEN_2022_PROGRAM_ID)
+        const shares = new BN(shareAccount.amount.toString())
+        const liveSupply = new BN(mintAccount.supply.toString())
 
         const n = splitterInfo.splitMints.length
         const results: BN[] = []
 
         for (let i = 0; i < n; i++) {
             const splitMint = splitterInfo.splitMints[i]
-            let balance: number
+            let balance: BN
             let initial: BN
 
             if (splitMint.equals(web3.PublicKey.default)) {
                 // SOL
-                balance = await connection.getBalance(this.splitterInfoPda)
+                balance = new BN(await connection.getBalance(this.splitterInfoPda))
                 initial = splitterInfo.initialLamports
             } else {
                 // SPL token: read splitter ATA balance
                 const splitterAta = this.splitterAta(splitMint)
                 const vaultAccount = await getAccount(connection, splitterAta, undefined, TOKEN_PROGRAM_ID)
-                balance = Number(vaultAccount.amount)
+                balance = new BN(vaultAccount.amount.toString())
                 initial = new BN(0)
             }
 
@@ -142,11 +137,12 @@ class MultiSplitterClient {
             const lastRecordedTotalReceived = tokenStats.lastRecordedTotalReceived[i] as BN
             const lastRecordedRps = new BN(tokenStats.lastRecordedRps[i].toString())
 
-            const totalReceived = totalWithdrawn.add(new BN(balance)).sub(initial)
-            const unaccounted = totalReceived.sub(lastRecordedTotalReceived)
+            const totalReceived = totalWithdrawn.add(balance).sub(initial)
+            const unaccountedRaw = totalReceived.sub(lastRecordedTotalReceived)
+            const unaccounted = unaccountedRaw.isNeg() ? new BN(0) : unaccountedRaw
             let rps = lastRecordedRps
-            if (!splitterInfo.totalShares.eqn(0)) {
-                const deltaRps = unaccounted.mul(RPS_PRECISION).div(splitterInfo.totalShares)
+            if (!liveSupply.eqn(0)) {
+                const deltaRps = unaccounted.mul(RPS_PRECISION).div(liveSupply)
                 rps = rps.add(deltaRps)
             }
 
@@ -154,9 +150,11 @@ class MultiSplitterClient {
             const balWithdrawn = balInfo.withdrawn[i] as BN
             const balRps = new BN(balInfo.rpsAtLastShareChange[i].toString())
 
-            const unrecorded = shares.mul(rps.sub(balRps)).div(RPS_PRECISION)
+            const rpsDiff = rps.sub(balRps)
+            const unrecorded = rpsDiff.isNeg() ? new BN(0) : shares.mul(rpsDiff).div(RPS_PRECISION)
             const total = unrecorded.add(balAccrual)
-            results.push(total.sub(balWithdrawn))
+            const avail = total.sub(balWithdrawn)
+            results.push(avail.isNeg() ? new BN(0) : avail)
         }
 
         return results

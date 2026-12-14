@@ -17,7 +17,7 @@ test("ftdp-node + @ftdp/sdk end-to-end: ingest, PII segregation, Merkle proofs, 
 
   // Verifier matching on-chain AccessPermissions.canRead Merkle proof & flags bitmask
   let latestCommittedRoot = ethers.ZeroHash;
-  const { fetchImpl } = createFtdpServer({
+  const { fetchImpl, piiCrypto } = createFtdpServer({
     store,
     apiKey,
     canReadVerifier: async ({ uidHash, merkleFlags, merkleProof }) => {
@@ -83,9 +83,16 @@ test("ftdp-node + @ftdp/sdk end-to-end: ingest, PII segregation, Merkle proofs, 
   assert.equal(r2.accepted, true);
   latestCommittedRoot = r2.merkleRoot;
 
-  // 4. Verify physical PII segregation in store
+  // 4. Verify physical PII segregation & AES-256-GCM encryption at rest in store
   assert.equal(store.piiVault.piiRecords[panoramaDepId].length, 1);
-  assert.equal(store.piiVault.piiRecords[panoramaDepId][0].pii.email, "alice-secret@example.com");
+  const storedPii = store.piiVault.piiRecords[panoramaDepId][0].pii as {
+    piiCiphertext: string;
+    kmsKeyVersion: string;
+  };
+  assert.ok(storedPii.piiCiphertext.startsWith("v1:"));
+  assert.equal(JSON.stringify(storedPii).includes("alice-secret@example.com"), false);
+  const decryptedPii = piiCrypto.decrypt(panoramaDepId, storedPii.piiCiphertext, storedPii.kmsKeyVersion);
+  assert.equal(decryptedPii.email, "alice-secret@example.com");
 
   // 5. Verify Merkle proof endpoint
   const aliceHash = hashUserId("panorama", "alice");

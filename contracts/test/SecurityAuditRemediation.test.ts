@@ -1,42 +1,7 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import { AbiCoder, keccak256, parseEther, parseUnits, solidityPackedKeccak256, ZeroAddress } from "ethers";
-
-function hashConsentLeaf(uid: string, flags: bigint): string {
-  const inner = keccak256(AbiCoder.defaultAbiCoder().encode(["bytes32", "uint256"], [uid, flags]));
-  return keccak256(inner);
-}
-
-function buildMerkleTree(leaves: string[]) {
-  const hashPair = (a: string, b: string) =>
-    BigInt(a) <= BigInt(b)
-      ? solidityPackedKeccak256(["bytes32", "bytes32"], [a, b])
-      : solidityPackedKeccak256(["bytes32", "bytes32"], [b, a]);
-
-  const layers: string[][] = [leaves.slice()];
-  while (layers[layers.length - 1].length > 1) {
-    const prev = layers[layers.length - 1];
-    const next: string[] = [];
-    for (let i = 0; i < prev.length; i += 2) {
-      next.push(i + 1 < prev.length ? hashPair(prev[i], prev[i + 1]) : prev[i]);
-    }
-    layers.push(next);
-  }
-
-  const root = layers[layers.length - 1][0];
-  const getProof = (index: number): string[] => {
-    const proof: string[] = [];
-    let idx = index;
-    for (let level = 0; level < layers.length - 1; level++) {
-      const layer = layers[level];
-      const pairIdx = idx % 2 === 0 ? idx + 1 : idx - 1;
-      if (pairIdx < layer.length) proof.push(layer[pairIdx]);
-      idx = Math.floor(idx / 2);
-    }
-    return proof;
-  };
-  return { root, getProof };
-}
+import { keccak256, parseEther, parseUnits, solidityPackedKeccak256, ZeroAddress } from "ethers";
+import { buildMerkleTree, hashConsentLeaf } from "./helpers/merkle";
 
 describe("FTDP Security Audit Remediation Suite (H1, H2, H3, M1, M2, L1)", function () {
   it("FTDP-H1: blocks permissionless key hijacking in registerDeployment & setKey, unbinds cleanly on revoke", async function () {
@@ -328,5 +293,72 @@ describe("FTDP Security Audit Remediation Suite (H1, H2, H3, M1, M2, L1)", funct
     expect(
       await accessPermissions.canRead(buyerAdmin.address, grantorDep, lo, dataId, BigInt(hi), [siblingInternal])
     ).to.equal(false);
+  });
+
+  it("Factory-Cloned ERC20SharesSplitter: admin can releaseUnallocated & recoverFrozenTokens while non-admins revert", async function () {
+    const [owner, admin, memberA, memberB, attacker, newAdmin] = await ethers.getSigners();
+    const MockERC20 = await ethers.getContractFactory("MockERC20");
+    const usdc = await MockERC20.deploy("USD Coin", "USDC", 6);
+    const stray = await MockERC20.deploy("Stray Token", "STRAY", 18);
+    const usdcAddr = await usdc.getAddress();
+    const strayAddr = await stray.getAddress();
+    await usdc.mint(owner.address, parseUnits("10000", 6));
+    await stray.mint(owner.address, parseEther("500"));
+
+    const tokens = [ZeroAddress, usdcAddr];
+    const Factory = await ethers.getContractFactory("DataUnionFactory");
+    const factory = await Factory.deploy(tokens, owner.address);
+
+    await factory.createVotesDataUnion(
+      "clone-admin-test",
+      "Clone Admin Votes",
+      "CAV",
+      0n,
+      ZeroAddress,
+      admin.address,
+      tokens,
+      ZeroAddress,
+      0n
+    );
+    const splitterAddr = await factory.allUnions(0);
+    const info = await factory.unionInfo(splitterAddr);
+    const splitter = await ethers.getContractAt("ERC20SharesSplitter", splitterAddr);
+    const shareToken = await ethers.getContractAt("VotesSplitterShare", info.sharesToken);
+
+    expect(await splitter.initializer()).to.equal(admin.address);
+
+    const preFund = parseUnits("1000", 6);
+    const strayAmt = parseEther("500");
+    await usdc.transfer(splitterAddr, preFund);
+    await stray.transfer(splitterAddr, strayAmt);
+
+    await shareToken.connect(admin).mint(memberA.address, parseEther("50"));
+    await shareToken.connect(admin).mint(memberB.address, parseEther("50"));
+    expect(await splitter.unallocated(usdcAddr)).to.equal(preFund);
+    expect(await splitter.availableAllotment(memberA.address, usdcAddr)).to.equal(0n);
+
+    await expect(splitter.connect(attacker).releaseUnallocated()).to.be.revertedWithCustomError(splitter, "NotOwner");
+    await expect(
+      splitter.connect(attacker).recoverFrozenTokens(strayAddr, attacker.address, strayAmt)
+    ).to.be.revertedWithCustomError(splitter, "NotOwner");
+    await expect(splitter.connect(attacker).transferAdmin(attacker.address)).to.be.revertedWithCustomError(
+      splitter,
+      "NotOwner"
+    );
+
+    await splitter.connect(admin).releaseUnallocated();
+    expect(await splitter.availableAllotment(memberA.address, usdcAddr)).to.equal(parseUnits("500", 6));
+    expect(await splitter.availableAllotment(memberB.address, usdcAddr)).to.equal(parseUnits("500", 6));
+
+    await expect(
+      splitter.connect(admin).recoverFrozenTokens(usdcAddr, admin.address, 1n)
+    ).to.be.revertedWithCustomError(splitter, "SupportedTokenNotAvailableForRecover");
+
+    await splitter.connect(admin).recoverFrozenTokens(strayAddr, admin.address, strayAmt);
+    expect(await stray.balanceOf(admin.address)).to.equal(strayAmt);
+
+    await splitter.connect(admin).transferAdmin(newAdmin.address);
+    expect(await splitter.initializer()).to.equal(newAdmin.address);
+    await expect(splitter.connect(admin).releaseUnallocated()).to.be.revertedWithCustomError(splitter, "NotOwner");
   });
 });

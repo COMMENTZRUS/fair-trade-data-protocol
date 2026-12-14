@@ -1,15 +1,17 @@
-import React, { useMemo, useState } from "react";
-import { DataUnion, Deployment, SOLANA_MAINNET_PROGRAMS } from "../demoData";
+import React, { useEffect, useMemo, useState } from "react";
+import { cleanBaseUrl } from "../lib/api";
+import {
+  computeFlagMask,
+  DEVNET_E2E_PAYOUT_TX_URL,
+  SOLANA_MAINNET_PROGRAMS,
+  STANDARD_CONSENT_FLAGS,
+} from "../lib/constants";
+import { truncateAddress } from "../lib/format";
+import { buildSnippetCode } from "../lib/snippet";
+import { AutoCaptureConfig, DataUnion, Deployment, DomainRecord } from "../lib/types";
 import { ProtocolFlowDiagram } from "./Graphics";
 
-export interface DomainRecord {
-  domain: string;
-  deploymentId: string;
-  txtHost: string;
-  txtValue: string;
-  verified: boolean;
-  verifiedAt?: number;
-}
+export type { DomainRecord };
 
 interface DeveloperHubProps {
   nodeUrl: string;
@@ -34,50 +36,35 @@ interface DeveloperHubProps {
   eventTopic: string;
   setEventTopic: (s: string) => void;
   emitSampleRecord: () => void;
-  autoCapture: {
-    pageViews: boolean;
-    forms: boolean;
-    clicks: boolean;
-    cookies: boolean;
-    scrollDepth: boolean;
-  };
-  setAutoCapture: React.Dispatch<
-    React.SetStateAction<{
-      pageViews: boolean;
-      forms: boolean;
-      clicks: boolean;
-      cookies: boolean;
-      scrollDepth: boolean;
-    }>
-  >;
+  autoCapture: AutoCaptureConfig;
+  setAutoCapture: React.Dispatch<React.SetStateAction<AutoCaptureConfig>>;
   unions: DataUnion[];
   runUnionMetering: (unionId: string) => void;
   meterResult: Record<string, unknown> | null;
+  solanaWallet: string;
   copyText: (label: string, text: string) => void;
   githubUrl: string;
 }
 
-const CONSENT_FLAGS = [
-  { bit: 0, label: "Analytics", desc: "De-identified app telemetry" },
-  { bit: 1, label: "News Data Union", desc: "Share engagement & curation into shared Data Unions" },
-  { bit: 2, label: "AI Training", desc: "License anonymized signals to AI labs" },
-  { bit: 3, label: "Ad Personalization", desc: "Fair Trade Data Ad Network preferences" },
-  { bit: 4, label: "Karma / Reputation", desc: "Web3 discussion board karma union" },
-];
-
 const API_ENDPOINTS = [
-  { group: "Health & SDK", method: "GET", path: "/health", desc: "Node health, storageDriver ('defradb' | 'local'), and live defradbConnected status" },
+  { group: "Health & SDK", method: "GET", path: "/health", desc: "Node health, storageDriver ('defradb' | 'local'), settlementRails, and live defradbConnected status" },
   { group: "Health & SDK", method: "GET", path: "/sdk/ftdp-snippet.js", desc: "Hosted zero-dependency auto-capture <head> browser snippet (v1.1.0)" },
-  { group: "Solana Auth", method: "POST", path: "/api/v1/auth/solana/nonce", desc: "Issue one-time 5-minute sign-in challenge for Phantom / Solflare Ed25519 login" },
-  { group: "Solana Auth", method: "POST", path: "/api/v1/auth/solana/verify", desc: "Verify Solana Ed25519 signature and issue 24h Bearer JWT" },
+  { group: "Auth", method: "POST", path: "/api/v1/auth/privy/verify", desc: "Verify Privy access token (Email / Google / Embedded Wallets) and issue 24h Bearer JWT" },
+  { group: "Auth", method: "POST", path: "/api/v1/auth/solana/nonce", desc: "Issue one-time 5-minute sign-in challenge for Phantom / Solflare Ed25519 login" },
+  { group: "Auth", method: "POST", path: "/api/v1/auth/solana/verify", desc: "Verify Solana Ed25519 signature and issue 24h Bearer JWT" },
+  { group: "Auth", method: "POST", path: "/market_public/accounts/nonce & /verify", desc: "EIP-191 Ethereum wallet sign-in nonce + signature verification -> 24h Bearer JWT" },
+  { group: "Deployments", method: "GET / POST", path: "/api/v1/deployments", desc: "List deployments (supports ?owners=...) or register a new website deployment" },
+  { group: "Deployments", method: "GET / PUT / DELETE", path: "/api/v1/deployments/:id", desc: "Read, update USDC payout rail/wallet/name, or delete a deployment (owner Bearer JWT)" },
+  { group: "Deployments", method: "GET / PUT", path: "/api/v1/deployments/:id/flags", desc: "Read or update deployment opt-in consent flag definitions" },
+  { group: "Analytics", method: "GET", path: "/api/v1/deployments/:id/analytics", desc: "Real-time zero-PII event velocity, topic cohorts, Merkle root, and USDC estimates" },
+  { group: "Analytics", method: "GET", path: "/api/v1/deployments/:id/export/csv", desc: "Download behavioral CSV dataset with deterministic SHA-256 hashed PII (zero raw PII)" },
   { group: "Domain Lock", method: "POST", path: "/api/v1/deployments/:id/domains", desc: "Generate _ftdp-verify.<domain> DNS TXT ownership challenge" },
   { group: "Domain Lock", method: "POST", path: "/api/v1/deployments/:id/domains/verify", desc: "Verify DNS TXT (_ftdp-verify or apex) and enforce browser Origin lock" },
   { group: "Ingestion", method: "POST", path: "/v1/records", desc: "Ingest consent-segregated record into defradb.rs (anon + AES-256-GCM PII vault)" },
   { group: "Consent", method: "GET", path: "/api/v1/deployments/:id/merkle/root", desc: "Fetch latest opt-in consent Merkle root and leaf count" },
   { group: "Consent", method: "GET", path: "/api/v1/deployments/:id/merkle/proof/:uidHash", desc: "Fetch verifiable Merkle inclusion proof for a user's consent bitmask" },
   { group: "Access Gate", method: "POST", path: "/api/v1/deployments/:id/records/read", desc: "Serve strictly anonymized records after verifying consent flags & access grant" },
-  { group: "Comment v1", method: "POST", path: "/api/v1/comments", desc: "Post comment, star rating, or vote anchored to a universal targetUri (news://, streamy://)" },
-  { group: "Comment v1", method: "GET", path: "/api/v1/comments/thread?targetUri=...", desc: "Read threaded discussions, average ratings, and aggregate vote score" },
+  { group: "Comment v1", method: "GET", path: "/api/v1/comments/thread?targetUri=...", desc: "Read threaded discussions, average ratings, and aggregate vote score (ingested via /v1/records)" },
   { group: "Comment v1", method: "GET", path: "/api/v1/comments/karma/:uidHash", desc: "Query portable cross-app user karma across all participating deployments" },
   { group: "Data Unions", method: "GET / POST", path: "/api/v1/unions", desc: "List or register Solana / dual-chain MultiSplitter Data Unions" },
   { group: "Data Unions", method: "POST", path: "/api/v1/unions/:id/deployments", desc: "Enroll a verified website deployment into a target Data Union for metering" },
@@ -91,8 +78,30 @@ export function DeveloperHub(props: DeveloperHubProps) {
   const [devTab, setDevTab] = useState<DevTab>("onboarding");
   const [newSiteName, setNewSiteName] = useState("");
   const [newOrgName, setNewOrgName] = useState("");
-  const [targetUnionId, setTargetUnionId] = useState("ftdp-panorama-behavioral-ad-union");
+  const [targetUnionId, setTargetUnionId] = useState(
+    props.unions[0]?.id || "ftdp-panorama-behavioral-ad-union"
+  );
   const [creatingDep, setCreatingDep] = useState(false);
+
+  // Guard against empty/stale selectedDepId or targetUnionId
+  useEffect(() => {
+    if (
+      props.deployments.length > 0 &&
+      (!props.selectedDepId || !props.deployments.some((d) => d.id === props.selectedDepId))
+    ) {
+      props.setSelectedDepId(props.deployments[0].id);
+    }
+  }, [props.deployments, props.selectedDepId, props.setSelectedDepId]);
+
+  useEffect(() => {
+    if (props.unions.length > 0 && !props.unions.some((u) => u.id === targetUnionId)) {
+      setTargetUnionId(props.unions[0].id);
+    }
+  }, [props.unions, targetUnionId]);
+
+  const effectiveDepId = props.selectedDepId || props.deployments[0]?.id || "";
+  const activeDeployment = props.deployments.find((d) => d.id === effectiveDepId) || null;
+  const hasDeployment = Boolean(effectiveDepId);
 
   async function handleCreateDep(e: React.FormEvent) {
     e.preventDefault();
@@ -106,43 +115,27 @@ export function DeveloperHub(props: DeveloperHubProps) {
     }
   }
 
-  const activeFlagMask = useMemo(
-    () => props.flagBits.reduce((acc, b) => acc | (1n << BigInt(b)), 0n),
-    [props.flagBits]
-  );
+  const activeFlagMask = useMemo(() => computeFlagMask(props.flagBits), [props.flagBits]);
+  const cleanNodeUrl = cleanBaseUrl(props.nodeUrl);
 
-  const cleanNodeUrl = props.nodeUrl.replace(/\/+$/, "");
-  const snippetHost =
-    typeof window !== "undefined" && window.location.origin.startsWith("http")
-      ? window.location.origin
-      : "https://fairtradedata.xyz";
-
-  const snippetCode = `<!-- 1. Verify DNS TXT ownership, then paste inside <head> -->
-<script src="${snippetHost}/sdk/ftdp-snippet.js"></script>
-<script>
-  FTDP.init({
-    endpoint: "${cleanNodeUrl}",
-    deploymentId: "${props.selectedDepId}",
-    namespace: "${props.activeDomain?.domain || "your-site.com"}",
-    consentFlags: "${activeFlagMask.toString()}", // set after user opt-in
-    contributorSolanaWallet: currentUser?.solanaWallet || "",
-    autoCapture: {
-      pageViews: ${props.autoCapture.pageViews},
-      forms: ${props.autoCapture.forms},
-      clicks: ${props.autoCapture.clicks},
-      cookies: ${props.autoCapture.cookies},
-      scrollDepth: ${props.autoCapture.scrollDepth}
-    },
-    allowedCookies: ["theme", "locale"] // passwords, CVV & auth cookies are hard-blocked
+  const snippetCode = buildSnippetCode({
+    nodeUrl: cleanNodeUrl,
+    deploymentId: effectiveDepId || "YOUR_DEPLOYMENT_ID",
+    namespace: props.activeDomain?.domain || "your-site.com",
+    consentFlags: activeFlagMask,
+    payoutRail: activeDeployment?.payoutRail || "solana-usdc",
+    payoutWallet: activeDeployment?.payoutWallet || props.solanaWallet || "",
+    autoCapture: props.autoCapture,
+    includeAllowedCookies: true,
   });
-</script>`;
 
   const curlQuickstart = `# 1. Verify live node + Source Network defradb.rs connection
 curl -s ${cleanNodeUrl}/health
 
 # 2. Generate a DNS TXT ownership challenge for your domain
-curl -s -X POST ${cleanNodeUrl}/api/v1/deployments/${props.selectedDepId}/domains \\
+curl -s -X POST ${cleanNodeUrl}/api/v1/deployments/${effectiveDepId || "YOUR_DEPLOYMENT_ID"}/domains \\
   -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
   -d '{"domain":"your-site.com"}'
 
 # 3. Ingest a consent-segregated record (anon -> FtdpAnonRecord, pii -> encrypted FtdpPiiVault)
@@ -151,23 +144,23 @@ curl -s -X POST ${cleanNodeUrl}/v1/records \\
   -d '{
     "meta": {
       "recordId": "demo-001",
-      "deploymentId": "${props.selectedDepId}",
+      "deploymentId": "${effectiveDepId || "YOUR_DEPLOYMENT_ID"}",
       "uidHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
       "schemaVersion": "1.0.0",
-      "timestamp": 1795795084,
+      "timestamp": ${Math.floor(Date.now() / 1000)},
       "source": "webSdk"
     },
-    "flags": "${activeFlagMask.toString()}",
+    "flags": "${activeFlagMask}",
     "anon": { "event": "article_read", "topic": "${props.eventTopic}" },
     "pii": { "email": "alice@example.com" }
   }'`;
 
-  const sdkQuickstart = `import { FtdpClient, CommentProtocolClient, SolanaDataUnionClient, STANDARD_CONSENT_FLAGS } from "@ftdp/sdk";
+  const sdkQuickstart = `import { FtdpClient, SolanaDataUnionClient, STANDARD_CONSENT_FLAGS } from "@ftdp/sdk";
 
 // 1. Stream consented events to ftdp-node + Source Network defradb.rs
 const ftdp = new FtdpClient({ baseUrl: "${cleanNodeUrl}" });
 await ftdp.trackEvent({
-  deploymentId: "${props.selectedDepId}",
+  deploymentId: "${effectiveDepId || "YOUR_DEPLOYMENT_ID"}",
   namespace: "your-site.com",
   userId: "user-42",
   flags: STANDARD_CONSENT_FLAGS.ANALYTICS | STANDARD_CONSENT_FLAGS.NEWS_DATA_UNION,
@@ -180,12 +173,15 @@ await ftdp.trackEvent({
 const solUnion = new SolanaDataUnionClient({
   cluster: "mainnet-beta",
   programId: "${SOLANA_MAINNET_PROGRAMS.adminUnion.programId}",
-  splitterPda: "${SOLANA_MAINNET_PROGRAMS.adminUnion.programId}",
+  splitterPda: "YOUR_INITIALIZED_SPLITTER_PDA",
   variant: "admin"
 });
-const plans = solUnion.buildAdminShareUpdates("${SOLANA_MAINNET_PROGRAMS.upgradeAuthority}", [
+const plans = solUnion.buildAdminShareUpdates("YOUR_ADMIN_PUBKEY", [
   { shareholder: "ContributorSolanaPubkey...", shares: "500" }
 ]);`;
+
+  const adminIdShort = truncateAddress(SOLANA_MAINNET_PROGRAMS.adminUnion.programId, 20, 6);
+  const splIdShort = truncateAddress(SOLANA_MAINNET_PROGRAMS.splUnion.programId, 20, 6);
 
   const asciiArchitecture = `┌──────────────────────────────────────────────────────────────────────────────────┐
 │  1. CLIENT WEBSITE / APP (DNS TXT verified domain + <head> ftdp-snippet.js)      │
@@ -205,9 +201,9 @@ const plans = solUnion.buildAdminShareUpdates("${SOLANA_MAINNET_PROGRAMS.upgrade
 ┌─────────────────────────────────────────┐ ┌──────────────────────────────────────┐
 │ 3. SOURCE NETWORK defradb.rs v0.20.0    │ │ 4. SOLANA MAINNET DATA UNIONS (u128) │
 │    (Apache-2.0 / MIT • Regolith + P2P)  │ │  • Admin Union (Anchor 0.30.1):      │
-│  • FtdpAnonRecord (P2P Merkle-CRDT)     │ │    ERFSmNHga5Dn56fVtqrrJ4bF4z9tk...  │
+│  • FtdpAnonRecord (P2P Merkle-CRDT)     │ │    ${adminIdShort.padEnd(32)}  │
 │  • FtdpPiiVault (LOCAL ONLY — no P2P)   │ │  • SPL Transfer-Hook (Anchor 0.32.1):│
-│  • CommentRecord / Rating / Vote        │ │    9qYPc7fP7Veb2MRhXTXJo3gDjjG2Z...  │
+│  • CommentRecord / Rating / Vote        │ │    ${splIdShort.padEnd(32)}  │
 │  • LensVM WASM schema evolution (20 KB) │ │  • O(1) claim cost, 0% retro dilution│
 └─────────────────────────────────────────┘ └──────────────────────────────────────┘`;
 
@@ -292,18 +288,24 @@ const plans = solUnion.buildAdminShareUpdates("${SOLANA_MAINNET_PROGRAMS.upgrade
                   <div style={{ fontSize: "0.78rem", color: "var(--ftd-text-light-muted)", marginBottom: "0.35em" }}>
                     Active Website Deployment (or Create &amp; Enroll Yours Below)
                   </div>
-                  <select
-                    className="ftd-input"
-                    value={props.selectedDepId}
-                    onChange={(e) => props.setSelectedDepId(e.target.value)}
-                    style={{ width: "100%", marginBottom: "0.65em" }}
-                  >
-                    {props.deployments.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name} ({d.id.slice(0, 10)}...)
-                      </option>
-                    ))}
-                  </select>
+                  {props.deployments.length > 0 ? (
+                    <select
+                      className="ftd-input"
+                      value={effectiveDepId}
+                      onChange={(e) => props.setSelectedDepId(e.target.value)}
+                      style={{ width: "100%", marginBottom: "0.65em" }}
+                    >
+                      {props.deployments.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.name} ({truncateAddress(d.id, 10, 0)})
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div style={{ fontSize: "0.84rem", color: "var(--ftd-text-light-muted)", marginBottom: "0.65em" }}>
+                      No deployments available yet. Create one below to unlock domain verification and testing.
+                    </div>
+                  )}
                   <form onSubmit={handleCreateDep}>
                     <div className="ftd-row" style={{ marginBottom: "0.5em" }}>
                       <input
@@ -363,9 +365,10 @@ const plans = solUnion.buildAdminShareUpdates("${SOLANA_MAINNET_PROGRAMS.upgrade
                     value={props.domainInput}
                     onChange={(e) => props.setDomainInput(e.target.value)}
                     placeholder="example.com"
+                    disabled={!hasDeployment}
                     style={{ flex: 1, minWidth: 180 }}
                   />
-                  <button type="submit" className="ftd-btn ftd-btn-primary ftd-btn-sm">
+                  <button type="submit" disabled={!hasDeployment} className="ftd-btn ftd-btn-primary ftd-btn-sm">
                     Generate DNS TXT
                   </button>
                 </form>
@@ -409,6 +412,7 @@ const plans = solUnion.buildAdminShareUpdates("${SOLANA_MAINNET_PROGRAMS.upgrade
                       </button>
                       <button
                         type="button"
+                        disabled={!hasDeployment}
                         className="ftd-btn ftd-btn-primary ftd-btn-sm"
                         onClick={() => props.verifyDomainChallenge(props.activeDomain!.domain)}
                       >
@@ -422,34 +426,22 @@ const plans = solUnion.buildAdminShareUpdates("${SOLANA_MAINNET_PROGRAMS.upgrade
               <div className="ftd-card-box">
                 <h3 style={{ marginBottom: "0.35em" }}>Live Ingestion Tester (<code>POST /v1/records</code>)</h3>
                 <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)" }}>
-                  Toggle consent flags and write a real record into live Railway{" "}
+                  Toggle consent flags and write a real record into{" "}
+                  <strong>{activeDeployment?.name || "your selected deployment"}</strong> on live{" "}
                   <code>ftdp-node</code> + Source Network <code>defradb.rs</code>.
                 </p>
 
-                <div style={{ marginBottom: "0.8em" }}>
-                  <select
-                    className="ftd-input"
-                    style={{ width: "100%" }}
-                    value={props.selectedDepId}
-                    onChange={(e) => props.setSelectedDepId(e.target.value)}
-                  >
-                    {props.deployments.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name} ({d.id.slice(0, 12)}...)
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {CONSENT_FLAGS.map((f) => {
+                {STANDARD_CONSENT_FLAGS.map((f) => {
                   const checked = props.flagBits.includes(f.bit);
                   return (
                     <label key={f.bit} className="ftd-flag-row">
                       <div>
                         <strong style={{ fontSize: "0.88rem" }}>
-                          Bit {f.bit}: {f.label}
+                          Bit {f.bit}: {f.name}
                         </strong>
-                        <div style={{ fontSize: "0.76rem", color: "var(--ftd-text-light-muted)" }}>{f.desc}</div>
+                        <div style={{ fontSize: "0.76rem", color: "var(--ftd-text-light-muted)" }}>
+                          {f.description}
+                        </div>
                       </div>
                       <input
                         type="checkbox"
@@ -466,7 +458,7 @@ const plans = solUnion.buildAdminShareUpdates("${SOLANA_MAINNET_PROGRAMS.upgrade
 
                 <div className="ftd-row ftd-between" style={{ marginTop: "0.85em" }}>
                   <span className="mono" style={{ fontSize: "0.84rem" }}>
-                    Mask: <strong>{activeFlagMask.toString()}</strong>
+                    Mask: <strong>{activeFlagMask}</strong>
                   </span>
                   <div className="ftd-row">
                     <input
@@ -475,7 +467,12 @@ const plans = solUnion.buildAdminShareUpdates("${SOLANA_MAINNET_PROGRAMS.upgrade
                       onChange={(e) => props.setEventTopic(e.target.value)}
                       style={{ width: 145 }}
                     />
-                    <button type="button" className="ftd-btn ftd-btn-primary ftd-btn-sm" onClick={props.emitSampleRecord}>
+                    <button
+                      type="button"
+                      disabled={!hasDeployment}
+                      className="ftd-btn ftd-btn-primary ftd-btn-sm"
+                      onClick={props.emitSampleRecord}
+                    >
                       Send Live Record
                     </button>
                   </div>
@@ -542,8 +539,9 @@ const plans = solUnion.buildAdminShareUpdates("${SOLANA_MAINNET_PROGRAMS.upgrade
                 <div>
                   <h3 style={{ marginBottom: "0.2em" }}>Core HTTP API Endpoints</h3>
                   <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)", marginBottom: 0 }}>
-                    Base URL: <code className="mono">{cleanNodeUrl}</code> (open JSON REST API; optional{" "}
-                    <code>x-ftdp-api-key</code> header for operator endpoints).
+                    Base URL: <code className="mono">{cleanNodeUrl}</code> (open JSON REST API;{" "}
+                    <code>Authorization: Bearer &lt;jwt&gt;</code> for authenticated owner routes,
+                    optional <code>x-ftdp-api-key</code> for server operators).
                   </p>
                 </div>
                 <button
@@ -652,7 +650,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`}<
                   </a>
                   <a
                     className="ftd-btn ftd-btn-outline ftd-btn-sm"
-                    href="https://solscan.io/tx/65SMETZon4gB6aXBHb6BrqKzqAwQ24spaRuEHEdAn2HLHtE6uRSQTaiD5mVayJzRfG47jd3BJGunxTjbzqthsdnN?cluster=devnet"
+                    href={DEVNET_E2E_PAYOUT_TX_URL}
                     target="_blank"
                     rel="noreferrer"
                   >

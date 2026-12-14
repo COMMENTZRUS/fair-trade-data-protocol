@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import dns from "dns";
+import { normalizeDomainInput } from "@ftdp/sdk";
 
 export interface DomainVerificationRecord {
   domain: string;
@@ -13,16 +14,14 @@ export interface DomainVerificationRecord {
 
 export type TxtResolver = (hostname: string) => Promise<string[][]>;
 
-const HOSTNAME_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
-
 export function normalizeDomain(input: string): string {
-  let cleaned = input.trim().toLowerCase();
-  cleaned = cleaned.replace(/^https?:\/\//, "");
-  cleaned = cleaned.split("/")[0].split(":")[0].replace(/\.$/, "");
-  if (!HOSTNAME_RE.test(cleaned)) {
-    throw new Error(`Invalid domain name: "${input}"`);
-  }
-  return cleaned;
+  return normalizeDomainInput(input);
+}
+
+export function matchesDomain(hostname: string, verifiedDomain: string): boolean {
+  const host = hostname.toLowerCase();
+  const domain = verifiedDomain.toLowerCase();
+  return host === domain || host.endsWith(`.${domain}`);
 }
 
 export function createDomainChallenge(deploymentId: string, rawDomain: string): DomainVerificationRecord {
@@ -41,6 +40,7 @@ export function createDomainChallenge(deploymentId: string, rawDomain: string): 
 /**
  * Verifies domain ownership by querying DNS TXT records at `_ftdp-verify.<domain>`
  * (with fallback to apex `<domain>` for DNS providers that prefer root TXT records).
+ * Uses exact value or token-boundary matching (never loose prefix substring matching).
  */
 export async function verifyDomainTxtRecord(
   record: DomainVerificationRecord,
@@ -52,7 +52,8 @@ export async function verifyDomainTxtRecord(
       const txtRecords = await resolver(host);
       for (const chunks of txtRecords) {
         const joined = chunks.join("").trim();
-        if (joined === record.txtValue || joined.includes(record.txtValue)) {
+        const tokens = joined.split(/[\s;]+/);
+        if (joined === record.txtValue || tokens.includes(record.txtValue)) {
           return { verified: true, matchedHost: host };
         }
       }
@@ -77,8 +78,38 @@ export function isOriginAllowedForDeployment(
   try {
     const host = new URL(originHeader).hostname.toLowerCase();
     if (host === "localhost" || host === "127.0.0.1") return true;
-    return verifiedDomains.some((d) => host === d.domain || host.endsWith(`.${d.domain}`));
+    return verifiedDomains.some((d) => matchesDomain(host, d.domain));
   } catch {
     return false;
   }
+}
+
+/**
+ * Checks whether an HTTPS `Origin` (or local dev http://localhost) matches any verified domain
+ * registered across deployments (used for dynamic CORS allowlisting).
+ */
+export function isVerifiedOriginAcrossDeployments(
+  origin: string,
+  domainsByDeployment?: Record<string, DomainVerificationRecord[]>
+): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isLocalHttp = parsed.protocol === "http:" && (host === "localhost" || host === "127.0.0.1");
+  if (parsed.protocol !== "https:" && !isLocalHttp) {
+    return false;
+  }
+  for (const list of Object.values(domainsByDeployment || {})) {
+    for (const rec of list) {
+      if (!rec.verified) continue;
+      if (matchesDomain(host, rec.domain)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }

@@ -1,7 +1,7 @@
 import React from "react";
 
 /** Exact FontAwesome-Light style 45x45 thin-line icons matching original fairtradedata.org */
-export function FeatureIcon({ kind }: { kind: "shield" | "nft" | "key" | "bars" }) {
+export function FeatureIcon({ kind }: { kind: "shield" | "dlt" | "key" | "bars" }) {
   if (kind === "shield") {
     return (
       <svg className="ftd-feature-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -9,12 +9,12 @@ export function FeatureIcon({ kind }: { kind: "shield" | "nft" | "key" | "bars" 
       </svg>
     );
   }
-  if (kind === "nft") {
+  if (kind === "dlt") {
     return (
       <svg className="ftd-feature-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M24 4.5L40.5 14V34L24 43.5L7.5 34V14L24 4.5Z" />
         <text x="24" y="27.5" textAnchor="middle" fill="currentColor" stroke="none" fontFamily="Source Sans 3, sans-serif" fontWeight="600" fontSize="11.5" letterSpacing="0.5">
-          NFT
+          DLT
         </text>
       </svg>
     );
@@ -347,8 +347,17 @@ export function UserJourneyDiagram({
         return (
           <g
             key={n.num}
+            role={onSelectStep ? "button" : undefined}
+            tabIndex={onSelectStep ? 0 : undefined}
+            aria-label={`Step ${n.num}: ${n.title}`}
             onClick={() => onSelectStep?.(idx)}
-            style={{ cursor: onSelectStep ? "pointer" : "default" }}
+            onKeyDown={(e) => {
+              if (onSelectStep && (e.key === "Enter" || e.key === " ")) {
+                e.preventDefault();
+                onSelectStep(idx);
+              }
+            }}
+            style={{ cursor: onSelectStep ? "pointer" : "default", outline: "none" }}
           >
             <circle
               cx={n.x + 71}

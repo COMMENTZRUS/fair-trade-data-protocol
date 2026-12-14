@@ -13,16 +13,16 @@ This document prepares the **Fair Trade Data Protocol (`fair-trade-data-protocol
    - `FtdToken.sol`, `FtdAccessStaking.sol`, `DataUnionGovernor.sol`, `ComputeToDataEscrow.sol`
 
 ### Standalone Solana Anchor Programs (`contracts-solana/`)
-1. `contracts-solana/admin-union/` — Admin-controlled O(1) SOL splitter (`sBPFv3`), upgraded with checked **`u128` ceiling-accounted RPS**, `unallocated` parking + `release_unallocated` (FTDP-M1), self-signed withdraw guard (FTDP-L2), `shares > 0` guard, non-zero owner guard, and rent-exempt reserve guard.
-   - **Live Solana Mainnet-Beta Program ID**: `ENHUBZnTAaLhnWhmqBkcJzhiZWpXGZXa6L1e1DBy95FN` (upgrade authority: `8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui`)
-   - **Live Solana Devnet Program ID (Audited)**: `5Dp7jJzYJnpUsTj8prsRdVMBbLj3wgBcvNzFMTW83taj`
-2. `contracts-solana/spl-union/` — Token-2022 Transfer-Hook multi-token SPL splitter (`sBPFv3`), upgraded with checked **`u128` ceiling-accounted RPS** (FTDP-H3), TransferHook authority & fixed-supply enforcement, RPS-synced `register`, user-funded BalanceInfo (FTDP-H4), self-signed withdraw (FTDP-L2), and delegated Token-2022 transfer support (FTDP-L3).
+1. `contracts-solana/admin-union/` — Admin-controlled O(1) native **USDC / SPL Token** (and legacy SOL) splitter (`sBPFv3`), upgraded with checked **`u128` ceiling-accounted RPS**, `unallocated` parking + `release_unallocated` (FTDP-M1), self-signed withdraw guard (FTDP-L2), `shares > 0` guard, non-zero owner guard, SPL token account verification, and rent-exempt reserve guard.
+   - **Live Solana Mainnet-Beta Program ID**: `5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK` (upgrade authority: `8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui`, settlement mint: `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`)
+   - **Live Solana Devnet Program ID (Audited)**: `22fCzmUfZDyEK8rYvAUsvAwdxgbreooZsnUfYLBU4hfh`
+2. `contracts-solana/spl-union/` — Token-2022 Transfer-Hook multi-token SPL splitter (`sBPFv3`), upgraded with checked **`u128` ceiling-accounted RPS** (FTDP-H3), TransferHook authority & fixed-supply enforcement, griefing-proof late genesis `register`, user-funded BalanceInfo (FTDP-H4), live `mint.supply` burn reconciliation, self-signed withdraw (FTDP-L2), and delegated Token-2022 transfer support (FTDP-L3).
    - **Live Solana Mainnet-Beta Program ID**: `7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw` (upgrade authority: `8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui`)
-   - **Live Solana Devnet Program ID (Audited)**: `2EyvVisEXxGqySZ58QdWxhAN6HSME8eBSFhKkSc2z5r9`
+   - **Live Solana Devnet Program ID (Audited)**: `9xy7QDAj6mb7HNJScUhuFFGiiy5sEkiLXapXsX4bn3ue`
 
-### Verified Live Solana Devnet E2E Evidence (`test-devnet-e2e.mjs` & `test-devnet-spl-e2e.mjs`, Run `47550032761`)
-- **Admin Union Splitter PDA**: `Gn7dtD1ZTURNPLBnMwBYi6NfT49U37jYYSt9P8TKU47W` on `5Dp7jJzYJnpUsTj8prsRdVMBbLj3wgBcvNzFMTW83taj` (FTDP-M1 pre-fund & release, FTDP-L2 unauthorized block, zero dilution, 0 dust, exact `906,400` reserve)
-- **SPL Token-2022 Union**: `2EyvVisEXxGqySZ58QdWxhAN6HSME8eBSFhKkSc2z5r9` (FTDP-H4 active mint_authority / unauthorized init / unregistered recipient rejected, FTDP-L3 delegated transfer `npstRGxS2jev9oAMucBHRF9GryZgv2WfxktQ4xFoo2Aa74JqSTombUU7Mjw6W8u5XZJV79i7vKoRbP7wmyU4VNi`, FTDP-L2 self-signed claim `3rwTUX5FNu4t2KPS8Fj3evAV4nyV1pfakepwMC18LQcDXjbiPTN2FD98uHVDJXjpx2nNYu3HarzqsTjhmZKbKivB`)
+### Verified Live Solana Devnet E2E Scripts (`contracts-solana/scripts/`)
+- **Admin USDC Union (`test-devnet-e2e.mjs`)**: Defaults to `22fCzmUfZDyEK8rYvAUsvAwdxgbreooZsnUfYLBU4hfh` (verifies 6-decimal USDC vault ATAs, FTDP-M1 pre-fund & release, FTDP-L2 unauthorized block, zero retroactive dilution, 0 vault dust).
+- **SPL Token-2022 Transfer-Hook Union (`test-devnet-spl-e2e.mjs`)**: Defaults to `9xy7QDAj6mb7HNJScUhuFFGiiy5sEkiLXapXsX4bn3ue` (verifies FTDP-H4 fixed supply / unauthorized init / unregistered recipient / 1-lamport griefing fix, FTDP-L3 delegated transfer, FTDP-L2 self-signed claim, and Token-2022 `BurnChecked` live supply reconciliation).
 
 ## 2. Core Security Invariants to Verify
 

@@ -5,7 +5,11 @@ import {
   RoadmapTimelineDiagram,
   UserJourneyDiagram,
 } from "./Graphics";
-import { SOLANA_DEVNET_PROGRAMS, SOLANA_MAINNET_PROGRAMS } from "../demoData";
+import {
+  DEVNET_E2E_PAYOUT_TX_URL,
+  SOLANA_DEVNET_PROGRAMS,
+  SOLANA_MAINNET_PROGRAMS,
+} from "../lib/constants";
 
 export type LearnTopic =
   | "how-it-works"
@@ -933,7 +937,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                 </a>
                 <a
                   className="ftd-btn ftd-btn-outline ftd-btn-sm"
-                  href="https://solscan.io/tx/5TT2nLNkonUKXG2XEi6mma6KhxAiWqg7du2VcQQHBP9PyShaXNAG2pWSsRkMM9BMyjsEqpNJ8yHQWLrJisjHrUUv?cluster=devnet"
+                  href={DEVNET_E2E_PAYOUT_TX_URL}
                   target="_blank"
                   rel="noreferrer"
                 >

@@ -8,6 +8,7 @@ export interface FtdpAuthContextValue {
   privyEnabled: boolean;
   ready: boolean;
   authenticated: boolean;
+  privyUserId: string;
   email: string;
   solanaWallet: string;
   evmWallet: string;
@@ -20,6 +21,7 @@ const FALLBACK_AUTH: FtdpAuthContextValue = {
   privyEnabled: false,
   ready: true,
   authenticated: false,
+  privyUserId: "",
   email: "",
   solanaWallet: "",
   evmWallet: "",
@@ -71,6 +73,7 @@ function PrivyBridge({ children }: { children: React.ReactNode }) {
       privyEnabled: true,
       ready,
       authenticated,
+      privyUserId: user?.id || "",
       email,
       solanaWallet,
       evmWallet,

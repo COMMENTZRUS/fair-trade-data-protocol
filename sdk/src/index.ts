@@ -1,4 +1,6 @@
 export * from "./types";
+export * from "./constants";
+export * from "./validation";
 export * from "./merkle";
 export * from "./crypto";
 export * from "./evm";

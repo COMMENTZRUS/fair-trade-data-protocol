@@ -33,10 +33,80 @@ export interface DeploymentConfig {
   name: string;
   adminAddress: string;
   ownerEmail?: string;
+  ownerPrivyId?: string;
+  ownerVerifiedWallet?: string;
   payoutRail?: UsdcPayoutRail;
   payoutWallet?: string;
   flags: OptInFlagDefinition[];
   createdAt: number;
+}
+
+export interface DomainVerificationView {
+  domain: string;
+  deploymentId: string;
+  txtHost: string;
+  txtValue: string;
+  verified: boolean;
+  createdAt: number;
+  verifiedAt?: number;
+}
+
+export interface NodeHealthSummary {
+  status: string;
+  service?: string;
+  version: string;
+  storageDriver?: string;
+  defradbConnected?: boolean;
+  settlementCurrency?: string;
+  settlementMint?: string;
+  settlementRails?: {
+    primary: UsdcPayoutRail;
+    supported: UsdcPayoutRail[];
+    solanaUsdcMint: string;
+    ethereumUsdcAddress: string;
+  };
+  privyEnabled?: boolean;
+}
+
+export interface DeploymentAnalyticsSummary {
+  deployment: {
+    id: string;
+    name: string;
+    payoutRail: UsdcPayoutRail;
+    payoutWallet: string;
+    ownerEmail: string | null;
+    createdAt: number;
+  };
+  domains: DomainVerificationView[];
+  enrolledUnions: Array<{
+    id: string;
+    name: string;
+    programId: string;
+    payoutMint: string;
+    payoutSymbol: string;
+  }>;
+  totals: {
+    totalEvents: number;
+    uniqueSessions: number;
+    merkleLeaves: number;
+    merkleRoot: string;
+    unionShareUnits: number;
+    estimatedUsdcAccrued: number;
+    piiVaultEncryptedCount: number;
+    rawPiiShared: number;
+  };
+  timeline: Array<{ label: string; events: number; usdcEstimate: number }>;
+  byEventType: Array<{ event: string; count: number; pct: number }>;
+  byTopic: Array<{ topic: string; count: number }>;
+  recentEvents: Array<{
+    recordId: string;
+    timestamp: number;
+    event: string;
+    topic: string;
+    flags: string;
+    source: string;
+    piiIsolated: boolean;
+  }>;
 }
 
 export type ChainMode = "evm" | "solana" | "dual";

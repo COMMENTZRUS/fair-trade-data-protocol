@@ -7,6 +7,8 @@ export const ADMIN_SPLITTER_ABI = [
   "function shares(address shareholder) view returns (uint256)",
   "function totalShares() view returns (uint256)",
   "function totalReceived(address token) view returns (uint256)",
+  "function totalWithdrawn(address token) view returns (uint256)",
+  "function unallocated(address token) view returns (uint256)",
   "function totalAllotment(address shareholder, address token) view returns (uint256)",
   "function availableAllotment(address shareholder, address token) view returns (uint256)",
   "function withdrawn(address shareholder, address token) view returns (uint256)",
@@ -18,6 +20,8 @@ export const ADMIN_SPLITTER_ABI = [
   "function setSharesMultiMeta((address shareholder, uint256 shares)[] hsm, uint256 deadline, uint8 v, bytes32 r, bytes32 s)",
   "function setBeneficiary(address beneficiary_)",
   "function setBeneficiaryMeta(address user, address beneficiary_, uint256 deadline, uint8 v, bytes32 r, bytes32 s)",
+  "function releaseUnallocated(address tokenAddress, address to)",
+  "function transferOwnership(address newOwner)",
   "function withdraw(address shareholder, address tokenAddress, uint256 amount)",
   "function withdrawAll(address shareholder, address tokenAddress) returns (uint256)",
 ];
@@ -34,7 +38,7 @@ export const DATA_UNION_FACTORY_ABI = [
 
 export const MARKET_ABI = [
   "function nextOfferId() view returns (uint256)",
-  "function getOffer(uint256 offerId) view returns (uint256 id, bytes32 deploymentId, bytes32 dataId, address paymentToken, uint256 pricePerSecond, uint256 minDuration, uint256 maxDuration, address beneficiary, uint256 requiredFlags, uint256 readRoles, bool active)",
+  "function getOffer(uint256 offerId) view returns ((uint256 id, bytes32 deploymentId, bytes32 dataId, address paymentToken, uint256 pricePerSecond, uint256 minDuration, uint256 maxDuration, address beneficiary, uint256 requiredFlags, uint256 readRoles, bool active))",
   "function getCost(uint256 offerId, uint256 duration) view returns (uint256 cost, address paymentToken, uint256 expires)",
   "function addOffer(bytes32 deploymentId, bytes32 dataId, address paymentToken, uint256 pricePerSecond, uint256 minDuration, uint256 maxDuration, address beneficiary, uint256 requiredFlags, uint256 readRoles) returns (uint256)",
   "function purchase(uint256[] offerIds, bytes32 recipientDeploymentId, uint256 duration) payable",
@@ -43,7 +47,9 @@ export const MARKET_ABI = [
 export const ACCESS_PERMISSIONS_ABI = [
   "function optInMerkleRoots(bytes32 deploymentId) view returns (bytes32)",
   "function setOptInMerkleRoot(bytes32 deploymentId, bytes32 merkleRoot)",
+  "function getPermissions(bytes32 grantorDeploymentId, bytes32 granteeDeploymentId, bytes32 dataId) view returns (uint256 requiredFlags, uint256 readRoles, uint256 expires)",
   "function canRead(address grantee, bytes32 grantorDeploymentId, bytes32 uid, bytes32 dataId, uint256 merkleFlags, bytes32[] merkleProof) view returns (bool)",
+  "event AccessSet(bytes32 indexed grantorDeploymentId, bytes32 indexed granteeDeploymentId, bytes32 indexed dataId, uint256 requiredFlags, uint256 readRoles, uint256 expires)",
 ];
 
 export const CLIENT_CONFIG_ABI = [
@@ -54,6 +60,7 @@ export const CLIENT_CONFIG_ABI = [
   "function registerDeployment(bytes32 deploymentId, address adminKey, uint256 expires)",
   "function setKey(bytes32 deploymentId, address key, uint256 roles, uint256 expires)",
   "function setKeyMeta(bytes32 deploymentId, address signer, address key, uint256 roles, uint256 expires, uint256 deadline, uint8 v, bytes32 r, bytes32 s)",
+  "function getDeploymentId(address key) view returns (bytes32)",
   "function nonces(address owner) view returns (uint256)",
   "function hasRole(bytes32 deploymentId, address key, uint256 role) view returns (bool)",
 ];

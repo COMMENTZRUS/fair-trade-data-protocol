@@ -224,7 +224,7 @@ async function main() {
     console.log("\nDeploying 3-Tier Cascading Data Union topology...");
     async function createTier(id, name, upstream) {
       await (await factory.contract.createAdminDataUnion(id, name, wallet.address, trackedTokens, upstream, 0n)).wait();
-      const count = Number(await factory.contract.unionCount());
+      const count = Number(await factory.contract.getUnionCount());
       const addr = await factory.contract.allUnions(count - 1);
       console.log(`  Created ${id.padEnd(24)} -> ${addr}`);
       return addr;

@@ -259,4 +259,19 @@ abstract contract AbstractSplitter is IShared, Beneficiary, ISplitter, Reentranc
         _executeWithdraw(shareholder, tokenAddress, amount);
         return amount;
     }
+
+    function _recoverFrozenTokens(
+        address token,
+        address recipient,
+        uint256 amount
+    ) internal {
+        if (recipient == address(0)) revert InvalidAddress();
+        if (tokenSupported(token)) revert SupportedTokenNotAvailableForRecover(token);
+        if (token == address(0)) {
+            (bool ok, ) = payable(recipient).call{value: amount}("");
+            if (!ok) revert TransferFailed(address(0), recipient, amount);
+        } else {
+            IERC20(token).safeTransfer(recipient, amount);
+        }
+    }
 }

@@ -8,6 +8,7 @@ import {
   Transaction,
 } from "@solana/web3.js";
 import {
+  AuthorityType,
   getMintLen,
   ExtensionType,
   createInitializeTransferHookInstruction,
@@ -15,6 +16,7 @@ import {
   createAssociatedTokenAccountInstruction,
   getAssociatedTokenAddressSync,
   createMintToInstruction,
+  createSetAuthorityInstruction,
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
 } from "@solana/spl-token";
@@ -24,11 +26,9 @@ import { fromWeb3JsKeypair, fromWeb3JsPublicKey } from "@metaplex-foundation/umi
 import { createSignerFromKeypair, keypairIdentity, percentAmount } from "@metaplex-foundation/umi";
 import { MultiSplitterSolana } from "../target/types/multi_splitter_solana";
 import MultiSplitterClient from "../app/client";
-import fs from "fs";
 
 const SUPPLY = Number(process.env.FTDP_SPL_SUPPLY || 1_000_000);
 const DECIMALS = Number(process.env.FTDP_SPL_DECIMALS || 0);
-const VAULT_FUND_LAMPORTS = Number(process.env.FTDP_VAULT_FUND_LAMPORTS || 100_000_000);
 const TOKEN_NAME = process.env.FTDP_UNION_TOKEN_NAME || "FTDP Data Union Share";
 const TOKEN_SYMBOL = process.env.FTDP_UNION_TOKEN_SYMBOL || "FTDU";
 const TOKEN_URI = process.env.FTDP_UNION_TOKEN_URI || "https://fairtradedata.org/metadata/union.json";
@@ -108,6 +108,15 @@ describe("deploy splitter", () => {
         SUPPLY,
         [],
         TOKEN_2022_PROGRAM_ID
+      ),
+      // FTDP-H4: revoke mint_authority so share supply is fixed prior to initialize()
+      createSetAuthorityInstruction(
+        mintKeypair.publicKey,
+        payer.publicKey,
+        AuthorityType.MintTokens,
+        null,
+        [],
+        TOKEN_2022_PROGRAM_ID
       )
     );
 
@@ -174,42 +183,21 @@ describe("deploy splitter", () => {
       .rpc();
     console.log("ExtraAccountMetaList initialized. Tx:", sig3);
 
-    // 4. Fund vault PDA
-    const vaultPda = viewer.vaultPda();
-    const fundTx = new Transaction().add(
-      SystemProgram.transfer({
-        fromPubkey: payer.publicKey,
-        toPubkey: vaultPda,
-        lamports: VAULT_FUND_LAMPORTS,
-      })
-    );
-    const sig4 = await sendAndConfirmTransaction(provider.connection, fundTx, [payer]);
-    console.log("Vault funded with", VAULT_FUND_LAMPORTS / 1e9, "SOL. Tx:", sig4);
-
-    // 5. Register owner (keyed by ATA address)
-    const sig5 = await program.methods
+    // 4. Register owner (keyed by Token-2022 ATA address; users pay rent directly since FTDP-H4)
+    const sig4 = await program.methods
       .register(ownerAta)
       .accounts(viewer.accountsRegister(ownerAta))
       .signers([payer])
       .rpc();
-    console.log("Owner registered. Tx:", sig5);
+    console.log("Owner registered. Tx:", sig4);
 
     // Summary
     console.log("\n=== Splitter Deployed ===");
     console.log("Mint:          ", mintKeypair.publicKey.toBase58());
     console.log("Splitter PDA:  ", viewer.splitterInfoPda.toBase58());
     console.log("Token Stats:   ", viewer.tokenStatsPda().toBase58());
-    console.log("Vault PDA:     ", vaultPda.toBase58());
     console.log("Owner ATA:     ", ownerAta.toBase58());
-    console.log("Supply:        ", SUPPLY, "tokens");
-    console.log("Vault balance: ", VAULT_FUND_LAMPORTS / 1e9, "SOL");
+    console.log("Supply:        ", SUPPLY, "tokens (mint_authority revoked)");
     console.log("Split tokens:  ", SPLIT_MINTS.length);
-
-    // Save mint keypair
-    fs.writeFileSync(
-      "scripts/mint-keypair.json",
-      JSON.stringify(Array.from(mintKeypair.secretKey))
-    );
-    console.log("\nMint keypair saved to scripts/mint-keypair.json");
   });
 });

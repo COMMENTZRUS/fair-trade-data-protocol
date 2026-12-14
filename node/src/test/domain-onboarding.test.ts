@@ -24,6 +24,27 @@ test("DNS TXT domain verification & Origin spoof enforcement protect website sni
   const depId = ethers.keccak256(ethers.toUtf8Bytes("client-site-dep"));
   const uidHash = ethers.keccak256(ethers.toUtf8Bytes("example.com:user-1"));
 
+  // 0. Domain registration on non-existent deployment returns 404
+  const missingDepDomRes = await fetchImpl(`${base}/api/v1/deployments/${depId}/domains`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ domain: "example.com" }),
+  });
+  assert.equal(missingDepDomRes.status, 404);
+
+  // Register deployment before configuring domains
+  const regDepRes = await fetchImpl(`${base}/api/v1/deployments`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: depId,
+      organizationId: "org-client-site",
+      name: "Client Site",
+      adminAddress: ethers.ZeroAddress,
+    }),
+  });
+  assert.equal(regDepRes.status, 201);
+
   // 1. Hosted auto-capture browser snippet endpoint serves JS bundle
     const snippetRes = await fetchImpl(`${base}/sdk/ftdp-snippet.js`);
     assert.equal(snippetRes.status, 200);

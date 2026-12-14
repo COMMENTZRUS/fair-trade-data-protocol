@@ -16,7 +16,6 @@
  *      15 shares back to Bob and Stream 4 (60M lamports) pays Bob his exact 15M (no stale withdrawn offset).
  */
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import {
   ComputeBudgetProgram,
@@ -24,9 +23,7 @@ import {
   Keypair,
   PublicKey,
   SystemProgram,
-  Transaction,
   TransactionInstruction,
-  sendAndConfirmTransaction,
 } from "@solana/web3.js";
 import {
   AuthorityType,
@@ -47,64 +44,20 @@ import {
   getMint,
   getMintLen,
 } from "@solana/spl-token";
+import {
+  CANONICAL_DEVNET_SPL_PROGRAM_ID,
+  DEFAULT_DEVNET_RPC_URL,
+  anchorDisc,
+  encodeU64,
+  encodeVecPubkey,
+  expectFail,
+  loadDeployer,
+  resolveProgramId,
+  sendTx,
+} from "./lib/solana-e2e.mjs";
 
-const PROGRAM_ID = new PublicKey(process.env.FTDP_SPL_UNION_PROGRAM_ID);
-const RPC_URL = process.env.SOLANA_RPC_URL || "https://api.devnet.solana.com";
-
-function anchorDisc(name) {
-  return crypto.createHash("sha256").update(`global:${name}`).digest().subarray(0, 8);
-}
-
-function encodeVecPubkey(pubkeys) {
-  const len = Buffer.alloc(4);
-  len.writeUInt32LE(pubkeys.length, 0);
-  return Buffer.concat([len, ...pubkeys.map((p) => p.toBuffer())]);
-}
-
-function encodeU64(n) {
-  const buf = Buffer.alloc(8);
-  buf.writeBigUInt64LE(BigInt(n), 0);
-  return buf;
-}
-
-function loadDeployer() {
-  if (process.env.SOLANA_DEVNET_KEYPAIR_JSON) {
-    return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(process.env.SOLANA_DEVNET_KEYPAIR_JSON)));
-  }
-  const keyPath = process.env.SOLANA_KEYPAIR_PATH || `${process.env.HOME}/.config/solana/id.json`;
-  return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(fs.readFileSync(keyPath, "utf8"))));
-}
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function sendTx(connection, ixs, signers, label) {
-  for (let attempt = 0; attempt < 5; attempt++) {
-    try {
-      await sleep(700);
-      const tx = new Transaction().add(...ixs);
-      const sig = await sendAndConfirmTransaction(connection, tx, signers, { commitment: "confirmed" });
-      console.log(`  [TX] ${label}: https://solscan.io/tx/${sig}?cluster=devnet`);
-      return sig;
-    } catch (err) {
-      if (String(err).includes("429") && attempt < 4) {
-        await sleep(2000 * (attempt + 1));
-        continue;
-      }
-      throw err;
-    }
-  }
-}
-
-async function expectFail(fn, label) {
-  let failed = false;
-  try {
-    await fn();
-  } catch {
-    failed = true;
-  }
-  assert.equal(failed, true, `Expected failure: ${label}`);
-  console.log(`  [OK] Expected revert verified: ${label}`);
-}
+const PROGRAM_ID = resolveProgramId("FTDP_SPL_UNION_PROGRAM_ID", CANONICAL_DEVNET_SPL_PROGRAM_ID);
+const RPC_URL = process.env.SOLANA_RPC_URL || DEFAULT_DEVNET_RPC_URL;
 
 async function main() {
   const connection = new Connection(RPC_URL, "confirmed");

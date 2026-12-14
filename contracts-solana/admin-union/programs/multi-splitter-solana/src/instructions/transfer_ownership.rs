@@ -13,7 +13,6 @@ pub fn transfer_ownership (
 }
 
 #[derive(Accounts)]
-#[instruction(user: Pubkey)]
 pub struct TransferOwnership<'info> {
     pub signer: Signer<'info>,
     // onlyOwner

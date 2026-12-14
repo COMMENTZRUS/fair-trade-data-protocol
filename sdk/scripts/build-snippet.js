@@ -93,6 +93,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser S
     deploymentId: "",
     namespace: "web",
     userId: "",
+    payoutRail: "",
     contributorWallet: "",
     contributorSolanaWallet: "",
     consentFlags: "0",
@@ -101,6 +102,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser S
     piiFieldNames: [],
     allowedCookies: [],
     listenersAttached: false,
+    pageViewSent: false,
     maxScrollPct: 0
   };
 
@@ -116,6 +118,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser S
     var anonObj = Object.assign(
       { event: eventName },
       anonPayload || {},
+      state.payoutRail ? { payoutRail: state.payoutRail } : {},
       state.contributorWallet ? { contributorWallet: state.contributorWallet } : {},
       state.contributorSolanaWallet ? { contributorSolanaWallet: state.contributorSolanaWallet } : {}
     );
@@ -147,23 +150,29 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser S
     return res.json();
   }
 
+  function emitInitialPageView() {
+    if (state.pageViewSent || !state.autoCapture.pageViews || !hasConsent() || !state.endpoint || !state.deploymentId) {
+      return;
+    }
+    state.pageViewSent = true;
+    var loc = typeof location !== "undefined" ? location : { pathname: "/", search: "", hostname: "" };
+    var doc = typeof document !== "undefined" ? document : { referrer: "", cookie: "" };
+    var cookieMeta = state.autoCapture.cookies
+      ? extractSafeCookies(doc.cookie, state.allowedCookies)
+      : undefined;
+    sendRecord("page_view", {
+      path: loc.pathname,
+      host: loc.hostname,
+      referrer: doc.referrer || "",
+      utm: extractUtmParams(loc.search),
+      ...(cookieMeta ? { cookies: cookieMeta } : {})
+    }).catch(function () {});
+  }
+
   function attachBrowserAutoCapture() {
+    emitInitialPageView();
     if (state.listenersAttached || typeof document === "undefined") return;
     state.listenersAttached = true;
-
-    if (state.autoCapture.pageViews && hasConsent()) {
-      var loc = typeof location !== "undefined" ? location : { pathname: "/", search: "", hostname: "" };
-      var cookieMeta = state.autoCapture.cookies
-        ? extractSafeCookies(document.cookie, state.allowedCookies)
-        : undefined;
-      sendRecord("page_view", {
-        path: loc.pathname,
-        host: loc.hostname,
-        referrer: document.referrer || "",
-        utm: extractUtmParams(loc.search),
-        ...(cookieMeta ? { cookies: cookieMeta } : {})
-      }).catch(function () {});
-    }
 
     if (state.autoCapture.forms) {
       document.addEventListener("submit", function (ev) {
@@ -228,9 +237,14 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser S
     _extractUtmParams: extractUtmParams,
     init: function (cfg) {
       state.endpoint = (cfg.endpoint || "").replace(/\\/+$/, "");
+      if (state.deploymentId !== (cfg.deploymentId || "")) {
+        state.pageViewSent = false;
+      }
       state.deploymentId = cfg.deploymentId || "";
       state.namespace = cfg.namespace || (typeof location !== "undefined" && location.hostname) || "web";
       state.userId = cfg.userId || "anon-" + Math.random().toString(36).slice(2);
+      state.payoutRail =
+        cfg.payoutRail === "ethereum-usdc" || cfg.payoutRail === "solana-usdc" ? cfg.payoutRail : "";
       state.contributorWallet = cfg.contributorWallet || "";
       state.contributorSolanaWallet = cfg.contributorSolanaWallet || "";
       state.consentFlags = String(cfg.consentFlags || "0");
@@ -250,6 +264,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser S
     },
     setConsent: function (flagsBitmask) {
       state.consentFlags = String(flagsBitmask);
+      emitInitialPageView();
       return FTDP;
     },
     setContributorWallet: function (walletAddress, solanaAddress) {
@@ -258,6 +273,9 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser S
       return FTDP;
     },
     track: function (eventName, anonPayload, piiPayload, dataId) {
+      if (!hasConsent()) {
+        return Promise.resolve({ accepted: false, skipped: true, reason: "no_consent" });
+      }
       return sendRecord(eventName, anonPayload, piiPayload, dataId);
     }
   };

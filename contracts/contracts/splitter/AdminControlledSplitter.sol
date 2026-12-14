@@ -2,8 +2,6 @@
 // Adapted & hardened from Constant-Time Splitter (Copyright 2022-2025 Dingbat Soy LLC) — see LICENSE-NOTICE.md
 pragma solidity ^0.8.24;
 
-import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import "./AutoPullSplitter.sol";
 import "../interfaces/InitializableSplitter.sol";
 import "./Errors.sol";
@@ -21,8 +19,6 @@ struct HolderAndShares {
 ///  - Fixed `setSharesMultiMeta()` EIP-712 encoding order (`nonce, deadline`) matching `_SETSHARES_TYPEHASH`.
 ///  - Added `transferOwnership()` for multisig / Governor handoff.
 contract AdminControlledSplitter is AutoPullSplitter, InitializableSplitter {
-    using SafeERC20 for IERC20;
-
     event NewOwner(address indexed newOwner);
     event SetShares(address indexed shareholder, uint256 oldShares, uint256 newShares);
 
@@ -180,12 +176,6 @@ contract AdminControlledSplitter is AutoPullSplitter, InitializableSplitter {
         address recipient,
         uint256 amount
     ) public onlyOwner {
-        if (tokenSupported(token)) revert SupportedTokenNotAvailableForRecover(token);
-        if (token == address(0)) {
-            (bool ok, ) = payable(recipient).call{value: amount}("");
-            if (!ok) revert TransferFailed(address(0), recipient, amount);
-        } else {
-            IERC20(token).safeTransfer(recipient, amount);
-        }
+        _recoverFrozenTokens(token, recipient, amount);
     }
 }

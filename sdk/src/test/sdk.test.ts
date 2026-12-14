@@ -6,14 +6,23 @@ import vm from "node:vm";
 import { Wallet } from "ethers";
 import {
   ConsentMerkleTree,
+  decodeBase58,
   decryptDatasetPayload,
   deriveScopedDatasetKeyHex,
+  encodeBase58,
   encryptDatasetPayload,
+  ETH_MAINNET_USDC_ADDRESS,
   hashUserId,
+  isValidPayoutWallet,
   isValidSolanaPubkey,
+  normalizeDomainInput,
+  normalizeOptInFlags,
   signSetBeneficiaryMeta,
   signSetSharesMultiMeta,
+  SOLANA_MAINNET_PROGRAMS,
+  SOLANA_MAINNET_USDC_MINT,
   SolanaDataUnionClient,
+  STANDARD_CONSENT_FLAG_DEFINITIONS,
   STANDARD_CONSENT_FLAGS,
 } from "../index";
 
@@ -79,6 +88,26 @@ test("SolanaDataUnionClient builds admin modify_shares and SPL transfer-hook wit
 
   assert.equal(isValidSolanaPubkey(owner), true);
   assert.equal(isValidSolanaPubkey("0x1234"), false);
+  // Must enforce exact 32-byte Base58 decoded length (not just regex 32..44 chars)
+  assert.equal(isValidSolanaPubkey("1".repeat(44)), false);
+  assert.equal(isValidSolanaPubkey("z".repeat(44)), false);
+  assert.equal(encodeBase58(decodeBase58(owner)), owner);
+  assert.equal(SOLANA_MAINNET_PROGRAMS.usdcMint, SOLANA_MAINNET_USDC_MINT);
+  assert.equal(SOLANA_MAINNET_PROGRAMS.ethereumUsdcAddress, ETH_MAINNET_USDC_ADDRESS);
+  assert.equal(STANDARD_CONSENT_FLAG_DEFINITIONS.length, 5);
+  assert.equal(isValidPayoutWallet("solana-usdc", owner), true);
+  assert.equal(isValidPayoutWallet("solana-usdc", "1".repeat(44)), false);
+  assert.equal(isValidPayoutWallet("ethereum-usdc", ETH_MAINNET_USDC_ADDRESS), true);
+  assert.equal(isValidPayoutWallet("ethereum-usdc", owner), false);
+  assert.equal(normalizeDomainInput("https://Example.COM/path"), "example.com");
+  assert.throws(() => normalizeOptInFlags([{ bit: -1, name: "Bad", description: "" }]));
+  assert.throws(() => normalizeOptInFlags([{ bit: 256, name: "Bad", description: "" }]));
+  assert.throws(() =>
+    normalizeOptInFlags([
+      { bit: 1, name: "A", description: "" },
+      { bit: 1, name: "B", description: "" },
+    ])
+  );
 
   const adminClient = new SolanaDataUnionClient({
     cluster: "mainnet-beta",
@@ -102,6 +131,25 @@ test("SolanaDataUnionClient builds admin modify_shares and SPL transfer-hook wit
   assert.equal(withdrawPlan.instruction, "withdraw");
   assert.equal(withdrawPlan.args.tokenIndex, 1);
   assert.equal(withdrawPlan.accounts.mint, mint);
+  assert.throws(() => splClient.buildAdminShareUpdates(owner, [{ shareholder: user, shares: "300" }]));
+});
+
+test("ConsentMerkleTree normalizes uidHash casing deterministically and decryptDatasetPayload validates key length", () => {
+  const u1 = hashUserId("panorama", "alice");
+  const u2 = hashUserId("panorama", "bob");
+  const tLower = new ConsentMerkleTree([
+    { uidHash: u1.toLowerCase(), flags: 2n },
+    { uidHash: u2.toLowerCase(), flags: 4n },
+  ]);
+  const tMixed = new ConsentMerkleTree([
+    { uidHash: u1.toUpperCase().replace("0X", "0x"), flags: 2n },
+    { uidHash: u2.toLowerCase(), flags: 4n },
+  ]);
+  assert.equal(tLower.root, tMixed.root);
+
+  const key = deriveScopedDatasetKeyHex("sdk-master-secret", "0xdep1", "0xdata1");
+  const env = encryptDatasetPayload({ ok: true }, key, "0xdep1:0xdata1");
+  assert.throws(() => decryptDatasetPayload(env, "abcd", "0xdep1:0xdata1"), /32 bytes/);
 });
 
 test("Client-side AES-256-GCM dataset encryption enforces context AAD and detects tampering", () => {
@@ -202,23 +250,41 @@ test("Embeddable <head> snippet classifies PII, hard-blocks secrets/passwords/au
   const utm = FTDP._extractUtmParams("?utm_source=newsletter&utm_campaign=launch&ref=ignore");
   assert.deepEqual({ ...utm }, { utm_source: "newsletter", utm_campaign: "launch" });
 
-  // 4. End-to-end FTDP.init + FTDP.track emits POST /v1/records with segregated anon & pii
-  FTDP.init({
+  // 4. End-to-end FTDP.init + setConsent + FTDP.track emits POST /v1/records with segregated anon, payoutRail & pii
+  const FTDPFull = FTDP as typeof FTDP & { setConsent: (f: string) => unknown };
+  FTDPFull.init({
     endpoint: "https://node.fairtradedata.org/",
     deploymentId: "0x" + "ab".repeat(32),
     namespace: "example.com",
     userId: "user-42",
+    payoutRail: "solana-usdc",
     contributorWallet: "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
-    consentFlags: "7",
+    consentFlags: "0",
+    autoCapture: { pageViews: true },
   });
-  await FTDP.track("form_submit", { fields: classified.anon }, classified.pii);
+  // Zero consent blocks explicit track() and initial page_view
+  const skipped = (await FTDPFull.track("form_submit", { fields: classified.anon }, classified.pii)) as {
+    skipped?: boolean;
+  };
+  assert.equal(skipped.skipped, true);
+  assert.equal(capturedRequests.length, 0);
 
+  // Granting consent via setConsent() triggers deferred initial page_view and enables track()
+  FTDPFull.setConsent("7");
+  await new Promise((r) => setTimeout(r, 20));
   assert.equal(capturedRequests.length, 1);
-  assert.equal(capturedRequests[0].url, "https://node.fairtradedata.org/v1/records");
-  assert.equal(capturedRequests[0].body.flags, "7");
-  assert.deepEqual((capturedRequests[0].body.pii as Record<string, string>).email, "alice@example.com");
+  assert.equal((capturedRequests[0].body.anon as Record<string, string>).event, "page_view");
+  assert.equal((capturedRequests[0].body.anon as Record<string, string>).payoutRail, "solana-usdc");
+
+  await FTDPFull.track("form_submit", { fields: classified.anon }, classified.pii);
+
+  assert.equal(capturedRequests.length, 2);
+  assert.equal(capturedRequests[1].url, "https://node.fairtradedata.org/v1/records");
+  assert.equal(capturedRequests[1].body.flags, "7");
+  assert.deepEqual((capturedRequests[1].body.pii as Record<string, string>).email, "alice@example.com");
   assert.equal(
-    (capturedRequests[0].body.anon as Record<string, string>).contributorWallet,
+    (capturedRequests[1].body.anon as Record<string, string>).contributorWallet,
     "0x90F79bf6EB2c4f870365E785982E1f101E93b906"
   );
+  assert.equal((capturedRequests[1].body.anon as Record<string, string>).payoutRail, "solana-usdc");
 });

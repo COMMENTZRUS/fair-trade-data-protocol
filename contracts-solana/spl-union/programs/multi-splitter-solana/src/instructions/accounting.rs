@@ -1,7 +1,36 @@
+use anchor_lang::prelude::*;
+use crate::errors::MultiSplitterErrors;
 use crate::state::balance_info::*;
 use crate::state::token_stats::*;
 
 pub const RPS_PRECISION: u128 = 1_000_000_000_000_000_000;
+
+/// Verifies an SPL Token account is owned by `anchor_spl::token::ID`, matches `expected_mint`
+/// and `expected_owner`, and returns its `u64` token balance.
+pub fn read_verified_token_account(
+    account: &AccountInfo,
+    expected_mint: &Pubkey,
+    expected_owner: &Pubkey,
+) -> Result<u64> {
+    require_keys_eq!(
+        *account.owner,
+        anchor_spl::token::ID,
+        MultiSplitterErrors::InvalidAccountOwner
+    );
+    let data = account.try_borrow_data()?;
+    if data.len() < 72 {
+        return Err(ProgramError::InvalidAccountData.into());
+    }
+    let mint = Pubkey::try_from(&data[0..32]).unwrap();
+    let owner = Pubkey::try_from(&data[32..64]).unwrap();
+    require_keys_eq!(mint, *expected_mint, MultiSplitterErrors::MintMismatch);
+    require_keys_eq!(
+        owner,
+        *expected_owner,
+        MultiSplitterErrors::TokenAccountOwnerMismatch
+    );
+    Ok(u64::from_le_bytes(data[64..72].try_into().unwrap()))
+}
 
 // All functions are index-aware: `i` is the position in the parallel arrays.
 // Fixed-point u128 RPS (scaled by 1e18) prevents float precision drift across large SPL supplies.

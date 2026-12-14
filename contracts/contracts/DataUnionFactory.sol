@@ -112,6 +112,7 @@ contract DataUnionFactory is Ownable {
             salt,
             erc20SplitterImpl,
             dynamicShareImpl,
+            minter != address(0) ? minter : msg.sender,
             tokens,
             upstreamSplitter,
             configOptions
@@ -136,6 +137,7 @@ contract DataUnionFactory is Ownable {
             salt,
             erc20SplitterImpl,
             votesShareImpl,
+            minter != address(0) ? minter : msg.sender,
             tokens,
             upstreamSplitter,
             configOptions
@@ -148,6 +150,7 @@ contract DataUnionFactory is Ownable {
         string memory salt,
         address splitterImpl,
         address shareImpl,
+        address admin,
         address[] memory tokens,
         address upstreamSplitter,
         uint256 configOptions
@@ -156,7 +159,13 @@ contract DataUnionFactory is Ownable {
         bytes32 derivedSalt = keccak256(abi.encodePacked(msg.sender, salt));
         splitter = Clones.cloneDeterministic(splitterImpl, derivedSalt);
         sharesToken = Clones.cloneDeterministic(shareImpl, derivedSalt);
-        InitializableSplitter(splitter).init(sharesToken, splitTokens, upstreamSplitter, configOptions);
+        ERC20SharesSplitter(payable(splitter)).initWithAdmin(
+            sharesToken,
+            admin,
+            splitTokens,
+            upstreamSplitter,
+            configOptions
+        );
     }
 
     function _resolveTokens(address[] memory tokens) internal view returns (address[] memory) {
