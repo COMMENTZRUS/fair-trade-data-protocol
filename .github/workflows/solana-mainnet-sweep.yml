@@ -28,15 +28,8 @@ jobs:
           fi
 
       - uses: actions/checkout@v4
-      - name: Resolve pinned ftdp-sol-splitter submodule SHA
-        id: sol_sub
-        run: echo "sha=$(git ls-tree HEAD contracts-solana | awk '{print $3}')" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
         with:
-          repository: COMMENTZRUS/ftdp-sol-splitter
-          ref: ${{ steps.sol_sub.outputs.sha }}
-          path: contracts-solana
-          ssh-key: ${{ secrets.SOL_SPLITTER_DEPLOY_KEY }}
+          submodules: recursive
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
