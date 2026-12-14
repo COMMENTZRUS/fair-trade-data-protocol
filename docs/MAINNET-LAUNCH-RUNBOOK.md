@@ -7,8 +7,8 @@ This runbook covers the final live-infrastructure, credential, and handover step
 ## 1. Custom Domains & Live Hosting (Milestone 2 — Final DNS Cutover)
 
 ### Live Staging & Production Deployments Already Running
-- **Portal (Vercel `fair-trade-data-portal`)**: `https://fairtradedata.xyz` (and `https://fair-trade-data-portal.vercel.app`)
-- **Hosted Auto-Capture Snippet (Vercel CDN)**: `https://fairtradedata.xyz/sdk/ftdp-snippet.js`
+- **Portal (Vercel `fair-trade-data-portal`)**: `https://fairtradedata.org` (and `https://fair-trade-data-portal.vercel.app`)
+- **Hosted Auto-Capture Snippet (Vercel CDN)**: `https://fairtradedata.org/sdk/ftdp-snippet.js`
 - **Reference Node (Railway `ftdp-staging` / `ftdp-node`, persistent `/data` volume, multi-origin CORS, Solana Ed25519 wallet auth)**: `https://ftdp-node-production.up.railway.app`
 - **Apache-2.0/MIT DefraDB Sidecar (Railway `ftdp-staging` / `defradb`, `sourcenetwork/defradb.rs v0.20.0`, persistent `/data/defradb` volume)**: `http://defradb.railway.internal:9181`
 - **Solana Mainnet-Beta Admin USDC MultiSplitter Union (Audited sBPFv3, native SPL USDC `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`, `u128` RPS + `unallocated` + self-signed withdraw)**: `5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK` (upgrade authority: `8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui`, https://solscan.io/account/5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK)
@@ -102,4 +102,4 @@ Hand off [`docs/SECURITY-AUDIT-BRIEF.md`](./SECURITY-AUDIT-BRIEF.md) covering:
    FTDF_MULTISIG_ADDRESS=0x... USDC_ADDRESS=0x... \
      node contracts/scripts/deploy-live-evm.js --network gnosis --with-3tier-union
    ```
-5. Flip `FTDP_SEED_DEMO=false`, `FTDP_ENABLE_WORKERS=true`, `FTDP_SOLANA_CLUSTER=mainnet-beta`, and `FTDP_CORS_ORIGIN=https://fairtradedata.xyz,https://fairtradedata.org` on `ftdp-node`, and publish the Mainnet Program IDs & Solscan links in `apps/portal`.
+5. Flip `FTDP_SEED_DEMO=false`, `FTDP_ENABLE_WORKERS=true`, `FTDP_SOLANA_CLUSTER=mainnet-beta`, `FTDP_SOLANA_ADMIN_SPLITTER_PDA=<initialized-pda>`, and `FTDP_CORS_ORIGIN=https://fairtradedata.org` on `ftdp-node`, and publish the Mainnet Program IDs & Solscan links in `apps/portal`.

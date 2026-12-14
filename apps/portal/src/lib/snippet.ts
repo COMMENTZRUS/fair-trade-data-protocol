@@ -12,7 +12,7 @@ export function getSnippetHost(): string {
   if (typeof window !== "undefined" && window.location.origin.startsWith("http")) {
     return window.location.origin;
   }
-  return "https://fairtradedata.xyz";
+  return "https://fairtradedata.org";
 }
 
 export interface SnippetOptions {

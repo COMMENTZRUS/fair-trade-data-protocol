@@ -15,22 +15,11 @@ import { PiiEnvelopeCrypto } from "./piiCrypto";
 import { EthersChainBridge } from "./chainBridge";
 import { GrantExpirationReaper } from "./reaper";
 import { DualChainMeteringWorker, MerkleCommitWorker } from "./workers";
+import { resolveSolanaUnionConfig } from "./solanaConfig";
 
 function ensureCanonicalSolanaUnions(store: FtdpStore) {
-  const cluster = (process.env.FTDP_SOLANA_CLUSTER || SOLANA_MAINNET_PROGRAMS.cluster) as
-    | "mainnet-beta"
-    | "devnet"
-    | "localnet";
-  const adminPid =
-    process.env.FTDP_SOLANA_ADMIN_UNION_PROGRAM_ID || SOLANA_MAINNET_PROGRAMS.adminUnion.programId;
-  // NOTE: On-chain transactions require an initialized SplitterInfo PDA (`FTDP_SOLANA_ADMIN_SPLITTER_PDA`).
-  // When unset, metadata records the deployed programId strictly as a discovery placeholder (NOT an initialized PDA).
-  const adminSplitterPda = process.env.FTDP_SOLANA_ADMIN_SPLITTER_PDA || adminPid;
-  const splPid =
-    process.env.FTDP_SOLANA_SPL_UNION_PROGRAM_ID || SOLANA_MAINNET_PROGRAMS.splUnion.programId;
-  const splSplitterPda = process.env.FTDP_SOLANA_SPL_SPLITTER_PDA || splPid;
-  const splShareMint = process.env.FTDP_SOLANA_SPL_SHARE_MINT || undefined;
-  const usdcMint = process.env.FTDP_SOLANA_USDC_MINT || SOLANA_MAINNET_USDC_MINT;
+  const { cluster, adminPid, adminSplitterPda, splPid, splSplitterPda, splShareMint, usdcMint } =
+    resolveSolanaUnionConfig(process.env);
   let changed = false;
 
   const existingAdmin = store.state.unions["ftdp-panorama-behavioral-ad-union"];
@@ -76,7 +65,7 @@ function ensureCanonicalSolanaUnions(store: FtdpStore) {
   }
 
   const existingSpl = store.state.unions["ftdp-spl-transfer-hook-union-mainnet"];
-  if (!existingSpl) {
+  if (!existingSpl && splSplitterPda) {
     store.state.unions["ftdp-spl-transfer-hook-union-mainnet"] = {
       id: "ftdp-spl-transfer-hook-union-mainnet",
       name: "FTDP Transfer-Hook USDC Data Union (Solana Mainnet-Beta — MultiSplitter)",
@@ -96,15 +85,15 @@ function ensureCanonicalSolanaUnions(store: FtdpStore) {
       createdAt: Math.floor(Date.now() / 1000),
     };
     changed = true;
-  } else if (existingSpl.solana) {
+  } else if (existingSpl?.solana) {
     if (existingSpl.solana.programId !== splPid) {
       existingSpl.solana.programId = splPid;
-      if (existingSpl.solana.splitterPda === "412hhEqVzEcx6xhWemRP4TZcaffzensarnnzpCmHXgo9") {
+      if (splSplitterPda && existingSpl.solana.splitterPda === "412hhEqVzEcx6xhWemRP4TZcaffzensarnnzpCmHXgo9") {
         existingSpl.solana.splitterPda = splSplitterPda;
       }
       changed = true;
     }
-    if (process.env.FTDP_SOLANA_SPL_SPLITTER_PDA && existingSpl.solana.splitterPda !== splSplitterPda) {
+    if (splSplitterPda && existingSpl.solana.splitterPda !== splSplitterPda) {
       existingSpl.solana.splitterPda = splSplitterPda;
       changed = true;
     }

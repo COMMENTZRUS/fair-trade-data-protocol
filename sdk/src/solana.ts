@@ -1,3 +1,5 @@
+import crypto from "crypto";
+import { SOLANA_DEVNET_PROGRAMS, SOLANA_MAINNET_PROGRAMS } from "./constants";
 import { SolanaShareUpdate, SolanaUnionBinding } from "./types";
 
 const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -6,7 +8,25 @@ const BASE58_MAP = new Map<string, bigint>(
 );
 const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
+export const SYSTEM_PROGRAM_ID = "11111111111111111111111111111111";
 export const SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+export const SPL_TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+export const ASSOCIATED_TOKEN_PROGRAM_ID = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+export const BPF_LOADER_PROGRAM_ID = "BPFLoader2111111111111111111111111111111111";
+export const BPF_LOADER_UPGRADEABLE_PROGRAM_ID = "BPFLoaderUpgradeab1e11111111111111111111111";
+
+export const KNOWN_SOLANA_PROGRAM_IDS: ReadonlySet<string> = new Set([
+  SYSTEM_PROGRAM_ID,
+  SPL_TOKEN_PROGRAM_ID,
+  SPL_TOKEN_2022_PROGRAM_ID,
+  ASSOCIATED_TOKEN_PROGRAM_ID,
+  BPF_LOADER_PROGRAM_ID,
+  BPF_LOADER_UPGRADEABLE_PROGRAM_ID,
+  SOLANA_MAINNET_PROGRAMS.adminUnion.programId,
+  SOLANA_MAINNET_PROGRAMS.splUnion.programId,
+  SOLANA_DEVNET_PROGRAMS.adminUnion.programId,
+  SOLANA_DEVNET_PROGRAMS.splUnion.programId,
+]);
 
 export function decodeBase58(input: string): Buffer {
   if (!input || typeof input !== "string") {
@@ -60,6 +80,493 @@ export function isValidSolanaPubkey(addr: string): boolean {
   }
 }
 
+// ==================== PURE ED25519 CURVE CHECK & REAL PDA DERIVATION ====================
+// Matches @solana/web3.js PublicKey.findProgramAddressSync / isOnCurve byte-for-byte
+// without forcing heavy native Solana dependencies into EVM-only bundles.
+
+const ED25519_P = (1n << 255n) - 19n;
+const ED25519_D = 37095705934669439343138083508754565189542113879843219016388785533085940283555n;
+const ED25519_EXP_LEGENDRE = (ED25519_P - 1n) >> 1n;
+
+function modPow(base: bigint, exp: bigint, mod: bigint): bigint {
+  let result = 1n;
+  let b = ((base % mod) + mod) % mod;
+  let e = exp;
+  while (e > 0n) {
+    if (e & 1n) result = (result * b) % mod;
+    b = (b * b) % mod;
+    e >>= 1n;
+  }
+  return result;
+}
+
+function modInv(a: bigint, mod: bigint): bigint {
+  return modPow(a, mod - 2n, mod);
+}
+
+/**
+ * Returns true if the 32-byte little-endian compressed point lies on the Ed25519 curve.
+ * Solana PDAs MUST be off-curve (`!isOnEd25519Curve(bytes)`).
+ */
+export function isOnEd25519Curve(pubkeyBytes: Uint8Array | Buffer): boolean {
+  if (pubkeyBytes.length !== 32) return false;
+  let y = 0n;
+  for (let i = 0; i < 32; i++) {
+    const byte = i === 31 ? pubkeyBytes[i] & 0x7f : pubkeyBytes[i];
+    y |= BigInt(byte) << BigInt(i * 8);
+  }
+  if (y >= ED25519_P) return false;
+  const y2 = (y * y) % ED25519_P;
+  const u = (y2 - 1n + ED25519_P) % ED25519_P;
+  const v = (ED25519_D * y2 + 1n) % ED25519_P;
+  const x2 = (u * modInv(v, ED25519_P)) % ED25519_P;
+  if (x2 === 0n) {
+    // Reject non-canonical negative zero sign bit (x == 0 with sign bit == 1)
+    return (pubkeyBytes[31] & 0x80) === 0;
+  }
+  return modPow(x2, ED25519_EXP_LEGENDRE, ED25519_P) === 1n;
+}
+
+const PDA_MARKER = Buffer.from("ProgramDerivedAddress", "utf8");
+
+function toSeedBuffer(seed: Uint8Array | Buffer | string): Buffer {
+  if (typeof seed === "string") return Buffer.from(seed, "utf8");
+  return Buffer.from(seed);
+}
+
+/**
+ * Deterministic Solana PDA derivation identical to `@solana/web3.js` `PublicKey.findProgramAddressSync`.
+ */
+export function findProgramAddressSync(
+  seeds: Array<Uint8Array | Buffer | string>,
+  programId: string
+): [string, number] {
+  if (!isValidSolanaPubkey(programId)) {
+    throw new Error(`Invalid Solana programId for PDA derivation: ${programId}`);
+  }
+  const programBytes = decodeBase58(programId);
+  const seedBufs = seeds.map((s) => {
+    const buf = toSeedBuffer(s);
+    if (buf.length > 32) {
+      throw new Error(`Max seed length exceeded (${buf.length} > 32 bytes)`);
+    }
+    return buf;
+  });
+
+  for (let bump = 255; bump >= 0; bump--) {
+    const hash = crypto
+      .createHash("sha256")
+      .update(Buffer.concat([...seedBufs, Buffer.from([bump]), programBytes, PDA_MARKER]))
+      .digest();
+    if (!isOnEd25519Curve(hash)) {
+      return [encodeBase58(hash), bump];
+    }
+  }
+  throw new Error("Unable to find a viable program address nonce");
+}
+
+/**
+ * Derives the canonical Associated Token Account (ATA) PDA for `(owner, mint, tokenProgramId)`.
+ */
+export function deriveAssociatedTokenAddress(
+  owner: string,
+  mint: string,
+  tokenProgramId: string = SPL_TOKEN_PROGRAM_ID
+): string {
+  if (!isValidSolanaPubkey(owner)) throw new Error(`Invalid ATA owner pubkey: ${owner}`);
+  if (!isValidSolanaPubkey(mint)) throw new Error(`Invalid ATA mint pubkey: ${mint}`);
+  if (!isValidSolanaPubkey(tokenProgramId)) throw new Error(`Invalid tokenProgramId: ${tokenProgramId}`);
+  const [ata] = findProgramAddressSync(
+    [decodeBase58(owner), decodeBase58(tokenProgramId), decodeBase58(mint)],
+    ASSOCIATED_TOKEN_PROGRAM_ID
+  );
+  return ata;
+}
+
+/**
+ * Shared L1/L2 wallet guard rejecting invalid Base58 keys, default/zero pubkey,
+ * and known executable Solana program IDs (including canonical FTDP splitter programs).
+ * By default also requires the address to be an on-curve user wallet (not an off-curve PDA)
+ * unless `opts.allowOffCurve` is true.
+ */
+export function isClaimableSolanaWallet(
+  address: string,
+  opts?: { extraProgramIds?: string[]; allowOffCurve?: boolean }
+): boolean {
+  if (!isValidSolanaPubkey(address)) return false;
+  if (KNOWN_SOLANA_PROGRAM_IDS.has(address)) return false;
+  if (opts?.extraProgramIds?.includes(address)) return false;
+  if (!opts?.allowOffCurve) {
+    return isOnEd25519Curve(decodeBase58(address));
+  }
+  return true;
+}
+
+/**
+ * On-chain verification helper checking Solana RPC `getAccountInfo` to ensure
+ * `address` is NOT an executable program account before sending payouts or claims.
+ */
+export async function assertClaimableSolanaWalletOnChain(
+  rpcUrl: string,
+  address: string,
+  fetchImpl: typeof fetch = globalThis.fetch
+): Promise<{ claimable: boolean; reason?: string }> {
+  if (!isClaimableSolanaWallet(address, { allowOffCurve: true })) {
+    return { claimable: false, reason: "Invalid Solana address or known executable program ID" };
+  }
+  const res = await fetchImpl(rpcUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "getAccountInfo",
+      params: [address, { encoding: "base64" }],
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Solana RPC getAccountInfo failed with HTTP ${res.status}`);
+  }
+  const payload = (await res.json()) as {
+    result?: { value?: { executable?: boolean; owner?: string } | null };
+    error?: { message?: string };
+  };
+  if (payload.error) {
+    throw new Error(payload.error.message || "Solana RPC error");
+  }
+  if (payload.result?.value?.executable) {
+    return { claimable: false, reason: "Account is an executable Solana program" };
+  }
+  return { claimable: true };
+}
+
+// ==================== ANCHOR INSTRUCTION ENCODERS & REAL INSTRUCTION BUILDERS ====================
+
+export function anchorInstructionDiscriminator(instructionName: string): Buffer {
+  return crypto.createHash("sha256").update(`global:${instructionName}`).digest().subarray(0, 8);
+}
+
+function encodeU64LE(value: bigint | number | string): Buffer {
+  const n = BigInt(value);
+  if (n < 0n || n > 0xffff_ffff_ffff_ffffn) {
+    throw new Error(`u64 out of range: ${value}`);
+  }
+  const buf = Buffer.alloc(8);
+  buf.writeBigUInt64LE(n, 0);
+  return buf;
+}
+
+export interface SolanaAccountMeta {
+  pubkey: string;
+  isSigner: boolean;
+  isWritable: boolean;
+}
+
+/**
+ * Serialized instruction matching `@solana/web3.js` `TransactionInstruction` structure.
+ * Pass to `toWeb3TransactionInstruction(ix, web3)` to construct a live `web3.TransactionInstruction`.
+ */
+export interface SolanaTransactionInstruction {
+  programId: string;
+  keys: SolanaAccountMeta[];
+  data: Buffer;
+}
+
+/**
+ * Converts a `SolanaTransactionInstruction` into a `@solana/web3.js` `TransactionInstruction`.
+ */
+export function toWeb3TransactionInstruction<T = unknown>(
+  ix: SolanaTransactionInstruction,
+  web3: {
+    PublicKey: new (value: string) => unknown;
+    TransactionInstruction: new (args: {
+      programId: unknown;
+      keys: Array<{ pubkey: unknown; isSigner: boolean; isWritable: boolean }>;
+      data: Buffer;
+    }) => T;
+  }
+): T {
+  return new web3.TransactionInstruction({
+    programId: new web3.PublicKey(ix.programId),
+    keys: ix.keys.map((k) => ({
+      pubkey: new web3.PublicKey(k.pubkey),
+      isSigner: k.isSigner,
+      isWritable: k.isWritable,
+    })),
+    data: ix.data,
+  });
+}
+
+export function deriveAdminUnionPdas(params: {
+  programId?: string;
+  splitterId?: string;
+  creator?: string;
+  splitterInfo?: string;
+  user?: string;
+}): {
+  splitterInfo: string;
+  splitterBump?: number;
+  tokenStats: string;
+  userInfo?: string;
+  balanceInfo?: string;
+} {
+  const programId = params.programId || SOLANA_MAINNET_PROGRAMS.adminUnion.programId;
+  let splitterInfo = params.splitterInfo;
+  let splitterBump: number | undefined;
+  if (!splitterInfo) {
+    if (!params.splitterId || !params.creator) {
+      throw new Error("deriveAdminUnionPdas requires either `splitterInfo` or both `splitterId` and `creator`");
+    }
+    const [pda, bump] = findProgramAddressSync(
+      [Buffer.from(params.splitterId, "utf8"), decodeBase58(params.creator)],
+      programId
+    );
+    splitterInfo = pda;
+    splitterBump = bump;
+  }
+  const splitterBytes = decodeBase58(splitterInfo);
+  const [tokenStats] = findProgramAddressSync([splitterBytes, Buffer.from("SOL", "utf8")], programId);
+  let userInfo: string | undefined;
+  let balanceInfo: string | undefined;
+  if (params.user) {
+    const userBytes = decodeBase58(params.user);
+    [userInfo] = findProgramAddressSync([splitterBytes, userBytes], programId);
+    [balanceInfo] = findProgramAddressSync([splitterBytes, userBytes, Buffer.from("SOL", "utf8")], programId);
+  }
+  return { splitterInfo, splitterBump, tokenStats, userInfo, balanceInfo };
+}
+
+export function deriveSplUnionPdas(params: {
+  programId?: string;
+  shareMint: string;
+  userTokenAccount?: string;
+}): {
+  splitterInfo: string;
+  splitterBump: number;
+  tokenStats: string;
+  extraAccountMetaList: string;
+  balanceInfo?: string;
+} {
+  const programId = params.programId || SOLANA_MAINNET_PROGRAMS.splUnion.programId;
+  const mintBytes = decodeBase58(params.shareMint);
+  const [splitterInfo, splitterBump] = findProgramAddressSync(
+    [Buffer.from("splitter", "utf8"), mintBytes],
+    programId
+  );
+  const splitterBytes = decodeBase58(splitterInfo);
+  const [tokenStats] = findProgramAddressSync([splitterBytes, Buffer.from("SOL", "utf8")], programId);
+  const [extraAccountMetaList] = findProgramAddressSync(
+    [Buffer.from("extra-account-metas", "utf8"), mintBytes],
+    programId
+  );
+  let balanceInfo: string | undefined;
+  if (params.userTokenAccount) {
+    [balanceInfo] = findProgramAddressSync(
+      [splitterBytes, decodeBase58(params.userTokenAccount), Buffer.from("SOL", "utf8")],
+      programId
+    );
+  }
+  return { splitterInfo, splitterBump, tokenStats, extraAccountMetaList, balanceInfo };
+}
+
+export function buildAdminAddUserInstruction(params: {
+  programId?: string;
+  signer: string;
+  splitterInfo: string;
+  user: string;
+  shares: bigint | number | string;
+  vaultTokenAccount?: string;
+}): SolanaTransactionInstruction {
+  const programId = params.programId || SOLANA_MAINNET_PROGRAMS.adminUnion.programId;
+  const pdas = deriveAdminUnionPdas({ programId, splitterInfo: params.splitterInfo, user: params.user });
+  const keys: SolanaAccountMeta[] = [
+    { pubkey: params.signer, isSigner: true, isWritable: true },
+    { pubkey: params.splitterInfo, isSigner: false, isWritable: true },
+    { pubkey: pdas.userInfo!, isSigner: false, isWritable: true },
+    { pubkey: pdas.balanceInfo!, isSigner: false, isWritable: true },
+    { pubkey: pdas.tokenStats, isSigner: false, isWritable: true },
+    { pubkey: SYSTEM_PROGRAM_ID, isSigner: false, isWritable: false },
+  ];
+  if (params.vaultTokenAccount) {
+    keys.push({ pubkey: params.vaultTokenAccount, isSigner: false, isWritable: false });
+  }
+  const data = Buffer.concat([
+    anchorInstructionDiscriminator("add_user"),
+    decodeBase58(params.user),
+    encodeU64LE(params.shares),
+  ]);
+  return { programId, keys, data };
+}
+
+export function buildAdminModifySharesInstruction(params: {
+  programId?: string;
+  signer: string;
+  splitterInfo: string;
+  shareholder: string;
+  shares: bigint | number | string;
+  vaultTokenAccount?: string;
+}): SolanaTransactionInstruction {
+  const programId = params.programId || SOLANA_MAINNET_PROGRAMS.adminUnion.programId;
+  const pdas = deriveAdminUnionPdas({ programId, splitterInfo: params.splitterInfo, user: params.shareholder });
+  const keys: SolanaAccountMeta[] = [
+    { pubkey: params.signer, isSigner: true, isWritable: false },
+    { pubkey: params.splitterInfo, isSigner: false, isWritable: true },
+    { pubkey: pdas.userInfo!, isSigner: false, isWritable: true },
+    { pubkey: pdas.balanceInfo!, isSigner: false, isWritable: true },
+    { pubkey: pdas.tokenStats, isSigner: false, isWritable: true },
+  ];
+  if (params.vaultTokenAccount) {
+    keys.push({ pubkey: params.vaultTokenAccount, isSigner: false, isWritable: false });
+  }
+  const data = Buffer.concat([
+    anchorInstructionDiscriminator("modify_shares"),
+    decodeBase58(params.shareholder),
+    encodeU64LE(params.shares),
+  ]);
+  return { programId, keys, data };
+}
+
+export function buildAdminReleaseUnallocatedInstruction(params: {
+  programId?: string;
+  signer: string;
+  splitterInfo: string;
+  vaultTokenAccount?: string;
+}): SolanaTransactionInstruction {
+  const programId = params.programId || SOLANA_MAINNET_PROGRAMS.adminUnion.programId;
+  const pdas = deriveAdminUnionPdas({ programId, splitterInfo: params.splitterInfo });
+  const keys: SolanaAccountMeta[] = [
+    { pubkey: params.signer, isSigner: true, isWritable: false },
+    { pubkey: params.splitterInfo, isSigner: false, isWritable: true },
+    { pubkey: pdas.tokenStats, isSigner: false, isWritable: true },
+  ];
+  if (params.vaultTokenAccount) {
+    keys.push({ pubkey: params.vaultTokenAccount, isSigner: false, isWritable: false });
+  }
+  return { programId, keys, data: anchorInstructionDiscriminator("release_unallocated") };
+}
+
+export function buildAdminWithdrawInstruction(params: {
+  programId?: string;
+  user: string;
+  splitterInfo: string;
+  amount?: bigint | number | string;
+  payoutMint?: string;
+  splitterVaultAta?: string;
+  userPayoutAta?: string;
+  tokenProgramId?: string;
+}): SolanaTransactionInstruction {
+  const programId = params.programId || SOLANA_MAINNET_PROGRAMS.adminUnion.programId;
+  const pdas = deriveAdminUnionPdas({ programId, splitterInfo: params.splitterInfo, user: params.user });
+  const keys: SolanaAccountMeta[] = [
+    { pubkey: params.user, isSigner: true, isWritable: false },
+    { pubkey: params.user, isSigner: false, isWritable: true },
+    { pubkey: params.splitterInfo, isSigner: false, isWritable: true },
+    { pubkey: pdas.userInfo!, isSigner: false, isWritable: true },
+    { pubkey: pdas.balanceInfo!, isSigner: false, isWritable: true },
+    { pubkey: pdas.tokenStats, isSigner: false, isWritable: true },
+  ];
+
+  const tokenProgram = params.tokenProgramId || SPL_TOKEN_PROGRAM_ID;
+  const splitterAta =
+    params.splitterVaultAta ||
+    (params.payoutMint ? deriveAssociatedTokenAddress(params.splitterInfo, params.payoutMint, tokenProgram) : undefined);
+  const userAta =
+    params.userPayoutAta ||
+    (params.payoutMint ? deriveAssociatedTokenAddress(params.user, params.payoutMint, tokenProgram) : undefined);
+  if (splitterAta && userAta) {
+    keys.push(
+      { pubkey: splitterAta, isSigner: false, isWritable: true },
+      { pubkey: userAta, isSigner: false, isWritable: true },
+      { pubkey: tokenProgram, isSigner: false, isWritable: false }
+    );
+  }
+  const data = Buffer.concat([anchorInstructionDiscriminator("withdraw"), encodeU64LE(params.amount ?? 0n)]);
+  return { programId, keys, data };
+}
+
+export function buildSplRegisterInstruction(params: {
+  programId?: string;
+  payer: string;
+  shareMint: string;
+  shareTokenAccount: string;
+}): SolanaTransactionInstruction {
+  const programId = params.programId || SOLANA_MAINNET_PROGRAMS.splUnion.programId;
+  const pdas = deriveSplUnionPdas({
+    programId,
+    shareMint: params.shareMint,
+    userTokenAccount: params.shareTokenAccount,
+  });
+  const keys: SolanaAccountMeta[] = [
+    { pubkey: params.payer, isSigner: true, isWritable: true },
+    { pubkey: pdas.splitterInfo, isSigner: false, isWritable: false },
+    { pubkey: pdas.tokenStats, isSigner: false, isWritable: false },
+    { pubkey: params.shareTokenAccount, isSigner: false, isWritable: false },
+    { pubkey: pdas.balanceInfo!, isSigner: false, isWritable: true },
+    { pubkey: SYSTEM_PROGRAM_ID, isSigner: false, isWritable: false },
+  ];
+  const data = Buffer.concat([
+    anchorInstructionDiscriminator("register"),
+    decodeBase58(params.shareTokenAccount),
+  ]);
+  return { programId, keys, data };
+}
+
+export function buildSplWithdrawInstruction(params: {
+  programId?: string;
+  user: string;
+  shareMint: string;
+  userShareTokenAccount: string;
+  tokenIndex?: number;
+  amount?: bigint | number | string;
+  splitMint?: string;
+  splitterVaultAta?: string;
+  userSplitAta?: string;
+  tokenProgramId?: string;
+}): SolanaTransactionInstruction {
+  const programId = params.programId || SOLANA_MAINNET_PROGRAMS.splUnion.programId;
+  const pdas = deriveSplUnionPdas({
+    programId,
+    shareMint: params.shareMint,
+    userTokenAccount: params.userShareTokenAccount,
+  });
+  const keys: SolanaAccountMeta[] = [
+    { pubkey: params.user, isSigner: true, isWritable: false },
+    { pubkey: params.user, isSigner: false, isWritable: true },
+    { pubkey: params.shareMint, isSigner: false, isWritable: false },
+    { pubkey: pdas.splitterInfo, isSigner: false, isWritable: true },
+    { pubkey: params.userShareTokenAccount, isSigner: false, isWritable: false },
+    { pubkey: pdas.balanceInfo!, isSigner: false, isWritable: true },
+    { pubkey: pdas.tokenStats, isSigner: false, isWritable: true },
+  ];
+
+  const tokenProgram = params.tokenProgramId || SPL_TOKEN_PROGRAM_ID;
+  const splitterAta =
+    params.splitterVaultAta ||
+    (params.splitMint ? deriveAssociatedTokenAddress(pdas.splitterInfo, params.splitMint, tokenProgram) : undefined);
+  const userAta =
+    params.userSplitAta ||
+    (params.splitMint ? deriveAssociatedTokenAddress(params.user, params.splitMint, tokenProgram) : undefined);
+  if (splitterAta && userAta) {
+    keys.push(
+      { pubkey: splitterAta, isSigner: false, isWritable: true },
+      { pubkey: userAta, isSigner: false, isWritable: true },
+      { pubkey: tokenProgram, isSigner: false, isWritable: false }
+    );
+  }
+  const tokenIndex = params.tokenIndex ?? 0;
+  if (!Number.isInteger(tokenIndex) || tokenIndex < 0 || tokenIndex > 255) {
+    throw new Error(`Invalid tokenIndex (must be uint8): ${tokenIndex}`);
+  }
+  const data = Buffer.concat([
+    anchorInstructionDiscriminator("withdraw"),
+    Buffer.from([tokenIndex]),
+    encodeU64LE(params.amount ?? 0n),
+  ]);
+  return { programId, keys, data };
+}
+
+// ==================== HIGH-LEVEL SOLANA DATA UNION CLIENT ====================
+
 export interface SolanaInstructionPlan {
   programId: string;
   cluster: SolanaUnionBinding["cluster"];
@@ -78,9 +585,9 @@ export interface AdminShareUpdateAccounts {
 }
 
 /**
- * Builds deterministic Anchor instruction plans matching `contracts-solana/admin-union`
- * (SOL + SPL/USDC via `remaining_accounts`) and `contracts-solana/spl-union` (Token-2022 transfer-hook
- * SOL + SPL/USDC multi-mint splitter) without forcing heavy Solana native bindings into EVM-only bundles.
+ * Builds deterministic Anchor instruction plans AND real `@solana/web3.js`-compatible
+ * `SolanaTransactionInstruction` payloads targeting live Mainnet/Devnet `admin-union`
+ * (Anchor 0.30.1) and `spl-union` (Anchor 0.32.1) programs.
  */
 export class SolanaDataUnionClient {
   constructor(public readonly binding: SolanaUnionBinding) {
@@ -93,10 +600,112 @@ export class SolanaDataUnionClient {
   }
 
   /**
+   * Derives live PDAs for this union binding (and optional user / share token account).
+   */
+  derivePdas(opts?: { user?: string; userShareTokenAccount?: string }) {
+    if (this.binding.variant === "spl-transfer-hook") {
+      if (!this.binding.shareMint) {
+        throw new Error("Solana SPL union binding missing shareMint");
+      }
+      return deriveSplUnionPdas({
+        programId: this.binding.programId,
+        shareMint: this.binding.shareMint,
+        userTokenAccount: opts?.userShareTokenAccount,
+      });
+    }
+    return deriveAdminUnionPdas({
+      programId: this.binding.programId,
+      splitterInfo: this.binding.splitterPda,
+      user: opts?.user,
+    });
+  }
+
+  /**
+   * Builds real `modify_shares` TransactionInstructions with derived PDAs for `admin-union`.
+   */
+  buildAdminModifySharesInstructions(
+    ownerPubkey: string,
+    updates: SolanaShareUpdate[],
+    opts?: { vaultTokenAccount?: string }
+  ): SolanaTransactionInstruction[] {
+    if (this.binding.variant === "spl-transfer-hook") {
+      throw new Error("buildAdminModifySharesInstructions is only valid for variant 'admin' unions");
+    }
+    if (!isValidSolanaPubkey(ownerPubkey)) {
+      throw new Error(`Invalid Solana ownerPubkey: ${ownerPubkey}`);
+    }
+    const vaultAta =
+      opts?.vaultTokenAccount ||
+      (this.binding.payoutMint
+        ? deriveAssociatedTokenAddress(this.binding.splitterPda, this.binding.payoutMint)
+        : undefined);
+    return updates.map((u) => {
+      if (!isValidSolanaPubkey(u.shareholder)) {
+        throw new Error(`Invalid Solana shareholder pubkey: ${u.shareholder}`);
+      }
+      return buildAdminModifySharesInstruction({
+        programId: this.binding.programId,
+        signer: ownerPubkey,
+        splitterInfo: this.binding.splitterPda,
+        shareholder: u.shareholder,
+        shares: u.shares,
+        vaultTokenAccount: vaultAta,
+      });
+    });
+  }
+
+  /**
+   * Builds a real `withdraw` TransactionInstruction with derived PDAs and optional USDC/SPL ATAs.
+   */
+  buildWithdrawInstruction(params: {
+    userPubkey: string;
+    amount?: bigint | number | string;
+    tokenIndex?: number;
+    userShareTokenAccount?: string;
+    splitterVaultAta?: string;
+    userPayoutAta?: string;
+    tokenProgramId?: string;
+  }): SolanaTransactionInstruction {
+    if (!isValidSolanaPubkey(params.userPubkey)) {
+      throw new Error(`Invalid Solana userPubkey: ${params.userPubkey}`);
+    }
+    if (this.binding.variant === "spl-transfer-hook") {
+      if (!this.binding.shareMint) {
+        throw new Error("Solana SPL union binding missing shareMint");
+      }
+      const userShareAta =
+        params.userShareTokenAccount ||
+        deriveAssociatedTokenAddress(params.userPubkey, this.binding.shareMint, SPL_TOKEN_2022_PROGRAM_ID);
+      const tokenIndex = params.tokenIndex ?? 0;
+      const splitMint = this.binding.splitMints?.[tokenIndex] || this.binding.payoutMint;
+      return buildSplWithdrawInstruction({
+        programId: this.binding.programId,
+        user: params.userPubkey,
+        shareMint: this.binding.shareMint,
+        userShareTokenAccount: userShareAta,
+        tokenIndex,
+        amount: params.amount ?? 0n,
+        splitMint,
+        splitterVaultAta: params.splitterVaultAta,
+        userSplitAta: params.userPayoutAta,
+        tokenProgramId: params.tokenProgramId,
+      });
+    }
+    return buildAdminWithdrawInstruction({
+      programId: this.binding.programId,
+      user: params.userPubkey,
+      splitterInfo: this.binding.splitterPda,
+      amount: params.amount ?? 0n,
+      payoutMint: this.binding.payoutMint,
+      splitterVaultAta: params.splitterVaultAta,
+      userPayoutAta: params.userPayoutAta,
+      tokenProgramId: params.tokenProgramId,
+    });
+  }
+
+  /**
    * Generates `modify_shares` instruction plans for `contracts-solana/admin-union`
    * directly from `ftdp-node` dual-chain metering output.
-   * For USDC/SPL splitters, pass `accountOpts.vaultTokenAccounts` (e.g. `[vaultUsdcAta]`)
-   * as `remaining_accounts` so `modify_shares` snapshots SPL balances accurately.
    */
   buildAdminShareUpdates(
     ownerPubkey: string,
@@ -115,14 +724,25 @@ export class SolanaDataUnionClient {
       if (!isValidSolanaPubkey(u.shareholder)) {
         throw new Error(`Invalid Solana shareholder pubkey: ${u.shareholder}`);
       }
-      const userInfoPda = accountOpts?.userInfoPdaByShareholder?.[u.shareholder];
+      const derived = deriveAdminUnionPdas({
+        programId: this.binding.programId,
+        splitterInfo: this.binding.splitterPda,
+        user: u.shareholder,
+      });
+      const userInfoPda = accountOpts?.userInfoPdaByShareholder?.[u.shareholder] || derived.userInfo;
+      const solBalanceInfoPda = accountOpts?.solBalanceInfoPda || derived.balanceInfo;
+      const solTokenStatsPda = accountOpts?.solTokenStatsPda || derived.tokenStats;
       const accounts: Record<string, string> = {
         signer: ownerPubkey,
         splitterInfo: this.binding.splitterPda,
         ...(userInfoPda ? { userInfo: userInfoPda } : {}),
-        ...(accountOpts?.solBalanceInfoPda ? { solBalanceInfo: accountOpts.solBalanceInfoPda } : {}),
-        ...(accountOpts?.solTokenStatsPda ? { solTokenStats: accountOpts.solTokenStatsPda } : {}),
+        ...(solBalanceInfoPda ? { solBalanceInfo: solBalanceInfoPda } : {}),
+        ...(solTokenStatsPda ? { solTokenStats: solTokenStatsPda } : {}),
       };
+      const defaultVaultAtas =
+        this.binding.payoutMint && !accountOpts?.vaultTokenAccounts
+          ? [deriveAssociatedTokenAddress(this.binding.splitterPda, this.binding.payoutMint)]
+          : accountOpts?.vaultTokenAccounts;
       return {
         programId: this.binding.programId,
         cluster: this.binding.cluster,
@@ -133,17 +753,13 @@ export class SolanaDataUnionClient {
           shares: u.shares,
         },
         accounts,
-        ...(accountOpts?.vaultTokenAccounts && accountOpts.vaultTokenAccounts.length > 0
-          ? { remainingAccounts: accountOpts.vaultTokenAccounts }
-          : {}),
+        ...(defaultVaultAtas && defaultVaultAtas.length > 0 ? { remainingAccounts: defaultVaultAtas } : {}),
       };
     });
   }
 
   /**
    * Generates a `withdraw` instruction plan (amount = "0" withdraws all available allotment).
-   * Supports both `admin-union` (SOL + SPL/USDC via `remainingAccounts: [splitterVaultAta, userTokenAccount, TOKEN_PROGRAM_ID]`)
-   * and `spl-union` (SOL + SPL/USDC mints via `tokenIndex` + `remainingAccounts`).
    */
   buildWithdrawPlan(params: {
     userPubkey: string;
@@ -172,6 +788,14 @@ export class SolanaDataUnionClient {
       if (!this.binding.shareMint) {
         throw new Error("Solana SPL union binding missing shareMint");
       }
+      const userShareAta =
+        params.userTokenAccount ||
+        deriveAssociatedTokenAddress(params.userPubkey, this.binding.shareMint, SPL_TOKEN_2022_PROGRAM_ID);
+      const derived = deriveSplUnionPdas({
+        programId: this.binding.programId,
+        shareMint: this.binding.shareMint,
+        userTokenAccount: userShareAta,
+      });
       return {
         programId: this.binding.programId,
         cluster: this.binding.cluster,
@@ -187,14 +811,19 @@ export class SolanaDataUnionClient {
           mint: this.binding.shareMint,
           splitterInfo: this.binding.splitterPda,
           ...(params.userInfoPda ? { userInfo: params.userInfoPda } : {}),
-          ...(params.solBalanceInfoPda ? { solBalanceInfo: params.solBalanceInfoPda } : {}),
-          ...(params.solTokenStatsPda ? { solTokenStats: params.solTokenStatsPda } : {}),
-          ...(params.userTokenAccount ? { userTokenAccount: params.userTokenAccount } : {}),
+          solBalanceInfo: params.solBalanceInfoPda || derived.balanceInfo!,
+          solTokenStats: params.solTokenStatsPda || derived.tokenStats,
+          userTokenAccount: userShareAta,
         },
         ...(splRemaining ? { remainingAccounts: splRemaining } : {}),
       };
     }
 
+    const derived = deriveAdminUnionPdas({
+      programId: this.binding.programId,
+      splitterInfo: this.binding.splitterPda,
+      user: params.userPubkey,
+    });
     return {
       programId: this.binding.programId,
       cluster: this.binding.cluster,
@@ -208,9 +837,9 @@ export class SolanaDataUnionClient {
         signer: params.userPubkey,
         user: params.userPubkey,
         splitterInfo: this.binding.splitterPda,
-        ...(params.userInfoPda ? { userInfo: params.userInfoPda } : {}),
-        ...(params.solBalanceInfoPda ? { solBalanceInfo: params.solBalanceInfoPda } : {}),
-        ...(params.solTokenStatsPda ? { solTokenStats: params.solTokenStatsPda } : {}),
+        userInfo: params.userInfoPda || derived.userInfo!,
+        solBalanceInfo: params.solBalanceInfoPda || derived.balanceInfo!,
+        solTokenStats: params.solTokenStatsPda || derived.tokenStats,
         ...(params.userTokenAccount ? { userTokenAccount: params.userTokenAccount } : {}),
       },
       ...(splRemaining ? { remainingAccounts: splRemaining } : {}),

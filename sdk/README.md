@@ -2,8 +2,8 @@
 
 Official MIT-licensed TypeScript SDK, Merkle consent engine, Comment Protocol v1 client, and zero-dependency browser `<head>` auto-capture snippet for the **Fair Trade Data Protocol (FTDP)**.
 
-- Website & Live Playground: https://fairtradedata.xyz
-- Hosted Browser Snippet: https://fairtradedata.xyz/sdk/ftdp-snippet.js
+- Website & Live Playground: https://fairtradedata.org
+- Hosted Browser Snippet: https://fairtradedata.org/sdk/ftdp-snippet.js
 - Open-Source Repository: https://github.com/COMMENTZRUS/fair-trade-data-protocol
 
 ## Install
@@ -39,7 +39,7 @@ await comments.postRating({
 ## Drop-In Website Auto-Capture (`<head>`)
 
 ```html
-<script src="https://fairtradedata.xyz/sdk/ftdp-snippet.js"></script>
+<script src="https://fairtradedata.org/sdk/ftdp-snippet.js"></script>
 <script>
   FTDP.init({
     endpoint: "https://ftdp-node-production.up.railway.app",

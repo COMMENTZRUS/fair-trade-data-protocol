@@ -3,27 +3,50 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
-import { Wallet } from "ethers";
+import { FunctionFragment, Interface, Wallet } from "ethers";
 import {
+  ACCESS_PERMISSIONS_ABI,
+  ADMIN_SPLITTER_ABI,
+  anchorInstructionDiscriminator,
+  buildAdminModifySharesInstruction,
+  buildAdminWithdrawInstruction,
+  buildSplRegisterInstruction,
+  buildSplWithdrawInstruction,
+  CLIENT_CONFIG_ABI,
   ConsentMerkleTree,
+  DATA_UNION_FACTORY_ABI,
   decodeBase58,
   decryptDatasetPayload,
+  deriveAdminUnionPdas,
+  deriveAssociatedTokenAddress,
   deriveScopedDatasetKeyHex,
+  deriveSplUnionPdas,
+  encodeAvailableAllotmentCall,
   encodeBase58,
+  encodeWithdrawAllCall,
   encryptDatasetPayload,
   ETH_MAINNET_USDC_ADDRESS,
+  findProgramAddressSync,
+  FTDP_SLS_V2_ABIS,
   hashUserId,
+  isClaimableSolanaWallet,
+  isOnEd25519Curve,
   isValidPayoutWallet,
   isValidSolanaPubkey,
+  MARKET_ABI,
   normalizeDomainInput,
   normalizeOptInFlags,
   signSetBeneficiaryMeta,
   signSetSharesMultiMeta,
+  SOLANA_DEVNET_PROGRAMS,
   SOLANA_MAINNET_PROGRAMS,
   SOLANA_MAINNET_USDC_MINT,
   SolanaDataUnionClient,
+  SPL_TOKEN_PROGRAM_ID,
+  SPLITTER_SELECTORS,
   STANDARD_CONSENT_FLAG_DEFINITIONS,
   STANDARD_CONSENT_FLAGS,
+  SYSTEM_PROGRAM_ID,
 } from "../index";
 
 test("ConsentMerkleTree builds deterministic roots and verifies proofs", () => {
@@ -287,4 +310,171 @@ test("Embeddable <head> snippet classifies PII, hard-blocks secrets/passwords/au
     "0x90F79bf6EB2c4f870365E785982E1f101E93b906"
   );
   assert.equal((capturedRequests[1].body.anon as Record<string, string>).payoutRail, "solana-usdc");
+});
+
+test("P0-4a ABI Drift Guard: every sdk/src/evm.ts ABI fragment matches compiled @ftdp/contracts artifacts", () => {
+  const buildDir = path.resolve(__dirname, "../../../contracts/build");
+  assert.ok(fs.existsSync(buildDir), `Compiled contracts/build directory not found at ${buildDir}`);
+
+  const pairs: Array<[string, readonly string[], string]> = [
+    ["ADMIN_SPLITTER_ABI", ADMIN_SPLITTER_ABI, "AdminControlledSplitter"],
+    ["DATA_UNION_FACTORY_ABI", DATA_UNION_FACTORY_ABI, "DataUnionFactory"],
+    ["ACCESS_PERMISSIONS_ABI", ACCESS_PERMISSIONS_ABI, "AccessPermissions"],
+    ["MARKET_ABI", MARKET_ABI, "Market"],
+    ["CLIENT_CONFIG_ABI", CLIENT_CONFIG_ABI, "ClientConfigManager"],
+  ];
+
+  for (const [abiName, sdkAbi, contractName] of pairs) {
+    const artifact = JSON.parse(fs.readFileSync(path.join(buildDir, `${contractName}.json`), "utf8"));
+    const compiledIface = new Interface(artifact.abi);
+    const sdkIface = new Interface(sdkAbi);
+
+    for (const frag of sdkIface.fragments) {
+      if (FunctionFragment.isFragment(frag)) {
+        const sig = frag.format("sighash");
+        const compiled = compiledIface.getFunction(sig);
+        assert.ok(compiled, `${abiName} declares unknown or mismatched function ${frag.format("full")} on ${contractName}`);
+        const sdkOutputs = frag.outputs.map((o) => o.format("minimal"));
+        const compiledOutputs = compiled.outputs.map((o) => o.format("minimal"));
+        assert.deepEqual(
+          sdkOutputs,
+          compiledOutputs,
+          `${abiName} return types for ${sig} drifted from ${contractName}`
+        );
+      } else if (frag.type === "event") {
+        const sig = frag.format("sighash");
+        assert.ok(
+          compiledIface.getEvent(sig),
+          `${abiName} declares unknown event ${frag.format("full")} on ${contractName}`
+        );
+      }
+    }
+  }
+
+  // Verify releaseUnallocated() is strictly 0-argument and SLS v2 compiled ABIs are exported
+  const adminIface = new Interface(ADMIN_SPLITTER_ABI);
+  assert.ok(adminIface.getFunction("releaseUnallocated()"));
+  assert.equal(SPLITTER_SELECTORS.availableAllotment, "0xaf8380b0");
+  assert.equal(SPLITTER_SELECTORS.withdrawAll, "0x09cae2c8");
+  assert.ok(encodeAvailableAllotmentCall(ETH_MAINNET_USDC_ADDRESS, ETH_MAINNET_USDC_ADDRESS).startsWith("0xaf8380b0"));
+  assert.ok(encodeWithdrawAllCall(ETH_MAINNET_USDC_ADDRESS, ETH_MAINNET_USDC_ADDRESS).startsWith("0x09cae2c8"));
+  assert.ok(Array.isArray(FTDP_SLS_V2_ABIS.Market) && FTDP_SLS_V2_ABIS.Market.length > 0);
+  assert.ok(Array.isArray(FTDP_SLS_V2_ABIS.AccessPermissions) && FTDP_SLS_V2_ABIS.AccessPermissions.length > 0);
+  assert.ok(Array.isArray(FTDP_SLS_V2_ABIS.ClientConfigManager) && FTDP_SLS_V2_ABIS.ClientConfigManager.length > 0);
+});
+
+test("P0-6 Solana PDA derivation, Anchor TransactionInstruction builders, and isClaimableSolanaWallet", () => {
+  const creator = "8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui";
+  const user = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
+  const offCurveMint = "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs";
+  const shareMint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+
+  // isClaimableSolanaWallet accepts real on-curve wallets and rejects executable program IDs & off-curve PDAs
+  assert.equal(isClaimableSolanaWallet(creator), true);
+  assert.equal(isClaimableSolanaWallet(user), true);
+  assert.equal(isClaimableSolanaWallet(offCurveMint), false);
+  assert.equal(isClaimableSolanaWallet(offCurveMint, { allowOffCurve: true }), true);
+  assert.equal(isClaimableSolanaWallet(SYSTEM_PROGRAM_ID), false);
+  assert.equal(isClaimableSolanaWallet(SPL_TOKEN_PROGRAM_ID), false);
+  assert.equal(isClaimableSolanaWallet(SOLANA_MAINNET_PROGRAMS.adminUnion.programId), false);
+  assert.equal(isClaimableSolanaWallet(SOLANA_MAINNET_PROGRAMS.splUnion.programId), false);
+  assert.equal(isClaimableSolanaWallet(SOLANA_DEVNET_PROGRAMS.adminUnion.programId), false);
+  assert.equal(isClaimableSolanaWallet(SOLANA_DEVNET_PROGRAMS.splUnion.programId), false);
+  assert.equal(isClaimableSolanaWallet("0x1234"), false);
+
+  // Derived PDAs must be valid 32-byte off-curve addresses
+  const adminPdas = deriveAdminUnionPdas({
+    programId: SOLANA_MAINNET_PROGRAMS.adminUnion.programId,
+    splitterId: "ftdp-panorama-v1",
+    creator,
+    user,
+  });
+  assert.equal(isValidSolanaPubkey(adminPdas.splitterInfo), true);
+  assert.equal(isOnEd25519Curve(decodeBase58(adminPdas.splitterInfo)), false);
+  assert.equal(isClaimableSolanaWallet(adminPdas.splitterInfo), false);
+  assert.equal(isValidSolanaPubkey(adminPdas.tokenStats), true);
+  assert.equal(isValidSolanaPubkey(adminPdas.userInfo!), true);
+  assert.equal(isValidSolanaPubkey(adminPdas.balanceInfo!), true);
+
+  // Cross-check PDA derivation determinism
+  const [pdaAgain, bumpAgain] = findProgramAddressSync(
+    ["ftdp-panorama-v1", decodeBase58(creator)],
+    SOLANA_MAINNET_PROGRAMS.adminUnion.programId
+  );
+  assert.equal(pdaAgain, adminPdas.splitterInfo);
+  assert.equal(bumpAgain, adminPdas.splitterBump);
+
+  // Derive USDC ATA and build real Anchor admin-union instructions
+  const vaultUsdcAta = deriveAssociatedTokenAddress(adminPdas.splitterInfo, SOLANA_MAINNET_USDC_MINT);
+  assert.equal(isValidSolanaPubkey(vaultUsdcAta), true);
+  assert.equal(isOnEd25519Curve(decodeBase58(vaultUsdcAta)), false);
+
+  const modIx = buildAdminModifySharesInstruction({
+    programId: SOLANA_MAINNET_PROGRAMS.adminUnion.programId,
+    signer: creator,
+    splitterInfo: adminPdas.splitterInfo,
+    shareholder: user,
+    shares: 1000n,
+    vaultTokenAccount: vaultUsdcAta,
+  });
+  assert.equal(modIx.programId, SOLANA_MAINNET_PROGRAMS.adminUnion.programId);
+  assert.equal(modIx.keys.length, 6);
+  assert.equal(modIx.data.length, 8 + 32 + 8);
+  assert.deepEqual(modIx.data.subarray(0, 8), anchorInstructionDiscriminator("modify_shares"));
+
+  const withdrawIx = buildAdminWithdrawInstruction({
+    programId: SOLANA_MAINNET_PROGRAMS.adminUnion.programId,
+    user,
+    splitterInfo: adminPdas.splitterInfo,
+    amount: 0n,
+    payoutMint: SOLANA_MAINNET_USDC_MINT,
+  });
+  assert.equal(withdrawIx.keys.length, 9);
+  assert.equal(withdrawIx.keys[8].pubkey, SPL_TOKEN_PROGRAM_ID);
+  assert.equal(withdrawIx.data.length, 16);
+
+  // Build real Anchor spl-union instructions
+  const userShareAta = deriveAssociatedTokenAddress(user, shareMint);
+  const splPdas = deriveSplUnionPdas({
+    programId: SOLANA_MAINNET_PROGRAMS.splUnion.programId,
+    shareMint,
+    userTokenAccount: userShareAta,
+  });
+  assert.equal(isOnEd25519Curve(decodeBase58(splPdas.splitterInfo)), false);
+  const regIx = buildSplRegisterInstruction({
+    programId: SOLANA_MAINNET_PROGRAMS.splUnion.programId,
+    payer: user,
+    shareMint,
+    shareTokenAccount: userShareAta,
+  });
+  assert.equal(regIx.keys.length, 6);
+  assert.equal(regIx.data.length, 8 + 32);
+
+  const splWithdrawIx = buildSplWithdrawInstruction({
+    programId: SOLANA_MAINNET_PROGRAMS.splUnion.programId,
+    user,
+    shareMint,
+    userShareTokenAccount: userShareAta,
+    tokenIndex: 0,
+    amount: 0n,
+    splitMint: SOLANA_MAINNET_USDC_MINT,
+  });
+  assert.equal(splWithdrawIx.keys.length, 10);
+  assert.equal(splWithdrawIx.data.length, 8 + 1 + 8);
+});
+
+test("P0-6 Dual ESM + CJS build loads cleanly via native ESM import()", async () => {
+  const esmEntry = path.resolve(__dirname, "../esm/index.js");
+  const esmAbis = path.resolve(__dirname, "../esm/abis.js");
+  assert.ok(fs.existsSync(esmEntry), `Missing ESM build at ${esmEntry}`);
+  assert.ok(fs.existsSync(esmAbis), `Missing ESM abis build at ${esmAbis}`);
+  const nativeImport = new Function("u", "return import(u)") as (u: string) => Promise<Record<string, unknown>>;
+  const mod = await nativeImport(`file://${esmEntry.replace(/\\/g, "/")}`);
+  const abisMod = await nativeImport(`file://${esmAbis.replace(/\\/g, "/")}`);
+  assert.equal(typeof mod.isClaimableSolanaWallet, "function");
+  assert.equal(typeof mod.findProgramAddressSync, "function");
+  assert.ok(Array.isArray(abisMod.MARKET_COMPILED_ABI));
+  assert.ok(
+    Array.isArray((mod.FTDP_SLS_V2_ABIS as Record<string, unknown>).AccessPermissions)
+  );
 });

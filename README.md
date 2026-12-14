@@ -14,7 +14,7 @@ Private applications (such as **Panorama** and **Top News**) and third-party sit
 fair-trade-data-protocol/
 ├── .github/workflows/ci.yml   # Full CI pipeline (Contracts, SDK, Node, Cross-Stack E2E, Portal)
 ├── docker-compose.yml         # Self-hosted stack: ftdp-node + unified FTDP Portal
-├── LICENSE-NOTICE.md          # Open-source licensing & Dingbat Soy LLC relicensing checklist
+├── LICENSE-NOTICE.md          # Open-source MIT / Apache-2.0 licensing & upstream attribution notice
 ├── docs/
 │   └── PRODUCTION-READINESS.md# Security audit checklist, multisig deploy & Panorama onboarding runbook
 ├── spec/                      # FTDP v1 Protocol Specification & JSON Record Schema

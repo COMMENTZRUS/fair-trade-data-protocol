@@ -1,8 +1,26 @@
 {
   "name": "@ftdp/contracts",
-  "version": "0.1.0",
-  "description": "Fair Trade Data Protocol (FTDP) smart contracts: SLS AccessPermissions, Market, and hardened Constant-Time MultiSplitter Data Unions",
-  "private": true,
+  "version": "1.0.0",
+  "description": "Fair Trade Data Protocol (FTDP) smart contracts: SLS v2 AccessPermissions, ClientConfigManager, Market, and DataUnionFactory importing @ftdp/eth-splitter",
+  "license": "MIT",
+  "homepage": "https://fairtradedata.org",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/COMMENTZRUS/fair-trade-data-protocol.git",
+    "directory": "contracts"
+  },
+  "files": [
+    "contracts/",
+    "build/*.json",
+    "README.md"
+  ],
+  "exports": {
+    "./abis/*": "./build/*.json",
+    "./contracts/*": "./contracts/*"
+  },
   "scripts": {
     "compile": "hardhat compile",
     "compile:solc": "node scripts/compile-solc.js",

@@ -1,4 +1,4 @@
-import { Contract, ContractRunner, Signature, Signer } from "ethers";
+import { Contract, ContractRunner, Interface, Signature, Signer, ZeroAddress, isAddress } from "ethers";
 import { HolderShareUpdate } from "./types";
 
 export const ADMIN_SPLITTER_ABI = [
@@ -20,7 +20,7 @@ export const ADMIN_SPLITTER_ABI = [
   "function setSharesMultiMeta((address shareholder, uint256 shares)[] hsm, uint256 deadline, uint8 v, bytes32 r, bytes32 s)",
   "function setBeneficiary(address beneficiary_)",
   "function setBeneficiaryMeta(address user, address beneficiary_, uint256 deadline, uint8 v, bytes32 r, bytes32 s)",
-  "function releaseUnallocated(address tokenAddress, address to)",
+  "function releaseUnallocated()",
   "function transferOwnership(address newOwner)",
   "function withdraw(address shareholder, address tokenAddress, uint256 amount)",
   "function withdrawAll(address shareholder, address tokenAddress) returns (uint256)",
@@ -47,7 +47,7 @@ export const MARKET_ABI = [
 export const ACCESS_PERMISSIONS_ABI = [
   "function optInMerkleRoots(bytes32 deploymentId) view returns (bytes32)",
   "function setOptInMerkleRoot(bytes32 deploymentId, bytes32 merkleRoot)",
-  "function getPermissions(bytes32 grantorDeploymentId, bytes32 granteeDeploymentId, bytes32 dataId) view returns (uint256 requiredFlags, uint256 readRoles, uint256 expires)",
+  "function getPermissions(bytes32 grantorDeploymentId, bytes32 granteeDeploymentId, bytes32 dataId) view returns ((uint256 requiredFlags, uint256 readRoles, uint256 expires))",
   "function canRead(address grantee, bytes32 grantorDeploymentId, bytes32 uid, bytes32 dataId, uint256 merkleFlags, bytes32[] merkleProof) view returns (bool)",
   "event AccessSet(bytes32 indexed grantorDeploymentId, bytes32 indexed granteeDeploymentId, bytes32 indexed dataId, uint256 requiredFlags, uint256 readRoles, uint256 expires)",
 ];
@@ -181,4 +181,33 @@ export class DataUnionClient {
   splitter(splitterAddress: string): Contract {
     return new Contract(splitterAddress, ADMIN_SPLITTER_ABI, this.runner);
   }
+}
+
+const ADMIN_SPLITTER_IFACE = new Interface(ADMIN_SPLITTER_ABI);
+
+export const SPLITTER_SELECTORS = {
+  availableAllotment: ADMIN_SPLITTER_IFACE.getFunction("availableAllotment")!.selector,
+  withdrawAll: ADMIN_SPLITTER_IFACE.getFunction("withdrawAll")!.selector,
+  totalShares: ADMIN_SPLITTER_IFACE.getFunction("totalShares")!.selector,
+  shares: ADMIN_SPLITTER_IFACE.getFunction("shares")!.selector,
+  nonces: ADMIN_SPLITTER_IFACE.getFunction("nonces")!.selector,
+  owner: ADMIN_SPLITTER_IFACE.getFunction("owner")!.selector,
+  releaseUnallocated: ADMIN_SPLITTER_IFACE.getFunction("releaseUnallocated")!.selector,
+} as const;
+
+export function encodeAvailableAllotmentCall(shareholder: string, tokenAddress: string = ZeroAddress): string {
+  if (!isAddress(shareholder)) throw new Error(`Invalid EVM shareholder address: ${shareholder}`);
+  if (!isAddress(tokenAddress)) throw new Error(`Invalid EVM token address: ${tokenAddress}`);
+  return ADMIN_SPLITTER_IFACE.encodeFunctionData("availableAllotment", [shareholder, tokenAddress]);
+}
+
+export function encodeWithdrawAllCall(shareholder: string, tokenAddress: string = ZeroAddress): string {
+  if (!isAddress(shareholder)) throw new Error(`Invalid EVM shareholder address: ${shareholder}`);
+  if (!isAddress(tokenAddress)) throw new Error(`Invalid EVM token address: ${tokenAddress}`);
+  return ADMIN_SPLITTER_IFACE.encodeFunctionData("withdrawAll", [shareholder, tokenAddress]);
+}
+
+export function encodeNoncesCall(ownerAddress: string): string {
+  if (!isAddress(ownerAddress)) throw new Error(`Invalid EVM owner address: ${ownerAddress}`);
+  return ADMIN_SPLITTER_IFACE.encodeFunctionData("nonces", [ownerAddress]);
 }

@@ -65,11 +65,12 @@ export class EthersChainBridge implements ChainBridge {
     granteeDeploymentId: string,
     dataId: string
   ): Promise<PermissionGrantView> {
-    const res = await this.accessPermissions.getPermissions(grantorDeploymentId, granteeDeploymentId, dataId);
+    const raw = await this.accessPermissions.getPermissions(grantorDeploymentId, granteeDeploymentId, dataId);
+    const res = raw && typeof raw === "object" && "requiredFlags" in raw ? raw : raw?.[0] ?? raw;
     return {
-      requiredFlags: BigInt(res.requiredFlags ?? res[0] ?? 0n),
-      readRoles: BigInt(res.readRoles ?? res[1] ?? 0n),
-      expires: BigInt(res.expires ?? res[2] ?? 0n),
+      requiredFlags: BigInt(res?.requiredFlags ?? res?.[0] ?? 0n),
+      readRoles: BigInt(res?.readRoles ?? res?.[1] ?? 0n),
+      expires: BigInt(res?.expires ?? res?.[2] ?? 0n),
     };
   }
 

@@ -9,6 +9,7 @@ import { FtdpClient, hashUserId } from "@ftdp/sdk";
 import { createFtdpServer } from "../server";
 import { FtdpStore } from "../store";
 import { signJwt, verifyJwt } from "../auth";
+import { resolveSolanaUnionConfig } from "../solanaConfig";
 import { DualChainMeteringWorker } from "../workers";
 
 function signEs256Jwt(payload: Record<string, unknown>, privateKey: crypto.KeyObject): string {
@@ -404,4 +405,48 @@ test("dataId filter excludes untagged records, B2B payoutWallet fallback meters 
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("resolveSolanaUnionConfig fails fast on mainnet-beta when splitter PDA is missing or equals programId", () => {
+  const adminPid = "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK";
+  const splPid = "7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw";
+  const validPda = "8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui";
+
+  // Mainnet-beta with unset PDA MUST throw (no silent fallback to bare programId)
+  assert.throws(
+    () => resolveSolanaUnionConfig({ FTDP_SOLANA_CLUSTER: "mainnet-beta" }),
+    /FTDP_SOLANA_ADMIN_SPLITTER_PDA is required/
+  );
+  // Mainnet-beta with PDA equal to executable programId MUST throw
+  assert.throws(
+    () =>
+      resolveSolanaUnionConfig({
+        FTDP_SOLANA_CLUSTER: "mainnet-beta",
+        FTDP_SOLANA_ADMIN_UNION_PROGRAM_ID: adminPid,
+        FTDP_SOLANA_ADMIN_SPLITTER_PDA: adminPid,
+      }),
+    /distinct from programId/
+  );
+  assert.throws(
+    () =>
+      resolveSolanaUnionConfig({
+        FTDP_SOLANA_CLUSTER: "mainnet-beta",
+        FTDP_SOLANA_ADMIN_SPLITTER_PDA: validPda,
+        FTDP_SOLANA_SPL_UNION_PROGRAM_ID: splPid,
+        FTDP_SOLANA_SPL_SPLITTER_PDA: splPid,
+      }),
+    /distinct from programId/
+  );
+
+  // Mainnet-beta with valid distinct PDA succeeds
+  const mainnetCfg = resolveSolanaUnionConfig({
+    FTDP_SOLANA_CLUSTER: "mainnet-beta",
+    FTDP_SOLANA_ADMIN_SPLITTER_PDA: validPda,
+  });
+  assert.equal(mainnetCfg.cluster, "mainnet-beta");
+  assert.equal(mainnetCfg.adminSplitterPda, validPda);
+
+  // Devnet allows unset PDA for local/devnet testing
+  const devnetCfg = resolveSolanaUnionConfig({ FTDP_SOLANA_CLUSTER: "devnet" });
+  assert.equal(devnetCfg.cluster, "devnet");
 });

@@ -2,6 +2,10 @@
   "name": "fair-trade-data-protocol",
   "version": "1.0.0",
   "private": true,
+  "workspaces": [
+    "sdk",
+    "node"
+  ],
   "description": "Fair Trade Data Protocol (FTDP) monorepo: spec, hardened MultiSplitter Data Unions, SLS contracts, Solana unions, @ftdp/sdk, ftdp-node, and FTDP Portal",
   "scripts": {
     "test:contracts": "npm run test:evm --prefix contracts",

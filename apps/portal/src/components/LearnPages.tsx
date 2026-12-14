@@ -39,9 +39,9 @@ const JOURNEY_STEPS = [
     step: 1,
     short: "1. Website Sign-Up",
     badge: "STEP 1 · PERMISSIONLESS B2B ONBOARDING",
-    title: "A Website With a Live Data Stream Signs Up on fairtradedata.xyz",
+    title: "A Website With a Live Data Stream Signs Up on fairtradedata.org",
     publisherSees:
-      "ApexSportsNews.com (a sports & fitness publisher with 250k monthly visitors) wants to monetize its behavioral audience signals ethically without handing user PII to ad-tech brokers. Their team visits fairtradedata.xyz/#onboard, signs in with Email or Google (or connects Phantom/MetaMask), picks USDC on Solana or USDC on Ethereum, and creates their deployment in under 2 minutes — zero sales calls or gatekeepers.",
+      "ApexSportsNews.com (a sports & fitness publisher with 250k monthly visitors) wants to monetize its behavioral audience signals ethically without handing user PII to ad-tech brokers. Their team visits fairtradedata.org/#onboard, signs in with Email or Google (or connects Phantom/MetaMask), picks USDC on Solana or USDC on Ethereum, and creates their deployment in under 2 minutes — zero sales calls or gatekeepers.",
     underTheHood:
       "FTDP registers an isolated bytes32 deploymentId via POST /api/v1/deployments bound to the publisher's chosen USDC payout rail (canonical Solana USDC vault, with optional Ethereum USDC payout routing) and standard behavioral consent flags (Analytics, Ad Personalization, Data Union).",
     ledger: {
@@ -58,7 +58,7 @@ const JOURNEY_STEPS = [
     badge: "STEP 2 · 5-MINUTE INTEGRATION",
     title: "Publisher Adds One DNS TXT Record & Pastes the <head> Code Snippet",
     publisherSees:
-      "ApexSportsNews.com enters apexsportsnews.com, copies one _ftdp-verify.apexsportsnews.com TXT record into their DNS registrar, clicks 'Verify DNS', and pastes the single <script src=\"https://fairtradedata.xyz/sdk/ftdp-snippet.js\"> tag into their website <head>.",
+      "ApexSportsNews.com enters apexsportsnews.com, copies one _ftdp-verify.apexsportsnews.com TXT record into their DNS registrar, clicks 'Verify DNS', and pastes the single <script src=\"https://fairtradedata.org/sdk/ftdp-snippet.js\"> tag into their website <head>.",
     underTheHood:
       "ftdp-node resolves the DNS TXT challenge via POST /api/v1/deployments/:id/domains/verify, immediately unlocks dynamic HTTPS CORS for https://apexsportsnews.com (and subdomains), and rejects spoofed browser Origin headers from unverified domains with 403.",
     ledger: {
@@ -156,7 +156,7 @@ function UserJourneyWalkthrough({
       </h1>
       <p style={{ fontSize: "1.1rem", maxWidth: 860 }}>
         Follow a real B2B flow: <strong>ApexSportsNews.com</strong> (a website with a live
-        behavioral data stream) signs up on <strong>fairtradedata.xyz</strong>, adds one DNS TXT
+        behavioral data stream) signs up on <strong>fairtradedata.org</strong>, adds one DNS TXT
         record and <code>&lt;head&gt;</code> snippet, and streams PII-free behavioral cohorts into a
         Data Union that advertisers on{" "}
         <a
@@ -870,7 +870,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                   items: [
                     "Self-hosted Source Network defradb.rs v0.20.0 (Apache-2.0/MIT — zero Source account required) + ftdp-node live on Railway with persistent volumes (/data/defradb & /data).",
                     "One-click Email, Google, and Wallet login with automatic embedded Solana & Ethereum USDC payout wallets, native Solana Ed25519 auth, strict multi-origin CORS, DNS TXT domain lock, and live /sdk/ftdp-snippet.js.",
-                    "100% USDC-native portal live on Vercel at fairtradedata.xyz.",
+                    "100% USDC-native portal live on Vercel at fairtradedata.org.",
                   ],
                 },
                 {

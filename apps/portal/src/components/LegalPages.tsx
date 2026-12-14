@@ -52,7 +52,7 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
             </h1>
             <p style={{ color: "var(--ftd-text-light-muted)" }}>
               Fair Trade Data Foundation (&ldquo;FTDF&rdquo;, &ldquo;we&rdquo;, &ldquo;our&rdquo;)
-              operates <strong>fairtradedata.xyz</strong> and maintains the open-source{" "}
+              operates <strong>fairtradedata.org</strong> and maintains the open-source{" "}
               <strong>Fair Trade Data Protocol (FTDP)</strong>. Protecting personal privacy is the
               foundational engineering goal of this protocol.
             </p>
@@ -72,7 +72,7 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
                 Data Union participants.
               </li>
               <li>
-                <strong>No Third-Party Ad Trackers on fairtradedata.xyz:</strong> This website does
+                <strong>No Third-Party Ad Trackers on fairtradedata.org:</strong> This website does
                 not load third-party cross-site advertising pixels or sell visitor profiles.
               </li>
             </ul>
@@ -100,7 +100,7 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
 
             <h3>3. Information Provided During B2B Website Onboarding</h3>
             <p>
-              When a business operator signs up at <code>fairtradedata.xyz/#onboard</code> using
+              When a business operator signs up at <code>fairtradedata.org/#onboard</code> using
               email, Google, an embedded Solana/Ethereum wallet, or an external wallet
               (Phantom / MetaMask), we store only the account and business metadata needed to
               operate the integration: your account user identifier, optional contact email,
@@ -122,7 +122,7 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
 
             <h3>5. Contact &amp; Governance</h3>
             <p style={{ marginBottom: 0 }}>
-              Questions or privacy requests regarding <strong>fairtradedata.xyz</strong> can be
+              Questions or privacy requests regarding <strong>fairtradedata.org</strong> can be
               submitted through the Fair Trade Data Protocol repository at{" "}
               <a href={githubUrl} target="_blank" rel="noreferrer" style={{ color: "var(--ftd-accent)" }}>
                 {githubUrl}
@@ -140,7 +140,7 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
               Terms of Service
             </h1>
             <p style={{ color: "var(--ftd-text-light-muted)" }}>
-              By accessing <strong>fairtradedata.xyz</strong>, using our hosted onboarding tools, or
+              By accessing <strong>fairtradedata.org</strong>, using our hosted onboarding tools, or
               interacting with Fair Trade Data Protocol (&ldquo;FTDP&rdquo;) software and Solana
               smart contracts, you agree to these Terms of Service.
             </p>
@@ -179,7 +179,7 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
               FTDP Data Union MultiSplitter programs on Solana Mainnet-Beta are non-custodial.
               Whether you use an embedded wallet (Solana or Ethereum) or connect an external
               wallet such as Phantom or MetaMask, you are solely responsible for securing access to
-              your account and private keys. Nothing on <strong>fairtradedata.xyz</strong>{" "}
+              your account and private keys. Nothing on <strong>fairtradedata.org</strong>{" "}
               constitutes investment, legal, or tax advice, nor a guarantee of ad-campaign volume or
               USDC payout amounts.
             </p>
@@ -204,9 +204,9 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
               Cookie &amp; Behavioral Data Notice
             </h1>
 
-            <h3>1. Cookies on fairtradedata.xyz</h3>
+            <h3>1. Cookies on fairtradedata.org</h3>
             <p>
-              <strong>fairtradedata.xyz</strong> does not use third-party advertising cookies,
+              <strong>fairtradedata.org</strong> does not use third-party advertising cookies,
               cross-site retargeting pixels, or behavioral tracking scripts. Strictly functional
               browser state (such as your connected wallet session or active onboarding wizard step)
               remains local to your browser.

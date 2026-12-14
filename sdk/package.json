@@ -1,8 +1,8 @@
 {
   "name": "@ftdp/sdk",
   "version": "1.0.0",
-  "description": "Fair Trade Data Protocol (FTDP) TypeScript SDK, Data Union client, Merkle consent engine, and embeddable web snippet",
-  "homepage": "https://fairtradedata.xyz",
+  "description": "Fair Trade Data Protocol (FTDP) TypeScript SDK, Data Union client, SLS v2 ABIs, Merkle consent engine, Solana PDA/instruction builders, and embeddable web snippet",
+  "homepage": "https://fairtradedata.org",
   "keywords": [
     "fair-trade-data",
     "ftdp",
@@ -16,8 +16,22 @@
   "publishConfig": {
     "access": "public"
   },
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
+  "main": "./dist/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/index.js"
+    },
+    "./abis": {
+      "types": "./dist/abis.d.ts",
+      "import": "./dist/esm/abis.js",
+      "require": "./dist/abis.js"
+    },
+    "./snippet": "./dist/ftdp-snippet.js"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -30,11 +44,20 @@
     "!dist/test/**"
   ],
   "scripts": {
-    "build": "tsc && node scripts/build-snippet.js",
+    "sync:abis": "node scripts/sync-abis.js",
+    "build": "node scripts/sync-abis.js && tsc && tsc -p tsconfig.esm.json && node scripts/finalize-esm.js && node scripts/build-snippet.js",
     "test": "node --test dist/test/*.test.js"
   },
   "dependencies": {
     "ethers": "^6.13.4"
+  },
+  "peerDependencies": {
+    "@solana/web3.js": "^1.95.0"
+  },
+  "peerDependenciesMeta": {
+    "@solana/web3.js": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
