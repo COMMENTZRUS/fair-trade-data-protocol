@@ -329,7 +329,7 @@ export default function App() {
     ).ethereum;
     if (!eth) {
       notify(
-        "No Ethereum wallet detected. Install MetaMask or sign in with Privy Email/Google for an embedded 0x wallet.",
+        "No Ethereum wallet detected. Install MetaMask or sign in with Email/Google for an embedded 0x wallet.",
         true
       );
       return;

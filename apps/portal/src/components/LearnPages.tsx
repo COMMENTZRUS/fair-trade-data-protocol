@@ -41,7 +41,7 @@ const JOURNEY_STEPS = [
     badge: "STEP 1 · PERMISSIONLESS B2B ONBOARDING",
     title: "A Website With a Live Data Stream Signs Up on fairtradedata.xyz",
     publisherSees:
-      "ApexSportsNews.com (a sports & fitness publisher with 250k monthly visitors) wants to monetize its behavioral audience signals ethically without handing user PII to ad-tech brokers. Their team visits fairtradedata.xyz/#onboard, signs in with Email or Google via Privy (or connects Phantom/MetaMask), picks USDC on Solana or USDC on Ethereum, and creates their deployment in under 2 minutes — zero sales calls or gatekeepers.",
+      "ApexSportsNews.com (a sports & fitness publisher with 250k monthly visitors) wants to monetize its behavioral audience signals ethically without handing user PII to ad-tech brokers. Their team visits fairtradedata.xyz/#onboard, signs in with Email or Google (or connects Phantom/MetaMask), picks USDC on Solana or USDC on Ethereum, and creates their deployment in under 2 minutes — zero sales calls or gatekeepers.",
     underTheHood:
       "FTDP registers an isolated bytes32 deploymentId via POST /api/v1/deployments bound to the publisher's chosen USDC payout rail (canonical Solana USDC vault, with optional Ethereum USDC payout routing) and standard behavioral consent flags (Analytics, Ad Personalization, Data Union).",
     ledger: {
@@ -866,10 +866,10 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                 {
                   badge: "LIVE NOW",
                   live: true,
-                  title: "M2: Hardened Node, Source defradb.rs, Privy Login & USDC Portal",
+                  title: "M2: Hardened Node, Source defradb.rs, Account Login & USDC Portal",
                   items: [
                     "Self-hosted Source Network defradb.rs v0.20.0 (Apache-2.0/MIT — zero Source account required) + ftdp-node live on Railway with persistent volumes (/data/defradb & /data).",
-                    "Privy Email/Google/Wallet login with automatic embedded Solana & Ethereum USDC payout wallets, native Solana Ed25519 auth, strict multi-origin CORS, DNS TXT domain lock, and live /sdk/ftdp-snippet.js.",
+                    "One-click Email, Google, and Wallet login with automatic embedded Solana & Ethereum USDC payout wallets, native Solana Ed25519 auth, strict multi-origin CORS, DNS TXT domain lock, and live /sdk/ftdp-snippet.js.",
                     "100% USDC-native portal live on Vercel at fairtradedata.xyz.",
                   ],
                 },

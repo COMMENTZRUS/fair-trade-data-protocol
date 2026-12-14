@@ -101,9 +101,9 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
             <h3>3. Information Provided During B2B Website Onboarding</h3>
             <p>
               When a business operator signs up at <code>fairtradedata.xyz/#onboard</code> using
-              Privy (email, Google, or embedded Solana/Ethereum wallets) or an external wallet
+              email, Google, an embedded Solana/Ethereum wallet, or an external wallet
               (Phantom / MetaMask), we store only the account and business metadata needed to
-              operate the integration: your Privy user identifier, optional contact email,
+              operate the integration: your account user identifier, optional contact email,
               website/store name, domain name, DNS TXT verification status, selected Data Union ID,
               chosen USDC payout rail (<code>solana-usdc</code> or <code>ethereum-usdc</code>), and
               public payout wallet address. Public blockchain addresses and on-chain USDC settlement
@@ -174,10 +174,10 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
               </li>
             </ul>
 
-            <h3>3. Non-Custodial Smart Contracts, Privy Wallets &amp; No Financial Advice</h3>
+            <h3>3. Non-Custodial Smart Contracts, Embedded Wallets &amp; No Financial Advice</h3>
             <p>
               FTDP Data Union MultiSplitter programs on Solana Mainnet-Beta are non-custodial.
-              Whether you use a Privy embedded wallet (Solana or Ethereum) or connect an external
+              Whether you use an embedded wallet (Solana or Ethereum) or connect an external
               wallet such as Phantom or MetaMask, you are solely responsible for securing access to
               your account and private keys. Nothing on <strong>fairtradedata.xyz</strong>{" "}
               constitutes investment, legal, or tax advice, nor a guarantee of ad-campaign volume or

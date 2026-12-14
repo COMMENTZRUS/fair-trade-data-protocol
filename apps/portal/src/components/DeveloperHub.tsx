@@ -49,7 +49,7 @@ interface DeveloperHubProps {
 const API_ENDPOINTS = [
   { group: "Health & SDK", method: "GET", path: "/health", desc: "Node health, storageDriver ('defradb' | 'local'), settlementRails, and live defradbConnected status" },
   { group: "Health & SDK", method: "GET", path: "/sdk/ftdp-snippet.js", desc: "Hosted zero-dependency auto-capture <head> browser snippet (v1.1.0)" },
-  { group: "Auth", method: "POST", path: "/api/v1/auth/privy/verify", desc: "Verify Privy access token (Email / Google / Embedded Wallets) and issue 24h Bearer JWT" },
+  { group: "Auth", method: "POST", path: "/api/v1/auth/privy/verify", desc: "Verify Email / Google / Embedded Wallet login token and issue 24h Bearer JWT" },
   { group: "Auth", method: "POST", path: "/api/v1/auth/solana/nonce", desc: "Issue one-time 5-minute sign-in challenge for Phantom / Solflare Ed25519 login" },
   { group: "Auth", method: "POST", path: "/api/v1/auth/solana/verify", desc: "Verify Solana Ed25519 signature and issue 24h Bearer JWT" },
   { group: "Auth", method: "POST", path: "/market_public/accounts/nonce & /verify", desc: "EIP-191 Ethereum wallet sign-in nonce + signature verification -> 24h Bearer JWT" },

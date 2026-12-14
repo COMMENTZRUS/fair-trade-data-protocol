@@ -182,7 +182,7 @@ export function OnboardWizard(props: OnboardWizardProps) {
   }
 
   const stepsMeta = [
-    { n: 1 as const, title: "Sign Up", sub: "Privy email, Google or wallet", done: isSignedIn },
+    { n: 1 as const, title: "Sign Up", sub: "Email, Google, or wallet", done: isSignedIn },
     { n: 2 as const, title: "Add DNS Record", sub: "Verify your website domain", done: Boolean(domainRecord?.verified) },
     { n: 3 as const, title: "Get Code Snippet", sub: "1 copy-paste <script> tag", done: step > 3 },
     { n: 4 as const, title: "Stream to Union", sub: "Live data & USDC dashboard", done: testSent },
@@ -211,7 +211,7 @@ export function OnboardWizard(props: OnboardWizardProps) {
                 Start Streaming Data &amp; Earning USDC
               </h1>
               <p className="ftd-dash-hero-sub">
-                Sign up with Privy, add one DNS record, paste one lightweight tag, and watch your
+                Create your account, add one DNS record, paste one lightweight tag, and watch your
                 privacy-safe behavioral stream live in your dashboard.
               </p>
             </div>
@@ -254,17 +254,17 @@ export function OnboardWizard(props: OnboardWizardProps) {
           })}
         </div>
 
-        {/* ==================== STEP 1: SIGN UP WITH PRIVY ==================== */}
+        {/* ==================== STEP 1: SIGN UP ==================== */}
         {step === 1 && (
           <div className="ftd-viz-card">
             <span className="ftd-badge solana" style={{ marginBottom: "0.6em" }}>
-              STEP 1 OF 4 · PRIVY ACCOUNT &amp; USDC PAYOUT RAIL
+              STEP 1 OF 4 · ACCOUNT &amp; USDC PAYOUT RAIL
             </span>
             <h2 style={{ fontSize: "1.5em", color: "var(--ftd-heading-light)", marginBottom: "0.35em" }}>
               Sign Up with Email, Google, or Wallet
             </h2>
             <p style={{ fontSize: "0.96rem", color: "var(--ftd-text-light-muted)", maxWidth: 720, marginBottom: "1.2em" }}>
-              Privy automatically creates your <strong>Solana USDC</strong> and{" "}
+              Signing up automatically creates your <strong>Solana USDC</strong> and{" "}
               <strong>Ethereum USDC</strong> payout wallets in one click — no browser extensions or
               seed phrases required. Revenue is stored in canonical Solana USDC vaults and paid out
               on whichever network you pick below.
@@ -286,7 +286,7 @@ export function OnboardWizard(props: OnboardWizardProps) {
                   style={{ fontSize: "1.02rem", padding: "0.85em 2em" }}
                   onClick={props.onSignIn}
                 >
-                  Continue with Privy (Email · Google · Wallet) →
+                  Continue with Email, Google, or Wallet →
                 </button>
                 <div style={{ fontSize: "0.82rem", color: "var(--ftd-text-light-muted)", marginTop: "0.8em" }}>
                   Takes 10 seconds · Free to start · Unlock your live analytics dashboard immediately
@@ -445,8 +445,8 @@ export function OnboardWizard(props: OnboardWizardProps) {
                     }}
                     placeholder={
                       payoutRail === "solana-usdc"
-                        ? props.solanaWallet || "Auto-filled from Privy or paste Solana address"
-                        : props.evmWallet || "Auto-filled from Privy or paste 0x address"
+                        ? props.solanaWallet || "Auto-filled from your account or paste Solana address"
+                        : props.evmWallet || "Auto-filled from your account or paste 0x address"
                     }
                     style={{ width: "100%" }}
                   />

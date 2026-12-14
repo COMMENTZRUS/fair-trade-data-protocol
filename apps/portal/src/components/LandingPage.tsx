@@ -5,7 +5,7 @@ import { LearnTopic } from "./LearnPages";
 const FAQ_ITEMS = [
   {
     q: "How do I start earning USDC revenue as a Fair Trade Data Publisher?",
-    a: "Sign in with email or Google via Privy (which automatically creates your Solana and Ethereum USDC payout wallets), choose USDC on Solana or USDC on Ethereum, verify your website with one DNS TXT record, and paste a single lightweight <script> tag into your <head>. Your anonymized behavioral stream automatically enrolls in the Data Union for Panorama Protocol advertisers.",
+    a: "Sign in with email or Google (which automatically creates your Solana and Ethereum USDC payout wallets), choose USDC on Solana or USDC on Ethereum, verify your website with one DNS TXT record, and paste a single lightweight <script> tag into your <head>. Your anonymized behavioral stream automatically enrolls in the Data Union for Panorama Protocol advertisers.",
   },
   {
     q: "Who can use the Fair Trade Data Protocol?",
@@ -421,7 +421,7 @@ export function LandingPage({
               </p>
               <p>
                 100% USDC-native settlement. Funds are stored in canonical Solana USDC vaults, and
-                websites sign in with email or Google via Privy to earn transparent dollar revenue
+                websites sign in with email or Google to earn transparent dollar revenue
                 in either USDC on Solana or USDC on Ethereum while keeping visitor PII
                 mathematically isolated.
               </p>
@@ -443,7 +443,7 @@ export function LandingPage({
                       onClick={onSignIn}
                       data-testid="hero-privy-login"
                     >
-                      {privyEnabled ? "Log In with Privy" : "Connect Wallet"}
+                      {privyEnabled ? "Log In" : "Connect Wallet"}
                     </button>
                     <button type="button" className="ftd-btn ftd-btn-outline" onClick={onOpenOnboard}>
                       Onboard Your Website

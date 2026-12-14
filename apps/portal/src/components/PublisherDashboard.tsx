@@ -283,13 +283,13 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
         <div className="ftd-container" style={{ maxWidth: 820 }}>
           <section className="ftd-dash-hero" style={{ textAlign: "center", padding: "2.6em 2em" }}>
             <span className="ftd-dash-pill-dark gold" style={{ marginBottom: "0.9em" }}>
-              PRIVY ACCOUNT REQUIRED · ZERO DEMO DATA
+              PUBLISHER LOGIN · LIVE ACCOUNT DATA
             </span>
             <h1 className="ftd-dash-hero-title" style={{ fontSize: "2.1rem" }}>
               Log In to Your Fair Trade Data Dashboard
             </h1>
             <p className="ftd-dash-hero-sub" style={{ margin: "0.6em auto 1.6em", maxWidth: 580 }}>
-              Sign in with Email, Google, or a wallet via Privy to manage your websites, verify DNS
+              Sign in with Email, Google, or a wallet to manage your websites, verify DNS
               TXT records, copy your live snippet, edit privacy consent rules, monitor real-time
               behavioral streams, and download hashed-PII CSV datasets.
             </p>
@@ -300,7 +300,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                 style={{ fontSize: "1.02rem", padding: "0.85em 2em" }}
                 onClick={props.onSignIn}
               >
-                Log In / Sign Up with Privy →
+                Log In / Sign Up →
               </button>
               <button
                 type="button"
