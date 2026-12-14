@@ -1,7 +1,9 @@
 use anchor_lang::prelude::*;
 use anchor_spl::{
     token_2022::spl_token_2022::{
-        extension::{transfer_hook::TransferHook, BaseStateWithExtensions, StateWithExtensions},
+        extension::{
+            transfer_hook::TransferHook, BaseStateWithExtensions, ExtensionType, StateWithExtensions,
+        },
         state::Mint as Token2022Mint,
     },
     token_interface::Mint,
@@ -24,6 +26,12 @@ pub fn verify_transfer_hook_authority(
     );
     let mint_data = mint_info.try_borrow_data()?;
     let mint_state = StateWithExtensions::<Token2022Mint>::unpack(&mint_data)?;
+    // Reject ConfidentialTransferMint: confidential transfers bypass Token-2022 TransferHook
+    let ext_types = mint_state.get_extension_types()?;
+    require!(
+        !ext_types.contains(&ExtensionType::ConfidentialTransferMint),
+        MultiSplitterErrors::InvalidMintSupply
+    );
     let hook_ext = mint_state
         .get_extension::<TransferHook>()
         .map_err(|_| error!(MultiSplitterErrors::InvalidAccountOwner))?;

@@ -119,4 +119,131 @@ mod tests {
         assert_eq!(stats.last_recorded_rps[0], 2);
         assert_eq!(stats.last_recorded_total_received[0], 20);
     }
+
+    #[test]
+    fn burn_reconciliation_distributes_post_burn_revenue_and_preserves_strict_solvency() {
+        // Scenario A: Claim -> Burn -> Post-Burn Revenue -> Re-entry after burn
+        // Genesis: Alice = 50, Bob = 25, Carol = 25 (live_supply = 100)
+        let mut stats = TokenStats {
+            last_recorded_total_received: vec![0],
+            total_withdrawn: vec![0],
+            last_recorded_rps: vec![0],
+        };
+        let mut alice = BalanceInfo { accrual: vec![0], withdrawn: vec![0], rps_at_last_share_change: vec![0] };
+        let mut bob = BalanceInfo { accrual: vec![0], withdrawn: vec![0], rps_at_last_share_change: vec![0] };
+        let mut carol = BalanceInfo { accrual: vec![0], withdrawn: vec![0], rps_at_last_share_change: vec![0] };
+
+        let mut vault: u64 = 100_000_000; // Stream 1: 100M
+
+        // Alice & Bob withdraw Stream 1 (checkpointing BOTH save_rps_at and save_accrual_at!)
+        save_rps_at(0, vault, 0, 100, &mut stats);
+        save_accrual_at(0, 50, &stats, &mut alice);
+        let a1 = alice.accrual[0] - alice.withdrawn[0];
+        assert_eq!(a1, 50_000_000);
+        alice.withdrawn[0] += a1;
+        stats.total_withdrawn[0] += a1;
+        vault -= a1;
+
+        save_rps_at(0, vault, 0, 100, &mut stats);
+        save_accrual_at(0, 25, &stats, &mut bob);
+        let b1 = bob.accrual[0] - bob.withdrawn[0];
+        assert_eq!(b1, 25_000_000);
+        bob.withdrawn[0] += b1;
+        stats.total_withdrawn[0] += b1;
+        vault -= b1;
+
+        // Bob burns all 25 shares -> live_supply drops from 100 to 75 (hook does NOT fire!)
+        let live_supply = 75u64;
+
+        // Alice tries to re-withdraw immediately -> MUST get 0 (cannot steal Carol's remaining 25M!)
+        save_rps_at(0, vault, 0, live_supply, &mut stats);
+        save_accrual_at(0, 50, &stats, &mut alice);
+        assert_eq!(alice.accrual[0] - alice.withdrawn[0], 0);
+
+        // Carol withdraws her exact 25M from Stream 1 (vault hits 0!)
+        save_rps_at(0, vault, 0, live_supply, &mut stats);
+        save_accrual_at(0, 25, &stats, &mut carol);
+        let c1 = carol.accrual[0] - carol.withdrawn[0];
+        assert_eq!(c1, 25_000_000);
+        carol.withdrawn[0] += c1;
+        stats.total_withdrawn[0] += c1;
+        vault -= c1;
+        assert_eq!(vault, 0);
+
+        // Stream 2 (75M) arrives AFTER Bob's burn -> split 50/75 (Alice 50M) and 25/75 (Carol 25M), 0 stuck!
+        vault += 75_000_000;
+        save_rps_at(0, vault, 0, live_supply, &mut stats);
+        save_accrual_at(0, 50, &stats, &mut alice);
+        let a2 = alice.accrual[0] - alice.withdrawn[0];
+        assert_eq!(a2, 50_000_000);
+        alice.withdrawn[0] += a2;
+        stats.total_withdrawn[0] += a2;
+        vault -= a2;
+
+        save_rps_at(0, vault, 0, live_supply, &mut stats);
+        save_accrual_at(0, 25, &stats, &mut carol);
+        let c2 = carol.accrual[0] - carol.withdrawn[0];
+        assert_eq!(c2, 25_000_000);
+        carol.withdrawn[0] += c2;
+        stats.total_withdrawn[0] += c2;
+        vault -= c2;
+        assert_eq!(vault, 0);
+
+        // Re-entry after burn: Alice transfers 25 shares to Bob (who previously withdrew 25M & burned to 0)
+        save_rps_at(0, vault, 0, live_supply, &mut stats);
+        save_accrual_at(0, 50, &stats, &mut alice);
+        save_accrual_at(0, 0, &stats, &mut bob);
+        // Stream 3 (75M) arrives -> Bob (25/75 = 1/3) MUST receive exact 25M (old withdrawn=25M does NOT eat into it!)
+        vault += 75_000_000;
+        save_rps_at(0, vault, 0, live_supply, &mut stats);
+        save_accrual_at(0, 25, &stats, &mut bob);
+        let b3 = bob.accrual[0] - bob.withdrawn[0];
+        assert_eq!(b3, 25_000_000);
+    }
+
+    #[test]
+    fn burn_before_claiming_remains_strictly_solvent_and_distributes_all_future_streams() {
+        // Scenario B: Bob burns 25 of 50 shares AFTER Stream 1 was already checkpointed, WITHOUT claiming first.
+        // Solvency invariant: sum(claims) <= vault MUST hold; future Stream 2 distributes 100% across live_supply=75.
+        let mut stats = TokenStats {
+            last_recorded_total_received: vec![0],
+            total_withdrawn: vec![0],
+            last_recorded_rps: vec![0],
+        };
+        let mut alice = BalanceInfo { accrual: vec![0], withdrawn: vec![0], rps_at_last_share_change: vec![0] };
+        let mut bob = BalanceInfo { accrual: vec![0], withdrawn: vec![0], rps_at_last_share_change: vec![0] };
+
+        let mut vault: u64 = 100_000_000; // Stream 1: 100M (Alice 50, Bob 50)
+        // Alice claims 50M (advancing last_recorded_rps to 1M/share across supply=100)
+        save_rps_at(0, vault, 0, 100, &mut stats);
+        save_accrual_at(0, 50, &stats, &mut alice);
+        let a1 = alice.accrual[0] - alice.withdrawn[0];
+        assert_eq!(a1, 50_000_000);
+        alice.withdrawn[0] += a1;
+        stats.total_withdrawn[0] += a1;
+        vault -= a1;
+
+        // Bob burns 25 shares BEFORE claiming Stream 1 -> live_supply drops 100 -> 75, Bob now holds 25 shares
+        let live_supply = 75u64;
+
+        // Stream 2 (75M) arrives -> split 50/75 (Alice 50M) and 25/75 (Bob 25M)
+        vault += 75_000_000;
+        save_rps_at(0, vault, 0, live_supply, &mut stats);
+        save_accrual_at(0, 50, &stats, &mut alice);
+        let a2 = alice.accrual[0] - alice.withdrawn[0];
+        assert_eq!(a2, 50_000_000);
+        alice.withdrawn[0] += a2;
+        stats.total_withdrawn[0] += a2;
+        vault -= a2;
+
+        // Bob claims with remaining 25 shares: gets 25M (Stream 1 on surviving 25) + 25M (Stream 2) = 50M
+        // Forfeited 25M from his burned pre-claim shares stays safely in vault -> strict solvency (vault == 25M >= 0)!
+        save_rps_at(0, vault, 0, live_supply, &mut stats);
+        save_accrual_at(0, 25, &stats, &mut bob);
+        let b_total = bob.accrual[0] - bob.withdrawn[0];
+        assert_eq!(b_total, 50_000_000);
+        assert!(b_total <= vault);
+        vault -= b_total;
+        assert_eq!(vault, 25_000_000); // Exact forfeited pre-burn unclaimed slice; 0 insolvency, 0 post-burn loss
+    }
 }

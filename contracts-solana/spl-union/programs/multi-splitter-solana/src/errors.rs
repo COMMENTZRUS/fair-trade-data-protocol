@@ -26,6 +26,4 @@ pub enum MultiSplitterErrors {
     InvalidMintSupply,
     #[msg("Token account BalanceInfo is not registered")]
     AccountNotRegistered,
-    #[msg("Cannot register non-zero balance account after revenue distribution has started")]
-    NonZeroBalanceRegistration,
 }

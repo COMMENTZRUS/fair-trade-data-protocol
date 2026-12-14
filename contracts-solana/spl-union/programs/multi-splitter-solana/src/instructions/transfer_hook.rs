@@ -145,7 +145,9 @@ pub fn transfer_hook<'info>(ctx: Context<'_, '_, 'info, 'info, TransferHookCtx<'
     let mut source_balance = Account::<BalanceInfo>::try_from(&ctx.remaining_accounts[2])?;
     let mut dest_balance = Account::<BalanceInfo>::try_from(&ctx.remaining_accounts[3])?;
 
-    // Loop over all split tokens: save_rps then save_accrual for both source and dest
+    // Loop over all split tokens: save_rps (using live mint.supply so burns do not strand future rewards)
+    // then save_accrual for both source and dest
+    let live_supply = ctx.accounts.mint.supply;
     let mut spl_ata_offset: usize = 4; // SPL splitter ATAs start at remaining_accounts[4]
     for i in 0..num_tokens {
         let (balance, initial) = if splitter_info.split_mints[i] == Pubkey::default() {
@@ -165,7 +167,7 @@ pub fn transfer_hook<'info>(ctx: Context<'_, '_, 'info, 'info, TransferHookCtx<'
             (bal, 0u64)
         };
 
-        save_rps_at(i, balance, initial, splitter_info.total_shares, &mut token_stats);
+        save_rps_at(i, balance, initial, live_supply, &mut token_stats);
         save_accrual_at(i, source_old_shares, &token_stats, &mut source_balance);
         save_accrual_at(i, dest_old_shares, &token_stats, &mut dest_balance);
     }

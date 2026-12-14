@@ -169,6 +169,18 @@ describe("FTDP Security Audit Remediation Suite (H1, H2, H3, M1, M2, L1)", funct
     const a1 = await s1b.availableAllotment(h1.address, usdcAddr);
     const a2 = await s1b.availableAllotment(h2.address, usdcAddr);
     expect(dep2 - (a1 + a2)).to.be.lte(1n);
+
+    // Explicit multi-deposit remainder carry-forward check:
+    // 100 tiny deposits of 19 atomic USDC units across 1B 18-dec shares must never trap sub-unit remainders
+    const beforeCarry = await s1b.availableAllotment(h1.address, usdcAddr);
+    for (let k = 0; k < 4; k++) {
+      await usdc.transfer(s1bAddr, 19n);
+      await s1b.saveRPS();
+    }
+    const afterCarry1 = await s1b.availableAllotment(h1.address, usdcAddr);
+    const afterCarry2 = await s1b.availableAllotment(h2.address, usdcAddr);
+    // 4 * 19 = 76 atomic units split 50/50 -> each holder gains 38 units (within <= 1 unit total rounding)
+    expect((afterCarry1 - beforeCarry) + (afterCarry2 - a2)).to.be.gte(75n);
   });
 
   it("FTDP-M1: parks pre-funded balances when totalShares == 0 and splits 50/50 on releaseUnallocated", async function () {

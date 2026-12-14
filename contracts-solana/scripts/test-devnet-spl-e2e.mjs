@@ -191,6 +191,56 @@ async function main() {
     "FTDP-H4 unauthorized initialize rejected"
   );
 
+  // 4b. FTDP-H4: empty or duplicate split_mints rejected on initialize()
+  await expectFail(
+    () => sendTx(connection, [initIx(payer.publicKey, [PublicKey.default, PublicKey.default])], [payer], "duplicate split_mints"),
+    "FTDP-H4 duplicate split_mints rejected"
+  );
+
+  // 4c. FTDP-H4: zero-supply mint (even with revoked mint_authority) MUST be rejected on initialize()
+  const zeroMintKp = Keypair.generate();
+  const [zeroSplitter] = PublicKey.findProgramAddressSync([Buffer.from("splitter"), zeroMintKp.publicKey.toBuffer()], PROGRAM_ID);
+  const [zeroStats] = PublicKey.findProgramAddressSync([zeroSplitter.toBuffer(), Buffer.from("SOL")], PROGRAM_ID);
+  await sendTx(
+    connection,
+    [
+      SystemProgram.createAccount({
+        fromPubkey: payer.publicKey,
+        newAccountPubkey: zeroMintKp.publicKey,
+        space: mintLen,
+        lamports: mintRent,
+        programId: TOKEN_2022_PROGRAM_ID,
+      }),
+      createInitializeTransferHookInstruction(zeroMintKp.publicKey, payer.publicKey, PROGRAM_ID, TOKEN_2022_PROGRAM_ID),
+      createInitializeMintInstruction(zeroMintKp.publicKey, 0, payer.publicKey, null, TOKEN_2022_PROGRAM_ID),
+      createSetAuthorityInstruction(zeroMintKp.publicKey, payer.publicKey, AuthorityType.MintTokens, null, [], TOKEN_2022_PROGRAM_ID),
+    ],
+    [payer, zeroMintKp],
+    "create zero-supply Token-2022 mint with revoked mint_authority"
+  );
+  await expectFail(
+    () =>
+      sendTx(
+        connection,
+        [
+          new TransactionInstruction({
+            programId: PROGRAM_ID,
+            keys: [
+              { pubkey: payer.publicKey, isSigner: true, isWritable: true },
+              { pubkey: zeroMintKp.publicKey, isSigner: false, isWritable: false },
+              { pubkey: zeroSplitter, isSigner: false, isWritable: true },
+              { pubkey: zeroStats, isSigner: false, isWritable: true },
+              { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+            ],
+            data: Buffer.concat([anchorDisc("initialize"), encodeVecPubkey([PublicKey.default])]),
+          }),
+        ],
+        [payer],
+        "init with zero-supply mint"
+      ),
+    "FTDP-H4 zero-supply mint rejected"
+  );
+
   // 5. Authorized TransferHook authority initializes splitter + extra-account-metas
   const initSig = await sendTx(
     connection,
@@ -304,7 +354,12 @@ async function main() {
   );
 
   // 10. Register zero-balance aliceAta -> starts at current RPS (zero backdated claims from Stream 1!)
+  //     AND assert splitter vault does NOT pay user BalanceInfo rent (payer pays rent, vault lamports unchanged!)
+  const vaultBeforeReg = await connection.getBalance(splitterInfo);
   await sendTx(connection, [registerIx(aliceAta)], [payer], "register(aliceAta zero-balance)");
+  const vaultAfterReg = await connection.getBalance(splitterInfo);
+  assert.equal(vaultAfterReg, vaultBeforeReg, "FTDP-H4: splitter vault must NOT pay rent for user BalanceInfo");
+  console.log(`  [OK] FTDP-H4 vault rent invariant verified: splitterInfo stayed ${vaultAfterReg} lamports`);
 
   // 11. FTDP-L3: Approve delegate on payerAta and execute delegated transfer of 30 shares -> aliceAta
   await sendTx(
