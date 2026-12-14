@@ -30,9 +30,9 @@ export const SOLANA_DEVNET_PROGRAMS = {
     solscanUrl: "https://solscan.io/account/22fCzmUfZDyEK8rYvAUsvAwdxgbreooZsnUfYLBU4hfh?cluster=devnet",
   },
   splUnion: {
-    programId: "2EyvVisEXxGqySZ58QdWxhAN6HSME8eBSFhKkSc2z5r9",
-    deployTx: "5SENtw2XcLgi6Uhq8KgmaMMFhrrzthU3TU9TRB1RLRywge7JrZwuMtqViXYF8xVRnXKMkAVqCkELrzvT8Q5z3knk",
-    solscanUrl: "https://solscan.io/account/2EyvVisEXxGqySZ58QdWxhAN6HSME8eBSFhKkSc2z5r9?cluster=devnet",
+    programId: "9xy7QDAj6mb7HNJScUhuFFGiiy5sEkiLXapXsX4bn3ue",
+    deployTx: "2mSmMRgSx8ro9bK2dWYQH97ZpJgknnpc3wjmeBNrwCdD8jAdwbo7csxGxaShPVv9GcmCLFWLoBoAUrtt3vW9dbSJ",
+    solscanUrl: "https://solscan.io/account/9xy7QDAj6mb7HNJScUhuFFGiiy5sEkiLXapXsX4bn3ue?cluster=devnet",
   },
 };
 

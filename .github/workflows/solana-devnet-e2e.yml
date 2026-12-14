@@ -11,7 +11,7 @@ on:
       spl_program_id:
         description: "Solana Devnet SPL Transfer-Hook Union Program ID to test"
         required: false
-        default: "2EyvVisEXxGqySZ58QdWxhAN6HSME8eBSFhKkSc2z5r9"
+        default: "9xy7QDAj6mb7HNJScUhuFFGiiy5sEkiLXapXsX4bn3ue"
         type: string
 
 jobs:
