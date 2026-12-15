@@ -27,6 +27,7 @@ import { useFtdpAuth } from "./components/PrivyAuthProvider";
 import { Navbar } from "./components/Navbar";
 import { Footer } from "./components/Footer";
 import { LandingPage } from "./components/LandingPage";
+import { UseCasesPage } from "./components/UseCasesPage";
 
 function pushHash(hash: string) {
   if (typeof window === "undefined") return;
@@ -154,12 +155,22 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  function openUseCases() {
+    setView("use-cases");
+    setLearnMenuOpen(false);
+    setMobileMenuOpen(false);
+    pushHash("use-cases");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   // Bidirectional URL hash + browser Back/Forward synchronization
   useEffect(() => {
     const syncHash = () => {
       const h = (window.location.hash || "").replace(/^#/, "").toLowerCase();
       if (!h || h === "home") {
         setView("home");
+      } else if (h === "use-cases" || h === "usecases") {
+        setView("use-cases");
       } else if (h === "onboard" || h === "get-started") {
         setView("onboard");
       } else if (h === "dashboard") {
@@ -170,7 +181,7 @@ export default function App() {
       } else if (h === "roadmap") {
         setLearnTopic("roadmap");
         setView("learn");
-      } else if (h === "developers" || h === "api") {
+      } else if (h === "developers" || h === "api" || h === "docs") {
         setView("developers");
       } else if (
         h === "how-it-works" ||
@@ -826,7 +837,9 @@ export default function App() {
         solanaWallet={solanaWallet}
         evmWallet={evmWallet}
         hasBearerJwt={Boolean(authJwt)}
+        nodeOnline={nodeOnline}
         onGoHome={goHome}
+        onOpenUseCases={openUseCases}
         onOpenLearn={openLearn}
         onOpenOnboard={openOnboard}
         onOpenDashboard={() => openDashboard()}
@@ -839,11 +852,23 @@ export default function App() {
         <LandingPage
           isSignedIn={isSignedIn}
           privyEnabled={privyAuth.privyEnabled}
+          nodeOnline={nodeOnline}
+          defradbConnected={defradbConnected}
           onSignIn={handlePrimarySignIn}
           onOpenDashboard={() => openDashboard()}
           onOpenOnboard={openOnboard}
+          onOpenUseCases={openUseCases}
           onOpenLearn={openLearn}
           onOpenDevelopers={openDevelopers}
+          copyText={copyText}
+        />
+      )}
+
+      {view === "use-cases" && (
+        <UseCasesPage
+          onOpenOnboard={openOnboard}
+          onOpenDevelopers={openDevelopers}
+          onOpenDashboard={() => openDashboard()}
         />
       )}
 
@@ -952,7 +977,9 @@ export default function App() {
       <Footer
         githubUrl={GITHUB_URL}
         onGoHome={goHome}
+        onOpenUseCases={openUseCases}
         onOpenOnboard={openOnboard}
+        onOpenDashboard={() => openDashboard()}
         onOpenLearn={openLearn}
         onOpenDevelopers={openDevelopers}
         onOpenLegal={openLegal}

@@ -3,7 +3,10 @@ import { cleanBaseUrl } from "../lib/api";
 import {
   computeFlagMask,
   DEVNET_E2E_PAYOUT_TX_URL,
+  ETH_MAINNET_USDC_ADDRESS,
+  SOLANA_DEVNET_PROGRAMS,
   SOLANA_MAINNET_PROGRAMS,
+  SOLANA_MAINNET_USDC_MINT,
   STANDARD_CONSENT_FLAGS,
 } from "../lib/constants";
 import { truncateAddress } from "../lib/format";
@@ -46,6 +49,52 @@ interface DeveloperHubProps {
   githubUrl: string;
 }
 
+type DocSectionId =
+  | "quickstart"
+  | "architecture"
+  | "sdk"
+  | "api"
+  | "privacy-spec"
+  | "solana-contracts"
+  | "evm-contracts"
+  | "self-host"
+  | "sandbox";
+
+const DOC_NAV_GROUPS: Array<{
+  group: string;
+  items: Array<{ id: DocSectionId; label: string; badge?: string; keywords: string }>;
+}> = [
+  {
+    group: "Getting Started",
+    items: [
+      { id: "quickstart", label: "Quickstart (5-Min Setup)", badge: "Start", keywords: "html shopify wordpress react nextjs dns txt snippet" },
+      { id: "architecture", label: "Protocol Architecture", keywords: "defradb crdt flow layers ports lensvm schema" },
+    ],
+  },
+  {
+    group: "SDK & APIs",
+    items: [
+      { id: "sdk", label: "TypeScript SDK (@ftdp/sdk)", badge: "Dual ESM/CJS", keywords: "solana pda anchor web3 evm client isClaimableSolanaWallet" },
+      { id: "api", label: "REST API Reference", badge: "22 Routes", keywords: "http endpoints curl health records deployments csv analytics jwt" },
+      { id: "privacy-spec", label: "Privacy Firewall & Consent", keywords: "pii vault aes-256-gcm merkle bitmask gdpr ccpa csv hashed" },
+    ],
+  },
+  {
+    group: "Smart Contracts",
+    items: [
+      { id: "solana-contracts", label: "Solana Mainnet Programs", badge: "Live", keywords: "admin-union spl-union anchor 0.30.1 0.32.1 token-2022 usdc" },
+      { id: "evm-contracts", label: "EVM MultiSplitter & AutoPull", keywords: "solidity 1e27 releaseUnallocated cascading tier-1 tier-2" },
+    ],
+  },
+  {
+    group: "Operations & Tools",
+    items: [
+      { id: "self-host", label: "Self-Hosting & Docker", keywords: "docker compose railway defradb env mainnet pda fail-fast" },
+      { id: "sandbox", label: "Live Interactive Sandbox", badge: "Try Live", keywords: "test ingest dns verify snippet metering" },
+    ],
+  },
+];
+
 const API_ENDPOINTS = [
   { group: "Health & SDK", method: "GET", path: "/health", desc: "Node health, storageDriver ('defradb' | 'local'), settlementRails, and live defradbConnected status" },
   { group: "Health & SDK", method: "GET", path: "/sdk/ftdp-snippet.js", desc: "Hosted zero-dependency auto-capture <head> browser snippet (v1.1.0)" },
@@ -53,29 +102,63 @@ const API_ENDPOINTS = [
   { group: "Auth", method: "POST", path: "/api/v1/auth/solana/nonce", desc: "Issue one-time 5-minute sign-in challenge for Phantom / Solflare Ed25519 login" },
   { group: "Auth", method: "POST", path: "/api/v1/auth/solana/verify", desc: "Verify Solana Ed25519 signature and issue 24h Bearer JWT" },
   { group: "Auth", method: "POST", path: "/market_public/accounts/nonce & /verify", desc: "EIP-191 Ethereum wallet sign-in nonce + signature verification -> 24h Bearer JWT" },
-  { group: "Deployments", method: "GET / POST", path: "/api/v1/deployments", desc: "List deployments (supports ?owners=...) or register a new website deployment" },
-  { group: "Deployments", method: "GET / PUT / DELETE", path: "/api/v1/deployments/:id", desc: "Read, update USDC payout rail/wallet/name, or delete a deployment (owner Bearer JWT)" },
-  { group: "Deployments", method: "GET / PUT", path: "/api/v1/deployments/:id/flags", desc: "Read or update deployment opt-in consent flag definitions" },
+  { group: "Deployments", method: "GET", path: "/api/v1/deployments", desc: "List deployments (supports ?owners=... filter for authenticated multi-website portfolios)" },
+  { group: "Deployments", method: "POST", path: "/api/v1/deployments", desc: "Register a new website deployment and enroll into a target Data Union" },
+  { group: "Deployments", method: "PUT", path: "/api/v1/deployments/:id", desc: "Update site name, USDC payout rail (solana-usdc | ethereum-usdc), or payout wallet" },
+  { group: "Deployments", method: "DELETE", path: "/api/v1/deployments/:id", desc: "Delete a deployment and unenroll it from Data Unions (owner Bearer JWT)" },
+  { group: "Deployments", method: "PUT", path: "/api/v1/deployments/:id/flags", desc: "Read or update deployment opt-in consent flag definitions" },
   { group: "Analytics", method: "GET", path: "/api/v1/deployments/:id/analytics", desc: "Real-time zero-PII event velocity, topic cohorts, Merkle root, and USDC estimates" },
   { group: "Analytics", method: "GET", path: "/api/v1/deployments/:id/export/csv", desc: "Download behavioral CSV dataset with deterministic SHA-256 hashed PII (zero raw PII)" },
   { group: "Domain Lock", method: "POST", path: "/api/v1/deployments/:id/domains", desc: "Generate _ftdp-verify.<domain> DNS TXT ownership challenge" },
   { group: "Domain Lock", method: "POST", path: "/api/v1/deployments/:id/domains/verify", desc: "Verify DNS TXT (_ftdp-verify or apex) and enforce browser Origin lock" },
   { group: "Ingestion", method: "POST", path: "/v1/records", desc: "Ingest consent-segregated record into defradb.rs (anon + AES-256-GCM PII vault)" },
   { group: "Consent", method: "GET", path: "/api/v1/deployments/:id/merkle/root", desc: "Fetch latest opt-in consent Merkle root and leaf count" },
-  { group: "Consent", method: "GET", path: "/api/v1/deployments/:id/merkle/proof/:uidHash", desc: "Fetch verifiable Merkle inclusion proof for a user's consent bitmask" },
+  { group: "Consent", method: "GET", path: "/api/v1/deployments/:id/merkle/proof/:uidHash", desc: "Fetch verifiable double-hashed Merkle inclusion proof for a user's consent bitmask" },
   { group: "Access Gate", method: "POST", path: "/api/v1/deployments/:id/records/read", desc: "Serve strictly anonymized records after verifying consent flags & access grant" },
-  { group: "Comment v1", method: "GET", path: "/api/v1/comments/thread?targetUri=...", desc: "Read threaded discussions, average ratings, and aggregate vote score (ingested via /v1/records)" },
+  { group: "Comment v1", method: "GET", path: "/api/v1/comments/thread?targetUri=...", desc: "Read threaded discussions, average ratings, and aggregate vote score" },
   { group: "Comment v1", method: "GET", path: "/api/v1/comments/karma/:uidHash", desc: "Query portable cross-app user karma across all participating deployments" },
-  { group: "Data Unions", method: "GET / POST", path: "/api/v1/unions", desc: "List or register Solana / dual-chain MultiSplitter Data Unions" },
-  { group: "Data Unions", method: "POST", path: "/api/v1/unions/:id/deployments", desc: "Enroll a verified website deployment into a target Data Union for metering" },
   { group: "Data Unions", method: "POST", path: "/api/v1/unions/:id/meter", desc: "Compute deterministic publisher share weights (Solana modify_shares & EVM EIP-712)" },
-  { group: "Compute-to-Data", method: "POST", path: "/v1/compute/jobs", desc: "Run privacy-preserving aggregate analytics over opted-in anon records without exporting raw rows" },
 ];
 
-type DevTab = "onboarding" | "api" | "architecture";
+function methodClass(method: string): string {
+  const m = method.toUpperCase();
+  if (m.startsWith("GET")) return "v2-method get";
+  if (m.startsWith("POST")) return "v2-method post";
+  if (m.startsWith("PUT")) return "v2-method put";
+  return "v2-method del";
+}
+
+function CodeBlock({
+  title,
+  code,
+  onCopy,
+}: {
+  title: string;
+  code: string;
+  onCopy: (label: string, text: string) => void;
+}) {
+  return (
+    <div className="v2-code-card">
+      <div className="v2-code-header">
+        <span>{title}</span>
+        <button type="button" className="v2-copy-btn" onClick={() => onCopy(title, code)}>
+          Copy
+        </button>
+      </div>
+      <pre className="v2-code-pre">{code}</pre>
+    </div>
+  );
+}
 
 export function DeveloperHub(props: DeveloperHubProps) {
-  const [devTab, setDevTab] = useState<DevTab>("onboarding");
+  const [section, setSection] = useState<DocSectionId>("quickstart");
+  const [sidebarQuery, setSidebarQuery] = useState("");
+  const [quickstartPlatform, setQuickstartPlatform] = useState<"html" | "shopify" | "wordpress" | "nextjs">("html");
+  const [apiFilter, setApiFilter] = useState("ALL");
+  const [healthProbe, setHealthProbe] = useState<string | null>(null);
+  const [probing, setProbing] = useState(false);
+
+  // Live Sandbox states
   const [newSiteName, setNewSiteName] = useState("");
   const [newOrgName, setNewOrgName] = useState("");
   const [targetUnionId, setTargetUnionId] = useState(
@@ -83,7 +166,6 @@ export function DeveloperHub(props: DeveloperHubProps) {
   );
   const [creatingDep, setCreatingDep] = useState(false);
 
-  // Guard against empty/stale selectedDepId or targetUnionId
   useEffect(() => {
     if (
       props.deployments.length > 0 &&
@@ -102,19 +184,6 @@ export function DeveloperHub(props: DeveloperHubProps) {
   const effectiveDepId = props.selectedDepId || props.deployments[0]?.id || "";
   const activeDeployment = props.deployments.find((d) => d.id === effectiveDepId) || null;
   const hasDeployment = Boolean(effectiveDepId);
-
-  async function handleCreateDep(e: React.FormEvent) {
-    e.preventDefault();
-    setCreatingDep(true);
-    try {
-      await props.onCreateDeployment(newSiteName, newOrgName, targetUnionId);
-      setNewSiteName("");
-      setNewOrgName("");
-    } finally {
-      setCreatingDep(false);
-    }
-  }
-
   const activeFlagMask = useMemo(() => computeFlagMask(props.flagBits), [props.flagBits]);
   const cleanNodeUrl = cleanBaseUrl(props.nodeUrl);
 
@@ -129,21 +198,160 @@ export function DeveloperHub(props: DeveloperHubProps) {
     includeAllowedCookies: true,
   });
 
-  const curlQuickstart = `# 1. Verify live node + Source Network defradb.rs connection
+  async function handleCreateDep(e: React.FormEvent) {
+    e.preventDefault();
+    setCreatingDep(true);
+    try {
+      await props.onCreateDeployment(newSiteName, newOrgName, targetUnionId);
+      setNewSiteName("");
+      setNewOrgName("");
+    } finally {
+      setCreatingDep(false);
+    }
+  }
+
+  async function pingHealth() {
+    setProbing(true);
+    try {
+      const res = await fetch(`${cleanNodeUrl}/health`);
+      const json = await res.json();
+      setHealthProbe(JSON.stringify(json, null, 2));
+    } catch (err) {
+      setHealthProbe(`// Error reaching ${cleanNodeUrl}/health\n// ${String(err)}`);
+    } finally {
+      setProbing(false);
+    }
+  }
+
+  const filteredGroups = useMemo(() => {
+    const q = sidebarQuery.trim().toLowerCase();
+    if (!q) return DOC_NAV_GROUPS;
+    return DOC_NAV_GROUPS.map((g) => ({
+      ...g,
+      items: g.items.filter(
+        (i) =>
+          i.label.toLowerCase().includes(q) ||
+          i.keywords.toLowerCase().includes(q) ||
+          g.group.toLowerCase().includes(q)
+      ),
+    })).filter((g) => g.items.length > 0);
+  }, [sidebarQuery]);
+
+  const apiGroups = useMemo(() => {
+    const set = new Set<string>(["ALL"]);
+    for (const ep of API_ENDPOINTS) set.add(ep.group);
+    return Array.from(set);
+  }, []);
+
+  const visibleEndpoints =
+    apiFilter === "ALL" ? API_ENDPOINTS : API_ENDPOINTS.filter((ep) => ep.group === apiFilter);
+
+  const quickstartSnippets: Record<"html" | "shopify" | "wordpress" | "nextjs", { title: string; code: string }> = {
+    html: {
+      title: "index.html (<head> tag)",
+      code: snippetCode,
+    },
+    shopify: {
+      title: "Shopify · Online Store → Themes → Edit code → layout/theme.liquid",
+      code: `<!-- Paste right before </head> in layout/theme.liquid -->
+${snippetCode}`,
+    },
+    wordpress: {
+      title: "WordPress · WPCode / functions.php (wp_head hook)",
+      code: `add_action('wp_head', function() {
+  echo '<script src="${cleanNodeUrl}/sdk/ftdp-snippet.js"
+    data-deployment="${effectiveDepId || "YOUR_DEPLOYMENT_ID"}"
+    data-namespace="your-site.com"
+    data-consent-flags="${activeFlagMask}"
+    data-payout-rail="solana-usdc"
+    async></script>';
+});`,
+    },
+    nextjs: {
+      title: "Next.js App Router · app/layout.tsx",
+      code: `import Script from "next/script";
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body>
+        <Script
+          src="${cleanNodeUrl}/sdk/ftdp-snippet.js"
+          strategy="afterInteractive"
+          data-deployment="${effectiveDepId || "YOUR_DEPLOYMENT_ID"}"
+          data-namespace="your-site.com"
+          data-consent-flags="${activeFlagMask}"
+          data-payout-rail="solana-usdc"
+        />
+        {children}
+      </body>
+    </html>
+  );
+}`,
+    },
+  };
+
+  const sdkInstallCode = `# Install the dual ESM + CJS TypeScript SDK directly from GitHub or npm
+npm install @ftdp/sdk @ftdp/contracts
+
+# Or clone the full public monorepo with standalone Solana & EVM splitters
+git clone --recursive ${props.githubUrl}.git`;
+
+  const sdkFullExample = `import {
+  FtdpClient,
+  SolanaDataUnionClient,
+  FtdpEvmClient,
+  isClaimableSolanaWallet,
+  STANDARD_CONSENT_FLAGS,
+} from "@ftdp/sdk";
+
+// 1. Stream consented behavioral events (PII auto-isolated in FtdpPiiVault)
+const ftdp = new FtdpClient({ baseUrl: "${cleanNodeUrl}" });
+await ftdp.trackEvent({
+  deploymentId: "${effectiveDepId || "YOUR_DEPLOYMENT_ID"}",
+  namespace: "your-site.com",
+  userId: "visitor-session-42",
+  flags: STANDARD_CONSENT_FLAGS.ANALYTICS | STANDARD_CONSENT_FLAGS.AD_PERSONALIZATION,
+  contributorSolanaWallet: "PublisherSolanaPubkey...",
+  anon: { event: "product_category_view", category: "running-gear" },
+  pii: { email: "buyer@example.com" }, // Encrypted local-only AES-256-GCM
+});
+
+// 2. Validate payout wallet (rejects executable Solana program IDs)
+if (!isClaimableSolanaWallet(publisherWallet)) {
+  throw new Error("Executable program ID cannot receive USDC payouts");
+}
+
+// 3. Derive Solana Mainnet-Beta PDAs & Anchor TransactionInstructions (pure JS!)
+const solUnion = new SolanaDataUnionClient({
+  cluster: "mainnet-beta",
+  programId: "${SOLANA_MAINNET_PROGRAMS.adminUnion.programId}",
+  splitterPda: "YOUR_INITIALIZED_SPLITTER_PDA",
+  variant: "admin",
+});
+
+const [shareholderPda, bump] = solUnion.deriveShareholderPda(publisherWallet);
+const updateIx = solUnion.buildAdminModifySharesIx({
+  admin: adminPubkey,
+  shareholder: publisherWallet,
+  newShares: 500n,
+});`;
+
+  const curlQuickstart = `# 1. Check live FTDP Node + Source Network defradb.rs status
 curl -s ${cleanNodeUrl}/health
 
-# 2. Generate a DNS TXT ownership challenge for your domain
+# 2. Generate a DNS TXT ownership challenge for your website
 curl -s -X POST ${cleanNodeUrl}/api/v1/deployments/${effectiveDepId || "YOUR_DEPLOYMENT_ID"}/domains \\
   -H "Content-Type: application/json" \\
   -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
   -d '{"domain":"your-site.com"}'
 
-# 3. Ingest a consent-segregated record (anon -> FtdpAnonRecord, pii -> encrypted FtdpPiiVault)
+# 3. Ingest a consent-segregated behavioral event (0 raw PII leaves the local vault)
 curl -s -X POST ${cleanNodeUrl}/v1/records \\
   -H "Content-Type: application/json" \\
   -d '{
     "meta": {
-      "recordId": "demo-001",
+      "recordId": "evt-001",
       "deploymentId": "${effectiveDepId || "YOUR_DEPLOYMENT_ID"}",
       "uidHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
       "schemaVersion": "1.0.0",
@@ -152,521 +360,829 @@ curl -s -X POST ${cleanNodeUrl}/v1/records \\
     },
     "flags": "${activeFlagMask}",
     "anon": { "event": "article_read", "topic": "${props.eventTopic}" },
-    "pii": { "email": "alice@example.com" }
-  }'`;
+    "pii": { "hint": "aes-256-gcm-local-only" }
+  }'
 
-  const sdkQuickstart = `import { FtdpClient, SolanaDataUnionClient, STANDARD_CONSENT_FLAGS } from "@ftdp/sdk";
-
-// 1. Stream consented events to ftdp-node + Source Network defradb.rs
-const ftdp = new FtdpClient({ baseUrl: "${cleanNodeUrl}" });
-await ftdp.trackEvent({
-  deploymentId: "${effectiveDepId || "YOUR_DEPLOYMENT_ID"}",
-  namespace: "your-site.com",
-  userId: "user-42",
-  flags: STANDARD_CONSENT_FLAGS.ANALYTICS | STANDARD_CONSENT_FLAGS.NEWS_DATA_UNION,
-  contributorSolanaWallet: "YourContributorSolanaPubkey...",
-  anon: { event: "product_category_view", category: "ecommerce-intent" },
-  pii: { email: "alice@example.com" } // AES-256-GCM encrypted into FtdpPiiVault
-});
-
-// 2. Build Solana Mainnet-Beta MultiSplitter instructions (checked u128 fixed-point RPS)
-const solUnion = new SolanaDataUnionClient({
-  cluster: "mainnet-beta",
-  programId: "${SOLANA_MAINNET_PROGRAMS.adminUnion.programId}",
-  splitterPda: "YOUR_INITIALIZED_SPLITTER_PDA",
-  variant: "admin"
-});
-const plans = solUnion.buildAdminShareUpdates("YOUR_ADMIN_PUBKEY", [
-  { shareholder: "ContributorSolanaPubkey...", shares: "500" }
-]);`;
-
-  const adminIdShort = truncateAddress(SOLANA_MAINNET_PROGRAMS.adminUnion.programId, 20, 6);
-  const splIdShort = truncateAddress(SOLANA_MAINNET_PROGRAMS.splUnion.programId, 20, 6);
-
-  const asciiArchitecture = `┌──────────────────────────────────────────────────────────────────────────────────┐
-│  1. CLIENT WEBSITE / APP (DNS TXT verified domain + <head> ftdp-snippet.js)      │
-│     • Hard-drops password, CVV, card, SSN, file inputs & auth/session/JWT cookies│
-│     • Auto-routes email/name/phone/address -> pii; behavioral telemetry -> anon  │
-└────────────────────────────────────────┬─────────────────────────────────────────┘
-                                         │ HTTPS POST /v1/records (Origin locked)
-                                         ▼
-┌──────────────────────────────────────────────────────────────────────────────────┐
-│  2. FTDP REFERENCE NODE (node/ • Port 4000 • Live on Railway)                    │
-│     • Validates schema + verifies Origin against DNS TXT verified domains        │
-│     • Encrypts pii per-Deployment (HKDF + AES-256-GCM + AAD)                     │
-│     • Maintains Consent Merkle Tree + GrantExpirationReaper + Metering Workers   │
-└───────────────┬─────────────────────────────────────────┬────────────────────────┘
-                │ GraphQL /api/v0 (private internal net)  │ Solana Anchor RPC
-                ▼                                         ▼
-┌─────────────────────────────────────────┐ ┌──────────────────────────────────────┐
-│ 3. SOURCE NETWORK defradb.rs v0.20.0    │ │ 4. SOLANA MAINNET DATA UNIONS (u128) │
-│    (Apache-2.0 / MIT • Regolith + P2P)  │ │  • Admin Union (Anchor 0.30.1):      │
-│  • FtdpAnonRecord (P2P Merkle-CRDT)     │ │    ${adminIdShort.padEnd(32)}  │
-│  • FtdpPiiVault (LOCAL ONLY — no P2P)   │ │  • SPL Transfer-Hook (Anchor 0.32.1):│
-│  • CommentRecord / Rating / Vote        │ │    ${splIdShort.padEnd(32)}  │
-│  • LensVM WASM schema evolution (20 KB) │ │  • O(1) claim cost, 0% retro dilution│
-└─────────────────────────────────────────┘ └──────────────────────────────────────┘`;
+# 4. Export Hashed-PII CSV behavioral dataset
+curl -s -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
+  "${cleanNodeUrl}/api/v1/deployments/${effectiveDepId || "YOUR_DEPLOYMENT_ID"}/export/csv"`;
 
   return (
-    <main className="ftd-section ftd-section-light ftd-portal-panel">
-      <div className="ftd-container">
-        {/* Header + Live Infrastructure Status Strip */}
-        <div className="ftd-row ftd-between" style={{ marginBottom: "1.2em" }}>
-          <div>
-            <div className="ftd-row" style={{ marginBottom: "0.45em" }}>
-              <span className={`ftd-badge ${props.nodeOnline ? "live" : ""}`}>
-                {props.nodeOnline ? "● ftdp-node Live" : "○ Node Offline"}
-              </span>
-              <span className={`ftd-badge ${props.defradbConnected ? "live" : ""}`}>
-                {props.defradbConnected ? "● Source defradb.rs v0.20.0 Connected" : "○ Local Store"}
-              </span>
-              <span className="ftd-badge solana">● Solana Mainnet-Beta Live (2 Programs)</span>
+    <div className="v2-docs-shell">
+      {/* Dark Web3 Docs Top Banner */}
+      <section className="v2-docs-banner">
+        <div className="v2-container">
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
+            <div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+                <span className="v2-pill dark-live">
+                  {props.nodeOnline ? "● ftdp-node Live" : "○ Node Offline"}
+                </span>
+                <span className="v2-pill dark-live">
+                  {props.defradbConnected ? "● Source defradb.rs v0.20.0" : "○ Local Driver"}
+                </span>
+                <span className="v2-pill" style={{ background: "rgba(228, 156, 48, 0.16)", color: "#fde68a", borderColor: "rgba(228, 156, 48, 0.35)" }}>
+                  Solana Mainnet-Beta · 100% USDC
+                </span>
+              </div>
+              <h1 className="v2-hero-title" style={{ fontSize: "clamp(1.75rem, 3vw, 2.4rem)", marginBottom: 6 }}>
+                Developer Documentation &amp; Protocol Reference
+              </h1>
+              <p style={{ color: "rgba(230, 242, 249, 0.82)", marginBottom: 0, maxWidth: 720, fontSize: "0.96rem" }}>
+                Everything you need to embed the privacy firewall snippet, integrate <code>@ftdp/sdk</code>,
+                audit Solana &amp; EVM MultiSplitters, or self-host a sovereign FTDP node.
+              </p>
             </div>
-            <h1 className="ftd-section-title" style={{ marginBottom: "0.2em" }}>
-              Developer Documentation &amp; Live Sandbox
-            </h1>
-            <p style={{ marginBottom: 0 }}>
-              Open HTTP API, embeddable <code>&lt;head&gt;</code> auto-capture snippet, Source
-              Network <code>defradb.rs</code> schemas, and standalone Solana Anchor Data Unions.
-            </p>
-          </div>
-          <div className="ftd-row">
-            <a className="ftd-btn ftd-btn-outline ftd-btn-sm" href={props.githubUrl} target="_blank" rel="noreferrer">
-              GitHub Monorepo (MIT)
-            </a>
-            <a
-              className="ftd-btn ftd-btn-outline ftd-btn-sm"
-              href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Solscan Mainnet
-            </a>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <button type="button" className="v2-btn v2-btn-gold v2-btn-sm" onClick={() => setSection("sandbox")}>
+                Open Live Sandbox →
+              </button>
+              <a className="v2-btn v2-btn-glass v2-btn-sm" href={props.githubUrl} target="_blank" rel="noreferrer">
+                GitHub Monorepo ↗
+              </a>
+              <a
+                className="v2-btn v2-btn-glass v2-btn-sm"
+                href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Solscan Mainnet ↗
+              </a>
+            </div>
           </div>
         </div>
+      </section>
 
-        {/* Sub-Tabs */}
-        <div className="ftd-row" style={{ marginBottom: "1.5em", borderBottom: "1px solid var(--ftd-border-light)", paddingBottom: "0.9em" }}>
-          <button
-            type="button"
-            className={`ftd-btn ftd-btn-sm ${devTab === "onboarding" ? "ftd-btn-primary" : "ftd-btn-outline"}`}
-            onClick={() => setDevTab("onboarding")}
-          >
-            1. Website Onboarding &amp; Live Sandbox
-          </button>
-          <button
-            type="button"
-            className={`ftd-btn ftd-btn-sm ${devTab === "api" ? "ftd-btn-primary" : "ftd-btn-outline"}`}
-            onClick={() => setDevTab("api")}
-          >
-            2. HTTP API Reference &amp; curl
-          </button>
-          <button
-            type="button"
-            className={`ftd-btn ftd-btn-sm ${devTab === "architecture" ? "ftd-btn-primary" : "ftd-btn-outline"}`}
-            onClick={() => setDevTab("architecture")}
-          >
-            3. Architecture, @ftdp/sdk &amp; Self-Hosting
-          </button>
-        </div>
+      {/* 2-Column Docs Shell */}
+      <div className="v2-container">
+        <div className="v2-docs-layout">
+          {/* Sticky Searchable Sidebar */}
+          <aside className="v2-docs-sidebar" aria-label="Documentation sections">
+            <input
+              type="search"
+              className="v2-docs-search"
+              placeholder="Filter docs (e.g. SDK, Solana, CSV)..."
+              value={sidebarQuery}
+              onChange={(e) => setSidebarQuery(e.target.value)}
+            />
 
-        {/* ==================== SUB-TAB 1: ONBOARDING & LIVE SANDBOX ==================== */}
-        {devTab === "onboarding" && (
-          <>
-            <div className="ftd-grid-2">
-              <div className="ftd-card-box">
-                <span className="ftd-badge live" style={{ marginBottom: "0.45em" }}>100% Permissionless Self-Service</span>
-                <h3 style={{ marginBottom: "0.35em" }}>Step 1 &amp; 2: Create Deployment &amp; Verify Domain (DNS TXT)</h3>
-                <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)" }}>
-                  Spin up your own isolated deployment ID below and verify your domain with one DNS
-                  TXT record. Once verified, your HTTPS domain is{" "}
-                  <strong>automatically allowed by CORS</strong> while spoofed origins are rejected
-                  with <code>403</code>.
-                </p>
-
-                <div className="ftd-sub-box" style={{ marginBottom: "1em" }}>
-                  <div style={{ fontSize: "0.78rem", color: "var(--ftd-text-light-muted)", marginBottom: "0.35em" }}>
-                    Active Website Deployment (or Create &amp; Enroll Yours Below)
-                  </div>
-                  {props.deployments.length > 0 ? (
-                    <select
-                      className="ftd-input"
-                      value={effectiveDepId}
-                      onChange={(e) => props.setSelectedDepId(e.target.value)}
-                      style={{ width: "100%", marginBottom: "0.65em" }}
-                    >
-                      {props.deployments.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.name} ({truncateAddress(d.id, 10, 0)})
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <div style={{ fontSize: "0.84rem", color: "var(--ftd-text-light-muted)", marginBottom: "0.65em" }}>
-                      No deployments available yet. Create one below to unlock domain verification and testing.
-                    </div>
-                  )}
-                  <form onSubmit={handleCreateDep}>
-                    <div className="ftd-row" style={{ marginBottom: "0.5em" }}>
-                      <input
-                        className="ftd-input"
-                        value={newSiteName}
-                        onChange={(e) => setNewSiteName(e.target.value)}
-                        placeholder="Your Website / Publisher Name (e.g. ApexSportsNews.com)"
-                        style={{ flex: 2, minWidth: 180 }}
-                      />
-                      <input
-                        className="ftd-input"
-                        value={newOrgName}
-                        onChange={(e) => setNewOrgName(e.target.value)}
-                        placeholder="Org slug (optional)"
-                        style={{ flex: 1, minWidth: 110 }}
-                      />
-                    </div>
-                    <div className="ftd-row">
-                      <select
-                        className="ftd-input"
-                        value={targetUnionId}
-                        onChange={(e) => setTargetUnionId(e.target.value)}
-                        style={{ flex: 1, minWidth: 200 }}
-                        aria-label="Target Data Union to stream into"
-                      >
-                        {props.unions.map((u) => (
-                          <option key={u.id} value={u.id}>
-                            Stream into: {u.name}
-                          </option>
-                        ))}
-                      </select>
-                      <button type="submit" disabled={creatingDep} className="ftd-btn ftd-btn-primary ftd-btn-sm">
-                        {creatingDep ? "Creating..." : "+ Create & Enroll Site"}
-                      </button>
-                    </div>
-                  </form>
-                </div>
-
-                <div className="ftd-sub-box" style={{ marginBottom: "1em" }}>
-                  <div style={{ fontSize: "0.78rem", color: "var(--ftd-text-light-muted)" }}>Active FTDP Node Endpoint</div>
-                  <div className="ftd-row" style={{ marginTop: "0.4em" }}>
-                    <input
-                      className="ftd-input"
-                      value={props.nodeUrl}
-                      onChange={(e) => props.setNodeUrl(e.target.value)}
-                      style={{ flex: 1, minWidth: 200 }}
-                    />
-                    <button type="button" className="ftd-btn ftd-btn-outline ftd-btn-sm" onClick={props.refreshFromNode}>
-                      Reconnect
-                    </button>
-                  </div>
-                </div>
-
-                <form onSubmit={props.registerDomainChallenge} className="ftd-row" style={{ marginBottom: "1em" }}>
-                  <input
-                    className="ftd-input"
-                    value={props.domainInput}
-                    onChange={(e) => props.setDomainInput(e.target.value)}
-                    placeholder="example.com"
-                    disabled={!hasDeployment}
-                    style={{ flex: 1, minWidth: 180 }}
-                  />
-                  <button type="submit" disabled={!hasDeployment} className="ftd-btn ftd-btn-primary ftd-btn-sm">
-                    Generate DNS TXT
+            {filteredGroups.map((group) => (
+              <div key={group.group}>
+                <div className="v2-docs-group-label">{group.group}</div>
+                {group.items.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`v2-docs-nav-btn ${section === item.id ? "active" : ""}`}
+                    onClick={() => setSection(item.id)}
+                  >
+                    <span>{item.label}</span>
+                    {item.badge && (
+                      <span className="v2-pill" style={{ fontSize: "0.6rem", padding: "2px 6px" }}>
+                        {item.badge}
+                      </span>
+                    )}
                   </button>
-                </form>
-
-                {props.domains.length > 0 && (
-                  <div className="ftd-row" style={{ marginBottom: "0.9em" }}>
-                    {props.domains.map((d) => (
-                      <button
-                        key={d.domain}
-                        type="button"
-                        className={`ftd-btn ftd-btn-sm ${
-                          props.activeDomain?.domain === d.domain ? "ftd-btn-primary" : "ftd-btn-outline"
-                        }`}
-                        onClick={() => props.setActiveDomain(d)}
-                      >
-                        {d.domain} {d.verified ? "✓" : "•"}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {props.activeDomain && (
-                  <div className="ftd-sub-box">
-                    <div style={{ fontSize: "0.78rem", color: "var(--ftd-text-light-muted)" }}>
-                      TXT Host (or apex {props.activeDomain.domain})
-                    </div>
-                    <div className="mono" style={{ fontSize: "0.84rem", color: "var(--ftd-heading-light)", marginBottom: "0.5em" }}>
-                      {props.activeDomain.txtHost}
-                    </div>
-                    <div style={{ fontSize: "0.78rem", color: "var(--ftd-text-light-muted)" }}>TXT Value</div>
-                    <div className="mono" style={{ fontSize: "0.82rem", wordBreak: "break-all", marginBottom: "0.75em" }}>
-                      {props.activeDomain.txtValue}
-                    </div>
-                    <div className="ftd-row">
-                      <button
-                        type="button"
-                        className="ftd-btn ftd-btn-outline ftd-btn-sm"
-                        onClick={() => props.copyText("DNS TXT value", props.activeDomain!.txtValue)}
-                      >
-                        Copy TXT Value
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!hasDeployment}
-                        className="ftd-btn ftd-btn-primary ftd-btn-sm"
-                        onClick={() => props.verifyDomainChallenge(props.activeDomain!.domain)}
-                      >
-                        {props.activeDomain.verified ? "Verified ✓ (Re-Check)" : "Verify DNS TXT"}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="ftd-card-box">
-                <h3 style={{ marginBottom: "0.35em" }}>Live Ingestion Tester (<code>POST /v1/records</code>)</h3>
-                <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)" }}>
-                  Toggle consent flags and write a real record into{" "}
-                  <strong>{activeDeployment?.name || "your selected deployment"}</strong> on live{" "}
-                  <code>ftdp-node</code> + Source Network <code>defradb.rs</code>.
-                </p>
-
-                {STANDARD_CONSENT_FLAGS.map((f) => {
-                  const checked = props.flagBits.includes(f.bit);
-                  return (
-                    <label key={f.bit} className="ftd-flag-row">
-                      <div>
-                        <strong style={{ fontSize: "0.88rem" }}>
-                          Bit {f.bit}: {f.name}
-                        </strong>
-                        <div style={{ fontSize: "0.76rem", color: "var(--ftd-text-light-muted)" }}>
-                          {f.description}
-                        </div>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() =>
-                          props.setFlagBits((prev) =>
-                            checked ? prev.filter((b) => b !== f.bit) : [...prev, f.bit]
-                          )
-                        }
-                      />
-                    </label>
-                  );
-                })}
-
-                <div className="ftd-row ftd-between" style={{ marginTop: "0.85em" }}>
-                  <span className="mono" style={{ fontSize: "0.84rem" }}>
-                    Mask: <strong>{activeFlagMask}</strong>
-                  </span>
-                  <div className="ftd-row">
-                    <input
-                      className="ftd-input"
-                      value={props.eventTopic}
-                      onChange={(e) => props.setEventTopic(e.target.value)}
-                      style={{ width: 145 }}
-                    />
-                    <button
-                      type="button"
-                      disabled={!hasDeployment}
-                      className="ftd-btn ftd-btn-primary ftd-btn-sm"
-                      onClick={props.emitSampleRecord}
-                    >
-                      Send Live Record
-                    </button>
-                  </div>
-                </div>
-
-                <div className="ftd-sub-box" style={{ marginTop: "0.85em" }}>
-                  <div style={{ fontSize: "0.76rem", color: "var(--ftd-text-light-muted)" }}>Latest Opt-In Merkle Root</div>
-                  <div className="mono" style={{ fontSize: "0.78rem", wordBreak: "break-all" }}>
-                    {props.merkleRoot}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="ftd-card-box" style={{ marginTop: "1.4em" }}>
-              <div className="ftd-row ftd-between">
-                <div>
-                  <h3 style={{ marginBottom: "0.2em" }}>Step 3: Paste Auto-Capture &lt;head&gt; Snippet</h3>
-                  <p style={{ fontSize: "0.88rem", color: "var(--ftd-text-light-muted)", marginBottom: "0.6em" }}>
-                    Hard-blocks passwords, CVV/card/SSN inputs, and auth/session/JWT cookies.
-                    Auto-routes PII fields into the AES-256-GCM encrypted <code>FtdpPiiVault</code>.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="ftd-btn ftd-btn-primary ftd-btn-sm"
-                  onClick={() => props.copyText("HTML <head> snippet", snippetCode)}
-                >
-                  Copy Snippet
-                </button>
-              </div>
-              <div className="ftd-row" style={{ gap: "1em" }}>
-                {(
-                  [
-                    ["pageViews", "Page Views & UTM"],
-                    ["forms", "Form Submissions"],
-                    ["clicks", "UI Clicks"],
-                    ["cookies", "Safe Cookie Meta"],
-                    ["scrollDepth", "Scroll Depth"],
-                  ] as const
-                ).map(([key, label]) => (
-                  <label key={key} className="ftd-row" style={{ fontSize: "0.88rem", cursor: "pointer" }}>
-                    <input
-                      type="checkbox"
-                      checked={props.autoCapture[key]}
-                      onChange={() =>
-                        props.setAutoCapture((prev) => ({ ...prev, [key]: !prev[key] }))
-                      }
-                    />
-                    <span>{label}</span>
-                  </label>
                 ))}
               </div>
-              <pre className="ftd-code">{snippetCode}</pre>
-            </div>
-          </>
-        )}
+            ))}
+          </aside>
 
-        {/* ==================== SUB-TAB 2: HTTP API REFERENCE & CURL ==================== */}
-        {devTab === "api" && (
-          <>
-            <div className="ftd-card-box" style={{ marginBottom: "1.4em" }}>
-              <div className="ftd-row ftd-between" style={{ marginBottom: "0.8em" }}>
-                <div>
-                  <h3 style={{ marginBottom: "0.2em" }}>Core HTTP API Endpoints</h3>
-                  <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)", marginBottom: 0 }}>
-                    Base URL: <code className="mono">{cleanNodeUrl}</code> (open JSON REST API;{" "}
-                    <code>Authorization: Bearer &lt;jwt&gt;</code> for authenticated owner routes,
-                    optional <code>x-ftdp-api-key</code> for server operators).
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="ftd-btn ftd-btn-outline ftd-btn-sm"
-                  onClick={() => props.copyText("Base URL", cleanNodeUrl)}
-                >
-                  Copy Base URL
-                </button>
-              </div>
-
-              <div style={{ overflowX: "auto" }}>
-                <table className="ftd-api-table">
-                  <thead>
-                    <tr>
-                      <th>Group</th>
-                      <th>Method</th>
-                      <th>Endpoint</th>
-                      <th>Purpose</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {API_ENDPOINTS.map((ep) => (
-                      <tr key={`${ep.method}-${ep.path}`}>
-                        <td><span className="ftd-badge">{ep.group}</span></td>
-                        <td className="mono" style={{ fontWeight: 600, color: "var(--ftd-heading-light)" }}>{ep.method}</td>
-                        <td className="mono" style={{ fontSize: "0.82rem" }}>{ep.path}</td>
-                        <td style={{ fontSize: "0.88rem" }}>{ep.desc}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div className="ftd-card-box">
-              <div className="ftd-row ftd-between">
-                <h3 style={{ marginBottom: 0 }}>Quick <code>curl</code> Examples</h3>
-                <button
-                  type="button"
-                  className="ftd-btn ftd-btn-primary ftd-btn-sm"
-                  onClick={() => props.copyText("curl quickstart", curlQuickstart)}
-                >
-                  Copy curl Commands
-                </button>
-              </div>
-              <pre className="ftd-code">{curlQuickstart}</pre>
-            </div>
-          </>
-        )}
-
-        {/* ==================== SUB-TAB 3: ARCHITECTURE, SDK & SELF-HOSTING ==================== */}
-        {devTab === "architecture" && (
-          <>
-            <div className="ftd-card-box" style={{ marginBottom: "1.4em", background: "#2B4150", borderColor: "#2B4150" }}>
-              <h3 style={{ color: "#FFFFFF", marginBottom: "0.75em" }}>End-to-End Protocol Flow</h3>
-              <ProtocolFlowDiagram dark />
-            </div>
-
-            <div className="ftd-card-box" style={{ marginBottom: "1.4em" }}>
-              <h3>System Architecture &amp; Ports</h3>
-              <pre className="ftd-code" style={{ fontSize: "0.75rem" }}>{asciiArchitecture}</pre>
-            </div>
-
-            <div className="ftd-grid-2">
-              <div className="ftd-card-box">
-                <div className="ftd-row ftd-between">
-                  <h3 style={{ marginBottom: 0 }}>TypeScript SDK (<code>@ftdp/sdk</code>)</h3>
-                  <button
-                    type="button"
-                    className="ftd-btn ftd-btn-outline ftd-btn-sm"
-                    onClick={() => props.copyText("@ftdp/sdk example", sdkQuickstart)}
-                  >
-                    Copy Code
-                  </button>
-                </div>
-                <pre className="ftd-code">{sdkQuickstart}</pre>
-              </div>
-
-              <div className="ftd-card-box">
-                <h3>Self-Host FTDP Node + Source <code>defradb.rs</code></h3>
-                <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)" }}>
-                  Run your own sovereign node with automatic Let&apos;s Encrypt TLS and Apache-2.0/MIT{" "}
-                  <code>sourcenetwork/defradb.rs v0.20.0</code>:
+          {/* Main Documentation Content Area */}
+          <article className="v2-docs-article">
+            {/* 1. QUICKSTART */}
+            {section === "quickstart" && (
+              <>
+                <span className="v2-pill live" style={{ marginBottom: 10 }}>Getting Started</span>
+                <h2>5-Minute Publisher Integration Quickstart</h2>
+                <p>
+                  Connect any website, e-commerce store, or web application to the live{" "}
+                  <strong>Panorama Behavioral Ad Data Union</strong> on Solana Mainnet-Beta. Zero
+                  blockchain engineering required.
                 </p>
-                <pre className="ftd-code">{`git clone ${props.githubUrl}.git
-cd fair-trade-data-protocol/node
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`}</pre>
 
-                <h4 style={{ marginTop: "1.2em", marginBottom: "0.4em" }}>Live Solana Mainnet-Beta Metering Test</h4>
-                <div className="ftd-row">
+                <div className="v2-callout green">
+                  <strong>Recommended Mainnet Pool:</strong> Select{" "}
+                  <code>Panorama Behavioral Ad Data Union (Solana Mainnet-Beta — USDC MultiSplitter)</code>{" "}
+                  when onboarding a production website. Campaign revenue settles 100% in canonical USDC
+                  (95% Publishers / 5% Foundation).
+                </div>
+
+                <h3>Step 1: Verify Domain Ownership via DNS TXT</h3>
+                <p>
+                  Sign in at <code>fairtradedata.org/#onboard</code> (or call{" "}
+                  <code>POST /api/v1/deployments/:id/domains</code>) to generate a unique verification
+                  token. Publish one TXT record at your DNS host:
+                </p>
+                <CodeBlock
+                  title="DNS TXT Record (Cloudflare, Namecheap, GoDaddy, Route53)"
+                  code={`Type:  TXT
+Host:  _ftdp-verify.yourdomain.com   (or @ apex domain)
+Value: ftdp-site-verification=<your-unique-token>`}
+                  onCopy={props.copyText}
+                />
+                <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)" }}>
+                  Once verified, <code>ftdp-node</code> automatically adds your HTTPS origin to the
+                  deployment&apos;s CORS allowlist and rejects spoofed cross-origin requests with{" "}
+                  <code>403 Forbidden</code>.
+                </p>
+
+                <h3>Step 2: Embed the Zero-Dependency Privacy Firewall Snippet</h3>
+                <div className="v2-tab-strip">
+                  {(["html", "shopify", "wordpress", "nextjs"] as const).map((plat) => (
+                    <button
+                      key={plat}
+                      type="button"
+                      className={`v2-tab-pill ${quickstartPlatform === plat ? "active" : ""}`}
+                      onClick={() => setQuickstartPlatform(plat)}
+                    >
+                      {plat === "html"
+                        ? "HTML <head>"
+                        : plat === "shopify"
+                        ? "Shopify"
+                        : plat === "wordpress"
+                        ? "WordPress"
+                        : "Next.js / React"}
+                    </button>
+                  ))}
+                </div>
+                <CodeBlock
+                  title={quickstartSnippets[quickstartPlatform].title}
+                  code={quickstartSnippets[quickstartPlatform].code}
+                  onCopy={props.copyText}
+                />
+
+                <h3>Step 3: Stream Live &amp; Verify in Dashboard</h3>
+                <p>
+                  Within seconds of installation, open your <strong>Publisher Dashboard</strong> to
+                  inspect real-time behavioral analytics, verify <code>rawPiiShared: 0</code>, add
+                  additional websites under the same account, or download a deterministic{" "}
+                  <strong>Hashed-PII CSV</strong> dataset.
+                </p>
+                <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 18 }}>
+                  <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={() => setSection("sdk")}>
+                    Next: TypeScript SDK (@ftdp/sdk) →
+                  </button>
+                  <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => setSection("sandbox")}>
+                    Try Live Ingestion Sandbox
+                  </button>
+                </div>
+              </>
+            )}
+
+            {/* 2. ARCHITECTURE */}
+            {section === "architecture" && (
+              <>
+                <span className="v2-pill aqua" style={{ marginBottom: 10 }}>System Design</span>
+                <h2>Protocol Architecture &amp; Data Flow</h2>
+                <p>
+                  Fair Trade Data Protocol separates privacy-safe behavioral telemetry from personal
+                  identity at the browser edge, stores replicated CRDT records in Source Network{" "}
+                  <code>defradb.rs v0.20.0</code>, and settles campaign payouts in constant time on
+                  Solana Mainnet-Beta.
+                </p>
+
+                <div
+                  style={{
+                    background: "#122938",
+                    borderRadius: 14,
+                    padding: 20,
+                    margin: "16px 0 22px",
+                    border: "1px solid rgba(104, 199, 189, 0.28)",
+                  }}
+                >
+                  <ProtocolFlowDiagram dark />
+                </div>
+
+                <h3>Storage Isolation in Source Network <code>defradb.rs</code></h3>
+                <div className="v2-grid-2">
+                  <div style={{ padding: 16, borderRadius: 10, background: "#f2fbf5", border: "1px solid rgba(22, 163, 74, 0.3)" }}>
+                    <strong style={{ color: "#15803d" }}>FtdpAnonRecord (P2P Replicated)</strong>
+                    <p style={{ fontSize: "0.86rem", marginTop: 6, marginBottom: 0 }}>
+                      Stores strictly anonymized behavioral signals, one-way <code>uidHash</code>,
+                      consent bitmask flags, and deployment ID. Replicated via Merkle-CRDT and
+                      queryable by authorized data union buyers &amp; Compute-to-Data jobs.
+                    </p>
+                  </div>
+                  <div style={{ padding: 16, borderRadius: 10, background: "#fffaf0", border: "1px solid rgba(228, 156, 48, 0.35)" }}>
+                    <strong style={{ color: "#9a5d08" }}>FtdpPiiVault (Local-Only · Encrypted)</strong>
+                    <p style={{ fontSize: "0.86rem", marginTop: 6, marginBottom: 0 }}>
+                      Physically blocked from peer-to-peer sync and buyer read APIs. Any optional
+                      operator-retained fields are encrypted per deployment using{" "}
+                      <code>HKDF-SHA256 + AES-256-GCM</code> with authenticated associated data (AAD).
+                    </p>
+                  </div>
+                </div>
+
+                <h3>Component &amp; Repository Matrix</h3>
+                <div style={{ overflowX: "auto", marginTop: 12 }}>
+                  <table className="v2-table">
+                    <thead>
+                      <tr>
+                        <th>Package / Repo</th>
+                        <th>Role</th>
+                        <th>License</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><code>@ftdp/sdk</code></td>
+                        <td>Dual ESM + CJS TypeScript SDK (Ingestion, Solana PDA/ix builders, EVM clients, Merkle helpers)</td>
+                        <td>MIT</td>
+                      </tr>
+                      <tr>
+                        <td><code>@ftdp/contracts</code></td>
+                        <td>Compiled SLS v2 ABIs (<code>Market</code>, <code>AccessPermissions</code>, <code>ClientConfigManager</code>)</td>
+                        <td>MIT</td>
+                      </tr>
+                      <tr>
+                        <td><code>@ftdp/node</code></td>
+                        <td>Reference HTTP/GraphQL node (Port 4000), DNS verifier, Merkle tree, CSV exporter, metering workers</td>
+                        <td>MIT</td>
+                      </tr>
+                      <tr>
+                        <td><code>COMMENTZRUS/ftdp-sol-splitter</code></td>
+                        <td>Standalone Solana Rust Anchor programs (<code>admin-union</code> 0.30.1 + <code>spl-union</code> 0.32.1)</td>
+                        <td>MIT</td>
+                      </tr>
+                      <tr>
+                        <td><code>COMMENTZRUS/ftdp-eth-splitter</code></td>
+                        <td>Standalone EVM MultiSplitter &amp; AutoPull cascading Solidity contracts (Foundry + Hardhat)</td>
+                        <td>MIT</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+
+            {/* 3. TYPESCRIPT SDK */}
+            {section === "sdk" && (
+              <>
+                <span className="v2-pill gold" style={{ marginBottom: 10 }}>Dual ESM + CJS Package</span>
+                <h2>TypeScript SDK (<code>@ftdp/sdk</code>)</h2>
+                <p>
+                  <code>@ftdp/sdk</code> ships dual ESM and CommonJS entrypoints with full TypeScript
+                  declarations and zero heavy native Solana dependencies required for PDA derivation
+                  or Anchor instruction serialization.
+                </p>
+
+                <CodeBlock title="Installation" code={sdkInstallCode} onCopy={props.copyText} />
+
+                <h3>Core Client &amp; Solana Mainnet Builders</h3>
+                <CodeBlock title="src/ftdp-integration.ts" code={sdkFullExample} onCopy={props.copyText} />
+
+                <h3>Key Exported Helpers</h3>
+                <div style={{ overflowX: "auto" }}>
+                  <table className="v2-table">
+                    <thead>
+                      <tr>
+                        <th>Export</th>
+                        <th>Purpose</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><code>FtdpClient</code></td>
+                        <td>High-level client for event tracking, consent Merkle proofs, domain checks, and analytics</td>
+                      </tr>
+                      <tr>
+                        <td><code>SolanaDataUnionClient</code></td>
+                        <td>Pure-JS Ed25519 PDA derivation (<code>deriveSplitterPda</code>, <code>deriveShareholderPda</code>, <code>deriveVaultPda</code>) and Anchor instruction builders</td>
+                      </tr>
+                      <tr>
+                        <td><code>isClaimableSolanaWallet(addr)</code></td>
+                        <td>Validates Base58 32-byte pubkey and rejects known executable Solana program IDs before payout routing</td>
+                      </tr>
+                      <tr>
+                        <td><code>FtdpEvmClient</code></td>
+                        <td>EVM splitter client aligned with compiled artifacts via automated CI ABI drift guard (<code>releaseUnallocated()</code>, <code>getPermissions()</code>)</td>
+                      </tr>
+                      <tr>
+                        <td><code>CommentClient</code></td>
+                        <td>Read/write threaded Web3 discussions, star ratings, and cross-app portable karma</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+
+            {/* 4. REST API REFERENCE */}
+            {section === "api" && (
+              <>
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 10 }}>
+                  <div>
+                    <span className="v2-pill live" style={{ marginBottom: 8 }}>Open JSON REST API</span>
+                    <h2 style={{ marginBottom: 4 }}>REST API Reference</h2>
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={() => void pingHealth()} disabled={probing}>
+                      {probing ? "Pinging..." : "Ping Live /health"}
+                    </button>
+                    <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => props.copyText("Base URL", cleanNodeUrl)}>
+                      Copy Base URL
+                    </button>
+                  </div>
+                </div>
+
+                <p style={{ fontSize: "0.9rem" }}>
+                  Live Base URL: <code>{cleanNodeUrl}</code> · Authenticated owner endpoints accept{" "}
+                  <code>Authorization: Bearer &lt;jwt&gt;</code> (24h session issued via Email/Google,
+                  Solana Ed25519, or Ethereum EIP-191 sign-in).
+                </p>
+
+                {healthProbe && (
+                  <CodeBlock title={`Live Response · GET ${cleanNodeUrl}/health`} code={healthProbe} onCopy={props.copyText} />
+                )}
+
+                <div className="v2-tab-strip">
+                  {apiGroups.map((g) => (
+                    <button
+                      key={g}
+                      type="button"
+                      className={`v2-tab-pill ${apiFilter === g ? "active" : ""}`}
+                      onClick={() => setApiFilter(g)}
+                    >
+                      {g}
+                    </button>
+                  ))}
+                </div>
+
+                <div style={{ overflowX: "auto", marginBottom: 20 }}>
+                  <table className="v2-table">
+                    <thead>
+                      <tr>
+                        <th>Method</th>
+                        <th>Endpoint</th>
+                        <th>Group</th>
+                        <th>Description</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visibleEndpoints.map((ep) => (
+                        <tr key={`${ep.method}-${ep.path}`}>
+                          <td><span className={methodClass(ep.method)}>{ep.method}</span></td>
+                          <td className="mono" style={{ fontSize: "0.78rem", color: "var(--v2-navy)" }}>{ep.path}</td>
+                          <td><span className="v2-pill">{ep.group}</span></td>
+                          <td style={{ fontSize: "0.84rem" }}>{ep.desc}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <h3>Copyable <code>curl</code> Quickstart</h3>
+                <CodeBlock title="Terminal · curl Examples" code={curlQuickstart} onCopy={props.copyText} />
+              </>
+            )}
+
+            {/* 5. PRIVACY FIREWALL & CONSENT SPEC */}
+            {section === "privacy-spec" && (
+              <>
+                <span className="v2-pill live" style={{ marginBottom: 10 }}>Zero Raw PII Guarantee</span>
+                <h2>Client-Side Privacy Firewall &amp; Consent Specification</h2>
+                <p>
+                  Privacy enforcement begins inside the visitor&apos;s browser before any HTTP request
+                  is constructed, and continues through cryptographically verifiable consent bitmasks.
+                </p>
+
+                <div className="v2-grid-2" style={{ marginBottom: 18 }}>
+                  <div style={{ padding: 16, borderRadius: 10, background: "#fef2f2", border: "1px solid #fecaca" }}>
+                    <strong style={{ color: "#991b1b" }}>Hard-Blocked in Browser (0 Bytes Sent)</strong>
+                    <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: "0.86rem", lineHeight: 1.6 }}>
+                      <li><code>input[type=&quot;password&quot;]</code>, <code>input[type=&quot;file&quot;]</code>, hidden CSRF tokens</li>
+                      <li>Regex-matched credit card numbers, CVVs, SSNs, tax IDs, and API keys</li>
+                      <li>Auth cookies: <code>session_id</code>, <code>jwt</code>, <code>token</code>, <code>auth</code>, <code>csrf</code></li>
+                    </ul>
+                  </div>
+                  <div style={{ padding: 16, borderRadius: 10, background: "#f2fbf5", border: "1px solid #bbf7d0" }}>
+                    <strong style={{ color: "#15803d" }}>Hashed-PII CSV Export Schema</strong>
+                    <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: "0.86rem", lineHeight: 1.6 }}>
+                      <li><code>record_id, timestamp_iso, uid_hash_sha256</code></li>
+                      <li><code>event_type, topic_cohort, consent_mask, source</code></li>
+                      <li><code>pii_vault_encrypted (boolean), raw_pii_shared (0)</code></li>
+                    </ul>
+                  </div>
+                </div>
+
+                <h3>Standard Consent Bitmask Flags (<code>uint256</code>)</h3>
+                <div style={{ overflowX: "auto" }}>
+                  <table className="v2-table">
+                    <thead>
+                      <tr>
+                        <th>Bit</th>
+                        <th>Mask Value</th>
+                        <th>Flag Name</th>
+                        <th>Scope</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {STANDARD_CONSENT_FLAGS.map((f) => (
+                        <tr key={f.bit}>
+                          <td className="mono">Bit {f.bit}</td>
+                          <td className="mono">{(1n << BigInt(f.bit)).toString()}</td>
+                          <td><strong>{f.name}</strong></td>
+                          <td>{f.description}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="v2-callout">
+                  <strong>Double-Hashed Merkle Leaves:</strong> Each user&apos;s opt-in bitmask is
+                  committed using <code>keccak256(keccak256(abi.encode(uidHash, flags)))</code> to
+                  prevent Merkle second-preimage attacks. Buyers can verify inclusion proofs via{" "}
+                  <code>GET /api/v1/deployments/:id/merkle/proof/:uidHash</code>.
+                </div>
+              </>
+            )}
+
+            {/* 6. SOLANA MAINNET CONTRACTS */}
+            {section === "solana-contracts" && (
+              <>
+                <span className="v2-pill live" style={{ marginBottom: 10 }}>Audited &amp; Live on Mainnet-Beta</span>
+                <h2>Solana Mainnet-Beta Smart Contracts</h2>
+                <p>
+                  All production Data Unions settle in canonical Solana USDC using constant-time{" "}
+                  <code>O(1)</code> MultiSplitter programs with checked <code>u128</code> fixed-point
+                  precision (maintained in standalone MIT repo{" "}
+                  <a href="https://github.com/COMMENTZRUS/ftdp-sol-splitter" target="_blank" rel="noreferrer" style={{ color: "var(--v2-navy)", fontWeight: 600 }}>
+                    COMMENTZRUS/ftdp-sol-splitter ↗
+                  </a>
+                  ).
+                </p>
+
+                <div style={{ overflowX: "auto", marginBottom: 18 }}>
+                  <table className="v2-table">
+                    <thead>
+                      <tr>
+                        <th>Program / Asset</th>
+                        <th>Cluster</th>
+                        <th>Anchor Ver.</th>
+                        <th>Address / Program ID</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><strong>admin-union</strong> (USDC MultiSplitter)</td>
+                        <td><span className="v2-pill live">Mainnet-Beta</span></td>
+                        <td className="mono">0.30.1</td>
+                        <td className="mono" style={{ fontSize: "0.75rem" }}>
+                          <a href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl} target="_blank" rel="noreferrer" style={{ color: "var(--v2-navy)" }}>
+                            {SOLANA_MAINNET_PROGRAMS.adminUnion.programId} ↗
+                          </a>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td><strong>spl-union</strong> (Token-2022 Hook)</td>
+                        <td><span className="v2-pill live">Mainnet-Beta</span></td>
+                        <td className="mono">0.32.1</td>
+                        <td className="mono" style={{ fontSize: "0.75rem" }}>
+                          <a href={SOLANA_MAINNET_PROGRAMS.splUnion.solscanUrl} target="_blank" rel="noreferrer" style={{ color: "var(--v2-navy)" }}>
+                            {SOLANA_MAINNET_PROGRAMS.splUnion.programId} ↗
+                          </a>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td><strong>Canonical Solana USDC Mint</strong></td>
+                        <td><span className="v2-pill gold">Mainnet-Beta</span></td>
+                        <td className="mono">SPL Token</td>
+                        <td className="mono" style={{ fontSize: "0.75rem" }}>{SOLANA_MAINNET_USDC_MINT}</td>
+                      </tr>
+                      <tr>
+                        <td><strong>admin-union</strong> (Devnet)</td>
+                        <td><span className="v2-pill demo">Devnet</span></td>
+                        <td className="mono">0.30.1</td>
+                        <td className="mono" style={{ fontSize: "0.75rem" }}>{SOLANA_DEVNET_PROGRAMS.adminUnion.programId}</td>
+                      </tr>
+                      <tr>
+                        <td><strong>spl-union</strong> (Devnet)</td>
+                        <td><span className="v2-pill demo">Devnet</span></td>
+                        <td className="mono">0.32.1</td>
+                        <td className="mono" style={{ fontSize: "0.75rem" }}>{SOLANA_DEVNET_PROGRAMS.splUnion.programId}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <h3>Security Invariants Verified by Audit &amp; Regression Suite</h3>
+                <ul style={{ fontSize: "0.9rem", lineHeight: 1.7 }}>
+                  <li><strong>No 1-Lamport Registration Griefing:</strong> Pre-existing Token-2022 holders can register safely even after initial revenue arrives without trapping funds.</li>
+                  <li><strong>Token-2022 Burn Reconciliation:</strong> <code>spl-union</code> reconciles live <code>mint.supply</code> against <code>total_shares</code> safely without corrupting per-account reward debt.</li>
+                  <li><strong>Zero-Share Reserve Guard:</strong> Revenue arriving when <code>total_shares == 0</code> is held in an unallocated reserve for pro-rata release rather than lost.</li>
+                  <li><strong>Signer &amp; Rent Protection:</strong> Withdrawals strictly require shareholder signature, and the reward vault never subsidizes user account rent.</li>
+                </ul>
+
+                <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 14 }}>
+                  <a className="v2-btn v2-btn-outline v2-btn-sm" href={DEVNET_E2E_PAYOUT_TX_URL} target="_blank" rel="noreferrer">
+                    View Verified E2E Payout Tx on Solscan ↗
+                  </a>
                   <button
                     type="button"
-                    className="ftd-btn ftd-btn-primary ftd-btn-sm"
-                    onClick={() => props.runUnionMetering(props.unions[0]?.id || "ftdp-panorama-behavioral-ad-union")}
+                    className="v2-btn v2-btn-primary v2-btn-sm"
+                    onClick={() => props.copyText("Admin Union Program ID", SOLANA_MAINNET_PROGRAMS.adminUnion.programId)}
                   >
-                    Run Live Union Metering
+                    Copy Mainnet Admin Union ID
                   </button>
-                  <a
-                    className="ftd-btn ftd-btn-outline ftd-btn-sm"
-                    href={SOLANA_MAINNET_PROGRAMS.splUnion.solscanUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    SPL Union on Solscan
-                  </a>
-                  <a
-                    className="ftd-btn ftd-btn-outline ftd-btn-sm"
-                    href={DEVNET_E2E_PAYOUT_TX_URL}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Live E2E Payout Proof
-                  </a>
                 </div>
-                {props.meterResult && (
-                  <pre className="ftd-code" style={{ maxHeight: 180 }}>
-                    {JSON.stringify(props.meterResult, null, 2)}
-                  </pre>
-                )}
-              </div>
-            </div>
-          </>
-        )}
+              </>
+            )}
+
+            {/* 7. EVM CONTRACTS */}
+            {section === "evm-contracts" && (
+              <>
+                <span className="v2-pill aqua" style={{ marginBottom: 10 }}>Standalone MIT Submodule</span>
+                <h2>EVM MultiSplitter &amp; AutoPull Cascading</h2>
+                <p>
+                  For Ethereum / L2 settlements and multi-tier federation hierarchies (Tier-1 Root →
+                  Tier-2 AutoPull), FTDP maintains a standalone clean-room MIT Solidity repository at{" "}
+                  <a href="https://github.com/COMMENTZRUS/ftdp-eth-splitter" target="_blank" rel="noreferrer" style={{ color: "var(--v2-navy)", fontWeight: 600 }}>
+                    COMMENTZRUS/ftdp-eth-splitter ↗
+                  </a>
+                  .
+                </p>
+
+                <div className="v2-callout gold">
+                  <strong>Canonical Ethereum USDC Settlement:</strong>{" "}
+                  <code>{ETH_MAINNET_USDC_ADDRESS}</code> · Publishers on fairtradedata.org can
+                  choose Ethereum USDC as their preferred withdrawal rail alongside Solana USDC.
+                </div>
+
+                <h3>Key Solidity Invariants &amp; Signatures</h3>
+                <ul style={{ fontSize: "0.9rem", lineHeight: 1.7 }}>
+                  <li><strong><code>1e27</code> Fixed-Point Precision + Remainder Carry-Forward:</strong> Eliminates precision-loss rounding traps on small USDC deposits.</li>
+                  <li><strong><code>AdminControlledSplitter.releaseUnallocated()</code>:</strong> Zero-argument canonical v2 release of funds deposited while <code>totalShares == 0</code>, verified against <code>@ftdp/sdk</code> by automated CI ABI drift tests.</li>
+                  <li><strong><code>ERC20SharesSplitter.initWithAdmin()</code>:</strong> Factory-clonable EIP-1167 minimal proxy pattern for multi-tier AutoPull child pools.</li>
+                </ul>
+
+                <CodeBlock
+                  title="Verify EVM Contracts & SDK ABI Alignment Locally"
+                  code={`git clone --recursive ${props.githubUrl}.git
+cd fair-trade-data-protocol
+npm install
+npm run verify:all   # Runs Solidity tests, SDK ABI drift guard & Node unit suites`}
+                  onCopy={props.copyText}
+                />
+              </>
+            )}
+
+            {/* 8. SELF-HOSTING */}
+            {section === "self-host" && (
+              <>
+                <span className="v2-pill" style={{ marginBottom: 10 }}>Sovereign Infrastructure</span>
+                <h2>Self-Hosting <code>ftdp-node</code> + Source <code>defradb.rs</code></h2>
+                <p>
+                  Run your own independent FTDP node backed by Apache-2.0/MIT{" "}
+                  <code>sourcenetwork/defradb.rs v0.20.0</code> with automatic TLS and strict
+                  production safety checks.
+                </p>
+
+                <CodeBlock
+                  title="Docker Compose Production Deployment"
+                  code={`git clone --recursive ${props.githubUrl}.git
+cd fair-trade-data-protocol/node
+
+# Required Mainnet-Beta safety guard (node fails fast if PDA is unset in mainnet-beta!)
+export FTDP_SOLANA_CLUSTER="mainnet-beta"
+export FTDP_SOLANA_ADMIN_SPLITTER_PDA="<YOUR_INITIALIZED_ADMIN_SPLITTER_PDA>"
+export FTDP_SOLANA_SPL_SPLITTER_PDA="<YOUR_INITIALIZED_SPL_SPLITTER_PDA>"
+export FTDP_JWT_SECRET="$(openssl rand -hex 32)"
+
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`}
+                  onCopy={props.copyText}
+                />
+
+                <div className="v2-callout">
+                  <strong>Fail-Fast Mainnet Guard:</strong> When <code>FTDP_SOLANA_CLUSTER=mainnet-beta</code>,{" "}
+                  <code>@ftdp/node</code> refuses to start if splitter PDAs are missing — preventing
+                  any accidental fallback to bare executable program IDs.
+                </div>
+              </>
+            )}
+
+            {/* 9. LIVE INTERACTIVE SANDBOX */}
+            {section === "sandbox" && (
+              <>
+                <span className="v2-pill live" style={{ marginBottom: 10 }}>Connected to Live Node</span>
+                <h2>Live Interactive Protocol Sandbox</h2>
+                <p style={{ fontSize: "0.9rem" }}>
+                  Spin up a test deployment, generate a DNS TXT challenge, fire real consent-filtered
+                  records into <code>defradb.rs</code>, and run live Solana Data Union metering right
+                  from your browser.
+                </p>
+
+                <div className="ftd-grid-2" style={{ marginTop: 14 }}>
+                  <div className="ftd-card-box">
+                    <h3 style={{ marginTop: 0 }}>1. Deployment &amp; DNS TXT Lock</h3>
+                    <div className="ftd-sub-box" style={{ marginBottom: "0.9em" }}>
+                      <div style={{ fontSize: "0.78rem", color: "var(--ftd-text-light-muted)", marginBottom: 4 }}>
+                        Active Deployment
+                      </div>
+                      {props.deployments.length > 0 && (
+                        <select
+                          className="ftd-input"
+                          value={effectiveDepId}
+                          onChange={(e) => props.setSelectedDepId(e.target.value)}
+                          style={{ width: "100%", marginBottom: "0.65em" }}
+                        >
+                          {props.deployments.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name} ({truncateAddress(d.id, 10, 0)})
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <form onSubmit={handleCreateDep}>
+                        <div className="ftd-row" style={{ marginBottom: "0.5em" }}>
+                          <input
+                            className="ftd-input"
+                            value={newSiteName}
+                            onChange={(e) => setNewSiteName(e.target.value)}
+                            placeholder="Site Name (e.g. TopNews.io)"
+                            style={{ flex: 2, minWidth: 150 }}
+                          />
+                          <input
+                            className="ftd-input"
+                            value={newOrgName}
+                            onChange={(e) => setNewOrgName(e.target.value)}
+                            placeholder="Org slug"
+                            style={{ flex: 1, minWidth: 95 }}
+                          />
+                        </div>
+                        <div className="ftd-row">
+                          <select
+                            className="ftd-input"
+                            value={targetUnionId}
+                            onChange={(e) => setTargetUnionId(e.target.value)}
+                            style={{ flex: 1, minWidth: 160 }}
+                          >
+                            {props.unions.map((u) => (
+                              <option key={u.id} value={u.id}>
+                                {u.name}
+                              </option>
+                            ))}
+                          </select>
+                          <button type="submit" disabled={creatingDep} className="v2-btn v2-btn-primary v2-btn-sm">
+                            {creatingDep ? "Creating..." : "+ Create"}
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+
+                    <div className="ftd-sub-box" style={{ marginBottom: "0.9em" }}>
+                      <div style={{ fontSize: "0.76rem", color: "var(--ftd-text-light-muted)" }}>Active FTDP Node URL</div>
+                      <div className="ftd-row" style={{ marginTop: 4 }}>
+                        <input
+                          className="ftd-input"
+                          value={props.nodeUrl}
+                          onChange={(e) => props.setNodeUrl(e.target.value)}
+                          style={{ flex: 1, minWidth: 160 }}
+                        />
+                        <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={props.refreshFromNode}>
+                          Reconnect
+                        </button>
+                      </div>
+                    </div>
+
+                    <form onSubmit={props.registerDomainChallenge} className="ftd-row" style={{ marginBottom: "0.8em" }}>
+                      <input
+                        className="ftd-input"
+                        value={props.domainInput}
+                        onChange={(e) => props.setDomainInput(e.target.value)}
+                        placeholder="example.com"
+                        disabled={!hasDeployment}
+                        style={{ flex: 1, minWidth: 150 }}
+                      />
+                      <button type="submit" disabled={!hasDeployment} className="v2-btn v2-btn-primary v2-btn-sm">
+                        Generate DNS TXT
+                      </button>
+                    </form>
+
+                    {props.activeDomain && (
+                      <div className="ftd-sub-box">
+                        <div style={{ fontSize: "0.74rem", color: "var(--ftd-text-light-muted)" }}>
+                          TXT Host: <code className="mono">{props.activeDomain.txtHost}</code>
+                        </div>
+                        <div className="mono" style={{ fontSize: "0.76rem", wordBreak: "break-all", margin: "4px 0 8px" }}>
+                          {props.activeDomain.txtValue}
+                        </div>
+                        <div className="ftd-row">
+                          <button
+                            type="button"
+                            className="v2-btn v2-btn-outline v2-btn-sm"
+                            onClick={() => props.copyText("DNS TXT value", props.activeDomain!.txtValue)}
+                          >
+                            Copy TXT
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!hasDeployment}
+                            className="v2-btn v2-btn-primary v2-btn-sm"
+                            onClick={() => props.verifyDomainChallenge(props.activeDomain!.domain)}
+                          >
+                            {props.activeDomain.verified ? "Verified ✓" : "Verify DNS"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="ftd-card-box">
+                    <h3 style={{ marginTop: 0 }}>2. Live Ingestion &amp; Union Metering</h3>
+                    {STANDARD_CONSENT_FLAGS.map((f) => {
+                      const checked = props.flagBits.includes(f.bit);
+                      return (
+                        <label key={f.bit} className="ftd-flag-row">
+                          <div>
+                            <strong style={{ fontSize: "0.84rem" }}>Bit {f.bit}: {f.name}</strong>
+                            <div style={{ fontSize: "0.74rem", color: "var(--ftd-text-light-muted)" }}>{f.description}</div>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              props.setFlagBits((prev) =>
+                                checked ? prev.filter((b) => b !== f.bit) : [...prev, f.bit]
+                              )
+                            }
+                          />
+                        </label>
+                      );
+                    })}
+
+                    <div className="ftd-row ftd-between" style={{ marginTop: "0.75em" }}>
+                      <span className="mono" style={{ fontSize: "0.8rem" }}>Mask: <strong>{activeFlagMask}</strong></span>
+                      <div className="ftd-row">
+                        <input
+                          className="ftd-input"
+                          value={props.eventTopic}
+                          onChange={(e) => props.setEventTopic(e.target.value)}
+                          style={{ width: 130 }}
+                        />
+                        <button
+                          type="button"
+                          disabled={!hasDeployment}
+                          className="v2-btn v2-btn-primary v2-btn-sm"
+                          onClick={props.emitSampleRecord}
+                        >
+                          Send Record
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="ftd-sub-box" style={{ marginTop: "0.75em" }}>
+                      <div style={{ fontSize: "0.74rem", color: "var(--ftd-text-light-muted)" }}>Latest Merkle Root</div>
+                      <div className="mono" style={{ fontSize: "0.74rem", wordBreak: "break-all" }}>{props.merkleRoot}</div>
+                    </div>
+
+                    <div style={{ marginTop: "0.9em", display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="v2-btn v2-btn-gold v2-btn-sm"
+                        onClick={() => props.runUnionMetering(props.unions[0]?.id || "ftdp-panorama-behavioral-ad-union")}
+                      >
+                        Run Live Union Metering
+                      </button>
+                    </div>
+                    {props.meterResult && (
+                      <pre className="v2-console-code" style={{ marginTop: 10, maxHeight: 160 }}>
+                        {JSON.stringify(props.meterResult, null, 2)}
+                      </pre>
+                    )}
+                  </div>
+                </div>
+
+                <h3 style={{ marginTop: 22 }}>3. Generated <code>&lt;head&gt;</code> Snippet</h3>
+                <div className="ftd-row" style={{ gap: "1em", marginBottom: 8 }}>
+                  {(
+                    [
+                      ["pageViews", "Page Views & UTM"],
+                      ["forms", "Forms"],
+                      ["clicks", "UI Clicks"],
+                      ["cookies", "Safe Cookies"],
+                      ["scrollDepth", "Scroll Depth"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <label key={key} className="ftd-row" style={{ fontSize: "0.84rem", cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={props.autoCapture[key]}
+                        onChange={() =>
+                          props.setAutoCapture((prev) => ({ ...prev, [key]: !prev[key] }))
+                        }
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+                <CodeBlock title="Generated Embed Snippet" code={snippetCode} onCopy={props.copyText} />
+              </>
+            )}
+          </article>
+        </div>
       </div>
-    </main>
+    </div>
   );
 }

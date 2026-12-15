@@ -1,11 +1,14 @@
 import React from "react";
 import { LearnTopic } from "./LearnPages";
 import { LegalTopic } from "./LegalPages";
+import { SOLANA_MAINNET_PROGRAMS } from "../lib/constants";
 
 interface FooterProps {
   githubUrl: string;
   onGoHome: () => void;
+  onOpenUseCases: () => void;
   onOpenOnboard: () => void;
+  onOpenDashboard: () => void;
   onOpenLearn: (topic: LearnTopic) => void;
   onOpenDevelopers: () => void;
   onOpenLegal: (topic: LegalTopic) => void;
@@ -14,96 +17,113 @@ interface FooterProps {
 export function Footer({
   githubUrl,
   onGoHome,
+  onOpenUseCases,
   onOpenOnboard,
+  onOpenDashboard,
   onOpenLearn,
   onOpenDevelopers,
   onOpenLegal,
 }: FooterProps) {
   return (
-    <footer id="contact" className="ftd-section ftd-section-dark">
-      <div className="ftd-container">
-        <div className="ftd-footer-grid">
-          <div className="ftd-footer-nav">
-            <div className="ftd-footer-brand">Fair Trade Data Foundation</div>
-            <button type="button" className="ftd-footer-link" onClick={onGoHome}>
-              I home
-            </button>
-            <button type="button" className="ftd-footer-link" onClick={onOpenOnboard}>
-              I onboard your website
-            </button>
-            <button type="button" className="ftd-footer-link" onClick={() => onOpenLearn("how-it-works")}>
-              I how it works
-            </button>
-            <button type="button" className="ftd-footer-link" onClick={() => onOpenLearn("user-journey")}>
-              I b2b user journey
-            </button>
-            <button type="button" className="ftd-footer-link" onClick={() => onOpenLearn("data-unions")}>
-              I data unions
-            </button>
-            <button type="button" className="ftd-footer-link" onClick={() => onOpenLearn("roadmap")}>
-              I roadmap
-            </button>
-            <button type="button" className="ftd-footer-link" onClick={onOpenDevelopers}>
-              I developer docs &amp; api
-            </button>
-            <a
-              className="ftd-footer-link"
-              href={githubUrl}
-              target="_blank"
-              rel="noreferrer"
-              style={{ textDecoration: "none" }}
-            >
-              I github (mit open source)
+    <footer id="contact" className="v2-footer">
+      <div className="v2-container">
+        <div className="v2-footer-grid">
+          <div>
+            <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 14 }}>
+              <img
+                src="/images/hero-logo.png"
+                alt="Fair Trade Data Foundation"
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: 11,
+                  border: "1px solid rgba(104, 199, 189, 0.35)",
+                }}
+              />
+              <div>
+                <div style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.08rem", fontWeight: 600 }}>
+                  Fair Trade Data Foundation
+                </div>
+                <div style={{ fontSize: "0.76rem", color: "#8ee0d6" }}>
+                  Open-Source Privacy-First Behavioral Data Protocol
+                </div>
+              </div>
+            </div>
+            <p style={{ fontSize: "0.88rem", lineHeight: 1.62, color: "rgba(235, 245, 250, 0.78)", maxWidth: 370, marginBottom: 14 }}>
+              Enabling ethical, transparent, and equitable data monetization for websites, media publishers,
+              and data collectives. Settled 100% in USDC on Solana Mainnet-Beta with zero raw PII shared.
+            </p>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <span className="v2-pill dark-live">● Mainnet-Beta Live</span>
+              <span className="v2-pill" style={{ background: "rgba(228, 156, 48, 0.16)", color: "#fde68a", borderColor: "rgba(228, 156, 48, 0.35)" }}>
+                95% Publisher / 5% Foundation
+              </span>
+            </div>
+          </div>
+
+          <div>
+            <div className="v2-footer-heading">Protocol</div>
+            <button type="button" className="v2-footer-link" onClick={onGoHome}>Protocol Overview</button>
+            <button type="button" className="v2-footer-link" onClick={onOpenUseCases}>Use Cases &amp; ROI Estimator</button>
+            <button type="button" className="v2-footer-link" onClick={onOpenOnboard}>Connect Your Website</button>
+            <button type="button" className="v2-footer-link" onClick={onOpenDashboard}>Publisher Dashboard</button>
+            <button type="button" className="v2-footer-link" onClick={() => onOpenLearn("data-unions")}>Data Unions Guide</button>
+            <button type="button" className="v2-footer-link" onClick={() => onOpenLearn("roadmap")}>Protocol Roadmap</button>
+          </div>
+
+          <div>
+            <div className="v2-footer-heading">Developers</div>
+            <button type="button" className="v2-footer-link" onClick={onOpenDevelopers}>Documentation &amp; Quickstart</button>
+            <button type="button" className="v2-footer-link" onClick={onOpenDevelopers}>@ftdp/sdk &amp; REST API</button>
+            <a className="v2-footer-link" href={githubUrl} target="_blank" rel="noreferrer">
+              fair-trade-data-protocol (MIT) ↗
+            </a>
+            <a className="v2-footer-link" href="https://github.com/COMMENTZRUS/ftdp-sol-splitter" target="_blank" rel="noreferrer">
+              ftdp-sol-splitter (Solana) ↗
+            </a>
+            <a className="v2-footer-link" href="https://github.com/COMMENTZRUS/ftdp-eth-splitter" target="_blank" rel="noreferrer">
+              ftdp-eth-splitter (EVM) ↗
+            </a>
+            <a className="v2-footer-link" href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl} target="_blank" rel="noreferrer">
+              Solscan Mainnet Program ↗
             </a>
           </div>
 
           <div>
-            <p className="ftd-footer-mission">
-              The Fair Trade Data Foundation aims to develop a protocol that enables the ethical and
-              equitable exchange of data, creating a transparent mechanism for tracking data
-              production, consumption, and monetization across humans, bots, advertisers, and
-              enterprises.
-            </p>
-            <p style={{ fontSize: "0.78rem", color: "var(--ftd-text-dark-muted)", marginTop: "1.1em", marginBottom: 0 }}>
-              Fair Trade Data Protocol · Standalone Solana Mainnet-Beta Data Unions · Open HTTP API · Source Network defradb.rs (Apache-2.0 / MIT) · Zero PII Shared
-            </p>
-          </div>
-
-          <div className="ftd-footer-emblem-wrap">
-            <img
-              src="/images/footer-emblem.webp"
-              alt="Fair Trade Data Foundation Balance Scale Emblem"
-              className="ftd-footer-emblem"
-            />
+            <div className="v2-footer-heading">Ecosystem &amp; Legal</div>
+            <a className="v2-footer-link" href="https://panoramaprotocol.com" target="_blank" rel="noreferrer">
+              Panorama Protocol ↗
+            </a>
+            <button type="button" className="v2-footer-link" onClick={() => onOpenLearn("privacy-defradb")}>
+              Source Network defradb.rs
+            </button>
+            <button type="button" className="v2-footer-link" onClick={() => onOpenLegal("privacy")}>
+              Privacy Policy
+            </button>
+            <button type="button" className="v2-footer-link" onClick={() => onOpenLegal("terms")}>
+              Terms of Service
+            </button>
+            <button type="button" className="v2-footer-link" onClick={() => onOpenLegal("cookies")}>
+              Cookie &amp; Data Notice
+            </button>
+            <button type="button" className="v2-footer-link" onClick={() => onOpenLegal("security")}>
+              Security &amp; Audit Disclosure
+            </button>
           </div>
         </div>
 
-        <div className="ftd-footer-legal-bar">
-          <div className="ftd-footer-legal-copy">
-            © {new Date().getFullYear()} Fair Trade Data Foundation · Open Source (MIT / Apache-2.0)
+        <div className="v2-footer-bottom">
+          <div>
+            © {new Date().getFullYear()} Fair Trade Data Foundation · fairtradedata.org · Open Source (MIT / Apache-2.0)
           </div>
-          <nav className="ftd-footer-legal-links" aria-label="Legal and policy links">
-            <button type="button" className="ftd-footer-legal-link" onClick={() => onOpenLegal("privacy")}>
-              Privacy Policy
-            </button>
-            <button type="button" className="ftd-footer-legal-link" onClick={() => onOpenLegal("terms")}>
-              Terms of Service
-            </button>
-            <button type="button" className="ftd-footer-legal-link" onClick={() => onOpenLegal("cookies")}>
-              Cookie &amp; Data Notice
-            </button>
-            <button type="button" className="ftd-footer-legal-link" onClick={() => onOpenLegal("security")}>
-              Security &amp; Disclosure
-            </button>
-            <a
-              className="ftd-footer-legal-link"
-              href="https://panoramaprotocol.com"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Panorama Protocol
-            </a>
-          </nav>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <img
+              src="/images/footer-emblem.webp"
+              alt="Fair Trade Data Scale Emblem"
+              style={{ width: 28, height: 28, borderRadius: 6, opacity: 0.9 }}
+            />
+            <span>Solana Mainnet-Beta USDC MultiSplitter · Zero Raw PII Shared</span>
+          </div>
         </div>
       </div>
     </footer>

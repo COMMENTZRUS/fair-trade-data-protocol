@@ -1,0 +1,531 @@
+import React, { useState } from "react";
+import { SOLANA_MAINNET_PROGRAMS } from "../lib/constants";
+
+interface UseCasesPageProps {
+  onOpenOnboard: () => void;
+  onOpenDevelopers: () => void;
+  onOpenDashboard: () => void;
+}
+
+interface UseCaseProfile {
+  id: string;
+  tag: string;
+  shortTitle: string;
+  headline: string;
+  recommendedUnion: string;
+  unionBadge: string;
+  challenge: string;
+  solution: string;
+  metrics: Array<{ label: string; value: string }>;
+  signalsStreamed: string[];
+  neverShared: string[];
+  samplePayload: Record<string, unknown>;
+}
+
+const USE_CASES: UseCaseProfile[] = [
+  {
+    id: "ecommerce",
+    tag: "E-Commerce",
+    shortTitle: "Online Stores",
+    headline: "Turn Anonymized Shopping Intent into Passive USDC Revenue",
+    recommendedUnion: "Panorama Behavioral Ad Data Union (Solana Mainnet-Beta — USDC MultiSplitter)",
+    unionBadge: "Live Mainnet · Pool #1",
+    challenge:
+      "Independent Shopify, WooCommerce, and custom e-commerce stores generate valuable category-browsing and comparison signals every day — yet third-party ad pixels siphon that data off-site while exposing customer PII and slowing down checkout pages.",
+    solution:
+      "Install one lightweight FTDP <script> tag and verify one DNS TXT record. FTDP's browser firewall strips checkout secrets, emails, and credit cards before transmission, streaming only privacy-safe product category and intent cohorts into the Panorama Behavioral Ad Data Union. You earn 95% of your share in real USDC (Solana or Ethereum) with zero volatile tokens.",
+    metrics: [
+      { label: "Integration Time", value: "< 5 Minutes" },
+      { label: "Publisher Split", value: "95% USDC" },
+      { label: "Checkout PII Exposed", value: "0 Bytes" },
+    ],
+    signalsStreamed: [
+      "Product category views & filter selections (e.g. 'trail-running-shoes')",
+      "Comparison dwell time, scroll depth & non-personal session cohorts",
+      "One-way cryptographic session hash (SHA-256 / Keccak256)",
+    ],
+    neverShared: [
+      "Customer emails, shipping addresses, phone numbers, or names",
+      "Credit card numbers, CVVs, billing info, or checkout session cookies",
+      "Order totals tied to identifiable customer accounts",
+    ],
+    samplePayload: {
+      event: "product_category_view",
+      flags: "11",
+      anon: {
+        category: "outdoor-footwear",
+        intentCohort: "high-intent-running-gear",
+        scrollDepthPct: 82,
+        payoutRail: "solana-usdc",
+      },
+      pii: "AES-256-GCM local vault only (never replicated)",
+    },
+  },
+  {
+    id: "publishers",
+    tag: "News & Media",
+    shortTitle: "News & Blogs",
+    headline: "Monetize Engaged Readership Without Intrusive Ad-Tech Spyware",
+    recommendedUnion: "Panorama Behavioral Ad Data Union (Solana Mainnet-Beta — USDC MultiSplitter)",
+    unionBadge: "Live Mainnet · Pool #1",
+    challenge:
+      "Digital newsrooms, independent blogs, and curation platforms (like Top News) lose 40–60% of programmatic ad value to opaque ad-tech middlemen while cookie deprecation erodes RPMs.",
+    solution:
+      "Connect one or multiple editorial domains under a single FTDP account. High-signal topic reading depth, scroll completion, and consented interest categories flow cleanly to Panorama Protocol advertisers. Publishers monitor live topic analytics, download Hashed-PII CSVs anytime, and withdraw USDC directly on Solana or Ethereum.",
+    metrics: [
+      { label: "Multi-Site Support", value: "Unlimited Domains" },
+      { label: "CSV Audit Export", value: "1-Click Hashed PII" },
+      { label: "Payout Settlement", value: "Solana / ETH USDC" },
+    ],
+    signalsStreamed: [
+      "Editorial topic categories (e.g. 'macro-finance', 'ai-policy', 'sports')",
+      "Article read completion, scroll velocity, and return-visit frequency",
+      "Consent-verified audience segment tags for Panorama Protocol campaigns",
+    ],
+    neverShared: [
+      "Subscriber login tokens, paywall cookies, or account passwords",
+      "Reader email newsletters or subscriber billing details",
+      "Cross-site tracking IDs without explicit visitor consent",
+    ],
+    samplePayload: {
+      event: "article_engagement",
+      flags: "11",
+      anon: {
+        publication: "top-news",
+        topic: "renewable-energy-markets",
+        readCompletionPct: 91,
+        sessionHash: "0x8b4a...19e2",
+      },
+    },
+  },
+  {
+    id: "communities",
+    tag: "Reviews & Web3",
+    shortTitle: "Reviews & Karma",
+    headline: "Portable Cross-App Reputation, Star Ratings & Community Signals",
+    recommendedUnion: "Panorama Behavioral Ad Data Union + Comment Protocol v1 Schema",
+    unionBadge: "Live Mainnet · Pool #1",
+    challenge:
+      "Review sites, directories, and Web3 discussion apps struggle to reward active reviewers and prevent spam while keeping community data portable across partner apps.",
+    solution:
+      "Using FTDP's built-in Comment v1 & Karma schema backed by Source Network defradb.rs, platforms stream consented review engagement, aggregate ratings, and portable cross-app user karma (`GET /api/v1/comments/karma/:uidHash`). Participating communities earn transparent USDC payouts from ethical audience campaigns.",
+    metrics: [
+      { label: "Native Endpoints", value: "/comments/thread & /karma" },
+      { label: "Replication Layer", value: "defradb.rs Merkle-CRDT" },
+      { label: "Claim Complexity", value: "O(1) Constant Time" },
+    ],
+    signalsStreamed: [
+      "Category interest signals from product/video reviews and local guides",
+      "Threaded discussion engagement & aggregate rating distributions",
+      "Portable pseudonymous reputation scores keyed by uidHash",
+    ],
+    neverShared: [
+      "Private moderator notes or user DMs",
+      "Reviewer email addresses, IP logs, or authentication JWTs",
+      "Unconsented user profile metadata",
+    ],
+    samplePayload: {
+      event: "review_rating_submitted",
+      flags: "19",
+      anon: {
+        targetCategory: "developer-tools",
+        rating: 5,
+        karmaDelta: "+12",
+        uidHash: "0x3c91...fa04",
+      },
+    },
+  },
+  {
+    id: "syndicates",
+    tag: "Institutional",
+    shortTitle: "Syndicates & AI",
+    headline: "Fixed-Share Data Cooperatives & Licensed AI Training Collectives",
+    recommendedUnion: "FTDP Token-2022 Transfer-Hook Data Union (Solana Mainnet-Beta — SPL MultiSplitter)",
+    unionBadge: "Live Mainnet · Pool #2",
+    challenge:
+      "Multi-company data alliances, research consortia, and AI dataset collectives need enforceable, dilution-proof ownership splits where partners can transfer or restructure revenue rights without breaking dividend accounting.",
+    solution:
+      "Launch on FTDP's audited Solana Token-2022 Transfer-Hook MultiSplitter (`7SnCic1...RmyFsw`). Share supply is locked at launch (mint authority revoked). Whenever a partner transfers or burns shares, the on-chain Transfer Hook automatically checkpoints accrued USDC rewards for the seller while routing future USDC payouts seamlessly to the new holder.",
+    metrics: [
+      { label: "Supply Integrity", value: "Immutable / Locked" },
+      { label: "Transfer Accounting", value: "Automatic Hook" },
+      { label: "Burn Reconciliation", value: "Built-In Safety" },
+    ],
+    signalsStreamed: [
+      "Licensed non-PII domain corpora & structured behavioral benchmarks",
+      "Consent Bit #2 ('AI Training') Merkle-verified dataset contributions",
+      "Compute-to-Data aggregate statistics without raw row leakage",
+    ],
+    neverShared: [
+      "Unconsented scraped personal data or copyrighted private vaults",
+      "Individual user identities or raw operator PII vaults",
+      "Unverified third-party broker records",
+    ],
+    samplePayload: {
+      programId: SOLANA_MAINNET_PROGRAMS.splUnion.programId,
+      standard: "Solana Token-2022 + Transfer Hook",
+      mintAuthority: "REVOKED (Immutable Fixed Supply)",
+      settlementAsset: "Canonical Solana USDC",
+      payoutBehavior: "Accrued USDC stays with seller; future yield follows share transfer",
+    },
+  },
+  {
+    id: "advertisers",
+    tag: "Demand Side",
+    shortTitle: "Advertisers",
+    headline: "High-Intent Behavioral Targeting with Cryptographic Consent Proofs",
+    recommendedUnion: "Panorama Protocol Demand Integration & Compute-to-Data API",
+    unionBadge: "Verified Merkle Consent",
+    challenge:
+      "Modern advertisers face crumbling third-party cookies, mounting GDPR/CCPA liability, and 50%+ middleman ad-tech fees with zero proof that audience segments were legally consented.",
+    solution:
+      "Advertisers on Panorama Protocol purchase privacy-safe behavioral cohorts or run aggregate Compute-to-Data jobs (`POST /v1/compute/jobs`) directly against FTDP Data Unions. Every cohort is backed by an auditable Consent Merkle Root, 95% of spend rewards real publishers directly in USDC, and zero raw PII ever touches the buyer's stack.",
+    metrics: [
+      { label: "Consent Verification", value: "Merkle Inclusion Proof" },
+      { label: "Broker Fee Overhead", value: "5% Protocol Cap" },
+      { label: "Privacy Liability", value: "Zero Raw PII" },
+    ],
+    signalsStreamed: [
+      "Real-time high-intent vertical cohorts across verified publisher domains",
+      "Cryptographic Merkle consent roots proving Bit #3 (Ad Personalization) opt-in",
+      "Aggregate campaign reach & conversion telemetry via Compute-to-Data",
+    ],
+    neverShared: [
+      "Raw user emails, phone numbers, or device fingerprints",
+      "Sensitive medical, financial, or credential inputs",
+      "Data from visitors who toggled Consent OFF",
+    ],
+    samplePayload: {
+      endpoint: "POST /v1/compute/jobs",
+      requiredConsentMask: "8",
+      cohortFilter: "high-intent-running-gear",
+      resultType: "aggregate_cohort_counts_only",
+      merkleProofVerified: true,
+    },
+  },
+];
+
+export function UseCasesPage({
+  onOpenOnboard,
+  onOpenDevelopers,
+  onOpenDashboard,
+}: UseCasesPageProps) {
+  const [activeId, setActiveId] = useState<string>("ecommerce");
+  const [monthlyEventsK, setMonthlyEventsK] = useState<number>(500); // 500k consented events / mo
+  const [effectiveCpm, setEffectiveCpm] = useState<number>(2.4); // $2.40 per 1,000 events
+
+  const active = USE_CASES.find((u) => u.id === activeId) || USE_CASES[0];
+
+  const grossMonthly = monthlyEventsK * effectiveCpm;
+  const publisherMonthly = grossMonthly * 0.95;
+  const foundationMonthly = grossMonthly * 0.05;
+  const publisherAnnual = publisherMonthly * 12;
+
+  return (
+    <main>
+      {/* Top Hero */}
+      <section className="v2-docs-banner">
+        <div className="v2-container">
+          <span className="v2-eyebrow dark">Production Use Cases &amp; Economics</span>
+          <h1 className="v2-hero-title" style={{ fontSize: "clamp(1.9rem, 3.4vw, 2.75rem)", marginBottom: 12 }}>
+            Built for Websites, Publishers, Syndicates &amp; Privacy-First Advertisers
+          </h1>
+          <p className="v2-hero-sub" style={{ maxWidth: 740, marginBottom: 0 }}>
+            Explore how real businesses integrate Fair Trade Data Protocol to turn anonymized
+            behavioral signals into transparent <strong style={{ color: "#fde09b" }}>USDC revenue</strong>{" "}
+            — with zero PII liability and zero custom token friction.
+          </p>
+        </div>
+      </section>
+
+      {/* Interactive 5-Vertical Selector */}
+      <section className="v2-band v2-band-cream">
+        <div className="v2-container">
+          <div className="v2-usecase-selector" role="tablist" aria-label="Use case verticals">
+            {USE_CASES.map((uc) => {
+              const isActive = uc.id === activeId;
+              return (
+                <button
+                  key={uc.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  className={`v2-usecase-tab ${isActive ? "active" : ""}`}
+                  onClick={() => setActiveId(uc.id)}
+                >
+                  <span
+                    style={{
+                      fontFamily: "var(--v2-mono)",
+                      fontSize: "0.66rem",
+                      textTransform: "uppercase",
+                      letterSpacing: "0.06em",
+                      color: isActive ? "#8ee0d6" : "var(--v2-navy)",
+                      opacity: 0.9,
+                    }}
+                  >
+                    {uc.tag}
+                  </span>
+                  <strong style={{ fontFamily: "var(--ftd-font-display)", fontSize: "0.98rem" }}>
+                    {uc.shortTitle}
+                  </strong>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Active Use Case Deep Dive Card */}
+          <div className="v2-card" style={{ padding: 30 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 14 }}>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                <span className="v2-pill live">{active.unionBadge}</span>
+                <span className="v2-pill gold">{active.tag} Vertical</span>
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={onOpenOnboard}>
+                  Onboard This Use Case →
+                </button>
+                <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onOpenDevelopers}>
+                  Read Technical Docs
+                </button>
+              </div>
+            </div>
+
+            <h2 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.65rem", color: "var(--v2-navy)", margin: "0 0 8px" }}>
+              {active.headline}
+            </h2>
+            <p style={{ fontSize: "0.88rem", color: "var(--v2-navy)", fontWeight: 600, marginBottom: 18 }}>
+              Recommended Pool: {active.recommendedUnion}
+            </p>
+
+            {/* 3 Highlight Metrics */}
+            <div className="v2-grid-3" style={{ marginBottom: 22 }}>
+              {active.metrics.map((m) => (
+                <div
+                  key={m.label}
+                  style={{
+                    padding: "14px 16px",
+                    borderRadius: 10,
+                    background: "var(--v2-sand)",
+                    border: "1px solid var(--v2-border)",
+                  }}
+                >
+                  <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", textTransform: "uppercase", color: "var(--v2-slate)", opacity: 0.72 }}>
+                    {m.label}
+                  </div>
+                  <div style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.2rem", fontWeight: 600, color: "var(--v2-navy)", marginTop: 2 }}>
+                    {m.value}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="v2-grid-2" style={{ marginBottom: 20 }}>
+              <div style={{ padding: 18, borderRadius: 12, background: "#fffaf0", border: "1px solid rgba(228, 156, 48, 0.35)" }}>
+                <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1rem", color: "#9a5d08", margin: "0 0 8px" }}>
+                  The Legacy Problem
+                </h3>
+                <p style={{ fontSize: "0.9rem", marginBottom: 0 }}>{active.challenge}</p>
+              </div>
+              <div style={{ padding: 18, borderRadius: 12, background: "#f2fbf5", border: "1px solid rgba(22, 163, 74, 0.3)" }}>
+                <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1rem", color: "#15803d", margin: "0 0 8px" }}>
+                  The Fair Trade Data Solution
+                </h3>
+                <p style={{ fontSize: "0.9rem", marginBottom: 0 }}>{active.solution}</p>
+              </div>
+            </div>
+
+            <div className="v2-grid-2">
+              <div>
+                <h4 style={{ color: "#15803d", margin: "0 0 8px", fontSize: "0.92rem" }}>✓ Privacy-Safe Signals Streamed</h4>
+                <ul style={{ margin: "0 0 16px", paddingLeft: 18, fontSize: "0.87rem", lineHeight: 1.6 }}>
+                  {active.signalsStreamed.map((s) => (
+                    <li key={s}>{s}</li>
+                  ))}
+                </ul>
+
+                <h4 style={{ color: "#991b1b", margin: "0 0 8px", fontSize: "0.92rem" }}>✕ Strictly Blocked / Isolated (Never Shared)</h4>
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.87rem", lineHeight: 1.6 }}>
+                  {active.neverShared.map((s) => (
+                    <li key={s}>{s}</li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="v2-code-card" style={{ margin: 0 }}>
+                <div className="v2-code-header">
+                  <span>Sample Verified Payload · {active.tag}</span>
+                  <span>0 Bytes Raw PII</span>
+                </div>
+                <pre className="v2-code-pre">{JSON.stringify(active.samplePayload, null, 2)}</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Interactive USDC Revenue & 95/5 Split Estimator */}
+      <section className="v2-band v2-band-dark">
+        <div className="v2-container">
+          <div className="v2-grid-2" style={{ alignItems: "center" }}>
+            <div>
+              <span className="v2-eyebrow gold">Interactive Economics Calculator</span>
+              <h2 className="v2-section-h2" style={{ color: "#ffffff" }}>
+                Estimate Your Monthly USDC Data Union Yield
+              </h2>
+              <p style={{ color: "rgba(235, 245, 250, 0.82)", marginBottom: 24 }}>
+                Adjust your site&apos;s monthly consented behavioral events and campaign CPM rate.
+                Every dollar settles in canonical USDC with a transparent, immutable{" "}
+                <strong style={{ color: "#fde09b" }}>95% Publisher / 5% Foundation</strong> split.
+              </p>
+
+              <div className="v2-card-dark" style={{ marginBottom: 14 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, fontSize: "0.88rem" }}>
+                  <span>Monthly Consented Behavioral Events</span>
+                  <strong style={{ color: "#fde09b", fontFamily: "var(--v2-mono)" }}>
+                    {monthlyEventsK >= 1000
+                      ? `${(monthlyEventsK / 1000).toFixed(2)}M events/mo`
+                      : `${monthlyEventsK.toLocaleString()}K events/mo`}
+                  </strong>
+                </div>
+                <input
+                  type="range"
+                  className="v2-range"
+                  min={25}
+                  max={5000}
+                  step={25}
+                  value={monthlyEventsK}
+                  onChange={(e) => setMonthlyEventsK(Number(e.target.value))}
+                />
+              </div>
+
+              <div className="v2-card-dark">
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, fontSize: "0.88rem" }}>
+                  <span>Effective Cohort Data CPM (per 1,000 events)</span>
+                  <strong style={{ color: "#8ee0d6", fontFamily: "var(--v2-mono)" }}>
+                    ${effectiveCpm.toFixed(2)} USDC
+                  </strong>
+                </div>
+                <input
+                  type="range"
+                  className="v2-range"
+                  min={0.5}
+                  max={8}
+                  step={0.1}
+                  value={effectiveCpm}
+                  onChange={(e) => setEffectiveCpm(Number(e.target.value))}
+                />
+              </div>
+            </div>
+
+            <div className="v2-card-dark" style={{ padding: 28, borderColor: "rgba(228, 156, 48, 0.4)" }}>
+              <span className="v2-pill dark-live" style={{ marginBottom: 12 }}>
+                Live Solana Mainnet-Beta MultiSplitter Math
+              </span>
+              <div style={{ fontSize: "0.82rem", color: "#a8cadc" }}>Estimated Publisher Payout (95%)</div>
+              <div style={{ fontFamily: "var(--ftd-font-display)", fontSize: "2.4rem", fontWeight: 700, color: "#fde09b", lineHeight: 1.1, margin: "4px 0 6px" }}>
+                ${publisherMonthly.toLocaleString(undefined, { maximumFractionDigits: 0 })} USDC
+                <span style={{ fontSize: "0.95rem", fontWeight: 400, color: "#b6d4e4" }}> / month</span>
+              </div>
+              <div style={{ fontSize: "0.88rem", color: "#8ee0d6", marginBottom: 20 }}>
+                ≈ ${publisherAnnual.toLocaleString(undefined, { maximumFractionDigits: 0 })} USDC annualized across your connected websites
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, paddingTop: 16, borderTop: "1px solid rgba(146, 186, 211, 0.18)" }}>
+                <div>
+                  <div style={{ fontSize: "0.74rem", color: "#a8cadc" }}>Gross Campaign Pool</div>
+                  <div style={{ fontFamily: "var(--v2-mono)", fontSize: "1rem", fontWeight: 600 }}>
+                    ${grossMonthly.toLocaleString(undefined, { maximumFractionDigits: 0 })} USDC
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: "0.74rem", color: "#a8cadc" }}>Foundation Public Goods (5%)</div>
+                  <div style={{ fontFamily: "var(--v2-mono)", fontSize: "1rem", fontWeight: 600 }}>
+                    ${foundationMonthly.toLocaleString(undefined, { maximumFractionDigits: 0 })} USDC
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: "0.74rem", color: "#a8cadc" }}>Solana O(1) Claim Fee</div>
+                  <div style={{ fontFamily: "var(--v2-mono)", fontSize: "1rem", fontWeight: 600, color: "#86efac" }}>
+                    &lt; $0.001
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: "0.74rem", color: "#a8cadc" }}>Payout Rail Options</div>
+                  <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.86rem", fontWeight: 600 }}>
+                    Solana &amp; ETH USDC
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ marginTop: 22, display: "flex", flexWrap: "wrap", gap: 10 }}>
+                <button type="button" className="v2-btn v2-btn-gold" style={{ flex: 1 }} onClick={onOpenOnboard}>
+                  Start Streaming Now →
+                </button>
+                <button type="button" className="v2-btn v2-btn-glass" onClick={onOpenDashboard}>
+                  View Dashboard
+                </button>
+              </div>
+              <p style={{ fontSize: "0.72rem", color: "rgba(215, 232, 242, 0.6)", marginTop: 12, marginBottom: 0 }}>
+                * Illustrative estimate only. Actual payouts depend on active Panorama Protocol advertiser
+                campaign demand and verified consented signal volume.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Legacy Ad-Tech vs FTDP Comparison Table */}
+      <section className="v2-band v2-band-sand">
+        <div className="v2-container">
+          <span className="v2-eyebrow">Why Switch?</span>
+          <h2 className="v2-section-h2">Legacy Data Brokers vs. Fair Trade Data Protocol</h2>
+          <p className="v2-section-lead">
+            Compare opaque Web2 surveillance brokers against open-source, cryptographic, USDC-native
+            Data Unions.
+          </p>
+
+          <div className="v2-card" style={{ padding: 0, overflow: "hidden" }}>
+            <div style={{ overflowX: "auto" }}>
+              <table className="v2-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: "22%" }}>Dimension</th>
+                    <th style={{ width: "39%" }}>Legacy Ad-Tech &amp; Data Brokers</th>
+                    <th style={{ width: "39%" }}>Fair Trade Data Protocol (FTDP)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Publisher Revenue Share</strong></td>
+                    <td>Opaque black-box take rates (35–60% lost to ad-tech middlemen)</td>
+                    <td><strong style={{ color: "#15803d" }}>95% Publisher / 5% Foundation</strong> enforced by audited smart contracts</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Settlement Asset &amp; Speed</strong></td>
+                    <td>Net-60 / Net-90 fiat invoices or volatile speculative promo tokens</td>
+                    <td><strong style={{ color: "var(--v2-navy)" }}>100% Canonical USDC</strong> on Solana (&lt;$0.001) or Ethereum USDC</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Customer Privacy &amp; PII</strong></td>
+                    <td>Third-party spyware pixels scrape emails, cookies &amp; cross-site profiles</td>
+                    <td><strong style={{ color: "#15803d" }}>0 Bytes Raw PII Shared</strong> — browser firewall shreds secrets; local AES-256-GCM vault</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Consent Compliance</strong></td>
+                    <td>Unverifiable PDF checkboxes with high GDPR / CCPA audit risk</td>
+                    <td>Cryptographic <strong>Opt-In Consent Merkle Proofs</strong> verifiable per session</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Data Ownership</strong></td>
+                    <td>Locked inside proprietary vendor silos</td>
+                    <td>Open-source Source Network <code>defradb.rs</code> + 1-click <strong>Hashed-PII CSV export</strong></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  );
+}

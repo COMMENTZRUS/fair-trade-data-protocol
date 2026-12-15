@@ -1,156 +1,705 @@
-import React, { useEffect, useRef, useState } from "react";
-import { FeatureIcon, ProtocolFlowDiagram } from "./Graphics";
+import React, { useState } from "react";
 import { LearnTopic } from "./LearnPages";
+import {
+  DEFAULT_NODE_URL,
+  GITHUB_URL,
+  SOLANA_MAINNET_PROGRAMS,
+  SOLANA_MAINNET_USDC_MINT,
+} from "../lib/constants";
+import { truncateAddress } from "../lib/format";
+
+interface LandingPageProps {
+  isSignedIn: boolean;
+  privyEnabled: boolean;
+  nodeOnline?: boolean;
+  defradbConnected?: boolean;
+  onSignIn: () => void;
+  onOpenDashboard: () => void;
+  onOpenOnboard: () => void;
+  onOpenUseCases: () => void;
+  onOpenLearn: (topic: LearnTopic) => void;
+  onOpenDevelopers: () => void;
+  copyText?: (label: string, text: string) => void;
+}
+
+const PROTOCOL_LAYERS = [
+  {
+    num: "01",
+    tag: "Browser Edge",
+    title: "Client-Side Privacy Firewall",
+    subtitle: "Zero-dependency <head> snippet shreds sensitive inputs before any byte leaves the browser.",
+    guarantees: [
+      "Hard-blocks passwords, credit card numbers, CVVs, SSNs, file uploads, and auth/session/JWT cookies locally",
+      "Hashes session identifiers one-way with SHA-256 / Keccak256 before transmission",
+      "Auto-enforces visitor consent bitmasks (Analytics, News Union, AI Training, Ad Personalization, Karma)",
+      "Origin-locked to your DNS TXT verified domain (_ftdp-verify.<yourdomain.com>)",
+    ],
+    codeTitle: "ftdp-snippet.js · Browser Output",
+    code: `// Transmitted to FTDP Node (0 bytes raw PII)
+{
+  "deploymentId": "0x8a4f...92c1",
+  "uidHash": "0x7f1e...4d8a",
+  "flags": "11", // Analytics + News + Ad Cohorts
+  "anon": {
+    "event": "product_category_view",
+    "topic": "running-shoes",
+    "scrollDepth": 78
+  }
+}`,
+  },
+  {
+    num: "02",
+    tag: "Consent & Verification",
+    title: "FTDP Reference Node & Merkle Proofs",
+    subtitle: "Verifies domain ownership, isolates PII, and commits verifiable opt-in Merkle roots.",
+    guarantees: [
+      "DNS TXT challenge verification locks CORS and prevents spoofed ingestion from third-party origins",
+      "Double-hashed opt-in Consent Merkle Tree generates cryptographic inclusion proofs per session",
+      "Deterministic Hashed-PII CSV export lets operators audit and download their own behavioral streams",
+      "Open JSON REST API + Bearer JWT auth + optional self-hosted Docker deployment",
+    ],
+    codeTitle: "GET /api/v1/deployments/:id/merkle/root",
+    code: `{
+  "deploymentId": "0x8a4f...92c1",
+  "merkleRoot": "0x4c9b82a1...f713e9",
+  "leafCount": 14820,
+  "rawPiiShared": 0,
+  "defradbConnected": true
+}`,
+  },
+  {
+    num: "03",
+    tag: "Decentralized Storage",
+    title: "Source Network defradb.rs + Local PII Vault",
+    subtitle: "P2P Merkle-CRDT behavioral streams physically separated from AES-256-GCM encrypted operator vaults.",
+    guarantees: [
+      "FtdpAnonRecord collection syncs anonymized consented cohorts across peer nodes via Merkle-CRDT",
+      "FtdpPiiVault is strictly LOCAL-ONLY (blocked from P2P sync and buyer queries) with HKDF + AES-256-GCM",
+      "LensVM WebAssembly schema lenses allow zero-downtime data schema evolution",
+      "Supports Compute-to-Data aggregate queries without exposing raw event rows",
+    ],
+    codeTitle: "defradb.rs v0.20.0 · Schema Isolation",
+    code: `type FtdpAnonRecord @replicated(p2p: true) {
+  recordId: String @index
+  uidHash: String
+  flags: String
+  anonPayload: JSON  // 100% privacy-safe signals
+}
+
+type FtdpPiiVault @replicated(p2p: false) {
+  ciphertext: String // HKDF + AES-256-GCM per site
+}`,
+  },
+  {
+    num: "04",
+    tag: "On-Chain Settlement",
+    title: "Solana Mainnet-Beta USDC MultiSplitter",
+    subtitle: "Audited O(1) constant-time revenue distribution in canonical USDC — zero volatile tokens.",
+    guarantees: [
+      "95% of advertiser campaign revenue flows to publishers; 5% funds Fair Trade Data Foundation public goods",
+      "Checked u128 fixed-point math prevents rounding traps and guarantees zero retroactive dilution",
+      "O(1) claim complexity scales to 100,000+ publishers at <$0.001 per Solana settlement",
+      "Stored in canonical Solana USDC; withdraw directly to Solana USDC or Ethereum USDC",
+    ],
+    codeTitle: "Solana Mainnet-Beta · Canonical Program IDs",
+    code: `ADMIN_UNION_PROGRAM = "${SOLANA_MAINNET_PROGRAMS.adminUnion.programId}"
+SPL_UNION_PROGRAM   = "${SOLANA_MAINNET_PROGRAMS.splUnion.programId}"
+CANONICAL_USDC_MINT = "${SOLANA_MAINNET_USDC_MINT}"
+SPLIT_RATIO         = "95% Publishers / 5% Foundation"`,
+  },
+];
+
+const HERO_TABS = [
+  {
+    id: "snippet",
+    label: "1. Embed Tag",
+    code: `<!-- Drop 1 lightweight tag into your website <head> -->
+<script
+  src="${DEFAULT_NODE_URL}/sdk/ftdp-snippet.js"
+  data-deployment="your-verified-site-id"
+  data-union="ftdp-panorama-behavioral-ad-union"
+  data-payout-rail="solana-usdc"
+  async
+></script>`,
+  },
+  {
+    id: "sdk",
+    label: "2. @ftdp/sdk",
+    code: `import { SolanaDataUnionClient, isClaimableSolanaWallet } from "@ftdp/sdk";
+
+const union = new SolanaDataUnionClient({
+  cluster: "mainnet-beta",
+  programId: "${SOLANA_MAINNET_PROGRAMS.adminUnion.programId}",
+  splitterPda: "YOUR_SPLITTER_PDA",
+  variant: "admin",
+});
+
+// Pure-JS Ed25519 PDA derivation + Anchor tx instructions
+const [shareholderPda] = union.deriveShareholderPda(publisherWallet);`,
+  },
+  {
+    id: "payout",
+    label: "3. USDC Split",
+    code: `// Canonical Solana Mainnet-Beta USDC Settlement
+{
+  "advertiser": "Panorama Protocol Campaign #412",
+  "campaignDeposit": "10,000.00 USDC",
+  "publisherPool (95%)": "9,500.00 USDC",
+  "foundationGoods (5%)": "500.00 USDC",
+  "payoutRails": ["Solana USDC (<$0.001)", "Ethereum USDC"],
+  "rawPiiExposed": 0
+}`,
+  },
+];
 
 const FAQ_ITEMS = [
   {
-    q: "How do I start earning USDC revenue as a Fair Trade Data Publisher?",
-    a: "Sign in with email or Google (which automatically creates your Solana and Ethereum USDC payout wallets), choose USDC on Solana or USDC on Ethereum, verify your website with one DNS TXT record, and paste a single lightweight <script> tag into your <head>. Your anonymized behavioral stream automatically enrolls in the Data Union for Panorama Protocol advertisers.",
+    q: "Which Data Union should I pick if I am connecting a real website today?",
+    a: "Choose Panorama Behavioral Ad Data Union (Solana Mainnet-Beta — USDC MultiSplitter). It is live on Solana Mainnet-Beta, settles 100% in USDC with zero tokens, and connects your anonymized behavioral stream directly to Panorama Protocol advertisers.",
   },
   {
-    q: "Who can use the Fair Trade Data Protocol?",
-    a: "E-commerce stores, media publishers, apps, advertisers on Panorama Protocol, and enterprises seeking privacy-safe behavioral data.",
+    q: "Do we need to buy, hold, or manage a custom crypto token?",
+    a: "No. FTDP settles 100% in USDC (digital US dollars). Campaign funds land in audited canonical Solana USDC vaults and pay out to your Solana USDC or Ethereum USDC wallet — automatically provisioned when you sign in with Email or Google.",
   },
   {
-    q: "How are payouts settled in USDC?",
-    a: "All campaign revenue is funded and settled in USDC. Funds are stored in canonical Solana USDC vaults, and participating websites receive 95% of campaign revenue as USDC on Solana (instant, <$0.001 fee) or USDC on Ethereum, with 5% funding open-source Fair Trade Data Foundation public goods.",
+    q: "What guarantees that passwords, credit cards, or customer emails are never shared?",
+    a: "Our browser-side Privacy Firewall strips passwords, card numbers, CVVs, SSNs, file uploads, and auth/session/JWT cookies inside the visitor's browser before any network request is made. Any optional operator-side PII is encrypted per website with AES-256-GCM inside a local-only Source Network defradb.rs vault that never syncs over P2P and is inaccessible to data buyers.",
   },
   {
-    q: "Does Fair Trade Data ever capture or sell passwords, credit cards, or private emails?",
-    a: "Never. Passwords, CVV/card numbers, SSNs, file inputs, and auth/session/JWT cookies are hard-blocked inside the browser before any request is sent. Personal fields like email or name are automatically encrypted per website with AES-256-GCM inside a local-only Source Network defradb.rs vault that buyers cannot read or replicate.",
+    q: "Can I connect multiple websites under a single publisher account?",
+    a: "Yes. Your publisher dashboard supports an unlimited multi-website portfolio under one login. Each website gets its own DNS TXT lock, consent bitmask rules, real-time analytics charts, and one-click Hashed-PII CSV export.",
   },
   {
-    q: "How does a Data Union pay thousands of contributors without huge blockchain fees?",
-    a: "FTDP uses Constant-Time MultiSplitter programs on Solana (live on Solana Mainnet-Beta using checked u128 fixed-point precision). Each contributor claims their exact share in one O(1) transaction regardless of how many thousands of members are in the union, with zero retroactive dilution for early contributors.",
-  },
-  {
-    q: "Do I need to be a crypto developer to connect my website?",
-    a: "No. Verify your domain with a single DNS TXT record and paste one <script> tag into your website's <head>. Everything else—consent segregation, privacy filtering, Source Network storage, and Data Union metering—runs automatically.",
+    q: "How does O(1) payout math scale to thousands of publishers?",
+    a: "Both our Solana Rust Anchor MultiSplitters and our standalone EVM splitters track cumulative revenue-per-share (RPS) using checked u128 / 1e27 fixed-point arithmetic. Every publisher claims their exact accrued USDC in a single constant-time O(1) transaction — regardless of whether 10 or 100,000 websites are in the union.",
   },
 ];
 
-const ROADMAP_STEPS = [
-  {
-    num: 1,
-    title: "Stream Data",
-    desc: "Secure your data via the Fair Trade Data Protocol for verified consent records and granular cryptographic access controls",
-  },
-  {
-    num: 2,
-    title: "Earn USDC",
-    desc: "Receive automated USDC payouts (on Solana or Ethereum) each time your anonymized behavioral streams power privacy-safe ad campaigns",
-  },
-  {
-    num: 3,
-    title: "Optimize",
-    desc: "Automate day to day processes of data production and consumption with FTDP",
-  },
-  {
-    num: 4,
-    title: "Grow",
-    desc: "Build your fair trade data footprint and grow your piece of the network",
-  },
-];
+export function LandingPage({
+  isSignedIn,
+  privyEnabled,
+  nodeOnline = true,
+  defradbConnected = true,
+  onSignIn,
+  onOpenDashboard,
+  onOpenOnboard,
+  onOpenUseCases,
+  onOpenLearn,
+  onOpenDevelopers,
+  copyText,
+}: LandingPageProps) {
+  const [heroTab, setHeroTab] = useState<string>("snippet");
+  const [activeLayer, setActiveLayer] = useState<number>(0);
+  const [showStagingUnions, setShowStagingUnions] = useState(false);
+  const [openFaq, setOpenFaq] = useState<number>(0);
 
-const MARKETPLACE_CARDS = [
-  {
-    image: "/images/features-servers.png",
-    alt: "Panorama Protocol Privacy-Safe Behavioral Ad Union",
-    title: "Panorama Protocol Privacy-Safe Behavioral Ad Union",
-    blurb: "E-commerce stores and publishers stream PII-isolated behavioral cohorts for privacy-preserving ads and earn transparent USDC payouts.",
-  },
-  {
-    image: "/images/market-streamy.webp",
-    alt: "Fair Trade Data Ad Network + Video Streaming via Decentralized Storage",
-    title: "Fair Trade Data Ad Network + Video Streaming via Decentralized Storage",
-    blurb: "Consented video view receipts and ethical ad choices backed by Source Network defradb.rs.",
-  },
-  {
-    image: "/images/market-ttn.png",
-    alt: "Web 3 Native Discussion Boards for zk Voting + User Karma Data Unions via TTN",
-    title: "Web 3 Native Discussion Boards for zk Voting + User Karma Data Unions via TTN",
-    blurb: "Open discussion threads, star ratings, and portable user karma shared across apps.",
-  },
-];
-
-function Reveal({
-  children,
-  className = "",
-  staggerIndex,
-}: {
-  children: React.ReactNode;
-  className?: string;
-  staggerIndex?: number;
-}) {
-  const ref = useRef<HTMLDivElement | null>(null);
-  const [visible, setVisible] = useState(false);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (typeof IntersectionObserver === "undefined") {
-      setVisible(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            setVisible(true);
-            observer.disconnect();
-            break;
-          }
-        }
-      },
-      { threshold: 0.08, rootMargin: "0px 0px -24px 0px" }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  const style =
-    staggerIndex !== undefined
-      ? ({ ["--stagger-index" as string]: staggerIndex } as React.CSSProperties)
-      : undefined;
-
-  return (
-    <div
-      ref={ref}
-      style={style}
-      className={`ftd-reveal ${staggerIndex !== undefined ? "ftd-stagger" : ""} ${
-        visible ? "is-visible" : ""
-      } ${className}`}
-    >
-      {children}
-    </div>
-  );
-}
-
-function LivePrivacyFirewallWidget({ onOpenOnboard }: { onOpenOnboard: () => void }) {
-  const [sampleEmail, setSampleEmail] = useState("alice@example.com");
-  const [sampleTopic, setSampleTopic] = useState("ecommerce-running-gear");
-  const [samplePlan, setSamplePlan] = useState("community-member");
-  const [samplePassword, setSamplePassword] = useState("MySecretPassword!");
+  // Interactive Privacy Firewall state
+  const [sampleEmail, setSampleEmail] = useState("buyer@acme-store.com");
+  const [sampleTopic, setSampleTopic] = useState("trail-running-shoes");
+  const [sampleIntent, setSampleIntent] = useState("high-intent-compare");
+  const [samplePassword, setSamplePassword] = useState("SuperSecret99!");
   const [sampleCvv, setSampleCvv] = useState("842");
   const [userConsented, setUserConsented] = useState(true);
 
+  const currentHeroTab = HERO_TABS.find((t) => t.id === heroTab) || HERO_TABS[0];
+  const currentLayer = PROTOCOL_LAYERS[activeLayer];
+
+  function handleCopy(label: string, text: string) {
+    if (copyText) {
+      copyText(label, text);
+    } else if (navigator.clipboard) {
+      void navigator.clipboard.writeText(text);
+    }
+  }
+
   return (
-    <section className="ftd-section ftd-sand-band">
-      <div className="ftd-container">
-        <Reveal>
-          <div className="ftd-row ftd-between" style={{ marginBottom: "0.75em" }}>
+    <main>
+      {/* ==================== 1. MODERN WEB3 HERO ==================== */}
+      <section className="v2-hero">
+        <div className="v2-container">
+          <div className="v2-hero-grid">
             <div>
-              <span className="ftd-badge live">Try It Live — Plain-English Privacy Firewall</span>
-              <h2 style={{ fontSize: "2.05em", margin: "0.35em 0 0.25em", color: "var(--ftd-heading-light)" }}>
-                See Exactly How FTDP Sorts &amp; Protects Form Data
+              <div className="v2-eyebrow dark">
+                <span className="v2-live-dot" />
+                Live on Solana Mainnet-Beta · 100% USDC Settlement
+              </div>
+
+              <h1 className="v2-hero-title">
+                The Privacy-First{" "}
+                <span className="v2-gradient-text">Behavioral Data Layer</span>{" "}
+                for the Open Web.
+              </h1>
+
+              <p className="v2-hero-sub">
+                Fair Trade Data Protocol turns consented, zero-PII website traffic into transparent{" "}
+                <strong style={{ color: "#ffffff" }}>USDC revenue</strong>. Connect your domain in
+                under 5 minutes, pool privacy-safe signals into audited on-chain Data Unions, and
+                keep <strong style={{ color: "#fde09b" }}>95% of campaign payouts</strong> — with
+                zero volatile tokens.
+              </p>
+
+              <div className="v2-hero-actions">
+                <button type="button" className="v2-btn v2-btn-gold v2-btn-lg" onClick={onOpenOnboard}>
+                  Connect Your Website →
+                </button>
+                <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenDevelopers}>
+                  Read Developer Docs
+                </button>
+                {isSignedIn ? (
+                  <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenDashboard}>
+                    Open Dashboard
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="v2-btn v2-btn-glass v2-btn-lg"
+                    onClick={onSignIn}
+                    data-testid="hero-privy-login"
+                  >
+                    {privyEnabled ? "Log In" : "Connect Wallet"}
+                  </button>
+                )}
+              </div>
+
+              <div className="v2-hero-trust-row">
+                <span className="v2-hero-trust-item">✓ Solana &amp; Ethereum USDC Payouts</span>
+                <span className="v2-hero-trust-item">✓ Browser-Side PII Firewall</span>
+                <span className="v2-hero-trust-item">✓ Audited Open-Source (MIT / Apache-2.0)</span>
+              </div>
+            </div>
+
+            {/* Interactive Protocol Console */}
+            <div className="v2-hero-console">
+              <div className="v2-console-topbar">
+                <div className="v2-console-dots" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </div>
+                <div className="v2-console-tabs">
+                  {HERO_TABS.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className={`v2-console-tab ${heroTab === t.id ? "active" : ""}`}
+                      onClick={() => setHeroTab(t.id)}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="v2-console-body">
+                <div className="v2-console-emblem-row">
+                  <img
+                    src="/images/hero-logo.png"
+                    alt="Fair Trade Data Protocol Emblem"
+                    className="v2-console-emblem"
+                  />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <strong style={{ fontFamily: "var(--ftd-font-display)", fontSize: "0.96rem", color: "#ffffff" }}>
+                        FTDP Mainnet Stack
+                      </strong>
+                      <span className="v2-pill dark-live">
+                        {nodeOnline ? "Node Online" : "Mainnet"}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: "0.75rem", color: "#a8cadc", marginTop: 3 }}>
+                      Source Network <code>defradb.rs</code> {defradbConnected ? "Synced" : "Ready"} · Canonical USDC Vault
+                    </div>
+                  </div>
+                </div>
+
+                <pre className="v2-console-code">{currentHeroTab.code}</pre>
+
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 12, gap: 10 }}>
+                  <span style={{ fontFamily: "var(--v2-mono)", fontSize: "0.7rem", color: "#8ee0d6" }}>
+                    {truncateAddress(SOLANA_MAINNET_PROGRAMS.adminUnion.programId, 10, 6)} · Mainnet-Beta
+                  </span>
+                  <button
+                    type="button"
+                    className="v2-copy-btn"
+                    onClick={() => handleCopy(currentHeroTab.label, currentHeroTab.code)}
+                  >
+                    Copy Code
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Live Protocol Telemetry Strip */}
+          <div className="v2-telemetry-bar">
+            <div className="v2-metric-tile">
+              <div className="v2-metric-label">Publisher Revenue Split</div>
+              <div className="v2-metric-value">95% / 5%</div>
+              <div className="v2-metric-sub">95% Sites · 5% Foundation</div>
+            </div>
+            <div className="v2-metric-tile">
+              <div className="v2-metric-label">Settlement Currency</div>
+              <div className="v2-metric-value">100% USDC</div>
+              <div className="v2-metric-sub">Solana &amp; Ethereum Rails</div>
+            </div>
+            <div className="v2-metric-tile">
+              <div className="v2-metric-label">Claim Complexity</div>
+              <div className="v2-metric-value">O(1)</div>
+              <div className="v2-metric-sub">&lt;$0.001 Solana Gas Fee</div>
+            </div>
+            <div className="v2-metric-tile">
+              <div className="v2-metric-label">Raw PII Shared</div>
+              <div className="v2-metric-value">0 Bytes</div>
+              <div className="v2-metric-sub">Browser Shred + AES-256-GCM</div>
+            </div>
+            <div className="v2-metric-tile">
+              <div className="v2-metric-label">Mainnet Programs</div>
+              <div className="v2-metric-value">2 Live</div>
+              <div className="v2-metric-sub">Audited Anchor MultiSplitters</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ==================== 2. INTERACTIVE 4-LAYER PROTOCOL STACK ==================== */}
+      <section className="v2-band v2-band-cream">
+        <div className="v2-container">
+          <span className="v2-eyebrow">Protocol Architecture</span>
+          <h2 className="v2-section-h2">Four Verifiable Layers. Zero Black Boxes.</h2>
+          <p className="v2-section-lead">
+            Every step from a visitor&apos;s browser event to your USDC payout is cryptographically
+            verifiable, open-source, and engineered so personal identity never leaks to data buyers.
+          </p>
+
+          <div className="v2-stack-layout">
+            <div className="v2-stack-list">
+              {PROTOCOL_LAYERS.map((layer, idx) => (
+                <button
+                  key={layer.num}
+                  type="button"
+                  className={`v2-stack-btn ${activeLayer === idx ? "active" : ""}`}
+                  onClick={() => setActiveLayer(idx)}
+                >
+                  <span className="v2-stack-num">{layer.num}</span>
+                  <div>
+                    <div
+                      style={{
+                        fontFamily: "var(--v2-mono)",
+                        fontSize: "0.68rem",
+                        textTransform: "uppercase",
+                        letterSpacing: "0.06em",
+                        opacity: activeLayer === idx ? 0.85 : 0.65,
+                        color: activeLayer === idx ? "#8ee0d6" : "var(--v2-navy)",
+                      }}
+                    >
+                      {layer.tag}
+                    </div>
+                    <div
+                      style={{
+                        fontFamily: "var(--ftd-font-display)",
+                        fontSize: "1.02rem",
+                        fontWeight: 600,
+                        margin: "2px 0 3px",
+                      }}
+                    >
+                      {layer.title}
+                    </div>
+                    <div style={{ fontSize: "0.84rem", opacity: 0.82, lineHeight: 1.42 }}>
+                      {layer.subtitle}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+
+            <div className="v2-stack-detail">
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 12 }}>
+                <span className="v2-eyebrow gold" style={{ marginBottom: 0 }}>
+                  Layer {currentLayer.num} · {currentLayer.tag}
+                </span>
+                <button
+                  type="button"
+                  className="v2-copy-btn"
+                  onClick={onOpenDevelopers}
+                >
+                  Full Spec in Docs →
+                </button>
+              </div>
+              <h3 style={{ color: "#ffffff", fontFamily: "var(--ftd-font-display)", fontSize: "1.35rem", margin: "0 0 10px" }}>
+                {currentLayer.title}
+              </h3>
+              <ul style={{ margin: "0 0 18px", paddingLeft: 18, color: "rgba(230, 242, 249, 0.86)", fontSize: "0.9rem", lineHeight: 1.65 }}>
+                {currentLayer.guarantees.map((g) => (
+                  <li key={g} style={{ marginBottom: 6 }}>{g}</li>
+                ))}
+              </ul>
+              <div className="v2-code-card" style={{ margin: 0 }}>
+                <div className="v2-code-header">
+                  <span>{currentLayer.codeTitle}</span>
+                  <button
+                    type="button"
+                    className="v2-copy-btn"
+                    onClick={() => handleCopy(currentLayer.codeTitle, currentLayer.code)}
+                  >
+                    Copy
+                  </button>
+                </div>
+                <pre className="v2-code-pre">{currentLayer.code}</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ==================== 3. LIVE DATA UNIONS EXPLORER ==================== */}
+      <section className="v2-band v2-band-sand">
+        <div className="v2-container">
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", justifyContent: "space-between", gap: 16, marginBottom: 24 }}>
+            <div>
+              <span className="v2-eyebrow">Live On-Chain Data Unions</span>
+              <h2 className="v2-section-h2" style={{ marginBottom: 8 }}>
+                Choose the Right Data Union for Your Website
               </h2>
-              <p style={{ maxWidth: 740, marginBottom: 0 }}>
-                Edit any field below to see what FTDP&apos;s <code>&lt;head&gt;</code> snippet does{" "}
-                <em>before</em> a single byte leaves your visitor&apos;s browser.
+              <p className="v2-section-lead" style={{ marginBottom: 0 }}>
+                Two audited production pools are live on Solana Mainnet-Beta today. Most websites and
+                publishers join Pool #1 for automatic zero-token USDC metering.
               </p>
             </div>
-            <label className="ftd-flag-row" style={{ marginBottom: 0 }}>
-              <span style={{ fontSize: "0.86rem", fontWeight: 600 }}>Visitor Opted In (Consent = ON)</span>
+            <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => onOpenLearn("data-unions")}>
+              Compare All 5 Unions →
+            </button>
+          </div>
+
+          <div className="v2-grid-2">
+            {/* Union #1: Flagship Recommended */}
+            <div className="v2-card v2-card-primary">
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
+                <span className="v2-pill live">● Live Mainnet · Recommended Default</span>
+                <span className="v2-pill gold">Zero Tokens · 100% USDC</span>
+              </div>
+              <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.25rem", color: "var(--v2-navy)", margin: "0 0 8px" }}>
+                1. Panorama Behavioral Ad Data Union
+              </h3>
+              <p style={{ fontSize: "0.92rem", color: "var(--v2-slate)", marginBottom: 14 }}>
+                The flagship B2B publisher pool. Stream anonymized browsing, category, and reading signals
+                directly to Panorama Protocol advertisers. Your USDC share updates dynamically as your
+                consented event volume grows.
+              </p>
+              <div style={{ fontSize: "0.84rem", marginBottom: 14, padding: "10px 12px", borderRadius: 9, background: "rgba(22, 163, 74, 0.06)", border: "1px solid rgba(22, 163, 74, 0.2)" }}>
+                <strong>Best fit:</strong> E-commerce stores (Shopify, WooCommerce), news &amp; media sites
+                (e.g. Top News), blogs, review platforms, and SaaS communities.
+              </div>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, paddingTop: 12, borderTop: "1px solid var(--v2-border)" }}>
+                <code style={{ fontSize: "0.74rem", color: "var(--v2-navy)" }}>
+                  {truncateAddress(SOLANA_MAINNET_PROGRAMS.adminUnion.programId, 12, 8)}
+                </code>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <a
+                    className="v2-btn v2-btn-outline v2-btn-sm"
+                    href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Solscan ↗
+                  </a>
+                  <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={onOpenOnboard}>
+                    Join This Union
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Union #2: Token-2022 Transfer-Hook */}
+            <div className="v2-card">
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
+                <span className="v2-pill aqua">● Live Mainnet · Institutional</span>
+                <span className="v2-pill">Solana Token-2022 Hook</span>
+              </div>
+              <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.25rem", color: "var(--v2-navy)", margin: "0 0 8px" }}>
+                2. FTDP Token-2022 Transfer-Hook Data Union
+              </h3>
+              <p style={{ fontSize: "0.92rem", color: "var(--v2-slate)", marginBottom: 14 }}>
+                Fixed-supply transferable share certificates backed by canonical USDC. A built-in Solana
+                Token-2022 Transfer Hook checkpoints rewards on every share transfer and reconciles burns
+                automatically so payouts always follow current owners.
+              </p>
+              <div style={{ fontSize: "0.84rem", marginBottom: 14, padding: "10px 12px", borderRadius: 9, background: "var(--v2-sand)", border: "1px solid var(--v2-border)" }}>
+                <strong>Best fit:</strong> Multi-partner data syndicates, media alliances with contractual
+                ownership splits (e.g. 40% / 35% / 25%), AI training consortia, and DAOs.
+              </div>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, paddingTop: 12, borderTop: "1px solid var(--v2-border)" }}>
+                <code style={{ fontSize: "0.74rem", color: "var(--v2-navy)" }}>
+                  {truncateAddress(SOLANA_MAINNET_PROGRAMS.splUnion.programId, 12, 8)}
+                </code>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <a
+                    className="v2-btn v2-btn-outline v2-btn-sm"
+                    href={SOLANA_MAINNET_PROGRAMS.splUnion.solscanUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Solscan ↗
+                  </a>
+                  <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onOpenDevelopers}>
+                    Inspect Contract
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Collapsible Reference Cascading EVM Unions (clearly distinguished from Mainnet!) */}
+          <div style={{ marginTop: 18 }}>
+            <button
+              type="button"
+              className="v2-btn v2-btn-outline v2-btn-sm"
+              onClick={() => setShowStagingUnions((s) => !s)}
+            >
+              {showStagingUnions
+                ? "Hide Staging/Reference EVM Cascading Architecture (Unions #3–#5) ▴"
+                : "Show Staging/Reference EVM Cascading Architecture (Tier-1 Root → Tier-2 AutoPull) ▾"}
+            </button>
+
+            {showStagingUnions && (
+              <div className="v2-grid-3" style={{ marginTop: 14 }}>
+                <div className="v2-card" style={{ padding: 18 }}>
+                  <span className="v2-pill demo" style={{ marginBottom: 8 }}>Staging Demo · Tier-1 Root</span>
+                  <h4 style={{ margin: "0 0 6px", color: "var(--v2-navy)" }}>News &amp; Curation Data Union</h4>
+                  <p style={{ fontSize: "0.84rem", marginBottom: 0 }}>
+                    Reference umbrella EVM parent pool showing how an industry alliance receives a single
+                    buyer deposit and routes proportional shares to downstream child pools.
+                  </p>
+                </div>
+                <div className="v2-card" style={{ padding: 18 }}>
+                  <span className="v2-pill demo" style={{ marginBottom: 8 }}>Staging Demo · Tier-2 AutoPull</span>
+                  <h4 style={{ margin: "0 0 6px", color: "var(--v2-navy)" }}>Panorama Contributor Pool</h4>
+                  <p style={{ fontSize: "0.84rem", marginBottom: 0 }}>
+                    Reference child sub-splitter demonstrating atomic AutoPull withdrawals from the Tier-1
+                    Root in one transaction without double-gas overhead.
+                  </p>
+                </div>
+                <div className="v2-card" style={{ padding: 18 }}>
+                  <span className="v2-pill demo" style={{ marginBottom: 8 }}>Staging Demo · Tier-2 AutoPull</span>
+                  <h4 style={{ margin: "0 0 6px", color: "var(--v2-navy)" }}>Top News Contributor Pool</h4>
+                  <p style={{ fontSize: "0.84rem", marginBottom: 0 }}>
+                    Reference flagship app sub-pool illustrating how a publication splits umbrella revenue
+                    among its own writers and domains. <em>(On Mainnet, join Live Pool #1.)</em>
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* ==================== 4. REAL-WORLD USE CASES BENTO ==================== */}
+      <section className="v2-band v2-band-cream">
+        <div className="v2-container">
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", justifyContent: "space-between", gap: 16, marginBottom: 28 }}>
+            <div>
+              <span className="v2-eyebrow">Built for Real B2B Revenue</span>
+              <h2 className="v2-section-h2" style={{ marginBottom: 8 }}>
+                Who Uses Fair Trade Data Protocol?
+              </h2>
+              <p className="v2-section-lead" style={{ marginBottom: 0 }}>
+                From independent e-commerce stores and high-traffic newsrooms to institutional data
+                collectives and privacy-first ad networks.
+              </p>
+            </div>
+            <button type="button" className="v2-btn v2-btn-primary" onClick={onOpenUseCases}>
+              Explore All Use Cases &amp; ROI Calculator →
+            </button>
+          </div>
+
+          <div className="v2-grid-4">
+            <div className="v2-card" style={{ padding: 20 }}>
+              <span className="v2-pill gold" style={{ marginBottom: 10 }}>E-Commerce</span>
+              <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.08rem", color: "var(--v2-navy)", margin: "0 0 8px" }}>
+                Online Stores &amp; Marketplaces
+              </h3>
+              <p style={{ fontSize: "0.86rem", color: "var(--v2-slate)", marginBottom: 12 }}>
+                Monetize anonymized product category &amp; shopping-intent telemetry on Shopify,
+                WooCommerce, or custom storefronts while keeping checkout data 100% private.
+              </p>
+              <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onOpenUseCases}>
+                See E-Commerce Flow →
+              </button>
+            </div>
+
+            <div className="v2-card" style={{ padding: 20 }}>
+              <span className="v2-pill live" style={{ marginBottom: 10 }}>News &amp; Media</span>
+              <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.08rem", color: "var(--v2-navy)", margin: "0 0 8px" }}>
+                Publishers &amp; Editorial Sites
+              </h3>
+              <p style={{ fontSize: "0.86rem", color: "var(--v2-slate)", marginBottom: 12 }}>
+                Turn topic interest, scroll depth, and reader curation (like Top News) into recurring
+                USDC revenue without third-party spyware pixels slowing down pages.
+              </p>
+              <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onOpenUseCases}>
+                See Publisher Flow →
+              </button>
+            </div>
+
+            <div className="v2-card" style={{ padding: 20 }}>
+              <span className="v2-pill aqua" style={{ marginBottom: 10 }}>Data Syndicates</span>
+              <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.08rem", color: "var(--v2-navy)", margin: "0 0 8px" }}>
+                AI Consortia &amp; Media Alliances
+              </h3>
+              <p style={{ fontSize: "0.86rem", color: "var(--v2-slate)", marginBottom: 12 }}>
+                Issue fixed-supply Solana Token-2022 revenue certificates so partner collectives and
+                licensed AI dataset pools split USDC proceeds automatically on-chain.
+              </p>
+              <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onOpenUseCases}>
+                See Syndicate Flow →
+              </button>
+            </div>
+
+            <div className="v2-card" style={{ padding: 20 }}>
+              <span className="v2-pill" style={{ marginBottom: 10 }}>Demand Side</span>
+              <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.08rem", color: "var(--v2-navy)", margin: "0 0 8px" }}>
+                Panorama Protocol Advertisers
+              </h3>
+              <p style={{ fontSize: "0.86rem", color: "var(--v2-slate)", marginBottom: 12 }}>
+                Target high-intent behavioral cohorts backed by cryptographic Merkle consent proofs —
+                verified compliance, zero broker markup, and transparent USDC settlement.
+              </p>
+              <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onOpenUseCases}>
+                See Buyer Flow →
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ==================== 5. INTERACTIVE CLIENT-SIDE PRIVACY FIREWALL ==================== */}
+      <section className="v2-band v2-band-dark">
+        <div className="v2-container">
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", justifyContent: "space-between", gap: 16, marginBottom: 22 }}>
+            <div>
+              <span className="v2-eyebrow dark">Interactive Proof · Try It Live</span>
+              <h2 className="v2-section-h2" style={{ marginBottom: 8 }}>
+                Live Client-Side Privacy Firewall Simulator
+              </h2>
+              <p className="v2-section-lead" style={{ marginBottom: 0 }}>
+                Edit any simulated visitor form field below to see exactly how FTDP classifies,
+                encrypts, and shreds data inside the browser before a single byte hits the wire.
+              </p>
+            </div>
+            <label
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 10,
+                padding: "10px 14px",
+                borderRadius: 10,
+                background: "rgba(255, 255, 255, 0.08)",
+                border: "1px solid rgba(104, 199, 189, 0.32)",
+                cursor: "pointer",
+                fontSize: "0.86rem",
+                fontWeight: 600,
+              }}
+            >
+              <span>Visitor Consent = {userConsented ? "OPTED IN" : "OPTED OUT"}</span>
               <input
                 type="checkbox"
                 checked={userConsented}
@@ -159,87 +708,96 @@ function LivePrivacyFirewallWidget({ onOpenOnboard }: { onOpenOnboard: () => voi
             </label>
           </div>
 
-          <div className="ftd-card-box" style={{ marginBottom: "1em" }}>
-            <div className="ftd-row" style={{ gap: "0.8em" }}>
-              <label style={{ flex: 1, minWidth: 160, fontSize: "0.8rem" }}>
-                Email (Personal Info)
-                <input className="ftd-input" style={{ width: "100%", marginTop: 4 }} value={sampleEmail} onChange={(e) => setSampleEmail(e.target.value)} />
-              </label>
-              <label style={{ flex: 1, minWidth: 150, fontSize: "0.8rem" }}>
-                Interest Topic (Non-PII)
-                <input className="ftd-input" style={{ width: "100%", marginTop: 4 }} value={sampleTopic} onChange={(e) => setSampleTopic(e.target.value)} />
-              </label>
-              <label style={{ flex: 1, minWidth: 140, fontSize: "0.8rem" }}>
-                Plan Tier (Non-PII)
-                <input className="ftd-input" style={{ width: "100%", marginTop: 4 }} value={samplePlan} onChange={(e) => setSamplePlan(e.target.value)} />
-              </label>
-              <label style={{ flex: 1, minWidth: 140, fontSize: "0.8rem" }}>
-                Password (Secret)
-                <input className="ftd-input" type="password" style={{ width: "100%", marginTop: 4 }} value={samplePassword} onChange={(e) => setSamplePassword(e.target.value)} />
-              </label>
-              <label style={{ width: 100, fontSize: "0.8rem" }}>
-                Card CVV
-                <input className="ftd-input" style={{ width: "100%", marginTop: 4 }} value={sampleCvv} onChange={(e) => setSampleCvv(e.target.value)} />
-              </label>
-            </div>
+          <div
+            className="v2-card-dark"
+            style={{
+              marginBottom: 18,
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
+              gap: 12,
+            }}
+          >
+            <label style={{ fontSize: "0.76rem", color: "#a8cadc" }}>
+              Customer Email (PII)
+              <input className="ftd-input" style={{ width: "100%", marginTop: 5 }} value={sampleEmail} onChange={(e) => setSampleEmail(e.target.value)} />
+            </label>
+            <label style={{ fontSize: "0.76rem", color: "#a8cadc" }}>
+              Product / Reading Topic (Anon)
+              <input className="ftd-input" style={{ width: "100%", marginTop: 5 }} value={sampleTopic} onChange={(e) => setSampleTopic(e.target.value)} />
+            </label>
+            <label style={{ fontSize: "0.76rem", color: "#a8cadc" }}>
+              Behavioral Cohort (Anon)
+              <input className="ftd-input" style={{ width: "100%", marginTop: 5 }} value={sampleIntent} onChange={(e) => setSampleIntent(e.target.value)} />
+            </label>
+            <label style={{ fontSize: "0.76rem", color: "#fca5a5" }}>
+              Account Password (Hard-Blocked)
+              <input className="ftd-input" type="password" style={{ width: "100%", marginTop: 5 }} value={samplePassword} onChange={(e) => setSamplePassword(e.target.value)} />
+            </label>
+            <label style={{ fontSize: "0.76rem", color: "#fca5a5" }}>
+              Card CVV (Hard-Blocked)
+              <input className="ftd-input" style={{ width: "100%", marginTop: 5 }} value={sampleCvv} onChange={(e) => setSampleCvv(e.target.value)} />
+            </label>
           </div>
 
-          <div className="ftd-firewall-grid">
-            <div className="ftd-card-box">
-              <span className="ftd-badge live">1. Anonymized Signal (Earns Rewards)</span>
-              <p style={{ fontSize: "0.84rem", color: "var(--ftd-text-light-muted)", margin: "0.5em 0" }}>
-                Pooled into the Data Union only when consent is ON. Zero personal identifiers.
+          <div className="v2-grid-3">
+            <div className="v2-card-dark" style={{ borderColor: "rgba(34, 197, 94, 0.35)" }}>
+              <span className="v2-pill dark-live" style={{ marginBottom: 8 }}>1. Streamed to Data Union</span>
+              <p style={{ fontSize: "0.82rem", color: "#b6d4e4", marginBottom: 10 }}>
+                Earns USDC payouts on Panorama Protocol. Zero personal identifiers.
               </p>
-              <pre className="ftd-code">
+              <pre className="v2-console-code">
                 {userConsented
                   ? JSON.stringify(
                       {
-                        event: "form_submit",
-                        consentFlags: "7",
-                        anon: { topic: sampleTopic, plan: samplePlan },
+                        event: "behavioral_signal",
+                        flags: "11",
+                        anon: { topic: sampleTopic, intent: sampleIntent },
                       },
                       null,
                       2
                     )
-                  : "// Consent is OFF — nothing is streamed."}
+                  : "// Visitor opted out — 0 bytes streamed."}
               </pre>
             </div>
 
-            <div className="ftd-card-box">
-              <span className="ftd-badge solana">2. Locked Personal Vault (AES-256-GCM)</span>
-              <p style={{ fontSize: "0.84rem", color: "var(--ftd-text-light-muted)", margin: "0.5em 0" }}>
-                Encrypted per website inside local <code>FtdpPiiVault</code>. Hard-blocked from buyers &amp; P2P sync.
-              </p>
-              <pre className="ftd-code">
-                {userConsented
-                  ? JSON.stringify(
-                      {
-                        collection: "FtdpPiiVault (Local Only)",
-                        fields: ["email"],
-                        ciphertext: "v1:aes256gcm:8f9c...e21a",
-                      },
-                      null,
-                      2
-                    )
-                  : "// Consent is OFF — vault untouched."}
-              </pre>
-            </div>
-
-            <div className="ftd-card-box">
-              <span className="ftd-badge" style={{ background: "rgba(185, 28, 28, 0.1)", color: "#991b1b" }}>
-                3. Hard-Blocked in Browser (Never Sent)
+            <div className="v2-card-dark" style={{ borderColor: "rgba(104, 199, 189, 0.35)" }}>
+              <span className="v2-pill" style={{ background: "rgba(104, 199, 189, 0.16)", color: "#9ae8df", borderColor: "rgba(104, 199, 189, 0.35)", marginBottom: 8 }}>
+                2. Isolated Operator Vault
               </span>
-              <p style={{ fontSize: "0.84rem", color: "var(--ftd-text-light-muted)", margin: "0.5em 0" }}>
-                Passwords, payment cards, CVV, SSNs, and auth/session/JWT cookies are shredded locally.
+              <p style={{ fontSize: "0.82rem", color: "#b6d4e4", marginBottom: 10 }}>
+                Encrypted per site (AES-256-GCM). Local-only in <code>defradb.rs</code>; blocked from P2P &amp; buyers.
               </p>
-              <pre className="ftd-code">
+              <pre className="v2-console-code">
+                {userConsented
+                  ? JSON.stringify(
+                      {
+                        collection: "FtdpPiiVault",
+                        p2pReplication: false,
+                        encryptedFields: ["email"],
+                        cipher: "v1:aes256gcm:9c4e...a10b",
+                      },
+                      null,
+                      2
+                    )
+                  : "// Visitor opted out — vault untouched."}
+              </pre>
+            </div>
+
+            <div className="v2-card-dark" style={{ borderColor: "rgba(239, 68, 68, 0.4)" }}>
+              <span className="v2-pill" style={{ background: "rgba(239, 68, 68, 0.18)", color: "#fca5a5", borderColor: "rgba(239, 68, 68, 0.38)", marginBottom: 8 }}>
+                3. Shredded in Browser
+              </span>
+              <p style={{ fontSize: "0.82rem", color: "#b6d4e4", marginBottom: 10 }}>
+                Never serialized, never transmitted, never stored anywhere.
+              </p>
+              <pre className="v2-console-code">
                 {JSON.stringify(
                   {
-                    droppedFields: [
-                      samplePassword ? "password (BLOCKED)" : null,
-                      sampleCvv ? "cvv (BLOCKED)" : null,
+                    droppedInputs: [
+                      samplePassword ? "password (DROPPED)" : null,
+                      sampleCvv ? "cvv (DROPPED)" : null,
                     ].filter(Boolean),
-                    droppedCookies: ["session_id", "jwt", "csrf_token"],
+                    droppedCookies: ["session_id", "jwt", "csrf"],
                     bytesTransmitted: 0,
                   },
                   null,
@@ -248,464 +806,126 @@ function LivePrivacyFirewallWidget({ onOpenOnboard }: { onOpenOnboard: () => voi
               </pre>
             </div>
           </div>
+        </div>
+      </section>
 
-          <div className="ftd-btn-group" style={{ marginTop: "1.2em" }}>
-            <button type="button" className="ftd-btn ftd-btn-primary ftd-btn-sm" onClick={onOpenOnboard}>
-              Generate This Snippet for Your Website →
-            </button>
-          </div>
-        </Reveal>
-      </div>
-    </section>
-  );
-}
-
-function DataEconomicsCalculator({ onOpenDataUnions }: { onOpenDataUnions: () => void }) {
-  const [role, setRole] = useState<"publisher" | "buyer">("publisher");
-  const [monthlyValue, setMonthlyValue] = useState(25000);
-
-  const web2BrokerCut = Math.round(monthlyValue * 0.45);
-  const web2PublisherKeep = Math.round(monthlyValue * 0.55);
-
-  const ftdCommunityShare = Math.round(monthlyValue * 0.95);
-  const ftdTreasuryCut = Math.round(monthlyValue * 0.05);
-  const recoveredValue = ftdCommunityShare - web2PublisherKeep;
-
-  return (
-    <section className="ftd-section ftd-section-light">
-      <div className="ftd-container">
-        <Reveal>
-          <span className="ftd-badge">TRANSPARENT B2B AD-DATA ECONOMICS</span>
-          <h2 className="ftd-section-title" style={{ marginTop: "0.35em", marginBottom: "0.35em" }}>
-            Where Does Behavioral Ad-Data Spend Actually Go?
-          </h2>
-          <p style={{ maxWidth: 780 }}>
-            Legacy ad-tech data brokers quietly extract 35%–50% in middleman markups while exposing
-            raw user PII. Slide the monthly campaign budget below to compare legacy brokers against
-            an open Fair Trade Data Union powering privacy-safe targeting on{" "}
-            <a
-              href="https://panoramaprotocol.com"
-              target="_blank"
-              rel="noreferrer"
-              style={{ color: "var(--ftd-accent)", fontWeight: 600 }}
-            >
-              Panorama Protocol
-            </a>
-            .
+      {/* ==================== 6. SECURITY, AUDITS & OPEN-SOURCE PROOF ==================== */}
+      <section className="v2-band v2-band-cream">
+        <div className="v2-container">
+          <span className="v2-eyebrow">Audited &amp; Open Source</span>
+          <h2 className="v2-section-h2">Engineered for Security-First Institutional Review</h2>
+          <p className="v2-section-lead">
+            Every smart contract, SDK helper, and node service is publicly auditable across three
+            clean MIT / Apache-2.0 repositories with automated CI verification.
           </p>
 
-          <div className="ftd-row ftd-between" style={{ margin: "1.2em 0" }}>
-            <div className="ftd-row">
-              <button
-                type="button"
-                className={`ftd-btn ftd-btn-sm ${role === "publisher" ? "ftd-btn-primary" : "ftd-btn-outline"}`}
-                onClick={() => setRole("publisher")}
-              >
-                I&apos;m a Website / Publisher
-              </button>
-              <button
-                type="button"
-                className={`ftd-btn ftd-btn-sm ${role === "buyer" ? "ftd-btn-primary" : "ftd-btn-outline"}`}
-                onClick={() => setRole("buyer")}
-              >
-                I&apos;m an Advertiser (Panorama)
-              </button>
-            </div>
-            <div className="ftd-row" style={{ flex: 1, maxWidth: 420 }}>
-              <span style={{ fontSize: "0.88rem", whiteSpace: "nowrap" }}>
-                Monthly Campaign Spend: <strong className="mono">${monthlyValue.toLocaleString()}/mo</strong>
-              </span>
-              <input
-                type="range"
-                min={1000}
-                max={100000}
-                step={1000}
-                value={monthlyValue}
-                onChange={(e) => setMonthlyValue(Number(e.target.value))}
-                style={{ flex: 1 }}
-              />
-            </div>
-          </div>
-
-          <div className="ftd-grid-2">
-            <div className="ftd-card-box">
-              <span className="ftd-badge" style={{ background: "rgba(185, 28, 28, 0.1)", color: "#991b1b" }}>
-                Legacy Ad-Tech Data Brokers
-              </span>
-              <div className="ftd-econ-metric" style={{ color: "#7f1d1d" }}>
-                ~55% <span style={{ fontSize: "0.48em", fontFamily: "var(--ftd-font-body)" }}>reaches publisher sites</span>
-              </div>
-              <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)" }}>
-                {role === "publisher"
-                  ? `Ad-tech brokers & intermediaries extract ~$${web2BrokerCut.toLocaleString()}/mo from your site's behavioral audience stream (netting you ~$${web2PublisherKeep.toLocaleString()}/mo with zero verifiable consent proofs).`
-                  : `You lose ~$${web2BrokerCut.toLocaleString()}/mo to opaque broker markups and decaying third-party cookies with zero cryptographic proof of consent.`}
+          <div className="v2-grid-3">
+            <div className="v2-card">
+              <span className="v2-pill live" style={{ marginBottom: 10 }}>Audit Verified</span>
+              <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.1rem", color: "var(--v2-navy)", margin: "0 0 8px" }}>
+                Zero Rounding Traps &amp; Burn Safety
+              </h3>
+              <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", marginBottom: 0 }}>
+                Checked <code>u128</code> Solana fixed-point RPS math, <code>1e27</code> EVM remainder
+                carry-forward, Token-2022 transfer-hook burn reconciliation, and zero-share reserve
+                accounting verified across unit &amp; Devnet E2E suites.
               </p>
-              <div className="ftd-sub-box" style={{ fontSize: "0.84rem" }}>
-                • Payout timing: Net-60 to Net-90 invoices + disputes<br />
-                • Consent provenance: Unverifiable &ldquo;trust me&rdquo; PDFs<br />
-                • PII liability: Raw emails &amp; identities frequently commingled
-              </div>
             </div>
 
-            <div className="ftd-card-box" style={{ borderColor: "var(--ftd-accent)", borderWidth: 2 }}>
-              <span className="ftd-badge live">Fair Trade Data Union (Solana O(1) Split)</span>
-              <div className="ftd-econ-metric" style={{ color: "var(--ftd-heading-light)" }}>
-                95% <span style={{ fontSize: "0.48em", fontFamily: "var(--ftd-font-body)" }}>direct to streaming websites</span>
-              </div>
-              <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)" }}>
-                {role === "publisher"
-                  ? `$${ftdCommunityShare.toLocaleString()}/mo flows directly to participating websites (+$${recoveredValue.toLocaleString()}/mo recovered vs. brokers), with $${ftdTreasuryCut.toLocaleString()}/mo (5%) funding open-source FTDF public goods.`
-                  : `$${ftdCommunityShare.toLocaleString()}/mo pays verified publisher Data Unions directly on Solana while Panorama Protocol targets behavioral cohorts with zero PII exposure.`}
+            <div className="v2-card">
+              <span className="v2-pill aqua" style={{ marginBottom: 10 }}>Modular Repositories</span>
+              <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.1rem", color: "var(--v2-navy)", margin: "0 0 8px" }}>
+                Standalone Solana &amp; EVM Splitters
+              </h3>
+              <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", marginBottom: 12 }}>
+                <code>ftdp-sol-splitter</code> (Anchor 0.30.1 + 0.32.1) and <code>ftdp-eth-splitter</code>{" "}
+                live as clean public MIT submodules with automated ABI drift guards in <code>@ftdp/sdk</code>.
               </p>
-              <div className="ftd-sub-box" style={{ fontSize: "0.84rem" }}>
-                • Payout timing: Real-time on-chain O(1) claim anytime<br />
-                • Consent provenance: Verifiable Merkle proof + Zanzibar ACP<br />
-                • PII liability: Zero PII in advertiser streams (strictly segregated)
-              </div>
-            </div>
-          </div>
-
-          <div className="ftd-btn-group" style={{ marginTop: "1.2em" }}>
-            <button type="button" className="ftd-btn ftd-btn-outline ftd-btn-sm" onClick={onOpenDataUnions}>
-              Try the Interactive O(1) Data Union Payout Simulator →
-            </button>
-          </div>
-        </Reveal>
-      </div>
-    </section>
-  );
-}
-
-interface LandingPageProps {
-  isSignedIn: boolean;
-  privyEnabled: boolean;
-  onSignIn: () => void;
-  onOpenDashboard: () => void;
-  onOpenOnboard: () => void;
-  onOpenLearn: (topic: LearnTopic) => void;
-  onOpenDevelopers: () => void;
-}
-
-export function LandingPage({
-  isSignedIn,
-  privyEnabled,
-  onSignIn,
-  onOpenDashboard,
-  onOpenOnboard,
-  onOpenLearn,
-  onOpenDevelopers,
-}: LandingPageProps) {
-  const [openFaqs, setOpenFaqs] = useState<Record<number, boolean>>({});
-
-  return (
-    <main>
-      {/* SECTION 1: HERO */}
-      <section id="home" className="ftd-section ftd-section-light">
-        <div className="ftd-container">
-          <div className="ftd-hero-grid">
-            <Reveal className="ftd-hero-copy">
-              <div className="ftd-hero-status-pill">
-                <span className="ftd-live-dot" />
-                <span>Live on Solana Mainnet-Beta · Powered by Source Network defradb.rs</span>
-              </div>
-              <h1 className="ftd-hero-title">
-                Fair Trade Data
-                <br />
-                Foundation
-              </h1>
-              <p>
-                The Fair Trade Data Foundation aims to develop a protocol that enables the ethical
-                and equitable exchange of data, creating a transparent mechanism for tracking data
-                production, consumption, and monetization across humans, bots, advertisers, and
-                enterprises.
-              </p>
-              <p>
-                100% USDC-native settlement. Funds are stored in canonical Solana USDC vaults, and
-                websites sign in with email or Google to earn transparent dollar revenue
-                in either USDC on Solana or USDC on Ethereum while keeping visitor PII
-                mathematically isolated.
-              </p>
-              <div className="ftd-btn-group">
-                {isSignedIn ? (
-                  <>
-                    <button type="button" className="ftd-btn ftd-btn-primary" onClick={onOpenDashboard}>
-                      Open My Dashboard →
-                    </button>
-                    <button type="button" className="ftd-btn ftd-btn-outline" onClick={onOpenOnboard}>
-                      + Connect a Website
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="ftd-btn ftd-btn-primary"
-                      onClick={onSignIn}
-                      data-testid="hero-privy-login"
-                    >
-                      {privyEnabled ? "Log In" : "Connect Wallet"}
-                    </button>
-                    <button type="button" className="ftd-btn ftd-btn-outline" onClick={onOpenOnboard}>
-                      Onboard Your Website
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  className="ftd-btn ftd-btn-outline"
-                  onClick={() => onOpenLearn("how-it-works")}
-                >
-                  How It Works
-                </button>
-              </div>
-            </Reveal>
-
-            <Reveal staggerIndex={1}>
-              <div className="ftd-hero-visual">
-                <img src="/images/hero-logo.png" alt="" aria-hidden="true" className="ftd-hero-blur-bg" />
-                <img
-                  src="/images/hero-logo.png"
-                  alt="Fair Trade Data Foundation Emblem"
-                  className="ftd-hero-logo-fg"
-                />
-              </div>
-            </Reveal>
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION 2: TRANSPARENCY & SECURITY FEATURES */}
-      <section id="features" className="ftd-section ftd-section-light">
-        <div className="ftd-container">
-          <div className="ftd-features-grid">
-            <Reveal>
-              <img
-                src="/images/features-servers.png"
-                alt="Secure Distributed Data Infrastructure"
-                className="ftd-features-photo"
-              />
-            </Reveal>
-
-            <div>
-              <Reveal>
-                <h2 className="ftd-section-title">Transparency and Security for Consumer Data</h2>
-              </Reveal>
-
-              <div className="ftd-features-cards">
-                <Reveal staggerIndex={0} className="ftd-feature-item">
-                  <FeatureIcon kind="shield" />
-                  <h4>Futureproof Data Protections</h4>
-                  <p>Cutting edge cryptography keeps your customer information secure</p>
-                </Reveal>
-
-                <Reveal staggerIndex={1} className="ftd-feature-item">
-                  <FeatureIcon kind="dlt" />
-                  <h4>Traditional Web + Distributed Ledger Technology</h4>
-                  <p>Immutable data records, trustless data unions</p>
-                </Reveal>
-
-                <Reveal staggerIndex={2} className="ftd-feature-item">
-                  <FeatureIcon kind="key" />
-                  <h4>Granular Access Controls</h4>
-                  <p>Manage your data sharing preferences with precision</p>
-                </Reveal>
-
-                <Reveal staggerIndex={3} className="ftd-feature-item">
-                  <FeatureIcon kind="bars" />
-                  <h4>Real-time Data Unions</h4>
-                  <p>Track your data&apos;s impact and value in real time</p>
-                </Reveal>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION 2B: INTERACTIVE PLAIN-ENGLISH PRIVACY FIREWALL SANDBOX */}
-      <LivePrivacyFirewallWidget onOpenOnboard={onOpenOnboard} />
-
-      {/* SECTION 3: B2B WEBSITE ONBOARDING + PANORAMA PROTOCOL CTA BANNER */}
-      <section id="onboard" className="ftd-section ftd-section-light">
-        <div className="ftd-container ftd-cta-section">
-          <Reveal>
-            <span className="ftd-badge live" style={{ marginBottom: "0.75em" }}>
-              5-MINUTE B2B PUBLISHER ONBOARDING
-            </span>
-            <h2 className="ftd-cta-title">
-              Stream Your Website&apos;s Behavioral Data to Privacy-Safe Panorama Protocol Ad Unions
-            </h2>
-            <p style={{ maxWidth: 720, margin: "0 auto 1.4em", color: "var(--ftd-text-light-muted)", fontSize: "1.05rem" }}>
-              Create your deployment, verify one DNS TXT record, and paste one{" "}
-              <code>&lt;head&gt;</code> tag. Passwords and personal PII stay locked out while your
-              site earns transparent USDC revenue (paid on Solana or Ethereum) from
-              privacy-preserving behavioral targeting.
-            </p>
-            <div className="ftd-btn-group centered">
-              <button type="button" className="ftd-btn ftd-btn-primary" onClick={onOpenOnboard}>
-                Onboard Your Website (DNS + Snippet)
-              </button>
-              <button
-                type="button"
-                className="ftd-btn ftd-btn-outline"
-                onClick={() => onOpenLearn("user-journey")}
-              >
-                See the B2B User Journey
-              </button>
-              <a
-                className="ftd-btn ftd-btn-outline"
-                href="https://panoramaprotocol.com"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Panorama Protocol Ads →
+              <a className="v2-btn v2-btn-outline v2-btn-sm" href={GITHUB_URL} target="_blank" rel="noreferrer">
+                Inspect on GitHub ↗
               </a>
             </div>
-          </Reveal>
-        </div>
-      </section>
 
-      {/* SECTION 4: WHY FAIR TRADE DATA + ANIMATED FAQ */}
-      <section id="why" className="ftd-section ftd-section-dark">
-        <div className="ftd-container">
-          <Reveal className="ftd-why-copy">
-            <h2 className="ftd-section-title">Why Fair Trade Data?</h2>
-            <p>
-              Data lakes currently generate billions for a small number of tech companies without
-              direct producer benefit. Personal information is bought and sold without clear consent
-              or understanding, and the practices of most data marketplaces are opaque. Fair Trade
-              Data Protocol creates a model where data transactions have provenance, and data
-              producers are incentivized to pool their digital interactions for shared intelligence.
-            </p>
-            <p>
-              The key paradigm shift in today&apos;s data markets is that big data is evolving from
-              a private corporate asset to a community-owned resource, potentially redistributing
-              significant digital economic power. Our work at FTDF establishes standards that
-              prioritize data producer rights over unchecked data brokers, centralized
-              intermediaries, and other grey market actors in the big data ecosystem.
-            </p>
-
-            <div className="ftd-faq-list">
-              {FAQ_ITEMS.map((item, idx) => {
-                const isOpen = Boolean(openFaqs[idx]);
-                return (
-                  <div key={item.q} className="ftd-faq-item" data-open={isOpen ? "true" : "false"}>
-                    <button
-                      type="button"
-                      className="ftd-faq-trigger"
-                      aria-expanded={isOpen}
-                      onClick={() => setOpenFaqs((prev) => ({ ...prev, [idx]: !prev[idx] }))}
-                    >
-                      <svg className="ftd-faq-triangle" viewBox="0 0 12 12" aria-hidden="true">
-                        <path d="M3 1.5L10 6L3 10.5Z" />
-                      </svg>
-                      <span>{item.q}</span>
-                    </button>
-                    <div className="ftd-faq-panel">
-                      <div className="ftd-faq-panel-inner">
-                        <div className="ftd-faq-answer">{item.a}</div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="v2-card">
+              <span className="v2-pill gold" style={{ marginBottom: 10 }}>Non-Custodial Auth</span>
+              <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.1rem", color: "var(--v2-navy)", margin: "0 0 8px" }}>
+                Cryptographic Consent &amp; Claim Guards
+              </h3>
+              <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", marginBottom: 0 }}>
+                Double-hashed Merkle leaves prevent second-preimage attacks, signer checks protect
+                withdrawals, and <code>isClaimableSolanaWallet()</code> rejects executable program IDs
+                before payout routing.
+              </p>
             </div>
-          </Reveal>
-        </div>
-      </section>
-
-      {/* SECTION 4B: INTERACTIVE ECONOMICS COMPARISON CALCULATOR */}
-      <DataEconomicsCalculator onOpenDataUnions={() => onOpenLearn("data-unions")} />
-
-      {/* SECTION 5: FTD USER ROADMAP */}
-      <section id="roadmap" className="ftd-section ftd-section-light ftd-roadmap-section">
-        <img src="/images/roadmap-bg.png" alt="" aria-hidden="true" className="ftd-roadmap-bg-img" />
-        <div className="ftd-roadmap-veil" aria-hidden="true" />
-        <div className="ftd-container">
-          <Reveal>
-            <h2 className="ftd-section-title">FTD User Roadmap</h2>
-          </Reveal>
-
-          <div className="ftd-roadmap-steps">
-            {ROADMAP_STEPS.map((step, idx) => (
-              <Reveal key={step.num} staggerIndex={idx} className="ftd-roadmap-cell">
-                <div className="ftd-chevron-wrap">
-                  <svg
-                    className="ftd-chevron-svg"
-                    viewBox="0 0 258.75 72"
-                    preserveAspectRatio="none"
-                    aria-hidden="true"
-                  >
-                    <path
-                      d="M 240.75 0 L 258.75 36 L 240.75 72 L 0 72 L 18 36 L 0 0 Z"
-                      fill="#F3EEE3"
-                    />
-                  </svg>
-                  <span className="ftd-chevron-num">{step.num}</span>
-                </div>
-                <h4>{step.title}</h4>
-                <p>{step.desc}</p>
-              </Reveal>
-            ))}
           </div>
         </div>
       </section>
 
-      {/* SECTION 5B: VISUAL PROTOCOL ARCHITECTURE DIAGRAM */}
-      <section className="ftd-section ftd-section-dark">
-        <div className="ftd-container">
-          <Reveal>
-            <div className="ftd-row ftd-between" style={{ marginBottom: "1em" }}>
-              <div>
-                <span className="ftd-badge" style={{ background: "rgba(146,186,211,0.18)", color: "#92BAD3" }}>
-                  HOW THE PROTOCOL WORKS UNDER THE HOOD
-                </span>
-                <h2 className="ftd-section-title" style={{ marginTop: "0.35em", marginBottom: "0.2em" }}>
-                  Four Steps From Consent to Solana Payout
-                </h2>
-              </div>
-              <div className="ftd-row">
-                <button
-                  type="button"
-                  className="ftd-btn ftd-btn-dark-outline ftd-btn-sm"
-                  onClick={() => onOpenLearn("privacy-defradb")}
-                >
-                  Privacy &amp; DefraDB Deep Dive
-                </button>
-                <button type="button" className="ftd-btn ftd-btn-primary ftd-btn-sm" onClick={onOpenDevelopers}>
-                  Open Developer Docs
-                </button>
-              </div>
+      {/* ==================== 7. FAQ & FINAL CTA ==================== */}
+      <section className="v2-band v2-band-sand">
+        <div className="v2-container">
+          <div style={{ maxWidth: 820, margin: "0 auto" }}>
+            <div style={{ textAlign: "center", marginBottom: 28 }}>
+              <span className="v2-eyebrow">Questions &amp; Answers</span>
+              <h2 className="v2-section-h2">Frequently Asked Questions</h2>
             </div>
-            <ProtocolFlowDiagram dark />
-          </Reveal>
-        </div>
-      </section>
 
-      {/* SECTION 6: COMMUNITY DRIVEN MARKETPLACES */}
-      <section id="marketplaces" className="ftd-section ftd-section-light">
-        <div className="ftd-container">
-          <Reveal>
-            <h2 className="ftd-section-title">Community Driven Fair Trade Data Marketplaces</h2>
-          </Reveal>
+            {FAQ_ITEMS.map((item, idx) => {
+              const isOpen = openFaq === idx;
+              return (
+                <div key={item.q} className="v2-faq-item">
+                  <button
+                    type="button"
+                    className="v2-faq-trigger"
+                    aria-expanded={isOpen}
+                    onClick={() => setOpenFaq(isOpen ? -1 : idx)}
+                  >
+                    <span>{item.q}</span>
+                    <span style={{ fontSize: "1.2rem", color: "var(--v2-gold)", fontWeight: 700 }}>
+                      {isOpen ? "−" : "+"}
+                    </span>
+                  </button>
+                  {isOpen && <div className="v2-faq-body">{item.a}</div>}
+                </div>
+              );
+            })}
+          </div>
 
-          <div className="ftd-market-grid">
-            {MARKETPLACE_CARDS.map((card, idx) => (
-              <Reveal key={card.title} staggerIndex={idx}>
-                <button
-                  type="button"
-                  className="ftd-market-card"
-                  onClick={() => onOpenLearn("ecosystem")}
-                >
-                  <div className="ftd-market-img-wrap">
-                    <img src={card.image} alt={card.alt} className="ftd-market-img" />
-                  </div>
-                  <h4>{card.title}</h4>
-                  <p style={{ fontSize: "0.88rem", color: "var(--ftd-text-light-muted)", marginTop: "0.45em", marginBottom: 0 }}>
-                    {card.blurb}
-                  </p>
-                </button>
-              </Reveal>
-            ))}
+          {/* Final Web3 CTA Card */}
+          <div
+            className="v2-band-dark"
+            style={{
+              marginTop: 48,
+              borderRadius: 18,
+              padding: "38px 34px",
+              border: "1px solid rgba(104, 199, 189, 0.3)",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 24,
+            }}
+          >
+            <div style={{ maxWidth: 620 }}>
+              <span className="v2-eyebrow gold" style={{ marginBottom: 10 }}>
+                Ready in Under 5 Minutes
+              </span>
+              <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 8 }}>
+                Start Monetizing Privacy-Safe Website Data in Real USDC
+              </h2>
+              <p style={{ color: "rgba(235, 245, 250, 0.82)", marginBottom: 0 }}>
+                Sign in with Email or Google, verify one DNS TXT record, drop in one script tag, and
+                track live analytics + Hashed-PII CSV exports from your dashboard.
+              </p>
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
+              <button type="button" className="v2-btn v2-btn-gold v2-btn-lg" onClick={onOpenOnboard}>
+                Connect Website Now →
+              </button>
+              <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenDevelopers}>
+                Explore Developer Docs
+              </button>
+            </div>
           </div>
         </div>
       </section>

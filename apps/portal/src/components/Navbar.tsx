@@ -16,7 +16,9 @@ interface NavbarProps {
   solanaWallet: string;
   evmWallet: string;
   hasBearerJwt: boolean;
+  nodeOnline?: boolean;
   onGoHome: () => void;
+  onOpenUseCases: () => void;
   onOpenLearn: (topic: LearnTopic) => void;
   onOpenOnboard: () => void;
   onOpenDashboard: () => void;
@@ -28,26 +30,20 @@ interface NavbarProps {
 const LEARN_DROPDOWN_ITEMS: Array<{ topic: LearnTopic; title: string; subtitle: string; mobileLabel: string }> = [
   {
     topic: "how-it-works",
-    title: "How It Works (Plain English)",
-    subtitle: "Everyday analogy, 4-stage flow & what changes",
+    title: "How It Works",
+    subtitle: "Plain-English 4-stage protocol overview",
     mobileLabel: "How It Works",
-  },
-  {
-    topic: "user-journey",
-    title: "B2B User Journey",
-    subtitle: "Website signup & snippet → Panorama Protocol privacy-safe ads",
-    mobileLabel: "B2B User Journey",
   },
   {
     topic: "data-unions",
     title: "Data Unions & O(1) Payouts",
-    subtitle: "Solana Mainnet-Beta programs + interactive split simulator",
+    subtitle: "Solana Mainnet-Beta pools + split simulator",
     mobileLabel: "Data Unions & O(1) Payouts",
   },
   {
     topic: "privacy-defradb",
     title: "Privacy & Source defradb.rs",
-    subtitle: "What's pooled vs. hard-blocked & encrypted",
+    subtitle: "Browser firewall, AES-256-GCM vault & CRDT sync",
     mobileLabel: "Privacy & Source defradb.rs",
   },
   {
@@ -55,6 +51,12 @@ const LEARN_DROPDOWN_ITEMS: Array<{ topic: LearnTopic; title: string; subtitle: 
     title: "Ecosystem & Comment Protocol",
     subtitle: "Panorama Protocol Ads, Streamy & Top News",
     mobileLabel: "Ecosystem & Comment Protocol",
+  },
+  {
+    topic: "roadmap",
+    title: "Protocol Roadmap",
+    subtitle: "Mainnet phases & multi-chain settlement upgrades",
+    mobileLabel: "Roadmap",
   },
 ];
 
@@ -71,7 +73,9 @@ export function Navbar({
   solanaWallet,
   evmWallet,
   hasBearerJwt,
+  nodeOnline = true,
   onGoHome,
+  onOpenUseCases,
   onOpenLearn,
   onOpenOnboard,
   onOpenDashboard,
@@ -111,32 +115,53 @@ export function Navbar({
 
   return (
     <>
-      <header className="ftd-navbar">
-        <div className="ftd-navbar-inner">
+      <header className="v2-navbar">
+        <div className="v2-navbar-inner">
           <button
             type="button"
-            className="ftd-logo-btn"
-            aria-label="Fair Trade Data Foundation Home"
+            className="v2-brand"
+            aria-label="Fair Trade Data Protocol Home"
             onClick={onGoHome}
           >
-            <img src="/images/hero-logo.png" alt="Fair Trade Data Foundation" className="ftd-logo-img" />
+            <img src="/images/hero-logo.png" alt="Fair Trade Data Protocol" className="v2-brand-logo" />
+            <span className="v2-brand-text">
+              <span className="v2-brand-title">Fair Trade Data</span>
+              <span className="v2-brand-sub">
+                <span className="v2-live-dot" />
+                {nodeOnline ? "Solana Mainnet · 100% USDC" : "Solana Mainnet-Beta"}
+              </span>
+            </span>
           </button>
 
-          <nav className="ftd-nav-actions" aria-label="Primary navigation">
+          <nav className="v2-nav-links" aria-label="Primary navigation">
             <button
               type="button"
-              className={`ftd-nav-link ${view === "home" ? "active" : ""}`}
+              className={`v2-nav-item ${view === "home" ? "active" : ""}`}
               onClick={onGoHome}
             >
-              Home
+              Protocol
+            </button>
+
+            <button
+              type="button"
+              className={`v2-nav-item ${view === "use-cases" ? "active" : ""}`}
+              onClick={onOpenUseCases}
+            >
+              Use Cases
+            </button>
+
+            <button
+              type="button"
+              className={`v2-nav-item ${view === "developers" ? "active" : ""}`}
+              onClick={onOpenDevelopers}
+            >
+              Docs
             </button>
 
             <div className="ftd-dropdown" ref={dropdownRef}>
               <button
                 type="button"
-                className={`ftd-nav-link ${
-                  view === "learn" && learnTopic !== "roadmap" && learnTopic !== "user-journey" ? "active" : ""
-                }`}
+                className={`v2-nav-item ${view === "learn" ? "active" : ""}`}
                 aria-expanded={learnMenuOpen}
                 aria-haspopup="menu"
                 onClick={() => setLearnMenuOpen((o) => !o)}
@@ -163,41 +188,27 @@ export function Navbar({
 
             <button
               type="button"
-              className={`ftd-nav-link ${view === "onboard" ? "active" : ""}`}
-              onClick={onOpenOnboard}
-            >
-              Get Started
-            </button>
-
-            <button
-              type="button"
-              className={`ftd-nav-link ${view === "dashboard" ? "active" : ""}`}
+              className={`v2-nav-item ${view === "dashboard" ? "active" : ""}`}
               onClick={onOpenDashboard}
             >
               Dashboard
             </button>
+          </nav>
 
+          <div className="v2-nav-cta-group">
             <button
               type="button"
-              className={`ftd-nav-link ${view === "developers" ? "active" : ""}`}
-              onClick={onOpenDevelopers}
+              className="v2-btn v2-btn-outline v2-btn-sm"
+              onClick={onOpenOnboard}
             >
-              Developers
-            </button>
-
-            <button
-              type="button"
-              className={`ftd-nav-link ${view === "learn" && learnTopic === "roadmap" ? "active" : ""}`}
-              onClick={() => onOpenLearn("roadmap")}
-            >
-              Roadmap
+              Connect Site
             </button>
 
             {isSignedIn ? (
-              <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+              <>
                 <button
                   type="button"
-                  className="ftd-btn ftd-btn-primary ftd-btn-sm"
+                  className="v2-btn v2-btn-primary v2-btn-sm"
                   onClick={onOpenDashboard}
                   title="Open your Live Data Union Dashboard"
                 >
@@ -205,35 +216,34 @@ export function Navbar({
                 </button>
                 <button
                   type="button"
-                  className="ftd-nav-link"
-                  style={{ fontSize: "0.78rem", padding: "0.2em 0.45em" }}
+                  className="v2-nav-item"
+                  style={{ fontSize: "0.78rem", padding: "6px 8px" }}
                   onClick={onSignOut}
                 >
                   Sign Out
                 </button>
-              </div>
+              </>
             ) : (
               <button
                 type="button"
-                className="ftd-btn ftd-btn-primary ftd-btn-sm"
+                className="v2-btn v2-btn-primary v2-btn-sm"
                 onClick={onSignIn}
                 data-testid="navbar-privy-login"
               >
                 {privyEnabled ? "Log In" : "Connect Wallet"}
               </button>
             )}
-          </nav>
+          </div>
 
-          {/* Always-Visible Mobile Log In + Hamburger Button (shown <= 820px) */}
           <div className="ftd-mobile-header-actions">
             {isSignedIn ? (
-              <button type="button" className="ftd-btn ftd-btn-primary ftd-btn-sm" onClick={onOpenDashboard}>
+              <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={onOpenDashboard}>
                 Dashboard
               </button>
             ) : (
               <button
                 type="button"
-                className="ftd-btn ftd-btn-primary ftd-btn-sm"
+                className="v2-btn v2-btn-primary v2-btn-sm"
                 onClick={onSignIn}
                 data-testid="mobile-privy-login"
               >
@@ -272,10 +282,31 @@ export function Navbar({
             className={`ftd-mobile-link ${view === "home" ? "active" : ""}`}
             onClick={onGoHome}
           >
-            Home
+            Protocol Home
+          </button>
+          <button
+            type="button"
+            className={`ftd-mobile-link ${view === "use-cases" ? "active" : ""}`}
+            onClick={onOpenUseCases}
+          >
+            Use Cases &amp; Revenue Calculator
+          </button>
+          <button
+            type="button"
+            className={`ftd-mobile-link ${view === "developers" ? "active" : ""}`}
+            onClick={onOpenDevelopers}
+          >
+            Developer Docs &amp; Sandbox
+          </button>
+          <button
+            type="button"
+            className={`ftd-mobile-link ${view === "dashboard" ? "active" : ""}`}
+            onClick={onOpenDashboard}
+          >
+            Publisher Dashboard
           </button>
 
-          <div className="ftd-mobile-section-label">Learn (Plain English)</div>
+          <div className="ftd-mobile-section-label">Learn</div>
           {LEARN_DROPDOWN_ITEMS.map((item) => (
             <button
               key={item.topic}
@@ -287,61 +318,38 @@ export function Navbar({
             </button>
           ))}
 
-          <div className="ftd-mobile-section-label">Build &amp; Track</div>
-          <button
-            type="button"
-            className={`ftd-mobile-link ${view === "dashboard" ? "active" : ""}`}
-            onClick={onOpenDashboard}
-          >
-            Live Data Dashboard
-          </button>
-          <button
-            type="button"
-            className={`ftd-mobile-link ${view === "developers" ? "active" : ""}`}
-            onClick={onOpenDevelopers}
-          >
-            Developers &amp; API Docs
-          </button>
-          <button
-            type="button"
-            className={`ftd-mobile-link ${view === "learn" && learnTopic === "roadmap" ? "active" : ""}`}
-            onClick={() => onOpenLearn("roadmap")}
-          >
-            Roadmap &amp; Upgrades
-          </button>
-
-          <div style={{ marginTop: "10px", display: "flex", gap: "8px", flexWrap: "wrap" }}>
+          <div style={{ marginTop: "12px", display: "flex", gap: "8px", flexWrap: "wrap" }}>
             <button
               type="button"
-              className="ftd-btn ftd-btn-primary ftd-btn-sm"
+              className="v2-btn v2-btn-gold v2-btn-sm"
               style={{ flex: 1 }}
               onClick={onOpenOnboard}
             >
-              Onboard Website
+              Connect Website
             </button>
             {isSignedIn ? (
               <button
                 type="button"
-                className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                className="v2-btn v2-btn-outline v2-btn-sm"
                 style={{ flex: 1 }}
                 onClick={() => {
                   setMobileMenuOpen(false);
                   onSignOut();
                 }}
               >
-                Sign Out ({userEmail ? userEmail.split("@")[0].slice(0, 10) : "Connected"})
+                Sign Out
               </button>
             ) : (
               <button
                 type="button"
-                className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                className="v2-btn v2-btn-primary v2-btn-sm"
                 style={{ flex: 1 }}
                 onClick={() => {
                   setMobileMenuOpen(false);
                   onSignIn();
                 }}
               >
-                {privyEnabled ? "Sign In (Email / Wallet)" : "Connect Wallet"}
+                {privyEnabled ? "Log In" : "Connect Wallet"}
               </button>
             )}
           </div>
