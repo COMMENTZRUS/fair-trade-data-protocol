@@ -1149,85 +1149,318 @@ pre code {
   color: rgba(215, 232, 242, 0.68);
 }
 
-.v2-comic-frame {
-  background: #ffffff;
+/* ==================== NATIVE CODED 4-STEP INTERACTIVE COMIC ==================== */
+.v2-comic-sheet {
+  background:
+    radial-gradient(rgba(43, 65, 80, 0.08) 1px, transparent 1px),
+    #fffdf8;
+  background-size: 16px 16px;
   border: 1.5px solid var(--v2-border-strong);
-  border-radius: 16px;
-  overflow: hidden;
+  border-radius: 20px;
+  padding: 26px;
   box-shadow: var(--v2-shadow-md);
 }
 
-.v2-comic-frame-header {
+.v2-comic-banner {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
+  background: #141a21;
+  color: #ffffff;
+  border-radius: 14px;
+  padding: 14px 20px;
+  margin-bottom: 22px;
+  box-shadow: 0 6px 0 #e49c30;
+}
+
+.v2-comic-banner-title {
+  display: inline-flex;
+  align-items: center;
   gap: 10px;
-  padding: 14px 18px;
-  background: var(--v2-sand);
-  border-bottom: 1px solid var(--v2-border);
+  font-family: var(--ftd-font-display);
+  font-size: clamp(1rem, 2.2vw, 1.42rem);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
 }
 
-.v2-comic-img-btn {
-  display: block;
-  width: 100%;
-  padding: 0;
-  border: 0;
+.v2-comic-banner-pill {
+  font-family: var(--v2-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: #fde068;
+  color: #141a21;
+  white-space: nowrap;
+}
+
+.v2-comic-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.v2-comic-grid > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.v2-comic-panel {
+  display: flex;
+  flex-direction: column;
+  border: 2.5px solid #141a21;
+  border-radius: 16px;
+  overflow: hidden;
   background: #ffffff;
-  cursor: zoom-in;
+  box-shadow: 4px 5px 0 #141a21;
 }
 
-.v2-comic-img {
-  display: block;
-  width: 100%;
-  height: auto;
+.v2-comic-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 2.5px solid #141a21;
+  font-family: var(--v2-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #141a21;
 }
 
-.v2-comic-caption {
-  margin: 0;
-  padding: 14px 18px;
-  font-size: 0.9rem;
-  color: var(--v2-slate);
-  border-top: 1px solid var(--v2-border);
+.v2-comic-panel.panel-blue .v2-comic-panel-head { background: #cfe4ff; }
+.v2-comic-panel.panel-blue .v2-comic-panel-body { background: linear-gradient(180deg, #eaf3ff 0%, #f4f9ff 100%); }
+
+.v2-comic-panel.panel-mint .v2-comic-panel-head { background: #b8f1e1; }
+.v2-comic-panel.panel-mint .v2-comic-panel-body { background: linear-gradient(180deg, #dcfaf2 0%, #effdf9 100%); }
+
+.v2-comic-panel.panel-lavender .v2-comic-panel-head { background: #dfd4ff; }
+.v2-comic-panel.panel-lavender .v2-comic-panel-body { background: linear-gradient(180deg, #f2edff 0%, #f9f6ff 100%); }
+
+.v2-comic-panel.panel-green .v2-comic-panel-head { background: #c3f3d4; }
+.v2-comic-panel.panel-green .v2-comic-panel-body { background: linear-gradient(180deg, #e5fced 0%, #f2fef6 100%); }
+
+.v2-comic-panel-body {
+  flex: 1;
+  padding: 24px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  min-height: 210px;
+}
+
+.v2-comic-panel-foot {
+  padding: 13px 18px;
+  border-top: 2px solid #141a21;
   background: #ffffff;
+  text-align: center;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: #1f2d38;
+  line-height: 1.45;
 }
 
-.v2-lightbox {
-  position: fixed;
-  inset: 0;
-  z-index: 120;
-  background: rgba(11, 26, 37, 0.92);
-  backdrop-filter: blur(8px);
+.v2-comic-emoji-row {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
-  cursor: zoom-out;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
-.v2-lightbox-img {
-  max-width: min(96vw, 1360px);
-  max-height: 90vh;
-  width: auto;
-  height: auto;
-  border-radius: 12px;
-  box-shadow: 0 28px 64px rgba(0, 0, 0, 0.55);
-  cursor: default;
+.v2-comic-emoji-lg {
+  font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+  line-height: 1;
 }
 
-.v2-lightbox-close {
-  position: fixed;
-  top: 16px;
-  right: 18px;
-  padding: 9px 15px;
+.v2-comic-emoji-md {
+  font-size: 1.85rem;
+  line-height: 1.1;
+  margin-bottom: 4px;
+}
+
+.v2-comic-emoji-sm {
+  font-size: 1.5rem;
+  line-height: 1.1;
+  margin-bottom: 2px;
+}
+
+.v2-comic-arrow {
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: #141a21;
+}
+
+.v2-comic-switches {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.v2-comic-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  background: rgba(11, 26, 37, 0.88);
-  color: #ffffff;
   font-family: var(--ftd-font-body);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+
+.v2-comic-switch:hover {
+  transform: translateY(-1px);
+}
+
+.v2-comic-switch.is-on {
+  background: #e9fbf2;
+  color: #141a21;
+  border: 2px solid #141a21;
+  box-shadow: 2px 3px 0 #141a21;
+}
+
+.v2-comic-switch.is-off {
+  background: #f3f4f6;
+  color: #6b7280;
+  border: 2px dashed #6b7280;
+  box-shadow: none;
+}
+
+.v2-comic-boxes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+
+.v2-comic-subbox {
+  border-radius: 14px;
+  padding: 14px 12px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.v2-comic-subbox.box-anon {
+  background: #ffffff;
+  border: 2px solid #141a21;
+  box-shadow: 3px 3px 0 #141a21;
+}
+
+.v2-comic-subbox.box-safe {
+  background: #fff5f5;
+  border: 2px solid #991b1b;
+  box-shadow: 3px 3px 0 #991b1b;
+}
+
+.v2-comic-subbox-title {
+  font-family: var(--v2-mono);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.v2-comic-subbox-desc {
+  font-size: 0.8rem;
+  color: #263541;
+  font-weight: 600;
+}
+
+.v2-comic-subpill {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.v2-comic-subpill.pill-green { background: #15803d; }
+.v2-comic-subpill.pill-red { background: #b91c1c; }
+
+.text-green { color: #15803d; }
+.text-red { color: #b91c1c; }
+
+.v2-comic-bubble {
+  background: #ffffff;
+  border: 2px solid #141a21;
+  border-radius: 14px;
+  padding: 12px 16px;
+  text-align: center;
+  box-shadow: 3px 3px 0 #141a21;
+  max-width: 100%;
+}
+
+.v2-comic-bubble-main {
+  font-size: 0.86rem;
+  color: #141a21;
+  margin-bottom: 4px;
+}
+
+.v2-comic-bubble-sub {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #6d28d9;
+}
+
+.v2-comic-payout-banner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
   font-size: 0.86rem;
   font-weight: 700;
-  cursor: pointer;
+  color: #15803d;
+  text-align: center;
+}
+
+.v2-comic-payout-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+
+.v2-comic-mini-card {
+  background: #ffffff;
+  border: 2px solid #141a21;
+  border-radius: 12px;
+  padding: 10px 8px;
+  text-align: center;
+  box-shadow: 2px 3px 0 #141a21;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 0.78rem;
+  color: #141a21;
+}
+
+.v2-comic-rulebar {
+  margin-top: 20px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: rgba(18, 78, 115, 0.07);
+  border: 1px solid rgba(18, 78, 115, 0.16);
+  text-align: center;
+  font-size: 0.84rem;
+  color: var(--v2-slate);
 }
 
 .v2-cta-banner {
@@ -1334,7 +1567,8 @@ pre code {
     display: block !important;
   }
   .v2-grid-2,
-  .v2-grid-3 {
+  .v2-grid-3,
+  .v2-comic-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .v2-docs-article {
@@ -1445,9 +1679,21 @@ pre code {
     padding: 13px 14px;
     gap: 11px;
   }
-  .v2-comic-frame-header,
-  .v2-comic-caption {
+  .v2-comic-sheet {
+    padding: 14px 12px;
+    border-radius: 14px;
+  }
+  .v2-comic-banner {
     padding: 12px 14px;
+    margin-bottom: 16px;
+  }
+  .v2-comic-panel-body {
+    padding: 18px 14px;
+    min-height: 170px;
+  }
+  .v2-comic-boxes,
+  .v2-comic-payout-cards {
+    grid-template-columns: minmax(0, 1fr);
   }
   .v2-cta-banner {
     margin-top: 32px;

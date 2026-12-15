@@ -306,7 +306,7 @@ export function Navbar({
             className={`ftd-mobile-link ${view === "comic" ? "active" : ""}`}
             onClick={onOpenComic}
           >
-            Emoji Comic Guide (3 Pages)
+            Visual Comic Guide (4 Steps)
           </button>
           <button
             type="button"
