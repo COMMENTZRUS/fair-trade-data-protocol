@@ -177,10 +177,8 @@ const FAQ_ITEMS = [
 
 export function LandingPage({
   isSignedIn,
-  privyEnabled,
   nodeOnline = true,
   defradbConnected = true,
-  onSignIn,
   onOpenDashboard,
   onOpenOnboard,
   onOpenUseCases,
@@ -245,18 +243,9 @@ export function LandingPage({
                 <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenDevelopers}>
                   Read Developer Docs
                 </button>
-                {isSignedIn ? (
+                {isSignedIn && (
                   <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenDashboard}>
                     Open Dashboard
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="v2-btn v2-btn-glass v2-btn-lg"
-                    onClick={onSignIn}
-                    data-testid="hero-privy-login"
-                  >
-                    {privyEnabled ? "Log In" : "Connect Wallet"}
                   </button>
                 )}
               </div>
