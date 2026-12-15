@@ -28,6 +28,7 @@ import { Navbar } from "./components/Navbar";
 import { Footer } from "./components/Footer";
 import { LandingPage } from "./components/LandingPage";
 import { UseCasesPage } from "./components/UseCasesPage";
+import { ComicPage } from "./components/ComicPage";
 
 function pushHash(hash: string) {
   if (typeof window === "undefined") return;
@@ -163,6 +164,14 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  function openComic() {
+    setView("comic");
+    setLearnMenuOpen(false);
+    setMobileMenuOpen(false);
+    pushHash("comic");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   // Bidirectional URL hash + browser Back/Forward synchronization
   useEffect(() => {
     const syncHash = () => {
@@ -171,6 +180,8 @@ export default function App() {
         setView("home");
       } else if (h === "use-cases" || h === "usecases") {
         setView("use-cases");
+      } else if (h === "comic" || h === "visual-guide") {
+        setView("comic");
       } else if (h === "onboard" || h === "get-started") {
         setView("onboard");
       } else if (h === "dashboard") {
@@ -840,6 +851,7 @@ export default function App() {
         nodeOnline={nodeOnline}
         onGoHome={goHome}
         onOpenUseCases={openUseCases}
+        onOpenComic={openComic}
         onOpenLearn={openLearn}
         onOpenOnboard={openOnboard}
         onOpenDashboard={() => openDashboard()}
@@ -869,6 +881,14 @@ export default function App() {
           onOpenOnboard={openOnboard}
           onOpenDevelopers={openDevelopers}
           onOpenDashboard={() => openDashboard()}
+        />
+      )}
+
+      {view === "comic" && (
+        <ComicPage
+          onOpenOnboard={openOnboard}
+          onOpenUseCases={openUseCases}
+          onOpenDevelopers={openDevelopers}
         />
       )}
 
@@ -978,6 +998,7 @@ export default function App() {
         githubUrl={GITHUB_URL}
         onGoHome={goHome}
         onOpenUseCases={openUseCases}
+        onOpenComic={openComic}
         onOpenOnboard={openOnboard}
         onOpenDashboard={() => openDashboard()}
         onOpenLearn={openLearn}
