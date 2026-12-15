@@ -274,7 +274,7 @@ export function UseCasesPage({
           </div>
 
           {/* Active Use Case Deep Dive Card */}
-          <div className="v2-card" style={{ padding: 30 }}>
+          <div className="v2-card v2-usecase-detail-card">
             <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 14 }}>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                 <span className="v2-pill live">{active.unionBadge}</span>
@@ -417,12 +417,12 @@ export function UseCasesPage({
               </div>
             </div>
 
-            <div className="v2-card-dark" style={{ padding: 28, borderColor: "rgba(228, 156, 48, 0.4)" }}>
+            <div className="v2-card-dark v2-estimator-card">
               <span className="v2-pill dark-live" style={{ marginBottom: 12 }}>
                 Live Solana Mainnet-Beta MultiSplitter Math
               </span>
               <div style={{ fontSize: "0.82rem", color: "#a8cadc" }}>Estimated Publisher Payout (96.5%)</div>
-              <div style={{ fontFamily: "var(--ftd-font-display)", fontSize: "2.4rem", fontWeight: 700, color: "#fde09b", lineHeight: 1.1, margin: "4px 0 6px" }}>
+              <div style={{ fontFamily: "var(--ftd-font-display)", fontSize: "clamp(1.75rem, 6vw, 2.4rem)", fontWeight: 700, color: "#fde09b", lineHeight: 1.1, margin: "4px 0 6px" }}>
                 ${publisherMonthly.toLocaleString(undefined, { maximumFractionDigits: 0 })} USDC
                 <span style={{ fontSize: "0.95rem", fontWeight: 400, color: "#b6d4e4" }}> / month</span>
               </div>
@@ -430,7 +430,7 @@ export function UseCasesPage({
                 ≈ ${publisherAnnual.toLocaleString(undefined, { maximumFractionDigits: 0 })} USDC annualized across your connected websites
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, paddingTop: 16, borderTop: "1px solid rgba(146, 186, 211, 0.18)" }}>
+              <div className="v2-estimator-subgrid">
                 <div>
                   <div style={{ fontSize: "0.74rem", color: "#a8cadc" }}>Gross Campaign Pool</div>
                   <div style={{ fontFamily: "var(--v2-mono)", fontSize: "1rem", fontWeight: 600 }}>

@@ -556,8 +556,8 @@ export function LandingPage({
               onClick={() => setShowStagingUnions((s) => !s)}
             >
               {showStagingUnions
-                ? "Hide Staging/Reference EVM Cascading Architecture (Unions #3–#5) ▴"
-                : "Show Staging/Reference EVM Cascading Architecture (Tier-1 Root → Tier-2 AutoPull) ▾"}
+                ? "Hide Staging EVM Cascading Unions (#3–#5) ▴"
+                : "View Staging EVM Cascading Unions (#3–#5) ▾"}
             </button>
 
             {showStagingUnions && (
@@ -892,20 +892,7 @@ export function LandingPage({
           </div>
 
           {/* Final Web3 CTA Card */}
-          <div
-            className="v2-band-dark"
-            style={{
-              marginTop: 48,
-              borderRadius: 18,
-              padding: "38px 34px",
-              border: "1px solid rgba(104, 199, 189, 0.3)",
-              display: "flex",
-              flexWrap: "wrap",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 24,
-            }}
-          >
+          <div className="v2-band-dark v2-cta-banner">
             <div style={{ maxWidth: 620 }}>
               <span className="v2-eyebrow gold" style={{ marginBottom: 10 }}>
                 Ready in Under 5 Minutes

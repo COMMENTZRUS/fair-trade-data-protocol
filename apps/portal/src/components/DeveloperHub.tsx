@@ -152,6 +152,7 @@ function CodeBlock({
 
 export function DeveloperHub(props: DeveloperHubProps) {
   const [section, setSection] = useState<DocSectionId>("quickstart");
+  const [mobileDocsMenuOpen, setMobileDocsMenuOpen] = useState(false);
   const [sidebarQuery, setSidebarQuery] = useState("");
   const [quickstartPlatform, setQuickstartPlatform] = useState<"html" | "shopify" | "wordpress" | "nextjs">("html");
   const [apiFilter, setApiFilter] = useState("ALL");
@@ -416,8 +417,25 @@ curl -s -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
       {/* 2-Column Docs Shell */}
       <div className="v2-container">
         <div className="v2-docs-layout">
+          {/* Mobile Collapsible Docs Menu Trigger (shown <= 1080px) */}
+          <button
+            type="button"
+            className="v2-docs-mobile-toggle"
+            aria-expanded={mobileDocsMenuOpen}
+            onClick={() => setMobileDocsMenuOpen((o) => !o)}
+          >
+            <span>
+              Docs Menu:{" "}
+              {DOC_NAV_GROUPS.flatMap((g) => g.items).find((i) => i.id === section)?.label || "Quickstart"}
+            </span>
+            <span>{mobileDocsMenuOpen ? "Hide ▴" : "Browse 9 Guides ▾"}</span>
+          </button>
+
           {/* Sticky Searchable Sidebar */}
-          <aside className="v2-docs-sidebar" aria-label="Documentation sections">
+          <aside
+            className={`v2-docs-sidebar ${mobileDocsMenuOpen ? "is-mobile-open" : ""}`}
+            aria-label="Documentation sections"
+          >
             <input
               type="search"
               className="v2-docs-search"
@@ -434,7 +452,10 @@ curl -s -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
                     key={item.id}
                     type="button"
                     className={`v2-docs-nav-btn ${section === item.id ? "active" : ""}`}
-                    onClick={() => setSection(item.id)}
+                    onClick={() => {
+                      setSection(item.id);
+                      setMobileDocsMenuOpen(false);
+                    }}
                   >
                     <span>{item.label}</span>
                     {item.badge && (
