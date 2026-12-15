@@ -205,6 +205,20 @@ const USE_CASES: UseCaseProfile[] = [
   },
 ];
 
+interface SwitchItem {
+  id: string;
+  emoji: string;
+  label: string;
+  sampleSignal: string;
+}
+
+const CONSENT_SWITCHES: SwitchItem[] = [
+  { id: "stats", emoji: "📊", label: "Stats", sampleSignal: "Visited tech section" },
+  { id: "news", emoji: "📰", label: "News", sampleSignal: "Someone liked tech news" },
+  { id: "ai", emoji: "🤖", label: "AI", sampleSignal: "Opted-in AI corpus trend" },
+  { id: "ads", emoji: "🎯", label: "Fair Ads", sampleSignal: "Interested in running gear" },
+];
+
 export function UseCasesPage({
   onOpenOnboard,
   onOpenDevelopers,
@@ -213,6 +227,22 @@ export function UseCasesPage({
   const [activeId, setActiveId] = useState<string>("ecommerce");
   const [monthlyEventsK, setMonthlyEventsK] = useState<number>(500); // 500k consented events / mo
   const [effectiveCpm, setEffectiveCpm] = useState<number>(2.4); // $2.40 per 1,000 events
+  const [switches, setSwitches] = useState<Record<string, boolean>>({
+    stats: true,
+    news: true,
+    ai: false,
+    ads: true,
+  });
+
+  function toggleSwitch(id: string) {
+    setSwitches((prev) => ({ ...prev, [id]: !prev[id] }));
+  }
+
+  const activeSignals = CONSENT_SWITCHES.filter((s) => switches[s.id]);
+  const liveAnonSample =
+    activeSignals.length > 0
+      ? `"${activeSignals[activeSignals.length > 1 ? 1 : 0].sampleSignal}"`
+      : '"All switches OFF — 0 signals shared!"';
 
   const active = USE_CASES.find((u) => u.id === activeId) || USE_CASES[0];
 
@@ -358,6 +388,184 @@ export function UseCasesPage({
                 </div>
                 <pre className="v2-code-pre">{JSON.stringify(active.samplePayload, null, 2)}</pre>
               </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Interactive 4-Step Privacy & Payout Visual Walkthrough */}
+      <section className="v2-band v2-band-sand">
+        <div className="v2-container">
+          <div style={{ marginBottom: 22 }}>
+            <span className="v2-eyebrow">Plain-English Visual Walkthrough</span>
+            <h2 className="v2-section-h2" style={{ marginBottom: 8 }}>
+              How Fair Trade Data &amp; Panorama Work Together Privately
+            </h2>
+            <p className="v2-section-lead" style={{ marginBottom: 0 }}>
+              Click any switch in Step 1 to see how visitor consent controls what enters the
+              Anonymous Box while personal identity stays permanently sealed.
+            </p>
+          </div>
+
+          <div className="v2-comic-sheet">
+            <div className="v2-comic-banner">
+              <div className="v2-comic-banner-title">
+                <span aria-hidden="true">🔒</span>
+                <span>HOW THEY WORK TOGETHER PRIVATELY (IN 4 EASY STEPS)</span>
+              </div>
+              <span className="v2-comic-banner-pill">ZERO TRACKING · ZERO PEEPING</span>
+            </div>
+
+            <div className="v2-comic-grid">
+              {/* STEP 1 */}
+              <article className="v2-comic-panel panel-blue">
+                <div className="v2-comic-panel-head">
+                  <span>STEP 1 · YOU PICK YOUR SWITCHES</span>
+                  <span aria-hidden="true">🎛️</span>
+                </div>
+                <div className="v2-comic-panel-body">
+                  <div className="v2-comic-emoji-row" aria-hidden="true">
+                    <span className="v2-comic-emoji-lg">🙋‍♀️</span>
+                    <span className="v2-comic-arrow">→</span>
+                    <span className="v2-comic-emoji-lg">✅</span>
+                    <span className="v2-comic-emoji-lg">❌</span>
+                  </div>
+
+                  <div className="v2-comic-switches" role="group" aria-label="Interactive consent switches">
+                    {CONSENT_SWITCHES.map((sw) => {
+                      const isOn = switches[sw.id];
+                      return (
+                        <button
+                          key={sw.id}
+                          type="button"
+                          aria-pressed={isOn}
+                          className={`v2-comic-switch ${isOn ? "is-on" : "is-off"}`}
+                          onClick={() => toggleSwitch(sw.id)}
+                        >
+                          <span aria-hidden="true">{sw.emoji}</span>
+                          <span>
+                            {sw.label}: <strong>{isOn ? "ON" : "OFF"}</strong>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="v2-comic-panel-foot">
+                  You stay in control — if a switch is OFF, the protocol mathematically blocks
+                  anyone from using it.
+                </div>
+              </article>
+
+              {/* STEP 2 */}
+              <article className="v2-comic-panel panel-mint">
+                <div className="v2-comic-panel-head">
+                  <span>STEP 2 · FTDP SPLITS DATA INTO TWO BOXES</span>
+                  <span aria-hidden="true">📦</span>
+                </div>
+                <div className="v2-comic-panel-body">
+                  <div className="v2-comic-boxes">
+                    <div className="v2-comic-subbox box-anon">
+                      <div className="v2-comic-emoji-md" aria-hidden="true">🌿 📊</div>
+                      <div className="v2-comic-subbox-title text-green">ANONYMOUS BOX</div>
+                      <div className="v2-comic-subbox-desc">{liveAnonSample}</div>
+                      <span className="v2-comic-subpill pill-green">
+                        {activeSignals.length > 0 ? "→ Safe for Panorama!" : "⏸ Paused by You"}
+                      </span>
+                    </div>
+
+                    <div className="v2-comic-subbox box-safe">
+                      <div className="v2-comic-emoji-md" aria-hidden="true">🔒 🧱</div>
+                      <div className="v2-comic-subbox-title text-red">LOCKED PRIVATE SAFE</div>
+                      <div className="v2-comic-subbox-desc">Name, email, IP address</div>
+                      <span className="v2-comic-subpill pill-red">⛔ NEVER Shared!</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="v2-comic-panel-foot">
+                  Private identity is encrypted &amp; walled off locally — Panorama only ever sees
+                  anonymous signals.
+                </div>
+              </article>
+
+              {/* STEP 3 */}
+              <article className="v2-comic-panel panel-lavender">
+                <div className="v2-comic-panel-head">
+                  <span>STEP 3 · MATH PROVES VIEWS (NO PEEKING!)</span>
+                  <span aria-hidden="true">🧮</span>
+                </div>
+                <div className="v2-comic-panel-body">
+                  <div className="v2-comic-emoji-row" aria-hidden="true">
+                    <span className="v2-comic-emoji-lg">👀</span>
+                    <span className="v2-comic-arrow">→</span>
+                    <span className="v2-comic-emoji-lg">🧮</span>
+                    <span className="v2-comic-arrow">→</span>
+                    <span className="v2-comic-emoji-lg">📜</span>
+                    <span className="v2-comic-emoji-lg">⏰</span>
+                    <span className="v2-comic-emoji-lg">✂️</span>
+                  </div>
+
+                  <div className="v2-comic-bubble">
+                    <div className="v2-comic-bubble-main">
+                      &ldquo;Was the ad really seen? <strong>YES! ✅</strong> &nbsp;Who watched it?{" "}
+                      <strong>SECRET! 🙈</strong>&rdquo;
+                    </div>
+                    <div className="v2-comic-bubble-sub">
+                      Plus: When a buyer&apos;s timer expires, FTDP auto-snips access! ✂️
+                    </div>
+                  </div>
+                </div>
+                <div className="v2-comic-panel-foot">
+                  Panorama checks real screen visibility &amp; creates a Zero-Knowledge math receipt
+                  with zero personal data stored.
+                </div>
+              </article>
+
+              {/* STEP 4 */}
+              <article className="v2-comic-panel panel-green">
+                <div className="v2-comic-panel-head">
+                  <span>STEP 4 · INSTANT FAIR PAYOUTS FOR ALL!</span>
+                  <span aria-hidden="true">💰</span>
+                </div>
+                <div className="v2-comic-panel-body">
+                  <div className="v2-comic-payout-banner">
+                    <span aria-hidden="true">🏢 💵</span>
+                    <span>
+                      Advertiser Pays → Only <strong>3.5% Fee</strong> →{" "}
+                      <strong>96.5% Auto-Splits!</strong>
+                    </span>
+                  </div>
+
+                  <div className="v2-comic-payout-cards">
+                    <div className="v2-comic-mini-card">
+                      <div className="v2-comic-emoji-sm" aria-hidden="true">🙋‍♀️</div>
+                      <strong>You (Viewer)</strong>
+                      <span className="text-green">Gets Paid!</span>
+                    </div>
+                    <div className="v2-comic-mini-card">
+                      <div className="v2-comic-emoji-sm" aria-hidden="true">📰</div>
+                      <strong>Publisher</strong>
+                      <span className="text-green">Gets Paid!</span>
+                    </div>
+                    <div className="v2-comic-mini-card">
+                      <div className="v2-comic-emoji-sm" aria-hidden="true">🎬</div>
+                      <strong>Creator</strong>
+                      <span className="text-green">Gets Paid!</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="v2-comic-panel-foot">
+                  Everyone claims their USDC share straight to their wallet in seconds — no 60-day
+                  waiting &amp; no middlemen.
+                </div>
+              </article>
+            </div>
+
+            <div className="v2-comic-rulebar">
+              <span>
+                <strong>Simple rule:</strong> Your Identity Stays Locked 🔒 · Only Math Proofs &amp;
+                Anonymous Trends Move ✨ · Rewards Split Automatically 💰
+              </span>
             </div>
           </div>
         </div>

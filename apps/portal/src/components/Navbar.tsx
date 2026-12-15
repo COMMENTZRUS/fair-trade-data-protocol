@@ -19,7 +19,6 @@ interface NavbarProps {
   nodeOnline?: boolean;
   onGoHome: () => void;
   onOpenUseCases: () => void;
-  onOpenComic: () => void;
   onOpenLearn: (topic: LearnTopic) => void;
   onOpenOnboard: () => void;
   onOpenDashboard: () => void;
@@ -77,7 +76,6 @@ export function Navbar({
   nodeOnline = true,
   onGoHome,
   onOpenUseCases,
-  onOpenComic,
   onOpenLearn,
   onOpenOnboard,
   onOpenDashboard,
@@ -150,14 +148,6 @@ export function Navbar({
               onClick={onOpenUseCases}
             >
               Use Cases
-            </button>
-
-            <button
-              type="button"
-              className={`v2-nav-item ${view === "comic" ? "active" : ""}`}
-              onClick={onOpenComic}
-            >
-              Visual Guide
             </button>
 
             <button
@@ -300,13 +290,6 @@ export function Navbar({
             onClick={onOpenUseCases}
           >
             Use Cases &amp; Revenue Calculator
-          </button>
-          <button
-            type="button"
-            className={`ftd-mobile-link ${view === "comic" ? "active" : ""}`}
-            onClick={onOpenComic}
-          >
-            Visual Guide (4 Steps)
           </button>
           <button
             type="button"

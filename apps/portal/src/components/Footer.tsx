@@ -7,7 +7,6 @@ interface FooterProps {
   githubUrl: string;
   onGoHome: () => void;
   onOpenUseCases: () => void;
-  onOpenComic: () => void;
   onOpenOnboard: () => void;
   onOpenDashboard: () => void;
   onOpenLearn: (topic: LearnTopic) => void;
@@ -19,7 +18,6 @@ export function Footer({
   githubUrl,
   onGoHome,
   onOpenUseCases,
-  onOpenComic,
   onOpenOnboard,
   onOpenDashboard,
   onOpenLearn,
@@ -66,8 +64,7 @@ export function Footer({
           <div>
             <div className="v2-footer-heading">Protocol</div>
             <button type="button" className="v2-footer-link" onClick={onGoHome}>Protocol Overview</button>
-            <button type="button" className="v2-footer-link" onClick={onOpenUseCases}>Use Cases &amp; ROI Estimator</button>
-            <button type="button" className="v2-footer-link" onClick={onOpenComic}>Visual Guide (4 Steps)</button>
+            <button type="button" className="v2-footer-link" onClick={onOpenUseCases}>Use Cases &amp; Visual Guide</button>
             <button type="button" className="v2-footer-link" onClick={onOpenOnboard}>Connect Your Website</button>
             <button type="button" className="v2-footer-link" onClick={onOpenDashboard}>Publisher Dashboard</button>
             <button type="button" className="v2-footer-link" onClick={() => onOpenLearn("data-unions")}>Data Unions Guide</button>
