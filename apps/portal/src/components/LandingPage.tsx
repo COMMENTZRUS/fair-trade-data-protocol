@@ -225,7 +225,7 @@ export function LandingPage({
               </div>
 
               <h1 className="v2-hero-title">
-                The Privacy-First{" "}
+                A Privacy-First{" "}
                 <span className="v2-gradient-text">Behavioral Data Layer</span>{" "}
                 for the Open Web.
               </h1>
