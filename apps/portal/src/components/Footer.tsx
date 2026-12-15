@@ -67,7 +67,7 @@ export function Footer({
             <div className="v2-footer-heading">Protocol</div>
             <button type="button" className="v2-footer-link" onClick={onGoHome}>Protocol Overview</button>
             <button type="button" className="v2-footer-link" onClick={onOpenUseCases}>Use Cases &amp; ROI Estimator</button>
-            <button type="button" className="v2-footer-link" onClick={onOpenComic}>Visual Comic Guide (4 Steps)</button>
+            <button type="button" className="v2-footer-link" onClick={onOpenComic}>Visual Guide (4 Steps)</button>
             <button type="button" className="v2-footer-link" onClick={onOpenOnboard}>Connect Your Website</button>
             <button type="button" className="v2-footer-link" onClick={onOpenDashboard}>Publisher Dashboard</button>
             <button type="button" className="v2-footer-link" onClick={() => onOpenLearn("data-unions")}>Data Unions Guide</button>

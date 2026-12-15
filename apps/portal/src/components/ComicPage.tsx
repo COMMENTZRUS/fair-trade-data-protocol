@@ -6,8 +6,6 @@ interface ComicPageProps {
   onOpenDevelopers: () => void;
 }
 
-const COMIC_PDF_URL = "/docs/FTDP_x_Panorama_Simple_Emoji_Comic.pdf";
-
 interface SwitchItem {
   id: string;
   emoji: string;
@@ -77,16 +75,6 @@ export function ComicPage({
                 Click the switches in Step 1 to see how consent controls flow live into your
                 Anonymous Box while keeping your private identity permanently locked away.
               </p>
-            </div>
-
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-              <a
-                className="v2-btn v2-btn-glass v2-btn-sm"
-                href={COMIC_PDF_URL}
-                download="FTDP_x_Panorama_Simple_Emoji_Comic.pdf"
-              >
-                Download PDF Version ↓
-              </a>
             </div>
           </div>
         </div>

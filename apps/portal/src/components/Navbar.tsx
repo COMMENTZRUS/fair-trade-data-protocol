@@ -157,7 +157,7 @@ export function Navbar({
               className={`v2-nav-item ${view === "comic" ? "active" : ""}`}
               onClick={onOpenComic}
             >
-              Comic
+              Visual Guide
             </button>
 
             <button
@@ -306,7 +306,7 @@ export function Navbar({
             className={`ftd-mobile-link ${view === "comic" ? "active" : ""}`}
             onClick={onOpenComic}
           >
-            Visual Comic Guide (4 Steps)
+            Visual Guide (4 Steps)
           </button>
           <button
             type="button"

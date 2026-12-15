@@ -168,7 +168,7 @@ export default function App() {
     setView("comic");
     setLearnMenuOpen(false);
     setMobileMenuOpen(false);
-    pushHash("comic");
+    pushHash("visual-guide");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
