@@ -686,6 +686,7 @@ pre,
   background: rgba(18, 78, 115, 0.09);
   color: var(--v2-navy);
   border: 1px solid rgba(18, 78, 115, 0.16);
+  white-space: nowrap;
 }
 
 .v2-pill.live {
@@ -805,6 +806,11 @@ pre,
   align-items: start;
 }
 
+.v2-docs-layout > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .v2-docs-sidebar {
   position: sticky;
   top: 94px;
@@ -815,6 +821,8 @@ pre,
   box-shadow: var(--v2-shadow-sm);
   max-height: calc(100vh - 114px);
   overflow-y: auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .v2-docs-search {
@@ -874,6 +882,9 @@ pre,
   border-radius: 16px;
   padding: 32px 36px;
   box-shadow: var(--v2-shadow-sm);
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
 }
 
 .v2-docs-article h2 {

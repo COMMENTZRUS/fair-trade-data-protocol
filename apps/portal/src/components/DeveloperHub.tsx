@@ -368,7 +368,7 @@ curl -s -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
   "${cleanNodeUrl}/api/v1/deployments/${effectiveDepId || "YOUR_DEPLOYMENT_ID"}/export/csv"`;
 
   return (
-    <div className="v2-docs-shell">
+    <main className="v2-docs-shell">
       {/* Dark Web3 Docs Top Banner */}
       <section className="v2-docs-banner">
         <div className="v2-container">
@@ -1183,6 +1183,6 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`}
           </article>
         </div>
       </div>
-    </div>
+    </main>
   );
 }
