@@ -465,7 +465,7 @@ curl -s -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
                   <strong>Recommended Mainnet Pool:</strong> Select{" "}
                   <code>Panorama Behavioral Ad Data Union (Solana Mainnet-Beta — USDC MultiSplitter)</code>{" "}
                   when onboarding a production website. Campaign revenue settles 100% in canonical USDC
-                  (95% Publishers / 5% Foundation).
+                  (96.5% Publishers / 3.5% Foundation).
                 </div>
 
                 <h3>Step 1: Verify Domain Ownership via DNS TXT</h3>

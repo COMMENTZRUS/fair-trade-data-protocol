@@ -112,7 +112,7 @@ export function AnalyticsTab({
             <span style={{ fontSize: "0.9rem", marginLeft: 4, fontWeight: 500 }}>USDC</span>
           </div>
           <div className="ftd-kpi-foot">
-            <span>95% pool · {payoutRail === "solana-usdc" ? "Solana" : "Ethereum"}</span>
+            <span>96.5% pool · {payoutRail === "solana-usdc" ? "Solana" : "Ethereum"}</span>
             <MiniSparkline values={timeline.map((t) => t.usdcEstimate)} color="#16A34A" />
           </div>
         </div>
@@ -191,7 +191,7 @@ export function AnalyticsTab({
             { x: 8, badge: "1 · WEBSITE TAG", title: currentDep.name.slice(0, 18), metric: `${totals.totalEvents} real events`, accent: "#92BAD3" },
             { x: 218, badge: "2 · BROWSER SHIELD", title: "Privacy Firewall", metric: "0 passwords/PII sent", accent: "#4ADE80" },
             { x: 428, badge: "3 · DEFRADB.RS", title: "Split Storage", metric: `${totals.piiVaultEncryptedCount} local vaults · ${totals.merkleLeaves} proofs`, accent: "#38BDF8" },
-            { x: 638, badge: "4 · SOLANA MAINNET", title: "USDC MultiSplitter", metric: `${truncateAddress(primaryUnion.programId, 6, 4)} · 95/5`, accent: "#E49C30" },
+            { x: 638, badge: "4 · SOLANA MAINNET", title: "USDC MultiSplitter", metric: `${truncateAddress(primaryUnion.programId, 6, 4)} · 96.5/3.5`, accent: "#E49C30" },
             { x: 848, badge: payoutRail === "solana-usdc" ? "5 · SOLANA USDC" : "5 · ETHEREUM USDC", title: "Publisher Payout", metric: `$${totals.estimatedUsdcAccrued.toFixed(2)} USDC est.`, accent: "#4ADE80" },
           ].map((node) => (
             <g key={node.badge}>
@@ -228,12 +228,12 @@ export function AnalyticsTab({
           <h3 className="ftd-viz-title" style={{ marginBottom: "0.65em" }}>{primaryUnion.name}</h3>
           <div style={{ marginBottom: "0.95em" }}>
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.78rem", fontWeight: 600, marginBottom: "0.3em" }}>
-              <span style={{ color: "#15803D" }}>95% Participating Websites (USDC)</span>
-              <span style={{ color: "var(--ftd-text-light-muted)" }}>5% FTDF Public Goods</span>
+              <span style={{ color: "#15803D" }}>96.5% Participating Websites (USDC)</span>
+              <span style={{ color: "var(--ftd-text-light-muted)" }}>3.5% FTDF Public Goods</span>
             </div>
             <div style={{ display: "flex", height: 10, borderRadius: 999, overflow: "hidden", gap: 2 }}>
-              <div style={{ width: "95%", background: "linear-gradient(90deg, #16A34A, #22C55E)" }} />
-              <div style={{ width: "5%", background: "#E49C30" }} />
+              <div style={{ width: "96.5%", background: "linear-gradient(90deg, #16A34A, #22C55E)" }} />
+              <div style={{ width: "3.5%", background: "#E49C30" }} />
             </div>
           </div>
           <div className="ftd-sub-box mono" style={{ fontSize: "0.76rem", background: "#FAF7F0", marginBottom: "0.9em", wordBreak: "break-all" }}>

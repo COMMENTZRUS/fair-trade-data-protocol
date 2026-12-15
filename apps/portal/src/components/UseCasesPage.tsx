@@ -33,10 +33,10 @@ const USE_CASES: UseCaseProfile[] = [
     challenge:
       "Independent Shopify, WooCommerce, and custom e-commerce stores generate valuable category-browsing and comparison signals every day — yet third-party ad pixels siphon that data off-site while exposing customer PII and slowing down checkout pages.",
     solution:
-      "Install one lightweight FTDP <script> tag and verify one DNS TXT record. FTDP's browser firewall strips checkout secrets, emails, and credit cards before transmission, streaming only privacy-safe product category and intent cohorts into the Panorama Behavioral Ad Data Union. You earn 95% of your share in real USDC (Solana or Ethereum) with zero volatile tokens.",
+      "Install one lightweight FTDP <script> tag and verify one DNS TXT record. FTDP's browser firewall strips checkout secrets, emails, and credit cards before transmission, streaming only privacy-safe product category and intent cohorts into the Panorama Behavioral Ad Data Union. You earn 96.5% of your share in real USDC (Solana or Ethereum) with zero volatile tokens.",
     metrics: [
       { label: "Integration Time", value: "< 5 Minutes" },
-      { label: "Publisher Split", value: "95% USDC" },
+      { label: "Publisher Split", value: "96.5% USDC" },
       { label: "Checkout PII Exposed", value: "0 Bytes" },
     ],
     signalsStreamed: [
@@ -179,10 +179,10 @@ const USE_CASES: UseCaseProfile[] = [
     challenge:
       "Modern advertisers face crumbling third-party cookies, mounting GDPR/CCPA liability, and 50%+ middleman ad-tech fees with zero proof that audience segments were legally consented.",
     solution:
-      "Advertisers on Panorama Protocol purchase privacy-safe behavioral cohorts or run aggregate Compute-to-Data jobs (`POST /v1/compute/jobs`) directly against FTDP Data Unions. Every cohort is backed by an auditable Consent Merkle Root, 95% of spend rewards real publishers directly in USDC, and zero raw PII ever touches the buyer's stack.",
+      "Advertisers on Panorama Protocol purchase privacy-safe behavioral cohorts or run aggregate Compute-to-Data jobs (`POST /v1/compute/jobs`) directly against FTDP Data Unions. Every cohort is backed by an auditable Consent Merkle Root, 96.5% of spend rewards real publishers directly in USDC, and zero raw PII ever touches the buyer's stack.",
     metrics: [
       { label: "Consent Verification", value: "Merkle Inclusion Proof" },
-      { label: "Broker Fee Overhead", value: "5% Protocol Cap" },
+      { label: "Broker Fee Overhead", value: "3.5% Protocol Cap" },
       { label: "Privacy Liability", value: "Zero Raw PII" },
     ],
     signalsStreamed: [
@@ -217,8 +217,8 @@ export function UseCasesPage({
   const active = USE_CASES.find((u) => u.id === activeId) || USE_CASES[0];
 
   const grossMonthly = monthlyEventsK * effectiveCpm;
-  const publisherMonthly = grossMonthly * 0.95;
-  const foundationMonthly = grossMonthly * 0.05;
+  const publisherMonthly = grossMonthly * 0.965;
+  const foundationMonthly = grossMonthly * 0.035;
   const publisherAnnual = publisherMonthly * 12;
 
   return (
@@ -363,7 +363,7 @@ export function UseCasesPage({
         </div>
       </section>
 
-      {/* Interactive USDC Revenue & 95/5 Split Estimator */}
+      {/* Interactive USDC Revenue & 96.5/3.5 Split Estimator */}
       <section className="v2-band v2-band-dark">
         <div className="v2-container">
           <div className="v2-grid-2" style={{ alignItems: "center" }}>
@@ -375,7 +375,7 @@ export function UseCasesPage({
               <p style={{ color: "rgba(235, 245, 250, 0.82)", marginBottom: 24 }}>
                 Adjust your site&apos;s monthly consented behavioral events and campaign CPM rate.
                 Every dollar settles in canonical USDC with a transparent, immutable{" "}
-                <strong style={{ color: "#fde09b" }}>95% Publisher / 5% Foundation</strong> split.
+                <strong style={{ color: "#fde09b" }}>96.5% Publisher / 3.5% Foundation</strong> split.
               </p>
 
               <div className="v2-card-dark" style={{ marginBottom: 14 }}>
@@ -421,7 +421,7 @@ export function UseCasesPage({
               <span className="v2-pill dark-live" style={{ marginBottom: 12 }}>
                 Live Solana Mainnet-Beta MultiSplitter Math
               </span>
-              <div style={{ fontSize: "0.82rem", color: "#a8cadc" }}>Estimated Publisher Payout (95%)</div>
+              <div style={{ fontSize: "0.82rem", color: "#a8cadc" }}>Estimated Publisher Payout (96.5%)</div>
               <div style={{ fontFamily: "var(--ftd-font-display)", fontSize: "2.4rem", fontWeight: 700, color: "#fde09b", lineHeight: 1.1, margin: "4px 0 6px" }}>
                 ${publisherMonthly.toLocaleString(undefined, { maximumFractionDigits: 0 })} USDC
                 <span style={{ fontSize: "0.95rem", fontWeight: 400, color: "#b6d4e4" }}> / month</span>
@@ -438,7 +438,7 @@ export function UseCasesPage({
                   </div>
                 </div>
                 <div>
-                  <div style={{ fontSize: "0.74rem", color: "#a8cadc" }}>Foundation Public Goods (5%)</div>
+                  <div style={{ fontSize: "0.74rem", color: "#a8cadc" }}>Foundation Public Goods (3.5%)</div>
                   <div style={{ fontFamily: "var(--v2-mono)", fontSize: "1rem", fontWeight: 600 }}>
                     ${foundationMonthly.toLocaleString(undefined, { maximumFractionDigits: 0 })} USDC
                   </div>
@@ -498,7 +498,7 @@ export function UseCasesPage({
                   <tr>
                     <td><strong>Publisher Revenue Share</strong></td>
                     <td>Opaque black-box take rates (35–60% lost to ad-tech middlemen)</td>
-                    <td><strong style={{ color: "#15803d" }}>95% Publisher / 5% Foundation</strong> enforced by audited smart contracts</td>
+                    <td><strong style={{ color: "#15803d" }}>96.5% Publisher / 3.5% Foundation</strong> enforced by audited smart contracts</td>
                   </tr>
                   <tr>
                     <td><strong>Settlement Asset &amp; Speed</strong></td>

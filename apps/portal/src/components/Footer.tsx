@@ -56,7 +56,7 @@ export function Footer({
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
               <span className="v2-pill dark-live">● Mainnet-Beta Live</span>
               <span className="v2-pill" style={{ background: "rgba(228, 156, 48, 0.16)", color: "#fde68a", borderColor: "rgba(228, 156, 48, 0.35)" }}>
-                95% Publisher / 5% Foundation
+                96.5% Publisher / 3.5% Foundation
               </span>
             </div>
           </div>

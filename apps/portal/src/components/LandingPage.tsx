@@ -96,7 +96,7 @@ type FtdpPiiVault @replicated(p2p: false) {
     title: "Solana Mainnet-Beta USDC MultiSplitter",
     subtitle: "Audited O(1) constant-time revenue distribution in canonical USDC — zero volatile tokens.",
     guarantees: [
-      "95% of advertiser campaign revenue flows to publishers; 5% funds Fair Trade Data Foundation public goods",
+      "96.5% of advertiser campaign revenue flows to publishers; 3.5% funds Fair Trade Data Foundation public goods",
       "Checked u128 fixed-point math prevents rounding traps and guarantees zero retroactive dilution",
       "O(1) claim complexity scales to 100,000+ publishers at <$0.001 per Solana settlement",
       "Stored in canonical Solana USDC; withdraw directly to Solana USDC or Ethereum USDC",
@@ -105,7 +105,7 @@ type FtdpPiiVault @replicated(p2p: false) {
     code: `ADMIN_UNION_PROGRAM = "${SOLANA_MAINNET_PROGRAMS.adminUnion.programId}"
 SPL_UNION_PROGRAM   = "${SOLANA_MAINNET_PROGRAMS.splUnion.programId}"
 CANONICAL_USDC_MINT = "${SOLANA_MAINNET_USDC_MINT}"
-SPLIT_RATIO         = "95% Publishers / 5% Foundation"`,
+SPLIT_RATIO         = "96.5% Publishers / 3.5% Foundation"`,
   },
 ];
 
@@ -144,8 +144,8 @@ const [shareholderPda] = union.deriveShareholderPda(publisherWallet);`,
 {
   "advertiser": "Panorama Protocol Campaign #412",
   "campaignDeposit": "10,000.00 USDC",
-  "publisherPool (95%)": "9,500.00 USDC",
-  "foundationGoods (5%)": "500.00 USDC",
+  "publisherPool (96.5%)": "9,650.00 USDC",
+  "foundationGoods (3.5%)": "350.00 USDC",
   "payoutRails": ["Solana USDC (<$0.001)", "Ethereum USDC"],
   "rawPiiExposed": 0
 }`,
@@ -234,7 +234,7 @@ export function LandingPage({
                 Fair Trade Data Protocol turns consented, zero-PII website traffic into transparent{" "}
                 <strong style={{ color: "#ffffff" }}>USDC revenue</strong>. Connect your domain in
                 under 5 minutes, pool privacy-safe signals into audited on-chain Data Unions, and
-                keep <strong style={{ color: "#fde09b" }}>95% of campaign payouts</strong> — with
+                keep <strong style={{ color: "#fde09b" }}>96.5% of campaign payouts</strong> — with
                 zero volatile tokens.
               </p>
 
@@ -334,8 +334,8 @@ export function LandingPage({
           <div className="v2-telemetry-bar">
             <div className="v2-metric-tile">
               <div className="v2-metric-label">Publisher Revenue Split</div>
-              <div className="v2-metric-value">95% / 5%</div>
-              <div className="v2-metric-sub">95% Sites · 5% Foundation</div>
+              <div className="v2-metric-value">96.5% / 3.5%</div>
+              <div className="v2-metric-sub">96.5% Sites · 3.5% Foundation</div>
             </div>
             <div className="v2-metric-tile">
               <div className="v2-metric-label">Settlement Currency</div>

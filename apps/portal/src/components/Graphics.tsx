@@ -219,7 +219,7 @@ export function DataUnionCoopDiagram() {
         Admin USDC Union (u128 RPS) &amp; Transfer-Hook USDC Union
       </text>
       <text x="34" y="332" fill="#325F7B" fontFamily="Source Sans 3, sans-serif" fontSize="12.5" fontWeight="600">
-        95% streams directly to contributors &amp; publishers • 5% FTDF public goods
+        96.5% streams directly to contributors &amp; publishers • 3.5% FTDF public goods
       </text>
 
       <rect x="492" y="260" width="452" height="86" rx="6" fill="#FFFFFF" stroke="#D9D4C9" strokeWidth="1.5" />
