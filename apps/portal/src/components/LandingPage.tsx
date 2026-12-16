@@ -176,10 +176,8 @@ const FAQ_ITEMS = [
 ];
 
 export function LandingPage({
-  isSignedIn,
   nodeOnline = true,
   defradbConnected = true,
-  onOpenDashboard,
   onOpenOnboard,
   onOpenUseCases,
   onOpenLearn,
@@ -243,11 +241,6 @@ export function LandingPage({
                 <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenDevelopers}>
                   Read Developer Docs
                 </button>
-                {isSignedIn && (
-                  <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenDashboard}>
-                    Open Dashboard
-                  </button>
-                )}
               </div>
 
               <div className="v2-hero-trust-row">
