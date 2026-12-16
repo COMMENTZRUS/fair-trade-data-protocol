@@ -39,18 +39,18 @@
 
 html {
   scroll-behavior: smooth;
-  font-size: 18px;
+  font-size: 14.5px;
 }
 
 @media (max-width: 1200px) {
   html {
-    font-size: 16.5px;
+    font-size: 14px;
   }
 }
 
 @media (max-width: 768px) {
   html {
-    font-size: 15.5px;
+    font-size: 13.5px;
   }
 }
 
