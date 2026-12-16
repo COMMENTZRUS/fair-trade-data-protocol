@@ -295,7 +295,7 @@ export function UseCasesPage({
                   >
                     {uc.tag}
                   </span>
-                  <strong style={{ fontFamily: "var(--ftd-font-display)", fontSize: "0.98rem" }}>
+                  <strong style={{ fontFamily: "var(--ftd-font-body)", fontSize: "0.94rem", fontWeight: 700, letterSpacing: "-0.01em" }}>
                     {uc.shortTitle}
                   </strong>
                 </button>
@@ -342,7 +342,7 @@ export function UseCasesPage({
                   <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", textTransform: "uppercase", color: "var(--v2-slate)", opacity: 0.72 }}>
                     {m.label}
                   </div>
-                  <div style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.2rem", fontWeight: 600, color: "var(--v2-navy)", marginTop: 2 }}>
+                  <div style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.15rem", fontWeight: 700, letterSpacing: "-0.015em", color: "var(--v2-navy)", marginTop: 2 }}>
                     {m.value}
                   </div>
                 </div>
@@ -351,13 +351,13 @@ export function UseCasesPage({
 
             <div className="v2-grid-2" style={{ marginBottom: 20 }}>
               <div style={{ padding: 18, borderRadius: 12, background: "#fffaf0", border: "1px solid rgba(228, 156, 48, 0.35)" }}>
-                <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1rem", color: "#9a5d08", margin: "0 0 8px" }}>
+                <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "0.98rem", fontWeight: 700, color: "#9a5d08", margin: "0 0 8px" }}>
                   The Legacy Problem
                 </h3>
                 <p style={{ fontSize: "0.9rem", marginBottom: 0 }}>{active.challenge}</p>
               </div>
               <div style={{ padding: 18, borderRadius: 12, background: "#f2fbf5", border: "1px solid rgba(22, 163, 74, 0.3)" }}>
-                <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1rem", color: "#15803d", margin: "0 0 8px" }}>
+                <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "0.98rem", fontWeight: 700, color: "#15803d", margin: "0 0 8px" }}>
                   The Fair Trade Data Solution
                 </h3>
                 <p style={{ fontSize: "0.9rem", marginBottom: 0 }}>{active.solution}</p>

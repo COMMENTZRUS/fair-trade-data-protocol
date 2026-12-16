@@ -281,7 +281,7 @@ export function LandingPage({
                   />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                      <strong style={{ fontFamily: "var(--ftd-font-display)", fontSize: "0.96rem", color: "#ffffff" }}>
+                      <strong style={{ fontFamily: "var(--ftd-font-body)", fontSize: "0.95rem", fontWeight: 700, color: "#ffffff" }}>
                         FTDP Mainnet Stack
                       </strong>
                       <span className="v2-pill dark-live">
@@ -378,10 +378,11 @@ export function LandingPage({
                     </div>
                     <div
                       style={{
-                        fontFamily: "var(--ftd-font-display)",
-                        fontSize: "1.02rem",
-                        fontWeight: 600,
-                        margin: "2px 0 3px",
+                        fontFamily: "var(--ftd-font-body)",
+                        fontSize: "0.98rem",
+                        fontWeight: 700,
+                        letterSpacing: "-0.015em",
+                        margin: "3px 0 4px",
                       }}
                     >
                       {layer.title}
@@ -407,7 +408,7 @@ export function LandingPage({
                   Full Spec in Docs →
                 </button>
               </div>
-              <h3 style={{ color: "#ffffff", fontFamily: "var(--ftd-font-display)", fontSize: "1.35rem", margin: "0 0 10px" }}>
+              <h3 style={{ color: "#ffffff", fontFamily: "var(--ftd-font-body)", fontSize: "1.28rem", fontWeight: 700, letterSpacing: "-0.015em", margin: "0 0 10px" }}>
                 {currentLayer.title}
               </h3>
               <ul style={{ margin: "0 0 18px", paddingLeft: 18, color: "rgba(230, 242, 249, 0.86)", fontSize: "0.9rem", lineHeight: 1.65 }}>
@@ -459,7 +460,7 @@ export function LandingPage({
                 <span className="v2-pill live">● Live Mainnet · Recommended Default</span>
                 <span className="v2-pill gold">Zero Tokens · 100% USDC</span>
               </div>
-              <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.25rem", color: "var(--v2-navy)", margin: "0 0 8px" }}>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.18rem", fontWeight: 700, letterSpacing: "-0.015em", color: "var(--v2-navy)", margin: "0 0 8px" }}>
                 1. Panorama Behavioral Ad Data Union
               </h3>
               <p style={{ fontSize: "0.92rem", color: "var(--v2-slate)", marginBottom: 14 }}>
@@ -497,7 +498,7 @@ export function LandingPage({
                 <span className="v2-pill aqua">● Live Mainnet · Institutional</span>
                 <span className="v2-pill">Solana Token-2022 Hook</span>
               </div>
-              <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.25rem", color: "var(--v2-navy)", margin: "0 0 8px" }}>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.18rem", fontWeight: 700, letterSpacing: "-0.015em", color: "var(--v2-navy)", margin: "0 0 8px" }}>
                 2. FTDP Token-2022 Transfer-Hook Data Union
               </h3>
               <p style={{ fontSize: "0.92rem", color: "var(--v2-slate)", marginBottom: 14 }}>
@@ -596,7 +597,7 @@ export function LandingPage({
           <div className="v2-grid-4">
             <div className="v2-card" style={{ padding: 20 }}>
               <span className="v2-pill gold" style={{ marginBottom: 10 }}>E-Commerce</span>
-              <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.08rem", color: "var(--v2-navy)", margin: "0 0 8px" }}>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.04rem", fontWeight: 700, letterSpacing: "-0.015em", color: "var(--v2-navy)", margin: "0 0 8px" }}>
                 Online Stores &amp; Marketplaces
               </h3>
               <p style={{ fontSize: "0.86rem", color: "var(--v2-slate)", marginBottom: 12 }}>
@@ -610,7 +611,7 @@ export function LandingPage({
 
             <div className="v2-card" style={{ padding: 20 }}>
               <span className="v2-pill live" style={{ marginBottom: 10 }}>News &amp; Media</span>
-              <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.08rem", color: "var(--v2-navy)", margin: "0 0 8px" }}>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.04rem", fontWeight: 700, letterSpacing: "-0.015em", color: "var(--v2-navy)", margin: "0 0 8px" }}>
                 Publishers &amp; Editorial Sites
               </h3>
               <p style={{ fontSize: "0.86rem", color: "var(--v2-slate)", marginBottom: 12 }}>
@@ -624,7 +625,7 @@ export function LandingPage({
 
             <div className="v2-card" style={{ padding: 20 }}>
               <span className="v2-pill aqua" style={{ marginBottom: 10 }}>Data Syndicates</span>
-              <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.08rem", color: "var(--v2-navy)", margin: "0 0 8px" }}>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.04rem", fontWeight: 700, letterSpacing: "-0.015em", color: "var(--v2-navy)", margin: "0 0 8px" }}>
                 AI Consortia &amp; Media Alliances
               </h3>
               <p style={{ fontSize: "0.86rem", color: "var(--v2-slate)", marginBottom: 12 }}>
@@ -638,7 +639,7 @@ export function LandingPage({
 
             <div className="v2-card" style={{ padding: 20 }}>
               <span className="v2-pill" style={{ marginBottom: 10 }}>Demand Side</span>
-              <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.08rem", color: "var(--v2-navy)", margin: "0 0 8px" }}>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.04rem", fontWeight: 700, letterSpacing: "-0.015em", color: "var(--v2-navy)", margin: "0 0 8px" }}>
                 Panorama Protocol Advertisers
               </h3>
               <p style={{ fontSize: "0.86rem", color: "var(--v2-slate)", marginBottom: 12 }}>
@@ -804,7 +805,7 @@ export function LandingPage({
           <div className="v2-grid-3">
             <div className="v2-card">
               <span className="v2-pill live" style={{ marginBottom: 10 }}>Audit Verified</span>
-              <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.1rem", color: "var(--v2-navy)", margin: "0 0 8px" }}>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.06rem", fontWeight: 700, letterSpacing: "-0.015em", color: "var(--v2-navy)", margin: "0 0 8px" }}>
                 Zero Rounding Traps &amp; Burn Safety
               </h3>
               <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", marginBottom: 0 }}>
@@ -816,7 +817,7 @@ export function LandingPage({
 
             <div className="v2-card">
               <span className="v2-pill aqua" style={{ marginBottom: 10 }}>Modular Repositories</span>
-              <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.1rem", color: "var(--v2-navy)", margin: "0 0 8px" }}>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.06rem", fontWeight: 700, letterSpacing: "-0.015em", color: "var(--v2-navy)", margin: "0 0 8px" }}>
                 Standalone Solana &amp; EVM Splitters
               </h3>
               <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", marginBottom: 12 }}>
@@ -830,7 +831,7 @@ export function LandingPage({
 
             <div className="v2-card">
               <span className="v2-pill gold" style={{ marginBottom: 10 }}>Non-Custodial Auth</span>
-              <h3 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.1rem", color: "var(--v2-navy)", margin: "0 0 8px" }}>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.06rem", fontWeight: 700, letterSpacing: "-0.015em", color: "var(--v2-navy)", margin: "0 0 8px" }}>
                 Cryptographic Consent &amp; Claim Guards
               </h3>
               <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", marginBottom: 0 }}>

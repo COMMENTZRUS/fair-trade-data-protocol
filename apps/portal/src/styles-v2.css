@@ -587,9 +587,10 @@ pre code {
 }
 
 .v2-metric-value {
-  font-family: var(--ftd-font-display);
+  font-family: var(--ftd-font-body);
   font-size: 1.32rem;
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   color: #ffffff;
   line-height: 1.15;
 }
@@ -938,8 +939,10 @@ pre code {
 }
 
 .v2-docs-article h3 {
-  font-family: var(--ftd-font-display);
-  font-size: 1.15rem;
+  font-family: var(--ftd-font-body);
+  font-size: 1.12rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
   color: var(--v2-navy);
   margin: 24px 0 10px;
 }
@@ -1079,9 +1082,10 @@ pre code {
   padding: 16px 20px;
   border: 0;
   background: transparent;
-  font-family: var(--ftd-font-display);
-  font-size: 1rem;
-  font-weight: 500;
+  font-family: var(--ftd-font-body);
+  font-size: 0.98rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--v2-navy);
   text-align: left;
   cursor: pointer;
