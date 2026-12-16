@@ -256,14 +256,16 @@ export function UseCasesPage({
       {/* Top Hero */}
       <section className="v2-docs-banner">
         <div className="v2-container">
-          <span className="v2-eyebrow dark">Production Use Cases &amp; Economics</span>
+          <span className="v2-eyebrow dark">Real-World Use Cases &amp; Earnings</span>
           <h1 className="v2-hero-title" style={{ fontSize: "clamp(1.9rem, 3.4vw, 2.75rem)", marginBottom: 12 }}>
-            Built for Websites, Publishers, Syndicates &amp; Privacy-First Advertisers
+            Built for Websites, Publishers, Alliances &amp; Privacy-First Advertisers
           </h1>
           <p className="v2-hero-sub" style={{ maxWidth: 740, marginBottom: 0 }}>
-            Explore how real businesses integrate Fair Trade Data Protocol to turn anonymized
-            behavioral signals into transparent <strong style={{ color: "#fde09b" }}>USDC revenue</strong>{" "}
-            — with zero PII liability and zero custom token friction.
+            See how everyday businesses protect visitor behavior with{" "}
+            <strong style={{ color: "#ffffff" }}>credit-card-grade security</strong> while turning
+            safe, anonymous trends into direct{" "}
+            <strong style={{ color: "#fde09b" }}>US Dollar (USDC) revenue</strong> — zero personal
+            info exposed and zero custom tokens to manage.
           </p>
         </div>
       </section>
