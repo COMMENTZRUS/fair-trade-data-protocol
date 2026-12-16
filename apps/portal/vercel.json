@@ -1,4 +1,24 @@
 {
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [{ "type": "host", "value": "www.fairtradedata.org" }],
+      "destination": "https://fairtradedata.org/:path*",
+      "permanent": true
+    },
+    {
+      "source": "/:path*",
+      "has": [{ "type": "host", "value": "fairtradedata.xyz" }],
+      "destination": "https://fairtradedata.org/:path*",
+      "permanent": true
+    },
+    {
+      "source": "/:path*",
+      "has": [{ "type": "host", "value": "www.fairtradedata.xyz" }],
+      "destination": "https://fairtradedata.org/:path*",
+      "permanent": true
+    }
+  ],
   "rewrites": [
     { "source": "/sdk/(.*)", "destination": "/sdk/$1" },
     { "source": "/(.*)", "destination": "/index.html" }
