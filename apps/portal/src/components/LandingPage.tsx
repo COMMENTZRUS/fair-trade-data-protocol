@@ -408,12 +408,12 @@ export function LandingPage({
                   Full Spec in Docs →
                 </button>
               </div>
-              <h3 style={{ color: "#ffffff", fontFamily: "var(--ftd-font-body)", fontSize: "1.28rem", fontWeight: 700, letterSpacing: "-0.015em", margin: "0 0 10px" }}>
+              <h3 style={{ color: "#ffffff", fontFamily: "var(--ftd-font-body)", fontSize: "1.18rem", fontWeight: 700, letterSpacing: "-0.015em", margin: "0 0 8px" }}>
                 {currentLayer.title}
               </h3>
-              <ul style={{ margin: "0 0 18px", paddingLeft: 18, color: "rgba(230, 242, 249, 0.86)", fontSize: "0.9rem", lineHeight: 1.65 }}>
+              <ul style={{ margin: "0 0 12px", paddingLeft: 18, color: "rgba(230, 242, 249, 0.86)", fontSize: "0.9rem", lineHeight: 1.5 }}>
                 {currentLayer.guarantees.map((g) => (
-                  <li key={g} style={{ marginBottom: 6 }}>{g}</li>
+                  <li key={g} style={{ marginBottom: 4 }}>{g}</li>
                 ))}
               </ul>
               <div className="v2-code-card" style={{ margin: 0 }}>
