@@ -78,11 +78,11 @@ const WORLD_LANDMASS_PATHS = [
 
 // ==================== 1. 3D VELOCITY BAR + SPLINE CHART ====================
 export function Velocity3DChart({ timeline }: { timeline: AnalyticsPayload["timeline"] }) {
-  const [chartMetric, setChartMetric] = useState<"events" | "usdc">("events");
+  const [chartMetric, setChartMetric] = useState<"events" | "visitors">("events");
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
-  const chartValues = timeline.map((t) => (chartMetric === "events" ? t.events : t.usdcEstimate));
-  const maxVal = Math.max(...chartValues, chartMetric === "events" ? 5 : 0.25);
+  const chartValues = timeline.map((t) => (chartMetric === "events" ? t.events : t.uniqueSessions ?? 0));
+  const maxVal = Math.max(...chartValues, 5);
 
   const svgW = 680;
   const svgH = 268;
@@ -100,11 +100,12 @@ export function Velocity3DChart({ timeline }: { timeline: AnalyticsPayload["time
   const barW = 28;
 
   const points = timeline.map((t, i) => {
-    const val = chartMetric === "events" ? t.events : t.usdcEstimate;
+    const visitors = t.uniqueSessions ?? 0;
+    const val = chartMetric === "events" ? t.events : visitors;
     const x = padL + 22 + (i / Math.max(1, timeline.length - 1)) * (plotW - 44);
     const h = Math.max(val > 0 ? 10 : 3, (val / maxVal) * (plotH - 14));
     const y = baselineY - h;
-    return { x, y, h, val, label: t.label, events: t.events, usdc: t.usdcEstimate };
+    return { x, y, h, val, label: t.label, events: t.events, visitors };
   });
 
   const splinePts = points.map((p) => ({ x: p.x + dx * 0.5, y: p.y + dy * 0.5 - 6 }));
@@ -121,12 +122,12 @@ export function Velocity3DChart({ timeline }: { timeline: AnalyticsPayload["time
           glow: "rgba(242, 174, 61, 0.5)",
         }
       : {
-          top: "#86EFAC",
-          frontStart: "#22C55E",
-          frontEnd: "#14532D",
-          side: "#0F3F22",
-          stroke: "#4ADE80",
-          glow: "rgba(74, 222, 128, 0.5)",
+          top: "#7CE5DA",
+          frontStart: "#2BB5A7",
+          frontEnd: "#14534C",
+          side: "#0E3C37",
+          stroke: "#7CE5DA",
+          glow: "rgba(124, 229, 218, 0.5)",
         };
 
   const activePt = hoveredIdx !== null ? points[hoveredIdx] : null;
@@ -136,8 +137,8 @@ export function Velocity3DChart({ timeline }: { timeline: AnalyticsPayload["time
       <div className="ftd-row ftd-between" style={{ marginBottom: "0.95em", gap: "0.75em", flexWrap: "wrap" }}>
         <div>
           <div className="ftd-viz3d-eyebrow">3D ISOMETRIC TELEMETRY · 24H WINDOW</div>
-          <h3 className="ftd-viz3d-title">Stream Velocity &amp; USDC Accrual</h3>
-          <div className="ftd-viz3d-sub">Real ingested records extruded across 3-hour buckets</div>
+          <h3 className="ftd-viz3d-title">Stream Velocity &amp; Anon Visitors</h3>
+          <div className="ftd-viz3d-sub">100% real ingested records grouped across 3-hour buckets</div>
         </div>
         <div className="ftd-viz3d-toggle">
           <button
@@ -149,10 +150,10 @@ export function Velocity3DChart({ timeline }: { timeline: AnalyticsPayload["time
           </button>
           <button
             type="button"
-            className={chartMetric === "usdc" ? "active" : ""}
-            onClick={() => setChartMetric("usdc")}
+            className={chartMetric === "visitors" ? "active" : ""}
+            onClick={() => setChartMetric("visitors")}
           >
-            USDC ($)
+            Anon Visitors
           </button>
         </div>
       </div>
@@ -215,7 +216,7 @@ export function Velocity3DChart({ timeline }: { timeline: AnalyticsPayload["time
                 stroke="rgba(146, 186, 211, 0.14)"
               />
               <text x={padL - 8} y={y + 4} textAnchor="end" fontSize="10.5" fill="rgba(182, 212, 230, 0.72)">
-                {chartMetric === "events" ? Math.round(tickVal) : `$${tickVal.toFixed(2)}`}
+                {Math.round(tickVal)}
               </text>
             </g>
           );
@@ -351,7 +352,7 @@ export function Velocity3DChart({ timeline }: { timeline: AnalyticsPayload["time
                 WINDOW · {activePt.label.toUpperCase()}
               </text>
               <text x={tipX + 12} y={tipY + 36} fill="#FFFFFF" fontSize="12" fontWeight="600">
-                {activePt.events} events · ${activePt.usdc.toFixed(3)} USDC
+                {activePt.events} events · {activePt.visitors} anon visitors
               </text>
             </g>
           );

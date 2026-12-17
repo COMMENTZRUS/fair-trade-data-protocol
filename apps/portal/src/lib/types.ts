@@ -87,6 +87,9 @@ export interface AnalyticsPayload {
     merkleLeaves: number;
     merkleRoot: string;
     unionShareUnits: number;
+    claimableUsdc?: number;
+    vaultBalanceUsdc?: number;
+    onChainVerified?: boolean;
     estimatedUsdcAccrued: number;
     piiVaultEncryptedCount: number;
     rawPiiShared: number;
@@ -101,7 +104,7 @@ export interface AnalyticsPayload {
     outboundClicks: number;
     searchQueriesCount: number;
   };
-  timeline: Array<{ label: string; events: number; usdcEstimate: number }>;
+  timeline: Array<{ label: string; events: number; uniqueSessions?: number; usdcEstimate: number }>;
   byEventType: Array<{ event: string; count: number; pct: number }>;
   byTopic: Array<{
     topic: string;

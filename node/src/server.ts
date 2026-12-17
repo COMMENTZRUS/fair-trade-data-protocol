@@ -148,7 +148,68 @@ export function createFtdpServer(options: FtdpServerOptions) {
 
   const nonces = new Map<string, { nonce: string; expiresAt: number }>();
   const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+  const vaultBalanceCache = new Map<string, { balanceUsdc: number; verified: boolean; checkedAt: number }>();
   let lastPruneMs = Date.now();
+
+  async function fetchSolanaUsdcVaultBalance(
+    ownerPda: string,
+    usdcMint: string,
+    cluster: string
+  ): Promise<{ balanceUsdc: number; verified: boolean }> {
+    if (!ownerPda || !usdcMint || !isValidSolanaPubkey(ownerPda) || !isValidSolanaPubkey(usdcMint)) {
+      return { balanceUsdc: 0, verified: false };
+    }
+    if (cluster === "localnet" || process.env.FTDP_DISABLE_ONCHAIN_RPC === "true" || process.env.NODE_ENV === "test") {
+      return { balanceUsdc: 0, verified: false };
+    }
+    const cacheKey = `${cluster}:${ownerPda}:${usdcMint}`;
+    const cached = vaultBalanceCache.get(cacheKey);
+    if (cached && Date.now() - cached.checkedAt < 30_000) {
+      return { balanceUsdc: cached.balanceUsdc, verified: cached.verified };
+    }
+    const rpcUrl =
+      process.env.FTDP_SOLANA_RPC_URL ||
+      (cluster === "devnet" ? "https://api.devnet.solana.com" : "https://api.mainnet-beta.solana.com");
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      const res = await fetch(rpcUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "getTokenAccountsByOwner",
+          params: [ownerPda, { mint: usdcMint }, { encoding: "jsonParsed" }],
+        }),
+      });
+      clearTimeout(timer);
+      if (!res.ok) {
+        return { balanceUsdc: 0, verified: false };
+      }
+      const json = (await res.json()) as {
+        result?: {
+          value?: Array<{
+            account?: { data?: { parsed?: { info?: { tokenAmount?: { uiAmount?: number } } } } };
+          }>;
+        };
+      };
+      const accounts = json?.result?.value || [];
+      let total = 0;
+      for (const acc of accounts) {
+        const amt = acc?.account?.data?.parsed?.info?.tokenAmount?.uiAmount;
+        if (typeof amt === "number" && Number.isFinite(amt) && amt > 0) {
+          total += amt;
+        }
+      }
+      const rounded = Number(total.toFixed(6));
+      vaultBalanceCache.set(cacheKey, { balanceUsdc: rounded, verified: true, checkedAt: Date.now() });
+      return { balanceUsdc: rounded, verified: true };
+    } catch {
+      return { balanceUsdc: 0, verified: false };
+    }
+  }
 
   const metrics = {
     startedAt: currentNowSec(),
@@ -1006,20 +1067,22 @@ export function createFtdpServer(options: FtdpServerOptions) {
         // Build 8 non-overlapping chronological time buckets across the last 24 hours (3h each)
         const nowSec = currentNowSec();
         const bucketSec = 3 * 3600;
-        const timeline: Array<{ label: string; events: number; usdcEstimate: number }> = [];
+        const timeline: Array<{ label: string; events: number; uniqueSessions: number; usdcEstimate: number }> = [];
         for (let i = 7; i >= 0; i--) {
           const end = nowSec - i * bucketSec;
           const start = end - bucketSec;
-          const count = recs.filter((r) =>
+          const bucketRecs = recs.filter((r) =>
             i === 0
               ? r.meta.timestamp >= start && r.meta.timestamp <= end
               : r.meta.timestamp >= start && r.meta.timestamp < end
-          ).length;
+          );
+          const bucketUids = new Set(bucketRecs.map((r) => r.meta.uidHash));
           const hoursAgo = i * 3;
           timeline.push({
             label: hoursAgo === 0 ? "Now" : `-${hoursAgo}h`,
-            events: count,
-            usdcEstimate: Number((count * 0.042).toFixed(3)),
+            events: bucketRecs.length,
+            uniqueSessions: bucketUids.size,
+            usdcEstimate: 0,
           });
         }
 
@@ -1059,7 +1122,34 @@ export function createFtdpServer(options: FtdpServerOptions) {
 
         const piiVaultCount = (store.piiVault.piiRecords[deploymentId] || []).length;
         const unionShareUnits = totalEvents * 100;
-        const estimatedUsdcAccrued = Number((totalEvents * 0.042).toFixed(2));
+
+        // Read REAL on-chain USDC balance from the enrolled Solana Mainnet splitter PDA (zero synthetic/dummy estimates)
+        const primarySolanaUnion = Object.values(store.state.unions).find(
+          (u) => u.deploymentIds.includes(deploymentId) && u.solana?.splitterPda
+        );
+        let vaultBalanceUsdc = 0;
+        let onChainVerified = false;
+        let claimableUsdc = 0;
+        if (primarySolanaUnion?.solana) {
+          const liveVault = await fetchSolanaUsdcVaultBalance(
+            primarySolanaUnion.solana.splitterPda,
+            primarySolanaUnion.solana.payoutMint || SOLANA_MAINNET_USDC_MINT,
+            primarySolanaUnion.solana.cluster || "mainnet-beta"
+          );
+          vaultBalanceUsdc = liveVault.balanceUsdc;
+          onChainVerified = liveVault.verified;
+          if (vaultBalanceUsdc > 0 && unionShareUnits > 0) {
+            // Sum total metered units across all deployments in this union to compute exact real 96.5% proportional share
+            const totalUnionEvents = primarySolanaUnion.deploymentIds.reduce(
+              (acc, did) => acc + (store.state.anonRecords[did]?.length || 0),
+              0
+            );
+            const totalUnionUnits = totalUnionEvents * 100;
+            if (totalUnionUnits > 0) {
+              claimableUsdc = Number(((vaultBalanceUsdc * 0.965 * unionShareUnits) / totalUnionUnits).toFixed(2));
+            }
+          }
+        }
 
         return reply(200, {
           deployment: {
@@ -1078,7 +1168,10 @@ export function createFtdpServer(options: FtdpServerOptions) {
             merkleLeaves: tree.leaves.length,
             merkleRoot: tree.root,
             unionShareUnits,
-            estimatedUsdcAccrued,
+            claimableUsdc,
+            vaultBalanceUsdc,
+            onChainVerified,
+            estimatedUsdcAccrued: claimableUsdc,
             piiVaultEncryptedCount: piiVaultCount,
             rawPiiShared: 0,
           },

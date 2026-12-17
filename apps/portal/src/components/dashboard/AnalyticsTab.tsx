@@ -32,14 +32,14 @@ interface AnalyticsTabProps {
 }
 
 const EMPTY_TIMELINE: AnalyticsPayload["timeline"] = [
-  { label: "-21h", events: 0, usdcEstimate: 0 },
-  { label: "-18h", events: 0, usdcEstimate: 0 },
-  { label: "-15h", events: 0, usdcEstimate: 0 },
-  { label: "-12h", events: 0, usdcEstimate: 0 },
-  { label: "-9h", events: 0, usdcEstimate: 0 },
-  { label: "-6h", events: 0, usdcEstimate: 0 },
-  { label: "-3h", events: 0, usdcEstimate: 0 },
-  { label: "Now", events: 0, usdcEstimate: 0 },
+  { label: "-21h", events: 0, uniqueSessions: 0, usdcEstimate: 0 },
+  { label: "-18h", events: 0, uniqueSessions: 0, usdcEstimate: 0 },
+  { label: "-15h", events: 0, uniqueSessions: 0, usdcEstimate: 0 },
+  { label: "-12h", events: 0, uniqueSessions: 0, usdcEstimate: 0 },
+  { label: "-9h", events: 0, uniqueSessions: 0, usdcEstimate: 0 },
+  { label: "-6h", events: 0, uniqueSessions: 0, usdcEstimate: 0 },
+  { label: "-3h", events: 0, uniqueSessions: 0, usdcEstimate: 0 },
+  { label: "Now", events: 0, uniqueSessions: 0, usdcEstimate: 0 },
 ];
 
 export function AnalyticsTab({
@@ -65,10 +65,16 @@ export function AnalyticsTab({
     merkleLeaves: 0,
     merkleRoot: "0x0000...0000",
     unionShareUnits: 0,
+    claimableUsdc: 0,
+    vaultBalanceUsdc: 0,
+    onChainVerified: false,
     estimatedUsdcAccrued: 0,
     piiVaultEncryptedCount: 0,
     rawPiiShared: 0,
   };
+  // Strictly real on-chain claimable USDC (never display synthetic per-event dollar estimates)
+  const realClaimableUsdc = typeof totals.claimableUsdc === "number" ? totals.claimableUsdc : 0;
+  const realVaultUsdc = typeof totals.vaultBalanceUsdc === "number" ? totals.vaultBalanceUsdc : 0;
 
   const eventColorMap = new Map<string, string>();
   buildDonutSegments(eventMix).forEach((s) => eventColorMap.set(s.event, s.color));
@@ -100,7 +106,7 @@ export function AnalyticsTab({
           style={{ "--kpi-accent": "#16A34A", "--kpi-bg": "rgba(22, 163, 74, 0.12)" } as React.CSSProperties}
         >
           <div className="ftd-kpi-header">
-            <span className="ftd-kpi-label">Accrued USDC</span>
+            <span className="ftd-kpi-label">On-Chain Claimable USDC</span>
             <span className="ftd-kpi-icon" aria-hidden="true">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                 <circle cx="12" cy="12" r="10" />
@@ -110,12 +116,15 @@ export function AnalyticsTab({
             </span>
           </div>
           <div className="ftd-kpi-value" style={{ color: "#15803D" }}>
-            ${totals.estimatedUsdcAccrued.toFixed(2)}
+            ${realClaimableUsdc.toFixed(2)}
             <span style={{ fontSize: "0.9rem", marginLeft: 4, fontWeight: 500 }}>USDC</span>
           </div>
           <div className="ftd-kpi-foot">
-            <span>96.5% pool · {payoutRail === "solana-usdc" ? "Solana" : "Ethereum"}</span>
-            <MiniSparkline values={timeline.map((t) => t.usdcEstimate)} color="#16A34A" />
+            <span>
+              {totals.onChainVerified
+                ? `Mainnet vault: $${realVaultUsdc.toFixed(2)} USDC · 96.5% pool`
+                : `Live ${payoutRail === "solana-usdc" ? "Solana" : "Ethereum"} vault · 96.5% pool`}
+            </span>
           </div>
         </div>
 
@@ -124,7 +133,7 @@ export function AnalyticsTab({
           style={{ "--kpi-accent": "#124E73", "--kpi-bg": "rgba(18, 78, 115, 0.12)" } as React.CSSProperties}
         >
           <div className="ftd-kpi-header">
-            <span className="ftd-kpi-label">Data Union Shares</span>
+            <span className="ftd-kpi-label">Metered Share Weight</span>
             <span className="ftd-kpi-icon" aria-hidden="true">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
@@ -133,7 +142,7 @@ export function AnalyticsTab({
           </div>
           <div className="ftd-kpi-value">{totals.unionShareUnits.toLocaleString()}</div>
           <div className="ftd-kpi-foot">
-            <span>O(1) u128 MultiSplitter</span>
+            <span>{totals.totalEvents} events × 100 wt · O(1) split</span>
             <span className="ftd-badge live" style={{ fontSize: "0.68rem" }}>MAINNET</span>
           </div>
         </div>
@@ -194,7 +203,7 @@ export function AnalyticsTab({
             { x: 218, badge: "2 · BROWSER SHIELD", title: "Privacy Firewall", metric: "0 passwords/PII sent", accent: "#4ADE80" },
             { x: 428, badge: "3 · DEFRADB.RS", title: "Split Storage", metric: `${totals.piiVaultEncryptedCount} local vaults · ${totals.merkleLeaves} proofs`, accent: "#38BDF8" },
             { x: 638, badge: "4 · SOLANA MAINNET", title: "USDC MultiSplitter", metric: `${truncateAddress(primaryUnion.programId, 6, 4)} · 96.5/3.5`, accent: "#E49C30" },
-            { x: 848, badge: payoutRail === "solana-usdc" ? "5 · SOLANA USDC" : "5 · ETHEREUM USDC", title: "Publisher Payout", metric: `$${totals.estimatedUsdcAccrued.toFixed(2)} USDC est.`, accent: "#4ADE80" },
+            { x: 848, badge: payoutRail === "solana-usdc" ? "5 · SOLANA USDC" : "5 · ETHEREUM USDC", title: "Publisher Payout", metric: `$${realClaimableUsdc.toFixed(2)} USDC on-chain`, accent: "#4ADE80" },
           ].map((node) => (
             <g key={node.badge}>
               <rect x={node.x} y="14" width="180" height="100" rx="10" fill="rgba(15, 29, 40, 0.58)" stroke={node.accent} strokeOpacity="0.55" strokeWidth="1.5" />
