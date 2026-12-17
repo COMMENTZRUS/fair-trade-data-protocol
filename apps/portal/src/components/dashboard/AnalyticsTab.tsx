@@ -1,12 +1,14 @@
 import React from "react";
 import { AnalyticsPayload, Deployment, UsdcPayoutRail } from "../../lib/types";
 import { formatRelativeTime, truncateAddress } from "../../lib/format";
+import { buildDonutSegments, MiniSparkline } from "./charts";
 import {
-  buildDonutSegments,
-  MiniSparkline,
-  SignalMixDonut,
-  VelocityChart,
-} from "./charts";
+  AudienceWorldMap3D,
+  ReaderEngagement3DSuite,
+  SignalMix3DDonut,
+  TopicCohorts3DChart,
+  Velocity3DChart,
+} from "./charts3d";
 
 interface AnalyticsTabProps {
   currentDep: Deployment;
@@ -205,11 +207,22 @@ export function AnalyticsTab({
         </svg>
       </section>
 
-      {/* Responsive Charts Row */}
+      {/* Flagship Global Privacy-Safe 3D Audience World Map */}
+      <AudienceWorldMap3D regions={analytics?.byRegion || []} totalEvents={totals.totalEvents} />
+
+      {/* 3D Velocity + 3D Signal Mix Ring */}
       <section className="ftd-charts-grid">
-        <VelocityChart timeline={timeline} />
-        <SignalMixDonut eventMix={eventMix} topics={topics} totalEvents={totals.totalEvents} />
+        <Velocity3DChart timeline={timeline} />
+        <SignalMix3DDonut eventMix={eventMix} totalEvents={totals.totalEvents} />
       </section>
+
+      {/* 3D Isometric News & Behavioral Topic Pillars */}
+      <section style={{ marginBottom: "1.35em" }}>
+        <TopicCohorts3DChart topics={topics} totalEvents={totals.totalEvents} />
+      </section>
+
+      {/* v1.2.0 Reading Depth, Loyalty, Dayparts, Channels, Devices, Outbound & Search */}
+      <ReaderEngagement3DSuite analytics={analytics} />
 
       {/* Bottom Row: Data Union + Live Feed */}
       <section className="ftd-grid-2" style={{ gap: "1.25em" }}>
@@ -309,6 +322,20 @@ export function AnalyticsTab({
                       <div style={{ display: "flex", alignItems: "center", gap: "0.5em", flexWrap: "wrap" }}>
                         <code style={{ fontWeight: 700, fontSize: "0.82rem", color: "var(--ftd-heading-light)" }}>{ev.event}</code>
                         <span style={{ fontSize: "0.8rem", color: "var(--ftd-text-light-muted)" }}>{ev.topic}</span>
+                        {ev.detail && (
+                          <span
+                            style={{
+                              fontSize: "0.72rem",
+                              padding: "1px 7px",
+                              borderRadius: 999,
+                              background: "#EFF6FF",
+                              color: "#124E73",
+                              fontWeight: 600,
+                            }}
+                          >
+                            {ev.detail}
+                          </span>
+                        )}
                       </div>
                       <div className="mono" style={{ fontSize: "0.7rem", color: "var(--ftd-text-light-muted)" }}>
                         consent_flags={ev.flags} · {ev.source}

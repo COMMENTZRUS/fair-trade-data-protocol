@@ -751,20 +751,178 @@ export function createFtdpServer(options: FtdpServerOptions) {
           }));
 
         const uniqueUids = new Set<string>();
+        const returningUids = new Set<string>();
         const eventCounts = new Map<string, number>();
         const topicCounts = new Map<string, number>();
+        const topicReadSums = new Map<string, { sumSec: number; count: number; completes: number }>();
+        const channelCounts = new Map<string, number>();
+        const deviceCounts = new Map<string, number>();
+        const timeOfDayCounts: Record<"morning" | "afternoon" | "evening" | "night", number> = {
+          morning: 0,
+          afternoon: 0,
+          evening: 0,
+          night: 0,
+        };
+        const regionCounts = new Map<string, { code: string; label: string; count: number; sessions: Set<string> }>();
+        const outboundHostCounts = new Map<string, number>();
+        const searchTermCounts = new Map<string, number>();
+
+        let readSecSum = 0;
+        let readSecCount = 0;
+        let scrollPctSum = 0;
+        let scrollPctCount = 0;
+        let completedReads = 0;
+        let outboundClicks = 0;
+        let searchQueriesCount = 0;
+
+        const LOCALE_TO_REGION: Record<string, { code: string; label: string }> = {
+          US: { code: "US", label: "United States" },
+          CA: { code: "CA", label: "Canada" },
+          MX: { code: "MX", label: "Mexico" },
+          BR: { code: "BR", label: "Brazil" },
+          AR: { code: "AR", label: "Argentina" },
+          GB: { code: "GB", label: "United Kingdom" },
+          IE: { code: "GB", label: "United Kingdom" },
+          DE: { code: "DE", label: "Germany" },
+          AT: { code: "DE", label: "Germany" },
+          CH: { code: "DE", label: "Germany" },
+          FR: { code: "FR", label: "France" },
+          BE: { code: "FR", label: "France" },
+          ES: { code: "ES", label: "Spain" },
+          IT: { code: "IT", label: "Italy" },
+          NL: { code: "NL", label: "Netherlands" },
+          SE: { code: "SE", label: "Nordics" },
+          NO: { code: "SE", label: "Nordics" },
+          DK: { code: "SE", label: "Nordics" },
+          FI: { code: "SE", label: "Nordics" },
+          PL: { code: "PL", label: "Central Europe" },
+          TR: { code: "TR", label: "Turkey" },
+          AE: { code: "AE", label: "Middle East" },
+          SA: { code: "AE", label: "Middle East" },
+          NG: { code: "NG", label: "West Africa" },
+          ZA: { code: "ZA", label: "South Africa" },
+          IN: { code: "IN", label: "India" },
+          SG: { code: "SG", label: "Southeast Asia" },
+          ID: { code: "SG", label: "Southeast Asia" },
+          PH: { code: "SG", label: "Southeast Asia" },
+          JP: { code: "JP", label: "Japan" },
+          KR: { code: "KR", label: "South Korea" },
+          CN: { code: "CN", label: "East Asia" },
+          TW: { code: "CN", label: "East Asia" },
+          HK: { code: "CN", label: "East Asia" },
+          AU: { code: "AU", label: "Australia & NZ" },
+          NZ: { code: "AU", label: "Australia & NZ" },
+        };
+        const LANG_FALLBACK: Record<string, string> = {
+          en: "US",
+          es: "ES",
+          fr: "FR",
+          de: "DE",
+          pt: "BR",
+          ja: "JP",
+          ko: "KR",
+          zh: "CN",
+          hi: "IN",
+          it: "IT",
+          nl: "NL",
+          sv: "SE",
+          pl: "PL",
+          tr: "TR",
+          ar: "AE",
+        };
+        const resolvePrivacySafeRegion = (anon: Record<string, unknown>): { code: string; label: string } | null => {
+          const explicit = typeof anon.region === "string" ? anon.region.trim().toUpperCase() : "";
+          if (explicit && LOCALE_TO_REGION[explicit]) return LOCALE_TO_REGION[explicit];
+          const langRaw = typeof anon.language === "string" ? anon.language.trim() : "";
+          if (!langRaw) return null;
+          const parts = langRaw.replace("_", "-").split("-");
+          if (parts.length >= 2) {
+            const cc = parts[1].toUpperCase();
+            if (LOCALE_TO_REGION[cc]) return LOCALE_TO_REGION[cc];
+          }
+          const base = parts[0].toLowerCase();
+          const fb = LANG_FALLBACK[base];
+          return fb ? LOCALE_TO_REGION[fb] : null;
+        };
+
         for (const r of recs) {
           uniqueUids.add(r.meta.uidHash);
           const ev = typeof r.anon.event === "string" && r.anon.event.trim() ? r.anon.event.trim() : "behavioral_signal";
           eventCounts.set(ev, (eventCounts.get(ev) || 0) + 1);
           const tp = typeof r.anon.topic === "string" && r.anon.topic.trim() ? r.anon.topic.trim() : "general";
           topicCounts.set(tp, (topicCounts.get(tp) || 0) + 1);
+
+          const topicStat = topicReadSums.get(tp) || { sumSec: 0, count: 0, completes: 0 };
+          if (typeof r.anon.activeReadSeconds === "number" && Number.isFinite(r.anon.activeReadSeconds) && r.anon.activeReadSeconds >= 0) {
+            readSecSum += r.anon.activeReadSeconds;
+            readSecCount += 1;
+            topicStat.sumSec += r.anon.activeReadSeconds;
+            topicStat.count += 1;
+          }
+          if (typeof r.anon.maxScrollPct === "number" && Number.isFinite(r.anon.maxScrollPct) && r.anon.maxScrollPct >= 0) {
+            scrollPctSum += Math.min(100, r.anon.maxScrollPct);
+            scrollPctCount += 1;
+          }
+          if (ev === "article_read_complete") {
+            completedReads += 1;
+            topicStat.completes += 1;
+          }
+          topicReadSums.set(tp, topicStat);
+
+          if (r.anon.isReturningReader === true || (typeof r.anon.visitCount === "number" && r.anon.visitCount > 1)) {
+            returningUids.add(r.meta.uidHash);
+          }
+
+          if (typeof r.anon.trafficChannel === "string" && r.anon.trafficChannel.trim()) {
+            const ch = r.anon.trafficChannel.trim().toLowerCase();
+            channelCounts.set(ch, (channelCounts.get(ch) || 0) + 1);
+          }
+          if (typeof r.anon.deviceClass === "string" && r.anon.deviceClass.trim() && r.anon.deviceClass !== "unknown") {
+            const dev = r.anon.deviceClass.trim().toLowerCase();
+            deviceCounts.set(dev, (deviceCounts.get(dev) || 0) + 1);
+          }
+          if (
+            r.anon.timeOfDayBucket === "morning" ||
+            r.anon.timeOfDayBucket === "afternoon" ||
+            r.anon.timeOfDayBucket === "evening" ||
+            r.anon.timeOfDayBucket === "night"
+          ) {
+            timeOfDayCounts[r.anon.timeOfDayBucket] += 1;
+          }
+
+          const reg = resolvePrivacySafeRegion(r.anon);
+          if (reg) {
+            const entry = regionCounts.get(reg.code) || {
+              code: reg.code,
+              label: reg.label,
+              count: 0,
+              sessions: new Set<string>(),
+            };
+            entry.count += 1;
+            entry.sessions.add(r.meta.uidHash);
+            regionCounts.set(reg.code, entry);
+          }
+
+          if (ev === "outbound_click") {
+            outboundClicks += 1;
+            if (typeof r.anon.destinationHost === "string" && r.anon.destinationHost.trim()) {
+              const dh = r.anon.destinationHost.trim().toLowerCase();
+              outboundHostCounts.set(dh, (outboundHostCounts.get(dh) || 0) + 1);
+            }
+          }
+          if (ev === "search_query") {
+            searchQueriesCount += 1;
+            if (typeof r.anon.query === "string" && r.anon.query.trim()) {
+              const sq = r.anon.query.trim().toLowerCase().slice(0, 80);
+              searchTermCounts.set(sq, (searchTermCounts.get(sq) || 0) + 1);
+            }
+          }
         }
 
         const totalEvents = recs.length;
         const byEventType = Array.from(eventCounts.entries())
           .sort((a, b) => b[1] - a[1])
-          .slice(0, 6)
+          .slice(0, 8)
           .map(([event, count]) => ({
             event,
             count,
@@ -773,8 +931,77 @@ export function createFtdpServer(options: FtdpServerOptions) {
 
         const byTopic = Array.from(topicCounts.entries())
           .sort((a, b) => b[1] - a[1])
+          .slice(0, 8)
+          .map(([topic, count]) => {
+            const st = topicReadSums.get(topic);
+            return {
+              topic,
+              count,
+              avgReadSeconds: st && st.count > 0 ? Math.round(st.sumSec / st.count) : 0,
+              completedReads: st ? st.completes : 0,
+            };
+          });
+
+        const totalChannels = Array.from(channelCounts.values()).reduce((a, b) => a + b, 0);
+        const byTrafficChannel = Array.from(channelCounts.entries())
+          .sort((a, b) => b[1] - a[1])
+          .map(([channel, count]) => ({
+            channel,
+            count,
+            pct: totalChannels > 0 ? Math.round((count / totalChannels) * 100) : 0,
+          }));
+
+        const totalDevices = Array.from(deviceCounts.values()).reduce((a, b) => a + b, 0);
+        const byDeviceClass = Array.from(deviceCounts.entries())
+          .sort((a, b) => b[1] - a[1])
+          .map(([device, count]) => ({
+            device,
+            count,
+            pct: totalDevices > 0 ? Math.round((count / totalDevices) * 100) : 0,
+          }));
+
+        const byTimeOfDay: Array<{ bucket: "morning" | "afternoon" | "evening" | "night"; count: number }> = [
+          { bucket: "morning", count: timeOfDayCounts.morning },
+          { bucket: "afternoon", count: timeOfDayCounts.afternoon },
+          { bucket: "evening", count: timeOfDayCounts.evening },
+          { bucket: "night", count: timeOfDayCounts.night },
+        ];
+
+        const totalRegionEvents = Array.from(regionCounts.values()).reduce((a, b) => a + b.count, 0);
+        const byRegion = Array.from(regionCounts.values())
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 14)
+          .map((reg) => ({
+            code: reg.code,
+            label: reg.label,
+            events: reg.count,
+            sessions: reg.sessions.size,
+            pct: totalRegionEvents > 0 ? Math.round((reg.count / totalRegionEvents) * 100) : 0,
+          }));
+
+        const topOutboundHosts = Array.from(outboundHostCounts.entries())
+          .sort((a, b) => b[1] - a[1])
           .slice(0, 6)
-          .map(([topic, count]) => ({ topic, count }));
+          .map(([host, count]) => ({ host, count }));
+
+        const topSearchTerms = Array.from(searchTermCounts.entries())
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 6)
+          .map(([query, count]) => ({ query, count }));
+
+        const uniqueSessionsCount = uniqueUids.size;
+        const returningReadersCount = returningUids.size;
+        const engagement = {
+          avgActiveReadSeconds: readSecCount > 0 ? Math.round(readSecSum / readSecCount) : 0,
+          avgScrollDepthPct: scrollPctCount > 0 ? Math.round(scrollPctSum / scrollPctCount) : 0,
+          completedReads,
+          returningReaders: returningReadersCount,
+          newReaders: Math.max(0, uniqueSessionsCount - returningReadersCount),
+          returningReaderPct:
+            uniqueSessionsCount > 0 ? Math.round((returningReadersCount / uniqueSessionsCount) * 100) : 0,
+          outboundClicks,
+          searchQueriesCount,
+        };
 
         // Build 8 non-overlapping chronological time buckets across the last 24 hours (3h each)
         const nowSec = currentNowSec();
@@ -797,17 +1024,38 @@ export function createFtdpServer(options: FtdpServerOptions) {
         }
 
         const recentEvents = recs
-          .slice(-12)
+          .slice(-14)
           .reverse()
-          .map((r) => ({
-            recordId: r.meta.recordId,
-            timestamp: r.meta.timestamp,
-            event: typeof r.anon.event === "string" && r.anon.event.trim() ? r.anon.event.trim() : "behavioral_signal",
-            topic: typeof r.anon.topic === "string" && r.anon.topic.trim() ? r.anon.topic.trim() : "general",
-            flags: r.flags,
-            source: r.meta.source || "webSdk",
-            piiIsolated: true,
-          }));
+          .map((r) => {
+            const evName =
+              typeof r.anon.event === "string" && r.anon.event.trim() ? r.anon.event.trim() : "behavioral_signal";
+            let detail = "";
+            if (evName === "outbound_click" && typeof r.anon.destinationHost === "string") {
+              detail = `→ ${r.anon.destinationHost}`;
+            } else if (evName === "search_query" && typeof r.anon.query === "string") {
+              detail = `“${r.anon.query}”`;
+            } else if (typeof r.anon.activeReadSeconds === "number" || typeof r.anon.maxScrollPct === "number") {
+              const parts: string[] = [];
+              if (typeof r.anon.maxScrollPct === "number") parts.push(`${r.anon.maxScrollPct}% scroll`);
+              if (typeof r.anon.activeReadSeconds === "number") parts.push(`${r.anon.activeReadSeconds}s read`);
+              detail = parts.join(" · ");
+            } else if (typeof r.anon.trafficChannel === "string" || typeof r.anon.deviceClass === "string") {
+              const parts: string[] = [];
+              if (typeof r.anon.deviceClass === "string") parts.push(r.anon.deviceClass);
+              if (typeof r.anon.trafficChannel === "string") parts.push(r.anon.trafficChannel);
+              detail = parts.join(" · ");
+            }
+            return {
+              recordId: r.meta.recordId,
+              timestamp: r.meta.timestamp,
+              event: evName,
+              topic: typeof r.anon.topic === "string" && r.anon.topic.trim() ? r.anon.topic.trim() : "general",
+              flags: r.flags,
+              source: r.meta.source || "webSdk",
+              piiIsolated: true,
+              ...(detail ? { detail } : {}),
+            };
+          });
 
         const piiVaultCount = (store.piiVault.piiRecords[deploymentId] || []).length;
         const unionShareUnits = totalEvents * 100;
@@ -826,7 +1074,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
           enrolledUnions,
           totals: {
             totalEvents,
-            uniqueSessions: uniqueUids.size,
+            uniqueSessions: uniqueSessionsCount,
             merkleLeaves: tree.leaves.length,
             merkleRoot: tree.root,
             unionShareUnits,
@@ -834,9 +1082,16 @@ export function createFtdpServer(options: FtdpServerOptions) {
             piiVaultEncryptedCount: piiVaultCount,
             rawPiiShared: 0,
           },
+          engagement,
           timeline,
           byEventType,
           byTopic,
+          byTrafficChannel,
+          byDeviceClass,
+          byTimeOfDay,
+          byRegion,
+          topOutboundHosts,
+          topSearchTerms,
           recentEvents,
         });
       }

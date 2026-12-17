@@ -91,9 +91,30 @@ export interface AnalyticsPayload {
     piiVaultEncryptedCount: number;
     rawPiiShared: number;
   };
+  engagement?: {
+    avgActiveReadSeconds: number;
+    avgScrollDepthPct: number;
+    completedReads: number;
+    returningReaders: number;
+    newReaders: number;
+    returningReaderPct: number;
+    outboundClicks: number;
+    searchQueriesCount: number;
+  };
   timeline: Array<{ label: string; events: number; usdcEstimate: number }>;
   byEventType: Array<{ event: string; count: number; pct: number }>;
-  byTopic: Array<{ topic: string; count: number }>;
+  byTopic: Array<{
+    topic: string;
+    count: number;
+    avgReadSeconds?: number;
+    completedReads?: number;
+  }>;
+  byTrafficChannel?: Array<{ channel: string; count: number; pct: number }>;
+  byDeviceClass?: Array<{ device: string; count: number; pct: number }>;
+  byTimeOfDay?: Array<{ bucket: "morning" | "afternoon" | "evening" | "night"; count: number }>;
+  byRegion?: Array<{ code: string; label: string; events: number; sessions: number; pct: number }>;
+  topOutboundHosts?: Array<{ host: string; count: number }>;
+  topSearchTerms?: Array<{ query: string; count: number }>;
   recentEvents: Array<{
     recordId: string;
     timestamp: number;
@@ -102,5 +123,6 @@ export interface AnalyticsPayload {
     flags: string;
     source: string;
     piiIsolated: boolean;
+    detail?: string;
   }>;
 }

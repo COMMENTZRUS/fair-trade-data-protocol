@@ -1566,6 +1566,188 @@ pre,
   background: rgba(228, 156, 48, 0.08);
 }
 
+/* ==================== 3D DASHBOARD VISUALIZATIONS & WORLD MAP ==================== */
+.ftd-viz3d-card {
+  position: relative;
+  border-radius: 14px;
+  padding: 1.35em 1.45em;
+  background: radial-gradient(circle at 12% 0%, rgba(43, 181, 167, 0.14), transparent 46%),
+    radial-gradient(circle at 92% 100%, rgba(228, 156, 48, 0.12), transparent 42%),
+    linear-gradient(160deg, #0f2433 0%, #163247 52%, #0c1d2a 100%);
+  border: 1px solid rgba(146, 186, 211, 0.24);
+  box-shadow: 0 22px 44px -22px rgba(7, 20, 30, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  color: #e8f4fa;
+  overflow: hidden;
+}
+
+.ftd-viz3d-eyebrow {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: #7ce5da;
+  margin-bottom: 0.25em;
+}
+
+.ftd-viz3d-title {
+  margin: 0 0 0.15em;
+  font-family: var(--ftd-font-display);
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: #ffffff !important;
+}
+
+.ftd-viz3d-sub {
+  font-size: 0.8rem;
+  color: rgba(196, 222, 238, 0.78);
+}
+
+.ftd-viz3d-sub code {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fde68a;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.75rem;
+}
+
+.ftd-viz3d-toggle {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(6, 17, 26, 0.55);
+  border: 1px solid rgba(146, 186, 211, 0.22);
+  gap: 2px;
+}
+
+.ftd-viz3d-toggle button {
+  border: 0;
+  background: transparent;
+  color: rgba(196, 222, 238, 0.75);
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 0.32em 0.78em;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 160ms ease;
+}
+
+.ftd-viz3d-toggle button.active {
+  background: linear-gradient(135deg, #e49c30 0%, #f2b449 100%);
+  color: #0b1c28;
+  box-shadow: 0 4px 12px rgba(228, 156, 48, 0.35);
+}
+
+.ftd-map-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(240px, 0.85fr);
+  gap: 1.15em;
+  align-items: stretch;
+}
+
+.ftd-map-stage {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border-radius: 12px;
+  padding: 0.8em 0.9em 0.7em;
+  background: radial-gradient(circle at 50% 42%, rgba(20, 56, 82, 0.55), rgba(7, 19, 28, 0.85));
+  border: 1px solid rgba(124, 229, 218, 0.2);
+  overflow: hidden;
+}
+
+.ftd-map-plane {
+  transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: center 58%;
+}
+
+.ftd-map-plane.is-3d {
+  transform: perspective(1050px) rotateX(22deg) scale(1.01);
+}
+
+.ftd-map-hud-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65em 1.1em;
+  margin-top: 0.65em;
+  padding: 0.52em 0.85em;
+  border-radius: 9px;
+  background: rgba(6, 17, 26, 0.68);
+  border: 1px solid rgba(146, 186, 211, 0.2);
+  font-size: 0.78rem;
+  color: #e8f4fa;
+}
+
+.ftd-map-sidebar {
+  border-radius: 12px;
+  padding: 0.95em 1em;
+  background: rgba(7, 19, 28, 0.58);
+  border: 1px solid rgba(146, 186, 211, 0.18);
+}
+
+@keyframes ftdMapPulse {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.14;
+  }
+}
+
+.ftd-map-pulse {
+  animation: ftdMapPulse 2.4s ease-in-out infinite;
+}
+
+.ftd-viz3d-micro-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6em;
+  padding: 0.7em 0.8em;
+  border-radius: 10px;
+  background: rgba(6, 17, 26, 0.55);
+  border: 1px solid rgba(146, 186, 211, 0.18);
+  text-align: center;
+}
+
+.ftd-viz3d-micro-strip span {
+  display: block;
+  font-size: 0.68rem;
+  color: rgba(182, 212, 230, 0.76);
+  margin-bottom: 2px;
+}
+
+.ftd-viz3d-micro-strip strong {
+  font-family: var(--ftd-font-display);
+  font-size: 1.08rem;
+}
+
+.ftd-viz3d-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0.32em 0.7em;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(124, 229, 218, 0.28);
+  color: #e8f4fa;
+}
+
+.ftd-viz3d-chip strong {
+  color: #fcd34d;
+  font-weight: 700;
+}
+
+@media (max-width: 960px) {
+  .ftd-map-layout {
+    grid-template-columns: 1fr;
+  }
+  .ftd-map-plane.is-3d {
+    transform: perspective(900px) rotateX(12deg);
+  }
+}
+
 /* ==================== RESPONSIVE ==================== */
 @media (max-width: 960px) {
   .ftd-navbar-inner {

@@ -49,7 +49,8 @@ interface PublisherDashboardProps {
     payoutWallet: string,
     payoutRail: UsdcPayoutRail,
     eventType?: string,
-    topic?: string
+    topic?: string,
+    extraAnon?: Record<string, unknown>
   ) => Promise<boolean>;
   onRunMetering: (unionId: string) => Promise<void>;
   meterResult: Record<string, unknown> | null;
@@ -59,12 +60,71 @@ interface PublisherDashboardProps {
 
 type DashTab = "analytics" | "dns-snippet" | "privacy" | "payouts";
 
-const SAMPLE_STREAMS: Array<{ event: string; topic: string }> = [
-  { event: "page_view", topic: "top-headlines" },
-  { event: "product_category_view", topic: "running-gear" },
-  { event: "scroll_depth", topic: "editorial-longread" },
-  { event: "click", topic: "category-navigation" },
-  { event: "form_submit", topic: "newsletter-opt-in" },
+const SAMPLE_STREAMS: Array<{ event: string; topic: string; extra: Record<string, unknown> }> = [
+  {
+    event: "article_read_complete",
+    topic: "artificial-intelligence",
+    extra: {
+      maxScrollPct: 92,
+      activeReadSeconds: 68,
+      isReturningReader: true,
+      visitCount: 4,
+      deviceClass: "desktop",
+      trafficChannel: "social",
+      timeOfDayBucket: "morning",
+      language: "en-US",
+    },
+  },
+  {
+    event: "outbound_click",
+    topic: "finance",
+    extra: {
+      destinationHost: "reuters.com",
+      destinationPath: "/markets/us-rates-outlook",
+      deviceClass: "mobile",
+      trafficChannel: "search",
+      timeOfDayBucket: "afternoon",
+      language: "en-GB",
+    },
+  },
+  {
+    event: "page_view",
+    topic: "world-news",
+    extra: {
+      isReturningReader: false,
+      visitCount: 1,
+      deviceClass: "desktop",
+      trafficChannel: "newsletter",
+      timeOfDayBucket: "evening",
+      language: "de-DE",
+      isSpaNavigation: true,
+    },
+  },
+  {
+    event: "search_query",
+    topic: "technology",
+    extra: {
+      query: "ai chips energy demand",
+      deviceClass: "tablet",
+      trafficChannel: "direct",
+      timeOfDayBucket: "night",
+      language: "ja-JP",
+    },
+  },
+  {
+    event: "scroll_depth",
+    topic: "climate-tech",
+    extra: {
+      maxScrollPct: 84,
+      activeReadSeconds: 51,
+      isReturningReader: true,
+      visitCount: 3,
+      deviceClass: "mobile",
+      trafficChannel: "referral",
+      timeOfDayBucket: "afternoon",
+      language: "en-CA",
+    },
+  },
 ];
 
 export function PublisherDashboard(props: PublisherDashboardProps) {
@@ -175,7 +235,8 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
         wallet,
         rail,
         sample.event,
-        sample.topic
+        sample.topic,
+        sample.extra
       );
       if (ok) {
         await fetchAnalytics();

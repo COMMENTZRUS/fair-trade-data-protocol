@@ -641,8 +641,9 @@ export default function App() {
     depId: string,
     payoutWallet: string,
     payoutRail: UsdcPayoutRail,
-    eventType = "product_category_view",
-    topic = "ecommerce-onboarding-test"
+    eventType = "article_read_complete",
+    topic = "artificial-intelligence",
+    extraAnon: Record<string, unknown> = {}
   ): Promise<boolean> {
     try {
       const uidHash = ethers.keccak256(ethers.toUtf8Bytes(`store-test:${depId}:${Date.now()}`));
@@ -661,7 +662,7 @@ export default function App() {
           recordId: `ftdp-test-${Date.now()}`,
           deploymentId: depId,
           uidHash,
-          schemaVersion: "1.0.0",
+          schemaVersion: "1.2.0",
           timestamp: Math.floor(Date.now() / 1000),
           source: "webSdk",
         },
@@ -669,6 +670,8 @@ export default function App() {
         anon: {
           event: eventType,
           topic,
+          snippetVersion: "1.2.0",
+          ...extraAnon,
           ...anonWalletFields,
         },
         pii: { hint: "encrypted-local-only" },
