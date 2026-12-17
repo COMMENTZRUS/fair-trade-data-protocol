@@ -56,21 +56,24 @@ const PROTOCOL_LAYERS = [
     title: "Browser Privacy Shield",
     subtitle: "Blocks passwords, credit cards, and private cookies right on the visitor's device before anything is sent.",
     guarantees: [
-      "Automatically shreds passwords, credit card numbers, CVVs, SSNs, file uploads, and login cookies locally",
+      "Automatically shreds passwords, credit card numbers, CVVs, SSNs, file uploads, login cookies, and inline emails/phones locally",
+      "Auto-captures news topics, SPA route changes, active reading time, outbound story clicks, sanitized search, and returning-reader cohorts",
       "Replaces visitor IDs with an irreversible one-way code so nobody can trace a trend back to a person",
-      "Respects each visitor's exact consent switches (Analytics, News, AI Training, Fair Ads, Karma)",
-      "Locked exclusively to your verified website domain so outsiders can't spoof your traffic",
+      "Respects each visitor's exact consent switches and stays locked exclusively to your verified website domain",
     ],
-    codeTitle: "ftdp-snippet.js · Safe Browser Output",
+    codeTitle: "ftdp-snippet.js v1.2.0 · Safe Browser Output",
     code: `// Only safe anonymous trends leave the browser (0 personal info)
 {
   "deploymentId": "0x8a4f...92c1",
   "uidHash": "0x7f1e...4d8a",
-  "flags": "11", // Visitor opted in to Analytics + Fair Ads
+  "flags": "11", // Visitor opted in to Analytics + News + Fair Ads
   "anon": {
-    "event": "product_category_view",
-    "topic": "running-shoes",
-    "scrollDepth": 78
+    "event": "article_read_complete",
+    "topic": "artificial-intelligence",
+    "maxScrollPct": 88,
+    "activeReadSeconds": 47,
+    "isReturningReader": true,
+    "trafficChannel": "social"
   }
 }`,
   },
@@ -140,14 +143,17 @@ const HERO_TABS = [
   {
     id: "snippet",
     label: "1. Embed Tag",
-    code: `<!-- Drop 1 lightweight tag into your website <head> -->
-<script
-  src="${DEFAULT_NODE_URL}/sdk/ftdp-snippet.js"
-  data-deployment="your-verified-site-id"
-  data-union="ftdp-panorama-behavioral-ad-union"
-  data-payout-rail="solana-usdc"
-  async
-></script>`,
+    code: `<!-- Drop 1 lightweight tag into your website <head> (v1.2.0) -->
+<script src="https://fairtradedata.org/sdk/ftdp-snippet.js"></script>
+<script>
+  FTDP.init({
+    endpoint: "${DEFAULT_NODE_URL}",
+    deploymentId: "your-verified-site-id",
+    consentFlags: "11",
+    payoutRail: "solana-usdc",
+    autoCapture: { pageViews: true, clicks: true, scrollDepth: true, forms: true }
+  });
+</script>`,
   },
   {
     id: "sdk",

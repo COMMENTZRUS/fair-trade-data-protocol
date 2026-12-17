@@ -5,12 +5,33 @@ const outDir = path.resolve(__dirname, "..", "dist");
 fs.mkdirSync(outDir, { recursive: true });
 
 // Zero-dependency embeddable <head> snippet with consent-gated auto-capture,
+// auto-extracted news topics/metadata, SPA route tracking, active reading time,
+// outbound curated story clicks, returning-reader cohorts, sanitized search,
 // automatic PII field classification, and hard secret/password/payment blocklist.
-const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser Snippet v1.1.0 (MIT) */
+const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser Snippet v1.2.0 (MIT) */
 (function (global) {
+  var SNIPPET_VERSION = "1.2.0";
   var BLOCKED_FIELD_RE = /pass(word|wd)?|pwd|secret|token|csrf|cvv|cvc|ccnum|card.?num|credit.?card|iban|routing|ssn|social.?sec/i;
   var PII_FIELD_RE = /email|e-mail|phone|mobile|tel|first.?name|last.?name|full.?name|^name$|address|street|city|zip|postal|dob|birth/i;
   var BLOCKED_COOKIE_RE = /sess|token|jwt|auth|csrf|xsrf|sid|passwd|secret|key/i;
+  var SEARCH_FIELD_RE = /^(q|query|search|s|keyword|keywords|search_query|term)$/i;
+
+  var EMAIL_VALUE_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}/g;
+  var CARD_VALUE_RE = /(?:\\d[ -]*?){13,19}/g;
+  var SSN_VALUE_RE = /\\b\\d{3}[-\\s]?\\d{2}[-\\s]?\\d{4}\\b/g;
+  var PHONE_VALUE_RE = /(?:\\+?\\d{1,3}[\\s.-]?)?(?:\\(\\d{3}\\)|\\d{3})[\\s.-]\\d{3}[\\s.-]\\d{4}\\b/g;
+
+  var GENERIC_PATH_SEGMENTS = {
+    "": true, news: true, article: true, articles: true, story: true, stories: true,
+    post: true, posts: true, page: true, pages: true, index: true, home: true,
+    category: true, categories: true, tag: true, tags: true, section: true, sections: true,
+    topic: true, topics: true, feed: true, feeds: true, latest: true, top: true,
+    en: true, us: true, uk: true, www: true, amp: true, app: true, web: true,
+    "index.html": true, "index.php": true
+  };
+
+  var SEARCH_HOST_RE = /(^|\\.)(google\\.|bing\\.com|duckduckgo\\.com|search\\.yahoo\\.com|yahoo\\.com|baidu\\.com|yandex\\.|perplexity\\.ai|kagi\\.com|search\\.brave\\.com|ecosia\\.org|startpage\\.com)/i;
+  var SOCIAL_HOST_RE = /(^|\\.)(x\\.com|twitter\\.com|t\\.co|reddit\\.com|facebook\\.com|fb\\.com|m\\.facebook\\.com|instagram\\.com|linkedin\\.com|lnkd\\.in|threads\\.net|bsky\\.app|mastodon\\.|tiktok\\.com|youtube\\.com|youtu\\.be|news\\.ycombinator\\.com|substack\\.com|pinterest\\.com|flipboard\\.com)/i;
 
   function toHex(buf) {
     return "0x" + Array.from(new Uint8Array(buf)).map(function (b) {
@@ -22,6 +43,234 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser S
     var data = new TextEncoder().encode(str);
     var digest = await global.crypto.subtle.digest("SHA-256", data);
     return toHex(digest);
+  }
+
+  function sanitizeText(input, maxLen) {
+    if (input === undefined || input === null) return "";
+    var limit = typeof maxLen === "number" && maxLen > 0 ? maxLen : 120;
+    var s = String(input)
+      .replace(EMAIL_VALUE_RE, "[redacted-email]")
+      .replace(SSN_VALUE_RE, "[redacted-ssn]")
+      .replace(CARD_VALUE_RE, "[redacted-card]")
+      .replace(PHONE_VALUE_RE, "[redacted-phone]")
+      .replace(/\\s+/g, " ")
+      .trim();
+    return s.length > limit ? s.slice(0, limit) : s;
+  }
+
+  function normalizeTopicSlug(raw) {
+    if (!raw) return "";
+    var cleaned = sanitizeText(raw, 64)
+      .toLowerCase()
+      .replace(/&/g, " and ")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48);
+    if (!cleaned || GENERIC_PATH_SEGMENTS[cleaned]) return "";
+    if (/^\\d+$/.test(cleaned)) return "";
+    if (/^redacted-/.test(cleaned)) return "";
+    return cleaned;
+  }
+
+  function extractArticleContext(doc, loc) {
+    var d = doc || (typeof document !== "undefined" ? document : null);
+    var l = loc || (typeof location !== "undefined" ? location : null);
+    var topics = [];
+    var seen = {};
+    var section = "";
+    var contentType = "";
+    var title = "";
+
+    function pushTopic(raw) {
+      var slug = normalizeTopicSlug(raw);
+      if (slug && !seen[slug] && topics.length < 6) {
+        seen[slug] = true;
+        topics.push(slug);
+      }
+    }
+
+    function getMeta(selector) {
+      if (!d || typeof d.querySelector !== "function") return "";
+      try {
+        var el = d.querySelector(selector);
+        return el && el.getAttribute ? (el.getAttribute("content") || "").trim() : "";
+      } catch (_) {
+        return "";
+      }
+    }
+
+    if (d) {
+      var metaSection =
+        getMeta('meta[property="article:section"]') ||
+        getMeta('meta[name="section"]') ||
+        getMeta('meta[name="parsely-section"]') ||
+        getMeta('meta[name="category"]');
+      if (metaSection) {
+        section = normalizeTopicSlug(metaSection);
+        pushTopic(metaSection);
+      }
+
+      contentType = (getMeta('meta[property="og:type"]') || "").toLowerCase();
+      title = getMeta('meta[property="og:title"]') || (typeof d.title === "string" ? d.title : "");
+
+      // Parse JSON-LD NewsArticle / Article schemas if present
+      if (typeof d.querySelectorAll === "function") {
+        try {
+          var ldScripts = d.querySelectorAll('script[type="application/ld+json"]');
+          for (var i = 0; i < ldScripts.length; i++) {
+            var rawJson = ldScripts[i] && ldScripts[i].textContent ? ldScripts[i].textContent.trim() : "";
+            if (!rawJson) continue;
+            var parsed = null;
+            try { parsed = JSON.parse(rawJson); } catch (_) { continue; }
+            var nodes = [];
+            if (Array.isArray(parsed)) nodes = parsed;
+            else if (parsed && Array.isArray(parsed["@graph"])) nodes = parsed["@graph"];
+            else if (parsed && typeof parsed === "object") nodes = [parsed];
+
+            for (var j = 0; j < nodes.length; j++) {
+              var node = nodes[j];
+              if (!node || typeof node !== "object") continue;
+              var nodeType = String(node["@type"] || "").toLowerCase();
+              if (nodeType.indexOf("article") !== -1 || nodeType.indexOf("news") !== -1 || nodeType.indexOf("blog") !== -1) {
+                if (!contentType) contentType = "article";
+                if (!title && typeof node.headline === "string") title = node.headline;
+                if (typeof node.articleSection === "string") {
+                  if (!section) section = normalizeTopicSlug(node.articleSection);
+                  pushTopic(node.articleSection);
+                } else if (Array.isArray(node.articleSection)) {
+                  for (var sIdx = 0; sIdx < node.articleSection.length; sIdx++) {
+                    if (!section) section = normalizeTopicSlug(node.articleSection[sIdx]);
+                    pushTopic(node.articleSection[sIdx]);
+                  }
+                }
+                if (typeof node.keywords === "string") {
+                  node.keywords.split(",").forEach(pushTopic);
+                } else if (Array.isArray(node.keywords)) {
+                  node.keywords.forEach(pushTopic);
+                }
+              }
+            }
+          }
+        } catch (_) {}
+
+        // Collect article:tag meta tags
+        try {
+          var tagMetas = d.querySelectorAll('meta[property="article:tag"]');
+          for (var t = 0; t < tagMetas.length; t++) {
+            var tv = tagMetas[t] && tagMetas[t].getAttribute ? tagMetas[t].getAttribute("content") : "";
+            if (tv) pushTopic(tv);
+          }
+        } catch (_) {}
+      }
+
+      var metaKeywords = getMeta('meta[name="keywords"]');
+      if (metaKeywords) {
+        metaKeywords.split(",").forEach(pushTopic);
+      }
+    }
+
+    // URL path category fallback (e.g. /technology/ai-chip-race or /2026/12/finance/rates)
+    var pathname = l && typeof l.pathname === "string" ? l.pathname : "/";
+    var segs = pathname.split("/").filter(Boolean);
+    for (var p = 0; p < segs.length && p < 3; p++) {
+      var rawSeg = "";
+      try { rawSeg = decodeURIComponent(segs[p]); } catch (_) { rawSeg = segs[p]; }
+      var segSlug = normalizeTopicSlug(rawSeg);
+      if (!segSlug) continue;
+      // Skip long headline slugs (typically > 24 chars with 3+ hyphens) when picking a category
+      var hyphenCount = (segSlug.match(/-/g) || []).length;
+      if (segSlug.length <= 24 && hyphenCount <= 2) {
+        if (!section) section = segSlug;
+        pushTopic(segSlug);
+        break;
+      }
+    }
+
+    var primaryTopic = section || topics[0] || "general";
+    var cleanTitle = sanitizeText(title, 120);
+    var out = {
+      topic: primaryTopic,
+      topics: topics.length > 0 ? topics.slice(0, 5) : [primaryTopic],
+      contentType: contentType || (segs.length >= 2 ? "article" : "page")
+    };
+    if (section) out.section = section;
+    if (cleanTitle) out.title = cleanTitle;
+    return out;
+  }
+
+  function classifyTrafficChannel(referrer, utm, currentHost) {
+    var med = utm && utm.utm_medium ? String(utm.utm_medium).toLowerCase() : "";
+    var src = utm && utm.utm_source ? String(utm.utm_source).toLowerCase() : "";
+    if (med === "email" || med === "newsletter" || src === "newsletter") return "newsletter";
+    if (med === "social" || med === "paid-social" || SOCIAL_HOST_RE.test(src)) return "social";
+    if (med === "organic" || med === "cpc" || med === "search" || SEARCH_HOST_RE.test(src)) return "search";
+
+    if (!referrer) return "direct";
+    var refHost = "";
+    try {
+      if (typeof URL !== "undefined") {
+        refHost = new URL(referrer).hostname.toLowerCase();
+      } else {
+        var m = String(referrer).match(/^https?:\\/\\/([^\\/?#]+)/i);
+        refHost = m ? m[1].toLowerCase() : "";
+      }
+    } catch (_) {
+      return "direct";
+    }
+    if (!refHost) return "direct";
+    if (currentHost && refHost === String(currentHost).toLowerCase()) return "direct";
+    if (SEARCH_HOST_RE.test(refHost)) return "search";
+    if (SOCIAL_HOST_RE.test(refHost)) return "social";
+    return "referral";
+  }
+
+  function getDeviceClass() {
+    if (typeof window === "undefined") return "unknown";
+    var w = typeof window.innerWidth === "number" ? window.innerWidth : 0;
+    if (w > 0) {
+      if (w < 768) return "mobile";
+      if (w < 1024) return "tablet";
+      return "desktop";
+    }
+    var ua = typeof navigator !== "undefined" && navigator.userAgent ? navigator.userAgent : "";
+    if (/Mobi|Android|iPhone/i.test(ua)) return "mobile";
+    if (/iPad|Tablet/i.test(ua)) return "tablet";
+    return "desktop";
+  }
+
+  function getTimeOfDayBucket() {
+    var hr = new Date().getHours();
+    if (hr >= 5 && hr < 12) return "morning";
+    if (hr >= 12 && hr < 17) return "afternoon";
+    if (hr >= 17 && hr < 22) return "evening";
+    return "night";
+  }
+
+  function resolveFirstPartyAnonSession() {
+    var fallbackId = "anon-" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+    var res = { anonId: fallbackId, visitCount: 1, isReturningReader: false };
+    try {
+      if (typeof global.localStorage === "undefined" || !global.localStorage) return res;
+      var storage = global.localStorage;
+      var storedId = storage.getItem("ftdp_anon_id");
+      var storedVisits = parseInt(storage.getItem("ftdp_visit_count") || "0", 10);
+      var lastTs = parseInt(storage.getItem("ftdp_last_visit_ts") || "0", 10);
+      var now = Date.now();
+      if (!storedId) {
+        storedId = fallbackId;
+        storage.setItem("ftdp_anon_id", storedId);
+      }
+      var visits = isNaN(storedVisits) || storedVisits < 0 ? 0 : storedVisits;
+      if (visits === 0 || !lastTs || now - lastTs > 30 * 60 * 1000) {
+        visits += 1;
+        storage.setItem("ftdp_visit_count", String(visits));
+      }
+      storage.setItem("ftdp_last_visit_ts", String(now));
+      res.anonId = storedId;
+      res.visitCount = visits;
+      res.isReturningReader = visits > 1;
+    } catch (_) {}
+    return res;
   }
 
   function classifyFormFields(fields, extraPiiNames) {
@@ -82,7 +331,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser S
       var params = new URLSearchParams(searchStr);
       ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"].forEach(function (k) {
         var v = params.get(k);
-        if (v) out[k] = v;
+        if (v) out[k] = sanitizeText(v, 80);
       });
     } catch (_) {}
     return out;
@@ -93,21 +342,73 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser S
     deploymentId: "",
     namespace: "web",
     userId: "",
+    visitCount: 1,
+    isReturningReader: false,
     payoutRail: "",
     contributorWallet: "",
     contributorSolanaWallet: "",
     consentFlags: "0",
     apiKey: "",
-    autoCapture: { pageViews: false, forms: false, clicks: false, cookies: false, scrollDepth: false },
+    autoCapture: {
+      pageViews: false,
+      forms: false,
+      clicks: false,
+      cookies: false,
+      scrollDepth: false,
+      spaRoutes: true,
+      articleMeta: true,
+      outboundClicks: true,
+      activeReadTime: true,
+      searchQueries: true,
+      sessionContext: true
+    },
     piiFieldNames: [],
     allowedCookies: [],
     listenersAttached: false,
+    historyPatched: false,
     pageViewSent: false,
-    maxScrollPct: 0
+    currentPath: "/",
+    currentTopic: "general",
+    currentRouteKey: "",
+    maxScrollPct: 0,
+    activeReadMs: 0,
+    activeStartMs: null,
+    readCompleteSent: false,
+    readCheckTimer: null
   };
 
   function hasConsent() {
     try { return BigInt(state.consentFlags || "0") > 0n; } catch (_) { return false; }
+  }
+
+  function startActiveTimer() {
+    if (state.activeStartMs !== null) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    state.activeStartMs = Date.now();
+  }
+
+  function pauseActiveTimer() {
+    if (state.activeStartMs === null) return;
+    state.activeReadMs += Math.max(0, Date.now() - state.activeStartMs);
+    state.activeStartMs = null;
+  }
+
+  function getActiveReadSeconds() {
+    var total = state.activeReadMs;
+    if (state.activeStartMs !== null) {
+      total += Math.max(0, Date.now() - state.activeStartMs);
+    }
+    return Math.round(total / 1000);
+  }
+
+  function resetRouteEngagement(newPath, newRouteKey) {
+    state.currentPath = newPath || "/";
+    state.currentRouteKey = newRouteKey || state.currentPath;
+    state.maxScrollPct = 0;
+    state.activeReadMs = 0;
+    state.activeStartMs = null;
+    state.readCompleteSent = false;
+    startActiveTimer();
   }
 
   async function sendRecord(eventName, anonPayload, piiPayload, dataId) {
@@ -128,7 +429,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser S
         deploymentId: state.deploymentId,
         uidHash: uidHash,
         dataId: dataId,
-        schemaVersion: "1.0.0",
+        schemaVersion: "1.2.0",
         timestamp: Math.floor(Date.now() / 1000),
         source: "webSdk"
       },
@@ -150,23 +451,128 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser S
     return res.json();
   }
 
+  function buildPageViewPayload(isSpaNav) {
+    var loc = typeof location !== "undefined" ? location : { pathname: "/", search: "", hostname: "" };
+    var doc = typeof document !== "undefined" ? document : { referrer: "", cookie: "" };
+    var utm = extractUtmParams(loc.search);
+    var payload = {
+      path: loc.pathname,
+      host: loc.hostname,
+      referrer: doc.referrer || "",
+      utm: utm,
+      snippetVersion: SNIPPET_VERSION
+    };
+    if (isSpaNav) payload.isSpaNavigation = true;
+
+    if (state.autoCapture.articleMeta !== false) {
+      var ctx = extractArticleContext(doc, loc);
+      state.currentTopic = ctx.topic;
+      payload.topic = ctx.topic;
+      payload.topics = ctx.topics;
+      payload.contentType = ctx.contentType;
+      if (ctx.section) payload.section = ctx.section;
+      if (ctx.title) payload.title = ctx.title;
+    }
+
+    if (state.autoCapture.sessionContext !== false) {
+      payload.isReturningReader = state.isReturningReader;
+      payload.visitCount = state.visitCount;
+      payload.deviceClass = getDeviceClass();
+      payload.trafficChannel = classifyTrafficChannel(doc.referrer || "", utm, loc.hostname);
+      payload.timeOfDayBucket = getTimeOfDayBucket();
+      if (typeof navigator !== "undefined" && navigator.language) {
+        payload.language = String(navigator.language).slice(0, 16);
+      }
+    }
+
+    if (state.autoCapture.cookies) {
+      payload.cookies = extractSafeCookies(doc.cookie, state.allowedCookies);
+    }
+    return payload;
+  }
+
   function emitInitialPageView() {
     if (state.pageViewSent || !state.autoCapture.pageViews || !hasConsent() || !state.endpoint || !state.deploymentId) {
       return;
     }
     state.pageViewSent = true;
-    var loc = typeof location !== "undefined" ? location : { pathname: "/", search: "", hostname: "" };
-    var doc = typeof document !== "undefined" ? document : { referrer: "", cookie: "" };
-    var cookieMeta = state.autoCapture.cookies
-      ? extractSafeCookies(doc.cookie, state.allowedCookies)
-      : undefined;
-    sendRecord("page_view", {
-      path: loc.pathname,
-      host: loc.hostname,
-      referrer: doc.referrer || "",
-      utm: extractUtmParams(loc.search),
-      ...(cookieMeta ? { cookies: cookieMeta } : {})
-    }).catch(function () {});
+    var loc = typeof location !== "undefined" ? location : { pathname: "/", search: "" };
+    resetRouteEngagement(loc.pathname || "/", (loc.pathname || "/") + (loc.search || ""));
+    sendRecord("page_view", buildPageViewPayload(false)).catch(function () {});
+  }
+
+  function maybeEmitReadComplete() {
+    if (
+      state.readCompleteSent ||
+      !state.autoCapture.scrollDepth ||
+      state.autoCapture.activeReadTime === false ||
+      !hasConsent() ||
+      !state.endpoint ||
+      !state.deploymentId
+    ) {
+      return;
+    }
+    var secs = getActiveReadSeconds();
+    if (state.maxScrollPct >= 75 && secs >= 15) {
+      state.readCompleteSent = true;
+      var ctx = extractArticleContext();
+      sendRecord("article_read_complete", {
+        path: state.currentPath,
+        topic: ctx.topic,
+        topics: ctx.topics,
+        title: ctx.title || "",
+        maxScrollPct: state.maxScrollPct,
+        activeReadSeconds: secs
+      }).catch(function () {});
+    }
+  }
+
+  function flushRouteEngagement() {
+    if (!hasConsent() || !state.autoCapture.scrollDepth || !state.endpoint || !state.deploymentId) return;
+    pauseActiveTimer();
+    var secs = getActiveReadSeconds();
+    if (state.maxScrollPct <= 0 && secs < 3) return;
+    var payload = {
+      maxScrollPct: state.maxScrollPct,
+      path: state.currentPath,
+      topic: state.currentTopic || "general"
+    };
+    if (state.autoCapture.activeReadTime !== false) {
+      payload.activeReadSeconds = secs;
+    }
+    sendRecord("scroll_depth", payload).catch(function () {});
+  }
+
+  function handleSpaRouteChange() {
+    if (typeof location === "undefined") return;
+    var nextKey = (location.pathname || "/") + (location.search || "");
+    if (nextKey === state.currentRouteKey) return;
+    flushRouteEngagement();
+    resetRouteEngagement(location.pathname || "/", nextKey);
+    if (!state.autoCapture.pageViews || !hasConsent() || !state.endpoint || !state.deploymentId) return;
+    var emitNext = function () {
+      sendRecord("page_view", buildPageViewPayload(true)).catch(function () {});
+    };
+    if (typeof setTimeout === "function") {
+      setTimeout(emitNext, 80);
+    } else {
+      emitNext();
+    }
+  }
+
+  function patchSpaHistory() {
+    if (state.historyPatched || typeof window === "undefined" || typeof history === "undefined") return;
+    state.historyPatched = true;
+    ["pushState", "replaceState"].forEach(function (fnName) {
+      var orig = history[fnName];
+      if (typeof orig !== "function") return;
+      history[fnName] = function () {
+        var ret = orig.apply(this, arguments);
+        handleSpaRouteChange();
+        return ret;
+      };
+    });
+    window.addEventListener("popstate", handleSpaRouteChange);
   }
 
   function attachBrowserAutoCapture() {
@@ -174,24 +580,57 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser S
     if (state.listenersAttached || typeof document === "undefined") return;
     state.listenersAttached = true;
 
+    if (state.autoCapture.pageViews && state.autoCapture.spaRoutes !== false) {
+      patchSpaHistory();
+    }
+
     if (state.autoCapture.forms) {
       document.addEventListener("submit", function (ev) {
         if (!hasConsent()) return;
         var form = ev.target;
         if (!form || !form.elements || form.hasAttribute("data-ftdp-ignore")) return;
+        var ctx = extractArticleContext();
         var rawFields = [];
+        var searchVal = "";
+        var isSearchForm =
+          (form.getAttribute && String(form.getAttribute("role") || "").toLowerCase() === "search");
+
         for (var i = 0; i < form.elements.length; i++) {
           var el = form.elements[i];
-          if (!el || !el.name) continue;
+          if (!el) continue;
           if (el.hasAttribute && el.hasAttribute("data-ftdp-ignore")) continue;
-          if ((el.type === "checkbox" || el.type === "radio") && !el.checked) continue;
-          rawFields.push({ name: el.name, type: el.type || "text", value: el.value, ignore: false });
+          var elType = String(el.type || "text").toLowerCase();
+          var elName = String(el.name || "");
+          if (
+            state.autoCapture.searchQueries !== false &&
+            (elType === "search" || isSearchForm || SEARCH_FIELD_RE.test(elName)) &&
+            el.value &&
+            !searchVal
+          ) {
+            searchVal = sanitizeText(el.value, 100);
+          }
+          if (!elName) continue;
+          if ((elType === "checkbox" || elType === "radio") && !el.checked) continue;
+          rawFields.push({ name: elName, type: elType, value: el.value, ignore: false });
         }
+
+        if (searchVal && state.autoCapture.searchQueries !== false) {
+          if (!/^(\\[redacted-[a-z]+\\]\\s*)+$/i.test(searchVal)) {
+            sendRecord("search_query", {
+              query: searchVal,
+              topic: ctx.topic,
+              path: typeof location !== "undefined" ? location.pathname : "/"
+            }).catch(function () {});
+          }
+          return;
+        }
+
         var classified = classifyFormFields(rawFields, state.piiFieldNames);
         sendRecord(
           "form_submit",
           {
             formId: form.id || form.getAttribute("name") || "unnamed-form",
+            topic: ctx.topic,
             path: typeof location !== "undefined" ? location.pathname : "/",
             fields: classified.anon
           },
@@ -205,36 +644,88 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser S
         if (!hasConsent()) return;
         var target = ev.target && ev.target.closest ? ev.target.closest("a,button,[data-ftdp-track]") : null;
         if (!target || target.hasAttribute("data-ftdp-ignore")) return;
+        var ctx = extractArticleContext();
+        var href = target.getAttribute("href") || "";
+        var cleanLabel = sanitizeText(
+          target.getAttribute("data-ftdp-track") || (target.textContent || "").trim(),
+          80
+        );
+        var currentPath = typeof location !== "undefined" ? location.pathname : "/";
+
+        if (
+          state.autoCapture.outboundClicks !== false &&
+          target.tagName &&
+          target.tagName.toLowerCase() === "a" &&
+          href &&
+          typeof location !== "undefined" &&
+          typeof URL !== "undefined"
+        ) {
+          try {
+            var parsedUrl = new URL(href, location.href);
+            if (
+              (parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:") &&
+              parsedUrl.hostname &&
+              parsedUrl.hostname !== location.hostname
+            ) {
+              sendRecord("outbound_click", {
+                destinationHost: parsedUrl.hostname.toLowerCase(),
+                destinationPath: parsedUrl.pathname.slice(0, 160),
+                label: cleanLabel,
+                topic: ctx.topic,
+                path: currentPath
+              }).catch(function () {});
+              return;
+            }
+          } catch (_) {}
+        }
+
+        // Strip query params from internal hrefs to avoid accidental token/email leakage
+        var safeHref = href.split("?")[0].slice(0, 160);
         sendRecord("ui_click", {
           tag: target.tagName.toLowerCase(),
           id: target.id || "",
-          href: target.getAttribute("href") || "",
-          label: target.getAttribute("data-ftdp-track") || (target.textContent || "").trim().slice(0, 64),
-          path: typeof location !== "undefined" ? location.pathname : "/"
+          href: safeHref,
+          label: cleanLabel,
+          topic: ctx.topic,
+          path: currentPath
         }).catch(function () {});
       }, true);
     }
 
     if (state.autoCapture.scrollDepth && typeof window !== "undefined") {
+      startActiveTimer();
       window.addEventListener("scroll", function () {
         var docH = Math.max(document.documentElement.scrollHeight - window.innerHeight, 1);
         var pct = Math.min(100, Math.round((window.scrollY / docH) * 100));
         if (pct > state.maxScrollPct) state.maxScrollPct = pct;
+        maybeEmitReadComplete();
       }, { passive: true });
+
+      document.addEventListener("visibilitychange", function () {
+        if (document.visibilityState === "hidden") pauseActiveTimer();
+        else startActiveTimer();
+      });
+      window.addEventListener("blur", pauseActiveTimer);
+      window.addEventListener("focus", startActiveTimer);
+
+      if (typeof setInterval === "function" && !state.readCheckTimer) {
+        state.readCheckTimer = setInterval(maybeEmitReadComplete, 5000);
+      }
+
       window.addEventListener("pagehide", function () {
-        if (!hasConsent() || state.maxScrollPct <= 0) return;
-        sendRecord("scroll_depth", {
-          maxScrollPct: state.maxScrollPct,
-          path: typeof location !== "undefined" ? location.pathname : "/"
-        }).catch(function () {});
+        flushRouteEngagement();
       });
     }
   }
 
   var FTDP = {
+    version: SNIPPET_VERSION,
     _classifyFormFields: classifyFormFields,
     _extractSafeCookies: extractSafeCookies,
     _extractUtmParams: extractUtmParams,
+    _sanitizeText: sanitizeText,
+    _extractArticleContext: extractArticleContext,
+    _classifyTrafficChannel: classifyTrafficChannel,
     init: function (cfg) {
       state.endpoint = (cfg.endpoint || "").replace(/\\/+$/, "");
       if (state.deploymentId !== (cfg.deploymentId || "")) {
@@ -242,7 +733,16 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser S
       }
       state.deploymentId = cfg.deploymentId || "";
       state.namespace = cfg.namespace || (typeof location !== "undefined" && location.hostname) || "web";
-      state.userId = cfg.userId || "anon-" + Math.random().toString(36).slice(2);
+      if (cfg.userId) {
+        state.userId = cfg.userId;
+        state.visitCount = 1;
+        state.isReturningReader = false;
+      } else {
+        var anonSession = resolveFirstPartyAnonSession();
+        state.userId = anonSession.anonId;
+        state.visitCount = anonSession.visitCount;
+        state.isReturningReader = anonSession.isReturningReader;
+      }
       state.payoutRail =
         cfg.payoutRail === "ethereum-usdc" || cfg.payoutRail === "solana-usdc" ? cfg.payoutRail : "";
       state.contributorWallet = cfg.contributorWallet || "";
@@ -252,10 +752,34 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser S
       state.piiFieldNames = Array.isArray(cfg.piiFieldNames) ? cfg.piiFieldNames : [];
       state.allowedCookies = Array.isArray(cfg.allowedCookies) ? cfg.allowedCookies : [];
       if (cfg.autoCapture === true) {
-        state.autoCapture = { pageViews: true, forms: true, clicks: true, cookies: true, scrollDepth: true };
+        state.autoCapture = {
+          pageViews: true,
+          forms: true,
+          clicks: true,
+          cookies: true,
+          scrollDepth: true,
+          spaRoutes: true,
+          articleMeta: true,
+          outboundClicks: true,
+          activeReadTime: true,
+          searchQueries: true,
+          sessionContext: true
+        };
       } else if (cfg.autoCapture && typeof cfg.autoCapture === "object") {
         state.autoCapture = Object.assign(
-          { pageViews: false, forms: false, clicks: false, cookies: false, scrollDepth: false },
+          {
+            pageViews: false,
+            forms: false,
+            clicks: false,
+            cookies: false,
+            scrollDepth: false,
+            spaRoutes: true,
+            articleMeta: true,
+            outboundClicks: true,
+            activeReadTime: true,
+            searchQueries: true,
+            sessionContext: true
+          },
           cfg.autoCapture
         );
       }
@@ -277,12 +801,34 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser S
         return Promise.resolve({ accepted: false, skipped: true, reason: "no_consent" });
       }
       return sendRecord(eventName, anonPayload, piiPayload, dataId);
+    },
+    trackStoryAction: function (actionName, payload, dataId) {
+      if (!hasConsent()) {
+        return Promise.resolve({ accepted: false, skipped: true, reason: "no_consent" });
+      }
+      var ctx = extractArticleContext();
+      var enriched = Object.assign(
+        {
+          topic: ctx.topic,
+          path: typeof location !== "undefined" ? location.pathname : "/",
+          activeReadSeconds: getActiveReadSeconds()
+        },
+        payload || {}
+      );
+      if (typeof enriched.label === "string") {
+        enriched.label = sanitizeText(enriched.label, 80);
+      }
+      if (typeof enriched.title === "string") {
+        enriched.title = sanitizeText(enriched.title, 120);
+      }
+      return sendRecord(actionName || "story_action", enriched, undefined, dataId);
     }
   };
+  FTDP.trackEngagement = FTDP.trackStoryAction;
 
   global.FTDP = FTDP;
 })(typeof window !== "undefined" ? window : globalThis);
 `;
 
 fs.writeFileSync(path.join(outDir, "ftdp-snippet.js"), snippetSource, "utf8");
-console.log("Built embeddable auto-capture browser snippet:", path.join(outDir, "ftdp-snippet.js"));
+console.log("Built embeddable auto-capture browser snippet v1.2.0:", path.join(outDir, "ftdp-snippet.js"));

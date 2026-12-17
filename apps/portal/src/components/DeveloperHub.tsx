@@ -97,7 +97,7 @@ const DOC_NAV_GROUPS: Array<{
 
 const API_ENDPOINTS = [
   { group: "Health & SDK", method: "GET", path: "/health", desc: "Node health, storageDriver ('defradb' | 'local'), settlementRails, and live defradbConnected status" },
-  { group: "Health & SDK", method: "GET", path: "/sdk/ftdp-snippet.js", desc: "Hosted zero-dependency auto-capture <head> browser snippet (v1.1.0)" },
+  { group: "Health & SDK", method: "GET", path: "/sdk/ftdp-snippet.js", desc: "Hosted zero-dependency auto-capture <head> browser snippet (v1.2.0 — topics, SPA, read time, outbound clicks, search)" },
   { group: "Auth", method: "POST", path: "/api/v1/auth/privy/verify", desc: "Verify Email / Google / Embedded Wallet login token and issue 24h Bearer JWT" },
   { group: "Auth", method: "POST", path: "/api/v1/auth/solana/nonce", desc: "Issue one-time 5-minute sign-in challenge for Phantom / Solflare Ed25519 login" },
   { group: "Auth", method: "POST", path: "/api/v1/auth/solana/verify", desc: "Verify Solana Ed25519 signature and issue 24h Bearer JWT" },
@@ -260,16 +260,13 @@ ${snippetCode}`,
     wordpress: {
       title: "WordPress · WPCode / functions.php (wp_head hook)",
       code: `add_action('wp_head', function() {
-  echo '<script src="${cleanNodeUrl}/sdk/ftdp-snippet.js"
-    data-deployment="${effectiveDepId || "YOUR_DEPLOYMENT_ID"}"
-    data-namespace="your-site.com"
-    data-consent-flags="${activeFlagMask}"
-    data-payout-rail="solana-usdc"
-    async></script>';
+  ?>
+  ${snippetCode.replace(/\n/g, "\n  ")}
+  <?php
 });`,
     },
     nextjs: {
-      title: "Next.js App Router · app/layout.tsx",
+      title: "Next.js App Router · app/layout.tsx (SPA route tracking built in)",
       code: `import Script from "next/script";
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -277,12 +274,18 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en">
       <body>
         <Script
-          src="${cleanNodeUrl}/sdk/ftdp-snippet.js"
+          src="https://fairtradedata.org/sdk/ftdp-snippet.js"
           strategy="afterInteractive"
-          data-deployment="${effectiveDepId || "YOUR_DEPLOYMENT_ID"}"
-          data-namespace="your-site.com"
-          data-consent-flags="${activeFlagMask}"
-          data-payout-rail="solana-usdc"
+          onLoad={() => {
+            (window as any).FTDP?.init({
+              endpoint: "${cleanNodeUrl}",
+              deploymentId: "${effectiveDepId || "YOUR_DEPLOYMENT_ID"}",
+              namespace: "${props.activeDomain?.domain || "your-site.com"}",
+              consentFlags: "${activeFlagMask}",
+              payoutRail: "solana-usdc",
+              autoCapture: { pageViews: true, clicks: true, scrollDepth: true, forms: true, cookies: true },
+            });
+          }}
         />
         {children}
       </body>
@@ -533,10 +536,72 @@ Value: ftdp-site-verification=<your-unique-token>`}
                   onCopy={props.copyText}
                 />
 
-                <h3>Step 3: Stream Live &amp; Verify in Dashboard</h3>
+                <h3>Step 3: What <code>ftdp-snippet.js v1.2.0</code> Auto-Captures (Zero PII)</h3>
+                <p>
+                  Once installed, the snippet automatically streams rich, privacy-safe audience signals
+                  to your Data Union and live Dashboard — including full React/Next.js SPA navigation
+                  support — with zero extra code required:
+                </p>
+                <div style={{ overflowX: "auto", margin: "12px 0 18px" }}>
+                  <table className="v2-table">
+                    <thead>
+                      <tr>
+                        <th>Event</th>
+                        <th>Auto-Captured Fields (Zero PII)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td className="mono">page_view</td>
+                        <td>
+                          <code>topic</code> &amp; <code>topics[]</code> (auto-extracted from OpenGraph, JSON-LD <code>NewsArticle</code>, &amp; URL categories), <code>contentType</code>, <code>title</code>, <code>isReturningReader</code>, <code>visitCount</code>, <code>deviceClass</code>, <code>language</code>, <code>trafficChannel</code>, <code>timeOfDayBucket</code>, <code>isSpaNavigation</code>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="mono">article_read_complete</td>
+                        <td>
+                          Fires once per article when <code>maxScrollPct &gt;= 75</code> and <code>activeReadSeconds &gt;= 15</code> (pauses automatically in background tabs)
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="mono">scroll_depth</td>
+                        <td>
+                          Emitted on page exit or SPA route change with <code>maxScrollPct</code>, <code>activeReadSeconds</code>, and <code>topic</code>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="mono">outbound_click</td>
+                        <td>
+                          Curated external story clicks with <code>destinationHost</code>, <code>destinationPath</code> (query string stripped), sanitized <code>label</code>, and <code>topic</code>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="mono">search_query</td>
+                        <td>
+                          On-site search submissions auto-scrubbed of emails, phones, SSNs, and card numbers before leaving the browser
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="mono">ui_click / form_submit</td>
+                        <td>
+                          Internal CTA clicks and consent-segregated form submissions (passwords, CVV/cards, SSNs, files, and auth cookies are hard-blocked)
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <CodeBlock
+                  title="Optional 1-Line Custom News / Curation Action Helper"
+                  code={`// Optional: emit custom curation actions (inherits current topic, path & activeReadSeconds automatically)
+window.FTDP?.trackStoryAction("story_upvote", { storyId: "tn-2026-412", section: "technology" });`}
+                  onCopy={props.copyText}
+                />
+
+                <h3>Step 4: Stream Live &amp; Verify in Dashboard</h3>
                 <p>
                   Within seconds of installation, open your <strong>Publisher Dashboard</strong> to
-                  inspect real-time behavioral analytics, verify <code>rawPiiShared: 0</code>, add
+                  inspect real-time topic cohorts &amp; event charts, verify <code>rawPiiShared: 0</code>, add
                   additional websites under the same account, or download a deterministic{" "}
                   <strong>Hashed-PII CSV</strong> dataset.
                 </p>
@@ -773,8 +838,8 @@ Value: ftdp-site-verification=<your-unique-token>`}
                     <strong style={{ color: "#991b1b" }}>Hard-Blocked in Browser (0 Bytes Sent)</strong>
                     <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: "0.86rem", lineHeight: 1.6 }}>
                       <li><code>input[type=&quot;password&quot;]</code>, <code>input[type=&quot;file&quot;]</code>, hidden CSRF tokens</li>
-                      <li>Regex-matched credit card numbers, CVVs, SSNs, tax IDs, and API keys</li>
-                      <li>Auth cookies: <code>session_id</code>, <code>jwt</code>, <code>token</code>, <code>auth</code>, <code>csrf</code></li>
+                      <li>Regex-matched credit card numbers, CVVs, SSNs, emails, and phones (even inside search queries &amp; button labels)</li>
+                      <li>Auth cookies (<code>session_id</code>, <code>jwt</code>, <code>token</code>, <code>auth</code>, <code>csrf</code>) &amp; outbound URL query strings</li>
                     </ul>
                   </div>
                   <div style={{ padding: 16, borderRadius: 10, background: "#f2fbf5", border: "1px solid #bbf7d0" }}>

@@ -35,8 +35,8 @@ export function buildSnippetCode(opts: SnippetOptions): string {
   const safeDeploymentId = opts.deploymentId || "YOUR_DEPLOYMENT_ID";
   const safeNamespace = opts.namespace || "your-site.com";
   const headerComment = opts.siteName
-    ? `<!-- Fair Trade Data Protocol — ${opts.siteName} (100% USDC) -->`
-    : `<!-- Fair Trade Data Protocol — Privacy-Safe Behavioral Stream (100% USDC) -->`;
+    ? `<!-- Fair Trade Data Protocol v1.2.0 — ${opts.siteName} (100% USDC, Zero PII) -->`
+    : `<!-- Fair Trade Data Protocol v1.2.0 — Privacy-Safe Behavioral Stream (100% USDC) -->`;
 
   const walletLine =
     opts.payoutRail === "ethereum-usdc"

@@ -317,6 +317,241 @@ test("Embeddable <head> snippet classifies PII, hard-blocks secrets/passwords/au
   assert.equal((capturedRequests[1].body.anon as Record<string, string>).payoutRail, "solana-usdc");
 });
 
+test("ftdp-snippet.js v1.2.0 auto-extracts news topics, scrubs PII, tracks SPA routes, outbound clicks, search, and read completion", async () => {
+  const snippetPath = path.resolve(__dirname, "..", "ftdp-snippet.js");
+  const source = fs.readFileSync(snippetPath, "utf8");
+
+  const capturedRequests: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const docListeners: Record<string, Array<(ev: unknown) => void>> = {};
+  const winListeners: Record<string, Array<(ev: unknown) => void>> = {};
+  const lsStore = new Map<string, string>([
+    ["ftdp_anon_id", "anon-returning-reader-1"],
+    ["ftdp_visit_count", "2"],
+    ["ftdp_last_visit_ts", String(Date.now() - 60 * 60 * 1000)],
+  ]);
+
+  let currentPathname = "/technology/ai-chip-supply-2026";
+  let currentSearch = "?utm_source=x.com&utm_medium=social";
+  let currentTitle = "AI Chip Supply Jumps in 2026 | Top News";
+  let currentSection = "Artificial Intelligence";
+
+  const mockDoc = {
+    referrer: "https://news.ycombinator.com/item?id=12345",
+    cookie: "theme=dark; session_id=secret123",
+    visibilityState: "visible",
+    get title() {
+      return currentTitle;
+    },
+    documentElement: { scrollHeight: 2000 },
+    addEventListener(evt: string, cb: (ev: unknown) => void) {
+      (docListeners[evt] = docListeners[evt] || []).push(cb);
+    },
+    querySelector(sel: string) {
+      if (sel === 'meta[property="article:section"]') {
+        return { getAttribute: () => currentSection };
+      }
+      if (sel === 'meta[property="og:type"]') {
+        return { getAttribute: () => "article" };
+      }
+      if (sel === 'meta[property="og:title"]') {
+        return { getAttribute: () => currentTitle };
+      }
+      if (sel === 'meta[name="keywords"]') {
+        return { getAttribute: () => "semiconductors, cloud-compute, 2026" };
+      }
+      return null;
+    },
+    querySelectorAll(sel: string) {
+      if (sel === 'script[type="application/ld+json"]') {
+        return [
+          {
+            textContent: JSON.stringify({
+              "@type": "NewsArticle",
+              headline: currentTitle,
+              articleSection: currentSection,
+              keywords: ["ai-chips", "hardware"],
+            }),
+          },
+        ];
+      }
+      if (sel === 'meta[property="article:tag"]') {
+        return [{ getAttribute: () => "GPU" }];
+      }
+      return [];
+    },
+  };
+
+  const mockLocation = {
+    hostname: "topnews.example",
+    get pathname() {
+      return currentPathname;
+    },
+    get search() {
+      return currentSearch;
+    },
+    get href() {
+      return `https://topnews.example${currentPathname}${currentSearch}`;
+    },
+  };
+
+  const mockHistory = {
+    pushState(_state: unknown, _title: string, url: string) {
+      const [p, q] = url.split("?");
+      currentPathname = p || "/";
+      currentSearch = q ? `?${q}` : "";
+    },
+    replaceState(_state: unknown, _title: string, url: string) {
+      const [p, q] = url.split("?");
+      currentPathname = p || "/";
+      currentSearch = q ? `?${q}` : "";
+    },
+  };
+
+  const mockWindow: Record<string, unknown> = {
+    innerWidth: 1280,
+    innerHeight: 800,
+    scrollY: 0,
+    crypto: globalThis.crypto,
+    TextEncoder,
+    URL,
+    URLSearchParams,
+    Date,
+    setTimeout: (fn: () => void) => {
+      fn();
+      return 1;
+    },
+    setInterval: () => 1,
+    localStorage: {
+      getItem: (k: string) => (lsStore.has(k) ? lsStore.get(k)! : null),
+      setItem: (k: string, v: string) => {
+        lsStore.set(k, String(v));
+      },
+    },
+    navigator: { language: "en-US", userAgent: "Mozilla/5.0" },
+    document: mockDoc,
+    location: mockLocation,
+    history: mockHistory,
+    addEventListener(evt: string, cb: (ev: unknown) => void) {
+      (winListeners[evt] = winListeners[evt] || []).push(cb);
+    },
+    fetch: async (url: string, init?: { body?: string }) => {
+      capturedRequests.push({ url, body: JSON.parse(init?.body || "{}") });
+      return { ok: true, status: 201, json: async () => ({ accepted: true }) };
+    },
+  };
+  mockWindow.window = mockWindow;
+  mockWindow.globalThis = mockWindow;
+
+  vm.runInNewContext(source, mockWindow);
+  const FTDP = mockWindow.FTDP as {
+    version: string;
+    _sanitizeText: (s: string, max?: number) => string;
+    _classifyTrafficChannel: (ref: string, utm: Record<string, string>, host: string) => string;
+    _extractArticleContext: (doc: unknown, loc: unknown) => { topic: string; topics: string[]; contentType: string; title?: string };
+    init: (cfg: Record<string, unknown>) => unknown;
+    trackStoryAction: (action: string, payload?: Record<string, unknown>) => Promise<unknown>;
+  };
+
+  assert.equal(FTDP.version, "1.2.0");
+
+  // 1. PII scrubber strips emails, phones, SSNs, and card numbers from search/labels
+  assert.equal(
+    FTDP._sanitizeText("Contact alice@example.com or 555-123-4567 SSN 123-45-6789 card 4111-1111-1111-1111"),
+    "Contact [redacted-email] or [redacted-phone] SSN [redacted-ssn] card [redacted-card]"
+  );
+
+  // 2. Traffic channel classification
+  assert.equal(FTDP._classifyTrafficChannel("https://www.google.com/search?q=ai", {}, "topnews.example"), "search");
+  assert.equal(FTDP._classifyTrafficChannel("https://news.ycombinator.com/", {}, "topnews.example"), "social");
+  assert.equal(FTDP._classifyTrafficChannel("", { utm_medium: "newsletter" }, "topnews.example"), "newsletter");
+  assert.equal(FTDP._classifyTrafficChannel("https://partner.org/story", {}, "topnews.example"), "referral");
+  assert.equal(FTDP._classifyTrafficChannel("", {}, "topnews.example"), "direct");
+
+  // 3. Init with returning reader & autoCapture emits rich page_view with auto-extracted topic + cohorts
+  FTDP.init({
+    endpoint: "https://node.fairtradedata.org",
+    deploymentId: "0x" + "cd".repeat(32),
+    namespace: "topnews.example",
+    payoutRail: "solana-usdc",
+    consentFlags: "11",
+    autoCapture: { pageViews: true, clicks: true, scrollDepth: true, forms: true, cookies: true },
+  });
+  await new Promise((r) => setTimeout(r, 15));
+
+  assert.equal(capturedRequests.length, 1);
+  const pvAnon = capturedRequests[0].body.anon as Record<string, unknown>;
+  assert.equal(pvAnon.event, "page_view");
+  assert.equal(pvAnon.topic, "artificial-intelligence");
+  assert.equal(pvAnon.contentType, "article");
+  assert.equal(pvAnon.isReturningReader, true);
+  assert.equal(pvAnon.visitCount, 3);
+  assert.equal(pvAnon.deviceClass, "desktop");
+  assert.equal(pvAnon.trafficChannel, "social");
+  assert.equal(pvAnon.language, "en-US");
+  assert.equal(pvAnon.snippetVersion, "1.2.0");
+
+  // 4. Outbound link click emits outbound_click with host + path (and strips query string)
+  const outboundTarget = {
+    tagName: "A",
+    id: "story-1",
+    textContent: "Read full report on Reuters",
+    hasAttribute: () => false,
+    getAttribute: (k: string) => (k === "href" ? "https://www.reuters.com/world/tech-brief?email=leak@test.com" : ""),
+    closest: () => outboundTarget,
+  };
+  docListeners.click[0]({ target: outboundTarget });
+  await new Promise((r) => setTimeout(r, 15));
+
+  const outAnon = capturedRequests[1].body.anon as Record<string, unknown>;
+  assert.equal(outAnon.event, "outbound_click");
+  assert.equal(outAnon.destinationHost, "www.reuters.com");
+  assert.equal(outAnon.destinationPath, "/world/tech-brief");
+  assert.equal(outAnon.topic, "artificial-intelligence");
+
+  // 5. Search form submission emits sanitized search_query (scrubbing embedded emails)
+  const searchForm = {
+    id: "site-search",
+    elements: [{ name: "q", type: "search", value: "fed rates alice@example.com", hasAttribute: () => false }],
+    hasAttribute: () => false,
+    getAttribute: (k: string) => (k === "role" ? "search" : ""),
+  };
+  docListeners.submit[0]({ target: searchForm });
+  await new Promise((r) => setTimeout(r, 15));
+
+  const searchAnon = capturedRequests[2].body.anon as Record<string, unknown>;
+  assert.equal(searchAnon.event, "search_query");
+  assert.equal(searchAnon.query, "fed rates [redacted-email]");
+  assert.equal(searchAnon.topic, "artificial-intelligence");
+
+  // 6. Scroll + SPA pushState flushes previous route scroll_depth with topic and emits new SPA page_view
+  mockWindow.scrollY = 960; // 960 / (2000 - 800) = 80%
+  winListeners.scroll[0]({});
+  currentSection = "Finance";
+  currentTitle = "Fed Holds Rates Steady | Top News";
+  mockHistory.pushState({}, "", "/finance/fed-rates-steady");
+  await new Promise((r) => setTimeout(r, 15));
+
+  const eventsAfterSpa = capturedRequests.slice(3).map((r) => r.body.anon as Record<string, unknown>);
+  assert.equal(eventsAfterSpa.length, 2);
+  assert.equal(eventsAfterSpa[0].event, "scroll_depth");
+  assert.equal(eventsAfterSpa[0].path, "/technology/ai-chip-supply-2026");
+  assert.equal(eventsAfterSpa[0].topic, "artificial-intelligence");
+  assert.equal(eventsAfterSpa[0].maxScrollPct, 80);
+  assert.equal(typeof eventsAfterSpa[0].activeReadSeconds, "number");
+
+  assert.equal(eventsAfterSpa[1].event, "page_view");
+  assert.equal(eventsAfterSpa[1].path, "/finance/fed-rates-steady");
+  assert.equal(eventsAfterSpa[1].topic, "finance");
+  assert.equal(eventsAfterSpa[1].isSpaNavigation, true);
+
+  // 7. FTDP.trackStoryAction enriches custom story actions automatically
+  await FTDP.trackStoryAction("story_upvote", { storyId: "tn-99", label: "Upvote by bob@test.com" });
+  const storyAnon = capturedRequests[capturedRequests.length - 1].body.anon as Record<string, unknown>;
+  assert.equal(storyAnon.event, "story_upvote");
+  assert.equal(storyAnon.topic, "finance");
+  assert.equal(storyAnon.label, "Upvote by [redacted-email]");
+});
+
 test("P0-4a ABI Drift Guard: every sdk/src/evm.ts ABI fragment matches compiled @ftdp/contracts artifacts", () => {
   const buildDir = path.resolve(__dirname, "../../../contracts/build");
   const hasCompiledBuild = fs.existsSync(buildDir);
