@@ -662,7 +662,7 @@ export default function App() {
           recordId: `ftdp-test-${Date.now()}`,
           deploymentId: depId,
           uidHash,
-          schemaVersion: "1.2.0",
+          schemaVersion: "1.0.0",
           timestamp: Math.floor(Date.now() / 1000),
           source: "webSdk",
         },

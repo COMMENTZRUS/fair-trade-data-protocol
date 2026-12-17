@@ -479,6 +479,7 @@ test("ftdp-snippet.js v1.2.0 auto-extracts news topics, scrubs PII, tracks SPA r
   await new Promise((r) => setTimeout(r, 15));
 
   assert.equal(capturedRequests.length, 1);
+  assert.equal((capturedRequests[0].body.meta as Record<string, unknown>).schemaVersion, "1.0.0");
   const pvAnon = capturedRequests[0].body.anon as Record<string, unknown>;
   assert.equal(pvAnon.event, "page_view");
   assert.equal(pvAnon.topic, "artificial-intelligence");
