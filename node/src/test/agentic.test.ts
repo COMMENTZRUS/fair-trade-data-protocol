@@ -685,3 +685,224 @@ test("Agentic: Data Union Context Pack (zero-PII) + Direct Union Chat (hosted LL
   assert.equal(fbJson.piiFields, 0);
   assert.ok(fbJson.reply.includes("x402"));
 });
+
+test("Agentic: Authenticated 'Talk to Your Data' enforces owner auth/IDOR, strips PII vault, & serves rich site telemetry", async () => {
+  const { signJwt } = await import("../auth");
+  const store = new FtdpStore();
+  const jwtSecret = "test-owner-talk-secret";
+  let capturedPrompt = "";
+
+  const depId = "0x" + "ab".repeat(32);
+  const depId2 = "0x" + "cd".repeat(32);
+  const ownerWallet = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
+  const attackerWallet = "9xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsZ";
+
+  store.state.deployments[depId] = {
+    id: depId,
+    organizationId: "topnews",
+    name: "Top News Network",
+    adminAddress: ownerWallet,
+    ownerVerifiedWallet: ownerWallet,
+    payoutRail: "solana-usdc",
+    payoutWallet: ownerWallet,
+    flags: [
+      { bit: 0, mask: "1", name: "Analytics", description: "Anonymous analytics" },
+      { bit: 1, mask: "2", name: "News Union", description: "News topic cohorts" },
+      { bit: 3, mask: "8", name: "Ad Personalization", description: "Fair ads" },
+    ],
+    createdAt: 1735000000,
+  };
+  store.state.deployments[depId2] = {
+    id: depId2,
+    organizationId: "topnews",
+    name: "Top News Finance",
+    adminAddress: ownerWallet,
+    payoutRail: "solana-usdc",
+    payoutWallet: ownerWallet,
+    flags: [{ bit: 0, mask: "1", name: "Analytics", description: "Anonymous analytics" }],
+    createdAt: 1735000000,
+  };
+  store.state.unions["ftdp-panorama-behavioral-ad-union"] = {
+    id: "ftdp-panorama-behavioral-ad-union",
+    name: "Panorama Behavioral Ad Data Union",
+    chainMode: "solana",
+    kind: "ADMIN_CONTROLLED",
+    splitterAddress: "CRQJwDUwACWJLPNTn6aP14RyprA69jiEXUJuGxuUDQdH",
+    deploymentIds: [depId],
+    createdAt: 1735000000,
+  };
+  store.state.anonRecords[depId] = [
+    {
+      meta: {
+        recordId: "r1",
+        deploymentId: depId,
+        uidHash: "0x" + "11".repeat(32),
+        schemaVersion: "1.0.0",
+        timestamp: 1735000100,
+        source: "webSdk",
+      },
+      flags: "11",
+      anon: {
+        event: "article_read_complete",
+        topic: "ai-regulation",
+        path: "/ai-policy-2026",
+        title: "AI Policy 2026 Deep Dive",
+        activeReadSeconds: 84,
+        maxScrollPct: 95,
+        isReturningReader: true,
+        trafficChannel: "newsletter",
+        deviceClass: "desktop",
+        timeOfDayBucket: "morning",
+        language: "en-US",
+      },
+    },
+    {
+      meta: {
+        recordId: "r2",
+        deploymentId: depId,
+        uidHash: "0x" + "11".repeat(32),
+        schemaVersion: "1.0.0",
+        timestamp: 1735000200,
+        source: "webSdk",
+      },
+      flags: "11",
+      anon: {
+        event: "outbound_click",
+        topic: "ai-regulation",
+        destinationHost: "reuters.com",
+        trafficChannel: "newsletter",
+        deviceClass: "desktop",
+      },
+    },
+    {
+      meta: {
+        recordId: "r3",
+        deploymentId: depId,
+        uidHash: "0x" + "22".repeat(32),
+        schemaVersion: "1.0.0",
+        timestamp: 1735000300,
+        source: "webSdk",
+      },
+      flags: "11",
+      anon: {
+        event: "search_query",
+        topic: "markets",
+        query: "usdc treasury yields",
+        trafficChannel: "search",
+        deviceClass: "mobile",
+      },
+    },
+  ];
+  // Simulate encrypted PII vault record — MUST NEVER leak into owner pack or LLM prompt!
+  store.piiVault.piiRecords[depId] = [
+    {
+      recordId: "r1",
+      deploymentId: depId,
+      uidHash: "0x" + "11".repeat(32),
+      pii: { ciphertext: "SUPER_SECRET_RAW_EMAIL_SHOULD_NEVER_APPEAR@example.com" },
+      storedAt: 1735000100,
+    },
+  ];
+
+  const srv = createFtdpServer({
+    store,
+    apiKey: "admin-key-123",
+    jwtSecret,
+    publicApiBaseUrl: "https://api.fairtradedata.org",
+    chatEnv: { OPENAI_API_KEY: "test-openai-key" },
+    outboundFetchOpts: {
+      lookupAll: async () => [{ address: "104.18.7.192", family: 4 }],
+      fetchImpl: (async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body || "{}")) as {
+          messages: Array<{ role: string; content: string }>;
+        };
+        capturedPrompt = body.messages[0]?.content || "";
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: "Your top topic is ai-regulation (84s avg read) with reuters.com leading outbound clicks.",
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }) as unknown as typeof fetch,
+    },
+  });
+
+  const callOwnerApi = async (path: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}) => {
+    const normHeaders: Record<string, string> = { host: "api.fairtradedata.org" };
+    for (const [k, v] of Object.entries(init.headers || {})) normHeaders[k.toLowerCase()] = v;
+    const res = await srv.handleRequest((init.method || "GET").toUpperCase(), path, normHeaders, init.body || "", "127.0.0.1");
+    return { status: res.status, text: async () => res.body, json: async () => JSON.parse(res.body) };
+  };
+
+  // 1. Unauthenticated access MUST be rejected (401)
+  const unauthPack = await callOwnerApi(`/api/v1/deployments/${depId}/context-pack`);
+  assert.equal(unauthPack.status, 401);
+  const unauthTalk = await callOwnerApi(`/api/v1/deployments/${depId}/talk`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "Show my data" }),
+  });
+  assert.equal(unauthTalk.status, 401);
+
+  // 2. Different user JWT (IDOR attempt) MUST be rejected (403)
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  const attackerJwt = signJwt({ chain: "solana", publicKey: attackerWallet, exp }, jwtSecret);
+  const idorRes = await callOwnerApi(`/api/v1/deployments/${depId}/talk`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${attackerJwt}` },
+    body: JSON.stringify({ message: "Show someone else's data" }),
+  });
+  assert.equal(idorRes.status, 403);
+
+  // 3. Authenticated owner gets full rich site + union + portfolio context pack (with ZERO PII vault leak!)
+  const ownerJwt = signJwt({ chain: "solana", publicKey: ownerWallet, exp }, jwtSecret);
+  const packRes = await callOwnerApi(`/api/v1/deployments/${depId}/context-pack`, {
+    headers: { Authorization: `Bearer ${ownerJwt}` },
+  });
+  assert.equal(packRes.status, 200);
+  const packText = await packRes.text();
+  assert.ok(!packText.includes("SUPER_SECRET_RAW_EMAIL"), "PII vault MUST never leak into owner context pack");
+  const pack = JSON.parse(packText) as {
+    scope: string;
+    piiFields: number;
+    snapshot: {
+      metrics: { totalEvents: number; avgActiveReadSeconds: number; outboundClicks: number; searchQueriesCount: number };
+      topOutboundDestinations: Array<{ host: string }>;
+      topSearchTerms: Array<{ term: string }>;
+      portfolioSummary: unknown[];
+      encryptedPiiVaultEntries: number;
+    };
+    formats: { ownerMarkdown: string; analystPrompt: string; ownerJson: string };
+  };
+  assert.equal(pack.scope, "authenticated-owner-private");
+  assert.equal(pack.piiFields, 0);
+  assert.equal(pack.snapshot.metrics.totalEvents, 3);
+  assert.equal(pack.snapshot.metrics.avgActiveReadSeconds, 84);
+  assert.equal(pack.snapshot.topOutboundDestinations[0].host, "reuters.com");
+  assert.equal(pack.snapshot.topSearchTerms[0].term, "usdc treasury yields");
+  assert.equal(pack.snapshot.portfolioSummary.length, 2);
+  assert.equal(pack.snapshot.encryptedPiiVaultEntries, 1);
+
+  // 4. Authenticated owner Talk-to-Your-Data succeeds via hosted LLM with rich snapshot grounded & zero PII leaked
+  const talkRes = await callOwnerApi(`/api/v1/deployments/${depId}/talk`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${ownerJwt}` },
+    body: JSON.stringify({ message: "What are my top topics and outbound clicks?" }),
+  });
+  assert.equal(talkRes.status, 200);
+  const talkJson = (await talkRes.json()) as { mode: string; provider: string; scope: string; reply: string; piiFields: number };
+  assert.equal(talkJson.mode, "hosted_llm");
+  assert.equal(talkJson.provider, "openai");
+  assert.equal(talkJson.scope, "authenticated-owner-private");
+  assert.equal(talkJson.piiFields, 0);
+  assert.ok(capturedPrompt.includes("reuters.com"));
+  assert.ok(capturedPrompt.includes("usdc treasury yields"));
+  assert.ok(capturedPrompt.includes("Top News Finance"));
+  assert.ok(!capturedPrompt.includes("SUPER_SECRET_RAW_EMAIL"), "PII vault MUST never enter LLM system prompt");
+});

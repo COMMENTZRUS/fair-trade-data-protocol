@@ -21,7 +21,7 @@ import { DnsSnippetTab } from "./dashboard/DnsSnippetTab";
 import { ConsentRulesTab } from "./dashboard/ConsentRulesTab";
 import { PayoutSettingsTab } from "./dashboard/PayoutSettingsTab";
 import { AgentEconomyTab } from "./dashboard/AgentEconomyTab";
-import { DataUnionChatHub } from "./DataUnionChatHub";
+import { TalkToYourDataTab } from "./dashboard/TalkToYourDataTab";
 
 interface PublisherDashboardProps {
   api: FtdpApiClient;
@@ -582,7 +582,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
               {(
                 [
                   { id: "analytics", label: "Live Analytics" },
-                  { id: "union-chat", label: "Union Chat & Context" },
+                  { id: "union-chat", label: "Talk to Your Data" },
                   { id: "agents", label: "Agent Economy" },
                   { id: "dns-snippet", label: "DNS & Snippet" },
                   { id: "privacy", label: "Consent & Privacy" },
@@ -691,42 +691,14 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
         )}
 
         {activeTab === "union-chat" && (
-          <section
-            style={{
-              background: "linear-gradient(155deg, #0d2536, #12364d)",
-              borderRadius: 16,
-              padding: "20px 22px",
-              border: "1px solid rgba(104, 199, 189, 0.28)",
-              boxShadow: "0 18px 40px -24px rgba(8, 22, 33, 0.55)",
-            }}
-          >
-            <div style={{ marginBottom: 14 }}>
-              <span className="v2-eyebrow gold" style={{ marginBottom: 6 }}>
-                Data Union Chat &amp; Agent Context Export
-              </span>
-              <h2
-                style={{
-                  fontFamily: "var(--ftd-font-display)",
-                  fontSize: "1.45rem",
-                  color: "#ffffff",
-                  margin: "0 0 4px",
-                }}
-              >
-                Chat With Your Data Union &amp; Copy Context for Your Own AI Agents
-              </h2>
-              <p style={{ color: "rgba(225, 240, 248, 0.8)", fontSize: "0.88rem", marginBottom: 0 }}>
-                Explore what zero-PII signals your Data Union contains right now and copy a
-                ready-to-paste Markdown, JSON, or MCP config straight into Claude, ChatGPT, or
-                Cursor.
-              </p>
-            </div>
-            <DataUnionChatHub
-              nodeUrl={props.nodeUrl}
-              initialUnionId={primaryUnion.id}
-              compact
-              copyText={props.copyText}
-            />
-          </section>
+          <TalkToYourDataTab
+            api={props.api}
+            nodeUrl={props.nodeUrl}
+            deploymentId={currentDep.id}
+            siteName={currentDep.name}
+            defaultUnionId={primaryUnion.id}
+            copyText={props.copyText}
+          />
         )}
 
         {activeTab === "agents" && (

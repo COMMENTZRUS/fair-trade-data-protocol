@@ -44,7 +44,11 @@ import { meterUnionContributions } from "./metering";
 import { PublisherSybilLimiter } from "./agentic/piiGuard";
 import { tryHandleAgenticRoute } from "./agentic/router";
 import { SafeFetchOptions } from "./agentic/ssrfGuard";
-import { UnionChatRateLimiter } from "./agentic/unionChat";
+import {
+  buildDeploymentOwnerContextPack,
+  handleDeploymentTalk,
+} from "./agentic/deploymentTalk";
+import { UnionChatRateLimiter, UnionChatTurn } from "./agentic/unionChat";
 import { X402PaymentVerifier } from "./agentic/x402";
 
 export { SOLANA_MAINNET_USDC_MINT, ETH_MAINNET_USDC_ADDRESS };
@@ -838,6 +842,66 @@ export function createFtdpServer(options: FtdpServerOptions) {
           store.deleteDeploymentData(deploymentId);
           return reply(200, { deleted: true, id: deploymentId });
         }
+      }
+
+      // Owner-Authenticated Private Context Pack ("Talk to Your Data" knowledge export)
+      const ownerPackMatch = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/context-pack$/);
+      if (ownerPackMatch && method === "GET") {
+        const deploymentId = safeDecodeParam(ownerPackMatch[1]);
+        const dep = store.state.deployments[deploymentId];
+        if (!dep) return reply(404, { error: "Deployment not found" });
+        const authz = canManageDeployment(dep, session, hasValidApiKey, apiKeyConfigured);
+        if (!authz.allowed) return reply(authz.status, { error: authz.error });
+
+        const pack = buildDeploymentOwnerContextPack(store, deploymentId, apiBaseUrl, currentNowSec());
+        if (!pack) return reply(404, { error: "Deployment not found" });
+        const format = (url.searchParams.get("format") || "all").trim().toLowerCase();
+        if (format === "markdown" || format === "md") {
+          return {
+            status: 200,
+            headers: {
+              ...baseHeaders,
+              "Content-Type": "text/markdown; charset=utf-8",
+              "Cache-Control": "private, no-store",
+            },
+            body: pack.formats.ownerMarkdown,
+          };
+        }
+        return reply(200, pack);
+      }
+
+      // Owner-Authenticated "Talk to Your Data" endpoint (rich site + Data Union + portfolio intelligence)
+      const ownerTalkMatch = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/talk$/);
+      if (ownerTalkMatch && method === "POST") {
+        const deploymentId = safeDecodeParam(ownerTalkMatch[1]);
+        const dep = store.state.deployments[deploymentId];
+        if (!dep) return reply(404, { error: "Deployment not found" });
+        const authz = canManageDeployment(dep, session, hasValidApiKey, apiKeyConfigured);
+        if (!authz.allowed) return reply(authz.status, { error: authz.error });
+
+        const rateKey = `owner:${session?.privyUserId || session?.verifiedWallet || deploymentId}`;
+        const cap = chatLimiter.consume(rateKey, currentNowSec() * 1000);
+        if (!cap.allowed) {
+          return reply(429, {
+            error: "chat_rate_limit_exceeded",
+            message: "Too many Talk-to-Your-Data requests. Please wait a moment and try again.",
+            resetAt: new Date(cap.resetAtMs).toISOString(),
+          });
+        }
+
+        const body = parseBody() as { message?: string; history?: UnionChatTurn[] };
+        const result = await handleDeploymentTalk({
+          store,
+          deploymentId,
+          message: body?.message || "",
+          history: body?.history,
+          apiBaseUrl,
+          nowSec: currentNowSec(),
+          env: options.chatEnv,
+          outboundFetchOpts: options.outboundFetchOpts,
+        });
+        if (!result.ok) return reply(result.status, { error: result.error });
+        return reply(200, result.data);
       }
 
       // Live Deployment Analytics (zero PII — powers logged-in Publisher Dashboard visualizations)
