@@ -217,9 +217,12 @@ const FAQ_ITEMS = [
 ];
 
 export function LandingPage({
+  isSignedIn,
   nodeUrl = DEFAULT_NODE_URL,
   nodeOnline = true,
   defradbConnected = true,
+  onSignIn,
+  onOpenDashboard,
   onOpenOnboard,
   onOpenUseCases,
   onOpenLearn,
@@ -513,6 +516,83 @@ export function LandingPage({
         </div>
       </section>
 
+      {/* ==================== 2C. TALK TO YOUR DATA UNIONS (DEDICATED HOMEPAGE SECTION) ==================== */}
+      <section id="talk-to-your-data-unions" className="v2-band v2-band-dark">
+        <div className="v2-container">
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "flex-end",
+              justifyContent: "space-between",
+              gap: 16,
+              marginBottom: 20,
+            }}
+          >
+            <div>
+              <span className="v2-eyebrow gold">Interactive · Live Zero-PII Intelligence</span>
+              <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 6 }}>
+                Talk to Your Data Unions
+              </h2>
+              <p
+                style={{
+                  color: "rgba(235, 245, 250, 0.84)",
+                  maxWidth: 740,
+                  marginBottom: 0,
+                  fontSize: "0.96rem",
+                  lineHeight: 1.58,
+                }}
+              >
+                Chat directly with any live Fair Trade Data Union to see what anonymous trends are
+                inside and what you can build with them — then copy the union&apos;s knowledge
+                straight into <strong style={{ color: "#ffffff" }}>Claude, ChatGPT, Gemini, or Cursor</strong>{" "}
+                in one click.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="v2-btn v2-btn-gold v2-btn-sm"
+              onClick={isSignedIn ? onOpenDashboard : onSignIn}
+            >
+              {isSignedIn ? "Open Private Site Chat →" : "Sign In to Talk to Your Own Site →"}
+            </button>
+          </div>
+
+          <DataUnionChatHub nodeUrl={nodeUrl} copyText={copyText} />
+
+          {/* 3-Card Strip: Public Union Chat vs Copy to Your Agent vs Private Owner Dashboard */}
+          <div className="v2-grid-3" style={{ marginTop: 18 }}>
+            <div className="v2-card-dark" style={{ padding: "13px 15px" }}>
+              <div style={{ fontSize: "0.72rem", fontFamily: "var(--v2-mono)", color: "#8ee0d6", textTransform: "uppercase", marginBottom: 4 }}>
+                1. Public Union Explorer
+              </div>
+              <div style={{ fontSize: "0.84rem", color: "#dcebf3", lineHeight: 1.5 }}>
+                Anyone can inspect live zero-PII topics, signal counts, schemas, and{" "}
+                <code>x402</code> USDC pricing before licensing.
+              </div>
+            </div>
+            <div className="v2-card-dark" style={{ padding: "13px 15px" }}>
+              <div style={{ fontSize: "0.72rem", fontFamily: "var(--v2-mono)", color: "#fde68a", textTransform: "uppercase", marginBottom: 4 }}>
+                2. Paste Into Your Own Agent
+              </div>
+              <div style={{ fontSize: "0.84rem", color: "#dcebf3", lineHeight: 1.5 }}>
+                Copy a token-counted Markdown brief, Compact JSON snapshot, or live Remote MCP
+                config directly into your agent&apos;s context window.
+              </div>
+            </div>
+            <div className="v2-card-dark" style={{ padding: "13px 15px" }}>
+              <div style={{ fontSize: "0.72rem", fontFamily: "var(--v2-mono)", color: "#86efac", textTransform: "uppercase", marginBottom: 4 }}>
+                3. Private Owner Mode (Dashboard)
+              </div>
+              <div style={{ fontSize: "0.84rem", color: "#dcebf3", lineHeight: 1.5 }}>
+                Signed-in website owners unlock private <strong>Talk to Your Data</strong> with
+                per-topic reading depth, outbound clicks, searches &amp; USDC share insights.
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* ==================== 3. INTERACTIVE 4-LAYER PROTOCOL STACK ==================== */}
       <section className="v2-band">
         <div className="v2-container">
@@ -733,32 +813,6 @@ export function LandingPage({
                 /mcp ↗
               </a>
             </div>
-          </div>
-
-          {/* Interactive Chat With Data Union + Copy Knowledge to Your Agent's Context Window */}
-          <div style={{ marginTop: 28, paddingTop: 26, borderTop: "1px solid rgba(104, 199, 189, 0.22)" }}>
-            <div style={{ marginBottom: 16 }}>
-              <span className="v2-eyebrow dark" style={{ marginBottom: 8 }}>
-                Interactive Studio · Zero-PII Grounded Intelligence
-              </span>
-              <h3
-                style={{
-                  fontFamily: "var(--ftd-font-display)",
-                  fontSize: "clamp(1.35rem, 2.2vw, 1.75rem)",
-                  color: "#ffffff",
-                  margin: "0 0 6px",
-                }}
-              >
-                Chat Directly With a Data Union — or Copy It Into Your Own Agent
-              </h3>
-              <p style={{ color: "rgba(225, 240, 248, 0.8)", fontSize: "0.92rem", maxWidth: 760, marginBottom: 0 }}>
-                Ask any Data Union what zero-PII signals are inside and what you can build with it,
-                then copy its live Markdown, Compact JSON, or MCP config straight into Claude,
-                ChatGPT, Gemini, or Cursor in one click.
-              </p>
-            </div>
-
-            <DataUnionChatHub nodeUrl={nodeUrl} copyText={copyText} />
           </div>
         </div>
       </section>
