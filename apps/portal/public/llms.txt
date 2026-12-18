@@ -1,0 +1,44 @@
+# Fair Trade Data Protocol (FTDP) — Agentic Data Economy
+
+> Privacy-first B2B behavioral Data Union network settling 100% in USDC (96.5% participating websites / 3.5% Fair Trade Data Foundation). Every licensed payload enforces zero raw PII (piiFields: 0) and carries a cryptographically signed FTDP_CONSENT_V1 provenance receipt.
+
+## Machine-Readable Discovery
+- Web Portal: https://fairtradedata.org
+- Agent Discovery JSON: https://fairtradedata.org/.well-known/agent.json
+- Live API Discovery JSON: https://ftdp-node-production.up.railway.app/.well-known/agent.json
+- OpenAPI 3.1 Spec: https://ftdp-node-production.up.railway.app/openapi.json
+- Hosted Remote MCP Server (Streamable HTTP JSON-RPC 2.0): https://ftdp-node-production.up.railway.app/mcp
+
+## HTTP 402 (x402) Pay-Per-Query Data Unions (Solana USDC)
+- Catalog: GET https://ftdp-node-production.up.railway.app/v1/x402/unions
+- Panorama-compatible Alias: GET https://ftdp-node-production.up.railway.app/v1/x402/data-unions
+- Query: GET https://ftdp-node-production.up.railway.app/v1/x402/unions/:id/query
+- Unpaid requests return HTTP 402 Payment Required with base64 JSON in `X-Payment-Requirements`, 15-minute expiry, atomic single-use nonce, and `ftdp:x402:<nonce>` memo.
+- Network: solana:mainnet-beta | Asset: USDC (EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v)
+- Revenue Split: 96.5% participating websites / 3.5% Fair Trade Data Foundation
+
+## Hosted MCP Tools (Scoped `ftdp_agt_...` Keys)
+- ftdp_whoami
+- ftdp_list_unions
+- ftdp_inspect_union_schema
+- ftdp_query_union
+- ftdp_get_contributor_stats
+- ftdp_get_kya_reputation
+- ftdp_list_rfds
+- ftdp_verify_consent_receipt
+
+## Zero-PII Signal Bridge (1-Snippet Panorama Integration)
+- POST https://ftdp-node-production.up.railway.app/v1/unions/:id/signals
+- Body: `{ unionId, publisherId, category, engagementBucket, consentGranted: true, piiFields: 0 }`
+- Fail closed: emails, IPs, user IDs, cookies, or query-string URLs are rejected with HTTP 400 `pii_forbidden`.
+
+## Receipts, KYA Trust Scores, Steward Agents & A2A Deal Room
+- Public Consent Receipt Verifier (FTDP_CONSENT_V1): GET /v1/receipts/:id
+- Know Your Agent (KYA) 0-100 Score: GET /v1/kya/:actorId
+- A2A Request-for-Data (RFD) Deal Room: POST /v1/a2a/rfds -> POST /quotes -> POST /clear
+- Steward Agents, Ceilings, Ledger & Kill Switch: /v1/agents/stewards/:unionId, /v1/agents/ceilings, /v1/agents/ledger, /v1/agents/kill-switch
+
+## Mainnet Programs
+- Admin USDC MultiSplitter Union: 5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK (Splitter PDA: CRQJwDUwACWJLPNTn6aP14RyprA69jiEXUJuGxuUDQdH)
+- Token-2022 Transfer-Hook Union: 7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw
+- SDKs: @ftdp/sdk, @ftdp/agent-sdk (Vercel AI SDK, OpenAI Agents SDK, LangGraph adapters, compatible with @panorama-protocol/x402-client)

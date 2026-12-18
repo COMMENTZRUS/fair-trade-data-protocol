@@ -41,6 +41,10 @@ import {
   signJwt,
 } from "./auth";
 import { meterUnionContributions } from "./metering";
+import { PublisherSybilLimiter } from "./agentic/piiGuard";
+import { tryHandleAgenticRoute } from "./agentic/router";
+import { SafeFetchOptions } from "./agentic/ssrfGuard";
+import { X402PaymentVerifier } from "./agentic/x402";
 
 export { SOLANA_MAINNET_USDC_MINT, ETH_MAINNET_USDC_ADDRESS };
 
@@ -63,6 +67,10 @@ export interface FtdpServerOptions {
   canReadVerifier?: CanReadVerifier;
   rateLimitPerMinute?: number;
   defraClient?: DefraClient;
+  x402PaymentVerifier?: X402PaymentVerifier;
+  outboundFetchOpts?: Pick<SafeFetchOptions, "lookupAll" | "fetchImpl" | "timeoutMs">;
+  sybilMaxPerWindow?: number;
+  publicApiBaseUrl?: string;
   piiCrypto?: PiiEnvelopeCrypto;
   chainBridge?: ChainBridge;
   reaper?: GrantExpirationReaper;
@@ -149,6 +157,8 @@ export function createFtdpServer(options: FtdpServerOptions) {
   const nonces = new Map<string, { nonce: string; expiresAt: number }>();
   const rateBuckets = new Map<string, { count: number; resetAt: number }>();
   const vaultBalanceCache = new Map<string, { balanceUsdc: number; verified: boolean; checkedAt: number }>();
+  const sybilLimiter = new PublisherSybilLimiter(options.sybilMaxPerWindow ?? 120, 60_000);
+  const receiptSigningSecret = process.env.FTDP_RECEIPT_SIGNING_SECRET || jwtSecret;
   let lastPruneMs = Date.now();
 
   async function fetchSolanaUsdcVaultBalance(
@@ -398,7 +408,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
       ...(allowedOrigins.includes("*") ? {} : { Vary: "Origin" }),
       "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
       "Access-Control-Allow-Headers":
-        "Content-Type, Authorization, x-ftdp-api-key, x-ftdp-signature, x-ftdp-message",
+        "Content-Type, Authorization, x-ftdp-api-key, x-ftdp-agent-key, x-ftdp-actor-id, x-ftdp-signature, x-ftdp-message, x-payment, x-payment-proof, x-x402-payment",
+      "Access-Control-Expose-Headers": "X-Payment-Requirements",
+      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
       "X-Content-Type-Options": "nosniff",
       "X-Frame-Options": "DENY",
       "Referrer-Policy": "no-referrer",
@@ -535,6 +547,39 @@ export function createFtdpServer(options: FtdpServerOptions) {
     };
 
     try {
+      // Agentic Data Economy routes (Discovery, x402, MCP, Zero-PII Signal Bridge, Receipts, Steward Agents, KYA, A2A RFDs, Webhooks)
+      const proto =
+        typeof headers["x-forwarded-proto"] === "string" && headers["x-forwarded-proto"].trim()
+          ? headers["x-forwarded-proto"].split(",")[0].trim()
+          : hostHeader.includes("localhost") || hostHeader.startsWith("127.0.0.1")
+          ? "http"
+          : "https";
+      const apiBaseUrl = options.publicApiBaseUrl || process.env.FTDP_PUBLIC_API_URL || `${proto}://${hostHeader}`;
+      const agenticResponse = await tryHandleAgenticRoute(
+        {
+          store,
+          piiCrypto,
+          signingSecret: receiptSigningSecret,
+          sybilLimiter,
+          paymentVerifier: options.x402PaymentVerifier,
+          outboundFetchOpts: options.outboundFetchOpts,
+        },
+        {
+          method,
+          pathname,
+          url,
+          headers,
+          parseBody,
+          baseHeaders,
+          session,
+          hasValidApiKey,
+          apiKeyConfigured,
+          nowSec: currentNowSec(),
+          apiBaseUrl,
+        }
+      );
+      if (agenticResponse) return agenticResponse;
+
       // Health, readiness, metrics, and hosted browser snippet
       if (method === "GET" && pathname === "/sdk/ftdp-snippet.js") {
         const snippetCandidates = [

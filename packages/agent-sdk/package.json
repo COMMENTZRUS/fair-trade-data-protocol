@@ -1,0 +1,38 @@
+{
+  "name": "@ftdp/agent-sdk",
+  "version": "1.0.0",
+  "description": "Lightweight TypeScript Agent SDK for Fair Trade Data Protocol (FTDP): HTTP 402 (x402) USDC Data Union licensing, Streamable-HTTP MCP tools, FTDP_CONSENT_V1 receipt verification, KYA reputation, A2A RFD deal room, and Vercel AI / OpenAI Agents / LangGraph adapters.",
+  "license": "MIT",
+  "homepage": "https://fairtradedata.org",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/COMMENTZRUS/fair-trade-data-protocol.git",
+    "directory": "packages/agent-sdk"
+  },
+  "main": "dist/index.js",
+  "module": "dist/esm/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/test/**",
+    "!dist/esm/test/**"
+  ],
+  "scripts": {
+    "build": "node scripts/build.js",
+    "test": "node --test dist/test/*.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.2"
+  }
+}

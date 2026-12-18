@@ -1,0 +1,96 @@
+{
+  "schemaVersion": "1.0",
+  "name": "Fair Trade Data Protocol (FTDP)",
+  "description": "Privacy-first B2B behavioral Data Union network on Solana Mainnet-Beta & EVM SLS v2. Autonomous AI agents discover, verify, license, and pay for zero-PII behavioral cohorts via HTTP 402 (x402) USDC micropayments, Streamable-HTTP MCP tools, cryptographic FTDP_CONSENT_V1 receipts, KYA trust scoring, and A2A Request-for-Data (RFD) deal rooms.",
+  "url": "https://fairtradedata.org",
+  "documentationUrl": "https://fairtradedata.org/#developers",
+  "openapiUrl": "https://ftdp-node-production.up.railway.app/openapi.json",
+  "llmsTxtUrl": "https://fairtradedata.org/llms.txt",
+  "apiBaseUrl": "https://ftdp-node-production.up.railway.app",
+  "authentication": {
+    "schemes": ["scoped-agent-key", "siws-ed25519", "eip-191", "bearer-jwt"],
+    "agentKeyHeader": "x-ftdp-agent-key",
+    "agentKeyPrefix": "ftdp_agt_",
+    "scopes": ["read:catalog", "query:union", "write:pricing", "write:signals", "manage:union"],
+    "dashboardPortal": "https://fairtradedata.org/#dashboard"
+  },
+  "privacyGuarantees": {
+    "zeroPiiGuaranteed": true,
+    "piiFieldsOnUnionFeeds": 0,
+    "receiptFormat": "FTDP_CONSENT_V1",
+    "receiptVerifierEndpoint": "https://ftdp-node-production.up.railway.app/v1/receipts/{receiptId}"
+  },
+  "mcp": {
+    "package": "@ftdp/agent-sdk",
+    "remoteUrl": "https://ftdp-node-production.up.railway.app/mcp",
+    "transport": ["streamable-http", "http"],
+    "authHeader": "authorization",
+    "alternateAuthHeader": "x-ftdp-agent-key",
+    "keyPrefix": "ftdp_agt_",
+    "whoamiEndpoint": "/v1/agents/key/whoami",
+    "tools": [
+      "ftdp_whoami",
+      "ftdp_list_unions",
+      "ftdp_inspect_union_schema",
+      "ftdp_query_union",
+      "ftdp_get_contributor_stats",
+      "ftdp_get_kya_reputation",
+      "ftdp_list_rfds",
+      "ftdp_verify_consent_receipt"
+    ]
+  },
+  "sdks": {
+    "coreSdk": "@ftdp/sdk",
+    "agentSdk": "@ftdp/agent-sdk",
+    "panoramaX402Compatible": "@panorama-protocol/x402-client"
+  },
+  "endpoints": {
+    "agentJson": "https://ftdp-node-production.up.railway.app/.well-known/agent.json",
+    "llmsTxt": "https://fairtradedata.org/llms.txt",
+    "openapi": "https://ftdp-node-production.up.railway.app/openapi.json",
+    "remoteMcp": "https://ftdp-node-production.up.railway.app/mcp",
+    "x402Unions": "https://ftdp-node-production.up.railway.app/v1/x402/unions",
+    "x402DataUnionsAlias": "https://ftdp-node-production.up.railway.app/v1/x402/data-unions",
+    "x402Query": "https://ftdp-node-production.up.railway.app/v1/x402/unions/{id}/query",
+    "signalBridge": "https://ftdp-node-production.up.railway.app/v1/unions/{id}/signals",
+    "consentReceipts": "https://ftdp-node-production.up.railway.app/v1/receipts/{receiptId}",
+    "kyaReputation": "https://ftdp-node-production.up.railway.app/v1/kya/{actorId}",
+    "a2aDealRoom": "https://ftdp-node-production.up.railway.app/v1/a2a/rfds",
+    "stewardAgents": "https://ftdp-node-production.up.railway.app/v1/agents/stewards/{unionId}",
+    "agentLedger": "https://ftdp-node-production.up.railway.app/v1/agents/ledger",
+    "killSwitch": "https://ftdp-node-production.up.railway.app/v1/agents/kill-switch",
+    "webhooks": "https://ftdp-node-production.up.railway.app/v1/webhooks"
+  },
+  "capabilities": {
+    "x402": {
+      "enabled": true,
+      "scheme": "exact-solana-spl",
+      "network": "solana:mainnet-beta",
+      "asset": "USDC",
+      "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "ethereumUsdc": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "paymentRequirementsHeader": "X-Payment-Requirements",
+      "memoPrefix": "ftdp:x402:",
+      "nonceExpirySeconds": 900,
+      "revenueSplit": {
+        "publishersPct": 96.5,
+        "protocolPct": 3.5
+      }
+    },
+    "slsV2Contracts": {
+      "standard": "FTDP SLS v2",
+      "contracts": ["AccessPermissions", "ClientConfigManager", "Market"]
+    },
+    "solanaPrograms": {
+      "adminUnionMainnet": "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK",
+      "splUnionMainnet": "7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw",
+      "panoramaSplitterPdaMainnet": "CRQJwDUwACWJLPNTn6aP14RyprA69jiEXUJuGxuUDQdH",
+      "usdcMintMainnet": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+    },
+    "interoperability": {
+      "sisterProtocol": "Panorama Protocol",
+      "panoramaCatalogUrl": "https://panorama-market-api-production.up.railway.app/v1/x402/data-unions",
+      "webhooks": ["union.query_settled", "union.epoch_distributed", "rfd.cleared"]
+    }
+  }
+}

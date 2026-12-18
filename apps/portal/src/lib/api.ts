@@ -79,6 +79,7 @@ export interface FtdpApiClient {
   verifySolanaAuth(publicKey: string, signature: string): Promise<{ token: string }>;
   requestEvmNonce(address: string): Promise<{ nonce: string }>;
   verifyEvmAuth(address: string, signature: string): Promise<{ token: string; wallet: string }>;
+  agenticRequest<T = Record<string, unknown>>(path: string, init?: { method?: string; body?: unknown }): Promise<T>;
 }
 
 export function createFtdpApi(
@@ -260,6 +261,9 @@ export function createFtdpApi(
         method: "POST",
         body: { address, signature },
       });
+    },
+    agenticRequest<T = Record<string, unknown>>(path: string, init?: { method?: string; body?: unknown }) {
+      return requestJson<T>(path, init);
     },
   };
 }

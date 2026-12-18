@@ -1,0 +1,532 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import crypto from "crypto";
+import { FtdpStore } from "../store";
+import { createFtdpServer } from "../server";
+import { PiiEnvelopeCrypto } from "../piiCrypto";
+import { assertSafeExternalUrl, safeOutboundFetch } from "../agentic/ssrfGuard";
+import { verifyWebhookSignature } from "../agentic/webhooks";
+import { AgenticState } from "../agentic/agenticStore";
+
+function createTestServer(overrides: { nowSec?: () => number; sybilMax?: number } = {}) {
+  const store = new FtdpStore();
+  const piiCrypto = new PiiEnvelopeCrypto("test-master-secret-agentic");
+  const webhookDeliveries: Array<{ url: string; headers: Record<string, string>; body: string }> = [];
+  let llmCallCount = 0;
+
+  const { handleRequest } = createFtdpServer({
+    store,
+    apiKey: "admin-key-123",
+    jwtSecret: "test-jwt-secret-agentic",
+    piiCrypto,
+    nowSec: overrides.nowSec,
+    sybilMaxPerWindow: overrides.sybilMax ?? 3,
+    publicApiBaseUrl: "https://api.fairtradedata.org",
+    x402PaymentVerifier: async ({ challenge, proof }) => {
+      if (proof.txSignature.startsWith("valid_tx_")) {
+        return { verified: true, payer: proof.payer || "agent-payer-sol" };
+      }
+      if (proof.txSignature.startsWith("bad_tx_")) {
+        return { verified: false, reason: `Insufficient USDC for ${challenge.nonce}` };
+      }
+      return { verified: false, reason: "Unrecognized signature" };
+    },
+    outboundFetchOpts: {
+      lookupAll: async (host) => {
+        if (host === "evil-rebind.example") return [{ address: "127.0.0.1", family: 4 }];
+        if (host === "meta-rebind.example") return [{ address: "169.254.169.254", family: 4 }];
+        return [{ address: "93.184.216.34", family: 4 }];
+      },
+      fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+        const u = String(url);
+        assert.equal(init?.redirect, "error", "Every outbound fetch MUST enforce redirect: 'error'");
+        if (u.includes("/chat/completions")) {
+          llmCallCount += 1;
+          return new Response(
+            JSON.stringify({
+              choices: [{ message: { content: JSON.stringify({ priceUsdc: 0.04, reason: "LLM bullish demand" }) } }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        webhookDeliveries.push({
+          url: u,
+          headers: (init?.headers || {}) as Record<string, string>,
+          body: String(init?.body || ""),
+        });
+        return new Response("ok", { status: 200 });
+      }) as typeof fetch,
+    },
+  });
+
+  // In-process Fetch-like helper wrapping handleRequest (runs 100% sandboxed with zero port binding)
+  async function callApi(urlOrPath: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}) {
+    const method = (init.method || "GET").toUpperCase();
+    const normHeaders: Record<string, string> = { host: "api.fairtradedata.org" };
+    for (const [k, v] of Object.entries(init.headers || {})) {
+      normHeaders[k.toLowerCase()] = v;
+    }
+    const res = await handleRequest(method, urlOrPath, normHeaders, init.body || "", "127.0.0.1");
+    const hdrMap = new Map<string, string>();
+    for (const [k, v] of Object.entries(res.headers)) hdrMap.set(k.toLowerCase(), v);
+    return {
+      status: res.status,
+      headers: { get: (k: string) => hdrMap.get(k.toLowerCase()) ?? null },
+      json: async () => JSON.parse(res.body),
+      text: async () => res.body,
+    };
+  }
+
+  return { store, callApi, webhookDeliveries, getLlmCallCount: () => llmCallCount };
+}
+
+test("1. Agent Discovery (/.well-known/agent.json, /llms.txt, /openapi.json) + strict JSON CSP & CORS expose headers", async () => {
+  const { callApi } = createTestServer();
+  const agentRes = await callApi("/.well-known/agent.json");
+  assert.equal(agentRes.status, 200);
+  assert.equal(agentRes.headers.get("access-control-expose-headers"), "X-Payment-Requirements");
+  assert.equal(agentRes.headers.get("content-security-policy"), "default-src 'none'; frame-ancestors 'none'");
+  const agentJson = (await agentRes.json()) as Record<string, unknown>;
+  assert.equal(agentJson.schemaVersion, "1.0");
+  assert.ok(Array.isArray(agentJson.dataUnions) && agentJson.dataUnions.length >= 4);
+  assert.equal((agentJson.mcp as Record<string, unknown>).remoteUrl as string, "https://api.fairtradedata.org/mcp");
+
+  const llmsRes = await callApi("/llms.txt");
+  assert.equal(llmsRes.status, 200);
+  const llmsText = await llmsRes.text();
+  assert.match(llmsText, /Fair Trade Data Protocol/);
+  assert.match(llmsText, /du_topnews_crypto_pulse/);
+  assert.match(llmsText, /FTDP_CONSENT_V1/);
+
+  const oaRes = await callApi("/openapi.json");
+  assert.equal(oaRes.status, 200);
+  const oa = (await oaRes.json()) as { openapi: string; paths: Record<string, unknown> };
+  assert.equal(oa.openapi, "3.1.0");
+  assert.ok(oa.paths["/v1/x402/unions/{id}/query"]);
+  assert.ok(oa.paths["/mcp"]);
+});
+
+test("2, 4, 5 & 7. x402 HTTP 402 pay-per-query, atomic single-use nonce/tx replay guard, zero-PII signal bridge, FTDP_CONSENT_V1 receipts & KYA", async () => {
+  let fakeNow = 1_800_000_000;
+  const { callApi, webhookDeliveries } = createTestServer({ nowSec: () => fakeNow, sybilMax: 2 });
+
+  // Register signed HMAC webhook first
+  const whRes = await callApi("/v1/webhooks", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-api-key": "admin-key-123" },
+    body: JSON.stringify({
+      url: "https://panorama-partner.example/hooks/ftdp",
+      events: ["union.query_settled", "union.epoch_distributed", "rfd.cleared"],
+      secret: "whsec_super_secret_key_123456",
+    }),
+  });
+  assert.equal(whRes.status, 201);
+
+  // 4a. Zero-PII Signal Bridge accepts valid aggregate signal
+  const sigOk = await callApi("/v1/unions/du_topnews_crypto_pulse/signals", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      unionId: "du_topnews_crypto_pulse",
+      publisherId: "topnews.network",
+      category: "crypto",
+      engagementBucket: "read_complete",
+      consentGranted: true,
+      piiFields: 0,
+      region: "US",
+      deviceClass: "desktop",
+    }),
+  });
+  assert.equal(sigOk.status, 201);
+
+  // 4b. Fail-closed PII rejections (400 pii_forbidden)
+  const badPayloads = [
+    { unionId: "du_topnews_crypto_pulse", publisherId: "bad.site", category: "alice@example.com", engagementBucket: "click", consentGranted: true, piiFields: 0 },
+    { unionId: "du_topnews_crypto_pulse", publisherId: "bad.site", category: "crypto", engagementBucket: "click", consentGranted: true, piiFields: 0, email: "x@y.com" },
+    { unionId: "du_topnews_crypto_pulse", publisherId: "bad.site", category: "192.168.1.5", engagementBucket: "click", consentGranted: true, piiFields: 0 },
+    { unionId: "du_topnews_crypto_pulse", publisherId: "bad.site", category: "crypto", engagementBucket: "click", consentGranted: true, piiFields: 0, metadata: { url: "https://site.com/a?email=leak" } },
+    { unionId: "du_topnews_crypto_pulse", publisherId: "bad.site", category: "crypto", engagementBucket: "click", consentGranted: true, piiFields: 0, userId: "u123" },
+    { unionId: "du_topnews_crypto_pulse", publisherId: "bad.site", category: "crypto", engagementBucket: "click", consentGranted: true, piiFields: 0, cookie: "session_id=abc" },
+    { unionId: "du_topnews_crypto_pulse", publisherId: "bad.site", category: "crypto", engagementBucket: "click", consentGranted: false, piiFields: 0 },
+    { unionId: "du_topnews_crypto_pulse", publisherId: "bad.site", category: "crypto", engagementBucket: "click", consentGranted: true, piiFields: 1 },
+  ];
+  for (const bad of badPayloads) {
+    const r = await callApi("/v1/unions/du_topnews_crypto_pulse/signals", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-ftdp-actor-id": "bad-scraper" },
+      body: JSON.stringify(bad),
+    });
+    assert.equal(r.status, 400);
+    const j = (await r.json()) as { error: string };
+    assert.equal(j.error, "pii_forbidden");
+  }
+
+  // 4c. Per-publisher Sybil rate cap (sybilMax = 2 -> 3rd signal gets 429)
+  const sig2 = await callApi("/v1/unions/du_topnews_crypto_pulse/signals", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      unionId: "du_topnews_crypto_pulse",
+      publisherId: "topnews.network",
+      category: "ai",
+      engagementBucket: "outbound_click",
+      consentGranted: true,
+      piiFields: 0,
+    }),
+  });
+  assert.equal(sig2.status, 201);
+  const sig3 = await callApi("/v1/unions/du_topnews_crypto_pulse/signals", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      unionId: "du_topnews_crypto_pulse",
+      publisherId: "topnews.network",
+      category: "ai",
+      engagementBucket: "outbound_click",
+      consentGranted: true,
+      piiFields: 0,
+    }),
+  });
+  assert.equal(sig3.status, 429);
+
+  // 7a. Abusive actor with PII violations is now KYA blocked!
+  const badKyaRes = await callApi("/v1/kya/bad-scraper");
+  const badKya = (await badKyaRes.json()) as { data: { score: number; tier: string } };
+  assert.equal(badKya.data.score, 0);
+  assert.equal(badKya.data.tier, "blocked");
+  const blockedQuery = await callApi("/v1/x402/unions/du_topnews_crypto_pulse/query", {
+    headers: { "x-ftdp-actor-id": "bad-scraper" },
+  });
+  assert.equal(blockedQuery.status, 403);
+
+  // 2a. Unpaid x402 query returns HTTP 402 with base64 X-Payment-Requirements header
+  const unpaid = await callApi("/v1/x402/unions/du_topnews_crypto_pulse/query", {
+    headers: { "x-ftdp-actor-id": "trusted-buyer-1" },
+  });
+  assert.equal(unpaid.status, 402);
+  assert.equal(unpaid.headers.get("access-control-expose-headers"), "X-Payment-Requirements");
+  const b64Hdr = unpaid.headers.get("x-payment-requirements");
+  assert.ok(b64Hdr);
+  const decodedReq = JSON.parse(Buffer.from(b64Hdr, "base64").toString("utf8")) as {
+    nonce: string;
+    memo: string;
+    amountUsdc: number;
+    revenueSplit: { publishersPct: number; protocolPct: number };
+  };
+  assert.equal(decodedReq.memo, `ftdp:x402:${decodedReq.nonce}`);
+  assert.equal(decodedReq.revenueSplit.publishersPct, 96.5);
+  assert.equal(decodedReq.revenueSplit.protocolPct, 3.5);
+
+  // 2b. Paid x402 query settles, returns zero-PII cohort + FTDP_CONSENT_V1 receipt + emits signed HMAC webhook
+  const paid = await callApi("/v1/x402/unions/du_topnews_crypto_pulse/query", {
+    headers: {
+      "x-ftdp-actor-id": "trusted-buyer-1",
+      "X-Payment": JSON.stringify({ nonce: decodedReq.nonce, txSignature: "valid_tx_001" }),
+    },
+  });
+  assert.equal(paid.status, 200);
+  const paidJson = (await paid.json()) as {
+    settled: boolean;
+    payment: { publisherShareUsdc: number; protocolFeeUsdc: number };
+    data: { piiFields: number; totalConsentedSignals: number };
+    receipt: { format: string; receiptId: string; piiFields: number; journalDigest: string };
+  };
+  assert.equal(paidJson.settled, true);
+  assert.equal(paidJson.data.piiFields, 0);
+  assert.equal(paidJson.data.totalConsentedSignals, 2);
+  assert.equal(paidJson.payment.publisherShareUsdc, 0.00965);
+  assert.equal(paidJson.payment.protocolFeeUsdc, 0.00035);
+  assert.equal(paidJson.receipt.format, "FTDP_CONSENT_V1");
+
+  // 5. Public receipt verifier confirms cryptographic signature
+  const verRes = await callApi(`/v1/receipts/${paidJson.receipt.receiptId}`);
+  assert.equal(verRes.status, 200);
+  const verJson = (await verRes.json()) as { verified: boolean; receipt: { receiptId: string } };
+  assert.equal(verJson.verified, true);
+  assert.equal(verJson.receipt.receiptId, paidJson.receipt.receiptId);
+
+  // Signed HMAC webhook delivered & verifiable
+  assert.equal(webhookDeliveries.length, 1);
+  const wh = webhookDeliveries[0];
+  assert.equal(wh.headers["X-FTDP-Event"], "union.query_settled");
+  assert.equal(
+    verifyWebhookSignature("whsec_super_secret_key_123456", Number(wh.headers["X-FTDP-Timestamp"]), wh.body, wh.headers["X-FTDP-Signature"]),
+    true
+  );
+
+  // 2c. Replay protection: reusing same nonce MUST fail with 409
+  const replayNonce = await callApi("/v1/x402/unions/du_topnews_crypto_pulse/query", {
+    headers: {
+      "x-ftdp-actor-id": "trusted-buyer-1",
+      "X-Payment": JSON.stringify({ nonce: decodedReq.nonce, txSignature: "valid_tx_002" }),
+    },
+  });
+  assert.equal(replayNonce.status, 409);
+
+  // 2d. Replay protection: reusing same txSignature against a FRESH nonce MUST fail with 409
+  const fresh402 = await callApi("/v1/x402/unions/du_topnews_crypto_pulse/query", {
+    headers: { "x-ftdp-actor-id": "fresh-buyer" },
+  });
+  const freshBody = (await fresh402.json()) as { paymentRequirements: { nonce: string } };
+  const replayTx = await callApi("/v1/x402/unions/du_topnews_crypto_pulse/query", {
+    headers: {
+      "x-ftdp-actor-id": "fresh-buyer",
+      "X-Payment": JSON.stringify({ nonce: freshBody.paymentRequirements.nonce, txSignature: "valid_tx_001" }),
+    },
+  });
+  assert.equal(replayTx.status, 409);
+
+  // 2e. Expired nonce (> 15 min) MUST fail with 402 nonce_expired
+  const exp402 = await callApi("/v1/x402/unions/du_topnews_crypto_pulse/query", {
+    headers: { "x-ftdp-actor-id": "fresh-buyer-2" },
+  });
+  const expBody = (await exp402.json()) as { paymentRequirements: { nonce: string } };
+  fakeNow += 16 * 60; // advance 16 minutes
+  const expRetry = await callApi("/v1/x402/unions/du_topnews_crypto_pulse/query", {
+    headers: {
+      "x-ftdp-actor-id": "fresh-buyer-2",
+      "X-Payment": JSON.stringify({ nonce: expBody.paymentRequirements.nonce, txSignature: "valid_tx_999" }),
+    },
+  });
+  assert.equal(expRetry.status, 402);
+  assert.equal(((await expRetry.json()) as { error: string }).error, "nonce_expired");
+});
+
+test("3. Hosted Remote MCP Server (/mcp) + SHA-256 hashed scoped agent keys (ftdp_agt_...) + revocation", async () => {
+  const { store, callApi } = createTestServer();
+
+  // Mint read-only scoped key
+  const mintRes = await callApi("/v1/agents/keys", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-api-key": "admin-key-123" },
+    body: JSON.stringify({
+      name: "Catalog Reader Bot",
+      scopes: ["read:catalog"],
+      tenantId: "tenant-alpha",
+    }),
+  });
+  assert.equal(mintRes.status, 201);
+  const minted = (await mintRes.json()) as { key: string; data: { id: string } };
+  assert.ok(minted.key.startsWith("ftdp_agt_"));
+
+  // Plaintext key MUST NOT appear anywhere in persisted state (SHA-256 hashed at rest)
+  const serialized = JSON.stringify(store.state);
+  assert.equal(serialized.includes(minted.key), false);
+  const expectedHash = crypto.createHash("sha256").update(minted.key).digest("hex");
+  assert.equal(serialized.includes(expectedHash), true);
+
+  // Unauthenticated /mcp POST rejected with 401
+  const unauth = await callApi("/mcp", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  });
+  assert.equal(unauth.status, 401);
+
+  // Authenticated tools/list exposes all 8 required tools
+  const listRes = await callApi("/mcp", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${minted.key}` },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+  });
+  assert.equal(listRes.status, 200);
+  const listJson = (await listRes.json()) as { result: { tools: Array<{ name: string }> } };
+  const names = listJson.result.tools.map((t) => t.name);
+  for (const reqTool of [
+    "ftdp_whoami",
+    "ftdp_list_unions",
+    "ftdp_inspect_union_schema",
+    "ftdp_query_union",
+    "ftdp_get_contributor_stats",
+    "ftdp_get_kya_reputation",
+    "ftdp_list_rfds",
+    "ftdp_verify_consent_receipt",
+  ]) {
+    assert.ok(names.includes(reqTool), `Missing MCP tool ${reqTool}`);
+  }
+
+  // Allowed tool succeeds
+  const whoRes = await callApi("/mcp", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": minted.key },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "ftdp_whoami", arguments: {} } }),
+  });
+  assert.equal(whoRes.status, 200);
+  const whoJson = (await whoRes.json()) as { result: { structuredContent: { tenantId: string } } };
+  assert.equal(whoJson.result.structuredContent.tenantId, "tenant-alpha");
+
+  // Out-of-scope tool (ftdp_query_union requires query:union) rejected with 403
+  const forbidden = await callApi("/mcp", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${minted.key}` },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: { name: "ftdp_query_union", arguments: { unionId: "du_topnews_crypto_pulse" } },
+    }),
+  });
+  assert.equal(forbidden.status, 403);
+
+  // Revoking key immediately blocks subsequent MCP calls
+  const rev = await callApi(`/v1/agents/keys/${minted.data.id}`, {
+    method: "DELETE",
+    headers: { "x-ftdp-api-key": "admin-key-123" },
+  });
+  assert.equal(rev.status, 200);
+  const afterRev = await callApi("/mcp", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${minted.key}` },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 5, method: "ping" }),
+  });
+  assert.equal(afterRev.status, 401);
+});
+
+test("6 & 8. Steward Agent AES-256-GCM BYO LLM key clearing, SSRF guard, Kill Switch, Ceilings & A2A RFD Deal Room", async () => {
+  const { store, callApi, webhookDeliveries, getLlmCallCount } = createTestServer();
+
+  // SSRF guard unit checks (private IP, cloud metadata, HTTP, DNS rebinding)
+  await assert.rejects(() => assertSafeExternalUrl("http://example.com/hook"), /https/);
+  await assert.rejects(() => assertSafeExternalUrl("https://127.0.0.1/secret"), /private|reserved/);
+  await assert.rejects(() => assertSafeExternalUrl("https://169.254.169.254/latest/meta-data"), /blocked/);
+  await assert.rejects(
+    () =>
+      safeOutboundFetch("https://evil-rebind.example/v1", {
+        lookupAll: async () => [{ address: "127.0.0.1", family: 4 }],
+      }),
+    /private|reserved/
+  );
+
+  // Configure BYO LLM Steward Agent with API key -> stored AES-256-GCM encrypted (never plaintext)
+  const put1 = await callApi("/v1/agents/stewards/du_topnews_crypto_pulse", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "x-ftdp-api-key": "admin-key-123" },
+    body: JSON.stringify({
+      enabled: true,
+      mode: "byo_llm",
+      provider: "openai",
+      model: "gpt-4o-mini",
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "sk-super-secret-byo-key-9999",
+      minPriceUsdc: 0.005,
+      maxPriceUsdc: 0.05,
+    }),
+  });
+  assert.equal(put1.status, 200);
+  assert.equal(JSON.stringify(store.state).includes("sk-super-secret-byo-key-9999"), false);
+  assert.equal(((await put1.json()) as { data: { hasApiKey: boolean } }).data.hasApiKey, true);
+
+  // Running Steward Agent invokes SSRF-safe BYO LLM and adjusts price within bounds
+  const runRes = await callApi("/v1/agents/stewards/du_topnews_crypto_pulse/run", {
+    method: "POST",
+    headers: { "x-ftdp-api-key": "admin-key-123" },
+  });
+  assert.equal(runRes.status, 200);
+  assert.equal(getLlmCallCount(), 1);
+  const runJson = (await runRes.json()) as { report: { newPriceUsdc: number } };
+  assert.equal(runJson.report.newPriceUsdc, 0.04);
+
+  // SECURITY: Changing baseUrl MUST clear the stored encrypted API key so it can never be exfiltrated!
+  const put2 = await callApi("/v1/agents/stewards/du_topnews_crypto_pulse", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "x-ftdp-api-key": "admin-key-123" },
+    body: JSON.stringify({
+      mode: "byo_llm",
+      provider: "openai",
+      baseUrl: "https://attacker-collector.example/v1",
+    }),
+  });
+  assert.equal(put2.status, 200);
+  const put2Json = (await put2.json()) as { keyCleared: boolean; data: { hasApiKey: boolean } };
+  assert.equal(put2Json.keyCleared, true);
+  assert.equal(put2Json.data.hasApiKey, false);
+  const ag = (store.state as unknown as { agentic: AgenticState }).agentic;
+  assert.equal(ag.stewards.du_topnews_crypto_pulse.encryptedApiKey, undefined);
+
+  // SSRF-blocked baseUrl is rejected with 400
+  const putSsrf = await callApi("/v1/agents/stewards/du_topnews_crypto_pulse", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "x-ftdp-api-key": "admin-key-123" },
+    body: JSON.stringify({ mode: "byo_llm", baseUrl: "https://meta-rebind.example/v1" }),
+  });
+  assert.equal(putSsrf.status, 400);
+
+  // A2A RFD Deal Room full lifecycle: create -> quote -> atomic clear
+  await callApi("/v1/webhooks", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-api-key": "admin-key-123" },
+    body: JSON.stringify({
+      url: "https://panorama-dealroom.example/hooks",
+      events: ["rfd.cleared"],
+      secret: "whsec_dealroom_secret_1234",
+    }),
+  });
+
+  const rfdCreate = await callApi("/v1/a2a/rfds", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-actor-id": "ai-hedge-fund" },
+    body: JSON.stringify({
+      topic: "institutional-defi-news",
+      minContributorSites: 3,
+      budgetUsdc: 12.5,
+      durationSec: 86400 * 7,
+      piiFields: 0,
+    }),
+  });
+  assert.equal(rfdCreate.status, 201);
+  const rfd = ((await rfdCreate.json()) as { data: { id: string } }).data;
+
+  const quoteRes = await callApi(`/v1/a2a/rfds/${rfd.id}/quotes`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      unionId: "du_topnews_crypto_pulse",
+      priceUsdc: 10,
+      contributorCount: 5,
+    }),
+  });
+  assert.equal(quoteRes.status, 201);
+  const quote = ((await quoteRes.json()) as { data: { quoteId: string } }).data;
+
+  const clearRes = await callApi(`/v1/a2a/rfds/${rfd.id}/clear`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-actor-id": "ai-hedge-fund" },
+    body: JSON.stringify({ quoteId: quote.quoteId }),
+  });
+  assert.equal(clearRes.status, 200);
+  const cleared = (await clearRes.json()) as {
+    cleared: boolean;
+    data: { status: string; cleared: { publisherShareUsdc: number; protocolFeeUsdc: number; marketOfferId: string } };
+    receipt: { format: string; receiptId: string };
+  };
+  assert.equal(cleared.cleared, true);
+  assert.equal(cleared.data.status, "cleared");
+  assert.equal(cleared.data.cleared.publisherShareUsdc, 9.65);
+  assert.equal(cleared.data.cleared.protocolFeeUsdc, 0.35);
+  assert.equal(cleared.receipt.format, "FTDP_CONSENT_V1");
+  assert.ok(webhookDeliveries.some((d) => d.headers["X-FTDP-Event"] === "rfd.cleared"));
+
+  // 1-Click Emergency Kill Switch immediately freezes x402 queries AND Steward Agent runs
+  const ksOn = await callApi("/v1/agents/kill-switch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-api-key": "admin-key-123" },
+    body: JSON.stringify({ active: true, reason: "Anomaly investigation" }),
+  });
+  assert.equal(ksOn.status, 200);
+
+  const frozenQuery = await callApi("/v1/x402/unions/du_topnews_crypto_pulse/query");
+  assert.equal(frozenQuery.status, 503);
+  const frozenSteward = await callApi("/v1/agents/stewards/du_topnews_crypto_pulse/run", {
+    method: "POST",
+    headers: { "x-ftdp-api-key": "admin-key-123" },
+  });
+  assert.equal(frozenSteward.status, 503);
+
+  // Unified Live Ledger captures all events
+  const ledgerRes = await callApi("/v1/agents/ledger");
+  assert.equal(ledgerRes.status, 200);
+  const ledger = (await ledgerRes.json()) as { killSwitch: { active: boolean }; entries: unknown[]; totals: { totalUsdc: number } };
+  assert.equal(ledger.killSwitch.active, true);
+  assert.ok(ledger.entries.length >= 3);
+  assert.equal(ledger.totals.totalUsdc, 10);
+});

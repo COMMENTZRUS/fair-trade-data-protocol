@@ -20,6 +20,7 @@ import { AnalyticsTab } from "./dashboard/AnalyticsTab";
 import { DnsSnippetTab } from "./dashboard/DnsSnippetTab";
 import { ConsentRulesTab } from "./dashboard/ConsentRulesTab";
 import { PayoutSettingsTab } from "./dashboard/PayoutSettingsTab";
+import { AgentEconomyTab } from "./dashboard/AgentEconomyTab";
 
 interface PublisherDashboardProps {
   api: FtdpApiClient;
@@ -58,7 +59,7 @@ interface PublisherDashboardProps {
   notify: (text: string, isError?: boolean) => void;
 }
 
-type DashTab = "analytics" | "dns-snippet" | "privacy" | "payouts";
+type DashTab = "analytics" | "agents" | "dns-snippet" | "privacy" | "payouts";
 
 const SAMPLE_STREAMS: Array<{ event: string; topic: string; extra: Record<string, unknown> }> = [
   {
@@ -580,6 +581,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
               {(
                 [
                   { id: "analytics", label: "Live Analytics" },
+                  { id: "agents", label: "Agent Economy" },
                   { id: "dns-snippet", label: "DNS & Snippet" },
                   { id: "privacy", label: "Consent & Privacy" },
                   { id: "payouts", label: "USDC Payout Settings" },
@@ -683,6 +685,16 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
             onDownloadCsv={() => void handleDownloadCsv()}
             onRunMetering={(uid) => void props.onRunMetering(uid)}
             onOpenDnsSnippet={() => setActiveTab("dns-snippet")}
+          />
+        )}
+
+        {activeTab === "agents" && (
+          <AgentEconomyTab
+            api={props.api}
+            nodeUrl={props.nodeUrl}
+            defaultUnionId={primaryUnion.id}
+            copyText={props.copyText}
+            notify={props.notify}
           />
         )}
 

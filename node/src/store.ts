@@ -36,6 +36,8 @@ export interface NodeSnapshot {
   marketOffers: Record<string, MarketOfferSummary[]>;
   /** deploymentId => DNS TXT verified domain records */
   domains?: Record<string, DomainVerificationRecord[]>;
+  /** Agentic Data Economy state (x402, MCP keys, receipts, stewards, KYA, A2A RFDs, webhooks) */
+  agentic?: Record<string, unknown>;
 }
 
 export interface PiiSnapshot {
@@ -85,6 +87,7 @@ export class FtdpStore {
         anonRecords: loaded.anonRecords || {},
         marketOffers: loaded.marketOffers || {},
         domains: loaded.domains || {},
+        ...(loaded.agentic ? { agentic: loaded.agentic } : {}),
       };
     }
     if (fs.existsSync(this.piiPath)) {
