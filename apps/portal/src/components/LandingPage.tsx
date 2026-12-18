@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { LearnTopic } from "./LearnPages";
 import { DataUnionChatHub } from "./DataUnionChatHub";
+import { TalkToUnionsAnimatedVisual } from "./TalkToUnionsAnimatedVisual";
 import {
   DEFAULT_NODE_URL,
   GITHUB_URL,
@@ -558,24 +559,12 @@ export function LandingPage({
             </button>
           </div>
 
-          <figure
-            style={{
-              margin: "0 auto 22px",
-              maxWidth: 1040,
-              background: "#faf7f0",
-              borderRadius: 16,
-              border: "1px solid rgba(104, 199, 189, 0.34)",
-              boxShadow: "0 20px 44px -22px rgba(4, 14, 22, 0.55)",
-              overflow: "hidden",
+          <TalkToUnionsAnimatedVisual
+            onJumpToLive={() => {
+              const el = document.getElementById("union-chat-studio");
+              el?.scrollIntoView({ behavior: "smooth", block: "start" });
             }}
-          >
-            <img
-              src="/images/talk-to-your-data-unions.jpg"
-              alt="Talk to Your Data Unions — A translucent Data Union glass vault with Zero Personal Info (0 PII) flows live trends into a Data Union AI Assistant chat showing trending topics, read time, returning readers, Panorama Ads & AI Agent use cases, and 96.5% USDC split, with a 1-click Copy to Your AI Agent button exporting Markdown, JSON, and MCP context."
-              loading="lazy"
-              style={{ width: "100%", height: "auto", display: "block" }}
-            />
-          </figure>
+          />
 
           <DataUnionChatHub nodeUrl={nodeUrl} copyText={copyText} />
 
