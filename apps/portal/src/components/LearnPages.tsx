@@ -772,12 +772,13 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                 <div className="ftd-market-img-wrap" style={{ marginBottom: "0.8em" }}>
                   <img src="/images/features-servers.png" alt="Panorama Protocol Privacy-Safe Behavioral Ad Network" className="ftd-market-img" />
                 </div>
-                <span className="ftd-badge" style={{ marginBottom: "0.5em" }}>B2B Behavioral Ad Union</span>
-                <h4>Panorama Protocol Privacy-Safe Behavioral Ad Union</h4>
+                <span className="ftd-badge" style={{ marginBottom: "0.5em" }}>B2B Behavioral Ad &amp; Agent Union</span>
+                <h4>Panorama Protocol Privacy-Safe Behavioral Ad &amp; AI Agent Union</h4>
                 <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)", marginBottom: 0 }}>
                   E-commerce stores and publishers stream anonymized behavioral cohorts while keeping
-                  visitor PII encrypted locally. Panorama Protocol advertisers bid in USDC and settle
-                  96.5% directly back to participating websites.
+                  visitor PII encrypted locally. Panorama Protocol advertisers and autonomous AI
+                  agents (via HTTP 402 <code>x402</code> &amp; <code>/mcp</code>) settle in USDC and
+                  route 96.5% directly back to participating websites.
                 </p>
               </div>
 
@@ -881,6 +882,16 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                     `Mainnet Admin USDC MultiSplitter (Anchor 0.30.1, checked u128 RPS): ${SOLANA_MAINNET_PROGRAMS.adminUnion.programId}`,
                     `Mainnet Solana USDC Transfer-Hook Union (Anchor 0.32.1 + on-chain IDL): ${SOLANA_MAINNET_PROGRAMS.splUnion.programId}`,
                     `Devnet E2E Verified on hardened ${SOLANA_DEVNET_PROGRAMS.adminUnion.programId} (0 retroactive dilution, 0 dust, exact pro-rata payouts).`,
+                  ],
+                },
+                {
+                  badge: "LIVE NOW · NEW",
+                  live: true,
+                  title: "M4.5: Agentic Data Economy (x402, Remote MCP, Receipts & Kill Switch)",
+                  items: [
+                    "Machine-readable /.well-known/agent.json, /llms.txt, /openapi.json, HTTP 402 (x402) pay-per-query USDC licensing, and hosted Streamable-HTTP Remote MCP (/mcp) with 8 scoped tools & @ftdp/agent-sdk.",
+                    "Cryptographic FTDP_CONSENT_V1 provenance receipts (GET /v1/receipts/:id), fail-closed zero-PII Panorama signal bridge (400 pii_forbidden + Sybil caps), and signed HMAC webhooks.",
+                    "Autonomous Steward Agents (quant + AES-256-GCM BYO LLM), KYA (0–100) buyer trust scores, A2A Request-for-Data (RFD) deal rooms, daily spend ceilings, and 1-click Emergency Kill Switch in the Publisher Dashboard.",
                   ],
                 },
                 {

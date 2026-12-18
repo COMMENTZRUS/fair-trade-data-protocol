@@ -207,6 +207,49 @@ const USE_CASES: UseCaseProfile[] = [
       merkleProofVerified: true,
     },
   },
+  {
+    id: "ai-agents",
+    tag: "Agentic AI",
+    shortTitle: "AI Agents & RAG",
+    headline: "Autonomous AI Agents Discover, Verify & Pay Per Query in USDC (x402 & MCP)",
+    recommendedUnion: "FTDP Agentic Data Economy · x402 Pay-Per-Query + Remote MCP (/mcp)",
+    unionBadge: "Live · x402 & MCP",
+    challenge:
+      "AI agents, enterprise RAG pipelines, and research bots either scrape websites without permission (creating legal and IP liability) or get stuck behind manual enterprise sales contracts with zero machine-verifiable consent receipts.",
+    solution:
+      "Autonomous agents discover FTDP Data Unions via /.well-known/agent.json, /llms.txt, or our hosted Remote MCP server (/mcp) using scoped ftdp_agt_... keys and @ftdp/agent-sdk (Vercel AI SDK, OpenAI Agents, LangGraph). Unpaid calls return HTTP 402 (x402) USDC payment requirements; verified payments deliver zero-PII cohorts plus a cryptographically signed FTDP_CONSENT_V1 provenance receipt — while KYA trust scores reward reputable agents with bulk discounts and A2A Request-for-Data (RFD) deal rooms let agents bid on custom cohorts.",
+    metrics: [
+      { label: "Agent Protocol", value: "HTTP 402 + MCP" },
+      { label: "Provenance Proof", value: "FTDP_CONSENT_V1" },
+      { label: "Operator Safety", value: "1-Click Kill Switch" },
+    ],
+    signalsStreamed: [
+      "Zero-PII real-time behavioral cohorts priced per query in canonical USDC (96.5% to participating websites)",
+      "Signed FTDP_CONSENT_V1 provenance receipts verifiable publicly via GET /v1/receipts/:id",
+      "Dynamic Steward Agent quotes & atomic SLS v2 licenses cleared in the A2A RFD Deal Room",
+    ],
+    neverShared: [
+      "Raw personal identifiers — fail-closed ingestion rejects any payload with emails, IPs, cookies, or query strings (400 pii_forbidden)",
+      "Plaintext API keys (agent keys SHA-256 hashed; Steward BYO LLM keys AES-256-GCM encrypted & auto-cleared on URL change)",
+      "Unbounded autonomous spend (enforced per-tenant daily ceilings + instant 1-click Emergency Kill Switch)",
+    ],
+    samplePayload: {
+      protocol: "x402",
+      endpoint: "GET /v1/x402/unions/du_topnews_crypto_pulse/query",
+      paymentRequirements: {
+        scheme: "exact-solana-spl",
+        network: "solana:mainnet-beta",
+        amountUsdc: 0.01,
+        memo: "ftdp:x402:du_8f2a...",
+        revenueSplit: { publishersPct: 96.5, protocolPct: 3.5 },
+      },
+      receipt: {
+        format: "FTDP_CONSENT_V1",
+        piiFields: 0,
+        verifyAt: "GET /v1/receipts/:id",
+      },
+    },
+  },
 ];
 
 interface SwitchItem {
@@ -262,7 +305,7 @@ export function UseCasesPage({
         <div className="v2-container">
           <span className="v2-eyebrow dark">Real-World Use Cases &amp; Earnings</span>
           <h1 className="v2-hero-title" style={{ fontSize: "clamp(1.9rem, 3.4vw, 2.75rem)", marginBottom: 12 }}>
-            Built for Websites, Publishers, Alliances &amp; Privacy-First Advertisers
+            Built for Websites, Publishers, AI Agents &amp; Privacy-First Advertisers
           </h1>
           <p className="v2-hero-sub" style={{ maxWidth: 740, marginBottom: 0 }}>
             See how everyday businesses protect visitor behavior with{" "}
@@ -728,6 +771,11 @@ export function UseCasesPage({
                     <td><strong>Consent Compliance</strong></td>
                     <td>Unverifiable PDF checkboxes with high GDPR / CCPA audit risk</td>
                     <td>Cryptographic <strong>Opt-In Consent Merkle Proofs</strong> verifiable per session</td>
+                  </tr>
+                  <tr>
+                    <td><strong>AI Agent Licensing</strong></td>
+                    <td>Unpaid web scraping or brittle manual enterprise contracts with zero consent proof</td>
+                    <td>Native <strong>HTTP 402 (x402) USDC</strong>, Remote <code>/mcp</code>, <strong>KYA trust scores</strong> &amp; signed <code>FTDP_CONSENT_V1</code> receipts</td>
                   </tr>
                   <tr>
                     <td><strong>Data Ownership</strong></td>

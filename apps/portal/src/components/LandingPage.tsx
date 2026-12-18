@@ -84,17 +84,19 @@ const PROTOCOL_LAYERS = [
     subtitle: "Confirms you own your website and saves tamper-proof math receipts of visitor consent.",
     guarantees: [
       "One quick DNS TXT record proves domain ownership and blocks unauthorized traffic automatically",
-      "Creates verifiable digital receipts showing visitors actually opted in before any trend is used",
+      "Every licensed data response carries a signed FTDP_CONSENT_V1 provenance receipt proving 0 raw PII",
       "Download a clean Hashed-PII CSV of your site's behavioral trends anytime from your dashboard",
-      "Open-source API you can connect to in minutes — or self-host on your own server",
+      "Open-source REST + Remote MCP (/mcp) API you can connect to in minutes — or self-host",
     ],
-    codeTitle: "Live Consent Verification Receipt",
+    codeTitle: "FTDP_CONSENT_V1 · Verifiable Consent & Provenance Receipt",
     code: `{
-  "deploymentId": "0x8a4f...92c1",
-  "merkleRoot": "0x4c9b82a1...f713e9",
-  "leafCount": 14820,
-  "rawPiiShared": 0,
-  "defradbConnected": true
+  "format": "FTDP_CONSENT_V1",
+  "receiptId": "rcpt_9c4e71a2b8f0",
+  "unionId": "du_topnews_crypto_pulse",
+  "contributorCount": 42,
+  "consentRoot": "0x4c9b82a1...f713e9",
+  "piiFields": 0,
+  "journalDigest": "sha256:88f1d4...2a9c"
 }`,
   },
   {
@@ -157,30 +159,30 @@ const HERO_TABS = [
   },
   {
     id: "sdk",
-    label: "2. @ftdp/sdk",
-    code: `import { SolanaDataUnionClient, isClaimableSolanaWallet } from "@ftdp/sdk";
+    label: "2. x402 / MCP",
+    code: `import { FtdpAgentClient, createVercelAiTools } from "@ftdp/agent-sdk";
 
-const union = new SolanaDataUnionClient({
-  cluster: "mainnet-beta",
-  programId: "${SOLANA_MAINNET_PROGRAMS.adminUnion.programId}",
-  splitterPda: "YOUR_SPLITTER_PDA",
-  variant: "admin",
+// Autonomous AI agents discover, pay via HTTP 402 USDC & verify receipts
+const agent = new FtdpAgentClient({
+  baseUrl: "${DEFAULT_NODE_URL}",
+  agentKey: "ftdp_agt_...",
+  x402Signer: panoramaUsdcSigner, // Automatic 402 -> Solana USDC -> retry
 });
 
-// Pure-JS Ed25519 PDA derivation + Anchor tx instructions
-const [shareholderPda] = union.deriveShareholderPda(publisherWallet);`,
+const { cohort, receipt } = await agent.queryUnion("du_topnews_crypto_pulse");
+// receipt.format === "FTDP_CONSENT_V1" && receipt.piiFields === 0`,
   },
   {
     id: "payout",
     label: "3. USDC Split",
-    code: `// Automatic US Dollar (USDC) Revenue Split
+    code: `// Automatic US Dollar (USDC) Revenue Split (Ads + AI Agent Queries)
 {
-  "advertiser": "Panorama Protocol Campaign #412",
-  "campaignDeposit": "10,000.00 USDC",
+  "buyer": "Panorama Campaign #412 / x402 AI Agent Query",
+  "grossSettlement": "10,000.00 USDC",
   "publisherPool (96.5%)": "9,650.00 USDC",
   "foundationGoods (3.5%)": "350.00 USDC",
   "payoutRails": ["Solana USDC (<$0.001)", "Ethereum USDC"],
-  "rawPiiExposed": 0
+  "receipt": "FTDP_CONSENT_V1 (piiFields: 0)"
 }`,
   },
 ];
@@ -203,8 +205,12 @@ const FAQ_ITEMS = [
     a: "Our browser privacy shield permanently blocks passwords, credit card numbers, CVVs, SSNs, file uploads, and login cookies inside the visitor's browser before anything is transmitted. Personal info like customer emails stays encrypted locally inside a private vault that data buyers can never access.",
   },
   {
+    q: "How do AI agents pay my website for anonymous trends?",
+    a: "Autonomous AI agents discover your Data Union through /.well-known/agent.json, /llms.txt, or our hosted Remote MCP server (/mcp). When an agent requests a zero-PII cohort, FTDP replies with an HTTP 402 (x402) USDC invoice. Once paid on Solana, the agent receives the anonymous trends plus a signed FTDP_CONSENT_V1 receipt, and 96.5% of the USDC automatically flows to participating websites. You stay in complete control with Steward Agent pricing bounds, daily spend caps, and a 1-click Emergency Kill Switch in your dashboard.",
+  },
+  {
     q: "Can I add multiple websites under one account?",
-    a: "Yes. Your publisher dashboard supports unlimited websites under a single login — each with its own domain lock, consent switches, live analytics charts, and one-click Hashed-PII CSV export.",
+    a: "Yes. Your publisher dashboard supports unlimited websites under a single login — each with its own domain lock, consent switches, live 3D analytics charts, Agent Economy controls, and one-click Hashed-PII CSV export.",
   },
 ];
 
@@ -250,7 +256,7 @@ export function LandingPage({
             <div>
               <div className="v2-eyebrow dark">
                 <span className="v2-live-dot" />
-                Live on Solana Mainnet-Beta · 100% USDC Settlement
+                Solana Mainnet-Beta · 100% USDC · AI-Agent Ready (x402 &amp; MCP)
               </div>
 
               <h1 className="v2-hero-title">
@@ -261,10 +267,11 @@ export function LandingPage({
 
               <p className="v2-hero-sub">
                 We treat website behavioral data as carefully and securely as{" "}
-                <strong style={{ color: "#ffffff" }}>credit card data</strong>. Turn safe,
-                anonymous browsing trends into transparent{" "}
-                <strong style={{ color: "#ffffff" }}>US Dollar (USDC) revenue</strong> — keep{" "}
-                <strong style={{ color: "#fde09b" }}>96.5% of campaign payouts</strong> with zero
+                <strong style={{ color: "#ffffff" }}>credit card data</strong>. Let ethical
+                advertisers and{" "}
+                <strong style={{ color: "#ffffff" }}>autonomous AI agents</strong> pay for safe,
+                anonymous trends in USDC — keep{" "}
+                <strong style={{ color: "#fde09b" }}>96.5% of every payout</strong> with zero
                 personal info shared and zero custom tokens.
               </p>
 
@@ -279,8 +286,8 @@ export function LandingPage({
 
               <div className="v2-hero-trust-row">
                 <span className="v2-hero-trust-item">✓ Credit-Card-Grade Privacy</span>
-                <span className="v2-hero-trust-item">✓ Paid in Real US Dollars (USDC)</span>
-                <span className="v2-hero-trust-item">✓ Open-Source &amp; Audited</span>
+                <span className="v2-hero-trust-item">✓ Real US Dollars (USDC)</span>
+                <span className="v2-hero-trust-item">✓ Native x402 &amp; MCP Server</span>
               </div>
             </div>
 
@@ -589,6 +596,139 @@ export function LandingPage({
                 </div>
                 <pre className="v2-code-pre">{currentLayer.code}</pre>
               </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ==================== 3B. AGENTIC DATA ECONOMY (x402, MCP, RECEIPTS, STEWARDS) ==================== */}
+      <section className="v2-band v2-band-dark">
+        <div className="v2-container">
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", justifyContent: "space-between", gap: 16, marginBottom: 22 }}>
+            <div>
+              <span className="v2-eyebrow gold">New · Agentic Data Economy</span>
+              <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 6 }}>
+                Let AI Agents Pay Your Website — Instead of Scraping It
+              </h2>
+              <p style={{ color: "rgba(235, 245, 250, 0.82)", maxWidth: 740, marginBottom: 0 }}>
+                Autonomous AI agents and sister protocol Panorama can discover, verify, and pay for
+                zero-PII Data Union feeds programmatically in USDC — with cryptographic consent
+                receipts and full operator safety controls built in.
+              </p>
+            </div>
+            <button type="button" className="v2-btn v2-btn-gold v2-btn-sm" onClick={onOpenDevelopers}>
+              Explore x402 &amp; MCP Docs →
+            </button>
+          </div>
+
+          <div className="v2-grid-4" style={{ marginBottom: 18 }}>
+            <div className="v2-card-dark" style={{ padding: 18 }}>
+              <span className="v2-pill dark-live" style={{ marginBottom: 10 }}>HTTP 402 · x402</span>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1rem", fontWeight: 700, color: "#ffffff", margin: "0 0 7px" }}>
+                Pay-Per-Query USDC Licensing
+              </h3>
+              <p style={{ fontSize: "0.85rem", color: "rgba(225, 240, 248, 0.8)", marginBottom: 0, lineHeight: 1.55 }}>
+                Unpaid agent requests receive an HTTP 402 USDC invoice with a single-use nonce and
+                15-minute expiry. Verified payments unlock zero-PII trends and auto-credit the 96.5% /
+                3.5% split.
+              </p>
+            </div>
+
+            <div className="v2-card-dark" style={{ padding: 18 }}>
+              <span className="v2-pill" style={{ background: "rgba(104, 199, 189, 0.16)", color: "#9ae8df", borderColor: "rgba(104, 199, 189, 0.35)", marginBottom: 10 }}>
+                Remote MCP + SDK
+              </span>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1rem", fontWeight: 700, color: "#ffffff", margin: "0 0 7px" }}>
+                Hosted /mcp Server &amp; @ftdp/agent-sdk
+              </h3>
+              <p style={{ fontSize: "0.85rem", color: "rgba(225, 240, 248, 0.8)", marginBottom: 0, lineHeight: 1.55 }}>
+                Connect Vercel AI SDK, OpenAI Agents, or LangGraph directly to 8 scoped MCP tools
+                using revocable, SHA-256 hashed <code>ftdp_agt_...</code> API keys.
+              </p>
+            </div>
+
+            <div className="v2-card-dark" style={{ padding: 18 }}>
+              <span className="v2-pill" style={{ background: "rgba(228, 156, 48, 0.16)", color: "#fde68a", borderColor: "rgba(228, 156, 48, 0.35)", marginBottom: 10 }}>
+                FTDP_CONSENT_V1
+              </span>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1rem", fontWeight: 700, color: "#ffffff", margin: "0 0 7px" }}>
+                Signed Provenance &amp; Zero-PII Receipts
+              </h3>
+              <p style={{ fontSize: "0.85rem", color: "rgba(225, 240, 248, 0.8)", marginBottom: 0, lineHeight: 1.55 }}>
+                Every licensed query returns a tamper-evident <code>FTDP_CONSENT_V1</code> receipt
+                proving <code>piiFields: 0</code> and verifiable consent — auditable publicly at{" "}
+                <code>/v1/receipts/:id</code>.
+              </p>
+            </div>
+
+            <div className="v2-card-dark" style={{ padding: 18 }}>
+              <span className="v2-pill" style={{ background: "rgba(239, 68, 68, 0.18)", color: "#fca5a5", borderColor: "rgba(239, 68, 68, 0.38)", marginBottom: 10 }}>
+                Stewards · KYA · Kill Switch
+              </span>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1rem", fontWeight: 700, color: "#ffffff", margin: "0 0 7px" }}>
+                Autonomous Stewards &amp; 1-Click Kill Switch
+              </h3>
+              <p style={{ fontSize: "0.85rem", color: "rgba(225, 240, 248, 0.8)", marginBottom: 0, lineHeight: 1.55 }}>
+                Configure Steward Agents for dynamic USDC pricing, A2A Request-for-Data (RFD) deal
+                rooms, KYA (0–100) buyer trust scores, daily caps, and an instant 1-click Emergency
+                Kill Switch.
+              </p>
+            </div>
+          </div>
+
+          <div
+            className="v2-card-dark"
+            style={{
+              padding: "12px 16px",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              borderColor: "rgba(104, 199, 189, 0.32)",
+            }}
+          >
+            <span style={{ fontSize: "0.84rem", color: "#cde4f0" }}>
+              <strong style={{ color: "#ffffff" }}>Live Machine-Readable Discovery:</strong> AI
+              agents can auto-discover FTDP Data Unions, pricing, and MCP tools directly:
+            </span>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <a
+                className="v2-copy-btn"
+                href="/.well-known/agent.json"
+                target="_blank"
+                rel="noreferrer"
+                style={{ textDecoration: "none" }}
+              >
+                /.well-known/agent.json ↗
+              </a>
+              <a
+                className="v2-copy-btn"
+                href="/llms.txt"
+                target="_blank"
+                rel="noreferrer"
+                style={{ textDecoration: "none" }}
+              >
+                /llms.txt ↗
+              </a>
+              <a
+                className="v2-copy-btn"
+                href={`${DEFAULT_NODE_URL}/openapi.json`}
+                target="_blank"
+                rel="noreferrer"
+                style={{ textDecoration: "none" }}
+              >
+                /openapi.json ↗
+              </a>
+              <a
+                className="v2-copy-btn"
+                href={`${DEFAULT_NODE_URL}/mcp`}
+                target="_blank"
+                rel="noreferrer"
+                style={{ textDecoration: "none" }}
+              >
+                /mcp ↗
+              </a>
             </div>
           </div>
         </div>

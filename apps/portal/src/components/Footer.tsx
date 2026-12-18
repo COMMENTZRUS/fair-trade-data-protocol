@@ -74,7 +74,13 @@ export function Footer({
           <div>
             <div className="v2-footer-heading">Developers</div>
             <button type="button" className="v2-footer-link" onClick={onOpenDevelopers}>Documentation &amp; Quickstart</button>
-            <button type="button" className="v2-footer-link" onClick={onOpenDevelopers}>@ftdp/sdk &amp; REST API</button>
+            <button type="button" className="v2-footer-link" onClick={onOpenDevelopers}>x402, Remote MCP &amp; @ftdp/agent-sdk</button>
+            <a className="v2-footer-link" href="/.well-known/agent.json" target="_blank" rel="noreferrer">
+              /.well-known/agent.json ↗
+            </a>
+            <a className="v2-footer-link" href="/llms.txt" target="_blank" rel="noreferrer">
+              /llms.txt (AI Agent Guide) ↗
+            </a>
             <a className="v2-footer-link" href={githubUrl} target="_blank" rel="noreferrer">
               fair-trade-data-protocol (MIT) ↗
             </a>

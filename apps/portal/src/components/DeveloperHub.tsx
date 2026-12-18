@@ -52,6 +52,7 @@ interface DeveloperHubProps {
 type DocSectionId =
   | "quickstart"
   | "architecture"
+  | "agentic"
   | "sdk"
   | "api"
   | "privacy-spec"
@@ -74,8 +75,9 @@ const DOC_NAV_GROUPS: Array<{
   {
     group: "SDK & APIs",
     items: [
+      { id: "agentic", label: "Agentic Economy (x402 & MCP)", badge: "New", keywords: "x402 402 mcp agent sdk ftdp_agt llms.txt agent.json receipt consent steward kill switch kya rfd a2a webhooks" },
       { id: "sdk", label: "TypeScript SDK (@ftdp/sdk)", badge: "Dual ESM/CJS", keywords: "solana pda anchor web3 evm client isClaimableSolanaWallet" },
-      { id: "api", label: "REST API Reference", badge: "22 Routes", keywords: "http endpoints curl health records deployments csv analytics jwt" },
+      { id: "api", label: "REST API Reference", badge: "40+ Routes", keywords: "http endpoints curl health records deployments csv analytics jwt x402 mcp kya rfd webhooks" },
       { id: "privacy-spec", label: "Privacy Firewall & Consent", keywords: "pii vault aes-256-gcm merkle bitmask gdpr ccpa csv hashed" },
     ],
   },
@@ -118,6 +120,21 @@ const API_ENDPOINTS = [
   { group: "Comment v1", method: "GET", path: "/api/v1/comments/thread?targetUri=...", desc: "Read threaded discussions, average ratings, and aggregate vote score" },
   { group: "Comment v1", method: "GET", path: "/api/v1/comments/karma/:uidHash", desc: "Query portable cross-app user karma across all participating deployments" },
   { group: "Data Unions", method: "POST", path: "/api/v1/unions/:id/meter", desc: "Compute deterministic publisher share weights (Solana modify_shares & EVM EIP-712)" },
+  { group: "Discovery", method: "GET", path: "/.well-known/agent.json", desc: "Machine-readable FTDP Agent Discovery descriptor (Data Unions, SLS v2, x402, MCP)" },
+  { group: "Discovery", method: "GET", path: "/llms.txt & /openapi.json", desc: "Plaintext LLM guide and OpenAPI 3.1 schema for autonomous agent onboarding" },
+  { group: "x402 Licensing", method: "GET", path: "/v1/x402/unions", desc: "Public catalog of active Data Unions with schema, contributor count & USDC price (alias: /v1/x402/data-unions)" },
+  { group: "x402 Licensing", method: "GET", path: "/v1/x402/unions/:id/query", desc: "HTTP 402 pay-per-query USDC endpoint returning zero-PII cohorts + signed FTDP_CONSENT_V1 receipt" },
+  { group: "MCP & Keys", method: "POST", path: "/mcp", desc: "Hosted Streamable-HTTP JSON-RPC 2.0 MCP server (8 scoped tools; GET /mcp for capabilities)" },
+  { group: "MCP & Keys", method: "POST", path: "/v1/agents/keys", desc: "Issue revocable scoped agent keys (ftdp_agt_..., SHA-256 hashed at rest); GET to list, DELETE /:id to revoke" },
+  { group: "Signals & Receipts", method: "POST", path: "/v1/unions/:id/signals", desc: "1-snippet Panorama zero-PII signal bridge (fail-closed 400 pii_forbidden + per-publisher Sybil rate caps)" },
+  { group: "Signals & Receipts", method: "GET", path: "/v1/receipts/:id", desc: "Public cryptographic verifier for FTDP_CONSENT_V1 provenance & zero-PII consent receipts" },
+  { group: "Steward & Safety", method: "PUT", path: "/v1/unions/:id/steward", desc: "Configure autonomous Steward Agent (quant rules or AES-256-GCM BYO LLM); POST /run executes pricing & epoch" },
+  { group: "Steward & Safety", method: "PUT", path: "/v1/agents/ceilings", desc: "Configure per-tenant daily USDC spend & query ceilings (GET to inspect live usage)" },
+  { group: "Steward & Safety", method: "GET", path: "/v1/agents/ledger", desc: "Unified live licensing, Steward epoch, RFD settlement & 96.5/3.5 USDC payout ledger" },
+  { group: "Steward & Safety", method: "POST", path: "/v1/agents/kill-switch", desc: "1-click Emergency Kill Switch immediately freezing autonomous pricing & licensing actions" },
+  { group: "KYA & A2A RFD", method: "GET", path: "/v1/kya/:actorId", desc: "Deterministic 0–100 Know Your Agent (KYA) trust score, tier, discount & rate limit" },
+  { group: "KYA & A2A RFD", method: "POST", path: "/v1/a2a/rfds", desc: "Open an A2A Request-for-Data deal; POST /:id/quotes to bid; POST /:id/clear for atomic SLS v2 license" },
+  { group: "Webhooks", method: "POST", path: "/v1/webhooks", desc: "Register SSRF-guarded signed HMAC-SHA256 webhooks (union.query_settled, union.epoch_distributed, rfd.cleared)" },
 ];
 
 function methodClass(method: string): string {
@@ -392,9 +409,10 @@ curl -s -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
               <h1 className="v2-hero-title" style={{ fontSize: "clamp(1.75rem, 3vw, 2.4rem)", marginBottom: 6 }}>
                 Developer Documentation &amp; Protocol Reference
               </h1>
-              <p style={{ color: "rgba(230, 242, 249, 0.82)", marginBottom: 0, maxWidth: 720, fontSize: "0.96rem" }}>
-                Everything you need to embed the privacy firewall snippet, integrate <code>@ftdp/sdk</code>,
-                audit Solana &amp; EVM MultiSplitters, or self-host a sovereign FTDP node.
+              <p style={{ color: "rgba(230, 242, 249, 0.82)", marginBottom: 0, maxWidth: 740, fontSize: "0.96rem" }}>
+                Everything you need to embed the privacy firewall snippet, integrate <code>@ftdp/sdk</code>{" "}
+                &amp; <code>@ftdp/agent-sdk</code>, pay per query via HTTP 402 (<code>x402</code>) &amp;
+                Remote MCP (<code>/mcp</code>), audit Solana &amp; EVM MultiSplitters, or self-host a node.
               </p>
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
@@ -431,7 +449,7 @@ curl -s -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
               Docs Menu:{" "}
               {DOC_NAV_GROUPS.flatMap((g) => g.items).find((i) => i.id === section)?.label || "Quickstart"}
             </span>
-            <span>{mobileDocsMenuOpen ? "Hide ▴" : "Browse 9 Guides ▾"}</span>
+            <span>{mobileDocsMenuOpen ? "Hide ▴" : "Browse 10 Guides ▾"}</span>
           </button>
 
           {/* Sticky Searchable Sidebar */}
@@ -606,8 +624,11 @@ window.FTDP?.trackStoryAction("story_upvote", { storyId: "tn-2026-412", section:
                   <strong>Hashed-PII CSV</strong> dataset.
                 </p>
                 <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 18 }}>
-                  <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={() => setSection("sdk")}>
-                    Next: TypeScript SDK (@ftdp/sdk) →
+                  <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={() => setSection("agentic")}>
+                    Agentic Economy (x402 &amp; MCP) →
+                  </button>
+                  <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => setSection("sdk")}>
+                    TypeScript SDK (@ftdp/sdk)
                   </button>
                   <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => setSection("sandbox")}>
                     Try Live Ingestion Sandbox
@@ -677,6 +698,11 @@ window.FTDP?.trackStoryAction("story_upvote", { storyId: "tn-2026-412", section:
                         <td>MIT</td>
                       </tr>
                       <tr>
+                        <td><code>@ftdp/agent-sdk</code></td>
+                        <td>Dual ESM + CJS Agent SDK (x402 auto-pay client, MCP helpers, Vercel AI / OpenAI Agents / LangGraph adapters)</td>
+                        <td>MIT</td>
+                      </tr>
+                      <tr>
                         <td><code>@ftdp/contracts</code></td>
                         <td>Compiled SLS v2 ABIs (<code>Market</code>, <code>AccessPermissions</code>, <code>ClientConfigManager</code>)</td>
                         <td>MIT</td>
@@ -698,6 +724,178 @@ window.FTDP?.trackStoryAction("story_upvote", { storyId: "tn-2026-412", section:
                       </tr>
                     </tbody>
                   </table>
+                </div>
+              </>
+            )}
+
+            {/* 2B. AGENTIC DATA ECONOMY (x402, MCP, RECEIPTS, STEWARDS, KYA, A2A RFD) */}
+            {section === "agentic" && (
+              <>
+                <span className="v2-pill gold" style={{ marginBottom: 10 }}>Agentic Data Economy · Live</span>
+                <h2>HTTP 402 (<code>x402</code>), Remote MCP (<code>/mcp</code>) &amp; <code>@ftdp/agent-sdk</code></h2>
+                <p>
+                  Autonomous AI agents and sister protocol <strong>Panorama Protocol</strong> can
+                  discover, verify, license, and pay for zero-PII FTDP Data Unions programmatically
+                  in canonical USDC — with signed <code>FTDP_CONSENT_V1</code> receipts, KYA trust
+                  scoring, autonomous Steward Agents, A2A Request-for-Data (RFD) deal rooms, and a
+                  1-click Emergency Kill Switch.
+                </p>
+
+                <div className="v2-callout green">
+                  <strong>Live Machine-Readable Discovery:</strong>{" "}
+                  <a href="/.well-known/agent.json" target="_blank" rel="noreferrer" style={{ color: "var(--v2-navy)", fontWeight: 600 }}>
+                    fairtradedata.org/.well-known/agent.json ↗
+                  </a>{" "}
+                  ·{" "}
+                  <a href="/llms.txt" target="_blank" rel="noreferrer" style={{ color: "var(--v2-navy)", fontWeight: 600 }}>
+                    /llms.txt ↗
+                  </a>{" "}
+                  ·{" "}
+                  <a href={`${cleanNodeUrl}/openapi.json`} target="_blank" rel="noreferrer" style={{ color: "var(--v2-navy)", fontWeight: 600 }}>
+                    /openapi.json ↗
+                  </a>{" "}
+                  ·{" "}
+                  <a href={`${cleanNodeUrl}/mcp`} target="_blank" rel="noreferrer" style={{ color: "var(--v2-navy)", fontWeight: 600 }}>
+                    /mcp ↗
+                  </a>
+                </div>
+
+                <h3>1. HTTP 402 (<code>x402</code>) Pay-Per-Query USDC Licensing</h3>
+                <p style={{ fontSize: "0.9rem" }}>
+                  Compatible with Panorama&apos;s live <code>/v1/x402/data-unions</code> wire format.
+                  Unpaid requests return <code>HTTP 402 Payment Required</code> with base64{" "}
+                  <code>X-Payment-Requirements</code> (exposed via{" "}
+                  <code>Access-Control-Expose-Headers</code>), a 15-minute expiry, atomic single-use
+                  nonce, and <code>ftdp:x402:&lt;nonce&gt;</code> memo. Verified Solana USDC payments
+                  deliver aggregated zero-PII cohorts, attach a signed <code>FTDP_CONSENT_V1</code>{" "}
+                  receipt, and credit the <strong>96.5% Publishers / 3.5% Foundation</strong> split.
+                </p>
+                <CodeBlock
+                  title="x402 Discovery & Pay-Per-Query Challenge"
+                  code={`# 1. List active zero-PII Data Unions & per-query USDC pricing
+curl -s ${cleanNodeUrl}/v1/x402/unions
+
+# 2. Request a cohort (unpaid call returns HTTP 402 + base64 X-Payment-Requirements)
+curl -s -i ${cleanNodeUrl}/v1/x402/unions/du_topnews_crypto_pulse/query
+
+# 3. Verify any FTDP_CONSENT_V1 provenance receipt publicly
+curl -s ${cleanNodeUrl}/v1/receipts/<receiptId>`}
+                  onCopy={props.copyText}
+                />
+
+                <h3>2. Hosted Remote MCP Server (<code>/mcp</code>) &amp; <code>@ftdp/agent-sdk</code></h3>
+                <p style={{ fontSize: "0.9rem" }}>
+                  Mount FTDP directly inside Vercel AI SDK, OpenAI Agents SDK, LangGraph, or any
+                  Streamable-HTTP JSON-RPC 2.0 MCP client. Authenticate with revocable, SHA-256
+                  hashed scoped agent keys (<code>ftdp_agt_...</code>) issued in your dashboard&apos;s{" "}
+                  <strong>Agent Economy</strong> tab.
+                </p>
+                <div style={{ overflowX: "auto", margin: "12px 0 16px" }}>
+                  <table className="v2-table">
+                    <thead>
+                      <tr>
+                        <th>MCP Tool</th>
+                        <th>Required Scope</th>
+                        <th>Purpose</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td className="mono">ftdp_whoami</td>
+                        <td><span className="v2-pill">any valid key</span></td>
+                        <td>Inspect key scopes, tenant ID, and daily USDC/query ceilings</td>
+                      </tr>
+                      <tr>
+                        <td className="mono">ftdp_list_unions</td>
+                        <td><span className="v2-pill aqua">read:catalog</span></td>
+                        <td>List active Data Unions, contributor counts, and per-query USDC pricing</td>
+                      </tr>
+                      <tr>
+                        <td className="mono">ftdp_inspect_union_schema</td>
+                        <td><span className="v2-pill aqua">read:catalog</span></td>
+                        <td>Inspect zero-PII schema, schemaHash, consent root, and Steward bounds</td>
+                      </tr>
+                      <tr>
+                        <td className="mono">ftdp_query_union</td>
+                        <td><span className="v2-pill gold">query:union</span></td>
+                        <td>Execute x402 paid cohort query (or obtain a fresh HTTP 402 invoice)</td>
+                      </tr>
+                      <tr>
+                        <td className="mono">ftdp_get_contributor_stats</td>
+                        <td><span className="v2-pill aqua">read:catalog</span></td>
+                        <td>Inspect publisher velocity, Sybil flags, and 96.5/3.5 USDC splits</td>
+                      </tr>
+                      <tr>
+                        <td className="mono">ftdp_get_kya_reputation</td>
+                        <td><span className="v2-pill aqua">read:catalog</span></td>
+                        <td>Fetch deterministic 0–100 Know Your Agent (KYA) trust score &amp; discount tier</td>
+                      </tr>
+                      <tr>
+                        <td className="mono">ftdp_list_rfds</td>
+                        <td><span className="v2-pill aqua">read:catalog</span></td>
+                        <td>Browse open A2A Request-for-Data deals and Steward Agent bids</td>
+                      </tr>
+                      <tr>
+                        <td className="mono">ftdp_verify_consent_receipt</td>
+                        <td><span className="v2-pill aqua">read:catalog</span></td>
+                        <td>Cryptographically verify an <code>FTDP_CONSENT_V1</code> receipt by ID</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <CodeBlock
+                  title="@ftdp/agent-sdk · Auto-Pay x402 + Framework Adapters (Vercel AI / OpenAI / LangGraph)"
+                  code={`import {
+  FtdpAgentClient,
+  createVercelAiTools,
+  createOpenAiAgentTools,
+  createLangGraphTools,
+} from "@ftdp/agent-sdk";
+
+const client = new FtdpAgentClient({
+  baseUrl: "${cleanNodeUrl}",
+  agentKey: process.env.FTDP_AGENT_KEY, // ftdp_agt_...
+  // Drop-in compatible with @panorama-protocol/x402-client
+  x402Signer: async (req) => ({
+    txSignature: await paySolanaUsdc(req.recipient, req.amountBaseUnits, req.memo),
+    nonce: req.nonce,
+  }),
+});
+
+// Query with automatic 402 -> USDC payment -> verified FTDP_CONSENT_V1 receipt
+const result = await client.queryUnion("du_topnews_crypto_pulse");
+
+// Or expose directly to LLM agent frameworks
+const vercelTools = createVercelAiTools(client);
+const openaiTools = createOpenAiAgentTools(client);
+const langGraphTools = createLangGraphTools(client);`}
+                  onCopy={props.copyText}
+                />
+
+                <h3>3. Zero-PII Signal Bridge, Steward Agents, KYA &amp; A2A RFD Deal Room</h3>
+                <div className="v2-grid-2" style={{ marginBottom: 16 }}>
+                  <div style={{ padding: 15, borderRadius: 10, background: "#f2fbf5", border: "1px solid rgba(22, 163, 74, 0.28)" }}>
+                    <strong style={{ color: "#15803d" }}>Zero-PII Panorama Bridge (Fail-Closed)</strong>
+                    <p style={{ fontSize: "0.85rem", marginTop: 6, marginBottom: 0 }}>
+                      <code>POST /v1/unions/:id/signals</code> accepts consent-gated anonymous
+                      signals (<code>piiFields: 0</code>, <code>consentGranted: true</code>) from
+                      publisher embeds like <code>panorama-display-loader.js</code>. Any email, IP,
+                      cookie, user ID, or query-string URL is hard-rejected with{" "}
+                      <code>400 pii_forbidden</code>, and per-publisher Sybil rate caps prevent split
+                      farming.
+                    </p>
+                  </div>
+                  <div style={{ padding: 15, borderRadius: 10, background: "#fffaf0", border: "1px solid rgba(228, 156, 48, 0.35)" }}>
+                    <strong style={{ color: "#9a5d08" }}>Steward Agents, KYA &amp; 1-Click Kill Switch</strong>
+                    <p style={{ fontSize: "0.85rem", marginTop: 6, marginBottom: 0 }}>
+                      Configure quant rules or AES-256-GCM encrypted BYO LLM stewards (keys
+                      auto-clear on provider/baseUrl change; strict SSRF/DNS/<code>redirect: &quot;error&quot;</code>{" "}
+                      guards). KYA scores (0–100) grant 5–15% bulk discounts to trusted agents, A2A
+                      RFDs atomically clear SLS v2 licenses, and <code>POST /v1/agents/kill-switch</code>{" "}
+                      freezes all autonomous actions in 1 click.
+                    </p>
+                  </div>
                 </div>
               </>
             )}

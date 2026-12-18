@@ -1001,7 +1001,7 @@ pre code {
 /* ==================== USE CASES & SIMULATOR ==================== */
 .v2-usecase-selector {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 10px;
   margin-bottom: 24px;
 }
@@ -1800,9 +1800,6 @@ pre code {
   .v2-usecase-selector {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
-  }
-  .v2-usecase-selector > :last-child {
-    grid-column: 1 / -1;
   }
   .v2-usecase-tab {
     padding: 11px 12px;
