@@ -27,6 +27,12 @@ import {
   submitA2aRfdQuote,
   upsertStewardAgentConfig,
 } from "./stewardAndA2a";
+import {
+  buildUnionContextPack,
+  handleUnionChat,
+  UnionChatRateLimiter,
+  UnionChatTurn,
+} from "./unionChat";
 import { handleX402UnionQuery, listX402Catalog, X402PaymentVerifier } from "./x402";
 
 export interface AgenticRouterContext {
@@ -34,6 +40,8 @@ export interface AgenticRouterContext {
   piiCrypto: PiiEnvelopeCrypto;
   signingSecret: string;
   sybilLimiter: PublisherSybilLimiter;
+  chatLimiter?: UnionChatRateLimiter;
+  chatEnv?: NodeJS.ProcessEnv;
   paymentVerifier?: X402PaymentVerifier;
   outboundFetchOpts?: Pick<SafeFetchOptions, "lookupAll" | "fetchImpl" | "timeoutMs">;
 }
@@ -292,6 +300,63 @@ export async function tryHandleAgenticRoute(
       piiFields: 0,
       remainingInWindow: cap.remaining,
     });
+  }
+
+  // ==================== 4B. DATA UNION CONTEXT PACK & DIRECT UNION CHAT ====================
+  const contextPackMatch = pathname.match(/^\/v1\/unions\/([^/]+)\/context-pack$/);
+  if (contextPackMatch && method === "GET") {
+    const unionId = safeDecode(contextPackMatch[1]);
+    const pack = buildUnionContextPack(store, unionId, apiBaseUrl, nowSec);
+    if (!pack) {
+      return jsonReply(404, { error: "Data Union not found", unionId });
+    }
+    const format = (url.searchParams.get("format") || "all").trim().toLowerCase();
+    if (format === "markdown" || format === "md") {
+      return {
+        status: 200,
+        headers: {
+          ...baseHeaders,
+          "Content-Type": "text/markdown; charset=utf-8",
+          "Cache-Control": "public, max-age=60",
+        },
+        body: pack.formats.markdown,
+      };
+    }
+    return jsonReply(200, pack, {
+      "Cache-Control": "public, max-age=60",
+    });
+  }
+
+  const unionChatMatch = pathname.match(/^\/v1\/unions\/([^/]+)\/chat$/);
+  if (unionChatMatch && method === "POST") {
+    const unionId = safeDecode(unionChatMatch[1]);
+    const xff = typeof headers["x-forwarded-for"] === "string" ? headers["x-forwarded-for"].split(",")[0].trim() : "";
+    const rateKey = xff || actorId || "anonymous";
+    if (ctx.chatLimiter) {
+      const cap = ctx.chatLimiter.consume(rateKey, nowSec * 1000);
+      if (!cap.allowed) {
+        return jsonReply(429, {
+          error: "chat_rate_limit_exceeded",
+          message: "Too many Data Union chat requests. Please wait a moment and try again.",
+          resetAt: new Date(cap.resetAtMs).toISOString(),
+        });
+      }
+    }
+    const body = parseBody() as { message?: string; history?: UnionChatTurn[] };
+    const result = await handleUnionChat({
+      store,
+      unionId,
+      message: body?.message || "",
+      history: body?.history,
+      apiBaseUrl,
+      nowSec,
+      env: ctx.chatEnv,
+      outboundFetchOpts: ctx.outboundFetchOpts,
+    });
+    if (!result.ok) {
+      return jsonReply(result.status, { error: result.error });
+    }
+    return jsonReply(200, result.data);
   }
 
   // ==================== 5. CRYPTOGRAPHIC CONSENT & PROVENANCE RECEIPTS ====================

@@ -44,6 +44,7 @@ import { meterUnionContributions } from "./metering";
 import { PublisherSybilLimiter } from "./agentic/piiGuard";
 import { tryHandleAgenticRoute } from "./agentic/router";
 import { SafeFetchOptions } from "./agentic/ssrfGuard";
+import { UnionChatRateLimiter } from "./agentic/unionChat";
 import { X402PaymentVerifier } from "./agentic/x402";
 
 export { SOLANA_MAINNET_USDC_MINT, ETH_MAINNET_USDC_ADDRESS };
@@ -70,6 +71,8 @@ export interface FtdpServerOptions {
   x402PaymentVerifier?: X402PaymentVerifier;
   outboundFetchOpts?: Pick<SafeFetchOptions, "lookupAll" | "fetchImpl" | "timeoutMs">;
   sybilMaxPerWindow?: number;
+  chatMaxPerWindow?: number;
+  chatEnv?: NodeJS.ProcessEnv;
   publicApiBaseUrl?: string;
   piiCrypto?: PiiEnvelopeCrypto;
   chainBridge?: ChainBridge;
@@ -158,6 +161,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
   const rateBuckets = new Map<string, { count: number; resetAt: number }>();
   const vaultBalanceCache = new Map<string, { balanceUsdc: number; verified: boolean; checkedAt: number }>();
   const sybilLimiter = new PublisherSybilLimiter(options.sybilMaxPerWindow ?? 120, 60_000);
+  const chatLimiter = new UnionChatRateLimiter(options.chatMaxPerWindow ?? 25, 5 * 60_000);
   const receiptSigningSecret = process.env.FTDP_RECEIPT_SIGNING_SECRET || jwtSecret;
   let lastPruneMs = Date.now();
 
@@ -561,6 +565,8 @@ export function createFtdpServer(options: FtdpServerOptions) {
           piiCrypto,
           signingSecret: receiptSigningSecret,
           sybilLimiter,
+          chatLimiter,
+          chatEnv: options.chatEnv,
           paymentVerifier: options.x402PaymentVerifier,
           outboundFetchOpts: options.outboundFetchOpts,
         },

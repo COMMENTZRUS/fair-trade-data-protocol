@@ -855,6 +855,7 @@ export default function App() {
         <LandingPage
           isSignedIn={isSignedIn}
           privyEnabled={privyAuth.privyEnabled}
+          nodeUrl={nodeUrl}
           nodeOnline={nodeOnline}
           defradbConnected={defradbConnected}
           onSignIn={handlePrimarySignIn}

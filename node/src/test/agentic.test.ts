@@ -530,3 +530,158 @@ test("6 & 8. Steward Agent AES-256-GCM BYO LLM key clearing, SSRF guard, Kill Sw
   assert.ok(ledger.entries.length >= 3);
   assert.equal(ledger.totals.totalUsdc, 10);
 });
+
+test("Agentic: Data Union Context Pack (zero-PII) + Direct Union Chat (hosted LLM, fallback, & rate limits)", async () => {
+  const store = new FtdpStore();
+  let capturedLlmUrl = "";
+  let capturedSystemPrompt = "";
+  const srv = createFtdpServer({
+    store,
+    apiKey: "admin-key-123",
+    jwtSecret: "test-jwt-secret-chat",
+    publicApiBaseUrl: "https://api.fairtradedata.org",
+    chatMaxPerWindow: 3,
+    chatEnv: { GEMINI_API_KEY: "test-gemini-key-xyz" },
+    outboundFetchOpts: {
+      lookupAll: async () => [{ address: "142.250.80.10", family: 4 }],
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        capturedLlmUrl = url;
+        const payload = JSON.parse(String(init?.body || "{}")) as {
+          model: string;
+          messages: Array<{ role: string; content: string }>;
+        };
+        capturedSystemPrompt = payload.messages[0]?.content || "";
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content:
+                    "This union tracks real-time AI and macro-news cohorts with piiFields: 0 and settles 96.5% in USDC.",
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }) as unknown as typeof fetch,
+    },
+  });
+  const wrapCaller = (h: typeof srv.handleRequest) =>
+    async (path: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}) => {
+      const normHeaders: Record<string, string> = { host: "api.fairtradedata.org" };
+      for (const [k, v] of Object.entries(init.headers || {})) normHeaders[k.toLowerCase()] = v;
+      const res = await h((init.method || "GET").toUpperCase(), path, normHeaders, init.body || "", "127.0.0.1");
+      const lowerHeaders = new Map<string, string>();
+      for (const [k, v] of Object.entries(res.headers)) lowerHeaders.set(k.toLowerCase(), v);
+      return {
+        status: res.status,
+        headers: { get: (k: string) => lowerHeaders.get(k.toLowerCase()) ?? null },
+        text: async () => res.body,
+        json: async () => JSON.parse(res.body),
+      };
+    };
+  const callApi = wrapCaller(srv.handleRequest);
+
+  // Ingest a clean zero-PII signal into du_topnews_crypto_pulse
+  const sigRes = await callApi("/v1/unions/du_topnews_crypto_pulse/signals", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      unionId: "du_topnews_crypto_pulse",
+      publisherId: "topnews.org",
+      category: "ai-infrastructure",
+      engagementBucket: "deep_read",
+      consentGranted: true,
+      piiFields: 0,
+      weight: 12,
+    }),
+  });
+  assert.equal(sigRes.status, 201);
+
+  // 1. Fetch JSON Context Pack (all 3 copy-paste formats)
+  const packRes = await callApi("/v1/unions/du_topnews_crypto_pulse/context-pack");
+  assert.equal(packRes.status, 200);
+  const pack = (await packRes.json()) as {
+    piiFields: number;
+    union: { topCategories: Array<{ category: string; count: number }>; contributorCount: number };
+    formats: { markdown: string; compactJson: string; mcpConfig: string };
+    estimatedTokens: { markdown: number; compactJson: number; mcpConfig: number };
+  };
+  assert.equal(pack.piiFields, 0);
+  assert.ok(pack.union.contributorCount >= 1);
+  assert.equal(pack.union.topCategories[0].category, "ai-infrastructure");
+  assert.ok(pack.formats.markdown.includes("ai-infrastructure"));
+  assert.ok(pack.formats.markdown.includes("FTDP_CONSENT_V1"));
+  assert.ok(pack.formats.mcpConfig.includes("https://api.fairtradedata.org/mcp"));
+  assert.ok(pack.estimatedTokens.markdown > 50);
+
+  // 2. Fetch raw Markdown format directly
+  const mdRes = await callApi("/v1/unions/du_topnews_crypto_pulse/context-pack?format=markdown");
+  assert.equal(mdRes.status, 200);
+  assert.ok((mdRes.headers.get("content-type") || "").includes("text/markdown"));
+  const mdText = await mdRes.text();
+  assert.ok(mdText.startsWith("# FTDP Data Union Context Pack:"));
+
+  // 3. Chat via Hosted Fast LLM (Option 1 — Gemini OpenAI-compatible endpoint)
+  const chat1 = await callApi("/v1/unions/du_topnews_crypto_pulse/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.42" },
+    body: JSON.stringify({ message: "What is inside this Data Union?" }),
+  });
+  assert.equal(chat1.status, 200);
+  const chat1Json = (await chat1.json()) as {
+    mode: string;
+    provider: string;
+    model: string;
+    piiFields: number;
+    reply: string;
+  };
+  assert.equal(chat1Json.mode, "hosted_llm");
+  assert.equal(chat1Json.provider, "gemini");
+  assert.equal(chat1Json.model, "gemini-2.5-flash");
+  assert.equal(chat1Json.piiFields, 0);
+  assert.ok(capturedLlmUrl.includes("generativelanguage.googleapis.com"));
+  assert.ok(capturedSystemPrompt.includes("ai-infrastructure"));
+  assert.ok(chat1Json.reply.includes("96.5%"));
+
+  // 4. Rate limit kicks in after chatMaxPerWindow (3) requests from same IP
+  const chat2 = await callApi("/v1/unions/du_topnews_crypto_pulse/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.42" },
+    body: JSON.stringify({ message: "How much does a query cost?" }),
+  });
+  assert.equal(chat2.status, 200);
+  const chat3 = await callApi("/v1/unions/du_topnews_crypto_pulse/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.42" },
+    body: JSON.stringify({ message: "How do I connect MCP?" }),
+  });
+  assert.equal(chat3.status, 200);
+  const chat4 = await callApi("/v1/unions/du_topnews_crypto_pulse/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.42" },
+    body: JSON.stringify({ message: "Fourth request should be rate limited" }),
+  });
+  assert.equal(chat4.status, 429);
+
+  // 5. Fallback mode works with zero API keys configured
+  const fallbackSrv = createFtdpServer({
+    store,
+    apiKey: "admin-key-123",
+    jwtSecret: "test-jwt-secret-chat-fb",
+    publicApiBaseUrl: "https://api.fairtradedata.org",
+    chatEnv: {},
+  });
+  const callFallback = wrapCaller(fallbackSrv.handleRequest);
+  const fbRes = await callFallback("/v1/unions/du_topnews_crypto_pulse/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "What can I do with this data?" }),
+  });
+  assert.equal(fbRes.status, 200);
+  const fbJson = (await fbRes.json()) as { mode: string; reply: string; piiFields: number };
+  assert.equal(fbJson.mode, "grounded_local");
+  assert.equal(fbJson.piiFields, 0);
+  assert.ok(fbJson.reply.includes("x402"));
+});

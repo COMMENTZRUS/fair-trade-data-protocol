@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { LearnTopic } from "./LearnPages";
+import { DataUnionChatHub } from "./DataUnionChatHub";
 import {
   DEFAULT_NODE_URL,
   GITHUB_URL,
@@ -11,6 +12,7 @@ import { truncateAddress } from "../lib/format";
 interface LandingPageProps {
   isSignedIn: boolean;
   privyEnabled: boolean;
+  nodeUrl?: string;
   nodeOnline?: boolean;
   defradbConnected?: boolean;
   onSignIn: () => void;
@@ -215,6 +217,7 @@ const FAQ_ITEMS = [
 ];
 
 export function LandingPage({
+  nodeUrl = DEFAULT_NODE_URL,
   nodeOnline = true,
   defradbConnected = true,
   onOpenOnboard,
@@ -730,6 +733,32 @@ export function LandingPage({
                 /mcp ↗
               </a>
             </div>
+          </div>
+
+          {/* Interactive Chat With Data Union + Copy Knowledge to Your Agent's Context Window */}
+          <div style={{ marginTop: 28, paddingTop: 26, borderTop: "1px solid rgba(104, 199, 189, 0.22)" }}>
+            <div style={{ marginBottom: 16 }}>
+              <span className="v2-eyebrow dark" style={{ marginBottom: 8 }}>
+                Interactive Studio · Zero-PII Grounded Intelligence
+              </span>
+              <h3
+                style={{
+                  fontFamily: "var(--ftd-font-display)",
+                  fontSize: "clamp(1.35rem, 2.2vw, 1.75rem)",
+                  color: "#ffffff",
+                  margin: "0 0 6px",
+                }}
+              >
+                Chat Directly With a Data Union — or Copy It Into Your Own Agent
+              </h3>
+              <p style={{ color: "rgba(225, 240, 248, 0.8)", fontSize: "0.92rem", maxWidth: 760, marginBottom: 0 }}>
+                Ask any Data Union what zero-PII signals are inside and what you can build with it,
+                then copy its live Markdown, Compact JSON, or MCP config straight into Claude,
+                ChatGPT, Gemini, or Cursor in one click.
+              </p>
+            </div>
+
+            <DataUnionChatHub nodeUrl={nodeUrl} copyText={copyText} />
           </div>
         </div>
       </section>

@@ -77,6 +77,8 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       x402DataUnionsAlias: `${cleanApi}/v1/x402/data-unions`,
       x402Query: `${cleanApi}/v1/x402/unions/{id}/query`,
       signalBridge: `${cleanApi}/v1/unions/{id}/signals`,
+      unionContextPack: `${cleanApi}/v1/unions/{id}/context-pack`,
+      unionChat: `${cleanApi}/v1/unions/{id}/chat`,
       consentReceipts: `${cleanApi}/v1/receipts/{receiptId}`,
       kyaReputation: `${cleanApi}/v1/kya/{actorId}`,
       a2aDealRoom: `${cleanApi}/v1/a2a/rfds`,
