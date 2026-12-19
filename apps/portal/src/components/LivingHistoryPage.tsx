@@ -458,7 +458,7 @@ export function LivingHistoryPage({
                     Pick Data Unions to Support &amp; Verify the Network
                   </div>
                   <div style={{ fontSize: "0.84rem", color: "#b6d4e4", lineHeight: 1.5 }}>
-                    Check which zero-PII Data Unions you want to support in Settings (or uncheck all to stay 100% local-only). Your Light Node quietly verifies privacy proofs while 100% of USDC goes to verified websites.
+                    Check which zero-PII Data Unions you want to support in Settings (or uncheck all to stay 100% local-only). Your Light Node quietly verifies privacy proofs while 96.5% of Data Union USDC revenue goes to verified websites &amp; publishers (3.5% Foundation).
                   </div>
                 </div>
               </div>

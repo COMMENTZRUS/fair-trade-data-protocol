@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { LearnTopic } from "./LearnPages";
 import { DataUnionChatHub } from "./DataUnionChatHub";
 import { TalkToUnionsAnimatedVisual } from "./TalkToUnionsAnimatedVisual";
@@ -248,31 +248,6 @@ export function LandingPage({
 
   const currentHeroTab = HERO_TABS.find((t) => t.id === heroTab) || HERO_TABS[0];
   const currentLayer = PROTOCOL_LAYERS[activeLayer];
-
-  const [lightNodeNet, setLightNodeNet] = useState<{
-    activeLightNodes: number;
-    totalWitnessAttestations: number;
-    totalVerifiedUnions: number;
-    groth16VerifiedUnions?: number;
-    zeroPiiIntegrityPct: number;
-    bonusSharesPerAttestation: number;
-  } | null>(null);
-
-  useEffect(() => {
-    const base = (nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
-    let cancelled = false;
-    fetch(`${base}/v1/passport/network`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!cancelled && data && typeof data.totalVerifiedUnions === "number") {
-          setLightNodeNet(data);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [nodeUrl]);
 
   function handleCopy(label: string, text: string) {
     if (copyText) {
@@ -1262,129 +1237,81 @@ export function LandingPage({
         </div>
       </section>
 
-      {/* ==================== 7B. OPT-IN BROWSER EXTENSION (FAIR TRADE DATA PASSPORT) ==================== */}
+      {/* ==================== 7B. LIVING HISTORY APP & LIGHT NODE ==================== */}
       <section id="fair-trade-data-passport" className="v2-band v2-band-dark">
         <div className="v2-container">
           <div
             style={{
               display: "grid",
               gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 340px), 1fr))",
-              gap: 28,
+              gap: 32,
               alignItems: "center",
             }}
           >
             {/* Left: Plain-English Copy + Install Steps + CTA */}
             <div>
               <span className="v2-eyebrow gold" style={{ marginBottom: 10 }}>
-                Living History App · Pure B2B Light Node · Zero Wallet Setup
+                Living History App · Free Browser Extension · Zero Wallet Setup
               </span>
               <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 10 }}>
-                Save Your Living History, Chat With Past Sessions &amp; Power Verified Publishers
+                Save Your Living History, Chat With Past Research &amp; Support Verified Publishers
               </h2>
               <p
                 style={{
                   color: "rgba(235, 245, 250, 0.86)",
                   fontSize: "0.96rem",
                   lineHeight: 1.62,
-                  marginBottom: 16,
+                  marginBottom: 18,
                 }}
               >
                 Install the open-source <strong style={{ color: "#ffffff" }}>Living History App</strong> in 1 click
-                with <strong style={{ color: "#fde68a" }}>zero wallet setup</strong>. Save clean URLs privately into
-                your encrypted <strong style={{ color: "#68c7bd" }}>AI-searchable memory vault</strong> to chat with
-                sessions from 6+ months ago — while Swash-style{" "}
-                <strong style={{ color: "#ffffff" }}>E-Commerce, Search &amp; Video intent detectors</strong>{" "}
-                (<code>piiFields: 0</code>) and your <strong style={{ color: "#fde68a" }}>RISC Zero Light Node</strong>{" "}
-                power B2B Data Unions where <strong>100% of USDC goes directly to verified websites</strong>.
+                with <strong style={{ color: "#fde68a" }}>zero account or wallet setup</strong>. Your non-sensitive
+                browsing is organized privately right on your device so you can{" "}
+                <strong style={{ color: "#68c7bd" }}>search or chat with sessions from months ago</strong> — while
+                your optional zero-PII Data Union rollups and Light Node help power an open web where{" "}
+                <strong style={{ color: "#fde68a" }}>
+                  96.5% of Data Union USDC revenue goes directly to verified websites &amp; publishers
+                </strong>{" "}
+                (3.5% Foundation · zero individual consumer payouts).
               </p>
 
-              {/* Live Community Light Node Network Bar */}
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))",
-                  gap: 8,
-                  marginBottom: 16,
-                  padding: "10px 12px",
-                  borderRadius: 12,
-                  background: "rgba(246, 185, 76, 0.08)",
-                  border: "1px solid rgba(246, 185, 76, 0.28)",
-                }}
-              >
-                <div>
-                  <div style={{ fontSize: "0.66rem", textTransform: "uppercase", color: "#9ec0d4", letterSpacing: "0.04em" }}>
-                    Active Light Nodes
-                  </div>
-                  <div style={{ fontSize: "1.05rem", fontWeight: 800, color: "#fde68a" }}>
-                    {lightNodeNet ? lightNodeNet.activeLightNodes : "Live"}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: "0.66rem", textTransform: "uppercase", color: "#9ec0d4", letterSpacing: "0.04em" }}>
-                    Witness Attestations
-                  </div>
-                  <div style={{ fontSize: "1.05rem", fontWeight: 800, color: "#ffffff" }}>
-                    {lightNodeNet ? lightNodeNet.totalWitnessAttestations : "0"}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: "0.66rem", textTransform: "uppercase", color: "#9ec0d4", letterSpacing: "0.04em" }}>
-                    Groth16 ZK Proofs
-                  </div>
-                  <div style={{ fontSize: "1.05rem", fontWeight: 800, color: "#68c7bd" }}>
-                    {lightNodeNet
-                      ? `${lightNodeNet.groth16VerifiedUnions ?? lightNodeNet.totalVerifiedUnions}/${lightNodeNet.totalVerifiedUnions}`
-                      : "10/10"}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: "0.66rem", textTransform: "uppercase", color: "#9ec0d4", letterSpacing: "0.04em" }}>
-                    USDC Payout Model
-                  </div>
-                  <div style={{ fontSize: "1.05rem", fontWeight: 800, color: "#34d399" }}>
-                    100% B2B Sites
-                  </div>
-                </div>
-              </div>
-
-              <div style={{ display: "grid", gap: 10, marginBottom: 18 }}>
+              <div style={{ display: "grid", gap: 10, marginBottom: 20 }}>
                 <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
                   <span style={{ color: "#fbbf24", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
                   <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
-                    <strong style={{ color: "#ffffff" }}>1-Click Pure B2B Light Verification Node:</strong>{" "}
-                    Zero wallet required. Every 10 minutes, independently verifies RISC Zero + Groth16 proofs,
-                    Consent Merkle Roots, and <code>piiFields === 0</code> via WebCrypto SHA-256 — 100% of USDC goes to verified websites/publishers.
+                    <strong style={{ color: "#ffffff" }}>Accurate B2B USDC Revenue Split (96.5% / 3.5%):</strong>{" "}
+                    Extension users never need a crypto wallet and receive no individual payouts. Every 10 minutes your
+                    Light Node verifies zero-PII Data Union proofs while{" "}
+                    <strong style={{ color: "#fde68a" }}>96.5% of USDC flows to verified websites</strong> and{" "}
+                    <strong style={{ color: "#68c7bd" }}>3.5% sustains the Fair Trade Data Foundation</strong>.
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
                   <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
                   <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
-                    <strong style={{ color: "#ffffff" }}>Swash-Style Rich Intent Detectors (Zero PII):</strong>{" "}
-                    Detects privacy-safe E-Commerce, Search-Topic, and Video-Topic intent locally while stripping raw URLs, queries &amp; video IDs from public Data Unions — while keeping clean clickable URLs encrypted privately in your Living History Vault.
+                    <strong style={{ color: "#ffffff" }}>Zero-Keystroke Privacy Shield:</strong>{" "}
+                    Automatically ignores banking, medical, email, login/checkout pages, Private windows, keystrokes,
+                    and anything you type into forms — while tracking safe reading depth, video watch &amp; shopping badges locally.
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
                   <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
                   <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
-                    <strong style={{ color: "#ffffff" }}>Coarse Topics Only &amp; Starts OFF:</strong>{" "}
-                    URLs, query strings, cookies, and page titles are stripped locally. Flip either the
-                    Browsing Switch or Light Node Mode ON/OFF anytime.
+                    <strong style={{ color: "#ffffff" }}>You Pick Your Data Unions (or Stay Local-Only):</strong>{" "}
+                    Use simple checkboxes in Settings to pick which zero-PII Data Unions receive 15-minute rolled-up
+                    topic counts — or uncheck all to keep Living History 100% local on your device.
                   </div>
                 </div>
               </div>
 
-              <div style={{ marginBottom: 12 }}>
-                <BrowserDownloadButtons />
-              </div>
-
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 16 }}>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
                 {onOpenLivingHistory && (
                   <button
                     type="button"
                     className="v2-btn v2-btn-primary v2-btn-sm"
                     onClick={onOpenLivingHistory}
                   >
-                    Join the Light Node Program &amp; Open Living History →
+                    Explore the Light Node Program &amp; Screenshots →
                   </button>
                 )}
                 <a
@@ -1397,184 +1324,58 @@ export function LandingPage({
                   Inspect Open-Source Code on GitHub ↗
                 </a>
               </div>
-
-              <div
-                style={{
-                  background: "rgba(6, 22, 34, 0.56)",
-                  border: "1px solid rgba(104, 199, 189, 0.22)",
-                  borderRadius: 12,
-                  padding: "11px 14px",
-                  fontSize: "0.8rem",
-                  color: "#c7e2ef",
-                  lineHeight: 1.55,
-                }}
-              >
-                <strong style={{ color: "#fde68a" }}>60-Second Install (Zero Wallet Required):</strong> Unzip the download →
-                open <code>chrome://extensions</code> (or <code>brave://extensions</code> / Firefox{" "}
-                <code>about:debugging</code>) → enable <strong>Developer mode</strong> → click{" "}
-                <strong>Load unpacked</strong> → flip the switch ON &amp; link your Living History Sync Key.
-              </div>
             </div>
 
-            {/* Right: Coded Interactive-Style Extension Popup Preview */}
+            {/* Right: Real v3.1.2 Extension Screenshot Showcase */}
             <div
               style={{
-                background: "#081c29",
-                border: "1px solid rgba(104, 199, 189, 0.34)",
-                borderRadius: 18,
-                padding: 18,
-                boxShadow: "0 22px 48px rgba(0, 0, 0, 0.38)",
-                maxWidth: 420,
+                maxWidth: 400,
                 width: "100%",
                 margin: "0 auto",
+                display: "flex",
+                flexDirection: "column",
+                gap: 10,
               }}
             >
-              {/* Mock Popup Header */}
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <img
-                    src="/images/hero-logo.png"
-                    alt="Fair Trade Data Passport"
-                    style={{ width: 34, height: 34, borderRadius: 9, border: "1px solid rgba(104,199,189,0.3)" }}
-                  />
-                  <div>
-                    <div style={{ fontWeight: 800, color: "#ffffff", fontSize: "0.94rem" }}>Living History App</div>
-                    <div style={{ fontSize: "0.72rem", color: "#68c7bd" }}>Private AI Memory Vault &amp; RISC Zero Node</div>
-                  </div>
-                </div>
-                <span
-                  style={{
-                    background: "#059669",
-                    color: "#ffffff",
-                    fontSize: "0.7rem",
-                    fontWeight: 800,
-                    padding: "4px 10px",
-                    borderRadius: 999,
-                    letterSpacing: "0.04em",
-                  }}
-                >
-                  ● ON
+              <div
+                style={{
+                  borderRadius: 18,
+                  overflow: "hidden",
+                  border: "1.5px solid rgba(104, 199, 189, 0.38)",
+                  boxShadow: "0 22px 48px rgba(0, 0, 0, 0.45)",
+                  background: "#071824",
+                }}
+              >
+                <img
+                  src="/images/living-history-v3-history.png"
+                  alt="Living History App browser extension showing Looking Back memory card, reading depth and shopping intent badges, and saved sessions"
+                  loading="lazy"
+                  style={{ width: "100%", height: "auto", display: "block" }}
+                />
+              </div>
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  justifyContent: "center",
+                  gap: 6,
+                  fontSize: "0.72rem",
+                  fontWeight: 700,
+                }}
+              >
+                <span style={{ background: "rgba(52,211,153,0.14)", color: "#6ee7b7", border: "1px solid rgba(52,211,153,0.35)", padding: "3px 9px", borderRadius: 999 }}>
+                  ✓ Zero Keystrokes · 0 Bytes PII
+                </span>
+                <span style={{ background: "rgba(246,185,76,0.14)", color: "#fde68a", border: "1px solid rgba(246,185,76,0.35)", padding: "3px 9px", borderRadius: 999 }}>
+                  96.5% Websites / 3.5% Foundation
                 </span>
               </div>
-
-              {/* Mock Light Node Card */}
-              <div
-                style={{
-                  background: "linear-gradient(155deg, rgba(246, 185, 76, 0.14), rgba(15, 41, 58, 0.95))",
-                  border: "1px solid rgba(246, 185, 76, 0.4)",
-                  borderRadius: 11,
-                  padding: "9px 12px",
-                  marginBottom: 10,
-                }}
-              >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 3 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.78rem", fontWeight: 700, color: "#fffbeb" }}>
-                    <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#f6b94c", display: "inline-block" }} />
-                    RISC Zero Light Node
-                  </div>
-                  <span style={{ fontSize: "0.66rem", fontWeight: 800, color: "#fde68a", background: "rgba(246,185,76,0.18)", padding: "2px 7px", borderRadius: 999 }}>
-                    100% B2B Pool
-                  </span>
-                </div>
-                <div style={{ fontSize: "0.72rem", color: "#d6e6f0", lineHeight: 1.4 }}>
-                  Verifying RISC Zero ReceiptClaims across {lightNodeNet ? lightNodeNet.totalVerifiedUnions : 10} Data Unions (<code>piiFields=0</code>).
-                </div>
-              </div>
-
-              {/* Mock Shield Banner */}
-              <div
-                style={{
-                  background: "linear-gradient(155deg, #0d2536, #13384f)",
-                  border: "1px solid rgba(104, 199, 189, 0.25)",
-                  borderRadius: 11,
-                  padding: "10px 12px",
-                  marginBottom: 10,
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: "0.8rem", fontWeight: 700, color: "#eef6fb", marginBottom: 3 }}>
-                  <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#34d399", display: "inline-block" }} />
-                  Active · Local Privacy Shield Running
-                </div>
-                <div style={{ fontSize: "0.74rem", color: "#9ec0d4", lineHeight: 1.45 }}>
-                  Current tab maps to coarse topic <code style={{ color: "#fde68a" }}>&quot;clean-energy&quot;</code> (URL query stripped) · 0 bytes PII.
-                </div>
-              </div>
-
-              {/* Mock 4 Stat Chips */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6, marginBottom: 10 }}>
-                <div style={{ background: "#0f293a", borderRadius: 9, padding: "8px 4px", textAlign: "center" }}>
-                  <div style={{ fontSize: "0.62rem", color: "#9ec0d4", textTransform: "uppercase" }}>Blocked</div>
-                  <div style={{ fontSize: "0.92rem", fontWeight: 800, color: "#38bdf8" }}>14</div>
-                </div>
-                <div style={{ background: "#0f293a", borderRadius: 9, padding: "8px 4px", textAlign: "center" }}>
-                  <div style={{ fontSize: "0.62rem", color: "#9ec0d4", textTransform: "uppercase" }}>Topics</div>
-                  <div style={{ fontSize: "0.92rem", fontWeight: 800, color: "#ffffff" }}>28</div>
-                </div>
-                <div style={{ background: "#0f293a", borderRadius: 9, padding: "8px 4px", textAlign: "center" }}>
-                  <div style={{ fontSize: "0.62rem", color: "#9ec0d4", textTransform: "uppercase" }}>Split</div>
-                  <div style={{ fontSize: "0.92rem", fontWeight: 800, color: "#f6b94c" }}>96.5%</div>
-                </div>
-                <div style={{ background: "#0f293a", borderRadius: 9, padding: "8px 4px", textAlign: "center" }}>
-                  <div style={{ fontSize: "0.62rem", color: "#9ec0d4", textTransform: "uppercase" }}>Raw PII</div>
-                  <div style={{ fontSize: "0.92rem", fontWeight: 800, color: "#34d399" }}>0 B</div>
-                </div>
-              </div>
-
-              {/* Mock Live Firewall Log */}
-              <div style={{ background: "#0f293a", borderRadius: 11, padding: "10px 11px", display: "grid", gap: 6 }}>
-                <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "#dbeeff", marginBottom: 2 }}>
-                  Privacy Shield &amp; RISC Zero Node Log (Example)
-                </div>
-                <div
-                  style={{
-                    background: "#071722",
-                    borderLeft: "3px solid #38bdf8",
-                    borderRadius: 6,
-                    padding: "6px 8px",
-                    fontSize: "0.73rem",
-                    color: "#bae6fd",
-                  }}
-                >
-                  🛡 Blocked (Banking &amp; Brokerage) · 0 bytes read
-                </div>
-                <div
-                  style={{
-                    background: "#071722",
-                    borderLeft: "3px solid #34d399",
-                    borderRadius: 6,
-                    padding: "6px 8px",
-                    fontSize: "0.73rem",
-                    color: "#d1fae5",
-                  }}
-                >
-                  ✓ Sent coarse topic &quot;running-shoes&quot; (30-120s) · piiFields: 0
-                </div>
-                <div
-                  style={{
-                    background: "#071722",
-                    borderLeft: "3px solid #38bdf8",
-                    borderRadius: 6,
-                    padding: "6px 8px",
-                    fontSize: "0.73rem",
-                    color: "#bae6fd",
-                  }}
-                >
-                  🛡 Blocked (Medical &amp; Healthcare) · 0 bytes read
-                </div>
-                <div
-                  style={{
-                    background: "#071722",
-                    borderLeft: "3px solid #34d399",
-                    borderRadius: 6,
-                    padding: "6px 8px",
-                    fontSize: "0.73rem",
-                    color: "#d1fae5",
-                  }}
-                >
-                  ✓ Sent coarse topic &quot;clean-energy&quot; (120s+) · piiFields: 0
-                </div>
-              </div>
             </div>
+          </div>
+
+          {/* Full-Width High-Contrast Download CTA */}
+          <div style={{ marginTop: 28 }}>
+            <BrowserDownloadButtons title="Download Living History App — Choose Your Browser" />
           </div>
         </div>
       </section>
@@ -1613,27 +1414,38 @@ export function LandingPage({
           <div className="v2-band-dark v2-cta-banner">
             <div style={{ maxWidth: 620 }}>
               <span className="v2-eyebrow gold" style={{ marginBottom: 10 }}>
-                Ready in Under 5 Minutes
+                For Verified Websites &amp; Publishers · 96.5% USDC Split
               </span>
               <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 8 }}>
-                Protect Visitor Data Like Credit Cards — &amp; Earn Real USDC
+                Protect Visitor Data Like Credit Cards — Keep 96.5% of USDC Revenue
               </h2>
               <p style={{ color: "rgba(235, 245, 250, 0.82)", marginBottom: 0 }}>
-                Sign in with Email or Google, verify one DNS record, paste one lightweight script
-                tag, and watch live privacy-safe analytics &amp; USDC payouts roll in.
+                Connect your website in under 5 minutes: verify one DNS record, paste one lightweight
+                privacy-shield script tag, and receive 96.5% of Data Union USDC payouts on Solana or
+                Ethereum (3.5% Foundation, zero volatile tokens).
               </p>
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
               <button type="button" className="v2-btn v2-btn-gold v2-btn-lg" onClick={onOpenOnboard}>
                 Connect Website Now →
               </button>
-              <a
-                href="#fair-trade-data-passport"
-                className="v2-btn v2-btn-glass v2-btn-lg"
-                style={{ textDecoration: "none" }}
-              >
-                ⬇ Get Fair Trade Data Passport
-              </a>
+              {onOpenLivingHistory ? (
+                <button
+                  type="button"
+                  className="v2-btn v2-btn-glass v2-btn-lg"
+                  onClick={onOpenLivingHistory}
+                >
+                  ⬇ Get Living History App
+                </button>
+              ) : (
+                <a
+                  href="#fair-trade-data-passport"
+                  className="v2-btn v2-btn-glass v2-btn-lg"
+                  style={{ textDecoration: "none" }}
+                >
+                  ⬇ Get Living History App
+                </a>
+              )}
               <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenDevelopers}>
                 Explore Developer Docs
               </button>
