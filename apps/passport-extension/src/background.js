@@ -182,7 +182,7 @@ async function runLightNodeWitnessCycle(manual = false) {
     await appendAuditEntry(
       {
         kind: "witness",
-        summary: `Light Node verified ${attestJson.unionsVerified} Data Unions (Merkle & 0-PII) · +${attestJson.bonusShareUnits} shares`,
+        summary: `RISC Zero Light Node verified ${attestJson.unionsVerified} Data Unions (0-PII) · +${attestJson.bonusShareUnits} shares`,
       },
       "attested"
     );

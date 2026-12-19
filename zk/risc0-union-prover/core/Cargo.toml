@@ -1,0 +1,10 @@
+[package]
+name = "ftdp-risc0-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Shared zero-PII Data Union witness & journal types for the FTDP RISC Zero zkVM prover."
+
+[dependencies]
+serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
+sha2 = { version = "0.10", default-features = false }

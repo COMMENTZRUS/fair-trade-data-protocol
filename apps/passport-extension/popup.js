@@ -112,11 +112,11 @@ function renderStats(stats, localCounts, networkHealth) {
   lightNodeToggle.checked = isNodeOn;
   nodeDot.className = isNodeOn ? "status-dot node" : "status-dot";
   if (isNodeOn) {
-    const unions = networkHealth?.totalVerifiedUnions ?? 6;
-    lightNodeStatusText.textContent = `Witnessing ${unions} Data Unions every 10m (Merkle roots & piiFields=0 · +25 bonus shares).`;
+    const unions = networkHealth?.totalVerifiedUnions ?? 10;
+    lightNodeStatusText.textContent = `RISC Zero zkVM: witnessing ${unions} Data Unions every 10m (ReceiptClaim & piiFields=0).`;
   } else {
     lightNodeStatusText.textContent =
-      "Verify Data Union Merkle roots & zero-PII proofs every 10 min (zero battery drain).";
+      "Verify RISC Zero ReceiptClaims, Merkle roots & zero-PII proofs every 10 min.";
   }
 }
 
@@ -137,7 +137,7 @@ async function refreshActiveTabInspect() {
   const res = await api.runtime.sendMessage({ type: "INSPECT_ACTIVE_TAB" });
   if (res?.blocked) {
     statusDot.className = "status-dot shield";
-    statusTitle.textContent = `Firewall Shield · ${res.category}`;
+    statusTitle.textContent = `Privacy Shield · ${res.category}`;
     tabInspectText.textContent = `${res.reason}. Zero bytes leave your browser on this tab.`;
   } else if (res?.topic) {
     statusDot.className = "status-dot on";
@@ -254,7 +254,7 @@ addBlockBtn.addEventListener("click", async () => {
     currentSettings = res.settings;
     blockDomainInput.value = "";
     renderBlockedChips(currentSettings.customBlockedDomains);
-    showFeedback(`Added ${raw} to local firewall blocklist.`);
+    showFeedback(`Added ${raw} to local Privacy Shield blocklist.`);
     await refreshActiveTabInspect();
   }
 });

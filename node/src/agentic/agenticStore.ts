@@ -3,6 +3,7 @@ import { SOLANA_MAINNET_PROGRAMS, SOLANA_MAINNET_USDC_MINT } from "@ftdp/sdk";
 import { FtdpStore } from "../store";
 import { FtdpConsentReceipt } from "./receipts";
 import { ZeroPiiSignalInput } from "./piiGuard";
+import { StoredRisc0Receipt } from "./risc0Verifier";
 
 export type AgentKeyScope =
   | "read:catalog"
@@ -245,6 +246,7 @@ export interface AgenticState {
   webhooks: Record<string, WebhookSubscription>;
   passportContributors?: Record<string, PassportContributorRecord>;
   lightNodeNetwork?: LightNodeNetworkState;
+  zkReceipts?: Record<string, StoredRisc0Receipt>;
 }
 
 const DEFAULT_UNION_PROFILES: UnionCatalogProfile[] = [

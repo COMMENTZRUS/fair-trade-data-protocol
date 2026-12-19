@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Fair Trade Data Passport",
   "short_name": "FTDP Passport",
-  "version": "1.1.0",
-  "description": "Opt-in zero-PII browser firewall & Light Verification Node: verify Data Union Merkle roots, contribute coarse topics, and earn direct USDC payouts.",
+  "version": "1.2.0",
+  "description": "Opt-in zero-PII Privacy Shield & RISC Zero Light Verification Node: audit Data Union claims, share coarse topics, and earn direct USDC.",
   "permissions": [
     "storage",
     "tabs",

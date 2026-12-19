@@ -1,0 +1,11 @@
+[package]
+name = "ftdp-union-guest"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace]
+
+[dependencies]
+ftdp-risc0-core = { path = "../../core" }
+risc0-zkvm = { version = "1.2", default-features = false, features = ["std"] }

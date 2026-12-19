@@ -1502,4 +1502,102 @@ test("Browser Light Verification Node witness bundle, cryptographic attestation,
   assert.equal(net.activeLightNodes, 1);
   assert.equal(net.totalWitnessAttestations, 2);
   assert.equal(net.zeroPiiIntegrityPct, 100);
+  assert.match(net.zkEngine, /RISC Zero/i);
+
+  // 7. Real BLS12-381 Groth16 pairing verification & RISC Zero ReceiptClaim upgrade via POST /v1/zk/receipts
+  const { bls12_381 } = await import("@noble/curves/bls12-381");
+  const { computeRisc0ReceiptClaim, resolvePinnedImageId } = await import("../agentic/risc0Verifier");
+  const nodeCrypto = await import("crypto");
+
+  const cfgRes = await callApi("GET", "/v1/zk/config");
+  assert.equal(cfgRes.status, 200);
+  const pinnedImageId = resolvePinnedImageId();
+  assert.equal(cfgRes.json().pinnedImageId, pinnedImageId);
+
+  const journal = {
+    version: "FTDP_RISC0_V1" as const,
+    unionId: "du_ai_training_verified",
+    epochId: 7,
+    consentRoot: "0x" + "aa".repeat(32),
+    schemaHash: "0x" + "bb".repeat(32),
+    shareWeightsRoot: "0x" + "cc".repeat(32),
+    totalRecords: 120,
+    contributorCount: 14,
+    piiFields: 0 as const,
+  };
+  const journalDigest = `0x${nodeCrypto.createHash("sha256").update(JSON.stringify(journal), "utf8").digest("hex")}`;
+  const claim = computeRisc0ReceiptClaim({ imageId: pinnedImageId, journalDigest });
+
+  // Construct a mathematically valid BLS12-381 Groth16 instance for public inputs [c0, c1]:
+  // Choose trapdoor scalars alpha=3, beta=5, gamma=7, delta=11, ic0=13, ic1=17, ic2=19, a=23, b=29
+  // Then e(a*G1, b*G2) == e(alpha*G1, beta*G2) * e(vk_x, gamma*G2) * e(c*G1, delta*G2)
+  // => a*b = alpha*beta + (ic0 + c0*ic1 + c1*ic2)*gamma + c*delta (mod r)
+  const r = bls12_381.fields.Fr.ORDER;
+  const modR = (n: bigint) => ((n % r) + r) % r;
+  const invR = (n: bigint) => bls12_381.fields.Fr.inv(modR(n));
+  const c0 = BigInt(claim.splitClaim[0]);
+  const c1 = BigInt(claim.splitClaim[1]);
+  const alphaS = 3n, betaS = 5n, gammaS = 7n, deltaS = 11n, ic0S = 13n, ic1S = 17n, ic2S = 19n, aS = 23n, bS = 29n;
+  const vkXS = modR(ic0S + modR(c0 * ic1S) + modR(c1 * ic2S));
+  const cS = modR(modR(aS * bS - alphaS * betaS - modR(vkXS * gammaS)) * invR(deltaS));
+
+  const g1 = (s: bigint) => {
+    const p = bls12_381.G1.ProjectivePoint.BASE.multiply(s).toAffine();
+    return { x: `0x${p.x.toString(16)}`, y: `0x${p.y.toString(16)}` };
+  };
+  const g2 = (s: bigint) => {
+    const p = bls12_381.G2.ProjectivePoint.BASE.multiply(s).toAffine();
+    return {
+      x: [`0x${p.x.c0.toString(16)}`, `0x${p.x.c1.toString(16)}`] as [string, string],
+      y: [`0x${p.y.c0.toString(16)}`, `0x${p.y.c1.toString(16)}`] as [string, string],
+    };
+  };
+
+  const vk = { alpha: g1(alphaS), beta: g2(betaS), gamma: g2(gammaS), delta: g2(deltaS), ic: [g1(ic0S), g1(ic1S), g1(ic2S)] };
+  const validProof = { a: g1(aS), b: g2(bS), c: g1(cS) };
+  const forgedProof = { a: g1(aS), b: g2(bS), c: g1(modR(cS + 1n)) };
+
+  const callOpZk = async (body: unknown) => {
+    const res = await srv.handleRequest(
+      "POST",
+      "/v1/zk/receipts",
+      { host: "api.fairtradedata.org", "content-type": "application/json", "x-ftdp-api-key": "admin-key-lightnode" },
+      JSON.stringify(body),
+      "127.0.0.1"
+    );
+    return { status: res.status, json: () => JSON.parse(res.body) };
+  };
+
+  // Forged Groth16 proof MUST be rejected by BLS12-381 pairing check
+  const forgedRes = await callOpZk({
+    unionId: "du_ai_training_verified",
+    epochId: 7,
+    imageId: pinnedImageId,
+    journal,
+    groth16Proof: forgedProof,
+    verifyingKey: vk,
+  });
+  assert.equal(forgedRes.status, 400);
+  assert.equal(forgedRes.json().code, "invalid_groth16_proof");
+
+  // Valid Groth16 proof MUST pass BLS12-381 pairing check and upgrade witness bundle to risc0-groth16-verified
+  const validZkRes = await callOpZk({
+    unionId: "du_ai_training_verified",
+    epochId: 7,
+    imageId: pinnedImageId,
+    journal,
+    groth16Proof: validProof,
+    verifyingKey: vk,
+  });
+  assert.equal(validZkRes.status, 201);
+  assert.equal(validZkRes.json().receipt.groth16Verified, true);
+  assert.equal(validZkRes.json().receipt.claimDigest, claim.claimDigest);
+
+  const zkInspect = await callApi("GET", "/v1/zk/receipts/du_ai_training_verified");
+  assert.equal(zkInspect.status, 200);
+  assert.equal(zkInspect.json().zkClaim.proofMode, "risc0-groth16-verified");
+  assert.equal(zkInspect.json().zkClaim.groth16Verified, true);
+
+  const upgradedNet = (await callApi("GET", "/v1/passport/network")).json();
+  assert.equal(upgradedNet.groth16VerifiedUnions, 1);
 });

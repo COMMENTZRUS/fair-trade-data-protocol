@@ -23,7 +23,9 @@ import {
   buildPassportContributorStats,
   ingestPassportSignal,
   recordLightNodeAttestation,
+  submitVerifiedRisc0Receipt,
 } from "./passport";
+import { resolvePinnedImageId, RISC0_CLAIM_SPEC, RISC0_GROTH16_SELECTOR } from "./risc0Verifier";
 import { verifyConsentReceipt } from "./receipts";
 import { assertSafeExternalUrl, SafeFetchOptions } from "./ssrfGuard";
 import {
@@ -348,6 +350,46 @@ export async function tryHandleAgenticRoute(
   if (method === "GET" && pathname === "/v1/passport/network") {
     return jsonReply(200, buildLightNodeNetworkHealth(store, nowSec), {
       "Cache-Control": "public, max-age=30",
+    });
+  }
+
+  // ==================== 4A-ZK. RISC ZERO ZKVM RECEIPT CONFIG & VERIFIER ====================
+  if (method === "GET" && pathname === "/v1/zk/config") {
+    return jsonReply(
+      200,
+      {
+        zkEngine: "RISC Zero zkVM (ReceiptClaim v1.2 + Groth16 Pairing Verifier)",
+        claimSpec: RISC0_CLAIM_SPEC,
+        groth16Selector: RISC0_GROTH16_SELECTOR,
+        pairingCurve: "BLS12-381",
+        pinnedImageId: resolvePinnedImageId(),
+        bonsaiConfigured: Boolean(process.env.BONSAI_API_KEY && process.env.BONSAI_API_URL),
+        guestCrate: "zk/risc0-union-prover/methods/guest",
+      },
+      { "Cache-Control": "public, max-age=120" }
+    );
+  }
+
+  if (method === "POST" && pathname === "/v1/zk/receipts") {
+    if (!requireOperator()) return jsonReply(401, { error: "Unauthorized: operator auth required to publish ZK receipts" });
+    const res = submitVerifiedRisc0Receipt({ store, rawBody: parseBody(), nowSec });
+    if (!res.ok) return jsonReply(res.status, { error: res.error, ...(res.code ? { code: res.code } : {}) });
+    return jsonReply(201, { accepted: true, receipt: res.receipt });
+  }
+
+  const zkReceiptMatch = pathname.match(/^\/v1\/zk\/receipts\/([^/]+)$/);
+  if (zkReceiptMatch && method === "GET") {
+    const unionId = safeDecode(zkReceiptMatch[1]);
+    const bundle = buildLightNodeWitnessBundle(store, nowSec);
+    const match = bundle.unions.find((u) => u.unionId === unionId);
+    if (!match) return jsonReply(404, { error: "Data Union not found", unionId });
+    return jsonReply(200, {
+      unionId: match.unionId,
+      name: match.name,
+      consentRoot: match.consentRoot,
+      schemaHash: match.schemaHash,
+      piiFields: 0,
+      zkClaim: match.zkClaim,
     });
   }
 

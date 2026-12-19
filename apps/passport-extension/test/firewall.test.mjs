@@ -9,7 +9,11 @@ import {
   detectPayoutRail,
   evaluateUrlFirewall,
 } from "../src/firewall.js";
-import { computeWitnessBundleDigest, verifyWitnessBundle } from "../src/lightNode.js";
+import {
+  computeRisc0ReceiptClaimWebCrypto,
+  computeWitnessBundleDigest,
+  verifyWitnessBundle,
+} from "../src/lightNode.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extRoot = path.resolve(__dirname, "..");
@@ -106,7 +110,11 @@ test("Coarse topic classifier strips query strings/PII and emits ONLY zero-PII t
   assert.equal(classifyCoarseTopic("techcrunch.com", "/ai-agents-mcp", "Open Source LLM Agents"), "artificial-intelligence");
 });
 
-test("Browser Light Verification Node independently verifies zero-PII witness bundles and detects tampering", async () => {
+test("Browser Light Verification Node independently verifies RISC Zero ReceiptClaims, zero-PII witness bundles, and detects tampering", async () => {
+  const pinnedImageId = "0x" + "12".repeat(32);
+  const journalDigest = "0x" + "34".repeat(32);
+  const claim = await computeRisc0ReceiptClaimWebCrypto(pinnedImageId, journalDigest);
+
   const sampleUnions = [
     {
       unionId: "du_ai_training_verified",
@@ -117,22 +125,48 @@ test("Browser Light Verification Node independently verifies zero-PII witness bu
       signalCount: 42,
       consentRoot: "0x" + "bb".repeat(32),
       latestReceiptId: "rcpt_123",
-      latestJournalDigest: "0x" + "cc".repeat(32),
+      latestJournalDigest: journalDigest,
+      zkClaim: {
+        spec: "risc0.ReceiptClaim/v1.2",
+        imageId: pinnedImageId,
+        journalDigest,
+        outputDigest: claim.outputDigest,
+        claimDigest: claim.claimDigest,
+        proofMode: "risc0-groth16-verified",
+        groth16Verified: true,
+      },
     },
   ];
   const digest = await computeWitnessBundleDigest(sampleUnions);
   const valid = await verifyWitnessBundle({
     bundleVersion: "FTDP_LIGHT_WITNESS_V1",
+    pinnedImageId,
     unions: sampleUnions,
     networkDigest: digest,
   });
   assert.equal(valid.valid, true);
   assert.equal(valid.unionsVerified, 1);
+  assert.equal(valid.risc0ClaimsVerified, true);
+  assert.equal(valid.groth16VerifiedCount, 1);
   assert.equal(valid.verifiedNetworkDigest, digest);
+
+  // Tampered RISC Zero claimDigest must fail closed
+  const badClaimUnions = [
+    { ...sampleUnions[0], zkClaim: { ...sampleUnions[0].zkClaim, claimDigest: "0x" + "ee".repeat(32) } },
+  ];
+  const badClaim = await verifyWitnessBundle({
+    bundleVersion: "FTDP_LIGHT_WITNESS_V1",
+    pinnedImageId,
+    unions: badClaimUnions,
+    networkDigest: await computeWitnessBundleDigest(badClaimUnions),
+  });
+  assert.equal(badClaim.valid, false);
+  assert.match(badClaim.reason, /ReceiptClaim digest mismatch/i);
 
   // Tampered digest must fail closed
   const tampered = await verifyWitnessBundle({
     bundleVersion: "FTDP_LIGHT_WITNESS_V1",
+    pinnedImageId,
     unions: sampleUnions,
     networkDigest: "0x" + "ff".repeat(32),
   });
@@ -142,6 +176,7 @@ test("Browser Light Verification Node independently verifies zero-PII witness bu
   // Non-zero piiFields must fail closed
   const leaky = await verifyWitnessBundle({
     bundleVersion: "FTDP_LIGHT_WITNESS_V1",
+    pinnedImageId,
     unions: [{ ...sampleUnions[0], piiFields: 1 }],
     networkDigest: digest,
   });

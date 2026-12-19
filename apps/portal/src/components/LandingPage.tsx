@@ -1273,7 +1273,7 @@ export function LandingPage({
             {/* Left: Plain-English Copy + Install Steps + CTA */}
             <div>
               <span className="v2-eyebrow gold" style={{ marginBottom: 10 }}>
-                Browser Light Verification Node · Chrome · Brave · Edge · Firefox
+                RISC Zero Light Verification Node · Chrome · Brave · Edge · Firefox
               </span>
               <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 10 }}>
                 Verify Data Unions &amp; Earn USDC — Right From Your Browser
@@ -1288,10 +1288,11 @@ export function LandingPage({
               >
                 You don&apos;t have to own a website to help secure and earn from Fair Trade Data
                 Unions. Install the open-source <strong style={{ color: "#ffffff" }}>Fair Trade Data Passport</strong>{" "}
-                extension: run an ultra-lightweight <strong style={{ color: "#fde68a" }}>Browser Light
-                Verification Node</strong> that audits Consent Merkle Roots &amp; zero-PII proofs every
-                10 minutes for bonus share units — and optionally share coarse open-web topics for a
-                direct share of <strong style={{ color: "#fde68a" }}>real USDC</strong> (96.5% contributor pool).
+                extension: run an ultra-lightweight <strong style={{ color: "#fde68a" }}>RISC Zero Light
+                Verification Node</strong> that audits zkVM ReceiptClaims, Consent Merkle Roots &amp;
+                zero-PII proofs every 10 minutes for bonus share units — and optionally share coarse
+                open-web topics for a direct share of <strong style={{ color: "#fde68a" }}>real USDC</strong>{" "}
+                (96.5% contributor pool).
               </p>
 
               {/* Live Community Light Node Network Bar */}
@@ -1345,16 +1346,16 @@ export function LandingPage({
                 <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
                   <span style={{ color: "#fbbf24", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
                   <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
-                    <strong style={{ color: "#ffffff" }}>Light Verification Node (Zero Battery Drain):</strong>{" "}
-                    Every 10 minutes, independently verifies Data Union Consent Merkle Roots, schema
-                    hashes, and <code>piiFields === 0</code> via WebCrypto SHA-256 — earning{" "}
-                    <strong>+25 bonus share units</strong> per verified attestation even while idle.
+                    <strong style={{ color: "#ffffff" }}>RISC Zero Light Verification Node:</strong>{" "}
+                    Every 10 minutes, independently verifies RISC Zero <code>ReceiptClaim</code> digests,
+                    Consent Merkle Roots, and <code>piiFields === 0</code> via WebCrypto SHA-256 — earning{" "}
+                    <strong>+25 bonus share units</strong> per verified attestation with zero battery drain.
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
                   <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
                   <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
-                    <strong style={{ color: "#ffffff" }}>Built-In Local Privacy Firewall:</strong>{" "}
+                    <strong style={{ color: "#ffffff" }}>Built-In Local Privacy Shield:</strong>{" "}
                     Automatically ignores banking, healthcare, email, login pages, .gov sites, crypto
                     exchanges, private networks, and Incognito windows — plus any custom domain you block.
                   </div>
@@ -1426,7 +1427,7 @@ export function LandingPage({
                   />
                   <div>
                     <div style={{ fontWeight: 800, color: "#ffffff", fontSize: "0.94rem" }}>Fair Trade Data Passport</div>
-                    <div style={{ fontSize: "0.72rem", color: "#68c7bd" }}>Zero-PII Firewall &amp; Light Node · 96.5% USDC</div>
+                    <div style={{ fontSize: "0.72rem", color: "#68c7bd" }}>Zero-PII Privacy Shield &amp; RISC Zero Node</div>
                   </div>
                 </div>
                 <span
@@ -1457,14 +1458,14 @@ export function LandingPage({
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 3 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.78rem", fontWeight: 700, color: "#fffbeb" }}>
                     <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#f6b94c", display: "inline-block" }} />
-                    Light Verification Node
+                    RISC Zero Light Node
                   </div>
                   <span style={{ fontSize: "0.66rem", fontWeight: 800, color: "#fde68a", background: "rgba(246,185,76,0.18)", padding: "2px 7px", borderRadius: 999 }}>
                     +25 Shares / 10m
                   </span>
                 </div>
                 <div style={{ fontSize: "0.72rem", color: "#d6e6f0", lineHeight: 1.4 }}>
-                  Witnessing {lightNodeNet ? lightNodeNet.totalVerifiedUnions : 10} Data Unions (Merkle roots &amp; <code>piiFields=0</code>).
+                  Verifying RISC Zero ReceiptClaims across {lightNodeNet ? lightNodeNet.totalVerifiedUnions : 10} Data Unions (<code>piiFields=0</code>).
                 </div>
               </div>
 
@@ -1480,7 +1481,7 @@ export function LandingPage({
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: "0.8rem", fontWeight: 700, color: "#eef6fb", marginBottom: 3 }}>
                   <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#34d399", display: "inline-block" }} />
-                  Active · Local Privacy Firewall Running
+                  Active · Local Privacy Shield Running
                 </div>
                 <div style={{ fontSize: "0.74rem", color: "#9ec0d4", lineHeight: 1.45 }}>
                   Current tab maps to coarse topic <code style={{ color: "#fde68a" }}>&quot;clean-energy&quot;</code> (URL query stripped) · 0 bytes PII.
@@ -1510,7 +1511,7 @@ export function LandingPage({
               {/* Mock Live Firewall Log */}
               <div style={{ background: "#0f293a", borderRadius: 11, padding: "10px 11px", display: "grid", gap: 6 }}>
                 <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "#dbeeff", marginBottom: 2 }}>
-                  Local Firewall Transparency Log (Example)
+                  Privacy Shield &amp; RISC Zero Node Log (Example)
                 </div>
                 <div
                   style={{

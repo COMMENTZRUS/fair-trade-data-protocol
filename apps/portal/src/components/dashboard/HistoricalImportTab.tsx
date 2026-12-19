@@ -970,7 +970,7 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
         >
           <div>
             <span className="v2-eyebrow gold" style={{ marginBottom: 6 }}>
-              Browser Light Verification Node · Chrome · Brave · Edge · Firefox (MV3 v1.1.0)
+              RISC Zero Light Verification Node · Chrome · Brave · Edge · Firefox (MV3 v1.2.0)
             </span>
             <h2
               style={{
@@ -980,13 +980,13 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
                 margin: "0 0 4px",
               }}
             >
-              Fair Trade Data Passport — Light Node &amp; Open-Web Browsing (Zero PII)
+              Fair Trade Data Passport — RISC Zero Light Node &amp; Privacy Shield
             </h2>
             <p style={{ color: "rgba(225, 240, 248, 0.82)", fontSize: "0.86rem", margin: 0, maxWidth: 740 }}>
               Users can install our open-source <strong>Fair Trade Data Passport</strong> extension to run an
-              ultra-lightweight <strong>Browser Light Verification Node</strong> (verifying Data Union Merkle
-              roots &amp; zero-PII proofs every 10 minutes for <strong>+25 bonus shares</strong>) and optionally
-              contribute coarse open-web topics for direct USDC payouts.
+              ultra-lightweight <strong>RISC Zero Light Verification Node</strong> (verifying RISC Zero{" "}
+              <code>ReceiptClaim</code> digests, Consent Merkle Roots &amp; zero-PII proofs every 10 minutes
+              for <strong>+25 bonus shares</strong>) and optionally share coarse open-web topics for direct USDC payouts.
             </p>
           </div>
         </div>

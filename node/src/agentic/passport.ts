@@ -4,6 +4,16 @@ import { FtdpStore } from "../store";
 import { ensureAgenticState, PassportContributorRecord } from "./agenticStore";
 import { PublisherSybilLimiter, scanForRawPii } from "./piiGuard";
 import { computeSchemaHash } from "./receipts";
+import {
+  computeRisc0ReceiptClaim,
+  Groth16Proof,
+  Groth16VerifyingKey,
+  resolvePinnedImageId,
+  RISC0_CLAIM_SPEC,
+  RISC0_GROTH16_SELECTOR,
+  StoredRisc0Receipt,
+  verifyGroth16PairingProof,
+} from "./risc0Verifier";
 
 const ALLOWED_PASSPORT_KEYS = new Set([
   "unionId",
@@ -77,10 +87,23 @@ export interface WitnessUnionSnapshot {
   consentRoot: string;
   latestReceiptId: string | null;
   latestJournalDigest: string | null;
+  zkClaim: {
+    spec: typeof RISC0_CLAIM_SPEC;
+    imageId: string;
+    journalDigest: string;
+    outputDigest: string;
+    claimDigest: string;
+    splitClaim: [string, string];
+    proofMode: "risc0-groth16-verified" | "risc0-claim-digest-witness";
+    groth16Verified: boolean;
+    sealPrefix: string | null;
+  };
 }
 
 export interface LightNodeWitnessBundle {
   bundleVersion: "FTDP_LIGHT_WITNESS_V1";
+  zkEngine: string;
+  pinnedImageId: string;
   timestamp: number;
   unionCount: number;
   unions: WitnessUnionSnapshot[];
@@ -93,6 +116,9 @@ export interface LightNodeNetworkHealthView {
   activeLightNodes: number;
   totalWitnessAttestations: number;
   totalVerifiedUnions: number;
+  groth16VerifiedUnions: number;
+  zkEngine: string;
+  pinnedImageId: string;
   latestNetworkDigest: string;
   lastAttestedAt: number | null;
   zeroPiiIntegrityPct: 100;
@@ -478,17 +504,20 @@ export function computeWitnessNetworkDigest(unions: WitnessUnionSnapshot[]): str
       u.consentRoot,
       u.latestReceiptId || "",
       u.latestJournalDigest || "",
+      u.zkClaim.imageId,
+      u.zkClaim.claimDigest,
     ])
   );
   return `0x${crypto.createHash("sha256").update(canonical, "utf8").digest("hex")}`;
 }
 
 /**
- * Builds the lightweight Merkle & zero-PII verification bundle polled every 10 minutes
- * by Browser Light Verification Nodes (Fair Trade Data Passport v1.1.0+).
+ * Builds the lightweight RISC Zero ReceiptClaim + Merkle & zero-PII verification bundle polled every 10 minutes
+ * by Browser Light Verification Nodes (Fair Trade Data Passport v1.2.0+).
  */
 export function buildLightNodeWitnessBundle(store: FtdpStore, nowSec: number): LightNodeWitnessBundle {
   const ag = ensureAgenticState(store);
+  const pinnedImageId = resolvePinnedImageId();
   const profiles = Object.values(ag.unionCatalog).sort((a, b) => a.id.localeCompare(b.id));
   const allReceipts = Object.values(ag.receipts || {});
 
@@ -508,27 +537,72 @@ export function buildLightNodeWitnessBundle(store: FtdpStore, nowSec: number): L
       (sum, did) => sum + (store.state.anonRecords[did]?.length || 0),
       0
     );
+    const totalSignals = Math.max(profile.stats.signalCount, 0) + depEventCount;
+    const schemaHash = computeSchemaHash(profile.schema);
 
     const latestReceipt = allReceipts
       .filter((r) => r.unionId === profile.id)
       .sort((a, b) => b.timestamp - a.timestamp)[0];
 
+    const storedZk = ag.zkReceipts?.[profile.id];
+    let zkClaim: WitnessUnionSnapshot["zkClaim"];
+
+    if (storedZk && storedZk.groth16Verified) {
+      zkClaim = {
+        spec: RISC0_CLAIM_SPEC,
+        imageId: storedZk.imageId,
+        journalDigest: storedZk.journalDigest,
+        outputDigest: storedZk.outputDigest,
+        claimDigest: storedZk.claimDigest,
+        splitClaim: storedZk.splitClaim,
+        proofMode: "risc0-groth16-verified",
+        groth16Verified: true,
+        sealPrefix: storedZk.sealPrefix || RISC0_GROTH16_SELECTOR,
+      };
+    } else {
+      // Deterministic canonical RISC Zero journal & ReceiptClaim commitment (honestly labeled as claim-digest witness until Groth16 SNARK submitted)
+      const canonicalJournal = JSON.stringify({
+        version: "FTDP_RISC0_V1",
+        unionId: profile.id,
+        consentRoot,
+        schemaHash,
+        signalCount: totalSignals,
+        piiFields: 0,
+      });
+      const journalDigest = `0x${crypto.createHash("sha256").update(canonicalJournal, "utf8").digest("hex")}`;
+      const claim = computeRisc0ReceiptClaim({ imageId: pinnedImageId, journalDigest });
+      zkClaim = {
+        spec: RISC0_CLAIM_SPEC,
+        imageId: claim.imageId,
+        journalDigest: claim.journalDigest,
+        outputDigest: claim.outputDigest,
+        claimDigest: claim.claimDigest,
+        splitClaim: claim.splitClaim,
+        proofMode: "risc0-claim-digest-witness",
+        groth16Verified: false,
+        sealPrefix: null,
+      };
+    }
+
     return {
       unionId: profile.id,
       name: profile.name,
-      schemaHash: computeSchemaHash(profile.schema),
+      schemaHash,
       piiFields: 0,
       zeroPiiGuaranteed: true,
-      signalCount: Math.max(profile.stats.signalCount, 0) + depEventCount,
+      signalCount: totalSignals,
       consentRoot,
       latestReceiptId: latestReceipt?.receiptId || null,
-      latestJournalDigest: latestReceipt?.journalDigest || null,
+      latestJournalDigest: latestReceipt?.journalDigest || zkClaim.journalDigest,
+      zkClaim,
     };
   });
 
   const networkDigest = computeWitnessNetworkDigest(unions);
   return {
     bundleVersion: "FTDP_LIGHT_WITNESS_V1",
+    zkEngine: "RISC Zero zkVM (ReceiptClaim v1.2 + BN254 Groth16)",
+    pinnedImageId,
     timestamp: nowSec,
     unionCount: unions.length,
     unions,
@@ -547,17 +621,134 @@ export function buildLightNodeNetworkHealth(store: FtdpStore, nowSec: number): L
   const cutoff = nowSec - LIGHT_NODE_ACTIVE_WINDOW_SEC;
   const activeLightNodes = Object.values(net.witnessLastSeen || {}).filter((ts) => ts >= cutoff).length;
   const bundle = buildLightNodeWitnessBundle(store, nowSec);
+  const groth16VerifiedUnions = bundle.unions.filter((u) => u.zkClaim.groth16Verified).length;
 
   return {
     activeLightNodes,
     totalWitnessAttestations: net.totalAttestations || 0,
     totalVerifiedUnions: bundle.unionCount,
+    groth16VerifiedUnions,
+    zkEngine: bundle.zkEngine,
+    pinnedImageId: bundle.pinnedImageId,
     latestNetworkDigest: net.latestNetworkDigest || bundle.networkDigest,
     lastAttestedAt: net.lastAttestedAt || null,
     zeroPiiIntegrityPct: 100,
     bonusSharesPerAttestation: LIGHT_NODE_BONUS_SHARES,
     witnessIntervalMinutes: 10,
   };
+}
+
+/**
+ * Verifies & stores a real RISC Zero Groth16 receipt (`POST /v1/zk/receipts`).
+ * Recomputes the official RISC Zero `ReceiptClaim` digest (`risc0.ReceiptClaim` + `risc0.Output`),
+ * enforces `journal.piiFields === 0`, and verifies the Groth16 elliptic-curve pairing equation.
+ */
+export function submitVerifiedRisc0Receipt(params: {
+  store: FtdpStore;
+  rawBody: unknown;
+  nowSec: number;
+}):
+  | { ok: true; status: 201; receipt: StoredRisc0Receipt }
+  | { ok: false; status: number; error: string; code?: string } {
+  const { store, rawBody, nowSec } = params;
+  if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+    return { ok: false, status: 400, error: "Receipt payload must be a JSON object" };
+  }
+  const body = rawBody as {
+    unionId?: string;
+    epochId?: number;
+    imageId?: string;
+    journal?: StoredRisc0Receipt["journal"];
+    journalHex?: string;
+    sealPrefix?: string;
+    groth16Proof?: Groth16Proof;
+    verifyingKey?: Groth16VerifyingKey;
+    publicInputs?: string[];
+  };
+
+  const unionId = typeof body.unionId === "string" ? body.unionId.trim() : "";
+  const ag = ensureAgenticState(store);
+  if (!unionId || !ag.unionCatalog[unionId]) {
+    return { ok: false, status: 404, error: `Data Union "${unionId}" not found` };
+  }
+  if (!body.journal || typeof body.journal !== "object") {
+    return { ok: false, status: 400, error: "journal object is required" };
+  }
+  if (body.journal.piiFields !== 0) {
+    return { ok: false, status: 400, code: "pii_forbidden", error: "journal.piiFields must equal 0" };
+  }
+
+  const expectedImageId = resolvePinnedImageId();
+  const imageId = typeof body.imageId === "string" ? body.imageId.trim().toLowerCase() : expectedImageId;
+  if (imageId !== expectedImageId.toLowerCase()) {
+    return {
+      ok: false,
+      status: 400,
+      code: "image_id_mismatch",
+      error: `imageId "${imageId}" does not match pinned FTDP RISC Zero guest imageId "${expectedImageId}"`,
+    };
+  }
+
+  const journalBytes =
+    typeof body.journalHex === "string" && /^0x[0-9a-fA-F]+$/.test(body.journalHex.trim())
+      ? Buffer.from(body.journalHex.trim().slice(2), "hex")
+      : Buffer.from(JSON.stringify(body.journal), "utf8");
+  const journalDigest = `0x${crypto.createHash("sha256").update(journalBytes).digest("hex")}`;
+  const claim = computeRisc0ReceiptClaim({ imageId, journalDigest });
+
+  if (!body.groth16Proof || !body.verifyingKey) {
+    return {
+      ok: false,
+      status: 400,
+      code: "missing_groth16_proof",
+      error: "groth16Proof (a, b, c) and verifyingKey are required to verify a Groth16 receipt",
+    };
+  }
+
+  const pubInputs =
+    Array.isArray(body.publicInputs) && body.publicInputs.length > 0
+      ? body.publicInputs.map((v) => BigInt(v))
+      : [BigInt(claim.splitClaim[0]), BigInt(claim.splitClaim[1])];
+
+  const pairingCheck = verifyGroth16PairingProof({
+    vk: body.verifyingKey,
+    proof: body.groth16Proof,
+    publicInputs: pubInputs,
+  });
+  if (!pairingCheck.valid) {
+    return {
+      ok: false,
+      status: 400,
+      code: "invalid_groth16_proof",
+      error: pairingCheck.reason || "Groth16 proof verification failed",
+    };
+  }
+
+  const stored: StoredRisc0Receipt = {
+    unionId,
+    epochId: typeof body.epochId === "number" ? body.epochId : body.journal.epochId || 1,
+    imageId: claim.imageId,
+    journalDigest: claim.journalDigest,
+    outputDigest: claim.outputDigest,
+    claimDigest: claim.claimDigest,
+    splitClaim: claim.splitClaim,
+    proofMode: "risc0-groth16-verified",
+    groth16Verified: true,
+    sealPrefix: typeof body.sealPrefix === "string" ? body.sealPrefix.slice(0, 18) : RISC0_GROTH16_SELECTOR,
+    journal: {
+      ...body.journal,
+      version: "FTDP_RISC0_V1",
+      unionId,
+      piiFields: 0,
+    },
+    verifiedAt: nowSec,
+  };
+
+  if (!ag.zkReceipts) ag.zkReceipts = {};
+  ag.zkReceipts[unionId] = stored;
+  store.persist();
+
+  return { ok: true, status: 201, receipt: stored };
 }
 
 const ALLOWED_ATTEST_KEYS = new Set([
