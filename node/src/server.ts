@@ -517,7 +517,12 @@ export function createFtdpServer(options: FtdpServerOptions) {
       return reply(429, { error: "Rate limit exceeded" });
     }
 
-    const apiKeyConfigured = Boolean(options.apiKey);
+    const isProductionRuntime =
+      process.env.NODE_ENV === "production" ||
+      Boolean(process.env.RAILWAY_ENVIRONMENT) ||
+      process.env.FTDP_REQUIRE_AUTH === "true";
+    const explicitApiKeyConfigured = Boolean(options.apiKey);
+    const apiKeyConfigured = explicitApiKeyConfigured || isProductionRuntime;
     const providedApiKey = typeof headers["x-ftdp-api-key"] === "string" ? headers["x-ftdp-api-key"] : "";
     const hasValidApiKey = Boolean(options.apiKey && providedApiKey && timingSafeStringEqual(providedApiKey, options.apiKey));
     const requireKey = () => !apiKeyConfigured || hasValidApiKey;
@@ -2049,9 +2054,23 @@ export function createFtdpServer(options: FtdpServerOptions) {
         const raw = parseBody() as { meta?: { deploymentId?: string } };
         const depId = typeof raw?.meta?.deploymentId === "string" ? raw.meta.deploymentId : "";
         const dep = depId ? store.state.deployments[depId] : undefined;
-        // Allow authenticated deployment owner Bearer JWT even if FTDP_API_KEY is set
+        const origin = typeof headers.origin === "string" ? headers.origin : undefined;
+        const depDomains = depId ? store.state.domains?.[depId] || [] : [];
+        const hasVerifiedDomainMatch = Boolean(
+          dep &&
+            origin &&
+            depDomains.some((d) => d.verified) &&
+            isOriginAllowedForDeployment(origin, depDomains)
+        );
+        // Allow authenticated deployment owner Bearer JWT or verified publisher browser snippet even if FTDP_API_KEY is set.
+        // When FTDP_API_KEY is unset on Railway, public browser snippets for registered deployments rely on verified-domain Origin lock inside ingestValidatedRecord.
         const ownerAllowed = Boolean(dep && session && canManageDeployment(dep, session, hasValidApiKey, true).allowed);
-        if (!requireKey() && !ownerAllowed) return reply(401, { error: "Unauthorized" });
+        const browserSnippetAllowed = Boolean(
+          dep && (hasVerifiedDomainMatch || (!explicitApiKeyConfigured && isOriginAllowedForDeployment(origin, depDomains)))
+        );
+        if (!hasValidApiKey && !ownerAllowed && !browserSnippetAllowed && apiKeyConfigured) {
+          return reply(401, { error: "Unauthorized" });
+        }
         return await ingestValidatedRecord(depId, raw);
       }
 
@@ -2080,10 +2099,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
           sinceTimestamp?: number;
           granteeAddress?: string;
         };
-        if (!body.deploymentId) return reply(400, { error: "deploymentId is required" });
 
         // Authenticate buyer strictly via EIP-191 signature, valid API key, or deployment owner session
-        const dep = store.state.deployments[body.deploymentId];
+        const dep = typeof body.deploymentId === "string" ? store.state.deployments[body.deploymentId] : undefined;
         const sig = typeof headers["x-ftdp-signature"] === "string" ? headers["x-ftdp-signature"] : undefined;
         const msg = typeof headers["x-ftdp-message"] === "string" ? headers["x-ftdp-message"] : undefined;
         let recoveredBuyer: string | null = null;
@@ -2099,6 +2117,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
             error: "Valid buyer EIP-191 signature (x-ftdp-signature + x-ftdp-message), owner session, or API key is required",
           });
         }
+        if (!body.deploymentId) return reply(400, { error: "deploymentId is required" });
         if (recoveredBuyer && body.granteeAddress && recoveredBuyer.toLowerCase() !== body.granteeAddress.toLowerCase()) {
           return reply(403, { error: "granteeAddress does not match EIP-191 signer" });
         }

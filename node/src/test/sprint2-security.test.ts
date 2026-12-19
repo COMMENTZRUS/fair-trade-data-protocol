@@ -358,4 +358,29 @@ test("Sprint 2 P0 Security: operator privilege separation, tenant key/ceiling is
   assert.equal(isPrivateOrReservedIp("2001:db8::1"), true);
   assert.equal(isPrivateOrReservedIp("2606:4700:4700::1111"), false);
   await assert.rejects(() => assertSafeExternalUrl("https://[64:ff9b::127.0.0.1]/hook"), /private|reserved/);
+
+  // 12. Production fail-closed auth: even when FTDP_API_KEY is unset on Railway/production, operator routes MUST reject unauthenticated callers
+  const prevReqAuth = process.env.FTDP_REQUIRE_AUTH;
+  process.env.FTDP_REQUIRE_AUTH = "true";
+  try {
+    const prodSrv = createFtdpServer({
+      store: new FtdpStore(),
+      jwtSecret,
+    });
+    const prodCall = async (method: string, route: string, body?: unknown) =>
+      prodSrv.handleRequest(
+        method,
+        route,
+        { host: "ftdp.local", "content-type": "application/json" },
+        body ? JSON.stringify(body) : "",
+        "203.0.113.55"
+      );
+    assert.equal((await prodCall("POST", "/v1/agents/kill-switch", { active: true })).status, 401);
+    assert.equal((await prodCall("POST", "/v1/webhooks", { url: "https://example.com/hook", events: ["rfd.cleared"] })).status, 401);
+    assert.equal((await prodCall("POST", "/v1/agents/keys", { label: "anon" })).status, 401);
+    assert.equal((await prodCall("POST", "/v1/query/anon", {})).status, 401);
+  } finally {
+    if (prevReqAuth === undefined) delete process.env.FTDP_REQUIRE_AUTH;
+    else process.env.FTDP_REQUIRE_AUTH = prevReqAuth;
+  }
 });
