@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Fair Trade Data Passport",
   "short_name": "FTDP Passport",
-  "version": "1.0.0",
-  "description": "Opt-in zero-PII browser firewall: turn coarse open-web topics into direct USDC Data Union payouts while auto-blocking sensitive domains.",
+  "version": "1.1.0",
+  "description": "Opt-in zero-PII browser firewall & Light Verification Node: verify Data Union Merkle roots, contribute coarse topics, and earn direct USDC payouts.",
   "permissions": [
     "storage",
     "tabs",

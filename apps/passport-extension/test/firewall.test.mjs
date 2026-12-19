@@ -9,6 +9,7 @@ import {
   detectPayoutRail,
   evaluateUrlFirewall,
 } from "../src/firewall.js";
+import { computeWitnessBundleDigest, verifyWitnessBundle } from "../src/lightNode.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extRoot = path.resolve(__dirname, "..");
@@ -103,4 +104,47 @@ test("Coarse topic classifier strips query strings/PII and emits ONLY zero-PII t
   assert.equal(energy.payload.dwellBucket, "120s+");
 
   assert.equal(classifyCoarseTopic("techcrunch.com", "/ai-agents-mcp", "Open Source LLM Agents"), "artificial-intelligence");
+});
+
+test("Browser Light Verification Node independently verifies zero-PII witness bundles and detects tampering", async () => {
+  const sampleUnions = [
+    {
+      unionId: "du_ai_training_verified",
+      name: "Verified AI Training & RAG Data Union",
+      schemaHash: "0x" + "aa".repeat(32),
+      piiFields: 0,
+      zeroPiiGuaranteed: true,
+      signalCount: 42,
+      consentRoot: "0x" + "bb".repeat(32),
+      latestReceiptId: "rcpt_123",
+      latestJournalDigest: "0x" + "cc".repeat(32),
+    },
+  ];
+  const digest = await computeWitnessBundleDigest(sampleUnions);
+  const valid = await verifyWitnessBundle({
+    bundleVersion: "FTDP_LIGHT_WITNESS_V1",
+    unions: sampleUnions,
+    networkDigest: digest,
+  });
+  assert.equal(valid.valid, true);
+  assert.equal(valid.unionsVerified, 1);
+  assert.equal(valid.verifiedNetworkDigest, digest);
+
+  // Tampered digest must fail closed
+  const tampered = await verifyWitnessBundle({
+    bundleVersion: "FTDP_LIGHT_WITNESS_V1",
+    unions: sampleUnions,
+    networkDigest: "0x" + "ff".repeat(32),
+  });
+  assert.equal(tampered.valid, false);
+  assert.match(tampered.reason, /mismatch/i);
+
+  // Non-zero piiFields must fail closed
+  const leaky = await verifyWitnessBundle({
+    bundleVersion: "FTDP_LIGHT_WITNESS_V1",
+    unions: [{ ...sampleUnions[0], piiFields: 1 }],
+    networkDigest: digest,
+  });
+  assert.equal(leaky.valid, false);
+  assert.match(leaky.reason, /Zero-PII/i);
 });

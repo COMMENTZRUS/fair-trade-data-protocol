@@ -14,10 +14,10 @@
           <img src="icons/icon48.png" alt="FTDP" class="brand-logo" />
           <div>
             <div class="brand-title">Fair Trade Data Passport</div>
-            <div class="brand-sub">Zero-PII Browser Firewall · 96.5% USDC</div>
+            <div class="brand-sub">Zero-PII Firewall &amp; Light Node · 96.5% USDC</div>
           </div>
         </div>
-        <label class="switch" title="Master ON/OFF switch">
+        <label class="switch" title="Master browsing opt-in ON/OFF switch">
           <input type="checkbox" id="masterToggle" />
           <span class="slider"></span>
         </label>
@@ -32,6 +32,30 @@
         </div>
         <div class="status-detail" id="tabInspectText">
           Flip the switch ON to share coarse open-web topics (never URLs, emails, or banking/medical sites) and earn USDC.
+        </div>
+      </section>
+
+      <!-- Browser Light Verification Node (Witness Mode) -->
+      <section class="light-node-card" id="lightNodeCard">
+        <div class="light-node-top">
+          <div>
+            <div class="light-node-title">
+              <span class="status-dot" id="nodeDot"></span>
+              <strong>Light Verification Node</strong>
+              <span class="pill gold-pill">+25 Shares / 10m</span>
+            </div>
+            <div class="light-node-sub" id="lightNodeStatusText">
+              Verify Data Union Merkle roots &amp; zero-PII proofs every 10 min (zero battery drain).
+            </div>
+          </div>
+          <label class="switch switch-sm" title="Enable Browser Light Verification Node">
+            <input type="checkbox" id="lightNodeToggle" />
+            <span class="slider slider-gold"></span>
+          </label>
+        </div>
+        <div class="light-node-footer">
+          <span>Witnesses: <strong id="nodeWitnessCount">0</strong> · Network Nodes: <strong id="networkNodesCount">0</strong></span>
+          <button type="button" id="verifyNowBtn" class="mini-btn">Verify Now</button>
         </div>
       </section>
 
@@ -96,10 +120,10 @@
         <div id="blockedChips" class="chips"></div>
       </section>
 
-      <!-- Live Privacy Firewall Activity Log -->
+      <!-- Live Privacy Firewall & Light Node Log -->
       <section class="panel">
         <div class="panel-title">
-          <span>Local Firewall Log (<span id="blockedCount">0</span> Blocked)</span>
+          <span>Firewall &amp; Light Node Log (<span id="blockedCount">0</span> Blocked)</span>
           <div style="display: flex; gap: 6px">
             <button type="button" id="emitNowBtn" class="mini-btn">Sync Tab</button>
             <button type="button" id="clearLogBtn" class="mini-btn">Clear</button>
@@ -113,7 +137,7 @@
       <footer class="footer">
         <a href="https://fairtradedata.org" target="_blank" rel="noopener">fairtradedata.org</a>
         <span>·</span>
-        <span>Open-Source MIT · piiFields: 0</span>
+        <span>Light Node v1.1.0 · MIT · piiFields: 0</span>
       </footer>
     </div>
 

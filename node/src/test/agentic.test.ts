@@ -1397,3 +1397,109 @@ test("Automated Historical Backfill Connectors (Plausible, GA4 RS256 + OAuth, Sh
   assert.ok(!serializedStore.includes("BEGIN PRIVATE KEY"));
   assert.equal((store.piiVault.piiRecords[depId] || []).length, 0);
 });
+
+test("Browser Light Verification Node witness bundle, cryptographic attestation, anti-Sybil cooldown, and live network health", async () => {
+  const store = new FtdpStore();
+  let mockNowSec = 1797670000;
+  const srv = createFtdpServer({
+    store,
+    apiKey: "admin-key-lightnode",
+    corsOrigin: "https://fairtradedata.org",
+    nowSec: () => mockNowSec,
+    publicApiBaseUrl: "https://api.fairtradedata.org",
+  });
+
+  const userWallet = "3qNSXHbYWiqpG45e4wd9MR8nSp583iSbhrq78vWRh2Mi";
+  const callApi = async (method: string, path: string, body?: unknown) => {
+    const res = await srv.handleRequest(
+      method,
+      path,
+      {
+        host: "api.fairtradedata.org",
+        origin: "chrome-extension://ftdp-light-node",
+        "content-type": "application/json",
+      },
+      body ? JSON.stringify(body) : "",
+      "127.0.0.1"
+    );
+    return { status: res.status, headers: res.headers, json: () => JSON.parse(res.body) };
+  };
+
+  // 1. Fetch live witness bundle & verify zero-PII + Merkle roots
+  const bundleRes = await callApi("GET", "/v1/passport/witness-bundle");
+  assert.equal(bundleRes.status, 200);
+  const bundle = bundleRes.json();
+  assert.equal(bundle.bundleVersion, "FTDP_LIGHT_WITNESS_V1");
+  assert.ok(bundle.unions.length >= 5);
+  assert.ok(bundle.unions.every((u: { piiFields: number; zeroPiiGuaranteed: boolean }) => u.piiFields === 0 && u.zeroPiiGuaranteed === true));
+  assert.match(bundle.networkDigest, /^0x[0-9a-f]{64}$/);
+
+  // 2. Fake / mismatched network digest MUST be rejected (400 digest_mismatch)
+  const badAttest = await callApi("POST", "/v1/passport/attest", {
+    payoutWallet: userWallet,
+    payoutRail: "solana-usdc",
+    verifiedNetworkDigest: "0x" + "00".repeat(32),
+    unionsVerified: bundle.unionCount,
+    zeroPiiVerified: true,
+    schemaIntegrityVerified: true,
+    extensionVersion: "1.1.0",
+  });
+  assert.equal(badAttest.status, 400);
+  assert.equal(badAttest.json().error, "digest_mismatch");
+
+  // 3. Valid attestation succeeds (201) and awards +25 bonus share units
+  const okAttest = await callApi("POST", "/v1/passport/attest", {
+    payoutWallet: userWallet,
+    payoutRail: "solana-usdc",
+    verifiedNetworkDigest: bundle.networkDigest,
+    unionsVerified: bundle.unionCount,
+    zeroPiiVerified: true,
+    schemaIntegrityVerified: true,
+    latencyMs: 42,
+    extensionVersion: "1.1.0",
+  });
+  assert.equal(okAttest.status, 201);
+  assert.equal(okAttest.headers["Access-Control-Allow-Origin"], "chrome-extension://ftdp-light-node");
+  const okJson = okAttest.json();
+  assert.equal(okJson.accepted, true);
+  assert.equal(okJson.bonusShareUnits, 25);
+  assert.equal(okJson.stats.witnessAttestations, 1);
+  assert.equal(okJson.stats.witnessBonusShares, 25);
+  assert.equal(okJson.stats.shareUnits, 25);
+  assert.equal(okJson.networkHealth.activeLightNodes, 1);
+  assert.equal(okJson.networkHealth.totalWitnessAttestations, 1);
+
+  // 4. Immediate replay hits anti-Sybil 9-minute cooldown (429)
+  const replay = await callApi("POST", "/v1/passport/attest", {
+    payoutWallet: userWallet,
+    payoutRail: "solana-usdc",
+    verifiedNetworkDigest: bundle.networkDigest,
+    unionsVerified: bundle.unionCount,
+    zeroPiiVerified: true,
+    schemaIntegrityVerified: true,
+  });
+  assert.equal(replay.status, 429);
+  assert.equal(replay.json().error, "attestation_cooldown");
+
+  // 5. After 10 minutes, next attestation succeeds and increments totals
+  mockNowSec += 600;
+  const secondAttest = await callApi("POST", "/v1/passport/attest", {
+    payoutWallet: userWallet,
+    payoutRail: "solana-usdc",
+    verifiedNetworkDigest: bundle.networkDigest,
+    unionsVerified: bundle.unionCount,
+    zeroPiiVerified: true,
+    schemaIntegrityVerified: true,
+  });
+  assert.equal(secondAttest.status, 201);
+  assert.equal(secondAttest.json().stats.witnessAttestations, 2);
+  assert.equal(secondAttest.json().stats.shareUnits, 50);
+
+  // 6. Public network health endpoint reflects active witness nodes
+  const netRes = await callApi("GET", "/v1/passport/network");
+  assert.equal(netRes.status, 200);
+  const net = netRes.json();
+  assert.equal(net.activeLightNodes, 1);
+  assert.equal(net.totalWitnessAttestations, 2);
+  assert.equal(net.zeroPiiIntegrityPct, 100);
+});

@@ -970,7 +970,7 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
         >
           <div>
             <span className="v2-eyebrow gold" style={{ marginBottom: 6 }}>
-              Opt-In Extension · Chrome · Brave · Edge · Firefox (MV3)
+              Browser Light Verification Node · Chrome · Brave · Edge · Firefox (MV3 v1.1.0)
             </span>
             <h2
               style={{
@@ -980,13 +980,13 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
                 margin: "0 0 4px",
               }}
             >
-              Fair Trade Data Passport — Broader Open-Web Browsing (Zero PII)
+              Fair Trade Data Passport — Light Node &amp; Open-Web Browsing (Zero PII)
             </h2>
             <p style={{ color: "rgba(225, 240, 248, 0.82)", fontSize: "0.86rem", margin: 0, maxWidth: 740 }}>
-              Want to capture cross-web interest trends from sites that haven&apos;t installed FTDP yet?
-              Users can voluntarily install our open-source <strong>Fair Trade Data Passport</strong> extension:
-              it runs the same local PII firewall right in the browser, starts <strong>OFF by default</strong>,
-              and pays contributors a direct share of USDC from the Data Union.
+              Users can install our open-source <strong>Fair Trade Data Passport</strong> extension to run an
+              ultra-lightweight <strong>Browser Light Verification Node</strong> (verifying Data Union Merkle
+              roots &amp; zero-PII proofs every 10 minutes for <strong>+25 bonus shares</strong>) and optionally
+              contribute coarse open-web topics for direct USDC payouts.
             </p>
           </div>
         </div>

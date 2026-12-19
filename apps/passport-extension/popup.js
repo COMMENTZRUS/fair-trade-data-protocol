@@ -1,6 +1,12 @@
 const api = typeof browser !== "undefined" ? browser : chrome;
 
 const masterToggle = document.getElementById("masterToggle");
+const lightNodeToggle = document.getElementById("lightNodeToggle");
+const nodeDot = document.getElementById("nodeDot");
+const lightNodeStatusText = document.getElementById("lightNodeStatusText");
+const nodeWitnessCount = document.getElementById("nodeWitnessCount");
+const networkNodesCount = document.getElementById("networkNodesCount");
+const verifyNowBtn = document.getElementById("verifyNowBtn");
 const statusDot = document.getElementById("statusDot");
 const statusTitle = document.getElementById("statusTitle");
 const tabInspectText = document.getElementById("tabInspectText");
@@ -22,6 +28,7 @@ const clearLogBtn = document.getElementById("clearLogBtn");
 
 let currentSettings = {
   enabled: false,
+  lightNodeEnabled: false,
   payoutWallet: "",
   unionId: "ftdp-panorama-behavioral-ad-union",
   customBlockedDomains: [],
@@ -77,7 +84,7 @@ function renderAuditLog(entries) {
   }
   for (const item of entries.slice(0, 20)) {
     const row = document.createElement("div");
-    row.className = `audit-item ${item.kind === "blocked" ? "blocked" : "sent"}`;
+    row.className = `audit-item ${item.kind === "blocked" ? "blocked" : item.kind === "witness" ? "witness" : "sent"}`;
     const textSpan = document.createElement("span");
     textSpan.textContent = item.summary || "";
     const timeSpan = document.createElement("span");
@@ -89,14 +96,28 @@ function renderAuditLog(entries) {
   }
 }
 
-function renderStats(stats, localCounts) {
+function renderStats(stats, localCounts, networkHealth) {
   const signals = stats?.signalsContributed ?? localCounts?.sent ?? 0;
-  const shares = stats?.shareUnits ?? signals * 100;
+  const witnesses = stats?.witnessAttestations ?? localCounts?.attested ?? 0;
+  const shares = stats?.shareUnits ?? signals * 100 + witnesses * 25;
   const usdc = stats?.estimatedClaimableUsdc ?? 0;
   statSignals.textContent = String(signals);
   statShares.textContent = String(shares);
   statUsdc.textContent = `$${Number(usdc).toFixed(2)}`;
   blockedCount.textContent = String(localCounts?.blocked ?? 0);
+  nodeWitnessCount.textContent = String(witnesses);
+  networkNodesCount.textContent = String(networkHealth?.activeLightNodes ?? 0);
+
+  const isNodeOn = Boolean(currentSettings.lightNodeEnabled);
+  lightNodeToggle.checked = isNodeOn;
+  nodeDot.className = isNodeOn ? "status-dot node" : "status-dot";
+  if (isNodeOn) {
+    const unions = networkHealth?.totalVerifiedUnions ?? 6;
+    lightNodeStatusText.textContent = `Witnessing ${unions} Data Unions every 10m (Merkle roots & piiFields=0 · +25 bonus shares).`;
+  } else {
+    lightNodeStatusText.textContent =
+      "Verify Data Union Merkle roots & zero-PII proofs every 10 min (zero battery drain).";
+  }
 }
 
 async function refreshActiveTabInspect() {
@@ -131,20 +152,24 @@ async function refreshActiveTabInspect() {
 }
 
 async function loadState() {
-  const data = await api.storage.local.get(["settings", "auditLog", "localCounts", "cachedStats"]);
+  const data = await api.storage.local.get([
+    "settings",
+    "auditLog",
+    "localCounts",
+    "cachedStats",
+    "cachedNetworkHealth",
+  ]);
   currentSettings = { ...currentSettings, ...(data.settings || {}) };
   walletInput.value = currentSettings.payoutWallet || "";
   if (currentSettings.unionId) unionSelect.value = currentSettings.unionId;
   renderBlockedChips(currentSettings.customBlockedDomains || []);
   renderAuditLog(data.auditLog || []);
-  renderStats(data.cachedStats, data.localCounts);
+  renderStats(data.cachedStats, data.localCounts, data.cachedNetworkHealth);
   await refreshActiveTabInspect();
 
-  if (currentSettings.payoutWallet) {
-    const statsRes = await api.runtime.sendMessage({ type: "REFRESH_STATS" });
-    if (statsRes?.stats) {
-      renderStats(statsRes.stats, data.localCounts);
-    }
+  const statsRes = await api.runtime.sendMessage({ type: "REFRESH_STATS" });
+  if (statsRes?.ok) {
+    renderStats(statsRes.stats, data.localCounts, statsRes.networkHealth);
   }
 }
 
@@ -154,6 +179,38 @@ masterToggle.addEventListener("change", async () => {
     currentSettings = res.settings;
     await refreshActiveTabInspect();
   }
+});
+
+lightNodeToggle.addEventListener("change", async () => {
+  const res = await api.runtime.sendMessage({
+    type: "SET_LIGHT_NODE",
+    lightNodeEnabled: lightNodeToggle.checked,
+  });
+  if (res?.ok) {
+    currentSettings = res.settings;
+    showFeedback(
+      currentSettings.lightNodeEnabled
+        ? "Light Verification Node ON! Verifying Merkle roots every 10 min (+25 shares)."
+        : "Light Verification Node paused."
+    );
+    await loadState();
+  }
+});
+
+verifyNowBtn.addEventListener("click", async () => {
+  verifyNowBtn.disabled = true;
+  verifyNowBtn.textContent = "Verifying...";
+  const res = await api.runtime.sendMessage({ type: "RUN_WITNESS_NOW" });
+  verifyNowBtn.disabled = false;
+  verifyNowBtn.textContent = "Verify Now";
+  if (!res?.ok) {
+    showFeedback(res?.error || "Verification skipped", !res?.cooldown);
+    return;
+  }
+  showFeedback(
+    `Verified ${res.attestation.unionsVerified} Data Unions (Merkle & 0-PII) · +${res.attestation.bonusShareUnits} bonus shares!`
+  );
+  await loadState();
 });
 
 pauseBtn.addEventListener("click", async () => {
@@ -175,10 +232,10 @@ saveWalletBtn.addEventListener("click", async () => {
     return;
   }
   currentSettings = res.settings;
-  showFeedback("Saved! Direct USDC payouts linked to your wallet.");
+  showFeedback("Saved! Direct USDC payouts & Light Node rewards linked to your wallet.");
   const statsRes = await api.runtime.sendMessage({ type: "REFRESH_STATS" });
   const local = await api.storage.local.get(["localCounts"]);
-  renderStats(statsRes?.stats, local.localCounts);
+  renderStats(statsRes?.stats, local.localCounts, statsRes?.networkHealth);
 });
 
 addBlockBtn.addEventListener("click", async () => {

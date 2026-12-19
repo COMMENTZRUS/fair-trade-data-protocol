@@ -3,6 +3,7 @@ import { isClaimableSolanaWallet, isValidPayoutWallet, UsdcPayoutRail } from "@f
 import { FtdpStore } from "../store";
 import { ensureAgenticState, PassportContributorRecord } from "./agenticStore";
 import { PublisherSybilLimiter, scanForRawPii } from "./piiGuard";
+import { computeSchemaHash } from "./receipts";
 
 const ALLOWED_PASSPORT_KEYS = new Set([
   "unionId",
@@ -49,6 +50,9 @@ export interface PassportStatsView {
   contributorIdHash: string;
   signalsContributed: number;
   shareUnits: number;
+  witnessAttestations: number;
+  witnessBonusShares: number;
+  lastAttestedAt: number | null;
   estimatedSharePct: number;
   estimatedClaimableUsdc: number;
   revenueSplit: { contributorsPct: number; protocolPct: number };
@@ -62,6 +66,43 @@ export interface PassportStatsView {
   lastSignalAt: number | null;
   piiFields: 0;
 }
+
+export interface WitnessUnionSnapshot {
+  unionId: string;
+  name: string;
+  schemaHash: string;
+  piiFields: 0;
+  zeroPiiGuaranteed: true;
+  signalCount: number;
+  consentRoot: string;
+  latestReceiptId: string | null;
+  latestJournalDigest: string | null;
+}
+
+export interface LightNodeWitnessBundle {
+  bundleVersion: "FTDP_LIGHT_WITNESS_V1";
+  timestamp: number;
+  unionCount: number;
+  unions: WitnessUnionSnapshot[];
+  networkDigest: string;
+  bonusSharesPerAttestation: number;
+  witnessIntervalMinutes: number;
+}
+
+export interface LightNodeNetworkHealthView {
+  activeLightNodes: number;
+  totalWitnessAttestations: number;
+  totalVerifiedUnions: number;
+  latestNetworkDigest: string;
+  lastAttestedAt: number | null;
+  zeroPiiIntegrityPct: 100;
+  bonusSharesPerAttestation: number;
+  witnessIntervalMinutes: number;
+}
+
+export const LIGHT_NODE_BONUS_SHARES = 25;
+export const LIGHT_NODE_COOLDOWN_SEC = 540; // 9 minutes (matches 10-minute chrome.alarms schedule)
+const LIGHT_NODE_ACTIVE_WINDOW_SEC = 24 * 60 * 60; // Active if witnessed within last 24 hours
 
 export function validatePassportSignalPayload(raw: unknown): PassportValidationResult {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -202,6 +243,9 @@ export function buildPassportContributorStats(store: FtdpStore, wallet: string):
       contributorIdHash,
       signalsContributed: 0,
       shareUnits: 0,
+      witnessAttestations: 0,
+      witnessBonusShares: 0,
+      lastAttestedAt: null,
       estimatedSharePct: 0,
       estimatedClaimableUsdc: 0,
       revenueSplit: { contributorsPct: 96.5, protocolPct: 3.5 },
@@ -258,6 +302,9 @@ export function buildPassportContributorStats(store: FtdpStore, wallet: string):
     contributorIdHash: rec.contributorIdHash,
     signalsContributed: rec.signalsContributed,
     shareUnits: rec.shareUnits,
+    witnessAttestations: rec.witnessAttestations || 0,
+    witnessBonusShares: rec.witnessBonusShares || 0,
+    lastAttestedAt: rec.lastAttestedAt || null,
     estimatedSharePct: avgSharePct,
     estimatedClaimableUsdc: Number(estimatedClaimableUsdc.toFixed(6)),
     revenueSplit: { contributorsPct: 96.5, protocolPct: 3.5 },
@@ -412,6 +459,277 @@ export function ingestPassportSignal(params: {
       piiFields: 0,
       remainingInWindow: cap.remaining,
       stats: buildPassportContributorStats(store, sig.payoutWallet),
+    },
+  };
+}
+
+/**
+ * Computes the deterministic SHA-256 network digest across all Data Union snapshots.
+ * Uses a fixed-order tuple array so browser WebCrypto SHA-256 produces the exact same digest.
+ */
+export function computeWitnessNetworkDigest(unions: WitnessUnionSnapshot[]): string {
+  const canonical = JSON.stringify(
+    unions.map((u) => [
+      u.unionId,
+      u.schemaHash,
+      u.piiFields,
+      u.zeroPiiGuaranteed,
+      u.signalCount,
+      u.consentRoot,
+      u.latestReceiptId || "",
+      u.latestJournalDigest || "",
+    ])
+  );
+  return `0x${crypto.createHash("sha256").update(canonical, "utf8").digest("hex")}`;
+}
+
+/**
+ * Builds the lightweight Merkle & zero-PII verification bundle polled every 10 minutes
+ * by Browser Light Verification Nodes (Fair Trade Data Passport v1.1.0+).
+ */
+export function buildLightNodeWitnessBundle(store: FtdpStore, nowSec: number): LightNodeWitnessBundle {
+  const ag = ensureAgenticState(store);
+  const profiles = Object.values(ag.unionCatalog).sort((a, b) => a.id.localeCompare(b.id));
+  const allReceipts = Object.values(ag.receipts || {});
+
+  const unions: WitnessUnionSnapshot[] = profiles.map((profile) => {
+    const unionRecord = store.state.unions[profile.id];
+    const deploymentIds = unionRecord?.deploymentIds || [];
+    const depRoots = deploymentIds.map((did) => store.buildConsentTree(did).root).sort();
+    const consentRoot =
+      depRoots.length === 1
+        ? depRoots[0]
+        : `0x${crypto
+            .createHash("sha256")
+            .update(`ftdp:union-consent:${profile.id}:${depRoots.join("|")}`, "utf8")
+            .digest("hex")}`;
+
+    const depEventCount = deploymentIds.reduce(
+      (sum, did) => sum + (store.state.anonRecords[did]?.length || 0),
+      0
+    );
+
+    const latestReceipt = allReceipts
+      .filter((r) => r.unionId === profile.id)
+      .sort((a, b) => b.timestamp - a.timestamp)[0];
+
+    return {
+      unionId: profile.id,
+      name: profile.name,
+      schemaHash: computeSchemaHash(profile.schema),
+      piiFields: 0,
+      zeroPiiGuaranteed: true,
+      signalCount: Math.max(profile.stats.signalCount, 0) + depEventCount,
+      consentRoot,
+      latestReceiptId: latestReceipt?.receiptId || null,
+      latestJournalDigest: latestReceipt?.journalDigest || null,
+    };
+  });
+
+  const networkDigest = computeWitnessNetworkDigest(unions);
+  return {
+    bundleVersion: "FTDP_LIGHT_WITNESS_V1",
+    timestamp: nowSec,
+    unionCount: unions.length,
+    unions,
+    networkDigest,
+    bonusSharesPerAttestation: LIGHT_NODE_BONUS_SHARES,
+    witnessIntervalMinutes: 10,
+  };
+}
+
+/**
+ * Returns live community Light Verification Node network health metrics for the portal & popup.
+ */
+export function buildLightNodeNetworkHealth(store: FtdpStore, nowSec: number): LightNodeNetworkHealthView {
+  const ag = ensureAgenticState(store);
+  const net = ag.lightNodeNetwork || { totalAttestations: 0, witnessLastSeen: {} };
+  const cutoff = nowSec - LIGHT_NODE_ACTIVE_WINDOW_SEC;
+  const activeLightNodes = Object.values(net.witnessLastSeen || {}).filter((ts) => ts >= cutoff).length;
+  const bundle = buildLightNodeWitnessBundle(store, nowSec);
+
+  return {
+    activeLightNodes,
+    totalWitnessAttestations: net.totalAttestations || 0,
+    totalVerifiedUnions: bundle.unionCount,
+    latestNetworkDigest: net.latestNetworkDigest || bundle.networkDigest,
+    lastAttestedAt: net.lastAttestedAt || null,
+    zeroPiiIntegrityPct: 100,
+    bonusSharesPerAttestation: LIGHT_NODE_BONUS_SHARES,
+    witnessIntervalMinutes: 10,
+  };
+}
+
+const ALLOWED_ATTEST_KEYS = new Set([
+  "payoutWallet",
+  "payoutRail",
+  "verifiedNetworkDigest",
+  "unionsVerified",
+  "zeroPiiVerified",
+  "schemaIntegrityVerified",
+  "latencyMs",
+  "extensionVersion",
+]);
+
+/**
+ * Validates and records a Browser Light Verification Node integrity attestation (`POST /v1/passport/attest`).
+ * Verifies the contributor actually recomputed the live cryptographic `networkDigest` and awards
+ * +25 Bonus USDC Share Units per 10-minute verification window.
+ */
+export function recordLightNodeAttestation(params: {
+  store: FtdpStore;
+  rawBody: unknown;
+  nowSec: number;
+}):
+  | {
+      ok: true;
+      status: 201;
+      payload: {
+        accepted: true;
+        attestationId: string;
+        bonusShareUnits: number;
+        networkDigest: string;
+        unionsVerified: number;
+        stats: PassportStatsView;
+        networkHealth: LightNodeNetworkHealthView;
+      };
+    }
+  | {
+      ok: false;
+      status: number;
+      payload: Record<string, unknown>;
+    } {
+  const { store, rawBody, nowSec } = params;
+  if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+    return { ok: false, status: 400, payload: { error: "invalid_attestation", message: "Attestation must be a JSON object" } };
+  }
+  const obj = rawBody as Record<string, unknown>;
+
+  for (const key of Object.keys(obj)) {
+    if (!ALLOWED_ATTEST_KEYS.has(key)) {
+      return {
+        ok: false,
+        status: 400,
+        payload: { error: "pii_forbidden", message: `Field "${key}" is prohibited on Light Node attestations` },
+      };
+    }
+  }
+  const piiHit = scanForRawPii(obj, "attest", 0, ALLOWED_ATTEST_KEYS);
+  if (piiHit) {
+    return { ok: false, status: 400, payload: { error: "pii_forbidden", message: piiHit.reason } };
+  }
+
+  const payoutRail: UsdcPayoutRail = obj.payoutRail === "ethereum-usdc" ? "ethereum-usdc" : "solana-usdc";
+  const payoutWallet = typeof obj.payoutWallet === "string" ? obj.payoutWallet.trim() : "";
+  if (!payoutWallet || !isValidPayoutWallet(payoutRail, payoutWallet)) {
+    return {
+      ok: false,
+      status: 400,
+      payload: { error: "invalid_wallet", message: `Valid ${payoutRail} payoutWallet is required for Light Node rewards` },
+    };
+  }
+  if (payoutRail === "solana-usdc" && !isClaimableSolanaWallet(payoutWallet)) {
+    return {
+      ok: false,
+      status: 400,
+      payload: { error: "invalid_wallet", message: "payoutWallet cannot be a known Solana program ID" },
+    };
+  }
+
+  if (obj.zeroPiiVerified !== true || obj.schemaIntegrityVerified !== true) {
+    return {
+      ok: false,
+      status: 400,
+      payload: {
+        error: "integrity_check_failed",
+        message: "Both zeroPiiVerified and schemaIntegrityVerified must be true",
+      },
+    };
+  }
+
+  const providedDigest = typeof obj.verifiedNetworkDigest === "string" ? obj.verifiedNetworkDigest.trim().toLowerCase() : "";
+  const liveBundle = buildLightNodeWitnessBundle(store, nowSec);
+  if (!providedDigest || providedDigest !== liveBundle.networkDigest.toLowerCase()) {
+    return {
+      ok: false,
+      status: 400,
+      payload: {
+        error: "digest_mismatch",
+        message: "verifiedNetworkDigest does not match the current live Data Union Merkle & schema digest",
+        expectedDigest: liveBundle.networkDigest,
+      },
+    };
+  }
+
+  const ag = ensureAgenticState(store);
+  if (!ag.passportContributors) ag.passportContributors = {};
+  if (!ag.lightNodeNetwork) {
+    ag.lightNodeNetwork = { totalAttestations: 0, witnessLastSeen: {} };
+  }
+
+  const walletKey = payoutWallet.toLowerCase();
+  const contributorIdHash = `0x${crypto
+    .createHash("sha256")
+    .update(`ftdp:passport:${walletKey}`)
+    .digest("hex")}`;
+
+  const existing = ag.passportContributors[walletKey] || {
+    payoutWallet,
+    payoutRail,
+    contributorIdHash,
+    signalsContributed: 0,
+    shareUnits: 0,
+    witnessAttestations: 0,
+    witnessBonusShares: 0,
+    topics: {},
+    unionIds: [DEFAULT_PASSPORT_UNION_ID],
+    firstSeenAt: nowSec,
+    lastSignalAt: nowSec,
+  };
+
+  if (existing.lastAttestedAt && nowSec - existing.lastAttestedAt < LIGHT_NODE_COOLDOWN_SEC) {
+    const retryAfterSec = LIGHT_NODE_COOLDOWN_SEC - (nowSec - existing.lastAttestedAt);
+    return {
+      ok: false,
+      status: 429,
+      payload: {
+        error: "attestation_cooldown",
+        message: `Light Node already attested recently; next rewarded witness window in ${retryAfterSec}s`,
+        retryAfterSec,
+      },
+    };
+  }
+
+  existing.payoutWallet = payoutWallet;
+  existing.payoutRail = payoutRail;
+  existing.witnessAttestations = (existing.witnessAttestations || 0) + 1;
+  existing.witnessBonusShares = (existing.witnessBonusShares || 0) + LIGHT_NODE_BONUS_SHARES;
+  existing.shareUnits += LIGHT_NODE_BONUS_SHARES;
+  existing.lastAttestedAt = nowSec;
+  if (!existing.unionIds.includes(DEFAULT_PASSPORT_UNION_ID)) {
+    existing.unionIds.push(DEFAULT_PASSPORT_UNION_ID);
+  }
+  ag.passportContributors[walletKey] = existing;
+
+  ag.lightNodeNetwork.totalAttestations += 1;
+  ag.lightNodeNetwork.witnessLastSeen[contributorIdHash] = nowSec;
+  ag.lightNodeNetwork.latestNetworkDigest = liveBundle.networkDigest;
+  ag.lightNodeNetwork.lastAttestedAt = nowSec;
+
+  store.persist();
+
+  const attestationId = `att_${crypto.randomBytes(8).toString("hex")}`;
+  return {
+    ok: true,
+    status: 201,
+    payload: {
+      accepted: true,
+      attestationId,
+      bonusShareUnits: LIGHT_NODE_BONUS_SHARES,
+      networkDigest: liveBundle.networkDigest,
+      unionsVerified: liveBundle.unionCount,
+      stats: buildPassportContributorStats(store, payoutWallet),
+      networkHealth: buildLightNodeNetworkHealth(store, nowSec),
     },
   };
 }

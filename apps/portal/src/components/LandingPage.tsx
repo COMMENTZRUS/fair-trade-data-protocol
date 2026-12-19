@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { LearnTopic } from "./LearnPages";
 import { DataUnionChatHub } from "./DataUnionChatHub";
 import { TalkToUnionsAnimatedVisual } from "./TalkToUnionsAnimatedVisual";
@@ -246,6 +246,30 @@ export function LandingPage({
 
   const currentHeroTab = HERO_TABS.find((t) => t.id === heroTab) || HERO_TABS[0];
   const currentLayer = PROTOCOL_LAYERS[activeLayer];
+
+  const [lightNodeNet, setLightNodeNet] = useState<{
+    activeLightNodes: number;
+    totalWitnessAttestations: number;
+    totalVerifiedUnions: number;
+    zeroPiiIntegrityPct: number;
+    bonusSharesPerAttestation: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const base = (nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
+    let cancelled = false;
+    fetch(`${base}/v1/passport/network`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data && typeof data.totalVerifiedUnions === "number") {
+          setLightNodeNet(data);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [nodeUrl]);
 
   function handleCopy(label: string, text: string) {
     if (copyText) {
@@ -1249,10 +1273,10 @@ export function LandingPage({
             {/* Left: Plain-English Copy + Install Steps + CTA */}
             <div>
               <span className="v2-eyebrow gold" style={{ marginBottom: 10 }}>
-                For Everyday Web Users · Chrome · Brave · Edge · Firefox
+                Browser Light Verification Node · Chrome · Brave · Edge · Firefox
               </span>
               <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 10 }}>
-                Get Paid for Your Own Browsing — With Zero Personal Data Shared
+                Verify Data Unions &amp; Earn USDC — Right From Your Browser
               </h2>
               <p
                 style={{
@@ -1262,14 +1286,71 @@ export function LandingPage({
                   marginBottom: 16,
                 }}
               >
-                You don&apos;t have to own a website to join a Fair Trade Data Union. Install the
-                free, open-source <strong style={{ color: "#ffffff" }}>Fair Trade Data Passport</strong>{" "}
-                browser extension to turn your everyday open-web browsing into anonymous topic trends
-                — and earn a direct share of <strong style={{ color: "#fde68a" }}>real USDC</strong>{" "}
-                from the 96.5% contributor pool.
+                You don&apos;t have to own a website to help secure and earn from Fair Trade Data
+                Unions. Install the open-source <strong style={{ color: "#ffffff" }}>Fair Trade Data Passport</strong>{" "}
+                extension: run an ultra-lightweight <strong style={{ color: "#fde68a" }}>Browser Light
+                Verification Node</strong> that audits Consent Merkle Roots &amp; zero-PII proofs every
+                10 minutes for bonus share units — and optionally share coarse open-web topics for a
+                direct share of <strong style={{ color: "#fde68a" }}>real USDC</strong> (96.5% contributor pool).
               </p>
 
+              {/* Live Community Light Node Network Bar */}
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))",
+                  gap: 8,
+                  marginBottom: 16,
+                  padding: "10px 12px",
+                  borderRadius: 12,
+                  background: "rgba(246, 185, 76, 0.08)",
+                  border: "1px solid rgba(246, 185, 76, 0.28)",
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: "0.66rem", textTransform: "uppercase", color: "#9ec0d4", letterSpacing: "0.04em" }}>
+                    Active Light Nodes
+                  </div>
+                  <div style={{ fontSize: "1.05rem", fontWeight: 800, color: "#fde68a" }}>
+                    {lightNodeNet ? lightNodeNet.activeLightNodes : "Live"}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: "0.66rem", textTransform: "uppercase", color: "#9ec0d4", letterSpacing: "0.04em" }}>
+                    Witness Attestations
+                  </div>
+                  <div style={{ fontSize: "1.05rem", fontWeight: 800, color: "#ffffff" }}>
+                    {lightNodeNet ? lightNodeNet.totalWitnessAttestations : "0"}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: "0.66rem", textTransform: "uppercase", color: "#9ec0d4", letterSpacing: "0.04em" }}>
+                    Unions Audited
+                  </div>
+                  <div style={{ fontSize: "1.05rem", fontWeight: 800, color: "#68c7bd" }}>
+                    {lightNodeNet ? lightNodeNet.totalVerifiedUnions : "10"}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: "0.66rem", textTransform: "uppercase", color: "#9ec0d4", letterSpacing: "0.04em" }}>
+                    Node Reward
+                  </div>
+                  <div style={{ fontSize: "1.05rem", fontWeight: 800, color: "#34d399" }}>
+                    +{lightNodeNet ? lightNodeNet.bonusSharesPerAttestation : 25} Shares
+                  </div>
+                </div>
+              </div>
+
               <div style={{ display: "grid", gap: 10, marginBottom: 18 }}>
+                <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+                  <span style={{ color: "#fbbf24", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
+                  <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
+                    <strong style={{ color: "#ffffff" }}>Light Verification Node (Zero Battery Drain):</strong>{" "}
+                    Every 10 minutes, independently verifies Data Union Consent Merkle Roots, schema
+                    hashes, and <code>piiFields === 0</code> via WebCrypto SHA-256 — earning{" "}
+                    <strong>+25 bonus share units</strong> per verified attestation even while idle.
+                  </div>
+                </div>
                 <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
                   <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
                   <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
@@ -1281,18 +1362,9 @@ export function LandingPage({
                 <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
                   <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
                   <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
-                    <strong style={{ color: "#ffffff" }}>Coarse Topics Only (0 Bytes Raw PII):</strong>{" "}
-                    URLs, query strings, cookies, and page titles are stripped right inside your browser.
-                    Only broad interest buckets like <code>running-shoes</code> or <code>clean-energy</code>{" "}
-                    are ever sent.
-                  </div>
-                </div>
-                <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
-                  <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
-                  <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
-                    <strong style={{ color: "#ffffff" }}>Starts OFF Until You Opt In:</strong>{" "}
-                    Flip the Master ON/OFF switch or Pause for 1 Hour anytime, inspect your local
-                    firewall log, and link any Solana or Ethereum USDC wallet.
+                    <strong style={{ color: "#ffffff" }}>Coarse Topics Only &amp; Starts OFF:</strong>{" "}
+                    URLs, query strings, cookies, and page titles are stripped locally. Flip either the
+                    Browsing Switch or Light Node Mode ON/OFF anytime.
                   </div>
                 </div>
               </div>
@@ -1354,7 +1426,7 @@ export function LandingPage({
                   />
                   <div>
                     <div style={{ fontWeight: 800, color: "#ffffff", fontSize: "0.94rem" }}>Fair Trade Data Passport</div>
-                    <div style={{ fontSize: "0.72rem", color: "#68c7bd" }}>Zero-PII Browser Firewall · 96.5% USDC</div>
+                    <div style={{ fontSize: "0.72rem", color: "#68c7bd" }}>Zero-PII Firewall &amp; Light Node · 96.5% USDC</div>
                   </div>
                 </div>
                 <span
@@ -1370,6 +1442,30 @@ export function LandingPage({
                 >
                   ● ON
                 </span>
+              </div>
+
+              {/* Mock Light Node Card */}
+              <div
+                style={{
+                  background: "linear-gradient(155deg, rgba(246, 185, 76, 0.14), rgba(15, 41, 58, 0.95))",
+                  border: "1px solid rgba(246, 185, 76, 0.4)",
+                  borderRadius: 11,
+                  padding: "9px 12px",
+                  marginBottom: 10,
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 3 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.78rem", fontWeight: 700, color: "#fffbeb" }}>
+                    <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#f6b94c", display: "inline-block" }} />
+                    Light Verification Node
+                  </div>
+                  <span style={{ fontSize: "0.66rem", fontWeight: 800, color: "#fde68a", background: "rgba(246,185,76,0.18)", padding: "2px 7px", borderRadius: 999 }}>
+                    +25 Shares / 10m
+                  </span>
+                </div>
+                <div style={{ fontSize: "0.72rem", color: "#d6e6f0", lineHeight: 1.4 }}>
+                  Witnessing {lightNodeNet ? lightNodeNet.totalVerifiedUnions : 10} Data Unions (Merkle roots &amp; <code>piiFields=0</code>).
+                </div>
               </div>
 
               {/* Mock Shield Banner */}

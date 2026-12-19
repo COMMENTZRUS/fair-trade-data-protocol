@@ -17,7 +17,13 @@ import {
 import { buildAgentDiscoveryJson, buildLlmsTxt, buildOpenApiJson } from "./discovery";
 import { buildMcpGetDescriptor, handleMcpPost } from "./mcp";
 import { PublisherSybilLimiter, validateZeroPiiSignalPayload } from "./piiGuard";
-import { buildPassportContributorStats, ingestPassportSignal } from "./passport";
+import {
+  buildLightNodeNetworkHealth,
+  buildLightNodeWitnessBundle,
+  buildPassportContributorStats,
+  ingestPassportSignal,
+  recordLightNodeAttestation,
+} from "./passport";
 import { verifyConsentReceipt } from "./receipts";
 import { assertSafeExternalUrl, SafeFetchOptions } from "./ssrfGuard";
 import {
@@ -321,6 +327,27 @@ export async function tryHandleAgenticRoute(
     }
     return jsonReply(200, buildPassportContributorStats(store, wallet), {
       "Cache-Control": "no-store",
+    });
+  }
+
+  if (method === "GET" && pathname === "/v1/passport/witness-bundle") {
+    return jsonReply(200, buildLightNodeWitnessBundle(store, nowSec), {
+      "Cache-Control": "public, max-age=30",
+    });
+  }
+
+  if (method === "POST" && pathname === "/v1/passport/attest") {
+    const result = recordLightNodeAttestation({
+      store,
+      rawBody: parseBody(),
+      nowSec,
+    });
+    return jsonReply(result.status, result.payload);
+  }
+
+  if (method === "GET" && pathname === "/v1/passport/network") {
+    return jsonReply(200, buildLightNodeNetworkHealth(store, nowSec), {
+      "Cache-Control": "public, max-age=30",
     });
   }
 

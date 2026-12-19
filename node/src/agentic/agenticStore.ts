@@ -206,10 +206,21 @@ export interface PassportContributorRecord {
   contributorIdHash: string;
   signalsContributed: number;
   shareUnits: number;
+  witnessAttestations?: number;
+  witnessBonusShares?: number;
+  lastAttestedAt?: number;
   topics: Record<string, number>;
   unionIds: string[];
   firstSeenAt: number;
   lastSignalAt: number;
+}
+
+export interface LightNodeNetworkState {
+  totalAttestations: number;
+  /** contributorIdHash => lastAttestedAt unix seconds */
+  witnessLastSeen: Record<string, number>;
+  latestNetworkDigest?: string;
+  lastAttestedAt?: number;
 }
 
 export interface AgenticState {
@@ -233,6 +244,7 @@ export interface AgenticState {
   rfds: Record<string, A2aRfdRecord>;
   webhooks: Record<string, WebhookSubscription>;
   passportContributors?: Record<string, PassportContributorRecord>;
+  lightNodeNetwork?: LightNodeNetworkState;
 }
 
 const DEFAULT_UNION_PROFILES: UnionCatalogProfile[] = [
