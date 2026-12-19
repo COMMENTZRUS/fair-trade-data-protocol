@@ -200,6 +200,18 @@ export interface WebhookSubscription {
   lastStatusCode?: number;
 }
 
+export interface PassportContributorRecord {
+  payoutWallet: string;
+  payoutRail: "solana-usdc" | "ethereum-usdc";
+  contributorIdHash: string;
+  signalsContributed: number;
+  shareUnits: number;
+  topics: Record<string, number>;
+  unionIds: string[];
+  firstSeenAt: number;
+  lastSignalAt: number;
+}
+
 export interface AgenticState {
   agentKeys: Record<string, StoredAgentKey>;
   x402Challenges: Record<string, X402ChallengeRecord>;
@@ -220,6 +232,7 @@ export interface AgenticState {
   kya: Record<string, KyaActorMetrics>;
   rfds: Record<string, A2aRfdRecord>;
   webhooks: Record<string, WebhookSubscription>;
+  passportContributors?: Record<string, PassportContributorRecord>;
 }
 
 const DEFAULT_UNION_PROFILES: UnionCatalogProfile[] = [

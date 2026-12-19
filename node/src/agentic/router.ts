@@ -17,6 +17,7 @@ import {
 import { buildAgentDiscoveryJson, buildLlmsTxt, buildOpenApiJson } from "./discovery";
 import { buildMcpGetDescriptor, handleMcpPost } from "./mcp";
 import { PublisherSybilLimiter, validateZeroPiiSignalPayload } from "./piiGuard";
+import { buildPassportContributorStats, ingestPassportSignal } from "./passport";
 import { verifyConsentReceipt } from "./receipts";
 import { assertSafeExternalUrl, SafeFetchOptions } from "./ssrfGuard";
 import {
@@ -299,6 +300,27 @@ export async function tryHandleAgenticRoute(
       publisherId: sig.publisherId,
       piiFields: 0,
       remainingInWindow: cap.remaining,
+    });
+  }
+
+  // ==================== 4A. OPT-IN FAIR TRADE PASSPORT EXTENSION ====================
+  if (method === "POST" && pathname === "/v1/passport/signals") {
+    const result = ingestPassportSignal({
+      store,
+      sybilLimiter,
+      rawBody: parseBody(),
+      nowSec,
+    });
+    return jsonReply(result.status, result.payload);
+  }
+
+  if (method === "GET" && pathname === "/v1/passport/stats") {
+    const wallet = (url.searchParams.get("wallet") || "").trim();
+    if (!wallet || wallet.length < 20 || wallet.length > 64) {
+      return jsonReply(400, { error: "Valid ?wallet=<solanaOrEvmWallet> query parameter is required" });
+    }
+    return jsonReply(200, buildPassportContributorStats(store, wallet), {
+      "Cache-Control": "no-store",
     });
   }
 

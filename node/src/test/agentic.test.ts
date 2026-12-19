@@ -1128,3 +1128,99 @@ test("Historical Zero-PII Batch Import enforces owner auth, fail-closed PII reje
   assert.equal(ctxRes.status, 200);
   assert.equal(ctxRes.json().snapshot.metrics.totalEvents, 2);
 });
+
+test("Fair Trade Passport Extension API enforces zero-PII coarse topics, blocks URLs/program IDs, reflects extension CORS, and tracks contributor USDC shares", async () => {
+  const store = new FtdpStore();
+  const srv = createFtdpServer({
+    store,
+    apiKey: "admin-key-passport",
+    corsOrigin: "https://fairtradedata.org",
+    publicApiBaseUrl: "https://api.fairtradedata.org",
+  });
+
+  const userSolWallet = "3qNSXHbYWiqpG45e4wd9MR8nSp583iSbhrq78vWRh2Mi";
+  const programIdWallet = "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK"; // executable FTDP admin-union program ID
+
+  const callPassport = async (
+    method: string,
+    path: string,
+    body?: unknown,
+    origin = "chrome-extension://abcdefghijklmnop"
+  ) => {
+    const res = await srv.handleRequest(
+      method,
+      path,
+      { host: "api.fairtradedata.org", origin, "content-type": "application/json" },
+      body ? JSON.stringify(body) : "",
+      "127.0.0.1"
+    );
+    return { status: res.status, headers: res.headers, json: () => JSON.parse(res.body) };
+  };
+
+  // 1. Rejects raw URLs, disallowed fields (url/hostname/title/email), missing consent, and executable program IDs
+  const invalidPayloads = [
+    { payoutWallet: userSolWallet, topic: "running-shoes", url: "https://nike.com/shoes", consentGranted: true, piiFields: 0 },
+    { payoutWallet: userSolWallet, topic: "https://nike.com/running-shoes", consentGranted: true, piiFields: 0 },
+    { payoutWallet: userSolWallet, topic: "nike.com", consentGranted: true, piiFields: 0 },
+    { payoutWallet: userSolWallet, topic: "clean-energy", consentGranted: false, piiFields: 0 },
+    { payoutWallet: userSolWallet, topic: "clean-energy", consentGranted: true, piiFields: 1 },
+    { payoutWallet: programIdWallet, payoutRail: "solana-usdc", topic: "clean-energy", consentGranted: true, piiFields: 0 },
+  ];
+  for (const bad of invalidPayloads) {
+    const r = await callPassport("POST", "/v1/passport/signals", bad);
+    assert.equal(r.status, 400, `Expected 400 for payload ${JSON.stringify(bad)}`);
+  }
+
+  // 2. Accepts valid coarse zero-PII signals from Chrome/Firefox extension origins
+  const ok1 = await callPassport("POST", "/v1/passport/signals", {
+    unionId: "ftdp-panorama-behavioral-ad-union",
+    payoutWallet: userSolWallet,
+    payoutRail: "solana-usdc",
+    topic: "running-shoes",
+    engagementBucket: "deep_research",
+    dwellBucket: "30-120s",
+    timeOfDayBucket: "morning",
+    deviceClass: "desktop",
+    region: "US",
+    consentGranted: true,
+    piiFields: 0,
+    extensionVersion: "1.0.0",
+  });
+  assert.equal(ok1.status, 201);
+  assert.equal(ok1.headers["Access-Control-Allow-Origin"], "chrome-extension://abcdefghijklmnop");
+  const ok1Json = ok1.json();
+  assert.equal(ok1Json.accepted, true);
+  assert.equal(ok1Json.topic, "running-shoes");
+  assert.equal(ok1Json.piiFields, 0);
+  assert.equal(ok1Json.stats.signalsContributed, 1);
+  assert.equal(ok1Json.stats.shareUnits, 100);
+
+  const ok2 = await callPassport(
+    "POST",
+    "/v1/passport/signals",
+    {
+      unionId: "ftdp-panorama-behavioral-ad-union",
+      payoutWallet: userSolWallet,
+      payoutRail: "solana-usdc",
+      topic: "clean-energy",
+      engagementBucket: "engaged_read",
+      dwellBucket: "120s+",
+      consentGranted: true,
+      piiFields: 0,
+    },
+    "moz-extension://1234-5678-90ab"
+  );
+  assert.equal(ok2.status, 201);
+  assert.equal(ok2.headers["Access-Control-Allow-Origin"], "moz-extension://1234-5678-90ab");
+
+  // 3. Stats endpoint returns real live contributor totals & 96.5% / 3.5% split
+  const statsRes = await callPassport("GET", `/v1/passport/stats?wallet=${encodeURIComponent(userSolWallet)}`);
+  assert.equal(statsRes.status, 200);
+  const stats = statsRes.json();
+  assert.equal(stats.signalsContributed, 2);
+  assert.equal(stats.shareUnits, 200);
+  assert.equal(stats.revenueSplit.contributorsPct, 96.5);
+  assert.equal(stats.revenueSplit.protocolPct, 3.5);
+  assert.equal(stats.piiFields, 0);
+  assert.equal(stats.topTopics.length, 2);
+});

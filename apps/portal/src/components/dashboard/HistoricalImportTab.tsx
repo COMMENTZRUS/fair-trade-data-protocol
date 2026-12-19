@@ -933,6 +933,96 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
           </div>
         )}
       </section>
+
+      {/* ==================== CARD 3: OPT-IN BROWSER EXTENSION (FTDP FAIR TRADE PASSPORT) ==================== */}
+      <section
+        style={{
+          background: "linear-gradient(155deg, #0b2233, #11344a)",
+          borderRadius: 16,
+          padding: "20px 22px",
+          border: "1px solid rgba(246, 185, 76, 0.32)",
+          color: "#e6f2f8",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "flex-start",
+            gap: 14,
+            flexWrap: "wrap",
+            marginBottom: 14,
+          }}
+        >
+          <div>
+            <span className="v2-eyebrow gold" style={{ marginBottom: 6 }}>
+              Opt-In Extension · Chrome · Brave · Edge · Firefox (MV3)
+            </span>
+            <h2
+              style={{
+                fontFamily: "var(--ftd-font-display)",
+                fontSize: "1.28rem",
+                color: "#ffffff",
+                margin: "0 0 4px",
+              }}
+            >
+              FTDP Fair Trade Passport — Broader Open-Web Browsing (Zero PII)
+            </h2>
+            <p style={{ color: "rgba(225, 240, 248, 0.82)", fontSize: "0.86rem", margin: 0, maxWidth: 740 }}>
+              Want to capture cross-web interest trends from sites that haven&apos;t installed FTDP yet?
+              Users can voluntarily install our open-source <strong>Fair Trade Passport</strong> extension:
+              it runs the same local PII firewall right in the browser, starts <strong>OFF by default</strong>,
+              and pays contributors a direct share of USDC from the Data Union.
+            </p>
+          </div>
+          <a
+            href="/downloads/ftdp-fair-trade-passport-extension.zip"
+            download="ftdp-fair-trade-passport-extension.zip"
+            className="ftd-btn ftd-btn-primary"
+            style={{ textDecoration: "none", whiteSpace: "nowrap" }}
+          >
+            ⬇ Download Fair Trade Passport (.zip)
+          </a>
+        </div>
+
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+            gap: 10,
+          }}
+        >
+          <div style={{ background: "rgba(6, 22, 34, 0.52)", border: "1px solid rgba(104, 199, 189, 0.22)", borderRadius: 11, padding: "12px 14px" }}>
+            <div style={{ fontSize: "0.77rem", fontWeight: 700, color: "#6ee7b7", marginBottom: 4 }}>
+              1. Local Browser PII Firewall
+            </div>
+            <div style={{ fontSize: "0.79rem", color: "#d5e8f2", lineHeight: 1.5 }}>
+              Auto-blocks banking, medical, webmail, auth/login, .gov, crypto exchanges, private IPs, and
+              Incognito windows. Strips all URL query strings and never reads cookies or forms.
+            </div>
+          </div>
+
+          <div style={{ background: "rgba(6, 22, 34, 0.52)", border: "1px solid rgba(104, 199, 189, 0.22)", borderRadius: 11, padding: "12px 14px" }}>
+            <div style={{ fontSize: "0.77rem", fontWeight: 700, color: "#fde68a", marginBottom: 4 }}>
+              2. Coarse Topic Buckets + Master Switch
+            </div>
+            <div style={{ fontSize: "0.79rem", color: "#d5e8f2", lineHeight: 1.5 }}>
+              Emits only coarse buckets like <code>running-shoes</code> or <code>clean-energy</code> (never
+              raw URLs or hostnames) with a 1-click Master ON/OFF switch and live firewall audit log.
+            </div>
+          </div>
+
+          <div style={{ background: "rgba(6, 22, 34, 0.52)", border: "1px solid rgba(104, 199, 189, 0.22)", borderRadius: 11, padding: "12px 14px" }}>
+            <div style={{ fontSize: "0.77rem", fontWeight: 700, color: "#93c5fd", marginBottom: 4 }}>
+              3. Quick Install (Chrome / Brave / Firefox)
+            </div>
+            <div style={{ fontSize: "0.79rem", color: "#d5e8f2", lineHeight: 1.5 }}>
+              Unzip → open <code>chrome://extensions</code> → enable Developer Mode →{" "}
+              <strong>Load unpacked</strong> → paste your Solana or Ethereum USDC wallet to start earning.
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

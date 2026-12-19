@@ -402,6 +402,11 @@ export function createFtdpServer(options: FtdpServerOptions) {
     metrics.totalRequests += 1;
 
     const reqOrigin = typeof headers.origin === "string" ? headers.origin : undefined;
+    const isPassportExtensionOrigin = Boolean(
+      reqOrigin &&
+        (reqOrigin.startsWith("chrome-extension://") || reqOrigin.startsWith("moz-extension://")) &&
+        (rawUrl.startsWith("/v1/passport/") || rawUrl.startsWith("/v1/x402/unions"))
+    );
     const allowedOrigins = corsOrigin
       .split(",")
       .map((s) => s.trim())
@@ -409,6 +414,8 @@ export function createFtdpServer(options: FtdpServerOptions) {
     const resolvedCorsOrigin =
       allowedOrigins.includes("*")
         ? "*"
+        : isPassportExtensionOrigin && reqOrigin
+        ? reqOrigin
         : reqOrigin &&
           (allowedOrigins.includes(reqOrigin) ||
             isVerifiedOriginAcrossDeployments(reqOrigin, store.state.domains))

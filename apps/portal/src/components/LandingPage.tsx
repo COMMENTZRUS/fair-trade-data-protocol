@@ -1234,6 +1234,73 @@ export function LandingPage({
         </div>
       </section>
 
+      {/* ==================== 7B. OPT-IN BROWSER EXTENSION (FTDP FAIR TRADE PASSPORT) ==================== */}
+      <section id="fair-trade-passport" className="v2-band v2-band-dark">
+        <div className="v2-container">
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "flex-end",
+              justifyContent: "space-between",
+              gap: 16,
+              marginBottom: 20,
+            }}
+          >
+            <div style={{ maxWidth: 720 }}>
+              <span className="v2-eyebrow gold">Opt-In Browser Extension · Chrome · Brave · Edge · Firefox</span>
+              <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 8 }}>
+                FTDP Fair Trade Passport — Earn USDC Across the Open Web
+              </h2>
+              <p style={{ color: "rgba(235, 245, 250, 0.84)", marginBottom: 0, fontSize: "0.95rem", lineHeight: 1.58 }}>
+                Want to contribute broader open-web browsing trends ethically — even on sites that haven&apos;t
+                installed FTDP? Install our open-source Manifest V3 extension: it runs the exact same local PII
+                firewall right inside your browser, stays <strong style={{ color: "#ffffff" }}>OFF until you flip
+                the master switch</strong>, and credits your USDC wallet directly from the Data Union.
+              </p>
+            </div>
+            <a
+              href="/downloads/ftdp-fair-trade-passport-extension.zip"
+              download="ftdp-fair-trade-passport-extension.zip"
+              className="v2-btn v2-btn-gold v2-btn-lg"
+              style={{ textDecoration: "none" }}
+            >
+              ⬇ Download Extension (.zip)
+            </a>
+          </div>
+
+          <div className="v2-grid-3">
+            <div className="v2-card-dark" style={{ padding: "16px 18px" }}>
+              <div style={{ fontSize: "0.74rem", fontFamily: "var(--v2-mono)", color: "#8ee0d6", textTransform: "uppercase", marginBottom: 6 }}>
+                Auto-Blocked Sensitive Sites
+              </div>
+              <div style={{ fontSize: "0.86rem", color: "#dcebf3", lineHeight: 1.55 }}>
+                Automatically ignores banking, medical, email, login/SSO, .gov, crypto exchanges, private
+                networks, and Incognito tabs — plus your own custom domain blocklist.
+              </div>
+            </div>
+            <div className="v2-card-dark" style={{ padding: "16px 18px" }}>
+              <div style={{ fontSize: "0.74rem", fontFamily: "var(--v2-mono)", color: "#fde68a", textTransform: "uppercase", marginBottom: 6 }}>
+                Coarse Topic Buckets Only
+              </div>
+              <div style={{ fontSize: "0.86rem", color: "#dcebf3", lineHeight: 1.55 }}>
+                Strips URL query strings, hostnames, and titles locally. Only coarse buckets like{" "}
+                <code>running-shoes</code> or <code>clean-energy</code> ever leave your browser (<code>piiFields: 0</code>).
+              </div>
+            </div>
+            <div className="v2-card-dark" style={{ padding: "16px 18px" }}>
+              <div style={{ fontSize: "0.74rem", fontFamily: "var(--v2-mono)", color: "#86efac", textTransform: "uppercase", marginBottom: 6 }}>
+                Master Switch &amp; Direct USDC
+              </div>
+              <div style={{ fontSize: "0.86rem", color: "#dcebf3", lineHeight: 1.55 }}>
+                Toggle ON/OFF or Pause 1h anytime, inspect your local firewall log, and connect any Solana or
+                Ethereum USDC wallet to receive your share of the 96.5% contributor pool.
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* ==================== 8. FAQ & FINAL CTA ==================== */}
       <section className="v2-band v2-band-sand">
         <div className="v2-container">

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FTDP Fair Trade Passport</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="app">
+      <!-- Header + Master ON/OFF Switch -->
+      <header class="header">
+        <div class="brand">
+          <img src="icons/icon48.png" alt="FTDP" class="brand-logo" />
+          <div>
+            <div class="brand-title">Fair Trade Passport</div>
+            <div class="brand-sub">Zero-PII Browser Firewall · 96.5% USDC</div>
+          </div>
+        </div>
+        <label class="switch" title="Master ON/OFF switch">
+          <input type="checkbox" id="masterToggle" />
+          <span class="slider"></span>
+        </label>
+      </header>
+
+      <!-- Status Banner -->
+      <section class="status-card" id="statusCard">
+        <div class="status-row">
+          <span class="status-dot" id="statusDot"></span>
+          <strong id="statusTitle">Paused (Opt-In Off)</strong>
+          <button type="button" id="pauseBtn" class="mini-btn" hidden>Pause 1h</button>
+        </div>
+        <div class="status-detail" id="tabInspectText">
+          Flip the switch ON to share coarse open-web topics (never URLs, emails, or banking/medical sites) and earn USDC.
+        </div>
+      </section>
+
+      <!-- Live Contributor USDC & Privacy Counters -->
+      <section class="stats-grid">
+        <div class="stat-box">
+          <div class="stat-label">Signals Sent</div>
+          <div class="stat-value" id="statSignals">0</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Share Units</div>
+          <div class="stat-value" id="statShares">0</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Est. USDC</div>
+          <div class="stat-value gold" id="statUsdc">$0.00</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Raw PII Sent</div>
+          <div class="stat-value green">0 B</div>
+        </div>
+      </section>
+
+      <!-- Payout Wallet & Data Union -->
+      <section class="panel">
+        <div class="panel-title">Direct USDC Payout Wallet</div>
+        <input
+          type="text"
+          id="walletInput"
+          class="input mono"
+          placeholder="Solana or Ethereum (0x...) USDC address"
+          spellcheck="false"
+        />
+        <div class="row-gap">
+          <select id="unionSelect" class="input">
+            <option value="ftdp-panorama-behavioral-ad-union">Panorama Behavioral Ad Data Union</option>
+            <option value="du_topnews_crypto_pulse">TopNews Verified Crypto &amp; Web3 Pulse</option>
+            <option value="du_web3_ctr_benchmarks">Verified Behavioral &amp; CTR Benchmarks</option>
+            <option value="du_defi_intent_signals">DeFi &amp; Wallet Intent Signals</option>
+          </select>
+          <button type="button" id="saveWalletBtn" class="btn-primary">Save</button>
+        </div>
+        <div id="walletMsg" class="feedback" hidden></div>
+      </section>
+
+      <!-- Custom Blocked Domains -->
+      <section class="panel">
+        <div class="panel-title">
+          <span>Auto-Blocked Domains</span>
+          <span class="pill">Banking · Medical · Mail · Auth</span>
+        </div>
+        <div class="row-gap">
+          <input
+            type="text"
+            id="blockDomainInput"
+            class="input"
+            placeholder="Add domain to ignore (e.g. intranet.acme.com)"
+          />
+          <button type="button" id="addBlockBtn" class="btn-outline">Block</button>
+        </div>
+        <div id="blockedChips" class="chips"></div>
+      </section>
+
+      <!-- Live Privacy Firewall Activity Log -->
+      <section class="panel">
+        <div class="panel-title">
+          <span>Local Firewall Log (<span id="blockedCount">0</span> Blocked)</span>
+          <div style="display: flex; gap: 6px">
+            <button type="button" id="emitNowBtn" class="mini-btn">Sync Tab</button>
+            <button type="button" id="clearLogBtn" class="mini-btn">Clear</button>
+          </div>
+        </div>
+        <div id="auditList" class="audit-list">
+          <div class="audit-empty">No events yet. Your browsing stays 100% local until you opt in.</div>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <a href="https://fairtradedata.org" target="_blank" rel="noopener">fairtradedata.org</a>
+        <span>·</span>
+        <span>Open-Source MIT · piiFields: 0</span>
+      </footer>
+    </div>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
