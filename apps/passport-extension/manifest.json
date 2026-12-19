@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Living History App",
   "short_name": "Living History",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "description": "Your private, searchable Living History in Chrome, Brave & Firefox: auto-save clean browsing sessions, chat with past sessions using AI, and verify zero-PII Data Unions.",
   "permissions": [
     "storage",
@@ -49,7 +49,13 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "passport@fairtradedata.org",
-      "strict_min_version": "121.0"
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": [
+          "browsingActivity",
+          "websiteActivity"
+        ]
+      }
     }
   }
 }

@@ -153,30 +153,42 @@ function renderLookingBack() {
   if (!lookingBackSlot) return;
   if (historySearch.value.trim() || activePreset !== "all") {
     lookingBackSlot.hidden = true;
-    lookingBackSlot.innerHTML = "";
+    lookingBackSlot.replaceChildren();
     return;
   }
   const found = findLookingBackSession(appState.localSessions);
   if (!found) {
     lookingBackSlot.hidden = true;
-    lookingBackSlot.innerHTML = "";
+    lookingBackSlot.replaceChildren();
     return;
   }
   const { session, agoLabel } = found;
   const pageCount = (session.entries || []).length;
   lookingBackSlot.hidden = false;
-  lookingBackSlot.innerHTML = `
-    <div class="looking-back-card">
-      <div class="looking-back-eyebrow">🕰️ Looking Back · ${escapeHtml(agoLabel)}</div>
-      <div class="looking-back-title">${channelEmoji(session.primaryChannel)} ${escapeHtml(session.title)}</div>
-      <div class="looking-back-sub">${escapeHtml(friendlyDate(session.startedAt))} · ${pageCount} page${pageCount === 1 ? "" : "s"} — pick up where you left off?</div>
-      <div class="session-actions">
-        <button type="button" class="btn-chat-session" id="lbChatBtn">💬 Chat About This</button>
-        <button type="button" class="btn-soft" id="lbReopenBtn">↗ Reopen Tabs</button>
-      </div>
-    </div>
-  `;
-  document.getElementById("lbChatBtn")?.addEventListener("click", () => {
+
+  const card = document.createElement("div");
+  card.className = "looking-back-card";
+
+  const eyebrow = document.createElement("div");
+  eyebrow.className = "looking-back-eyebrow";
+  eyebrow.textContent = `🕰️ Looking Back · ${agoLabel}`;
+
+  const titleEl = document.createElement("div");
+  titleEl.className = "looking-back-title";
+  titleEl.textContent = `${channelEmoji(session.primaryChannel)} ${session.title || "Browsing Session"}`;
+
+  const subEl = document.createElement("div");
+  subEl.className = "looking-back-sub";
+  subEl.textContent = `${friendlyDate(session.startedAt)} · ${pageCount} page${pageCount === 1 ? "" : "s"} — pick up where you left off?`;
+
+  const actionsEl = document.createElement("div");
+  actionsEl.className = "session-actions";
+
+  const lbChatBtn = document.createElement("button");
+  lbChatBtn.type = "button";
+  lbChatBtn.className = "btn-chat-session";
+  lbChatBtn.textContent = "💬 Chat About This";
+  lbChatBtn.addEventListener("click", () => {
     focusedSessionId = session.sessionId;
     chatHistory = [
       {
@@ -186,10 +198,19 @@ function renderLookingBack() {
     ];
     switchTab("chat");
   });
-  document.getElementById("lbReopenBtn")?.addEventListener("click", async () => {
+
+  const lbReopenBtn = document.createElement("button");
+  lbReopenBtn.type = "button";
+  lbReopenBtn.className = "btn-soft";
+  lbReopenBtn.textContent = "↗ Reopen Tabs";
+  lbReopenBtn.addEventListener("click", async () => {
     const urls = (session.entries || []).map((e) => e.cleanUrl).filter(Boolean);
     await api.runtime.sendMessage({ type: "REOPEN_SESSION_TABS", urls });
   });
+
+  actionsEl.append(lbChatBtn, lbReopenBtn);
+  card.append(eyebrow, titleEl, subEl, actionsEl);
+  lookingBackSlot.replaceChildren(card);
 }
 
 function renderSessions() {
@@ -199,15 +220,31 @@ function renderSessions() {
     preset: activePreset,
   });
 
-  sessionListEl.innerHTML = "";
+  sessionListEl.replaceChildren();
 
   if (filtered.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty-state";
-    empty.innerHTML =
-      appState.localSessions.length === 0
-        ? `<strong>Your Living History starts automatically</strong>Browse the web normally — your non-sensitive tabs group into clean sessions right here on your device. Banking, medical, email &amp; login pages are always skipped.`
-        : `<strong>No matching sessions</strong>Try clearing your search or tapping <b>All</b> to see every saved session.`;
+    const strong = document.createElement("strong");
+    if (appState.localSessions.length === 0) {
+      strong.textContent = "Your Living History starts automatically";
+      empty.append(
+        strong,
+        document.createTextNode(
+          "Browse the web normally — your non-sensitive tabs group into clean sessions right here on your device. Banking, medical, email & login pages are always skipped."
+        )
+      );
+    } else {
+      strong.textContent = "No matching sessions";
+      const boldAll = document.createElement("b");
+      boldAll.textContent = "All";
+      empty.append(
+        strong,
+        document.createTextNode("Try clearing your search or tapping "),
+        boldAll,
+        document.createTextNode(" to see every saved session.")
+      );
+    }
     sessionListEl.appendChild(empty);
     return;
   }
@@ -219,22 +256,33 @@ function renderSessions() {
     const mins = Math.max(1, Math.round((s.totalDwellSeconds || 60) / 60));
     const pageCount = (s.entries || []).length;
 
-    const badgesHtml =
-      Array.isArray(s.highlights) && s.highlights.length > 0
-        ? `<div class="session-badges">${s.highlights
-            .slice(0, 4)
-            .map((h) => `<span class="intent-badge">${escapeHtml(h)}</span>`)
-            .join("")}</div>`
-        : "";
     const top = document.createElement("div");
     top.className = "session-top";
-    top.innerHTML = `
-      <div>
-        <div class="session-title">${channelEmoji(s.primaryChannel)} ${escapeHtml(s.title || "Browsing Session")}</div>
-        <div class="session-meta">${escapeHtml(friendlyDate(s.startedAt))} · ${pageCount} page${pageCount === 1 ? "" : "s"} · ${mins}m</div>
-        ${badgesHtml}
-      </div>
-    `;
+    const topInner = document.createElement("div");
+
+    const titleEl = document.createElement("div");
+    titleEl.className = "session-title";
+    titleEl.textContent = `${channelEmoji(s.primaryChannel)} ${s.title || "Browsing Session"}`;
+
+    const metaEl = document.createElement("div");
+    metaEl.className = "session-meta";
+    metaEl.textContent = `${friendlyDate(s.startedAt)} · ${pageCount} page${pageCount === 1 ? "" : "s"} · ${mins}m`;
+
+    topInner.append(titleEl, metaEl);
+
+    if (Array.isArray(s.highlights) && s.highlights.length > 0) {
+      const badgesWrap = document.createElement("div");
+      badgesWrap.className = "session-badges";
+      for (const h of s.highlights.slice(0, 4)) {
+        const b = document.createElement("span");
+        b.className = "intent-badge";
+        b.textContent = String(h);
+        badgesWrap.appendChild(b);
+      }
+      topInner.appendChild(badgesWrap);
+    }
+
+    top.appendChild(topInner);
     card.appendChild(top);
 
     const actions = document.createElement("div");
@@ -323,13 +371,19 @@ function renderSessions() {
         a.href = entry.cleanUrl;
         a.target = "_blank";
         a.rel = "noopener noreferrer";
-        a.innerHTML = `
-          <span>
-            ${escapeHtml(entry.titleClean || entry.host)}
-            <span class="page-host">${escapeHtml(entry.host)}</span>
-          </span>
-          <span style="color:#8cb2c6;flex-shrink:0">${Math.max(1, Math.round((entry.dwellSeconds || 30) / 60))}m</span>
-        `;
+
+        const leftSpan = document.createElement("span");
+        const hostSpan = document.createElement("span");
+        hostSpan.className = "page-host";
+        hostSpan.textContent = entry.host || "";
+        leftSpan.append(document.createTextNode(entry.titleClean || entry.host || ""), hostSpan);
+
+        const timeSpan = document.createElement("span");
+        timeSpan.style.color = "#8cb2c6";
+        timeSpan.style.flexShrink = "0";
+        timeSpan.textContent = `${Math.max(1, Math.round((entry.dwellSeconds || 30) / 60))}m`;
+
+        a.append(leftSpan, timeSpan);
         pagesWrap.appendChild(a);
       }
       card.appendChild(pagesWrap);
@@ -344,15 +398,19 @@ function renderChat() {
     ? appState.localSessions.find((s) => s.sessionId === focusedSessionId)
     : null;
 
+  chatScopeLabel.replaceChildren();
+  const strongScope = document.createElement("strong");
   if (focused) {
-    chatScopeLabel.innerHTML = `📌 Session: <strong>${escapeHtml(focused.title)}</strong>`;
+    strongScope.textContent = focused.title || "Session";
+    chatScopeLabel.append(document.createTextNode("📌 Session: "), strongScope);
     resetScopeBtn.hidden = false;
   } else {
-    chatScopeLabel.innerHTML = `✨ Chatting with: <strong>All Your History</strong>`;
+    strongScope.textContent = "All Your History";
+    chatScopeLabel.append(document.createTextNode("✨ Chatting with: "), strongScope);
     resetScopeBtn.hidden = true;
   }
 
-  chatMessagesEl.innerHTML = "";
+  chatMessagesEl.replaceChildren();
   for (const m of chatHistory) {
     const div = document.createElement("div");
     div.className = `bubble ${m.role === "user" ? "user" : "ai"}`;
@@ -383,7 +441,7 @@ function renderChat() {
         "What was I shopping for recently?",
       ];
 
-  promptChipsEl.innerHTML = "";
+  promptChipsEl.replaceChildren();
   for (const p of prompts) {
     const chip = document.createElement("button");
     chip.type = "button";
@@ -468,7 +526,7 @@ function renderSettings() {
       selectedSet.size === 0 ? "Local only" : `${selectedSet.size} joined`;
   }
   if (unionChecklistEl) {
-    unionChecklistEl.innerHTML = "";
+    unionChecklistEl.replaceChildren();
     for (const u of unions) {
       const checked = selectedSet.has(u.id);
       const label = document.createElement("label");
@@ -487,10 +545,13 @@ function renderSettings() {
 
       const textWrap = document.createElement("div");
       textWrap.className = "union-check-text";
-      textWrap.innerHTML = `
-        <span class="union-check-name">${escapeHtml(u.name || u.id)}</span>
-        <span class="union-check-desc">${escapeHtml(u.summary || "Verified zero-PII B2B Data Union")}</span>
-      `;
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "union-check-name";
+      nameSpan.textContent = u.name || u.id;
+      const descSpan = document.createElement("span");
+      descSpan.className = "union-check-desc";
+      descSpan.textContent = u.summary || "Verified zero-PII B2B Data Union";
+      textWrap.append(nameSpan, descSpan);
 
       label.appendChild(cb);
       label.appendChild(textWrap);
@@ -506,7 +567,7 @@ function renderSettings() {
     networkNodesText.textContent = String(net.activeLightNodes ?? 0);
   }
 
-  blockedChips.innerHTML = "";
+  blockedChips.replaceChildren();
   for (const domain of appState.settings.customBlockedDomains || []) {
     const chip = document.createElement("span");
     chip.className = "chip";
@@ -527,26 +588,27 @@ function renderSettings() {
   }
 
   blockedCountEl.textContent = String(appState.localCounts?.blocked ?? 0);
-  auditListEl.innerHTML = "";
+  auditListEl.replaceChildren();
   if (!appState.auditLog || appState.auditLog.length === 0) {
-    auditListEl.innerHTML = `<div class="setting-desc">No recent shield or verification activity yet.</div>`;
+    const emptyLog = document.createElement("div");
+    emptyLog.className = "setting-desc";
+    emptyLog.textContent = "No recent shield or verification activity yet.";
+    auditListEl.appendChild(emptyLog);
   } else {
     for (const item of appState.auditLog.slice(0, 15)) {
       const row = document.createElement("div");
       row.className = `log-item ${item.kind || ""}`;
       const time = new Date(item.ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-      row.innerHTML = `<span>${escapeHtml(item.summary || "")}</span><span style="color:#7ea3b8;flex-shrink:0">${time}</span>`;
+      const sumSpan = document.createElement("span");
+      sumSpan.textContent = item.summary || "";
+      const timeSpan = document.createElement("span");
+      timeSpan.style.color = "#7ea3b8";
+      timeSpan.style.flexShrink = "0";
+      timeSpan.textContent = time;
+      row.append(sumSpan, timeSpan);
       auditListEl.appendChild(row);
     }
   }
-}
-
-function escapeHtml(str) {
-  return String(str || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }
 
 // Event Listeners

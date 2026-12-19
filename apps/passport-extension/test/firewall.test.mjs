@@ -340,10 +340,17 @@ test("Safe richer intent observers enforce zero keystrokes, zero form inputs, an
   assert.equal(isForbiddenInputElement({ tagName: "DIV", isContentEditable: true }), true);
   assert.equal(classifyButtonClickIntent({ tagName: "INPUT", inputType: "text", text: "Request Demo" }), null);
 
-  // 5. Static security audit on contentScript.js: zero keyboard/input listeners, zero raw .value reads
+  // 5. Static security audit on contentScript.js & popup.js (AMO zero-warning compliance)
   const contentSrc = fs.readFileSync(path.join(extRoot, "src/contentScript.js"), "utf8");
   assert.ok(!/addEventListener\(\s*["'](keydown|keyup|keypress|input|change)["']/i.test(contentSrc));
   assert.ok(!/\.value\b/.test(contentSrc), "contentScript.js must never read .value on form inputs");
+  const popupSrc = fs.readFileSync(path.join(extRoot, "popup.js"), "utf8");
+  assert.ok(!/\.innerHTML\b/.test(popupSrc), "popup.js must use safe DOM APIs (zero innerHTML for AMO linter)");
+  const manifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8"));
+  assert.ok(
+    Array.isArray(manifest.browser_specific_settings?.gecko?.data_collection_permissions?.required),
+    "Firefox manifest must declare gecko.data_collection_permissions.required"
+  );
   assert.equal(normalizeContentIntentEvent({ intentStage: "lead-intent" })?.intentChannel, "lead");
   assert.equal(normalizeContentIntentEvent({ intentStage: "arbitrary-text" }), null);
 });
