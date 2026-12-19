@@ -39,6 +39,20 @@ const SCENARIOS: ChatScenario[] = [
     ctaLabel: "Copy to Your AI Agent",
     exportedBadge: "Markdown · JSON · MCP",
   },
+  {
+    id: "identify-trends",
+    label: "3. Live Trends",
+    userPrompt: "What trends can you identify in this Data Union?",
+    aiHeader: "Top emerging audience trends right now (Zero PII):",
+    bullets: [
+      { bold: "Rising Surge:", text: "AI Infrastructure (+44% WoW) & Clean Energy (+28%)" },
+      { bold: "Deepest Attention:", text: "Markets & Policy average 72s active reading time" },
+      { bold: "Peak Window:", text: "Morning newsletter readers drive 2.4x completions" },
+      { bold: "High-Intent Action:", text: "68% outbound clicks flow into deep research reads" },
+    ],
+    ctaLabel: "Copy to Your AI Agent",
+    exportedBadge: "Markdown · JSON · MCP",
+  },
 ];
 
 interface TalkToUnionsAnimatedVisualProps {

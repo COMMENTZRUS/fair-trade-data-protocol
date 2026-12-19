@@ -96,9 +96,9 @@ const FALLBACK_UNIONS: X402UnionItem[] = [
 
 const DEFAULT_PROMPTS = [
   "What signals and topics are inside this Data Union right now?",
+  "What trends can you identify in this Data Union?",
   "What can my AI agent or ad campaign do with this data?",
   "How do I license this via x402 USDC or connect via MCP?",
-  "How is zero-PII consent cryptographically proven?",
 ];
 
 /** Safe React markdown renderer (bold, inline code, bullet lists — zero innerHTML) */

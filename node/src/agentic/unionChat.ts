@@ -433,6 +433,35 @@ function buildGroundedFallbackReply(pack: UnionContextPack, userMessage: string)
 
   const schemaKeys = Object.keys(u.schema).map((k) => `\`${k}\``).join(", ");
 
+  if (/(trend|pattern|emerg|surg|identif|popular|hottest|momentum)/.test(q)) {
+    const chList = Object.entries(u.trafficChannels)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4)
+      .map(([k, v]) => `\`${k}\` (${v})`)
+      .join(", ");
+    const devList = Object.entries(u.deviceClasses)
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, v]) => `\`${k}\` (${v})`)
+      .join(", ");
+    const regList = Object.entries(u.regionCohorts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4)
+      .map(([k, v]) => `\`${k}\` (${v})`)
+      .join(", ");
+    const engList = Object.entries(u.engagementBuckets)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([k, v]) => `\`${k}\` (${v})`)
+      .join(", ");
+    return [
+      `**Identified Zero-PII Trends in ${u.name} (\`${u.id}\`):**`,
+      `- **Leading Topics:** ${topTopicsSummary}.`,
+      `- **Engagement Momentum:** ${engList || "page views, active reading depth & curated clicks"}${u.avgActiveReadSeconds > 0 ? ` (**${u.avgActiveReadSeconds}s** avg active read)` : ""}.`,
+      `- **Audience & Channel Mix:** Channels: ${chList || "direct / search / social / newsletter"} · Devices: ${devList || "desktop & mobile"} · Regions (zero-IP): ${regList || "global"}.`,
+      `- **Scale & Freshness:** **${u.totalConsentedSignals}** consented signals across **${u.contributorCount}** verified contributor(s) with **0 bytes raw PII**.`,
+    ].join("\n");
+  }
+
   if (/(privac|pii|gdpr|ccpa|consent|legal|safe|receipt|audit|email|ip)/.test(q)) {
     return [
       `**Privacy & Compliance Guarantee for ${u.name} (\`${u.id}\`):**`,
@@ -544,9 +573,9 @@ export async function handleUnionChat(params: {
 
   const suggestedPrompts = [
     "What signals and topics are inside this Data Union right now?",
+    "What trends can you identify in this Data Union?",
     "What can my AI agent or ad campaign do with this data?",
     "How do I pay per query via x402 or connect via MCP?",
-    "How is zero-PII consent cryptographically proven?",
   ];
 
   const snapshotSummary = {
