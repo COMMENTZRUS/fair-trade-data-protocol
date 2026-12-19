@@ -90,6 +90,8 @@ $zip.Dispose()
   console.log(`Built ${zipFileName} (${stat.size} bytes) -> ${zipPath}`);
 }
 
+buildZip("living-history-app-chrome-brave.zip", chromiumManifest);
+buildZip("living-history-app-firefox.zip", firefoxManifest);
 buildZip("fair-trade-data-passport-chrome-brave.zip", chromiumManifest);
 buildZip("fair-trade-data-passport-firefox.zip", firefoxManifest);
 buildZip("fair-trade-data-passport-extension.zip", chromiumManifest);

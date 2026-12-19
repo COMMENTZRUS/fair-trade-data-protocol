@@ -28,6 +28,7 @@ import { Navbar } from "./components/Navbar";
 import { Footer } from "./components/Footer";
 import { LandingPage } from "./components/LandingPage";
 import { UseCasesPage } from "./components/UseCasesPage";
+import { LivingHistoryPage } from "./components/LivingHistoryPage";
 
 function pushHash(hash: string) {
   if (typeof window === "undefined") return;
@@ -163,12 +164,23 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  // Bidirectional URL hash + browser Back/Forward synchronization
+  function openLivingHistory() {
+    setView("living-history");
+    setLearnMenuOpen(false);
+    setMobileMenuOpen(false);
+    pushHash("living-history");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  // Bidirectional URL hash + ?view= query param + browser Back/Forward synchronization
   useEffect(() => {
     const syncHash = () => {
-      const h = (window.location.hash || "").replace(/^#/, "").toLowerCase();
+      const qView = new URLSearchParams(window.location.search).get("view")?.toLowerCase() || "";
+      const h = (window.location.hash || "").replace(/^#/, "").toLowerCase() || qView;
       if (!h || h === "home") {
         setView("home");
+      } else if (h === "living-history" || h === "light-node" || h === "light-node-program") {
+        setView("living-history");
       } else if (h === "use-cases" || h === "usecases" || h === "visual-guide" || h === "comic") {
         setView("use-cases");
       } else if (h === "onboard" || h === "get-started") {
@@ -843,6 +855,7 @@ export default function App() {
         nodeOnline={nodeOnline}
         onGoHome={goHome}
         onOpenUseCases={openUseCases}
+        onOpenLivingHistory={openLivingHistory}
         onOpenLearn={openLearn}
         onOpenOnboard={openOnboard}
         onOpenDashboard={() => openDashboard()}
@@ -862,6 +875,7 @@ export default function App() {
           onOpenDashboard={() => openDashboard()}
           onOpenOnboard={openOnboard}
           onOpenUseCases={openUseCases}
+          onOpenLivingHistory={openLivingHistory}
           onOpenLearn={openLearn}
           onOpenDevelopers={openDevelopers}
           copyText={copyText}
@@ -873,6 +887,16 @@ export default function App() {
           onOpenOnboard={openOnboard}
           onOpenDevelopers={openDevelopers}
           onOpenDashboard={() => openDashboard()}
+        />
+      )}
+
+      {view === "living-history" && (
+        <LivingHistoryPage
+          nodeUrl={nodeUrl}
+          isSignedIn={isSignedIn}
+          authJwt={authJwt}
+          onSignIn={handlePrimarySignIn}
+          onNotify={notify}
         />
       )}
 

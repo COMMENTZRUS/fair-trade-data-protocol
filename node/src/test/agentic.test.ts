@@ -1694,3 +1694,188 @@ test("Browser Light Verification Node witness bundle, cryptographic attestation,
   assert.equal(finalNet.hybridVerifiedUnions, 1);
   assert.equal(finalNet.boundlessRequired, false);
 });
+
+test("Living History App: AES-256-GCM encrypted vault, Sync Key auth, Privacy Shield, IDOR isolation & 6-month-ago AI chat", async () => {
+  const { signJwt } = await import("../auth");
+  const store = new FtdpStore();
+  const jwtSecret = "living-history-test-secret";
+  const nowSec = 1797680000; // Dec 2026
+  const sixMonthsAgoSec = nowSec - Math.round(6 * 30.44 * 86_400);
+
+  const userA = "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK";
+  const userB = "7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw";
+  const jwtA = signJwt({ chain: "solana", publicKey: userA, exp: nowSec + 3600 }, jwtSecret);
+  const jwtB = signJwt({ chain: "solana", publicKey: userB, exp: nowSec + 3600 }, jwtSecret);
+
+  let capturedSystemPrompt = "";
+  const srv = createFtdpServer({
+    store,
+    apiKey: "admin-lh",
+    jwtSecret,
+    corsOrigin: "https://fairtradedata.org",
+    nowSec: () => nowSec,
+    chatEnv: { GEMINI_API_KEY: "AQ.mock-lh-gemini-key" },
+    outboundFetchOpts: {
+      lookupAll: async () => [{ address: "142.250.80.10", family: 4 }],
+      fetchImpl: (async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body || "{}")) as {
+          systemInstruction?: { parts?: Array<{ text?: string }> };
+        };
+        capturedSystemPrompt = body.systemInstruction?.parts?.[0]?.text || "";
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: "Six months ago you were deeply researching solid-state battery storage and solar microgrids on cleanenergy.example.org!",
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }) as unknown as typeof fetch,
+    },
+  });
+
+  const call = async (
+    method: string,
+    path: string,
+    headers: Record<string, string> = {},
+    body?: unknown
+  ) => {
+    const res = await srv.handleRequest(
+      method,
+      path,
+      { host: "api.fairtradedata.org", ...(body ? { "content-type": "application/json" } : {}), ...headers },
+      body ? JSON.stringify(body) : "",
+      "127.0.0.1"
+    );
+    return { status: res.status, headers: res.headers, json: () => JSON.parse(res.body) };
+  };
+
+  // 1. Unauthenticated requests blocked (401)
+  assert.equal((await call("GET", "/v1/living-history/sessions")).status, 401);
+  assert.equal((await call("POST", "/v1/living-history/sync-key")).status, 401);
+
+  // 2. User A mints revocable Sync Key (SHA-256 hashed at rest, plaintext never stored)
+  const keyRes = await call("POST", "/v1/living-history/sync-key", { authorization: `Bearer ${jwtA}` });
+  assert.equal(keyRes.status, 201);
+  const syncKey = keyRes.json().syncKey as string;
+  assert.ok(syncKey.startsWith("ftdp_lh_"));
+  assert.ok(!JSON.stringify(store.state.agentic?.livingHistorySyncKeys || {}).includes(syncKey));
+
+  // 3. Extension saves a 6-month-old session via x-living-history-key (with CORS reflection)
+  // Sensitive banking domain MUST be silently dropped & query strings / emails redacted!
+  const extSave = await call(
+    "POST",
+    "/v1/living-history/sessions",
+    {
+      origin: "chrome-extension://living-history-test",
+      "x-living-history-key": syncKey,
+    },
+    {
+      sessionId: "lh_june_research",
+      startedAt: sixMonthsAgoSec,
+      endedAt: sixMonthsAgoSec + 900,
+      lightNodeVerified: true,
+      note: "Comparing solid-state battery storage vs lithium — contact alice@secret.org",
+      entries: [
+        {
+          url: "https://secure.chase.com/web/auth/dashboard?acct=9999",
+          titleClean: "My Chase Checking Account",
+          topic: "finance",
+          dwellSeconds: 120,
+        },
+        {
+          url: "https://cleanenergy.example.org/research/solid-state-microgrids?session=secret_tok&utm=1",
+          titleClean: "Solid-State Battery Microgrids 2026",
+          topic: "clean-energy",
+          dwellSeconds: 420,
+          visitedAt: sixMonthsAgoSec + 100,
+        },
+      ],
+    }
+  );
+  assert.equal(extSave.status, 201);
+  assert.equal(extSave.headers["Access-Control-Allow-Origin"], "chrome-extension://living-history-test");
+  assert.equal(extSave.json().skippedSensitiveEntries, 1);
+  const savedSess = extSave.json().session;
+  assert.equal(savedSess.entries.length, 1);
+  assert.equal(savedSess.entries[0].host, "cleanenergy.example.org");
+  assert.equal(savedSess.entries[0].pathClean, "/research/solid-state-microgrids");
+  assert.ok(!savedSess.note.includes("alice@secret.org"), "Emails must be scrubbed from notes");
+
+  // 4. Verify AES-256-GCM encryption at rest (raw title/note NOT in persisted store envelope)
+  const rawEnvelopeStr = JSON.stringify(store.state.agentic?.livingHistorySessions || {});
+  assert.ok(rawEnvelopeStr.includes("v1:"));
+  assert.ok(!rawEnvelopeStr.includes("Solid-State Battery Microgrids 2026"));
+  assert.ok(!rawEnvelopeStr.includes("cleanenergy.example.org"));
+
+  // Also save a recent session today for User A
+  const todaySave = await call(
+    "POST",
+    "/v1/living-history/sessions",
+    { authorization: `Bearer ${jwtA}` },
+    {
+      sessionId: "lh_today_ai",
+      startedAt: nowSec - 600,
+      endedAt: nowSec,
+      note: "Testing RISC Zero Groth16 light verification nodes",
+      entries: [
+        {
+          url: "https://docs.fairtradedata.org/zk/risc0",
+          titleClean: "RISC Zero Light Node Guide",
+          topic: "ai-infrastructure",
+          dwellSeconds: 240,
+        },
+      ],
+    }
+  );
+  assert.equal(todaySave.status, 201);
+
+  // 5. Cross-user IDOR isolation: User B sees 0 sessions and cannot delete User A's session
+  const userBList = await call("GET", "/v1/living-history/sessions", { authorization: `Bearer ${jwtB}` });
+  assert.equal(userBList.status, 200);
+  assert.equal(userBList.json().totalInVault, 0);
+  const userBDel = await call("DELETE", "/v1/living-history/sessions/lh_june_research", {
+    authorization: `Bearer ${jwtB}`,
+  });
+  assert.equal(userBDel.status, 404);
+
+  // 6. Time-travel search (?monthsAgo=6) returns ONLY the 6-month-old session
+  const sixMoSearch = await call("GET", "/v1/living-history/sessions?monthsAgo=6", {
+    authorization: `Bearer ${jwtA}`,
+  });
+  assert.equal(sixMoSearch.status, 200);
+  assert.equal(sixMoSearch.json().matchedCount, 1);
+  assert.equal(sixMoSearch.json().sessions[0].sessionId, "lh_june_research");
+
+  // 7. Chat With Your Living History ("6 months ago") retrieves 6-month-old session & grounds Gemini prompt
+  const chatRes = await call(
+    "POST",
+    "/v1/living-history/chat",
+    { authorization: `Bearer ${jwtA}` },
+    { message: "What was I doing and thinking about 6 months ago?" }
+  );
+  assert.equal(chatRes.status, 200);
+  const chatJson = chatRes.json();
+  assert.equal(chatJson.mode, "hosted_llm");
+  assert.equal(chatJson.timeWindowLabel, "~6 months ago");
+  assert.equal(chatJson.matchedSessions.length, 1);
+  assert.equal(chatJson.matchedSessions[0].sessionId, "lh_june_research");
+  assert.ok(capturedSystemPrompt.includes("Solid-State Battery Microgrids 2026"));
+  assert.ok(!capturedSystemPrompt.includes("My Chase Checking Account"));
+
+  // 8. Owner can permanently delete their session
+  const delA = await call("DELETE", "/v1/living-history/sessions/lh_june_research", {
+    authorization: `Bearer ${jwtA}`,
+  });
+  assert.equal(delA.status, 200);
+  const afterDel = await call("GET", "/v1/living-history/sessions", { authorization: `Bearer ${jwtA}` });
+  assert.equal(afterDel.json().totalInVault, 1);
+});

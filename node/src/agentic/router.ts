@@ -27,6 +27,16 @@ import {
 } from "./passport";
 import { resolvePinnedImageId, RISC0_CLAIM_SPEC, RISC0_GROTH16_SELECTOR } from "./risc0Verifier";
 import { getFtdpGroth16Keypair, proveAllUnionsEpochGroth16 } from "./groth16Prover";
+import {
+  authenticateLivingHistorySyncKey,
+  deleteLivingHistorySession,
+  getLivingHistorySyncKeyStatus,
+  handleLivingHistoryChat,
+  issueLivingHistorySyncKey,
+  listLivingHistorySessions,
+  resolveLivingHistoryOwnerKey,
+  saveLivingHistorySession,
+} from "./livingHistory";
 import { verifyConsentReceipt } from "./receipts";
 import { assertSafeExternalUrl, SafeFetchOptions } from "./ssrfGuard";
 import {
@@ -422,6 +432,129 @@ export async function tryHandleAgenticRoute(
           }
         : {}),
     });
+  }
+
+  // ==================== 4A-LH. LIVING HISTORY APP (ENCRYPTED PERSONAL SESSION VAULT & AI CHAT) ====================
+  if (pathname.startsWith("/v1/living-history/")) {
+    const syncKeyHeader =
+      typeof headers["x-living-history-key"] === "string" ? headers["x-living-history-key"].trim() : undefined;
+    const jwtOwner = resolveLivingHistoryOwnerKey(session);
+    const syncOwner = !jwtOwner && syncKeyHeader ? authenticateLivingHistorySyncKey(store, syncKeyHeader, nowSec) : null;
+    const ownerKey = jwtOwner || syncOwner;
+
+    if (pathname === "/v1/living-history/sync-key" && method === "GET") {
+      if (!jwtOwner) return jsonReply(401, { error: "Sign in to your FTDP account to manage your Living History Sync Key" });
+      return jsonReply(200, getLivingHistorySyncKeyStatus(store, jwtOwner), { "Cache-Control": "no-store" });
+    }
+
+    if (pathname === "/v1/living-history/sync-key" && method === "POST") {
+      if (!jwtOwner) return jsonReply(401, { error: "Sign in to your FTDP account to generate a Living History Sync Key" });
+      const minted = issueLivingHistorySyncKey(store, jwtOwner, nowSec);
+      return jsonReply(201, minted, { "Cache-Control": "no-store" });
+    }
+
+    if (pathname === "/v1/living-history/sessions" && method === "POST") {
+      if (!ownerKey) {
+        return jsonReply(401, {
+          error: "Unauthorized: sign in or provide a valid x-living-history-key header to save sessions",
+        });
+      }
+      const res = saveLivingHistorySession({
+        store,
+        piiCrypto,
+        ownerKey,
+        rawBody: parseBody(),
+        nowSec,
+      });
+      if (!res.ok) return jsonReply(res.status, { error: res.error });
+      return jsonReply(res.status, {
+        saved: true,
+        session: res.session,
+        skippedSensitiveEntries: res.skippedSensitiveEntries,
+      });
+    }
+
+    if (pathname === "/v1/living-history/sessions" && method === "GET") {
+      if (!ownerKey) {
+        return jsonReply(401, { error: "Sign in to search your private Living History Vault" });
+      }
+      const parseTs = (raw: string | null): number | undefined => {
+        if (!raw) return undefined;
+        const trimmed = raw.trim();
+        if (/^\d+$/.test(trimmed)) {
+          const n = Number(trimmed);
+          return n > 1e12 ? Math.floor(n / 1000) : n;
+        }
+        const parsed = Date.parse(trimmed);
+        return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : undefined;
+      };
+      const monthsAgoRaw = url.searchParams.get("monthsAgo");
+      const monthsAgo = monthsAgoRaw && Number.isFinite(Number(monthsAgoRaw)) ? Number(monthsAgoRaw) : undefined;
+      const limitRaw = url.searchParams.get("limit");
+      const limit = limitRaw && Number.isFinite(Number(limitRaw)) ? Number(limitRaw) : undefined;
+
+      const data = listLivingHistorySessions({
+        store,
+        piiCrypto,
+        ownerKey,
+        q: url.searchParams.get("q") || undefined,
+        topic: url.searchParams.get("topic") || undefined,
+        fromSec: parseTs(url.searchParams.get("from")),
+        toSec: parseTs(url.searchParams.get("to")),
+        monthsAgo,
+        limit,
+        nowSec,
+      });
+      return jsonReply(200, data, { "Cache-Control": "no-store" });
+    }
+
+    if (pathname === "/v1/living-history/sessions" && method === "DELETE") {
+      if (!jwtOwner) return jsonReply(401, { error: "Sign in to clear your Living History Vault" });
+      const res = deleteLivingHistorySession(store, jwtOwner);
+      return jsonReply(200, { deleted: true, deletedCount: res.deletedCount });
+    }
+
+    const delSessionMatch = pathname.match(/^\/v1\/living-history\/sessions\/([^/]+)$/);
+    if (delSessionMatch && method === "DELETE") {
+      if (!jwtOwner) return jsonReply(401, { error: "Sign in to delete a Living History session" });
+      const targetId = safeDecode(delSessionMatch[1]);
+      const res = deleteLivingHistorySession(store, jwtOwner, targetId);
+      if (res.deletedCount === 0) return jsonReply(404, { error: "Session not found" });
+      return jsonReply(200, { deleted: true, sessionId: targetId });
+    }
+
+    if (pathname === "/v1/living-history/chat" && method === "POST") {
+      if (!ownerKey) return jsonReply(401, { error: "Sign in to chat with your Living History Vault" });
+      if (ctx.chatLimiter) {
+        const cap = ctx.chatLimiter.consume(`lh:${ownerKey}`, nowSec * 1000);
+        if (!cap.allowed) {
+          return jsonReply(429, {
+            error: "chat_rate_limit_exceeded",
+            message: "Too many Living History chat requests. Please wait a moment.",
+          });
+        }
+      }
+      const body = (parseBody() || {}) as {
+        message?: string;
+        history?: UnionChatTurn[];
+        fromSec?: number;
+        toSec?: number;
+      };
+      const chatRes = await handleLivingHistoryChat({
+        store,
+        piiCrypto,
+        ownerKey,
+        message: body.message || "",
+        history: body.history,
+        fromSec: typeof body.fromSec === "number" ? body.fromSec : undefined,
+        toSec: typeof body.toSec === "number" ? body.toSec : undefined,
+        nowSec,
+        env: ctx.chatEnv,
+        outboundFetchOpts: ctx.outboundFetchOpts,
+      });
+      if (!chatRes.ok) return jsonReply(chatRes.status, { error: chatRes.error });
+      return jsonReply(200, chatRes.data, { "Cache-Control": "no-store" });
+    }
   }
 
   // ==================== 4B. DATA UNION CONTEXT PACK & DIRECT UNION CHAT ====================

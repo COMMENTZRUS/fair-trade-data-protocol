@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Fair Trade Data Passport</title>
+    <title>Living History App</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
@@ -13,11 +13,11 @@
         <div class="brand">
           <img src="icons/icon48.png" alt="FTDP" class="brand-logo" />
           <div>
-            <div class="brand-title">Fair Trade Data Passport</div>
-            <div class="brand-sub">Zero-PII Privacy Shield &amp; RISC Zero Node</div>
+            <div class="brand-title">Living History App</div>
+            <div class="brand-sub">Private AI Memory Vault &amp; RISC Zero Node</div>
           </div>
         </div>
-        <label class="switch" title="Master browsing opt-in ON/OFF switch">
+        <label class="switch" title="Master Living History & zero-PII opt-in switch">
           <input type="checkbox" id="masterToggle" />
           <span class="slider"></span>
         </label>
@@ -31,7 +31,36 @@
           <button type="button" id="pauseBtn" class="mini-btn" hidden>Pause 1h</button>
         </div>
         <div class="status-detail" id="tabInspectText">
-          Flip the switch ON to share coarse open-web topics (never URLs, emails, or banking/medical sites) and earn USDC.
+          Flip ON to save searchable browsing sessions to your private vault (never banking/medical/passwords) &amp; run the Light Node.
+        </div>
+      </section>
+
+      <!-- Living History Vault Shortcut + Sync Key -->
+      <section class="panel">
+        <div class="panel-title">
+          <span>Private Living History Vault</span>
+          <a
+            href="https://fairtradedata.org/?view=living-history"
+            target="_blank"
+            rel="noopener"
+            class="mini-btn"
+            style="text-decoration: none; color: #68c7bd; border-color: rgba(104, 199, 189, 0.4)"
+          >
+            Chat With History ↗
+          </a>
+        </div>
+        <div class="row-gap">
+          <input
+            type="password"
+            id="syncKeyInput"
+            class="input mono"
+            placeholder="Paste Sync Key (ftdp_lh_...) from fairtradedata.org"
+            spellcheck="false"
+          />
+          <button type="button" id="saveSyncKeyBtn" class="btn-outline">Link</button>
+        </div>
+        <div id="syncKeyStatus" class="light-node-sub" style="margin-top: 4px">
+          Encrypted AES-256-GCM memory vault — chat with sessions from 6+ months ago.
         </div>
       </section>
 
@@ -45,7 +74,7 @@
               <span class="pill gold-pill">+25 Shares / 10m</span>
             </div>
             <div class="light-node-sub" id="lightNodeStatusText">
-              Verify RISC Zero ReceiptClaims, Merkle roots &amp; zero-PII proofs every 10 min.
+              Verify RISC Zero + Groth16 proofs, Merkle roots &amp; zero-PII every 10 min.
             </div>
           </div>
           <label class="switch switch-sm" title="Enable Browser Light Verification Node">
@@ -135,9 +164,9 @@
       </section>
 
       <footer class="footer">
-        <a href="https://fairtradedata.org" target="_blank" rel="noopener">fairtradedata.org</a>
+        <a href="https://fairtradedata.org/?view=living-history" target="_blank" rel="noopener">fairtradedata.org</a>
         <span>·</span>
-        <span>RISC Zero + Groth16 Node v1.2.1 · MIT</span>
+        <span>Living History App v2.0.0 · MIT</span>
       </footer>
     </div>
 

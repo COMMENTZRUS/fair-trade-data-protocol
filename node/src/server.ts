@@ -406,7 +406,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
     const isPassportExtensionOrigin = Boolean(
       reqOrigin &&
         (reqOrigin.startsWith("chrome-extension://") || reqOrigin.startsWith("moz-extension://")) &&
-        (rawUrl.startsWith("/v1/passport/") || rawUrl.startsWith("/v1/x402/unions"))
+        (rawUrl.startsWith("/v1/passport/") ||
+          rawUrl.startsWith("/v1/living-history/") ||
+          rawUrl.startsWith("/v1/x402/unions"))
     );
     const allowedOrigins = corsOrigin
       .split(",")
@@ -429,7 +431,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
       ...(allowedOrigins.includes("*") ? {} : { Vary: "Origin" }),
       "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
       "Access-Control-Allow-Headers":
-        "Content-Type, Authorization, x-ftdp-api-key, x-ftdp-agent-key, x-ftdp-actor-id, x-ftdp-signature, x-ftdp-message, x-payment, x-payment-proof, x-x402-payment",
+        "Content-Type, Authorization, x-ftdp-api-key, x-ftdp-agent-key, x-ftdp-actor-id, x-ftdp-signature, x-ftdp-message, x-living-history-key, x-payment, x-payment-proof, x-x402-payment",
       "Access-Control-Expose-Headers": "X-Payment-Requirements",
       "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
       "X-Content-Type-Options": "nosniff",

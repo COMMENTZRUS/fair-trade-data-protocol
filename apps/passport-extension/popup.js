@@ -15,6 +15,9 @@ const statSignals = document.getElementById("statSignals");
 const statShares = document.getElementById("statShares");
 const statUsdc = document.getElementById("statUsdc");
 const walletInput = document.getElementById("walletInput");
+const syncKeyInput = document.getElementById("syncKeyInput");
+const saveSyncKeyBtn = document.getElementById("saveSyncKeyBtn");
+const syncKeyStatus = document.getElementById("syncKeyStatus");
 const unionSelect = document.getElementById("unionSelect");
 const saveWalletBtn = document.getElementById("saveWalletBtn");
 const walletMsg = document.getElementById("walletMsg");
@@ -29,6 +32,7 @@ const clearLogBtn = document.getElementById("clearLogBtn");
 let currentSettings = {
   enabled: false,
   lightNodeEnabled: false,
+  livingHistorySyncKey: "",
   payoutWallet: "",
   unionId: "ftdp-panorama-behavioral-ad-union",
   customBlockedDomains: [],
@@ -161,6 +165,12 @@ async function loadState() {
   ]);
   currentSettings = { ...currentSettings, ...(data.settings || {}) };
   walletInput.value = currentSettings.payoutWallet || "";
+  if (syncKeyInput) syncKeyInput.value = currentSettings.livingHistorySyncKey || "";
+  if (syncKeyStatus) {
+    syncKeyStatus.textContent = currentSettings.livingHistorySyncKey
+      ? "Vault linked (AES-256-GCM) · Non-sensitive sessions auto-sync for AI search & chat."
+      : "Get a Sync Key at fairtradedata.org to search & chat with past sessions.";
+  }
   if (currentSettings.unionId) unionSelect.value = currentSettings.unionId;
   renderBlockedChips(currentSettings.customBlockedDomains || []);
   renderAuditLog(data.auditLog || []);
@@ -237,6 +247,30 @@ saveWalletBtn.addEventListener("click", async () => {
   const local = await api.storage.local.get(["localCounts"]);
   renderStats(statsRes?.stats, local.localCounts, statsRes?.networkHealth);
 });
+
+if (saveSyncKeyBtn && syncKeyInput) {
+  saveSyncKeyBtn.addEventListener("click", async () => {
+    const res = await api.runtime.sendMessage({
+      type: "SAVE_SETTINGS",
+      livingHistorySyncKey: syncKeyInput.value.trim(),
+    });
+    if (!res?.ok) {
+      showFeedback(res?.error || "Could not link Living History Sync Key", true);
+      return;
+    }
+    currentSettings = res.settings;
+    if (syncKeyStatus) {
+      syncKeyStatus.textContent = currentSettings.livingHistorySyncKey
+        ? "Vault linked (AES-256-GCM) · Non-sensitive sessions auto-sync for AI search & chat."
+        : "Sync Key cleared. Sessions stay local until linked.";
+    }
+    showFeedback(
+      currentSettings.livingHistorySyncKey
+        ? "Living History Vault linked! Your safe sessions will sync for AI search & chat."
+        : "Living History Sync Key cleared."
+    );
+  });
+}
 
 addBlockBtn.addEventListener("click", async () => {
   const raw = blockDomainInput.value

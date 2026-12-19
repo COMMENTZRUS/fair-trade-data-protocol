@@ -9,8 +9,9 @@ import {
 import { verifyWitnessBundle } from "./lightNode.js";
 
 const DEFAULT_SETTINGS = {
-  enabled: false, // Strictly opt-in: browsing signal sharing starts OFF until flipped ON
-  lightNodeEnabled: false, // Browser Light Verification Node (witnesses Merkle roots & 0-PII every 10m for +25 bonus shares)
+  enabled: false, // Strictly opt-in: browsing signal sharing & Living History recording starts OFF until flipped ON
+  lightNodeEnabled: false, // Browser Light Verification Node (witnesses RISC Zero + Groth16 every 10m for +25 bonus shares)
+  livingHistorySyncKey: "", // Optional personal ftdp_lh_... key from fairtradedata.org/?view=living-history
   payoutWallet: "",
   unionId: DEFAULT_UNION_ID,
   nodeUrl: DEFAULT_NODE_URL,
@@ -197,6 +198,72 @@ async function runLightNodeWitnessCycle(manual = false) {
   }
 }
 
+/**
+ * Syncs a non-sensitive browsing visit to the user's private encrypted Living History Vault
+ * (strips all query strings & hashes; never runs on Privacy Shield blocked domains).
+ */
+async function syncLivingHistoryEntry(settings, tab, topic, dwellSeconds) {
+  const syncKey = (settings.livingHistorySyncKey || "").trim();
+  if (!syncKey || !syncKey.startsWith("ftdp_lh_") || !tab?.url) return false;
+
+  let host = "";
+  let pathClean = "/";
+  try {
+    const parsed = new URL(tab.url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    pathClean = (parsed.pathname || "/").slice(0, 140);
+  } catch {
+    return false;
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  // Group browsing into 2-hour Living History sessions so related research stays together
+  const sessionBucket = Math.floor(nowSec / 7200);
+  const sessionId = `lh_${sessionBucket}`;
+  const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
+
+  try {
+    const res = await fetch(`${nodeBase}/v1/living-history/sessions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-living-history-key": syncKey,
+      },
+      body: JSON.stringify({
+        sessionId,
+        startedAt: Math.max(1, nowSec - Math.max(10, dwellSeconds)),
+        endedAt: nowSec,
+        lightNodeVerified: Boolean(settings.lightNodeEnabled),
+        source: "extension",
+        entries: [
+          {
+            host,
+            pathClean,
+            titleClean: (tab.title || host).slice(0, 140),
+            topic: topic || "general-web",
+            dwellSeconds: Math.max(10, Math.floor(dwellSeconds)),
+            visitedAt: nowSec,
+          },
+        ],
+      }),
+    });
+    if (res.ok) {
+      await appendAuditEntry(
+        {
+          kind: "witness",
+          summary: `Saved "${topic}" session to private Living History Vault`,
+        },
+        "sessionsSaved"
+      );
+      return true;
+    }
+  } catch {
+    // Silent retry on next visit
+  }
+  return false;
+}
+
 async function evaluateAndMaybeEmitTab(tab, dwellSeconds) {
   if (!tab || !tab.url) return;
   const { settings, localCounts } = await getSettings();
@@ -242,6 +309,9 @@ async function evaluateAndMaybeEmitTab(tab, dwellSeconds) {
   });
 
   if (!built.emit) return;
+
+  // Save to user's private encrypted Living History Vault if Sync Key is connected
+  void syncLivingHistoryEntry(settings, tab, built.payload.topic, dwellSeconds);
 
   const topic = built.payload.topic;
   const lastSent = recentTopics.get(topic) || 0;
@@ -416,9 +486,18 @@ api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         sendResponse({ ok: false, error: "Enter a valid Solana or Ethereum USDC wallet address." });
         return;
       }
+      const syncKey =
+        typeof msg.livingHistorySyncKey === "string"
+          ? msg.livingHistorySyncKey.trim()
+          : settings.livingHistorySyncKey || "";
+      if (syncKey && !syncKey.startsWith("ftdp_lh_")) {
+        sendResponse({ ok: false, error: 'Living History Sync Key must start with "ftdp_lh_".' });
+        return;
+      }
       const next = {
         ...settings,
         payoutWallet: wallet,
+        livingHistorySyncKey: syncKey,
         unionId: typeof msg.unionId === "string" && msg.unionId.trim() ? msg.unionId.trim() : settings.unionId,
         customBlockedDomains: Array.isArray(msg.customBlockedDomains)
           ? msg.customBlockedDomains
@@ -482,6 +561,9 @@ api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (!preview.emit) {
         sendResponse({ ok: false, error: preview.reason || "Current tab is protected or unclassified." });
         return;
+      }
+      if (tab) {
+        void syncLivingHistoryEntry(settings, tab, preview.payload.topic, 45);
       }
       const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
       const res = await fetch(`${nodeBase}/v1/passport/signals`, {

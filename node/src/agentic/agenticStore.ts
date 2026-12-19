@@ -4,6 +4,10 @@ import { FtdpStore } from "../store";
 import { FtdpConsentReceipt } from "./receipts";
 import { ZeroPiiSignalInput } from "./piiGuard";
 import { StoredRisc0Receipt } from "./risc0Verifier";
+import {
+  StoredLivingHistorySessionEnvelope,
+  StoredLivingHistorySyncKey,
+} from "./livingHistory";
 
 export type AgentKeyScope =
   | "read:catalog"
@@ -247,6 +251,10 @@ export interface AgenticState {
   passportContributors?: Record<string, PassportContributorRecord>;
   lightNodeNetwork?: LightNodeNetworkState;
   zkReceipts?: Record<string, StoredRisc0Receipt>;
+  /** ownerKey => AES-256-GCM encrypted Living History session envelopes */
+  livingHistorySessions?: Record<string, StoredLivingHistorySessionEnvelope[]>;
+  /** keyHash => owner-scoped revocable extension sync keys */
+  livingHistorySyncKeys?: Record<string, StoredLivingHistorySyncKey>;
 }
 
 const DEFAULT_UNION_PROFILES: UnionCatalogProfile[] = [

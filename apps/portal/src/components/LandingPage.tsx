@@ -21,6 +21,7 @@ interface LandingPageProps {
   onOpenDashboard: () => void;
   onOpenOnboard: () => void;
   onOpenUseCases: () => void;
+  onOpenLivingHistory?: () => void;
   onOpenLearn: (topic: LearnTopic) => void;
   onOpenDevelopers: () => void;
   copyText?: (label: string, text: string) => void;
@@ -227,6 +228,7 @@ export function LandingPage({
   onOpenDashboard,
   onOpenOnboard,
   onOpenUseCases,
+  onOpenLivingHistory,
   onOpenLearn,
   onOpenDevelopers,
   copyText,
@@ -1274,10 +1276,10 @@ export function LandingPage({
             {/* Left: Plain-English Copy + Install Steps + CTA */}
             <div>
               <span className="v2-eyebrow gold" style={{ marginBottom: 10 }}>
-                RISC Zero Light Verification Node · Chrome · Brave · Edge · Firefox
+                Living History App · RISC Zero Light Node · Chrome · Brave · Firefox
               </span>
               <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 10 }}>
-                Verify Data Unions &amp; Earn USDC — Right From Your Browser
+                Save Your Living History, Chat With Past Sessions &amp; Run a Light Node
               </h2>
               <p
                 style={{
@@ -1287,13 +1289,12 @@ export function LandingPage({
                   marginBottom: 16,
                 }}
               >
-                You don&apos;t have to own a website to help secure and earn from Fair Trade Data
-                Unions. Install the open-source <strong style={{ color: "#ffffff" }}>Fair Trade Data Passport</strong>{" "}
-                extension: run an ultra-lightweight <strong style={{ color: "#fde68a" }}>RISC Zero Light
-                Verification Node</strong> that audits zkVM ReceiptClaims, Consent Merkle Roots &amp;
-                zero-PII proofs every 10 minutes for bonus share units — and optionally share coarse
-                open-web topics for a direct share of <strong style={{ color: "#fde68a" }}>real USDC</strong>{" "}
-                (96.5% contributor pool).
+                Install the open-source <strong style={{ color: "#ffffff" }}>Living History App</strong>{" "}
+                browser extension to save non-sensitive browsing sessions into your own encrypted{" "}
+                <strong style={{ color: "#68c7bd" }}>AI-searchable memory vault</strong> — log in anytime to
+                ask what you were researching and thinking about 6 months ago, while your{" "}
+                <strong style={{ color: "#fde68a" }}>RISC Zero + Groth16 Light Node</strong> audits all 10
+                Data Unions every 10 minutes for bonus USDC share units.
               </p>
 
               {/* Live Community Light Node Network Bar */}
@@ -1378,6 +1379,15 @@ export function LandingPage({
               </div>
 
               <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 16 }}>
+                {onOpenLivingHistory && (
+                  <button
+                    type="button"
+                    className="v2-btn v2-btn-primary v2-btn-sm"
+                    onClick={onOpenLivingHistory}
+                  >
+                    Join the Light Node Program &amp; Open Living History →
+                  </button>
+                )}
                 <a
                   href={`${GITHUB_URL}/tree/main/apps/passport-extension`}
                   target="_blank"
@@ -1429,8 +1439,8 @@ export function LandingPage({
                     style={{ width: 34, height: 34, borderRadius: 9, border: "1px solid rgba(104,199,189,0.3)" }}
                   />
                   <div>
-                    <div style={{ fontWeight: 800, color: "#ffffff", fontSize: "0.94rem" }}>Fair Trade Data Passport</div>
-                    <div style={{ fontSize: "0.72rem", color: "#68c7bd" }}>Zero-PII Privacy Shield &amp; RISC Zero Node</div>
+                    <div style={{ fontWeight: 800, color: "#ffffff", fontSize: "0.94rem" }}>Living History App</div>
+                    <div style={{ fontSize: "0.72rem", color: "#68c7bd" }}>Private AI Memory Vault &amp; RISC Zero Node</div>
                   </div>
                 </div>
                 <span

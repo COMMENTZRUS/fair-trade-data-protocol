@@ -19,6 +19,7 @@ interface NavbarProps {
   nodeOnline?: boolean;
   onGoHome: () => void;
   onOpenUseCases: () => void;
+  onOpenLivingHistory: () => void;
   onOpenLearn: (topic: LearnTopic) => void;
   onOpenOnboard: () => void;
   onOpenDashboard: () => void;
@@ -76,6 +77,7 @@ export function Navbar({
   nodeOnline = true,
   onGoHome,
   onOpenUseCases,
+  onOpenLivingHistory,
   onOpenLearn,
   onOpenOnboard,
   onOpenDashboard,
@@ -148,6 +150,14 @@ export function Navbar({
               onClick={onOpenUseCases}
             >
               Use Cases
+            </button>
+
+            <button
+              type="button"
+              className={`v2-nav-item ${view === "living-history" ? "active" : ""}`}
+              onClick={onOpenLivingHistory}
+            >
+              Living History
             </button>
 
             <button
@@ -290,6 +300,13 @@ export function Navbar({
             onClick={onOpenUseCases}
           >
             Use Cases &amp; Revenue Calculator
+          </button>
+          <button
+            type="button"
+            className={`ftd-mobile-link ${view === "living-history" ? "active" : ""}`}
+            onClick={onOpenLivingHistory}
+          >
+            Living History (Light Node Program)
           </button>
           <button
             type="button"
