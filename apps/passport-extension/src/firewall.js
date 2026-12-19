@@ -1,5 +1,5 @@
 /**
- * FTDP Fair Trade Passport — Local Browser PII Firewall & Coarse Topic Classifier (MIT)
+ * Fair Trade Data Passport — Local Browser PII Firewall & Coarse Topic Classifier (MIT)
  *
  * Hard Guarantees:
  * 1. Runs 100% locally inside the user's browser.

@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "FTDP Fair Trade Passport",
+  "name": "Fair Trade Data Passport",
   "short_name": "FTDP Passport",
   "version": "1.0.0",
   "description": "Opt-in zero-PII browser firewall: turn coarse open-web topics into direct USDC Data Union payouts while auto-blocking sensitive domains.",
@@ -21,7 +21,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "FTDP Fair Trade Passport (Zero-PII)",
+    "default_title": "Fair Trade Data Passport (Zero-PII)",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

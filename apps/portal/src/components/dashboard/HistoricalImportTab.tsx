@@ -934,7 +934,7 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
         )}
       </section>
 
-      {/* ==================== CARD 3: OPT-IN BROWSER EXTENSION (FTDP FAIR TRADE PASSPORT) ==================== */}
+      {/* ==================== CARD 3: OPT-IN BROWSER EXTENSION (FAIR TRADE DATA PASSPORT) ==================== */}
       <section
         style={{
           background: "linear-gradient(155deg, #0b2233, #11344a)",
@@ -966,22 +966,22 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
                 margin: "0 0 4px",
               }}
             >
-              FTDP Fair Trade Passport — Broader Open-Web Browsing (Zero PII)
+              Fair Trade Data Passport — Broader Open-Web Browsing (Zero PII)
             </h2>
             <p style={{ color: "rgba(225, 240, 248, 0.82)", fontSize: "0.86rem", margin: 0, maxWidth: 740 }}>
               Want to capture cross-web interest trends from sites that haven&apos;t installed FTDP yet?
-              Users can voluntarily install our open-source <strong>Fair Trade Passport</strong> extension:
+              Users can voluntarily install our open-source <strong>Fair Trade Data Passport</strong> extension:
               it runs the same local PII firewall right in the browser, starts <strong>OFF by default</strong>,
               and pays contributors a direct share of USDC from the Data Union.
             </p>
           </div>
           <a
-            href="/downloads/ftdp-fair-trade-passport-extension.zip"
-            download="ftdp-fair-trade-passport-extension.zip"
+            href="/downloads/fair-trade-data-passport-extension.zip"
+            download="fair-trade-data-passport-extension.zip"
             className="ftd-btn ftd-btn-primary"
             style={{ textDecoration: "none", whiteSpace: "nowrap" }}
           >
-            ⬇ Download Fair Trade Passport (.zip)
+            ⬇ Download Fair Trade Data Passport (.zip)
           </a>
         </div>
 

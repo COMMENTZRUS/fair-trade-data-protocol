@@ -1129,7 +1129,7 @@ test("Historical Zero-PII Batch Import enforces owner auth, fail-closed PII reje
   assert.equal(ctxRes.json().snapshot.metrics.totalEvents, 2);
 });
 
-test("Fair Trade Passport Extension API enforces zero-PII coarse topics, blocks URLs/program IDs, reflects extension CORS, and tracks contributor USDC shares", async () => {
+test("Fair Trade Data Passport Extension API enforces zero-PII coarse topics, blocks URLs/program IDs, reflects extension CORS, and tracks contributor USDC shares", async () => {
   const store = new FtdpStore();
   const srv = createFtdpServer({
     store,

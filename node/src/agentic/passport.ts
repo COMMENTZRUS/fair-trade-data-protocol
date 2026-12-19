@@ -76,7 +76,7 @@ export function validatePassportSignalPayload(raw: unknown): PassportValidationR
         ok: false,
         code: "pii_forbidden",
         field: key,
-        error: `pii_forbidden: field "${key}" is prohibited on Fair Trade Passport signals (only coarse topic buckets are permitted)`,
+        error: `pii_forbidden: field "${key}" is prohibited on Fair Trade Data Passport signals (only coarse topic buckets are permitted)`,
       };
     }
   }
@@ -337,7 +337,7 @@ export function ingestPassportSignal(params: {
       status: 429,
       payload: {
         error: "sybil_rate_cap_exceeded",
-        message: "Fair Trade Passport signal rate cap reached for this window",
+        message: "Fair Trade Data Passport signal rate cap reached for this window",
         resetAt: new Date(cap.resetAtMs).toISOString(),
       },
     };

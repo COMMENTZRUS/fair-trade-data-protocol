@@ -1234,8 +1234,8 @@ export function LandingPage({
         </div>
       </section>
 
-      {/* ==================== 7B. OPT-IN BROWSER EXTENSION (FTDP FAIR TRADE PASSPORT) ==================== */}
-      <section id="fair-trade-passport" className="v2-band v2-band-dark">
+      {/* ==================== 7B. OPT-IN BROWSER EXTENSION (FAIR TRADE DATA PASSPORT) ==================== */}
+      <section id="fair-trade-data-passport" className="v2-band v2-band-dark">
         <div className="v2-container">
           <div
             style={{
@@ -1262,7 +1262,7 @@ export function LandingPage({
                 }}
               >
                 You don&apos;t have to own a website to join a Fair Trade Data Union. Install the
-                free, open-source <strong style={{ color: "#ffffff" }}>FTDP Fair Trade Passport</strong>{" "}
+                free, open-source <strong style={{ color: "#ffffff" }}>Fair Trade Data Passport</strong>{" "}
                 browser extension to turn your everyday open-web browsing into anonymous topic trends
                 — and earn a direct share of <strong style={{ color: "#fde68a" }}>real USDC</strong>{" "}
                 from the 96.5% contributor pool.
@@ -1298,12 +1298,12 @@ export function LandingPage({
 
               <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 16 }}>
                 <a
-                  href="/downloads/ftdp-fair-trade-passport-extension.zip"
-                  download="ftdp-fair-trade-passport-extension.zip"
+                  href="/downloads/fair-trade-data-passport-extension.zip"
+                  download="fair-trade-data-passport-extension.zip"
                   className="v2-btn v2-btn-gold v2-btn-lg"
                   style={{ textDecoration: "none" }}
                 >
-                  ⬇ Download Fair Trade Passport (.zip)
+                  ⬇ Download Fair Trade Data Passport (.zip)
                 </a>
                 <a
                   href={`${GITHUB_URL}/tree/main/apps/passport-extension`}
@@ -1352,11 +1352,11 @@ export function LandingPage({
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                   <img
                     src="/images/hero-logo.png"
-                    alt="FTDP Fair Trade Passport"
+                    alt="Fair Trade Data Passport"
                     style={{ width: 34, height: 34, borderRadius: 9, border: "1px solid rgba(104,199,189,0.3)" }}
                   />
                   <div>
-                    <div style={{ fontWeight: 800, color: "#ffffff", fontSize: "0.94rem" }}>Fair Trade Passport</div>
+                    <div style={{ fontWeight: 800, color: "#ffffff", fontSize: "0.94rem" }}>Fair Trade Data Passport</div>
                     <div style={{ fontSize: "0.72rem", color: "#68c7bd" }}>Zero-PII Browser Firewall · 96.5% USDC</div>
                   </div>
                 </div>
@@ -1522,12 +1522,12 @@ export function LandingPage({
                 Connect Website Now →
               </button>
               <a
-                href="/downloads/ftdp-fair-trade-passport-extension.zip"
-                download="ftdp-fair-trade-passport-extension.zip"
+                href="/downloads/fair-trade-data-passport-extension.zip"
+                download="fair-trade-data-passport-extension.zip"
                 className="v2-btn v2-btn-glass v2-btn-lg"
                 style={{ textDecoration: "none" }}
               >
-                ⬇ Get User Browser Extension
+                ⬇ Get Fair Trade Data Passport
               </a>
               <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenDevelopers}>
                 Explore Developer Docs
