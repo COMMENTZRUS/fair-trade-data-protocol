@@ -391,6 +391,33 @@ export function LandingPage({
         </div>
       </section>
 
+      {/* ==================== 1B. WHAT DOES A DATA UNION LOOK LIKE? ==================== */}
+      <section className="v2-band v2-band-sand" style={{ paddingTop: 38, paddingBottom: 38 }}>
+        <div className="v2-container">
+          <div style={{ textAlign: "center", marginBottom: 16 }}>
+            <span className="v2-eyebrow">Visual Overview · B2B Data Union</span>
+          </div>
+          <figure
+            style={{
+              margin: "0 auto",
+              maxWidth: 936,
+              background: "#faf7f0",
+              borderRadius: 18,
+              border: "1px solid rgba(18, 78, 115, 0.16)",
+              boxShadow: "0 20px 44px -26px rgba(18, 41, 56, 0.28)",
+              overflow: "hidden",
+            }}
+          >
+            <img
+              src="/images/what-does-a-data-union-look-like.jpg"
+              alt="What Does a Data Union Look Like? B2B websites (News Site, Online Store, Web App) send privacy-filtered trends through a Privacy Shield into the central Data Union to Paid Advertisers, while 96.5% of real USDC revenue flows back to participating websites and 3.5% funds the Fair Trade Data Foundation."
+              loading="lazy"
+              style={{ width: "100%", height: "auto", display: "block" }}
+            />
+          </figure>
+        </div>
+      </section>
+
       {/* ==================== 2. WHY FAIR TRADE DATA? (NEW MISSION SECTION) ==================== */}
       <section className="v2-band v2-band-cream">
         <div className="v2-container">
@@ -487,33 +514,6 @@ export function LandingPage({
               </p>
             </div>
           </div>
-        </div>
-      </section>
-
-      {/* ==================== 2B. WHAT DOES A DATA UNION LOOK LIKE? ==================== */}
-      <section className="v2-band v2-band-sand" style={{ paddingTop: 42, paddingBottom: 42 }}>
-        <div className="v2-container">
-          <div style={{ textAlign: "center", marginBottom: 18 }}>
-            <span className="v2-eyebrow">Visual Overview · B2B Data Union</span>
-          </div>
-          <figure
-            style={{
-              margin: "0 auto",
-              maxWidth: 1040,
-              background: "#faf7f0",
-              borderRadius: 18,
-              border: "1px solid rgba(18, 78, 115, 0.16)",
-              boxShadow: "0 20px 44px -26px rgba(18, 41, 56, 0.28)",
-              overflow: "hidden",
-            }}
-          >
-            <img
-              src="/images/what-does-a-data-union-look-like.jpg"
-              alt="What Does a Data Union Look Like? B2B websites (News Site, Online Store, Web App) send privacy-filtered trends through a Privacy Shield into the central Data Union to Paid Advertisers, while 96.5% of real USDC revenue flows back to participating websites and 3.5% funds the Fair Trade Data Foundation."
-              loading="lazy"
-              style={{ width: "100%", height: "auto", display: "block" }}
-            />
-          </figure>
         </div>
       </section>
 
