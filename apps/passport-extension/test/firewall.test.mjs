@@ -348,6 +348,10 @@ test("Safe richer intent observers enforce zero keystrokes, zero form inputs, an
   assert.ok(!/\.innerHTML\b/.test(popupSrc), "popup.js must use safe DOM APIs (zero innerHTML for AMO linter)");
   const manifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8"));
   assert.ok(
+    manifest.description.length <= 132,
+    `Chrome Web Store requires manifest.description <= 132 chars (got ${manifest.description.length})`
+  );
+  assert.ok(
     Array.isArray(manifest.browser_specific_settings?.gecko?.data_collection_permissions?.required),
     "Firefox manifest must declare gecko.data_collection_permissions.required"
   );
