@@ -520,6 +520,290 @@ export function LandingPage({
         </div>
       </section>
 
+      {/* ==================== 7B. LIVING HISTORY APP & LIGHT NODE ==================== */}
+      <section id="fair-trade-data-passport" className="v2-band v2-band-dark">
+        <div className="v2-container">
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 340px), 1fr))",
+              gap: 32,
+              alignItems: "center",
+            }}
+          >
+            {/* Left: Plain-English Copy + Install Steps + CTA */}
+            <div>
+              <span className="v2-eyebrow gold" style={{ marginBottom: 10 }}>
+                Living History App · Free Browser Extension · Zero Wallet Setup
+              </span>
+              <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 10 }}>
+                Save Your Living History, Chat With Past Research &amp; Support Verified Publishers
+              </h2>
+              <p
+                style={{
+                  color: "rgba(235, 245, 250, 0.86)",
+                  fontSize: "0.96rem",
+                  lineHeight: 1.62,
+                  marginBottom: 18,
+                }}
+              >
+                Install the open-source <strong style={{ color: "#ffffff" }}>Living History App</strong> in 1 click
+                with <strong style={{ color: "#fde68a" }}>zero account or wallet setup</strong>. Your non-sensitive
+                browsing is organized privately right on your device so you can{" "}
+                <strong style={{ color: "#68c7bd" }}>search or chat with sessions from months ago</strong> — while
+                your optional zero-PII Data Union rollups and Light Node help power an open web where{" "}
+                <strong style={{ color: "#fde68a" }}>
+                  96.5% of Data Union USDC revenue goes directly to verified websites &amp; publishers
+                </strong>{" "}
+                (3.5% Foundation · zero individual consumer payouts).
+              </p>
+
+              <div style={{ display: "grid", gap: 10, marginBottom: 20 }}>
+                <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+                  <span style={{ color: "#fbbf24", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
+                  <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
+                    <strong style={{ color: "#ffffff" }}>Accurate B2B USDC Revenue Split (96.5% / 3.5%):</strong>{" "}
+                    Extension users never need a crypto wallet and receive no individual payouts. Every 10 minutes your
+                    Light Node verifies zero-PII Data Union proofs while{" "}
+                    <strong style={{ color: "#fde68a" }}>96.5% of USDC flows to verified websites</strong> and{" "}
+                    <strong style={{ color: "#68c7bd" }}>3.5% sustains the Fair Trade Data Foundation</strong>.
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+                  <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
+                  <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
+                    <strong style={{ color: "#ffffff" }}>Zero-Keystroke Privacy Shield:</strong>{" "}
+                    Automatically ignores banking, medical, email, login/checkout pages, Private windows, keystrokes,
+                    and anything you type into forms — while tracking safe reading depth, video watch &amp; shopping badges locally.
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+                  <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
+                  <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
+                    <strong style={{ color: "#ffffff" }}>You Pick Your Data Unions (or Stay Local-Only):</strong>{" "}
+                    Use simple checkboxes in Settings to pick which zero-PII Data Unions receive 15-minute rolled-up
+                    topic counts — or uncheck all to keep Living History 100% local on your device.
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+                {onOpenLivingHistory && (
+                  <button
+                    type="button"
+                    className="v2-btn v2-btn-primary v2-btn-sm"
+                    onClick={onOpenLivingHistory}
+                  >
+                    Explore the Light Node Program &amp; Screenshots →
+                  </button>
+                )}
+                <a
+                  href={`${GITHUB_URL}/tree/main/apps/passport-extension`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="v2-btn v2-btn-glass v2-btn-sm"
+                  style={{ textDecoration: "none" }}
+                >
+                  Inspect Open-Source Code on GitHub ↗
+                </a>
+              </div>
+            </div>
+
+            {/* Right: Real v3.1.2 Extension Screenshot Showcase */}
+            <div
+              style={{
+                maxWidth: 400,
+                width: "100%",
+                margin: "0 auto",
+                display: "flex",
+                flexDirection: "column",
+                gap: 10,
+              }}
+            >
+              <div
+                style={{
+                  borderRadius: 18,
+                  overflow: "hidden",
+                  border: "1.5px solid rgba(104, 199, 189, 0.38)",
+                  boxShadow: "0 22px 48px rgba(0, 0, 0, 0.45)",
+                  background: "#071824",
+                }}
+              >
+                <img
+                  src="/images/living-history-v3-history.png"
+                  alt="Living History App browser extension showing Looking Back memory card, reading depth and shopping intent badges, and saved sessions"
+                  loading="lazy"
+                  style={{ width: "100%", height: "auto", display: "block" }}
+                />
+              </div>
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  justifyContent: "center",
+                  gap: 6,
+                  fontSize: "0.72rem",
+                  fontWeight: 700,
+                }}
+              >
+                <span style={{ background: "rgba(52,211,153,0.14)", color: "#6ee7b7", border: "1px solid rgba(52,211,153,0.35)", padding: "3px 9px", borderRadius: 999 }}>
+                  ✓ Zero Keystrokes · 0 Bytes PII
+                </span>
+                <span style={{ background: "rgba(246,185,76,0.14)", color: "#fde68a", border: "1px solid rgba(246,185,76,0.35)", padding: "3px 9px", borderRadius: 999 }}>
+                  96.5% Websites / 3.5% Foundation
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Full-Width High-Contrast Download CTA */}
+          <div style={{ marginTop: 28 }}>
+            <BrowserDownloadButtons title="Download Living History App — Choose Your Browser" />
+          </div>
+        </div>
+      </section>
+
+      {/* ==================== 4. LIVE DATA UNIONS EXPLORER ==================== */}
+      <section className="v2-band v2-band-cream">
+        <div className="v2-container">
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", justifyContent: "space-between", gap: 16, marginBottom: 20 }}>
+            <div>
+              <span className="v2-eyebrow">Shared Revenue Pools</span>
+              <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>
+                Join a Data Union Like a Co-Op — Not a Data Broker
+              </h2>
+              <p className="v2-section-lead" style={{ marginBottom: 0 }}>
+                Think of a Data Union like a farmers&apos; co-op for safe, anonymous web trends.
+                Most websites join Pool #1 for automatic US Dollar payouts with zero tokens to manage.
+              </p>
+            </div>
+            <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => onOpenLearn("data-unions")}>
+              Compare All 5 Pools →
+            </button>
+          </div>
+
+          <div className="v2-grid-2">
+            {/* Union #1: Flagship Recommended */}
+            <div className="v2-card v2-card-primary">
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
+                <span className="v2-pill live">● Live Now · Best for 99% of Sites</span>
+                <span className="v2-pill gold">100% US Dollars (USDC)</span>
+              </div>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.16rem", fontWeight: 700, letterSpacing: "-0.015em", color: "var(--v2-navy)", margin: "0 0 8px" }}>
+                1. Panorama Behavioral Ad Data Union
+              </h3>
+              <p style={{ fontSize: "0.9rem", color: "var(--v2-slate)", marginBottom: 12 }}>
+                Our flagship pool for everyday websites. Share privacy-safe shopping and reading
+                trends with ethical advertisers on Panorama Protocol and earn automatic US Dollar
+                payouts based on your verified traffic.
+              </p>
+              <div style={{ fontSize: "0.84rem", marginBottom: 14, padding: "10px 12px", borderRadius: 9, background: "rgba(22, 163, 74, 0.06)", border: "1px solid rgba(22, 163, 74, 0.2)" }}>
+                <strong>Best fit:</strong> Online stores (Shopify, WooCommerce), news &amp; media sites
+                (like Top News), blogs, review sites, and SaaS communities.
+              </div>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, paddingTop: 12, borderTop: "1px solid var(--v2-border)" }}>
+                <code style={{ fontSize: "0.74rem", color: "var(--v2-navy)" }}>
+                  {truncateAddress(SOLANA_MAINNET_PROGRAMS.adminUnion.programId, 12, 8)}
+                </code>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <a
+                    className="v2-btn v2-btn-outline v2-btn-sm"
+                    href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Verify On-Chain ↗
+                  </a>
+                  <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={onOpenOnboard}>
+                    Join This Pool
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Union #2: Token-2022 Transfer-Hook */}
+            <div className="v2-card">
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
+                <span className="v2-pill aqua">● Live Now · Fixed-Share Alliances</span>
+                <span className="v2-pill">Transferable Shares</span>
+              </div>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.16rem", fontWeight: 700, letterSpacing: "-0.015em", color: "var(--v2-navy)", margin: "0 0 8px" }}>
+                2. Fixed-Share Syndicate Data Union
+              </h3>
+              <p style={{ fontSize: "0.9rem", color: "var(--v2-slate)", marginBottom: 12 }}>
+                Built like dividend-paying co-op shares for partner organizations with contractual
+                ownership splits. If a partner sells or transfers shares, future US Dollar payouts
+                automatically follow the new owner while past earnings stay with the seller.
+              </p>
+              <div style={{ fontSize: "0.84rem", marginBottom: 14, padding: "10px 12px", borderRadius: 9, background: "var(--v2-sand)", border: "1px solid var(--v2-border)" }}>
+                <strong>Best fit:</strong> Multi-company media alliances (e.g. 40% / 35% / 25% fixed
+                splits), research consortia, and licensed AI data collectives.
+              </div>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, paddingTop: 12, borderTop: "1px solid var(--v2-border)" }}>
+                <code style={{ fontSize: "0.74rem", color: "var(--v2-navy)" }}>
+                  {truncateAddress(SOLANA_MAINNET_PROGRAMS.splUnion.programId, 12, 8)}
+                </code>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <a
+                    className="v2-btn v2-btn-outline v2-btn-sm"
+                    href={SOLANA_MAINNET_PROGRAMS.splUnion.solscanUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Verify On-Chain ↗
+                  </a>
+                  <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onOpenDevelopers}>
+                    Technical Details
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Collapsible Reference Cascading EVM Unions */}
+          <div style={{ marginTop: 16 }}>
+            <button
+              type="button"
+              className="v2-btn v2-btn-outline v2-btn-sm"
+              onClick={() => setShowStagingUnions((s) => !s)}
+            >
+              {showStagingUnions
+                ? "Hide Developer Demo Pools (#3–#5) ▴"
+                : "View Developer Demo Pools (#3–#5) ▾"}
+            </button>
+
+            {showStagingUnions && (
+              <div className="v2-grid-3" style={{ marginTop: 14 }}>
+                <div className="v2-card" style={{ padding: 16 }}>
+                  <span className="v2-pill demo" style={{ marginBottom: 8 }}>Staging Demo · Parent Pool</span>
+                  <h4 style={{ margin: "0 0 6px", color: "var(--v2-navy)" }}>News &amp; Curation Data Union</h4>
+                  <p style={{ fontSize: "0.84rem", marginBottom: 0 }}>
+                    Demo example showing how an umbrella media alliance collects one payment and
+                    routes revenue down to member sub-pools.
+                  </p>
+                </div>
+                <div className="v2-card" style={{ padding: 16 }}>
+                  <span className="v2-pill demo" style={{ marginBottom: 8 }}>Staging Demo · Child Pool</span>
+                  <h4 style={{ margin: "0 0 6px", color: "var(--v2-navy)" }}>Panorama Contributor Pool</h4>
+                  <p style={{ fontSize: "0.84rem", marginBottom: 0 }}>
+                    Demo example showing how a partner ad cohort automatically pulls its share from
+                    an umbrella pool in one click.
+                  </p>
+                </div>
+                <div className="v2-card" style={{ padding: 16 }}>
+                  <span className="v2-pill demo" style={{ marginBottom: 8 }}>Staging Demo · Child Pool</span>
+                  <h4 style={{ margin: "0 0 6px", color: "var(--v2-navy)" }}>Top News Contributor Pool</h4>
+                  <p style={{ fontSize: "0.84rem", marginBottom: 0 }}>
+                    Demo example showing how a flagship publisher splits umbrella revenue among its
+                    own writers and domains. <em>(Live sites join Pool #1 above.)</em>
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
       {/* ==================== 2C. TALK TO YOUR DATA UNIONS (DEDICATED HOMEPAGE SECTION) ==================== */}
       <section id="talk-to-your-data-unions" className="v2-band v2-band-dark">
         <div className="v2-container">
@@ -828,147 +1112,6 @@ export function LandingPage({
         </div>
       </section>
 
-      {/* ==================== 4. LIVE DATA UNIONS EXPLORER ==================== */}
-      <section className="v2-band v2-band-cream">
-        <div className="v2-container">
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", justifyContent: "space-between", gap: 16, marginBottom: 20 }}>
-            <div>
-              <span className="v2-eyebrow">Shared Revenue Pools</span>
-              <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>
-                Join a Data Union Like a Co-Op — Not a Data Broker
-              </h2>
-              <p className="v2-section-lead" style={{ marginBottom: 0 }}>
-                Think of a Data Union like a farmers&apos; co-op for safe, anonymous web trends.
-                Most websites join Pool #1 for automatic US Dollar payouts with zero tokens to manage.
-              </p>
-            </div>
-            <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => onOpenLearn("data-unions")}>
-              Compare All 5 Pools →
-            </button>
-          </div>
-
-          <div className="v2-grid-2">
-            {/* Union #1: Flagship Recommended */}
-            <div className="v2-card v2-card-primary">
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
-                <span className="v2-pill live">● Live Now · Best for 99% of Sites</span>
-                <span className="v2-pill gold">100% US Dollars (USDC)</span>
-              </div>
-              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.16rem", fontWeight: 700, letterSpacing: "-0.015em", color: "var(--v2-navy)", margin: "0 0 8px" }}>
-                1. Panorama Behavioral Ad Data Union
-              </h3>
-              <p style={{ fontSize: "0.9rem", color: "var(--v2-slate)", marginBottom: 12 }}>
-                Our flagship pool for everyday websites. Share privacy-safe shopping and reading
-                trends with ethical advertisers on Panorama Protocol and earn automatic US Dollar
-                payouts based on your verified traffic.
-              </p>
-              <div style={{ fontSize: "0.84rem", marginBottom: 14, padding: "10px 12px", borderRadius: 9, background: "rgba(22, 163, 74, 0.06)", border: "1px solid rgba(22, 163, 74, 0.2)" }}>
-                <strong>Best fit:</strong> Online stores (Shopify, WooCommerce), news &amp; media sites
-                (like Top News), blogs, review sites, and SaaS communities.
-              </div>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, paddingTop: 12, borderTop: "1px solid var(--v2-border)" }}>
-                <code style={{ fontSize: "0.74rem", color: "var(--v2-navy)" }}>
-                  {truncateAddress(SOLANA_MAINNET_PROGRAMS.adminUnion.programId, 12, 8)}
-                </code>
-                <div style={{ display: "flex", gap: 8 }}>
-                  <a
-                    className="v2-btn v2-btn-outline v2-btn-sm"
-                    href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Verify On-Chain ↗
-                  </a>
-                  <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={onOpenOnboard}>
-                    Join This Pool
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Union #2: Token-2022 Transfer-Hook */}
-            <div className="v2-card">
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
-                <span className="v2-pill aqua">● Live Now · Fixed-Share Alliances</span>
-                <span className="v2-pill">Transferable Shares</span>
-              </div>
-              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.16rem", fontWeight: 700, letterSpacing: "-0.015em", color: "var(--v2-navy)", margin: "0 0 8px" }}>
-                2. Fixed-Share Syndicate Data Union
-              </h3>
-              <p style={{ fontSize: "0.9rem", color: "var(--v2-slate)", marginBottom: 12 }}>
-                Built like dividend-paying co-op shares for partner organizations with contractual
-                ownership splits. If a partner sells or transfers shares, future US Dollar payouts
-                automatically follow the new owner while past earnings stay with the seller.
-              </p>
-              <div style={{ fontSize: "0.84rem", marginBottom: 14, padding: "10px 12px", borderRadius: 9, background: "var(--v2-sand)", border: "1px solid var(--v2-border)" }}>
-                <strong>Best fit:</strong> Multi-company media alliances (e.g. 40% / 35% / 25% fixed
-                splits), research consortia, and licensed AI data collectives.
-              </div>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, paddingTop: 12, borderTop: "1px solid var(--v2-border)" }}>
-                <code style={{ fontSize: "0.74rem", color: "var(--v2-navy)" }}>
-                  {truncateAddress(SOLANA_MAINNET_PROGRAMS.splUnion.programId, 12, 8)}
-                </code>
-                <div style={{ display: "flex", gap: 8 }}>
-                  <a
-                    className="v2-btn v2-btn-outline v2-btn-sm"
-                    href={SOLANA_MAINNET_PROGRAMS.splUnion.solscanUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Verify On-Chain ↗
-                  </a>
-                  <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onOpenDevelopers}>
-                    Technical Details
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Collapsible Reference Cascading EVM Unions */}
-          <div style={{ marginTop: 16 }}>
-            <button
-              type="button"
-              className="v2-btn v2-btn-outline v2-btn-sm"
-              onClick={() => setShowStagingUnions((s) => !s)}
-            >
-              {showStagingUnions
-                ? "Hide Developer Demo Pools (#3–#5) ▴"
-                : "View Developer Demo Pools (#3–#5) ▾"}
-            </button>
-
-            {showStagingUnions && (
-              <div className="v2-grid-3" style={{ marginTop: 14 }}>
-                <div className="v2-card" style={{ padding: 16 }}>
-                  <span className="v2-pill demo" style={{ marginBottom: 8 }}>Staging Demo · Parent Pool</span>
-                  <h4 style={{ margin: "0 0 6px", color: "var(--v2-navy)" }}>News &amp; Curation Data Union</h4>
-                  <p style={{ fontSize: "0.84rem", marginBottom: 0 }}>
-                    Demo example showing how an umbrella media alliance collects one payment and
-                    routes revenue down to member sub-pools.
-                  </p>
-                </div>
-                <div className="v2-card" style={{ padding: 16 }}>
-                  <span className="v2-pill demo" style={{ marginBottom: 8 }}>Staging Demo · Child Pool</span>
-                  <h4 style={{ margin: "0 0 6px", color: "var(--v2-navy)" }}>Panorama Contributor Pool</h4>
-                  <p style={{ fontSize: "0.84rem", marginBottom: 0 }}>
-                    Demo example showing how a partner ad cohort automatically pulls its share from
-                    an umbrella pool in one click.
-                  </p>
-                </div>
-                <div className="v2-card" style={{ padding: 16 }}>
-                  <span className="v2-pill demo" style={{ marginBottom: 8 }}>Staging Demo · Child Pool</span>
-                  <h4 style={{ margin: "0 0 6px", color: "var(--v2-navy)" }}>Top News Contributor Pool</h4>
-                  <p style={{ fontSize: "0.84rem", marginBottom: 0 }}>
-                    Demo example showing how a flagship publisher splits umbrella revenue among its
-                    own writers and domains. <em>(Live sites join Pool #1 above.)</em>
-                  </p>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      </section>
-
       {/* ==================== 5. REAL-WORLD USE CASES BENTO ==================== */}
       <section className="v2-band v2-band-sand">
         <div className="v2-container">
@@ -1233,149 +1376,6 @@ export function LandingPage({
                 Hashed-PII CSV of your site&apos;s behavioral analytics anytime — zero vendor lock-in.
               </p>
             </div>
-          </div>
-        </div>
-      </section>
-
-      {/* ==================== 7B. LIVING HISTORY APP & LIGHT NODE ==================== */}
-      <section id="fair-trade-data-passport" className="v2-band v2-band-dark">
-        <div className="v2-container">
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 340px), 1fr))",
-              gap: 32,
-              alignItems: "center",
-            }}
-          >
-            {/* Left: Plain-English Copy + Install Steps + CTA */}
-            <div>
-              <span className="v2-eyebrow gold" style={{ marginBottom: 10 }}>
-                Living History App · Free Browser Extension · Zero Wallet Setup
-              </span>
-              <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 10 }}>
-                Save Your Living History, Chat With Past Research &amp; Support Verified Publishers
-              </h2>
-              <p
-                style={{
-                  color: "rgba(235, 245, 250, 0.86)",
-                  fontSize: "0.96rem",
-                  lineHeight: 1.62,
-                  marginBottom: 18,
-                }}
-              >
-                Install the open-source <strong style={{ color: "#ffffff" }}>Living History App</strong> in 1 click
-                with <strong style={{ color: "#fde68a" }}>zero account or wallet setup</strong>. Your non-sensitive
-                browsing is organized privately right on your device so you can{" "}
-                <strong style={{ color: "#68c7bd" }}>search or chat with sessions from months ago</strong> — while
-                your optional zero-PII Data Union rollups and Light Node help power an open web where{" "}
-                <strong style={{ color: "#fde68a" }}>
-                  96.5% of Data Union USDC revenue goes directly to verified websites &amp; publishers
-                </strong>{" "}
-                (3.5% Foundation · zero individual consumer payouts).
-              </p>
-
-              <div style={{ display: "grid", gap: 10, marginBottom: 20 }}>
-                <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
-                  <span style={{ color: "#fbbf24", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
-                  <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
-                    <strong style={{ color: "#ffffff" }}>Accurate B2B USDC Revenue Split (96.5% / 3.5%):</strong>{" "}
-                    Extension users never need a crypto wallet and receive no individual payouts. Every 10 minutes your
-                    Light Node verifies zero-PII Data Union proofs while{" "}
-                    <strong style={{ color: "#fde68a" }}>96.5% of USDC flows to verified websites</strong> and{" "}
-                    <strong style={{ color: "#68c7bd" }}>3.5% sustains the Fair Trade Data Foundation</strong>.
-                  </div>
-                </div>
-                <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
-                  <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
-                  <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
-                    <strong style={{ color: "#ffffff" }}>Zero-Keystroke Privacy Shield:</strong>{" "}
-                    Automatically ignores banking, medical, email, login/checkout pages, Private windows, keystrokes,
-                    and anything you type into forms — while tracking safe reading depth, video watch &amp; shopping badges locally.
-                  </div>
-                </div>
-                <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
-                  <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
-                  <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
-                    <strong style={{ color: "#ffffff" }}>You Pick Your Data Unions (or Stay Local-Only):</strong>{" "}
-                    Use simple checkboxes in Settings to pick which zero-PII Data Unions receive 15-minute rolled-up
-                    topic counts — or uncheck all to keep Living History 100% local on your device.
-                  </div>
-                </div>
-              </div>
-
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-                {onOpenLivingHistory && (
-                  <button
-                    type="button"
-                    className="v2-btn v2-btn-primary v2-btn-sm"
-                    onClick={onOpenLivingHistory}
-                  >
-                    Explore the Light Node Program &amp; Screenshots →
-                  </button>
-                )}
-                <a
-                  href={`${GITHUB_URL}/tree/main/apps/passport-extension`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="v2-btn v2-btn-glass v2-btn-sm"
-                  style={{ textDecoration: "none" }}
-                >
-                  Inspect Open-Source Code on GitHub ↗
-                </a>
-              </div>
-            </div>
-
-            {/* Right: Real v3.1.2 Extension Screenshot Showcase */}
-            <div
-              style={{
-                maxWidth: 400,
-                width: "100%",
-                margin: "0 auto",
-                display: "flex",
-                flexDirection: "column",
-                gap: 10,
-              }}
-            >
-              <div
-                style={{
-                  borderRadius: 18,
-                  overflow: "hidden",
-                  border: "1.5px solid rgba(104, 199, 189, 0.38)",
-                  boxShadow: "0 22px 48px rgba(0, 0, 0, 0.45)",
-                  background: "#071824",
-                }}
-              >
-                <img
-                  src="/images/living-history-v3-history.png"
-                  alt="Living History App browser extension showing Looking Back memory card, reading depth and shopping intent badges, and saved sessions"
-                  loading="lazy"
-                  style={{ width: "100%", height: "auto", display: "block" }}
-                />
-              </div>
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  justifyContent: "center",
-                  gap: 6,
-                  fontSize: "0.72rem",
-                  fontWeight: 700,
-                }}
-              >
-                <span style={{ background: "rgba(52,211,153,0.14)", color: "#6ee7b7", border: "1px solid rgba(52,211,153,0.35)", padding: "3px 9px", borderRadius: 999 }}>
-                  ✓ Zero Keystrokes · 0 Bytes PII
-                </span>
-                <span style={{ background: "rgba(246,185,76,0.14)", color: "#fde68a", border: "1px solid rgba(246,185,76,0.35)", padding: "3px 9px", borderRadius: 999 }}>
-                  96.5% Websites / 3.5% Foundation
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Full-Width High-Contrast Download CTA */}
-          <div style={{ marginTop: 28 }}>
-            <BrowserDownloadButtons title="Download Living History App — Choose Your Browser" />
           </div>
         </div>
       </section>
