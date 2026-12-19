@@ -120,15 +120,6 @@ export function LivingHistoryPage({
 }: LivingHistoryPageProps) {
   const apiBase = (nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
 
-  const [networkHealth, setNetworkHealth] = useState<{
-    activeLightNodes: number;
-    totalWitnessAttestations: number;
-    totalVerifiedUnions: number;
-    groth16VerifiedUnions?: number;
-    zeroPiiIntegrityPct: number;
-    bonusSharesPerAttestation: number;
-  } | null>(null);
-
   const [vaultData, setVaultData] = useState<LivingHistoryListResponse | null>(null);
   const [loadingVault, setLoadingVault] = useState(false);
   const [vaultError, setVaultError] = useState<string | null>(null);
@@ -161,20 +152,6 @@ export function LivingHistoryPage({
         'Ask me anything about your saved browser sessions — for example, **"What was I doing and thinking about 6 months ago?"** or **"What articles did I spend the most time reading?"** Everything stays encrypted in your private Living History Vault.',
     },
   ]);
-
-  // Fetch public Light Node network stats
-  useEffect(() => {
-    let cancelled = false;
-    fetch(`${apiBase}/v1/passport/network`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!cancelled && data) setNetworkHealth(data);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [apiBase]);
 
   const fetchSessions = useCallback(async () => {
     if (!authJwt) {
@@ -410,53 +387,6 @@ export function LivingHistoryPage({
                 your own computer so you can <strong>search or chat with your past browsing</strong>{" "}
                 anytime, while helping keep the open web privacy-safe and fair.
               </p>
-
-              {/* Live Light Node Network Stats Bar */}
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))",
-                  gap: 10,
-                  padding: "12px 14px",
-                  borderRadius: 14,
-                  background: "rgba(246, 185, 76, 0.1)",
-                  border: "1px solid rgba(246, 185, 76, 0.3)",
-                  marginBottom: 20,
-                }}
-              >
-                <div>
-                  <div style={{ fontSize: "0.66rem", textTransform: "uppercase", color: "#9ec0d4" }}>
-                    Active Light Nodes
-                  </div>
-                  <div style={{ fontSize: "1.12rem", fontWeight: 800, color: "#fde68a" }}>
-                    {networkHealth ? networkHealth.activeLightNodes : "Live"}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: "0.66rem", textTransform: "uppercase", color: "#9ec0d4" }}>
-                    Groth16 ZK Proofs
-                  </div>
-                  <div style={{ fontSize: "1.12rem", fontWeight: 800, color: "#68c7bd" }}>
-                    {networkHealth
-                      ? `${networkHealth.groth16VerifiedUnions ?? networkHealth.totalVerifiedUnions}/${networkHealth.totalVerifiedUnions}`
-                      : "10/10"}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: "0.66rem", textTransform: "uppercase", color: "#9ec0d4" }}>
-                    Raw PII Shared
-                  </div>
-                  <div style={{ fontSize: "1.12rem", fontWeight: 800, color: "#34d399" }}>0 Bytes</div>
-                </div>
-                <div>
-                  <div style={{ fontSize: "0.66rem", textTransform: "uppercase", color: "#9ec0d4" }}>
-                    USDC Payout Model
-                  </div>
-                  <div style={{ fontSize: "1.12rem", fontWeight: 800, color: "#fde68a" }}>
-                    100% B2B Sites
-                  </div>
-                </div>
-              </div>
 
               <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
                 {!isSignedIn && (
