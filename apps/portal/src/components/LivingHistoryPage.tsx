@@ -551,9 +551,20 @@ export function LivingHistoryPage({
                   gap: 8,
                 }}
               >
-                <div style={{ fontSize: "1.65rem" }}>{item.icon}</div>
-                <h3 style={{ color: "#0b2538", fontSize: "1.06rem", fontWeight: 800, margin: 0 }}>
-                  {item.title}
+                <h3
+                  style={{
+                    color: "#0b2538",
+                    fontSize: "1.06rem",
+                    fontWeight: 800,
+                    margin: 0,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 10,
+                    lineHeight: 1.3,
+                  }}
+                >
+                  <span style={{ fontSize: "1.35rem", flexShrink: 0 }}>{item.icon}</span>
+                  <span>{item.title}</span>
                 </h3>
                 <p style={{ color: "#445c6e", fontSize: "0.88rem", lineHeight: 1.6, margin: 0 }}>
                   {item.body}
