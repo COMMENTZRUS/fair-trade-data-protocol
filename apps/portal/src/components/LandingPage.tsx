@@ -509,7 +509,7 @@ export function LandingPage({
           >
             <img
               src="/images/what-does-a-data-union-look-like.jpg"
-              alt="What Does a Data Union Look Like? B2B websites (News Site, Online Store, Web App) send privacy-filtered trends through a Privacy Shield into the central Data Union to Panorama Advertisers, while 96.5% of real USDC revenue flows back to participating websites and 3.5% funds the Fair Trade Data Foundation."
+              alt="What Does a Data Union Look Like? B2B websites (News Site, Online Store, Web App) send privacy-filtered trends through a Privacy Shield into the central Data Union to Paid Advertisers, while 96.5% of real USDC revenue flows back to participating websites and 3.5% funds the Fair Trade Data Foundation."
               loading="lazy"
               style={{ width: "100%", height: "auto", display: "block" }}
             />
