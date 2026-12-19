@@ -1966,6 +1966,31 @@ test("Living History App: AES-256-GCM encrypted vault, Sync Key auth, Privacy Sh
   assert.equal(batchRes.json().totalSignalsRolledUp, 5);
   assert.equal(batchRes.json().consumerShareUnits, 0);
 
+  // 10b. Multi-union checkbox routing (v3.0.2) sends 1 compact batch to multiple checked Data Unions
+  const multiUnionIds = ["ftdp-panorama-behavioral-ad-union", "du_ai_training_verified"];
+  const multiCommitment = `0x${nodeCrypto
+    .createHash("sha256")
+    .update(JSON.stringify({ nodeId: b2bNodeId, unionIds: multiUnionIds, items: batchItems }), "utf8")
+    .digest("hex")}`;
+  const multiBatchRes = await call(
+    "POST",
+    "/v1/passport/batch-signals",
+    { origin: "chrome-extension://living-history-b2b" },
+    {
+      nodeId: b2bNodeId,
+      unionId: multiUnionIds[0],
+      unionIds: multiUnionIds,
+      batchCommitment: multiCommitment,
+      consentGranted: true,
+      piiFields: 0,
+      extensionVersion: "3.0.2",
+      items: batchItems,
+    }
+  );
+  assert.equal(multiBatchRes.status, 201);
+  assert.equal(multiBatchRes.json().commitmentVerified, true);
+  assert.deepEqual(multiBatchRes.json().unionIds, multiUnionIds);
+
   // 11. Ephemeral Local-First Extension Gemini Chat (POST /v1/living-history/local-chat)
   // Requires NO login/Sync Key, scrubs sensitive hosts, persists ZERO sessions on Railway!
   const localChatRes = await call(

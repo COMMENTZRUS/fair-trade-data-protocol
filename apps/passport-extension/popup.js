@@ -1,3 +1,4 @@
+import { DEFAULT_DATA_UNIONS } from "./src/firewall.js";
 import { filterLocalSessions, findLookingBackSession, formatSessionMarkdown } from "./src/sessionStore.js";
 
 const api = typeof browser !== "undefined" ? browser : chrome;
@@ -44,8 +45,10 @@ const lightNodeToggle = document.getElementById("lightNodeToggle");
 const verifiedUnionsText = document.getElementById("verifiedUnionsText");
 const networkNodesText = document.getElementById("networkNodesText");
 const verifyNowBtn = document.getElementById("verifyNowBtn");
-const unionSelect = document.getElementById("unionSelect");
-const saveUnionBtn = document.getElementById("saveUnionBtn");
+const unionChecklistEl = document.getElementById("unionChecklist");
+const unionCountPillEl = document.getElementById("unionCountPill");
+const selectAllUnionsBtn = document.getElementById("selectAllUnionsBtn");
+const clearUnionsBtn = document.getElementById("clearUnionsBtn");
 const syncKeyInput = document.getElementById("syncKeyInput");
 const saveSyncKeyBtn = document.getElementById("saveSyncKeyBtn");
 const blockedCountEl = document.getElementById("blockedCount");
@@ -60,8 +63,10 @@ let appState = {
     lightNodeEnabled: true,
     livingHistorySyncKey: "",
     unionId: "ftdp-panorama-behavioral-ad-union",
+    selectedUnionIds: ["ftdp-panorama-behavioral-ad-union"],
     customBlockedDomains: [],
   },
+  availableUnions: DEFAULT_DATA_UNIONS,
   localSessions: [],
   auditLog: [],
   localCounts: { blocked: 0, attested: 0, sent: 0 },
@@ -417,10 +422,73 @@ async function sendChatMessage(overrideText) {
   renderChat();
 }
 
+function getSelectedUnionIds() {
+  if (Array.isArray(appState.settings.selectedUnionIds)) {
+    return appState.settings.selectedUnionIds;
+  }
+  return appState.settings.unionId ? [appState.settings.unionId] : [];
+}
+
+async function saveSelectedUnionIds(nextIds) {
+  const res = await api.runtime.sendMessage({
+    type: "SAVE_SETTINGS",
+    selectedUnionIds: nextIds,
+  });
+  if (res?.ok) {
+    appState.settings = res.settings;
+    renderSettings();
+    showToast(
+      nextIds.length === 0
+        ? "Local-only mode: 0 Data Unions joined"
+        : `Joined ${nextIds.length} zero-PII Data Union${nextIds.length === 1 ? "" : "s"}`
+    );
+  }
+}
+
 function renderSettings() {
   lightNodeToggle.checked = Boolean(appState.settings.lightNodeEnabled);
-  if (appState.settings.unionId) unionSelect.value = appState.settings.unionId;
   syncKeyInput.value = appState.settings.livingHistorySyncKey || "";
+
+  // Render Data Unions Checkbox List
+  const unions = Array.isArray(appState.availableUnions) && appState.availableUnions.length > 0
+    ? appState.availableUnions
+    : DEFAULT_DATA_UNIONS;
+  const selectedSet = new Set(getSelectedUnionIds());
+
+  if (unionCountPillEl) {
+    unionCountPillEl.textContent =
+      selectedSet.size === 0 ? "Local only" : `${selectedSet.size} joined`;
+  }
+  if (unionChecklistEl) {
+    unionChecklistEl.innerHTML = "";
+    for (const u of unions) {
+      const checked = selectedSet.has(u.id);
+      const label = document.createElement("label");
+      label.className = `union-check-item${checked ? " checked" : ""}`;
+
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = checked;
+      cb.value = u.id;
+      cb.addEventListener("change", () => {
+        const nextSet = new Set(getSelectedUnionIds());
+        if (cb.checked) nextSet.add(u.id);
+        else nextSet.delete(u.id);
+        void saveSelectedUnionIds(Array.from(nextSet));
+      });
+
+      const textWrap = document.createElement("div");
+      textWrap.className = "union-check-text";
+      textWrap.innerHTML = `
+        <span class="union-check-name">${escapeHtml(u.name || u.id)}</span>
+        <span class="union-check-desc">${escapeHtml(u.summary || "Verified zero-PII B2B Data Union")}</span>
+      `;
+
+      label.appendChild(cb);
+      label.appendChild(textWrap);
+      unionChecklistEl.appendChild(label);
+    }
+  }
 
   const net = appState.cachedNetworkHealth;
   if (net) {
@@ -553,12 +621,15 @@ verifyNowBtn.addEventListener("click", async () => {
   await loadAll();
 });
 
-saveUnionBtn.addEventListener("click", async () => {
-  const res = await api.runtime.sendMessage({ type: "SAVE_SETTINGS", unionId: unionSelect.value });
-  if (res?.ok) {
-    appState.settings = res.settings;
-    showToast("Saved Data Union preference");
-  }
+selectAllUnionsBtn?.addEventListener("click", () => {
+  const unions = Array.isArray(appState.availableUnions) && appState.availableUnions.length > 0
+    ? appState.availableUnions
+    : DEFAULT_DATA_UNIONS;
+  void saveSelectedUnionIds(unions.map((u) => u.id));
+});
+
+clearUnionsBtn?.addEventListener("click", () => {
+  void saveSelectedUnionIds([]);
 });
 
 saveSyncKeyBtn.addEventListener("click", async () => {
@@ -603,8 +674,11 @@ async function loadAll() {
     renderSettings();
   }
   const netRes = await api.runtime.sendMessage({ type: "REFRESH_NETWORK" });
-  if (netRes?.ok && netRes.networkHealth) {
-    appState.cachedNetworkHealth = netRes.networkHealth;
+  if (netRes?.ok) {
+    if (netRes.networkHealth) appState.cachedNetworkHealth = netRes.networkHealth;
+    if (Array.isArray(netRes.availableUnions) && netRes.availableUnions.length > 0) {
+      appState.availableUnions = netRes.availableUnions;
+    }
     renderSettings();
   }
 }

@@ -1,5 +1,6 @@
 import {
   buildZeroPiiPassportSignal,
+  DEFAULT_DATA_UNIONS,
   DEFAULT_NODE_URL,
   DEFAULT_UNION_ID,
   evaluateUrlFirewall,
@@ -16,10 +17,35 @@ const DEFAULT_SETTINGS = {
   nodeId: "", // Anonymous random local node_<hex>
   livingHistorySyncKey: "", // Optional cross-device cloud backup key (ftdp_lh_...)
   unionId: DEFAULT_UNION_ID,
+  selectedUnionIds: [DEFAULT_UNION_ID], // Checkbox multi-select of B2B Data Unions to support (empty = local-only)
   nodeUrl: DEFAULT_NODE_URL,
   customBlockedDomains: [],
   pausedUntilMs: 0,
 };
+
+function mergeAvailableUnions(liveUnions) {
+  const byId = new Map();
+  for (const u of DEFAULT_DATA_UNIONS) {
+    byId.set(u.id, { ...u });
+  }
+  if (Array.isArray(liveUnions)) {
+    for (const raw of liveUnions) {
+      const id = String(raw?.id || raw?.unionId || "").trim();
+      if (!id) continue;
+      const existing = byId.get(id);
+      const cleanName = String(raw?.name || existing?.name || id)
+        .replace(/\s*\(Solana Mainnet-Beta[^)]*\)/i, "")
+        .replace(/\s*\(split_du_[^)]*\)/i, "")
+        .trim();
+      byId.set(id, {
+        id,
+        name: existing?.name || cleanName,
+        summary: existing?.summary || String(raw?.description || "Verified zero-PII B2B Data Union").slice(0, 88),
+      });
+    }
+  }
+  return Array.from(byId.values());
+}
 
 const MIN_DWELL_SECONDS = 8;
 const MAX_AUDIT_LOG = 35;
@@ -48,8 +74,14 @@ async function getState() {
     "localSessions",
     "pendingIntentBatch",
     "cachedNetworkHealth",
+    "cachedDataUnions",
   ]);
-  const merged = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+  const storedSettings = data.settings || {};
+  const merged = { ...DEFAULT_SETTINGS, ...storedSettings };
+  // Seamless migration for existing users who had single `unionId` before checkbox multi-select
+  if (!Array.isArray(storedSettings.selectedUnionIds)) {
+    merged.selectedUnionIds = [merged.unionId || DEFAULT_UNION_ID];
+  }
   if (!merged.nodeId || !/^node_[a-f0-9]{12,48}$/i.test(merged.nodeId)) {
     merged.nodeId = generateAnonymousNodeId();
     await api.storage.local.set({ settings: merged });
@@ -62,6 +94,7 @@ async function getState() {
     pendingIntentBatch:
       data.pendingIntentBatch && typeof data.pendingIntentBatch === "object" ? data.pendingIntentBatch : {},
     cachedNetworkHealth: data.cachedNetworkHealth || null,
+    availableUnions: mergeAvailableUnions(data.cachedDataUnions),
   };
 }
 
@@ -114,18 +147,29 @@ async function flushEdgeIntentBatch() {
   const entries = Object.values(pendingIntentBatch);
   if (entries.length === 0) return { ok: true, skipped: true };
 
+  const unionIds = Array.isArray(settings.selectedUnionIds)
+    ? settings.selectedUnionIds.filter((id) => typeof id === "string" && id.trim()).slice(0, 12)
+    : [];
+
+  // Local-only mode: user unchecked all Data Unions, so clear pending buffer and upload 0 bytes
+  if (unionIds.length === 0) {
+    await api.storage.local.set({ pendingIntentBatch: {} });
+    return { ok: true, skipped: true, localOnly: true };
+  }
+
   const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
   const items = entries.slice(0, 30);
   try {
     const batchCommitment = await sha256HexWebCrypto(
-      JSON.stringify({ nodeId: settings.nodeId, unionId: settings.unionId, items })
+      JSON.stringify({ nodeId: settings.nodeId, unionIds, items })
     );
     const res = await fetch(`${nodeBase}/v1/passport/batch-signals`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         nodeId: settings.nodeId,
-        unionId: settings.unionId,
+        unionId: unionIds[0],
+        unionIds,
         batchCommitment,
         consentGranted: true,
         piiFields: 0,
@@ -144,7 +188,7 @@ async function flushEdgeIntentBatch() {
       });
       await appendAuditEntry({
         kind: "sent",
-        summary: `Synced ${json.acceptedBuckets || entries.length} anonymous intent group(s) to B2B Data Union (0 B PII)`,
+        summary: `Synced ${json.acceptedBuckets || entries.length} anonymous intent group(s) to ${unionIds.length} Data Union${unionIds.length === 1 ? "" : "s"} (0 B PII)`,
       });
       return { ok: true, rolledUp: json.totalSignalsRolledUp };
     }
@@ -174,6 +218,9 @@ async function runLightNodeWitnessCycle(manual = false) {
       return { ok: false, error: `Could not reach network (HTTP ${bundleRes.status})` };
     }
     const bundle = await bundleRes.json();
+    if (Array.isArray(bundle.unions) && bundle.unions.length > 0) {
+      await getBrowserApi().storage.local.set({ cachedDataUnions: bundle.unions });
+    }
     const verified = await verifyWitnessBundle(bundle);
     if (!verified.valid) {
       await appendAuditEntry({
@@ -512,10 +559,23 @@ browserApi.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         sendResponse({ ok: false, error: 'Sync Key must start with "ftdp_lh_".' });
         return;
       }
+      const nextSelectedUnionIds = Array.isArray(msg.selectedUnionIds)
+        ? Array.from(
+            new Set(
+              msg.selectedUnionIds
+                .filter((id) => typeof id === "string" && id.trim().length > 0)
+                .map((id) => id.trim())
+            )
+          ).slice(0, 12)
+        : settings.selectedUnionIds;
       const next = {
         ...settings,
         livingHistorySyncKey: syncKey,
-        unionId: typeof msg.unionId === "string" && msg.unionId.trim() ? msg.unionId.trim() : settings.unionId,
+        selectedUnionIds: nextSelectedUnionIds,
+        unionId:
+          typeof msg.unionId === "string" && msg.unionId.trim()
+            ? msg.unionId.trim()
+            : nextSelectedUnionIds[0] || settings.unionId,
         customBlockedDomains: Array.isArray(msg.customBlockedDomains)
           ? msg.customBlockedDomains
           : settings.customBlockedDomains,
@@ -588,19 +648,30 @@ browserApi.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     }
 
     if (msg?.type === "REFRESH_NETWORK") {
-      const { settings, cachedNetworkHealth } = await getState();
+      const { settings, cachedNetworkHealth, availableUnions } = await getState();
       const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
       let networkHealth = cachedNetworkHealth;
+      let nextAvailableUnions = availableUnions;
       try {
-        const netRes = await fetch(`${nodeBase}/v1/passport/network`);
-        if (netRes.ok) {
+        const [netRes, bundleRes] = await Promise.all([
+          fetch(`${nodeBase}/v1/passport/network`).catch(() => null),
+          fetch(CDN_WITNESS_BUNDLE_URL).catch(() => fetch(`${nodeBase}/v1/passport/witness-bundle`).catch(() => null)),
+        ]);
+        if (netRes?.ok) {
           networkHealth = await netRes.json();
           await api.storage.local.set({ cachedNetworkHealth: networkHealth });
+        }
+        if (bundleRes?.ok) {
+          const bundle = await bundleRes.json();
+          if (Array.isArray(bundle.unions) && bundle.unions.length > 0) {
+            await api.storage.local.set({ cachedDataUnions: bundle.unions });
+            nextAvailableUnions = mergeAvailableUnions(bundle.unions);
+          }
         }
       } catch {
         // ignore
       }
-      sendResponse({ ok: true, networkHealth });
+      sendResponse({ ok: true, networkHealth, availableUnions: nextAvailableUnions });
       return;
     }
 

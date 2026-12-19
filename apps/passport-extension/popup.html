@@ -122,16 +122,22 @@
             <span>Verified Unions: <strong id="verifiedUnionsText">10/10</strong> · Active Nodes: <strong id="networkNodesText">Live</strong></span>
             <button type="button" id="verifyNowBtn" class="btn-soft">Check Now</button>
           </div>
-          <div class="row-gap">
-            <select id="unionSelect" class="input-sm">
-              <option value="ftdp-panorama-behavioral-ad-union">Panorama Behavioral Ad Data Union</option>
-              <option value="du_ai_training_verified">Verified AI Training &amp; RAG Data Union</option>
-              <option value="du_topnews_crypto_pulse">TopNews Verified Crypto &amp; Web3 Pulse</option>
-              <option value="du_web3_ctr_benchmarks">Verified Behavioral &amp; CTR Benchmarks</option>
-              <option value="du_defi_intent_signals">DeFi &amp; Wallet Intent Signals</option>
-            </select>
-            <button type="button" id="saveUnionBtn" class="btn-soft">Save</button>
+        </div>
+
+        <!-- Data Unions Checkbox List -->
+        <div class="setting-card">
+          <div class="setting-row">
+            <div class="setting-title">🤝 Data Unions to Join</div>
+            <div class="union-controls">
+              <span class="union-count-pill" id="unionCountPill">1 joined</span>
+              <button type="button" id="selectAllUnionsBtn" class="btn-link">All</button>
+              <button type="button" id="clearUnionsBtn" class="btn-link">None</button>
+            </div>
           </div>
+          <div class="setting-desc">
+            Pick which zero-PII Data Unions receive your anonymous topic trends (100% of USDC goes to verified websites). Uncheck all to stay local-only.
+          </div>
+          <div class="union-checklist" id="unionChecklist"></div>
         </div>
 
         <!-- Optional Cross-Device Cloud Backup -->

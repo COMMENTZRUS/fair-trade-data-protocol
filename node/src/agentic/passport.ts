@@ -1100,16 +1100,29 @@ export function ingestPassportBatchSignals(params: {
     return { ok: false, status: 400, payload: { error: "pii_forbidden", message: `${piiHit.reason} in ${piiHit.field}` } };
   }
 
-  const reqUnionId = typeof obj.unionId === "string" && obj.unionId.trim() ? obj.unionId.trim() : DEFAULT_PASSPORT_UNION_ID;
+  const hasMultiUnions = Array.isArray(obj.unionIds) && obj.unionIds.length > 0;
+  const rawUnionIds = hasMultiUnions
+    ? Array.from(
+        new Set(
+          (obj.unionIds as unknown[])
+            .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+            .map((u) => u.trim())
+        )
+      ).slice(0, 12)
+    : [];
+  const reqUnionId =
+    typeof obj.unionId === "string" && obj.unionId.trim()
+      ? obj.unionId.trim()
+      : rawUnionIds[0] || DEFAULT_PASSPORT_UNION_ID;
 
   // Verify optional client-computed SHA-256 batch commitment (proving integrity of edge rollup)
   let commitmentVerified = false;
   if (typeof obj.batchCommitment === "string" && obj.batchCommitment.trim()) {
     const provided = obj.batchCommitment.trim().toLowerCase();
-    const expected = `0x${crypto
-      .createHash("sha256")
-      .update(JSON.stringify({ nodeId, unionId: reqUnionId, items }), "utf8")
-      .digest("hex")}`;
+    const commitmentPayload = hasMultiUnions
+      ? JSON.stringify({ nodeId, unionIds: rawUnionIds, items })
+      : JSON.stringify({ nodeId, unionId: reqUnionId, items });
+    const expected = `0x${crypto.createHash("sha256").update(commitmentPayload, "utf8").digest("hex")}`;
     if (provided !== expected) {
       return {
         ok: false,
@@ -1124,36 +1137,28 @@ export function ingestPassportBatchSignals(params: {
   }
 
   const ag = ensureAgenticState(store);
-  const profile = ag.unionCatalog[reqUnionId] || ag.unionCatalog[DEFAULT_PASSPORT_UNION_ID] || Object.values(ag.unionCatalog)[0];
-  if (!profile) {
-    return { ok: false, status: 404, payload: { error: "union_not_found", message: "Target Data Union not found" } };
+  const targetProfiles = (hasMultiUnions ? rawUnionIds : [reqUnionId])
+    .map((id) => ag.unionCatalog[id])
+    .filter((p): p is NonNullable<typeof p> => Boolean(p));
+
+  if (targetProfiles.length === 0) {
+    const fallback = ag.unionCatalog[DEFAULT_PASSPORT_UNION_ID] || Object.values(ag.unionCatalog)[0];
+    if (!fallback) {
+      return { ok: false, status: 404, payload: { error: "union_not_found", message: "Target Data Union not found" } };
+    }
+    targetProfiles.push(fallback);
   }
 
+  const primaryProfile = targetProfiles[0];
   const contributorIdHash = `0x${crypto.createHash("sha256").update(`ftdp:passport:${nodeId}`).digest("hex")}`;
   const anonymousPublisherSlug = `b2b-node:${contributorIdHash.slice(2, 18)}`;
-  const cap = sybilLimiter.consume(profile.id, anonymousPublisherSlug, nowSec * 1000);
+  const cap = sybilLimiter.consume(primaryProfile.id, anonymousPublisherSlug, nowSec * 1000);
   if (!cap.allowed) {
     return { ok: false, status: 429, payload: { error: "sybil_rate_cap_exceeded", message: "Batch rate cap reached" } };
   }
 
-  let acceptedBuckets = 0;
-  let totalWeight = 0;
-  if (!ag.signals[profile.id]) ag.signals[profile.id] = [];
-  if (!ag.publisherSignalCounts[profile.id]) ag.publisherSignalCounts[profile.id] = {};
-  if (!ag.passportContributors) ag.passportContributors = {};
-
-  const existing = ag.passportContributors[nodeId] || {
-    payoutWallet: nodeId,
-    payoutRail: "solana-usdc" as UsdcPayoutRail,
-    contributorIdHash,
-    signalsContributed: 0,
-    shareUnits: 0,
-    topics: {},
-    unionIds: [profile.id],
-    firstSeenAt: nowSec,
-    lastSignalAt: nowSec,
-  };
-
+  // Validate every rolled-up item strictly before mutating any Data Union
+  const validatedItems: Array<{ topic: string; count: number; engagementBucket: string }> = [];
   for (const rawItem of items) {
     if (!rawItem || typeof rawItem !== "object") continue;
     const it = rawItem as Record<string, unknown>;
@@ -1169,34 +1174,58 @@ export function ingestPassportBatchSignals(params: {
     const channel = typeof it.intentChannel === "string" && VALID_INTENT_CHANNELS.has(it.intentChannel) ? it.intentChannel : "web";
     const stage = typeof it.intentStage === "string" && INTENT_STAGE_RE.test(it.intentStage) ? it.intentStage : "open-web";
     const engagementBucket = channel !== "web" ? `${channel}:${stage}` : "edge_rollup";
-
-    ag.signals[profile.id].push({
-      signalId: `bsig_${crypto.randomBytes(6).toString("hex")}`,
-      unionId: profile.id,
-      publisherId: anonymousPublisherSlug,
-      category: topic,
-      engagementBucket,
-      consentGranted: true,
-      piiFields: 0,
-      weight: count,
-      receivedAt: nowSec,
-    });
-    existing.topics[topic] = (existing.topics[topic] || 0) + count;
-    acceptedBuckets += 1;
-    totalWeight += count;
+    validatedItems.push({ topic, count, engagementBucket });
   }
 
-  if (ag.signals[profile.id].length > 5000) {
-    ag.signals[profile.id] = ag.signals[profile.id].slice(-5000);
-  }
-  ag.publisherSignalCounts[profile.id][anonymousPublisherSlug] =
-    (ag.publisherSignalCounts[profile.id][anonymousPublisherSlug] || 0) + totalWeight;
-  profile.stats.signalCount += totalWeight;
-  profile.stats.lastSignalAt = nowSec;
+  if (!ag.passportContributors) ag.passportContributors = {};
+  const existing = ag.passportContributors[nodeId] || {
+    payoutWallet: nodeId,
+    payoutRail: "solana-usdc" as UsdcPayoutRail,
+    contributorIdHash,
+    signalsContributed: 0,
+    shareUnits: 0,
+    topics: {},
+    unionIds: [primaryProfile.id],
+    firstSeenAt: nowSec,
+    lastSignalAt: nowSec,
+  };
 
-  existing.signalsContributed += totalWeight;
+  let totalWeightPerUnion = 0;
+  for (const it of validatedItems) {
+    existing.topics[it.topic] = (existing.topics[it.topic] || 0) + it.count;
+    totalWeightPerUnion += it.count;
+  }
+
+  for (const profile of targetProfiles) {
+    if (!ag.signals[profile.id]) ag.signals[profile.id] = [];
+    if (!ag.publisherSignalCounts[profile.id]) ag.publisherSignalCounts[profile.id] = {};
+
+    for (const it of validatedItems) {
+      ag.signals[profile.id].push({
+        signalId: `bsig_${crypto.randomBytes(6).toString("hex")}`,
+        unionId: profile.id,
+        publisherId: anonymousPublisherSlug,
+        category: it.topic,
+        engagementBucket: it.engagementBucket,
+        consentGranted: true,
+        piiFields: 0,
+        weight: it.count,
+        receivedAt: nowSec,
+      });
+    }
+
+    if (ag.signals[profile.id].length > 5000) {
+      ag.signals[profile.id] = ag.signals[profile.id].slice(-5000);
+    }
+    ag.publisherSignalCounts[profile.id][anonymousPublisherSlug] =
+      (ag.publisherSignalCounts[profile.id][anonymousPublisherSlug] || 0) + totalWeightPerUnion;
+    profile.stats.signalCount += totalWeightPerUnion;
+    profile.stats.lastSignalAt = nowSec;
+    if (!existing.unionIds.includes(profile.id)) existing.unionIds.push(profile.id);
+  }
+
+  existing.signalsContributed += totalWeightPerUnion;
   existing.lastSignalAt = nowSec;
-  if (!existing.unionIds.includes(profile.id)) existing.unionIds.push(profile.id);
   ag.passportContributors[nodeId] = existing;
   store.persist();
 
@@ -1205,9 +1234,10 @@ export function ingestPassportBatchSignals(params: {
     status: 201,
     payload: {
       accepted: true,
-      unionId: profile.id,
-      acceptedBuckets,
-      totalSignalsRolledUp: totalWeight,
+      unionId: primaryProfile.id,
+      unionIds: targetProfiles.map((p) => p.id),
+      acceptedBuckets: validatedItems.length,
+      totalSignalsRolledUp: totalWeightPerUnion,
       commitmentVerified,
       piiFields: 0,
       consumerShareUnits: 0,

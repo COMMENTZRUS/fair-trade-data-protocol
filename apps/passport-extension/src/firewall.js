@@ -11,9 +11,42 @@
  *    (e.g. "running-shoes", "clean-energy", "artificial-intelligence") with `piiFields: 0`.
  */
 
-export const EXTENSION_VERSION = "3.0.1";
+export const EXTENSION_VERSION = "3.0.2";
 export const DEFAULT_NODE_URL = "https://ftdp-node-production.up.railway.app";
 export const DEFAULT_UNION_ID = "ftdp-panorama-behavioral-ad-union";
+
+export const DEFAULT_DATA_UNIONS = [
+  {
+    id: "ftdp-panorama-behavioral-ad-union",
+    name: "Panorama Behavioral Ad Data Union",
+    summary: "Anonymous shopping, news & open-web browsing trends",
+  },
+  {
+    id: "du_ai_training_verified",
+    name: "Verified AI Training & RAG Data Union",
+    summary: "Ethically consented reading depth & topic signals for AI",
+  },
+  {
+    id: "du_topnews_crypto_pulse",
+    name: "TopNews Crypto & Web3 Pulse",
+    summary: "Trending crypto, open-protocol & news publisher velocity",
+  },
+  {
+    id: "du_web3_ctr_benchmarks",
+    name: "Behavioral & CTR Benchmarks",
+    summary: "Privacy-safe engagement curves & traffic benchmarks",
+  },
+  {
+    id: "du_ugc_creator_trends",
+    name: "UGC Creator & Community Index",
+    summary: "Community discussion & creator category momentum",
+  },
+  {
+    id: "split_du_verified_viewers",
+    name: "FTDP Verified Viewers Union",
+    summary: "Verified audience cohorts (96.5% USDC to websites)",
+  },
+];
 
 /**
  * Built-in sensitive domain & path protection rules (fail-closed).
