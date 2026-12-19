@@ -1,0 +1,24 @@
+{
+  "name": "@ftdp/import",
+  "version": "1.0.0",
+  "description": "1-command zero-PII server log importer for Fair Trade Data Protocol (Nginx, Cloudflare, Vercel logs). Shreds IPs/emails locally before streaming hashed cohorts.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "ftdp-import": "./bin/ftdp-import.mjs"
+  },
+  "exports": {
+    ".": "./src/parser.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

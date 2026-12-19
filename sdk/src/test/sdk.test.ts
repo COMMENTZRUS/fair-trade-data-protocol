@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import nodeCrypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
@@ -337,7 +338,7 @@ test("ftdp-snippet.js v1.2.0 auto-extracts news topics, scrubs PII, tracks SPA r
 
   const mockDoc = {
     referrer: "https://news.ycombinator.com/item?id=12345",
-    cookie: "theme=dark; session_id=secret123",
+    cookie: "theme=dark; session_id=secret123; _ga=GA1.1.123456.789",
     visibilityState: "visible",
     get title() {
       return currentTitle;
@@ -459,11 +460,15 @@ test("ftdp-snippet.js v1.2.0 auto-extracts news topics, scrubs PII, tracks SPA r
       importedFieldCount: number;
       blockedSensitiveCount: number;
     };
+    _resolveCookieBridgeHash: (
+      cookieStr: string,
+      deploymentId: string
+    ) => Promise<{ matched: boolean; provider: string; uidHash: string } | null>;
     init: (cfg: Record<string, unknown>) => unknown;
     trackStoryAction: (action: string, payload?: Record<string, unknown>) => Promise<unknown>;
   };
 
-  assert.equal(FTDP.version, "1.3.0");
+  assert.equal(FTDP.version, "1.4.0");
 
   // 1b. Zero-PII First-Party Prior-Cookie Importer (v1.3.0)
   const importedCookies = FTDP._importPriorFirstPartyCookies(
@@ -521,11 +526,32 @@ test("ftdp-snippet.js v1.2.0 auto-extracts news topics, scrubs PII, tracks SPA r
   assert.equal(pvAnon.deviceClass, "desktop");
   assert.equal(pvAnon.trafficChannel, "social");
   assert.equal(pvAnon.language, "en-US");
-  assert.equal(pvAnon.snippetVersion, "1.3.0");
+  assert.equal(pvAnon.snippetVersion, "1.4.0");
+  assert.equal(pvAnon.cookieBridgeMatched, true);
+  assert.equal(pvAnon.cookieBridgeProvider, "ga4");
   const priorAnon = capturedRequests[1].body.anon as Record<string, unknown>;
   assert.equal(priorAnon.event, "prior_cookie_import");
   assert.equal(priorAnon.piiFields, 0);
   assert.equal(priorAnon.blockedSensitiveCount, 1);
+
+  // Verify Salted SHA-256 Cookie Bridge computes exact parity hash & NEVER leaks raw _ga cookie
+  const depForBridge = "0x" + "cd".repeat(32);
+  const expectedBridgeHash =
+    "0x" +
+    nodeCrypto
+      .createHash("sha256")
+      .update(`${depForBridge}:visitor:123456.789`)
+      .digest("hex");
+  const bridged = await FTDP._resolveCookieBridgeHash(
+    "_ga=GA1.1.123456.789; session_token=super-secret",
+    depForBridge
+  );
+  assert.ok(bridged);
+  assert.equal(bridged.matched, true);
+  assert.equal(bridged.provider, "ga4");
+  assert.equal(bridged.uidHash, expectedBridgeHash);
+  assert.equal((capturedRequests[0].body.meta as Record<string, unknown>).uidHash, expectedBridgeHash);
+  assert.ok(!JSON.stringify(capturedRequests).includes("123456.789"), "Raw _ga client ID MUST NEVER appear in requests");
 
   // 4. Outbound link click emits outbound_click with host + path (and strips query string)
   const outboundTarget = {

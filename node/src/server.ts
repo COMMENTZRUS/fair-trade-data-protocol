@@ -53,6 +53,7 @@ import {
   computeActiveFlagsMask,
   validateHistoricalImportBatch,
 } from "./agentic/historicalImport";
+import { runAnalyticsConnectorBackfill } from "./agentic/connectors";
 import { UnionChatRateLimiter, UnionChatTurn } from "./agentic/unionChat";
 import { X402PaymentVerifier } from "./agentic/x402";
 
@@ -1470,6 +1471,38 @@ export function createFtdpServer(options: FtdpServerOptions) {
         );
         metrics.ingestedRecords += summary.importedCount;
         return reply(201, summary);
+      }
+
+      // Automated Zero-PII Historical API Connectors (Plausible / GA4 Data API / Shopify Read-Only API)
+      const connectorBackfillMatch = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/import\/connector$/);
+      if (connectorBackfillMatch && method === "POST") {
+        const deploymentId = safeDecodeParam(connectorBackfillMatch[1]);
+        const dep = store.state.deployments[deploymentId];
+        if (!dep) return reply(404, { error: "Deployment not found" });
+        const authz = canManageDeployment(dep, session, hasValidApiKey, apiKeyConfigured);
+        if (!authz.allowed) return reply(authz.status, { error: authz.error });
+
+        const result = await runAnalyticsConnectorBackfill({
+          store,
+          deploymentId,
+          rawBody: parseBody(),
+          nowSec: currentNowSec(),
+          fetchOpts: options.outboundFetchOpts,
+        });
+        if (!result.ok) {
+          return reply(result.status, {
+            error: result.error,
+            ...(result.code ? { code: result.code } : {}),
+          });
+        }
+        metrics.ingestedRecords += result.summary.importedCount;
+        return reply(201, {
+          ...result.summary,
+          connector: result.connector,
+          rowsFetched: result.rowsFetched,
+          piiFieldsShredded: result.piiFieldsShredded,
+          credentialsStored: false,
+        });
       }
 
       // Deployment Flags

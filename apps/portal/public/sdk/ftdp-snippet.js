@@ -1,6 +1,6 @@
-/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser Snippet v1.3.0 (MIT) */
+/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser Snippet v1.4.0 (MIT) */
 (function (global) {
-  var SNIPPET_VERSION = "1.3.0";
+  var SNIPPET_VERSION = "1.4.0";
   var BLOCKED_FIELD_RE = /pass(word|wd)?|pwd|secret|token|csrf|cvv|cvc|ccnum|card.?num|credit.?card|iban|routing|ssn|social.?sec/i;
   var PII_FIELD_RE = /email|e-mail|phone|mobile|tel|first.?name|last.?name|full.?name|^name$|address|street|city|zip|postal|dob|birth/i;
   var BLOCKED_COOKIE_RE = /sess|token|jwt|auth|csrf|xsrf|sid|passwd|pass|pwd|secret|key|oauth|login|sso|privy|email|phone|ssn|card|cvv|stripe|paypal|checkout|cart|user.?id|account|uid/i;
@@ -482,6 +482,81 @@
     return out;
   }
 
+  /**
+   * Salted SHA-256 Cookie-Bridge (v1.4.0).
+   * Locally hashes a returning visitor's first-party analytics cookie ID (_ga, _shopify_y,
+   * ajs_anonymous_id, or mp_*) using the exact same salted SHA-256 formula as the FTDP
+   * Historical Importer & Connectors: SHA-256(deploymentId + ":visitor:" + normalizedId).
+   * The raw cookie ID is discarded immediately and NEVER leaves the browser.
+   */
+  function normalizeBridgeVisitorId(provider, rawVal) {
+    if (!rawVal) return "";
+    var s = String(rawVal).trim();
+    try { s = decodeURIComponent(s); } catch (_) {}
+    s = s.replace(/^"+|"+$/g, "").trim();
+    if (!s || hasSensitiveValue(s)) return "";
+    if (provider === "ga4") {
+      // Strip GA1.1. / GA1.2. prefix so cookie & GA4 export client_id hash identically
+      var stripped = s.replace(/^GA\d+\.\d+\./i, "");
+      return /^[0-9a-zA-Z._-]{6,64}$/.test(stripped) ? stripped : "";
+    }
+    if (provider === "mixpanel") {
+      try {
+        var parsed = JSON.parse(s);
+        if (parsed && typeof parsed.distinct_id === "string" && !hasSensitiveValue(parsed.distinct_id)) {
+          return parsed.distinct_id.trim().slice(0, 64);
+        }
+      } catch (_) {}
+      return "";
+    }
+    return /^[0-9a-zA-Z._-]{6,96}$/.test(s) ? s : "";
+  }
+
+  function extractBridgeableFirstPartyCookie(cookieString) {
+    if (!cookieString) return null;
+    var candidates = {};
+    var pairs = String(cookieString).split(";");
+    for (var i = 0; i < pairs.length; i++) {
+      var idx = pairs[i].indexOf("=");
+      if (idx === -1) continue;
+      var key = pairs[i].slice(0, idx).trim();
+      var rawVal = pairs[i].slice(idx + 1).trim();
+      if (!key || !rawVal) continue;
+      var keyLower = key.toLowerCase();
+      if (BLOCKED_COOKIE_RE.test(keyLower)) continue;
+      if (keyLower === "_ga" && !candidates.ga4) {
+        var gaId = normalizeBridgeVisitorId("ga4", rawVal);
+        if (gaId) candidates.ga4 = gaId;
+      } else if (keyLower === "_shopify_y" && !candidates.shopify) {
+        var shId = normalizeBridgeVisitorId("shopify", rawVal);
+        if (shId) candidates.shopify = shId;
+      } else if (keyLower === "ajs_anonymous_id" && !candidates.segment) {
+        var segId = normalizeBridgeVisitorId("segment", rawVal);
+        if (segId) candidates.segment = segId;
+      } else if (/^mp_/.test(keyLower) && !candidates.mixpanel) {
+        var mpId = normalizeBridgeVisitorId("mixpanel", rawVal);
+        if (mpId) candidates.mixpanel = mpId;
+      }
+    }
+    var order = ["ga4", "shopify", "segment", "mixpanel"];
+    for (var j = 0; j < order.length; j++) {
+      var prov = order[j];
+      if (candidates[prov]) {
+        return { provider: prov, normalizedId: candidates[prov] };
+      }
+    }
+    return null;
+  }
+
+  async function resolveCookieBridgeHash(cookieString, deploymentId) {
+    if (!cookieString || !deploymentId) return null;
+    var found = extractBridgeableFirstPartyCookie(cookieString);
+    if (!found) return null;
+    var hash = await sha256Hex(String(deploymentId) + ":visitor:" + found.normalizedId);
+    // Raw cookie ID is intentionally never returned or stored
+    return { matched: true, provider: found.provider, uidHash: hash };
+  }
+
   function extractUtmParams(searchStr) {
     var out = {};
     if (!searchStr) return out;
@@ -500,6 +575,10 @@
     deploymentId: "",
     namespace: "web",
     userId: "",
+    explicitUserId: false,
+    cookieBridge: true,
+    bridgedUidHash: "",
+    cookieBridgeProvider: "",
     visitCount: 1,
     isReturningReader: false,
     payoutRail: "",
@@ -573,10 +652,26 @@
     if (!state.endpoint || !state.deploymentId) {
       throw new Error("FTDP snippet not initialized: call FTDP.init({ endpoint, deploymentId })");
     }
-    var uidHash = await sha256Hex(state.namespace + ":" + state.userId);
+    var uidHash = "";
+    if (state.cookieBridge !== false && !state.explicitUserId && typeof document !== "undefined") {
+      if (!state.bridgedUidHash) {
+        var bridged = await resolveCookieBridgeHash(document.cookie || "", state.deploymentId);
+        if (bridged && bridged.matched) {
+          state.bridgedUidHash = bridged.uidHash;
+          state.cookieBridgeProvider = bridged.provider;
+        }
+      }
+      if (state.bridgedUidHash) {
+        uidHash = state.bridgedUidHash;
+      }
+    }
+    if (!uidHash) {
+      uidHash = await sha256Hex(state.namespace + ":" + state.userId);
+    }
     var anonObj = Object.assign(
       { event: eventName },
       anonPayload || {},
+      state.cookieBridgeProvider ? { cookieBridgeProvider: state.cookieBridgeProvider, cookieBridgeMatched: true } : {},
       state.payoutRail ? { payoutRail: state.payoutRail } : {},
       state.contributorWallet ? { contributorWallet: state.contributorWallet } : {},
       state.contributorSolanaWallet ? { contributorSolanaWallet: state.contributorSolanaWallet } : {}
@@ -933,6 +1028,7 @@
     _classifyFormFields: classifyFormFields,
     _extractSafeCookies: extractSafeCookies,
     _importPriorFirstPartyCookies: importPriorFirstPartyCookies,
+    _resolveCookieBridgeHash: resolveCookieBridgeHash,
     _extractUtmParams: extractUtmParams,
     _sanitizeText: sanitizeText,
     _extractArticleContext: extractArticleContext,
@@ -949,16 +1045,21 @@
       state.endpoint = (cfg.endpoint || "").replace(/\/+$/, "");
       if (state.deploymentId !== (cfg.deploymentId || "")) {
         state.pageViewSent = false;
+        state.bridgedUidHash = "";
+        state.cookieBridgeProvider = "";
       }
       state.deploymentId = cfg.deploymentId || "";
+      state.cookieBridge = cfg.cookieBridge !== false;
       state.namespace = cfg.namespace || (typeof location !== "undefined" && location.hostname) || "web";
       if (cfg.userId) {
         state.userId = cfg.userId;
+        state.explicitUserId = true;
         state.visitCount = 1;
         state.isReturningReader = false;
       } else {
         var anonSession = resolveFirstPartyAnonSession();
         state.userId = anonSession.anonId;
+        state.explicitUserId = false;
         state.visitCount = anonSession.visitCount;
         state.isReturningReader = anonSession.isReturningReader;
       }

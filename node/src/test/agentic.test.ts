@@ -1224,3 +1224,175 @@ test("Fair Trade Data Passport Extension API enforces zero-PII coarse topics, bl
   assert.equal(stats.piiFields, 0);
   assert.equal(stats.topTopics.length, 2);
 });
+
+test("Automated Historical Backfill Connectors (Plausible, GA4 RS256 + OAuth, Shopify) enforce owner auth, SSRF guard, and zero-PII shredding", async () => {
+  const { signJwt } = await import("../auth");
+  const nodeCrypto = await import("crypto");
+  const store = new FtdpStore();
+  const jwtSecret = "connector-test-secret";
+  const ownerWallet = "3qNSXHbYWiqpG45e4wd9MR8nSp583iSbhrq78vWRh2Mi";
+  const attackerWallet = "7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw";
+  const depId = "0x" + "ee".repeat(32);
+
+  store.state.deployments[depId] = {
+    id: depId,
+    organizationId: "org_conn",
+    name: "Connector Test Site",
+    adminAddress: ownerWallet,
+    payoutRail: "solana-usdc",
+    payoutWallet: ownerWallet,
+    ownerVerifiedWallet: ownerWallet,
+    flags: [{ bit: 0, mask: "1", name: "analytics", description: "Analytics" }],
+    createdAt: 1735000000,
+  };
+
+  // Generate an ephemeral RSA keypair to verify real RS256 Google Service Account JWT signing
+  const { privateKey } = nodeCrypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pemPrivateKey = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+
+  const srv = createFtdpServer({
+    store,
+    apiKey: "admin-key-conn",
+    jwtSecret,
+    publicApiBaseUrl: "https://api.fairtradedata.org",
+    outboundFetchOpts: {
+      lookupAll: async (host: string) => {
+        if (host === "evil-internal.test") return [{ address: "169.254.169.254", family: 4 }];
+        return [{ address: "104.18.7.192", family: 4 }];
+      },
+      fetchImpl: (async (url: string) => {
+        if (url.includes("plausible.io/api/v1/stats/breakdown")) {
+          if (url.includes("event%3Apage")) {
+            return new Response(
+              JSON.stringify({
+                results: [
+                  { page: "/clean-energy/solar-grid?utm_email=alice@example.com", visitors: 12, pageviews: 18, visit_duration: 92 },
+                ],
+              }),
+              { status: 200 }
+            );
+          }
+          if (url.includes("visit%3Asource")) {
+            return new Response(JSON.stringify({ results: [{ source: "Google", visitors: 10 }] }), { status: 200 });
+          }
+          if (url.includes("visit%3Adevice")) {
+            return new Response(JSON.stringify({ results: [{ device: "Desktop", visitors: 10 }] }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ results: [{ country: "US", visitors: 10 }] }), { status: 200 });
+        }
+        if (url.startsWith("https://oauth2.googleapis.com/token")) {
+          return new Response(JSON.stringify({ access_token: "mock-ga4-sa-token" }), { status: 200 });
+        }
+        if (url.includes("analyticsdata.googleapis.com/v1beta/properties/123456789:runReport")) {
+          return new Response(
+            JSON.stringify({
+              rows: [
+                {
+                  dimensionValues: [
+                    { value: "/artificial-intelligence/mcp-agents?token=secret" },
+                    { value: "Organic Search" },
+                    { value: "mobile" },
+                    { value: "GB" },
+                    { value: "20261215" },
+                  ],
+                  metricValues: [{ value: "4" }, { value: "260" }],
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.includes("myshop.myshopify.com/admin/api/2025-01/orders.json")) {
+          return new Response(
+            JSON.stringify({
+              orders: [
+                {
+                  id: 9001,
+                  created_at: "2026-12-16T15:00:00Z",
+                  landing_site: "/collections/running-shoes?email=buyer@secret.com",
+                  referring_site: "https://newsletter.substack.com/",
+                  shipping_address: {
+                    country_code: "CA",
+                    address1: "123 Secret St",
+                    name: "Alice Private",
+                    phone: "555-867-5309",
+                  },
+                  customer: { id: 777888, email: "buyer@secret.com", first_name: "Alice", orders_count: 3 },
+                  line_items: [{ product_type: "Running Shoes", vendor: "StrideCo" }],
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response("not found", { status: 404 });
+      }) as unknown as typeof fetch,
+    },
+  });
+
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  const ownerJwt = signJwt({ chain: "solana", publicKey: ownerWallet, exp }, jwtSecret);
+  const attackerJwt = signJwt({ chain: "solana", publicKey: attackerWallet, exp }, jwtSecret);
+
+  const callConn = async (body: unknown, token?: string) => {
+    const hdrs: Record<string, string> = { host: "api.fairtradedata.org", "content-type": "application/json" };
+    if (token) hdrs.authorization = `Bearer ${token}`;
+    const res = await srv.handleRequest("POST", `/api/v1/deployments/${depId}/import/connector`, hdrs, JSON.stringify(body), "127.0.0.1");
+    return { status: res.status, json: () => JSON.parse(res.body) };
+  };
+
+  // 1. Auth + IDOR + SSRF guards
+  assert.equal((await callConn({ connector: "plausible", siteId: "topnews.org", apiKey: "k" })).status, 401);
+  assert.equal((await callConn({ connector: "plausible", siteId: "topnews.org", apiKey: "k" }, attackerJwt)).status, 403);
+  const ssrfRes = await callConn(
+    { connector: "plausible", siteId: "topnews.org", apiKey: "k", baseUrl: "https://evil-internal.test" },
+    ownerJwt
+  );
+  assert.equal(ssrfRes.status, 400);
+  assert.equal(ssrfRes.json().code, "ssrf_blocked");
+
+  // 2. Plausible Analytics API connector
+  const plRes = await callConn(
+    { connector: "plausible", siteId: "topnews.org", apiKey: "plausible-secret-key", period: "6mo" },
+    ownerJwt
+  );
+  assert.equal(plRes.status, 201);
+  assert.equal(plRes.json().connector, "plausible");
+  assert.equal(plRes.json().credentialsStored, false);
+  assert.ok(plRes.json().importedCount >= 1);
+
+  // 3. GA4 Data API connector via RS256 Service Account JSON exchange
+  const gaRes = await callConn(
+    {
+      connector: "ga4",
+      propertyId: "123456789",
+      serviceAccountJson: { client_email: "ftdp@project.iam.gserviceaccount.com", private_key: pemPrivateKey },
+      dateRangeDays: 90,
+    },
+    ownerJwt
+  );
+  assert.equal(gaRes.status, 201);
+  assert.equal(gaRes.json().connector, "ga4");
+  assert.equal(gaRes.json().importedCount, 1);
+
+  // 4. Shopify Read-Only API connector shreds all customer PII & hashes customer ID
+  const shRes = await callConn(
+    { connector: "shopify", storeDomain: "myshop.myshopify.com", accessToken: "shpat_secret_123", dateRangeDays: 90 },
+    ownerJwt
+  );
+  assert.equal(shRes.status, 201);
+  assert.equal(shRes.json().connector, "shopify");
+  assert.equal(shRes.json().importedCount, 1);
+
+  // Verify ZERO raw PII or credentials ever landed in persisted store state!
+  const serializedStore = JSON.stringify(store.state);
+  assert.ok(!serializedStore.includes("alice@example.com"));
+  assert.ok(!serializedStore.includes("buyer@secret.com"));
+  assert.ok(!serializedStore.includes("Alice Private"));
+  assert.ok(!serializedStore.includes("123 Secret St"));
+  assert.ok(!serializedStore.includes("555-867-5309"));
+  assert.ok(!serializedStore.includes("shpat_secret_123"));
+  assert.ok(!serializedStore.includes("plausible-secret-key"));
+  assert.ok(!serializedStore.includes("BEGIN PRIVATE KEY"));
+  assert.equal((store.piiVault.piiRecords[depId] || []).length, 0);
+});

@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import { FtdpApiClient } from "../../lib/api";
 import { BrowserDownloadButtons } from "../BrowserDownloadButtons";
+import { AutoBackfillConnectorsCard } from "./AutoBackfillConnectorsCard";
 
 type SourceFormat = "ga4" | "plausible" | "shopify" | "csv";
 
@@ -309,15 +310,17 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
         }
 
         // Hash any visitor/client/session ID column locally using WebCrypto SHA-256 (salted by deploymentId)
+        // Strip GA1.1. / GA1.2. prefix to guarantee 100% hash parity with ftdp-snippet.js v1.4.0 Cookie Bridge!
         const rawVisitorId = hashedIdColumns.map((c) => raw[c]).find((v) => v && v.length > 0) || "";
+        const normalizedVisitorId = rawVisitorId.trim().replace(/^GA\d+\.\d+\./i, "");
         let uidHash: string;
-        if (/^(?:0x)?[0-9a-fA-F]{64}$/.test(rawVisitorId)) {
-          uidHash = rawVisitorId.toLowerCase().startsWith("0x")
-            ? rawVisitorId.toLowerCase()
-            : `0x${rawVisitorId.toLowerCase()}`;
+        if (/^(?:0x)?[0-9a-fA-F]{64}$/.test(normalizedVisitorId)) {
+          uidHash = normalizedVisitorId.toLowerCase().startsWith("0x")
+            ? normalizedVisitorId.toLowerCase()
+            : `0x${normalizedVisitorId.toLowerCase()}`;
         } else {
-          const seed = rawVisitorId
-            ? `${props.deploymentId}:visitor:${rawVisitorId}`
+          const seed = normalizedVisitorId
+            ? `${props.deploymentId}:visitor:${normalizedVisitorId}`
             : `${props.deploymentId}:hist-row:${fileName}:${i}:${safeRow[mappedBehavioralColumns[0]] || ""}`;
           uidHash = await sha256HexBrowser(seed);
         }
@@ -523,7 +526,7 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "1.25em" }}>
-      {/* ==================== CARD 1: AUTOMATIC PRIOR-COOKIE IMPORTER (SNIPPET v1.3.0) ==================== */}
+      {/* ==================== CARD 1: AUTOMATIC COOKIE BRIDGE & PRIOR-COOKIE IMPORTER (SNIPPET v1.4.0) ==================== */}
       <section
         style={{
           background: "linear-gradient(155deg, #0d2536, #13394f)",
@@ -545,7 +548,7 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
         >
           <div>
             <span className="v2-eyebrow gold" style={{ marginBottom: 6 }}>
-              Automatic · ftdp-snippet.js v1.3.0
+              Automatic · ftdp-snippet.js v1.4.0
             </span>
             <h2
               style={{
@@ -555,13 +558,14 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
                 margin: "0 0 4px",
               }}
             >
-              First-Party Prior-Cookie Importer (Live on Your Site Tag)
+              Salted SHA-256 Cookie Bridge &amp; Prior-Cookie Importer (Live on Your Site Tag)
             </h2>
             <p style={{ color: "rgba(225, 240, 248, 0.82)", fontSize: "0.86rem", margin: 0, maxWidth: 740 }}>
-              When a consented visitor lands on <strong>{props.siteName}</strong>, FTDP automatically inspects
-              safe first-party cookies set on your domain <em>before</em> FTDP was installed and emits a single
-              zero-PII <code style={{ color: "#9ae8df" }}>prior_cookie_import</code> signal per session — no
-              snippet reinstall required.
+              When a consented visitor returns to <strong>{props.siteName}</strong>, FTDP v1.4.0 automatically
+              hashes their existing first-party <code>_ga</code> / <code>_shopify_y</code> /{" "}
+              <code>ajs_anonymous_id</code> cookie locally via salted SHA-256 (stitching seamlessly to your
+              backfilled GA4/Shopify cohorts) and imports safe prior UTM &amp; topic cookies — with{" "}
+              <strong>0 raw cookie IDs or PII</strong> ever leaving the browser.
             </p>
           </div>
           <span
@@ -596,12 +600,12 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
             }}
           >
             <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "#6ee7b7", marginBottom: 6 }}>
-              ✓ Imported Safely (Zero PII)
+              ✓ Bridged &amp; Imported Safely (Zero PII)
             </div>
             <ul style={{ margin: 0, paddingLeft: 16, fontSize: "0.8rem", color: "#d5e8f2", lineHeight: 1.55 }}>
+              <li><strong>Salted SHA-256 Cookie Bridge:</strong> One-way hashes <code>_ga</code>, <code>_shopify_y</code>, <code>ajs_anonymous_id</code>, <code>mp_*</code> locally into <code>0x…</code> so backfilled history stitches to live returning visitors</li>
               <li>Prior UTM / campaign cookies (<code>utm_source</code>, <code>utm_medium</code>, <code>utm_campaign</code>, legacy <code>__utmz</code>)</li>
               <li>Non-PII topic &amp; reading preferences (<code>preferred_topic</code>, <code>category</code>, <code>theme</code>, <code>locale</code>)</li>
-              <li>Boolean returning-visitor presence from <code>_ga</code> / <code>_gid</code> / <code>_shopify_y</code> / <code>mp_*</code> (never reads IDs)</li>
             </ul>
           </div>
 
@@ -614,16 +618,25 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
             }}
           >
             <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "#fca5a5", marginBottom: 6 }}>
-              ✕ Hard-Blocked Locally (Never Read)
+              ✕ Hard-Blocked Locally (Never Sent)
             </div>
             <ul style={{ margin: 0, paddingLeft: 16, fontSize: "0.8rem", color: "#d5e8f2", lineHeight: 1.55 }}>
               <li>All auth, session, JWT, OAuth, SSO, CSRF, password &amp; billing cookies</li>
-              <li>Raw Google Analytics / Meta / TikTok / PostHog client IDs (only boolean presence is recorded)</li>
+              <li>Raw unhashed Google Analytics / Shopify / Mixpanel cookie strings (discarded immediately after local SHA-256)</li>
               <li>Any cookie value containing emails, IPs, phones, SSNs, cards, or &gt;160 chars</li>
             </ul>
           </div>
         </div>
       </section>
+
+      {/* ==================== CARD 2: 1-CLICK AUTOMATED API BACKFILL CONNECTORS ==================== */}
+      <AutoBackfillConnectorsCard
+        api={props.api}
+        deploymentId={props.deploymentId}
+        siteName={props.siteName}
+        onImportComplete={props.onImportComplete}
+        notify={props.notify}
+      />
 
       {/* ==================== CARD 2: HISTORICAL CSV / GA4 / PLAUSIBLE / SHOPIFY IMPORTER ==================== */}
       <section className="ftd-viz-card" style={{ padding: "1.5em" }}>
