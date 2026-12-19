@@ -2,17 +2,16 @@ import {
   buildZeroPiiPassportSignal,
   DEFAULT_NODE_URL,
   DEFAULT_UNION_ID,
-  detectPayoutRail,
   evaluateUrlFirewall,
   EXTENSION_VERSION,
 } from "./firewall.js";
 import { verifyWitnessBundle } from "./lightNode.js";
 
 const DEFAULT_SETTINGS = {
-  enabled: false, // Strictly opt-in: browsing signal sharing & Living History recording starts OFF until flipped ON
-  lightNodeEnabled: false, // Browser Light Verification Node (witnesses RISC Zero + Groth16 every 10m for +25 bonus shares)
+  enabled: false, // Strictly opt-in: browsing session capture & intent signals start OFF until flipped ON
+  lightNodeEnabled: true, // 1-click Pure B2B RISC Zero Light Node (zero wallet setup required)
+  nodeId: "", // Anonymous random local node_<hex> (no wallet or personal identity)
   livingHistorySyncKey: "", // Optional personal ftdp_lh_... key from fairtradedata.org/?view=living-history
-  payoutWallet: "",
   unionId: DEFAULT_UNION_ID,
   nodeUrl: DEFAULT_NODE_URL,
   customBlockedDomains: [],
@@ -30,6 +29,15 @@ function getBrowserApi() {
   return typeof browser !== "undefined" ? browser : chrome;
 }
 
+function generateAnonymousNodeId() {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return `node_${hex}`;
+}
+
 async function getSettings() {
   const api = getBrowserApi();
   const data = await api.storage.local.get([
@@ -39,10 +47,15 @@ async function getSettings() {
     "cachedStats",
     "cachedNetworkHealth",
   ]);
+  const merged = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+  if (!merged.nodeId || !/^node_[a-f0-9]{12,48}$/i.test(merged.nodeId)) {
+    merged.nodeId = generateAnonymousNodeId();
+    await api.storage.local.set({ settings: merged });
+  }
   return {
-    settings: { ...DEFAULT_SETTINGS, ...(data.settings || {}) },
+    settings: merged,
     auditLog: Array.isArray(data.auditLog) ? data.auditLog : [],
-    localCounts: data.localCounts || { sent: 0, blocked: 0, queryStripped: 0, attested: 0 },
+    localCounts: data.localCounts || { sent: 0, blocked: 0, queryStripped: 0, attested: 0, sessionsSaved: 0 },
     cachedStats: data.cachedStats || null,
     cachedNetworkHealth: data.cachedNetworkHealth || null,
   };
@@ -107,18 +120,13 @@ function deriveLocaleRegion() {
 }
 
 /**
- * Executes one Browser Light Verification Node witnessing cycle:
- * Fetches `/v1/passport/witness-bundle`, verifies zero-PII + Consent Merkle Root SHA-256 digest locally,
- * and submits an integrity attestation to `/v1/passport/attest` for +25 bonus share units.
+ * Pure B2B RISC Zero + Groth16 Browser Light Verification Node witnessing cycle.
+ * Zero wallet required: uses anonymous `nodeId`, verifies all Data Unions locally via WebCrypto SHA-256,
+ * and posts a community integrity attestation to `/v1/passport/attest` (100% of USDC stays in B2B publisher pool).
  */
 async function runLightNodeWitnessCycle(manual = false) {
   const { settings } = await getSettings();
   if (!manual && !settings.lightNodeEnabled) return { ok: false, skipped: true };
-
-  const rail = detectPayoutRail(settings.payoutWallet);
-  if (!rail) {
-    return { ok: false, error: "Save your Solana or Ethereum USDC wallet to run Light Node verification." };
-  }
 
   const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
   const t0 = Date.now();
@@ -143,8 +151,7 @@ async function runLightNodeWitnessCycle(manual = false) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        payoutWallet: settings.payoutWallet.trim(),
-        payoutRail: rail,
+        nodeId: settings.nodeId,
         verifiedNetworkDigest: verified.verifiedNetworkDigest,
         unionsVerified: verified.unionsVerified,
         zeroPiiVerified: true,
@@ -158,7 +165,6 @@ async function runLightNodeWitnessCycle(manual = false) {
     const api = getBrowserApi();
 
     if (attestRes.status === 429) {
-      // Still refresh public network health so popup stays current
       try {
         const netRes = await fetch(`${nodeBase}/v1/passport/network`);
         if (netRes.ok) {
@@ -187,7 +193,7 @@ async function runLightNodeWitnessCycle(manual = false) {
     await appendAuditEntry(
       {
         kind: "witness",
-        summary: `${zkTag} (0-PII) · +${attestJson.bonusShareUnits} shares`,
+        summary: `${zkTag} (0-PII · B2B Pool)`,
       },
       "attested"
     );
@@ -199,10 +205,10 @@ async function runLightNodeWitnessCycle(manual = false) {
 }
 
 /**
- * Syncs a non-sensitive browsing visit to the user's private encrypted Living History Vault
- * (strips all query strings & hashes; never runs on Privacy Shield blocked domains).
+ * Syncs a non-sensitive browsing visit (keeping clean URL `https://host/path` + Swash-style intent tags)
+ * to the user's private AES-256-GCM encrypted Living History Vault.
  */
-async function syncLivingHistoryEntry(settings, tab, topic, dwellSeconds) {
+async function syncLivingHistoryEntry(settings, tab, meta, dwellSeconds) {
   const syncKey = (settings.livingHistorySyncKey || "").trim();
   if (!syncKey || !syncKey.startsWith("ftdp_lh_") || !tab?.url) return false;
 
@@ -218,7 +224,6 @@ async function syncLivingHistoryEntry(settings, tab, topic, dwellSeconds) {
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
-  // Group browsing into 2-hour Living History sessions so related research stays together
   const sessionBucket = Math.floor(nowSec / 7200);
   const sessionId = `lh_${sessionBucket}`;
   const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
@@ -241,7 +246,9 @@ async function syncLivingHistoryEntry(settings, tab, topic, dwellSeconds) {
             host,
             pathClean,
             titleClean: (tab.title || host).slice(0, 140),
-            topic: topic || "general-web",
+            topic: meta.topic || "general-web",
+            ...(meta.intentChannel ? { intentChannel: meta.intentChannel } : {}),
+            ...(meta.intentStage ? { intentStage: meta.intentStage } : {}),
             dwellSeconds: Math.max(10, Math.floor(dwellSeconds)),
             visitedAt: nowSec,
           },
@@ -249,10 +256,11 @@ async function syncLivingHistoryEntry(settings, tab, topic, dwellSeconds) {
       }),
     });
     if (res.ok) {
+      const chLabel = meta.intentChannel && meta.intentChannel !== "web" ? `${meta.intentChannel}: ` : "";
       await appendAuditEntry(
         {
           kind: "witness",
-          summary: `Saved "${topic}" session to private Living History Vault`,
+          summary: `Saved ${chLabel}"${meta.topic}" URL to private Living History Vault`,
         },
         "sessionsSaved"
       );
@@ -267,7 +275,6 @@ async function syncLivingHistoryEntry(settings, tab, topic, dwellSeconds) {
 async function evaluateAndMaybeEmitTab(tab, dwellSeconds) {
   if (!tab || !tab.url) return;
   const { settings, localCounts } = await getSettings();
-
   if (!settings.enabled || (settings.pausedUntilMs && Date.now() < settings.pausedUntilMs)) {
     await syncIdleBadge(settings);
     return;
@@ -302,22 +309,40 @@ async function evaluateAndMaybeEmitTab(tab, dwellSeconds) {
     incognito: Boolean(tab.incognito),
     customBlockedDomains: settings.customBlockedDomains,
     dwellSeconds,
-    payoutWallet: settings.payoutWallet,
+    nodeId: settings.nodeId,
     unionId: settings.unionId,
     deviceClass: "desktop",
     region: deriveLocaleRegion(),
   });
 
-  if (!built.emit) return;
+  if (!built.emit) {
+    // Even if page isn't in a B2B topic cohort, still save clean URL to private Living History if linked
+    void syncLivingHistoryEntry(
+      settings,
+      tab,
+      { topic: "general-web", intentChannel: "web", intentStage: "open-web" },
+      dwellSeconds
+    );
+    return;
+  }
 
-  // Save to user's private encrypted Living History Vault if Sync Key is connected
-  void syncLivingHistoryEntry(settings, tab, built.payload.topic, dwellSeconds);
+  // Save clean URL + Swash-style intent tags to user's private encrypted Living History Vault
+  void syncLivingHistoryEntry(
+    settings,
+    tab,
+    {
+      topic: built.payload.topic,
+      intentChannel: built.intentChannel,
+      intentStage: built.intentStage,
+    },
+    dwellSeconds
+  );
 
-  const topic = built.payload.topic;
-  const lastSent = recentTopics.get(topic) || 0;
+  const dedupKey = `${built.intentChannel}:${built.payload.topic}`;
+  const lastSent = recentTopics.get(dedupKey) || 0;
   if (Date.now() - lastSent < TOPIC_COOLDOWN_MS) return;
 
-  recentTopics.set(topic, Date.now());
+  recentTopics.set(dedupKey, Date.now());
 
   try {
     const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
@@ -339,11 +364,12 @@ async function evaluateAndMaybeEmitTab(tab, dwellSeconds) {
         localCounts: nextCounts,
         ...(json.stats ? { cachedStats: json.stats } : {}),
       });
+      const ch = built.intentChannel !== "web" ? `[${built.intentChannel}] ` : "";
       await appendAuditEntry({
         kind: "sent",
-        topic,
+        topic: built.payload.topic,
         dwellBucket: built.payload.dwellBucket,
-        summary: `Sent coarse topic "${topic}" (${built.payload.dwellBucket}) · piiFields: 0`,
+        summary: `Sent ${ch}"${built.payload.topic}" (${built.intentStage}) · piiFields: 0`,
       });
     }
   } catch {
@@ -393,56 +419,83 @@ async function trackActiveTab(tab) {
   activeSession = {
     tabId: tab.id,
     startedAtMs: Date.now(),
-    tabSnapshot: { id: tab.id, url: tab.url, title: tab.title || "", incognito: Boolean(tab.incognito) },
+    tabSnapshot: {
+      url: tab.url,
+      title: tab.title || "",
+      incognito: Boolean(tab.incognito),
+    },
   };
 }
 
-const api = getBrowserApi();
+const browserApi = getBrowserApi();
 
-api.runtime.onInstalled.addListener(async () => {
+browserApi.runtime.onInstalled.addListener(async () => {
   const { settings } = await getSettings();
-  await api.storage.local.set({ settings });
   await syncIdleBadge(settings);
-  api.alarms.create("ftdp-passport-dwell-check", { periodInMinutes: 1 });
-  api.alarms.create("ftdp-passport-light-node", { periodInMinutes: 10 });
-});
-
-api.tabs.onActivated.addListener(async (activeInfo) => {
-  try {
-    const tab = await api.tabs.get(activeInfo.tabId);
-    await trackActiveTab(tab);
-  } catch {
-    // ignore
+  browserApi.alarms.create("ftdp-passport-heartbeat", { periodInMinutes: 1 });
+  browserApi.alarms.create("ftdp-passport-light-node", { periodInMinutes: 10 });
+  if (settings.lightNodeEnabled) {
+    void runLightNodeWitnessCycle(false);
   }
 });
 
-api.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+browserApi.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === "ftdp-passport-light-node") {
+    await runLightNodeWitnessCycle(false);
+    return;
+  }
+  if (alarm.name === "ftdp-passport-heartbeat" && activeSession) {
+    const dwell = Math.floor((Date.now() - activeSession.startedAtMs) / 1000);
+    if (dwell >= 30) {
+      await evaluateAndMaybeEmitTab(activeSession.tabSnapshot, dwell);
+      activeSession.startedAtMs = Date.now();
+    }
+  }
+});
+
+browserApi.tabs.onActivated.addListener(async ({ tabId }) => {
+  try {
+    const tab = await browserApi.tabs.get(tabId);
+    await trackActiveTab(tab);
+  } catch {
+    // Tab may have closed
+  }
+});
+
+browserApi.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   if (changeInfo.status === "complete" && tab.active) {
     await trackActiveTab(tab);
   }
 });
 
-api.alarms.onAlarm.addListener(async (alarm) => {
-  if (alarm.name === "ftdp-passport-dwell-check" && activeSession) {
-    const dwellSeconds = Math.floor((Date.now() - activeSession.startedAtMs) / 1000);
-    if (dwellSeconds >= MIN_DWELL_SECONDS) {
-      await evaluateAndMaybeEmitTab(activeSession.tabSnapshot, dwellSeconds);
-    }
+browserApi.windows.onFocusChanged.addListener(async (windowId) => {
+  if (windowId === browserApi.windows.WINDOW_ID_NONE) {
+    await flushCurrentSession();
+    return;
   }
-  if (alarm.name === "ftdp-passport-light-node") {
-    await runLightNodeWitnessCycle(false);
+  try {
+    const tabs = await browserApi.tabs.query({ active: true, windowId });
+    if (tabs?.[0]) await trackActiveTab(tabs[0]);
+  } catch {
+    // ignore
   }
 });
 
-api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+browserApi.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
+    const api = getBrowserApi();
     if (msg?.type === "SET_ENABLED") {
       const { settings } = await getSettings();
       const enabled = Boolean(msg.enabled);
       const next = { ...settings, enabled, pausedUntilMs: 0 };
       await api.storage.local.set({ settings: next });
       await syncIdleBadge(next);
-      if (!enabled) activeSession = null;
+      if (enabled) {
+        const tabs = await api.tabs.query({ active: true, currentWindow: true });
+        if (tabs?.[0]) await trackActiveTab(tabs[0]);
+      } else {
+        activeSession = null;
+      }
       sendResponse({ ok: true, settings: next });
       return;
     }
@@ -455,9 +508,7 @@ api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       await syncIdleBadge(next);
       if (lightNodeEnabled) {
         api.alarms.create("ftdp-passport-light-node", { periodInMinutes: 10 });
-        if (detectPayoutRail(next.payoutWallet)) {
-          void runLightNodeWitnessCycle(false);
-        }
+        void runLightNodeWitnessCycle(false);
       }
       sendResponse({ ok: true, settings: next });
       return;
@@ -481,11 +532,6 @@ api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
     if (msg?.type === "SAVE_SETTINGS") {
       const { settings } = await getSettings();
-      const wallet = typeof msg.payoutWallet === "string" ? msg.payoutWallet.trim() : settings.payoutWallet;
-      if (wallet && !detectPayoutRail(wallet)) {
-        sendResponse({ ok: false, error: "Enter a valid Solana or Ethereum USDC wallet address." });
-        return;
-      }
       const syncKey =
         typeof msg.livingHistorySyncKey === "string"
           ? msg.livingHistorySyncKey.trim()
@@ -496,7 +542,6 @@ api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       }
       const next = {
         ...settings,
-        payoutWallet: wallet,
         livingHistorySyncKey: syncKey,
         unionId: typeof msg.unionId === "string" && msg.unionId.trim() ? msg.unionId.trim() : settings.unionId,
         customBlockedDomains: Array.isArray(msg.customBlockedDomains)
@@ -522,7 +567,7 @@ api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         incognito: Boolean(tab.incognito),
         customBlockedDomains: settings.customBlockedDomains,
         dwellSeconds: 35,
-        payoutWallet: settings.payoutWallet || "3qNSXHbYWiqpG45e4wd9MR8nSp583iSbhrq78vWRh2Mi",
+        nodeId: settings.nodeId,
         unionId: settings.unionId,
       });
       sendResponse({
@@ -531,6 +576,8 @@ api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         category: preview.category || null,
         reason: preview.reason || null,
         topic: preview.emit ? preview.payload.topic : null,
+        intentChannel: preview.emit ? preview.intentChannel : null,
+        intentStage: preview.emit ? preview.intentStage : null,
         hadQueryParamsStripped: Boolean(preview.hadQueryParamsStripped),
       });
       return;
@@ -542,19 +589,15 @@ api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         sendResponse({ ok: false, error: "Turn the Master Switch ON first to opt in." });
         return;
       }
-      if (!detectPayoutRail(settings.payoutWallet)) {
-        sendResponse({ ok: false, error: "Save your Solana or Ethereum USDC wallet first." });
-        return;
-      }
       const tabs = await api.tabs.query({ active: true, currentWindow: true });
       const tab = tabs?.[0];
       const preview = buildZeroPiiPassportSignal({
-        rawUrl: tab?.url || "https://example.org/clean-energy/solar-storage",
-        rawTitle: tab?.title || "Clean Energy Solar Grid Storage",
+        rawUrl: tab?.url || "https://www.amazon.com/dp/B09RUNNING1/running-shoes",
+        rawTitle: tab?.title || "Trail Running Shoes Product Review",
         incognito: Boolean(tab?.incognito),
         customBlockedDomains: settings.customBlockedDomains,
         dwellSeconds: 45,
-        payoutWallet: settings.payoutWallet,
+        nodeId: settings.nodeId,
         unionId: settings.unionId,
         region: deriveLocaleRegion(),
       });
@@ -563,7 +606,16 @@ api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return;
       }
       if (tab) {
-        void syncLivingHistoryEntry(settings, tab, preview.payload.topic, 45);
+        void syncLivingHistoryEntry(
+          settings,
+          tab,
+          {
+            topic: preview.payload.topic,
+            intentChannel: preview.intentChannel,
+            intentStage: preview.intentStage,
+          },
+          45
+        );
       }
       const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
       const res = await fetch(`${nodeBase}/v1/passport/signals`, {
@@ -577,12 +629,12 @@ api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return;
       }
       await api.storage.local.set({ cachedStats: json.stats });
+      const ch = preview.intentChannel !== "web" ? `[${preview.intentChannel}] ` : "";
       await appendAuditEntry(
         {
           kind: "sent",
           topic: preview.payload.topic,
-          dwellBucket: preview.payload.dwellBucket,
-          summary: `Sent coarse topic "${preview.payload.topic}" · piiFields: 0`,
+          summary: `Sent ${ch}"${preview.payload.topic}" (${preview.intentStage}) · piiFields: 0`,
         },
         "sent"
       );
@@ -606,10 +658,10 @@ api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         // ignore
       }
 
-      if (detectPayoutRail(settings.payoutWallet)) {
+      if (settings.nodeId) {
         try {
           const res = await fetch(
-            `${nodeBase}/v1/passport/stats?wallet=${encodeURIComponent(settings.payoutWallet.trim())}`
+            `${nodeBase}/v1/passport/stats?wallet=${encodeURIComponent(settings.nodeId)}`
           );
           if (res.ok) {
             stats = await res.json();
@@ -628,6 +680,8 @@ api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       sendResponse({ ok: true });
       return;
     }
+
+    sendResponse({ ok: false, error: "Unknown message type" });
   })();
   return true;
 });

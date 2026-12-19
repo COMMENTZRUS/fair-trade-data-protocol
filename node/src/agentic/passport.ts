@@ -17,9 +17,12 @@ import {
 
 const ALLOWED_PASSPORT_KEYS = new Set([
   "unionId",
+  "nodeId",
   "payoutWallet",
   "payoutRail",
   "topic",
+  "intentChannel",
+  "intentStage",
   "engagementBucket",
   "dwellBucket",
   "timeOfDayBucket",
@@ -32,14 +35,20 @@ const ALLOWED_PASSPORT_KEYS = new Set([
 
 const URL_OR_DOMAIN_RE = /(?:https?:\/\/|www\.|\.(?:com|org|net|io|co|gov|edu|ai|app|xyz)\b|[/?#&=])/i;
 const TOPIC_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+){0,5}$/;
+const NODE_ID_RE = /^node_[a-f0-9]{12,48}$/i;
+const VALID_INTENT_CHANNELS = new Set(["ecommerce", "search", "video", "social", "news", "web"]);
+const INTENT_STAGE_RE = /^[a-z0-9]+(?:-[a-z0-9]+){0,4}$/;
 const DEFAULT_PASSPORT_UNION_ID = "ftdp-panorama-behavioral-ad-union";
 const SHARE_UNITS_PER_SIGNAL = 100;
 
 export interface PassportSignalInput {
   unionId: string;
+  nodeId?: string;
   payoutWallet: string;
   payoutRail: UsdcPayoutRail;
   topic: string;
+  intentChannel?: "ecommerce" | "search" | "video" | "social" | "news" | "web";
+  intentStage?: string;
   engagementBucket: string;
   dwellBucket: string;
   timeOfDayBucket?: "morning" | "afternoon" | "evening" | "night";
@@ -184,25 +193,38 @@ export function validatePassportSignalPayload(raw: unknown): PassportValidationR
     };
   }
 
-  // 2. Validate payout rail & wallet (reject executable Solana program IDs)
+  // 2. Validate either wallet-free B2B Light Node ID (`node_<hex>`) OR payout wallet
   const payoutRail: UsdcPayoutRail =
     obj.payoutRail === "ethereum-usdc" ? "ethereum-usdc" : "solana-usdc";
+  const nodeIdRaw = typeof obj.nodeId === "string" ? obj.nodeId.trim().toLowerCase() : "";
   const payoutWallet = typeof obj.payoutWallet === "string" ? obj.payoutWallet.trim() : "";
-  if (!payoutWallet || !isValidPayoutWallet(payoutRail, payoutWallet)) {
-    return {
-      ok: false,
-      code: "invalid_passport_signal",
-      field: "payoutWallet",
-      error: `Valid ${payoutRail} payoutWallet is required to credit USDC shares`,
-    };
-  }
-  if (payoutRail === "solana-usdc" && !isClaimableSolanaWallet(payoutWallet)) {
-    return {
-      ok: false,
-      code: "invalid_passport_signal",
-      field: "payoutWallet",
-      error: "payoutWallet cannot be a known Solana program ID; provide a user-owned USDC wallet",
-    };
+
+  if (!payoutWallet) {
+    if (!nodeIdRaw || !NODE_ID_RE.test(nodeIdRaw)) {
+      return {
+        ok: false,
+        code: "invalid_passport_signal",
+        field: "nodeId",
+        error: "Either a valid anonymous nodeId (node_<hex>) or payoutWallet is required",
+      };
+    }
+  } else {
+    if (!isValidPayoutWallet(payoutRail, payoutWallet)) {
+      return {
+        ok: false,
+        code: "invalid_passport_signal",
+        field: "payoutWallet",
+        error: `Valid ${payoutRail} payoutWallet is required`,
+      };
+    }
+    if (payoutRail === "solana-usdc" && !isClaimableSolanaWallet(payoutWallet)) {
+      return {
+        ok: false,
+        code: "invalid_passport_signal",
+        field: "payoutWallet",
+        error: "payoutWallet cannot be a known Solana program ID; provide a valid wallet or anonymous nodeId",
+      };
+    }
   }
 
   // 3. Validate coarse topic slug (MUST NOT be a URL, path, domain, or free-form sentence)
@@ -216,9 +238,22 @@ export function validatePassportSignalPayload(raw: unknown): PassportValidationR
     };
   }
 
+  const rawIntentChannel = typeof obj.intentChannel === "string" ? obj.intentChannel.trim().toLowerCase() : "";
+  const intentChannel = VALID_INTENT_CHANNELS.has(rawIntentChannel)
+    ? (rawIntentChannel as PassportSignalInput["intentChannel"])
+    : undefined;
+
+  const rawIntentStage = typeof obj.intentStage === "string" ? obj.intentStage.trim().toLowerCase() : "";
+  const intentStage =
+    rawIntentStage && !URL_OR_DOMAIN_RE.test(rawIntentStage) && INTENT_STAGE_RE.test(rawIntentStage)
+      ? rawIntentStage
+      : undefined;
+
   const engagementBucket =
-    typeof obj.engagementBucket === "string" && /^[a-z0-9_:-]{2,32}$/.test(obj.engagementBucket.trim().toLowerCase())
+    typeof obj.engagementBucket === "string" && /^[a-z0-9_:-]{2,40}$/.test(obj.engagementBucket.trim().toLowerCase())
       ? obj.engagementBucket.trim().toLowerCase()
+      : intentChannel && intentStage
+      ? `${intentChannel}:${intentStage}`
       : "active_browse";
 
   const dwellBucket =
@@ -235,9 +270,12 @@ export function validatePassportSignalPayload(raw: unknown): PassportValidationR
     ok: true,
     signal: {
       unionId,
+      ...(nodeIdRaw && NODE_ID_RE.test(nodeIdRaw) ? { nodeId: nodeIdRaw } : {}),
       payoutWallet,
       payoutRail,
       topic: rawTopic,
+      ...(intentChannel ? { intentChannel } : {}),
+      ...(intentStage ? { intentStage } : {}),
       engagementBucket,
       dwellBucket,
       ...(obj.timeOfDayBucket === "morning" ||
@@ -405,12 +443,15 @@ export function ingestPassportSignal(params: {
   }
 
   const targetUnionId = profile.id;
-  const walletKey = sig.payoutWallet.toLowerCase();
+  const actorKey = (sig.payoutWallet || sig.nodeId || "anonymous-node").toLowerCase();
+  const isPureB2bNode = !sig.payoutWallet;
   const contributorIdHash = `0x${crypto
     .createHash("sha256")
-    .update(`ftdp:passport:${walletKey}`)
+    .update(`ftdp:passport:${actorKey}`)
     .digest("hex")}`;
-  const anonymousPublisherSlug = `passport:${contributorIdHash.slice(2, 18)}`;
+  const anonymousPublisherSlug = isPureB2bNode
+    ? `b2b-node:${contributorIdHash.slice(2, 18)}`
+    : `passport:${contributorIdHash.slice(2, 18)}`;
 
   // Sybil rate cap per contributor per union so no single extension instance can farm disproportionate shares
   const cap = sybilLimiter.consume(targetUnionId, anonymousPublisherSlug, nowSec * 1000);
@@ -460,8 +501,8 @@ export function ingestPassportSignal(params: {
   profile.stats.lastSignalAt = nowSec;
 
   if (!ag.passportContributors) ag.passportContributors = {};
-  const existing = ag.passportContributors[walletKey] || {
-    payoutWallet: sig.payoutWallet,
+  const existing = ag.passportContributors[actorKey] || {
+    payoutWallet: sig.payoutWallet || sig.nodeId || actorKey,
     payoutRail: sig.payoutRail,
     contributorIdHash,
     signalsContributed: 0,
@@ -471,16 +512,18 @@ export function ingestPassportSignal(params: {
     firstSeenAt: nowSec,
     lastSignalAt: nowSec,
   };
-  existing.payoutWallet = sig.payoutWallet;
+  existing.payoutWallet = sig.payoutWallet || sig.nodeId || actorKey;
   existing.payoutRail = sig.payoutRail;
   existing.signalsContributed += 1;
-  existing.shareUnits += SHARE_UNITS_PER_SIGNAL;
+  if (!isPureB2bNode) {
+    existing.shareUnits += SHARE_UNITS_PER_SIGNAL;
+  }
   existing.topics[sig.topic] = (existing.topics[sig.topic] || 0) + 1;
   if (!existing.unionIds.includes(targetUnionId)) {
     existing.unionIds.push(targetUnionId);
   }
   existing.lastSignalAt = nowSec;
-  ag.passportContributors[walletKey] = existing;
+  ag.passportContributors[actorKey] = existing;
 
   store.persist();
 
@@ -494,7 +537,7 @@ export function ingestPassportSignal(params: {
       topic: sig.topic,
       piiFields: 0,
       remainingInWindow: cap.remaining,
-      stats: buildPassportContributorStats(store, sig.payoutWallet),
+      stats: buildPassportContributorStats(store, existing.payoutWallet),
     },
   };
 }
@@ -831,6 +874,7 @@ export function submitVerifiedRisc0Receipt(params: {
 }
 
 const ALLOWED_ATTEST_KEYS = new Set([
+  "nodeId",
   "payoutWallet",
   "payoutRail",
   "verifiedNetworkDigest",
@@ -890,20 +934,33 @@ export function recordLightNodeAttestation(params: {
   }
 
   const payoutRail: UsdcPayoutRail = obj.payoutRail === "ethereum-usdc" ? "ethereum-usdc" : "solana-usdc";
+  const nodeIdRaw = typeof obj.nodeId === "string" ? obj.nodeId.trim().toLowerCase() : "";
   const payoutWallet = typeof obj.payoutWallet === "string" ? obj.payoutWallet.trim() : "";
-  if (!payoutWallet || !isValidPayoutWallet(payoutRail, payoutWallet)) {
-    return {
-      ok: false,
-      status: 400,
-      payload: { error: "invalid_wallet", message: `Valid ${payoutRail} payoutWallet is required for Light Node rewards` },
-    };
-  }
-  if (payoutRail === "solana-usdc" && !isClaimableSolanaWallet(payoutWallet)) {
-    return {
-      ok: false,
-      status: 400,
-      payload: { error: "invalid_wallet", message: "payoutWallet cannot be a known Solana program ID" },
-    };
+  const isPureB2bNode = !payoutWallet;
+
+  if (isPureB2bNode) {
+    if (!nodeIdRaw || !NODE_ID_RE.test(nodeIdRaw)) {
+      return {
+        ok: false,
+        status: 400,
+        payload: { error: "invalid_wallet", message: "Valid anonymous nodeId (node_<hex>) or payoutWallet is required" },
+      };
+    }
+  } else {
+    if (!isValidPayoutWallet(payoutRail, payoutWallet)) {
+      return {
+        ok: false,
+        status: 400,
+        payload: { error: "invalid_wallet", message: `Valid ${payoutRail} payoutWallet is required` },
+      };
+    }
+    if (payoutRail === "solana-usdc" && !isClaimableSolanaWallet(payoutWallet)) {
+      return {
+        ok: false,
+        status: 400,
+        payload: { error: "invalid_wallet", message: "payoutWallet cannot be a known Solana program ID" },
+      };
+    }
   }
 
   if (obj.zeroPiiVerified !== true || obj.schemaIntegrityVerified !== true) {
@@ -937,14 +994,14 @@ export function recordLightNodeAttestation(params: {
     ag.lightNodeNetwork = { totalAttestations: 0, witnessLastSeen: {} };
   }
 
-  const walletKey = payoutWallet.toLowerCase();
+  const walletKey = (payoutWallet || nodeIdRaw).toLowerCase();
   const contributorIdHash = `0x${crypto
     .createHash("sha256")
     .update(`ftdp:passport:${walletKey}`)
     .digest("hex")}`;
 
   const existing = ag.passportContributors[walletKey] || {
-    payoutWallet,
+    payoutWallet: payoutWallet || nodeIdRaw,
     payoutRail,
     contributorIdHash,
     signalsContributed: 0,
@@ -964,17 +1021,18 @@ export function recordLightNodeAttestation(params: {
       status: 429,
       payload: {
         error: "attestation_cooldown",
-        message: `Light Node already attested recently; next rewarded witness window in ${retryAfterSec}s`,
+        message: `Light Node already attested recently; next verification window in ${retryAfterSec}s`,
         retryAfterSec,
       },
     };
   }
 
-  existing.payoutWallet = payoutWallet;
+  const awardedShares = isPureB2bNode ? 0 : LIGHT_NODE_BONUS_SHARES;
+  existing.payoutWallet = payoutWallet || nodeIdRaw;
   existing.payoutRail = payoutRail;
   existing.witnessAttestations = (existing.witnessAttestations || 0) + 1;
-  existing.witnessBonusShares = (existing.witnessBonusShares || 0) + LIGHT_NODE_BONUS_SHARES;
-  existing.shareUnits += LIGHT_NODE_BONUS_SHARES;
+  existing.witnessBonusShares = (existing.witnessBonusShares || 0) + awardedShares;
+  existing.shareUnits += awardedShares;
   existing.lastAttestedAt = nowSec;
   if (!existing.unionIds.includes(DEFAULT_PASSPORT_UNION_ID)) {
     existing.unionIds.push(DEFAULT_PASSPORT_UNION_ID);
@@ -995,10 +1053,10 @@ export function recordLightNodeAttestation(params: {
     payload: {
       accepted: true,
       attestationId,
-      bonusShareUnits: LIGHT_NODE_BONUS_SHARES,
+      bonusShareUnits: awardedShares,
       networkDigest: liveBundle.networkDigest,
       unionsVerified: liveBundle.unionCount,
-      stats: buildPassportContributorStats(store, payoutWallet),
+      stats: buildPassportContributorStats(store, existing.payoutWallet),
       networkHealth: buildLightNodeNetworkHealth(store, nowSec),
     },
   };

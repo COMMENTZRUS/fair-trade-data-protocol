@@ -14,7 +14,7 @@
           <img src="icons/icon48.png" alt="FTDP" class="brand-logo" />
           <div>
             <div class="brand-title">Living History App</div>
-            <div class="brand-sub">Private AI Memory Vault &amp; RISC Zero Node</div>
+            <div class="brand-sub">Private AI Vault &amp; Pure B2B Light Node</div>
           </div>
         </div>
         <label class="switch" title="Master Living History & zero-PII opt-in switch">
@@ -31,11 +31,11 @@
           <button type="button" id="pauseBtn" class="mini-btn" hidden>Pause 1h</button>
         </div>
         <div class="status-detail" id="tabInspectText">
-          Flip ON to save searchable browsing sessions to your private vault (never banking/medical/passwords) &amp; run the Light Node.
+          1-click install, zero wallet setup. Flip ON to save searchable sessions with clean URLs to your private vault &amp; support B2B publishers.
         </div>
       </section>
 
-      <!-- Living History Vault Shortcut + Sync Key -->
+      <!-- Private Living History Vault Shortcut + Sync Key -->
       <section class="panel">
         <div class="panel-title">
           <span>Private Living History Vault</span>
@@ -57,50 +57,50 @@
             placeholder="Paste Sync Key (ftdp_lh_...) from fairtradedata.org"
             spellcheck="false"
           />
-          <button type="button" id="saveSyncKeyBtn" class="btn-outline">Link</button>
+          <button type="button" id="saveSyncKeyBtn" class="btn-primary">Link</button>
         </div>
         <div id="syncKeyStatus" class="light-node-sub" style="margin-top: 4px">
-          Encrypted AES-256-GCM memory vault — chat with sessions from 6+ months ago.
+          Encrypted AES-256-GCM memory vault — keeps clean URLs privately so you can chat with sessions from 6+ months ago.
         </div>
       </section>
 
-      <!-- Browser Light Verification Node (Witness Mode) -->
+      <!-- Pure B2B RISC Zero Light Verification Node (Zero Wallet Setup) -->
       <section class="light-node-card" id="lightNodeCard">
         <div class="light-node-top">
           <div>
             <div class="light-node-title">
               <span class="status-dot" id="nodeDot"></span>
               <strong>RISC Zero Light Node</strong>
-              <span class="pill gold-pill">+25 Shares / 10m</span>
+              <span class="pill gold-pill">100% B2B Pool</span>
             </div>
             <div class="light-node-sub" id="lightNodeStatusText">
-              Verify RISC Zero + Groth16 proofs, Merkle roots &amp; zero-PII every 10 min.
+              Zero wallet required · Verifies RISC Zero + Groth16 proofs every 10 min (100% USDC to verified publishers).
             </div>
           </div>
-          <label class="switch switch-sm" title="Enable Browser Light Verification Node">
+          <label class="switch switch-sm" title="Enable Pure B2B RISC Zero Light Node">
             <input type="checkbox" id="lightNodeToggle" />
             <span class="slider slider-gold"></span>
           </label>
         </div>
         <div class="light-node-footer">
-          <span>Witnesses: <strong id="nodeWitnessCount">0</strong> · Network Nodes: <strong id="networkNodesCount">0</strong></span>
+          <span>ZK Audits: <strong id="nodeWitnessCount">0</strong> · Network Nodes: <strong id="networkNodesCount">0</strong></span>
           <button type="button" id="verifyNowBtn" class="mini-btn">Verify Now</button>
         </div>
       </section>
 
-      <!-- Live Contributor USDC & Privacy Counters -->
+      <!-- Live Living History, Rich Intent & Privacy Counters (Pure B2B) -->
       <section class="stats-grid">
         <div class="stat-box">
-          <div class="stat-label">Signals Sent</div>
+          <div class="stat-label">Sessions</div>
+          <div class="stat-value" id="statSessions">0</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Intents</div>
           <div class="stat-value" id="statSignals">0</div>
         </div>
         <div class="stat-box">
-          <div class="stat-label">Share Units</div>
-          <div class="stat-value" id="statShares">0</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-label">Est. USDC</div>
-          <div class="stat-value gold" id="statUsdc">$0.00</div>
+          <div class="stat-label">ZK Audits</div>
+          <div class="stat-value gold" id="statWitnesses">0</div>
         </div>
         <div class="stat-box">
           <div class="stat-label">Raw PII Sent</div>
@@ -108,16 +108,12 @@
         </div>
       </section>
 
-      <!-- Payout Wallet & Data Union -->
+      <!-- Target B2B Data Union (No Consumer Wallet Needed) -->
       <section class="panel">
-        <div class="panel-title">Direct USDC Payout Wallet</div>
-        <input
-          type="text"
-          id="walletInput"
-          class="input mono"
-          placeholder="Solana or Ethereum (0x...) USDC address"
-          spellcheck="false"
-        />
+        <div class="panel-title">
+          <span>Supported B2B Data Union</span>
+          <span class="pill">E-Com · Search · Video</span>
+        </div>
         <div class="row-gap">
           <select id="unionSelect" class="input">
             <option value="ftdp-panorama-behavioral-ad-union">Panorama Behavioral Ad Data Union</option>
@@ -126,7 +122,10 @@
             <option value="du_web3_ctr_benchmarks">Verified Behavioral &amp; CTR Benchmarks</option>
             <option value="du_defi_intent_signals">DeFi &amp; Wallet Intent Signals</option>
           </select>
-          <button type="button" id="saveWalletBtn" class="btn-primary">Save</button>
+          <button type="button" id="saveUnionBtn" class="btn-outline">Save</button>
+        </div>
+        <div class="light-node-sub" style="margin-top: 4px">
+          Rich zero-PII intent categories only (never raw URLs/queries). 100% of USDC goes to verified websites/publishers.
         </div>
         <div id="walletMsg" class="feedback" hidden></div>
       </section>
@@ -166,7 +165,7 @@
       <footer class="footer">
         <a href="https://fairtradedata.org/?view=living-history" target="_blank" rel="noopener">fairtradedata.org</a>
         <span>·</span>
-        <span>Living History App v2.0.0 · MIT</span>
+        <span>Living History App v2.1.0 · Pure B2B · MIT</span>
       </footer>
     </div>
 

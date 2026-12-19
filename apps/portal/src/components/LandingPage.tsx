@@ -1276,10 +1276,10 @@ export function LandingPage({
             {/* Left: Plain-English Copy + Install Steps + CTA */}
             <div>
               <span className="v2-eyebrow gold" style={{ marginBottom: 10 }}>
-                Living History App · RISC Zero Light Node · Chrome · Brave · Firefox
+                Living History App · Pure B2B Light Node · Zero Wallet Setup
               </span>
               <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 10 }}>
-                Save Your Living History, Chat With Past Sessions &amp; Run a Light Node
+                Save Your Living History, Chat With Past Sessions &amp; Power Verified Publishers
               </h2>
               <p
                 style={{
@@ -1289,12 +1289,13 @@ export function LandingPage({
                   marginBottom: 16,
                 }}
               >
-                Install the open-source <strong style={{ color: "#ffffff" }}>Living History App</strong>{" "}
-                browser extension to save non-sensitive browsing sessions into your own encrypted{" "}
-                <strong style={{ color: "#68c7bd" }}>AI-searchable memory vault</strong> — log in anytime to
-                ask what you were researching and thinking about 6 months ago, while your{" "}
-                <strong style={{ color: "#fde68a" }}>RISC Zero + Groth16 Light Node</strong> audits all 10
-                Data Unions every 10 minutes for bonus USDC share units.
+                Install the open-source <strong style={{ color: "#ffffff" }}>Living History App</strong> in 1 click
+                with <strong style={{ color: "#fde68a" }}>zero wallet setup</strong>. Save clean URLs privately into
+                your encrypted <strong style={{ color: "#68c7bd" }}>AI-searchable memory vault</strong> to chat with
+                sessions from 6+ months ago — while Swash-style{" "}
+                <strong style={{ color: "#ffffff" }}>E-Commerce, Search &amp; Video intent detectors</strong>{" "}
+                (<code>piiFields: 0</code>) and your <strong style={{ color: "#fde68a" }}>RISC Zero Light Node</strong>{" "}
+                power B2B Data Unions where <strong>100% of USDC goes directly to verified websites</strong>.
               </p>
 
               {/* Live Community Light Node Network Bar */}
@@ -1338,10 +1339,10 @@ export function LandingPage({
                 </div>
                 <div>
                   <div style={{ fontSize: "0.66rem", textTransform: "uppercase", color: "#9ec0d4", letterSpacing: "0.04em" }}>
-                    Node Reward
+                    USDC Payout Model
                   </div>
                   <div style={{ fontSize: "1.05rem", fontWeight: 800, color: "#34d399" }}>
-                    +{lightNodeNet ? lightNodeNet.bonusSharesPerAttestation : 25} Shares
+                    100% B2B Sites
                   </div>
                 </div>
               </div>
@@ -1350,18 +1351,16 @@ export function LandingPage({
                 <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
                   <span style={{ color: "#fbbf24", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
                   <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
-                    <strong style={{ color: "#ffffff" }}>RISC Zero Light Verification Node:</strong>{" "}
-                    Every 10 minutes, independently verifies RISC Zero <code>ReceiptClaim</code> digests,
-                    Consent Merkle Roots, and <code>piiFields === 0</code> via WebCrypto SHA-256 — earning{" "}
-                    <strong>+25 bonus share units</strong> per verified attestation with zero battery drain.
+                    <strong style={{ color: "#ffffff" }}>1-Click Pure B2B Light Verification Node:</strong>{" "}
+                    Zero wallet required. Every 10 minutes, independently verifies RISC Zero + Groth16 proofs,
+                    Consent Merkle Roots, and <code>piiFields === 0</code> via WebCrypto SHA-256 — 100% of USDC goes to verified websites/publishers.
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
                   <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
                   <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
-                    <strong style={{ color: "#ffffff" }}>Built-In Local Privacy Shield:</strong>{" "}
-                    Automatically ignores banking, healthcare, email, login pages, .gov sites, crypto
-                    exchanges, private networks, and Incognito windows — plus any custom domain you block.
+                    <strong style={{ color: "#ffffff" }}>Swash-Style Rich Intent Detectors (Zero PII):</strong>{" "}
+                    Detects privacy-safe E-Commerce, Search-Topic, and Video-Topic intent locally while stripping raw URLs, queries &amp; video IDs from public Data Unions — while keeping clean clickable URLs encrypted privately in your Living History Vault.
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
@@ -1410,10 +1409,10 @@ export function LandingPage({
                   lineHeight: 1.55,
                 }}
               >
-                <strong style={{ color: "#fde68a" }}>60-Second Install:</strong> Unzip the download →
+                <strong style={{ color: "#fde68a" }}>60-Second Install (Zero Wallet Required):</strong> Unzip the download →
                 open <code>chrome://extensions</code> (or <code>brave://extensions</code> / Firefox{" "}
                 <code>about:debugging</code>) → enable <strong>Developer mode</strong> → click{" "}
-                <strong>Load unpacked</strong> → paste your USDC wallet &amp; flip the switch ON.
+                <strong>Load unpacked</strong> → flip the switch ON &amp; link your Living History Sync Key.
               </div>
             </div>
 
@@ -1474,7 +1473,7 @@ export function LandingPage({
                     RISC Zero Light Node
                   </div>
                   <span style={{ fontSize: "0.66rem", fontWeight: 800, color: "#fde68a", background: "rgba(246,185,76,0.18)", padding: "2px 7px", borderRadius: 999 }}>
-                    +25 Shares / 10m
+                    100% B2B Pool
                   </span>
                 </div>
                 <div style={{ fontSize: "0.72rem", color: "#d6e6f0", lineHeight: 1.4 }}>

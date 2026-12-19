@@ -5,8 +5,11 @@ import { DEFAULT_NODE_URL, GITHUB_URL } from "../lib/constants";
 interface LivingHistoryEntry {
   host: string;
   pathClean: string;
+  cleanUrl?: string;
   titleClean: string;
   topic: string;
+  intentChannel?: "ecommerce" | "search" | "video" | "social" | "news" | "web";
+  intentStage?: string;
   dwellSeconds: number;
   visitedAt: number;
 }
@@ -384,7 +387,7 @@ export function LivingHistoryPage({
             <div>
               <div className="v2-eyebrow dark" style={{ marginBottom: 14 }}>
                 <span className="v2-live-dot" />
-                JOIN THE LIGHT NODE PROGRAM · LIVING HISTORY APP v2.0
+                JOIN THE LIGHT NODE PROGRAM · LIVING HISTORY APP v2.1 · PURE B2B
               </div>
               <h1
                 style={{
@@ -396,14 +399,16 @@ export function LivingHistoryPage({
                 }}
               >
                 Your Private, Searchable{" "}
-                <span style={{ color: "#68c7bd" }}>Living History</span> — Powered by a Browser Light Node.
+                <span style={{ color: "#68c7bd" }}>Living History</span> — Powered by a 1-Click Light Node.
               </h1>
               <p style={{ color: "#cce2ee", fontSize: "1rem", lineHeight: 1.65, marginBottom: 20 }}>
-                Install the <strong>Living History App</strong> browser extension to save non-sensitive
-                browsing sessions into your own <strong>AES-256-GCM encrypted memory vault</strong>.
-                Log in anytime to search or chat with what you were researching and thinking about{" "}
-                <strong>6 months ago</strong> — while your browser quietly verifies{" "}
-                <strong>RISC Zero + Groth16 zero-PII proofs</strong> every 10 minutes.
+                Install the <strong>Living History App</strong> in 1 click with{" "}
+                <strong>zero wallet setup</strong>. Your private <strong>AES-256-GCM vault</strong> keeps
+                clean clickable URLs &amp; sessions so you can search or chat with what you were
+                researching <strong>6 months ago</strong> — while Swash-style{" "}
+                <strong>E-Commerce, Search &amp; Video intent detectors</strong> (<code>piiFields: 0</code>)
+                and your <strong>RISC Zero Light Node</strong> power B2B Data Unions where{" "}
+                <strong>100% of USDC goes to verified websites &amp; publishers</strong>.
               </p>
 
               {/* Live Light Node Network Stats Bar */}
@@ -439,16 +444,16 @@ export function LivingHistoryPage({
                 </div>
                 <div>
                   <div style={{ fontSize: "0.66rem", textTransform: "uppercase", color: "#9ec0d4" }}>
-                    Raw PII Leaked
+                    Raw PII Shared
                   </div>
                   <div style={{ fontSize: "1.12rem", fontWeight: 800, color: "#34d399" }}>0 Bytes</div>
                 </div>
                 <div>
                   <div style={{ fontSize: "0.66rem", textTransform: "uppercase", color: "#9ec0d4" }}>
-                    Node Reward
+                    USDC Payout Model
                   </div>
                   <div style={{ fontSize: "1.12rem", fontWeight: 800, color: "#fde68a" }}>
-                    +{networkHealth ? networkHealth.bonusSharesPerAttestation : 25} Shares
+                    100% B2B Sites
                   </div>
                 </div>
               </div>
@@ -524,10 +529,10 @@ export function LivingHistoryPage({
                 </span>
                 <div>
                   <div style={{ fontWeight: 700, color: "#ffffff", marginBottom: 2 }}>
-                    Chat With Your Past Self &amp; Audit Data Unions
+                    Chat With Your Past Self &amp; Power Verified Publishers
                   </div>
                   <div style={{ fontSize: "0.84rem", color: "#b6d4e4", lineHeight: 1.5 }}>
-                    Come back in 6 months and ask <em>&quot;What was I working on and thinking about in June?&quot;</em> Meanwhile, your RISC Zero Light Node audits all 10 Data Unions every 10 minutes (+25 bonus shares).
+                    Revisit clean URLs or ask <em>&quot;What products was I comparing 6 months ago?&quot;</em> Meanwhile, zero-PII E-Commerce, Search &amp; Video intent cohorts + your RISC Zero Light Node strengthen B2B Data Unions (100% USDC to verified websites, zero consumer wallet required).
                   </div>
                 </div>
               </div>
@@ -926,29 +931,52 @@ export function LivingHistoryPage({
 
                             {isOpen && s.entries.length > 0 && (
                               <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid #e2e8f0", display: "grid", gap: 6 }}>
-                                {s.entries.map((entry, idx) => (
-                                  <div
-                                    key={`${entry.host}-${entry.visitedAt}-${idx}`}
-                                    style={{
-                                      fontSize: "0.78rem",
-                                      color: "#334155",
-                                      display: "flex",
-                                      justifyContent: "space-between",
-                                      gap: 8,
-                                    }}
-                                  >
-                                    <div>
-                                      <strong style={{ color: "#0b2538" }}>{entry.titleClean}</strong>{" "}
-                                      <span style={{ color: "#64748b" }}>
-                                        ({entry.host}
-                                        {entry.pathClean})
+                                {s.entries.map((entry, idx) => {
+                                  const href = entry.cleanUrl || `https://${entry.host}${entry.pathClean}`;
+                                  const channelIcon =
+                                    entry.intentChannel === "ecommerce"
+                                      ? "🛒"
+                                      : entry.intentChannel === "search"
+                                      ? "🔍"
+                                      : entry.intentChannel === "video"
+                                      ? "🎬"
+                                      : entry.intentChannel === "news"
+                                      ? "📰"
+                                      : "🌐";
+                                  return (
+                                    <div
+                                      key={`${entry.host}-${entry.visitedAt}-${idx}`}
+                                      style={{
+                                        fontSize: "0.78rem",
+                                        color: "#334155",
+                                        display: "flex",
+                                        justifyContent: "space-between",
+                                        gap: 8,
+                                      }}
+                                    >
+                                      <div style={{ minWidth: 0 }}>
+                                        <span style={{ marginRight: 5 }} title={entry.intentChannel || "web"}>
+                                          {channelIcon}
+                                        </span>
+                                        <a
+                                          href={href}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          style={{ color: "#0b4668", fontWeight: 700, textDecoration: "none" }}
+                                        >
+                                          {entry.titleClean} ↗
+                                        </a>
+                                        <div style={{ fontSize: "0.71rem", color: "#64748b", wordBreak: "break-all" }}>
+                                          {href}
+                                          {entry.intentStage ? ` · ${entry.intentStage}` : ""}
+                                        </div>
+                                      </div>
+                                      <span style={{ color: "#0f766e", fontWeight: 700, flexShrink: 0 }}>
+                                        {entry.dwellSeconds}s
                                       </span>
                                     </div>
-                                    <span style={{ color: "#0f766e", fontWeight: 700, flexShrink: 0 }}>
-                                      {entry.dwellSeconds}s
-                                    </span>
-                                  </div>
-                                ))}
+                                  );
+                                })}
                               </div>
                             )}
                           </div>

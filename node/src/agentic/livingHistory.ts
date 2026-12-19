@@ -9,8 +9,11 @@ import { callHostedChatLlm, resolveHostedChatLlmConfig, UnionChatTurn } from "./
 export interface LivingHistoryEntry {
   host: string;
   pathClean: string;
+  cleanUrl: string;
   titleClean: string;
   topic: string;
+  intentChannel?: "ecommerce" | "search" | "video" | "social" | "news" | "web";
+  intentStage?: string;
   dwellSeconds: number;
   visitedAt: number; // unix seconds
 }
@@ -256,11 +259,29 @@ export function saveLivingHistorySession(params: {
     const visitedAtRaw = typeof e.visitedAt === "number" && Number.isFinite(e.visitedAt) ? Math.floor(e.visitedAt) : endedAt;
     const visitedAt = visitedAtRaw > 1e12 ? Math.floor(visitedAtRaw / 1000) : visitedAtRaw;
 
+    const rawChannel = typeof e.intentChannel === "string" ? e.intentChannel.trim().toLowerCase() : "";
+    const intentChannel =
+      rawChannel === "ecommerce" ||
+      rawChannel === "search" ||
+      rawChannel === "video" ||
+      rawChannel === "social" ||
+      rawChannel === "news" ||
+      rawChannel === "web"
+        ? rawChannel
+        : undefined;
+    const intentStage =
+      typeof e.intentStage === "string" && /^[a-z0-9-]{2,36}$/i.test(e.intentStage.trim())
+        ? e.intentStage.trim().toLowerCase()
+        : undefined;
+
     sanitizedEntries.push({
       host: hp.host,
       pathClean: hp.pathClean,
+      cleanUrl: `https://${hp.host}${hp.pathClean}`,
       titleClean: titleClean || hp.host,
       topic,
+      ...(intentChannel ? { intentChannel } : {}),
+      ...(intentStage ? { intentStage } : {}),
       dwellSeconds,
       visitedAt,
     });
@@ -783,7 +804,10 @@ export async function handleLivingHistoryChat(params: {
       ? selected.map((s) => {
           const pages = s.entries
             .slice(0, 6)
-            .map((e) => `${e.titleClean} (${e.host}${e.pathClean}, ${e.topic}, ${e.dwellSeconds}s)`)
+            .map(
+              (e) =>
+                `${e.titleClean} (${e.cleanUrl || `https://${e.host}${e.pathClean}`}, ${e.intentChannel ? `${e.intentChannel}:${e.intentStage || e.topic}` : e.topic}, ${e.dwellSeconds}s)`
+            )
             .join("; ");
           return `- [${formatSessionDate(s.startedAt)}] Topics: ${s.topics.join(", ")} | Summary: ${s.summary}${s.note ? ` | Personal Note: "${s.note}"` : ""}${pages ? ` | Pages: ${pages}` : ""}`;
         })

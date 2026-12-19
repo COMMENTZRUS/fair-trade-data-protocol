@@ -11,15 +11,14 @@ const statusDot = document.getElementById("statusDot");
 const statusTitle = document.getElementById("statusTitle");
 const tabInspectText = document.getElementById("tabInspectText");
 const pauseBtn = document.getElementById("pauseBtn");
+const statSessions = document.getElementById("statSessions");
 const statSignals = document.getElementById("statSignals");
-const statShares = document.getElementById("statShares");
-const statUsdc = document.getElementById("statUsdc");
-const walletInput = document.getElementById("walletInput");
+const statWitnesses = document.getElementById("statWitnesses");
 const syncKeyInput = document.getElementById("syncKeyInput");
 const saveSyncKeyBtn = document.getElementById("saveSyncKeyBtn");
 const syncKeyStatus = document.getElementById("syncKeyStatus");
 const unionSelect = document.getElementById("unionSelect");
-const saveWalletBtn = document.getElementById("saveWalletBtn");
+const saveUnionBtn = document.getElementById("saveUnionBtn");
 const walletMsg = document.getElementById("walletMsg");
 const blockDomainInput = document.getElementById("blockDomainInput");
 const addBlockBtn = document.getElementById("addBlockBtn");
@@ -31,9 +30,9 @@ const clearLogBtn = document.getElementById("clearLogBtn");
 
 let currentSettings = {
   enabled: false,
-  lightNodeEnabled: false,
+  lightNodeEnabled: true,
+  nodeId: "",
   livingHistorySyncKey: "",
-  payoutWallet: "",
   unionId: "ftdp-panorama-behavioral-ad-union",
   customBlockedDomains: [],
   pausedUntilMs: 0,
@@ -101,13 +100,12 @@ function renderAuditLog(entries) {
 }
 
 function renderStats(stats, localCounts, networkHealth) {
+  const sessions = localCounts?.sessionsSaved ?? 0;
   const signals = stats?.signalsContributed ?? localCounts?.sent ?? 0;
   const witnesses = stats?.witnessAttestations ?? localCounts?.attested ?? 0;
-  const shares = stats?.shareUnits ?? signals * 100 + witnesses * 25;
-  const usdc = stats?.estimatedClaimableUsdc ?? 0;
+  statSessions.textContent = String(sessions);
   statSignals.textContent = String(signals);
-  statShares.textContent = String(shares);
-  statUsdc.textContent = `$${Number(usdc).toFixed(2)}`;
+  statWitnesses.textContent = String(witnesses);
   blockedCount.textContent = String(localCounts?.blocked ?? 0);
   nodeWitnessCount.textContent = String(witnesses);
   networkNodesCount.textContent = String(networkHealth?.activeLightNodes ?? 0);
@@ -117,10 +115,11 @@ function renderStats(stats, localCounts, networkHealth) {
   nodeDot.className = isNodeOn ? "status-dot node" : "status-dot";
   if (isNodeOn) {
     const unions = networkHealth?.totalVerifiedUnions ?? 10;
-    lightNodeStatusText.textContent = `RISC Zero zkVM: witnessing ${unions} Data Unions every 10m (ReceiptClaim & piiFields=0).`;
+    const groth16 = networkHealth?.groth16VerifiedUnions ?? unions;
+    lightNodeStatusText.textContent = `RISC Zero + Groth16: auditing ${groth16}/${unions} Data Unions every 10m (100% B2B pool).`;
   } else {
     lightNodeStatusText.textContent =
-      "Verify RISC Zero ReceiptClaims, Merkle roots & zero-PII proofs every 10 min.";
+      "Zero wallet required · Verify RISC Zero + Groth16 proofs every 10 min for verified publishers.";
   }
 }
 
@@ -134,7 +133,7 @@ async function refreshActiveTabInspect() {
     statusDot.className = "status-dot";
     statusTitle.textContent = isPaused ? "Paused for 1 Hour" : "Paused (Opt-In Off)";
     tabInspectText.textContent =
-      "Master switch is OFF. Zero browsing signals are classified or sent until you opt in.";
+      "Master switch is OFF. Zero browsing sessions or intent signals are recorded until you opt in.";
     return;
   }
 
@@ -145,9 +144,10 @@ async function refreshActiveTabInspect() {
     tabInspectText.textContent = `${res.reason}. Zero bytes leave your browser on this tab.`;
   } else if (res?.topic) {
     statusDot.className = "status-dot on";
-    statusTitle.textContent = "Active · Zero-PII Mode";
-    const strippedNote = res.hadQueryParamsStripped ? " (URL query stripped)" : "";
-    tabInspectText.textContent = `Current tab maps to coarse topic "${res.topic}"${strippedNote} · 0 bytes PII.`;
+    const channelBadge = res.intentChannel && res.intentChannel !== "web" ? `${res.intentChannel.toUpperCase()} · ` : "";
+    statusTitle.textContent = `Active · ${channelBadge}Zero-PII Mode`;
+    const stagePart = res.intentStage ? ` (${res.intentStage})` : "";
+    tabInspectText.textContent = `Intent "${res.topic}"${stagePart} -> B2B Union (0 B PII) · clean URL kept privately in Living History.`;
   } else {
     statusDot.className = "status-dot on";
     statusTitle.textContent = "Active · Zero-PII Mode";
@@ -164,11 +164,10 @@ async function loadState() {
     "cachedNetworkHealth",
   ]);
   currentSettings = { ...currentSettings, ...(data.settings || {}) };
-  walletInput.value = currentSettings.payoutWallet || "";
   if (syncKeyInput) syncKeyInput.value = currentSettings.livingHistorySyncKey || "";
   if (syncKeyStatus) {
     syncKeyStatus.textContent = currentSettings.livingHistorySyncKey
-      ? "Vault linked (AES-256-GCM) · Non-sensitive sessions auto-sync for AI search & chat."
+      ? "Vault linked (AES-256-GCM) · Clean URLs & intents auto-sync privately for AI chat."
       : "Get a Sync Key at fairtradedata.org to search & chat with past sessions.";
   }
   if (currentSettings.unionId) unionSelect.value = currentSettings.unionId;
@@ -200,8 +199,8 @@ lightNodeToggle.addEventListener("change", async () => {
     currentSettings = res.settings;
     showFeedback(
       currentSettings.lightNodeEnabled
-        ? "Light Verification Node ON! Verifying Merkle roots every 10 min (+25 shares)."
-        : "Light Verification Node paused."
+        ? "RISC Zero Light Node ON! Verifying 10/10 Groth16 Data Unions every 10 min (zero wallet needed)."
+        : "RISC Zero Light Node paused."
     );
     await loadState();
   }
@@ -218,7 +217,7 @@ verifyNowBtn.addEventListener("click", async () => {
     return;
   }
   showFeedback(
-    `Verified ${res.attestation.unionsVerified} Data Unions (Merkle & 0-PII) · +${res.attestation.bonusShareUnits} bonus shares!`
+    `Verified ${res.attestation.unionsVerified} Data Unions (RISC Zero + Groth16, 0-PII) for the B2B network!`
   );
   await loadState();
 });
@@ -231,46 +230,38 @@ pauseBtn.addEventListener("click", async () => {
   }
 });
 
-saveWalletBtn.addEventListener("click", async () => {
+saveUnionBtn.addEventListener("click", async () => {
   const res = await api.runtime.sendMessage({
     type: "SAVE_SETTINGS",
-    payoutWallet: walletInput.value.trim(),
     unionId: unionSelect.value,
   });
   if (!res?.ok) {
-    showFeedback(res?.error || "Could not save settings", true);
+    showFeedback(res?.error || "Could not save Data Union selection", true);
     return;
   }
   currentSettings = res.settings;
-  showFeedback("Saved! Direct USDC payouts & Light Node rewards linked to your wallet.");
-  const statsRes = await api.runtime.sendMessage({ type: "REFRESH_STATS" });
-  const local = await api.storage.local.get(["localCounts"]);
-  renderStats(statsRes?.stats, local.localCounts, statsRes?.networkHealth);
+  showFeedback("Saved! Anonymous intent signals now route to the selected B2B Data Union.");
 });
 
-if (saveSyncKeyBtn && syncKeyInput) {
-  saveSyncKeyBtn.addEventListener("click", async () => {
-    const res = await api.runtime.sendMessage({
-      type: "SAVE_SETTINGS",
-      livingHistorySyncKey: syncKeyInput.value.trim(),
-    });
-    if (!res?.ok) {
-      showFeedback(res?.error || "Could not link Living History Sync Key", true);
-      return;
-    }
-    currentSettings = res.settings;
-    if (syncKeyStatus) {
-      syncKeyStatus.textContent = currentSettings.livingHistorySyncKey
-        ? "Vault linked (AES-256-GCM) · Non-sensitive sessions auto-sync for AI search & chat."
-        : "Sync Key cleared. Sessions stay local until linked.";
-    }
-    showFeedback(
-      currentSettings.livingHistorySyncKey
-        ? "Living History Vault linked! Your safe sessions will sync for AI search & chat."
-        : "Living History Sync Key cleared."
-    );
+saveSyncKeyBtn.addEventListener("click", async () => {
+  const res = await api.runtime.sendMessage({
+    type: "SAVE_SETTINGS",
+    livingHistorySyncKey: syncKeyInput.value.trim(),
   });
-}
+  if (!res?.ok) {
+    showFeedback(res?.error || "Could not link Living History Sync Key", true);
+    return;
+  }
+  currentSettings = res.settings;
+  syncKeyStatus.textContent = currentSettings.livingHistorySyncKey
+    ? "Vault linked (AES-256-GCM) · Clean URLs & intents auto-sync privately for AI chat."
+    : "Sync Key cleared. Sessions stay local until linked.";
+  showFeedback(
+    currentSettings.livingHistorySyncKey
+      ? "Living History Vault linked! Clean URLs & sessions will sync privately for AI search & chat."
+      : "Living History Sync Key cleared."
+  );
+});
 
 addBlockBtn.addEventListener("click", async () => {
   const raw = blockDomainInput.value
@@ -301,7 +292,7 @@ emitNowBtn.addEventListener("click", async () => {
     showFeedback(res?.error || "Could not sync current tab", true);
     return;
   }
-  showFeedback(`Synced coarse topic "${res.signal.topic}" (0 bytes PII).`);
+  showFeedback(`Synced zero-PII intent "${res.signal.topic}" to B2B Data Union (0 B PII).`);
   await loadState();
 });
 

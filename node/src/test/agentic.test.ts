@@ -1878,4 +1878,43 @@ test("Living History App: AES-256-GCM encrypted vault, Sync Key auth, Privacy Sh
   assert.equal(delA.status, 200);
   const afterDel = await call("GET", "/v1/living-history/sessions", { authorization: `Bearer ${jwtA}` });
   assert.equal(afterDel.json().totalInVault, 1);
+
+  // 9. Pure B2B Zero-Wallet Light Node (nodeId) emits Swash-style rich intent & witnesses with 0 consumer payouts
+  const b2bNodeId = "node_112233445566778899aabbcc";
+  const b2bSig = await call(
+    "POST",
+    "/v1/passport/signals",
+    { origin: "chrome-extension://living-history-b2b" },
+    {
+      unionId: "ftdp-panorama-behavioral-ad-union",
+      nodeId: b2bNodeId,
+      topic: "running-shoes",
+      intentChannel: "ecommerce",
+      intentStage: "product-research",
+      dwellBucket: "30-120s",
+      consentGranted: true,
+      piiFields: 0,
+      extensionVersion: "2.1.0",
+    }
+  );
+  assert.equal(b2bSig.status, 201);
+  assert.equal(b2bSig.json().stats.shareUnits, 0, "Pure B2B node must not accrue individual consumer shares");
+
+  const b2bBundle = (await call("GET", "/v1/passport/witness-bundle")).json();
+  const b2bAttest = await call(
+    "POST",
+    "/v1/passport/attest",
+    { origin: "chrome-extension://living-history-b2b" },
+    {
+      nodeId: b2bNodeId,
+      verifiedNetworkDigest: b2bBundle.networkDigest,
+      unionsVerified: b2bBundle.unionCount,
+      zeroPiiVerified: true,
+      schemaIntegrityVerified: true,
+      extensionVersion: "2.1.0",
+    }
+  );
+  assert.equal(b2bAttest.status, 201);
+  assert.equal(b2bAttest.json().bonusShareUnits, 0, "Pure B2B Light Node routes 100% USDC to verified publishers");
+  assert.equal(b2bAttest.json().networkHealth.activeLightNodes, 1);
 });

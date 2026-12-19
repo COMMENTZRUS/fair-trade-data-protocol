@@ -183,3 +183,53 @@ test("Browser Light Verification Node independently verifies RISC Zero ReceiptCl
   assert.equal(leaky.valid, false);
   assert.match(leaky.reason, /Zero-PII/i);
 });
+
+test("Swash-style rich intent detectors (E-Commerce, Search, Video) work wallet-free in Pure B2B mode with 0 bytes raw URL/query PII", () => {
+  const nodeId = "node_a1b2c3d4e5f60718293a4b5c";
+
+  // 1. E-Commerce product research (Amazon) -> strips ASIN/URL/query from outbound signal, keeps cleanUrl for private vault
+  const ecom = buildZeroPiiPassportSignal({
+    rawUrl: "https://www.amazon.com/dp/B09TRAIL99/hoka-running-shoes?ref=sr_1_2&email=bob@test.com",
+    rawTitle: "Hoka Speedgoat Trail Running Shoes Review",
+    dwellSeconds: 75,
+    nodeId,
+  });
+  assert.equal(ecom.emit, true);
+  assert.equal(ecom.intentChannel, "ecommerce");
+  assert.equal(ecom.intentStage, "product-research");
+  assert.equal(ecom.payload.topic, "running-shoes");
+  assert.equal(ecom.payload.nodeId, nodeId);
+  assert.equal(ecom.payload.payoutWallet, undefined);
+  assert.equal(ecom.payload.piiFields, 0);
+  assert.equal(ecom.cleanUrl, "https://www.amazon.com/dp/b09trail99/hoka-running-shoes");
+  assert.ok(!JSON.stringify(ecom.payload).includes("amazon.com"));
+  assert.ok(!JSON.stringify(ecom.payload).includes("bob@test.com"));
+
+  // 2. Search-Topic detector (Google) -> classifies commercial comparison in memory, discards raw ?q=
+  const search = buildZeroPiiPassportSignal({
+    rawUrl: "https://www.google.com/search?q=best+solar+battery+storage+vs+tesla+powerwall&client=chrome",
+    rawTitle: "best solar battery storage vs tesla powerwall - Google Search",
+    dwellSeconds: 40,
+    nodeId,
+  });
+  assert.equal(search.emit, true);
+  assert.equal(search.intentChannel, "search");
+  assert.equal(search.intentStage, "commercial-comparison");
+  assert.equal(search.payload.topic, "clean-energy");
+  assert.ok(!JSON.stringify(search.payload).includes("powerwall"));
+  assert.ok(!JSON.stringify(search.payload).includes("google.com"));
+
+  // 3. Video-Topic detector (YouTube) -> detects educational tutorial, strips video ID ?v=
+  const video = buildZeroPiiPassportSignal({
+    rawUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL12345",
+    rawTitle: "RISC Zero zkVM Rust Tutorial & AI Agents Crash Course - YouTube",
+    dwellSeconds: 180,
+    nodeId,
+  });
+  assert.equal(video.emit, true);
+  assert.equal(video.intentChannel, "video");
+  assert.equal(video.intentStage, "educational-tutorial");
+  assert.equal(video.payload.topic, "artificial-intelligence");
+  assert.ok(!JSON.stringify(video.payload).includes("dQw4w9WgXcQ"));
+  assert.ok(!JSON.stringify(video.payload).includes("youtube.com"));
+});

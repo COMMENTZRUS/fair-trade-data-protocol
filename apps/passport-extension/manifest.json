@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Living History App",
   "short_name": "Living History",
-  "version": "2.0.0",
-  "description": "Private searchable browser memory vault & RISC Zero Light Node: save non-sensitive sessions, chat with past sessions months later, and audit zero-PII Data Unions.",
+  "version": "2.1.0",
+  "description": "1-click Pure B2B Light Node & Private Living History Vault: save searchable sessions with clean URLs, chat with past sessions months later, and audit zero-PII Data Unions.",
   "permissions": [
     "storage",
     "tabs",
@@ -21,7 +21,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Living History App (Private Vault & Light Node)",
+    "default_title": "Living History App (Private Vault & Pure B2B Light Node)",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

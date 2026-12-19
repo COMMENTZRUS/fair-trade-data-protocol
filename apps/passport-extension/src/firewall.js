@@ -11,7 +11,7 @@
  *    (e.g. "running-shoes", "clean-energy", "artificial-intelligence") with `piiFields: 0`.
  */
 
-export const EXTENSION_VERSION = "2.0.0";
+export const EXTENSION_VERSION = "2.1.0";
 export const DEFAULT_NODE_URL = "https://ftdp-node-production.up.railway.app";
 export const DEFAULT_UNION_ID = "ftdp-panorama-behavioral-ad-union";
 
@@ -321,9 +321,129 @@ export function detectPayoutRail(wallet) {
   return null;
 }
 
+const ECOMMERCE_HOST_RE =
+  /(^|\.)(amazon|ebay|walmart|target|bestbuy|etsy|newegg|homedepot|lowes|wayfair|nike|adidas|rei|sephora|zappos|apple|aliexpress|mercadolibre|costco|macys|nordstrom|ikea|chewy|shopify)\./i;
+const SEARCH_HOST_RE =
+  /(^|\.)(google|bing|duckduckgo|search\.brave|perplexity|kagi|ecosia|search\.yahoo)\./i;
+const VIDEO_HOST_RE =
+  /(^|\.)(youtube|youtu\.be|vimeo|twitch|rumble|tiktok|ted|coursera|udemy|dailymotion)\./i;
+const SOCIAL_DEV_HOST_RE =
+  /(^|\.)(github|stackoverflow|reddit|news\.ycombinator|substack|medium|dev\.to|x\.com|twitter|linkedin)\./i;
+const NEWS_HOST_RE =
+  /(^|\.)(reuters|bloomberg|bbc|techcrunch|theverge|wired|arstechnica|npr|theguardian|apnews|ft|wsj|nytimes|cnbc|coindesk|topnews)\./i;
+
+/**
+ * Swash-style rich zero-PII intent detector (runs 100% locally inside the browser).
+ * Extracts privacy-safe e-commerce, search-topic, video-topic, and news/social intent buckets
+ * while immediately discarding raw URLs, raw search queries, video IDs, and page titles.
+ */
+export function detectRichIntent(rawUrl, cleanHost, cleanPathname, rawTitle = "") {
+  let localQueryText = "";
+  try {
+    const parsed = new URL(rawUrl);
+    const qVal =
+      parsed.searchParams.get("q") ||
+      parsed.searchParams.get("query") ||
+      parsed.searchParams.get("k") ||
+      parsed.searchParams.get("p") ||
+      parsed.searchParams.get("search_query") ||
+      "";
+    localQueryText = scrubLocalString(qVal);
+  } catch {
+    localQueryText = "";
+  }
+
+  const hostLower = String(cleanHost || "").toLowerCase();
+  const pathLower = String(cleanPathname || "/").toLowerCase();
+  const combinedTitle = `${rawTitle || ""} ${localQueryText}`.trim();
+  const matchedTopic = classifyCoarseTopic(cleanHost, cleanPathname, combinedTitle);
+
+  // 1. E-Commerce Intent Detector (Amazon, Walmart, Target, BestBuy, Etsy, Shopify, etc.)
+  if (ECOMMERCE_HOST_RE.test(hostLower) || /\/(products|collections|dp|gp\/product)\//i.test(pathLower)) {
+    let intentStage = "shopping-discovery";
+    if (/\/(dp|gp\/product|ip|itm|products|listing)\b/i.test(pathLower)) {
+      intentStage = "product-research";
+    } else if (/\/(deals|clearance|goldbox|sale|offers)\b/i.test(pathLower)) {
+      intentStage = "deal-hunting";
+    } else if (/\/(s$|search|sch|browse|collections)\b/i.test(pathLower) || localQueryText) {
+      intentStage = "category-browse";
+    }
+    return {
+      intentChannel: "ecommerce",
+      intentStage,
+      topic: matchedTopic || "ecommerce-shopping",
+    };
+  }
+
+  // 2. Search-Topic Intent Detector (Google, Bing, DuckDuckGo, Brave Search, Perplexity)
+  if (SEARCH_HOST_RE.test(hostLower) && (/\/search|\/$|\/results/i.test(pathLower) || localQueryText)) {
+    const qLower = `${localQueryText} ${rawTitle || ""}`.toLowerCase();
+    let intentStage = "informational-research";
+    if (/\b(best|review|reviews|vs|versus|compare|comparison|price|buy|cheap|deal|discount)\b/.test(qLower)) {
+      intentStage = "commercial-comparison";
+    } else if (/\b(how to|tutorial|guide|fix|error|install|setup|docs)\b/.test(qLower)) {
+      intentStage = "how-to-research";
+    } else if (/\b(near me|open now|directions|hours|local)\b/.test(qLower)) {
+      intentStage = "local-discovery";
+    }
+    return {
+      intentChannel: "search",
+      intentStage,
+      topic: matchedTopic || (localQueryText ? "search-discovery" : null),
+    };
+  }
+
+  // 3. Video & Streaming Topic Detector (YouTube, Twitch, Vimeo, TED, Coursera, Udemy)
+  if (VIDEO_HOST_RE.test(hostLower)) {
+    const tLower = `${rawTitle || ""} ${localQueryText}`.toLowerCase();
+    let intentStage = "video-watch";
+    if (/\b(tutorial|course|how to|explained|lecture|crash course|walkthrough|lesson)\b/.test(tLower)) {
+      intentStage = "educational-tutorial";
+    } else if (/\b(review|unboxing|hands on|benchmark|comparison|vs)\b/.test(tLower)) {
+      intentStage = "product-review-video";
+    } else if (/\b(podcast|interview|live|stream|keynote|debate)\b/.test(tLower)) {
+      intentStage = "live-or-podcast";
+    }
+    const defaultVideoTopic = /twitch\./i.test(hostLower)
+      ? "gaming-esports"
+      : /coursera\.|udemy\.|ted\./i.test(hostLower)
+      ? "education-careers"
+      : "media-entertainment";
+    return {
+      intentChannel: "video",
+      intentStage,
+      topic: matchedTopic || defaultVideoTopic,
+    };
+  }
+
+  // 4. Developer / Community / News Intent Detectors
+  if (SOCIAL_DEV_HOST_RE.test(hostLower)) {
+    return {
+      intentChannel: "social",
+      intentStage: /github\.|stackoverflow\.|dev\.to/i.test(hostLower) ? "developer-research" : "community-discussion",
+      topic: matchedTopic,
+    };
+  }
+
+  if (NEWS_HOST_RE.test(hostLower)) {
+    return {
+      intentChannel: "news",
+      intentStage: "editorial-deep-read",
+      topic: matchedTopic || "world-news",
+    };
+  }
+
+  return {
+    intentChannel: "web",
+    intentStage: "open-web",
+    topic: matchedTopic,
+  };
+}
+
 /**
  * Builds the strict zero-PII outbound payload for `POST /v1/passport/signals`.
- * Guarantees ZERO URLs, ZERO hostnames, ZERO page titles, ZERO cookies, ZERO IPs.
+ * Supports Pure B2B zero-wallet Light Nodes (`nodeId`) — 100% of USDC flows to verified websites/publishers.
+ * Guarantees ZERO raw URLs, ZERO search queries, ZERO video IDs, ZERO hostnames, ZERO titles, ZERO PII.
  */
 export function buildZeroPiiPassportSignal({
   rawUrl,
@@ -331,6 +451,7 @@ export function buildZeroPiiPassportSignal({
   incognito = false,
   customBlockedDomains = [],
   dwellSeconds = 15,
+  nodeId = "",
   payoutWallet = "",
   unionId = DEFAULT_UNION_ID,
   deviceClass = "desktop",
@@ -347,34 +468,44 @@ export function buildZeroPiiPassportSignal({
     };
   }
 
+  const cleanNodeId = String(nodeId || "").trim().toLowerCase();
   const rail = detectPayoutRail(payoutWallet);
-  if (!rail) {
+  if (!rail && !/^node_[a-f0-9]{12,48}$/i.test(cleanNodeId)) {
     return {
       emit: false,
       blocked: false,
-      category: "Wallet Required",
-      reason: "Enter a valid Solana or Ethereum USDC wallet to earn Data Union payouts",
+      category: "Node Initializing",
+      reason: "Anonymous Light Node ID is initializing",
     };
   }
 
-  const topic = classifyCoarseTopic(verdict.cleanHost, verdict.cleanPathname, rawTitle);
+  const intent = detectRichIntent(rawUrl, verdict.cleanHost, verdict.cleanPathname, rawTitle);
+  const topic = intent.topic;
   if (!topic) {
     return {
       emit: false,
       blocked: false,
       category: "Unclassified Page",
-      reason: "Page did not match a coarse public topic bucket (ignored for privacy)",
+      reason: "Page did not match a coarse public topic or intent bucket (ignored for privacy)",
     };
   }
 
   const dwellBucket = getDwellBucket(dwellSeconds);
-  const engagementBucket = dwellSeconds >= 60 ? "deep_research" : dwellSeconds >= 25 ? "engaged_read" : "active_browse";
+  const engagementBucket =
+    intent.intentChannel !== "web"
+      ? `${intent.intentChannel}:${intent.intentStage}`
+      : dwellSeconds >= 60
+      ? "deep_research"
+      : dwellSeconds >= 25
+      ? "engaged_read"
+      : "active_browse";
 
   const payload = {
     unionId: unionId || DEFAULT_UNION_ID,
-    payoutWallet: payoutWallet.trim(),
-    payoutRail: rail,
+    ...(rail ? { payoutWallet: payoutWallet.trim(), payoutRail: rail } : { nodeId: cleanNodeId }),
     topic,
+    intentChannel: intent.intentChannel,
+    intentStage: intent.intentStage,
     engagementBucket,
     dwellBucket,
     timeOfDayBucket: getTimeOfDayBucket(now),
@@ -389,6 +520,9 @@ export function buildZeroPiiPassportSignal({
     emit: true,
     blocked: false,
     hadQueryParamsStripped: verdict.hadQueryParams,
+    intentChannel: intent.intentChannel,
+    intentStage: intent.intentStage,
+    cleanUrl: `https://${verdict.cleanHost}${verdict.cleanPathname}`,
     payload,
   };
 }

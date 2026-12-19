@@ -47,8 +47,9 @@ export function scanForRawPii(
   if (val === null || val === undefined) return null;
 
   if (typeof val === "string") {
-    // Valid 32-byte cryptographic hashes (0x + 64 hex chars) are never raw PII/card numbers
+    // Valid 32-byte cryptographic hashes and anonymous B2B Light Node IDs are never raw PII/card numbers
     if (/^0x[0-9a-fA-F]{64}$/.test(val.trim())) return null;
+    if (/^node_[0-9a-fA-F]{12,48}$/.test(val.trim())) return null;
     if (EMAIL_RE.test(val)) return { field: path, reason: "Raw email address detected" };
     if (IPV4_RE.test(val) || IPV6_RE.test(val)) return { field: path, reason: "Raw IP address detected" };
     if (QUERY_URL_RE.test(val)) return { field: path, reason: "Full URL with query string is forbidden" };
