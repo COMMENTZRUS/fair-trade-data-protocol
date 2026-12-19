@@ -33,6 +33,7 @@ pub struct UnionEpochWitness {
 
 /// Public journal committed by the RISC Zero zkVM guest and verified by ftdp-node + Browser Light Nodes.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct UnionEpochJournal {
     pub version: String,
     pub union_id: String,

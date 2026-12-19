@@ -20,12 +20,25 @@ function saltedVisitorHash(deploymentId, rawIpOrClientId) {
 
 function cleanPathNoQuery(rawUrlOrPath) {
   if (typeof rawUrlOrPath !== "string" || !rawUrlOrPath.trim()) return "/";
-  const stripped = rawUrlOrPath
+  let stripped = rawUrlOrPath
     .trim()
     .replace(/^https?:\/\/[^/]+/i, "")
     .split("?")[0]
-    .split("#")[0]
+    .split("#")[0];
+  try {
+    stripped = decodeURIComponent(stripped);
+  } catch {
+    // Keep original path if percent-encoding is malformed
+  }
+  stripped = stripped
     .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, "")
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{8,})?/g, "")
+    .replace(/\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g, "")
+    .replace(/\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\b/g, "")
+    .replace(/\b\d{3}[-\s]?\d{2}[-\s]?\d{4}\b/g, "")
+    .replace(/(?:\d[ -]*?){13,19}/g, "")
+    .replace(/(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]\d{3}[\s.-]\d{4}\b/g, "")
+    .replace(/\/{2,}/g, "/")
     .trim();
   if (!stripped) return "/";
   return (stripped.startsWith("/") ? stripped : `/${stripped}`).slice(0, 180);
@@ -147,6 +160,78 @@ function parseLineToCandidate(line, format) {
     referer,
     ua,
     timestamp: parseNginxTimestamp(rawDate),
+  };
+}
+
+/**
+ * Streaming line-by-line parser for large Nginx, Cloudflare JSONL, or Vercel JSONL log files.
+ * Raw IPs, emails, JWTs, cards, SSNs, auth headers, and query strings are shredded locally — NEVER emitted.
+ */
+export async function parseServerLogStreamToZeroPiiRows(lineIterable, options) {
+  const { deploymentId, format = "auto", maxRows = 5000 } = options;
+  if (!deploymentId) throw new Error("deploymentId is required to salt visitor SHA-256 hashes");
+
+  const rows = [];
+  let totalLinesRead = 0;
+  let skippedStaticOrBot = 0;
+  let queryStringsStripped = 0;
+  let ipsShreddedAndHashed = 0;
+
+  for await (const line of lineIterable) {
+    const lineIdx = totalLinesRead++;
+    if (rows.length >= maxRows) break;
+    const cand = parseLineToCandidate(line, format);
+    if (!cand) continue;
+
+    if (BOT_UA_RE.test(cand.ua || "")) {
+      skippedStaticOrBot += 1;
+      continue;
+    }
+    if (String(cand.rawPath || "").includes("?")) {
+      queryStringsStripped += 1;
+    }
+    const cleanPath = cleanPathNoQuery(cand.rawPath);
+    if (STATIC_ASSET_RE.test(cleanPath) || cleanPath.startsWith("/_next/") || cleanPath === "/favicon.ico") {
+      skippedStaticOrBot += 1;
+      continue;
+    }
+
+    const uidHash = saltedVisitorHash(deploymentId, cand.rawVisitorId || `line:${lineIdx}`);
+    if (cand.rawVisitorId) ipsShreddedAndHashed += 1;
+
+    const topic = inferTopicFromPath(cleanPath);
+    const deviceClass = classifyDeviceFromUa(cand.ua);
+    const trafficChannel = classifyChannelFromReferer(cand.referer);
+    const region = cand.country && /^[A-Z]{2}$/.test(cand.country) ? cand.country : undefined;
+
+    rows.push({
+      recordId: `log-${crypto
+        .createHash("sha256")
+        .update(`${deploymentId}:${uidHash}:${cand.timestamp}:${cleanPath}:${lineIdx}`)
+        .digest("hex")
+        .slice(0, 22)}`,
+      uidHash,
+      timestamp: cand.timestamp,
+      event: "page_view",
+      topic,
+      path: cleanPath,
+      trafficChannel,
+      ...(deviceClass ? { deviceClass } : {}),
+      ...(region ? { region } : {}),
+      piiFields: 0,
+    });
+  }
+
+  return {
+    rows,
+    stats: {
+      totalLinesRead,
+      emittedZeroPiiRows: rows.length,
+      skippedStaticOrBot,
+      queryStringsStripped,
+      ipsShreddedAndHashed,
+      rawPiiTransmittedBytes: 0,
+    },
   };
 }
 

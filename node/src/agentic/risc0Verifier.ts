@@ -175,9 +175,13 @@ export function verifyGroth16PairingProof(params: {
 
     let vkX = parseG1(vk.ic[0]);
     for (let i = 0; i < publicInputs.length; i++) {
-      const scalar =
-        ((publicInputs[i] % bls12_381.fields.Fr.ORDER) + bls12_381.fields.Fr.ORDER) %
-        bls12_381.fields.Fr.ORDER;
+      const scalar = publicInputs[i];
+      if (scalar < 0n || scalar >= bls12_381.fields.Fr.ORDER) {
+        return {
+          valid: false,
+          reason: `Public input[${i}] is out of BLS12-381 scalar field range [0, r)`,
+        };
+      }
       if (scalar !== 0n) {
         vkX = vkX.add(parseG1(vk.ic[i + 1]).multiply(scalar));
       }

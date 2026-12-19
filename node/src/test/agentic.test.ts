@@ -1434,6 +1434,7 @@ test("Browser Light Verification Node witness bundle, cryptographic attestation,
   const srv = createFtdpServer({
     store,
     apiKey: "admin-key-lightnode",
+    jwtSecret: "lightnode-test-secret",
     corsOrigin: "https://fairtradedata.org",
     nowSec: () => mockNowSec,
     publicApiBaseUrl: "https://api.fairtradedata.org",
@@ -1558,19 +1559,12 @@ test("Browser Light Verification Node witness bundle, cryptographic attestation,
   const journalDigest = `0x${nodeCrypto.createHash("sha256").update(JSON.stringify(journal), "utf8").digest("hex")}`;
   const claim = computeRisc0ReceiptClaim({ imageId: pinnedImageId, journalDigest });
 
-  // Construct a mathematically valid BLS12-381 Groth16 instance for public inputs [c0, c1]:
-  // Choose trapdoor scalars alpha=3, beta=5, gamma=7, delta=11, ic0=13, ic1=17, ic2=19, a=23, b=29
-  // Then e(a*G1, b*G2) == e(alpha*G1, beta*G2) * e(vk_x, gamma*G2) * e(c*G1, delta*G2)
-  // => a*b = alpha*beta + (ic0 + c0*ic1 + c1*ic2)*gamma + c*delta (mod r)
-  const r = bls12_381.fields.Fr.ORDER;
-  const modR = (n: bigint) => ((n % r) + r) % r;
-  const invR = (n: bigint) => bls12_381.fields.Fr.inv(modR(n));
-  const c0 = BigInt(claim.splitClaim[0]);
-  const c1 = BigInt(claim.splitClaim[1]);
-  const alphaS = 3n, betaS = 5n, gammaS = 7n, deltaS = 11n, ic0S = 13n, ic1S = 17n, ic2S = 19n, aS = 23n, bS = 29n;
-  const vkXS = modR(ic0S + modR(c0 * ic1S) + modR(c1 * ic2S));
-  const cS = modR(modR(aS * bS - alphaS * betaS - modR(vkXS * gammaS)) * invR(deltaS));
+  const { getFtdpGroth16Keypair, proveFtdpEpochGroth16 } = await import("../agentic/groth16Prover");
+  const { verifyGroth16PairingProof } = await import("../agentic/risc0Verifier");
+  const { computeStarkWorkerAttestation } = await import("../agentic/passport");
 
+  // Construct an untrusted attacker VK to verify server PINNING rejects caller-supplied VKs
+  const r = bls12_381.fields.Fr.ORDER;
   const g1 = (s: bigint) => {
     const p = bls12_381.G1.ProjectivePoint.BASE.multiply(s).toAffine();
     return { x: `0x${p.x.toString(16)}`, y: `0x${p.y.toString(16)}` };
@@ -1582,10 +1576,21 @@ test("Browser Light Verification Node witness bundle, cryptographic attestation,
       y: [`0x${p.y.c0.toString(16)}`, `0x${p.y.c1.toString(16)}`] as [string, string],
     };
   };
+  const attackerVk = { alpha: g1(3n), beta: g2(5n), gamma: g2(7n), delta: g2(11n), ic: [g1(13n), g1(17n), g1(19n), g1(23n)] };
 
-  const vk = { alpha: g1(alphaS), beta: g2(betaS), gamma: g2(gammaS), delta: g2(deltaS), ic: [g1(ic0S), g1(ic1S), g1(ic2S)] };
-  const validProof = { a: g1(aS), b: g2(bS), c: g1(cS) };
-  const forgedProof = { a: g1(aS), b: g2(bS), c: g1(modR(cS + 1n)) };
+  // Real proof generated against the server's pinned BLS12-381 Groth16 keypair
+  const pinnedKp = getFtdpGroth16Keypair();
+  const realProved = proveFtdpEpochGroth16({
+    splitClaim: claim.splitClaim,
+    piiFields: 0,
+    epochSaltHex: "aa".repeat(32),
+    keypair: pinnedKp,
+  });
+  const forgedProof = {
+    a: realProved.proof.a,
+    b: realProved.proof.b,
+    c: g1(29n),
+  };
 
   const callOpZk = async (body: unknown) => {
     const res = await srv.handleRequest(
@@ -1598,26 +1603,45 @@ test("Browser Light Verification Node witness bundle, cryptographic attestation,
     return { status: res.status, json: () => JSON.parse(res.body) };
   };
 
-  // Forged Groth16 proof MUST be rejected by BLS12-381 pairing check
+  // Untrusted caller-supplied verifyingKey MUST be rejected (400 untrusted_verifying_key)
+  const untrustedVkRes = await callOpZk({
+    unionId: "du_ai_training_verified",
+    epochId: 7,
+    imageId: pinnedImageId,
+    journal,
+    groth16Proof: realProved.proof,
+    verifyingKey: attackerVk,
+  });
+  assert.equal(untrustedVkRes.status, 400);
+  assert.equal(untrustedVkRes.json().code, "untrusted_verifying_key");
+
+  // Forged Groth16 proof MUST be rejected by BLS12-381 pairing check against server's pinned VK
   const forgedRes = await callOpZk({
     unionId: "du_ai_training_verified",
     epochId: 7,
     imageId: pinnedImageId,
     journal,
     groth16Proof: forgedProof,
-    verifyingKey: vk,
   });
   assert.equal(forgedRes.status, 400);
   assert.equal(forgedRes.json().code, "invalid_groth16_proof");
 
-  // Valid Groth16 proof MUST pass BLS12-381 pairing check and upgrade witness bundle to risc0-groth16-verified
+  // Out-of-range BLS12-381 public input (>= Fr.ORDER) MUST fail closed (no silent mod reduction)
+  const overflowCheck = verifyGroth16PairingProof({
+    vk: pinnedKp.vk,
+    proof: realProved.proof,
+    publicInputs: [BigInt(realProved.publicInputs[0]) + r, BigInt(realProved.publicInputs[1]), BigInt(realProved.publicInputs[2])],
+  });
+  assert.equal(overflowCheck.valid, false);
+
+  // Valid Groth16 proof against pinned VK MUST pass BLS12-381 pairing check and upgrade witness bundle
   const validZkRes = await callOpZk({
     unionId: "du_ai_training_verified",
     epochId: 7,
     imageId: pinnedImageId,
     journal,
-    groth16Proof: validProof,
-    verifyingKey: vk,
+    groth16Proof: realProved.proof,
+    publicInputs: realProved.publicInputs,
   });
   assert.equal(validZkRes.status, 201);
   assert.equal(validZkRes.json().receipt.groth16Verified, true);
@@ -1632,8 +1656,6 @@ test("Browser Light Verification Node witness bundle, cryptographic attestation,
   assert.equal(upgradedNet.groth16VerifiedUnions, 1);
 
   // 8. Railway Self-Hosted Hybrid BLS12-381 Groth16 + RISC Zero STARK Proving (Zero Boundless/Bonsai)
-  const { proveFtdpEpochGroth16 } = await import("../agentic/groth16Prover");
-  const { verifyGroth16PairingProof } = await import("../agentic/risc0Verifier");
 
   // Fail closed when piiFields !== 0 in Groth16 circuit
   assert.throws(
@@ -1691,8 +1713,8 @@ test("Browser Light Verification Node witness bundle, cryptographic attestation,
   });
   assert.equal(indepTampered.valid, false);
 
-  // Submitting a RISC Zero STARK receipt over the same journal upgrades union to hybrid-risc0-stark+groth16
-  const starkUpgradeRes = await callOpZk({
+  // Bare unattested starkVerified: true flag MUST be rejected (400 unverified_stark_flag)
+  const bareStarkRes = await callOpZk({
     unionId: "du_ai_training_verified",
     epochId: provedUnionRes.zkClaim.epochId || 8,
     imageId: pinnedImageId,
@@ -1700,6 +1722,27 @@ test("Browser Light Verification Node witness bundle, cryptographic attestation,
     journalHex: `0x${Buffer.from(JSON.stringify(journal), "utf8").toString("hex")}`,
     starkVerified: true,
     starkReceiptHash: "0x" + "ef".repeat(32),
+  });
+  assert.equal(bareStarkRes.status, 400);
+  assert.equal(bareStarkRes.json().code, "unverified_stark_flag");
+
+  // Submitting an HMAC-attested RISC Zero STARK receipt over the same journal upgrades union to hybrid-risc0-stark+groth16
+  const starkReceiptHash = "0x" + "ef".repeat(32);
+  const starkAttestation = computeStarkWorkerAttestation({
+    unionId: "du_ai_training_verified",
+    claimDigest: claim.claimDigest,
+    starkReceiptHash,
+    secret: "lightnode-test-secret",
+  });
+  const starkUpgradeRes = await callOpZk({
+    unionId: "du_ai_training_verified",
+    epochId: provedUnionRes.zkClaim.epochId || 8,
+    imageId: pinnedImageId,
+    journal,
+    journalHex: `0x${Buffer.from(JSON.stringify(journal), "utf8").toString("hex")}`,
+    starkVerified: true,
+    starkReceiptHash,
+    starkAttestation,
     starkProverHost: "railway-risc0-stark-worker",
   });
   assert.equal(starkUpgradeRes.status, 201);

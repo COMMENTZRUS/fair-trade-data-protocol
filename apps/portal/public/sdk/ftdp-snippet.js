@@ -1,11 +1,13 @@
 /* Fair Trade Data Protocol (FTDP) Auto-Capture Browser Snippet v1.4.0 (MIT) */
 (function (global) {
   var SNIPPET_VERSION = "1.4.0";
-  var BLOCKED_FIELD_RE = /pass(word|wd)?|pwd|secret|token|csrf|cvv|cvc|ccnum|card.?num|credit.?card|iban|routing|ssn|social.?sec/i;
+  var BLOCKED_FIELD_RE = /pass(word|wd)?|pwd|secret|token|csrf|cvv|cvc|ccnum|card|cc[-_]|pan|exp(ir)?|pin|otp|2fa|mfa|session|api.?key|auth|bearer|user.?id|iban|routing|ssn|social.?sec/i;
+  var BLOCKED_AUTOCOMPLETE_RE = /^(?:cc-|current-password|new-password|one-time-code|username)/i;
   var PII_FIELD_RE = /email|e-mail|phone|mobile|tel|first.?name|last.?name|full.?name|^name$|address|street|city|zip|postal|dob|birth/i;
   var BLOCKED_COOKIE_RE = /sess|token|jwt|auth|csrf|xsrf|sid|passwd|pass|pwd|secret|key|oauth|login|sso|privy|email|phone|ssn|card|cvv|stripe|paypal|checkout|cart|user.?id|account|uid/i;
-  var JWT_VALUE_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/;
-  var IPV4_VALUE_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
+  var JWT_VALUE_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{8,})?/g;
+  var IPV4_VALUE_RE = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g;
+  var IPV6_VALUE_RE = /\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\b/g;
   var PRIOR_UTM_COOKIE_RE = /^(?:ftdp_)?(utm_source|utm_medium|utm_campaign|utm_term|utm_content|ref|referrer|initial_referrer|landing_source)$/i;
   var SAFE_PREF_COOKIE_RE = /^(preferred_topic|preferred_category|favorite_topic|category|section|interests|topics|theme|lang|locale|currency)$/i;
   var SEARCH_FIELD_RE = /^(q|query|search|s|keyword|keywords|search_query|term)$/i;
@@ -14,6 +16,20 @@
   var CARD_VALUE_RE = /(?:\d[ -]*?){13,19}/g;
   var SSN_VALUE_RE = /\b\d{3}[-\s]?\d{2}[-\s]?\d{4}\b/g;
   var PHONE_VALUE_RE = /(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]\d{3}[\s.-]\d{4}\b/g;
+
+  function randomHex(byteCount) {
+    var n = byteCount || 8;
+    try {
+      if (global.crypto && typeof global.crypto.getRandomValues === "function") {
+        var bytes = new Uint8Array(n);
+        global.crypto.getRandomValues(bytes);
+        return Array.from(bytes).map(function (b) { return b.toString(16).padStart(2, "0"); }).join("");
+      }
+    } catch (_) {}
+    var out = "";
+    while (out.length < n * 2) out += Math.random().toString(16).slice(2);
+    return out.slice(0, n * 2);
+  }
 
   var GENERIC_PATH_SEGMENTS = {
     "": true, news: true, article: true, articles: true, story: true, stories: true,
@@ -44,12 +60,28 @@
     var limit = typeof maxLen === "number" && maxLen > 0 ? maxLen : 120;
     var s = String(input)
       .replace(EMAIL_VALUE_RE, "[redacted-email]")
+      .replace(JWT_VALUE_RE, "[redacted-token]")
+      .replace(IPV4_VALUE_RE, "[redacted-ip]")
+      .replace(IPV6_VALUE_RE, "[redacted-ip]")
       .replace(SSN_VALUE_RE, "[redacted-ssn]")
       .replace(CARD_VALUE_RE, "[redacted-card]")
       .replace(PHONE_VALUE_RE, "[redacted-phone]")
       .replace(/\s+/g, " ")
       .trim();
     return s.length > limit ? s.slice(0, limit) : s;
+  }
+
+  function sanitizeReferrer(rawRef) {
+    if (!rawRef) return "";
+    var s = String(rawRef).trim();
+    try {
+      if (typeof URL !== "undefined") {
+        var u = new URL(s);
+        if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+        return (u.origin + u.pathname).slice(0, 180);
+      }
+    } catch (_) {}
+    return s.split("?")[0].split("#")[0].slice(0, 180);
   }
 
   function normalizeTopicSlug(raw) {
@@ -241,7 +273,7 @@
   }
 
   function resolveFirstPartyAnonSession() {
-    var fallbackId = "anon-" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+    var fallbackId = "anon-" + randomHex(12);
     var res = { anonId: fallbackId, visitCount: 1, isReturningReader: false };
     try {
       if (typeof global.localStorage === "undefined" || !global.localStorage) return res;
@@ -280,18 +312,51 @@
       var type = String(f.type || "text").toLowerCase();
       var name = String(f.name);
       var nameLower = name.toLowerCase();
+      var autoComp = String(f.autocomplete || "").toLowerCase().trim();
 
-      // Hard blocklist: NEVER capture passwords, hidden secrets, payment CVV/card numbers, or ignored fields
-      if (type === "password" || type === "file" || BLOCKED_FIELD_RE.test(nameLower)) {
+      // Hard blocklist: NEVER capture passwords, hidden secrets, payment CVV/card/OTP fields, or ignored fields
+      if (
+        type === "password" ||
+        type === "file" ||
+        type === "hidden" ||
+        BLOCKED_FIELD_RE.test(nameLower) ||
+        (autoComp && BLOCKED_AUTOCOMPLETE_RE.test(autoComp))
+      ) {
         continue;
       }
       var val = f.value;
       if (val === undefined || val === null || val === "") continue;
+      var valStr = String(val);
 
-      if (type === "email" || type === "tel" || PII_FIELD_RE.test(nameLower) || customPii[nameLower]) {
+      // Value-level hard block for payment cards, SSNs, JWTs, or IPs regardless of input name
+      CARD_VALUE_RE.lastIndex = 0;
+      SSN_VALUE_RE.lastIndex = 0;
+      JWT_VALUE_RE.lastIndex = 0;
+      IPV4_VALUE_RE.lastIndex = 0;
+      IPV6_VALUE_RE.lastIndex = 0;
+      if (
+        CARD_VALUE_RE.test(valStr) ||
+        SSN_VALUE_RE.test(valStr) ||
+        JWT_VALUE_RE.test(valStr) ||
+        IPV4_VALUE_RE.test(valStr) ||
+        IPV6_VALUE_RE.test(valStr)
+      ) {
+        continue;
+      }
+
+      EMAIL_VALUE_RE.lastIndex = 0;
+      PHONE_VALUE_RE.lastIndex = 0;
+      if (
+        type === "email" ||
+        type === "tel" ||
+        PII_FIELD_RE.test(nameLower) ||
+        customPii[nameLower] ||
+        EMAIL_VALUE_RE.test(valStr) ||
+        PHONE_VALUE_RE.test(valStr)
+      ) {
         pii[name] = val;
       } else {
-        anon[name] = val;
+        anon[name] = sanitizeText(valStr, 120);
       }
     }
     return { anon: anon, pii: pii };
@@ -305,13 +370,17 @@
     CARD_VALUE_RE.lastIndex = 0;
     SSN_VALUE_RE.lastIndex = 0;
     PHONE_VALUE_RE.lastIndex = 0;
+    JWT_VALUE_RE.lastIndex = 0;
+    IPV4_VALUE_RE.lastIndex = 0;
+    IPV6_VALUE_RE.lastIndex = 0;
     return (
       EMAIL_VALUE_RE.test(s) ||
       SSN_VALUE_RE.test(s) ||
       CARD_VALUE_RE.test(s) ||
       PHONE_VALUE_RE.test(s) ||
       JWT_VALUE_RE.test(s) ||
-      IPV4_VALUE_RE.test(s)
+      IPV4_VALUE_RE.test(s) ||
+      IPV6_VALUE_RE.test(s)
     );
   }
 
@@ -494,20 +563,25 @@
     var s = String(rawVal).trim();
     try { s = decodeURIComponent(s); } catch (_) {}
     s = s.replace(/^"+|"+$/g, "").trim();
-    if (!s || hasSensitiveValue(s)) return "";
+    if (!s) return "";
+    // Parse Mixpanel JSON BEFORE checking 160-char length limit, then inspect distinct_id for sensitive values
+    if (provider === "mixpanel") {
+      try {
+        var parsed = JSON.parse(s);
+        if (parsed && typeof parsed.distinct_id === "string") {
+          var did = parsed.distinct_id.trim();
+          if (did && !hasSensitiveValue(did) && /^[0-9a-zA-Z._:-]{4,96}$/.test(did)) {
+            return did.slice(0, 64);
+          }
+        }
+      } catch (_) {}
+      return "";
+    }
+    if (hasSensitiveValue(s)) return "";
     if (provider === "ga4") {
       // Strip GA1.1. / GA1.2. prefix so cookie & GA4 export client_id hash identically
       var stripped = s.replace(/^GA\d+\.\d+\./i, "");
       return /^[0-9a-zA-Z._-]{6,64}$/.test(stripped) ? stripped : "";
-    }
-    if (provider === "mixpanel") {
-      try {
-        var parsed = JSON.parse(s);
-        if (parsed && typeof parsed.distinct_id === "string" && !hasSensitiveValue(parsed.distinct_id)) {
-          return parsed.distinct_id.trim().slice(0, 64);
-        }
-      } catch (_) {}
-      return "";
     }
     return /^[0-9a-zA-Z._-]{6,96}$/.test(s) ? s : "";
   }
@@ -678,7 +752,7 @@
     );
     var body = {
       meta: {
-        recordId: Date.now() + "-" + Math.random().toString(36).slice(2, 10),
+        recordId: Date.now() + "-" + randomHex(6),
         deploymentId: state.deploymentId,
         uidHash: uidHash,
         dataId: dataId,
@@ -708,10 +782,11 @@
     var loc = typeof location !== "undefined" ? location : { pathname: "/", search: "", hostname: "" };
     var doc = typeof document !== "undefined" ? document : { referrer: "", cookie: "" };
     var utm = extractUtmParams(loc.search);
+    var cleanRef = sanitizeReferrer(doc.referrer || "");
     var payload = {
       path: loc.pathname,
       host: loc.hostname,
-      referrer: doc.referrer || "",
+      referrer: cleanRef,
       utm: utm,
       snippetVersion: SNIPPET_VERSION
     };
@@ -906,7 +981,18 @@
           if (el.hasAttribute && el.hasAttribute("data-ftdp-ignore")) continue;
           var elType = String(el.type || "text").toLowerCase();
           var elName = String(el.name || "");
+          var elAuto = String((el.getAttribute && el.getAttribute("autocomplete")) || el.autocomplete || "").toLowerCase().trim();
+          var isBlockedInput =
+            elType === "password" ||
+            elType === "hidden" ||
+            elType === "file" ||
+            elType === "email" ||
+            elType === "tel" ||
+            BLOCKED_FIELD_RE.test(elName) ||
+            PII_FIELD_RE.test(elName) ||
+            (elAuto && BLOCKED_AUTOCOMPLETE_RE.test(elAuto));
           if (
+            !isBlockedInput &&
             state.autoCapture.searchQueries !== false &&
             (elType === "search" || isSearchForm || SEARCH_FIELD_RE.test(elName)) &&
             el.value &&
@@ -916,7 +1002,7 @@
           }
           if (!elName) continue;
           if ((elType === "checkbox" || elType === "radio") && !el.checked) continue;
-          rawFields.push({ name: elName, type: elType, value: el.value, ignore: false });
+          rawFields.push({ name: elName, type: elType, value: el.value, autocomplete: elAuto, ignore: false });
         }
 
         if (searchVal && state.autoCapture.searchQueries !== false) {
@@ -984,8 +1070,10 @@
           } catch (_) {}
         }
 
-        // Strip query params from internal hrefs to avoid accidental token/email leakage
-        var safeHref = href.split("?")[0].slice(0, 160);
+        // Strip query params & fragments from internal hrefs and drop mailto/tel/javascript/sms/data links
+        var safeHref = /^(mailto|tel|javascript|sms|data):/i.test(href.trim())
+          ? ""
+          : href.split("?")[0].split("#")[0].slice(0, 160);
         sendRecord("ui_click", {
           tag: target.tagName.toLowerCase(),
           id: target.id || "",

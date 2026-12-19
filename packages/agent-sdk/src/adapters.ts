@@ -1,4 +1,4 @@
-import { FtdpAgentClient } from "./index";
+import { FtdpAgentClient, X402PaymentProof } from "./index";
 
 interface ToolSpec {
   name: string;
@@ -39,12 +39,26 @@ function buildCoreToolSpecs(client: FtdpAgentClient): ToolSpec[] {
         properties: {
           unionId: { type: "string" },
           topic: { type: "string" },
+          paymentProof: {
+            type: "object",
+            properties: {
+              nonce: { type: "string" },
+              txSignature: { type: "string" },
+              payer: { type: "string" },
+              attestation: { type: "string" },
+            },
+            required: ["nonce", "txSignature"],
+          },
         },
         required: ["unionId"],
       },
       run: (args) =>
         client.queryUnion(String(args.unionId || ""), {
           topic: typeof args.topic === "string" ? args.topic : undefined,
+          paymentProof:
+            args.paymentProof && typeof args.paymentProof === "object"
+              ? (args.paymentProof as X402PaymentProof)
+              : undefined,
         }),
     },
     {

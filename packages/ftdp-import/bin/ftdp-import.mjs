@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-import { parseServerLogsToZeroPiiRows } from "../src/parser.mjs";
+import readline from "node:readline";
+import { parseServerLogStreamToZeroPiiRows } from "../src/parser.mjs";
 
 const DEFAULT_NODE = "https://ftdp-node-production.up.railway.app";
 
@@ -59,8 +60,11 @@ async function main() {
     process.exit(1);
   }
 
-  const rawText = fs.readFileSync(absPath, "utf8");
-  const { rows, stats } = parseServerLogsToZeroPiiRows(rawText, {
+  const rl = readline.createInterface({
+    input: fs.createReadStream(absPath, { encoding: "utf8" }),
+    crlfDelay: Infinity,
+  });
+  const { rows, stats } = await parseServerLogStreamToZeroPiiRows(rl, {
     deploymentId: args.deployment,
     format: args.format,
   });
@@ -80,6 +84,19 @@ async function main() {
   }
 
   const base = args.node.replace(/\/+$/, "");
+  let parsedNodeUrl;
+  try {
+    parsedNodeUrl = new URL(base);
+  } catch {
+    console.error(`Error: invalid --node URL: ${base}`);
+    process.exit(1);
+  }
+  const isLocal = parsedNodeUrl.hostname === "localhost" || parsedNodeUrl.hostname === "127.0.0.1";
+  if (parsedNodeUrl.protocol !== "https:" && !isLocal) {
+    console.error("Error: --node must use https:// for non-localhost endpoints to protect your token in transit.");
+    process.exit(1);
+  }
+
   const endpoint = `${base}/api/v1/deployments/${encodeURIComponent(args.deployment)}/import/historical`;
   const headers = { "Content-Type": "application/json" };
   if (args.token.split(".").length === 3) {
@@ -99,8 +116,16 @@ async function main() {
       method: "POST",
       headers,
       body: JSON.stringify({ sourceFormat: "csv", rows: batch }),
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
     });
-    const json = await res.json();
+    const rawBody = await res.text();
+    let json = {};
+    try {
+      json = rawBody ? JSON.parse(rawBody) : {};
+    } catch {
+      json = { raw: rawBody.slice(0, 200) };
+    }
     if (!res.ok) {
       console.error(`Batch ${i / CHUNK + 1} failed (HTTP ${res.status}):`, json);
       process.exit(1);

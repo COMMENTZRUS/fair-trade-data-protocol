@@ -1,4 +1,4 @@
-use ftdp_risc0_core::{EpochSignalRecord, UnionEpochJournal, UnionEpochWitness};
+use ftdp_risc0_core::{ConsentedZeroPiiRecord, UnionEpochJournal, UnionEpochWitness};
 use ftdp_risc0_methods::{FTDP_UNION_GUEST_ELF, FTDP_UNION_GUEST_ID};
 use risc0_zkvm::{default_prover, ExecutorEnv, ProverOpts};
 use serde::{Deserialize, Serialize};
@@ -47,13 +47,14 @@ fn image_id_to_hex(words: [u32; 8]) -> String {
     format!("0x{}", hex::encode(bytes))
 }
 
-fn hex_to_bytes32(hex_str: &str) -> [u8; 32] {
-    let clean = hex_str.trim().trim_start_matches("0x");
-    let decoded = hex::decode(clean).unwrap_or_default();
-    let mut out = [0u8; 32];
-    let len = decoded.len().min(32);
-    out[..len].copy_from_slice(&decoded[..len]);
-    out
+fn normalize_hex32(hex_str: &str) -> String {
+    let clean = hex_str.trim().trim_start_matches("0x").to_lowercase();
+    if clean.len() == 64 && clean.chars().all(|c| c.is_ascii_hexdigit()) {
+        format!("0x{}", clean)
+    } else {
+        let digest = Sha256::digest(hex_str.as_bytes());
+        format!("0x{}", hex::encode(digest))
+    }
 }
 
 fn prove_witness(witness: &UnionEpochWitness, use_groth16: bool) -> ExportedRisc0Receipt {
@@ -144,17 +145,23 @@ fn run_railway_daemon() {
                             eprintln!("SKIP {} — non-zero pii_fields detected!", u.union_id);
                             continue;
                         }
+                        let consent_root = normalize_hex32(&u.consent_root);
+                        let schema_hash = normalize_hex32(&u.schema_hash);
+                        let uid_hash = normalize_hex32(&format!("union-epoch:{}:{}", u.union_id, epoch_counter));
                         let witness = UnionEpochWitness {
                             union_id: u.union_id.clone(),
                             epoch_id: epoch_counter,
-                            consent_root: hex_to_bytes32(&u.consent_root),
-                            schema_hash: hex_to_bytes32(&u.schema_hash),
-                            records: vec![EpochSignalRecord {
+                            consent_root,
+                            schema_hash,
+                            records: vec![ConsentedZeroPiiRecord {
+                                record_id: format!("epoch-{}-{}", u.union_id, epoch_counter),
+                                uid_hash,
                                 contributor_id: format!("union-epoch:{}", u.union_id),
-                                topic_bucket: "aggregated-zero-pii-cohort".to_string(),
-                                weight: u.signal_count.max(1),
+                                topic: "aggregated-zero-pii-cohort".to_string(),
+                                flags: "11".to_string(),
                                 consent_granted: true,
                                 pii_fields: 0,
+                                weight: u.signal_count.max(1),
                             }],
                         };
 

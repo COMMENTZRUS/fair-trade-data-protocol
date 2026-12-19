@@ -35,7 +35,9 @@
 ## Receipts, KYA Trust Scores, Steward Agents & A2A Deal Room
 - Public Consent Receipt Verifier (FTDP_CONSENT_V1): GET /v1/receipts/:id
 - Know Your Agent (KYA) 0-100 Score: GET /v1/kya/:actorId
-- A2A Request-for-Data (RFD) Deal Room: POST /v1/a2a/rfds -> POST /quotes -> POST /clear
+- A2A Request-for-Data (RFD) Deal Room: POST https://ftdp-node-production.up.railway.app/v1/a2a/rfds -> POST https://ftdp-node-production.up.railway.app/v1/a2a/rfds/:id/quotes -> POST https://ftdp-node-production.up.railway.app/v1/a2a/rfds/:id/clear
+- Data Union Context Pack & Chat: GET https://ftdp-node-production.up.railway.app/v1/unions/:id/context-pack, POST https://ftdp-node-production.up.railway.app/v1/unions/:id/chat
+- Zero-PII ZK Proofs & Light Node Witness: GET https://ftdp-node-production.up.railway.app/v1/zk/config, GET https://ftdp-node-production.up.railway.app/v1/passport/witness-bundle
 - Steward Agents, Ceilings, Ledger & Kill Switch: /v1/agents/stewards/:unionId, /v1/agents/ceilings, /v1/agents/ledger, /v1/agents/kill-switch
 
 ## Mainnet Programs

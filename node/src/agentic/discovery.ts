@@ -166,7 +166,7 @@ ${unionLines}
 ## Cryptographic Consent Receipts, KYA & A2A Deal Room
 - Receipt Verifier: GET ${cleanApi}/v1/receipts/:id (FTDP_CONSENT_V1)
 - Know Your Agent (KYA) Trust Score (0-100): GET ${cleanApi}/v1/kya/:actorId
-- A2A Request-for-Data (RFD) Deal Room: POST ${cleanApi}/v1/a2a/rfds -> POST /quotes -> POST /clear
+- A2A Request-for-Data (RFD) Deal Room: POST ${cleanApi}/v1/a2a/rfds -> POST ${cleanApi}/v1/a2a/rfds/:id/quotes -> POST ${cleanApi}/v1/a2a/rfds/:id/clear
 - Steward Agents, Ceilings, Live Ledger & Emergency Kill Switch:
   - GET/PUT ${cleanApi}/v1/agents/stewards/:unionId
   - POST ${cleanApi}/v1/agents/stewards/:unionId/run

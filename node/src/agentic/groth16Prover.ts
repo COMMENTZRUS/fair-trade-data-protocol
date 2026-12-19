@@ -90,7 +90,7 @@ function mulG2(s: bigint): InstanceType<typeof G2> {
  *
  * Constraints (vanishing polynomial t(x) = (x - 1)(x - 2)):
  *   1 (x = 1): w1 * w2 = w3                   (quadratically binds RISC Zero claim digest)
- *   2 (x = 2): (w0 + w5) * w4 = 0             (mathematically enforces piiFields == 0)
+ *   2 (x = 2): w0 * w4 = 0                    (strictly enforces piiFields == 0 with no witness bypass)
  */
 export interface FtdpGroth16Keypair {
   circuitId: string;
@@ -112,10 +112,17 @@ export interface FtdpGroth16Keypair {
 
 let cachedKeypair: FtdpGroth16Keypair | null = null;
 let cachedSeed = "";
+let warnedDefaultSeed = false;
 
 export function getFtdpGroth16Keypair(seedOverride?: string): FtdpGroth16Keypair {
-  const seed =
-    (seedOverride || process.env.FTDP_ZK_SRS_SEED || "ftdp:bls12-381:groth16:epoch-v1:fairtradedata.org").trim();
+  const envSeed = (process.env.FTDP_ZK_SRS_SEED || process.env.FTDP_GROTH16_SEED || "").trim();
+  if (!seedOverride && !envSeed && process.env.NODE_ENV === "production" && !warnedDefaultSeed) {
+    warnedDefaultSeed = true;
+    console.warn(
+      "[FTDP ZK] WARNING: FTDP_ZK_SRS_SEED / FTDP_GROTH16_SEED not set in production; using deterministic default SRS seed."
+    );
+  }
+  const seed = (seedOverride || envSeed || "ftdp:bls12-381:groth16:epoch-v2:fairtradedata.org").trim();
   if (cachedKeypair && cachedSeed === seed) {
     return cachedKeypair;
   }
@@ -132,8 +139,10 @@ export function getFtdpGroth16Keypair(seedOverride?: string): FtdpGroth16Keypair
   const L2 = subR(tau, 1n);
   const tTau = mulR(subR(tau, 1n), subR(tau, 2n));
 
-  // Wire evaluations [w0..w5] at tau
-  const u = [L2, L1, 0n, 0n, 0n, L2];
+  // Wire evaluations [w0..w5] at tau:
+  // Constraint 1 (x=1): w1 * w2 = w3
+  // Constraint 2 (x=2): 1 * w4 = 0  (w0 * w4 = 0 — immune to w5 = -1 bypass!)
+  const u = [L2, L1, 0n, 0n, 0n, 0n];
   const v = [0n, 0n, L1, 0n, L2, 0n];
   const w = [0n, 0n, 0n, L1, 0n, 0n];
 
@@ -218,8 +227,8 @@ export function proveFtdpEpochGroth16(params: {
   const wires = [1n, c0, c1, claimProd, piiScalar, salt];
 
   // Exact QAP quotient scalar h0 for A(x)B(x) - C(x) = h0 * (x - 1)(x - 2)
-  // Leading coeff of A(x) is (1 + salt - c0); leading coeff of B(x) is (piiScalar - c1)
-  const h0 = mulR(subR(addR(1n, salt), c0), subR(piiScalar, c1));
+  // Leading coeff of A(x) is (1 - c0); leading coeff of B(x) is (piiScalar - c1)
+  const h0 = mulR(subR(1n, c0), subR(piiScalar, c1));
 
   // Zero-knowledge blinding scalars
   const rBlind = randomScalar();

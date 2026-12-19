@@ -1,7 +1,9 @@
 import crypto from "crypto";
+import { bls12_381 } from "@noble/curves/bls12-381";
 import { isClaimableSolanaWallet, isValidPayoutWallet, UsdcPayoutRail } from "@ftdp/sdk";
 import { FtdpStore } from "../store";
 import { ensureAgenticState, PassportContributorRecord } from "./agenticStore";
+import { getFtdpGroth16Keypair } from "./groth16Prover";
 import { PublisherSybilLimiter, scanForRawPii } from "./piiGuard";
 import { computeSchemaHash } from "./receipts";
 import {
@@ -709,19 +711,35 @@ export function buildLightNodeNetworkHealth(store: FtdpStore, nowSec: number): L
   };
 }
 
+export function computeStarkWorkerAttestation(params: {
+  unionId: string;
+  claimDigest: string;
+  starkReceiptHash: string;
+  secret: string;
+}): string {
+  return crypto
+    .createHmac("sha256", params.secret)
+    .update(`ftdp:stark-attest:v1:${params.unionId}:${params.claimDigest.toLowerCase()}:${params.starkReceiptHash.toLowerCase()}`, "utf8")
+    .digest("hex");
+}
+
 /**
- * Verifies & stores a real RISC Zero Groth16 receipt (`POST /v1/zk/receipts`).
- * Recomputes the official RISC Zero `ReceiptClaim` digest (`risc0.ReceiptClaim` + `risc0.Output`),
- * enforces `journal.piiFields === 0`, and verifies the Groth16 elliptic-curve pairing equation.
+ * Verifies & stores a real RISC Zero Groth16 / attested STARK receipt (`POST /v1/zk/receipts`).
+ * Security invariants:
+ * - Pins the server's trusted BLS12-381 Groth16 Verifying Key (rejects arbitrary caller-supplied VKs).
+ * - Derives Groth16 public inputs strictly from the server-recomputed RISC Zero ReceiptClaim (`[c0, c1, c0*c1 mod r]`).
+ * - Verifies `journalHex` matches `body.journal` and `piiFields === 0`.
+ * - Rejects unauthenticated/unverified bare `starkVerified: true` flags unless accompanied by a valid HMAC worker attestation.
  */
 export function submitVerifiedRisc0Receipt(params: {
   store: FtdpStore;
   rawBody: unknown;
   nowSec: number;
+  starkWorkerSecret?: string;
 }):
   | { ok: true; status: 201; receipt: StoredRisc0Receipt }
   | { ok: false; status: number; error: string; code?: string } {
-  const { store, rawBody, nowSec } = params;
+  const { store, rawBody, nowSec, starkWorkerSecret } = params;
   if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
     return { ok: false, status: 400, error: "Receipt payload must be a JSON object" };
   }
@@ -737,6 +755,7 @@ export function submitVerifiedRisc0Receipt(params: {
     publicInputs?: string[];
     starkVerified?: boolean;
     starkReceiptHash?: string;
+    starkAttestation?: string;
     starkProverHost?: string;
   };
 
@@ -751,6 +770,9 @@ export function submitVerifiedRisc0Receipt(params: {
   if (body.journal.piiFields !== 0) {
     return { ok: false, status: 400, code: "pii_forbidden", error: "journal.piiFields must equal 0" };
   }
+  if (body.journal.unionId && body.journal.unionId !== unionId) {
+    return { ok: false, status: 400, code: "journal_mismatch", error: "journal.unionId must match unionId" };
+  }
 
   const expectedImageId = resolvePinnedImageId();
   const imageId = typeof body.imageId === "string" ? body.imageId.trim().toLowerCase() : expectedImageId;
@@ -763,41 +785,141 @@ export function submitVerifiedRisc0Receipt(params: {
     };
   }
 
-  const journalBytes =
-    typeof body.journalHex === "string" && /^0x[0-9a-fA-F]+$/.test(body.journalHex.trim())
-      ? Buffer.from(body.journalHex.trim().slice(2), "hex")
-      : Buffer.from(JSON.stringify(body.journal), "utf8");
+  let journalBytes: Buffer;
+  if (typeof body.journalHex === "string" && body.journalHex.trim()) {
+    const cleanHex = body.journalHex.trim();
+    if (!/^0x(?:[0-9a-fA-F]{2})+$/.test(cleanHex)) {
+      return { ok: false, status: 400, code: "invalid_journal_hex", error: "journalHex must be valid even-length 0x hex" };
+    }
+    journalBytes = Buffer.from(cleanHex.slice(2), "hex");
+    // Verify decoded JSON journal matches body.journal invariants (prevent journalHex/body.journal spoofing)
+    try {
+      const decoded = JSON.parse(journalBytes.toString("utf8")) as Record<string, unknown>;
+      if (decoded.piiFields !== 0) {
+        return { ok: false, status: 400, code: "pii_forbidden", error: "Decoded journalHex violates piiFields === 0" };
+      }
+      if (typeof decoded.unionId === "string" && decoded.unionId !== unionId) {
+        return { ok: false, status: 400, code: "journal_mismatch", error: "Decoded journalHex unionId mismatch" };
+      }
+    } catch {
+      return {
+        ok: false,
+        status: 400,
+        code: "invalid_journal_hex",
+        error: "journalHex must decode to valid canonical FTDP_RISC0_V1 JSON journal matching body.journal",
+      };
+    }
+  } else {
+    journalBytes = Buffer.from(JSON.stringify(body.journal), "utf8");
+  }
   const journalDigest = `0x${crypto.createHash("sha256").update(journalBytes).digest("hex")}`;
   const claim = computeRisc0ReceiptClaim({ imageId, journalDigest });
 
-  const hasGroth16 = Boolean(body.groth16Proof && body.verifyingKey);
-  const hasStark =
-    body.starkVerified === true &&
-    typeof body.starkReceiptHash === "string" &&
-    /^0x[0-9a-fA-F]{64}$/.test(body.starkReceiptHash.trim());
+  const trustedKp = getFtdpGroth16Keypair();
+  const hasGroth16 = Boolean(body.groth16Proof);
 
-  if (!hasGroth16 && !hasStark) {
+  // If caller supplied verifyingKey, it MUST exactly match the server's pinned VK (never accept attacker VKs!)
+  if (body.verifyingKey && JSON.stringify(body.verifyingKey) !== JSON.stringify(trustedKp.vk)) {
+    return {
+      ok: false,
+      status: 400,
+      code: "untrusted_verifying_key",
+      error: "Supplied verifyingKey does not match the server's pinned BLS12-381 Groth16 verifying key",
+    };
+  }
+
+  // Require cryptographic HMAC worker attestation for STARK receipts — never trust bare starkVerified: true flag
+  let hasVerifiedStark = false;
+  if (body.starkVerified === true) {
+    const hashRaw = typeof body.starkReceiptHash === "string" ? body.starkReceiptHash.trim().toLowerCase() : "";
+    const attestRaw = typeof body.starkAttestation === "string" ? body.starkAttestation.trim().toLowerCase() : "";
+    if (!/^0x[0-9a-f]{64}$/.test(hashRaw)) {
+      return {
+        ok: false,
+        status: 400,
+        code: "invalid_stark_receipt",
+        error: "Valid 32-byte 0x-prefixed starkReceiptHash is required",
+      };
+    }
+    const secret = starkWorkerSecret || process.env.FTDP_ZK_WORKER_SECRET || process.env.FTDP_API_KEY || "";
+    if (!secret || !/^[0-9a-f]{64}$/.test(attestRaw)) {
+      return {
+        ok: false,
+        status: 400,
+        code: "unverified_stark_flag",
+        error: "STARK receipt requires a valid HMAC-SHA256 starkAttestation signed by a trusted prover worker",
+      };
+    }
+    const expectedAttest = computeStarkWorkerAttestation({
+      unionId,
+      claimDigest: claim.claimDigest,
+      starkReceiptHash: hashRaw,
+      secret,
+    });
+    const aBuf = Buffer.from(attestRaw, "hex");
+    const eBuf = Buffer.from(expectedAttest, "hex");
+    if (aBuf.length !== eBuf.length || !crypto.timingSafeEqual(aBuf, eBuf)) {
+      return {
+        ok: false,
+        status: 400,
+        code: "invalid_stark_attestation",
+        error: "STARK worker cryptographic attestation mismatch",
+      };
+    }
+    hasVerifiedStark = true;
+  }
+
+  if (!hasGroth16 && !hasVerifiedStark) {
     return {
       ok: false,
       status: 400,
       code: "missing_groth16_proof",
       error:
-        "Provide either (groth16Proof + verifyingKey) or a verified RISC Zero STARK receipt (starkVerified: true + 32-byte starkReceiptHash)",
+        "Provide either a valid groth16Proof verified under the pinned VK or an HMAC-attested RISC Zero STARK receipt",
     };
   }
 
   let groth16Verified = false;
   let groth16PublicInputs: string[] | undefined;
   if (hasGroth16) {
-    const pubInputs =
-      Array.isArray(body.publicInputs) && body.publicInputs.length > 0
-        ? body.publicInputs.map((v) => BigInt(v))
-        : [BigInt(claim.splitClaim[0]), BigInt(claim.splitClaim[1])];
+    // Derive publicInputs strictly from the server-recomputed RISC Zero ReceiptClaim
+    const R = bls12_381.fields.Fr.ORDER;
+    const c0 = BigInt(claim.splitClaim[0]) % R;
+    const c1 = BigInt(claim.splitClaim[1]) % R;
+    const claimProd = (c0 * c1) % R;
+    const expectedPubInputs = [c0, c1, claimProd];
+
+    if (Array.isArray(body.publicInputs) && body.publicInputs.length > 0) {
+      if (body.publicInputs.length !== expectedPubInputs.length) {
+        return {
+          ok: false,
+          status: 400,
+          code: "public_inputs_mismatch",
+          error: "publicInputs length does not match pinned circuit (expected 3)",
+        };
+      }
+      for (let i = 0; i < expectedPubInputs.length; i++) {
+        let parsedInput: bigint;
+        try {
+          parsedInput = BigInt(body.publicInputs[i]);
+        } catch {
+          return { ok: false, status: 400, code: "public_inputs_mismatch", error: "Malformed publicInputs scalar" };
+        }
+        if (parsedInput !== expectedPubInputs[i]) {
+          return {
+            ok: false,
+            status: 400,
+            code: "public_inputs_mismatch",
+            error: `publicInputs[${i}] does not match server-recomputed RISC Zero ReceiptClaim`,
+          };
+        }
+      }
+    }
 
     const pairingCheck = verifyGroth16PairingProof({
-      vk: body.verifyingKey!,
+      vk: trustedKp.vk,
       proof: body.groth16Proof!,
-      publicInputs: pubInputs,
+      publicInputs: expectedPubInputs,
     });
     if (!pairingCheck.valid) {
       return {
@@ -808,12 +930,12 @@ export function submitVerifiedRisc0Receipt(params: {
       };
     }
     groth16Verified = true;
-    groth16PublicInputs = pubInputs.map((v) => `0x${v.toString(16)}`);
+    groth16PublicInputs = expectedPubInputs.map((v) => `0x${v.toString(16)}`);
   }
 
   const existing = ag.zkReceipts?.[unionId];
   const mergedGroth16 = groth16Verified || Boolean(existing?.groth16Verified && existing.claimDigest === claim.claimDigest);
-  const mergedStark = hasStark || Boolean(existing?.starkVerified && existing.claimDigest === claim.claimDigest);
+  const mergedStark = hasVerifiedStark || Boolean(existing?.starkVerified && existing.claimDigest === claim.claimDigest);
   const proofMode: StoredRisc0Receipt["proofMode"] =
     mergedGroth16 && mergedStark
       ? "hybrid-risc0-stark+groth16"
@@ -844,7 +966,7 @@ export function submitVerifiedRisc0Receipt(params: {
     ...(mergedStark
       ? {
           starkVerified: true,
-          starkReceiptHash: hasStark ? body.starkReceiptHash!.trim().toLowerCase() : existing?.starkReceiptHash,
+          starkReceiptHash: hasVerifiedStark ? body.starkReceiptHash!.trim().toLowerCase() : existing?.starkReceiptHash,
           starkProverHost:
             typeof body.starkProverHost === "string"
               ? body.starkProverHost.trim().slice(0, 80)

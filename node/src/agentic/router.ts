@@ -475,7 +475,12 @@ export async function tryHandleAgenticRoute(
 
   if (method === "POST" && pathname === "/v1/zk/receipts") {
     if (!requireNodeOperator()) return operatorDenied("Forbidden: operator auth required to publish ZK receipts");
-    const res = submitVerifiedRisc0Receipt({ store, rawBody: parseBody(), nowSec });
+    const res = submitVerifiedRisc0Receipt({
+      store,
+      rawBody: parseBody(),
+      nowSec,
+      starkWorkerSecret: process.env.FTDP_ZK_WORKER_SECRET || signingSecret,
+    });
     if (!res.ok) return jsonReply(res.status, { error: res.error, ...(res.code ? { code: res.code } : {}) });
     return jsonReply(201, { accepted: true, receipt: res.receipt });
   }

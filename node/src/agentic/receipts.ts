@@ -49,8 +49,15 @@ export function computeJournalDigest(fields: {
   return sha256Prefixed(stableJson(fields));
 }
 
+function deriveReceiptSigningKey(signingSecret: string): Buffer {
+  return Buffer.from(
+    crypto.hkdfSync("sha256", Buffer.from(signingSecret, "utf8"), "ftdp-consent-v1-salt", "ftdp:receipt:hmac-v1", 32)
+  );
+}
+
 export function signJournalDigest(journalDigest: string, signingSecret: string): string {
-  return crypto.createHmac("sha256", signingSecret).update(journalDigest, "utf8").digest("hex");
+  const key = deriveReceiptSigningKey(signingSecret);
+  return crypto.createHmac("sha256", key).update(journalDigest, "utf8").digest("hex");
 }
 
 export function issueConsentReceipt(params: {
@@ -112,6 +119,9 @@ export function verifyConsentReceipt(
   });
   if (recomputedDigest !== receipt.journalDigest) {
     return { valid: false, reason: "journalDigest mismatch (receipt tampered)" };
+  }
+  if (typeof receipt.signature !== "string" || !/^[0-9a-f]{64}$/i.test(receipt.signature)) {
+    return { valid: false, reason: "Invalid cryptographic signature format" };
   }
   const expectedSig = signJournalDigest(recomputedDigest, signingSecret);
   const sigBuf = Buffer.from(receipt.signature, "hex");
