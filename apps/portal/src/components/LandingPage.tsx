@@ -547,26 +547,20 @@ export function LandingPage({
                   marginBottom: 18,
                 }}
               >
-                Install the open-source <strong style={{ color: "#ffffff" }}>Living History App</strong> in 1 click
-                with <strong style={{ color: "#fde68a" }}>zero account or wallet setup</strong>. Your non-sensitive
+                Install the open-source <strong style={{ color: "#ffffff" }}>Living History App</strong> with{" "}
+                <strong style={{ color: "#68c7bd" }}>zero account or wallet setup</strong>. Your non-sensitive
                 browsing is organized privately right on your device so you can{" "}
                 <strong style={{ color: "#68c7bd" }}>search or chat with sessions from months ago</strong> — while
-                your optional zero-PII Data Union rollups and Light Node help power an open web where{" "}
-                <strong style={{ color: "#fde68a" }}>
-                  96.5% of Data Union USDC revenue goes directly to verified websites &amp; publishers
-                </strong>{" "}
-                (3.5% Foundation · zero individual consumer payouts).
+                your built-in Light Node quietly verifies that Data Unions remain zero-PII and untampered.
               </p>
 
               <div style={{ display: "grid", gap: 10, marginBottom: 20 }}>
                 <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
-                  <span style={{ color: "#fbbf24", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
+                  <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
                   <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
-                    <strong style={{ color: "#ffffff" }}>Accurate B2B USDC Revenue Split (96.5% / 3.5%):</strong>{" "}
-                    Extension users never need a crypto wallet and receive no individual payouts. Every 10 minutes your
-                    Light Node verifies zero-PII Data Union proofs while{" "}
-                    <strong style={{ color: "#fde68a" }}>96.5% of USDC flows to verified websites</strong> and{" "}
-                    <strong style={{ color: "#68c7bd" }}>3.5% sustains the Fair Trade Data Foundation</strong>.
+                    <strong style={{ color: "#ffffff" }}>Built-In AI Memory Chat &amp; Looking Back:</strong>{" "}
+                    Ask plain-English questions like <em>&quot;What was I researching 6 months ago?&quot;</em>, reopen
+                    an entire session&apos;s tabs in one click, or copy clean Markdown into Claude, ChatGPT, or Cursor.
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
@@ -649,8 +643,8 @@ export function LandingPage({
                 <span style={{ background: "rgba(52,211,153,0.14)", color: "#6ee7b7", border: "1px solid rgba(52,211,153,0.35)", padding: "3px 9px", borderRadius: 999 }}>
                   ✓ Zero Keystrokes · 0 Bytes PII
                 </span>
-                <span style={{ background: "rgba(246,185,76,0.14)", color: "#fde68a", border: "1px solid rgba(246,185,76,0.35)", padding: "3px 9px", borderRadius: 999 }}>
-                  96.5% Websites / 3.5% Foundation
+                <span style={{ background: "rgba(104,199,189,0.14)", color: "#99e6de", border: "1px solid rgba(104,199,189,0.35)", padding: "3px 9px", borderRadius: 999 }}>
+                  ✓ Private Local Memory · Free &amp; Open Source
                 </span>
               </div>
             </div>
