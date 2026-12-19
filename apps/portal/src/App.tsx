@@ -1006,6 +1006,7 @@ export default function App() {
         githubUrl={GITHUB_URL}
         onGoHome={goHome}
         onOpenUseCases={openUseCases}
+        onOpenLivingHistory={openLivingHistory}
         onOpenOnboard={openOnboard}
         onOpenDashboard={() => openDashboard()}
         onOpenLearn={openLearn}
