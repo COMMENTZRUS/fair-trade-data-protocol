@@ -195,12 +195,18 @@ export function buildOpenApiJson(apiBaseUrl: string) {
         AgentKeyBearer: {
           type: "http",
           scheme: "bearer",
-          description: "Scoped FTDP agent key (`ftdp_agt_...`) or operator JWT",
+          description: "Scoped FTDP agent key (`ftdp_agt_...`) or authenticated user Bearer JWT",
         },
         AgentKeyHeader: {
           type: "apiKey",
           in: "header",
           name: "x-ftdp-agent-key",
+        },
+        ApiKeyAuth: {
+          type: "apiKey",
+          in: "header",
+          name: "x-ftdp-api-key",
+          description: "Node operator API key (production operator endpoints fail closed unless authenticated)",
         },
       },
     },
@@ -271,41 +277,158 @@ export function buildOpenApiJson(apiBaseUrl: string) {
           responses: { "200": { description: "KYA reputation profile" } },
         },
       },
+      "/v1/unions/{id}/context-pack": {
+        get: {
+          summary: "Export zero-PII Markdown/JSON Data Union knowledge pack for LLM context windows",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "Zero-PII union context pack" } },
+        },
+      },
+      "/v1/unions/{id}/chat": {
+        post: {
+          summary: "IP-rate-limited direct AI chat grounded in live zero-PII Data Union telemetry",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          responses: {
+            "200": { description: "AI answer grounded in live zero-PII union cohorts" },
+            "429": { description: "IP rate limit exceeded" },
+          },
+        },
+      },
+      "/v1/zk/config": {
+        get: {
+          summary: "Public Hybrid ZK configuration (pinned RISC Zero imageId, Groth16 VK & curve spec)",
+          responses: { "200": { description: "ZK verifier configuration" } },
+        },
+      },
+      "/v1/zk/prove-now": {
+        post: {
+          summary: "Trigger BLS12-381 Groth16 epoch proving across active Data Unions (operator auth required)",
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
+          responses: { "200": { description: "Epoch proofs generated" }, "401": { description: "Unauthorized" } },
+        },
+      },
+      "/v1/zk/receipts": {
+        post: {
+          summary: "Submit verified RISC Zero STARK + Groth16 receipt (pinned server VK + HMAC starkAttestation)",
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
+          responses: {
+            "200": { description: "Verified ZK receipt stored" },
+            "400": { description: "untrusted_verifying_key or unverified_stark_flag" },
+            "401": { description: "Unauthorized" },
+          },
+        },
+      },
+      "/v1/passport/witness-bundle": {
+        get: {
+          summary: "Fetch CDN-cacheable Browser Light Node witness bundle (Consent Roots, receipts & Groth16 proofs)",
+          responses: { "200": { description: "Witness bundle" } },
+        },
+      },
+      "/v1/passport/attest": {
+        post: {
+          summary: "Submit independent Browser Light Node integrity attestation (anti-Sybil cooldown)",
+          responses: { "201": { description: "Attestation recorded" }, "429": { description: "Cooldown active" } },
+        },
+      },
+      "/v1/passport/network": {
+        get: {
+          summary: "Live Browser Light Node network witness count and Data Union verification health",
+          responses: { "200": { description: "Network health" } },
+        },
+      },
+      "/v1/living-history/local-chat": {
+        post: {
+          summary: "Stateless IP-rate-limited AI chat over local Living History browser sessions (Privacy Shield scrubbed)",
+          responses: { "200": { description: "AI response" }, "429": { description: "IP rate limit exceeded" } },
+        },
+      },
       "/v1/agents/keys": {
-        post: { summary: "Mint a revocable scoped agent API key (ftdp_agt_...)", responses: { "201": { description: "Key created (shown once)" } } },
-        get: { summary: "List scoped agent API keys (metadata only, hashes never exposed)", responses: { "200": { description: "OK" } } },
+        post: {
+          summary: "Mint a revocable scoped agent API key (ftdp_agt_..., tenant-scoped for non-operators)",
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }],
+          responses: { "201": { description: "Key created (shown once)" }, "401": { description: "Unauthorized" } },
+        },
+        get: {
+          summary: "List scoped agent API keys (metadata only, hashes never exposed; tenant-scoped)",
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }],
+          responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" } },
+        },
       },
       "/v1/agents/stewards/{unionId}": {
         get: { summary: "Get Data Union Steward Agent config & last epoch report", responses: { "200": { description: "OK" } } },
-        put: { summary: "Configure Steward Agent (quant rules or BYO LLM with AES-256-GCM key & SSRF guard)", responses: { "200": { description: "OK" } } },
+        put: {
+          summary: "Configure Steward Agent (quant rules or BYO LLM with AES-256-GCM key & SSRF guard; operator or write:pricing)",
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
+          responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
+        },
       },
       "/v1/agents/stewards/{unionId}/run": {
-        post: { summary: "Execute Steward Agent pricing, Sybil flagging & epoch payout report", responses: { "200": { description: "OK" } } },
+        post: {
+          summary: "Execute Steward Agent pricing, Sybil flagging & epoch payout report (operator or write:pricing)",
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
+          responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
+        },
       },
       "/v1/agents/ceilings": {
-        get: { summary: "Inspect per-tenant daily spend/query ceilings", responses: { "200": { description: "OK" } } },
-        put: { summary: "Update per-tenant daily spend/query ceilings", responses: { "200": { description: "OK" } } },
+        get: {
+          summary: "Inspect per-tenant daily spend/query ceilings (tenant-scoped)",
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }],
+          responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" } },
+        },
+        put: {
+          summary: "Update per-tenant daily spend/query ceilings (tenant-scoped)",
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }],
+          responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
+        },
       },
       "/v1/agents/ledger": {
-        get: { summary: "Unified Live Licensing & Payout Ledger", responses: { "200": { description: "OK" } } },
+        get: {
+          summary: "Unified Live Licensing & Payout Ledger (operator auth required)",
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
+          responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" } },
+        },
       },
       "/v1/agents/kill-switch": {
         get: { summary: "Get Emergency Kill Switch status", responses: { "200": { description: "OK" } } },
-        post: { summary: "Toggle 1-click Emergency Kill Switch to freeze autonomous pricing & licensing", responses: { "200": { description: "OK" } } },
+        post: {
+          summary: "Toggle 1-click Emergency Kill Switch to freeze autonomous pricing & licensing (operator auth required)",
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
+          responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
+        },
       },
       "/v1/a2a/rfds": {
         get: { summary: "List open & cleared Agent-to-Agent Request-for-Data (RFD) deals", responses: { "200": { description: "OK" } } },
-        post: { summary: "Buyer AI agent posts custom zero-PII Request for Data (RFD)", responses: { "201": { description: "Created" } } },
+        post: {
+          summary: "Authenticated buyer AI agent posts custom zero-PII Request for Data (RFD)",
+          security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
+          responses: { "201": { description: "Created" }, "401": { description: "Unauthorized" } },
+        },
       },
       "/v1/a2a/rfds/{id}/quotes": {
-        post: { summary: "Data Union Steward Agent submits a quote for an RFD", responses: { "201": { description: "Quote submitted" } } },
+        post: {
+          summary: "Data Union Steward Agent submits a quote for an RFD (write:pricing or operator auth)",
+          security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
+          responses: { "201": { description: "Quote submitted" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
+        },
       },
       "/v1/a2a/rfds/{id}/clear": {
-        post: { summary: "Atomically clear an RFD quote into an FTDP Market/AccessPermissions license + split pool", responses: { "200": { description: "RFD cleared" } } },
+        post: {
+          summary: "Atomically clear an RFD quote into an FTDP Market/AccessPermissions license + split pool (RFD buyer or operator)",
+          security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "RFD cleared" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
+        },
       },
       "/v1/webhooks": {
-        get: { summary: "List registered signed HMAC webhook subscribers", responses: { "200": { description: "OK" } } },
-        post: { summary: "Register an SSRF-verified HMAC webhook endpoint", responses: { "201": { description: "Created" } } },
+        get: {
+          summary: "List registered signed HMAC webhook subscribers (operator auth required)",
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
+          responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" } },
+        },
+        post: {
+          summary: "Register an SSRF-verified HMAC webhook endpoint (secrets AES-256-GCM encrypted at rest; operator auth)",
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
+          responses: { "201": { description: "Created" }, "401": { description: "Unauthorized" } },
+        },
       },
     },
   };

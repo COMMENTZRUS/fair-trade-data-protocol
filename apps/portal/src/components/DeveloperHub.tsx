@@ -75,10 +75,10 @@ const DOC_NAV_GROUPS: Array<{
   {
     group: "SDK & APIs",
     items: [
-      { id: "agentic", label: "Agentic Economy (x402 & MCP)", badge: "New", keywords: "x402 402 mcp agent sdk ftdp_agt llms.txt agent.json receipt consent steward kill switch kya rfd a2a webhooks" },
-      { id: "sdk", label: "TypeScript SDK (@ftdp/sdk)", badge: "Dual ESM/CJS", keywords: "solana pda anchor web3 evm client isClaimableSolanaWallet" },
-      { id: "api", label: "REST API Reference", badge: "40+ Routes", keywords: "http endpoints curl health records deployments csv analytics jwt x402 mcp kya rfd webhooks" },
-      { id: "privacy-spec", label: "Privacy Firewall & Consent", keywords: "pii vault aes-256-gcm merkle bitmask gdpr ccpa csv hashed" },
+      { id: "agentic", label: "Agentic Economy (x402 & MCP)", badge: "New", keywords: "x402 402 mcp agent sdk ftdp_agt llms.txt agent.json receipt consent steward kill switch kya rfd a2a webhooks zk groth16 risc0" },
+      { id: "sdk", label: "TypeScript SDK (@ftdp/sdk)", badge: "Dual ESM/CJS", keywords: "solana pda anchor web3 evm client isClaimableSolanaWallet import cli" },
+      { id: "api", label: "REST API Reference", badge: "50+ Routes", keywords: "http endpoints curl health records deployments csv analytics jwt x402 mcp kya rfd webhooks zk light node living history backfill chat" },
+      { id: "privacy-spec", label: "Privacy Firewall & Consent", keywords: "pii vault aes-256-gcm merkle bitmask gdpr ccpa csv hashed autocomplete jwt referrer" },
     ],
   },
   {
@@ -128,13 +128,25 @@ const API_ENDPOINTS = [
   { group: "MCP & Keys", method: "POST", path: "/v1/agents/keys", desc: "Issue revocable scoped agent keys (ftdp_agt_..., SHA-256 hashed at rest); GET to list, DELETE /:id to revoke" },
   { group: "Signals & Receipts", method: "POST", path: "/v1/unions/:id/signals", desc: "1-snippet Panorama zero-PII signal bridge (fail-closed 400 pii_forbidden + per-publisher Sybil rate caps)" },
   { group: "Signals & Receipts", method: "GET", path: "/v1/receipts/:id", desc: "Public cryptographic verifier for FTDP_CONSENT_V1 provenance & zero-PII consent receipts" },
-  { group: "Steward & Safety", method: "PUT", path: "/v1/unions/:id/steward", desc: "Configure autonomous Steward Agent (quant rules or AES-256-GCM BYO LLM); POST /run executes pricing & epoch" },
-  { group: "Steward & Safety", method: "PUT", path: "/v1/agents/ceilings", desc: "Configure per-tenant daily USDC spend & query ceilings (GET to inspect live usage)" },
-  { group: "Steward & Safety", method: "GET", path: "/v1/agents/ledger", desc: "Unified live licensing, Steward epoch, RFD settlement & 96.5/3.5 USDC payout ledger" },
-  { group: "Steward & Safety", method: "POST", path: "/v1/agents/kill-switch", desc: "1-click Emergency Kill Switch immediately freezing autonomous pricing & licensing actions" },
+  { group: "Union Chat & Context", method: "GET", path: "/v1/unions/:id/context-pack", desc: "Export zero-PII Markdown/JSON Data Union knowledge pack ready to paste into Claude, ChatGPT, or Cursor" },
+  { group: "Union Chat & Context", method: "POST", path: "/v1/unions/:id/chat", desc: "IP-rate-limited direct AI chat grounded in live Data Union zero-PII signals, topics, and consent receipts" },
+  { group: "Backfill", method: "POST", path: "/api/v1/deployments/:id/import/historical", desc: "Ingest client-shredded zero-PII historical cohorts (CSV or @ftdp/import CLI; owner auth required)" },
+  { group: "Backfill", method: "POST", path: "/api/v1/deployments/:id/connectors/backfill", desc: "Zero-storage historical backfill via Plausible, GA4 Data API, or Shopify read-only APIs (SSRF-guarded)" },
+  { group: "ZK & Light Node", method: "GET", path: "/v1/zk/config", desc: "Public Hybrid ZK configuration (pinned RISC Zero imageId, Groth16 verifying key, curve & selector)" },
+  { group: "ZK & Light Node", method: "POST", path: "/v1/zk/prove-now", desc: "Trigger immediate BLS12-381 Groth16 epoch proving across active Data Unions (operator auth required)" },
+  { group: "ZK & Light Node", method: "POST", path: "/v1/zk/receipts", desc: "Submit verified RISC Zero STARK + Groth16 receipts (pinned VK + HMAC-SHA256 starkAttestation; operator auth)" },
+  { group: "ZK & Light Node", method: "GET", path: "/v1/passport/witness-bundle", desc: "Fetch CDN-cacheable witness bundle (Consent Roots, FTDP_CONSENT_V1 receipts & Groth16 proofs) for Light Nodes" },
+  { group: "ZK & Light Node", method: "POST", path: "/v1/passport/attest", desc: "Submit independent Browser Light Node integrity attestation (anti-Sybil cooldown enforced)" },
+  { group: "ZK & Light Node", method: "GET", path: "/v1/passport/network", desc: "Live Browser Light Node network witness count, verified proofs, and union freshness health" },
+  { group: "Living History", method: "POST", path: "/v1/living-history/local-chat", desc: "Stateless IP-rate-limited AI chat over user-trimmed local browser sessions (Privacy Shield scrubbed)" },
+  { group: "Living History", method: "POST", path: "/v1/living-history/sessions", desc: "Optional AES-256-GCM cloud session sync (GET to list, DELETE /:id to erase; Sync Key or Bearer JWT)" },
+  { group: "Steward & Safety", method: "PUT", path: "/v1/agents/stewards/:unionId", desc: "Configure autonomous Steward Agent (quant rules or AES-256-GCM BYO LLM); POST /:unionId/run executes epoch (operator or write:pricing)" },
+  { group: "Steward & Safety", method: "PUT", path: "/v1/agents/ceilings", desc: "Configure per-tenant daily USDC spend & query ceilings (GET to inspect live usage; tenant-scoped)" },
+  { group: "Steward & Safety", method: "GET", path: "/v1/agents/ledger", desc: "Unified live licensing, Steward epoch, RFD settlement & 96.5/3.5 USDC payout ledger (operator auth)" },
+  { group: "Steward & Safety", method: "POST", path: "/v1/agents/kill-switch", desc: "1-click Emergency Kill Switch immediately freezing autonomous pricing & licensing actions (operator auth)" },
   { group: "KYA & A2A RFD", method: "GET", path: "/v1/kya/:actorId", desc: "Deterministic 0–100 Know Your Agent (KYA) trust score, tier, discount & rate limit" },
-  { group: "KYA & A2A RFD", method: "POST", path: "/v1/a2a/rfds", desc: "Open an A2A Request-for-Data deal; POST /:id/quotes to bid; POST /:id/clear for atomic SLS v2 license" },
-  { group: "Webhooks", method: "POST", path: "/v1/webhooks", desc: "Register SSRF-guarded signed HMAC-SHA256 webhooks (union.query_settled, union.epoch_distributed, rfd.cleared)" },
+  { group: "KYA & A2A RFD", method: "POST", path: "/v1/a2a/rfds", desc: "Open an authenticated A2A Request-for-Data deal; POST /:id/quotes to bid (write:pricing); POST /:id/clear for atomic SLS v2 license" },
+  { group: "Webhooks", method: "POST", path: "/v1/webhooks", desc: "Register SSRF-guarded HMAC-SHA256 webhooks (secrets AES-256-GCM encrypted at rest; operator auth)" },
 ];
 
 function methodClass(method: string): string {
@@ -713,6 +725,21 @@ window.FTDP?.trackStoryAction("story_upvote", { storyId: "tn-2026-412", section:
                         <td>MIT</td>
                       </tr>
                       <tr>
+                        <td><code>@ftdp/import</code></td>
+                        <td>1-command streaming zero-PII log importer CLI for Nginx, Cloudflare Logpush, and Vercel Log Drains</td>
+                        <td>MIT</td>
+                      </tr>
+                      <tr>
+                        <td><code>Living History App (v3.1.3)</code></td>
+                        <td>Chrome, Brave &amp; Firefox MV3/Gecko extension: local-first session memory, AI chat, Privacy Shield &amp; ZK Light Node</td>
+                        <td>MIT</td>
+                      </tr>
+                      <tr>
+                        <td><code>zk/risc0-union-prover</code></td>
+                        <td>Self-hosted Railway Rust RISC Zero zkVM STARK worker + BLS12-381 Groth16 epoch prover (<code>piiFields == 0</code>)</td>
+                        <td>MIT</td>
+                      </tr>
+                      <tr>
                         <td><code>COMMENTZRUS/ftdp-sol-splitter</code></td>
                         <td>Standalone Solana Rust Anchor programs (<code>admin-union</code> 0.30.1 + <code>spl-union</code> 0.32.1)</td>
                         <td>MIT</td>
@@ -854,10 +881,12 @@ curl -s ${cleanNodeUrl}/v1/receipts/<receiptId>`}
 } from "@ftdp/agent-sdk";
 
 const client = new FtdpAgentClient({
-  baseUrl: "${cleanNodeUrl}",
+  baseUrl: "${cleanNodeUrl}", // HTTPS enforced by default (localhost allowed for dev)
   agentKey: process.env.FTDP_AGENT_KEY, // ftdp_agt_...
+  maxPriceUsdc: 0.25, // Hard spend guard before automatic x402 payment
+  timeoutMs: 15000,
   // Drop-in compatible with @panorama-protocol/x402-client
-  x402Signer: async (req) => ({
+  x402Pay: async (req) => ({
     txSignature: await paySolanaUsdc(req.recipient, req.amountBaseUnits, req.memo),
     nonce: req.nonce,
   }),
@@ -1035,9 +1064,9 @@ const langGraphTools = createLangGraphTools(client);`}
                   <div style={{ padding: 16, borderRadius: 10, background: "#fef2f2", border: "1px solid #fecaca" }}>
                     <strong style={{ color: "#991b1b" }}>Hard-Blocked in Browser (0 Bytes Sent)</strong>
                     <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: "0.86rem", lineHeight: 1.6 }}>
-                      <li><code>input[type=&quot;password&quot;]</code>, <code>input[type=&quot;file&quot;]</code>, hidden CSRF tokens</li>
-                      <li>Regex-matched credit card numbers, CVVs, SSNs, emails, and phones (even inside search queries &amp; button labels)</li>
-                      <li>Auth cookies (<code>session_id</code>, <code>jwt</code>, <code>token</code>, <code>auth</code>, <code>csrf</code>) &amp; outbound URL query strings</li>
+                      <li><code>input[type=&quot;password&quot;]</code>, <code>input[type=&quot;file&quot;]</code>, hidden CSRF tokens, and sensitive <code>autocomplete</code> attributes (<code>cc-*</code>, <code>one-time-code</code>, <code>current-password</code>, <code>email</code>, <code>tel</code>)</li>
+                      <li>Value-level blocking for credit cards, CVVs, SSNs, JWTs, IPv4/IPv6 addresses, emails, and phones (including inside <code>role=&quot;search&quot;</code> inputs &amp; button labels)</li>
+                      <li>Auth cookies (<code>session_id</code>, <code>jwt</code>, <code>token</code>, <code>auth</code>, <code>csrf</code>), <code>document.referrer</code> query/hash parameters, outbound URL fragments, and <code>mailto:</code> / <code>tel:</code> / <code>javascript:</code> links</li>
                     </ul>
                   </div>
                   <div style={{ padding: 16, borderRadius: 10, background: "#f2fbf5", border: "1px solid #bbf7d0" }}>
@@ -1233,15 +1262,27 @@ export FTDP_SOLANA_CLUSTER="mainnet-beta"
 export FTDP_SOLANA_ADMIN_SPLITTER_PDA="<YOUR_INITIALIZED_ADMIN_SPLITTER_PDA>"
 export FTDP_SOLANA_SPL_SPLITTER_PDA="<YOUR_INITIALIZED_SPL_SPLITTER_PDA>"
 export FTDP_JWT_SECRET="$(openssl rand -hex 32)"
+export FTDP_PII_MASTER_KEY="$(openssl rand -hex 32)"
+
+# Production fail-closed operator auth & deterministic Groth16 SRS pinning
+export FTDP_API_KEY="$(openssl rand -hex 32)"
+export FTDP_OPERATOR_SUBJECTS="did:privy:YOUR_OPERATOR_SUBJECT" # Optional Privy operator allowlist
+export FTDP_ZK_SRS_SEED="$(openssl rand -hex 32)"               # Pins BLS12-381 Groth16 VK across restarts
+export FTDP_TRUST_PROXY="true"                                  # Uses rightmost proxy hop for client IP rate limits
 
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`}
                   onCopy={props.copyText}
                 />
 
                 <div className="v2-callout">
-                  <strong>Fail-Fast Mainnet Guard:</strong> When <code>FTDP_SOLANA_CLUSTER=mainnet-beta</code>,{" "}
-                  <code>@ftdp/node</code> refuses to start if splitter PDAs are missing — preventing
-                  any accidental fallback to bare executable program IDs.
+                  <strong>Fail-Fast Mainnet &amp; Fail-Closed Production Guards:</strong> When{" "}
+                  <code>FTDP_SOLANA_CLUSTER=mainnet-beta</code>, <code>@ftdp/node</code> refuses to
+                  start if splitter PDAs are missing. In production (<code>NODE_ENV=production</code>{" "}
+                  or Railway), operator routes (<code>/v1/agents/kill-switch</code>,{" "}
+                  <code>/v1/webhooks</code>, <code>/v1/zk/prove-now</code>,{" "}
+                  <code>/v1/agents/stewards/*</code>) strictly fail closed (<code>401/403</code>)
+                  unless authenticated via <code>x-ftdp-api-key</code>,{" "}
+                  <code>FTDP_OPERATOR_SUBJECTS</code>, or a <code>manage:union</code> agent key.
                 </div>
               </>
             )}

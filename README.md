@@ -1,44 +1,61 @@
 # Fair Trade Data Protocol (FTDP)
 
-An open-source, consent-first data exchange and **Data Union** protocol uniting:
+An open-source, consent-first **B2B Data Union** & **Agentic Data Economy** protocol uniting:
 
-- **Fair Trade Data Foundation (FTDF) Vision** (`fairtradedata.org`): Community-owned data unions, explicit consent provenance, and automated producer rewards.
-- **Storage Layer Security (SLS)**: Consent-segregated user records (`anon`, `pii`, `flags`, `meta`), Merkle-verified opt-in flags, and on-chain `ClientConfigManager`, `AccessPermissions`, and `Market` contracts.
-- **Constant-Time MultiSplitter Data Unions**: $O(1)$ gas revenue splitting for unlimited shareholders, cascading Tier-1/Tier-2 sub-splitters (`AutoPullSplitter`), gasless EIP-712 beneficiary & batch share updates, and DAO-governed share tokens (`VotesSplitterShare`).
+- **Fair Trade Data Foundation (FTDF) Vision** (`https://fairtradedata.org`): Community-governed zero-PII Data Unions settling 100% in canonical USDC (**96.5% participating websites & publishers / 3.5% Fair Trade Data Foundation**).
+- **Storage Layer Security (SLS v2) & Client-Side Privacy Firewall (`v1.4.0`)**: Consent-segregated user records (`anon`, `pii`, `flags`, `meta`), double-hashed Merkle consent proofs, per-deployment `HKDF-SHA256 + AES-256-GCM` PII vaults, and browser-side PII shredding (`ftdp-snippet.js v1.4.0` + Cookie Bridge).
+- **Agentic Data Economy (`x402`, Remote `/mcp`, KYA, Stewards, A2A RFDs)**: Machine-readable discovery (`/.well-known/agent.json`, `/llms.txt`, `/openapi.json`), HTTP 402 pay-per-query USDC licensing, Streamable-HTTP JSON-RPC 2.0 MCP server with scoped `ftdp_agt_...` keys, signed `FTDP_CONSENT_V1` provenance receipts, deterministic Know Your Agent (KYA) trust scoring, autonomous Steward Agents with 1-click Emergency Kill Switch, and Agent-to-Agent Request-for-Data (RFD) deal rooms.
+- **Hybrid ZK Verification & Living History App (`v3.1.3`)**: Live BLS12-381 Groth16 epoch proving (`piiFields == 0` enforced in R1CS) + optional Railway RISC Zero zkVM STARK worker, independently witnessed by the **Living History App** Chrome/Brave/Firefox browser extension (local-first session memory, built-in AI chat, zero-keystroke Privacy Shield, and Browser Light Verification Node).
+- **Constant-Time MultiSplitter Data Unions (Solana Mainnet-Beta & EVM)**: `O(1)` revenue splitting for unlimited shareholders on Solana (`admin-union` Anchor 0.30.1 & `spl-union` Token-2022 Anchor 0.32.1) and EVM (`MultiSplitter`, `AutoPullSplitter`, gasless EIP-712 updates).
 
-Private applications (such as **Panorama** and **Top News**) and third-party sites/mobile nodes connect to FTDP strictly as registered **Deployments**, keeping app IP proprietary while participating in open, verifiable Data Unions.
+Private applications (such as **Panorama Protocol** and **Top News**) and third-party sites connect to FTDP strictly as registered **Deployments** or via the 1-snippet zero-PII signal bridge, keeping app IP proprietary while participating in open, cryptographically verifiable Data Unions.
 
 ## Monorepo Architecture
 
 ```text
 fair-trade-data-protocol/
-├── .github/workflows/ci.yml   # Full CI pipeline (Contracts, SDK, Node, Cross-Stack E2E, Portal)
-├── docker-compose.yml         # Self-hosted stack: ftdp-node + unified FTDP Portal
-├── LICENSE-NOTICE.md          # Open-source MIT / Apache-2.0 licensing & upstream attribution notice
-├── docs/
-│   └── PRODUCTION-READINESS.md# Security audit checklist, multisig deploy & Panorama onboarding runbook
-├── spec/                      # FTDP v1 Protocol Specification & JSON Record Schema
-├── contracts/                 # Hardened EVM MultiSplitter Data Unions, SLS Access/Market & Factory
-├── contracts-solana/          # Solana Anchor Admin & Token-2022 Transfer-Hook Data Unions
-├── sdk/                       # @ftdp/sdk TypeScript library + embeddable browser snippet
-├── node/                      # @ftdp/node self-hostable reference server (Ingest, Merkle, Access Gate, Metering)
-├── apps/portal/               # Unified fairtradedata.org Landing, SLS Dash, Data Union Claims & Market UI
+├── .github/workflows/ci.yml       # Full CI pipeline (Contracts, SDK, Node, Cross-Stack E2E, Portal)
+├── docker-compose.yml             # Self-hosted stack: ftdp-node + Source defradb.rs + FTDP Portal
+├── LICENSE-NOTICE.md              # Open-source MIT / Apache-2.0 licensing & upstream attribution notice
+├── docs/                          # Production readiness, mainnet launch runbook & security audit briefs
+├── spec/                          # FTDP v1 Protocol Specification, Comment Protocol & Dual-Chain specs
+├── contracts/                     # Hardened EVM MultiSplitter Data Unions, SLS v2 Access/Market & Factory
+├── contracts-solana/              # Solana Anchor Admin & Token-2022 Transfer-Hook Data Unions
+├── sdk/                           # @ftdp/sdk dual ESM/CJS library + embeddable ftdp-snippet.js (v1.4.0)
+├── packages/
+│   ├── agent-sdk/                 # @ftdp/agent-sdk (x402 auto-pay, MCP, Vercel AI / OpenAI / LangGraph adapters)
+│   ├── ftdp-import/               # @ftdp/import streaming zero-PII log importer CLI (Nginx, Cloudflare, Vercel)
+│   └── ftdp-eth-splitter/         # Standalone EVM MultiSplitter & AutoPull Solidity submodule
+├── node/                          # @ftdp/node reference server (Ingest, DefraDB, x402, MCP, ZK Prover, Connectors)
+├── zk/risc0-union-prover/         # Optional Railway Rust RISC Zero zkVM STARK worker + shared epoch circuit
+├── apps/
+│   ├── portal/                    # Unified fairtradedata.org Portal, Dashboard, Docs & Living History showcase
+│   └── passport-extension/        # Living History App v3.1.3 (Chrome/Brave MV3 & Firefox Gecko extension + ZIP builder)
 └── scripts/
-    └── test-cross-stack.js    # Full SDK -> ftdp-node -> Solidity EVM cross-stack integration test
+    └── test-cross-stack.js        # Full SDK -> ftdp-node -> Solidity EVM cross-stack integration test
 ```
 
 ## Verify Everything Locally
 
 ```bash
-# Runs: solc-js + EVM contract tests (6), @ftdp/sdk build+tests (2),
-# @ftdp/node build+tests (1), Cross-Stack SDK->Node->Solidity EVM test (1),
-# and FTDP Portal TypeScript verification
+# Runs Solidity contract tests, @ftdp/sdk build+tests (10), @ftdp/node build+tests (27),
+# Cross-Stack SDK->Node->Solidity EVM test, and FTDP Portal TypeScript verification
 npm run verify:all
+
+# Additional package & extension suites
+node --test apps/passport-extension/test/firewall.test.mjs   # Living History v3.1.3 firewall tests (7)
+npm run build --prefix packages/agent-sdk                   # @ftdp/agent-sdk dual ESM/CJS build
+node --test packages/ftdp-import/test/parser.test.mjs       # @ftdp/import zero-PII parser tests
 ```
 
 ## Run the Self-Hosted Stack (Docker)
 
 ```bash
+export FTDP_JWT_SECRET="$(openssl rand -hex 32)"
+export FTDP_PII_MASTER_KEY="$(openssl rand -hex 32)"
+export FTDP_API_KEY="$(openssl rand -hex 32)"        # Required in production (fail-closed operator auth)
+export FTDP_ZK_SRS_SEED="$(openssl rand -hex 32)"    # Pins BLS12-381 Groth16 verifying key across restarts
+
 docker compose up --build
 # FTDP Node API:  http://localhost:4000/health
 # FTDP Portal UI: http://localhost:3000
