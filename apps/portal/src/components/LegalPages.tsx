@@ -120,7 +120,42 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
               or by opening a privacy request via our open-source repository.
             </p>
 
-            <h3>5. Contact &amp; Governance</h3>
+            <h3>5. Living History App Browser Extension (Chrome, Brave &amp; Firefox)</h3>
+            <p>
+              The optional open-source <strong>Living History App</strong> browser extension uses a
+              local-first, zero-PII design:
+            </p>
+            <ul style={{ paddingLeft: "1.25em" }}>
+              <li>
+                <strong>Local-First Storage:</strong> Clean browsing sessions (page titles,
+                query-stripped URLs, dwell time, and coarse engagement milestones such as scroll
+                depth or video watch progress) are stored locally on your device via{" "}
+                <code>storage.local</code>. You can export or permanently clear all local sessions
+                anytime in Settings.
+              </li>
+              <li>
+                <strong>Automatic Privacy Shield &amp; Zero Keystrokes:</strong> Banking, medical,
+                email, login/SSO/auth pages, checkout/payment pages, password managers, crypto
+                wallets, government domains, Private/Incognito windows, and user-ignored domains are
+                blocked locally. The extension never binds keyboard/input listeners and never reads
+                values typed into forms, passwords, search inputs, or textareas.
+              </li>
+              <li>
+                <strong>Optional Anonymous Topic Rollups (<code>piiFields: 0</code>):</strong> Only
+                if one or more Data Unions are checked in Settings does the extension send 15-minute
+                rolled-up anonymous topic counts with zero raw URLs and zero personal identifiers.
+                Unchecking all Data Unions switches to 100% local-only mode.
+              </li>
+              <li>
+                <strong>Ephemeral AI Chat &amp; Optional Encrypted Sync:</strong> Questions asked in
+                the built-in Ask AI tab send only locally matched session summaries ephemerally to
+                generate a reply and are never stored on servers. Cross-device cloud backup is
+                disabled by default and enabled only if you explicitly paste a personal Sync Key
+                (AES-256-GCM encrypted).
+              </li>
+            </ul>
+
+            <h3>6. Contact &amp; Governance</h3>
             <p style={{ marginBottom: 0 }}>
               Questions or privacy requests regarding <strong>fairtradedata.org</strong> can be
               submitted through the Fair Trade Data Protocol repository at{" "}

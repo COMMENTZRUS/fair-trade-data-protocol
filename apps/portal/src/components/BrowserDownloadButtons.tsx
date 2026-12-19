@@ -68,95 +68,199 @@ function BraveLogo({ size = 22 }: { size?: number }) {
 
 interface BrowserDownloadButtonsProps {
   compact?: boolean;
+  title?: string;
 }
 
 const BROWSER_TARGETS = [
   {
     id: "chrome",
-    name: "Chrome",
-    sub: "Living History MV3 (.zip)",
+    name: "Google Chrome",
+    shortName: "Chrome",
+    sub: "Free Extension · v3.1.2",
     href: "/downloads/living-history-app-chrome-brave.zip",
-    download: "living-history-app-chrome-brave.zip",
-    accentBorder: "rgba(66, 133, 244, 0.5)",
+    download: "living-history-app-v3.1.2-chrome-brave.zip",
+    accentColor: "#2563eb",
+    accentBg: "rgba(37, 99, 235, 0.1)",
     Logo: ChromeLogo,
   },
   {
     id: "firefox",
     name: "Mozilla Firefox",
-    sub: "Living History Gecko (.zip)",
+    shortName: "Firefox",
+    sub: "Free Add-on · v3.1.2",
     href: "/downloads/living-history-app-firefox.zip",
-    download: "living-history-app-firefox.zip",
-    accentBorder: "rgba(255, 113, 57, 0.55)",
+    download: "living-history-app-v3.1.2-firefox.zip",
+    accentColor: "#ea580c",
+    accentBg: "rgba(234, 88, 12, 0.1)",
     Logo: FirefoxLogo,
   },
   {
     id: "brave",
-    name: "Brave",
-    sub: "Living History MV3 (.zip)",
+    name: "Brave Browser",
+    shortName: "Brave",
+    sub: "Free Extension · v3.1.2",
     href: "/downloads/living-history-app-chrome-brave.zip",
-    download: "living-history-app-chrome-brave.zip",
-    accentBorder: "rgba(251, 84, 43, 0.55)",
+    download: "living-history-app-v3.1.2-chrome-brave.zip",
+    accentColor: "#dc2626",
+    accentBg: "rgba(220, 38, 38, 0.1)",
     Logo: BraveLogo,
   },
 ] as const;
 
-export function BrowserDownloadButtons({ compact = false }: BrowserDownloadButtonsProps) {
+export function BrowserDownloadButtons({
+  compact = false,
+  title = "Download Living History App — Free Extension",
+}: BrowserDownloadButtonsProps) {
+  const [hoveredId, setHoveredId] = React.useState<string | null>(null);
+
   return (
     <div
       style={{
-        display: "grid",
-        gridTemplateColumns: compact
-          ? "repeat(auto-fit, minmax(150px, 1fr))"
-          : "repeat(auto-fit, minmax(170px, 1fr))",
-        gap: 10,
+        background: "linear-gradient(155deg, rgba(14, 52, 74, 0.92), rgba(7, 26, 40, 0.96))",
+        border: "1.5px solid rgba(104, 199, 189, 0.48)",
+        borderRadius: 18,
+        padding: compact ? "14px 16px" : "18px 20px",
+        boxShadow: "0 16px 36px rgba(0, 0, 0, 0.34)",
         width: "100%",
       }}
     >
-      {BROWSER_TARGETS.map(({ id, name, sub, href, download, accentBorder, Logo }) => (
-        <a
-          key={id}
-          href={href}
-          download={download}
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          marginBottom: compact ? 11 : 14,
+        }}
+      >
+        <div>
+          <div
+            style={{
+              fontWeight: 800,
+              fontSize: compact ? "0.94rem" : "1.05rem",
+              color: "#ffffff",
+              letterSpacing: "-0.01em",
+            }}
+          >
+            ⬇ {title}
+          </div>
+          <div style={{ fontSize: "0.78rem", color: "#b6d8e8", marginTop: 2 }}>
+            Choose your browser below · Free · Zero account or wallet required
+          </div>
+        </div>
+        <span
           style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-            padding: compact ? "9px 12px" : "11px 14px",
-            borderRadius: 12,
-            background: "rgba(7, 25, 39, 0.85)",
-            border: `1px solid ${accentBorder}`,
-            color: "#ffffff",
-            textDecoration: "none",
-            boxShadow: "0 6px 18px rgba(0, 0, 0, 0.22)",
-            transition: "transform 0.14s ease, border-color 0.14s ease, background 0.14s ease",
+            fontSize: "0.7rem",
+            fontWeight: 800,
+            color: "#061b29",
+            background: "#68c7bd",
+            padding: "4px 10px",
+            borderRadius: 999,
+            textTransform: "uppercase",
+            letterSpacing: "0.05em",
           }}
         >
-          <Logo size={compact ? 22 : 26} />
-          <div style={{ minWidth: 0, textAlign: "left" }}>
-            <div
+          1-Click Install
+        </span>
+      </div>
+
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: compact
+            ? "repeat(auto-fit, minmax(175px, 1fr))"
+            : "repeat(auto-fit, minmax(195px, 1fr))",
+          gap: compact ? 10 : 12,
+          width: "100%",
+        }}
+      >
+        {BROWSER_TARGETS.map(({ id, name, shortName, sub, href, download, accentColor, accentBg, Logo }) => {
+          const isHover = hoveredId === id;
+          return (
+            <a
+              key={id}
+              href={href}
+              download={download}
+              onMouseEnter={() => setHoveredId(id)}
+              onMouseLeave={() => setHoveredId(null)}
               style={{
-                fontWeight: 800,
-                fontSize: compact ? "0.82rem" : "0.88rem",
-                lineHeight: 1.2,
-                color: "#ffffff",
-                whiteSpace: "nowrap",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                padding: compact ? "12px 14px" : "15px 16px",
+                borderRadius: 14,
+                background: isHover ? "#ffffff" : "#f6fafc",
+                border: `2px solid ${isHover ? "#f6b94c" : "rgba(255, 255, 255, 0.9)"}`,
+                color: "#071e2f",
+                textDecoration: "none",
+                boxShadow: isHover
+                  ? "0 12px 26px rgba(246, 185, 76, 0.28)"
+                  : "0 8px 20px rgba(0, 0, 0, 0.24)",
+                transform: isHover ? "translateY(-2px)" : "translateY(0)",
+                transition: "transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease, background 0.15s ease",
               }}
             >
-              ⬇ {name}
-            </div>
-            <div
-              style={{
-                fontSize: "0.69rem",
-                color: "#9ec0d4",
-                marginTop: 2,
-                whiteSpace: "nowrap",
-              }}
-            >
-              {sub}
-            </div>
-          </div>
-        </a>
-      ))}
+              <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+                <span
+                  style={{
+                    width: compact ? 40 : 44,
+                    height: compact ? 40 : 44,
+                    borderRadius: 12,
+                    background: accentBg,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                  }}
+                >
+                  <Logo size={compact ? 28 : 32} />
+                </span>
+                <div style={{ minWidth: 0, textAlign: "left" }}>
+                  <div
+                    style={{
+                      fontWeight: 900,
+                      fontSize: compact ? "0.94rem" : "1.02rem",
+                      lineHeight: 1.15,
+                      color: "#071e2f",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {compact ? shortName : name}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: "0.75rem",
+                      fontWeight: 600,
+                      color: "#3d5a6e",
+                      marginTop: 3,
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {sub}
+                  </div>
+                </div>
+              </div>
+              <span
+                style={{
+                  fontSize: "0.75rem",
+                  fontWeight: 900,
+                  color: "#071e2f",
+                  background: isHover ? "#f6b94c" : "#fde68a",
+                  border: `1px solid ${isHover ? "#e59a24" : "rgba(229, 154, 36, 0.4)"}`,
+                  padding: "5px 10px",
+                  borderRadius: 999,
+                  flexShrink: 0,
+                  boxShadow: `0 0 0 1px ${accentColor}14`,
+                }}
+              >
+                Get ↓
+              </span>
+            </a>
+          );
+        })}
+      </div>
     </div>
   );
 }

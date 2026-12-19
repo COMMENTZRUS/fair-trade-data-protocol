@@ -458,14 +458,10 @@ export function LivingHistoryPage({
                 </div>
               </div>
 
-              <div style={{ marginBottom: 14 }}>
-                <BrowserDownloadButtons />
-              </div>
-
               <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
                 {!isSignedIn && (
                   <button type="button" className="v2-btn v2-btn-primary" onClick={onSignIn}>
-                    Sign In to Open Your Vault →
+                    Sign In for Optional Cloud Backup →
                   </button>
                 )}
                 <a
@@ -537,6 +533,11 @@ export function LivingHistoryPage({
                 </div>
               </div>
             </div>
+          </div>
+
+          {/* Full-Width High-Contrast Download Call to Action */}
+          <div style={{ marginTop: 28 }}>
+            <BrowserDownloadButtons title="Download Living History App — Choose Your Browser" />
           </div>
         </div>
       </section>
