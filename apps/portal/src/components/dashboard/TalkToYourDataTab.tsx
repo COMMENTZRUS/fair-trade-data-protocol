@@ -84,20 +84,12 @@ const DEFAULT_OWNER_PROMPTS = [
 
 function RenderOwnerMarkdown({ text }: { text: string }) {
   const lines = text.split("\n");
-  function renderInline(line: string): React.ReactNode[] {
-    const tokens = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
-    return tokens.map((tok, i) => {
-      if (tok.startsWith("**") && tok.endsWith("**") && tok.length > 4) {
-        return (
-          <strong key={i} style={{ color: "#ffffff", fontWeight: 700 }}>
-            {tok.slice(2, -2)}
-          </strong>
-        );
-      }
-      if (tok.startsWith("`") && tok.endsWith("`") && tok.length > 2) {
+  function renderCodeOnly(segment: string, keyPrefix: string): React.ReactNode[] {
+    return segment.split(/(`[^`]+`)/g).map((part, j) => {
+      if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
         return (
           <code
-            key={i}
+            key={`${keyPrefix}-${j}`}
             style={{
               fontFamily: "var(--v2-mono)",
               fontSize: "0.82em",
@@ -108,11 +100,25 @@ function RenderOwnerMarkdown({ text }: { text: string }) {
               wordBreak: "break-word",
             }}
           >
-            {tok.slice(1, -1)}
+            {part.slice(1, -1)}
           </code>
         );
       }
-      return <React.Fragment key={i}>{tok}</React.Fragment>;
+      return <React.Fragment key={`${keyPrefix}-${j}`}>{part}</React.Fragment>;
+    });
+  }
+
+  function renderInline(line: string): React.ReactNode[] {
+    const tokens = line.split(/(\*\*[^*]+\*\*)/g);
+    return tokens.map((tok, i) => {
+      if (tok.startsWith("**") && tok.endsWith("**") && tok.length > 4) {
+        return (
+          <strong key={i} style={{ color: "#ffffff", fontWeight: 700 }}>
+            {renderCodeOnly(tok.slice(2, -2), `b-${i}`)}
+          </strong>
+        );
+      }
+      return <React.Fragment key={i}>{renderCodeOnly(tok, `t-${i}`)}</React.Fragment>;
     });
   }
   return (

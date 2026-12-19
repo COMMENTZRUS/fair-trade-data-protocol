@@ -72,7 +72,8 @@ export interface UnionContextPack {
 }
 
 export interface ResolvedChatLlmConfig {
-  provider: "custom" | "gemini" | "openai" | "groq" | "openrouter";
+  provider: "custom" | "gemini" | "vertex-gemini" | "openai" | "groq" | "openrouter";
+  wireFormat: "openai" | "vertex_gemini";
   endpointUrl: string;
   apiKey: string;
   model: string;
@@ -149,19 +150,37 @@ export function resolveHostedChatLlmConfig(
     const endpointUrl = clean.endsWith("/chat/completions") ? clean : `${clean}/chat/completions`;
     return {
       provider: "custom",
+      wireFormat: "openai",
       endpointUrl,
       apiKey: explicitKey,
       model: explicitModel || "gpt-4o-mini",
     };
   }
 
-  const geminiKey = (env.GEMINI_API_KEY || env.GOOGLE_API_KEY || "").trim();
-  if (geminiKey) {
+  const vertexOrGeminiKey = (
+    env.VERTEX_API_KEY ||
+    env.GEMINI_API_KEY ||
+    env.GOOGLE_API_KEY ||
+    ""
+  ).trim();
+  if (vertexOrGeminiKey) {
+    const model = explicitModel || "gemini-2.5-flash";
+    // Google Vertex AI Express Mode API keys start with "AQ." and target aiplatform.googleapis.com
+    if (vertexOrGeminiKey.startsWith("AQ.") || Boolean(env.VERTEX_API_KEY?.trim())) {
+      return {
+        provider: "vertex-gemini",
+        wireFormat: "vertex_gemini",
+        endpointUrl: `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(model)}:generateContent`,
+        apiKey: vertexOrGeminiKey,
+        model,
+      };
+    }
     return {
       provider: "gemini",
+      wireFormat: "openai",
       endpointUrl: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-      apiKey: geminiKey,
-      model: explicitModel || "gemini-2.5-flash",
+      apiKey: vertexOrGeminiKey,
+      model,
     };
   }
 
@@ -169,6 +188,7 @@ export function resolveHostedChatLlmConfig(
   if (openaiKey) {
     return {
       provider: "openai",
+      wireFormat: "openai",
       endpointUrl: "https://api.openai.com/v1/chat/completions",
       apiKey: openaiKey,
       model: explicitModel || "gpt-4o-mini",
@@ -179,6 +199,7 @@ export function resolveHostedChatLlmConfig(
   if (groqKey) {
     return {
       provider: "groq",
+      wireFormat: "openai",
       endpointUrl: "https://api.groq.com/openai/v1/chat/completions",
       apiKey: groqKey,
       model: explicitModel || "llama-3.3-70b-versatile",
@@ -189,6 +210,7 @@ export function resolveHostedChatLlmConfig(
   if (openRouterKey) {
     return {
       provider: "openrouter",
+      wireFormat: "openai",
       endpointUrl: "https://openrouter.ai/api/v1/chat/completions",
       apiKey: openRouterKey,
       model: explicitModel || "google/gemini-2.5-flash",
@@ -200,6 +222,111 @@ export function resolveHostedChatLlmConfig(
   }
 
   return null;
+}
+
+/**
+ * Shared SSRF-guarded hosted LLM caller supporting both OpenAI-compatible APIs
+ * (Gemini AI Studio, OpenAI, Groq, OpenRouter, custom) and Google Vertex AI Express Mode (`AQ.` keys).
+ */
+export async function callHostedChatLlm(params: {
+  config: ResolvedChatLlmConfig;
+  systemPrompt: string;
+  history: UnionChatTurn[];
+  userMessage: string;
+  temperature?: number;
+  maxTokens?: number;
+  outboundFetchOpts?: Pick<SafeFetchOptions, "lookupAll" | "fetchImpl" | "timeoutMs">;
+}): Promise<{ ok: true; content: string } | { ok: false; reason: string }> {
+  const {
+    config,
+    systemPrompt,
+    history,
+    userMessage,
+    temperature = 0.3,
+    maxTokens = 560,
+    outboundFetchOpts,
+  } = params;
+
+  try {
+    if (config.wireFormat === "vertex_gemini") {
+      const contents = [
+        ...history.map((t) => ({
+          role: t.role === "assistant" ? "model" : "user",
+          parts: [{ text: t.content }],
+        })),
+        { role: "user", parts: [{ text: userMessage }] },
+      ];
+
+      const res = await safeOutboundFetch(config.endpointUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": config.apiKey,
+          ...(config.extraHeaders || {}),
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents,
+          generationConfig: {
+            temperature,
+            maxOutputTokens: maxTokens,
+          },
+        }),
+        timeoutMs: outboundFetchOpts?.timeoutMs ?? 15000,
+        lookupAll: outboundFetchOpts?.lookupAll,
+        fetchImpl: outboundFetchOpts?.fetchImpl,
+      });
+
+      if (!res.ok) {
+        return { ok: false, reason: `Vertex AI Express returned HTTP ${res.status}` };
+      }
+      const parsed = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const parts = parsed.candidates?.[0]?.content?.parts || [];
+      const content = parts
+        .map((p) => (typeof p.text === "string" ? p.text : ""))
+        .join("")
+        .trim();
+      if (!content) return { ok: false, reason: "Vertex AI Express returned empty content" };
+      return { ok: true, content };
+    }
+
+    const messages = [
+      { role: "system", content: systemPrompt },
+      ...history,
+      { role: "user", content: userMessage },
+    ];
+    const res = await safeOutboundFetch(config.endpointUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${config.apiKey}`,
+        ...(config.extraHeaders || {}),
+      },
+      body: JSON.stringify({
+        model: config.model,
+        messages,
+        temperature,
+        max_tokens: maxTokens,
+      }),
+      timeoutMs: outboundFetchOpts?.timeoutMs ?? 15000,
+      lookupAll: outboundFetchOpts?.lookupAll,
+      fetchImpl: outboundFetchOpts?.fetchImpl,
+    });
+
+    if (!res.ok) {
+      return { ok: false, reason: `Upstream LLM returned HTTP ${res.status}` };
+    }
+    const parsed = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const content = parsed.choices?.[0]?.message?.content?.trim();
+    if (!content) return { ok: false, reason: "Upstream LLM returned empty content" };
+    return { ok: true, content };
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 /**
@@ -587,93 +714,50 @@ export async function handleUnionChat(params: {
 
   const llmConfig = resolveHostedChatLlmConfig(env);
   if (llmConfig) {
-    try {
-      const messages = [
-        { role: "system", content: buildSystemPrompt(pack) },
-        ...sanitizedHistory,
-        { role: "user", content: message },
-      ];
-
-      const res = await safeOutboundFetch(llmConfig.endpointUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${llmConfig.apiKey}`,
-          ...(llmConfig.extraHeaders || {}),
-        },
-        body: JSON.stringify({
+    const llmRes = await callHostedChatLlm({
+      config: llmConfig,
+      systemPrompt: buildSystemPrompt(pack),
+      history: sanitizedHistory,
+      userMessage: message,
+      temperature: 0.3,
+      maxTokens: 560,
+      outboundFetchOpts,
+    });
+    if (llmRes.ok) {
+      return {
+        ok: true,
+        data: {
+          unionId: pack.union.id,
+          unionName: pack.union.name,
+          reply: llmRes.content,
+          mode: "hosted_llm",
+          provider: llmConfig.provider,
           model: llmConfig.model,
-          messages,
-          temperature: 0.3,
-          max_tokens: 520,
-        }),
-        timeoutMs: outboundFetchOpts?.timeoutMs ?? 12000,
-        lookupAll: outboundFetchOpts?.lookupAll,
-        fetchImpl: outboundFetchOpts?.fetchImpl,
-      });
-
-      if (res.ok) {
-        const parsed = (await res.json()) as {
-          choices?: Array<{ message?: { content?: string } }>;
-        };
-        const content = parsed.choices?.[0]?.message?.content?.trim();
-        if (content) {
-          return {
-            ok: true,
-            data: {
-              unionId: pack.union.id,
-              unionName: pack.union.name,
-              reply: content,
-              mode: "hosted_llm",
-              provider: llmConfig.provider,
-              model: llmConfig.model,
-              piiFields: 0,
-              consentRoot: pack.union.consentRoot,
-              schemaHash: pack.union.schemaHash,
-              suggestedPrompts,
-              snapshotSummary,
-            },
-          };
-        }
-      }
-
-      // Fall back gracefully to live grounded responder if upstream returns non-2xx
-      return {
-        ok: true,
-        data: {
-          unionId: pack.union.id,
-          unionName: pack.union.name,
-          reply: buildGroundedFallbackReply(pack, message),
-          mode: "grounded_local",
-          provider: "ftdp-grounded",
-          model: "zero-pii-snapshot-v1",
           piiFields: 0,
           consentRoot: pack.union.consentRoot,
           schemaHash: pack.union.schemaHash,
           suggestedPrompts,
           snapshotSummary,
-          fallbackReason: `Upstream LLM returned HTTP ${res.status}`,
-        },
-      };
-    } catch (err) {
-      return {
-        ok: true,
-        data: {
-          unionId: pack.union.id,
-          unionName: pack.union.name,
-          reply: buildGroundedFallbackReply(pack, message),
-          mode: "grounded_local",
-          provider: "ftdp-grounded",
-          model: "zero-pii-snapshot-v1",
-          piiFields: 0,
-          consentRoot: pack.union.consentRoot,
-          schemaHash: pack.union.schemaHash,
-          suggestedPrompts,
-          snapshotSummary,
-          fallbackReason: err instanceof Error ? err.message : String(err),
         },
       };
     }
+    return {
+      ok: true,
+      data: {
+        unionId: pack.union.id,
+        unionName: pack.union.name,
+        reply: buildGroundedFallbackReply(pack, message),
+        mode: "grounded_local",
+        provider: "ftdp-grounded",
+        model: "zero-pii-snapshot-v1",
+        piiFields: 0,
+        consentRoot: pack.union.consentRoot,
+        schemaHash: pack.union.schemaHash,
+        suggestedPrompts,
+        snapshotSummary,
+        fallbackReason: llmRes.reason,
+      },
+    };
   }
 
   return {

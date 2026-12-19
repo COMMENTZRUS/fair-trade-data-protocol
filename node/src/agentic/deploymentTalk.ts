@@ -2,8 +2,9 @@ import { DeploymentConfig } from "@ftdp/sdk";
 import { FtdpStore } from "../store";
 import { meterUnionContributions } from "../metering";
 import { ensureAgenticState } from "./agenticStore";
-import { safeOutboundFetch, SafeFetchOptions } from "./ssrfGuard";
+import { SafeFetchOptions } from "./ssrfGuard";
 import {
+  callHostedChatLlm,
   estimateTokens,
   resolveHostedChatLlmConfig,
   UnionChatTurn,
@@ -850,89 +851,50 @@ export async function handleDeploymentTalk(params: {
 
   const llmConfig = resolveHostedChatLlmConfig(env);
   if (llmConfig) {
-    try {
-      const res = await safeOutboundFetch(llmConfig.endpointUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${llmConfig.apiKey}`,
-          ...(llmConfig.extraHeaders || {}),
-        },
-        body: JSON.stringify({
+    const llmRes = await callHostedChatLlm({
+      config: llmConfig,
+      systemPrompt: buildOwnerSystemPrompt(pack),
+      history: sanitizedHistory,
+      userMessage: message,
+      temperature: 0.25,
+      maxTokens: 650,
+      outboundFetchOpts,
+    });
+    if (llmRes.ok) {
+      return {
+        ok: true,
+        data: {
+          deploymentId: snap.deploymentId,
+          siteName: snap.siteName,
+          reply: llmRes.content,
+          mode: "hosted_llm",
+          provider: llmConfig.provider,
           model: llmConfig.model,
-          messages: [
-            { role: "system", content: buildOwnerSystemPrompt(pack) },
-            ...sanitizedHistory,
-            { role: "user", content: message },
-          ],
-          temperature: 0.25,
-          max_tokens: 650,
-        }),
-        timeoutMs: outboundFetchOpts?.timeoutMs ?? 12000,
-        lookupAll: outboundFetchOpts?.lookupAll,
-        fetchImpl: outboundFetchOpts?.fetchImpl,
-      });
-
-      if (res.ok) {
-        const parsed = (await res.json()) as {
-          choices?: Array<{ message?: { content?: string } }>;
-        };
-        const content = parsed.choices?.[0]?.message?.content?.trim();
-        if (content) {
-          return {
-            ok: true,
-            data: {
-              deploymentId: snap.deploymentId,
-              siteName: snap.siteName,
-              reply: content,
-              mode: "hosted_llm",
-              provider: llmConfig.provider,
-              model: llmConfig.model,
-              scope: "authenticated-owner-private",
-              piiFields: 0,
-              merkleRoot: snap.merkleRoot,
-              suggestedPrompts,
-              highlights,
-            },
-          };
-        }
-      }
-      return {
-        ok: true,
-        data: {
-          deploymentId: snap.deploymentId,
-          siteName: snap.siteName,
-          reply: buildOwnerGroundedReply(pack, message),
-          mode: "grounded_local",
-          provider: "ftdp-owner-analyst",
-          model: "zero-pii-owner-snapshot-v1",
           scope: "authenticated-owner-private",
           piiFields: 0,
           merkleRoot: snap.merkleRoot,
           suggestedPrompts,
           highlights,
-          fallbackReason: `Upstream LLM returned HTTP ${res.status}`,
-        },
-      };
-    } catch (err) {
-      return {
-        ok: true,
-        data: {
-          deploymentId: snap.deploymentId,
-          siteName: snap.siteName,
-          reply: buildOwnerGroundedReply(pack, message),
-          mode: "grounded_local",
-          provider: "ftdp-owner-analyst",
-          model: "zero-pii-owner-snapshot-v1",
-          scope: "authenticated-owner-private",
-          piiFields: 0,
-          merkleRoot: snap.merkleRoot,
-          suggestedPrompts,
-          highlights,
-          fallbackReason: err instanceof Error ? err.message : String(err),
         },
       };
     }
+    return {
+      ok: true,
+      data: {
+        deploymentId: snap.deploymentId,
+        siteName: snap.siteName,
+        reply: buildOwnerGroundedReply(pack, message),
+        mode: "grounded_local",
+        provider: "ftdp-owner-analyst",
+        model: "zero-pii-owner-snapshot-v1",
+        scope: "authenticated-owner-private",
+        piiFields: 0,
+        merkleRoot: snap.merkleRoot,
+        suggestedPrompts,
+        highlights,
+        fallbackReason: llmRes.reason,
+      },
+    };
   }
 
   return {

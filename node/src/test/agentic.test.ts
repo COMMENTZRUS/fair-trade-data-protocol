@@ -905,4 +905,51 @@ test("Agentic: Authenticated 'Talk to Your Data' enforces owner auth/IDOR, strip
   assert.ok(capturedPrompt.includes("usdc treasury yields"));
   assert.ok(capturedPrompt.includes("Top News Finance"));
   assert.ok(!capturedPrompt.includes("SUPER_SECRET_RAW_EMAIL"), "PII vault MUST never enter LLM system prompt");
+
+  // 5. Vertex AI Express Mode (AQ. key) automatically targets aiplatform.googleapis.com with x-goog-api-key header
+  let vertexUrl = "";
+  let vertexHeaderKey = "";
+  const vertexSrv = createFtdpServer({
+    store,
+    apiKey: "admin-key-123",
+    jwtSecret: "test-vertex-secret",
+    publicApiBaseUrl: "https://api.fairtradedata.org",
+    chatEnv: { GEMINI_API_KEY: "AQ.mock-vertex-express-key" },
+    outboundFetchOpts: {
+      lookupAll: async () => [{ address: "142.250.80.10", family: 4 }],
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        vertexUrl = url;
+        const hdrs = (init?.headers || {}) as Record<string, string>;
+        vertexHeaderKey = hdrs["x-goog-api-key"] || "";
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [{ text: "Organic Vertex Gemini 2.5 Flash reply grounded in zero-PII trends!" }],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }) as unknown as typeof fetch,
+    },
+  });
+  const vRes = await vertexSrv.handleRequest(
+    "POST",
+    "/v1/unions/du_topnews_crypto_pulse/chat",
+    { host: "api.fairtradedata.org", "content-type": "application/json" },
+    JSON.stringify({ message: "Explain the live trends organically" }),
+    "127.0.0.1"
+  );
+  assert.equal(vRes.status, 200);
+  const vJson = JSON.parse(vRes.body) as { mode: string; provider: string; model: string; reply: string };
+  assert.equal(vJson.mode, "hosted_llm");
+  assert.equal(vJson.provider, "vertex-gemini");
+  assert.equal(vJson.model, "gemini-2.5-flash");
+  assert.ok(vertexUrl.startsWith("https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent"));
+  assert.ok(!vertexUrl.includes("AQ.mock"), "API key MUST be sent in x-goog-api-key header, never URL");
+  assert.equal(vertexHeaderKey, "AQ.mock-vertex-express-key");
+  assert.ok(vJson.reply.includes("Organic Vertex Gemini 2.5 Flash"));
 });
