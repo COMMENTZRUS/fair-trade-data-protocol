@@ -66,6 +66,15 @@ const FALLBACK_UNIONS: X402UnionItem[] = [
     splitBps: { publishers: 9650, protocol: 350 },
   },
   {
+    id: "du_ai_training_verified",
+    name: "Verified AI Training & RAG Data Union",
+    category: "ai-training-rag",
+    description: "Ethically consented, zero-PII human attention, topic taxonomy, and search intent corpora for LLM training, RLHF, and real-time RAG.",
+    pricePerQueryUsdc: 0.05,
+    contributorCount: 1,
+    splitBps: { publishers: 9650, protocol: 350 },
+  },
+  {
     id: "du_topnews_crypto_pulse",
     name: "Top News Crypto & Macro Pulse",
     category: "news-curation",

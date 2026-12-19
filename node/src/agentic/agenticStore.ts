@@ -336,6 +336,29 @@ const DEFAULT_UNION_PROFILES: UnionCatalogProfile[] = [
     },
     stats: { queriesCount: 0, totalUsdc: 0, publisherShareUsdc: 0, protocolFeeUsdc: 0, signalCount: 0, lastSignalAt: 0 },
   },
+  {
+    id: "du_ai_training_verified",
+    name: "Verified AI Training & RAG Data Union",
+    category: "ai-training-rag",
+    description:
+      "Ethically consented, zero-PII human reading-depth, topic taxonomy, search intent, and curated open-web signals licensed for LLM training, RLHF quality weighting, and real-time RAG grounding — backed by FTDP_CONSENT_V1 cryptographic receipts.",
+    pricePerQueryUsdc: 0.05,
+    minPriceUsdc: 0.01,
+    maxPriceUsdc: 2.5,
+    splitBps: { publishers: 9650, protocol: 350 },
+    zeroPiiGuaranteed: true,
+    schema: {
+      topic: "string (verified editorial / open-web taxonomy slug)",
+      contentType: "string (article | documentation | discussion)",
+      avgActiveReadSeconds: "number (verified human dwell time)",
+      completedReadRatePct: "number (human attention quality weight)",
+      searchIntentTerms: "array<string> (PII-redacted query cohorts)",
+      engagementBuckets: "map<string, integer>",
+      consentReceipt: "FTDP_CONSENT_V1 cryptographic provenance proof",
+      piiFields: "0 (enforced fail-closed)",
+    },
+    stats: { queriesCount: 0, totalUsdc: 0, publisherShareUsdc: 0, protocolFeeUsdc: 0, signalCount: 0, lastSignalAt: 0 },
+  },
 ];
 
 export function createEmptyAgenticState(): AgenticState {

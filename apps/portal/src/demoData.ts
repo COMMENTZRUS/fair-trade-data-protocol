@@ -60,6 +60,21 @@ export const DEMO_UNIONS: DataUnion[] = [
     deploymentIds: [DEMO_DEPLOYMENTS[0].id, DEMO_DEPLOYMENTS[1].id],
   },
   {
+    id: "du_ai_training_verified",
+    name: "Verified AI Training & RAG Data Union (Solana Mainnet-Beta — USDC MultiSplitter)",
+    chainMode: "solana",
+    solana: {
+      cluster: "mainnet-beta",
+      programId: SOLANA_MAINNET_PROGRAMS.adminUnion.programId,
+      splitterPda: "",
+      variant: "admin",
+      payoutMint: SOLANA_MAINNET_USDC_MINT,
+      payoutSymbol: "USDC",
+    },
+    kind: "ADMIN_CONTROLLED",
+    deploymentIds: [DEMO_DEPLOYMENTS[0].id],
+  },
+  {
     id: "ftdp-spl-transfer-hook-union-mainnet",
     name: "FTDP Transfer-Hook USDC Data Union (Solana Mainnet-Beta — MultiSplitter)",
     chainMode: "solana",

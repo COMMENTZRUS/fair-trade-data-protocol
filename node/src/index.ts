@@ -109,6 +109,30 @@ function ensureCanonicalSolanaUnions(store: FtdpStore) {
     }
   }
 
+  const existingAiTraining = store.state.unions["du_ai_training_verified"];
+  if (!existingAiTraining) {
+    store.state.unions["du_ai_training_verified"] = {
+      id: "du_ai_training_verified",
+      name: "Verified AI Training & RAG Data Union (Solana Mainnet-Beta — USDC MultiSplitter)",
+      chainMode: "solana",
+      solana: {
+        cluster,
+        programId: adminPid,
+        splitterPda: adminSplitterPda,
+        variant: "admin",
+        payoutMint: usdcMint,
+        payoutSymbol: "USDC",
+      },
+      kind: "ADMIN_CONTROLLED",
+      deploymentIds: [],
+      createdAt: Math.floor(Date.now() / 1000),
+    };
+    changed = true;
+  } else if (existingAiTraining.solana && process.env.FTDP_SOLANA_ADMIN_SPLITTER_PDA && existingAiTraining.solana.splitterPda !== adminSplitterPda) {
+    existingAiTraining.solana.splitterPda = adminSplitterPda;
+    changed = true;
+  }
+
   if (changed) {
     store.persist();
   }

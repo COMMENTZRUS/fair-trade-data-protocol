@@ -235,12 +235,12 @@ const USE_CASES: UseCaseProfile[] = [
     ],
     samplePayload: {
       protocol: "x402",
-      endpoint: "GET /v1/x402/unions/du_topnews_crypto_pulse/query",
+      endpoint: "GET /v1/x402/unions/du_ai_training_verified/query",
       paymentRequirements: {
         scheme: "exact-solana-spl",
         network: "solana:mainnet-beta",
-        amountUsdc: 0.01,
-        memo: "ftdp:x402:du_8f2a...",
+        amountUsdc: 0.05,
+        memo: "ftdp:x402:du_ai_8f2a...",
         revenueSplit: { publishersPct: 96.5, protocolPct: 3.5 },
       },
       receipt: {

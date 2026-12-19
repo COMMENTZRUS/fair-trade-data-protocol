@@ -96,6 +96,7 @@ test("1. Agent Discovery (/.well-known/agent.json, /llms.txt, /openapi.json) + s
   const llmsText = await llmsRes.text();
   assert.match(llmsText, /Fair Trade Data Protocol/);
   assert.match(llmsText, /du_topnews_crypto_pulse/);
+  assert.match(llmsText, /du_ai_training_verified/);
   assert.match(llmsText, /FTDP_CONSENT_V1/);
 
   const oaRes = await callApi("/openapi.json");
