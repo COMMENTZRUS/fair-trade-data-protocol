@@ -1,0 +1,95 @@
+/**
+ * Packages Fair Trade Data Passport into store-ready ZIP archives:
+ *   1. fair-trade-data-passport-chrome-brave.zip  (Chrome Web Store & Brave — strict Chromium MV3)
+ *   2. fair-trade-data-passport-firefox.zip       (Mozilla Add-ons / AMO — strict Gecko MV3)
+ *   3. fair-trade-data-passport-extension.zip     (Universal fallback copy)
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const extRoot = path.resolve(__dirname, "..");
+const outDir = path.resolve(extRoot, "..", "portal", "public", "downloads");
+const baseManifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8"));
+
+fs.mkdirSync(outDir, { recursive: true });
+
+// 1. Strict Chromium MV3 manifest (Chrome Web Store & Brave reject `background.scripts` + warn on `gecko`)
+const chromiumManifest = {
+  manifest_version: 3,
+  name: baseManifest.name,
+  short_name: baseManifest.short_name,
+  version: baseManifest.version,
+  description: baseManifest.description,
+  permissions: baseManifest.permissions,
+  host_permissions: baseManifest.host_permissions,
+  background: {
+    service_worker: "src/background.js",
+    type: "module",
+  },
+  action: baseManifest.action,
+  icons: baseManifest.icons,
+};
+
+// 2. Strict Firefox AMO MV3 manifest (uses `background.scripts` + `browser_specific_settings.gecko`)
+const firefoxManifest = {
+  manifest_version: 3,
+  name: baseManifest.name,
+  short_name: baseManifest.short_name,
+  version: baseManifest.version,
+  description: baseManifest.description,
+  permissions: baseManifest.permissions,
+  host_permissions: baseManifest.host_permissions,
+  background: {
+    scripts: ["src/background.js"],
+    type: "module",
+  },
+  action: baseManifest.action,
+  icons: baseManifest.icons,
+  browser_specific_settings: baseManifest.browser_specific_settings,
+};
+
+function buildZip(zipFileName, manifestObj) {
+  const stageDir = path.join(extRoot, ".tmp-stage-" + zipFileName.replace(/[^a-z0-9]/gi, ""));
+  fs.rmSync(stageDir, { recursive: true, force: true });
+  fs.mkdirSync(stageDir, { recursive: true });
+
+  const copyEntries = ["popup.html", "popup.css", "popup.js", "README.md", "src", "icons"];
+  for (const entry of copyEntries) {
+    const src = path.join(extRoot, entry);
+    const dst = path.join(stageDir, entry);
+    fs.cpSync(src, dst, { recursive: true });
+  }
+  fs.writeFileSync(path.join(stageDir, "manifest.json"), JSON.stringify(manifestObj, null, 2) + "\n", "utf8");
+
+  const zipPath = path.join(outDir, zipFileName);
+  fs.rmSync(zipPath, { force: true });
+
+  if (process.platform === "win32") {
+    const psScript = `
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$src = '${stageDir.replace(/'/g, "''")}'
+$dst = '${zipPath.replace(/'/g, "''")}'
+$zip = [System.IO.Compression.ZipFile]::Open($dst, [System.IO.Compression.ZipArchiveMode]::Create)
+Get-ChildItem -Path $src -Recurse -File | ForEach-Object {
+  $rel = $_.FullName.Substring($src.Length + 1).Replace('\\', '/')
+  [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $_.FullName, $rel, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+}
+$zip.Dispose()
+`;
+    execFileSync("powershell.exe", ["-NoProfile", "-Command", psScript], { stdio: "inherit" });
+  } else {
+    execFileSync("zip", ["-rq", zipPath, "."], { cwd: stageDir, stdio: "inherit" });
+  }
+
+  fs.rmSync(stageDir, { recursive: true, force: true });
+  const stat = fs.statSync(zipPath);
+  console.log(`Built ${zipFileName} (${stat.size} bytes) -> ${zipPath}`);
+}
+
+buildZip("fair-trade-data-passport-chrome-brave.zip", chromiumManifest);
+buildZip("fair-trade-data-passport-firefox.zip", firefoxManifest);
+buildZip("fair-trade-data-passport-extension.zip", chromiumManifest);

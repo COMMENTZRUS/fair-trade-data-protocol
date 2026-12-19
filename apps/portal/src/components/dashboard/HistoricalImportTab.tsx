@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from "react";
 import { FtdpApiClient } from "../../lib/api";
+import { BrowserDownloadButtons } from "../BrowserDownloadButtons";
 
 type SourceFormat = "ga4" | "plausible" | "shopify" | "csv";
 
@@ -975,14 +976,10 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
               and pays contributors a direct share of USDC from the Data Union.
             </p>
           </div>
-          <a
-            href="/downloads/fair-trade-data-passport-extension.zip"
-            download="fair-trade-data-passport-extension.zip"
-            className="ftd-btn ftd-btn-primary"
-            style={{ textDecoration: "none", whiteSpace: "nowrap" }}
-          >
-            ⬇ Download Fair Trade Data Passport (.zip)
-          </a>
+        </div>
+
+        <div style={{ marginBottom: 14 }}>
+          <BrowserDownloadButtons compact />
         </div>
 
         <div

@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { LearnTopic } from "./LearnPages";
 import { DataUnionChatHub } from "./DataUnionChatHub";
 import { TalkToUnionsAnimatedVisual } from "./TalkToUnionsAnimatedVisual";
+import { BrowserDownloadButtons } from "./BrowserDownloadButtons";
 import {
   DEFAULT_NODE_URL,
   GITHUB_URL,
@@ -1296,23 +1297,19 @@ export function LandingPage({
                 </div>
               </div>
 
+              <div style={{ marginBottom: 12 }}>
+                <BrowserDownloadButtons />
+              </div>
+
               <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 16 }}>
-                <a
-                  href="/downloads/fair-trade-data-passport-extension.zip"
-                  download="fair-trade-data-passport-extension.zip"
-                  className="v2-btn v2-btn-gold v2-btn-lg"
-                  style={{ textDecoration: "none" }}
-                >
-                  ⬇ Download Fair Trade Data Passport (.zip)
-                </a>
                 <a
                   href={`${GITHUB_URL}/tree/main/apps/passport-extension`}
                   target="_blank"
                   rel="noreferrer"
-                  className="v2-btn v2-btn-glass v2-btn-lg"
+                  className="v2-btn v2-btn-glass v2-btn-sm"
                   style={{ textDecoration: "none" }}
                 >
-                  Inspect Open-Source Code ↗
+                  Inspect Open-Source Code on GitHub ↗
                 </a>
               </div>
 
@@ -1522,8 +1519,7 @@ export function LandingPage({
                 Connect Website Now →
               </button>
               <a
-                href="/downloads/fair-trade-data-passport-extension.zip"
-                download="fair-trade-data-passport-extension.zip"
+                href="#fair-trade-data-passport"
                 className="v2-btn v2-btn-glass v2-btn-lg"
                 style={{ textDecoration: "none" }}
               >
