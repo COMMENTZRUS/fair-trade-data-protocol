@@ -389,7 +389,7 @@ export function LivingHistoryPage({
             <div>
               <div className="v2-eyebrow dark" style={{ marginBottom: 14 }}>
                 <span className="v2-live-dot" />
-                JOIN THE LIGHT NODE PROGRAM · LIVING HISTORY APP v3.0 · BUILT-IN AI CHAT
+                JOIN THE LIGHT NODE PROGRAM · LIVING HISTORY APP v3.1 · ZERO WALLET SETUP
               </div>
               <h1
                 style={{
@@ -401,16 +401,14 @@ export function LivingHistoryPage({
                 }}
               >
                 Your Private, Searchable{" "}
-                <span style={{ color: "#68c7bd" }}>Living History</span> — Powered by a 1-Click Light Node.
+                <span style={{ color: "#68c7bd" }}>Living History</span> — Built Into Your Browser.
               </h1>
               <p style={{ color: "#cce2ee", fontSize: "1rem", lineHeight: 1.65, marginBottom: 20 }}>
-                Install the <strong>Living History App</strong> in 1 click with{" "}
-                <strong>zero wallet setup</strong>. Your private <strong>AES-256-GCM vault</strong> keeps
-                clean clickable URLs &amp; sessions so you can search or chat with what you were
-                researching <strong>6 months ago</strong> — while Swash-style{" "}
-                <strong>E-Commerce, Search &amp; Video intent detectors</strong> (<code>piiFields: 0</code>)
-                and your <strong>RISC Zero Light Node</strong> power B2B Data Unions where{" "}
-                <strong>100% of USDC goes to verified websites &amp; publishers</strong>.
+                Ever spend an afternoon researching a topic, comparing products, or reading great
+                articles — and completely forget where you saw them a month later?{" "}
+                <strong>Living History App</strong> quietly organizes your non-sensitive tabs right on
+                your own computer so you can <strong>search or chat with your past browsing</strong>{" "}
+                anytime, while helping keep the open web privacy-safe and fair.
               </p>
 
               {/* Live Light Node Network Stats Bar */}
@@ -503,10 +501,10 @@ export function LivingHistoryPage({
                 </span>
                 <div>
                   <div style={{ fontWeight: 700, color: "#ffffff", marginBottom: 2 }}>
-                    Install Living History App (Chrome, Firefox, or Brave)
+                    Install in 1 Click (Chrome, Brave, or Firefox)
                   </div>
                   <div style={{ fontSize: "0.84rem", color: "#b6d4e4", lineHeight: 1.5 }}>
-                    Starts strictly OFF. Built-in <strong>Privacy Shield</strong> automatically ignores banking, medical, email, logins, passwords, and Incognito tabs.
+                    No account or crypto wallet needed. Your built-in <strong>Privacy Shield</strong> automatically skips banking, medical, email, login/checkout pages, keystrokes, typed form inputs, and Private windows.
                   </div>
                 </div>
               </div>
@@ -517,10 +515,10 @@ export function LivingHistoryPage({
                 </span>
                 <div>
                   <div style={{ fontWeight: 700, color: "#ffffff", marginBottom: 2 }}>
-                    Link Your Private Encrypted Sync Key
+                    Search &amp; Chat With Your History Right Inside the Extension
                   </div>
                   <div style={{ fontSize: "0.84rem", color: "#b6d4e4", lineHeight: 1.5 }}>
-                    Sign in below, generate a personal <code>ftdp_lh_...</code> Sync Key, and paste it into the extension. Sessions are encrypted with per-user AES-256-GCM keys — only you can ever search or read them.
+                    Sessions auto-save privately on your own device with reading depth &amp; shopping badges. Ask the built-in AI <em>&quot;What was I researching 6 months ago?&quot;</em> or reopen an entire session in 1 click.
                   </div>
                 </div>
               </div>
@@ -531,14 +529,214 @@ export function LivingHistoryPage({
                 </span>
                 <div>
                   <div style={{ fontWeight: 700, color: "#ffffff", marginBottom: 2 }}>
-                    Chat With Your Past Self &amp; Power Verified Publishers
+                    Pick Data Unions to Support &amp; Verify the Network
                   </div>
                   <div style={{ fontSize: "0.84rem", color: "#b6d4e4", lineHeight: 1.5 }}>
-                    Revisit clean URLs or ask <em>&quot;What products was I comparing 6 months ago?&quot;</em> Meanwhile, zero-PII E-Commerce, Search &amp; Video intent cohorts + your RISC Zero Light Node strengthen B2B Data Unions (100% USDC to verified websites, zero consumer wallet required).
+                    Check which zero-PII Data Unions you want to support in Settings (or uncheck all to stay 100% local-only). Your Light Node quietly verifies privacy proofs while 100% of USDC goes to verified websites.
                   </div>
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ==================== 1B. WHAT THE APP DOES FOR YOU (PLAIN ENGLISH) ==================== */}
+      <section style={{ padding: "52px 0 36px", borderBottom: "1px solid rgba(11, 41, 66, 0.08)" }}>
+        <div className="v2-container">
+          <div style={{ textAlign: "center", maxWidth: 740, margin: "0 auto 32px" }}>
+            <div
+              style={{
+                display: "inline-block",
+                fontSize: "0.74rem",
+                fontWeight: 800,
+                textTransform: "uppercase",
+                letterSpacing: "0.08em",
+                color: "#0f766e",
+                background: "rgba(15, 118, 110, 0.1)",
+                padding: "5px 12px",
+                borderRadius: 999,
+                marginBottom: 10,
+              }}
+            >
+              In Plain English
+            </div>
+            <h2
+              style={{
+                fontSize: "clamp(1.55rem, 2.6vw, 2.15rem)",
+                color: "#0b2538",
+                marginBottom: 10,
+                fontWeight: 800,
+              }}
+            >
+              What Does the Living History App Actually Do for You?
+            </h2>
+            <p style={{ color: "#445c6e", fontSize: "0.98rem", lineHeight: 1.65 }}>
+              Think of it as a <strong>private memory assistant for your browser</strong> that also
+              acts like a neighborhood watch for web privacy — with zero tracking of who you are or
+              anything you type.
+            </p>
+          </div>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))",
+              gap: 18,
+            }}
+          >
+            {[
+              {
+                icon: "📚",
+                title: "Turns Messy Tabs Into a Smart Memory Notebook",
+                body: "Instead of losing links in an endless browser history list, Living History automatically groups what you read, shop, and watch into tidy sessions right on your computer — complete with Looking Back reminders from months ago, 1-click Reopen Tabs, and 1-click Copy for ChatGPT or Claude.",
+              },
+              {
+                icon: "💬",
+                title: "Chat With Your Past Research Anytime",
+                body: 'Open the Ask AI tab right inside the extension and ask questions like "What trail shoes was I comparing last spring?" or "How has my research on solar panels evolved?" You can chat across all your history or zoom in on one specific session.',
+              },
+              {
+                icon: "🛡️",
+                title: "Never Reads Your Typing or Private Sites",
+                body: "Banking, healthcare, email, logins, checkouts, Private windows, keystrokes, and anything you type into forms are automatically skipped. Your personal links stay on your device — only broad anonymous topic counts (like 'clean-energy' or 'running-shoes') ever leave your browser.",
+              },
+              {
+                icon: "🤝",
+                title: "You Choose Which Data Unions to Support",
+                body: "Use simple checkboxes in Settings to pick which verified B2B Data Unions receive your anonymous trend counts — or uncheck all of them to keep Living History 100% local-only. Every 10 minutes, your Light Node also double-checks that Data Unions stay honest and zero-PII.",
+              },
+            ].map((item) => (
+              <div
+                key={item.title}
+                className="v2-card"
+                style={{
+                  background: "#ffffff",
+                  border: "1px solid rgba(11, 41, 66, 0.1)",
+                  borderRadius: 16,
+                  padding: 22,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                }}
+              >
+                <div style={{ fontSize: "1.65rem" }}>{item.icon}</div>
+                <h3 style={{ color: "#0b2538", fontSize: "1.06rem", fontWeight: 800, margin: 0 }}>
+                  {item.title}
+                </h3>
+                <p style={{ color: "#445c6e", fontSize: "0.88rem", lineHeight: 1.6, margin: 0 }}>
+                  {item.body}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ==================== 1C. SEE INSIDE THE EXTENSION (v3.1.0 SCREENSHOTS) ==================== */}
+      <section style={{ padding: "48px 0 42px", background: "#061b29", color: "#ffffff" }}>
+        <div className="v2-container">
+          <div style={{ textAlign: "center", maxWidth: 740, margin: "0 auto 34px" }}>
+            <div className="v2-eyebrow dark" style={{ marginBottom: 10 }}>
+              LIVING HISTORY APP v3.1.0 · REAL EXTENSION SCREENSHOTS
+            </div>
+            <h2
+              style={{
+                fontSize: "clamp(1.55rem, 2.6vw, 2.15rem)",
+                color: "#ffffff",
+                marginBottom: 10,
+                fontWeight: 800,
+              }}
+            >
+              Three Calm, Simple Tabs — Built for Everyday Browsing
+            </h2>
+            <p style={{ color: "#b6d4e4", fontSize: "0.95rem", lineHeight: 1.6 }}>
+              No complicated crypto menus or technical clutter. Everything lives inside three clean
+              tabs right in your browser toolbar (or expand into a full browser tab anytime).
+            </p>
+          </div>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+              gap: 24,
+              alignItems: "start",
+            }}
+          >
+            {[
+              {
+                tab: "Tab 1 · 📚 History",
+                title: "Searchable Sessions, Looking Back & Badges",
+                desc: "Auto-saves clean links locally with reading depth, video watch & shopping intent badges, Looking Back cards from months ago, Reopen Tabs, and 1-click Copy.",
+                img: "/images/living-history-v3-history.png",
+                alt: "Living History App History Tab showing Looking Back memory card, reading depth and cart intent badges, and saved sessions",
+              },
+              {
+                tab: "Tab 2 · 💬 Ask AI",
+                title: "Chat With All History or One Session",
+                desc: "Ask plain-English questions about what you were exploring weeks or months ago — powered by private, ephemeral AI chat with zero login required.",
+                img: "/images/living-history-v3-chat.png",
+                alt: "Living History App Ask AI Tab chatting about a saved browsing session from 6 months ago",
+              },
+              {
+                tab: "Tab 3 · ⚙️ Settings",
+                title: "Data Union Checkboxes & Privacy Shield",
+                desc: "Ignore any extra domains, toggle your Fair Trade Light Node, and check exactly which zero-PII Data Unions you want to join (or stay local-only).",
+                img: "/images/living-history-v3-settings.png",
+                alt: "Living History App Settings Tab showing Data Unions to Join checkbox list, Privacy Shield blocked sites, and Light Node status",
+              },
+            ].map((shot) => (
+              <div
+                key={shot.tab}
+                style={{
+                  background: "rgba(13, 36, 53, 0.85)",
+                  border: "1px solid rgba(104, 199, 189, 0.25)",
+                  borderRadius: 18,
+                  padding: 18,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 12,
+                }}
+              >
+                <div>
+                  <div
+                    style={{
+                      fontSize: "0.72rem",
+                      fontWeight: 800,
+                      color: "#68c7bd",
+                      textTransform: "uppercase",
+                      letterSpacing: "0.06em",
+                      marginBottom: 4,
+                    }}
+                  >
+                    {shot.tab}
+                  </div>
+                  <h3 style={{ color: "#ffffff", fontSize: "1.05rem", fontWeight: 800, margin: "0 0 6px" }}>
+                    {shot.title}
+                  </h3>
+                  <p style={{ color: "#b6d4e4", fontSize: "0.84rem", lineHeight: 1.55, margin: 0 }}>
+                    {shot.desc}
+                  </p>
+                </div>
+                <div
+                  style={{
+                    borderRadius: 14,
+                    overflow: "hidden",
+                    border: "1px solid rgba(104, 199, 189, 0.3)",
+                    boxShadow: "0 16px 36px rgba(0, 0, 0, 0.42)",
+                    background: "#071824",
+                  }}
+                >
+                  <img
+                    src={shot.img}
+                    alt={shot.alt}
+                    loading="lazy"
+                    style={{ width: "100%", height: "auto", display: "block" }}
+                  />
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       </section>
@@ -1166,6 +1364,128 @@ export function LivingHistoryPage({
               </div>
             </div>
           )}
+        </div>
+      </section>
+
+      {/* ==================== 3. iOS & ANDROID APPS COMING SOON ==================== */}
+      <section
+        style={{
+          padding: "46px 0 64px",
+          background: "linear-gradient(155deg, #061b29 0%, #0d3247 100%)",
+          color: "#ffffff",
+          borderTop: "1px solid rgba(104, 199, 189, 0.22)",
+        }}
+      >
+        <div className="v2-container">
+          <div
+            style={{
+              maxWidth: 780,
+              margin: "0 auto",
+              textAlign: "center",
+              background: "rgba(8, 28, 41, 0.78)",
+              border: "1px solid rgba(104, 199, 189, 0.3)",
+              borderRadius: 22,
+              padding: "36px 26px",
+              boxShadow: "0 18px 42px rgba(0, 0, 0, 0.28)",
+            }}
+          >
+            <div className="v2-eyebrow dark" style={{ marginBottom: 12 }}>
+              📱 MOBILE LIGHT NODE &amp; LIVING HISTORY
+            </div>
+            <h2
+              style={{
+                fontSize: "clamp(1.5rem, 2.6vw, 2.1rem)",
+                color: "#ffffff",
+                margin: "0 0 10px",
+                fontWeight: 800,
+              }}
+            >
+              iOS &amp; Android Apps Coming Soon
+            </h2>
+            <p
+              style={{
+                color: "#c0d9e8",
+                fontSize: "0.96rem",
+                lineHeight: 1.65,
+                maxWidth: 590,
+                margin: "0 auto 24px",
+              }}
+            >
+              Take your private Living History, AI memory chat, zero-keystroke Privacy Shield, and
+              Fair Trade Light Node everywhere you browse — native mobile apps for iPhone, iPad,
+              and Android are on the way.
+            </p>
+
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                justifyContent: "center",
+                gap: 14,
+              }}
+            >
+              {/* Apple App Store Coming Soon Badge */}
+              <div
+                aria-label="iOS App Store — Coming Soon"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 12,
+                  padding: "11px 20px",
+                  borderRadius: 14,
+                  background: "#020b12",
+                  border: "1px solid rgba(255, 255, 255, 0.28)",
+                  color: "#ffffff",
+                  minWidth: 205,
+                  textAlign: "left",
+                }}
+              >
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.33c.67-.81 1.12-1.94 1-3.08-.96.04-2.13.64-2.82 1.45-.61.7-1.15 1.85-.99 2.97 1.07.08 2.15-.54 2.81-1.34z" />
+                </svg>
+                <div style={{ lineHeight: 1.15 }}>
+                  <div style={{ fontSize: "0.66rem", textTransform: "uppercase", letterSpacing: "0.06em", color: "#9ec0d4", fontWeight: 700 }}>
+                    Coming Soon on the
+                  </div>
+                  <div style={{ fontSize: "1.08rem", fontWeight: 800, color: "#ffffff" }}>
+                    App Store
+                  </div>
+                </div>
+              </div>
+
+              {/* Google Play Store Coming Soon Badge */}
+              <div
+                aria-label="Google Play Store — Coming Soon"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 12,
+                  padding: "11px 20px",
+                  borderRadius: 14,
+                  background: "#020b12",
+                  border: "1px solid rgba(255, 255, 255, 0.28)",
+                  color: "#ffffff",
+                  minWidth: 205,
+                  textAlign: "left",
+                }}
+              >
+                <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M3.61 1.814L13.793 12 3.61 22.186a1.73 1.73 0 0 1-.61-1.32V3.134c0-.517.226-.985.61-1.32z" />
+                  <path fill="#34A853" d="M17.27 8.523L13.793 12 3.61 1.814c.38-.332.912-.45 1.452-.147l12.208 6.856z" />
+                  <path fill="#FBBC04" d="M20.437 10.303c1.084.609 1.084 2.785 0 3.394l-3.167 1.78L13.793 12l3.477-3.477 3.167 1.78z" />
+                  <path fill="#EA4335" d="M13.793 12l3.477 3.477-12.208 6.856c-.54.303-1.072.185-1.452-.147L13.793 12z" />
+                </svg>
+                <div style={{ lineHeight: 1.15 }}>
+                  <div style={{ fontSize: "0.66rem", textTransform: "uppercase", letterSpacing: "0.06em", color: "#9ec0d4", fontWeight: 700 }}>
+                    Coming Soon on
+                  </div>
+                  <div style={{ fontSize: "1.08rem", fontWeight: 800, color: "#ffffff" }}>
+                    Google Play
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
     </main>
