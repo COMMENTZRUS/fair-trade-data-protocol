@@ -1100,8 +1100,30 @@ export function ingestPassportBatchSignals(params: {
     return { ok: false, status: 400, payload: { error: "pii_forbidden", message: `${piiHit.reason} in ${piiHit.field}` } };
   }
 
-  const ag = ensureAgenticState(store);
   const reqUnionId = typeof obj.unionId === "string" && obj.unionId.trim() ? obj.unionId.trim() : DEFAULT_PASSPORT_UNION_ID;
+
+  // Verify optional client-computed SHA-256 batch commitment (proving integrity of edge rollup)
+  let commitmentVerified = false;
+  if (typeof obj.batchCommitment === "string" && obj.batchCommitment.trim()) {
+    const provided = obj.batchCommitment.trim().toLowerCase();
+    const expected = `0x${crypto
+      .createHash("sha256")
+      .update(JSON.stringify({ nodeId, unionId: reqUnionId, items }), "utf8")
+      .digest("hex")}`;
+    if (provided !== expected) {
+      return {
+        ok: false,
+        status: 400,
+        payload: {
+          error: "commitment_mismatch",
+          message: "Client-side batchCommitment SHA-256 hash does not match rolled-up items",
+        },
+      };
+    }
+    commitmentVerified = true;
+  }
+
+  const ag = ensureAgenticState(store);
   const profile = ag.unionCatalog[reqUnionId] || ag.unionCatalog[DEFAULT_PASSPORT_UNION_ID] || Object.values(ag.unionCatalog)[0];
   if (!profile) {
     return { ok: false, status: 404, payload: { error: "union_not_found", message: "Target Data Union not found" } };
@@ -1186,6 +1208,7 @@ export function ingestPassportBatchSignals(params: {
       unionId: profile.id,
       acceptedBuckets,
       totalSignalsRolledUp: totalWeight,
+      commitmentVerified,
       piiFields: 0,
       consumerShareUnits: 0,
       b2bPoolAllocationPct: 100,

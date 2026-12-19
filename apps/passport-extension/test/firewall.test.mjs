@@ -16,6 +16,8 @@ import {
 } from "../src/lightNode.js";
 import {
   filterLocalSessions,
+  findLookingBackSession,
+  formatSessionMarkdown,
   selectSessionsForChat,
   upsertLocalSessionEntry,
 } from "../src/sessionStore.js";
@@ -278,4 +280,21 @@ test("Local-first sessionStore auto-groups sessions, searches 6 months ago local
   const focused = selectSessionsForChat(sessions, "Summarize this", sessions[1].sessionId, nowSec);
   assert.equal(focused.selected.length, 1);
   assert.equal(focused.selected[0].sessionId, sessions[1].sessionId);
+
+  // Looking Back finds the 6-months-ago session automatically
+  const lb = findLookingBackSession(sessions, nowSec);
+  assert.ok(lb);
+  assert.equal(lb.agoLabel, "6 months ago");
+  assert.equal(lb.session.sessionId, sessions[1].sessionId);
+
+  // Format clean Markdown for 1-click Copy to AI Agent (Claude/ChatGPT/Cursor)
+  const md = formatSessionMarkdown(sessions[1]);
+  assert.ok(md.includes("# Living History Session: Reading: Clean Energy & Solar"));
+  assert.ok(md.includes("https://cleanenergy.example.org/solar/solid-state-batteries"));
+
+  // Idea Evolution query sorts chronologically (oldest -> newest)
+  const evo = selectSessionsForChat(sessions, "How has my research evolved over time?", "", nowSec);
+  assert.equal(evo.scopeLabel, "Idea Evolution (Oldest → Newest)");
+  assert.equal(evo.selected.length, 2);
+  assert.ok(evo.selected[0].startedAt < evo.selected[1].startedAt);
 });

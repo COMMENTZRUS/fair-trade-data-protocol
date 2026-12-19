@@ -20,12 +20,21 @@
     }
   ],
   "rewrites": [
+    { "source": "/api/witness-bundle", "destination": "https://ftdp-node-production.up.railway.app/v1/passport/witness-bundle" },
     { "source": "/sdk/(.*)", "destination": "/sdk/$1" },
     { "source": "/.well-known/(.*)", "destination": "/.well-known/$1" },
     { "source": "/llms.txt", "destination": "/llms.txt" },
     { "source": "/(.*)", "destination": "/index.html" }
   ],
   "headers": [
+    {
+      "source": "/api/witness-bundle",
+      "headers": [
+        { "key": "Access-Control-Allow-Origin", "value": "*" },
+        { "key": "Cache-Control", "value": "public, max-age=30, s-maxage=30, stale-while-revalidate=60" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" }
+      ]
+    },
     {
       "source": "/sdk/(.*)",
       "headers": [

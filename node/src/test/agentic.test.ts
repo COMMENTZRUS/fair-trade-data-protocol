@@ -1918,7 +1918,34 @@ test("Living History App: AES-256-GCM encrypted vault, Sync Key auth, Privacy Sh
   assert.equal(b2bAttest.json().bonusShareUnits, 0, "Pure B2B Light Node routes 100% USDC to verified publishers");
   assert.equal(b2bAttest.json().networkHealth.activeLightNodes, 1);
 
-  // 10. Edge-aggregated batch rollup (POST /v1/passport/batch-signals) rolls up multiple intent buckets in 1 request
+  // 10. Edge-aggregated batch rollup (POST /v1/passport/batch-signals) verifies client SHA-256 batchCommitment
+  const nodeCrypto = await import("crypto");
+  const batchItems = [
+    { topic: "running-shoes", intentChannel: "ecommerce", intentStage: "product-research", count: 3 },
+    { topic: "clean-energy", intentChannel: "search", intentStage: "commercial-comparison", count: 2 },
+  ];
+  const validCommitment = `0x${nodeCrypto
+    .createHash("sha256")
+    .update(JSON.stringify({ nodeId: b2bNodeId, unionId: "ftdp-panorama-behavioral-ad-union", items: batchItems }), "utf8")
+    .digest("hex")}`;
+
+  // Tampered commitment MUST be rejected (400 commitment_mismatch)
+  const badBatchRes = await call(
+    "POST",
+    "/v1/passport/batch-signals",
+    { origin: "chrome-extension://living-history-b2b" },
+    {
+      nodeId: b2bNodeId,
+      unionId: "ftdp-panorama-behavioral-ad-union",
+      batchCommitment: "0x" + "00".repeat(32),
+      consentGranted: true,
+      piiFields: 0,
+      items: batchItems,
+    }
+  );
+  assert.equal(badBatchRes.status, 400);
+  assert.equal(badBatchRes.json().error, "commitment_mismatch");
+
   const batchRes = await call(
     "POST",
     "/v1/passport/batch-signals",
@@ -1926,16 +1953,15 @@ test("Living History App: AES-256-GCM encrypted vault, Sync Key auth, Privacy Sh
     {
       nodeId: b2bNodeId,
       unionId: "ftdp-panorama-behavioral-ad-union",
+      batchCommitment: validCommitment,
       consentGranted: true,
       piiFields: 0,
-      extensionVersion: "3.0.0",
-      items: [
-        { topic: "running-shoes", intentChannel: "ecommerce", intentStage: "product-research", count: 3 },
-        { topic: "clean-energy", intentChannel: "search", intentStage: "commercial-comparison", count: 2 },
-      ],
+      extensionVersion: "3.0.1",
+      items: batchItems,
     }
   );
   assert.equal(batchRes.status, 201);
+  assert.equal(batchRes.json().commitmentVerified, true);
   assert.equal(batchRes.json().acceptedBuckets, 2);
   assert.equal(batchRes.json().totalSignalsRolledUp, 5);
   assert.equal(batchRes.json().consumerShareUnits, 0);

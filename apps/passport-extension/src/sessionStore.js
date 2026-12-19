@@ -183,6 +183,25 @@ export function selectSessionsForChat(sessions, question, focusedSessionId = "",
   }
 
   const qLower = String(question || "").toLowerCase();
+
+  // Idea Evolution queries: sample evenly across the user's chronological timeline (oldest -> newest)
+  const isEvolutionQuery = /(evolv|chang|over time|from .+ to|arc|progress|journey|timeline|compare .* earlier)/.test(
+    qLower
+  );
+  if (isEvolutionQuery && list.length >= 2) {
+    const chronological = [...list].sort((a, b) => a.startedAt - b.startedAt);
+    const maxSample = 8;
+    let sampled = chronological;
+    if (chronological.length > maxSample) {
+      sampled = [];
+      for (let i = 0; i < maxSample; i++) {
+        const idx = Math.round((i * (chronological.length - 1)) / (maxSample - 1));
+        sampled.push(chronological[idx]);
+      }
+    }
+    return { selected: sampled, scopeLabel: "Idea Evolution (Oldest → Newest)" };
+  }
+
   let preset = "all";
   const mMatch = qLower.match(/(\d+)\s*months?\s*ago/);
   if (mMatch) {
@@ -222,4 +241,57 @@ export function selectSessionsForChat(sessions, question, focusedSessionId = "",
 
   scored.sort((a, b) => b.score - a.score || b.s.startedAt - a.s.startedAt);
   return { selected: scored.slice(0, 8).map((x) => x.s), scopeLabel: "" };
+}
+
+/**
+ * Finds a meaningful past memory ("6 months ago", "3 months ago", "1 month ago", or ≥ 7 days ago)
+ * for the gentle "Looking Back" card at the top of the History tab.
+ */
+export function findLookingBackSession(sessions, nowSec = Math.floor(Date.now() / 1000)) {
+  const list = Array.isArray(sessions) ? sessions : [];
+  if (list.length === 0) return null;
+
+  const targets = [
+    { days: 182, tol: 30, label: "6 months ago" },
+    { days: 91, tol: 20, label: "3 months ago" },
+    { days: 30, tol: 12, label: "1 month ago" },
+  ];
+
+  for (const t of targets) {
+    const targetTs = nowSec - t.days * 86400;
+    const match = list.find((s) => Math.abs((s.startedAt || 0) - targetTs) <= t.tol * 86400);
+    if (match) return { session: match, agoLabel: t.label };
+  }
+
+  // Fallback: any session at least 7 days old
+  const older = list.find((s) => nowSec - (s.startedAt || nowSec) >= 7 * 86400);
+  if (older) {
+    const daysOld = Math.max(7, Math.round((nowSec - older.startedAt) / 86400));
+    const agoLabel = daysOld >= 45 ? `${Math.round(daysOld / 30)} months ago` : `${Math.round(daysOld / 7)} weeks ago`;
+    return { session: older, agoLabel };
+  }
+
+  return null;
+}
+
+/**
+ * Formats any single Living History session into clean, paste-ready Markdown for
+ * Claude, ChatGPT, Gemini, Cursor, or Obsidian (1-click "Copy to AI Agent").
+ */
+export function formatSessionMarkdown(session) {
+  if (!session) return "";
+  const dateStr = new Date((session.startedAt || 0) * 1000).toISOString().slice(0, 10);
+  const mins = Math.max(1, Math.round((session.totalDwellSeconds || 60) / 60));
+  const topics = (session.topics || []).map((t) => `#${t}`).join(" ");
+  const lines = [
+    `# Living History Session: ${session.title || "Browsing Session"}`,
+    `- **Date:** ${dateStr} (${mins} min)`,
+    ...(topics ? [`- **Topics:** ${topics}`] : []),
+    "",
+    "## Visited Pages (Clean URLs)",
+    ...(session.entries || []).map(
+      (e) => `- [${e.titleClean || e.host}](${e.cleanUrl || `https://${e.host}${e.pathClean || "/"}`}) (${Math.max(1, Math.round((e.dwellSeconds || 30) / 60))}m)`
+    ),
+  ];
+  return lines.join("\n");
 }

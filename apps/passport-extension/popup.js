@@ -1,4 +1,4 @@
-import { filterLocalSessions } from "./src/sessionStore.js";
+import { filterLocalSessions, findLookingBackSession, formatSessionMarkdown } from "./src/sessionStore.js";
 
 const api = typeof browser !== "undefined" ? browser : chrome;
 
@@ -22,6 +22,7 @@ const panels = {
 // History Tab
 const historySearch = document.getElementById("historySearch");
 const timePills = Array.from(document.querySelectorAll(".time-pill"));
+const lookingBackSlot = document.getElementById("lookingBackSlot");
 const sessionListEl = document.getElementById("sessionList");
 const footerStats = document.getElementById("footerStats");
 
@@ -143,7 +144,51 @@ function renderHeader() {
   footerStats.textContent = `${count} session${count === 1 ? "" : "s"} saved`;
 }
 
+function renderLookingBack() {
+  if (!lookingBackSlot) return;
+  if (historySearch.value.trim() || activePreset !== "all") {
+    lookingBackSlot.hidden = true;
+    lookingBackSlot.innerHTML = "";
+    return;
+  }
+  const found = findLookingBackSession(appState.localSessions);
+  if (!found) {
+    lookingBackSlot.hidden = true;
+    lookingBackSlot.innerHTML = "";
+    return;
+  }
+  const { session, agoLabel } = found;
+  const pageCount = (session.entries || []).length;
+  lookingBackSlot.hidden = false;
+  lookingBackSlot.innerHTML = `
+    <div class="looking-back-card">
+      <div class="looking-back-eyebrow">🕰️ Looking Back · ${escapeHtml(agoLabel)}</div>
+      <div class="looking-back-title">${channelEmoji(session.primaryChannel)} ${escapeHtml(session.title)}</div>
+      <div class="looking-back-sub">${escapeHtml(friendlyDate(session.startedAt))} · ${pageCount} page${pageCount === 1 ? "" : "s"} — pick up where you left off?</div>
+      <div class="session-actions">
+        <button type="button" class="btn-chat-session" id="lbChatBtn">💬 Chat About This</button>
+        <button type="button" class="btn-soft" id="lbReopenBtn">↗ Reopen Tabs</button>
+      </div>
+    </div>
+  `;
+  document.getElementById("lbChatBtn")?.addEventListener("click", () => {
+    focusedSessionId = session.sessionId;
+    chatHistory = [
+      {
+        role: "assistant",
+        content: `Looking back at "${session.title}" (${agoLabel}, ${pageCount} page${pageCount === 1 ? "" : "s"}). Ask me what you were exploring or thinking about then!`,
+      },
+    ];
+    switchTab("chat");
+  });
+  document.getElementById("lbReopenBtn")?.addEventListener("click", async () => {
+    const urls = (session.entries || []).map((e) => e.cleanUrl).filter(Boolean);
+    await api.runtime.sendMessage({ type: "REOPEN_SESSION_TABS", urls });
+  });
+}
+
 function renderSessions() {
+  renderLookingBack();
   const filtered = filterLocalSessions(appState.localSessions, {
     q: historySearch.value,
     preset: activePreset,
@@ -220,6 +265,24 @@ function renderSessions() {
       });
       actions.appendChild(reopenBtn);
     }
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "btn-soft";
+    copyBtn.textContent = "📋 Copy";
+    copyBtn.title = "Copy clean Markdown to paste into Claude, ChatGPT, or Cursor";
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(formatSessionMarkdown(s));
+        copyBtn.textContent = "✓ Copied";
+        setTimeout(() => {
+          copyBtn.textContent = "📋 Copy";
+        }, 1600);
+      } catch {
+        copyBtn.textContent = "Copy";
+      }
+    });
+    actions.appendChild(copyBtn);
 
     const delBtn = document.createElement("button");
     delBtn.type = "button";
@@ -301,7 +364,11 @@ function renderChat() {
 
   const prompts = focused
     ? ["Summarize this session", "What were the main ideas here?", "What should I explore next?"]
-    : ["What was I doing 6 months ago?", "What was I shopping for recently?", "Summarize my recent reading"];
+    : [
+        "What was I doing 6 months ago?",
+        "How has my research evolved over time?",
+        "What was I shopping for recently?",
+      ];
 
   promptChipsEl.innerHTML = "";
   for (const p of prompts) {

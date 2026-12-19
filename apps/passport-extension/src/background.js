@@ -5,8 +5,10 @@ import {
   evaluateUrlFirewall,
   EXTENSION_VERSION,
 } from "./firewall.js";
-import { verifyWitnessBundle } from "./lightNode.js";
+import { sha256HexWebCrypto, verifyWitnessBundle } from "./lightNode.js";
 import { selectSessionsForChat, upsertLocalSessionEntry } from "./sessionStore.js";
+
+const CDN_WITNESS_BUNDLE_URL = "https://fairtradedata.org/api/witness-bundle";
 
 const DEFAULT_SETTINGS = {
   enabled: true, // Auto-saves non-sensitive sessions locally on-device; sensitive domains always blocked
@@ -113,17 +115,22 @@ async function flushEdgeIntentBatch() {
   if (entries.length === 0) return { ok: true, skipped: true };
 
   const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
+  const items = entries.slice(0, 30);
   try {
+    const batchCommitment = await sha256HexWebCrypto(
+      JSON.stringify({ nodeId: settings.nodeId, unionId: settings.unionId, items })
+    );
     const res = await fetch(`${nodeBase}/v1/passport/batch-signals`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         nodeId: settings.nodeId,
         unionId: settings.unionId,
+        batchCommitment,
         consentGranted: true,
         piiFields: 0,
         extensionVersion: EXTENSION_VERSION,
-        items: entries.slice(0, 30),
+        items,
       }),
     });
     if (res.ok) {
@@ -158,7 +165,11 @@ async function runLightNodeWitnessCycle(manual = false) {
   const t0 = Date.now();
 
   try {
-    const bundleRes = await fetch(`${nodeBase}/v1/passport/witness-bundle`);
+    // Prefer edge-cached CDN witness bundle first so 100k Light Nodes offload Railway origin traffic
+    let bundleRes = await fetch(CDN_WITNESS_BUNDLE_URL).catch(() => null);
+    if (!bundleRes || !bundleRes.ok) {
+      bundleRes = await fetch(`${nodeBase}/v1/passport/witness-bundle`);
+    }
     if (!bundleRes.ok) {
       return { ok: false, error: `Could not reach network (HTTP ${bundleRes.status})` };
     }

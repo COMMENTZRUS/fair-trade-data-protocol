@@ -357,7 +357,7 @@ export async function tryHandleAgenticRoute(
 
   if (method === "GET" && pathname === "/v1/passport/witness-bundle") {
     return jsonReply(200, buildLightNodeWitnessBundle(store, nowSec), {
-      "Cache-Control": "public, max-age=30",
+      "Cache-Control": "public, max-age=30, s-maxage=30, stale-while-revalidate=60",
     });
   }
 
