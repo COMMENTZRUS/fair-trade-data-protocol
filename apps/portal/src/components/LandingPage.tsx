@@ -1239,62 +1239,234 @@ export function LandingPage({
         <div className="v2-container">
           <div
             style={{
-              display: "flex",
-              flexWrap: "wrap",
-              alignItems: "flex-end",
-              justifyContent: "space-between",
-              gap: 16,
-              marginBottom: 20,
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 340px), 1fr))",
+              gap: 28,
+              alignItems: "center",
             }}
           >
-            <div style={{ maxWidth: 720 }}>
-              <span className="v2-eyebrow gold">Opt-In Browser Extension · Chrome · Brave · Edge · Firefox</span>
-              <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 8 }}>
-                FTDP Fair Trade Passport — Earn USDC Across the Open Web
+            {/* Left: Plain-English Copy + Install Steps + CTA */}
+            <div>
+              <span className="v2-eyebrow gold" style={{ marginBottom: 10 }}>
+                For Everyday Web Users · Chrome · Brave · Edge · Firefox
+              </span>
+              <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 10 }}>
+                Get Paid for Your Own Browsing — With Zero Personal Data Shared
               </h2>
-              <p style={{ color: "rgba(235, 245, 250, 0.84)", marginBottom: 0, fontSize: "0.95rem", lineHeight: 1.58 }}>
-                Want to contribute broader open-web browsing trends ethically — even on sites that haven&apos;t
-                installed FTDP? Install our open-source Manifest V3 extension: it runs the exact same local PII
-                firewall right inside your browser, stays <strong style={{ color: "#ffffff" }}>OFF until you flip
-                the master switch</strong>, and credits your USDC wallet directly from the Data Union.
+              <p
+                style={{
+                  color: "rgba(235, 245, 250, 0.86)",
+                  fontSize: "0.96rem",
+                  lineHeight: 1.62,
+                  marginBottom: 16,
+                }}
+              >
+                You don&apos;t have to own a website to join a Fair Trade Data Union. Install the
+                free, open-source <strong style={{ color: "#ffffff" }}>FTDP Fair Trade Passport</strong>{" "}
+                browser extension to turn your everyday open-web browsing into anonymous topic trends
+                — and earn a direct share of <strong style={{ color: "#fde68a" }}>real USDC</strong>{" "}
+                from the 96.5% contributor pool.
               </p>
-            </div>
-            <a
-              href="/downloads/ftdp-fair-trade-passport-extension.zip"
-              download="ftdp-fair-trade-passport-extension.zip"
-              className="v2-btn v2-btn-gold v2-btn-lg"
-              style={{ textDecoration: "none" }}
-            >
-              ⬇ Download Extension (.zip)
-            </a>
-          </div>
 
-          <div className="v2-grid-3">
-            <div className="v2-card-dark" style={{ padding: "16px 18px" }}>
-              <div style={{ fontSize: "0.74rem", fontFamily: "var(--v2-mono)", color: "#8ee0d6", textTransform: "uppercase", marginBottom: 6 }}>
-                Auto-Blocked Sensitive Sites
+              <div style={{ display: "grid", gap: 10, marginBottom: 18 }}>
+                <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+                  <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
+                  <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
+                    <strong style={{ color: "#ffffff" }}>Built-In Local Privacy Firewall:</strong>{" "}
+                    Automatically ignores banking, healthcare, email, login pages, .gov sites, crypto
+                    exchanges, private networks, and Incognito windows — plus any custom domain you block.
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+                  <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
+                  <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
+                    <strong style={{ color: "#ffffff" }}>Coarse Topics Only (0 Bytes Raw PII):</strong>{" "}
+                    URLs, query strings, cookies, and page titles are stripped right inside your browser.
+                    Only broad interest buckets like <code>running-shoes</code> or <code>clean-energy</code>{" "}
+                    are ever sent.
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+                  <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
+                  <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
+                    <strong style={{ color: "#ffffff" }}>Starts OFF Until You Opt In:</strong>{" "}
+                    Flip the Master ON/OFF switch or Pause for 1 Hour anytime, inspect your local
+                    firewall log, and link any Solana or Ethereum USDC wallet.
+                  </div>
+                </div>
               </div>
-              <div style={{ fontSize: "0.86rem", color: "#dcebf3", lineHeight: 1.55 }}>
-                Automatically ignores banking, medical, email, login/SSO, .gov, crypto exchanges, private
-                networks, and Incognito tabs — plus your own custom domain blocklist.
+
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 16 }}>
+                <a
+                  href="/downloads/ftdp-fair-trade-passport-extension.zip"
+                  download="ftdp-fair-trade-passport-extension.zip"
+                  className="v2-btn v2-btn-gold v2-btn-lg"
+                  style={{ textDecoration: "none" }}
+                >
+                  ⬇ Download Fair Trade Passport (.zip)
+                </a>
+                <a
+                  href={`${GITHUB_URL}/tree/main/apps/passport-extension`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="v2-btn v2-btn-glass v2-btn-lg"
+                  style={{ textDecoration: "none" }}
+                >
+                  Inspect Open-Source Code ↗
+                </a>
+              </div>
+
+              <div
+                style={{
+                  background: "rgba(6, 22, 34, 0.56)",
+                  border: "1px solid rgba(104, 199, 189, 0.22)",
+                  borderRadius: 12,
+                  padding: "11px 14px",
+                  fontSize: "0.8rem",
+                  color: "#c7e2ef",
+                  lineHeight: 1.55,
+                }}
+              >
+                <strong style={{ color: "#fde68a" }}>60-Second Install:</strong> Unzip the download →
+                open <code>chrome://extensions</code> (or <code>brave://extensions</code> / Firefox{" "}
+                <code>about:debugging</code>) → enable <strong>Developer mode</strong> → click{" "}
+                <strong>Load unpacked</strong> → paste your USDC wallet &amp; flip the switch ON.
               </div>
             </div>
-            <div className="v2-card-dark" style={{ padding: "16px 18px" }}>
-              <div style={{ fontSize: "0.74rem", fontFamily: "var(--v2-mono)", color: "#fde68a", textTransform: "uppercase", marginBottom: 6 }}>
-                Coarse Topic Buckets Only
+
+            {/* Right: Coded Interactive-Style Extension Popup Preview */}
+            <div
+              style={{
+                background: "#081c29",
+                border: "1px solid rgba(104, 199, 189, 0.34)",
+                borderRadius: 18,
+                padding: 18,
+                boxShadow: "0 22px 48px rgba(0, 0, 0, 0.38)",
+                maxWidth: 420,
+                width: "100%",
+                margin: "0 auto",
+              }}
+            >
+              {/* Mock Popup Header */}
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <img
+                    src="/images/hero-logo.png"
+                    alt="FTDP Fair Trade Passport"
+                    style={{ width: 34, height: 34, borderRadius: 9, border: "1px solid rgba(104,199,189,0.3)" }}
+                  />
+                  <div>
+                    <div style={{ fontWeight: 800, color: "#ffffff", fontSize: "0.94rem" }}>Fair Trade Passport</div>
+                    <div style={{ fontSize: "0.72rem", color: "#68c7bd" }}>Zero-PII Browser Firewall · 96.5% USDC</div>
+                  </div>
+                </div>
+                <span
+                  style={{
+                    background: "#059669",
+                    color: "#ffffff",
+                    fontSize: "0.7rem",
+                    fontWeight: 800,
+                    padding: "4px 10px",
+                    borderRadius: 999,
+                    letterSpacing: "0.04em",
+                  }}
+                >
+                  ● ON
+                </span>
               </div>
-              <div style={{ fontSize: "0.86rem", color: "#dcebf3", lineHeight: 1.55 }}>
-                Strips URL query strings, hostnames, and titles locally. Only coarse buckets like{" "}
-                <code>running-shoes</code> or <code>clean-energy</code> ever leave your browser (<code>piiFields: 0</code>).
+
+              {/* Mock Shield Banner */}
+              <div
+                style={{
+                  background: "linear-gradient(155deg, #0d2536, #13384f)",
+                  border: "1px solid rgba(104, 199, 189, 0.25)",
+                  borderRadius: 11,
+                  padding: "10px 12px",
+                  marginBottom: 10,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: "0.8rem", fontWeight: 700, color: "#eef6fb", marginBottom: 3 }}>
+                  <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#34d399", display: "inline-block" }} />
+                  Active · Local Privacy Firewall Running
+                </div>
+                <div style={{ fontSize: "0.74rem", color: "#9ec0d4", lineHeight: 1.45 }}>
+                  Current tab maps to coarse topic <code style={{ color: "#fde68a" }}>&quot;clean-energy&quot;</code> (URL query stripped) · 0 bytes PII.
+                </div>
               </div>
-            </div>
-            <div className="v2-card-dark" style={{ padding: "16px 18px" }}>
-              <div style={{ fontSize: "0.74rem", fontFamily: "var(--v2-mono)", color: "#86efac", textTransform: "uppercase", marginBottom: 6 }}>
-                Master Switch &amp; Direct USDC
+
+              {/* Mock 4 Stat Chips */}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6, marginBottom: 10 }}>
+                <div style={{ background: "#0f293a", borderRadius: 9, padding: "8px 4px", textAlign: "center" }}>
+                  <div style={{ fontSize: "0.62rem", color: "#9ec0d4", textTransform: "uppercase" }}>Blocked</div>
+                  <div style={{ fontSize: "0.92rem", fontWeight: 800, color: "#38bdf8" }}>14</div>
+                </div>
+                <div style={{ background: "#0f293a", borderRadius: 9, padding: "8px 4px", textAlign: "center" }}>
+                  <div style={{ fontSize: "0.62rem", color: "#9ec0d4", textTransform: "uppercase" }}>Topics</div>
+                  <div style={{ fontSize: "0.92rem", fontWeight: 800, color: "#ffffff" }}>28</div>
+                </div>
+                <div style={{ background: "#0f293a", borderRadius: 9, padding: "8px 4px", textAlign: "center" }}>
+                  <div style={{ fontSize: "0.62rem", color: "#9ec0d4", textTransform: "uppercase" }}>Split</div>
+                  <div style={{ fontSize: "0.92rem", fontWeight: 800, color: "#f6b94c" }}>96.5%</div>
+                </div>
+                <div style={{ background: "#0f293a", borderRadius: 9, padding: "8px 4px", textAlign: "center" }}>
+                  <div style={{ fontSize: "0.62rem", color: "#9ec0d4", textTransform: "uppercase" }}>Raw PII</div>
+                  <div style={{ fontSize: "0.92rem", fontWeight: 800, color: "#34d399" }}>0 B</div>
+                </div>
               </div>
-              <div style={{ fontSize: "0.86rem", color: "#dcebf3", lineHeight: 1.55 }}>
-                Toggle ON/OFF or Pause 1h anytime, inspect your local firewall log, and connect any Solana or
-                Ethereum USDC wallet to receive your share of the 96.5% contributor pool.
+
+              {/* Mock Live Firewall Log */}
+              <div style={{ background: "#0f293a", borderRadius: 11, padding: "10px 11px", display: "grid", gap: 6 }}>
+                <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "#dbeeff", marginBottom: 2 }}>
+                  Local Firewall Transparency Log (Example)
+                </div>
+                <div
+                  style={{
+                    background: "#071722",
+                    borderLeft: "3px solid #38bdf8",
+                    borderRadius: 6,
+                    padding: "6px 8px",
+                    fontSize: "0.73rem",
+                    color: "#bae6fd",
+                  }}
+                >
+                  🛡 Blocked (Banking &amp; Brokerage) · 0 bytes read
+                </div>
+                <div
+                  style={{
+                    background: "#071722",
+                    borderLeft: "3px solid #34d399",
+                    borderRadius: 6,
+                    padding: "6px 8px",
+                    fontSize: "0.73rem",
+                    color: "#d1fae5",
+                  }}
+                >
+                  ✓ Sent coarse topic &quot;running-shoes&quot; (30-120s) · piiFields: 0
+                </div>
+                <div
+                  style={{
+                    background: "#071722",
+                    borderLeft: "3px solid #38bdf8",
+                    borderRadius: 6,
+                    padding: "6px 8px",
+                    fontSize: "0.73rem",
+                    color: "#bae6fd",
+                  }}
+                >
+                  🛡 Blocked (Medical &amp; Healthcare) · 0 bytes read
+                </div>
+                <div
+                  style={{
+                    background: "#071722",
+                    borderLeft: "3px solid #34d399",
+                    borderRadius: 6,
+                    padding: "6px 8px",
+                    fontSize: "0.73rem",
+                    color: "#d1fae5",
+                  }}
+                >
+                  ✓ Sent coarse topic &quot;clean-energy&quot; (120s+) · piiFields: 0
+                </div>
               </div>
             </div>
           </div>
@@ -1349,6 +1521,14 @@ export function LandingPage({
               <button type="button" className="v2-btn v2-btn-gold v2-btn-lg" onClick={onOpenOnboard}>
                 Connect Website Now →
               </button>
+              <a
+                href="/downloads/ftdp-fair-trade-passport-extension.zip"
+                download="ftdp-fair-trade-passport-extension.zip"
+                className="v2-btn v2-btn-glass v2-btn-lg"
+                style={{ textDecoration: "none" }}
+              >
+                ⬇ Get User Browser Extension
+              </a>
               <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenDevelopers}>
                 Explore Developer Docs
               </button>
