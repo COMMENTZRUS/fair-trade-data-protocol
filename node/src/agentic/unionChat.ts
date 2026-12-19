@@ -164,13 +164,13 @@ export function resolveHostedChatLlmConfig(
     ""
   ).trim();
   if (vertexOrGeminiKey) {
-    const model = explicitModel || "gemini-2.5-flash";
-    // Google Vertex AI Express Mode API keys start with "AQ." and target aiplatform.googleapis.com
+    const model = explicitModel || "gemini-3.5-flash-lite";
+    // Google AI Studio & Vertex Express AQ. keys both support native generateContent + x-goog-api-key
     if (vertexOrGeminiKey.startsWith("AQ.") || Boolean(env.VERTEX_API_KEY?.trim())) {
       return {
-        provider: "vertex-gemini",
+        provider: "gemini",
         wireFormat: "vertex_gemini",
-        endpointUrl: `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(model)}:generateContent`,
+        endpointUrl: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
         apiKey: vertexOrGeminiKey,
         model,
       };
@@ -265,10 +265,10 @@ export async function callHostedChatLlm(params: {
         },
       });
 
-      // AQ. keys can belong to either Vertex AI Express (aiplatform) or Google AI Studio (generativelanguage)
+      // AQ. keys can belong to either Google AI Studio (generativelanguage) or Vertex AI Express (aiplatform)
       const candidateUrls = [
         config.endpointUrl,
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent`,
+        `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(config.model)}:generateContent`,
       ];
       let lastReason = "Gemini request failed";
 

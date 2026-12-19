@@ -639,7 +639,7 @@ test("Agentic: Data Union Context Pack (zero-PII) + Direct Union Chat (hosted LL
   };
   assert.equal(chat1Json.mode, "hosted_llm");
   assert.equal(chat1Json.provider, "gemini");
-  assert.equal(chat1Json.model, "gemini-2.5-flash");
+  assert.equal(chat1Json.model, "gemini-3.5-flash-lite");
   assert.equal(chat1Json.piiFields, 0);
   assert.ok(capturedLlmUrl.includes("generativelanguage.googleapis.com"));
   assert.ok(capturedSystemPrompt.includes("ai-infrastructure"));
@@ -946,9 +946,9 @@ test("Agentic: Authenticated 'Talk to Your Data' enforces owner auth/IDOR, strip
   assert.equal(vRes.status, 200);
   const vJson = JSON.parse(vRes.body) as { mode: string; provider: string; model: string; reply: string };
   assert.equal(vJson.mode, "hosted_llm");
-  assert.equal(vJson.provider, "vertex-gemini");
-  assert.equal(vJson.model, "gemini-2.5-flash");
-  assert.ok(vertexUrl.startsWith("https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent"));
+  assert.equal(vJson.provider, "gemini");
+  assert.equal(vJson.model, "gemini-3.5-flash-lite");
+  assert.ok(vertexUrl.startsWith("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"));
   assert.ok(!vertexUrl.includes("AQ.mock"), "API key MUST be sent in x-goog-api-key header, never URL");
   assert.equal(vertexHeaderKey, "AQ.mock-vertex-express-key");
   assert.ok(vJson.reply.includes("Organic Vertex Gemini 2.5 Flash"));
