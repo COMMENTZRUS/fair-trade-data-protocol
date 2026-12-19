@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Living History App",
   "short_name": "Living History",
-  "version": "3.1.2",
+  "version": "3.1.3",
   "description": "Private, searchable Living History: auto-save clean sessions, chat with past research, and verify zero-PII Data Unions.",
   "permissions": [
     "storage",

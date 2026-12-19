@@ -7,8 +7,8 @@
  * STRICT GUARANTEES:
  * - Zero keyboard listeners (never binds keydown, keyup, keypress, input, or change).
  * - Zero form reading (never reads <input>, <textarea>, <select>, or [contenteditable] values).
- * - Sends ONLY normalized coarse milestones (read-25..90, high-intent-cart, product-evaluation,
- *   video-25..complete, lead-intent) to background.js — zero DOM text or PII ever leaves the page.
+ * - Cross-browser MV3 Promise-based sendMessage (works cleanly in Chrome, Brave & Firefox).
+ * - SPA route changes immediately pause observation until background Privacy Shield re-approves.
  */
 (() => {
   if (window.__ftdpLivingHistoryObserverLoaded) return;
@@ -27,10 +27,20 @@
     /\b(request a? ?demo|book a? ?demo|schedule a? ?demo|get a? ?quote|request a? ?quote|start free trial|free trial|subscribe|join newsletter|newsletter signup|download whitepaper|get whitepaper|contact sales|talk to sales)\b/i;
 
   const emittedStages = new Set();
+  let pageAllowed = false;
+  let listenersAttached = false;
   let lastUrl = location.href;
   let activeVisibleSec = 0;
   let maxScrollPct = 0;
   let scrollTimer = null;
+
+  function sendRuntimeMessage(payload) {
+    try {
+      return Promise.resolve(api.runtime.sendMessage(payload)).catch(() => null);
+    } catch {
+      return Promise.resolve(null);
+    }
+  }
 
   function resetPageState() {
     emittedStages.clear();
@@ -39,18 +49,14 @@
   }
 
   function emitIntent(intentStage, extra = {}) {
-    if (emittedStages.has(intentStage)) return;
+    if (!pageAllowed || emittedStages.has(intentStage)) return;
     emittedStages.add(intentStage);
-    try {
-      api.runtime.sendMessage({
-        type: "PAGE_INTENT_EVENT",
-        intentStage,
-        scrollDepthPct: extra.scrollDepthPct ?? maxScrollPct,
-        activeReadSeconds: extra.activeReadSeconds ?? activeVisibleSec,
-      });
-    } catch {
-      // ignore if extension context reloaded
-    }
+    void sendRuntimeMessage({
+      type: "PAGE_INTENT_EVENT",
+      intentStage,
+      scrollDepthPct: extra.scrollDepthPct ?? maxScrollPct,
+      activeReadSeconds: extra.activeReadSeconds ?? activeVisibleSec,
+    });
   }
 
   function computeScrollPct() {
@@ -58,13 +64,13 @@
     const body = document.body;
     const scrollHeight = Math.max(doc?.scrollHeight || 0, body?.scrollHeight || 0);
     const viewport = window.innerHeight || doc?.clientHeight || 0;
-    if (scrollHeight <= viewport + 120) return 0; // Short non-scrollable page
+    if (scrollHeight <= viewport + 120) return 0;
     const scrolled = (window.scrollY || window.pageYOffset || 0) + viewport;
     return Math.max(0, Math.min(100, Math.round((scrolled / scrollHeight) * 100)));
   }
 
   function checkScrollMilestones() {
-    if (document.visibilityState !== "visible") return;
+    if (!pageAllowed || document.visibilityState !== "visible") return;
     const pct = computeScrollPct();
     if (pct > maxScrollPct) maxScrollPct = pct;
     if (maxScrollPct >= 90 && activeVisibleSec >= 15) emitIntent("read-90");
@@ -74,7 +80,7 @@
   }
 
   function checkVideoMilestones() {
-    if (document.visibilityState !== "visible") return;
+    if (!pageAllowed || document.visibilityState !== "visible") return;
     const videos = document.querySelectorAll("video");
     for (const v of videos) {
       if (!v || v.paused || !Number.isFinite(v.duration) || v.duration < 15) continue;
@@ -88,7 +94,6 @@
 
   function findStaticClickable(target) {
     if (!target || typeof target.closest !== "function") return null;
-    // Fail closed if click originates inside an editable/input text control
     if (target.isContentEditable) return null;
     const tag = String(target.tagName || "").toLowerCase();
     if (tag === "textarea" || tag === "select" || tag === "option") return null;
@@ -100,12 +105,25 @@
     return target.closest('button, a, [role="button"], input[type="submit"], input[type="button"]');
   }
 
-  function startObserving() {
-    // 1. Passive scroll depth observer (throttled)
+  function recheckCurrentRoute() {
+    pageAllowed = false;
+    resetPageState();
+    void sendRuntimeMessage({ type: "CHECK_PAGE_ALLOWED" }).then((resp) => {
+      pageAllowed = Boolean(resp?.allowed);
+      if (pageAllowed && !listenersAttached) {
+        attachObservers();
+      }
+    });
+  }
+
+  function attachObservers() {
+    if (listenersAttached) return;
+    listenersAttached = true;
+
     window.addEventListener(
       "scroll",
       () => {
-        if (scrollTimer) return;
+        if (!pageAllowed || scrollTimer) return;
         scrollTimer = setTimeout(() => {
           scrollTimer = null;
           checkScrollMilestones();
@@ -114,14 +132,16 @@
       { passive: true }
     );
 
-    // 2. Passive static CTA / shopping click observer (NEVER reads typed input values!)
     document.addEventListener(
       "click",
       (ev) => {
+        if (!pageAllowed) return;
         const el = findStaticClickable(ev.target);
         if (!el) return;
+        // Fail closed if wrapper contains any input/editable child so user-typed content is never read
+        if (el.querySelector?.("input, textarea, select, [contenteditable]")) return;
+
         const tag = String(el.tagName || "").toLowerCase();
-        // For <input type="submit|button"> only read its static button label, NEVER text/email/password inputs
         const rawText =
           tag === "input"
             ? String(el.getAttribute("value") || "")
@@ -142,18 +162,23 @@
       { passive: true, capture: true }
     );
 
-    // 3. Lightweight 3-second active-visibility & HTML5 video progress tick
+    window.addEventListener("popstate", () => {
+      lastUrl = location.href;
+      recheckCurrentRoute();
+    });
+
+    window.addEventListener("hashchange", () => {
+      lastUrl = location.href;
+      recheckCurrentRoute();
+    });
+
     setInterval(() => {
       if (location.href !== lastUrl) {
         lastUrl = location.href;
-        resetPageState();
-        // Re-check SPA route transitions against Privacy Shield
-        api.runtime.sendMessage({ type: "CHECK_PAGE_ALLOWED" }, (resp) => {
-          if (!resp?.allowed) resetPageState();
-        });
+        recheckCurrentRoute();
         return;
       }
-      if (document.visibilityState === "visible") {
+      if (pageAllowed && document.visibilityState === "visible") {
         activeVisibleSec += 3;
         checkScrollMilestones();
         checkVideoMilestones();
@@ -161,13 +186,5 @@
     }, 3000);
   }
 
-  // Ask background Privacy Shield before attaching a single listener
-  try {
-    api.runtime.sendMessage({ type: "CHECK_PAGE_ALLOWED" }, (resp) => {
-      if (api.runtime.lastError) return;
-      if (resp?.allowed) startObserving();
-    });
-  } catch {
-    // ignore
-  }
+  recheckCurrentRoute();
 })();

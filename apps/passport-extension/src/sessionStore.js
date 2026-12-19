@@ -96,7 +96,11 @@ export function upsertLocalSessionEntry(existingSessions, visit) {
   } else {
     const last = target.entries[target.entries.length - 1];
     if (last && last.cleanUrl === entry.cleanUrl) {
-      last.dwellSeconds += entry.dwellSeconds;
+      if (visit.dwellMode === "max") {
+        last.dwellSeconds = Math.max(last.dwellSeconds || 0, entry.dwellSeconds);
+      } else {
+        last.dwellSeconds += entry.dwellSeconds;
+      }
       last.visitedAt = Math.max(last.visitedAt, entry.visitedAt);
     } else {
       target.entries.push(entry);

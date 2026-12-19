@@ -119,6 +119,15 @@ export async function verifyWitnessBundle(bundle) {
   if (!bundle || typeof bundle !== "object" || !Array.isArray(bundle.unions) || bundle.unions.length === 0) {
     return { valid: false, reason: "Empty or malformed witness bundle" };
   }
+  if (typeof bundle.pinnedImageId !== "string" || !HEX32_RE.test(bundle.pinnedImageId)) {
+    return { valid: false, reason: "Missing or invalid pinned RISC Zero imageId in witness bundle" };
+  }
+  if (typeof bundle.timestamp === "number" && Number.isFinite(bundle.timestamp)) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (Math.abs(nowSec - bundle.timestamp) > 86400) {
+      return { valid: false, reason: "Witness bundle timestamp outside allowed freshness window" };
+    }
+  }
 
   let groth16Count = 0;
 

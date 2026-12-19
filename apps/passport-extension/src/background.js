@@ -5,6 +5,7 @@ import {
   DEFAULT_UNION_ID,
   evaluateUrlFirewall,
   EXTENSION_VERSION,
+  sanitizeLocalVisitMeta,
 } from "./firewall.js";
 import { normalizeContentIntentEvent } from "./engagement.js";
 import { sha256HexWebCrypto, verifyWitnessBundle } from "./lightNode.js";
@@ -18,11 +19,58 @@ const DEFAULT_SETTINGS = {
   nodeId: "", // Anonymous random local node_<hex>
   livingHistorySyncKey: "", // Optional cross-device cloud backup key (ftdp_lh_...)
   unionId: DEFAULT_UNION_ID,
-  selectedUnionIds: [DEFAULT_UNION_ID], // Checkbox multi-select of B2B Data Unions to support (empty = local-only)
+  selectedUnionIds: [DEFAULT_UNION_ID], // Checkbox multi-select of B2B Data Unions (empty = local-only)
   nodeUrl: DEFAULT_NODE_URL,
   customBlockedDomains: [],
   pausedUntilMs: 0,
 };
+
+const MIN_DWELL_SECONDS = 8;
+const MAX_AUDIT_LOG = 35;
+
+let storageLockChain = Promise.resolve();
+let isFlushingBatch = false;
+
+function withStorageLock(fn) {
+  const next = storageLockChain.then(fn, fn);
+  storageLockChain = next.catch(() => {});
+  return next;
+}
+
+function getBrowserApi() {
+  return typeof browser !== "undefined" ? browser : chrome;
+}
+
+function getSessionStorageArea() {
+  const api = getBrowserApi();
+  return api.storage?.session || api.storage.local;
+}
+
+async function getActiveSession() {
+  const area = getSessionStorageArea();
+  const data = await area.get(["activeTabSession"]);
+  return data?.activeTabSession || null;
+}
+
+async function setActiveSession(session) {
+  const area = getSessionStorageArea();
+  if (!session) {
+    await area.remove(["activeTabSession"]).catch(() => area.set({ activeTabSession: null }));
+    return;
+  }
+  await area.set({ activeTabSession: session });
+}
+
+function normalizeUnionIdList(rawIds) {
+  if (!Array.isArray(rawIds)) return [];
+  return Array.from(
+    new Set(
+      rawIds
+        .filter((id) => typeof id === "string" && id.trim().length > 0)
+        .map((id) => id.trim())
+    )
+  ).slice(0, 12);
+}
 
 function mergeAvailableUnions(liveUnions) {
   const byId = new Map();
@@ -48,15 +96,6 @@ function mergeAvailableUnions(liveUnions) {
   return Array.from(byId.values());
 }
 
-const MIN_DWELL_SECONDS = 8;
-const MAX_AUDIT_LOG = 35;
-
-let activeSession = null;
-
-function getBrowserApi() {
-  return typeof browser !== "undefined" ? browser : chrome;
-}
-
 function generateAnonymousNodeId() {
   const bytes = new Uint8Array(12);
   crypto.getRandomValues(bytes);
@@ -66,7 +105,7 @@ function generateAnonymousNodeId() {
   return `node_${hex}`;
 }
 
-async function getState() {
+async function getStateUnlocked() {
   const api = getBrowserApi();
   const data = await api.storage.local.get([
     "settings",
@@ -79,13 +118,16 @@ async function getState() {
   ]);
   const storedSettings = data.settings || {};
   const merged = { ...DEFAULT_SETTINGS, ...storedSettings };
-  // Seamless migration for existing users who had single `unionId` before checkbox multi-select
   if (!Array.isArray(storedSettings.selectedUnionIds)) {
     merged.selectedUnionIds = [merged.unionId || DEFAULT_UNION_ID];
+  } else {
+    merged.selectedUnionIds = normalizeUnionIdList(storedSettings.selectedUnionIds);
   }
   if (!merged.nodeId || !/^node_[a-f0-9]{12,48}$/i.test(merged.nodeId)) {
     merged.nodeId = generateAnonymousNodeId();
     await api.storage.local.set({ settings: merged });
+  } else {
+    merged.nodeId = merged.nodeId.trim().toLowerCase();
   }
   return {
     settings: merged,
@@ -99,16 +141,22 @@ async function getState() {
   };
 }
 
+async function getState() {
+  return withStorageLock(() => getStateUnlocked());
+}
+
 async function appendAuditEntry(entry, counterField) {
-  const api = getBrowserApi();
-  const { auditLog, localCounts } = await getState();
-  const nextLog = [
-    { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, ts: Date.now(), ...entry },
-    ...auditLog,
-  ].slice(0, MAX_AUDIT_LOG);
-  const nextCounts = { ...localCounts };
-  if (counterField) nextCounts[counterField] = (nextCounts[counterField] || 0) + 1;
-  await api.storage.local.set({ auditLog: nextLog, localCounts: nextCounts });
+  return withStorageLock(async () => {
+    const api = getBrowserApi();
+    const { auditLog, localCounts } = await getStateUnlocked();
+    const nextLog = [
+      { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, ts: Date.now(), ...entry },
+      ...auditLog,
+    ].slice(0, MAX_AUDIT_LOG);
+    const nextCounts = { ...localCounts };
+    if (counterField) nextCounts[counterField] = (nextCounts[counterField] || 0) + 1;
+    await api.storage.local.set({ auditLog: nextLog, localCounts: nextCounts });
+  });
 }
 
 async function updateBadge(state) {
@@ -138,37 +186,65 @@ async function syncIdleBadge(settings) {
   }
 }
 
+async function ensureAlarms(settings) {
+  const api = getBrowserApi();
+  api.alarms.create("lh-tab-heartbeat", { periodInMinutes: 1 });
+  api.alarms.create("lh-edge-batch", { periodInMinutes: 15 });
+  if (settings.lightNodeEnabled) {
+    api.alarms.create("lh-light-node", { periodInMinutes: 10 });
+  } else {
+    await api.alarms.clear("lh-light-node").catch(() => {});
+  }
+}
+
 /**
- * Flushes locally aggregated zero-PII intent counts to Railway in ONE compact batch
- * every 15 minutes (offloads 10x–20x HTTP traffic from central servers!).
+ * Flushes locally aggregated zero-PII intent counts in ONE compact batch every 15 minutes.
+ * Uses an in-flight lock and surgical post-fetch subtraction so buckets added mid-flight or >30 are never lost.
  */
 async function flushEdgeIntentBatch() {
-  const api = getBrowserApi();
-  const { settings, pendingIntentBatch, localCounts } = await getState();
-  const entries = Object.values(pendingIntentBatch);
-  if (entries.length === 0) return { ok: true, skipped: true };
-
-  const unionIds = Array.isArray(settings.selectedUnionIds)
-    ? settings.selectedUnionIds.filter((id) => typeof id === "string" && id.trim()).slice(0, 12)
-    : [];
-
-  // Local-only mode: user unchecked all Data Unions, so clear pending buffer and upload 0 bytes
-  if (unionIds.length === 0) {
-    await api.storage.local.set({ pendingIntentBatch: {} });
-    return { ok: true, skipped: true, localOnly: true };
-  }
-
-  const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
-  const items = entries.slice(0, 30);
+  if (isFlushingBatch) return { ok: true, skipped: true };
+  isFlushingBatch = true;
   try {
+    const api = getBrowserApi();
+    const { settings, pendingIntentBatch } = await getState();
+    const allKeys = Object.keys(pendingIntentBatch);
+    if (allKeys.length === 0) return { ok: true, skipped: true };
+
+    const unionIds = normalizeUnionIdList(settings.selectedUnionIds);
+    if (unionIds.length === 0) {
+      await withStorageLock(async () => {
+        await api.storage.local.set({ pendingIntentBatch: {} });
+      });
+      return { ok: true, skipped: true, localOnly: true };
+    }
+
+    const flushedKeys = allKeys.slice(0, 30);
+    const flushedSnapshot = {};
+    const items = [];
+    for (const k of flushedKeys) {
+      const val = pendingIntentBatch[k];
+      if (!val || typeof val !== "object") continue;
+      flushedSnapshot[k] = Number(val.count || 1);
+      items.push({
+        topic: String(val.topic || "").trim().toLowerCase(),
+        intentChannel: String(val.intentChannel || "web"),
+        intentStage: String(val.intentStage || "open-web"),
+        count: Math.max(1, Math.min(25, Math.floor(Number(val.count || 1)))),
+      });
+    }
+    if (items.length === 0) return { ok: true, skipped: true };
+
+    const nodeId = String(settings.nodeId || "").trim().toLowerCase();
+    const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
     const batchCommitment = await sha256HexWebCrypto(
-      JSON.stringify({ nodeId: settings.nodeId, unionIds, items })
+      JSON.stringify({ nodeId, unionIds, items })
     );
+
     const res = await fetch(`${nodeBase}/v1/passport/batch-signals`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        nodeId: settings.nodeId,
+        nodeId,
         unionId: unionIds[0],
         unionIds,
         batchCommitment,
@@ -178,76 +254,126 @@ async function flushEdgeIntentBatch() {
         items,
       }),
     });
+
     if (res.ok) {
       const json = await res.json();
-      await api.storage.local.set({
-        pendingIntentBatch: {},
-        localCounts: {
-          ...localCounts,
-          sent: (localCounts.sent || 0) + (json.totalSignalsRolledUp || entries.length),
-        },
+      await withStorageLock(async () => {
+        const latest = await getStateUnlocked();
+        const nextBatch = { ...latest.pendingIntentBatch };
+        for (const [k, sentCount] of Object.entries(flushedSnapshot)) {
+          const cur = nextBatch[k];
+          if (!cur) continue;
+          const remaining = Number(cur.count || 0) - sentCount;
+          if (remaining <= 0) delete nextBatch[k];
+          else nextBatch[k] = { ...cur, count: remaining };
+        }
+        await api.storage.local.set({
+          pendingIntentBatch: nextBatch,
+          localCounts: {
+            ...latest.localCounts,
+            sent: (latest.localCounts.sent || 0) + (json.totalSignalsRolledUp || items.length),
+          },
+        });
       });
       await appendAuditEntry({
         kind: "sent",
-        summary: `Synced ${json.acceptedBuckets || entries.length} anonymous intent group(s) to ${unionIds.length} Data Union${unionIds.length === 1 ? "" : "s"} (0 B PII)`,
+        summary: `Synced ${json.acceptedBuckets || items.length} anonymous intent group(s) to ${unionIds.length} Data Union${unionIds.length === 1 ? "" : "s"} (0 B PII)`,
       });
       return { ok: true, rolledUp: json.totalSignalsRolledUp };
     }
+
+    // Deterministic 400 rejection: prune poisoned batch keys so they don't loop forever
+    if (res.status === 400) {
+      await withStorageLock(async () => {
+        const latest = await getStateUnlocked();
+        const nextBatch = { ...latest.pendingIntentBatch };
+        for (const k of flushedKeys) delete nextBatch[k];
+        await api.storage.local.set({ pendingIntentBatch: nextBatch });
+      });
+    }
+    return { ok: false, status: res.status };
   } catch {
-    // Keep buffered locally and retry on next alarm
+    return { ok: false };
+  } finally {
+    isFlushingBatch = false;
   }
-  return { ok: false };
+}
+
+async function fetchAndVerifyBundle(url) {
+  const res = await fetch(url).catch(() => null);
+  if (!res || !res.ok) return { ok: false, status: res?.status || 0 };
+  const bundle = await res.json().catch(() => null);
+  const verified = await verifyWitnessBundle(bundle);
+  return { ok: true, bundle, verified };
 }
 
 /**
  * Pure B2B RISC Zero + Groth16 Light Node verification (runs every 10 minutes on user CPU).
+ * Prefers Edge CDN cache; retries once against Railway origin if CDN snapshot drifted during high traffic.
  */
 async function runLightNodeWitnessCycle(manual = false) {
   const { settings } = await getState();
   if (!manual && !settings.lightNodeEnabled) return { ok: false, skipped: true };
 
   const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
+  const originUrl = `${nodeBase}/v1/passport/witness-bundle`;
   const t0 = Date.now();
 
   try {
-    // Prefer edge-cached CDN witness bundle first so 100k Light Nodes offload Railway origin traffic
-    let bundleRes = await fetch(CDN_WITNESS_BUNDLE_URL).catch(() => null);
-    if (!bundleRes || !bundleRes.ok) {
-      bundleRes = await fetch(`${nodeBase}/v1/passport/witness-bundle`);
+    let usedCdn = true;
+    let fetched = await fetchAndVerifyBundle(CDN_WITNESS_BUNDLE_URL);
+    if (!fetched.ok) {
+      usedCdn = false;
+      fetched = await fetchAndVerifyBundle(originUrl);
     }
-    if (!bundleRes.ok) {
-      return { ok: false, error: `Could not reach network (HTTP ${bundleRes.status})` };
+    if (!fetched.ok) {
+      return { ok: false, error: `Could not reach network (HTTP ${fetched.status || "offline"})` };
     }
-    const bundle = await bundleRes.json();
-    if (Array.isArray(bundle.unions) && bundle.unions.length > 0) {
-      await getBrowserApi().storage.local.set({ cachedDataUnions: bundle.unions });
-    }
-    const verified = await verifyWitnessBundle(bundle);
-    if (!verified.valid) {
+    if (!fetched.verified.valid) {
       await appendAuditEntry({
         kind: "blocked",
-        summary: `Safety Check Alert: ${verified.reason}`,
+        summary: `Safety Check Alert: ${fetched.verified.reason}`,
       });
-      return { ok: false, error: verified.reason };
+      return { ok: false, error: fetched.verified.reason };
     }
 
-    const latencyMs = Math.max(1, Date.now() - t0);
-    const attestRes = await fetch(`${nodeBase}/v1/passport/attest`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        nodeId: settings.nodeId,
-        verifiedNetworkDigest: verified.verifiedNetworkDigest,
-        unionsVerified: verified.unionsVerified,
-        zeroPiiVerified: true,
-        schemaIntegrityVerified: true,
-        latencyMs,
-        extensionVersion: EXTENSION_VERSION,
-      }),
-    });
-
-    const attestJson = await attestRes.json();
+    // Only cache verified Data Union list AFTER cryptographic verification succeeds
     const api = getBrowserApi();
+    if (Array.isArray(fetched.bundle?.unions) && fetched.bundle.unions.length > 0) {
+      await api.storage.local.set({ cachedDataUnions: fetched.bundle.unions });
+    }
+
+    const submitAttestation = async (verified) => {
+      const latencyMs = Math.max(1, Date.now() - t0);
+      const res = await fetch(`${nodeBase}/v1/passport/attest`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          nodeId: settings.nodeId,
+          verifiedNetworkDigest: verified.verifiedNetworkDigest,
+          unionsVerified: verified.unionsVerified,
+          zeroPiiVerified: true,
+          schemaIntegrityVerified: true,
+          latencyMs,
+          extensionVersion: EXTENSION_VERSION,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      return { res, json };
+    };
+
+    let { res: attestRes, json: attestJson } = await submitAttestation(fetched.verified);
+
+    // If Edge CDN snapshot was slightly stale (new signal arrived during 30-90s cache window), retry once from origin
+    if (usedCdn && attestRes.status === 400 && attestJson?.error === "digest_mismatch") {
+      const fresh = await fetchAndVerifyBundle(originUrl);
+      if (fresh.ok && fresh.verified.valid) {
+        if (Array.isArray(fresh.bundle?.unions) && fresh.bundle.unions.length > 0) {
+          await api.storage.local.set({ cachedDataUnions: fresh.bundle.unions });
+        }
+        ({ res: attestRes, json: attestJson } = await submitAttestation(fresh.verified));
+      }
+    }
 
     if (attestRes.status === 429) {
       try {
@@ -281,9 +407,6 @@ async function runLightNodeWitnessCycle(manual = false) {
   }
 }
 
-/**
- * Optional encrypted cloud mirror if the user pasted a Sync Key in Settings.
- */
 async function syncOptionalCloudSession(settings, entry) {
   const syncKey = (settings.livingHistorySyncKey || "").trim();
   if (!syncKey || !syncKey.startsWith("ftdp_lh_")) return;
@@ -312,14 +435,10 @@ async function syncOptionalCloudSession(settings, entry) {
   }
 }
 
-/**
- * Automatically saves non-sensitive browsing tabs to local Living History + buffers
- * anonymous zero-PII intent rollups locally (zero manual Sync button needed!).
- */
 async function recordCompletedTabVisit(tab, dwellSeconds) {
   if (!tab || !tab.url) return;
   const api = getBrowserApi();
-  const { settings, localSessions, pendingIntentBatch, localCounts } = await getState();
+  const { settings } = await getState();
   if (!settings.enabled || (settings.pausedUntilMs && Date.now() < settings.pausedUntilMs)) {
     await syncIdleBadge(settings);
     return;
@@ -359,59 +478,59 @@ async function recordCompletedTabVisit(tab, dwellSeconds) {
 
   const nowSec = Math.floor(Date.now() / 1000);
   const host = firewall.cleanHost.replace(/^www\./, "");
-  const pathClean = (firewall.cleanPathname || "/").slice(0, 140);
   const topic = built.emit ? built.payload.topic : "general-web";
   const intentChannel = built.emit ? built.intentChannel : "web";
   const intentStage = built.emit ? built.intentStage : "open-web";
+  const sanitized = sanitizeLocalVisitMeta(tab.title || host, host, firewall.cleanPathname || "/", topic);
 
-  // 1. Auto-save locally right on user's device (zero server DB cost!)
   const visitRecord = {
     host,
-    pathClean,
-    titleClean: (tab.title || host).slice(0, 120),
+    pathClean: sanitized.pathClean,
+    titleClean: sanitized.titleClean,
     topic,
     intentChannel,
     intentStage,
     dwellSeconds: Math.max(MIN_DWELL_SECONDS, Math.floor(dwellSeconds)),
     visitedAt: nowSec,
   };
-  const nextSessions = upsertLocalSessionEntry(localSessions, visitRecord);
 
-  // 2. Buffer anonymous zero-PII intent rollup locally for 15m edge batching
-  const nextBatch = { ...pendingIntentBatch };
-  if (built.emit) {
-    const key = `${intentChannel}:${intentStage}:${topic}`;
-    const prev = nextBatch[key];
-    nextBatch[key] = {
-      topic,
-      intentChannel,
-      intentStage,
-      count: (prev?.count || 0) + 1,
-    };
-  }
-
-  await api.storage.local.set({
-    localSessions: nextSessions,
-    pendingIntentBatch: nextBatch,
-    localCounts: {
-      ...localCounts,
-      sessionsSaved: nextSessions.length,
-    },
+  let shouldFlushEarly = false;
+  await withStorageLock(async () => {
+    const latest = await getStateUnlocked();
+    const nextSessions = upsertLocalSessionEntry(latest.localSessions, visitRecord);
+    const nextBatch = { ...latest.pendingIntentBatch };
+    const hasJoinedUnions = normalizeUnionIdList(latest.settings.selectedUnionIds).length > 0;
+    if (built.emit && hasJoinedUnions) {
+      const key = `${intentChannel}:${intentStage}:${topic}`;
+      const prev = nextBatch[key];
+      nextBatch[key] = {
+        topic,
+        intentChannel,
+        intentStage,
+        count: (prev?.count || 0) + 1,
+      };
+    }
+    shouldFlushEarly = hasJoinedUnions && Object.keys(nextBatch).length >= 5;
+    await api.storage.local.set({
+      localSessions: nextSessions,
+      pendingIntentBatch: nextBatch,
+      localCounts: {
+        ...latest.localCounts,
+        sessionsSaved: nextSessions.length,
+      },
+    });
   });
 
-  // 3. Optional encrypted cloud backup if user linked a Sync Key in Settings
-  void syncOptionalCloudSession(settings, visitRecord);
-
-  // Flush edge batch early if 5+ unique intent buckets accumulated
-  if (Object.keys(nextBatch).length >= 5) {
-    void flushEdgeIntentBatch();
+  await syncOptionalCloudSession(settings, visitRecord);
+  if (shouldFlushEarly) {
+    await flushEdgeIntentBatch();
   }
 }
 
 async function flushCurrentTabSession() {
-  if (!activeSession) return;
-  const session = activeSession;
-  activeSession = null;
+  const session = await getActiveSession();
+  if (!session) return;
+  await setActiveSession(null);
   const dwellSeconds = Math.floor((Date.now() - session.startedAtMs) / 1000);
   if (dwellSeconds < MIN_DWELL_SECONDS) return;
   await recordCompletedTabVisit(session.tabSnapshot, dwellSeconds);
@@ -437,7 +556,7 @@ async function trackActiveTab(tab) {
   }
 
   await updateBadge("on");
-  activeSession = {
+  await setActiveSession({
     tabId: tab.id,
     startedAtMs: Date.now(),
     tabSnapshot: {
@@ -445,7 +564,7 @@ async function trackActiveTab(tab) {
       title: tab.title || "",
       incognito: Boolean(tab.incognito),
     },
-  };
+  });
 }
 
 const browserApi = getBrowserApi();
@@ -453,11 +572,21 @@ const browserApi = getBrowserApi();
 browserApi.runtime.onInstalled.addListener(async () => {
   const { settings } = await getState();
   await syncIdleBadge(settings);
-  browserApi.alarms.create("lh-tab-heartbeat", { periodInMinutes: 1 });
-  browserApi.alarms.create("lh-light-node", { periodInMinutes: 10 });
-  browserApi.alarms.create("lh-edge-batch", { periodInMinutes: 15 });
+  await ensureAlarms(settings);
   if (settings.lightNodeEnabled) {
-    void runLightNodeWitnessCycle(false);
+    await runLightNodeWitnessCycle(false);
+  }
+});
+
+browserApi.runtime.onStartup?.addListener(async () => {
+  const { settings } = await getState();
+  await syncIdleBadge(settings);
+  await ensureAlarms(settings);
+  try {
+    const tabs = await browserApi.tabs.query({ active: true, currentWindow: true });
+    if (tabs?.[0]) await trackActiveTab(tabs[0]);
+  } catch {
+    // ignore
   }
 });
 
@@ -470,11 +599,22 @@ browserApi.alarms.onAlarm.addListener(async (alarm) => {
     await flushEdgeIntentBatch();
     return;
   }
-  if (alarm.name === "lh-tab-heartbeat" && activeSession) {
-    const dwell = Math.floor((Date.now() - activeSession.startedAtMs) / 1000);
+  if (alarm.name === "lh-tab-heartbeat") {
+    const current = await getActiveSession();
+    if (!current) {
+      // Re-hydrate active tab after MV3 worker restart if needed
+      try {
+        const tabs = await browserApi.tabs.query({ active: true, currentWindow: true });
+        if (tabs?.[0]) await trackActiveTab(tabs[0]);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    const dwell = Math.floor((Date.now() - current.startedAtMs) / 1000);
     if (dwell >= 25) {
-      await recordCompletedTabVisit(activeSession.tabSnapshot, dwell);
-      activeSession.startedAtMs = Date.now();
+      await recordCompletedTabVisit(current.tabSnapshot, dwell);
+      await setActiveSession({ ...current, startedAtMs: Date.now() });
     }
   }
 });
@@ -488,9 +628,17 @@ browserApi.tabs.onActivated.addListener(async ({ tabId }) => {
   }
 });
 
-browserApi.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-  if (changeInfo.status === "complete" && tab.active) {
+browserApi.tabs.onUpdated.addListener(async (_tabId, changeInfo, tab) => {
+  // Handle both full page loads AND SPA pushState/replaceState URL changes for Privacy Shield
+  if ((changeInfo.status === "complete" || Boolean(changeInfo.url)) && tab?.active) {
     await trackActiveTab(tab);
+  }
+});
+
+browserApi.tabs.onRemoved.addListener(async (tabId) => {
+  const current = await getActiveSession();
+  if (current && current.tabId === tabId) {
+    await flushCurrentTabSession();
   }
 });
 
@@ -509,273 +657,305 @@ browserApi.windows.onFocusChanged.addListener(async (windowId) => {
 
 browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
-    const api = getBrowserApi();
+    try {
+      const api = getBrowserApi();
 
-    if (msg?.type === "CHECK_PAGE_ALLOWED") {
-      const tab = sender?.tab;
-      const { settings } = await getState();
-      if (!tab?.url || !settings.enabled || (settings.pausedUntilMs && Date.now() < settings.pausedUntilMs)) {
-        sendResponse({ allowed: false });
-        return;
-      }
-      const firewall = evaluateUrlFirewall(tab.url, {
-        incognito: Boolean(tab.incognito),
-        customBlockedDomains: settings.customBlockedDomains,
-      });
-      sendResponse({ allowed: Boolean(firewall.allowed) });
-      return;
-    }
-
-    if (msg?.type === "PAGE_INTENT_EVENT") {
-      const tab = sender?.tab;
-      const normalized = normalizeContentIntentEvent(msg);
-      if (!tab?.url || !normalized) {
-        sendResponse({ ok: false });
-        return;
-      }
-      const { settings, localSessions, pendingIntentBatch, localCounts } = await getState();
-      if (!settings.enabled || (settings.pausedUntilMs && Date.now() < settings.pausedUntilMs)) {
-        sendResponse({ ok: false });
-        return;
-      }
-      const firewall = evaluateUrlFirewall(tab.url, {
-        incognito: Boolean(tab.incognito),
-        customBlockedDomains: settings.customBlockedDomains,
-      });
-      if (!firewall.allowed) {
-        sendResponse({ ok: false });
-        return;
-      }
-
-      const built = buildZeroPiiPassportSignal({
-        rawUrl: tab.url,
-        rawTitle: tab.title || "",
-        incognito: Boolean(tab.incognito),
-        customBlockedDomains: settings.customBlockedDomains,
-        dwellSeconds: Math.max(MIN_DWELL_SECONDS, normalized.activeReadSeconds || 15),
-        nodeId: settings.nodeId,
-        unionId: settings.unionId,
-      });
-
-      const nowSec = Math.floor(Date.now() / 1000);
-      const host = firewall.cleanHost.replace(/^www\./, "");
-      const pathClean = (firewall.cleanPathname || "/").slice(0, 140);
-      const topic = built.emit ? built.payload.topic : "general-web";
-
-      // Ensure session exists locally and attach the engagement badge (e.g. "📖 75% read", "🛒 Cart intent")
-      let nextSessions = upsertLocalSessionEntry(localSessions, {
-        host,
-        pathClean,
-        titleClean: (tab.title || host).slice(0, 120),
-        topic,
-        intentChannel: normalized.intentChannel,
-        intentStage: normalized.intentStage,
-        dwellSeconds: Math.max(MIN_DWELL_SECONDS, normalized.activeReadSeconds || 15),
-        visitedAt: nowSec,
-      });
-      nextSessions = attachSessionEngagement(nextSessions, {
-        badge: normalized.badge,
-        scrollDepthPct: normalized.scrollDepthPct,
-        visitedAt: nowSec,
-      });
-
-      // Buffer zero-PII coarse engagement milestone into 15-minute edge rollup batch
-      const nextBatch = { ...pendingIntentBatch };
-      if (built.emit) {
-        const key = `${normalized.intentChannel}:${normalized.intentStage}:${topic}`;
-        const prev = nextBatch[key];
-        nextBatch[key] = {
-          topic,
-          intentChannel: normalized.intentChannel,
-          intentStage: normalized.intentStage,
-          count: (prev?.count || 0) + 1,
-        };
-      }
-
-      await api.storage.local.set({
-        localSessions: nextSessions,
-        pendingIntentBatch: nextBatch,
-        localCounts: {
-          ...localCounts,
-          sessionsSaved: nextSessions.length,
-        },
-      });
-      sendResponse({ ok: true, stage: normalized.intentStage });
-      return;
-    }
-
-    if (msg?.type === "GET_FULL_STATE") {
-      const state = await getState();
-      sendResponse({ ok: true, ...state });
-      return;
-    }
-
-    if (msg?.type === "SET_ENABLED") {
-      const { settings } = await getState();
-      const next = { ...settings, enabled: Boolean(msg.enabled), pausedUntilMs: 0 };
-      await api.storage.local.set({ settings: next });
-      await syncIdleBadge(next);
-      if (next.enabled) {
-        const tabs = await api.tabs.query({ active: true, currentWindow: true });
-        if (tabs?.[0]) await trackActiveTab(tabs[0]);
-      } else {
-        activeSession = null;
-      }
-      sendResponse({ ok: true, settings: next });
-      return;
-    }
-
-    if (msg?.type === "SET_LIGHT_NODE") {
-      const { settings } = await getState();
-      const next = { ...settings, lightNodeEnabled: Boolean(msg.lightNodeEnabled) };
-      await api.storage.local.set({ settings: next });
-      if (next.lightNodeEnabled) {
-        api.alarms.create("lh-light-node", { periodInMinutes: 10 });
-        void runLightNodeWitnessCycle(false);
-      }
-      sendResponse({ ok: true, settings: next });
-      return;
-    }
-
-    if (msg?.type === "RUN_WITNESS_NOW") {
-      const result = await runLightNodeWitnessCycle(true);
-      sendResponse(result);
-      return;
-    }
-
-    if (msg?.type === "SAVE_SETTINGS") {
-      const { settings } = await getState();
-      const syncKey =
-        typeof msg.livingHistorySyncKey === "string"
-          ? msg.livingHistorySyncKey.trim()
-          : settings.livingHistorySyncKey || "";
-      if (syncKey && !syncKey.startsWith("ftdp_lh_")) {
-        sendResponse({ ok: false, error: 'Sync Key must start with "ftdp_lh_".' });
-        return;
-      }
-      const nextSelectedUnionIds = Array.isArray(msg.selectedUnionIds)
-        ? Array.from(
-            new Set(
-              msg.selectedUnionIds
-                .filter((id) => typeof id === "string" && id.trim().length > 0)
-                .map((id) => id.trim())
-            )
-          ).slice(0, 12)
-        : settings.selectedUnionIds;
-      const next = {
-        ...settings,
-        livingHistorySyncKey: syncKey,
-        selectedUnionIds: nextSelectedUnionIds,
-        unionId:
-          typeof msg.unionId === "string" && msg.unionId.trim()
-            ? msg.unionId.trim()
-            : nextSelectedUnionIds[0] || settings.unionId,
-        customBlockedDomains: Array.isArray(msg.customBlockedDomains)
-          ? msg.customBlockedDomains
-          : settings.customBlockedDomains,
-      };
-      await api.storage.local.set({ settings: next });
-      sendResponse({ ok: true, settings: next });
-      return;
-    }
-
-    if (msg?.type === "DELETE_LOCAL_SESSION") {
-      const { localSessions } = await getState();
-      const next = localSessions.filter((s) => s.sessionId !== msg.sessionId);
-      await api.storage.local.set({ localSessions: next });
-      sendResponse({ ok: true, localSessions: next });
-      return;
-    }
-
-    if (msg?.type === "CLEAR_LOCAL_SESSIONS") {
-      await api.storage.local.set({ localSessions: [] });
-      sendResponse({ ok: true });
-      return;
-    }
-
-    if (msg?.type === "REOPEN_SESSION_TABS") {
-      const urls = Array.isArray(msg.urls) ? msg.urls.slice(0, 10) : [];
-      for (const u of urls) {
-        if (typeof u === "string" && (u.startsWith("https://") || u.startsWith("http://"))) {
-          await api.tabs.create({ url: u, active: false });
-        }
-      }
-      sendResponse({ ok: true, opened: urls.length });
-      return;
-    }
-
-    if (msg?.type === "CHAT_WITH_HISTORY") {
-      const { settings, localSessions } = await getState();
-      const question = String(msg.message || "").trim();
-      if (!question) {
-        sendResponse({ ok: false, error: "Enter a question first." });
-        return;
-      }
-      const { selected, scopeLabel } = selectSessionsForChat(
-        localSessions,
-        question,
-        msg.focusedSessionId || ""
-      );
-      const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
-      try {
-        const res = await fetch(`${nodeBase}/v1/living-history/local-chat`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            nodeId: settings.nodeId,
-            message: question,
-            scopeLabel,
-            history: Array.isArray(msg.history) ? msg.history.slice(-6) : [],
-            sessions: selected,
-          }),
-        });
-        const json = await res.json();
-        if (!res.ok) {
-          sendResponse({ ok: false, error: json.message || json.error || `HTTP ${res.status}` });
+      // 1. Content-script-only messages (allowed from tab contexts)
+      if (msg?.type === "CHECK_PAGE_ALLOWED") {
+        const tab = sender?.tab;
+        const { settings } = await getState();
+        if (!tab?.url || !settings.enabled || (settings.pausedUntilMs && Date.now() < settings.pausedUntilMs)) {
+          sendResponse({ allowed: false });
           return;
         }
-        sendResponse({ ok: true, data: json });
-      } catch (err) {
-        sendResponse({ ok: false, error: err instanceof Error ? err.message : "Could not reach AI assistant" });
+        const firewall = evaluateUrlFirewall(tab.url, {
+          incognito: Boolean(tab.incognito),
+          customBlockedDomains: settings.customBlockedDomains,
+        });
+        sendResponse({ allowed: Boolean(firewall.allowed) });
+        return;
       }
-      return;
-    }
 
-    if (msg?.type === "REFRESH_NETWORK") {
-      const { settings, cachedNetworkHealth, availableUnions } = await getState();
-      const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
-      let networkHealth = cachedNetworkHealth;
-      let nextAvailableUnions = availableUnions;
-      try {
-        const [netRes, bundleRes] = await Promise.all([
-          fetch(`${nodeBase}/v1/passport/network`).catch(() => null),
-          fetch(CDN_WITNESS_BUNDLE_URL).catch(() => fetch(`${nodeBase}/v1/passport/witness-bundle`).catch(() => null)),
-        ]);
-        if (netRes?.ok) {
-          networkHealth = await netRes.json();
-          await api.storage.local.set({ cachedNetworkHealth: networkHealth });
+      if (msg?.type === "PAGE_INTENT_EVENT") {
+        const tab = sender?.tab;
+        const normalized = normalizeContentIntentEvent(msg);
+        if (!tab?.url || !normalized) {
+          sendResponse({ ok: false });
+          return;
         }
-        if (bundleRes?.ok) {
-          const bundle = await bundleRes.json();
-          if (Array.isArray(bundle.unions) && bundle.unions.length > 0) {
-            await api.storage.local.set({ cachedDataUnions: bundle.unions });
-            nextAvailableUnions = mergeAvailableUnions(bundle.unions);
+        const { settings } = await getState();
+        if (!settings.enabled || (settings.pausedUntilMs && Date.now() < settings.pausedUntilMs)) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const firewall = evaluateUrlFirewall(tab.url, {
+          incognito: Boolean(tab.incognito),
+          customBlockedDomains: settings.customBlockedDomains,
+        });
+        if (!firewall.allowed) {
+          sendResponse({ ok: false });
+          return;
+        }
+
+        const built = buildZeroPiiPassportSignal({
+          rawUrl: tab.url,
+          rawTitle: tab.title || "",
+          incognito: Boolean(tab.incognito),
+          customBlockedDomains: settings.customBlockedDomains,
+          dwellSeconds: Math.max(MIN_DWELL_SECONDS, normalized.activeReadSeconds || 15),
+          nodeId: settings.nodeId,
+          unionId: settings.unionId,
+        });
+
+        const nowSec = Math.floor(Date.now() / 1000);
+        const host = firewall.cleanHost.replace(/^www\./, "");
+        const topic = built.emit ? built.payload.topic : "general-web";
+        const sanitized = sanitizeLocalVisitMeta(tab.title || host, host, firewall.cleanPathname || "/", topic);
+
+        await withStorageLock(async () => {
+          const latest = await getStateUnlocked();
+          let nextSessions = upsertLocalSessionEntry(latest.localSessions, {
+            host,
+            pathClean: sanitized.pathClean,
+            titleClean: sanitized.titleClean,
+            topic,
+            intentChannel: normalized.intentChannel,
+            intentStage: normalized.intentStage,
+            dwellSeconds: Math.max(MIN_DWELL_SECONDS, normalized.activeReadSeconds || 15),
+            dwellMode: "max",
+            visitedAt: nowSec,
+          });
+          nextSessions = attachSessionEngagement(nextSessions, {
+            badge: normalized.badge,
+            scrollDepthPct: normalized.scrollDepthPct,
+            visitedAt: nowSec,
+          });
+
+          const nextBatch = { ...latest.pendingIntentBatch };
+          const hasJoinedUnions = normalizeUnionIdList(latest.settings.selectedUnionIds).length > 0;
+          if (built.emit && hasJoinedUnions) {
+            const key = `${normalized.intentChannel}:${normalized.intentStage}:${topic}`;
+            const prev = nextBatch[key];
+            nextBatch[key] = {
+              topic,
+              intentChannel: normalized.intentChannel,
+              intentStage: normalized.intentStage,
+              count: (prev?.count || 0) + 1,
+            };
+          }
+
+          await api.storage.local.set({
+            localSessions: nextSessions,
+            pendingIntentBatch: nextBatch,
+            localCounts: {
+              ...latest.localCounts,
+              sessionsSaved: nextSessions.length,
+            },
+          });
+        });
+        sendResponse({ ok: true, stage: normalized.intentStage });
+        return;
+      }
+
+      // 2. Privilege boundary: reject any content-script/webpage tab attempting privileged popup actions
+      if (sender?.tab) {
+        sendResponse({ ok: false, error: "Forbidden from webpage context" });
+        return;
+      }
+
+      if (msg?.type === "GET_FULL_STATE") {
+        const state = await getState();
+        sendResponse({ ok: true, ...state });
+        return;
+      }
+
+      if (msg?.type === "SET_ENABLED") {
+        const next = await withStorageLock(async () => {
+          const { settings } = await getStateUnlocked();
+          const updated = { ...settings, enabled: Boolean(msg.enabled), pausedUntilMs: 0 };
+          await api.storage.local.set({ settings: updated });
+          return updated;
+        });
+        await syncIdleBadge(next);
+        if (next.enabled) {
+          const tabs = await api.tabs.query({ active: true, currentWindow: true });
+          if (tabs?.[0]) await trackActiveTab(tabs[0]);
+        } else {
+          await setActiveSession(null);
+        }
+        sendResponse({ ok: true, settings: next });
+        return;
+      }
+
+      if (msg?.type === "SET_LIGHT_NODE") {
+        const next = await withStorageLock(async () => {
+          const { settings } = await getStateUnlocked();
+          const updated = { ...settings, lightNodeEnabled: Boolean(msg.lightNodeEnabled) };
+          await api.storage.local.set({ settings: updated });
+          return updated;
+        });
+        await ensureAlarms(next);
+        if (next.lightNodeEnabled) {
+          void runLightNodeWitnessCycle(false);
+        }
+        sendResponse({ ok: true, settings: next });
+        return;
+      }
+
+      if (msg?.type === "RUN_WITNESS_NOW") {
+        const result = await runLightNodeWitnessCycle(true);
+        sendResponse(result);
+        return;
+      }
+
+      if (msg?.type === "SAVE_SETTINGS") {
+        const result = await withStorageLock(async () => {
+          const { settings } = await getStateUnlocked();
+          const syncKey =
+            typeof msg.livingHistorySyncKey === "string"
+              ? msg.livingHistorySyncKey.trim()
+              : settings.livingHistorySyncKey || "";
+          if (syncKey && !syncKey.startsWith("ftdp_lh_")) {
+            return { ok: false, error: 'Sync Key must start with "ftdp_lh_".' };
+          }
+          const nextSelectedUnionIds = Array.isArray(msg.selectedUnionIds)
+            ? normalizeUnionIdList(msg.selectedUnionIds)
+            : settings.selectedUnionIds;
+          const next = {
+            ...settings,
+            livingHistorySyncKey: syncKey,
+            selectedUnionIds: nextSelectedUnionIds,
+            unionId:
+              typeof msg.unionId === "string" && msg.unionId.trim()
+                ? msg.unionId.trim()
+                : nextSelectedUnionIds[0] || settings.unionId,
+            customBlockedDomains: Array.isArray(msg.customBlockedDomains)
+              ? msg.customBlockedDomains
+              : settings.customBlockedDomains,
+          };
+          const patch = { settings: next };
+          if (nextSelectedUnionIds.length === 0) {
+            patch.pendingIntentBatch = {};
+          }
+          await api.storage.local.set(patch);
+          return { ok: true, settings: next };
+        });
+        sendResponse(result);
+        return;
+      }
+
+      if (msg?.type === "DELETE_LOCAL_SESSION") {
+        const nextSessions = await withStorageLock(async () => {
+          const latest = await getStateUnlocked();
+          const filtered = latest.localSessions.filter((s) => s.sessionId !== msg.sessionId);
+          await api.storage.local.set({
+            localSessions: filtered,
+            localCounts: { ...latest.localCounts, sessionsSaved: filtered.length },
+          });
+          return filtered;
+        });
+        sendResponse({ ok: true, localSessions: nextSessions });
+        return;
+      }
+
+      if (msg?.type === "CLEAR_LOCAL_SESSIONS") {
+        await withStorageLock(async () => {
+          const latest = await getStateUnlocked();
+          await api.storage.local.set({
+            localSessions: [],
+            localCounts: { ...latest.localCounts, sessionsSaved: 0 },
+          });
+        });
+        sendResponse({ ok: true });
+        return;
+      }
+
+      if (msg?.type === "REOPEN_SESSION_TABS") {
+        const urls = Array.isArray(msg.urls) ? msg.urls.slice(0, 10) : [];
+        let opened = 0;
+        for (const u of urls) {
+          if (typeof u === "string" && /^https?:\/\//i.test(u)) {
+            await api.tabs.create({ url: u, active: false });
+            opened += 1;
           }
         }
-      } catch {
-        // ignore
+        sendResponse({ ok: true, opened });
+        return;
       }
-      sendResponse({ ok: true, networkHealth, availableUnions: nextAvailableUnions });
-      return;
-    }
 
-    if (msg?.type === "CLEAR_LOG") {
-      await api.storage.local.set({ auditLog: [] });
-      sendResponse({ ok: true });
-      return;
-    }
+      if (msg?.type === "CHAT_WITH_HISTORY") {
+        const { settings, localSessions } = await getState();
+        const question = String(msg.message || "").trim();
+        if (!question) {
+          sendResponse({ ok: false, error: "Enter a question first." });
+          return;
+        }
+        const { selected, scopeLabel } = selectSessionsForChat(
+          localSessions,
+          question,
+          msg.focusedSessionId || ""
+        );
+        const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
+        try {
+          const res = await fetch(`${nodeBase}/v1/living-history/local-chat`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              nodeId: settings.nodeId,
+              message: question,
+              scopeLabel,
+              history: Array.isArray(msg.history) ? msg.history.slice(-6) : [],
+              sessions: selected,
+            }),
+          });
+          const json = await res.json();
+          if (!res.ok) {
+            sendResponse({ ok: false, error: json.message || json.error || `HTTP ${res.status}` });
+            return;
+          }
+          sendResponse({ ok: true, data: json });
+        } catch (err) {
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : "Could not reach AI assistant" });
+        }
+        return;
+      }
 
-    sendResponse({ ok: false, error: "Unknown message type" });
+      if (msg?.type === "REFRESH_NETWORK") {
+        const { settings, cachedNetworkHealth, availableUnions } = await getState();
+        const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
+        let networkHealth = cachedNetworkHealth;
+        let nextAvailableUnions = availableUnions;
+        try {
+          const netRes = await fetch(`${nodeBase}/v1/passport/network`).catch(() => null);
+          if (netRes?.ok) {
+            networkHealth = await netRes.json();
+            await api.storage.local.set({ cachedNetworkHealth: networkHealth });
+          }
+          let fetched = await fetchAndVerifyBundle(CDN_WITNESS_BUNDLE_URL);
+          if (!fetched.ok) {
+            fetched = await fetchAndVerifyBundle(`${nodeBase}/v1/passport/witness-bundle`);
+          }
+          if (fetched.ok && fetched.verified.valid && Array.isArray(fetched.bundle?.unions)) {
+            await api.storage.local.set({ cachedDataUnions: fetched.bundle.unions });
+            nextAvailableUnions = mergeAvailableUnions(fetched.bundle.unions);
+          }
+        } catch {
+          // ignore
+        }
+        sendResponse({ ok: true, networkHealth, availableUnions: nextAvailableUnions });
+        return;
+      }
+
+      if (msg?.type === "CLEAR_LOG") {
+        await api.storage.local.set({ auditLog: [] });
+        sendResponse({ ok: true });
+        return;
+      }
+
+      sendResponse({ ok: false, error: "Unknown message type" });
+    } catch (err) {
+      sendResponse({ ok: false, error: err instanceof Error ? err.message : "Internal extension error" });
+    }
   })();
   return true;
 });

@@ -366,9 +366,10 @@ function renderSessions() {
       const pagesWrap = document.createElement("div");
       pagesWrap.className = "session-pages";
       for (const entry of s.entries.slice(0, 12)) {
+        const safeHref = /^https?:\/\//i.test(String(entry.cleanUrl || "")) ? entry.cleanUrl : "#";
         const a = document.createElement("a");
         a.className = "page-link";
-        a.href = entry.cleanUrl;
+        a.href = safeHref;
         a.target = "_blank";
         a.rel = "noopener noreferrer";
 
@@ -463,15 +464,20 @@ async function sendChatMessage(overrideText) {
   chatSendBtn.disabled = true;
   renderChat();
 
-  const res = await api.runtime.sendMessage({
-    type: "CHAT_WITH_HISTORY",
-    message: text,
-    focusedSessionId,
-    history: prevHistory,
-  });
-
-  chatSending = false;
-  chatSendBtn.disabled = false;
+  let res = null;
+  try {
+    res = await api.runtime.sendMessage({
+      type: "CHAT_WITH_HISTORY",
+      message: text,
+      focusedSessionId,
+      history: prevHistory,
+    });
+  } catch (err) {
+    res = { ok: false, error: err instanceof Error ? err.message : "Could not reach AI assistant." };
+  } finally {
+    chatSending = false;
+    chatSendBtn.disabled = false;
+  }
 
   if (!res?.ok) {
     chatHistory.push({
@@ -513,7 +519,9 @@ async function saveSelectedUnionIds(nextIds) {
 
 function renderSettings() {
   lightNodeToggle.checked = Boolean(appState.settings.lightNodeEnabled);
-  syncKeyInput.value = appState.settings.livingHistorySyncKey || "";
+  if (document.activeElement !== syncKeyInput) {
+    syncKeyInput.value = appState.settings.livingHistorySyncKey || "";
+  }
 
   // Render Data Unions Checkbox List
   const unions = Array.isArray(appState.availableUnions) && appState.availableUnions.length > 0
@@ -680,9 +688,15 @@ lightNodeToggle.addEventListener("change", async () => {
 verifyNowBtn.addEventListener("click", async () => {
   verifyNowBtn.disabled = true;
   verifyNowBtn.textContent = "Checking...";
-  const res = await api.runtime.sendMessage({ type: "RUN_WITNESS_NOW" });
-  verifyNowBtn.disabled = false;
-  verifyNowBtn.textContent = "Check Now";
+  let res = null;
+  try {
+    res = await api.runtime.sendMessage({ type: "RUN_WITNESS_NOW" });
+  } catch (err) {
+    res = { ok: false, error: err instanceof Error ? err.message : "Network error" };
+  } finally {
+    verifyNowBtn.disabled = false;
+    verifyNowBtn.textContent = "Check Now";
+  }
   if (!res?.ok) {
     showToast(res?.error || "Checked recently", !res?.cooldown);
     return;
@@ -725,7 +739,19 @@ exportHistoryBtn.addEventListener("click", () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
+let confirmClearArmed = false;
 clearHistoryBtn.addEventListener("click", async () => {
+  if (!confirmClearArmed) {
+    confirmClearArmed = true;
+    clearHistoryBtn.textContent = "Confirm Clear?";
+    setTimeout(() => {
+      confirmClearArmed = false;
+      clearHistoryBtn.textContent = "Clear All";
+    }, 4000);
+    return;
+  }
+  confirmClearArmed = false;
+  clearHistoryBtn.textContent = "Clear All";
   await api.runtime.sendMessage({ type: "CLEAR_LOCAL_SESSIONS" });
   appState.localSessions = [];
   focusedSessionId = "";

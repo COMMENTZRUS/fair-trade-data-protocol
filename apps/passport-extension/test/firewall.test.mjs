@@ -8,6 +8,7 @@ import {
   classifyCoarseTopic,
   detectPayoutRail,
   evaluateUrlFirewall,
+  sanitizeLocalVisitMeta,
 } from "../src/firewall.js";
 import {
   computeRisc0ReceiptClaimWebCrypto,
@@ -340,10 +341,16 @@ test("Safe richer intent observers enforce zero keystrokes, zero form inputs, an
   assert.equal(isForbiddenInputElement({ tagName: "DIV", isContentEditable: true }), true);
   assert.equal(classifyButtonClickIntent({ tagName: "INPUT", inputType: "text", text: "Request Demo" }), null);
 
-  // 5. Static security audit on contentScript.js & popup.js (AMO zero-warning compliance)
+  // 5. Static security audit on contentScript.js, background.js & popup.js (AMO/CWS compliance)
   const contentSrc = fs.readFileSync(path.join(extRoot, "src/contentScript.js"), "utf8");
   assert.ok(!/addEventListener\(\s*["'](keydown|keyup|keypress|input|change)["']/i.test(contentSrc));
   assert.ok(!/\.value\b/.test(contentSrc), "contentScript.js must never read .value on form inputs");
+  assert.ok(
+    !/sendMessage\([^)]*,\s*\(/.test(contentSrc),
+    "contentScript.js must use Promise-based sendMessage (no callback 2nd arg that breaks Firefox)"
+  );
+  const bgSrc = fs.readFileSync(path.join(extRoot, "src/background.js"), "utf8");
+  assert.ok(bgSrc.includes("if (sender?.tab)"), "background.js must block webpage tabs from privileged actions");
   const popupSrc = fs.readFileSync(path.join(extRoot, "popup.js"), "utf8");
   assert.ok(!/\.innerHTML\b/.test(popupSrc), "popup.js must use safe DOM APIs (zero innerHTML for AMO linter)");
   const manifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8"));
@@ -357,4 +364,28 @@ test("Safe richer intent observers enforce zero keystrokes, zero form inputs, an
   );
   assert.equal(normalizeContentIntentEvent({ intentStage: "lead-intent" })?.intentChannel, "lead");
   assert.equal(normalizeContentIntentEvent({ intentStage: "arbitrary-text" }), null);
+
+  // 6. Sprint 1 firewall hardening regressions: full-TLD crypto, SPA hash routes, intranet/link-local, port blocklist, title scrubbing
+  assert.equal(evaluateUrlFirewall("https://jup.ag/swap/SOL-USDC").allowed, false);
+  assert.equal(evaluateUrlFirewall("https://app.safe.global/home").allowed, false);
+  assert.equal(evaluateUrlFirewall("https://shop.example.com/#/checkout").allowed, false);
+  assert.equal(evaluateUrlFirewall("https://app.example.com/#/login").allowed, false);
+  assert.equal(evaluateUrlFirewall("http://gitlab/org/repo").allowed, false);
+  assert.equal(evaluateUrlFirewall("http://169.254.169.254/latest/meta-data/").allowed, false);
+  assert.equal(evaluateUrlFirewall("https://sub.localhost/test").allowed, false);
+  assert.equal(
+    evaluateUrlFirewall("https://intranet.corp.com/docs", { customBlockedDomains: ["intranet.corp.com:8443"] }).allowed,
+    false
+  );
+  const scrubbedSearch = sanitizeLocalVisitMeta(
+    "my ssn 123-45-6789 alice@example.com - Google Search",
+    "www.google.com",
+    "/search",
+    "clean-energy"
+  );
+  assert.equal(scrubbedSearch.titleClean, "Search: Clean Energy");
+  assert.ok(!scrubbedSearch.titleClean.includes("123-45-6789"));
+  const scrubbedTitle = sanitizeLocalVisitMeta("Order for alice@example.com 123-45-6789", "news.example.com", "/", "world-news");
+  assert.ok(!scrubbedTitle.titleClean.includes("alice@example.com"));
+  assert.ok(!scrubbedTitle.titleClean.includes("123-45-6789"));
 });

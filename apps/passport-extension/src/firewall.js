@@ -11,7 +11,7 @@
  *    (e.g. "running-shoes", "clean-energy", "artificial-intelligence") with `piiFields: 0`.
  */
 
-export const EXTENSION_VERSION = "3.1.2";
+export const EXTENSION_VERSION = "3.1.3";
 export const DEFAULT_NODE_URL = "https://ftdp-node-production.up.railway.app";
 export const DEFAULT_UNION_ID = "ftdp-panorama-behavioral-ad-union";
 
@@ -80,11 +80,11 @@ export const SENSITIVE_DOMAIN_RULES = [
   {
     category: "Crypto Wallets & Exchanges",
     hostRe:
-      /(^|\.)(coinbase|binance|kraken|gemini|okx|bybit|bitstamp|kucoin|phantom|metamask|solflare|rabby|ledger|trezor|safe\.global|gnosis-safe|uniswap|jup\.ag|raydium)\./i,
+      /(^|\.)(coinbase|binance|kraken|gemini|okx|bybit|bitstamp|kucoin|phantom|metamask|solflare|rabby|ledger|trezor|gnosis-safe|uniswap|raydium)\.|(^|\.)(safe\.global|jup\.ag)$/i,
   },
   {
     category: "Government & Legal",
-    hostRe: /\.(gov|mil|gov\.uk|gc\.ca|gov\.au|europa\.eu)$/i,
+    hostRe: /\.(gov|mil|gov\.[a-z]{2}|gouv\.[a-z]{2}|gc\.ca|europa\.eu)$/i,
     keywordRe: /(^|[.-])(irs|treasury|ssa|dmv|uscis|court|courts|judiciary|docusign|hellosign|dropboxsign)([.-]|$)/i,
   },
   {
@@ -99,10 +99,10 @@ export const SENSITIVE_DOMAIN_RULES = [
 ];
 
 const SENSITIVE_PATH_RE =
-  /\/(login|signin|sign-in|signup|sign-up|auth|oauth|sso|checkout|cart|billing|payment|payments|account|settings|profile|password|reset-password|verify|2fa|mfa|admin|wp-admin|patient|medical|messages|inbox|dm|direct)\b/i;
+  /\/(login|signin|sign-in|signup|sign-up|register|forgot-password|auth|oauth|sso|checkout|cart|billing|payment|payments|orders|invoice|invoices|wallet|api-keys|account|settings|profile|password|reset-password|verify|2fa|mfa|admin|wp-admin|patient|medical|messages|inbox|dm|direct)\b/i;
 
 const PRIVATE_OR_LOCAL_HOST_RE =
-  /^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+|0\.0\.0\.0|\[::1\]|.*\.local|.*\.internal|.*\.lan)$/i;
+  /^(localhost|.*\.localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|0\.0\.0\.0|\[::1\]|\[f[cd][0-9a-f:]*\]|\[fe[89ab][0-9a-f:]*\]|.*\.local|.*\.internal|.*\.lan)$/i;
 
 /**
  * Deterministic coarse open-web topic taxonomy (30+ high-value B2B / AI / ad cohorts).
@@ -255,7 +255,7 @@ export function evaluateUrlFirewall(rawUrl, options = {}) {
   }
 
   const host = parsed.hostname.toLowerCase();
-  if (!host || PRIVATE_OR_LOCAL_HOST_RE.test(host)) {
+  if (!host || !host.includes(".") || PRIVATE_OR_LOCAL_HOST_RE.test(host)) {
     return {
       allowed: false,
       category: "Local / Intranet",
@@ -270,7 +270,8 @@ export function evaluateUrlFirewall(rawUrl, options = {}) {
         .trim()
         .toLowerCase()
         .replace(/^https?:\/\//, "")
-        .replace(/\/.*$/, "");
+        .replace(/\/.*$/, "")
+        .replace(/:\d+$/, "");
       if (!clean) continue;
       if (host === clean || host.endsWith(`.${clean}`)) {
         return {
@@ -293,9 +294,15 @@ export function evaluateUrlFirewall(rawUrl, options = {}) {
     }
   }
 
-  // Sensitive auth/checkout/account/inbox routes on otherwise general domains
+  // Sensitive auth/checkout/account/inbox routes on both pathname and SPA hash fragment
   const cleanPathname = (parsed.pathname || "/").toLowerCase();
-  if (SENSITIVE_PATH_RE.test(cleanPathname)) {
+  let decodedHash = "";
+  try {
+    decodedHash = decodeURIComponent(parsed.hash || "").toLowerCase();
+  } catch {
+    decodedHash = String(parsed.hash || "").toLowerCase();
+  }
+  if (SENSITIVE_PATH_RE.test(cleanPathname) || SENSITIVE_PATH_RE.test(decodedHash)) {
     return {
       allowed: false,
       category: "Sensitive Page Route",
@@ -359,11 +366,37 @@ const ECOMMERCE_HOST_RE =
 const SEARCH_HOST_RE =
   /(^|\.)(google|bing|duckduckgo|search\.brave|perplexity|kagi|ecosia|search\.yahoo)\./i;
 const VIDEO_HOST_RE =
-  /(^|\.)(youtube|youtu\.be|vimeo|twitch|rumble|tiktok|ted|coursera|udemy|dailymotion)\./i;
+  /(^|\.)(youtube|vimeo|twitch|rumble|tiktok|ted|coursera|udemy|dailymotion)\.|(^|\.)youtu\.be$/i;
 const SOCIAL_DEV_HOST_RE =
-  /(^|\.)(github|stackoverflow|reddit|news\.ycombinator|substack|medium|dev\.to|x\.com|twitter|linkedin)\./i;
+  /(^|\.)(github|stackoverflow|reddit|news\.ycombinator|substack|medium|twitter|linkedin)\.|(^|\.)(dev\.to|x\.com)$/i;
 const NEWS_HOST_RE =
   /(^|\.)(reuters|bloomberg|bbc|techcrunch|theverge|wired|arstechnica|npr|theguardian|apnews|ft|wsj|nytimes|cnbc|coindesk|topnews)\./i;
+
+/**
+ * Scrubs raw PII (emails, SSNs, cards, phones, JWTs) from local Living History titles/paths
+ * and replaces raw search-engine query titles (e.g. Google/Bing) with a safe coarse label.
+ */
+export function sanitizeLocalVisitMeta(rawTitle, host, pathClean = "/", topic = "general-web") {
+  const cleanHost = String(host || "").toLowerCase();
+  const safePath = scrubLocalString(String(pathClean || "/")).slice(0, 140) || "/";
+  if (SEARCH_HOST_RE.test(cleanHost)) {
+    const pretty = String(topic || "web-search")
+      .split("-")
+      .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ""))
+      .join(" ");
+    return { titleClean: `Search: ${pretty}`, pathClean: "/search" };
+  }
+  const scrubbedTitle = scrubLocalString(String(rawTitle || cleanHost))
+    .replace(/\b\d{3}[-\s]?\d{2}[-\s]?\d{4}\b/g, "[redacted]")
+    .replace(/(?:\d[ -]*?){13,19}/g, "[redacted]")
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "[redacted]")
+    .replace(/\s+/g, " ")
+    .trim();
+  return {
+    titleClean: (scrubbedTitle || cleanHost).slice(0, 120),
+    pathClean: safePath,
+  };
+}
 
 /**
  * Swash-style rich zero-PII intent detector (runs 100% locally inside the browser).

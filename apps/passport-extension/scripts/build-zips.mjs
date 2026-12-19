@@ -1,8 +1,7 @@
 /**
- * Packages Fair Trade Data Passport into store-ready ZIP archives:
- *   1. fair-trade-data-passport-chrome-brave.zip  (Chrome Web Store & Brave — strict Chromium MV3)
- *   2. fair-trade-data-passport-firefox.zip       (Mozilla Add-ons / AMO — strict Gecko MV3)
- *   3. fair-trade-data-passport-extension.zip     (Universal fallback copy)
+ * Packages Living History App (Fair Trade Data Protocol) into store-ready ZIP archives:
+ *   1. living-history-app-chrome-brave.zip (Chrome Web Store & Brave — strict Chromium MV3)
+ *   2. living-history-app-firefox.zip      (Mozilla Add-ons / AMO — strict Gecko MV3)
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -58,7 +57,7 @@ function buildZip(zipFileName, manifestObj) {
   fs.rmSync(stageDir, { recursive: true, force: true });
   fs.mkdirSync(stageDir, { recursive: true });
 
-  const copyEntries = ["popup.html", "popup.css", "popup.js", "README.md", "src", "icons"];
+  const copyEntries = ["popup.html", "popup.css", "popup.js", "src", "icons"];
   for (const entry of copyEntries) {
     const src = path.join(extRoot, entry);
     const dst = path.join(stageDir, entry);

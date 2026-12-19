@@ -1,20 +1,16 @@
-# Fair Trade Data Passport — Opt-In Zero-PII Browser Extension (MIT)
+# Living History App (`v3.1.3`) — Fair Trade Data Protocol Browser Extension (MIT)
 
-The **Fair Trade Data Passport** is an open-source, strictly opt-in Chrome, Brave, Edge, and Firefox (Manifest V3) browser extension that lets users voluntarily contribute coarse open-web topic trends into Fair Trade Data Unions and earn a direct share of USDC payouts (**96.5% Contributors / 3.5% Fair Trade Data Foundation**).
+Your private, searchable **Living History** inside Chrome, Brave, and Firefox — with built-in AI memory chat, zero-keystroke Privacy Shield, and a 1-click Fair Trade Light Verification Node.
 
-## Privacy-First Architecture & Browser Light Verification Node (`v1.1.0`, `piiFields: 0`)
-- **Starts OFF by default:** Nothing is classified or sent until you flip the Master ON/OFF switch yourself.
-- **Browser Light Verification Node (Optional):** Turn on Light Node Mode to independently audit Data Union Consent Merkle Roots, schema hashes, and `piiFields === 0` guarantees every 10 minutes via lightweight `chrome.alarms` (zero battery drain) and earn **+25 bonus USDC share units** per verified attestation.
-- **Zero Webpage Injection:** Never injects scripts into pages, never reads cookies, never reads form inputs, and never inspects Incognito / Private windows.
-- **Built-In Sensitive Domain Firewall:** Automatically ignores banking, brokerage, healthcare/MyChart, webmail, messaging, auth/login/SSO, password managers, crypto wallets/exchanges, `.gov`/`.mil`, cloud docs, adult sites, localhost/private IPs, and any custom domain you block.
-- **Coarse Topic Buckets Only:** Strips URL query strings, hostnames, and page titles locally and emits **only** a coarse hyphenated topic slug (e.g. `running-shoes`, `clean-energy`, `artificial-intelligence`) plus dwell bucket and time-of-day bucket — verified fail-closed (`400 pii_forbidden`) on the FTDP Node.
+## Core Guarantees
+- **Local-First Memory:** Non-sensitive browsing sessions are organized right on your device (`storage.local`). Export or clear all sessions anytime.
+- **Strict Privacy Shield:** Banking, medical/healthcare, webmail, auth/login/checkout routes (including SPA hash routes), crypto wallets/exchanges, government sites, localhost/intranet hosts, Private/Incognito windows, and user-ignored domains are blocked locally before any data is saved.
+- **Zero Keystrokes & Zero Form Inputs:** `src/contentScript.js` checks `CHECK_PAGE_ALLOWED` before attaching listeners, never binds keyboard/input events, and never reads `<input>`, `<textarea>`, `<select>`, or `[contenteditable]` values.
+- **You Pick Data Unions (or Stay Local-Only):** Use checkboxes in **Settings** to pick which zero-PII Data Unions receive 15-minute rolled-up anonymous topic counts (`piiFields: 0`), or uncheck all to stay 100% local-only.
+- **Pure B2B Revenue Split:** Zero wallet setup and zero individual consumer payouts — **96.5%** of Data Union USDC revenue supports verified websites & publishers (**3.5%** sustains the Fair Trade Data Foundation).
 
-## Install Locally (Chrome / Brave / Edge)
-1. Unzip `fair-trade-data-passport-extension.zip` into a folder on your computer.
-2. Open `chrome://extensions` (or `brave://extensions` / `edge://extensions`).
-3. Enable **Developer mode** (top right), click **Load unpacked**, and select the unzipped folder.
-4. Click the **Fair Trade Data Passport** icon in your toolbar, paste your Solana or Ethereum USDC wallet, and flip the Master Switch **ON** whenever you want to earn.
-
-## Install Locally (Firefox)
-1. Open `about:debugging#/runtime/this-firefox`.
-2. Click **Load Temporary Add-on…** and select `manifest.json` inside the unzipped folder.
+## Build & Test
+```bash
+node --test apps/passport-extension/test/firewall.test.mjs
+node apps/passport-extension/scripts/build-zips.mjs
+```
