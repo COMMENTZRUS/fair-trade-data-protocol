@@ -1621,7 +1621,7 @@ pre code {
   }
 }
 
-@media (max-width: 680px) {
+@media (max-width: 900px) {
   .v2-nav-links,
   .v2-nav-cta-group {
     display: none !important;
@@ -1634,17 +1634,20 @@ pre code {
   }
   .ftd-mobile-drawer {
     position: fixed !important;
-    top: 54px;
+    top: 72px;
     left: 0;
     right: 0;
     z-index: 59;
-    max-height: calc(100dvh - 54px);
+    max-height: calc(100dvh - 72px);
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
   }
   .ftd-mobile-drawer.is-open {
     display: block !important;
   }
+}
+
+@media (max-width: 680px) {
   .v2-hero-grid,
   .v2-stack-layout,
   .v2-docs-layout,

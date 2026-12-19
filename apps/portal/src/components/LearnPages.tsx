@@ -99,7 +99,7 @@ const JOURNEY_STEPS = [
       piiStatus: "100% PII-preserved — zero emails/names visible to advertisers",
       domainAndCors: "Merkle Consent Root & Access Grant Verified ✓",
       unionShares: "1,400 publisher shares locked at pre-deposit RPS",
-      b2bRevenue: "$3,325.00 USDC accrued (14% of $23,750 publisher pool)",
+      b2bRevenue: "$3,377.50 USDC accrued (14% of $24,125 publisher pool)",
       privacyGuarantee: "96.5% ($24,125) goes to participating websites; 3.5% ($875) funds FTDF public goods.",
     },
   },
@@ -109,14 +109,14 @@ const JOURNEY_STEPS = [
     badge: "STEP 5 · SOLANA MAINNET-BETA SETTLEMENT",
     title: "Publishers Claim Exact Pro-Rata Ad Revenue in One Constant-Time Tx",
     publisherSees:
-      "Even if 500 new publisher websites join the Sports & Lifestyle Data Union next week, ApexSportsNews.com's accrued $3,325.00 USDC from Panorama Protocol campaigns is never diluted. Their finance team claims directly in USDC on Solana in under 1 second for < $0.001 in fees (or routes payouts to their Ethereum USDC wallet).",
+      "Even if 500 new publisher websites join the Sports & Lifestyle Data Union next week, ApexSportsNews.com's accrued $3,377.50 USDC from Panorama Protocol campaigns is never diluted. Their finance team claims directly in USDC on Solana in under 1 second for < $0.001 in fees (or routes payouts to their Ethereum USDC wallet).",
     underTheHood:
       "FTDP's live Solana Mainnet-Beta USDC MultiSplitter (checked u128 fixed-point RPS scaled by 1e18) settles every publisher's USDC share in O(1) constant compute — zero loops over union members, zero retroactive dilution for late joiners, and zero opaque ad-tech intermediary cuts.",
     ledger: {
       piiStatus: "Zero PII ever left the publisher's encrypted vault",
       domainAndCors: "Settled in USDC on Solana Mainnet-Beta (5wHkEu...y8uK)",
       unionShares: "1,400 shares (continuing to accrue on new campaigns)",
-      b2bRevenue: "$3,325.00 USDC claimed to Publisher Treasury ✓",
+      b2bRevenue: "$3,377.50 USDC claimed to Publisher Treasury ✓",
       privacyGuarantee: "Transparent on-chain USDC accounting — every dollar verifiable on Solscan Mainnet.",
     },
   },

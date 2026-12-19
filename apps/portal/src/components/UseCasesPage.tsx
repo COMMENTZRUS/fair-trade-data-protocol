@@ -71,7 +71,7 @@ const USE_CASES: UseCaseProfile[] = [
     challenge:
       "Digital newsrooms, independent blogs, and curation platforms (like Top News) lose 40–60% of programmatic ad value to opaque ad-tech middlemen while cookie deprecation erodes RPMs.",
     solution:
-      "Connect one or multiple editorial domains under a single FTDP account. Our v1.2.0 browser snippet automatically extracts article topics (from OpenGraph, JSON-LD, and URL categories), tracks React/Next.js SPA navigations, measures real active reading time, logs outbound curated story clicks, and captures sanitized on-site searches — all with zero personal info exposed. Monitor live topic analytics, download Hashed-PII CSVs anytime, and withdraw USDC directly on Solana or Ethereum.",
+      "Connect one or multiple editorial domains under a single FTDP account. Our v1.4.0 browser snippet automatically extracts article topics (from OpenGraph, JSON-LD, and URL categories), tracks React/Next.js SPA navigations, measures real active reading time, logs outbound curated story clicks, bridges prior hashed analytics cookies, and captures sanitized on-site searches — all with zero personal info exposed. Monitor live topic analytics, download Hashed-PII CSVs anytime, and withdraw USDC directly on Solana or Ethereum.",
     metrics: [
       { label: "Multi-Site Support", value: "Unlimited Domains" },
       { label: "Auto-Captured Signals", value: "Topics, Read Time, Outbound" },
@@ -573,39 +573,39 @@ export function UseCasesPage({
               {/* STEP 4 */}
               <article className="v2-comic-panel panel-green">
                 <div className="v2-comic-panel-head">
-                  <span>STEP 4 · INSTANT FAIR PAYOUTS FOR ALL!</span>
+                  <span>STEP 4 · INSTANT FAIR B2B PAYOUTS!</span>
                   <span aria-hidden="true">💰</span>
                 </div>
                 <div className="v2-comic-panel-body">
                   <div className="v2-comic-payout-banner">
                     <span aria-hidden="true">🏢 💵</span>
                     <span>
-                      Advertiser Pays → Only <strong>3.5% Fee</strong> →{" "}
-                      <strong>96.5% Auto-Splits!</strong>
+                      Buyer Pays USDC → Only <strong>3.5% FTDF Fee</strong> →{" "}
+                      <strong>96.5% Auto-Splits to Sites!</strong>
                     </span>
                   </div>
 
                   <div className="v2-comic-payout-cards">
                     <div className="v2-comic-mini-card">
-                      <div className="v2-comic-emoji-sm" aria-hidden="true">🙋‍♀️</div>
-                      <strong>You (Viewer)</strong>
-                      <span className="text-green">Gets Paid!</span>
+                      <div className="v2-comic-emoji-sm" aria-hidden="true">📰</div>
+                      <strong>News Publisher</strong>
+                      <span className="text-green">Earns USDC!</span>
                     </div>
                     <div className="v2-comic-mini-card">
-                      <div className="v2-comic-emoji-sm" aria-hidden="true">📰</div>
-                      <strong>Publisher</strong>
-                      <span className="text-green">Gets Paid!</span>
+                      <div className="v2-comic-emoji-sm" aria-hidden="true">🛍️</div>
+                      <strong>Online Store</strong>
+                      <span className="text-green">Earns USDC!</span>
                     </div>
                     <div className="v2-comic-mini-card">
                       <div className="v2-comic-emoji-sm" aria-hidden="true">🎬</div>
-                      <strong>Creator</strong>
-                      <span className="text-green">Gets Paid!</span>
+                      <strong>Creator Site</strong>
+                      <span className="text-green">Earns USDC!</span>
                     </div>
                   </div>
                 </div>
                 <div className="v2-comic-panel-foot">
-                  Everyone claims their USDC share straight to their wallet in seconds — no 60-day
-                  waiting &amp; no middlemen.
+                  Verified websites &amp; publishers claim their 96.5% pro-rata USDC share directly on
+                  Solana or Ethereum in seconds — zero consumer PII sold and no ad-tech middlemen.
                 </div>
               </article>
             </div>

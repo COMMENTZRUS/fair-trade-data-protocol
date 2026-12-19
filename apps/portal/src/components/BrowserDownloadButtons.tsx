@@ -76,9 +76,9 @@ const BROWSER_TARGETS = [
     id: "chrome",
     name: "Google Chrome",
     shortName: "Chrome",
-    sub: "Free Extension · v3.1.2",
+    sub: "Free Extension · v3.1.3",
     href: "/downloads/living-history-app-chrome-brave.zip",
-    download: "living-history-app-v3.1.2-chrome-brave.zip",
+    download: "living-history-app-v3.1.3-chrome-brave.zip",
     accentColor: "#2563eb",
     accentBg: "rgba(37, 99, 235, 0.1)",
     Logo: ChromeLogo,
@@ -87,9 +87,9 @@ const BROWSER_TARGETS = [
     id: "firefox",
     name: "Mozilla Firefox",
     shortName: "Firefox",
-    sub: "Free Add-on · v3.1.2",
+    sub: "Free Add-on · v3.1.3",
     href: "/downloads/living-history-app-firefox.zip",
-    download: "living-history-app-v3.1.2-firefox.zip",
+    download: "living-history-app-v3.1.3-firefox.zip",
     accentColor: "#ea580c",
     accentBg: "rgba(234, 88, 12, 0.1)",
     Logo: FirefoxLogo,
@@ -98,9 +98,9 @@ const BROWSER_TARGETS = [
     id: "brave",
     name: "Brave Browser",
     shortName: "Brave",
-    sub: "Free Extension · v3.1.2",
+    sub: "Free Extension · v3.1.3",
     href: "/downloads/living-history-app-chrome-brave.zip",
-    download: "living-history-app-v3.1.2-chrome-brave.zip",
+    download: "living-history-app-v3.1.3-chrome-brave.zip",
     accentColor: "#dc2626",
     accentBg: "rgba(220, 38, 38, 0.1)",
     Logo: BraveLogo,
@@ -169,8 +169,8 @@ export function BrowserDownloadButtons({
         style={{
           display: "grid",
           gridTemplateColumns: compact
-            ? "repeat(auto-fit, minmax(175px, 1fr))"
-            : "repeat(auto-fit, minmax(195px, 1fr))",
+            ? "repeat(auto-fit, minmax(min(100%, 220px), 1fr))"
+            : "repeat(auto-fit, minmax(min(100%, 250px), 1fr))",
           gap: compact ? 10 : 12,
           width: "100%",
         }}
@@ -189,6 +189,7 @@ export function BrowserDownloadButtons({
                 alignItems: "center",
                 justifyContent: "space-between",
                 gap: 12,
+                minWidth: 0,
                 padding: compact ? "12px 14px" : "15px 16px",
                 borderRadius: 14,
                 background: isHover ? "#ffffff" : "#f6fafc",
@@ -202,7 +203,7 @@ export function BrowserDownloadButtons({
                 transition: "transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease, background 0.15s ease",
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0, flex: 1 }}>
                 <span
                   style={{
                     width: compact ? 40 : 44,
@@ -217,7 +218,7 @@ export function BrowserDownloadButtons({
                 >
                   <Logo size={compact ? 28 : 32} />
                 </span>
-                <div style={{ minWidth: 0, textAlign: "left" }}>
+                <div style={{ minWidth: 0, textAlign: "left", overflow: "hidden" }}>
                   <div
                     style={{
                       fontWeight: 900,
@@ -225,6 +226,8 @@ export function BrowserDownloadButtons({
                       lineHeight: 1.15,
                       color: "#071e2f",
                       whiteSpace: "nowrap",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
                     }}
                   >
                     {compact ? shortName : name}
@@ -236,6 +239,8 @@ export function BrowserDownloadButtons({
                       color: "#3d5a6e",
                       marginTop: 3,
                       whiteSpace: "nowrap",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
                     }}
                   >
                     {sub}
@@ -261,6 +266,21 @@ export function BrowserDownloadButtons({
           );
         })}
       </div>
+
+      <details style={{ marginTop: 10, fontSize: "0.76rem", color: "#b6d8e8" }}>
+        <summary style={{ cursor: "pointer", fontWeight: 700, color: "#9ae8df", userSelect: "none" }}>
+          Quick 30-second ZIP install guide (Chrome, Brave &amp; Firefox)
+        </summary>
+        <div style={{ marginTop: 8, lineHeight: 1.55, color: "#cce2ee" }}>
+          <strong>Chrome / Brave:</strong> Unzip the file → open <code>chrome://extensions</code> (or{" "}
+          <code>brave://extensions</code>) → toggle <strong>Developer mode</strong> ON → click{" "}
+          <strong>Load unpacked</strong> and select the unzipped folder.
+          <br />
+          <strong>Firefox:</strong> Open <code>about:debugging#/runtime/this-firefox</code> → click{" "}
+          <strong>Load Temporary Add-on…</strong> and pick <code>manifest.json</code> inside the unzipped folder
+          (official Chrome Web Store &amp; Firefox Add-ons listings pending store review).
+        </div>
+      </details>
     </div>
   );
 }

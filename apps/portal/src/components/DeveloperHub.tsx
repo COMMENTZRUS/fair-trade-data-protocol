@@ -99,7 +99,7 @@ const DOC_NAV_GROUPS: Array<{
 
 const API_ENDPOINTS = [
   { group: "Health & SDK", method: "GET", path: "/health", desc: "Node health, storageDriver ('defradb' | 'local'), settlementRails, and live defradbConnected status" },
-  { group: "Health & SDK", method: "GET", path: "/sdk/ftdp-snippet.js", desc: "Hosted zero-dependency auto-capture <head> browser snippet (v1.2.0 — topics, SPA, read time, outbound clicks, search)" },
+  { group: "Health & SDK", method: "GET", path: "/sdk/ftdp-snippet.js", desc: "Hosted zero-dependency auto-capture <head> browser snippet (v1.4.0 — topics, SPA, read time, Cookie Bridge, outbound clicks, search)" },
   { group: "Auth", method: "POST", path: "/api/v1/auth/privy/verify", desc: "Verify Email / Google / Embedded Wallet login token and issue 24h Bearer JWT" },
   { group: "Auth", method: "POST", path: "/api/v1/auth/solana/nonce", desc: "Issue one-time 5-minute sign-in challenge for Phantom / Solflare Ed25519 login" },
   { group: "Auth", method: "POST", path: "/api/v1/auth/solana/verify", desc: "Verify Solana Ed25519 signature and issue 24h Bearer JWT" },
@@ -554,7 +554,7 @@ Value: ftdp-site-verification=<your-unique-token>`}
                   onCopy={props.copyText}
                 />
 
-                <h3>Step 3: What <code>ftdp-snippet.js v1.2.0</code> Auto-Captures (Zero PII)</h3>
+                <h3>Step 3: What <code>ftdp-snippet.js v1.4.0</code> Auto-Captures (Zero PII)</h3>
                 <p>
                   Once installed, the snippet automatically streams rich, privacy-safe audience signals
                   to your Data Union and live Dashboard — including full React/Next.js SPA navigation

@@ -66,7 +66,7 @@ const PROTOCOL_LAYERS = [
       "Replaces visitor IDs with an irreversible one-way code so nobody can trace a trend back to a person",
       "Respects each visitor's exact consent switches and stays locked exclusively to your verified website domain",
     ],
-    codeTitle: "ftdp-snippet.js v1.2.0 · Safe Browser Output",
+    codeTitle: "ftdp-snippet.js v1.4.0 · Safe Browser Output",
     code: `// Only safe anonymous trends leave the browser (0 personal info)
 {
   "deploymentId": "0x8a4f...92c1",
@@ -150,7 +150,7 @@ const HERO_TABS = [
   {
     id: "snippet",
     label: "1. Embed Tag",
-    code: `<!-- Drop 1 lightweight tag into your website <head> (v1.2.0) -->
+    code: `<!-- Drop 1 lightweight tag into your website <head> (v1.4.0) -->
 <script src="https://fairtradedata.org/sdk/ftdp-snippet.js"></script>
 <script>
   FTDP.init({
@@ -603,7 +603,7 @@ export function LandingPage({
               </div>
             </div>
 
-            {/* Right: Real v3.1.2 Extension Screenshot Showcase */}
+            {/* Right: Real v3.1.3 Extension Screenshot Showcase */}
             <div
               style={{
                 maxWidth: 400,

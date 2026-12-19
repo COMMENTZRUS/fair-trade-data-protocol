@@ -948,7 +948,7 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
         )}
       </section>
 
-      {/* ==================== CARD 3: OPT-IN BROWSER EXTENSION (FAIR TRADE DATA PASSPORT) ==================== */}
+      {/* ==================== CARD 3: OPT-IN BROWSER EXTENSION (LIVING HISTORY APP) ==================== */}
       <section
         style={{
           background: "linear-gradient(155deg, #0b2233, #11344a)",
@@ -970,7 +970,7 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
         >
           <div>
             <span className="v2-eyebrow gold" style={{ marginBottom: 6 }}>
-              RISC Zero Light Verification Node · Chrome · Brave · Edge · Firefox (MV3 v1.2.0)
+              Living History App · Chrome · Brave · Firefox (v3.1.3 · Zero Wallet Setup)
             </span>
             <h2
               style={{
@@ -980,13 +980,15 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
                 margin: "0 0 4px",
               }}
             >
-              Fair Trade Data Passport — RISC Zero Light Node &amp; Privacy Shield
+              Living History App — Local Memory, AI Chat &amp; Light Verification Node
             </h2>
             <p style={{ color: "rgba(225, 240, 248, 0.82)", fontSize: "0.86rem", margin: 0, maxWidth: 740 }}>
-              Users can install our open-source <strong>Fair Trade Data Passport</strong> extension to run an
-              ultra-lightweight <strong>RISC Zero Light Verification Node</strong> (verifying RISC Zero{" "}
-              <code>ReceiptClaim</code> digests, Consent Merkle Roots &amp; zero-PII proofs every 10 minutes
-              for <strong>+25 bonus shares</strong>) and optionally share coarse open-web topics for direct USDC payouts.
+              Install our free, open-source <strong>Living History App</strong> browser extension with{" "}
+              <strong>zero account or wallet setup</strong>. It saves clean browsing sessions locally on your
+              device so you can search and chat with past research, while its built-in{" "}
+              <strong>RISC Zero Light Verification Node</strong> verifies zero-PII Data Union integrity proofs
+              every 10 minutes. All Data Union USDC licensing revenue goes strictly to verified B2B websites
+              &amp; publishers (<strong>96.5% Websites / 3.5% Foundation</strong>).
             </p>
           </div>
         </div>
@@ -998,37 +1000,37 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+            gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))",
             gap: 10,
           }}
         >
           <div style={{ background: "rgba(6, 22, 34, 0.52)", border: "1px solid rgba(104, 199, 189, 0.22)", borderRadius: 11, padding: "12px 14px" }}>
             <div style={{ fontSize: "0.77rem", fontWeight: 700, color: "#6ee7b7", marginBottom: 4 }}>
-              1. Local Browser PII Firewall
+              1. Local Privacy Shield &amp; Zero Keystrokes
             </div>
             <div style={{ fontSize: "0.79rem", color: "#d5e8f2", lineHeight: 1.5 }}>
-              Auto-blocks banking, medical, webmail, auth/login, .gov, crypto exchanges, private IPs, and
-              Incognito windows. Strips all URL query strings and never reads cookies or forms.
+              Auto-blocks banking, medical, webmail, auth/login, checkout, .gov, crypto wallets, private IPs,
+              and Private windows. Strips all URL query strings and never reads typed form inputs or passwords.
             </div>
           </div>
 
           <div style={{ background: "rgba(6, 22, 34, 0.52)", border: "1px solid rgba(104, 199, 189, 0.22)", borderRadius: 11, padding: "12px 14px" }}>
             <div style={{ fontSize: "0.77rem", fontWeight: 700, color: "#fde68a", marginBottom: 4 }}>
-              2. Coarse Topic Buckets + Master Switch
+              2. Private History + Built-In Ask AI
             </div>
             <div style={{ fontSize: "0.79rem", color: "#d5e8f2", lineHeight: 1.5 }}>
-              Emits only coarse buckets like <code>running-shoes</code> or <code>clean-energy</code> (never
-              raw URLs or hostnames) with a 1-click Master ON/OFF switch and live firewall audit log.
+              Your clean links stay on your device. Search past research, reopen sessions in 1 click, or chat
+              with your history in the built-in Ask AI tab while choosing which Data Unions to support in Settings.
             </div>
           </div>
 
           <div style={{ background: "rgba(6, 22, 34, 0.52)", border: "1px solid rgba(104, 199, 189, 0.22)", borderRadius: 11, padding: "12px 14px" }}>
             <div style={{ fontSize: "0.77rem", fontWeight: 700, color: "#93c5fd", marginBottom: 4 }}>
-              3. Quick Install (Chrome / Brave / Firefox)
+              3. Zero-Setup B2B Light Node
             </div>
             <div style={{ fontSize: "0.79rem", color: "#d5e8f2", lineHeight: 1.5 }}>
-              Unzip → open <code>chrome://extensions</code> → enable Developer Mode →{" "}
-              <strong>Load unpacked</strong> → paste your Solana or Ethereum USDC wallet to start earning.
+              Works immediately after install — no wallet paste or consumer payouts. Uncheck all Data Unions in
+              Settings anytime to run 100% local-only.
             </div>
           </div>
         </div>

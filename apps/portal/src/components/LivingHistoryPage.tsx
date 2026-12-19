@@ -111,6 +111,20 @@ function formatDateTime(unixSec: number): string {
   }
 }
 
+function renderSafeBoldText(text: string): React.ReactNode {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+function isSafeHttpUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url.trim());
+}
+
 export function LivingHistoryPage({
   nodeUrl = DEFAULT_NODE_URL,
   isSignedIn,
@@ -358,15 +372,15 @@ export function LivingHistoryPage({
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
+              gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 320px), 1fr))",
               gap: 32,
               alignItems: "center",
             }}
           >
-            <div>
+            <div style={{ minWidth: 0 }}>
               <div className="v2-eyebrow dark" style={{ marginBottom: 14 }}>
                 <span className="v2-live-dot" />
-                JOIN THE LIGHT NODE PROGRAM · LIVING HISTORY APP v3.1 · ZERO WALLET SETUP
+                JOIN THE LIGHT NODE PROGRAM · LIVING HISTORY APP v3.1.3 · ZERO WALLET SETUP
               </div>
               <h1
                 style={{
@@ -575,12 +589,12 @@ export function LivingHistoryPage({
         </div>
       </section>
 
-      {/* ==================== 1C. SEE INSIDE THE EXTENSION (v3.1.0 SCREENSHOTS) ==================== */}
+      {/* ==================== 1C. SEE INSIDE THE EXTENSION (v3.1.3 SCREENSHOTS) ==================== */}
       <section style={{ padding: "48px 0 42px", background: "#061b29", color: "#ffffff" }}>
         <div className="v2-container">
           <div style={{ textAlign: "center", maxWidth: 740, margin: "0 auto 34px" }}>
             <div className="v2-eyebrow dark" style={{ marginBottom: 10 }}>
-              LIVING HISTORY APP v3.1.0 · REAL EXTENSION SCREENSHOTS
+              LIVING HISTORY APP v3.1.3 · REAL EXTENSION SCREENSHOTS
             </div>
             <h2
               style={{
@@ -601,7 +615,7 @@ export function LivingHistoryPage({
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+              gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))",
               gap: 24,
               alignItems: "start",
             }}
@@ -861,13 +875,13 @@ export function LivingHistoryPage({
               <div
                 style={{
                   display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 340px), 1fr))",
                   gap: 22,
                   alignItems: "start",
                 }}
               >
                 {/* LEFT: Searchable Living History Timeline */}
-                <div className="v2-card" style={{ padding: 22 }}>
+                <div className="v2-card" style={{ padding: 22, minWidth: 0 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
                     <div>
                       <h3 style={{ color: "#0b2538", margin: 0, fontSize: "1.15rem" }}>
@@ -1119,14 +1133,20 @@ export function LivingHistoryPage({
                                         <span style={{ marginRight: 5 }} title={entry.intentChannel || "web"}>
                                           {channelIcon}
                                         </span>
-                                        <a
-                                          href={href}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          style={{ color: "#0b4668", fontWeight: 700, textDecoration: "none" }}
-                                        >
-                                          {entry.titleClean} ↗
-                                        </a>
+                                        {isSafeHttpUrl(href) ? (
+                                          <a
+                                            href={href}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            style={{ color: "#0b4668", fontWeight: 700, textDecoration: "none" }}
+                                          >
+                                            {entry.titleClean} ↗
+                                          </a>
+                                        ) : (
+                                          <span style={{ color: "#0b4668", fontWeight: 700 }}>
+                                            {entry.titleClean}
+                                          </span>
+                                        )}
                                         <div style={{ fontSize: "0.71rem", color: "#64748b", wordBreak: "break-all" }}>
                                           {href}
                                           {entry.intentStage ? ` · ${entry.intentStage}` : ""}
@@ -1231,7 +1251,7 @@ export function LivingHistoryPage({
                             {msg.matchedSessions ? ` · ${msg.matchedSessions.length} session(s) referenced` : ""}
                           </div>
                         )}
-                        <div>{msg.content}</div>
+                        <div>{renderSafeBoldText(msg.content)}</div>
                         {msg.matchedSessions && msg.matchedSessions.length > 0 && (
                           <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 8 }}>
                             {msg.matchedSessions.slice(0, 4).map((ms) => (

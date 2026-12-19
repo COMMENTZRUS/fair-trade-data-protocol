@@ -46,7 +46,7 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
         {/* ==================== 1. PRIVACY POLICY ==================== */}
         {topic === "privacy" && (
           <article className="ftd-card-box">
-            <span className="ftd-badge live">EFFECTIVE DATE · NOVEMBER 2026</span>
+            <span className="ftd-badge live">EFFECTIVE DATE · DECEMBER 2026</span>
             <h1 className="ftd-section-title" style={{ marginTop: "0.35em" }}>
               Privacy Policy
             </h1>
@@ -122,40 +122,75 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
 
             <h3>5. Living History App Browser Extension (Chrome, Brave &amp; Firefox)</h3>
             <p>
-              The optional open-source <strong>Living History App</strong> browser extension uses a
-              local-first, zero-PII design:
+              The optional open-source <strong>Living History App</strong> browser extension (v3.1.3)
+              uses a local-first, zero-PII design with zero wallet or account setup required:
             </p>
             <ul style={{ paddingLeft: "1.25em" }}>
               <li>
-                <strong>Local-First Storage:</strong> Clean browsing sessions (page titles,
-                query-stripped URLs, dwell time, and coarse engagement milestones such as scroll
-                depth or video watch progress) are stored locally on your device via{" "}
-                <code>storage.local</code>. You can export or permanently clear all local sessions
-                anytime in Settings.
+                <strong>Local-First Storage &amp; Default Settings:</strong> Clean browsing sessions
+                (page titles, query-stripped URLs, dwell time, and coarse engagement milestones such
+                as scroll depth or video watch progress) are stored locally on your device via{" "}
+                <code>storage.local</code>. Upon installation, the extension initializes a random,
+                pseudonymous browser identifier (<code>node_&lt;hex&gt;</code>, not linked to your
+                name, email, or wallet) with Light Node verification and default Data Union
+                checkboxes enabled; you can uncheck all Data Unions anytime in Settings for 100%
+                local-only mode, toggle the Master Switch OFF, or export/delete all local sessions.
               </li>
               <li>
                 <strong>Automatic Privacy Shield &amp; Zero Keystrokes:</strong> Banking, medical,
                 email, login/SSO/auth pages, checkout/payment pages, password managers, crypto
-                wallets, government domains, Private/Incognito windows, and user-ignored domains are
-                blocked locally. The extension never binds keyboard/input listeners and never reads
-                values typed into forms, passwords, search inputs, or textareas.
+                wallets, government domains, intranet/private IP hosts, Private/Incognito windows,
+                and user-ignored domains are blocked locally (including SPA route transitions). The
+                extension never binds keyboard/input listeners and never reads values typed into
+                forms, passwords, search inputs, or textareas.
               </li>
               <li>
                 <strong>Optional Anonymous Topic Rollups (<code>piiFields: 0</code>):</strong> Only
-                if one or more Data Unions are checked in Settings does the extension send 15-minute
-                rolled-up anonymous topic counts with zero raw URLs and zero personal identifiers.
-                Unchecking all Data Unions switches to 100% local-only mode.
+                while one or more Data Unions are checked in Settings does the extension send
+                15-minute rolled-up anonymous topic counts (and Light Node integrity attestations)
+                with zero raw URLs and zero personal identifiers. All Data Union USDC licensing
+                revenue goes strictly to verified B2B websites &amp; publishers (96.5% Websites /
+                3.5% Foundation) — there are no individual consumer payouts.
               </li>
               <li>
-                <strong>Ephemeral AI Chat &amp; Optional Encrypted Sync:</strong> Questions asked in
-                the built-in Ask AI tab send only locally matched session summaries ephemerally to
-                generate a reply and are never stored on servers. Cross-device cloud backup is
-                disabled by default and enabled only if you explicitly paste a personal Sync Key
-                (AES-256-GCM encrypted).
+                <strong>Ephemeral Ask AI Chat &amp; Optional Encrypted Cloud Sync:</strong> When you
+                explicitly submit a question in the built-in Ask AI tab, the extension sends only
+                your locally matched session context ephemerally — specifically{" "}
+                <code>titleClean</code>, <code>cleanUrl</code> (query/hash stripped),{" "}
+                <code>dwellSeconds</code>, optional user <code>note</code>, and up to 6 recent chat{" "}
+                <code>history</code> turns — to our hosted LLM endpoint to generate a reply, which
+                is never stored on FTDP servers. Cross-device cloud backup is disabled by default
+                and enabled only if you explicitly paste a personal Sync Key (AES-256-GCM encrypted).
               </li>
             </ul>
 
-            <h3>6. Contact &amp; Governance</h3>
+            <h3>6. Infrastructure &amp; Third-Party Sub-Processors</h3>
+            <p>
+              Operating <strong>fairtradedata.org</strong> and the hosted reference node relies on a
+              minimal set of technical infrastructure providers:
+            </p>
+            <ul style={{ paddingLeft: "1.25em" }}>
+              <li>
+                <strong>Privy (<code>privy.io</code>):</strong> Optional B2B publisher login (email,
+                Google, or embedded Solana/Ethereum wallets) when you choose to sign into the
+                Dashboard.
+              </li>
+              <li>
+                <strong>Google Fonts:</strong> Serves typography stylesheets for{" "}
+                <code>fairtradedata.org</code>.
+              </li>
+              <li>
+                <strong>Hosted LLM Provider (Google Gemini / Vertex AI):</strong> Ephemerally
+                processes chat prompts for Data Union Chat, Talk to Your Data, and Living History Ask
+                AI without storing user browsing history on FTDP servers.
+              </li>
+              <li>
+                <strong>Vercel, Railway &amp; Solana RPC:</strong> Web hosting, reference API node
+                compute, and public on-chain USDC balance / settlement queries.
+              </li>
+            </ul>
+
+            <h3>7. Contact &amp; Governance</h3>
             <p style={{ marginBottom: 0 }}>
               Questions or privacy requests regarding <strong>fairtradedata.org</strong> can be
               submitted through the Fair Trade Data Protocol repository at{" "}
@@ -247,12 +282,20 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
               remains local to your browser.
             </p>
 
-            <h3>2. How <code>ftdp-snippet.js</code> Handles Cookies on Partner Websites</h3>
+            <h3>2. How <code>ftdp-snippet.js v1.4.0</code> Handles Cookies &amp; Cookie Bridge on Partner Websites</h3>
             <ul style={{ paddingLeft: "1.25em" }}>
               <li>
                 <strong>Hard-Blocked Sensitive Cookies:</strong> Any cookie matching authentication,
-                session, token, JWT, CSRF, or checkout patterns is automatically ignored and never
-                transmitted.
+                session, token, JWT, CSRF, API key, or checkout patterns is automatically ignored and
+                never transmitted.
+              </li>
+              <li>
+                <strong>Optional First-Party Cookie Bridge (One-Way Hashed):</strong> When a partner
+                website enables the v1.4.0 Cookie Bridge, existing first-party analytics cookies
+                (such as <code>_ga</code>, <code>_gid</code>, or Mixpanel anonymous IDs) and prior
+                UTM campaign tags are one-way SHA-256 hashed inside the visitor&apos;s browser to
+                preserve anonymous returning-reader continuity and channel attribution with{" "}
+                <code>piiFields: 0</code>. Raw cookie values are never sent over the network.
               </li>
               <li>
                 <strong>Explicit Allowlist Only:</strong> Partner websites may optionally allowlist
