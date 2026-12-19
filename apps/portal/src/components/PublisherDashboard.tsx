@@ -22,6 +22,7 @@ import { ConsentRulesTab } from "./dashboard/ConsentRulesTab";
 import { PayoutSettingsTab } from "./dashboard/PayoutSettingsTab";
 import { AgentEconomyTab } from "./dashboard/AgentEconomyTab";
 import { TalkToYourDataTab } from "./dashboard/TalkToYourDataTab";
+import { DataUnionChatHub } from "./DataUnionChatHub";
 
 interface PublisherDashboardProps {
   api: FtdpApiClient;
@@ -440,19 +441,49 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
             </div>
           </section>
 
-          <div className="ftd-viz-card" style={{ textAlign: "center", padding: "2.4em 1.6em" }}>
+          <div className="ftd-viz-card" style={{ textAlign: "center", padding: "2.2em 1.6em", marginBottom: "1.4em" }}>
             <h2 style={{ color: "var(--ftd-heading-light)", marginBottom: "0.35em" }}>
               Ready to Connect Your First Website?
             </h2>
             <p style={{ color: "var(--ftd-text-light-muted)", maxWidth: 620, margin: "0 auto 1.4em" }}>
               Add your domain, verify 1 DNS TXT record, and paste 1 lightweight script tag. As soon
-              as you connect a site, all live charts, DNS verification, snippet settings, consent
-              controls, and hashed-PII CSV downloads appear right here.
+              as you connect a site, all live charts, private Talk to My Data Union insights, DNS
+              verification, consent controls, and hashed-PII CSV downloads appear right here.
             </p>
             <button type="button" className="ftd-btn ftd-btn-primary" onClick={props.onStartOnboard}>
               Connect My First Website Now →
             </button>
           </div>
+
+          <section
+            style={{
+              background: "linear-gradient(155deg, #0d2536, #12364d)",
+              borderRadius: 16,
+              padding: "20px 22px",
+              border: "1px solid rgba(104, 199, 189, 0.28)",
+            }}
+          >
+            <div style={{ marginBottom: 14 }}>
+              <span className="v2-eyebrow gold" style={{ marginBottom: 6 }}>
+                Talk to Your Data Unions
+              </span>
+              <h2
+                style={{
+                  fontFamily: "var(--ftd-font-display)",
+                  fontSize: "1.4rem",
+                  color: "#ffffff",
+                  margin: "0 0 4px",
+                }}
+              >
+                Explore &amp; Chat With Live Data Unions While You Set Up
+              </h2>
+              <p style={{ color: "rgba(225, 240, 248, 0.8)", fontSize: "0.86rem", marginBottom: 0 }}>
+                Once your website is connected above, this tab automatically unlocks private
+                owner-only analytics for your own site.
+              </p>
+            </div>
+            <DataUnionChatHub nodeUrl={props.nodeUrl} compact copyText={props.copyText} />
+          </section>
         </div>
       </main>
     );
@@ -525,6 +556,17 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
               </button>
               <button
                 type="button"
+                className="ftd-btn ftd-btn-dark-outline ftd-btn-sm"
+                style={{
+                  borderColor: "rgba(253, 230, 138, 0.55)",
+                  color: "#fde68a",
+                }}
+                onClick={() => setActiveTab("union-chat")}
+              >
+                💬 Talk to My Data Union
+              </button>
+              <button
+                type="button"
                 disabled={streaming}
                 className="ftd-btn ftd-btn-dark-outline ftd-btn-sm"
                 onClick={() => void handleSimulateEvent()}
@@ -582,7 +624,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
               {(
                 [
                   { id: "analytics", label: "Live Analytics" },
-                  { id: "union-chat", label: "Talk to Your Data" },
+                  { id: "union-chat", label: "💬 Talk to My Data Union" },
                   { id: "agents", label: "Agent Economy" },
                   { id: "dns-snippet", label: "DNS & Snippet" },
                   { id: "privacy", label: "Consent & Privacy" },
@@ -595,6 +637,11 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                   role="tab"
                   aria-selected={activeTab === tab.id}
                   className={`ftd-dash-tab ${activeTab === tab.id ? "active" : ""}`}
+                  style={
+                    tab.id === "union-chat" && activeTab !== "union-chat"
+                      ? { borderColor: "rgba(253, 230, 138, 0.5)", color: "#fde68a" }
+                      : undefined
+                  }
                   onClick={() => setActiveTab(tab.id)}
                 >
                   {tab.label}
