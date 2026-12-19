@@ -137,6 +137,7 @@ export function LivingHistoryPage({
   const [selectedTopic, setSelectedTopic] = useState("");
   const [activePreset, setActivePreset] = useState("all");
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
+  const [focusedSessionId, setFocusedSessionId] = useState<string | null>(null);
 
   // Sync key minting state
   const [mintedSyncKey, setMintedSyncKey] = useState<string | null>(null);
@@ -330,6 +331,7 @@ export function LivingHistoryPage({
         },
         body: JSON.stringify({
           message: prompt,
+          ...(focusedSessionId ? { sessionId: focusedSessionId } : {}),
           history: historyPayload,
         }),
       });
@@ -387,7 +389,7 @@ export function LivingHistoryPage({
             <div>
               <div className="v2-eyebrow dark" style={{ marginBottom: 14 }}>
                 <span className="v2-live-dot" />
-                JOIN THE LIGHT NODE PROGRAM · LIVING HISTORY APP v2.1 · PURE B2B
+                JOIN THE LIGHT NODE PROGRAM · LIVING HISTORY APP v3.0 · BUILT-IN AI CHAT
               </div>
               <h1
                 style={{
@@ -875,6 +877,25 @@ export function LivingHistoryPage({
                                 )}
                               </div>
                               <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setFocusedSessionId(s.sessionId);
+                                    onNotify?.(`Chat focused on session from ${formatDate(s.startedAt)}`);
+                                  }}
+                                  style={{
+                                    fontSize: "0.72rem",
+                                    padding: "4px 8px",
+                                    borderRadius: 6,
+                                    border: "1px solid #f6b94c",
+                                    background: focusedSessionId === s.sessionId ? "#f6b94c" : "#fffbeb",
+                                    color: "#0b2538",
+                                    fontWeight: 700,
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  💬 Chat
+                                </button>
                                 {s.entries.length > 0 && (
                                   <button
                                     type="button"
@@ -1006,8 +1027,29 @@ export function LivingHistoryPage({
                     <h3 style={{ color: "#ffffff", margin: "4px 0 2px", fontSize: "1.18rem" }}>
                       Chat With Your Living History
                     </h3>
-                    <div style={{ fontSize: "0.8rem", color: "#9ec0d4" }}>
-                      Ask what you were researching, reading, or thinking about weeks or months ago.
+                    <div style={{ fontSize: "0.8rem", color: "#9ec0d4", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <span>
+                        {focusedSessionId
+                          ? "Focused on 1 selected session."
+                          : "Ask what you were researching, reading, or thinking about weeks or months ago."}
+                      </span>
+                      {focusedSessionId && (
+                        <button
+                          type="button"
+                          onClick={() => setFocusedSessionId(null)}
+                          style={{
+                            fontSize: "0.7rem",
+                            padding: "2px 8px",
+                            borderRadius: 999,
+                            background: "rgba(246, 185, 76, 0.2)",
+                            border: "1px solid rgba(246, 185, 76, 0.5)",
+                            color: "#fde68a",
+                            cursor: "pointer",
+                          }}
+                        >
+                          Switch back to All History ×
+                        </button>
+                      )}
                     </div>
                   </div>
 

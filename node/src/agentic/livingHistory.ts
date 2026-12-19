@@ -669,6 +669,7 @@ export async function handleLivingHistoryChat(params: {
   piiCrypto: PiiEnvelopeCrypto;
   ownerKey: string;
   message: string;
+  sessionId?: string;
   history?: UnionChatTurn[];
   fromSec?: number;
   toSec?: number;
@@ -703,13 +704,16 @@ export async function handleLivingHistoryChat(params: {
   if (message.length > 1200) return { ok: false, status: 400, error: "message exceeds 1200 characters" };
 
   const all = decryptOwnerSessions(store, piiCrypto, ownerKey);
+  const targetSessionId = typeof params.sessionId === "string" ? params.sessionId.trim() : "";
   const parsedWindow = parseNaturalTimeWindow(message, nowSec);
   const effectiveFrom = typeof params.fromSec === "number" ? params.fromSec : parsedWindow.fromSec;
   const effectiveTo = typeof params.toSec === "number" ? params.toSec : parsedWindow.toSec;
-  const timeWindowLabel =
-    typeof params.fromSec === "number" || typeof params.toSec === "number"
-      ? `${effectiveFrom ? formatSessionDate(effectiveFrom) : "start"} → ${effectiveTo ? formatSessionDate(effectiveTo) : "now"}`
-      : parsedWindow.label;
+  const focusedSession = targetSessionId ? all.find((s) => s.sessionId === targetSessionId) : undefined;
+  const timeWindowLabel = focusedSession
+    ? `Session on ${formatSessionDate(focusedSession.startedAt)}`
+    : typeof params.fromSec === "number" || typeof params.toSec === "number"
+    ? `${effectiveFrom ? formatSessionDate(effectiveFrom) : "start"} → ${effectiveTo ? formatSessionDate(effectiveTo) : "now"}`
+    : parsedWindow.label;
 
   const stopWords = new Set([
     "what",
@@ -748,11 +752,13 @@ export async function handleLivingHistoryChat(params: {
     .split(/\s+/)
     .filter((w) => w.length >= 3 && !stopWords.has(w));
 
-  let candidates = all.filter((s) => {
-    if (typeof effectiveFrom === "number" && s.endedAt < effectiveFrom) return false;
-    if (typeof effectiveTo === "number" && s.startedAt > effectiveTo) return false;
-    return true;
-  });
+  let candidates = focusedSession
+    ? [focusedSession]
+    : all.filter((s) => {
+        if (typeof effectiveFrom === "number" && s.endedAt < effectiveFrom) return false;
+        if (typeof effectiveTo === "number" && s.startedAt > effectiveTo) return false;
+        return true;
+      });
 
   // Score candidates by keyword relevance + recency
   const scored = candidates.map((s) => {
@@ -886,6 +892,226 @@ export async function handleLivingHistoryChat(params: {
       model: "vault-summary-v1",
       timeWindowLabel,
       totalSessionsInVault: all.length,
+      matchedSessions: matchedSummaries,
+    },
+  };
+}
+
+/**
+ * Ephemeral Local-First Living History Chat (`POST /v1/living-history/local-chat`).
+ * Offloads session storage & search 100% to the user's browser — Railway stores ZERO user sessions!
+ * Receives only the top browser-filtered sanitized sessions (or a single focused session),
+ * scrubs sensitive hosts/PII defense-in-depth, and queries our hosted Gemini LLM directly.
+ */
+export async function handleLocalLivingHistoryChat(params: {
+  rawBody: unknown;
+  nowSec: number;
+  env?: NodeJS.ProcessEnv;
+  outboundFetchOpts?: Pick<SafeFetchOptions, "lookupAll" | "fetchImpl" | "timeoutMs">;
+}): Promise<
+  | {
+      ok: true;
+      data: {
+        reply: string;
+        mode: "hosted_llm" | "grounded_local";
+        provider: string;
+        model: string;
+        timeWindowLabel: string;
+        ephemeral: true;
+        matchedSessions: Array<{
+          sessionId: string;
+          date: string;
+          title: string;
+          topics: string[];
+          entryCount: number;
+        }>;
+      };
+    }
+  | { ok: false; status: number; error: string }
+> {
+  const { rawBody, nowSec, env = process.env, outboundFetchOpts } = params;
+  if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+    return { ok: false, status: 400, error: "Request body must be a JSON object" };
+  }
+  const body = rawBody as Record<string, unknown>;
+  const message = typeof body.message === "string" ? body.message.trim() : "";
+  if (!message) return { ok: false, status: 400, error: "message is required" };
+  if (message.length > 1200) return { ok: false, status: 400, error: "message exceeds 1200 characters" };
+
+  const nodeId = typeof body.nodeId === "string" ? body.nodeId.trim().toLowerCase() : "";
+  if (!/^node_[a-f0-9]{12,48}$/i.test(nodeId)) {
+    return { ok: false, status: 400, error: "Valid anonymous nodeId (node_<hex>) is required" };
+  }
+
+  const rawSessions = Array.isArray(body.sessions) ? body.sessions.slice(0, 12) : [];
+  const sanitizedSessions: Array<{
+    sessionId: string;
+    date: string;
+    title: string;
+    topics: string[];
+    summary: string;
+    note?: string;
+    entries: Array<{ titleClean: string; cleanUrl: string; topic: string; intentChannel?: string; dwellSeconds: number }>;
+  }> = [];
+
+  for (const item of rawSessions) {
+    if (!item || typeof item !== "object") continue;
+    const s = item as Record<string, unknown>;
+    const startedAtRaw = typeof s.startedAt === "number" && Number.isFinite(s.startedAt) ? Math.floor(s.startedAt) : nowSec;
+    const startedAt = startedAtRaw > 1e12 ? Math.floor(startedAtRaw / 1000) : startedAtRaw;
+    const rawEntries = Array.isArray(s.entries) ? s.entries.slice(0, 12) : [];
+    const cleanEntries: Array<{
+      titleClean: string;
+      cleanUrl: string;
+      topic: string;
+      intentChannel?: string;
+      dwellSeconds: number;
+    }> = [];
+
+    for (const rawE of rawEntries) {
+      if (!rawE || typeof rawE !== "object") continue;
+      const e = rawE as Record<string, unknown>;
+      const hp = cleanHostAndPath(e.host ?? e.cleanUrl ?? e.url, e.pathClean ?? e.path);
+      if (!hp) continue;
+      cleanEntries.push({
+        titleClean: scrubSensitiveText(typeof e.titleClean === "string" ? e.titleClean : hp.host, 120) || hp.host,
+        cleanUrl: `https://${hp.host}${hp.pathClean}`,
+        topic: typeof e.topic === "string" ? e.topic.trim().slice(0, 40) : "general-web",
+        ...(typeof e.intentChannel === "string" ? { intentChannel: e.intentChannel.trim().slice(0, 20) } : {}),
+        dwellSeconds: Math.max(1, Math.min(86_400, Math.floor(Number(e.dwellSeconds || 20)))),
+      });
+    }
+
+    const topics = Array.isArray(s.topics)
+      ? s.topics.filter((t): t is string => typeof t === "string").map((t) => t.trim().slice(0, 40)).slice(0, 8)
+      : Array.from(new Set(cleanEntries.map((e) => e.topic))).slice(0, 8);
+    const title = scrubSensitiveText(typeof s.title === "string" ? s.title : topics.join(", ") || "Browsing Session", 100);
+    const summary = scrubSensitiveText(typeof s.summary === "string" ? s.summary : title, 320);
+    const note = typeof s.note === "string" && s.note.trim() ? scrubSensitiveText(s.note, 400) : undefined;
+
+    if (cleanEntries.length === 0 && !note && !summary) continue;
+
+    sanitizedSessions.push({
+      sessionId: typeof s.sessionId === "string" ? s.sessionId.slice(0, 80) : `local_${startedAt}`,
+      date: formatSessionDate(startedAt),
+      title: title || "Browsing Session",
+      topics,
+      summary,
+      ...(note ? { note } : {}),
+      entries: cleanEntries,
+    });
+  }
+
+  const scopeLabel =
+    typeof body.scopeLabel === "string" && body.scopeLabel.trim()
+      ? scrubSensitiveText(body.scopeLabel, 80)
+      : sanitizedSessions.length === 1
+      ? `Session: ${sanitizedSessions[0].title} (${sanitizedSessions[0].date})`
+      : parseNaturalTimeWindow(message, nowSec).label;
+
+  const matchedSummaries = sanitizedSessions.map((s) => ({
+    sessionId: s.sessionId,
+    date: s.date,
+    title: s.title,
+    topics: s.topics,
+    entryCount: s.entries.length,
+  }));
+
+  if (sanitizedSessions.length === 0) {
+    return {
+      ok: true,
+      data: {
+        reply:
+          "I didn't find any saved local sessions matching that timeframe yet. Keep Living History switched ON as you browse normally — your sessions are saved privately right on your device, and you can chat with them anytime!",
+        mode: "grounded_local",
+        provider: "living-history-local",
+        model: "ephemeral-v1",
+        timeWindowLabel: scopeLabel,
+        ephemeral: true,
+        matchedSessions: [],
+      },
+    };
+  }
+
+  const contextLines = sanitizedSessions.map((s) => {
+    const pages = s.entries
+      .slice(0, 8)
+      .map(
+        (e) =>
+          `${e.titleClean} (${e.cleanUrl}${e.intentChannel ? `, ${e.intentChannel}` : ""}, ${Math.max(1, Math.round(e.dwellSeconds / 60))}m)`
+      )
+      .join("; ");
+    return `- [${s.date}] "${s.title}" | Topics: ${s.topics.join(", ")} | ${s.summary}${s.note ? ` | Note: "${s.note}"` : ""}${pages ? ` | Pages: ${pages}` : ""}`;
+  });
+
+  const systemPrompt = [
+    "You are the user's friendly, helpful Living History memory assistant built directly into their browser.",
+    "Speak in warm, clear, everyday language (no technical jargon).",
+    "STRICT RULES:",
+    "1. Ground every answer ONLY in the user's saved browser session(s) below. Never invent pages or dates.",
+    "2. Help the user remember what they were exploring, comparing, reading, or thinking about — citing dates, page titles, and clean links when helpful.",
+    "3. Keep answers concise, clear, and easy to scan in a compact browser side-panel.",
+    "",
+    `TODAY (UTC): ${formatSessionDate(nowSec)}`,
+    `SCOPE: ${scopeLabel}`,
+    "=== USER'S LOCAL BROWSER SESSIONS (EPHEMERAL, NOT STORED ON SERVER) ===",
+    ...contextLines,
+  ].join("\n");
+
+  const sanitizedHistory: UnionChatTurn[] = Array.isArray(body.history)
+    ? body.history
+        .filter((t): t is UnionChatTurn => Boolean(t) && (t.role === "user" || t.role === "assistant") && typeof t.content === "string")
+        .slice(-6)
+        .map((t) => ({ role: t.role, content: t.content.trim().slice(0, 700) }))
+    : [];
+
+  const llmConfig = resolveHostedChatLlmConfig(env);
+  if (llmConfig) {
+    const llmRes = await callHostedChatLlm({
+      config: llmConfig,
+      systemPrompt,
+      history: sanitizedHistory,
+      userMessage: message,
+      temperature: 0.35,
+      maxTokens: 520,
+      outboundFetchOpts,
+    });
+    if (llmRes.ok) {
+      return {
+        ok: true,
+        data: {
+          reply: llmRes.content,
+          mode: "hosted_llm",
+          provider: llmConfig.provider,
+          model: llmConfig.model,
+          timeWindowLabel: scopeLabel,
+          ephemeral: true,
+          matchedSessions: matchedSummaries,
+        },
+      };
+    }
+  }
+
+  const fallbackReply = [
+    `Here is what you were exploring (${scopeLabel}):`,
+    ...sanitizedSessions.slice(0, 5).map(
+      (s) =>
+        `- **${s.date} — ${s.title}**: ${s.entries
+          .slice(0, 3)
+          .map((e) => e.titleClean)
+          .join(", ") || s.summary}`
+    ),
+  ].join("\n");
+
+  return {
+    ok: true,
+    data: {
+      reply: fallbackReply,
+      mode: "grounded_local",
+      provider: "living-history-local",
+      model: "ephemeral-fallback-v1",
+      timeWindowLabel: scopeLabel,
+      ephemeral: true,
       matchedSessions: matchedSummaries,
     },
   };

@@ -14,6 +14,11 @@ import {
   computeWitnessBundleDigest,
   verifyWitnessBundle,
 } from "../src/lightNode.js";
+import {
+  filterLocalSessions,
+  selectSessionsForChat,
+  upsertLocalSessionEntry,
+} from "../src/sessionStore.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extRoot = path.resolve(__dirname, "..");
@@ -232,4 +237,45 @@ test("Swash-style rich intent detectors (E-Commerce, Search, Video) work wallet-
   assert.equal(video.payload.topic, "artificial-intelligence");
   assert.ok(!JSON.stringify(video.payload).includes("dQw4w9WgXcQ"));
   assert.ok(!JSON.stringify(video.payload).includes("youtube.com"));
+});
+
+test("Local-first sessionStore auto-groups sessions, searches 6 months ago locally, and scopes single-session chat", () => {
+  const nowSec = 1797680000;
+  const sixMoAgo = nowSec - 182 * 86400;
+
+  let sessions = [];
+  sessions = upsertLocalSessionEntry(sessions, {
+    host: "cleanenergy.example.org",
+    pathClean: "/solar/solid-state-batteries",
+    titleClean: "Solid-State Solar Storage Guide",
+    topic: "clean-energy",
+    intentChannel: "news",
+    intentStage: "editorial-deep-read",
+    dwellSeconds: 180,
+    visitedAt: sixMoAgo,
+  });
+  sessions = upsertLocalSessionEntry(sessions, {
+    host: "amazon.com",
+    pathClean: "/dp/running-shoes",
+    titleClean: "Hoka Trail Running Shoes",
+    topic: "running-shoes",
+    intentChannel: "ecommerce",
+    intentStage: "product-research",
+    dwellSeconds: 95,
+    visitedAt: nowSec - 120,
+  });
+
+  assert.equal(sessions.length, 2);
+  assert.equal(sessions[0].title, "Shopping: Running & Footwear");
+  assert.equal(sessions[1].title, "Reading: Clean Energy & Solar");
+
+  // Client-side 6-months-ago filter runs 100% locally in user browser
+  const sixMoOnly = filterLocalSessions(sessions, { preset: "6m", nowSec });
+  assert.equal(sixMoOnly.length, 1);
+  assert.equal(sixMoOnly[0].entries[0].cleanUrl, "https://cleanenergy.example.org/solar/solid-state-batteries");
+
+  // Single-session chat selection scopes strictly to the clicked session
+  const focused = selectSessionsForChat(sessions, "Summarize this", sessions[1].sessionId, nowSec);
+  assert.equal(focused.selected.length, 1);
+  assert.equal(focused.selected[0].sessionId, sessions[1].sessionId);
 });

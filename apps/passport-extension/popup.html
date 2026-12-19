@@ -3,169 +3,170 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Living History App</title>
+    <title>Living History</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <div class="app">
-      <!-- Header + Master ON/OFF Switch -->
+      <!-- Clean Header -->
       <header class="header">
         <div class="brand">
-          <img src="icons/icon48.png" alt="FTDP" class="brand-logo" />
+          <img src="icons/icon48.png" alt="Living History" class="brand-logo" />
           <div>
-            <div class="brand-title">Living History App</div>
-            <div class="brand-sub">Private AI Vault &amp; Pure B2B Light Node</div>
-          </div>
-        </div>
-        <label class="switch" title="Master Living History & zero-PII opt-in switch">
-          <input type="checkbox" id="masterToggle" />
-          <span class="slider"></span>
-        </label>
-      </header>
-
-      <!-- Status Banner -->
-      <section class="status-card" id="statusCard">
-        <div class="status-row">
-          <span class="status-dot" id="statusDot"></span>
-          <strong id="statusTitle">Paused (Opt-In Off)</strong>
-          <button type="button" id="pauseBtn" class="mini-btn" hidden>Pause 1h</button>
-        </div>
-        <div class="status-detail" id="tabInspectText">
-          1-click install, zero wallet setup. Flip ON to save searchable sessions with clean URLs to your private vault &amp; support B2B publishers.
-        </div>
-      </section>
-
-      <!-- Private Living History Vault Shortcut + Sync Key -->
-      <section class="panel">
-        <div class="panel-title">
-          <span>Private Living History Vault</span>
-          <a
-            href="https://fairtradedata.org/?view=living-history"
-            target="_blank"
-            rel="noopener"
-            class="mini-btn"
-            style="text-decoration: none; color: #68c7bd; border-color: rgba(104, 199, 189, 0.4)"
-          >
-            Chat With History ↗
-          </a>
-        </div>
-        <div class="row-gap">
-          <input
-            type="password"
-            id="syncKeyInput"
-            class="input mono"
-            placeholder="Paste Sync Key (ftdp_lh_...) from fairtradedata.org"
-            spellcheck="false"
-          />
-          <button type="button" id="saveSyncKeyBtn" class="btn-primary">Link</button>
-        </div>
-        <div id="syncKeyStatus" class="light-node-sub" style="margin-top: 4px">
-          Encrypted AES-256-GCM memory vault — keeps clean URLs privately so you can chat with sessions from 6+ months ago.
-        </div>
-      </section>
-
-      <!-- Pure B2B RISC Zero Light Verification Node (Zero Wallet Setup) -->
-      <section class="light-node-card" id="lightNodeCard">
-        <div class="light-node-top">
-          <div>
-            <div class="light-node-title">
-              <span class="status-dot" id="nodeDot"></span>
-              <strong>RISC Zero Light Node</strong>
-              <span class="pill gold-pill">100% B2B Pool</span>
-            </div>
-            <div class="light-node-sub" id="lightNodeStatusText">
-              Zero wallet required · Verifies RISC Zero + Groth16 proofs every 10 min (100% USDC to verified publishers).
+            <div class="brand-title">Living History</div>
+            <div class="brand-sub">
+              <span class="live-dot on" id="headerDot"></span>
+              <span id="headerStatusText">Auto-saving privately on your device</span>
             </div>
           </div>
-          <label class="switch switch-sm" title="Enable Pure B2B RISC Zero Light Node">
-            <input type="checkbox" id="lightNodeToggle" />
-            <span class="slider slider-gold"></span>
+        </div>
+        <div class="header-actions">
+          <button type="button" id="expandBtn" class="icon-btn" title="Open full-screen view in a browser tab">⤢</button>
+          <label class="switch" title="Turn automatic Living History recording ON or OFF">
+            <input type="checkbox" id="masterToggle" checked />
+            <span class="slider"></span>
           </label>
         </div>
-        <div class="light-node-footer">
-          <span>ZK Audits: <strong id="nodeWitnessCount">0</strong> · Network Nodes: <strong id="networkNodesCount">0</strong></span>
-          <button type="button" id="verifyNowBtn" class="mini-btn">Verify Now</button>
+      </header>
+
+      <!-- 3 Intuitive Built-In Tabs -->
+      <nav class="nav-tabs" aria-label="Living History sections">
+        <button type="button" class="tab-btn active" data-tab="history" id="tabBtnHistory">📚 History</button>
+        <button type="button" class="tab-btn" data-tab="chat" id="tabBtnChat">💬 Ask AI</button>
+        <button type="button" class="tab-btn" data-tab="settings" id="tabBtnSettings">⚙️ Settings</button>
+      </nav>
+
+      <!-- TAB 1: HISTORY (Searchable Local Memory Timeline) -->
+      <section class="tab-panel active" id="panel-history">
+        <input
+          type="search"
+          id="historySearch"
+          class="search-input"
+          placeholder="Search your memories, sites, or topics..."
+        />
+
+        <div class="pill-row" id="timePills">
+          <button type="button" class="time-pill active" data-preset="all">All</button>
+          <button type="button" class="time-pill" data-preset="today">Today</button>
+          <button type="button" class="time-pill" data-preset="7d">This Week</button>
+          <button type="button" class="time-pill" data-preset="1m">1 mo ago</button>
+          <button type="button" class="time-pill" data-preset="3m">3 mo ago</button>
+          <button type="button" class="time-pill" data-preset="6m">6 mo ago</button>
         </div>
+
+        <div class="session-list" id="sessionList"></div>
       </section>
 
-      <!-- Live Living History, Rich Intent & Privacy Counters (Pure B2B) -->
-      <section class="stats-grid">
-        <div class="stat-box">
-          <div class="stat-label">Sessions</div>
-          <div class="stat-value" id="statSessions">0</div>
+      <!-- TAB 2: BUILT-IN GEMINI AI CHAT (All History OR Any Single Session) -->
+      <section class="tab-panel chat-panel" id="panel-chat">
+        <div class="chat-scope-bar">
+          <span id="chatScopeLabel">✨ Chatting with: <strong>All Your History</strong></span>
+          <button type="button" id="resetScopeBtn" class="btn-soft" hidden>All History</button>
         </div>
-        <div class="stat-box">
-          <div class="stat-label">Intents</div>
-          <div class="stat-value" id="statSignals">0</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-label">ZK Audits</div>
-          <div class="stat-value gold" id="statWitnesses">0</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-label">Raw PII Sent</div>
-          <div class="stat-value green">0 B</div>
-        </div>
-      </section>
 
-      <!-- Target B2B Data Union (No Consumer Wallet Needed) -->
-      <section class="panel">
-        <div class="panel-title">
-          <span>Supported B2B Data Union</span>
-          <span class="pill">E-Com · Search · Video</span>
-        </div>
-        <div class="row-gap">
-          <select id="unionSelect" class="input">
-            <option value="ftdp-panorama-behavioral-ad-union">Panorama Behavioral Ad Data Union</option>
-            <option value="du_ai_training_verified">Verified AI Training &amp; RAG Data Union</option>
-            <option value="du_topnews_crypto_pulse">TopNews Verified Crypto &amp; Web3 Pulse</option>
-            <option value="du_web3_ctr_benchmarks">Verified Behavioral &amp; CTR Benchmarks</option>
-            <option value="du_defi_intent_signals">DeFi &amp; Wallet Intent Signals</option>
-          </select>
-          <button type="button" id="saveUnionBtn" class="btn-outline">Save</button>
-        </div>
-        <div class="light-node-sub" style="margin-top: 4px">
-          Rich zero-PII intent categories only (never raw URLs/queries). 100% of USDC goes to verified websites/publishers.
-        </div>
-        <div id="walletMsg" class="feedback" hidden></div>
-      </section>
+        <div class="chat-messages" id="chatMessages"></div>
 
-      <!-- Custom Blocked Domains -->
-      <section class="panel">
-        <div class="panel-title">
-          <span>Auto-Blocked Domains</span>
-          <span class="pill">Banking · Medical · Mail · Auth</span>
-        </div>
-        <div class="row-gap">
+        <div class="prompt-chips" id="promptChips"></div>
+
+        <form id="chatForm" class="chat-composer">
           <input
             type="text"
-            id="blockDomainInput"
-            class="input"
-            placeholder="Add domain to ignore (e.g. intranet.acme.com)"
+            id="chatInput"
+            class="search-input"
+            placeholder="Ask what you were reading or thinking about..."
+            autocomplete="off"
           />
-          <button type="button" id="addBlockBtn" class="btn-outline">Block</button>
-        </div>
-        <div id="blockedChips" class="chips"></div>
+          <button type="submit" id="chatSendBtn" class="btn-send">Send</button>
+        </form>
       </section>
 
-      <!-- Live Privacy Shield & RISC Zero Log -->
-      <section class="panel">
-        <div class="panel-title">
-          <span>Privacy Shield &amp; Node Log (<span id="blockedCount">0</span> Blocked)</span>
-          <div style="display: flex; gap: 6px">
-            <button type="button" id="emitNowBtn" class="mini-btn">Sync Tab</button>
-            <button type="button" id="clearLogBtn" class="mini-btn">Clear</button>
+      <!-- TAB 3: SETTINGS (Privacy Shield, Light Node, Optional Sync & Logs) -->
+      <section class="tab-panel" id="panel-settings">
+        <div id="settingsToast" class="toast" hidden></div>
+
+        <!-- Privacy Shield & Blocked Domains -->
+        <div class="setting-card">
+          <div class="setting-title">🛡️ Privacy Shield (Blocked Sites)</div>
+          <div class="setting-desc">
+            Banking, medical, email, login pages, passwords, and Private windows are always ignored automatically — nothing is ever saved on those tabs.
+          </div>
+          <div class="row-gap">
+            <input
+              type="text"
+              id="blockDomainInput"
+              class="input-sm"
+              placeholder="Ignore a site (e.g. intranet.company.com)"
+            />
+            <button type="button" id="addBlockBtn" class="btn-soft">Ignore</button>
+          </div>
+          <div id="blockedChips" class="chips"></div>
+        </div>
+
+        <!-- Pure B2B Community Light Node -->
+        <div class="setting-card">
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">🌐 Fair Trade Light Node</div>
+              <div class="setting-desc" id="lightNodeDesc">
+                Quietly verifies zero-PII Data Union proofs every 10 minutes. No wallet needed — 100% of USDC supports verified websites.
+              </div>
+            </div>
+            <label class="switch sm" title="Toggle Community Light Node">
+              <input type="checkbox" id="lightNodeToggle" checked />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="setting-row" style="font-size: 11.5px; color: #a7d4e2">
+            <span>Verified Unions: <strong id="verifiedUnionsText">10/10</strong> · Active Nodes: <strong id="networkNodesText">Live</strong></span>
+            <button type="button" id="verifyNowBtn" class="btn-soft">Check Now</button>
+          </div>
+          <div class="row-gap">
+            <select id="unionSelect" class="input-sm">
+              <option value="ftdp-panorama-behavioral-ad-union">Panorama Behavioral Ad Data Union</option>
+              <option value="du_ai_training_verified">Verified AI Training &amp; RAG Data Union</option>
+              <option value="du_topnews_crypto_pulse">TopNews Verified Crypto &amp; Web3 Pulse</option>
+              <option value="du_web3_ctr_benchmarks">Verified Behavioral &amp; CTR Benchmarks</option>
+              <option value="du_defi_intent_signals">DeFi &amp; Wallet Intent Signals</option>
+            </select>
+            <button type="button" id="saveUnionBtn" class="btn-soft">Save</button>
           </div>
         </div>
-        <div id="auditList" class="audit-list">
-          <div class="audit-empty">No events yet. Your browsing stays 100% local until you opt in.</div>
+
+        <!-- Optional Cross-Device Cloud Backup -->
+        <div class="setting-card">
+          <div class="setting-title">☁️ Optional Cloud Backup</div>
+          <div class="setting-desc">
+            Your Living History already lives privately on this device. Paste a Sync Key from fairtradedata.org only if you want encrypted backup across computers.
+          </div>
+          <div class="row-gap">
+            <input
+              type="password"
+              id="syncKeyInput"
+              class="input-sm"
+              placeholder="Optional Sync Key (ftdp_lh_...)"
+              spellcheck="false"
+            />
+            <button type="button" id="saveSyncKeyBtn" class="btn-soft">Link</button>
+          </div>
+        </div>
+
+        <!-- Collapsible Activity Log & Data Controls -->
+        <div class="setting-card">
+          <details class="log-box">
+            <summary>📜 Recent Shield &amp; Verification Activity (<span id="blockedCount">0</span> protected)</summary>
+            <div class="log-list" id="auditList"></div>
+          </details>
+          <div class="row-gap" style="margin-top: 4px">
+            <button type="button" id="exportHistoryBtn" class="btn-soft" style="flex: 1">Export My History</button>
+            <button type="button" id="clearHistoryBtn" class="btn-danger-soft" style="margin-left: 0">Clear All</button>
+          </div>
         </div>
       </section>
 
-      <footer class="footer">
-        <a href="https://fairtradedata.org/?view=living-history" target="_blank" rel="noopener">fairtradedata.org</a>
-        <span>·</span>
-        <span>Living History App v2.1.0 · Pure B2B · MIT</span>
+      <!-- Calm Footer -->
+      <footer class="footer-bar">
+        <span class="footer-badge">✓ Private · 0 Personal Data Shared</span>
+        <span id="footerStats">0 sessions saved</span>
       </footer>
     </div>
 

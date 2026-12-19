@@ -1917,4 +1917,71 @@ test("Living History App: AES-256-GCM encrypted vault, Sync Key auth, Privacy Sh
   assert.equal(b2bAttest.status, 201);
   assert.equal(b2bAttest.json().bonusShareUnits, 0, "Pure B2B Light Node routes 100% USDC to verified publishers");
   assert.equal(b2bAttest.json().networkHealth.activeLightNodes, 1);
+
+  // 10. Edge-aggregated batch rollup (POST /v1/passport/batch-signals) rolls up multiple intent buckets in 1 request
+  const batchRes = await call(
+    "POST",
+    "/v1/passport/batch-signals",
+    { origin: "chrome-extension://living-history-b2b" },
+    {
+      nodeId: b2bNodeId,
+      unionId: "ftdp-panorama-behavioral-ad-union",
+      consentGranted: true,
+      piiFields: 0,
+      extensionVersion: "3.0.0",
+      items: [
+        { topic: "running-shoes", intentChannel: "ecommerce", intentStage: "product-research", count: 3 },
+        { topic: "clean-energy", intentChannel: "search", intentStage: "commercial-comparison", count: 2 },
+      ],
+    }
+  );
+  assert.equal(batchRes.status, 201);
+  assert.equal(batchRes.json().acceptedBuckets, 2);
+  assert.equal(batchRes.json().totalSignalsRolledUp, 5);
+  assert.equal(batchRes.json().consumerShareUnits, 0);
+
+  // 11. Ephemeral Local-First Extension Gemini Chat (POST /v1/living-history/local-chat)
+  // Requires NO login/Sync Key, scrubs sensitive hosts, persists ZERO sessions on Railway!
+  const localChatRes = await call(
+    "POST",
+    "/v1/living-history/local-chat",
+    { origin: "chrome-extension://living-history-b2b" },
+    {
+      nodeId: b2bNodeId,
+      message: "Summarize what I looked at in this session",
+      scopeLabel: "Reading: Clean Energy & Solar",
+      sessions: [
+        {
+          sessionId: "lh_local_1",
+          startedAt: sixMonthsAgoSec,
+          title: "Reading: Clean Energy & Solar",
+          topics: ["clean-energy"],
+          summary: "Solid-State Solar Storage Guide",
+          entries: [
+            {
+              host: "secure.chase.com",
+              pathClean: "/checking",
+              titleClean: "Bank Balance",
+              topic: "finance",
+              dwellSeconds: 60,
+            },
+            {
+              host: "cleanenergy.example.org",
+              pathClean: "/solar/storage",
+              titleClean: "Solid-State Solar Storage Guide",
+              topic: "clean-energy",
+              intentChannel: "news",
+              dwellSeconds: 240,
+            },
+          ],
+        },
+      ],
+    }
+  );
+  assert.equal(localChatRes.status, 200);
+  const lcJson = localChatRes.json();
+  assert.equal(lcJson.ephemeral, true);
+  assert.equal(lcJson.mode, "hosted_llm");
+  assert.ok(capturedSystemPrompt.includes("Solid-State Solar Storage Guide"));
+  assert.ok(!capturedSystemPrompt.includes("Bank Balance"), "Sensitive host must be scrubbed even in local-chat");
 });

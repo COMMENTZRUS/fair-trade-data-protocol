@@ -1,266 +1,444 @@
+import { filterLocalSessions } from "./src/sessionStore.js";
+
 const api = typeof browser !== "undefined" ? browser : chrome;
 
+// Full-screen inner extension tab mode (`popup.html?full=1`)
+if (new URLSearchParams(window.location.search).get("full") === "1") {
+  document.body.classList.add("full-view");
+}
+
+// Elements
+const headerDot = document.getElementById("headerDot");
+const headerStatusText = document.getElementById("headerStatusText");
 const masterToggle = document.getElementById("masterToggle");
-const lightNodeToggle = document.getElementById("lightNodeToggle");
-const nodeDot = document.getElementById("nodeDot");
-const lightNodeStatusText = document.getElementById("lightNodeStatusText");
-const nodeWitnessCount = document.getElementById("nodeWitnessCount");
-const networkNodesCount = document.getElementById("networkNodesCount");
-const verifyNowBtn = document.getElementById("verifyNowBtn");
-const statusDot = document.getElementById("statusDot");
-const statusTitle = document.getElementById("statusTitle");
-const tabInspectText = document.getElementById("tabInspectText");
-const pauseBtn = document.getElementById("pauseBtn");
-const statSessions = document.getElementById("statSessions");
-const statSignals = document.getElementById("statSignals");
-const statWitnesses = document.getElementById("statWitnesses");
-const syncKeyInput = document.getElementById("syncKeyInput");
-const saveSyncKeyBtn = document.getElementById("saveSyncKeyBtn");
-const syncKeyStatus = document.getElementById("syncKeyStatus");
-const unionSelect = document.getElementById("unionSelect");
-const saveUnionBtn = document.getElementById("saveUnionBtn");
-const walletMsg = document.getElementById("walletMsg");
+const expandBtn = document.getElementById("expandBtn");
+const tabButtons = Array.from(document.querySelectorAll(".tab-btn"));
+const panels = {
+  history: document.getElementById("panel-history"),
+  chat: document.getElementById("panel-chat"),
+  settings: document.getElementById("panel-settings"),
+};
+
+// History Tab
+const historySearch = document.getElementById("historySearch");
+const timePills = Array.from(document.querySelectorAll(".time-pill"));
+const sessionListEl = document.getElementById("sessionList");
+const footerStats = document.getElementById("footerStats");
+
+// Chat Tab
+const chatScopeLabel = document.getElementById("chatScopeLabel");
+const resetScopeBtn = document.getElementById("resetScopeBtn");
+const chatMessagesEl = document.getElementById("chatMessages");
+const promptChipsEl = document.getElementById("promptChips");
+const chatForm = document.getElementById("chatForm");
+const chatInput = document.getElementById("chatInput");
+const chatSendBtn = document.getElementById("chatSendBtn");
+
+// Settings Tab
+const settingsToast = document.getElementById("settingsToast");
 const blockDomainInput = document.getElementById("blockDomainInput");
 const addBlockBtn = document.getElementById("addBlockBtn");
 const blockedChips = document.getElementById("blockedChips");
-const blockedCount = document.getElementById("blockedCount");
-const auditList = document.getElementById("auditList");
-const emitNowBtn = document.getElementById("emitNowBtn");
-const clearLogBtn = document.getElementById("clearLogBtn");
+const lightNodeToggle = document.getElementById("lightNodeToggle");
+const verifiedUnionsText = document.getElementById("verifiedUnionsText");
+const networkNodesText = document.getElementById("networkNodesText");
+const verifyNowBtn = document.getElementById("verifyNowBtn");
+const unionSelect = document.getElementById("unionSelect");
+const saveUnionBtn = document.getElementById("saveUnionBtn");
+const syncKeyInput = document.getElementById("syncKeyInput");
+const saveSyncKeyBtn = document.getElementById("saveSyncKeyBtn");
+const blockedCountEl = document.getElementById("blockedCount");
+const auditListEl = document.getElementById("auditList");
+const exportHistoryBtn = document.getElementById("exportHistoryBtn");
+const clearHistoryBtn = document.getElementById("clearHistoryBtn");
 
-let currentSettings = {
-  enabled: false,
-  lightNodeEnabled: true,
-  nodeId: "",
-  livingHistorySyncKey: "",
-  unionId: "ftdp-panorama-behavioral-ad-union",
-  customBlockedDomains: [],
-  pausedUntilMs: 0,
+// Local UI State
+let appState = {
+  settings: {
+    enabled: true,
+    lightNodeEnabled: true,
+    livingHistorySyncKey: "",
+    unionId: "ftdp-panorama-behavioral-ad-union",
+    customBlockedDomains: [],
+  },
+  localSessions: [],
+  auditLog: [],
+  localCounts: { blocked: 0, attested: 0, sent: 0 },
+  cachedNetworkHealth: null,
 };
+let activePreset = "all";
+let expandedSessionId = null;
+let focusedSessionId = "";
+let chatSending = false;
+let chatHistory = [
+  {
+    role: "assistant",
+    content:
+      "Hi! Ask me anything about your browsing history — like \"What was I researching 6 months ago?\" or tap 💬 Chat on any session to dive into just that session.",
+  },
+];
 
-function showFeedback(text, isError = false) {
-  walletMsg.hidden = false;
-  walletMsg.textContent = text;
-  walletMsg.className = isError ? "feedback error" : "feedback";
+function switchTab(name) {
+  for (const btn of tabButtons) {
+    btn.classList.toggle("active", btn.dataset.tab === name);
+  }
+  for (const [key, el] of Object.entries(panels)) {
+    el.classList.toggle("active", key === name);
+  }
+  if (name === "chat") {
+    renderChat();
+    setTimeout(() => chatInput?.focus(), 40);
+  }
 }
 
-function formatTime(ts) {
+for (const btn of tabButtons) {
+  btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+}
+
+expandBtn?.addEventListener("click", () => {
+  const url = api.runtime.getURL("popup.html?full=1");
+  api.tabs.create({ url });
+});
+
+function showToast(text, isError = false) {
+  settingsToast.hidden = false;
+  settingsToast.textContent = text;
+  settingsToast.className = isError ? "toast error" : "toast";
+  setTimeout(() => {
+    settingsToast.hidden = true;
+  }, 4500);
+}
+
+function channelEmoji(ch) {
+  if (ch === "ecommerce") return "🛒";
+  if (ch === "search") return "🔍";
+  if (ch === "video") return "🎬";
+  if (ch === "news") return "📰";
+  return "🌐";
+}
+
+function friendlyDate(unixSec) {
   try {
-    return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const d = new Date(unixSec * 1000);
+    const now = new Date();
+    const diffDays = Math.floor((now.getTime() - d.getTime()) / 86400000);
+    if (diffDays === 0) {
+      return `Today · ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+    }
+    if (diffDays === 1) return "Yesterday";
+    return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: d.getFullYear() !== now.getFullYear() ? "numeric" : undefined });
   } catch {
     return "";
   }
 }
 
-function renderBlockedChips(domains) {
+function renderHeader() {
+  const on = Boolean(appState.settings.enabled);
+  masterToggle.checked = on;
+  headerDot.className = on ? "live-dot on" : "live-dot";
+  headerStatusText.textContent = on
+    ? "Auto-saving privately on your device"
+    : "Paused · Nothing is being saved";
+  const count = appState.localSessions.length;
+  footerStats.textContent = `${count} session${count === 1 ? "" : "s"} saved`;
+}
+
+function renderSessions() {
+  const filtered = filterLocalSessions(appState.localSessions, {
+    q: historySearch.value,
+    preset: activePreset,
+  });
+
+  sessionListEl.innerHTML = "";
+
+  if (filtered.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.innerHTML =
+      appState.localSessions.length === 0
+        ? `<strong>Your Living History starts automatically</strong>Browse the web normally — your non-sensitive tabs group into clean sessions right here on your device. Banking, medical, email &amp; login pages are always skipped.`
+        : `<strong>No matching sessions</strong>Try clearing your search or tapping <b>All</b> to see every saved session.`;
+    sessionListEl.appendChild(empty);
+    return;
+  }
+
+  for (const s of filtered.slice(0, 40)) {
+    const card = document.createElement("div");
+    card.className = "session-card";
+    const isExpanded = expandedSessionId === s.sessionId;
+    const mins = Math.max(1, Math.round((s.totalDwellSeconds || 60) / 60));
+    const pageCount = (s.entries || []).length;
+
+    const top = document.createElement("div");
+    top.className = "session-top";
+    top.innerHTML = `
+      <div>
+        <div class="session-title">${channelEmoji(s.primaryChannel)} ${escapeHtml(s.title || "Browsing Session")}</div>
+        <div class="session-meta">${escapeHtml(friendlyDate(s.startedAt))} · ${pageCount} page${pageCount === 1 ? "" : "s"} · ${mins}m</div>
+      </div>
+    `;
+    card.appendChild(top);
+
+    const actions = document.createElement("div");
+    actions.className = "session-actions";
+
+    const chatBtn = document.createElement("button");
+    chatBtn.type = "button";
+    chatBtn.className = "btn-chat-session";
+    chatBtn.textContent = "💬 Chat";
+    chatBtn.addEventListener("click", () => {
+      focusedSessionId = s.sessionId;
+      chatHistory = [
+        {
+          role: "assistant",
+          content: `Loaded your session "${s.title}" (${friendlyDate(s.startedAt)}, ${pageCount} page${pageCount === 1 ? "" : "s"}). What would you like to remember or explore from it?`,
+        },
+      ];
+      switchTab("chat");
+    });
+    actions.appendChild(chatBtn);
+
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "btn-soft";
+    toggleBtn.textContent = isExpanded ? "Hide Links" : `Links (${pageCount})`;
+    toggleBtn.addEventListener("click", () => {
+      expandedSessionId = isExpanded ? null : s.sessionId;
+      renderSessions();
+    });
+    actions.appendChild(toggleBtn);
+
+    if (pageCount > 0) {
+      const reopenBtn = document.createElement("button");
+      reopenBtn.type = "button";
+      reopenBtn.className = "btn-soft";
+      reopenBtn.textContent = "↗ Reopen";
+      reopenBtn.title = "Reopen all clean pages from this session";
+      reopenBtn.addEventListener("click", async () => {
+        const urls = (s.entries || []).map((e) => e.cleanUrl).filter(Boolean);
+        await api.runtime.sendMessage({ type: "REOPEN_SESSION_TABS", urls });
+      });
+      actions.appendChild(reopenBtn);
+    }
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn-danger-soft";
+    delBtn.textContent = "×";
+    delBtn.title = "Delete this session";
+    delBtn.addEventListener("click", async () => {
+      const res = await api.runtime.sendMessage({ type: "DELETE_LOCAL_SESSION", sessionId: s.sessionId });
+      if (res?.ok) {
+        appState.localSessions = res.localSessions;
+        if (focusedSessionId === s.sessionId) focusedSessionId = "";
+        renderHeader();
+        renderSessions();
+      }
+    });
+    actions.appendChild(delBtn);
+    card.appendChild(actions);
+
+    if (isExpanded && pageCount > 0) {
+      const pagesWrap = document.createElement("div");
+      pagesWrap.className = "session-pages";
+      for (const entry of s.entries.slice(0, 12)) {
+        const a = document.createElement("a");
+        a.className = "page-link";
+        a.href = entry.cleanUrl;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.innerHTML = `
+          <span>
+            ${escapeHtml(entry.titleClean || entry.host)}
+            <span class="page-host">${escapeHtml(entry.host)}</span>
+          </span>
+          <span style="color:#8cb2c6;flex-shrink:0">${Math.max(1, Math.round((entry.dwellSeconds || 30) / 60))}m</span>
+        `;
+        pagesWrap.appendChild(a);
+      }
+      card.appendChild(pagesWrap);
+    }
+
+    sessionListEl.appendChild(card);
+  }
+}
+
+function renderChat() {
+  const focused = focusedSessionId
+    ? appState.localSessions.find((s) => s.sessionId === focusedSessionId)
+    : null;
+
+  if (focused) {
+    chatScopeLabel.innerHTML = `📌 Session: <strong>${escapeHtml(focused.title)}</strong>`;
+    resetScopeBtn.hidden = false;
+  } else {
+    chatScopeLabel.innerHTML = `✨ Chatting with: <strong>All Your History</strong>`;
+    resetScopeBtn.hidden = true;
+  }
+
+  chatMessagesEl.innerHTML = "";
+  for (const m of chatHistory) {
+    const div = document.createElement("div");
+    div.className = `bubble ${m.role === "user" ? "user" : "ai"}`;
+    if (m.meta) {
+      const meta = document.createElement("div");
+      meta.className = "bubble-meta";
+      meta.textContent = m.meta;
+      div.appendChild(meta);
+    }
+    const body = document.createElement("div");
+    body.textContent = m.content;
+    div.appendChild(body);
+    chatMessagesEl.appendChild(div);
+  }
+  if (chatSending) {
+    const thinking = document.createElement("div");
+    thinking.className = "bubble ai";
+    thinking.textContent = "Looking through your memories...";
+    chatMessagesEl.appendChild(thinking);
+  }
+  chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
+
+  const prompts = focused
+    ? ["Summarize this session", "What were the main ideas here?", "What should I explore next?"]
+    : ["What was I doing 6 months ago?", "What was I shopping for recently?", "Summarize my recent reading"];
+
+  promptChipsEl.innerHTML = "";
+  for (const p of prompts) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "prompt-chip";
+    chip.textContent = p;
+    chip.addEventListener("click", () => void sendChatMessage(p));
+    promptChipsEl.appendChild(chip);
+  }
+}
+
+async function sendChatMessage(overrideText) {
+  const text = String(overrideText ?? chatInput.value).trim();
+  if (!text || chatSending) return;
+
+  const prevHistory = chatHistory.slice(-6).map((m) => ({ role: m.role, content: m.content }));
+  chatHistory.push({ role: "user", content: text });
+  if (!overrideText) chatInput.value = "";
+  chatSending = true;
+  chatSendBtn.disabled = true;
+  renderChat();
+
+  const res = await api.runtime.sendMessage({
+    type: "CHAT_WITH_HISTORY",
+    message: text,
+    focusedSessionId,
+    history: prevHistory,
+  });
+
+  chatSending = false;
+  chatSendBtn.disabled = false;
+
+  if (!res?.ok) {
+    chatHistory.push({
+      role: "assistant",
+      content: res?.error || "Could not reach the AI assistant right now. Please try again in a moment.",
+    });
+  } else {
+    chatHistory.push({
+      role: "assistant",
+      content: res.data.reply,
+      meta: res.data.timeWindowLabel ? `${res.data.timeWindowLabel} · Private & Ephemeral` : undefined,
+    });
+  }
+  renderChat();
+}
+
+function renderSettings() {
+  lightNodeToggle.checked = Boolean(appState.settings.lightNodeEnabled);
+  if (appState.settings.unionId) unionSelect.value = appState.settings.unionId;
+  syncKeyInput.value = appState.settings.livingHistorySyncKey || "";
+
+  const net = appState.cachedNetworkHealth;
+  if (net) {
+    const g16 = net.groth16VerifiedUnions ?? net.totalVerifiedUnions ?? 10;
+    const tot = net.totalVerifiedUnions ?? 10;
+    verifiedUnionsText.textContent = `${g16}/${tot}`;
+    networkNodesText.textContent = String(net.activeLightNodes ?? 0);
+  }
+
   blockedChips.innerHTML = "";
-  for (const domain of domains) {
+  for (const domain of appState.settings.customBlockedDomains || []) {
     const chip = document.createElement("span");
     chip.className = "chip";
     chip.textContent = domain;
     const rm = document.createElement("button");
     rm.type = "button";
     rm.textContent = "×";
-    rm.title = `Remove ${domain}`;
     rm.addEventListener("click", async () => {
-      const next = currentSettings.customBlockedDomains.filter((d) => d !== domain);
+      const next = (appState.settings.customBlockedDomains || []).filter((d) => d !== domain);
       const res = await api.runtime.sendMessage({ type: "SAVE_SETTINGS", customBlockedDomains: next });
       if (res?.ok) {
-        currentSettings = res.settings;
-        renderBlockedChips(currentSettings.customBlockedDomains);
-        await refreshActiveTabInspect();
+        appState.settings = res.settings;
+        renderSettings();
       }
     });
     chip.appendChild(rm);
     blockedChips.appendChild(chip);
   }
-}
 
-function renderAuditLog(entries) {
-  auditList.innerHTML = "";
-  if (!entries || entries.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "audit-empty";
-    empty.textContent = "No events yet. Your browsing stays 100% local until you opt in.";
-    auditList.appendChild(empty);
-    return;
-  }
-  for (const item of entries.slice(0, 20)) {
-    const row = document.createElement("div");
-    row.className = `audit-item ${item.kind === "blocked" ? "blocked" : item.kind === "witness" ? "witness" : "sent"}`;
-    const textSpan = document.createElement("span");
-    textSpan.textContent = item.summary || "";
-    const timeSpan = document.createElement("span");
-    timeSpan.className = "audit-time";
-    timeSpan.textContent = formatTime(item.ts);
-    row.appendChild(textSpan);
-    row.appendChild(timeSpan);
-    auditList.appendChild(row);
-  }
-}
-
-function renderStats(stats, localCounts, networkHealth) {
-  const sessions = localCounts?.sessionsSaved ?? 0;
-  const signals = stats?.signalsContributed ?? localCounts?.sent ?? 0;
-  const witnesses = stats?.witnessAttestations ?? localCounts?.attested ?? 0;
-  statSessions.textContent = String(sessions);
-  statSignals.textContent = String(signals);
-  statWitnesses.textContent = String(witnesses);
-  blockedCount.textContent = String(localCounts?.blocked ?? 0);
-  nodeWitnessCount.textContent = String(witnesses);
-  networkNodesCount.textContent = String(networkHealth?.activeLightNodes ?? 0);
-
-  const isNodeOn = Boolean(currentSettings.lightNodeEnabled);
-  lightNodeToggle.checked = isNodeOn;
-  nodeDot.className = isNodeOn ? "status-dot node" : "status-dot";
-  if (isNodeOn) {
-    const unions = networkHealth?.totalVerifiedUnions ?? 10;
-    const groth16 = networkHealth?.groth16VerifiedUnions ?? unions;
-    lightNodeStatusText.textContent = `RISC Zero + Groth16: auditing ${groth16}/${unions} Data Unions every 10m (100% B2B pool).`;
+  blockedCountEl.textContent = String(appState.localCounts?.blocked ?? 0);
+  auditListEl.innerHTML = "";
+  if (!appState.auditLog || appState.auditLog.length === 0) {
+    auditListEl.innerHTML = `<div class="setting-desc">No recent shield or verification activity yet.</div>`;
   } else {
-    lightNodeStatusText.textContent =
-      "Zero wallet required · Verify RISC Zero + Groth16 proofs every 10 min for verified publishers.";
+    for (const item of appState.auditLog.slice(0, 15)) {
+      const row = document.createElement("div");
+      row.className = `log-item ${item.kind || ""}`;
+      const time = new Date(item.ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      row.innerHTML = `<span>${escapeHtml(item.summary || "")}</span><span style="color:#7ea3b8;flex-shrink:0">${time}</span>`;
+      auditListEl.appendChild(row);
+    }
   }
 }
 
-async function refreshActiveTabInspect() {
-  const isPaused = currentSettings.pausedUntilMs && Date.now() < currentSettings.pausedUntilMs;
-  const isOn = currentSettings.enabled && !isPaused;
-  masterToggle.checked = isOn;
-  pauseBtn.hidden = !isOn;
-
-  if (!isOn) {
-    statusDot.className = "status-dot";
-    statusTitle.textContent = isPaused ? "Paused for 1 Hour" : "Paused (Opt-In Off)";
-    tabInspectText.textContent =
-      "Master switch is OFF. Zero browsing sessions or intent signals are recorded until you opt in.";
-    return;
-  }
-
-  const res = await api.runtime.sendMessage({ type: "INSPECT_ACTIVE_TAB" });
-  if (res?.blocked) {
-    statusDot.className = "status-dot shield";
-    statusTitle.textContent = `Privacy Shield · ${res.category}`;
-    tabInspectText.textContent = `${res.reason}. Zero bytes leave your browser on this tab.`;
-  } else if (res?.topic) {
-    statusDot.className = "status-dot on";
-    const channelBadge = res.intentChannel && res.intentChannel !== "web" ? `${res.intentChannel.toUpperCase()} · ` : "";
-    statusTitle.textContent = `Active · ${channelBadge}Zero-PII Mode`;
-    const stagePart = res.intentStage ? ` (${res.intentStage})` : "";
-    tabInspectText.textContent = `Intent "${res.topic}"${stagePart} -> B2B Union (0 B PII) · clean URL kept privately in Living History.`;
-  } else {
-    statusDot.className = "status-dot on";
-    statusTitle.textContent = "Active · Zero-PII Mode";
-    tabInspectText.textContent = res?.reason || "Standing by for public open-web topic pages.";
-  }
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
-async function loadState() {
-  const data = await api.storage.local.get([
-    "settings",
-    "auditLog",
-    "localCounts",
-    "cachedStats",
-    "cachedNetworkHealth",
-  ]);
-  currentSettings = { ...currentSettings, ...(data.settings || {}) };
-  if (syncKeyInput) syncKeyInput.value = currentSettings.livingHistorySyncKey || "";
-  if (syncKeyStatus) {
-    syncKeyStatus.textContent = currentSettings.livingHistorySyncKey
-      ? "Vault linked (AES-256-GCM) · Clean URLs & intents auto-sync privately for AI chat."
-      : "Get a Sync Key at fairtradedata.org to search & chat with past sessions.";
-  }
-  if (currentSettings.unionId) unionSelect.value = currentSettings.unionId;
-  renderBlockedChips(currentSettings.customBlockedDomains || []);
-  renderAuditLog(data.auditLog || []);
-  renderStats(data.cachedStats, data.localCounts, data.cachedNetworkHealth);
-  await refreshActiveTabInspect();
-
-  const statsRes = await api.runtime.sendMessage({ type: "REFRESH_STATS" });
-  if (statsRes?.ok) {
-    renderStats(statsRes.stats, data.localCounts, statsRes.networkHealth);
-  }
-}
-
+// Event Listeners
 masterToggle.addEventListener("change", async () => {
   const res = await api.runtime.sendMessage({ type: "SET_ENABLED", enabled: masterToggle.checked });
   if (res?.ok) {
-    currentSettings = res.settings;
-    await refreshActiveTabInspect();
+    appState.settings = res.settings;
+    renderHeader();
   }
 });
 
-lightNodeToggle.addEventListener("change", async () => {
-  const res = await api.runtime.sendMessage({
-    type: "SET_LIGHT_NODE",
-    lightNodeEnabled: lightNodeToggle.checked,
+historySearch.addEventListener("input", () => renderSessions());
+
+for (const pill of timePills) {
+  pill.addEventListener("click", () => {
+    activePreset = pill.dataset.preset || "all";
+    for (const p of timePills) p.classList.toggle("active", p === pill);
+    renderSessions();
   });
-  if (res?.ok) {
-    currentSettings = res.settings;
-    showFeedback(
-      currentSettings.lightNodeEnabled
-        ? "RISC Zero Light Node ON! Verifying 10/10 Groth16 Data Unions every 10 min (zero wallet needed)."
-        : "RISC Zero Light Node paused."
-    );
-    await loadState();
-  }
+}
+
+resetScopeBtn.addEventListener("click", () => {
+  focusedSessionId = "";
+  chatHistory = [
+    {
+      role: "assistant",
+      content: "Switched back to all your Living History sessions. What would you like to ask?",
+    },
+  ];
+  renderChat();
 });
 
-verifyNowBtn.addEventListener("click", async () => {
-  verifyNowBtn.disabled = true;
-  verifyNowBtn.textContent = "Verifying...";
-  const res = await api.runtime.sendMessage({ type: "RUN_WITNESS_NOW" });
-  verifyNowBtn.disabled = false;
-  verifyNowBtn.textContent = "Verify Now";
-  if (!res?.ok) {
-    showFeedback(res?.error || "Verification skipped", !res?.cooldown);
-    return;
-  }
-  showFeedback(
-    `Verified ${res.attestation.unionsVerified} Data Unions (RISC Zero + Groth16, 0-PII) for the B2B network!`
-  );
-  await loadState();
-});
-
-pauseBtn.addEventListener("click", async () => {
-  const res = await api.runtime.sendMessage({ type: "PAUSE_ONE_HOUR" });
-  if (res?.ok) {
-    currentSettings = res.settings;
-    await refreshActiveTabInspect();
-  }
-});
-
-saveUnionBtn.addEventListener("click", async () => {
-  const res = await api.runtime.sendMessage({
-    type: "SAVE_SETTINGS",
-    unionId: unionSelect.value,
-  });
-  if (!res?.ok) {
-    showFeedback(res?.error || "Could not save Data Union selection", true);
-    return;
-  }
-  currentSettings = res.settings;
-  showFeedback("Saved! Anonymous intent signals now route to the selected B2B Data Union.");
-});
-
-saveSyncKeyBtn.addEventListener("click", async () => {
-  const res = await api.runtime.sendMessage({
-    type: "SAVE_SETTINGS",
-    livingHistorySyncKey: syncKeyInput.value.trim(),
-  });
-  if (!res?.ok) {
-    showFeedback(res?.error || "Could not link Living History Sync Key", true);
-    return;
-  }
-  currentSettings = res.settings;
-  syncKeyStatus.textContent = currentSettings.livingHistorySyncKey
-    ? "Vault linked (AES-256-GCM) · Clean URLs & intents auto-sync privately for AI chat."
-    : "Sync Key cleared. Sessions stay local until linked.";
-  showFeedback(
-    currentSettings.livingHistorySyncKey
-      ? "Living History Vault linked! Clean URLs & sessions will sync privately for AI search & chat."
-      : "Living History Sync Key cleared."
-  );
+chatForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  void sendChatMessage();
 });
 
 addBlockBtn.addEventListener("click", async () => {
@@ -270,35 +448,98 @@ addBlockBtn.addEventListener("click", async () => {
     .replace(/^https?:\/\//, "")
     .replace(/\/.*$/, "");
   if (!raw || !raw.includes(".")) {
-    showFeedback("Enter a valid domain like example.com", true);
+    showToast("Enter a domain like company.com", true);
     return;
   }
-  const next = Array.from(new Set([...(currentSettings.customBlockedDomains || []), raw]));
+  const next = Array.from(new Set([...(appState.settings.customBlockedDomains || []), raw]));
   const res = await api.runtime.sendMessage({ type: "SAVE_SETTINGS", customBlockedDomains: next });
   if (res?.ok) {
-    currentSettings = res.settings;
+    appState.settings = res.settings;
     blockDomainInput.value = "";
-    renderBlockedChips(currentSettings.customBlockedDomains);
-    showFeedback(`Added ${raw} to local Privacy Shield blocklist.`);
-    await refreshActiveTabInspect();
+    renderSettings();
+    showToast(`Now ignoring ${raw}`);
   }
 });
 
-emitNowBtn.addEventListener("click", async () => {
-  emitNowBtn.disabled = true;
-  const res = await api.runtime.sendMessage({ type: "SEND_TEST_SIGNAL" });
-  emitNowBtn.disabled = false;
+lightNodeToggle.addEventListener("change", async () => {
+  const res = await api.runtime.sendMessage({
+    type: "SET_LIGHT_NODE",
+    lightNodeEnabled: lightNodeToggle.checked,
+  });
+  if (res?.ok) {
+    appState.settings = res.settings;
+    showToast(lightNodeToggle.checked ? "Community Light Node active" : "Community Light Node paused");
+  }
+});
+
+verifyNowBtn.addEventListener("click", async () => {
+  verifyNowBtn.disabled = true;
+  verifyNowBtn.textContent = "Checking...";
+  const res = await api.runtime.sendMessage({ type: "RUN_WITNESS_NOW" });
+  verifyNowBtn.disabled = false;
+  verifyNowBtn.textContent = "Check Now";
   if (!res?.ok) {
-    showFeedback(res?.error || "Could not sync current tab", true);
+    showToast(res?.error || "Checked recently", !res?.cooldown);
     return;
   }
-  showFeedback(`Synced zero-PII intent "${res.signal.topic}" to B2B Data Union (0 B PII).`);
-  await loadState();
+  showToast(`Verified ${res.attestation.unionsVerified} Data Unions (0-PII)!`);
+  await loadAll();
 });
 
-clearLogBtn.addEventListener("click", async () => {
-  await api.runtime.sendMessage({ type: "CLEAR_LOG" });
-  renderAuditLog([]);
+saveUnionBtn.addEventListener("click", async () => {
+  const res = await api.runtime.sendMessage({ type: "SAVE_SETTINGS", unionId: unionSelect.value });
+  if (res?.ok) {
+    appState.settings = res.settings;
+    showToast("Saved Data Union preference");
+  }
 });
 
-void loadState();
+saveSyncKeyBtn.addEventListener("click", async () => {
+  const res = await api.runtime.sendMessage({
+    type: "SAVE_SETTINGS",
+    livingHistorySyncKey: syncKeyInput.value.trim(),
+  });
+  if (!res?.ok) {
+    showToast(res?.error || "Invalid Sync Key", true);
+    return;
+  }
+  appState.settings = res.settings;
+  showToast(appState.settings.livingHistorySyncKey ? "Cloud backup linked!" : "Cloud backup unlinked");
+});
+
+exportHistoryBtn.addEventListener("click", () => {
+  const blob = new Blob([JSON.stringify(appState.localSessions, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `living-history-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+clearHistoryBtn.addEventListener("click", async () => {
+  await api.runtime.sendMessage({ type: "CLEAR_LOCAL_SESSIONS" });
+  appState.localSessions = [];
+  focusedSessionId = "";
+  renderHeader();
+  renderSessions();
+  showToast("Cleared all local Living History sessions");
+});
+
+async function loadAll() {
+  const res = await api.runtime.sendMessage({ type: "GET_FULL_STATE" });
+  if (res?.ok) {
+    appState = { ...appState, ...res };
+    renderHeader();
+    renderSessions();
+    renderChat();
+    renderSettings();
+  }
+  const netRes = await api.runtime.sendMessage({ type: "REFRESH_NETWORK" });
+  if (netRes?.ok && netRes.networkHealth) {
+    appState.cachedNetworkHealth = netRes.networkHealth;
+    renderSettings();
+  }
+}
+
+void loadAll();

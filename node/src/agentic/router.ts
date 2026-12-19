@@ -21,6 +21,7 @@ import {
   buildLightNodeNetworkHealth,
   buildLightNodeWitnessBundle,
   buildPassportContributorStats,
+  ingestPassportBatchSignals,
   ingestPassportSignal,
   recordLightNodeAttestation,
   submitVerifiedRisc0Receipt,
@@ -32,6 +33,7 @@ import {
   deleteLivingHistorySession,
   getLivingHistorySyncKeyStatus,
   handleLivingHistoryChat,
+  handleLocalLivingHistoryChat,
   issueLivingHistorySyncKey,
   listLivingHistorySessions,
   resolveLivingHistoryOwnerKey,
@@ -333,6 +335,16 @@ export async function tryHandleAgenticRoute(
     return jsonReply(result.status, result.payload);
   }
 
+  if (method === "POST" && pathname === "/v1/passport/batch-signals") {
+    const result = ingestPassportBatchSignals({
+      store,
+      sybilLimiter,
+      rawBody: parseBody(),
+      nowSec,
+    });
+    return jsonReply(result.status, result.payload);
+  }
+
   if (method === "GET" && pathname === "/v1/passport/stats") {
     const wallet = (url.searchParams.get("wallet") || "").trim();
     if (!wallet || wallet.length < 20 || wallet.length > 64) {
@@ -523,6 +535,28 @@ export async function tryHandleAgenticRoute(
       return jsonReply(200, { deleted: true, sessionId: targetId });
     }
 
+    if (pathname === "/v1/living-history/local-chat" && method === "POST") {
+      const body = (parseBody() || {}) as Record<string, unknown>;
+      const nodeId = typeof body.nodeId === "string" ? body.nodeId.trim().toLowerCase() : "";
+      if (ctx.chatLimiter) {
+        const cap = ctx.chatLimiter.consume(`lh-local:${nodeId || "anon"}`, nowSec * 1000);
+        if (!cap.allowed) {
+          return jsonReply(429, {
+            error: "chat_rate_limit_exceeded",
+            message: "Too many Living History chat requests. Please wait a moment.",
+          });
+        }
+      }
+      const chatRes = await handleLocalLivingHistoryChat({
+        rawBody: body,
+        nowSec,
+        env: ctx.chatEnv,
+        outboundFetchOpts: ctx.outboundFetchOpts,
+      });
+      if (!chatRes.ok) return jsonReply(chatRes.status, { error: chatRes.error });
+      return jsonReply(200, chatRes.data, { "Cache-Control": "no-store" });
+    }
+
     if (pathname === "/v1/living-history/chat" && method === "POST") {
       if (!ownerKey) return jsonReply(401, { error: "Sign in to chat with your Living History Vault" });
       if (ctx.chatLimiter) {
@@ -536,6 +570,7 @@ export async function tryHandleAgenticRoute(
       }
       const body = (parseBody() || {}) as {
         message?: string;
+        sessionId?: string;
         history?: UnionChatTurn[];
         fromSec?: number;
         toSec?: number;
@@ -545,6 +580,7 @@ export async function tryHandleAgenticRoute(
         piiCrypto,
         ownerKey,
         message: body.message || "",
+        sessionId: typeof body.sessionId === "string" ? body.sessionId : undefined,
         history: body.history,
         fromSec: typeof body.fromSec === "number" ? body.fromSec : undefined,
         toSec: typeof body.toSec === "number" ? body.toSec : undefined,

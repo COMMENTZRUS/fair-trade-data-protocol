@@ -1061,3 +1061,134 @@ export function recordLightNodeAttestation(params: {
     },
   };
 }
+
+/**
+ * Edge-Aggregated Zero-PII Intent Batch Rollup (`POST /v1/passport/batch-signals`).
+ * Offloads aggregation to user browsers: instead of 1 HTTP request per page visit,
+ * each Living History App node aggregates counts locally every 15m and sends 1 compact batch
+ * (0 bytes raw URLs/queries/PII, 100% USDC routed to verified B2B websites).
+ */
+export function ingestPassportBatchSignals(params: {
+  store: FtdpStore;
+  sybilLimiter: PublisherSybilLimiter;
+  rawBody: unknown;
+  nowSec: number;
+}): { ok: boolean; status: number; payload: Record<string, unknown> } {
+  const { store, sybilLimiter, rawBody, nowSec } = params;
+  if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+    return { ok: false, status: 400, payload: { error: "invalid_batch", message: "Batch payload must be a JSON object" } };
+  }
+  const obj = rawBody as Record<string, unknown>;
+  if (obj.consentGranted !== true || obj.piiFields !== 0) {
+    return {
+      ok: false,
+      status: 400,
+      payload: { error: "pii_forbidden", message: "consentGranted=true and piiFields=0 are mandatory" },
+    };
+  }
+  const nodeId = typeof obj.nodeId === "string" ? obj.nodeId.trim().toLowerCase() : "";
+  if (!NODE_ID_RE.test(nodeId)) {
+    return { ok: false, status: 400, payload: { error: "invalid_node_id", message: "Valid nodeId (node_<hex>) is required" } };
+  }
+  const items = Array.isArray(obj.items) ? obj.items.slice(0, 30) : [];
+  if (items.length === 0) {
+    return { ok: false, status: 400, payload: { error: "empty_batch", message: "At least one rolled-up intent item is required" } };
+  }
+
+  const piiHit = scanForRawPii(obj, "batch");
+  if (piiHit) {
+    return { ok: false, status: 400, payload: { error: "pii_forbidden", message: `${piiHit.reason} in ${piiHit.field}` } };
+  }
+
+  const ag = ensureAgenticState(store);
+  const reqUnionId = typeof obj.unionId === "string" && obj.unionId.trim() ? obj.unionId.trim() : DEFAULT_PASSPORT_UNION_ID;
+  const profile = ag.unionCatalog[reqUnionId] || ag.unionCatalog[DEFAULT_PASSPORT_UNION_ID] || Object.values(ag.unionCatalog)[0];
+  if (!profile) {
+    return { ok: false, status: 404, payload: { error: "union_not_found", message: "Target Data Union not found" } };
+  }
+
+  const contributorIdHash = `0x${crypto.createHash("sha256").update(`ftdp:passport:${nodeId}`).digest("hex")}`;
+  const anonymousPublisherSlug = `b2b-node:${contributorIdHash.slice(2, 18)}`;
+  const cap = sybilLimiter.consume(profile.id, anonymousPublisherSlug, nowSec * 1000);
+  if (!cap.allowed) {
+    return { ok: false, status: 429, payload: { error: "sybil_rate_cap_exceeded", message: "Batch rate cap reached" } };
+  }
+
+  let acceptedBuckets = 0;
+  let totalWeight = 0;
+  if (!ag.signals[profile.id]) ag.signals[profile.id] = [];
+  if (!ag.publisherSignalCounts[profile.id]) ag.publisherSignalCounts[profile.id] = {};
+  if (!ag.passportContributors) ag.passportContributors = {};
+
+  const existing = ag.passportContributors[nodeId] || {
+    payoutWallet: nodeId,
+    payoutRail: "solana-usdc" as UsdcPayoutRail,
+    contributorIdHash,
+    signalsContributed: 0,
+    shareUnits: 0,
+    topics: {},
+    unionIds: [profile.id],
+    firstSeenAt: nowSec,
+    lastSignalAt: nowSec,
+  };
+
+  for (const rawItem of items) {
+    if (!rawItem || typeof rawItem !== "object") continue;
+    const it = rawItem as Record<string, unknown>;
+    const topic = typeof it.topic === "string" ? it.topic.trim().toLowerCase() : "";
+    if (!topic || URL_OR_DOMAIN_RE.test(topic) || !TOPIC_SLUG_RE.test(topic)) {
+      return {
+        ok: false,
+        status: 400,
+        payload: { error: "pii_forbidden", message: `Invalid or non-coarse topic "${topic}" in edge rollup batch` },
+      };
+    }
+    const count = Math.max(1, Math.min(25, Math.floor(Number(it.count || 1))));
+    const channel = typeof it.intentChannel === "string" && VALID_INTENT_CHANNELS.has(it.intentChannel) ? it.intentChannel : "web";
+    const stage = typeof it.intentStage === "string" && INTENT_STAGE_RE.test(it.intentStage) ? it.intentStage : "open-web";
+    const engagementBucket = channel !== "web" ? `${channel}:${stage}` : "edge_rollup";
+
+    ag.signals[profile.id].push({
+      signalId: `bsig_${crypto.randomBytes(6).toString("hex")}`,
+      unionId: profile.id,
+      publisherId: anonymousPublisherSlug,
+      category: topic,
+      engagementBucket,
+      consentGranted: true,
+      piiFields: 0,
+      weight: count,
+      receivedAt: nowSec,
+    });
+    existing.topics[topic] = (existing.topics[topic] || 0) + count;
+    acceptedBuckets += 1;
+    totalWeight += count;
+  }
+
+  if (ag.signals[profile.id].length > 5000) {
+    ag.signals[profile.id] = ag.signals[profile.id].slice(-5000);
+  }
+  ag.publisherSignalCounts[profile.id][anonymousPublisherSlug] =
+    (ag.publisherSignalCounts[profile.id][anonymousPublisherSlug] || 0) + totalWeight;
+  profile.stats.signalCount += totalWeight;
+  profile.stats.lastSignalAt = nowSec;
+
+  existing.signalsContributed += totalWeight;
+  existing.lastSignalAt = nowSec;
+  if (!existing.unionIds.includes(profile.id)) existing.unionIds.push(profile.id);
+  ag.passportContributors[nodeId] = existing;
+  store.persist();
+
+  return {
+    ok: true,
+    status: 201,
+    payload: {
+      accepted: true,
+      unionId: profile.id,
+      acceptedBuckets,
+      totalSignalsRolledUp: totalWeight,
+      piiFields: 0,
+      consumerShareUnits: 0,
+      b2bPoolAllocationPct: 100,
+    },
+  };
+}
