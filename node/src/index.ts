@@ -15,6 +15,7 @@ import { PiiEnvelopeCrypto } from "./piiCrypto";
 import { EthersChainBridge } from "./chainBridge";
 import { GrantExpirationReaper } from "./reaper";
 import { DualChainMeteringWorker, MerkleCommitWorker } from "./workers";
+import { RailwayGroth16EpochWorker } from "./agentic/groth16Prover";
 import { resolveSolanaUnionConfig } from "./solanaConfig";
 
 function ensureCanonicalSolanaUnions(store: FtdpStore) {
@@ -376,6 +377,12 @@ if (process.env.FTDP_ENABLE_WORKERS === "true") {
   }
 }
 
+const zkEpochWorker =
+  process.env.FTDP_ZK_AUTO_PROVE !== "false" ? new RailwayGroth16EpochWorker(store) : null;
+if (zkEpochWorker) {
+  zkEpochWorker.start(Number(process.env.FTDP_ZK_PROVE_INTERVAL_MS || 600_000));
+}
+
 const { server } = createFtdpServer({
   store,
   apiKey: process.env.FTDP_API_KEY || undefined,
@@ -410,6 +417,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
     reaper.stopInterval();
     merkleWorker?.stop();
     meteringWorker?.stop();
+    zkEpochWorker?.stop();
     server.close(() => process.exit(0));
   });
 }

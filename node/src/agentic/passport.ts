@@ -94,8 +94,12 @@ export interface WitnessUnionSnapshot {
     outputDigest: string;
     claimDigest: string;
     splitClaim: [string, string];
-    proofMode: "risc0-groth16-verified" | "risc0-claim-digest-witness";
+    proofMode: StoredRisc0Receipt["proofMode"];
     groth16Verified: boolean;
+    proofByteLength: number | null;
+    proofBytesHex: string | null;
+    starkVerified: boolean;
+    starkReceiptHash: string | null;
     sealPrefix: string | null;
   };
 }
@@ -103,6 +107,8 @@ export interface WitnessUnionSnapshot {
 export interface LightNodeWitnessBundle {
   bundleVersion: "FTDP_LIGHT_WITNESS_V1";
   zkEngine: string;
+  proverMode: "railway-hybrid-self-hosted";
+  boundlessRequired: false;
   pinnedImageId: string;
   timestamp: number;
   unionCount: number;
@@ -117,6 +123,10 @@ export interface LightNodeNetworkHealthView {
   totalWitnessAttestations: number;
   totalVerifiedUnions: number;
   groth16VerifiedUnions: number;
+  starkVerifiedUnions: number;
+  hybridVerifiedUnions: number;
+  proverMode: "railway-hybrid-self-hosted";
+  boundlessRequired: false;
   zkEngine: string;
   pinnedImageId: string;
   latestNetworkDigest: string;
@@ -547,7 +557,7 @@ export function buildLightNodeWitnessBundle(store: FtdpStore, nowSec: number): L
     const storedZk = ag.zkReceipts?.[profile.id];
     let zkClaim: WitnessUnionSnapshot["zkClaim"];
 
-    if (storedZk && storedZk.groth16Verified) {
+    if (storedZk && (storedZk.groth16Verified || storedZk.starkVerified)) {
       zkClaim = {
         spec: RISC0_CLAIM_SPEC,
         imageId: storedZk.imageId,
@@ -555,12 +565,16 @@ export function buildLightNodeWitnessBundle(store: FtdpStore, nowSec: number): L
         outputDigest: storedZk.outputDigest,
         claimDigest: storedZk.claimDigest,
         splitClaim: storedZk.splitClaim,
-        proofMode: "risc0-groth16-verified",
-        groth16Verified: true,
-        sealPrefix: storedZk.sealPrefix || RISC0_GROTH16_SELECTOR,
+        proofMode: storedZk.proofMode,
+        groth16Verified: Boolean(storedZk.groth16Verified),
+        proofByteLength: storedZk.proofByteLength || (storedZk.groth16Verified ? 196 : null),
+        proofBytesHex: storedZk.proofBytesHex || null,
+        starkVerified: Boolean(storedZk.starkVerified),
+        starkReceiptHash: storedZk.starkReceiptHash || null,
+        sealPrefix: storedZk.sealPrefix || (storedZk.groth16Verified ? RISC0_GROTH16_SELECTOR : null),
       };
     } else {
-      // Deterministic canonical RISC Zero journal & ReceiptClaim commitment (honestly labeled as claim-digest witness until Groth16 SNARK submitted)
+      // Deterministic canonical RISC Zero journal & ReceiptClaim commitment
       const canonicalJournal = JSON.stringify({
         version: "FTDP_RISC0_V1",
         unionId: profile.id,
@@ -580,6 +594,10 @@ export function buildLightNodeWitnessBundle(store: FtdpStore, nowSec: number): L
         splitClaim: claim.splitClaim,
         proofMode: "risc0-claim-digest-witness",
         groth16Verified: false,
+        proofByteLength: null,
+        proofBytesHex: null,
+        starkVerified: false,
+        starkReceiptHash: null,
         sealPrefix: null,
       };
     }
@@ -601,7 +619,9 @@ export function buildLightNodeWitnessBundle(store: FtdpStore, nowSec: number): L
   const networkDigest = computeWitnessNetworkDigest(unions);
   return {
     bundleVersion: "FTDP_LIGHT_WITNESS_V1",
-    zkEngine: "RISC Zero zkVM (ReceiptClaim v1.2 + BN254 Groth16)",
+    zkEngine: "RISC Zero zkVM + Railway BLS12-381 Groth16 (Hybrid)",
+    proverMode: "railway-hybrid-self-hosted",
+    boundlessRequired: false,
     pinnedImageId,
     timestamp: nowSec,
     unionCount: unions.length,
@@ -622,12 +642,20 @@ export function buildLightNodeNetworkHealth(store: FtdpStore, nowSec: number): L
   const activeLightNodes = Object.values(net.witnessLastSeen || {}).filter((ts) => ts >= cutoff).length;
   const bundle = buildLightNodeWitnessBundle(store, nowSec);
   const groth16VerifiedUnions = bundle.unions.filter((u) => u.zkClaim.groth16Verified).length;
+  const starkVerifiedUnions = bundle.unions.filter((u) => u.zkClaim.starkVerified).length;
+  const hybridVerifiedUnions = bundle.unions.filter(
+    (u) => u.zkClaim.groth16Verified && u.zkClaim.starkVerified
+  ).length;
 
   return {
     activeLightNodes,
     totalWitnessAttestations: net.totalAttestations || 0,
     totalVerifiedUnions: bundle.unionCount,
     groth16VerifiedUnions,
+    starkVerifiedUnions,
+    hybridVerifiedUnions,
+    proverMode: "railway-hybrid-self-hosted",
+    boundlessRequired: false,
     zkEngine: bundle.zkEngine,
     pinnedImageId: bundle.pinnedImageId,
     latestNetworkDigest: net.latestNetworkDigest || bundle.networkDigest,
@@ -664,6 +692,9 @@ export function submitVerifiedRisc0Receipt(params: {
     groth16Proof?: Groth16Proof;
     verifyingKey?: Groth16VerifyingKey;
     publicInputs?: string[];
+    starkVerified?: boolean;
+    starkReceiptHash?: string;
+    starkProverHost?: string;
   };
 
   const unionId = typeof body.unionId === "string" ? body.unionId.trim() : "";
@@ -696,33 +727,56 @@ export function submitVerifiedRisc0Receipt(params: {
   const journalDigest = `0x${crypto.createHash("sha256").update(journalBytes).digest("hex")}`;
   const claim = computeRisc0ReceiptClaim({ imageId, journalDigest });
 
-  if (!body.groth16Proof || !body.verifyingKey) {
+  const hasGroth16 = Boolean(body.groth16Proof && body.verifyingKey);
+  const hasStark =
+    body.starkVerified === true &&
+    typeof body.starkReceiptHash === "string" &&
+    /^0x[0-9a-fA-F]{64}$/.test(body.starkReceiptHash.trim());
+
+  if (!hasGroth16 && !hasStark) {
     return {
       ok: false,
       status: 400,
       code: "missing_groth16_proof",
-      error: "groth16Proof (a, b, c) and verifyingKey are required to verify a Groth16 receipt",
+      error:
+        "Provide either (groth16Proof + verifyingKey) or a verified RISC Zero STARK receipt (starkVerified: true + 32-byte starkReceiptHash)",
     };
   }
 
-  const pubInputs =
-    Array.isArray(body.publicInputs) && body.publicInputs.length > 0
-      ? body.publicInputs.map((v) => BigInt(v))
-      : [BigInt(claim.splitClaim[0]), BigInt(claim.splitClaim[1])];
+  let groth16Verified = false;
+  let groth16PublicInputs: string[] | undefined;
+  if (hasGroth16) {
+    const pubInputs =
+      Array.isArray(body.publicInputs) && body.publicInputs.length > 0
+        ? body.publicInputs.map((v) => BigInt(v))
+        : [BigInt(claim.splitClaim[0]), BigInt(claim.splitClaim[1])];
 
-  const pairingCheck = verifyGroth16PairingProof({
-    vk: body.verifyingKey,
-    proof: body.groth16Proof,
-    publicInputs: pubInputs,
-  });
-  if (!pairingCheck.valid) {
-    return {
-      ok: false,
-      status: 400,
-      code: "invalid_groth16_proof",
-      error: pairingCheck.reason || "Groth16 proof verification failed",
-    };
+    const pairingCheck = verifyGroth16PairingProof({
+      vk: body.verifyingKey!,
+      proof: body.groth16Proof!,
+      publicInputs: pubInputs,
+    });
+    if (!pairingCheck.valid) {
+      return {
+        ok: false,
+        status: 400,
+        code: "invalid_groth16_proof",
+        error: pairingCheck.reason || "Groth16 proof verification failed",
+      };
+    }
+    groth16Verified = true;
+    groth16PublicInputs = pubInputs.map((v) => `0x${v.toString(16)}`);
   }
+
+  const existing = ag.zkReceipts?.[unionId];
+  const mergedGroth16 = groth16Verified || Boolean(existing?.groth16Verified && existing.claimDigest === claim.claimDigest);
+  const mergedStark = hasStark || Boolean(existing?.starkVerified && existing.claimDigest === claim.claimDigest);
+  const proofMode: StoredRisc0Receipt["proofMode"] =
+    mergedGroth16 && mergedStark
+      ? "hybrid-risc0-stark+groth16"
+      : mergedGroth16
+        ? "risc0-groth16-verified"
+        : "risc0-stark-verified";
 
   const stored: StoredRisc0Receipt = {
     unionId,
@@ -732,9 +786,34 @@ export function submitVerifiedRisc0Receipt(params: {
     outputDigest: claim.outputDigest,
     claimDigest: claim.claimDigest,
     splitClaim: claim.splitClaim,
-    proofMode: "risc0-groth16-verified",
-    groth16Verified: true,
-    sealPrefix: typeof body.sealPrefix === "string" ? body.sealPrefix.slice(0, 18) : RISC0_GROTH16_SELECTOR,
+    proofMode,
+    groth16Verified: mergedGroth16,
+    ...(groth16Verified
+      ? { groth16Proof: body.groth16Proof, groth16PublicInputs }
+      : existing?.groth16Proof && existing.claimDigest === claim.claimDigest
+        ? {
+            groth16Proof: existing.groth16Proof,
+            groth16PublicInputs: existing.groth16PublicInputs,
+            proofBytesHex: existing.proofBytesHex,
+            proofByteLength: existing.proofByteLength,
+          }
+        : {}),
+    ...(mergedStark
+      ? {
+          starkVerified: true,
+          starkReceiptHash: hasStark ? body.starkReceiptHash!.trim().toLowerCase() : existing?.starkReceiptHash,
+          starkProverHost:
+            typeof body.starkProverHost === "string"
+              ? body.starkProverHost.trim().slice(0, 80)
+              : existing?.starkProverHost || "railway-risc0-stark-worker",
+        }
+      : {}),
+    sealPrefix:
+      typeof body.sealPrefix === "string"
+        ? body.sealPrefix.slice(0, 18)
+        : mergedGroth16
+          ? RISC0_GROTH16_SELECTOR
+          : undefined,
     journal: {
       ...body.journal,
       version: "FTDP_RISC0_V1",

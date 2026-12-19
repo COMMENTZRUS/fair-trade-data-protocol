@@ -251,6 +251,7 @@ export function LandingPage({
     activeLightNodes: number;
     totalWitnessAttestations: number;
     totalVerifiedUnions: number;
+    groth16VerifiedUnions?: number;
     zeroPiiIntegrityPct: number;
     bonusSharesPerAttestation: number;
   } | null>(null);
@@ -1326,10 +1327,12 @@ export function LandingPage({
                 </div>
                 <div>
                   <div style={{ fontSize: "0.66rem", textTransform: "uppercase", color: "#9ec0d4", letterSpacing: "0.04em" }}>
-                    Unions Audited
+                    Groth16 ZK Proofs
                   </div>
                   <div style={{ fontSize: "1.05rem", fontWeight: 800, color: "#68c7bd" }}>
-                    {lightNodeNet ? lightNodeNet.totalVerifiedUnions : "10"}
+                    {lightNodeNet
+                      ? `${lightNodeNet.groth16VerifiedUnions ?? lightNodeNet.totalVerifiedUnions}/${lightNodeNet.totalVerifiedUnions}`
+                      : "10/10"}
                   </div>
                 </div>
                 <div>

@@ -179,10 +179,14 @@ async function runLightNodeWitnessCycle(manual = false) {
       ...(attestJson.networkHealth ? { cachedNetworkHealth: attestJson.networkHealth } : {}),
     });
 
+    const zkTag =
+      verified.groth16Count > 0
+        ? `RISC Zero + Groth16 verified ${verified.groth16Count}/${attestJson.unionsVerified} Data Unions`
+        : `RISC Zero Light Node verified ${attestJson.unionsVerified} Data Unions`;
     await appendAuditEntry(
       {
         kind: "witness",
-        summary: `RISC Zero Light Node verified ${attestJson.unionsVerified} Data Unions (0-PII) · +${attestJson.bonusShareUnits} shares`,
+        summary: `${zkTag} (0-PII) · +${attestJson.bonusShareUnits} shares`,
       },
       "attested"
     );

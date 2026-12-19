@@ -1600,4 +1600,97 @@ test("Browser Light Verification Node witness bundle, cryptographic attestation,
 
   const upgradedNet = (await callApi("GET", "/v1/passport/network")).json();
   assert.equal(upgradedNet.groth16VerifiedUnions, 1);
+
+  // 8. Railway Self-Hosted Hybrid BLS12-381 Groth16 + RISC Zero STARK Proving (Zero Boundless/Bonsai)
+  const { proveFtdpEpochGroth16 } = await import("../agentic/groth16Prover");
+  const { verifyGroth16PairingProof } = await import("../agentic/risc0Verifier");
+
+  // Fail closed when piiFields !== 0 in Groth16 circuit
+  assert.throws(
+    () =>
+      proveFtdpEpochGroth16({
+        splitClaim: claim.splitClaim,
+        piiFields: 1,
+        epochSaltHex: "aa".repeat(32),
+      }),
+    /piiFields must equal 0/
+  );
+
+  // POST /v1/zk/prove-now proves every active Data Union with a real 196-byte BLS12-381 Groth16 SNARK
+  const proveNowRes = await srv.handleRequest(
+    "POST",
+    "/v1/zk/prove-now",
+    { host: "api.fairtradedata.org", "content-type": "application/json", "x-ftdp-api-key": "admin-key-lightnode" },
+    JSON.stringify({ force: true }),
+    "127.0.0.1"
+  );
+  assert.equal(proveNowRes.status, 200);
+  const proveNowJson = JSON.parse(proveNowRes.body);
+  assert.equal(proveNowJson.ok, true);
+  assert.equal(proveNowJson.proverMode, "railway-hybrid-self-hosted");
+  assert.equal(proveNowJson.boundlessRequired, false);
+  assert.ok(proveNowJson.provedCount >= 4);
+  assert.equal(proveNowJson.provedCount, proveNowJson.totalUnions);
+
+  // Independently verify the published BLS12-381 Groth16 proof using ONLY public VK from /v1/zk/config
+  const publicZkCfg = (await callApi("GET", "/v1/zk/config")).json();
+  assert.equal(publicZkCfg.boundlessRequired, false);
+  assert.equal(publicZkCfg.groth16ProofBytes, 196);
+  assert.ok(publicZkCfg.groth16VerifyingKey);
+
+  const provedUnionRes = (await callApi("GET", "/v1/zk/receipts/du_ai_training_verified")).json();
+  assert.equal(provedUnionRes.zkClaim.groth16Verified, true);
+  assert.equal(provedUnionRes.zkClaim.proofByteLength, 196);
+  assert.ok(provedUnionRes.zkClaim.proofBytesHex.startsWith("0x50bd1769"));
+
+  const indepValid = verifyGroth16PairingProof({
+    vk: publicZkCfg.groth16VerifyingKey,
+    proof: provedUnionRes.groth16Proof,
+    publicInputs: provedUnionRes.groth16PublicInputs.map((v: string) => BigInt(v)),
+  });
+  assert.equal(indepValid.valid, true);
+
+  // Tampering with public input (claimDigest) MUST fail pairing verification
+  const tamperedInputs = provedUnionRes.groth16PublicInputs.map((v: string, idx: number) =>
+    idx === 0 ? BigInt(v) + 1n : BigInt(v)
+  );
+  const indepTampered = verifyGroth16PairingProof({
+    vk: publicZkCfg.groth16VerifyingKey,
+    proof: provedUnionRes.groth16Proof,
+    publicInputs: tamperedInputs,
+  });
+  assert.equal(indepTampered.valid, false);
+
+  // Submitting a RISC Zero STARK receipt over the same journal upgrades union to hybrid-risc0-stark+groth16
+  const starkUpgradeRes = await callOpZk({
+    unionId: "du_ai_training_verified",
+    epochId: provedUnionRes.zkClaim.epochId || 8,
+    imageId: pinnedImageId,
+    journal,
+    journalHex: `0x${Buffer.from(JSON.stringify(journal), "utf8").toString("hex")}`,
+    starkVerified: true,
+    starkReceiptHash: "0x" + "ef".repeat(32),
+    starkProverHost: "railway-risc0-stark-worker",
+  });
+  assert.equal(starkUpgradeRes.status, 201);
+  assert.equal(starkUpgradeRes.json().receipt.starkVerified, true);
+
+  // Re-proving Groth16 over the STARK-verified union produces hybrid-risc0-stark+groth16!
+  const hybridRes = await srv.handleRequest(
+    "POST",
+    "/v1/zk/prove-now",
+    { host: "api.fairtradedata.org", "content-type": "application/json", "x-ftdp-api-key": "admin-key-lightnode" },
+    JSON.stringify({ force: true }),
+    "127.0.0.1"
+  );
+  assert.equal(hybridRes.status, 200);
+  const hybridInspect = (await callApi("GET", "/v1/zk/receipts/du_ai_training_verified")).json();
+  assert.equal(hybridInspect.zkClaim.proofMode, "hybrid-risc0-stark+groth16");
+  assert.equal(hybridInspect.zkClaim.groth16Verified, true);
+  assert.equal(hybridInspect.zkClaim.starkVerified, true);
+
+  const finalNet = (await callApi("GET", "/v1/passport/network")).json();
+  assert.equal(finalNet.groth16VerifiedUnions, finalNet.totalVerifiedUnions);
+  assert.equal(finalNet.hybridVerifiedUnions, 1);
+  assert.equal(finalNet.boundlessRequired, false);
 });

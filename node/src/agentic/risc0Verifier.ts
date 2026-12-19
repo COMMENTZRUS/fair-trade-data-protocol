@@ -207,9 +207,20 @@ export interface StoredRisc0Receipt {
   outputDigest: string;
   claimDigest: string;
   splitClaim: [string, string];
-  proofMode: "risc0-groth16-verified" | "risc0-claim-digest-witness";
+  proofMode:
+    | "hybrid-risc0-stark+groth16"
+    | "risc0-groth16-verified"
+    | "risc0-stark-verified"
+    | "risc0-claim-digest-witness";
   groth16Verified: boolean;
+  groth16Proof?: Groth16Proof;
+  groth16PublicInputs?: string[];
+  proofBytesHex?: string;
+  proofByteLength?: number;
   sealPrefix?: string;
+  starkVerified?: boolean;
+  starkReceiptHash?: string;
+  starkProverHost?: string;
   journal: {
     version: "FTDP_RISC0_V1";
     unionId: string;

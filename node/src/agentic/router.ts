@@ -26,6 +26,7 @@ import {
   submitVerifiedRisc0Receipt,
 } from "./passport";
 import { resolvePinnedImageId, RISC0_CLAIM_SPEC, RISC0_GROTH16_SELECTOR } from "./risc0Verifier";
+import { getFtdpGroth16Keypair, proveAllUnionsEpochGroth16 } from "./groth16Prover";
 import { verifyConsentReceipt } from "./receipts";
 import { assertSafeExternalUrl, SafeFetchOptions } from "./ssrfGuard";
 import {
@@ -353,21 +354,39 @@ export async function tryHandleAgenticRoute(
     });
   }
 
-  // ==================== 4A-ZK. RISC ZERO ZKVM RECEIPT CONFIG & VERIFIER ====================
+  // ==================== 4A-ZK. HYBRID RAILWAY RISC ZERO + BLS12-381 GROTH16 ====================
   if (method === "GET" && pathname === "/v1/zk/config") {
+    const kp = getFtdpGroth16Keypair();
     return jsonReply(
       200,
       {
-        zkEngine: "RISC Zero zkVM (ReceiptClaim v1.2 + Groth16 Pairing Verifier)",
+        zkEngine: "RISC Zero zkVM + Railway BLS12-381 Groth16 (Hybrid)",
+        proverMode: "railway-hybrid-self-hosted",
+        boundlessRequired: false,
         claimSpec: RISC0_CLAIM_SPEC,
         groth16Selector: RISC0_GROTH16_SELECTOR,
         pairingCurve: "BLS12-381",
+        groth16CircuitId: kp.circuitId,
+        groth16ProofBytes: 196,
+        groth16VerifyingKey: kp.vk,
         pinnedImageId: resolvePinnedImageId(),
         bonsaiConfigured: Boolean(process.env.BONSAI_API_KEY && process.env.BONSAI_API_URL),
         guestCrate: "zk/risc0-union-prover/methods/guest",
       },
       { "Cache-Control": "public, max-age=120" }
     );
+  }
+
+  if (method === "POST" && pathname === "/v1/zk/prove-now") {
+    if (!requireOperator()) return jsonReply(401, { error: "Unauthorized: operator auth required to trigger ZK epoch proving" });
+    const body = (parseBody() || {}) as { force?: boolean };
+    const summary = proveAllUnionsEpochGroth16({ store, nowSec, force: Boolean(body.force) });
+    return jsonReply(200, {
+      ok: true,
+      proverMode: "railway-hybrid-self-hosted",
+      boundlessRequired: false,
+      ...summary,
+    });
   }
 
   if (method === "POST" && pathname === "/v1/zk/receipts") {
@@ -383,13 +402,25 @@ export async function tryHandleAgenticRoute(
     const bundle = buildLightNodeWitnessBundle(store, nowSec);
     const match = bundle.unions.find((u) => u.unionId === unionId);
     if (!match) return jsonReply(404, { error: "Data Union not found", unionId });
+    const ag = ensureAgenticState(store);
+    const stored = ag.zkReceipts?.[unionId];
+    const kp = getFtdpGroth16Keypair();
     return jsonReply(200, {
       unionId: match.unionId,
       name: match.name,
       consentRoot: match.consentRoot,
       schemaHash: match.schemaHash,
       piiFields: 0,
+      proverMode: "railway-hybrid-self-hosted",
+      boundlessRequired: false,
       zkClaim: match.zkClaim,
+      ...(stored?.groth16Proof
+        ? {
+            groth16Proof: stored.groth16Proof,
+            groth16PublicInputs: stored.groth16PublicInputs,
+            verifyingKey: kp.vk,
+          }
+        : {}),
     });
   }
 

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Fair Trade Data Passport",
   "short_name": "FTDP Passport",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Opt-in zero-PII Privacy Shield & RISC Zero Light Verification Node: audit Data Union claims, share coarse topics, and earn direct USDC.",
   "permissions": [
     "storage",
