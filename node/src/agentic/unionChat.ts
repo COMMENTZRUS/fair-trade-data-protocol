@@ -256,40 +256,66 @@ export async function callHostedChatLlm(params: {
         })),
         { role: "user", parts: [{ text: userMessage }] },
       ];
-
-      const res = await safeOutboundFetch(config.endpointUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": config.apiKey,
-          ...(config.extraHeaders || {}),
+      const geminiPayload = JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents,
+        generationConfig: {
+          temperature,
+          maxOutputTokens: maxTokens,
         },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents,
-          generationConfig: {
-            temperature,
-            maxOutputTokens: maxTokens,
-          },
-        }),
-        timeoutMs: outboundFetchOpts?.timeoutMs ?? 15000,
-        lookupAll: outboundFetchOpts?.lookupAll,
-        fetchImpl: outboundFetchOpts?.fetchImpl,
       });
 
-      if (!res.ok) {
-        return { ok: false, reason: `Vertex AI Express returned HTTP ${res.status}` };
+      // AQ. keys can belong to either Vertex AI Express (aiplatform) or Google AI Studio (generativelanguage)
+      const candidateUrls = [
+        config.endpointUrl,
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent`,
+      ];
+      let lastReason = "Gemini request failed";
+
+      for (const targetUrl of candidateUrls) {
+        const res = await safeOutboundFetch(targetUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": config.apiKey,
+            ...(config.extraHeaders || {}),
+          },
+          body: geminiPayload,
+          timeoutMs: outboundFetchOpts?.timeoutMs ?? 15000,
+          lookupAll: outboundFetchOpts?.lookupAll,
+          fetchImpl: outboundFetchOpts?.fetchImpl,
+        });
+
+        if (res.ok) {
+          const parsed = (await res.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const parts = parsed.candidates?.[0]?.content?.parts || [];
+          const content = parts
+            .map((p) => (typeof p.text === "string" ? p.text : ""))
+            .join("")
+            .trim();
+          if (content) return { ok: true, content };
+          lastReason = "Gemini returned empty content";
+          continue;
+        }
+
+        let errSnippet = "";
+        try {
+          const errJson = (await res.json()) as { error?: { message?: string; status?: string } };
+          if (errJson?.error?.message) {
+            errSnippet = `: ${errJson.error.status || ""} ${errJson.error.message}`.slice(0, 180);
+          }
+        } catch {
+          // ignore non-JSON error body
+        }
+        lastReason = `${targetUrl.includes("aiplatform") ? "Vertex AI Express" : "Google AI Studio"} returned HTTP ${res.status}${errSnippet}`;
+        // Fail over to the alternate Google Gemini surface on auth/route mismatch (401/403/404)
+        if (res.status !== 401 && res.status !== 403 && res.status !== 404) {
+          break;
+        }
       }
-      const parsed = (await res.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
-      const parts = parsed.candidates?.[0]?.content?.parts || [];
-      const content = parts
-        .map((p) => (typeof p.text === "string" ? p.text : ""))
-        .join("")
-        .trim();
-      if (!content) return { ok: false, reason: "Vertex AI Express returned empty content" };
-      return { ok: true, content };
+      return { ok: false, reason: lastReason };
     }
 
     const messages = [
