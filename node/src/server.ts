@@ -38,6 +38,7 @@ import { verifyPrivyAccessToken } from "./privyAuth";
 import {
   canManageDeployment,
   getAuthSession,
+  isDeploymentOwned,
   signJwt,
 } from "./auth";
 import { meterUnionContributions } from "./metering";
@@ -131,6 +132,28 @@ function safeVerifyEip191(message: string, signature: string): string | null {
   } catch {
     return null;
   }
+}
+
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+const CANONICAL_OPEN_B2B_UNIONS = new Set([
+  "ftdp-panorama-behavioral-ad-union",
+  "ftdp-spl-transfer-hook-union-mainnet",
+  "du_ai_training_verified",
+]);
+
+function sanitizeDeploymentForCaller(
+  dep: DeploymentConfig,
+  canViewPrivate: boolean
+): DeploymentConfig {
+  if (canViewPrivate) return dep;
+  const { ownerEmail: _e, ownerPrivyId: _p, ...publicDep } = dep;
+  return publicDep;
 }
 
 function canonicalJson(value: unknown): string {
@@ -402,13 +425,31 @@ export function createFtdpServer(options: FtdpServerOptions) {
   ): Promise<{ status: number; headers: Record<string, string>; body: string }> {
     metrics.totalRequests += 1;
 
+    const hostHeader = typeof headers.host === "string" && headers.host.trim() ? headers.host.trim() : "localhost";
+    let url: URL;
+    try {
+      url = new URL(rawUrl || "/", `http://${hostHeader}`);
+    } catch {
+      return {
+        status: 400,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+          "X-Content-Type-Options": "nosniff",
+        },
+        body: JSON.stringify({ error: "Invalid request URL" }),
+      };
+    }
+    const pathname = url.pathname;
+
     const reqOrigin = typeof headers.origin === "string" ? headers.origin : undefined;
     const isPassportExtensionOrigin = Boolean(
       reqOrigin &&
         (reqOrigin.startsWith("chrome-extension://") || reqOrigin.startsWith("moz-extension://")) &&
-        (rawUrl.startsWith("/v1/passport/") ||
-          rawUrl.startsWith("/v1/living-history/") ||
-          rawUrl.startsWith("/v1/x402/unions"))
+        (pathname.startsWith("/v1/passport/") ||
+          pathname.startsWith("/v1/living-history/") ||
+          pathname === "/v1/x402/unions" ||
+          pathname === "/v1/x402/data-unions")
     );
     const allowedOrigins = corsOrigin
       .split(",")
@@ -449,24 +490,36 @@ export function createFtdpServer(options: FtdpServerOptions) {
       return { status: 204, headers: baseHeaders, body: "" };
     }
 
+    // Derive client IP safely: when running behind Railway/trusted reverse proxy, take the rightmost
+    // proxy-appended hop in X-Forwarded-For (never attacker-spoofable leftmost hop); otherwise socket remoteAddress.
+    const trustProxy =
+      process.env.FTDP_TRUST_PROXY === "true" ||
+      (process.env.FTDP_TRUST_PROXY !== "false" && Boolean(process.env.RAILWAY_ENVIRONMENT));
+    const xffParts =
+      trustProxy && typeof headers["x-forwarded-for"] === "string"
+        ? headers["x-forwarded-for"]
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
+    const clientIp =
+      (xffParts.length > 0 ? xffParts[xffParts.length - 1] : "") || remoteAddress || "unknown";
+
     const nowMs = Date.now();
     pruneExpiredMaps(nowMs);
-    let bucket = rateBuckets.get(remoteAddress);
+    let bucket = rateBuckets.get(clientIp);
     if (!bucket || nowMs >= bucket.resetAt) {
       bucket = { count: 0, resetAt: nowMs + 60_000 };
-      rateBuckets.set(remoteAddress, bucket);
+      rateBuckets.set(clientIp, bucket);
     }
     bucket.count += 1;
     if (bucket.count > rateLimitPerMinute) {
       return reply(429, { error: "Rate limit exceeded" });
     }
 
-    const hostHeader = typeof headers.host === "string" ? headers.host : "localhost";
-    const url = new URL(rawUrl || "/", `http://${hostHeader}`);
-    const pathname = url.pathname;
-
     const apiKeyConfigured = Boolean(options.apiKey);
-    const hasValidApiKey = Boolean(options.apiKey && headers["x-ftdp-api-key"] === options.apiKey);
+    const providedApiKey = typeof headers["x-ftdp-api-key"] === "string" ? headers["x-ftdp-api-key"] : "";
+    const hasValidApiKey = Boolean(options.apiKey && providedApiKey && timingSafeStringEqual(providedApiKey, options.apiKey));
     const requireKey = () => !apiKeyConfigured || hasValidApiKey;
     const session = getAuthSession(headers, jwtSecret, currentNowSec());
 
@@ -601,6 +654,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
           apiKeyConfigured,
           nowSec: currentNowSec(),
           apiBaseUrl,
+          clientIp,
         }
       );
       if (agenticResponse) return agenticResponse;
@@ -687,13 +741,17 @@ export function createFtdpServer(options: FtdpServerOptions) {
           .map((s) => s.trim().toLowerCase())
           .filter(Boolean);
         const all = Object.values(store.state.deployments);
+        const canViewDepPrivate = (d: DeploymentConfig): boolean =>
+          hasValidApiKey || Boolean(session && canManageDeployment(d, session, hasValidApiKey, true).allowed);
+
         const filtered =
           ownerKeys.length > 0
             ? all.filter((d) => {
+                const privAllowed = canViewDepPrivate(d);
                 const admin = (d.adminAddress || "").toLowerCase();
                 const payout = (d.payoutWallet || "").toLowerCase();
-                const email = (d.ownerEmail || "").toLowerCase();
-                const privy = (d.ownerPrivyId || "").toLowerCase();
+                const email = privAllowed ? (d.ownerEmail || "").toLowerCase() : "";
+                const privy = privAllowed ? (d.ownerPrivyId || "").toLowerCase() : "";
                 const verifiedWallet = (d.ownerVerifiedWallet || "").toLowerCase();
                 if (
                   session?.privyUserId &&
@@ -706,13 +764,15 @@ export function createFtdpServer(options: FtdpServerOptions) {
                   (k) =>
                     k === admin ||
                     k === payout ||
-                    k === email ||
+                    (email && k === email) ||
                     (privy && k === privy) ||
                     (verifiedWallet && k === verifiedWallet)
                 );
               })
             : all;
-        return reply(200, { data: filtered });
+        return reply(200, {
+          data: filtered.map((d) => sanitizeDeploymentForCaller(d, canViewDepPrivate(d))),
+        });
       }
       if (method === "POST" && pathname === "/api/v1/deployments") {
         if (apiKeyConfigured && !hasValidApiKey && !session) {
@@ -793,6 +853,11 @@ export function createFtdpServer(options: FtdpServerOptions) {
         for (const uid of requestedUnions) {
           const union = store.state.unions[uid];
           if (union) {
+            const isRestrictedAdminUnion =
+              union.kind === "ADMIN_CONTROLLED" && !CANONICAL_OPEN_B2B_UNIONS.has(union.id);
+            if (isRestrictedAdminUnion && apiKeyConfigured && !hasValidApiKey) {
+              continue;
+            }
             if (!union.deploymentIds.includes(dep.id)) {
               union.deploymentIds.push(dep.id);
             }
@@ -812,7 +877,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
         if (!dep) return reply(404, { error: "Deployment not found" });
 
         if (method === "GET") {
-          return reply(200, { data: dep });
+          const canViewPrivate =
+            hasValidApiKey || Boolean(session && canManageDeployment(dep, session, hasValidApiKey, true).allowed);
+          return reply(200, { data: sanitizeDeploymentForCaller(dep, canViewPrivate) });
         }
 
         if (method === "PUT") {
@@ -1568,18 +1635,48 @@ export function createFtdpServer(options: FtdpServerOptions) {
       const readMatch = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/records\/read$/);
       if (readMatch && method === "POST") {
         const deploymentId = safeDecodeParam(readMatch[1]);
+        const dep = store.state.deployments[deploymentId];
         const body = parseBody() as {
           granteeAddress?: string;
           dataId?: string;
           requiredFlags?: string;
         };
-        if (!body.granteeAddress || !ethers.isAddress(body.granteeAddress)) {
+        const sig = typeof headers["x-ftdp-signature"] === "string" ? headers["x-ftdp-signature"] : undefined;
+        const msg = typeof headers["x-ftdp-message"] === "string" ? headers["x-ftdp-message"] : undefined;
+        let recoveredBuyer: string | null = null;
+        if (sig && msg) {
+          recoveredBuyer = safeVerifyEip191(msg, sig);
+          if (!recoveredBuyer) return reply(401, { error: "Invalid buyer EIP-191 signature" });
+        }
+        const grantee = recoveredBuyer || body.granteeAddress;
+        if (!grantee || !ethers.isAddress(grantee)) {
           return reply(400, { error: "Valid granteeAddress is required" });
         }
+        if (recoveredBuyer && body.granteeAddress && recoveredBuyer.toLowerCase() !== body.granteeAddress.toLowerCase()) {
+          return reply(403, { error: "granteeAddress does not match EIP-191 signer" });
+        }
+
+        const isOwnerOrOperator = Boolean(
+          hasValidApiKey || (dep && session && canManageDeployment(dep, session, hasValidApiKey, true).allowed)
+        );
+        const hasExternalAccessVerifier = Boolean(chainBridge || rpcAccessContract || options.canReadVerifier);
+        if (!isOwnerOrOperator) {
+          if (apiKeyConfigured || (dep && isDeploymentOwned(dep))) {
+            if (!recoveredBuyer) {
+              return reply(401, { error: "Authentication required: provide EIP-191 buyer signature, owner Bearer JWT, or API key" });
+            }
+            if (!hasExternalAccessVerifier) {
+              return reply(403, {
+                error: "Forbidden: on-chain AccessPermissions verifier not configured on standalone node",
+              });
+            }
+          }
+        }
+
         const requiredFlags = safeParseBigInt(body.requiredFlags, "requiredFlags", 0n);
         const { tree, records } = await collectPermittedAnonRecords({
           deploymentId,
-          grantee: body.granteeAddress,
+          grantee,
           dataId: body.dataId,
           requiredFlags,
         });
@@ -1653,6 +1750,11 @@ export function createFtdpServer(options: FtdpServerOptions) {
         }
         const authz = canManageDeployment(dep, session, hasValidApiKey, apiKeyConfigured);
         if (!authz.allowed) return reply(authz.status, { error: authz.error });
+        const isRestrictedAdminUnion =
+          union.kind === "ADMIN_CONTROLLED" && !CANONICAL_OPEN_B2B_UNIONS.has(union.id);
+        if (isRestrictedAdminUnion && apiKeyConfigured && !hasValidApiKey) {
+          return reply(403, { error: "Forbidden: ADMIN_CONTROLLED union enrollment requires union operator approval" });
+        }
         if (!union.deploymentIds.includes(dep.id)) {
           union.deploymentIds.push(dep.id);
           store.persist();
@@ -1836,11 +1938,19 @@ export function createFtdpServer(options: FtdpServerOptions) {
       // Marketplace Authenticated Offer Posting
       const authOffersMatch = pathname.match(/^\/market\/([^/]+)\/offers$/);
       if (authOffersMatch && method === "POST") {
-        if (!session) return reply(401, { error: "Valid Bearer token required" });
+        if (!session && !hasValidApiKey) return reply(401, { error: "Valid Bearer token required" });
         const marketAddr = safeDecodeParam(authOffersMatch[1]).toLowerCase();
         const body = parseBody() as Partial<MarketOfferSummary>;
         if (!body.id || !body.deploymentId || !body.title || !body.beneficiary) {
           return reply(400, { error: "id, deploymentId, title, and beneficiary are required" });
+        }
+        const targetDep = store.state.deployments[body.deploymentId];
+        if (!targetDep) {
+          return reply(404, { error: "Target deploymentId not found" });
+        }
+        const depAuthz = canManageDeployment(targetDep, session, hasValidApiKey, apiKeyConfigured);
+        if (!depAuthz.allowed) {
+          return reply(depAuthz.status, { error: depAuthz.error });
         }
         const offer: MarketOfferSummary = {
           id: String(body.id),
@@ -1859,7 +1969,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
         if (!store.state.marketOffers[marketAddr]) store.state.marketOffers[marketAddr] = [];
         store.state.marketOffers[marketAddr].push(offer);
         store.persist();
-        return reply(201, { data: offer, postedBy: session.subject });
+        return reply(201, { data: offer, postedBy: session?.subject || "operator" });
       }
 
       // Domain Ownership Verification (DNS TXT) for Client <head> Snippet Onboarding
@@ -1972,17 +2082,35 @@ export function createFtdpServer(options: FtdpServerOptions) {
         };
         if (!body.deploymentId) return reply(400, { error: "deploymentId is required" });
 
-        // Authenticate buyer via EIP-191 headers if provided, otherwise fall back to body.granteeAddress
+        // Authenticate buyer strictly via EIP-191 signature, valid API key, or deployment owner session
+        const dep = store.state.deployments[body.deploymentId];
         const sig = typeof headers["x-ftdp-signature"] === "string" ? headers["x-ftdp-signature"] : undefined;
         const msg = typeof headers["x-ftdp-message"] === "string" ? headers["x-ftdp-message"] : undefined;
-        let grantee = body.granteeAddress;
+        let recoveredBuyer: string | null = null;
         if (sig && msg) {
-          const recovered = safeVerifyEip191(msg, sig);
-          if (!recovered) return reply(401, { error: "Invalid buyer EIP-191 signature" });
-          grantee = recovered;
+          recoveredBuyer = safeVerifyEip191(msg, sig);
+          if (!recoveredBuyer) return reply(401, { error: "Invalid buyer EIP-191 signature" });
         }
+        const isOwnerOrOperator = Boolean(
+          hasValidApiKey || (dep && session && canManageDeployment(dep, session, hasValidApiKey, true).allowed)
+        );
+        if (!recoveredBuyer && !isOwnerOrOperator) {
+          return reply(401, {
+            error: "Valid buyer EIP-191 signature (x-ftdp-signature + x-ftdp-message), owner session, or API key is required",
+          });
+        }
+        if (recoveredBuyer && body.granteeAddress && recoveredBuyer.toLowerCase() !== body.granteeAddress.toLowerCase()) {
+          return reply(403, { error: "granteeAddress does not match EIP-191 signer" });
+        }
+        const grantee = recoveredBuyer || body.granteeAddress;
         if (!grantee || !ethers.isAddress(grantee)) {
           return reply(401, { error: "Valid buyer EIP-191 signature or granteeAddress is required" });
+        }
+        const hasExternalAccessVerifier = Boolean(chainBridge || rpcAccessContract || options.canReadVerifier);
+        if (!isOwnerOrOperator && !hasExternalAccessVerifier) {
+          return reply(403, {
+            error: "Forbidden: on-chain AccessPermissions verifier not configured on standalone node",
+          });
         }
 
         const dataId = body.dataId || ethers.ZeroHash;
@@ -2152,20 +2280,50 @@ export function createFtdpServer(options: FtdpServerOptions) {
           requiredFlags?: string;
           algorithm?: "topic_counts" | "avg_rating" | "engagement_summary";
         };
-        if (!body.deploymentId || !body.granteeAddress || !ethers.isAddress(body.granteeAddress)) {
+        const sig = typeof headers["x-ftdp-signature"] === "string" ? headers["x-ftdp-signature"] : undefined;
+        const msg = typeof headers["x-ftdp-message"] === "string" ? headers["x-ftdp-message"] : undefined;
+        let recoveredBuyer: string | null = null;
+        if (sig && msg) {
+          recoveredBuyer = safeVerifyEip191(msg, sig);
+          if (!recoveredBuyer) return reply(401, { error: "Invalid buyer EIP-191 signature" });
+        }
+        const grantee = recoveredBuyer || body.granteeAddress;
+        if (!body.deploymentId || !grantee || !ethers.isAddress(grantee)) {
           return reply(400, { error: "deploymentId and valid granteeAddress are required" });
+        }
+        if (recoveredBuyer && body.granteeAddress && recoveredBuyer.toLowerCase() !== body.granteeAddress.toLowerCase()) {
+          return reply(403, { error: "granteeAddress does not match EIP-191 signer" });
+        }
+        const dep = store.state.deployments[body.deploymentId];
+        const isOwnerOrOperator = Boolean(
+          hasValidApiKey || (dep && session && canManageDeployment(dep, session, hasValidApiKey, true).allowed)
+        );
+        const hasExternalAccessVerifier = Boolean(chainBridge || rpcAccessContract || options.canReadVerifier);
+        if (!isOwnerOrOperator) {
+          if (apiKeyConfigured || (dep && isDeploymentOwned(dep))) {
+            if (!recoveredBuyer) {
+              return reply(401, {
+                error: "Authentication required: provide EIP-191 buyer signature, owner Bearer JWT, or API key",
+              });
+            }
+            if (!hasExternalAccessVerifier) {
+              return reply(403, {
+                error: "Forbidden: on-chain AccessPermissions verifier not configured on standalone node",
+              });
+            }
+          }
         }
         const algorithm = body.algorithm || "engagement_summary";
         const requiredFlags = safeParseBigInt(body.requiredFlags, "requiredFlags", 0n);
 
         const { tree, records } = await collectPermittedAnonRecords({
           deploymentId: body.deploymentId,
-          grantee: body.granteeAddress,
+          grantee,
           dataId: body.dataId,
           requiredFlags,
         });
 
-        const topicCounts: Record<string, number> = {};
+        const topicCounts: Record<string, number> = Object.create(null);
         let ratingSum = 0;
         let ratingCount = 0;
 

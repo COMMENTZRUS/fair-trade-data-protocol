@@ -135,22 +135,55 @@ test("ftdp-node + @ftdp/sdk end-to-end: ingest, PII segregation, Merkle proofs, 
   });
   assert.equal(signed.r.length, 66);
 
-  // 8. Marketplace Wallet Signature Auth + Offer Posting
+  // 8. Marketplace Wallet Signature Auth + Offer Posting (deployment owner signs offer; unrelated wallet rejected)
+  const unrelatedWallet = Wallet.createRandom();
+  const unrelatedNonceRes = (await fetchImpl(`${baseUrl}/market_public/accounts/nonce`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ address: unrelatedWallet.address }),
+  }).then((r) => r.json())) as { nonce: string };
+  const unrelatedVerifyRes = (await fetchImpl(`${baseUrl}/market_public/accounts/verify`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      address: unrelatedWallet.address,
+      signature: await unrelatedWallet.signMessage(unrelatedNonceRes.nonce),
+    }),
+  }).then((r) => r.json())) as { token: string };
+
+  const marketAddr = "0x381cfafe120c0c2ffb35fdbb06791c4bfd61eeab";
+  const rogueOfferRes = await fetchImpl(`${baseUrl}/market/${marketAddr}/offers`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${unrelatedVerifyRes.token}`,
+    },
+    body: JSON.stringify({
+      id: "999",
+      deploymentId: panoramaDepId,
+      dataId: newsDataId,
+      title: "Hijacked Offer",
+      beneficiary: splitterAddr,
+      requiredFlags: "6",
+    }),
+  });
+  assert.ok(rogueOfferRes.status === 401 || rogueOfferRes.status === 403, "Non-owner wallet must not post offers for another deployment");
+
+  // Deployment owner (user1Wallet) authenticates and posts offer cleanly
   const nonceRes = (await fetchImpl(`${baseUrl}/market_public/accounts/nonce`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ address: adminWallet.address }),
+    body: JSON.stringify({ address: user1Wallet.address }),
   }).then((r) => r.json())) as { nonce: string };
 
-  const walletSig = await adminWallet.signMessage(nonceRes.nonce);
+  const walletSig = await user1Wallet.signMessage(nonceRes.nonce);
   const verifyRes = (await fetchImpl(`${baseUrl}/market_public/accounts/verify`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ address: adminWallet.address, signature: walletSig }),
+    body: JSON.stringify({ address: user1Wallet.address, signature: walletSig }),
   }).then((r) => r.json())) as { token: string };
   assert.ok(verifyRes.token);
 
-  const marketAddr = "0x381cfafe120c0c2ffb35fdbb06791c4bfd61eeab";
   const postOfferRes = await fetchImpl(`${baseUrl}/market/${marketAddr}/offers`, {
     method: "POST",
     headers: {

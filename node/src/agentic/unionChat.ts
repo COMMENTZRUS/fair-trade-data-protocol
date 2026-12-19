@@ -106,13 +106,39 @@ const MAX_HISTORY_TURN_CHARS = 800;
 
 export class UnionChatRateLimiter {
   private readonly windows = new Map<string, number[]>();
+  private lastPruneMs = 0;
 
   constructor(
     private readonly maxPerWindow = 25,
-    private readonly windowMs = 5 * 60 * 1000
+    private readonly windowMs = 5 * 60 * 1000,
+    private readonly maxTrackedKeys = 4000
   ) {}
 
+  private prune(nowMs: number) {
+    if (this.windows.size < 500 && nowMs - this.lastPruneMs < this.windowMs) return;
+    this.lastPruneMs = nowMs;
+    const cutoff = nowMs - this.windowMs;
+    for (const [k, timestamps] of this.windows.entries()) {
+      const fresh = timestamps.filter((ts) => ts > cutoff);
+      if (fresh.length === 0) {
+        this.windows.delete(k);
+      } else {
+        this.windows.set(k, fresh);
+      }
+    }
+    if (this.windows.size > this.maxTrackedKeys) {
+      const overflow = this.windows.size - this.maxTrackedKeys;
+      let removed = 0;
+      for (const k of this.windows.keys()) {
+        this.windows.delete(k);
+        removed += 1;
+        if (removed >= overflow) break;
+      }
+    }
+  }
+
   consume(actorKey: string, nowMs = Date.now()): { allowed: boolean; remaining: number; resetAtMs: number } {
+    this.prune(nowMs);
     const key = actorKey.trim() || "anonymous";
     const cutoff = nowMs - this.windowMs;
     const recent = (this.windows.get(key) || []).filter((ts) => ts > cutoff);

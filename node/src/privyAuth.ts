@@ -20,15 +20,27 @@ export interface PrivyVerifierOptions {
 interface CachedJwks {
   keys: Array<Record<string, unknown>>;
   fetchedAt: number;
+  lastForcedRefreshAt?: number;
 }
 
 const jwksCache = new Map<string, CachedJwks>();
 const JWKS_TTL_MS = 10 * 60_000;
+const JWKS_FORCE_REFRESH_COOLDOWN_MS = 60_000;
 
 async function fetchJwksKeys(url: string, forceRefresh = false): Promise<Array<Record<string, unknown>>> {
+  const now = Date.now();
   const cached = jwksCache.get(url);
-  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < JWKS_TTL_MS) {
-    return cached.keys;
+  if (cached) {
+    if (!forceRefresh && now - cached.fetchedAt < JWKS_TTL_MS) {
+      return cached.keys;
+    }
+    if (
+      forceRefresh &&
+      cached.lastForcedRefreshAt &&
+      now - cached.lastForcedRefreshAt < JWKS_FORCE_REFRESH_COOLDOWN_MS
+    ) {
+      return cached.keys;
+    }
   }
   const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
   if (!res.ok) {
@@ -36,7 +48,11 @@ async function fetchJwksKeys(url: string, forceRefresh = false): Promise<Array<R
   }
   const body = (await res.json()) as { keys?: Array<Record<string, unknown>> };
   const keys = Array.isArray(body.keys) ? body.keys : [];
-  jwksCache.set(url, { keys, fetchedAt: Date.now() });
+  jwksCache.set(url, {
+    keys,
+    fetchedAt: now,
+    ...(forceRefresh ? { lastForcedRefreshAt: now } : cached?.lastForcedRefreshAt ? { lastForcedRefreshAt: cached.lastForcedRefreshAt } : {}),
+  });
   return keys;
 }
 

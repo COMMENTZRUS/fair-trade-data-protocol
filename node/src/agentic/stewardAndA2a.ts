@@ -57,8 +57,17 @@ export async function upsertStewardAgentConfig(params: {
   if (!profile) return { ok: false, status: 404, error: `Data Union "${unionId}" not found` };
 
   const existing = ag.stewards[unionId];
-  const mode = input.mode === "byo_llm" ? "byo_llm" : existing?.mode || "quant_rules";
+  const mode =
+    input.mode === "byo_llm"
+      ? "byo_llm"
+      : input.mode === "quant_rules"
+      ? "quant_rules"
+      : existing?.mode || "quant_rules";
   const enabled = typeof input.enabled === "boolean" ? input.enabled : existing?.enabled ?? true;
+
+  if (typeof input.apiKey === "string" && input.apiKey.trim().length > 0 && mode !== "byo_llm") {
+    return { ok: false, status: 400, error: "apiKey can only be configured when mode is 'byo_llm'" };
+  }
 
   const minPriceUsdc =
     typeof input.minPriceUsdc === "number" && Number.isFinite(input.minPriceUsdc) && input.minPriceUsdc >= 0.001
@@ -100,17 +109,21 @@ export async function upsertStewardAgentConfig(params: {
   let kmsKeyVersion = existing?.kmsKeyVersion;
   let keyCleared = false;
 
-  // SECURITY INVARIANT: clear stored key if provider OR baseUrl changed (prevents key exfiltration)
-  const providerChanged = Boolean(existing?.provider && provider && existing.provider !== provider);
-  const baseUrlChanged = Boolean(existing?.baseUrl && baseUrl && existing.baseUrl !== baseUrl);
-  if (providerChanged || baseUrlChanged || input.clearApiKey === true) {
+  // SECURITY INVARIANT: clear stored key if provider, baseUrl, or mode changed (prevents key exfiltration)
+  const providerChanged = (existing?.provider ?? "") !== (provider ?? "");
+  const baseUrlChanged = (existing?.baseUrl ?? "") !== (baseUrl ?? "");
+  const modeChanged = Boolean(existing && existing.mode !== mode);
+  if (
+    existing?.encryptedApiKey &&
+    (providerChanged || baseUrlChanged || modeChanged || mode !== "byo_llm" || input.clearApiKey === true)
+  ) {
     encryptedApiKey = undefined;
     kmsKeyVersion = undefined;
     keyCleared = true;
   }
 
-  // Encrypt newly supplied BYO LLM key (only if explicitly supplied in THIS request)
-  if (typeof input.apiKey === "string" && input.apiKey.trim().length > 0) {
+  // Encrypt newly supplied BYO LLM key (only if explicitly supplied in THIS request in byo_llm mode)
+  if (mode === "byo_llm" && typeof input.apiKey === "string" && input.apiKey.trim().length > 0) {
     const enc = piiCrypto.encrypt(`steward:${unionId}`, { apiKey: input.apiKey.trim() });
     encryptedApiKey = enc.piiCiphertext;
     kmsKeyVersion = enc.kmsKeyVersion;
@@ -325,7 +338,8 @@ export async function runStewardAgentEpoch(params: {
       protocolFeeUsdc: profile.stats.protocolFeeUsdc,
     },
     nowSec,
-    fetchOpts
+    fetchOpts,
+    piiCrypto
   );
 
   return { ok: true, report };
@@ -456,6 +470,7 @@ export function submitA2aRfdQuote(params: {
  */
 export async function clearA2aRfd(params: {
   store: FtdpStore;
+  piiCrypto?: PiiEnvelopeCrypto;
   rfdId: string;
   quoteId: string;
   actorId: string;
@@ -464,7 +479,7 @@ export async function clearA2aRfd(params: {
   signingSecret: string;
   webhookFetchOpts?: Pick<SafeFetchOptions, "lookupAll" | "fetchImpl" | "timeoutMs">;
 }): Promise<{ ok: true; rfd: A2aRfdRecord; receipt: ReturnType<typeof issueConsentReceipt> } | { ok: false; status: number; error: string }> {
-  const { store, rfdId, quoteId, actorId, tenantId, nowSec, signingSecret, webhookFetchOpts } = params;
+  const { store, piiCrypto, rfdId, quoteId, actorId, tenantId, nowSec, signingSecret, webhookFetchOpts } = params;
   const ag = ensureAgenticState(store);
 
   if (ag.killSwitch.active) {
@@ -593,7 +608,8 @@ export async function clearA2aRfd(params: {
       piiFields: 0,
     },
     nowSec,
-    webhookFetchOpts
+    webhookFetchOpts,
+    piiCrypto
   );
 
   return { ok: true, rfd, receipt };

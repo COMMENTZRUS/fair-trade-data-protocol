@@ -97,7 +97,7 @@ test("Privy ES256 auth verification issues FTDP Bearer JWT and rejects forged/ex
   const depRes = await app.handleRequest(
     "POST",
     "/api/v1/deployments",
-    { "content-type": "application/json" },
+    { "content-type": "application/json", authorization: `Bearer ${okBody.token}` },
     JSON.stringify({
       id: depId,
       organizationId: "org-myshop",
@@ -115,7 +115,7 @@ test("Privy ES256 auth verification issues FTDP Bearer JWT and rejects forged/ex
   await app.handleRequest(
     "POST",
     "/v1/records",
-    { "content-type": "application/json" },
+    { "content-type": "application/json", authorization: `Bearer ${okBody.token}` },
     JSON.stringify({
       meta: {
         recordId: "rec-analytics-1",
@@ -135,7 +135,7 @@ test("Privy ES256 auth verification issues FTDP Bearer JWT and rejects forged/ex
   const analyticsRes = await app.handleRequest(
     "GET",
     `/api/v1/deployments/${encodeURIComponent(depId)}/analytics`,
-    {},
+    { authorization: `Bearer ${okBody.token}` },
     "",
     "127.0.0.1"
   );
@@ -153,7 +153,7 @@ test("Privy ES256 auth verification issues FTDP Bearer JWT and rejects forged/ex
   const csvRes = await app.handleRequest(
     "GET",
     `/api/v1/deployments/${encodeURIComponent(depId)}/export/csv`,
-    {},
+    { authorization: `Bearer ${okBody.token}` },
     "",
     "127.0.0.1"
   );
@@ -173,7 +173,7 @@ test("Privy ES256 auth verification issues FTDP Bearer JWT and rejects forged/ex
   const dep2Res = await app.handleRequest(
     "POST",
     "/api/v1/deployments",
-    { "content-type": "application/json" },
+    { "content-type": "application/json", authorization: `Bearer ${okBody.token}` },
     JSON.stringify({
       id: depId2,
       organizationId: "org-myshop-2",
@@ -188,10 +188,16 @@ test("Privy ES256 auth verification issues FTDP Bearer JWT and rejects forged/ex
   );
   assert.equal(dep2Res.status, 201);
 
+  // Unauthenticated GET /api/v1/deployments strips private ownerEmail & ownerPrivyId
+  const unauthListRes = await app.handleRequest("GET", "/api/v1/deployments", {}, "", "127.0.0.1");
+  assert.equal(unauthListRes.status, 200);
+  const unauthList = JSON.parse(unauthListRes.body).data as Array<Record<string, unknown>>;
+  assert.equal(unauthList.every((d) => d.ownerEmail === undefined && d.ownerPrivyId === undefined), true);
+
   const ownedRes = await app.handleRequest(
     "GET",
     "/api/v1/deployments?owners=owner@myshop.com,8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui",
-    {},
+    { authorization: `Bearer ${okBody.token}` },
     "",
     "127.0.0.1"
   );
@@ -203,7 +209,7 @@ test("Privy ES256 auth verification issues FTDP Bearer JWT and rejects forged/ex
   const putRes = await app.handleRequest(
     "PUT",
     `/api/v1/deployments/${encodeURIComponent(depId2)}`,
-    { "content-type": "application/json" },
+    { "content-type": "application/json", authorization: `Bearer ${okBody.token}` },
     JSON.stringify({
       name: "My Second Store Renamed",
       payoutRail: "solana-usdc",
@@ -220,7 +226,7 @@ test("Privy ES256 auth verification issues FTDP Bearer JWT and rejects forged/ex
   const delRes = await app.handleRequest(
     "DELETE",
     `/api/v1/deployments/${encodeURIComponent(depId2)}`,
-    {},
+    { authorization: `Bearer ${okBody.token}` },
     "",
     "127.0.0.1"
   );
@@ -228,7 +234,7 @@ test("Privy ES256 auth verification issues FTDP Bearer JWT and rejects forged/ex
   const afterDelRes = await app.handleRequest(
     "GET",
     "/api/v1/deployments?owners=owner@myshop.com",
-    {},
+    { authorization: `Bearer ${okBody.token}` },
     "",
     "127.0.0.1"
   );

@@ -212,10 +212,17 @@ async function pullPlausibleRows(
     throw new Error("Plausible siteId (domain) and read-only apiKey are required");
   }
 
-  const baseUrl = (typeof req.baseUrl === "string" && req.baseUrl.trim() ? req.baseUrl.trim() : "https://plausible.io").replace(
-    /\/+$/,
-    ""
-  );
+  const rawBaseUrl = typeof req.baseUrl === "string" && req.baseUrl.trim() ? req.baseUrl.trim() : "https://plausible.io";
+  let parsedPlausibleBase: URL;
+  try {
+    parsedPlausibleBase = new URL(rawBaseUrl);
+  } catch {
+    throw new Error("Invalid Plausible baseUrl");
+  }
+  if (parsedPlausibleBase.protocol !== "https:" || parsedPlausibleBase.username || parsedPlausibleBase.password) {
+    throw new Error("SSRF guard: Plausible baseUrl must be a clean https:// origin");
+  }
+  const baseUrl = parsedPlausibleBase.origin;
   const period = req.period === "30d" || req.period === "6mo" || req.period === "12mo" ? req.period : "6mo";
   const authHeaders = { Authorization: `Bearer ${apiKey}`, Accept: "application/json" };
 
@@ -417,9 +424,13 @@ async function pullShopifyRows(
   fetchOpts?: Pick<SafeFetchOptions, "lookupAll" | "fetchImpl" | "timeoutMs">
 ): Promise<Array<Record<string, unknown>>> {
   const rawDomain = typeof req.storeDomain === "string" ? req.storeDomain.trim().toLowerCase() : "";
-  const storeHost = rawDomain.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  const storeHost = rawDomain.replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/\.$/, "");
   const accessToken = typeof req.accessToken === "string" ? req.accessToken.trim() : "";
-  if (!storeHost || !storeHost.includes(".") || !accessToken) {
+  if (
+    !storeHost ||
+    !/^[a-z0-9][a-z0-9-]{0,62}(?:\.[a-z0-9][a-z0-9-]{0,62})+$/.test(storeHost) ||
+    !accessToken
+  ) {
     throw new Error("Shopify storeDomain (e.g. your-store.myshopify.com) and read-only accessToken are required");
   }
 

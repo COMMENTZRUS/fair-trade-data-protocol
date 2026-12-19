@@ -151,10 +151,23 @@ test("2, 4, 5 & 7. x402 HTTP 402 pay-per-query, atomic single-use nonce/tx repla
     { unionId: "du_topnews_crypto_pulse", publisherId: "bad.site", category: "crypto", engagementBucket: "click", consentGranted: false, piiFields: 0 },
     { unionId: "du_topnews_crypto_pulse", publisherId: "bad.site", category: "crypto", engagementBucket: "click", consentGranted: true, piiFields: 1 },
   ];
+  // Mint scoped agent keys for bad-scraper & trusted-buyer-1 (KYA binds strictly to authenticated actor identity)
+  const mintActorKey = async (tenantId: string, scopes: string[]) => {
+    const r = await callApi("/v1/agents/keys", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-ftdp-api-key": "admin-key-123" },
+      body: JSON.stringify({ name: tenantId, tenantId, scopes }),
+    });
+    assert.equal(r.status, 201);
+    return ((await r.json()) as { key: string }).key;
+  };
+  const badScraperKey = await mintActorKey("bad-scraper", ["read:catalog", "query:union", "write:signals"]);
+  const trustedBuyerKey = await mintActorKey("trusted-buyer-1", ["read:catalog", "query:union"]);
+
   for (const bad of badPayloads) {
     const r = await callApi("/v1/unions/du_topnews_crypto_pulse/signals", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-ftdp-actor-id": "bad-scraper" },
+      headers: { "Content-Type": "application/json", "x-ftdp-agent-key": badScraperKey },
       body: JSON.stringify(bad),
     });
     assert.equal(r.status, 400);
@@ -196,13 +209,13 @@ test("2, 4, 5 & 7. x402 HTTP 402 pay-per-query, atomic single-use nonce/tx repla
   assert.equal(badKya.data.score, 0);
   assert.equal(badKya.data.tier, "blocked");
   const blockedQuery = await callApi("/v1/x402/unions/du_topnews_crypto_pulse/query", {
-    headers: { "x-ftdp-actor-id": "bad-scraper" },
+    headers: { "x-ftdp-agent-key": badScraperKey },
   });
   assert.equal(blockedQuery.status, 403);
 
   // 2a. Unpaid x402 query returns HTTP 402 with base64 X-Payment-Requirements header
   const unpaid = await callApi("/v1/x402/unions/du_topnews_crypto_pulse/query", {
-    headers: { "x-ftdp-actor-id": "trusted-buyer-1" },
+    headers: { "x-ftdp-agent-key": trustedBuyerKey },
   });
   assert.equal(unpaid.status, 402);
   assert.equal(unpaid.headers.get("access-control-expose-headers"), "X-Payment-Requirements");
@@ -221,7 +234,7 @@ test("2, 4, 5 & 7. x402 HTTP 402 pay-per-query, atomic single-use nonce/tx repla
   // 2b. Paid x402 query settles, returns zero-PII cohort + FTDP_CONSENT_V1 receipt + emits signed HMAC webhook
   const paid = await callApi("/v1/x402/unions/du_topnews_crypto_pulse/query", {
     headers: {
-      "x-ftdp-actor-id": "trusted-buyer-1",
+      "x-ftdp-agent-key": trustedBuyerKey,
       "X-Payment": JSON.stringify({ nonce: decodedReq.nonce, txSignature: "valid_tx_001" }),
     },
   });
@@ -258,34 +271,28 @@ test("2, 4, 5 & 7. x402 HTTP 402 pay-per-query, atomic single-use nonce/tx repla
   // 2c. Replay protection: reusing same nonce MUST fail with 409
   const replayNonce = await callApi("/v1/x402/unions/du_topnews_crypto_pulse/query", {
     headers: {
-      "x-ftdp-actor-id": "trusted-buyer-1",
+      "x-ftdp-agent-key": trustedBuyerKey,
       "X-Payment": JSON.stringify({ nonce: decodedReq.nonce, txSignature: "valid_tx_002" }),
     },
   });
   assert.equal(replayNonce.status, 409);
 
   // 2d. Replay protection: reusing same txSignature against a FRESH nonce MUST fail with 409
-  const fresh402 = await callApi("/v1/x402/unions/du_topnews_crypto_pulse/query", {
-    headers: { "x-ftdp-actor-id": "fresh-buyer" },
-  });
+  const fresh402 = await callApi("/v1/x402/unions/du_topnews_crypto_pulse/query");
   const freshBody = (await fresh402.json()) as { paymentRequirements: { nonce: string } };
   const replayTx = await callApi("/v1/x402/unions/du_topnews_crypto_pulse/query", {
     headers: {
-      "x-ftdp-actor-id": "fresh-buyer",
       "X-Payment": JSON.stringify({ nonce: freshBody.paymentRequirements.nonce, txSignature: "valid_tx_001" }),
     },
   });
   assert.equal(replayTx.status, 409);
 
   // 2e. Expired nonce (> 15 min) MUST fail with 402 nonce_expired
-  const exp402 = await callApi("/v1/x402/unions/du_topnews_crypto_pulse/query", {
-    headers: { "x-ftdp-actor-id": "fresh-buyer-2" },
-  });
+  const exp402 = await callApi("/v1/x402/unions/du_topnews_crypto_pulse/query");
   const expBody = (await exp402.json()) as { paymentRequirements: { nonce: string } };
   fakeNow += 16 * 60; // advance 16 minutes
   const expRetry = await callApi("/v1/x402/unions/du_topnews_crypto_pulse/query", {
     headers: {
-      "x-ftdp-actor-id": "fresh-buyer-2",
       "X-Payment": JSON.stringify({ nonce: expBody.paymentRequirements.nonce, txSignature: "valid_tx_999" }),
     },
   });
@@ -452,7 +459,7 @@ test("6 & 8. Steward Agent AES-256-GCM BYO LLM key clearing, SSRF guard, Kill Sw
   });
   assert.equal(putSsrf.status, 400);
 
-  // A2A RFD Deal Room full lifecycle: create -> quote -> atomic clear
+  // A2A RFD Deal Room full lifecycle: create -> quote -> atomic clear (requires authenticated buyer & steward)
   await callApi("/v1/webhooks", {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-ftdp-api-key": "admin-key-123" },
@@ -463,9 +470,24 @@ test("6 & 8. Steward Agent AES-256-GCM BYO LLM key clearing, SSRF guard, Kill Sw
     }),
   });
 
-  const rfdCreate = await callApi("/v1/a2a/rfds", {
+  // Unauthenticated RFD creation MUST be rejected (401)
+  const unauthRfd = await callApi("/v1/a2a/rfds", {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-ftdp-actor-id": "ai-hedge-fund" },
+    body: JSON.stringify({ topic: "spoofed", budgetUsdc: 5, piiFields: 0 }),
+  });
+  assert.equal(unauthRfd.status, 401);
+
+  const buyerMint = await callApi("/v1/agents/keys", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-api-key": "admin-key-123" },
+    body: JSON.stringify({ name: "AI Hedge Fund Buyer", tenantId: "ai-hedge-fund", scopes: ["query:union"] }),
+  });
+  const buyerKey = ((await buyerMint.json()) as { key: string }).key;
+
+  const rfdCreate = await callApi("/v1/a2a/rfds", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": buyerKey },
     body: JSON.stringify({
       topic: "institutional-defi-news",
       minContributorSites: 3,
@@ -477,9 +499,17 @@ test("6 & 8. Steward Agent AES-256-GCM BYO LLM key clearing, SSRF guard, Kill Sw
   assert.equal(rfdCreate.status, 201);
   const rfd = ((await rfdCreate.json()) as { data: { id: string } }).data;
 
+  // Non-steward buyer cannot self-quote an RFD (403)
+  const selfQuote = await callApi(`/v1/a2a/rfds/${rfd.id}/quotes`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": buyerKey },
+    body: JSON.stringify({ unionId: "du_topnews_crypto_pulse", priceUsdc: 1 }),
+  });
+  assert.equal(selfQuote.status, 403);
+
   const quoteRes = await callApi(`/v1/a2a/rfds/${rfd.id}/quotes`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "x-ftdp-api-key": "admin-key-123" },
     body: JSON.stringify({
       unionId: "du_topnews_crypto_pulse",
       priceUsdc: 10,
@@ -491,7 +521,7 @@ test("6 & 8. Steward Agent AES-256-GCM BYO LLM key clearing, SSRF guard, Kill Sw
 
   const clearRes = await callApi(`/v1/a2a/rfds/${rfd.id}/clear`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "x-ftdp-actor-id": "ai-hedge-fund" },
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": buyerKey },
     body: JSON.stringify({ quoteId: quote.quoteId }),
   });
   assert.equal(clearRes.status, 200);

@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { FtdpStore } from "../store";
+import { PiiEnvelopeCrypto } from "../piiCrypto";
 import {
   appendLedger,
   checkAndConsumeTenantCeiling,
@@ -159,8 +160,11 @@ export async function verifySolanaSplX402Payment(params: {
     if (!tx || !tx.meta) return { verified: false, reason: "Transaction not found or not confirmed on Solana" };
     if (tx.meta.err !== null) return { verified: false, reason: "On-chain transaction failed" };
 
-    // Timestamp freshness: tx must not predate challenge creation by > 5 minutes
-    if (typeof tx.blockTime === "number" && tx.blockTime * 1000 < challenge.createdAtMs - 5 * 60_000) {
+    // Fail-closed timestamp freshness: blockTime MUST be present and not predate challenge creation by > 5 minutes
+    if (typeof tx.blockTime !== "number" || !Number.isFinite(tx.blockTime)) {
+      return { verified: false, reason: "On-chain transaction missing confirmed blockTime" };
+    }
+    if (tx.blockTime * 1000 < challenge.createdAtMs - 5 * 60_000) {
       return { verified: false, reason: "Stale on-chain transaction predates payment challenge" };
     }
 
@@ -357,6 +361,7 @@ export async function handleX402UnionQuery(params: {
   actorId: string;
   nowSec: number;
   signingSecret: string;
+  piiCrypto?: PiiEnvelopeCrypto;
   paymentVerifier?: X402PaymentVerifier;
   webhookFetchOpts?: Pick<SafeFetchOptions, "lookupAll" | "fetchImpl" | "timeoutMs">;
 }): Promise<{
@@ -406,6 +411,23 @@ export async function handleX402UnionQuery(params: {
   const nowMs = nowSec * 1000;
 
   if (!proof) {
+    // Prune expired challenges before minting a new one to prevent unbounded growth
+    const challengeEntries = Object.entries(ag.x402Challenges);
+    if (challengeEntries.length > 200) {
+      for (const [k, c] of challengeEntries) {
+        if (nowMs > c.expiresAtMs + 60_000) {
+          delete ag.x402Challenges[k];
+        }
+      }
+      const remainingKeys = Object.keys(ag.x402Challenges);
+      if (remainingKeys.length > 2000) {
+        remainingKeys
+          .sort((a, b) => (ag.x402Challenges[a]?.createdAtMs || 0) - (ag.x402Challenges[b]?.createdAtMs || 0))
+          .slice(0, remainingKeys.length - 2000)
+          .forEach((k) => delete ag.x402Challenges[k]);
+      }
+    }
+
     // Issue fresh single-use 15-minute x402 payment challenge
     const nonce = `du_${crypto.randomBytes(8).toString("hex")}`;
     const recipient = resolvePrimaryTreasuryRecipient(store, unionId);
@@ -466,6 +488,17 @@ export async function handleX402UnionQuery(params: {
     recordKyaEvent(store, actorId, { policyViolations: 1 }, nowSec);
     store.persist();
     return { status: 402, body: { error: "invalid_payment_nonce", message: "Unknown or mismatched x402 nonce" } };
+  }
+  if (challenge.buyerActorId && challenge.buyerActorId !== actorId) {
+    recordKyaEvent(store, actorId, { policyViolations: 1 }, nowSec);
+    store.persist();
+    return {
+      status: 403,
+      body: {
+        error: "challenge_actor_mismatch",
+        message: "x402 payment challenge is bound to a different buyer actor",
+      },
+    };
   }
   if (challenge.consumedAtMs) {
     recordKyaEvent(store, actorId, { policyViolations: 1 }, nowSec);
@@ -593,7 +626,8 @@ export async function handleX402UnionQuery(params: {
       piiFields: 0,
     },
     nowSec,
-    params.webhookFetchOpts
+    params.webhookFetchOpts,
+    params.piiCrypto
   );
 
   return {

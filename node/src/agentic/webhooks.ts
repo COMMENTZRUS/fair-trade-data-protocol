@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { FtdpStore } from "../store";
+import { PiiEnvelopeCrypto } from "../piiCrypto";
 import { ensureAgenticState, WebhookEventName } from "./agenticStore";
 import { safeOutboundFetch, SafeFetchOptions } from "./ssrfGuard";
 
@@ -36,7 +37,8 @@ export async function emitSignedWebhookEvent(
   event: WebhookEventName,
   data: Record<string, unknown>,
   nowSec: number,
-  fetchOpts?: Pick<SafeFetchOptions, "lookupAll" | "fetchImpl" | "timeoutMs">
+  fetchOpts?: Pick<SafeFetchOptions, "lookupAll" | "fetchImpl" | "timeoutMs">,
+  piiCrypto?: PiiEnvelopeCrypto
 ): Promise<WebhookDispatchResult[]> {
   const ag = ensureAgenticState(store);
   const subs = Object.values(ag.webhooks).filter((w) => w.active && w.events.includes(event));
@@ -52,7 +54,31 @@ export async function emitSignedWebhookEvent(
   const results: WebhookDispatchResult[] = [];
 
   for (const sub of subs) {
-    const signature = signWebhookPayload(sub.secret, nowSec, bodyJson);
+    let secret = sub.secret || "";
+    if (!secret && sub.encryptedSecret && piiCrypto) {
+      try {
+        const dec = piiCrypto.decrypt(`webhook:${sub.id}`, sub.encryptedSecret, sub.kmsKeyVersion);
+        if (typeof dec.secret === "string") secret = dec.secret;
+      } catch {
+        results.push({
+          webhookId: sub.id,
+          url: sub.url,
+          delivered: false,
+          error: "Failed to decrypt webhook signing secret",
+        });
+        continue;
+      }
+    }
+    if (!secret) {
+      results.push({
+        webhookId: sub.id,
+        url: sub.url,
+        delivered: false,
+        error: "Webhook signing secret unavailable",
+      });
+      continue;
+    }
+    const signature = signWebhookPayload(secret, nowSec, bodyJson);
     try {
       const res = await safeOutboundFetch(sub.url, {
         method: "POST",

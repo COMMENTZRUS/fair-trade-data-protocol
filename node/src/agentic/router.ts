@@ -80,6 +80,7 @@ export interface AgenticRequestInput {
   apiKeyConfigured: boolean;
   nowSec: number;
   apiBaseUrl: string;
+  clientIp: string;
 }
 
 export interface AgenticResponseOutput {
@@ -107,7 +108,20 @@ export async function tryHandleAgenticRoute(
   req: AgenticRequestInput
 ): Promise<AgenticResponseOutput | null> {
   const { store, piiCrypto, signingSecret, sybilLimiter } = ctx;
-  const { method, pathname, url, headers, parseBody, baseHeaders, session, hasValidApiKey, apiKeyConfigured, nowSec, apiBaseUrl } = req;
+  const {
+    method,
+    pathname,
+    url,
+    headers,
+    parseBody,
+    baseHeaders,
+    session,
+    hasValidApiKey,
+    apiKeyConfigured,
+    nowSec,
+    apiBaseUrl,
+    clientIp,
+  } = req;
 
   const jsonReply = (status: number, payload: unknown, extraHeaders?: Record<string, string>): AgenticResponseOutput => ({
     status,
@@ -116,23 +130,42 @@ export async function tryHandleAgenticRoute(
   });
 
   const agentKey = authenticateAgentKey(store, headers, nowSec);
-  const isOperatorAuthorized = Boolean(
+  const operatorSubjects = new Set(
+    (process.env.FTDP_OPERATOR_SUBJECTS || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const isAllowlistedOperatorSession = Boolean(
+    session && operatorSubjects.has(session.subject.toLowerCase())
+  );
+  // Strict Node Operator privilege: NEVER satisfied by arbitrary signed-in Privy/wallet sessions!
+  const isNodeOperator = Boolean(
     hasValidApiKey ||
-      session ||
-      (agentKey && hasAgentScope(agentKey, "manage:union")) ||
-      !apiKeyConfigured
+      isAllowlistedOperatorSession ||
+      (agentKey && hasAgentScope(agentKey, "manage:union"))
   );
-  const isOperatorStrict = Boolean(
-    hasValidApiKey || session || (agentKey && hasAgentScope(agentKey, "manage:union"))
-  );
-  const requireOperator = () => (apiKeyConfigured ? isOperatorStrict : true);
+  const requireNodeOperator = () => (apiKeyConfigured ? isNodeOperator : true);
+  const operatorDenied = (message = "Forbidden: node operator privileges required") =>
+    session || agentKey
+      ? jsonReply(403, { error: message })
+      : jsonReply(401, { error: "Unauthorized" });
 
+  // Anti-spoofing actor identity: NEVER trust unauthenticated x-ftdp-actor-id for KYA or x402 discounts
+  const rawActorHeader =
+    typeof headers["x-ftdp-actor-id"] === "string" && headers["x-ftdp-actor-id"].trim()
+      ? headers["x-ftdp-actor-id"].trim().slice(0, 96)
+      : "";
+  const anonIpHash = crypto
+    .createHash("sha256")
+    .update(`ftdp:anon-actor:${clientIp || "unknown"}`, "utf8")
+    .digest("hex")
+    .slice(0, 16);
   const actorId =
     agentKey?.tenantId ||
     session?.privyUserId ||
     session?.verifiedWallet ||
-    (typeof headers["x-ftdp-actor-id"] === "string" && headers["x-ftdp-actor-id"].trim()) ||
-    "anonymous-agent";
+    (hasValidApiKey && rawActorHeader ? rawActorHeader : hasValidApiKey ? "operator" : `anon:${anonIpHash}`);
 
   // ==================== 1. MACHINE-READABLE AGENT DISCOVERY ====================
   if (method === "GET" && pathname === "/.well-known/agent.json") {
@@ -178,6 +211,7 @@ export async function tryHandleAgenticRoute(
       actorId,
       nowSec,
       signingSecret,
+      piiCrypto,
       paymentVerifier: ctx.paymentVerifier,
       webhookFetchOpts: ctx.outboundFetchOpts,
     });
@@ -191,6 +225,7 @@ export async function tryHandleAgenticRoute(
   if (pathname === "/mcp" && method === "POST") {
     const result = await handleMcpPost({
       store,
+      piiCrypto,
       headers,
       body: parseBody(),
       nowSec,
@@ -215,14 +250,24 @@ export async function tryHandleAgenticRoute(
   }
 
   if (pathname === "/v1/agents/keys" && method === "GET") {
-    if (!requireOperator()) return jsonReply(401, { error: "Unauthorized" });
     const ag = ensureAgenticState(store);
-    const list = Object.values(ag.agentKeys).map(({ keyHash: _h, ...meta }) => meta);
-    return jsonReply(200, { data: list });
+    if (requireNodeOperator()) {
+      const list = Object.values(ag.agentKeys).map(({ keyHash: _h, ...meta }) => meta);
+      return jsonReply(200, { data: list });
+    }
+    if (session) {
+      const ownerNorm = session.subject.toLowerCase();
+      const list = Object.values(ag.agentKeys)
+        .filter((k) => k.ownerAddress.toLowerCase() === ownerNorm)
+        .map(({ keyHash: _h, ...meta }) => meta);
+      return jsonReply(200, { data: list });
+    }
+    return jsonReply(401, { error: "Unauthorized" });
   }
 
   if (pathname === "/v1/agents/keys" && method === "POST") {
-    if (!requireOperator()) return jsonReply(401, { error: "Unauthorized" });
+    const operatorCanMint = requireNodeOperator();
+    if (!operatorCanMint && !session) return jsonReply(401, { error: "Unauthorized" });
     const body = parseBody() as Record<string, unknown>;
     const rawScopes = Array.isArray(body.scopes) ? body.scopes : ["read:catalog", "query:union"];
     const validScopes = rawScopes.filter(
@@ -231,14 +276,27 @@ export async function tryHandleAgenticRoute(
     if (validScopes.length === 0) {
       return jsonReply(400, { error: "At least one valid scope is required", allowedScopes: ALL_AGENT_SCOPES });
     }
+    if (!operatorCanMint) {
+      // Non-operator sessions cannot mint privileged operator/steward scopes
+      const forbidden = validScopes.filter((s) => s === "manage:union" || s === "write:pricing");
+      if (forbidden.length > 0) {
+        return jsonReply(403, {
+          error: `Forbidden: scopes [${forbidden.join(", ")}] require node operator privileges`,
+        });
+      }
+    }
+    const resolvedTenantId = operatorCanMint
+      ? typeof body.tenantId === "string" && body.tenantId.trim()
+        ? body.tenantId.trim()
+        : session?.subject || "default"
+      : session!.subject;
+    const resolvedOwner = operatorCanMint ? session?.subject || "operator" : session!.subject;
+
     const { rawKey, record } = issueScopedAgentKey(store, {
       name: typeof body.name === "string" ? body.name : "Autonomous Agent Key",
       scopes: validScopes,
-      tenantId:
-        typeof body.tenantId === "string" && body.tenantId.trim()
-          ? body.tenantId.trim()
-          : session?.privyUserId || session?.verifiedWallet || "default",
-      ownerAddress: session?.verifiedWallet || session?.privyUserId || "operator",
+      tenantId: resolvedTenantId,
+      ownerAddress: resolvedOwner,
       dailySpendCeilingUsdc: typeof body.dailySpendCeilingUsdc === "number" ? body.dailySpendCeilingUsdc : undefined,
       dailyQueryCeiling: typeof body.dailyQueryCeiling === "number" ? body.dailyQueryCeiling : undefined,
       nowSec,
@@ -253,11 +311,15 @@ export async function tryHandleAgenticRoute(
 
   const revokeKeyMatch = pathname.match(/^\/v1\/agents\/keys\/([^/]+)$/);
   if (revokeKeyMatch && method === "DELETE") {
-    if (!requireOperator()) return jsonReply(401, { error: "Unauthorized" });
+    const operatorCanRevoke = requireNodeOperator();
+    if (!operatorCanRevoke && !session) return jsonReply(401, { error: "Unauthorized" });
     const keyId = safeDecode(revokeKeyMatch[1]);
     const ag = ensureAgenticState(store);
     const rec = ag.agentKeys[keyId];
     if (!rec) return jsonReply(404, { error: "Agent key not found" });
+    if (!operatorCanRevoke && rec.ownerAddress.toLowerCase() !== session!.subject.toLowerCase()) {
+      return jsonReply(403, { error: "Forbidden: you can only revoke your own agent keys" });
+    }
     rec.revokedAt = nowSec;
     store.persist();
     return jsonReply(200, { revoked: true, id: keyId, revokedAt: nowSec });
@@ -400,7 +462,7 @@ export async function tryHandleAgenticRoute(
   }
 
   if (method === "POST" && pathname === "/v1/zk/prove-now") {
-    if (!requireOperator()) return jsonReply(401, { error: "Unauthorized: operator auth required to trigger ZK epoch proving" });
+    if (!requireNodeOperator()) return operatorDenied("Forbidden: operator auth required to trigger ZK epoch proving");
     const body = (parseBody() || {}) as { force?: boolean };
     const summary = proveAllUnionsEpochGroth16({ store, nowSec, force: Boolean(body.force) });
     return jsonReply(200, {
@@ -412,7 +474,7 @@ export async function tryHandleAgenticRoute(
   }
 
   if (method === "POST" && pathname === "/v1/zk/receipts") {
-    if (!requireOperator()) return jsonReply(401, { error: "Unauthorized: operator auth required to publish ZK receipts" });
+    if (!requireNodeOperator()) return operatorDenied("Forbidden: operator auth required to publish ZK receipts");
     const res = submitVerifiedRisc0Receipt({ store, rawBody: parseBody(), nowSec });
     if (!res.ok) return jsonReply(res.status, { error: res.error, ...(res.code ? { code: res.code } : {}) });
     return jsonReply(201, { accepted: true, receipt: res.receipt });
@@ -537,9 +599,9 @@ export async function tryHandleAgenticRoute(
 
     if (pathname === "/v1/living-history/local-chat" && method === "POST") {
       const body = (parseBody() || {}) as Record<string, unknown>;
-      const nodeId = typeof body.nodeId === "string" ? body.nodeId.trim().toLowerCase() : "";
       if (ctx.chatLimiter) {
-        const cap = ctx.chatLimiter.consume(`lh-local:${nodeId || "anon"}`, nowSec * 1000);
+        // Rate limit by verified client IP so attackers cannot bypass by rotating body.nodeId
+        const cap = ctx.chatLimiter.consume(`lh-local-ip:${clientIp || "unknown"}`, nowSec * 1000);
         if (!cap.allowed) {
           return jsonReply(429, {
             error: "chat_rate_limit_exceeded",
@@ -621,8 +683,8 @@ export async function tryHandleAgenticRoute(
   const unionChatMatch = pathname.match(/^\/v1\/unions\/([^/]+)\/chat$/);
   if (unionChatMatch && method === "POST") {
     const unionId = safeDecode(unionChatMatch[1]);
-    const xff = typeof headers["x-forwarded-for"] === "string" ? headers["x-forwarded-for"].split(",")[0].trim() : "";
-    const rateKey = xff || actorId || "anonymous";
+    // Rate limit strictly by verified client IP (never untrusted client-spoofable X-Forwarded-For[0])
+    const rateKey = `union-chat-ip:${clientIp || "unknown"}`;
     if (ctx.chatLimiter) {
       const cap = ctx.chatLimiter.consume(rateKey, nowSec * 1000);
       if (!cap.allowed) {
@@ -669,9 +731,9 @@ export async function tryHandleAgenticRoute(
   const stewardRunMatch = pathname.match(/^\/v1\/agents\/stewards\/([^/]+)\/run$/);
   if (stewardRunMatch && method === "POST") {
     const hasPricingRight = Boolean(
-      isOperatorAuthorized || (agentKey && hasAgentScope(agentKey, "write:pricing"))
+      requireNodeOperator() || (agentKey && hasAgentScope(agentKey, "write:pricing"))
     );
-    if (!hasPricingRight) return jsonReply(403, { error: "Forbidden: write:pricing or operator auth required" });
+    if (!hasPricingRight) return operatorDenied("Forbidden: write:pricing or operator auth required");
     const unionId = safeDecode(stewardRunMatch[1]);
     const res = await runStewardAgentEpoch({
       store,
@@ -709,9 +771,9 @@ export async function tryHandleAgenticRoute(
 
   if (stewardMatch && method === "PUT") {
     const hasPricingRight = Boolean(
-      isOperatorAuthorized || (agentKey && hasAgentScope(agentKey, "write:pricing"))
+      requireNodeOperator() || (agentKey && hasAgentScope(agentKey, "write:pricing"))
     );
-    if (!hasPricingRight) return jsonReply(403, { error: "Forbidden: write:pricing or operator auth required" });
+    if (!hasPricingRight) return operatorDenied("Forbidden: write:pricing or operator auth required");
     const unionId = safeDecode(stewardMatch[1]);
     const res = await upsertStewardAgentConfig({
       store,
@@ -726,15 +788,26 @@ export async function tryHandleAgenticRoute(
   }
 
   if (pathname === "/v1/agents/ceilings" && method === "GET") {
-    if (!requireOperator()) return jsonReply(401, { error: "Unauthorized" });
     const ag = ensureAgenticState(store);
-    return jsonReply(200, { data: Object.values(ag.tenantCeilings) });
+    if (requireNodeOperator()) {
+      return jsonReply(200, { data: Object.values(ag.tenantCeilings) });
+    }
+    if (session) {
+      const own = ag.tenantCeilings[session.subject];
+      return jsonReply(200, { data: own ? [own] : [] });
+    }
+    return jsonReply(401, { error: "Unauthorized" });
   }
 
   if (pathname === "/v1/agents/ceilings" && method === "PUT") {
-    if (!requireOperator()) return jsonReply(401, { error: "Unauthorized" });
+    const operatorCanEditAny = requireNodeOperator();
+    if (!operatorCanEditAny && !session) return jsonReply(401, { error: "Unauthorized" });
     const body = parseBody() as Record<string, unknown>;
-    const tenantId = typeof body.tenantId === "string" && body.tenantId.trim() ? body.tenantId.trim() : "default";
+    const requestedTenant = typeof body.tenantId === "string" && body.tenantId.trim() ? body.tenantId.trim() : "";
+    if (!operatorCanEditAny && requestedTenant && requestedTenant !== session!.subject) {
+      return jsonReply(403, { error: "Forbidden: you can only modify your own tenant ceiling" });
+    }
+    const tenantId = operatorCanEditAny ? requestedTenant || "default" : session!.subject;
     const dailySpendCeilingUsdc =
       typeof body.dailySpendCeilingUsdc === "number" && body.dailySpendCeilingUsdc >= 0
         ? body.dailySpendCeilingUsdc
@@ -783,7 +856,7 @@ export async function tryHandleAgenticRoute(
   }
 
   if (pathname === "/v1/agents/kill-switch" && method === "POST") {
-    if (!requireOperator()) return jsonReply(401, { error: "Unauthorized" });
+    if (!requireNodeOperator()) return operatorDenied("Forbidden: node operator privileges required for kill switch");
     const body = parseBody() as Record<string, unknown>;
     const ag = ensureAgenticState(store);
     const active = typeof body.active === "boolean" ? body.active : !ag.killSwitch.active;
@@ -823,11 +896,18 @@ export async function tryHandleAgenticRoute(
   }
 
   if (pathname === "/v1/a2a/rfds" && method === "POST") {
+    if (!agentKey && !session && !isNodeOperator) {
+      return jsonReply(401, { error: "Unauthorized: scoped agent key, signed-in session, or operator auth required" });
+    }
+    if (agentKey && !hasAgentScope(agentKey, "query:union") && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks query:union scope" });
+    }
     const body = (parseBody() || {}) as Record<string, unknown>;
-    const buyer =
-      typeof body.buyerActorId === "string" && body.buyerActorId.trim()
+    const buyer = isNodeOperator
+      ? typeof body.buyerActorId === "string" && body.buyerActorId.trim()
         ? body.buyerActorId.trim()
-        : actorId;
+        : actorId
+      : actorId;
     const res = createA2aRfd({ store, buyerActorId: buyer, input: body, nowSec });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(201, { data: res.rfd });
@@ -835,12 +915,22 @@ export async function tryHandleAgenticRoute(
 
   const rfdQuoteMatch = pathname.match(/^\/v1\/a2a\/rfds\/([^/]+)\/quotes$/);
   if (rfdQuoteMatch && method === "POST") {
+    const canQuote = Boolean(
+      isNodeOperator || (agentKey && hasAgentScope(agentKey, "write:pricing"))
+    );
+    if (!canQuote) {
+      return operatorDenied("Forbidden: Steward pricing authority (write:pricing or operator auth) required to quote RFDs");
+    }
     const rfdId = safeDecode(rfdQuoteMatch[1]);
     const body = (parseBody() || {}) as Record<string, unknown>;
+    const stewardActor =
+      isNodeOperator && typeof body.stewardActorId === "string" && body.stewardActorId.trim()
+        ? body.stewardActorId.trim()
+        : actorId;
     const res = submitA2aRfdQuote({
       store,
       rfdId,
-      stewardActorId: typeof body.stewardActorId === "string" ? body.stewardActorId : actorId,
+      stewardActorId: stewardActor,
       input: body,
       nowSec,
     });
@@ -850,12 +940,22 @@ export async function tryHandleAgenticRoute(
 
   const rfdClearMatch = pathname.match(/^\/v1\/a2a\/rfds\/([^/]+)\/clear$/);
   if (rfdClearMatch && method === "POST") {
+    if (!agentKey && !session && !isNodeOperator) {
+      return jsonReply(401, { error: "Unauthorized: RFD buyer or operator auth required to clear deal" });
+    }
     const rfdId = safeDecode(rfdClearMatch[1]);
+    const ag = ensureAgenticState(store);
+    const existingRfd = ag.rfds[rfdId];
+    if (!existingRfd) return jsonReply(404, { error: "RFD not found" });
+    if (!isNodeOperator && existingRfd.buyerActorId !== actorId) {
+      return jsonReply(403, { error: "Forbidden: only the RFD buyer or node operator can clear this RFD" });
+    }
     const body = (parseBody() || {}) as Record<string, unknown>;
     const quoteId = typeof body.quoteId === "string" ? body.quoteId.trim() : "";
     if (!quoteId) return jsonReply(400, { error: "quoteId is required" });
     const res = await clearA2aRfd({
       store,
+      piiCrypto,
       rfdId,
       quoteId,
       actorId,
@@ -870,17 +970,19 @@ export async function tryHandleAgenticRoute(
 
   // ==================== 9. SIGNED HMAC WEBHOOKS ====================
   if (pathname === "/v1/webhooks" && method === "GET") {
-    if (!requireOperator()) return jsonReply(401, { error: "Unauthorized" });
+    if (!requireNodeOperator()) return operatorDenied();
     const ag = ensureAgenticState(store);
-    const list = Object.values(ag.webhooks).map(({ secret: _s, ...pub }) => ({
-      ...pub,
-      secretPrefix: `${_s.slice(0, 8)}...`,
-    }));
+    const list = Object.values(ag.webhooks).map(
+      ({ secret: _s, encryptedSecret: _enc, kmsKeyVersion: _kv, secretPrefix, ...pub }) => ({
+        ...pub,
+        secretPrefix: secretPrefix || (_s ? `${_s.slice(0, 8)}...` : "whsec_***"),
+      })
+    );
     return jsonReply(200, { data: list });
   }
 
   if (pathname === "/v1/webhooks" && method === "POST") {
-    if (!requireOperator()) return jsonReply(401, { error: "Unauthorized" });
+    if (!requireNodeOperator()) return operatorDenied();
     const body = (parseBody() || {}) as Record<string, unknown>;
     const targetUrl = typeof body.url === "string" ? body.url.trim() : "";
     if (!targetUrl) return jsonReply(400, { error: "url is required" });
@@ -903,12 +1005,16 @@ export async function tryHandleAgenticRoute(
       typeof body.secret === "string" && body.secret.trim().length >= 16
         ? body.secret.trim()
         : `whsec_${crypto.randomBytes(24).toString("hex")}`;
+    // Encrypt webhook HMAC secret at rest with AES-256-GCM bound to `webhook:<id>`
+    const enc = piiCrypto.encrypt(`webhook:${id}`, { secret });
     const ag = ensureAgenticState(store);
     ag.webhooks[id] = {
       id,
       url: targetUrl,
       events: Array.from(new Set(events)),
-      secret,
+      encryptedSecret: enc.piiCiphertext,
+      kmsKeyVersion: enc.kmsKeyVersion,
+      secretPrefix: `${secret.slice(0, 8)}...`,
       active: true,
       createdAt: nowSec,
     };
@@ -927,7 +1033,7 @@ export async function tryHandleAgenticRoute(
 
   const webhookDelMatch = pathname.match(/^\/v1\/webhooks\/([^/]+)$/);
   if (webhookDelMatch && method === "DELETE") {
-    if (!requireOperator()) return jsonReply(401, { error: "Unauthorized" });
+    if (!requireNodeOperator()) return operatorDenied();
     const id = safeDecode(webhookDelMatch[1]);
     const ag = ensureAgenticState(store);
     if (!ag.webhooks[id]) return jsonReply(404, { error: "Webhook not found" });

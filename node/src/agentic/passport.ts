@@ -1062,6 +1062,24 @@ export function recordLightNodeAttestation(params: {
   };
 }
 
+const ALLOWED_BATCH_KEYS = new Set([
+  "nodeId",
+  "unionId",
+  "unionIds",
+  "items",
+  "batchCommitment",
+  "consentGranted",
+  "piiFields",
+  "extensionVersion",
+]);
+
+const ALLOWED_BATCH_ITEM_KEYS = new Set([
+  "topic",
+  "count",
+  "intentChannel",
+  "intentStage",
+]);
+
 /**
  * Edge-Aggregated Zero-PII Intent Batch Rollup (`POST /v1/passport/batch-signals`).
  * Offloads aggregation to user browsers: instead of 1 HTTP request per page visit,
@@ -1079,6 +1097,19 @@ export function ingestPassportBatchSignals(params: {
     return { ok: false, status: 400, payload: { error: "invalid_batch", message: "Batch payload must be a JSON object" } };
   }
   const obj = rawBody as Record<string, unknown>;
+  for (const key of Object.keys(obj)) {
+    if (!ALLOWED_BATCH_KEYS.has(key)) {
+      return {
+        ok: false,
+        status: 400,
+        payload: {
+          error: "pii_forbidden",
+          field: key,
+          message: `pii_forbidden: unrecognized field "${key}" rejected on batch-signals endpoint`,
+        },
+      };
+    }
+  }
   if (obj.consentGranted !== true || obj.piiFields !== 0) {
     return {
       ok: false,
@@ -1095,7 +1126,7 @@ export function ingestPassportBatchSignals(params: {
     return { ok: false, status: 400, payload: { error: "empty_batch", message: "At least one rolled-up intent item is required" } };
   }
 
-  const piiHit = scanForRawPii(obj, "batch");
+  const piiHit = scanForRawPii(obj, "batch", 0, new Set([...ALLOWED_BATCH_KEYS, ...ALLOWED_BATCH_ITEM_KEYS]));
   if (piiHit) {
     return { ok: false, status: 400, payload: { error: "pii_forbidden", message: `${piiHit.reason} in ${piiHit.field}` } };
   }
@@ -1149,19 +1180,30 @@ export function ingestPassportBatchSignals(params: {
     targetProfiles.push(fallback);
   }
 
-  const primaryProfile = targetProfiles[0];
-  const contributorIdHash = `0x${crypto.createHash("sha256").update(`ftdp:passport:${nodeId}`).digest("hex")}`;
-  const anonymousPublisherSlug = `b2b-node:${contributorIdHash.slice(2, 18)}`;
-  const cap = sybilLimiter.consume(primaryProfile.id, anonymousPublisherSlug, nowSec * 1000);
-  if (!cap.allowed) {
-    return { ok: false, status: 429, payload: { error: "sybil_rate_cap_exceeded", message: "Batch rate cap reached" } };
-  }
-
-  // Validate every rolled-up item strictly before mutating any Data Union
+  // Validate every rolled-up item strictly BEFORE charging rate limits or mutating any Data Union
   const validatedItems: Array<{ topic: string; count: number; engagementBucket: string }> = [];
   for (const rawItem of items) {
-    if (!rawItem || typeof rawItem !== "object") continue;
+    if (!rawItem || typeof rawItem !== "object" || Array.isArray(rawItem)) {
+      return {
+        ok: false,
+        status: 400,
+        payload: { error: "invalid_batch", message: "Each batch item must be a JSON object" },
+      };
+    }
     const it = rawItem as Record<string, unknown>;
+    for (const ik of Object.keys(it)) {
+      if (!ALLOWED_BATCH_ITEM_KEYS.has(ik)) {
+        return {
+          ok: false,
+          status: 400,
+          payload: {
+            error: "pii_forbidden",
+            field: `items.${ik}`,
+            message: `pii_forbidden: unrecognized field "${ik}" inside batch item`,
+          },
+        };
+      }
+    }
     const topic = typeof it.topic === "string" ? it.topic.trim().toLowerCase() : "";
     if (!topic || URL_OR_DOMAIN_RE.test(topic) || !TOPIC_SLUG_RE.test(topic)) {
       return {
@@ -1177,6 +1219,31 @@ export function ingestPassportBatchSignals(params: {
     validatedItems.push({ topic, count, engagementBucket });
   }
 
+  let totalWeightPerUnion = 0;
+  for (const it of validatedItems) {
+    totalWeightPerUnion += it.count;
+  }
+
+  const primaryProfile = targetProfiles[0];
+  const contributorIdHash = `0x${crypto.createHash("sha256").update(`ftdp:passport:${nodeId}`).digest("hex")}`;
+  const anonymousPublisherSlug = `b2b-node:${contributorIdHash.slice(2, 18)}`;
+
+  // Charge Sybil rate cap proportionally per target union (prevents farming weight via batching across unions)
+  for (const profile of targetProfiles) {
+    const cap = sybilLimiter.consume(profile.id, anonymousPublisherSlug, nowSec * 1000, totalWeightPerUnion);
+    if (!cap.allowed) {
+      return {
+        ok: false,
+        status: 429,
+        payload: {
+          error: "sybil_rate_cap_exceeded",
+          unionId: profile.id,
+          message: `Batch rate cap reached for union "${profile.id}"`,
+        },
+      };
+    }
+  }
+
   if (!ag.passportContributors) ag.passportContributors = {};
   const existing = ag.passportContributors[nodeId] || {
     payoutWallet: nodeId,
@@ -1190,10 +1257,8 @@ export function ingestPassportBatchSignals(params: {
     lastSignalAt: nowSec,
   };
 
-  let totalWeightPerUnion = 0;
   for (const it of validatedItems) {
     existing.topics[it.topic] = (existing.topics[it.topic] || 0) + it.count;
-    totalWeightPerUnion += it.count;
   }
 
   for (const profile of targetProfiles) {

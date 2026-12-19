@@ -6,6 +6,13 @@
 const FORBIDDEN_KEY_RE =
   /(^|_|-)(email|e-mail|ip|ipaddress|clientip|remoteaddr|userid|user_id|uid|cookie|cookies|phone|mobile|tel|ssn|password|passwd|pwd|secret|token|jwt|auth|csrf|card|cvv|cvc|iban|address|street|firstname|lastname|fullname|name|fingerprint|deviceid|device_id|sessionid|session_id)($|_|-)/i;
 
+function isForbiddenPiiKey(key: string): boolean {
+  if (FORBIDDEN_KEY_RE.test(key)) return true;
+  // Normalize camelCase / PascalCase into snake_case so keys like `userEmail`, `clientIp`, `authToken` are caught
+  const snake = key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+  return FORBIDDEN_KEY_RE.test(snake);
+}
+
 const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
 const IPV4_RE = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/;
 const IPV6_RE = /\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\b|::1\b/;
@@ -72,7 +79,7 @@ export function scanForRawPii(
   if (typeof val === "object") {
     for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
       const childPath = path ? `${path}.${k}` : k;
-      if (!allowedKeys?.has(k) && FORBIDDEN_KEY_RE.test(k)) {
+      if (!allowedKeys?.has(k) && isForbiddenPiiKey(k)) {
         return { field: childPath, reason: `Forbidden PII/identity field "${k}"` };
       }
       const hit = scanForRawPii(v, childPath, depth + 1, allowedKeys);
@@ -115,7 +122,7 @@ export function validateZeroPiiSignalPayload(
 
   // First run deep PII scan across all keys and values before any further acceptance
   for (const [k, v] of Object.entries(obj)) {
-    if (FORBIDDEN_KEY_RE.test(k)) {
+    if (isForbiddenPiiKey(k)) {
       return {
         ok: false,
         code: "pii_forbidden",
@@ -139,6 +146,56 @@ export function validateZeroPiiSignalPayload(
         field: k,
         error: `pii_forbidden: unrecognized field "${k}" rejected (fail-closed zero-PII schema)`,
       };
+    }
+  }
+
+  // Enforce strict flat primitive metadata (max 12 keys, no nested objects/arrays)
+  let cleanMetadata: Record<string, string | number | boolean> | undefined;
+  if (obj.metadata !== undefined) {
+    if (!obj.metadata || typeof obj.metadata !== "object" || Array.isArray(obj.metadata)) {
+      return {
+        ok: false,
+        code: "invalid_signal",
+        field: "metadata",
+        error: "metadata must be a flat JSON object of primitive values",
+      };
+    }
+    const entries = Object.entries(obj.metadata as Record<string, unknown>);
+    if (entries.length > 12) {
+      return {
+        ok: false,
+        code: "invalid_signal",
+        field: "metadata",
+        error: "metadata may contain at most 12 flat primitive keys",
+      };
+    }
+    cleanMetadata = {};
+    for (const [mk, mv] of entries) {
+      if (!/^[a-zA-Z0-9_.-]{1,32}$/.test(mk)) {
+        return {
+          ok: false,
+          code: "pii_forbidden",
+          field: `metadata.${mk}`,
+          error: `pii_forbidden: invalid metadata key "${mk}"`,
+        };
+      }
+      if (typeof mv !== "string" && typeof mv !== "number" && typeof mv !== "boolean") {
+        return {
+          ok: false,
+          code: "pii_forbidden",
+          field: `metadata.${mk}`,
+          error: `pii_forbidden: nested objects or arrays are prohibited in metadata.${mk}`,
+        };
+      }
+      if (typeof mv === "string" && mv.length > 120) {
+        return {
+          ok: false,
+          code: "pii_forbidden",
+          field: `metadata.${mk}`,
+          error: `pii_forbidden: metadata.${mk} exceeds 120 character limit`,
+        };
+      }
+      cleanMetadata[mk] = mv;
     }
   }
 
@@ -219,9 +276,7 @@ export function validateZeroPiiSignalPayload(
         ? { event: obj.event.trim() }
         : {}),
       weight,
-      ...(obj.metadata && typeof obj.metadata === "object" && !Array.isArray(obj.metadata)
-        ? { metadata: obj.metadata as Record<string, string | number | boolean> }
-        : {}),
+      ...(cleanMetadata && Object.keys(cleanMetadata).length > 0 ? { metadata: cleanMetadata } : {}),
     },
   };
 }
@@ -232,27 +287,52 @@ export function validateZeroPiiSignalPayload(
  */
 export class PublisherSybilLimiter {
   private readonly windows = new Map<string, { count: number; resetAtMs: number }>();
+  private lastPruneMs = 0;
 
   constructor(
     public readonly maxPerWindow = 120,
-    public readonly windowMs = 60_000
+    public readonly windowMs = 60_000,
+    private readonly maxTrackedKeys = 5000
   ) {}
 
-  consume(unionId: string, publisherId: string, nowMs = Date.now()): {
+  private prune(nowMs: number) {
+    if (this.windows.size < 1000 && nowMs - this.lastPruneMs < this.windowMs) return;
+    this.lastPruneMs = nowMs;
+    for (const [k, v] of this.windows.entries()) {
+      if (nowMs >= v.resetAtMs) this.windows.delete(k);
+    }
+    if (this.windows.size > this.maxTrackedKeys) {
+      const overflow = this.windows.size - this.maxTrackedKeys;
+      let removed = 0;
+      for (const k of this.windows.keys()) {
+        this.windows.delete(k);
+        removed += 1;
+        if (removed >= overflow) break;
+      }
+    }
+  }
+
+  consume(unionId: string, publisherId: string, nowMs = Date.now(), units = 1): {
     allowed: boolean;
     remaining: number;
     resetAtMs: number;
   } {
+    this.prune(nowMs);
+    const charge = Math.max(1, Math.floor(units));
     const key = `${unionId}:${publisherId.toLowerCase()}`;
     let entry = this.windows.get(key);
     if (!entry || nowMs >= entry.resetAtMs) {
       entry = { count: 0, resetAtMs: nowMs + this.windowMs };
       this.windows.set(key, entry);
     }
-    if (entry.count >= this.maxPerWindow) {
-      return { allowed: false, remaining: 0, resetAtMs: entry.resetAtMs };
+    if (entry.count + charge > this.maxPerWindow) {
+      return {
+        allowed: false,
+        remaining: Math.max(0, this.maxPerWindow - entry.count),
+        resetAtMs: entry.resetAtMs,
+      };
     }
-    entry.count += 1;
+    entry.count += charge;
     return {
       allowed: true,
       remaining: Math.max(0, this.maxPerWindow - entry.count),

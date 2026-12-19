@@ -198,7 +198,12 @@ export interface WebhookSubscription {
   id: string;
   url: string;
   events: WebhookEventName[];
-  secret: string;
+  /** Legacy plaintext secret (migrated/avoided for new registrations) */
+  secret?: string;
+  /** AES-256-GCM encrypted webhook HMAC secret bound to `webhook:<id>` */
+  encryptedSecret?: string;
+  kmsKeyVersion?: string;
+  secretPrefix?: string;
   active: boolean;
   createdAt: number;
   lastDeliveryAt?: number;

@@ -58,13 +58,16 @@ export interface StoredLivingHistorySyncKey {
 }
 
 const SENSITIVE_HOST_PATTERNS: RegExp[] = [
-  /(^|\.)(chase|bankofamerica|wellsfargo|citibank|citi|capitalone|amex|americanexpress|discover|usbank|pnc|td|hsbc|barclays|revolut|chime|sofi|schwab|fidelity|vanguard|etrade|robinhood|coinbase|kraken|binance|gemini|paypal|venmo|stripe|wise|cash\.app|mint|intuit|turbotax|creditkarma)\./i,
+  /(^|\.)(chase|bankofamerica|wellsfargo|citibank|citi|capitalone|amex|americanexpress|discover|usbank|pnc|td|hsbc|barclays|revolut|chime|sofi|schwab|fidelity|vanguard|etrade|robinhood|coinbase|kraken|binance|gemini|paypal|venmo|stripe|wise|mint|intuit|turbotax|creditkarma|metamask|phantom|ledger|trezor)\./i,
+  /(^|\.)(cash\.app|jup\.ag|safe\.global)$/i,
   /(^|\.)(mychart|epic|uhc|unitedhealthcare|anthem|aetna|cigna|humana|kaiserpermanente|cvs|walgreens|webmd|mayoclinic|zocdoc|questdiagnostics|labcorp|teladoc|betterhelp|talkspace|23andme|ancestry)\./i,
-  /(^|\.)(mail\.google|gmail|outlook\.live|outlook\.office|mail\.yahoo|proton\.me|protonmail|icloud|fastmail|zoho\.com|tutanota)\./i,
+  /(^|\.)(mail\.google|gmail|outlook\.live|outlook\.office|mail\.yahoo|protonmail|icloud|fastmail|tutanota|tuta)\./i,
+  /(^|\.)(proton\.me|zoho\.com)$/i,
   /(^|\.)(login|signin|sign-in|auth|oauth|sso|accounts|account|id|identity|password|1password|bitwarden|lastpass|dashlane|okta|auth0)\./i,
   /\.gov(\.[a-z]{2})?$/i,
+  /\.gouv\.[a-z]{2}$/i,
   /\.mil$/i,
-  /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\])/i,
+  /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|\[::1\])/i,
 ];
 
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
@@ -934,9 +937,10 @@ export async function handleLocalLivingHistoryChat(params: {
     return { ok: false, status: 400, error: "Request body must be a JSON object" };
   }
   const body = rawBody as Record<string, unknown>;
-  const message = typeof body.message === "string" ? body.message.trim() : "";
-  if (!message) return { ok: false, status: 400, error: "message is required" };
-  if (message.length > 1200) return { ok: false, status: 400, error: "message exceeds 1200 characters" };
+  const rawMessage = typeof body.message === "string" ? body.message.trim() : "";
+  if (!rawMessage) return { ok: false, status: 400, error: "message is required" };
+  if (rawMessage.length > 1200) return { ok: false, status: 400, error: "message exceeds 1200 characters" };
+  const message = scrubSensitiveText(rawMessage, 1200);
 
   const nodeId = typeof body.nodeId === "string" ? body.nodeId.trim().toLowerCase() : "";
   if (!/^node_[a-f0-9]{12,48}$/i.test(nodeId)) {
@@ -982,8 +986,15 @@ export async function handleLocalLivingHistoryChat(params: {
       });
     }
 
+    // If entries were submitted and EVERY entry was stripped as sensitive, drop the entire session
+    if (rawEntries.length > 0 && cleanEntries.length === 0) continue;
+
     const topics = Array.isArray(s.topics)
-      ? s.topics.filter((t): t is string => typeof t === "string").map((t) => t.trim().slice(0, 40)).slice(0, 8)
+      ? s.topics
+          .filter((t): t is string => typeof t === "string")
+          .map((t) => scrubSensitiveText(t, 40))
+          .filter(Boolean)
+          .slice(0, 8)
       : Array.from(new Set(cleanEntries.map((e) => e.topic))).slice(0, 8);
     const title = scrubSensitiveText(typeof s.title === "string" ? s.title : topics.join(", ") || "Browsing Session", 100);
     const summary = scrubSensitiveText(typeof s.summary === "string" ? s.summary : title, 320);
@@ -1062,7 +1073,7 @@ export async function handleLocalLivingHistoryChat(params: {
     ? body.history
         .filter((t): t is UnionChatTurn => Boolean(t) && (t.role === "user" || t.role === "assistant") && typeof t.content === "string")
         .slice(-6)
-        .map((t) => ({ role: t.role, content: t.content.trim().slice(0, 700) }))
+        .map((t) => ({ role: t.role, content: scrubSensitiveText(t.content, 700) }))
     : [];
 
   const llmConfig = resolveHostedChatLlmConfig(env);

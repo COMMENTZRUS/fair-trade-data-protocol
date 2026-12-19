@@ -1,4 +1,5 @@
 import { FtdpStore } from "../store";
+import { PiiEnvelopeCrypto } from "../piiCrypto";
 import {
   AgentKeyScope,
   authenticateAgentKey,
@@ -160,6 +161,7 @@ export function buildMcpGetDescriptor(apiBaseUrl: string) {
 
 export async function handleMcpPost(params: {
   store: FtdpStore;
+  piiCrypto?: PiiEnvelopeCrypto;
   headers: Record<string, string | string[] | undefined>;
   body: unknown;
   nowSec: number;
@@ -167,7 +169,7 @@ export async function handleMcpPost(params: {
   paymentVerifier?: X402PaymentVerifier;
   webhookFetchOpts?: Pick<SafeFetchOptions, "lookupAll" | "fetchImpl" | "timeoutMs">;
 }): Promise<{ status: number; body: Record<string, unknown> }> {
-  const { store, headers, body, nowSec, signingSecret } = params;
+  const { store, piiCrypto, headers, body, nowSec, signingSecret } = params;
   const req = (body && typeof body === "object" ? body : {}) as JsonRpcRequest;
   const rpcId = req.id !== undefined ? req.id : null;
 
@@ -296,6 +298,7 @@ export async function handleMcpPost(params: {
           actorId: agentKey.tenantId || agentKey.id,
           nowSec,
           signingSecret,
+          piiCrypto,
           paymentVerifier: params.paymentVerifier,
           webhookFetchOpts: params.webhookFetchOpts,
         });

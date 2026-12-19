@@ -143,14 +143,21 @@ function mapRegionFromAnon(anon: Record<string, unknown>): string | null {
   return baseMap[parts[0].toLowerCase()] || null;
 }
 
+const ZERO_EVM_ADDRESS = "0x0000000000000000000000000000000000000000";
+
 function getOwnerKeysForDeployment(dep: DeploymentConfig): Set<string> {
   const keys = new Set<string>();
-  const add = (v?: string) => {
-    if (typeof v === "string" && v.trim()) keys.add(v.trim().toLowerCase());
+  const addVerified = (prefix: string, v?: string) => {
+    const clean = typeof v === "string" ? v.trim().toLowerCase() : "";
+    if (!clean || clean === ZERO_EVM_ADDRESS) return;
+    keys.add(`${prefix}:${clean}`);
   };
-  add(dep.adminAddress);
-  add(dep.ownerEmail);
-  add(dep.payoutWallet);
+  // Strictly bind portfolio grouping to cryptographically verified owner identity (never ZeroAddress or unverified email)
+  if (dep.ownerPrivyId) addVerified("privy", dep.ownerPrivyId);
+  if (dep.ownerVerifiedWallet) addVerified("wallet", dep.ownerVerifiedWallet);
+  if (keys.size === 0 && dep.adminAddress) {
+    addVerified("wallet", dep.adminAddress);
+  }
   return keys;
 }
 
