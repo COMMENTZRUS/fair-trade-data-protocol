@@ -1,9 +1,13 @@
-/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser Snippet v1.2.0 (MIT) */
+/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser Snippet v1.3.0 (MIT) */
 (function (global) {
-  var SNIPPET_VERSION = "1.2.0";
+  var SNIPPET_VERSION = "1.3.0";
   var BLOCKED_FIELD_RE = /pass(word|wd)?|pwd|secret|token|csrf|cvv|cvc|ccnum|card.?num|credit.?card|iban|routing|ssn|social.?sec/i;
   var PII_FIELD_RE = /email|e-mail|phone|mobile|tel|first.?name|last.?name|full.?name|^name$|address|street|city|zip|postal|dob|birth/i;
-  var BLOCKED_COOKIE_RE = /sess|token|jwt|auth|csrf|xsrf|sid|passwd|secret|key/i;
+  var BLOCKED_COOKIE_RE = /sess|token|jwt|auth|csrf|xsrf|sid|passwd|pass|pwd|secret|key|oauth|login|sso|privy|email|phone|ssn|card|cvv|stripe|paypal|checkout|cart|user.?id|account|uid/i;
+  var JWT_VALUE_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/;
+  var IPV4_VALUE_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
+  var PRIOR_UTM_COOKIE_RE = /^(?:ftdp_)?(utm_source|utm_medium|utm_campaign|utm_term|utm_content|ref|referrer|initial_referrer|landing_source)$/i;
+  var SAFE_PREF_COOKIE_RE = /^(preferred_topic|preferred_category|favorite_topic|category|section|interests|topics|theme|lang|locale|currency)$/i;
   var SEARCH_FIELD_RE = /^(q|query|search|s|keyword|keywords|search_query|term)$/i;
 
   var EMAIL_VALUE_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
@@ -293,6 +297,24 @@
     return { anon: anon, pii: pii };
   }
 
+  function hasSensitiveValue(raw) {
+    if (!raw) return false;
+    var s = String(raw);
+    if (s.length > 160) return true;
+    EMAIL_VALUE_RE.lastIndex = 0;
+    CARD_VALUE_RE.lastIndex = 0;
+    SSN_VALUE_RE.lastIndex = 0;
+    PHONE_VALUE_RE.lastIndex = 0;
+    return (
+      EMAIL_VALUE_RE.test(s) ||
+      SSN_VALUE_RE.test(s) ||
+      CARD_VALUE_RE.test(s) ||
+      PHONE_VALUE_RE.test(s) ||
+      JWT_VALUE_RE.test(s) ||
+      IPV4_VALUE_RE.test(s)
+    );
+  }
+
   function extractSafeCookies(cookieString, allowedCookies) {
     var result = { presentKeys: [], values: {} };
     if (!cookieString) return result;
@@ -308,10 +330,156 @@
       if (!key || BLOCKED_COOKIE_RE.test(key)) continue;
       result.presentKeys.push(key);
       if (allowSet[key]) {
-        result.values[key] = decodeURIComponent(val);
+        var decoded = val;
+        try { decoded = decodeURIComponent(val); } catch (_) {}
+        if (!hasSensitiveValue(decoded)) {
+          result.values[key] = sanitizeText(decoded, 64);
+        }
       }
     }
     return result;
+  }
+
+  /**
+   * Zero-PII First-Party Prior-Cookie Importer (v1.3.0).
+   * Reads ONLY safe non-PII attribution, preference, and boolean returning-analytics hints
+   * already set on this same first-party domain before FTDP loaded.
+   * NEVER reads or transmits auth/session tokens, analytics visitor IDs, emails, IPs, or JWTs.
+   */
+  function importPriorFirstPartyCookies(cookieString, allowedCookies) {
+    var out = {
+      piiFields: 0,
+      priorUtm: {},
+      priorTopics: [],
+      safePreferences: {},
+      priorAnalyticsProviders: [],
+      hadPriorAnalyticsCookie: false,
+      inferredTrafficChannel: "",
+      importedFieldCount: 0,
+      blockedSensitiveCount: 0
+    };
+    if (!cookieString) return out;
+
+    var allowSet = {};
+    (allowedCookies || []).forEach(function (k) { allowSet[String(k).toLowerCase()] = true; });
+    var topicSeen = {};
+    var providerSeen = {};
+
+    function addTopic(raw) {
+      var slug = normalizeTopicSlug(raw);
+      if (slug && !topicSeen[slug] && out.priorTopics.length < 8) {
+        topicSeen[slug] = true;
+        out.priorTopics.push(slug);
+      }
+    }
+    function addProvider(name) {
+      if (!providerSeen[name]) {
+        providerSeen[name] = true;
+        out.priorAnalyticsProviders.push(name);
+        out.hadPriorAnalyticsCookie = true;
+      }
+    }
+
+    var pairs = String(cookieString).split(";");
+    for (var i = 0; i < pairs.length; i++) {
+      var idx = pairs[i].indexOf("=");
+      if (idx === -1) continue;
+      var key = pairs[i].slice(0, idx).trim();
+      var rawVal = pairs[i].slice(idx + 1).trim();
+      if (!key) continue;
+      var keyLower = key.toLowerCase();
+
+      // 1. Hard-block sensitive/secret/auth/PII cookies
+      if (BLOCKED_COOKIE_RE.test(keyLower)) {
+        out.blockedSensitiveCount += 1;
+        continue;
+      }
+
+      // 2. Detect prior first-party analytics presence (BOOLEAN ONLY — NEVER read visitor ID value!)
+      if (keyLower === "_ga" || keyLower === "_gid" || /^_ga_/.test(keyLower)) {
+        addProvider("ga4");
+        continue;
+      }
+      if (keyLower === "_shopify_y" || keyLower === "_shopify_s") {
+        addProvider("shopify");
+        continue;
+      }
+      if (/^mp_/.test(keyLower)) {
+        addProvider("mixpanel");
+        continue;
+      }
+      if (/^ph_/.test(keyLower)) {
+        addProvider("posthog");
+        continue;
+      }
+      if (keyLower === "ajs_anonymous_id") {
+        addProvider("segment");
+        continue;
+      }
+
+      // 3. Parse legacy __utmz campaign attribution ONLY (strip numeric visitor hash prefix)
+      if (keyLower === "__utmz") {
+        var decUtmz = rawVal;
+        try { decUtmz = decodeURIComponent(rawVal); } catch (_) {}
+        var parts = decUtmz.split("|");
+        for (var p = 0; p < parts.length; p++) {
+          var m = parts[p].match(/(utmcsr|utmcmd|utmccn)=([^|;]+)/i);
+          if (!m) continue;
+          var valClean = sanitizeText(m[2], 48);
+          if (!valClean || hasSensitiveValue(valClean)) continue;
+          if (m[1].toLowerCase() === "utmcsr") out.priorUtm.utm_source = valClean;
+          if (m[1].toLowerCase() === "utmcmd") out.priorUtm.utm_medium = valClean;
+          if (m[1].toLowerCase() === "utmccn") out.priorUtm.utm_campaign = valClean;
+        }
+        continue;
+      }
+
+      var decoded = rawVal;
+      try { decoded = decodeURIComponent(rawVal); } catch (_) {}
+
+      // 4. Value-level PII firewall
+      if (hasSensitiveValue(decoded)) {
+        out.blockedSensitiveCount += 1;
+        continue;
+      }
+
+      // 5. Prior UTM / attribution cookies
+      var utmMatch = keyLower.match(PRIOR_UTM_COOKIE_RE);
+      if (utmMatch) {
+        var canon = utmMatch[1].toLowerCase();
+        var safeAttr = sanitizeText(decoded, 64);
+        if (safeAttr) {
+          if (canon === "ref" || canon === "referrer" || canon === "initial_referrer" || canon === "landing_source") {
+            // Strip query strings from stored referrer URLs
+            safeAttr = safeAttr.split("?")[0].slice(0, 64);
+            out.priorUtm.utm_source = out.priorUtm.utm_source || safeAttr;
+          } else {
+            out.priorUtm[canon] = safeAttr;
+          }
+          out.importedFieldCount += 1;
+        }
+        continue;
+      }
+
+      // 6. Safe preference / interest / publisher-whitelisted non-PII cookies
+      if (SAFE_PREF_COOKIE_RE.test(keyLower) || allowSet[keyLower]) {
+        var safePref = sanitizeText(decoded, 48);
+        if (!safePref) continue;
+        if (/topic|category|section|interest/i.test(keyLower)) {
+          safePref.split(/[,|]/).forEach(addTopic);
+        }
+        out.safePreferences[key] = safePref;
+        out.importedFieldCount += 1;
+      }
+    }
+
+    if (Object.keys(out.priorUtm).length > 0) {
+      out.inferredTrafficChannel = classifyTrafficChannel("", out.priorUtm, "");
+      if (out.inferredTrafficChannel === "direct" && out.priorUtm.utm_source) {
+        out.inferredTrafficChannel = classifyTrafficChannel("https://" + out.priorUtm.utm_source.replace(/^https?:\/\//i, ""), out.priorUtm, "");
+      }
+    }
+    return out;
   }
 
   function extractUtmParams(searchStr) {
@@ -481,6 +649,57 @@
     return payload;
   }
 
+  function emitPriorCookieImportOnce() {
+    if (
+      !state.autoCapture.cookies ||
+      state.autoCapture.priorCookieImport === false ||
+      !hasConsent() ||
+      !state.endpoint ||
+      !state.deploymentId ||
+      typeof document === "undefined"
+    ) {
+      return;
+    }
+    var sessKey = "ftdp_prior_cookie_imported:" + state.deploymentId;
+    try {
+      if (typeof global.sessionStorage !== "undefined" && global.sessionStorage.getItem(sessKey)) {
+        return;
+      }
+    } catch (_) {}
+
+    var imported = importPriorFirstPartyCookies(document.cookie || "", state.allowedCookies);
+    var hasSignal =
+      imported.importedFieldCount > 0 ||
+      imported.hadPriorAnalyticsCookie ||
+      imported.priorTopics.length > 0 ||
+      Object.keys(imported.priorUtm).length > 0;
+    if (!hasSignal) return;
+
+    try {
+      if (typeof global.sessionStorage !== "undefined") {
+        global.sessionStorage.setItem(sessKey, "1");
+      }
+    } catch (_) {}
+
+    var payload = {
+      piiFields: 0,
+      topic: imported.priorTopics[0] || state.currentTopic || "general",
+      priorTopics: imported.priorTopics,
+      priorUtm: imported.priorUtm,
+      safePreferences: imported.safePreferences,
+      hadPriorAnalyticsCookie: imported.hadPriorAnalyticsCookie,
+      priorAnalyticsProviders: imported.priorAnalyticsProviders,
+      importedFieldCount: imported.importedFieldCount,
+      blockedSensitiveCount: imported.blockedSensitiveCount,
+      isReturningReader: imported.hadPriorAnalyticsCookie || state.isReturningReader,
+      snippetVersion: SNIPPET_VERSION
+    };
+    if (imported.inferredTrafficChannel) {
+      payload.trafficChannel = imported.inferredTrafficChannel;
+    }
+    sendRecord("prior_cookie_import", payload).catch(function () {});
+  }
+
   function emitInitialPageView() {
     if (state.pageViewSent || !state.autoCapture.pageViews || !hasConsent() || !state.endpoint || !state.deploymentId) {
       return;
@@ -489,6 +708,7 @@
     var loc = typeof location !== "undefined" ? location : { pathname: "/", search: "" };
     resetRouteEngagement(loc.pathname || "/", (loc.pathname || "/") + (loc.search || ""));
     sendRecord("page_view", buildPageViewPayload(false)).catch(function () {});
+    emitPriorCookieImportOnce();
   }
 
   function maybeEmitReadComplete() {
@@ -712,10 +932,19 @@
     version: SNIPPET_VERSION,
     _classifyFormFields: classifyFormFields,
     _extractSafeCookies: extractSafeCookies,
+    _importPriorFirstPartyCookies: importPriorFirstPartyCookies,
     _extractUtmParams: extractUtmParams,
     _sanitizeText: sanitizeText,
     _extractArticleContext: extractArticleContext,
     _classifyTrafficChannel: classifyTrafficChannel,
+    importPriorCookies: function () {
+      if (typeof document === "undefined") return null;
+      var imported = importPriorFirstPartyCookies(document.cookie || "", state.allowedCookies);
+      if (hasConsent() && state.endpoint && state.deploymentId && (imported.importedFieldCount > 0 || imported.hadPriorAnalyticsCookie || imported.priorTopics.length > 0)) {
+        emitPriorCookieImportOnce();
+      }
+      return imported;
+    },
     init: function (cfg) {
       state.endpoint = (cfg.endpoint || "").replace(/\/+$/, "");
       if (state.deploymentId !== (cfg.deploymentId || "")) {

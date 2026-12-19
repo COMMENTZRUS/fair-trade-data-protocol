@@ -953,3 +953,178 @@ test("Agentic: Authenticated 'Talk to Your Data' enforces owner auth/IDOR, strip
   assert.equal(vertexHeaderKey, "AQ.mock-vertex-express-key");
   assert.ok(vJson.reply.includes("Organic Vertex Gemini 2.5 Flash"));
 });
+
+test("Historical Zero-PII Batch Import enforces owner auth, fail-closed PII rejection, dedup, and feeds analytics + unions", async () => {
+  const { signJwt } = await import("../auth");
+  const store = new FtdpStore();
+  const jwtSecret = "historical-import-secret-123";
+  const ownerWallet = "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK";
+  const attackerWallet = "7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw";
+  const depId = "0x" + "dd".repeat(32);
+
+  store.state.deployments[depId] = {
+    id: depId,
+    organizationId: "org_hist",
+    name: "Top News Archive",
+    adminAddress: ownerWallet,
+    payoutRail: "solana-usdc",
+    payoutWallet: ownerWallet,
+    ownerVerifiedWallet: ownerWallet,
+    flags: [
+      { bit: 0, mask: "1", name: "analytics", description: "Analytics" },
+      { bit: 1, mask: "2", name: "news_union", description: "News Union" },
+    ],
+    createdAt: 1735000000,
+  };
+  store.state.unions["du_hist_news"] = {
+    id: "du_hist_news",
+    name: "Historical News Union",
+    chainMode: "solana",
+    solana: {
+      variant: "admin",
+      cluster: "mainnet-beta",
+      programId: ownerWallet,
+      splitterPda: ownerWallet,
+      payoutMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    },
+    kind: "ADMIN_CONTROLLED",
+    deploymentIds: [depId],
+    createdAt: 1735000000,
+  };
+
+  const srv = createFtdpServer({
+    store,
+    apiKey: "admin-key-hist",
+    jwtSecret,
+    publicApiBaseUrl: "https://api.fairtradedata.org",
+  });
+
+  const callApi = async (
+    path: string,
+    init: { method?: string; headers?: Record<string, string>; body?: string } = {}
+  ) => {
+    const hdrs: Record<string, string> = { host: "api.fairtradedata.org" };
+    for (const [k, v] of Object.entries(init.headers || {})) hdrs[k.toLowerCase()] = v;
+    const res = await srv.handleRequest((init.method || "GET").toUpperCase(), path, hdrs, init.body || "", "127.0.0.1");
+    return { status: res.status, json: () => JSON.parse(res.body) };
+  };
+
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  const ownerJwt = signJwt({ chain: "solana", publicKey: ownerWallet, exp }, jwtSecret);
+  const attackerJwt = signJwt({ chain: "solana", publicKey: attackerWallet, exp }, jwtSecret);
+
+  const validHashA = "0x" + "aa".repeat(32);
+  const validHashB = "0x" + "bb".repeat(32);
+  const cleanPayload = {
+    sourceFormat: "ga4",
+    rows: [
+      {
+        uidHash: validHashA,
+        timestamp: 1735001000,
+        event: "article_read_complete",
+        topic: "ai-infrastructure",
+        path: "/tech/gpu-supply-2026",
+        title: "GPU Supply Outlook 2026",
+        trafficChannel: "search",
+        deviceClass: "desktop",
+        region: "US",
+        activeReadSeconds: 92,
+        maxScrollPct: 96,
+        isReturningReader: true,
+        piiFields: 0,
+      },
+      {
+        uidHash: validHashB,
+        timestamp: 1735002000,
+        event: "page_view",
+        topic: "macro-finance",
+        path: "/finance/usdc-settlement",
+        trafficChannel: "newsletter",
+        deviceClass: "mobile",
+        region: "GB",
+        activeReadSeconds: 45,
+        maxScrollPct: 72,
+        piiFields: 0,
+      },
+    ],
+  };
+
+  // 1. Unauthenticated -> 401
+  const unauthRes = await callApi(`/api/v1/deployments/${depId}/import/historical`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(cleanPayload),
+  });
+  assert.equal(unauthRes.status, 401);
+
+  // 2. Cross-user IDOR -> 403
+  const idorRes = await callApi(`/api/v1/deployments/${depId}/import/historical`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${attackerJwt}` },
+    body: JSON.stringify(cleanPayload),
+  });
+  assert.equal(idorRes.status, 403);
+
+  // 3. Fail-closed PII rejections (400 pii_forbidden)
+  const badPayloads = [
+    { sourceFormat: "csv", rows: [{ topic: "news", email: "alice@example.com" }] },
+    { sourceFormat: "csv", rows: [{ topic: "news", title: "Contact alice@example.com for tip" }] },
+    { sourceFormat: "csv", rows: [{ topic: "news", title: "Visitor 203.0.113.42 read story" }] },
+    { sourceFormat: "csv", rows: [{ topic: "news", path: "/article?user=alice@example.com" }] },
+    { sourceFormat: "csv", rows: [{ topic: "news", uidHash: "raw-ga-client-12345" }] },
+  ];
+  for (const bad of badPayloads) {
+    const res = await callApi(`/api/v1/deployments/${depId}/import/historical`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${ownerJwt}` },
+      body: JSON.stringify(bad),
+    });
+    assert.equal(res.status, 400);
+    assert.equal(res.json().code, "pii_forbidden");
+  }
+  assert.equal((store.state.anonRecords[depId] || []).length, 0, "Failed batches must not partially write");
+
+  // 4. Clean pre-shredded zero-PII batch succeeds (201) and updates Merkle root + analytics + union
+  const okRes = await callApi(`/api/v1/deployments/${depId}/import/historical`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${ownerJwt}` },
+    body: JSON.stringify(cleanPayload),
+  });
+  assert.equal(okRes.status, 201);
+  const okJson = okRes.json();
+  assert.equal(okJson.accepted, true);
+  assert.equal(okJson.importedCount, 2);
+  assert.equal(okJson.skippedDuplicates, 0);
+  assert.equal(okJson.leafCount, 2);
+  assert.equal(okJson.piiFields, 0);
+  assert.deepEqual(okJson.enrolledUnionIds, ["du_hist_news"]);
+  assert.equal((store.piiVault.piiRecords[depId] || []).length, 0, "Zero records should enter PII vault");
+
+  // 5. Re-uploading identical batch deduplicates cleanly
+  const dupRes = await callApi(`/api/v1/deployments/${depId}/import/historical`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${ownerJwt}` },
+    body: JSON.stringify(cleanPayload),
+  });
+  assert.equal(dupRes.status, 201);
+  assert.equal(dupRes.json().importedCount, 0);
+  assert.equal(dupRes.json().skippedDuplicates, 2);
+
+  // 6. Imported rows appear immediately in live analytics and owner context pack
+  const analyticsRes = await callApi(`/api/v1/deployments/${depId}/analytics`, {
+    headers: { Authorization: `Bearer ${ownerJwt}` },
+  });
+  assert.equal(analyticsRes.status, 200);
+  const analytics = analyticsRes.json();
+  assert.equal(analytics.totals.totalEvents, 2);
+  assert.equal(analytics.totals.uniqueSessions, 2);
+  assert.equal(analytics.totals.rawPiiShared, 0);
+  assert.ok(analytics.byTopic.some((t: { topic: string }) => t.topic === "ai-infrastructure"));
+  assert.ok(analytics.byRegion.some((r: { code: string }) => r.code === "US"));
+
+  const ctxRes = await callApi(`/api/v1/deployments/${depId}/context-pack`, {
+    headers: { Authorization: `Bearer ${ownerJwt}` },
+  });
+  assert.equal(ctxRes.status, 200);
+  assert.equal(ctxRes.json().snapshot.metrics.totalEvents, 2);
+});

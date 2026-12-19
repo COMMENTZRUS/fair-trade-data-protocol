@@ -22,6 +22,7 @@ import { ConsentRulesTab } from "./dashboard/ConsentRulesTab";
 import { PayoutSettingsTab } from "./dashboard/PayoutSettingsTab";
 import { AgentEconomyTab } from "./dashboard/AgentEconomyTab";
 import { TalkToYourDataTab } from "./dashboard/TalkToYourDataTab";
+import { HistoricalImportTab } from "./dashboard/HistoricalImportTab";
 import { DataUnionChatHub } from "./DataUnionChatHub";
 
 interface PublisherDashboardProps {
@@ -61,7 +62,7 @@ interface PublisherDashboardProps {
   notify: (text: string, isError?: boolean) => void;
 }
 
-type DashTab = "analytics" | "union-chat" | "agents" | "dns-snippet" | "privacy" | "payouts";
+type DashTab = "analytics" | "union-chat" | "import" | "agents" | "dns-snippet" | "privacy" | "payouts";
 
 const SAMPLE_STREAMS: Array<{ event: string; topic: string; extra: Record<string, unknown> }> = [
   {
@@ -625,6 +626,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                 [
                   { id: "analytics", label: "Live Analytics" },
                   { id: "union-chat", label: "💬 Talk to My Data Union" },
+                  { id: "import", label: "📥 Import Historical Data" },
                   { id: "agents", label: "Agent Economy" },
                   { id: "dns-snippet", label: "DNS & Snippet" },
                   { id: "privacy", label: "Consent & Privacy" },
@@ -745,6 +747,20 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
             siteName={currentDep.name}
             defaultUnionId={primaryUnion.id}
             copyText={props.copyText}
+          />
+        )}
+
+        {activeTab === "import" && (
+          <HistoricalImportTab
+            api={props.api}
+            deploymentId={currentDep.id}
+            siteName={currentDep.name}
+            enrolledUnionNames={
+              analytics?.enrolledUnions?.map((u) => u.name) ||
+              (primaryUnion?.name ? [primaryUnion.name] : [])
+            }
+            onImportComplete={() => void fetchAnalytics()}
+            notify={props.notify}
           />
         )}
 

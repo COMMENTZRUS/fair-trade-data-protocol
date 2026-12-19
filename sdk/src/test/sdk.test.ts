@@ -448,11 +448,43 @@ test("ftdp-snippet.js v1.2.0 auto-extracts news topics, scrubs PII, tracks SPA r
     _sanitizeText: (s: string, max?: number) => string;
     _classifyTrafficChannel: (ref: string, utm: Record<string, string>, host: string) => string;
     _extractArticleContext: (doc: unknown, loc: unknown) => { topic: string; topics: string[]; contentType: string; title?: string };
+    _importPriorFirstPartyCookies: (cookieStr: string, allowed?: string[]) => {
+      piiFields: number;
+      priorUtm: Record<string, string>;
+      priorTopics: string[];
+      safePreferences: Record<string, string>;
+      priorAnalyticsProviders: string[];
+      hadPriorAnalyticsCookie: boolean;
+      inferredTrafficChannel: string;
+      importedFieldCount: number;
+      blockedSensitiveCount: number;
+    };
     init: (cfg: Record<string, unknown>) => unknown;
     trackStoryAction: (action: string, payload?: Record<string, unknown>) => Promise<unknown>;
   };
 
-  assert.equal(FTDP.version, "1.2.0");
+  assert.equal(FTDP.version, "1.3.0");
+
+  // 1b. Zero-PII First-Party Prior-Cookie Importer (v1.3.0)
+  const importedCookies = FTDP._importPriorFirstPartyCookies(
+    "session_id=secret123; auth_jwt=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.abc; user_email=alice@example.com; _ga=GA1.1.999999.888888; _shopify_y=shop-secret-id; utm_source=substack; utm_medium=newsletter; preferred_topic=ai-policy,clean-energy; leak_cookie=bob@corp.io; theme=dark"
+  );
+  assert.equal(importedCookies.piiFields, 0);
+  assert.equal(importedCookies.hadPriorAnalyticsCookie, true);
+  assert.deepEqual(Array.from(importedCookies.priorAnalyticsProviders), ["ga4", "shopify"]);
+  assert.equal(importedCookies.priorUtm.utm_source, "substack");
+  assert.equal(importedCookies.priorUtm.utm_medium, "newsletter");
+  assert.equal(importedCookies.inferredTrafficChannel, "newsletter");
+  assert.deepEqual(Array.from(importedCookies.priorTopics), ["ai-policy", "clean-energy"]);
+  assert.equal(importedCookies.safePreferences.theme, "dark");
+  assert.ok(importedCookies.blockedSensitiveCount >= 4);
+  const serializedImport = JSON.stringify(importedCookies);
+  assert.ok(!serializedImport.includes("secret123"));
+  assert.ok(!serializedImport.includes("eyJhbGci"));
+  assert.ok(!serializedImport.includes("alice@example.com"));
+  assert.ok(!serializedImport.includes("bob@corp.io"));
+  assert.ok(!serializedImport.includes("999999"));
+  assert.ok(!serializedImport.includes("shop-secret-id"));
 
   // 1. PII scrubber strips emails, phones, SSNs, and card numbers from search/labels
   assert.equal(
@@ -478,7 +510,7 @@ test("ftdp-snippet.js v1.2.0 auto-extracts news topics, scrubs PII, tracks SPA r
   });
   await new Promise((r) => setTimeout(r, 15));
 
-  assert.equal(capturedRequests.length, 1);
+  assert.ok(capturedRequests.length >= 2);
   assert.equal((capturedRequests[0].body.meta as Record<string, unknown>).schemaVersion, "1.0.0");
   const pvAnon = capturedRequests[0].body.anon as Record<string, unknown>;
   assert.equal(pvAnon.event, "page_view");
@@ -489,7 +521,11 @@ test("ftdp-snippet.js v1.2.0 auto-extracts news topics, scrubs PII, tracks SPA r
   assert.equal(pvAnon.deviceClass, "desktop");
   assert.equal(pvAnon.trafficChannel, "social");
   assert.equal(pvAnon.language, "en-US");
-  assert.equal(pvAnon.snippetVersion, "1.2.0");
+  assert.equal(pvAnon.snippetVersion, "1.3.0");
+  const priorAnon = capturedRequests[1].body.anon as Record<string, unknown>;
+  assert.equal(priorAnon.event, "prior_cookie_import");
+  assert.equal(priorAnon.piiFields, 0);
+  assert.equal(priorAnon.blockedSensitiveCount, 1);
 
   // 4. Outbound link click emits outbound_click with host + path (and strips query string)
   const outboundTarget = {
@@ -503,7 +539,7 @@ test("ftdp-snippet.js v1.2.0 auto-extracts news topics, scrubs PII, tracks SPA r
   docListeners.click[0]({ target: outboundTarget });
   await new Promise((r) => setTimeout(r, 15));
 
-  const outAnon = capturedRequests[1].body.anon as Record<string, unknown>;
+  const outAnon = capturedRequests[capturedRequests.length - 1].body.anon as Record<string, unknown>;
   assert.equal(outAnon.event, "outbound_click");
   assert.equal(outAnon.destinationHost, "www.reuters.com");
   assert.equal(outAnon.destinationPath, "/world/tech-brief");
@@ -519,12 +555,13 @@ test("ftdp-snippet.js v1.2.0 auto-extracts news topics, scrubs PII, tracks SPA r
   docListeners.submit[0]({ target: searchForm });
   await new Promise((r) => setTimeout(r, 15));
 
-  const searchAnon = capturedRequests[2].body.anon as Record<string, unknown>;
+  const searchAnon = capturedRequests[capturedRequests.length - 1].body.anon as Record<string, unknown>;
   assert.equal(searchAnon.event, "search_query");
   assert.equal(searchAnon.query, "fed rates [redacted-email]");
   assert.equal(searchAnon.topic, "artificial-intelligence");
 
   // 6. Scroll + SPA pushState flushes previous route scroll_depth with topic and emits new SPA page_view
+  const countBeforeSpa = capturedRequests.length;
   mockWindow.scrollY = 960; // 960 / (2000 - 800) = 80%
   winListeners.scroll[0]({});
   currentSection = "Finance";
@@ -532,7 +569,7 @@ test("ftdp-snippet.js v1.2.0 auto-extracts news topics, scrubs PII, tracks SPA r
   mockHistory.pushState({}, "", "/finance/fed-rates-steady");
   await new Promise((r) => setTimeout(r, 15));
 
-  const eventsAfterSpa = capturedRequests.slice(3).map((r) => r.body.anon as Record<string, unknown>);
+  const eventsAfterSpa = capturedRequests.slice(countBeforeSpa).map((r) => r.body.anon as Record<string, unknown>);
   assert.equal(eventsAfterSpa.length, 2);
   assert.equal(eventsAfterSpa[0].event, "scroll_depth");
   assert.equal(eventsAfterSpa[0].path, "/technology/ai-chip-supply-2026");

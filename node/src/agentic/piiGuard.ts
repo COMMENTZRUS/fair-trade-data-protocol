@@ -35,7 +35,12 @@ export type ZeroPiiValidationResult =
   | { ok: true; signal: ZeroPiiSignalInput }
   | { ok: false; code: "pii_forbidden" | "invalid_signal"; error: string; field?: string };
 
-function scanValueForPii(val: unknown, path: string, depth = 0): { field: string; reason: string } | null {
+export function scanForRawPii(
+  val: unknown,
+  path = "",
+  depth = 0,
+  allowedKeys?: ReadonlySet<string>
+): { field: string; reason: string } | null {
   if (depth > 5) {
     return { field: path, reason: "Nesting depth exceeded for zero-PII signal" };
   }
@@ -55,7 +60,7 @@ function scanValueForPii(val: unknown, path: string, depth = 0): { field: string
 
   if (Array.isArray(val)) {
     for (let i = 0; i < val.length; i++) {
-      const hit = scanValueForPii(val[i], `${path}[${i}]`, depth + 1);
+      const hit = scanForRawPii(val[i], `${path}[${i}]`, depth + 1, allowedKeys);
       if (hit) return hit;
     }
     return null;
@@ -64,14 +69,18 @@ function scanValueForPii(val: unknown, path: string, depth = 0): { field: string
   if (typeof val === "object") {
     for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
       const childPath = path ? `${path}.${k}` : k;
-      if (FORBIDDEN_KEY_RE.test(k)) {
+      if (!allowedKeys?.has(k) && FORBIDDEN_KEY_RE.test(k)) {
         return { field: childPath, reason: `Forbidden PII/identity field "${k}"` };
       }
-      const hit = scanValueForPii(v, childPath, depth + 1);
+      const hit = scanForRawPii(v, childPath, depth + 1, allowedKeys);
       if (hit) return hit;
     }
   }
   return null;
+}
+
+function scanValueForPii(val: unknown, path: string, depth = 0): { field: string; reason: string } | null {
+  return scanForRawPii(val, path, depth);
 }
 
 const ALLOWED_TOP_LEVEL_KEYS = new Set([

@@ -48,6 +48,11 @@ import {
   buildDeploymentOwnerContextPack,
   handleDeploymentTalk,
 } from "./agentic/deploymentTalk";
+import {
+  applyHistoricalImportBatch,
+  computeActiveFlagsMask,
+  validateHistoricalImportBatch,
+} from "./agentic/historicalImport";
 import { UnionChatRateLimiter, UnionChatTurn } from "./agentic/unionChat";
 import { X402PaymentVerifier } from "./agentic/x402";
 
@@ -1423,6 +1428,41 @@ export function createFtdpServer(options: FtdpServerOptions) {
           },
           body: [header, ...rows].join("\r\n") + "\r\n",
         };
+      }
+
+      // Historical Zero-PII Batch Import (GA4, Plausible, Shopify, or generic CSV pre-shredded client-side)
+      const historicalImportMatch = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/import\/historical$/);
+      if (historicalImportMatch && method === "POST") {
+        const deploymentId = safeDecodeParam(historicalImportMatch[1]);
+        const dep = store.state.deployments[deploymentId];
+        if (!dep) return reply(404, { error: "Deployment not found" });
+        const authz = canManageDeployment(dep, session, hasValidApiKey, apiKeyConfigured);
+        if (!authz.allowed) return reply(authz.status, { error: authz.error });
+
+        const activeFlagsMask = computeActiveFlagsMask(dep.flags);
+        const validation = validateHistoricalImportBatch(
+          parseBody(),
+          deploymentId,
+          activeFlagsMask,
+          currentNowSec()
+        );
+        if (!validation.ok) {
+          return reply(400, {
+            error: validation.error,
+            code: validation.code,
+            ...(validation.rowIndex !== undefined ? { rowIndex: validation.rowIndex } : {}),
+            ...(validation.field ? { field: validation.field } : {}),
+          });
+        }
+
+        const summary = applyHistoricalImportBatch(
+          store,
+          deploymentId,
+          validation.records,
+          validation.sourceFormat
+        );
+        metrics.ingestedRecords += summary.importedCount;
+        return reply(201, summary);
       }
 
       // Deployment Flags
