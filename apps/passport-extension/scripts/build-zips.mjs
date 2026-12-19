@@ -25,6 +25,7 @@ const chromiumManifest = {
   description: baseManifest.description,
   permissions: baseManifest.permissions,
   host_permissions: baseManifest.host_permissions,
+  content_scripts: baseManifest.content_scripts,
   background: {
     service_worker: "src/background.js",
     type: "module",
@@ -42,6 +43,7 @@ const firefoxManifest = {
   description: baseManifest.description,
   permissions: baseManifest.permissions,
   host_permissions: baseManifest.host_permissions,
+  content_scripts: baseManifest.content_scripts,
   background: {
     scripts: ["src/background.js"],
     type: "module",

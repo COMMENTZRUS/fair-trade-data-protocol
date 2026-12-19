@@ -36,7 +36,7 @@ const ALLOWED_PASSPORT_KEYS = new Set([
 const URL_OR_DOMAIN_RE = /(?:https?:\/\/|www\.|\.(?:com|org|net|io|co|gov|edu|ai|app|xyz)\b|[/?#&=])/i;
 const TOPIC_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+){0,5}$/;
 const NODE_ID_RE = /^node_[a-f0-9]{12,48}$/i;
-const VALID_INTENT_CHANNELS = new Set(["ecommerce", "search", "video", "social", "news", "web"]);
+const VALID_INTENT_CHANNELS = new Set(["ecommerce", "search", "video", "social", "news", "reading", "lead", "web"]);
 const INTENT_STAGE_RE = /^[a-z0-9]+(?:-[a-z0-9]+){0,4}$/;
 const DEFAULT_PASSPORT_UNION_ID = "ftdp-panorama-behavioral-ad-union";
 const SHARE_UNITS_PER_SIGNAL = 100;
@@ -47,7 +47,7 @@ export interface PassportSignalInput {
   payoutWallet: string;
   payoutRail: UsdcPayoutRail;
   topic: string;
-  intentChannel?: "ecommerce" | "search" | "video" | "social" | "news" | "web";
+  intentChannel?: "ecommerce" | "search" | "video" | "social" | "news" | "reading" | "lead" | "web";
   intentStage?: string;
   engagementBucket: string;
   dwellBucket: string;

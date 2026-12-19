@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Living History App",
   "short_name": "Living History",
-  "version": "3.0.2",
+  "version": "3.1.0",
   "description": "Your private, searchable Living History in Chrome, Brave & Firefox: auto-save clean browsing sessions, chat with past sessions using AI, and verify zero-PII Data Unions.",
   "permissions": [
     "storage",
@@ -12,6 +12,18 @@
   "host_permissions": [
     "https://ftdp-node-production.up.railway.app/*",
     "https://fairtradedata.org/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*/*",
+        "http://*/*"
+      ],
+      "js": [
+        "src/contentScript.js"
+      ],
+      "run_at": "document_idle"
+    }
   ],
   "background": {
     "service_worker": "src/background.js",

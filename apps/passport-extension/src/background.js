@@ -6,8 +6,9 @@ import {
   evaluateUrlFirewall,
   EXTENSION_VERSION,
 } from "./firewall.js";
+import { normalizeContentIntentEvent } from "./engagement.js";
 import { sha256HexWebCrypto, verifyWitnessBundle } from "./lightNode.js";
-import { selectSessionsForChat, upsertLocalSessionEntry } from "./sessionStore.js";
+import { attachSessionEngagement, selectSessionsForChat, upsertLocalSessionEntry } from "./sessionStore.js";
 
 const CDN_WITNESS_BUNDLE_URL = "https://fairtradedata.org/api/witness-bundle";
 
@@ -506,9 +507,102 @@ browserApi.windows.onFocusChanged.addListener(async (windowId) => {
   }
 });
 
-browserApi.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     const api = getBrowserApi();
+
+    if (msg?.type === "CHECK_PAGE_ALLOWED") {
+      const tab = sender?.tab;
+      const { settings } = await getState();
+      if (!tab?.url || !settings.enabled || (settings.pausedUntilMs && Date.now() < settings.pausedUntilMs)) {
+        sendResponse({ allowed: false });
+        return;
+      }
+      const firewall = evaluateUrlFirewall(tab.url, {
+        incognito: Boolean(tab.incognito),
+        customBlockedDomains: settings.customBlockedDomains,
+      });
+      sendResponse({ allowed: Boolean(firewall.allowed) });
+      return;
+    }
+
+    if (msg?.type === "PAGE_INTENT_EVENT") {
+      const tab = sender?.tab;
+      const normalized = normalizeContentIntentEvent(msg);
+      if (!tab?.url || !normalized) {
+        sendResponse({ ok: false });
+        return;
+      }
+      const { settings, localSessions, pendingIntentBatch, localCounts } = await getState();
+      if (!settings.enabled || (settings.pausedUntilMs && Date.now() < settings.pausedUntilMs)) {
+        sendResponse({ ok: false });
+        return;
+      }
+      const firewall = evaluateUrlFirewall(tab.url, {
+        incognito: Boolean(tab.incognito),
+        customBlockedDomains: settings.customBlockedDomains,
+      });
+      if (!firewall.allowed) {
+        sendResponse({ ok: false });
+        return;
+      }
+
+      const built = buildZeroPiiPassportSignal({
+        rawUrl: tab.url,
+        rawTitle: tab.title || "",
+        incognito: Boolean(tab.incognito),
+        customBlockedDomains: settings.customBlockedDomains,
+        dwellSeconds: Math.max(MIN_DWELL_SECONDS, normalized.activeReadSeconds || 15),
+        nodeId: settings.nodeId,
+        unionId: settings.unionId,
+      });
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      const host = firewall.cleanHost.replace(/^www\./, "");
+      const pathClean = (firewall.cleanPathname || "/").slice(0, 140);
+      const topic = built.emit ? built.payload.topic : "general-web";
+
+      // Ensure session exists locally and attach the engagement badge (e.g. "📖 75% read", "🛒 Cart intent")
+      let nextSessions = upsertLocalSessionEntry(localSessions, {
+        host,
+        pathClean,
+        titleClean: (tab.title || host).slice(0, 120),
+        topic,
+        intentChannel: normalized.intentChannel,
+        intentStage: normalized.intentStage,
+        dwellSeconds: Math.max(MIN_DWELL_SECONDS, normalized.activeReadSeconds || 15),
+        visitedAt: nowSec,
+      });
+      nextSessions = attachSessionEngagement(nextSessions, {
+        badge: normalized.badge,
+        scrollDepthPct: normalized.scrollDepthPct,
+        visitedAt: nowSec,
+      });
+
+      // Buffer zero-PII coarse engagement milestone into 15-minute edge rollup batch
+      const nextBatch = { ...pendingIntentBatch };
+      if (built.emit) {
+        const key = `${normalized.intentChannel}:${normalized.intentStage}:${topic}`;
+        const prev = nextBatch[key];
+        nextBatch[key] = {
+          topic,
+          intentChannel: normalized.intentChannel,
+          intentStage: normalized.intentStage,
+          count: (prev?.count || 0) + 1,
+        };
+      }
+
+      await api.storage.local.set({
+        localSessions: nextSessions,
+        pendingIntentBatch: nextBatch,
+        localCounts: {
+          ...localCounts,
+          sessionsSaved: nextSessions.length,
+        },
+      });
+      sendResponse({ ok: true, stage: normalized.intentStage });
+      return;
+    }
 
     if (msg?.type === "GET_FULL_STATE") {
       const state = await getState();

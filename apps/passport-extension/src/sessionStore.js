@@ -122,6 +122,42 @@ export function upsertLocalSessionEntry(existingSessions, visit) {
 }
 
 /**
+ * Attaches a zero-keystroke engagement milestone (e.g. "📖 75% read", "🛒 Cart intent",
+ * "🎬 75% watched", "✨ Lead CTA") onto the user's current local Living History session.
+ */
+export function attachSessionEngagement(
+  existingSessions,
+  { badge, scrollDepthPct = 0, visitedAt = Math.floor(Date.now() / 1000) } = {}
+) {
+  if (!badge) return existingSessions;
+  const list = Array.isArray(existingSessions)
+    ? existingSessions.map((s) => ({
+        ...s,
+        entries: [...(s.entries || [])],
+        highlights: Array.isArray(s.highlights) ? [...s.highlights] : [],
+      }))
+    : [];
+  const sessionId = `lh_${Math.floor(visitedAt / 7200)}`;
+  const target = list.find((s) => s.sessionId === sessionId);
+  if (!target) return list;
+
+  // Replace lower reading/video milestone with higher milestone so badges stay tidy
+  const isRead = badge.startsWith("📖");
+  const isVideo = badge.startsWith("🎬");
+  let nextHighlights = target.highlights.filter((h) => {
+    if (isRead && h.startsWith("📖")) return false;
+    if (isVideo && h.startsWith("🎬")) return false;
+    return h !== badge;
+  });
+  nextHighlights.push(badge);
+  target.highlights = nextHighlights.slice(-4);
+  if (scrollDepthPct > (target.maxScrollPct || 0)) {
+    target.maxScrollPct = scrollDepthPct;
+  }
+  return list;
+}
+
+/**
  * Filters local sessions 100% in the user's browser CPU by keyword and friendly time preset.
  */
 export function filterLocalSessions(sessions, { q = "", preset = "all", nowSec = Math.floor(Date.now() / 1000) } = {}) {

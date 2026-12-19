@@ -219,12 +219,20 @@ function renderSessions() {
     const mins = Math.max(1, Math.round((s.totalDwellSeconds || 60) / 60));
     const pageCount = (s.entries || []).length;
 
+    const badgesHtml =
+      Array.isArray(s.highlights) && s.highlights.length > 0
+        ? `<div class="session-badges">${s.highlights
+            .slice(0, 4)
+            .map((h) => `<span class="intent-badge">${escapeHtml(h)}</span>`)
+            .join("")}</div>`
+        : "";
     const top = document.createElement("div");
     top.className = "session-top";
     top.innerHTML = `
       <div>
         <div class="session-title">${channelEmoji(s.primaryChannel)} ${escapeHtml(s.title || "Browsing Session")}</div>
         <div class="session-meta">${escapeHtml(friendlyDate(s.startedAt))} · ${pageCount} page${pageCount === 1 ? "" : "s"} · ${mins}m</div>
+        ${badgesHtml}
       </div>
     `;
     card.appendChild(top);

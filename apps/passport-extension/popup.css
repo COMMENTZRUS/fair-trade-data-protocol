@@ -315,6 +315,23 @@ body.full-view .app {
   margin-top: 2px;
 }
 
+.session-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 5px;
+}
+
+.intent-badge {
+  font-size: 10px;
+  font-weight: 700;
+  color: #b7e6e1;
+  background: rgba(104, 199, 189, 0.12);
+  border: 1px solid rgba(104, 199, 189, 0.28);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
 .session-actions {
   display: flex;
   align-items: center;

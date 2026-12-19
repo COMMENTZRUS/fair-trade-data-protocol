@@ -1966,11 +1966,18 @@ test("Living History App: AES-256-GCM encrypted vault, Sync Key auth, Privacy Sh
   assert.equal(batchRes.json().totalSignalsRolledUp, 5);
   assert.equal(batchRes.json().consumerShareUnits, 0);
 
-  // 10b. Multi-union checkbox routing (v3.0.2) sends 1 compact batch to multiple checked Data Unions
+  // 10b. Multi-union checkbox routing (v3.0.2+) + richer zero-keystroke intent channels (v3.1.0)
   const multiUnionIds = ["ftdp-panorama-behavioral-ad-union", "du_ai_training_verified"];
+  const richerItems = [
+    ...batchItems,
+    { topic: "clean-energy", intentChannel: "reading", intentStage: "read-75", count: 1 },
+    { topic: "running-shoes", intentChannel: "ecommerce", intentStage: "high-intent-cart", count: 1 },
+    { topic: "artificial-intelligence", intentChannel: "video", intentStage: "video-75", count: 1 },
+    { topic: "saas-productivity", intentChannel: "lead", intentStage: "lead-intent", count: 1 },
+  ];
   const multiCommitment = `0x${nodeCrypto
     .createHash("sha256")
-    .update(JSON.stringify({ nodeId: b2bNodeId, unionIds: multiUnionIds, items: batchItems }), "utf8")
+    .update(JSON.stringify({ nodeId: b2bNodeId, unionIds: multiUnionIds, items: richerItems }), "utf8")
     .digest("hex")}`;
   const multiBatchRes = await call(
     "POST",
@@ -1983,13 +1990,14 @@ test("Living History App: AES-256-GCM encrypted vault, Sync Key auth, Privacy Sh
       batchCommitment: multiCommitment,
       consentGranted: true,
       piiFields: 0,
-      extensionVersion: "3.0.2",
-      items: batchItems,
+      extensionVersion: "3.1.0",
+      items: richerItems,
     }
   );
   assert.equal(multiBatchRes.status, 201);
   assert.equal(multiBatchRes.json().commitmentVerified, true);
   assert.deepEqual(multiBatchRes.json().unionIds, multiUnionIds);
+  assert.equal(multiBatchRes.json().acceptedBuckets, 6);
 
   // 11. Ephemeral Local-First Extension Gemini Chat (POST /v1/living-history/local-chat)
   // Requires NO login/Sync Key, scrubs sensitive hosts, persists ZERO sessions on Railway!

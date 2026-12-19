@@ -15,12 +15,20 @@ import {
   verifyWitnessBundle,
 } from "../src/lightNode.js";
 import {
+  attachSessionEngagement,
   filterLocalSessions,
   findLookingBackSession,
   formatSessionMarkdown,
   selectSessionsForChat,
   upsertLocalSessionEntry,
 } from "../src/sessionStore.js";
+import {
+  classifyButtonClickIntent,
+  classifyScrollMilestone,
+  classifyVideoMilestone,
+  isForbiddenInputElement,
+  normalizeContentIntentEvent,
+} from "../src/engagement.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extRoot = path.resolve(__dirname, "..");
@@ -297,4 +305,45 @@ test("Local-first sessionStore auto-groups sessions, searches 6 months ago local
   assert.equal(evo.scopeLabel, "Idea Evolution (Oldest → Newest)");
   assert.equal(evo.selected.length, 2);
   assert.ok(evo.selected[0].startedAt < evo.selected[1].startedAt);
+
+  // Engagement milestones enrich the local session cleanly without duplicating read/video tiers
+  sessions = attachSessionEngagement(sessions, { badge: "📖 50% read", scrollDepthPct: 55, visitedAt: nowSec - 120 });
+  sessions = attachSessionEngagement(sessions, { badge: "📖 75% read", scrollDepthPct: 80, visitedAt: nowSec - 120 });
+  sessions = attachSessionEngagement(sessions, { badge: "🛒 Cart intent", visitedAt: nowSec - 120 });
+  assert.deepEqual(sessions[0].highlights, ["📖 75% read", "🛒 Cart intent"]);
+  assert.equal(sessions[0].maxScrollPct, 80);
+});
+
+test("Safe richer intent observers enforce zero keystrokes, zero form inputs, and store-safe milestones", () => {
+  // 1. Scroll depth + active read milestones ignore quick bounces
+  assert.equal(classifyScrollMilestone(80, 3), null);
+  assert.equal(classifyScrollMilestone(78, 14)?.intentStage, "read-75");
+  assert.equal(classifyScrollMilestone(92, 20)?.intentStage, "read-90");
+
+  // 2. Video watch milestones require >= 15s duration
+  assert.equal(classifyVideoMilestone(5, 10), null);
+  assert.equal(classifyVideoMilestone(76, 100)?.intentStage, "video-75");
+  assert.equal(classifyVideoMilestone(95, 100)?.intentStage, "video-complete");
+
+  // 3. High-intent shopping clicks & anonymous public CTA buttons
+  assert.equal(classifyButtonClickIntent({ tagName: "BUTTON", text: "Add to Cart" })?.intentStage, "high-intent-cart");
+  assert.equal(classifyButtonClickIntent({ tagName: "A", text: "Size Guide" })?.intentStage, "product-evaluation");
+  assert.equal(classifyButtonClickIntent({ tagName: "BUTTON", text: "Request a Demo" })?.intentStage, "lead-intent");
+  assert.equal(classifyButtonClickIntent({ tagName: "BUTTON", text: "Subscribe" })?.intentStage, "lead-intent");
+
+  // 4. FAIL CLOSED on checkout/payment/login buttons AND all typed input elements
+  assert.equal(classifyButtonClickIntent({ tagName: "BUTTON", text: "Place Order & Pay Now" }), null);
+  assert.equal(classifyButtonClickIntent({ tagName: "BUTTON", text: "Sign In" }), null);
+  assert.equal(isForbiddenInputElement({ tagName: "INPUT", inputType: "email" }), true);
+  assert.equal(isForbiddenInputElement({ tagName: "INPUT", inputType: "password" }), true);
+  assert.equal(isForbiddenInputElement({ tagName: "TEXTAREA" }), true);
+  assert.equal(isForbiddenInputElement({ tagName: "DIV", isContentEditable: true }), true);
+  assert.equal(classifyButtonClickIntent({ tagName: "INPUT", inputType: "text", text: "Request Demo" }), null);
+
+  // 5. Static security audit on contentScript.js: zero keyboard/input listeners, zero raw .value reads
+  const contentSrc = fs.readFileSync(path.join(extRoot, "src/contentScript.js"), "utf8");
+  assert.ok(!/addEventListener\(\s*["'](keydown|keyup|keypress|input|change)["']/i.test(contentSrc));
+  assert.ok(!/\.value\b/.test(contentSrc), "contentScript.js must never read .value on form inputs");
+  assert.equal(normalizeContentIntentEvent({ intentStage: "lead-intent" })?.intentChannel, "lead");
+  assert.equal(normalizeContentIntentEvent({ intentStage: "arbitrary-text" }), null);
 });
