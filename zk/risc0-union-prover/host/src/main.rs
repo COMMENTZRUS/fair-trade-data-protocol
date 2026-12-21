@@ -163,6 +163,7 @@ fn run_railway_daemon() {
                                 pii_fields: 0,
                                 weight: u.signal_count.max(1),
                             }],
+                            forced_revocations: Vec::new(),
                         };
 
                         println!("Proving RISC Zero STARK for {} (epoch {})...", u.union_id, epoch_counter);

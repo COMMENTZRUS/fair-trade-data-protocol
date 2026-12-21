@@ -13,7 +13,8 @@ import {
 } from "./risc0Verifier";
 import { FtdpStore } from "../store";
 import { ensureAgenticState } from "./agenticStore";
-import { buildLightNodeWitnessBundle } from "./passport";
+import { buildLightNodeWitnessBundle, buildPublicEpochReceiptPayload } from "./passport";
+import { getConsentRevocationSummary } from "./forceRevoke";
 import { isSolanaAnchorConfigured, publishSolanaEpochAnchor } from "./solanaAnchor";
 
 const Fr = bls12_381.fields.Fr;
@@ -483,10 +484,34 @@ export class RailwayGroth16EpochWorker {
 
   start(intervalMs = 600_000): void {
     this.stop();
-    const maybeAnchorOnSolana = () => {
+    const maybeAnchorOnSolana = (upgradeMissingArweave = false) => {
       if (!isSolanaAnchorConfigured()) return;
       const nowSec = Math.floor(Date.now() / 1000);
       const bundle = buildLightNodeWitnessBundle(this.store, nowSec);
+      const revSummary = getConsentRevocationSummary(this.store);
+      const epochReceiptPayload = buildPublicEpochReceiptPayload(bundle, revSummary);
+      const revocationRootPayload =
+        revSummary.revokedCount > 0
+          ? {
+              schema: "ftdp-consent-revocation-root.v1",
+              version: "1.0.0",
+              piiFields: 0,
+              networkDigest: bundle.networkDigest,
+              consentRevocationRoot: revSummary.consentRevocationRoot,
+              revokedCount: revSummary.revokedCount,
+              revocations: revSummary.revocations.map((r) => ({
+                id: r.id,
+                unionId: r.unionId,
+                userPubkeyHash: r.userPubkeyHash,
+                consentHash: r.consentHash,
+                timestampIso: r.timestampIso,
+                nonce: r.nonce,
+                source: r.source,
+                ingestedAt: r.ingestedAt,
+              })),
+              timestamp: nowSec,
+            }
+          : undefined;
       void publishSolanaEpochAnchor({
         store: this.store,
         networkDigest: bundle.networkDigest,
@@ -494,6 +519,11 @@ export class RailwayGroth16EpochWorker {
         groth16VkDigest: bundle.groth16VkDigest,
         unionCount: bundle.unionCount,
         nowSec,
+        epochReceiptPayload,
+        revocationRootPayload,
+        consentRevocationRoot: revSummary.consentRevocationRoot,
+        revokedCount: revSummary.revokedCount,
+        upgradeMissingArweave,
       })
         .then((res) => {
           if (res.ok && !res.skipped) {
@@ -503,6 +533,7 @@ export class RailwayGroth16EpochWorker {
                 msg: "Solana Mainnet-Beta ZK epoch memo anchored",
                 signerMode: res.anchor.signerMode,
                 txSignature: res.anchor.txSignature,
+                arweaveTxId: res.anchor.arweaveTxId || null,
                 networkDigest: res.anchor.networkDigest,
               })
             );
@@ -531,7 +562,8 @@ export class RailwayGroth16EpochWorker {
           totalTimeMs: summary.totalTimeMs,
         })
       );
-      maybeAnchorOnSolana();
+      // Once on startup, also upgrade an existing Solana-only anchor if Arweave DA is enabled
+      maybeAnchorOnSolana(true);
     } catch (err) {
       console.error(
         JSON.stringify({

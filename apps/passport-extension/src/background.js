@@ -322,13 +322,16 @@ async function runLightNodeWitnessCycle(manual = false) {
   if (!manual && !settings.lightNodeEnabled) return { ok: false, skipped: true };
 
   const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
+  const isCustomNode = nodeBase.toLowerCase() !== DEFAULT_NODE_URL.replace(/\/+$/, "").toLowerCase();
   const originUrl = `${nodeBase}/v1/passport/witness-bundle`;
   const t0 = Date.now();
 
   try {
-    let usedCdn = true;
-    let fetched = await fetchAndVerifyBundle(CDN_WITNESS_BUNDLE_URL);
-    if (!fetched.ok) {
+    let usedCdn = !isCustomNode;
+    let fetched = isCustomNode
+      ? await fetchAndVerifyBundle(originUrl)
+      : await fetchAndVerifyBundle(CDN_WITNESS_BUNDLE_URL);
+    if (!fetched.ok && !isCustomNode) {
       usedCdn = false;
       fetched = await fetchAndVerifyBundle(originUrl);
     }
@@ -365,6 +368,11 @@ async function runLightNodeWitnessCycle(manual = false) {
       solanaSlot: solanaCheck.slot || 0,
       solanaEpochMemoVerified: Boolean(solanaCheck.epochMemoVerified),
       solanaStatus: solanaCheck.status || "offline",
+      solanaExplorerUrl: solanaCheck.solanaExplorerUrl || fetched.verified.solanaExplorerUrl || null,
+      arweaveTxId: fetched.verified.arweaveTxId || null,
+      arweaveUrl: solanaCheck.arweaveUrl || fetched.verified.arweaveUrl || null,
+      consentRevocationRoot: fetched.verified.consentRevocationRoot || null,
+      revokedCount: fetched.verified.revokedCount || 0,
     };
 
     // Only cache verified Data Union list & proof telemetry AFTER cryptographic verification succeeds
@@ -886,8 +894,30 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const nextSelectedUnionIds = Array.isArray(msg.selectedUnionIds)
             ? normalizeUnionIdList(msg.selectedUnionIds)
             : settings.selectedUnionIds;
+          let nextNodeUrl = settings.nodeUrl || DEFAULT_NODE_URL;
+          if (typeof msg.nodeUrl === "string") {
+            const candidate = msg.nodeUrl.trim().replace(/\/+$/, "");
+            if (!candidate) {
+              nextNodeUrl = DEFAULT_NODE_URL;
+            } else {
+              let parsedUrl;
+              try {
+                parsedUrl = new URL(candidate);
+              } catch {
+                return { ok: false, error: "Invalid node URL format." };
+              }
+              const isLocalHttp =
+                parsedUrl.protocol === "http:" &&
+                (parsedUrl.hostname === "localhost" || parsedUrl.hostname === "127.0.0.1");
+              if (parsedUrl.protocol !== "https:" && !isLocalHttp) {
+                return { ok: false, error: "Custom ftdp-node URL must use https:// (or localhost)." };
+              }
+              nextNodeUrl = parsedUrl.origin;
+            }
+          }
           const next = {
             ...settings,
+            nodeUrl: nextNodeUrl,
             livingHistorySyncKey: syncKey,
             selectedUnionIds: nextSelectedUnionIds,
             unionId:
@@ -981,6 +1011,49 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: true, data: json });
         } catch (err) {
           sendResponse({ ok: false, error: err instanceof Error ? err.message : "Could not reach AI assistant" });
+        }
+        return;
+      }
+
+      if (msg?.type === "PREPARE_FORCE_REVOKE") {
+        const { settings } = await getState();
+        const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
+        const pubkey = String(msg.userSolanaPubkey || "").trim();
+        const unionId = String(msg.unionId || "*").trim() || "*";
+        // Immediately opt out locally so the user stops contributing right away
+        await withStorageLock(async () => {
+          const latest = await getStateUnlocked();
+          await api.storage.local.set({
+            settings: { ...latest.settings, selectedUnionIds: [] },
+            pendingIntentBatch: {},
+          });
+        });
+        await appendAuditEntry({
+          kind: "blocked",
+          summary: "Local Data Union sharing paused via Force-Revoke Escape Hatch",
+        });
+        if (!pubkey) {
+          sendResponse({
+            ok: true,
+            localOptOutOnly: true,
+            message: "All Data Unions unchecked locally. Enter a Solana address to generate an L1 SPL Memo revocation payload.",
+          });
+          return;
+        }
+        try {
+          const res = await fetch(`${nodeBase}/v1/consent/force-revoke/prepare`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ unionId, userSolanaPubkey: pubkey }),
+          });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            sendResponse({ ok: false, error: json.error || `HTTP ${res.status}` });
+            return;
+          }
+          sendResponse({ ok: true, localOptOutOnly: false, data: json });
+        } catch (err) {
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : "Failed to prepare revoke memo" });
         }
         return;
       }

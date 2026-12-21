@@ -1,10 +1,12 @@
 import crypto from "crypto";
 import { FtdpStore } from "../store";
 import { ensureAgenticState, getMainnetProgramsMetadata } from "./agenticStore";
+import { ArweaveAns104Signer, uploadPublicArtifactToArweave } from "./arweaveAnchor";
 import { Groth16VerifyingKey } from "./risc0Verifier";
 
 export const SOLANA_MEMO_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
 export const SOLANA_EPOCH_MEMO_PREFIX = "ftdp:zk-epoch:v1|";
+export const SOLANA_MEMO_MAX_BYTES = 566;
 export const DEFAULT_SOLANA_MAINNET_RPC = "https://api.mainnet-beta.solana.com";
 export const PRIVY_API_BASE_URL = "https://api.privy.io/v1";
 
@@ -29,6 +31,12 @@ export interface SolanaEpochAnchorRecord {
   groth16VkDigest: string;
   unionCount: number;
   piiFields: 0;
+  arweaveTxId?: string;
+  arweaveUrl?: string;
+  revocationArweaveTxId?: string;
+  revocationArweaveUrl?: string;
+  consentRevocationRoot?: string;
+  revokedCount?: number;
   slot?: number;
   anchoredAt: number;
   explorerUrl: string;
@@ -43,6 +51,7 @@ export interface SolanaAnchorDescriptor {
   memoProgramId: string;
   memoPrefix: string;
   autoAnchorConfigured: boolean;
+  arweaveDaEnabled: boolean;
   anchorMode: SolanaAnchorSignerMode;
   latestEpochAnchor: SolanaEpochAnchorRecord | null;
 }
@@ -175,11 +184,20 @@ export function formatSolanaEpochMemo(params: {
   pinnedImageId: string;
   groth16VkDigest: string;
   unionCount: number;
+  arweaveTxId?: string;
 }): string {
   const netShort = params.networkDigest.toLowerCase();
   const imgShort = params.pinnedImageId.toLowerCase().slice(0, 18); // 0x + 16 hex
   const vkShort = params.groth16VkDigest.toLowerCase().slice(0, 18);
-  return `${SOLANA_EPOCH_MEMO_PREFIX}${netShort}|img=${imgShort}|vk=${vkShort}|u=${params.unionCount}|pii=0`;
+  const arPart =
+    params.arweaveTxId && /^[A-Za-z0-9_-]{32,64}$/.test(params.arweaveTxId.trim())
+      ? `|ar=${params.arweaveTxId.trim()}`
+      : "";
+  const memo = `${SOLANA_EPOCH_MEMO_PREFIX}${netShort}|img=${imgShort}|vk=${vkShort}|u=${params.unionCount}|pii=0${arPart}`;
+  if (Buffer.byteLength(memo, "utf8") > SOLANA_MEMO_MAX_BYTES) {
+    throw new Error(`Solana epoch Memo exceeds ${SOLANA_MEMO_MAX_BYTES} bytes`);
+  }
+  return memo;
 }
 
 export function buildSolanaAnchorDescriptor(store: FtdpStore): SolanaAnchorDescriptor {
@@ -196,6 +214,7 @@ export function buildSolanaAnchorDescriptor(store: FtdpStore): SolanaAnchorDescr
     memoProgramId: SOLANA_MEMO_PROGRAM_ID,
     memoPrefix: SOLANA_EPOCH_MEMO_PREFIX,
     autoAnchorConfigured: anchorMode !== "unconfigured",
+    arweaveDaEnabled: isArweaveDaEnabled(process.env),
     anchorMode,
     latestEpochAnchor: ag.solanaEpochAnchor || null,
   };
@@ -257,10 +276,20 @@ export function buildUnsignedSolanaMemoTx(params: {
   };
 }
 
+export function isArweaveDaEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  if ((env.FTDP_ARWEAVE_DA_ENABLED || "").trim().toLowerCase() === "false") return false;
+  if ((env.FTDP_ARWEAVE_SOLANA_KEYPAIR || "").trim()) return true;
+  if (isPrivyAnchorConfigured(env)) return true;
+  return (
+    (env.FTDP_ARWEAVE_DA_ENABLED || "").trim().toLowerCase() === "true" &&
+    Boolean((env.FTDP_SOLANA_ANCHOR_SECRET_KEY || "").trim())
+  );
+}
+
 /**
  * Parses a Solana Ed25519 keypair from JSON array (`[1,2,...,64]`), Base58, or 64-byte hex.
  */
-function parseAnchorKeypair(rawSecret: string): { privateKey: crypto.KeyObject; pubkeyBytes: Buffer } {
+export function parseAnchorKeypair(rawSecret: string): { privateKey: crypto.KeyObject; pubkeyBytes: Buffer } {
   const trimmed = rawSecret.trim();
   let rawBytes: Buffer;
   if (trimmed.startsWith("[")) {
@@ -371,6 +400,11 @@ export async function publishSolanaEpochAnchor(params: {
   groth16VkDigest: string;
   unionCount: number;
   nowSec: number;
+  epochReceiptPayload?: Record<string, unknown>;
+  revocationRootPayload?: Record<string, unknown>;
+  consentRevocationRoot?: string;
+  revokedCount?: number;
+  upgradeMissingArweave?: boolean;
   fetchImpl?: typeof fetch;
 }): Promise<
   | { ok: true; skipped?: boolean; anchor: SolanaEpochAnchorRecord }
@@ -387,22 +421,137 @@ export async function publishSolanaEpochAnchor(params: {
   }
 
   const ag = ensureAgenticState(params.store);
-  if (
-    ag.solanaEpochAnchor &&
-    ag.solanaEpochAnchor.networkDigest.toLowerCase() === params.networkDigest.toLowerCase()
-  ) {
-    return { ok: true, skipped: true, anchor: ag.solanaEpochAnchor };
+  const existingAnchor = ag.solanaEpochAnchor;
+  const sameDigest =
+    Boolean(existingAnchor) &&
+    existingAnchor!.networkDigest.toLowerCase() === params.networkDigest.toLowerCase();
+  const shouldUpgradeArweave =
+    Boolean(params.upgradeMissingArweave) && isArweaveDaEnabled(process.env) && !existingAnchor?.arweaveTxId;
+
+  if (sameDigest && !shouldUpgradeArweave) {
+    return { ok: true, skipped: true, anchor: existingAnchor! };
   }
 
   const rpcUrl = (process.env.FTDP_SOLANA_RPC_URL || DEFAULT_SOLANA_MAINNET_RPC).trim();
   const cluster = (process.env.FTDP_SOLANA_CLUSTER || "mainnet-beta").trim();
   const doFetch = params.fetchImpl || fetch;
 
+  // Step 1: Optionally upload public zero-PII epoch receipt (& revocation root) to permanent Arweave DA via ArDrive Turbo
+  let arweaveTxId: string | undefined;
+  let arweaveUrl: string | undefined;
+  let revocationArweaveTxId: string | undefined;
+  let revocationArweaveUrl: string | undefined;
+
+  if (isArweaveDaEnabled(process.env)) {
+    try {
+      let arSigner: ArweaveAns104Signer | null = null;
+      const explicitArKey = (process.env.FTDP_ARWEAVE_SOLANA_KEYPAIR || "").trim();
+      if (explicitArKey) {
+        const kp = parseAnchorKeypair(explicitArKey);
+        arSigner = { mode: "local-keypair", ownerPubkeyBytes: kp.pubkeyBytes, privateKey: kp.privateKey };
+      } else if (isPrivyAnchorConfigured(process.env)) {
+        const appId = (process.env.PRIVY_APP_ID || "").trim();
+        const appSecret = (process.env.PRIVY_APP_SECRET || "").trim();
+        const walletId = (process.env.FTDP_PRIVY_ANCHOR_WALLET_ID || "").trim();
+        const addr = await resolvePrivyAnchorWalletAddress({ appId, appSecret, walletId, doFetch });
+        arSigner = {
+          mode: "privy-server-wallet",
+          ownerPubkeyBytes: base58Decode(addr),
+          signMessage: async (messageBytes: Buffer) => {
+            const signRes = await doFetch(
+              `${PRIVY_API_BASE_URL}/wallets/${encodeURIComponent(walletId)}/rpc`,
+              {
+                method: "POST",
+                headers: buildPrivyHeaders(appId, appSecret),
+                body: JSON.stringify({
+                  method: "signMessage",
+                  params: {
+                    message: messageBytes.toString("base64"),
+                    encoding: "base64",
+                  },
+                }),
+              }
+            );
+            const signJson = (await signRes.json().catch(() => null)) as {
+              data?: { signature?: string };
+              error?: string;
+              message?: string;
+            } | null;
+            if (!signRes.ok || !signJson?.data?.signature) {
+              throw new Error(
+                `Privy signMessage failed (${signRes.status}): ${signJson?.error || signJson?.message || "missing signature"}`
+              );
+            }
+            return Buffer.from(signJson.data.signature, "base64");
+          },
+        };
+      } else if ((process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY || "").trim()) {
+        const kp = parseAnchorKeypair((process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY || "").trim());
+        arSigner = { mode: "local-keypair", ownerPubkeyBytes: kp.pubkeyBytes, privateKey: kp.privateKey };
+      }
+
+      if (arSigner) {
+        const epochPayload: Record<string, unknown> = params.epochReceiptPayload || {
+          schema: "ftdp-union-epoch-receipt.v1",
+          networkDigest: params.networkDigest,
+          pinnedImageId: params.pinnedImageId,
+          groth16VkDigest: params.groth16VkDigest,
+          unionCount: params.unionCount,
+          consentRevocationRoot: params.consentRevocationRoot,
+          revokedCount: params.revokedCount ?? 0,
+          piiFields: 0,
+          timestamp: params.nowSec,
+        };
+        const uploadedEpoch = await uploadPublicArtifactToArweave({
+          schema: "ftdp-union-epoch-receipt.v1",
+          payload: epochPayload,
+          networkDigest: params.networkDigest,
+          signer: arSigner,
+          nowSec: params.nowSec,
+          fetchImpl: doFetch,
+        });
+        if (uploadedEpoch) {
+          arweaveTxId = uploadedEpoch.txId;
+          arweaveUrl = uploadedEpoch.arweaveUrl;
+        }
+
+        if (params.revocationRootPayload && (params.revokedCount || 0) > 0) {
+          const uploadedRev = await uploadPublicArtifactToArweave({
+            schema: "ftdp-consent-revocation-root.v1",
+            payload: params.revocationRootPayload,
+            networkDigest: params.networkDigest,
+            signer: arSigner,
+            nowSec: params.nowSec,
+            fetchImpl: doFetch,
+          });
+          if (uploadedRev) {
+            revocationArweaveTxId = uploadedRev.txId;
+            revocationArweaveUrl = uploadedRev.arweaveUrl;
+          }
+        }
+      }
+    } catch (err) {
+      console.warn(
+        JSON.stringify({
+          level: "warn",
+          msg: "Arweave DA pre-upload skipped (continuing with Solana anchor)",
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  }
+
+  // Never spend SOL re-anchoring an unchanged digest if Arweave upgrade didn't yield a txId
+  if (sameDigest && shouldUpgradeArweave && !arweaveTxId) {
+    return { ok: true, skipped: true, anchor: existingAnchor! };
+  }
+
   const memo = formatSolanaEpochMemo({
     networkDigest: params.networkDigest,
     pinnedImageId: params.pinnedImageId,
     groth16VkDigest: params.groth16VkDigest,
     unionCount: params.unionCount,
+    arweaveTxId,
   });
 
   try {
@@ -531,6 +680,10 @@ export async function publishSolanaEpochAnchor(params: {
       groth16VkDigest: params.groth16VkDigest,
       unionCount: params.unionCount,
       piiFields: 0,
+      ...(arweaveTxId ? { arweaveTxId, arweaveUrl } : {}),
+      ...(revocationArweaveTxId ? { revocationArweaveTxId, revocationArweaveUrl } : {}),
+      ...(params.consentRevocationRoot ? { consentRevocationRoot: params.consentRevocationRoot } : {}),
+      ...(params.revokedCount !== undefined ? { revokedCount: params.revokedCount } : {}),
       slot: bhJson?.result?.context?.slot,
       anchoredAt: params.nowSec,
       explorerUrl: `https://solscan.io/tx/${txSignature}${explorerSuffix}`,

@@ -12,8 +12,27 @@ services:
     environment:
       PORT: "9181"
       DEFRA_KEYRING_SECRET: "${DEFRA_KEYRING_SECRET:-dev-keyring-secret-change-me}"
+      FTDP_DEFRADB_PEERS: "${FTDP_DEFRADB_PEERS:-}"
     volumes:
       - defra_data:/data/defradb
+
+  # Federated read/verify DefraDB replica (syncs ONLY zero-PII collections peer-to-peer; NEVER replicates FtdpPiiVault)
+  defradb-replica:
+    build:
+      context: .
+      dockerfile: node/defradb/Dockerfile
+    container_name: ftdp-defradb-replica
+    restart: unless-stopped
+    profiles: ["federated-replica"]
+    ports:
+      - "9281:9181"
+      - "9271:9171"
+    environment:
+      PORT: "9181"
+      DEFRA_KEYRING_SECRET: "${DEFRA_KEYRING_SECRET:-replica-keyring-secret-change-me}"
+      FTDP_DEFRADB_PEERS: "${FTDP_DEFRADB_PEERS:-}"
+    volumes:
+      - defra_replica_data:/data/defradb
 
   ftdp-node:
     build:
@@ -38,8 +57,38 @@ services:
       FTDP_CLIENT_CONFIG_ADDRESS: "${FTDP_CLIENT_CONFIG_ADDRESS:-}"
       FTDP_ACCESS_PERMISSIONS_ADDRESS: "${FTDP_ACCESS_PERMISSIONS_ADDRESS:-}"
       FTDP_OPERATOR_PRIVATE_KEY: "${FTDP_OPERATOR_PRIVATE_KEY:-}"
+      FTDP_ARWEAVE_DA_ENABLED: "${FTDP_ARWEAVE_DA_ENABLED:-}"
+      FTDP_ARWEAVE_SOLANA_KEYPAIR: "${FTDP_ARWEAVE_SOLANA_KEYPAIR:-}"
+      FTDP_SOLANA_REVOKE_INBOX_ADDRESS: "${FTDP_SOLANA_REVOKE_INBOX_ADDRESS:-}"
     volumes:
       - ftdp_data:/data
+
+  # Federated independent publisher/steward verify node (reads zero-PII Data Union state from defradb-replica)
+  ftdp-replica-node:
+    build:
+      context: .
+      dockerfile: node/Dockerfile
+    container_name: ftdp-replica-node
+    restart: unless-stopped
+    profiles: ["federated-replica"]
+    depends_on:
+      - defradb-replica
+    ports:
+      - "4100:4000"
+    environment:
+      PORT: "4000"
+      HOST: "0.0.0.0"
+      FTDP_FEDERATED_MODE: "replica"
+      FTDP_STORAGE_DRIVER: "defradb"
+      DEFRADB_URL: "http://defradb-replica:9181"
+      FTDP_DATA_DIR: "/data"
+      FTDP_SEED_DEMO: "false"
+      FTDP_PII_MASTER_KEY: "${FTDP_PII_MASTER_KEY:-replica-change-me}"
+      FTDP_JWT_SECRET: "${FTDP_JWT_SECRET:-replica-jwt-change-me}"
+      FTDP_CORS_ORIGIN: "${FTDP_CORS_ORIGIN:-*}"
+      FTDP_SOLANA_REVOKE_INBOX_ADDRESS: "${FTDP_SOLANA_REVOKE_INBOX_ADDRESS:-}"
+    volumes:
+      - ftdp_replica_data:/data
 
   ftdp-portal:
     build:
@@ -55,4 +104,6 @@ services:
 
 volumes:
   defra_data:
+  defra_replica_data:
   ftdp_data:
+  ftdp_replica_data:

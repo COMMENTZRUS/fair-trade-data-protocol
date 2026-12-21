@@ -308,6 +308,10 @@ export function buildOpenApiJson(apiBaseUrl: string) {
         },
       },
       "/v1/zk/receipts": {
+        get: {
+          summary: "List all zero-PII Data Union ZK receipts with Arweave DA & Solana Memo anchor links",
+          responses: { "200": { description: "Public ZK receipts & DA anchors" } },
+        },
         post: {
           summary: "Submit verified RISC Zero STARK + Groth16 receipt (pinned server VK + HMAC starkAttestation)",
           security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
@@ -316,6 +320,24 @@ export function buildOpenApiJson(apiBaseUrl: string) {
             "400": { description: "untrusted_verifying_key or unverified_stark_flag" },
             "401": { description: "Unauthorized" },
           },
+        },
+      },
+      "/v1/consent/force-revoke/prepare": {
+        post: {
+          summary: "Prepare a <=566B Solana SPL Memo v2 consent force-revoke payload for user Ed25519 signing",
+          responses: { "200": { description: "Unsigned memo template & signingMessage" } },
+        },
+      },
+      "/v1/consent/force-revoke/ingest": {
+        post: {
+          summary: "Ingest an Ed25519-signed consent force-revoke memo payload or finalized Solana L1 txSignature",
+          responses: { "201": { description: "Revocation recorded & Merkle root updated" }, "401": { description: "Invalid Ed25519 signature" }, "409": { description: "Nonce replayed" } },
+        },
+      },
+      "/v1/consent/revocations": {
+        get: {
+          summary: "Public zero-PII consent revocation Merkle root and hashed revocation log",
+          responses: { "200": { description: "Consent revocation summary" } },
         },
       },
       "/v1/passport/witness-bundle": {

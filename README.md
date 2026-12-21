@@ -66,4 +66,9 @@ export FTDP_PRIVY_ANCHOR_WALLET_ID="<privy-solana-server-wallet-id>"
 docker compose up --build
 # FTDP Node API:  http://localhost:4000/health
 # FTDP Portal UI: http://localhost:3000
+
+# Federated Zero-PII DefraDB Replica (syncs FtdpAnonRecord/ConsentState P2P; NEVER replicates FtdpPiiVault)
+FTDP_DEFRADB_PEERS="/dns4/primary-defradb/tcp/9171/p2p/<PEER_ID>" \
+  docker compose --profile federated-replica up -d
+# Replica Node API: http://localhost:4100/health
 ```

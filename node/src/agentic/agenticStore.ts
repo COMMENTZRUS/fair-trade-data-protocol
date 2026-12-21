@@ -259,6 +259,7 @@ export interface AgenticState {
   lightNodeNetwork?: LightNodeNetworkState;
   zkReceipts?: Record<string, StoredRisc0Receipt>;
   solanaEpochAnchor?: import("./solanaAnchor").SolanaEpochAnchorRecord;
+  forcedRevocations?: import("./forceRevoke").StoredForceRevocation[];
   /** ownerKey => AES-256-GCM encrypted Living History session envelopes */
   livingHistorySessions?: Record<string, StoredLivingHistorySessionEnvelope[]>;
   /** keyHash => owner-scoped revocable extension sync keys */

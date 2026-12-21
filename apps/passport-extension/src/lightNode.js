@@ -248,6 +248,7 @@ export async function verifyWitnessBundle(bundle, options = {}) {
     };
   }
 
+  const latestAnchor = bundle.solanaAnchor?.latestEpochAnchor || null;
   return {
     valid: true,
     verifiedNetworkDigest: computedDigest,
@@ -259,6 +260,11 @@ export async function verifyWitnessBundle(bundle, options = {}) {
     zeroPiiVerified: true,
     schemaIntegrityVerified: true,
     risc0ClaimsVerified: true,
+    arweaveTxId: bundle.arweaveTxId || latestAnchor?.arweaveTxId || null,
+    arweaveUrl: bundle.arweaveUrl || latestAnchor?.arweaveUrl || null,
+    solanaExplorerUrl: latestAnchor?.explorerUrl || null,
+    consentRevocationRoot: bundle.consentRevocationRoot || latestAnchor?.consentRevocationRoot || null,
+    revokedCount: typeof bundle.revokedCount === "number" ? bundle.revokedCount : 0,
   };
 }
 
@@ -451,10 +457,15 @@ export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
 
   // If the server published an on-chain Solana Memo epoch anchor tx, verify it cryptographically on-chain
   let epochMemoVerified = false;
+  let arweaveMemoVerified = false;
   if (latestEpochAnchor?.txSignature) {
     const memoChecks = healthy.map((r) => r.memoAnchorCheck).filter(Boolean);
     const expectedDigestLower = String(bundle.networkDigest || "").toLowerCase();
     const expectedImgShort = PINNED_RISC0_IMAGE_ID.toLowerCase().slice(0, 18);
+    const expectedArweaveId =
+      typeof latestEpochAnchor.arweaveTxId === "string" && latestEpochAnchor.arweaveTxId.trim()
+        ? latestEpochAnchor.arweaveTxId.trim()
+        : "";
     for (const mc of memoChecks) {
       if (!mc.found || !mc.succeeded) {
         return {
@@ -480,6 +491,19 @@ export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
           reason: "Solana on-chain Memo payload does not match verified networkDigest & pinned imageId",
         };
       }
+      if (expectedArweaveId) {
+        const hasArMatch = mc.memos.some((m) => m.includes(`|ar=${expectedArweaveId}`));
+        if (!hasArMatch) {
+          return {
+            valid: false,
+            hardFailure: true,
+            verified: false,
+            rpcsReached: healthy.length,
+            reason: "Solana on-chain Memo payload does not match advertised Arweave txId",
+          };
+        }
+        arweaveMemoVerified = true;
+      }
       epochMemoVerified = true;
     }
   }
@@ -493,6 +517,9 @@ export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
     slot: Math.max(...healthy.map((r) => r.slot || 0)),
     splitterInitialized: healthy.some((r) => r.splitterInitialized),
     epochMemoVerified,
+    arweaveMemoVerified,
+    solanaExplorerUrl: latestEpochAnchor?.explorerUrl || null,
+    arweaveUrl: latestEpochAnchor?.arweaveUrl || bundle.arweaveUrl || null,
     status: healthy.length >= 2 ? "multi-rpc-consensus" : "single-rpc-verified",
   };
 }

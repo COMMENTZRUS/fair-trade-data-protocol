@@ -1,6 +1,6 @@
-# Living History App (`v3.2.0`) — Trustless Solana + RISC Zero ZK Light Node (MIT)
+# Living History App (`v3.3.0`) — Trustless Solana + Arweave ZK-Validium Light Node (MIT)
 
-Your private, searchable **Living History** inside Chrome, Brave, and Firefox — with built-in AI memory chat, zero-keystroke Privacy Shield, and a **true cryptographic Browser ZK Light Verification Node** (in-browser BLS12-381 Groth16 pairing verifier + pinned verifying key & RISC Zero `imageId` + Solana Mainnet-Beta multi-RPC cross-check).
+Your private, searchable **Living History** inside Chrome, Brave, and Firefox — with built-in AI memory chat, zero-keystroke Privacy Shield, and a **true cryptographic Browser ZK-Validium Light Verification Node** (in-browser BLS12-381 Groth16 pairing verifier + pinned verifying key & RISC Zero `imageId` + Solana Mainnet-Beta multi-RPC cross-check + permanent Arweave DA proof links + federated custom node URL + 1-click Escape Hatch).
 
 ## Core Guarantees
 - **True In-Browser Groth16 Pairing Verification:** `src/bls12381Groth16.js` (unminified pure-JS `@noble/curves/bls12-381`, MIT, zero WASM, zero `eval`) mathematically verifies every Data Union's 196-byte BLS12-381 Groth16 SNARK (`piiFields == 0`) right on your device CPU against the hardcoded `PINNED_GROTH16_VK` and `PINNED_RISC0_IMAGE_ID` in `src/pinnedTrustAnchor.js`. Even a compromised API server cannot forge a passing proof.

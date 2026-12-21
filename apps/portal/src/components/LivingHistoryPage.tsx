@@ -380,7 +380,7 @@ export function LivingHistoryPage({
             <div style={{ minWidth: 0 }}>
               <div className="v2-eyebrow dark" style={{ marginBottom: 14 }}>
                 <span className="v2-live-dot" />
-                JOIN THE LIGHT NODE PROGRAM · LIVING HISTORY APP v3.2.0 · TRUSTLESS SOLANA + RISC ZERO ZK VERIFIER
+                JOIN THE LIGHT NODE PROGRAM · LIVING HISTORY APP v3.3.0 · TRUSTLESS SOLANA + ARWEAVE ZK-VALIDIUM
               </div>
               <h1
                 style={{
@@ -589,12 +589,12 @@ export function LivingHistoryPage({
         </div>
       </section>
 
-      {/* ==================== 1C. SEE INSIDE THE EXTENSION (v3.2.0 SCREENSHOTS) ==================== */}
+      {/* ==================== 1C. SEE INSIDE THE EXTENSION (v3.3.0 SCREENSHOTS) ==================== */}
       <section style={{ padding: "48px 0 42px", background: "#061b29", color: "#ffffff" }}>
         <div className="v2-container">
           <div style={{ textAlign: "center", maxWidth: 740, margin: "0 auto 34px" }}>
             <div className="v2-eyebrow dark" style={{ marginBottom: 10 }}>
-              LIVING HISTORY APP v3.2.0 · REAL EXTENSION SCREENSHOTS
+              LIVING HISTORY APP v3.3.0 · REAL EXTENSION SCREENSHOTS
             </div>
             <h2
               style={{

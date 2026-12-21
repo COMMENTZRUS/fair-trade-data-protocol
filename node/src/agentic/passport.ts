@@ -11,6 +11,7 @@ import {
   computeVerifyingKeyDigest,
   SolanaAnchorDescriptor,
 } from "./solanaAnchor";
+import { getConsentRevocationSummary } from "./forceRevoke";
 import {
   computeRisc0ReceiptClaim,
   Groth16Proof,
@@ -130,6 +131,10 @@ export interface LightNodeWitnessBundle {
   pinnedImageId: string;
   groth16VkDigest: string;
   solanaAnchor: SolanaAnchorDescriptor;
+  consentRevocationRoot: string;
+  revokedCount: number;
+  arweaveTxId: string | null;
+  arweaveUrl: string | null;
   timestamp: number;
   unionCount: number;
   unions: WitnessUnionSnapshot[];
@@ -682,6 +687,7 @@ export function buildLightNodeWitnessBundle(store: FtdpStore, nowSec: number): L
   const kp = getFtdpGroth16Keypair();
   const groth16VkDigest = computeVerifyingKeyDigest(kp.vk);
   const solanaAnchor = buildSolanaAnchorDescriptor(store);
+  const revSummary = getConsentRevocationSummary(store);
   return {
     bundleVersion: "FTDP_LIGHT_WITNESS_V1",
     zkEngine: "RISC Zero zkVM + Railway BLS12-381 Groth16 (Hybrid)",
@@ -690,12 +696,58 @@ export function buildLightNodeWitnessBundle(store: FtdpStore, nowSec: number): L
     pinnedImageId,
     groth16VkDigest,
     solanaAnchor,
+    consentRevocationRoot: revSummary.consentRevocationRoot,
+    revokedCount: revSummary.revokedCount,
+    arweaveTxId: solanaAnchor.latestEpochAnchor?.arweaveTxId || null,
+    arweaveUrl: solanaAnchor.latestEpochAnchor?.arweaveUrl || null,
     timestamp: nowSec,
     unionCount: unions.length,
     unions,
     networkDigest,
     bonusSharesPerAttestation: LIGHT_NODE_BONUS_SHARES,
     witnessIntervalMinutes: 10,
+  };
+}
+
+/**
+ * Builds the strictly public, zero-PII epoch receipt artifact (`ftdp-union-epoch-receipt.v1`)
+ * uploaded to permanent Arweave DA via ArDrive Turbo (<100 KB free subsidized tier).
+ * NEVER includes raw user events, URLs, emails, IPs, or personal identifiers.
+ */
+export function buildPublicEpochReceiptPayload(
+  bundle: LightNodeWitnessBundle,
+  revSummary: { consentRevocationRoot: string; revokedCount: number }
+): Record<string, unknown> {
+  return {
+    schema: "ftdp-union-epoch-receipt.v1",
+    version: "1.0.0",
+    proverMode: bundle.proverMode,
+    zkEngine: bundle.zkEngine,
+    boundlessRequired: false,
+    networkDigest: bundle.networkDigest,
+    pinnedImageId: bundle.pinnedImageId,
+    groth16VkDigest: bundle.groth16VkDigest,
+    consentRevocationRoot: revSummary.consentRevocationRoot,
+    revokedCount: revSummary.revokedCount,
+    unionCount: bundle.unionCount,
+    piiFields: 0,
+    zeroPiiGuaranteed: true,
+    timestamp: bundle.timestamp,
+    unions: bundle.unions.map((u) => ({
+      unionId: u.unionId,
+      name: u.name,
+      consentRoot: u.consentRoot,
+      schemaHash: u.schemaHash,
+      signalCount: u.signalCount,
+      piiFields: 0,
+      claimDigest: u.zkClaim.claimDigest,
+      journalDigest: u.zkClaim.journalDigest,
+      outputDigest: u.zkClaim.outputDigest,
+      imageId: u.zkClaim.imageId,
+      proofMode: u.zkClaim.proofMode,
+      groth16Verified: u.zkClaim.groth16Verified,
+      starkVerified: u.zkClaim.starkVerified,
+    })),
   };
 }
 

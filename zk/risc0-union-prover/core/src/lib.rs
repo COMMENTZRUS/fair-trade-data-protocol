@@ -1,7 +1,7 @@
 #![no_std]
 extern crate alloc;
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -29,6 +29,9 @@ pub struct UnionEpochWitness {
     pub consent_root: String,
     pub schema_hash: String,
     pub records: Vec<ConsentedZeroPiiRecord>,
+    /// Lowercase hashed identities / contributor IDs revoked via Solana L1 Force-Revoke escape hatch.
+    #[serde(default)]
+    pub forced_revocations: Vec<String>,
 }
 
 /// Public journal committed by the RISC Zero zkVM guest and verified by ftdp-node + Browser Light Nodes.
@@ -41,6 +44,8 @@ pub struct UnionEpochJournal {
     pub consent_root: String,
     pub schema_hash: String,
     pub share_weights_root: String,
+    pub revocation_root: String,
+    pub revoked_excluded_count: u64,
     pub total_records: u64,
     pub contributor_count: u64,
     pub total_share_units: u64,
@@ -71,8 +76,28 @@ pub fn verify_and_aggregate_epoch(witness: &UnionEpochWitness) -> Result<UnionEp
         return Err("schema_hash must be a 32-byte 0x-prefixed hex hash");
     }
 
+    // Build sorted set of forced revocation hashes (enforcing Solana L1 consent escape hatch inside zkVM)
+    let mut revoked_set: BTreeSet<String> = BTreeSet::new();
+    for rev in &witness.forced_revocations {
+        let norm = rev.trim().to_ascii_lowercase();
+        if !norm.is_empty() {
+            revoked_set.insert(norm);
+        }
+    }
+    let mut rev_hasher = Sha256::new();
+    rev_hasher.update(b"ftdp:risc0:revocations:v1:");
+    for (idx, rev) in revoked_set.iter().enumerate() {
+        if idx > 0 {
+            rev_hasher.update(b"|");
+        }
+        rev_hasher.update(rev.as_bytes());
+    }
+    let revocation_root = to_hex_prefixed(&rev_hasher.finalize());
+
     let mut contributor_shares: BTreeMap<String, u64> = BTreeMap::new();
     let mut total_share_units: u64 = 0;
+    let mut included_records: u64 = 0;
+    let mut revoked_excluded_count: u64 = 0;
 
     for rec in &witness.records {
         // Hard zero-PII & explicit consent invariants enforced inside zkVM circuit
@@ -89,10 +114,19 @@ pub fn verify_and_aggregate_epoch(witness: &UnionEpochWitness) -> Result<UnionEp
             return Err("pii_forbidden: topic contains raw email or URL");
         }
 
+        // Exclude any user or contributor present in forced_revocations
+        let uid_lower = rec.uid_hash.trim().to_ascii_lowercase();
+        let contrib_lower = rec.contributor_id.trim().to_ascii_lowercase();
+        if revoked_set.contains(&uid_lower) || revoked_set.contains(&contrib_lower) {
+            revoked_excluded_count = revoked_excluded_count.saturating_add(1);
+            continue;
+        }
+
         let units = rec.weight.max(1).saturating_mul(100);
         let entry = contributor_shares.entry(rec.contributor_id.clone()).or_insert(0);
         *entry = entry.saturating_add(units);
         total_share_units = total_share_units.saturating_add(units);
+        included_records = included_records.saturating_add(1);
     }
 
     // Deterministic SHA-256 commitment over sorted (contributor_id, share_units) pairs
@@ -116,7 +150,9 @@ pub fn verify_and_aggregate_epoch(witness: &UnionEpochWitness) -> Result<UnionEp
         consent_root: witness.consent_root.clone(),
         schema_hash: witness.schema_hash.clone(),
         share_weights_root,
-        total_records: witness.records.len() as u64,
+        revocation_root,
+        revoked_excluded_count,
+        total_records: included_records,
         contributor_count: contributor_shares.len() as u64,
         total_share_units,
         pii_fields: 0,
@@ -156,6 +192,7 @@ mod tests {
                     weight: 2,
                 },
             ],
+            forced_revocations: vec![],
         }
     }
 
@@ -165,10 +202,24 @@ mod tests {
         assert_eq!(j.version, "FTDP_RISC0_V1");
         assert_eq!(j.pii_fields, 0);
         assert_eq!(j.total_records, 2);
+        assert_eq!(j.revoked_excluded_count, 0);
         assert_eq!(j.contributor_count, 2);
         assert_eq!(j.total_share_units, 300);
         assert!(j.share_weights_root.starts_with("0x"));
         assert_eq!(j.share_weights_root.len(), 66);
+        assert!(j.revocation_root.starts_with("0x"));
+        assert_eq!(j.revocation_root.len(), 66);
+    }
+
+    #[test]
+    fn excludes_forced_revocations_from_epoch_journal() {
+        let mut w = sample_witness(0);
+        w.forced_revocations = vec![format!("0x{}", "22".repeat(32))];
+        let j = verify_and_aggregate_epoch(&w).expect("revoked user exclusion must pass");
+        assert_eq!(j.revoked_excluded_count, 1);
+        assert_eq!(j.total_records, 1);
+        assert_eq!(j.contributor_count, 1);
+        assert_eq!(j.total_share_units, 100);
     }
 
     #[test]

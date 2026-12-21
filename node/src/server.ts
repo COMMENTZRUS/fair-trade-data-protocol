@@ -472,7 +472,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
       ...(allowedOrigins.includes("*") ? {} : { Vary: "Origin" }),
       "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
       "Access-Control-Allow-Headers":
-        "Content-Type, Authorization, x-ftdp-api-key, x-ftdp-agent-key, x-ftdp-actor-id, x-ftdp-signature, x-ftdp-message, x-living-history-key, x-payment, x-payment-proof, x-x402-payment",
+        "Content-Type, Authorization, x-ftdp-api-key, x-ftdp-agent-key, x-ftdp-actor-id, x-ftdp-signature, x-ftdp-message, x-ftdp-user-vault-key, x-living-history-key, x-payment, x-payment-proof, x-x402-payment",
       "Access-Control-Expose-Headers": "X-Payment-Requirements",
       "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
       "X-Content-Type-Options": "nosniff",
@@ -581,10 +581,18 @@ export function createFtdpServer(options: FtdpServerOptions) {
         return reply(409, { error: "Duplicate recordId", recordId: rec.meta.recordId });
       }
 
-      // Defense-in-depth: ALWAYS encrypt PII with deployment-scoped AES-256-GCM envelope
+      // Defense-in-depth: ALWAYS encrypt PII with AES-256-GCM envelope.
+      // If caller supplies `x-ftdp-user-vault-key`, encrypt strictly with the user's derived key (zero-knowledge to node operator).
+      const userVaultKeyRaw =
+        typeof headers["x-ftdp-user-vault-key"] === "string" ? headers["x-ftdp-user-vault-key"].trim() : "";
+      if (userVaultKeyRaw && userVaultKeyRaw.length < 32) {
+        return reply(400, { error: "Invalid x-ftdp-user-vault-key: must be at least 32 characters" });
+      }
       let encryptedPiiEnvelope: { piiCiphertext: string; kmsKeyVersion: string } | undefined;
       if (rec.pii && Object.keys(rec.pii).length > 0) {
-        encryptedPiiEnvelope = piiCrypto.encrypt(rec.meta.deploymentId, rec.pii);
+        encryptedPiiEnvelope = userVaultKeyRaw
+          ? piiCrypto.encryptWithClientKey(rec.meta.deploymentId, rec.pii, userVaultKeyRaw)
+          : piiCrypto.encrypt(rec.meta.deploymentId, rec.pii);
       }
 
       let defraDocId: string | undefined;
@@ -622,6 +630,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
         recordId: rec.meta.recordId,
         merkleRoot: tree.root,
         leafCount: tree.leaves.length,
+        ...(encryptedPiiEnvelope ? { piiVaultMode: encryptedPiiEnvelope.kmsKeyVersion } : {}),
         ...(defraDocId ? { defraDocId } : {}),
         ...(defraCid ? { defraCid } : {}),
       });

@@ -21,6 +21,7 @@ import {
   buildLightNodeNetworkHealth,
   buildLightNodeWitnessBundle,
   buildPassportContributorStats,
+  buildPublicEpochReceiptPayload,
   ingestPassportBatchSignals,
   ingestPassportSignal,
   recordLightNodeAttestation,
@@ -33,6 +34,11 @@ import {
   computeVerifyingKeyDigest,
   publishSolanaEpochAnchor,
 } from "./solanaAnchor";
+import {
+  getConsentRevocationSummary,
+  ingestForceRevoke,
+  prepareForceRevokePayload,
+} from "./forceRevoke";
 import {
   authenticateLivingHistorySyncKey,
   deleteLivingHistorySession,
@@ -471,6 +477,31 @@ export async function tryHandleAgenticRoute(
   if (method === "POST" && pathname === "/v1/zk/anchor-solana") {
     if (!requireNodeOperator()) return operatorDenied("Forbidden: operator auth required to anchor ZK epoch on Solana");
     const bundle = buildLightNodeWitnessBundle(store, nowSec);
+    const revSummary = getConsentRevocationSummary(store);
+    const body = (parseBody() || {}) as { upgradeMissingArweave?: boolean };
+    const epochReceiptPayload = buildPublicEpochReceiptPayload(bundle, revSummary);
+    const revocationRootPayload =
+      revSummary.revokedCount > 0
+        ? {
+            schema: "ftdp-consent-revocation-root.v1",
+            version: "1.0.0",
+            piiFields: 0,
+            networkDigest: bundle.networkDigest,
+            consentRevocationRoot: revSummary.consentRevocationRoot,
+            revokedCount: revSummary.revokedCount,
+            revocations: revSummary.revocations.map((r) => ({
+              id: r.id,
+              unionId: r.unionId,
+              userPubkeyHash: r.userPubkeyHash,
+              consentHash: r.consentHash,
+              timestampIso: r.timestampIso,
+              nonce: r.nonce,
+              source: r.source,
+              ingestedAt: r.ingestedAt,
+            })),
+            timestamp: nowSec,
+          }
+        : undefined;
     const res = await publishSolanaEpochAnchor({
       store,
       networkDigest: bundle.networkDigest,
@@ -478,10 +509,52 @@ export async function tryHandleAgenticRoute(
       groth16VkDigest: bundle.groth16VkDigest,
       unionCount: bundle.unionCount,
       nowSec,
+      epochReceiptPayload,
+      revocationRootPayload,
+      consentRevocationRoot: revSummary.consentRevocationRoot,
+      revokedCount: revSummary.revokedCount,
+      upgradeMissingArweave: Boolean(body.upgradeMissingArweave),
       fetchImpl: ctx.outboundFetchOpts?.fetchImpl,
     });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, { ok: true, skipped: Boolean(res.skipped), anchor: res.anchor });
+  }
+
+  if (method === "GET" && pathname === "/v1/zk/receipts") {
+    const bundle = buildLightNodeWitnessBundle(store, nowSec);
+    const revSummary = getConsentRevocationSummary(store);
+    const latestAnchor = bundle.solanaAnchor.latestEpochAnchor;
+    return jsonReply(
+      200,
+      {
+        bundleVersion: bundle.bundleVersion,
+        proverMode: bundle.proverMode,
+        pinnedImageId: bundle.pinnedImageId,
+        groth16VkDigest: bundle.groth16VkDigest,
+        networkDigest: bundle.networkDigest,
+        consentRevocationRoot: revSummary.consentRevocationRoot,
+        revokedCount: revSummary.revokedCount,
+        arweaveTxId: latestAnchor?.arweaveTxId || null,
+        arweaveUrl: latestAnchor?.arweaveUrl || null,
+        revocationArweaveTxId: latestAnchor?.revocationArweaveTxId || null,
+        revocationArweaveUrl: latestAnchor?.revocationArweaveUrl || null,
+        solanaAnchor: bundle.solanaAnchor,
+        unionCount: bundle.unionCount,
+        receipts: bundle.unions.map((u) => ({
+          unionId: u.unionId,
+          name: u.name,
+          consentRoot: u.consentRoot,
+          schemaHash: u.schemaHash,
+          signalCount: u.signalCount,
+          piiFields: 0,
+          zkClaim: u.zkClaim,
+          arweaveTxId: latestAnchor?.arweaveTxId || null,
+          arweaveUrl: latestAnchor?.arweaveUrl || null,
+          solanaExplorerUrl: latestAnchor?.explorerUrl || null,
+        })),
+      },
+      { "Cache-Control": "public, max-age=30" }
+    );
   }
 
   if (method === "POST" && pathname === "/v1/zk/prove-now") {
@@ -525,6 +598,11 @@ export async function tryHandleAgenticRoute(
       piiFields: 0,
       proverMode: "railway-hybrid-self-hosted",
       boundlessRequired: false,
+      arweaveTxId: bundle.arweaveTxId,
+      arweaveUrl: bundle.arweaveUrl,
+      solanaExplorerUrl: bundle.solanaAnchor.latestEpochAnchor?.explorerUrl || null,
+      consentRevocationRoot: bundle.consentRevocationRoot,
+      revokedCount: bundle.revokedCount,
       zkClaim: match.zkClaim,
       ...(stored?.groth16Proof
         ? {
@@ -533,6 +611,67 @@ export async function tryHandleAgenticRoute(
             verifyingKey: kp.vk,
           }
         : {}),
+    });
+  }
+
+  // ==================== 4A-REV. PERMISSIONLESS SOLANA CONSENT FORCE-REVOKE ESCAPE HATCH ====================
+  if (method === "POST" && pathname === "/v1/consent/force-revoke/prepare") {
+    const body = (parseBody() || {}) as {
+      unionId?: string;
+      userSolanaPubkey?: string;
+      consentHash?: string;
+    };
+    const res = prepareForceRevokePayload({
+      unionId: body.unionId,
+      userSolanaPubkey: String(body.userSolanaPubkey || ""),
+      consentHash: body.consentHash,
+      nowSec,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, res);
+  }
+
+  if (method === "POST" && pathname === "/v1/consent/force-revoke/ingest") {
+    const body = (parseBody() || {}) as {
+      memoPayload?: unknown;
+      txSignature?: string;
+    };
+    const res = await ingestForceRevoke({
+      store,
+      memoPayload: body.memoPayload,
+      txSignature: body.txSignature,
+      source: "api",
+      nowSec,
+      fetchImpl: ctx.outboundFetchOpts?.fetchImpl,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error, ...(res.code ? { code: res.code } : {}) });
+    return jsonReply(201, {
+      accepted: true,
+      revocation: res.revocation,
+      consentRevocationRoot: res.consentRevocationRoot,
+      revokedCount: res.revokedCount,
+    });
+  }
+
+  if (method === "GET" && pathname === "/v1/consent/revocations") {
+    const revSummary = getConsentRevocationSummary(store);
+    const ag = ensureAgenticState(store);
+    return jsonReply(200, {
+      piiFields: 0,
+      consentRevocationRoot: revSummary.consentRevocationRoot,
+      revokedCount: revSummary.revokedCount,
+      arweaveTxId: ag.solanaEpochAnchor?.revocationArweaveTxId || ag.solanaEpochAnchor?.arweaveTxId || null,
+      arweaveUrl: ag.solanaEpochAnchor?.revocationArweaveUrl || ag.solanaEpochAnchor?.arweaveUrl || null,
+      revocations: revSummary.revocations.map((r) => ({
+        id: r.id,
+        unionId: r.unionId,
+        userPubkeyHash: r.userPubkeyHash,
+        consentHash: r.consentHash,
+        timestampIso: r.timestampIso,
+        source: r.source,
+        txSignature: r.txSignature || null,
+        ingestedAt: r.ingestedAt,
+      })),
     });
   }
 

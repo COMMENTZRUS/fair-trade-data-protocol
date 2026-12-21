@@ -94,4 +94,29 @@ curl -sS -X POST "http://127.0.0.1:${PORT}/api/v0/collections" \
   && echo "" \
   || echo "[ftdp-defradb] Schema already exists or returned non-zero (continuing)"
 
+# Optional Federated P2P Replication (STRICTLY zero-PII collections ONLY — NEVER replicates FtdpPiiVault!)
+if [[ -n "${FTDP_DEFRADB_PEERS:-}" ]]; then
+  echo "[ftdp-defradb] Configuring federated P2P peers (FtdpPiiVault strictly excluded)..."
+  IFS=',' read -ra PEER_LIST <<< "${FTDP_DEFRADB_PEERS}"
+  for peer in "${PEER_LIST[@]}"; do
+    peer_trimmed="$(echo "${peer}" | xargs)"
+    if [[ -n "${peer_trimmed}" ]]; then
+      curl -sS -X POST "http://127.0.0.1:${PORT}/api/v0/p2p/peers" \
+        -H "Content-Type: application/json" \
+        -d "{\"addresses\":[\"${peer_trimmed}\"]}" \
+        && echo "" \
+        || echo "[ftdp-defradb] Peer connect warning for ${peer_trimmed} (continuing)"
+    fi
+  done
+
+  for coll in FtdpAnonRecord FtdpConsentState CommentRecord RatingRecord VoteRecord; do
+    curl -sS -X POST "http://127.0.0.1:${PORT}/api/v0/p2p/collections" \
+      -H "Content-Type: application/json" \
+      -d "{\"collections\":[\"${coll}\"]}" \
+      && echo "" \
+      || echo "[ftdp-defradb] P2P collection sync warning for ${coll} (continuing)"
+  done
+  echo "[ftdp-defradb] Federated zero-PII P2P sync enabled (FtdpPiiVault remains local-only)."
+fi
+
 wait "${DEFRA_PID}"

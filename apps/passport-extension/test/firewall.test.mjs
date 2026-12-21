@@ -440,6 +440,15 @@ test("Safe richer intent observers enforce zero keystrokes, zero form inputs, an
     Array.isArray(manifest.browser_specific_settings?.gecko?.data_collection_permissions?.required),
     "Firefox manifest must declare gecko.data_collection_permissions.required"
   );
+  // v3.3.0: wildcard https://*/* MUST stay inside optional_host_permissions, NEVER mandatory host_permissions
+  assert.ok(
+    !(manifest.host_permissions || []).includes("https://*/*"),
+    "Wildcard https://*/* must NOT be in mandatory host_permissions"
+  );
+  assert.ok(
+    (manifest.optional_host_permissions || []).includes("https://*/*"),
+    "Custom federated node URL requires optional_host_permissions"
+  );
   assert.equal(normalizeContentIntentEvent({ intentStage: "lead-intent" })?.intentChannel, "lead");
   assert.equal(normalizeContentIntentEvent({ intentStage: "arbitrary-text" }), null);
 
@@ -476,7 +485,8 @@ test("Solana Mainnet-Beta multi-RPC cross-check verifies deployed programs, SPL 
   const networkDigest = "0x" + "ab".repeat(32);
   const imgShort = PINNED_RISC0_IMAGE_ID.slice(0, 18);
   const vkShort = PINNED_GROTH16_VK_DIGEST.slice(0, 18);
-  const goodMemo = `ftdp:zk-epoch:v1|${networkDigest}|img=${imgShort}|vk=${vkShort}|u=10|pii=0`;
+  const arTxId = "TestArweaveProofTxId12345678901234567890123";
+  const goodMemo = `ftdp:zk-epoch:v1|${networkDigest}|img=${imgShort}|vk=${vkShort}|u=10|pii=0|ar=${arTxId}`;
   const fakeTxSig = "5xFakeSolanaMemoTxSig11111111111111111111111111111111111111111111";
 
   const makeMockRpcFetch = ({ memoText = goodMemo, adminOwner = PINNED_SOLANA_MAINNET.bpfUpgradeableLoader } = {}) =>
@@ -523,21 +533,45 @@ test("Solana Mainnet-Beta multi-RPC cross-check verifies deployed programs, SPL 
 
   const bundle = {
     networkDigest,
+    arweaveTxId: arTxId,
+    arweaveUrl: `https://arweave.net/${arTxId}`,
     solanaAnchor: {
       adminUnionProgramId: PINNED_SOLANA_MAINNET.adminUnionProgramId,
       splUnionProgramId: PINNED_SOLANA_MAINNET.splUnionProgramId,
       splitterPda: PINNED_SOLANA_MAINNET.panoramaSplitterPda,
-      latestEpochAnchor: { txSignature: fakeTxSig },
+      latestEpochAnchor: {
+        txSignature: fakeTxSig,
+        explorerUrl: `https://solscan.io/tx/${fakeTxSig}`,
+        arweaveTxId: arTxId,
+        arweaveUrl: `https://arweave.net/${arTxId}`,
+      },
     },
   };
 
-  // 1. Valid 2-RPC consensus + valid finalized Memo tx -> PASS
+  // 1. Valid 2-RPC consensus + valid finalized Memo tx + matching |ar=<txId> -> PASS
   const ok = await verifySolanaMainnetCrossCheck(bundle, { fetchImpl: makeMockRpcFetch() });
   assert.equal(ok.valid, true);
   assert.equal(ok.verified, true);
   assert.equal(ok.rpcsReached, 2);
   assert.equal(ok.epochMemoVerified, true);
+  assert.equal(ok.arweaveMemoVerified, true);
+  assert.equal(ok.arweaveUrl, `https://arweave.net/${arTxId}`);
   assert.equal(ok.status, "multi-rpc-consensus");
+
+  // 1b. Mismatched advertised Arweave txId vs Solana Memo MUST hard-fail
+  const badAr = await verifySolanaMainnetCrossCheck(
+    {
+      ...bundle,
+      solanaAnchor: {
+        ...bundle.solanaAnchor,
+        latestEpochAnchor: { ...bundle.solanaAnchor.latestEpochAnchor, arweaveTxId: "SpoofedArTxId1234567890123456789012345678" },
+      },
+    },
+    { fetchImpl: makeMockRpcFetch() }
+  );
+  assert.equal(badAr.valid, false);
+  assert.equal(badAr.hardFailure, true);
+  assert.match(badAr.reason, /Arweave txId/i);
 
   // 2. Spoofed Solana program ID reported by compromised API -> HARD-FAIL
   const spoofedPid = await verifySolanaMainnetCrossCheck(

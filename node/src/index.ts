@@ -16,6 +16,7 @@ import { EthersChainBridge } from "./chainBridge";
 import { GrantExpirationReaper } from "./reaper";
 import { DualChainMeteringWorker, MerkleCommitWorker } from "./workers";
 import { RailwayGroth16EpochWorker } from "./agentic/groth16Prover";
+import { SolanaForceRevokeWorker } from "./agentic/forceRevoke";
 import { resolveSolanaUnionConfig } from "./solanaConfig";
 
 function ensureCanonicalSolanaUnions(store: FtdpStore) {
@@ -383,6 +384,19 @@ if (zkEpochWorker) {
   zkEpochWorker.start(Number(process.env.FTDP_ZK_PROVE_INTERVAL_MS || 600_000));
 }
 
+const revokeInboxAddress = (
+  process.env.FTDP_SOLANA_REVOKE_INBOX_ADDRESS ||
+  process.env.FTDP_PRIVY_ANCHOR_WALLET_ADDRESS ||
+  ""
+).trim();
+const forceRevokeWorker =
+  revokeInboxAddress && process.env.FTDP_SOLANA_REVOKE_SCANNER !== "false"
+    ? new SolanaForceRevokeWorker(store, revokeInboxAddress)
+    : null;
+if (forceRevokeWorker) {
+  forceRevokeWorker.start(Number(process.env.FTDP_SOLANA_REVOKE_INTERVAL_MS || 300_000));
+}
+
 const { server } = createFtdpServer({
   store,
   apiKey: process.env.FTDP_API_KEY || undefined,
@@ -418,6 +432,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
     merkleWorker?.stop();
     meteringWorker?.stop();
     zkEpochWorker?.stop();
+    forceRevokeWorker?.stop();
     server.close(() => process.exit(0));
   });
 }
