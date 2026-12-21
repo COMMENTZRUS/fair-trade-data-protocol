@@ -14,7 +14,7 @@ import {
 import { FtdpStore } from "../store";
 import { ensureAgenticState } from "./agenticStore";
 import { buildLightNodeWitnessBundle } from "./passport";
-import { publishSolanaEpochAnchor } from "./solanaAnchor";
+import { isSolanaAnchorConfigured, publishSolanaEpochAnchor } from "./solanaAnchor";
 
 const Fr = bls12_381.fields.Fr;
 const R = Fr.ORDER;
@@ -484,7 +484,7 @@ export class RailwayGroth16EpochWorker {
   start(intervalMs = 600_000): void {
     this.stop();
     const maybeAnchorOnSolana = () => {
-      if (!(process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY || "").trim()) return;
+      if (!isSolanaAnchorConfigured()) return;
       const nowSec = Math.floor(Date.now() / 1000);
       const bundle = buildLightNodeWitnessBundle(this.store, nowSec);
       void publishSolanaEpochAnchor({
@@ -501,8 +501,17 @@ export class RailwayGroth16EpochWorker {
               JSON.stringify({
                 level: "info",
                 msg: "Solana Mainnet-Beta ZK epoch memo anchored",
+                signerMode: res.anchor.signerMode,
                 txSignature: res.anchor.txSignature,
                 networkDigest: res.anchor.networkDigest,
+              })
+            );
+          } else if (!res.ok) {
+            console.warn(
+              JSON.stringify({
+                level: "warn",
+                msg: "Solana ZK epoch anchor skipped/failed",
+                error: res.error,
               })
             );
           }

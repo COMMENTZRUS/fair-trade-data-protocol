@@ -56,6 +56,13 @@ export FTDP_PII_MASTER_KEY="$(openssl rand -hex 32)"
 export FTDP_API_KEY="$(openssl rand -hex 32)"        # Required in production (fail-closed operator auth)
 export FTDP_ZK_SRS_SEED="$(openssl rand -hex 32)"    # Pins BLS12-381 Groth16 verifying key across restarts
 
+# Optional: Automatic Solana Mainnet-Beta SPL Memo ZK epoch anchoring (Privy Server Wallet preferred)
+export PRIVY_APP_ID="<your-privy-app-id>"
+export PRIVY_APP_SECRET="<your-privy-app-secret>"
+export FTDP_PRIVY_ANCHOR_WALLET_ID="<privy-solana-server-wallet-id>"
+# export FTDP_PRIVY_SPONSOR_GAS="true"               # Optional Privy gas sponsorship
+# export FTDP_SOLANA_ANCHOR_SECRET_KEY="..."         # Self-hosted fallback if not using Privy
+
 docker compose up --build
 # FTDP Node API:  http://localhost:4000/health
 # FTDP Portal UI: http://localhost:3000

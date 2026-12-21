@@ -6,10 +6,22 @@ import { Groth16VerifyingKey } from "./risc0Verifier";
 export const SOLANA_MEMO_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
 export const SOLANA_EPOCH_MEMO_PREFIX = "ftdp:zk-epoch:v1|";
 export const DEFAULT_SOLANA_MAINNET_RPC = "https://api.mainnet-beta.solana.com";
+export const PRIVY_API_BASE_URL = "https://api.privy.io/v1";
+
+export const SOLANA_CAIP2_BY_CLUSTER: Record<string, string> = {
+  "mainnet-beta": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+  mainnet: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+  devnet: "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+  testnet: "solana:4uhcVJyU9pJkvQyS88uRDiswHXSCkY3z",
+};
+
+export type SolanaAnchorSignerMode = "privy-server-wallet" | "local-keypair" | "unconfigured";
 
 export interface SolanaEpochAnchorRecord {
   txSignature: string;
   cluster: string;
+  signerMode?: "privy-server-wallet" | "local-keypair";
+  signerAddress?: string;
   memoProgramId: string;
   memo: string;
   networkDigest: string;
@@ -31,6 +43,7 @@ export interface SolanaAnchorDescriptor {
   memoProgramId: string;
   memoPrefix: string;
   autoAnchorConfigured: boolean;
+  anchorMode: SolanaAnchorSignerMode;
   latestEpochAnchor: SolanaEpochAnchorRecord | null;
 }
 
@@ -38,6 +51,31 @@ const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvw
 const BASE58_MAP = new Map<string, number>();
 for (let i = 0; i < BASE58_ALPHABET.length; i++) {
   BASE58_MAP.set(BASE58_ALPHABET[i], i);
+}
+
+const cachedPrivyWalletAddresses = new Map<string, string>();
+
+export function resolveSolanaCaip2(cluster: string): string {
+  const key = cluster.trim().toLowerCase();
+  return SOLANA_CAIP2_BY_CLUSTER[key] || SOLANA_CAIP2_BY_CLUSTER["mainnet-beta"];
+}
+
+export function isPrivyAnchorConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(
+    (env.PRIVY_APP_ID || "").trim() &&
+      (env.PRIVY_APP_SECRET || "").trim() &&
+      (env.FTDP_PRIVY_ANCHOR_WALLET_ID || "").trim()
+  );
+}
+
+export function resolveSolanaAnchorMode(env: NodeJS.ProcessEnv = process.env): SolanaAnchorSignerMode {
+  if (isPrivyAnchorConfigured(env)) return "privy-server-wallet";
+  if ((env.FTDP_SOLANA_ANCHOR_SECRET_KEY || "").trim()) return "local-keypair";
+  return "unconfigured";
+}
+
+export function isSolanaAnchorConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  return resolveSolanaAnchorMode(env) !== "unconfigured";
 }
 
 export function base58Decode(input: string): Buffer {
@@ -148,6 +186,7 @@ export function buildSolanaAnchorDescriptor(store: FtdpStore): SolanaAnchorDescr
   const ag = ensureAgenticState(store);
   const progs = getMainnetProgramsMetadata();
   const cluster = (process.env.FTDP_SOLANA_CLUSTER || "mainnet-beta").trim();
+  const anchorMode = resolveSolanaAnchorMode(process.env);
   return {
     cluster,
     adminUnionProgramId: progs.adminUnionMainnet,
@@ -156,8 +195,65 @@ export function buildSolanaAnchorDescriptor(store: FtdpStore): SolanaAnchorDescr
     usdcMint: progs.usdcMintMainnet,
     memoProgramId: SOLANA_MEMO_PROGRAM_ID,
     memoPrefix: SOLANA_EPOCH_MEMO_PREFIX,
-    autoAnchorConfigured: Boolean((process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY || "").trim()),
+    autoAnchorConfigured: anchorMode !== "unconfigured",
+    anchorMode,
     latestEpochAnchor: ag.solanaEpochAnchor || null,
+  };
+}
+
+/**
+ * Builds the canonical legacy Solana SPL Memo message bytes for a payer public key.
+ */
+function buildSolanaMemoMessage(params: {
+  payerPubkeyBytes: Buffer;
+  recentBlockhash: string;
+  memo: string;
+}): Buffer {
+  const memoProgramBytes = base58Decode(SOLANA_MEMO_PROGRAM_ID);
+  const blockhashBytes = base58Decode(params.recentBlockhash);
+  if (params.payerPubkeyBytes.length !== 32) {
+    throw new Error("Invalid Solana payer public key length (expected 32 bytes)");
+  }
+  if (memoProgramBytes.length !== 32 || blockhashBytes.length !== 32) {
+    throw new Error("Invalid Solana Memo program ID or recent blockhash");
+  }
+  const memoBytes = Buffer.from(params.memo, "utf8");
+
+  // Legacy Message: header [1,0,1] + accountKeys [payer, memoProgram] + blockhash + 1 Memo instruction
+  return Buffer.concat([
+    Buffer.from([1, 0, 1]),
+    encodeCompactU16(2),
+    params.payerPubkeyBytes,
+    memoProgramBytes,
+    blockhashBytes,
+    encodeCompactU16(1),
+    Buffer.from([1]), // programIdIndex = 1 (SPL Memo program)
+    encodeCompactU16(1),
+    Buffer.from([0]), // account index 0 = payer signer
+    encodeCompactU16(memoBytes.length),
+    memoBytes,
+  ]);
+}
+
+/**
+ * Builds an unsigned serialized legacy Solana SPL Memo transaction (Base64) for Privy Server Wallets.
+ */
+export function buildUnsignedSolanaMemoTx(params: {
+  payerPubkeyBase58: string;
+  recentBlockhash: string;
+  memo: string;
+}): { serializedBase64: string; messageBytes: Buffer } {
+  const payerPubkeyBytes = base58Decode(params.payerPubkeyBase58);
+  const messageBytes = buildSolanaMemoMessage({
+    payerPubkeyBytes,
+    recentBlockhash: params.recentBlockhash,
+    memo: params.memo,
+  });
+  const emptySig = Buffer.alloc(64, 0);
+  const wireTx = Buffer.concat([encodeCompactU16(1), emptySig, messageBytes]);
+  return {
+    serializedBase64: wireTx.toString("base64"),
+    messageBytes,
   };
 }
 
@@ -195,7 +291,7 @@ function parseAnchorKeypair(rawSecret: string): { privateKey: crypto.KeyObject; 
 }
 
 /**
- * Builds and signs a legacy Solana SPL Memo transaction committing an FTDP ZK epoch digest on-chain.
+ * Builds and signs a legacy Solana SPL Memo transaction locally via Ed25519 keypair.
  */
 export function buildSignedSolanaMemoTx(params: {
   secretKeyRaw: string;
@@ -203,27 +299,11 @@ export function buildSignedSolanaMemoTx(params: {
   memo: string;
 }): { serializedBase64: string; signatureBase58: string; signerPubkeyBase58: string } {
   const { privateKey, pubkeyBytes } = parseAnchorKeypair(params.secretKeyRaw);
-  const memoProgramBytes = base58Decode(SOLANA_MEMO_PROGRAM_ID);
-  const blockhashBytes = base58Decode(params.recentBlockhash);
-  if (memoProgramBytes.length !== 32 || blockhashBytes.length !== 32) {
-    throw new Error("Invalid Solana Memo program ID or recent blockhash");
-  }
-  const memoBytes = Buffer.from(params.memo, "utf8");
-
-  // Message: header [1,0,1] + accountKeys [payer, memoProgram] + blockhash + 1 instruction
-  const message = Buffer.concat([
-    Buffer.from([1, 0, 1]),
-    encodeCompactU16(2),
-    pubkeyBytes,
-    memoProgramBytes,
-    blockhashBytes,
-    encodeCompactU16(1),
-    Buffer.from([1]), // programIdIndex = 1 (Memo program)
-    encodeCompactU16(1),
-    Buffer.from([0]), // account index 0 = payer signer
-    encodeCompactU16(memoBytes.length),
-    memoBytes,
-  ]);
+  const message = buildSolanaMemoMessage({
+    payerPubkeyBytes: pubkeyBytes,
+    recentBlockhash: params.recentBlockhash,
+    memo: params.memo,
+  });
 
   const sig = crypto.sign(null, message, privateKey);
   const wireTx = Buffer.concat([encodeCompactU16(1), sig, message]);
@@ -234,9 +314,55 @@ export function buildSignedSolanaMemoTx(params: {
   };
 }
 
+function buildPrivyHeaders(appId: string, appSecret: string): Record<string, string> {
+  const basic = Buffer.from(`${appId}:${appSecret}`, "utf8").toString("base64");
+  return {
+    Authorization: `Basic ${basic}`,
+    "privy-app-id": appId,
+    "Content-Type": "application/json",
+  };
+}
+
+async function resolvePrivyAnchorWalletAddress(params: {
+  appId: string;
+  appSecret: string;
+  walletId: string;
+  doFetch: typeof fetch;
+}): Promise<string> {
+  const explicitAddr = (process.env.FTDP_PRIVY_ANCHOR_WALLET_ADDRESS || "").trim();
+  if (explicitAddr) return explicitAddr;
+
+  const cached = cachedPrivyWalletAddresses.get(params.walletId);
+  if (cached) return cached;
+
+  const res = await params.doFetch(
+    `${PRIVY_API_BASE_URL}/wallets/${encodeURIComponent(params.walletId)}`,
+    {
+      method: "GET",
+      headers: buildPrivyHeaders(params.appId, params.appSecret),
+    }
+  );
+  const json = (await res.json().catch(() => null)) as { address?: string; error?: string; message?: string } | null;
+  if (!res.ok || !json?.address) {
+    throw new Error(
+      `Privy GET /v1/wallets/${params.walletId} failed (${res.status}): ${json?.error || json?.message || "missing address"}`
+    );
+  }
+  const addr = json.address.trim();
+  if (base58Decode(addr).length !== 32) {
+    throw new Error(`Privy wallet ${params.walletId} address is not a valid 32-byte Solana pubkey`);
+  }
+  cachedPrivyWalletAddresses.set(params.walletId, addr);
+  return addr;
+}
+
 /**
- * Anchors the current proven Data Union `networkDigest` on Solana Mainnet-Beta via SPL Memo.
- * Uses `FTDP_SOLANA_ANCHOR_SECRET_KEY` (and optional `FTDP_SOLANA_RPC_URL`).
+ * Anchors the current proven Data Union `networkDigest` on Solana via SPL Memo.
+ *
+ * Supports two signer modes (Privy Server Wallet preferred — zero raw private key on Railway):
+ *   1. Privy Server Wallet: `PRIVY_APP_ID` + `PRIVY_APP_SECRET` + `FTDP_PRIVY_ANCHOR_WALLET_ID`
+ *      (optional: `FTDP_PRIVY_ANCHOR_WALLET_ADDRESS`, `FTDP_PRIVY_SPONSOR_GAS=true`)
+ *   2. Self-hosted fallback: `FTDP_SOLANA_ANCHOR_SECRET_KEY` (Base58 / JSON array / hex)
  */
 export async function publishSolanaEpochAnchor(params: {
   store: FtdpStore;
@@ -250,12 +376,13 @@ export async function publishSolanaEpochAnchor(params: {
   | { ok: true; skipped?: boolean; anchor: SolanaEpochAnchorRecord }
   | { ok: false; status: number; error: string }
 > {
-  const secretKeyRaw = (process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY || "").trim();
-  if (!secretKeyRaw) {
+  const mode = resolveSolanaAnchorMode(process.env);
+  if (mode === "unconfigured") {
     return {
       ok: false,
       status: 400,
-      error: "FTDP_SOLANA_ANCHOR_SECRET_KEY is not configured on ftdp-node",
+      error:
+        "Configure Privy Server Wallet (PRIVY_APP_ID + PRIVY_APP_SECRET + FTDP_PRIVY_ANCHOR_WALLET_ID) or FTDP_SOLANA_ANCHOR_SECRET_KEY",
     };
   }
 
@@ -302,39 +429,101 @@ export async function publishSolanaEpochAnchor(params: {
       };
     }
 
-    const signed = buildSignedSolanaMemoTx({
-      secretKeyRaw,
-      recentBlockhash,
-      memo,
-    });
+    let txSignature = "";
+    let signerAddress = "";
 
-    const sendRes = await doFetch(rpcUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 2,
-        method: "sendTransaction",
-        params: [signed.serializedBase64, { encoding: "base64", preflightCommitment: "confirmed" }],
-      }),
-    });
-    const sendJson = (await sendRes.json()) as {
-      result?: string;
-      error?: { message?: string };
-    };
-    const txSignature = sendJson?.result;
-    if (!txSignature) {
-      return {
-        ok: false,
-        status: 502,
-        error: `Solana sendTransaction failed: ${sendJson?.error?.message || sendRes.status}`,
+    if (mode === "privy-server-wallet") {
+      const appId = (process.env.PRIVY_APP_ID || "").trim();
+      const appSecret = (process.env.PRIVY_APP_SECRET || "").trim();
+      const walletId = (process.env.FTDP_PRIVY_ANCHOR_WALLET_ID || "").trim();
+      const sponsorGas = (process.env.FTDP_PRIVY_SPONSOR_GAS || "").trim().toLowerCase() === "true";
+
+      signerAddress = await resolvePrivyAnchorWalletAddress({
+        appId,
+        appSecret,
+        walletId,
+        doFetch,
+      });
+
+      const unsigned = buildUnsignedSolanaMemoTx({
+        payerPubkeyBase58: signerAddress,
+        recentBlockhash,
+        memo,
+      });
+
+      const rpcBody: Record<string, unknown> = {
+        method: "signAndSendTransaction",
+        caip2: resolveSolanaCaip2(cluster),
+        params: {
+          transaction: unsigned.serializedBase64,
+          encoding: "base64",
+        },
       };
+      if (sponsorGas) {
+        rpcBody.sponsor = true;
+      }
+
+      const privyRes = await doFetch(
+        `${PRIVY_API_BASE_URL}/wallets/${encodeURIComponent(walletId)}/rpc`,
+        {
+          method: "POST",
+          headers: buildPrivyHeaders(appId, appSecret),
+          body: JSON.stringify(rpcBody),
+        }
+      );
+      const privyJson = (await privyRes.json().catch(() => null)) as {
+        data?: { hash?: string; signature?: string; transaction_id?: string };
+        error?: string;
+        message?: string;
+      } | null;
+
+      txSignature = privyJson?.data?.hash || privyJson?.data?.signature || "";
+      if (!privyRes.ok || !txSignature) {
+        return {
+          ok: false,
+          status: 502,
+          error: `Privy signAndSendTransaction failed (${privyRes.status}): ${privyJson?.error || privyJson?.message || "no tx hash"}`,
+        };
+      }
+    } else {
+      const secretKeyRaw = (process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY || "").trim();
+      const signed = buildSignedSolanaMemoTx({
+        secretKeyRaw,
+        recentBlockhash,
+        memo,
+      });
+      signerAddress = signed.signerPubkeyBase58;
+
+      const sendRes = await doFetch(rpcUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "sendTransaction",
+          params: [signed.serializedBase64, { encoding: "base64", preflightCommitment: "confirmed" }],
+        }),
+      });
+      const sendJson = (await sendRes.json()) as {
+        result?: string;
+        error?: { message?: string };
+      };
+      txSignature = sendJson?.result || "";
+      if (!txSignature) {
+        return {
+          ok: false,
+          status: 502,
+          error: `Solana sendTransaction failed: ${sendJson?.error?.message || sendRes.status}`,
+        };
+      }
     }
 
     const explorerSuffix = cluster === "mainnet-beta" ? "" : `?cluster=${encodeURIComponent(cluster)}`;
     const anchor: SolanaEpochAnchorRecord = {
       txSignature,
       cluster,
+      signerMode: mode,
+      signerAddress,
       memoProgramId: SOLANA_MEMO_PROGRAM_ID,
       memo,
       networkDigest: params.networkDigest,

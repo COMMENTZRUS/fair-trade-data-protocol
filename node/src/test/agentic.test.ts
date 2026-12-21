@@ -2228,3 +2228,140 @@ test("v3.2.0 Trustless Light Node: witness-bundle embeds Groth16 proofs + VK dig
   assert.equal(health.solanaRpcVerifiedAttestations, 1);
   assert.equal(health.groth16VkDigest, bundle.groth16VkDigest);
 });
+
+test("Privy Server Wallet Solana epoch anchoring: auto-resolves wallet address, signs via /v1/wallets/:id/rpc & skips unchanged epochs", async () => {
+  const store = new FtdpStore();
+  let getWalletCalls = 0;
+  let rpcAuthHeader = "";
+  let rpcAppIdHeader = "";
+  let rpcBodyCaptured: Record<string, unknown> = {};
+  const walletAddress = "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK";
+  const privySig = "5xPrivyServerWalletMemoSig11111111111111111111111111111111111111";
+
+  const srv = createFtdpServer({
+    store,
+    apiKey: "privy-anchor-op-key",
+    jwtSecret: "privy-anchor-jwt",
+    outboundFetchOpts: {
+      lookupAll: async () => [{ address: "147.75.83.83", family: 4 }],
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        const u = String(url);
+        const hdrs = (init?.headers || {}) as Record<string, string>;
+        if (u === "https://api.privy.io/v1/wallets/wal_sol_anchor_1" && (!init?.method || init.method === "GET")) {
+          getWalletCalls += 1;
+          assert.equal(
+            hdrs.Authorization,
+            `Basic ${Buffer.from("cm_test_app:privy_test_secret", "utf8").toString("base64")}`
+          );
+          assert.equal(hdrs["privy-app-id"], "cm_test_app");
+          return new Response(
+            JSON.stringify({ id: "wal_sol_anchor_1", address: walletAddress }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        if (u === "https://api.privy.io/v1/wallets/wal_sol_anchor_1/rpc" && init?.method === "POST") {
+          rpcAuthHeader = hdrs.Authorization || "";
+          rpcAppIdHeader = hdrs["privy-app-id"] || "";
+          rpcBodyCaptured = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
+          return new Response(
+            JSON.stringify({
+              method: "signAndSendTransaction",
+              data: { hash: privySig },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        const rpc = JSON.parse(String(init?.body || "{}")) as { method?: string };
+        if (rpc.method === "getLatestBlockhash") {
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              result: {
+                context: { slot: 484200000 },
+                value: { blockhash: "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi" },
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response("{}", { status: 400 });
+      }) as unknown as typeof fetch,
+    },
+  });
+
+  const call = async (method: string, route: string, headers: Record<string, string> = {}, body?: unknown) => {
+    const res = await srv.handleRequest(
+      method,
+      route,
+      { host: "ftdp.local", "content-type": "application/json", ...headers },
+      body ? JSON.stringify(body) : "",
+      "198.51.100.43"
+    );
+    return { status: res.status, json: () => JSON.parse(res.body) };
+  };
+
+  const envKeys = [
+    "PRIVY_APP_ID",
+    "PRIVY_APP_SECRET",
+    "FTDP_PRIVY_ANCHOR_WALLET_ID",
+    "FTDP_PRIVY_ANCHOR_WALLET_ADDRESS",
+    "FTDP_PRIVY_SPONSOR_GAS",
+    "FTDP_SOLANA_ANCHOR_SECRET_KEY",
+    "FTDP_SOLANA_CLUSTER",
+  ] as const;
+  const saved: Record<string, string | undefined> = {};
+  for (const k of envKeys) saved[k] = process.env[k];
+
+  process.env.PRIVY_APP_ID = "cm_test_app";
+  process.env.PRIVY_APP_SECRET = "privy_test_secret";
+  process.env.FTDP_PRIVY_ANCHOR_WALLET_ID = "wal_sol_anchor_1";
+  process.env.FTDP_PRIVY_SPONSOR_GAS = "true";
+  delete process.env.FTDP_PRIVY_ANCHOR_WALLET_ADDRESS;
+  delete process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY;
+  process.env.FTDP_SOLANA_CLUSTER = "mainnet-beta";
+
+  try {
+    const cfg = (await call("GET", "/v1/zk/config")).json();
+    assert.equal(cfg.solanaAnchor.anchorMode, "privy-server-wallet");
+    assert.equal(cfg.solanaAnchor.autoAnchorConfigured, true);
+
+    const anchorRes = await call("POST", "/v1/zk/anchor-solana", { "x-ftdp-api-key": "privy-anchor-op-key" });
+    assert.equal(anchorRes.status, 200);
+    const body1 = anchorRes.json();
+    assert.equal(body1.ok, true);
+    assert.equal(body1.skipped, false);
+    assert.equal(body1.anchor.signerMode, "privy-server-wallet");
+    assert.equal(body1.anchor.signerAddress, walletAddress);
+    assert.equal(body1.anchor.txSignature, privySig);
+    assert.equal(getWalletCalls, 1);
+
+    // Assert Privy RPC headers, Mainnet CAIP-2, gas sponsorship, and unsigned legacy Memo tx bytes
+    assert.equal(
+      rpcAuthHeader,
+      `Basic ${Buffer.from("cm_test_app:privy_test_secret", "utf8").toString("base64")}`
+    );
+    assert.equal(rpcAppIdHeader, "cm_test_app");
+    assert.equal(rpcBodyCaptured.method, "signAndSendTransaction");
+    assert.equal(rpcBodyCaptured.caip2, "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp");
+    assert.equal(rpcBodyCaptured.sponsor, true);
+    const params = rpcBodyCaptured.params as { transaction: string; encoding: string };
+    assert.equal(params.encoding, "base64");
+    const wire = Buffer.from(params.transaction, "base64");
+    assert.equal(wire[0], 1, "legacy tx must declare 1 signature slot");
+    assert.ok(wire.subarray(1, 65).every((b) => b === 0), "unsigned tx signature slot must be 64 zero bytes");
+    assert.ok(wire.includes(Buffer.from(body1.anchor.memo, "utf8")), "wire tx must carry SPL Memo UTF-8 bytes");
+
+    // Second call with unchanged networkDigest must be idempotently skipped
+    const anchorRes2 = await call("POST", "/v1/zk/anchor-solana", { "x-ftdp-api-key": "privy-anchor-op-key" });
+    assert.equal(anchorRes2.status, 200);
+    assert.equal(anchorRes2.json().ok, true);
+    assert.equal(anchorRes2.json().skipped, true);
+    assert.equal(getWalletCalls, 1);
+  } finally {
+    for (const k of envKeys) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  }
+});
