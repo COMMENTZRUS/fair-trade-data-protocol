@@ -55,6 +55,7 @@ const blockedCountEl = document.getElementById("blockedCount");
 const auditListEl = document.getElementById("auditList");
 const exportHistoryBtn = document.getElementById("exportHistoryBtn");
 const clearHistoryBtn = document.getElementById("clearHistoryBtn");
+const zkLocalProofStatusEl = document.getElementById("zkLocalProofStatus");
 
 // Local UI State
 let appState = {
@@ -573,6 +574,22 @@ function renderSettings() {
     const tot = net.totalVerifiedUnions ?? 10;
     verifiedUnionsText.textContent = `${g16}/${tot}`;
     networkNodesText.textContent = String(net.activeLightNodes ?? 0);
+  }
+  if (zkLocalProofStatusEl) {
+    const lp = appState.lastLightNodeProof;
+    if (lp && lp.verifiedAt) {
+      const pairPart =
+        lp.groth16PairingVerifiedCount > 0
+          ? `✓ ${lp.groth16PairingVerifiedCount}/${lp.unionsVerified} Groth16 pairings verified locally (${lp.pairingLatencyMs}ms)`
+          : `✓ ${lp.unionsVerified} RISC Zero claims verified locally`;
+      const solPart = lp.solanaRpcVerified
+        ? ` · Solana Mainnet ${lp.solanaRpcsReached}/${lp.solanaRpcsQueried} RPCs${lp.solanaEpochMemoVerified ? " + Memo Anchor ✓" : " ✓"}`
+        : " · Solana RPC pending";
+      zkLocalProofStatusEl.textContent = `${pairPart}${solPart}`;
+    } else {
+      zkLocalProofStatusEl.textContent =
+        "Pinned VK & RISC Zero ImageID active · Tap Check Now to run local BLS12-381 pairings & Solana cross-check";
+    }
   }
 
   blockedChips.replaceChildren();

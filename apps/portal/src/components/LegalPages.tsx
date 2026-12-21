@@ -122,8 +122,13 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
 
             <h3>5. Living History App Browser Extension (Chrome, Brave &amp; Firefox)</h3>
             <p>
-              The optional open-source <strong>Living History App</strong> browser extension (v3.1.3)
-              uses a local-first, zero-PII design with zero wallet or account setup required:
+              The optional open-source <strong>Living History App</strong> browser extension (v3.2.0)
+              uses a local-first, zero-PII design with zero wallet or account setup required, and
+              includes an in-browser BLS12-381 Groth16 zero-PII proof verifier (using a hardcoded
+              verifying key &amp; RISC Zero imageId) plus read-only Solana Mainnet-Beta multi-RPC
+              cross-checks (<code>api.mainnet-beta.solana.com</code> and{" "}
+              <code>solana-mainnet.g.alchemy.com</code>; zero user browsing data is ever sent to
+              Solana RPCs):
             </p>
             <ul style={{ paddingLeft: "1.25em" }}>
               <li>

@@ -227,6 +227,8 @@ export interface PassportContributorRecord {
 
 export interface LightNodeNetworkState {
   totalAttestations: number;
+  groth16PairingVerifiedAttestations?: number;
+  solanaRpcVerifiedAttestations?: number;
   /** contributorIdHash => lastAttestedAt unix seconds */
   witnessLastSeen: Record<string, number>;
   latestNetworkDigest?: string;
@@ -256,6 +258,7 @@ export interface AgenticState {
   passportContributors?: Record<string, PassportContributorRecord>;
   lightNodeNetwork?: LightNodeNetworkState;
   zkReceipts?: Record<string, StoredRisc0Receipt>;
+  solanaEpochAnchor?: import("./solanaAnchor").SolanaEpochAnchorRecord;
   /** ownerKey => AES-256-GCM encrypted Living History session envelopes */
   livingHistorySessions?: Record<string, StoredLivingHistorySessionEnvelope[]>;
   /** keyHash => owner-scoped revocable extension sync keys */

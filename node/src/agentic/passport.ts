@@ -7,6 +7,11 @@ import { getFtdpGroth16Keypair } from "./groth16Prover";
 import { PublisherSybilLimiter, scanForRawPii } from "./piiGuard";
 import { computeSchemaHash } from "./receipts";
 import {
+  buildSolanaAnchorDescriptor,
+  computeVerifyingKeyDigest,
+  SolanaAnchorDescriptor,
+} from "./solanaAnchor";
+import {
   computeRisc0ReceiptClaim,
   Groth16Proof,
   Groth16VerifyingKey,
@@ -107,6 +112,8 @@ export interface WitnessUnionSnapshot {
     splitClaim: [string, string];
     proofMode: StoredRisc0Receipt["proofMode"];
     groth16Verified: boolean;
+    groth16Proof?: Groth16Proof | null;
+    groth16PublicInputs?: string[] | null;
     proofByteLength: number | null;
     proofBytesHex: string | null;
     starkVerified: boolean;
@@ -121,6 +128,8 @@ export interface LightNodeWitnessBundle {
   proverMode: "railway-hybrid-self-hosted";
   boundlessRequired: false;
   pinnedImageId: string;
+  groth16VkDigest: string;
+  solanaAnchor: SolanaAnchorDescriptor;
   timestamp: number;
   unionCount: number;
   unions: WitnessUnionSnapshot[];
@@ -132,6 +141,8 @@ export interface LightNodeWitnessBundle {
 export interface LightNodeNetworkHealthView {
   activeLightNodes: number;
   totalWitnessAttestations: number;
+  groth16PairingVerifiedAttestations: number;
+  solanaRpcVerifiedAttestations: number;
   totalVerifiedUnions: number;
   groth16VerifiedUnions: number;
   starkVerifiedUnions: number;
@@ -140,6 +151,8 @@ export interface LightNodeNetworkHealthView {
   boundlessRequired: false;
   zkEngine: string;
   pinnedImageId: string;
+  groth16VkDigest: string;
+  solanaAnchor: SolanaAnchorDescriptor;
   latestNetworkDigest: string;
   lastAttestedAt: number | null;
   zeroPiiIntegrityPct: 100;
@@ -612,6 +625,8 @@ export function buildLightNodeWitnessBundle(store: FtdpStore, nowSec: number): L
         splitClaim: storedZk.splitClaim,
         proofMode: storedZk.proofMode,
         groth16Verified: Boolean(storedZk.groth16Verified),
+        groth16Proof: storedZk.groth16Proof || null,
+        groth16PublicInputs: storedZk.groth16PublicInputs || null,
         proofByteLength: storedZk.proofByteLength || (storedZk.groth16Verified ? 196 : null),
         proofBytesHex: storedZk.proofBytesHex || null,
         starkVerified: Boolean(storedZk.starkVerified),
@@ -639,6 +654,8 @@ export function buildLightNodeWitnessBundle(store: FtdpStore, nowSec: number): L
         splitClaim: claim.splitClaim,
         proofMode: "risc0-claim-digest-witness",
         groth16Verified: false,
+        groth16Proof: null,
+        groth16PublicInputs: null,
         proofByteLength: null,
         proofBytesHex: null,
         starkVerified: false,
@@ -662,12 +679,17 @@ export function buildLightNodeWitnessBundle(store: FtdpStore, nowSec: number): L
   });
 
   const networkDigest = computeWitnessNetworkDigest(unions);
+  const kp = getFtdpGroth16Keypair();
+  const groth16VkDigest = computeVerifyingKeyDigest(kp.vk);
+  const solanaAnchor = buildSolanaAnchorDescriptor(store);
   return {
     bundleVersion: "FTDP_LIGHT_WITNESS_V1",
     zkEngine: "RISC Zero zkVM + Railway BLS12-381 Groth16 (Hybrid)",
     proverMode: "railway-hybrid-self-hosted",
     boundlessRequired: false,
     pinnedImageId,
+    groth16VkDigest,
+    solanaAnchor,
     timestamp: nowSec,
     unionCount: unions.length,
     unions,
@@ -695,6 +717,8 @@ export function buildLightNodeNetworkHealth(store: FtdpStore, nowSec: number): L
   return {
     activeLightNodes,
     totalWitnessAttestations: net.totalAttestations || 0,
+    groth16PairingVerifiedAttestations: net.groth16PairingVerifiedAttestations || 0,
+    solanaRpcVerifiedAttestations: net.solanaRpcVerifiedAttestations || 0,
     totalVerifiedUnions: bundle.unionCount,
     groth16VerifiedUnions,
     starkVerifiedUnions,
@@ -703,6 +727,8 @@ export function buildLightNodeNetworkHealth(store: FtdpStore, nowSec: number): L
     boundlessRequired: false,
     zkEngine: bundle.zkEngine,
     pinnedImageId: bundle.pinnedImageId,
+    groth16VkDigest: bundle.groth16VkDigest,
+    solanaAnchor: bundle.solanaAnchor,
     latestNetworkDigest: net.latestNetworkDigest || bundle.networkDigest,
     lastAttestedAt: net.lastAttestedAt || null,
     zeroPiiIntegrityPct: 100,
@@ -1003,6 +1029,10 @@ const ALLOWED_ATTEST_KEYS = new Set([
   "unionsVerified",
   "zeroPiiVerified",
   "schemaIntegrityVerified",
+  "groth16PairingVerifiedCount",
+  "solanaRpcVerified",
+  "solanaAnchorVerified",
+  "pairingLatencyMs",
   "latencyMs",
   "extensionVersion",
 ]);
@@ -1162,6 +1192,14 @@ export function recordLightNodeAttestation(params: {
   ag.passportContributors[walletKey] = existing;
 
   ag.lightNodeNetwork.totalAttestations += 1;
+  if (typeof obj.groth16PairingVerifiedCount === "number" && obj.groth16PairingVerifiedCount > 0) {
+    ag.lightNodeNetwork.groth16PairingVerifiedAttestations =
+      (ag.lightNodeNetwork.groth16PairingVerifiedAttestations || 0) + 1;
+  }
+  if (obj.solanaRpcVerified === true) {
+    ag.lightNodeNetwork.solanaRpcVerifiedAttestations =
+      (ag.lightNodeNetwork.solanaRpcVerifiedAttestations || 0) + 1;
+  }
   ag.lightNodeNetwork.witnessLastSeen[contributorIdHash] = nowSec;
   ag.lightNodeNetwork.latestNetworkDigest = liveBundle.networkDigest;
   ag.lightNodeNetwork.lastAttestedAt = nowSec;

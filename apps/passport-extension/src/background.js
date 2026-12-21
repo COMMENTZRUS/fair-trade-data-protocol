@@ -8,7 +8,11 @@ import {
   sanitizeLocalVisitMeta,
 } from "./firewall.js";
 import { normalizeContentIntentEvent } from "./engagement.js";
-import { sha256HexWebCrypto, verifyWitnessBundle } from "./lightNode.js";
+import {
+  sha256HexWebCrypto,
+  verifySolanaMainnetCrossCheck,
+  verifyWitnessBundle,
+} from "./lightNode.js";
 import { attachSessionEngagement, selectSessionsForChat, upsertLocalSessionEntry } from "./sessionStore.js";
 
 const CDN_WITNESS_BUNDLE_URL = "https://fairtradedata.org/api/witness-bundle";
@@ -115,6 +119,7 @@ async function getStateUnlocked() {
     "pendingIntentBatch",
     "cachedNetworkHealth",
     "cachedDataUnions",
+    "lastLightNodeProof",
   ]);
   const storedSettings = data.settings || {};
   const merged = { ...DEFAULT_SETTINGS, ...storedSettings };
@@ -137,6 +142,7 @@ async function getStateUnlocked() {
     pendingIntentBatch:
       data.pendingIntentBatch && typeof data.pendingIntentBatch === "object" ? data.pendingIntentBatch : {},
     cachedNetworkHealth: data.cachedNetworkHealth || null,
+    lastLightNodeProof: data.lastLightNodeProof || null,
     availableUnions: mergeAvailableUnions(data.cachedDataUnions),
   };
 }
@@ -332,16 +338,43 @@ async function runLightNodeWitnessCycle(manual = false) {
     if (!fetched.verified.valid) {
       await appendAuditEntry({
         kind: "blocked",
-        summary: `Safety Check Alert: ${fetched.verified.reason}`,
+        summary: `ZK Verification Alert: ${fetched.verified.reason}`,
       });
       return { ok: false, error: fetched.verified.reason };
     }
 
-    // Only cache verified Data Union list AFTER cryptographic verification succeeds
-    const api = getBrowserApi();
-    if (Array.isArray(fetched.bundle?.unions) && fetched.bundle.unions.length > 0) {
-      await api.storage.local.set({ cachedDataUnions: fetched.bundle.unions });
+    // Cross-check FTDP's pinned Solana Mainnet-Beta programs (& optional Memo epoch anchor) across 2 independent RPCs
+    const solanaCheck = await verifySolanaMainnetCrossCheck(fetched.bundle);
+    if (!solanaCheck.valid && solanaCheck.hardFailure) {
+      await appendAuditEntry({
+        kind: "blocked",
+        summary: `Solana Cross-Check Alert: ${solanaCheck.reason}`,
+      });
+      return { ok: false, error: solanaCheck.reason };
     }
+
+    const lastLightNodeProof = {
+      verifiedAt: Date.now(),
+      unionsVerified: fetched.verified.unionsVerified,
+      groth16PairingVerifiedCount: fetched.verified.groth16PairingVerifiedCount || 0,
+      pairingLatencyMs: fetched.verified.pairingLatencyMs || 0,
+      pinnedTrustAnchorVerified: Boolean(fetched.verified.pinnedTrustAnchorVerified),
+      solanaRpcVerified: Boolean(solanaCheck.verified),
+      solanaRpcsReached: solanaCheck.rpcsReached || 0,
+      solanaRpcsQueried: solanaCheck.rpcsQueried || 2,
+      solanaSlot: solanaCheck.slot || 0,
+      solanaEpochMemoVerified: Boolean(solanaCheck.epochMemoVerified),
+      solanaStatus: solanaCheck.status || "offline",
+    };
+
+    // Only cache verified Data Union list & proof telemetry AFTER cryptographic verification succeeds
+    const api = getBrowserApi();
+    await api.storage.local.set({
+      lastLightNodeProof,
+      ...(Array.isArray(fetched.bundle?.unions) && fetched.bundle.unions.length > 0
+        ? { cachedDataUnions: fetched.bundle.unions }
+        : {}),
+    });
 
     const submitAttestation = async (verified) => {
       const latencyMs = Math.max(1, Date.now() - t0);
@@ -354,6 +387,10 @@ async function runLightNodeWitnessCycle(manual = false) {
           unionsVerified: verified.unionsVerified,
           zeroPiiVerified: true,
           schemaIntegrityVerified: true,
+          groth16PairingVerifiedCount: verified.groth16PairingVerifiedCount || 0,
+          solanaRpcVerified: Boolean(solanaCheck.verified),
+          solanaAnchorVerified: Boolean(solanaCheck.epochMemoVerified),
+          pairingLatencyMs: verified.pairingLatencyMs || 0,
           latencyMs,
           extensionVersion: EXTENSION_VERSION,
         }),
@@ -368,9 +405,31 @@ async function runLightNodeWitnessCycle(manual = false) {
     if (usedCdn && attestRes.status === 400 && attestJson?.error === "digest_mismatch") {
       const fresh = await fetchAndVerifyBundle(originUrl);
       if (fresh.ok && fresh.verified.valid) {
-        if (Array.isArray(fresh.bundle?.unions) && fresh.bundle.unions.length > 0) {
-          await api.storage.local.set({ cachedDataUnions: fresh.bundle.unions });
+        const freshSolana = await verifySolanaMainnetCrossCheck(fresh.bundle);
+        if (!freshSolana.valid && freshSolana.hardFailure) {
+          await appendAuditEntry({
+            kind: "blocked",
+            summary: `Solana Cross-Check Alert: ${freshSolana.reason}`,
+          });
+          return { ok: false, error: freshSolana.reason };
         }
+        await api.storage.local.set({
+          lastLightNodeProof: {
+            ...lastLightNodeProof,
+            verifiedAt: Date.now(),
+            unionsVerified: fresh.verified.unionsVerified,
+            groth16PairingVerifiedCount: fresh.verified.groth16PairingVerifiedCount || 0,
+            pairingLatencyMs: fresh.verified.pairingLatencyMs || 0,
+            solanaRpcVerified: Boolean(freshSolana.verified),
+            solanaRpcsReached: freshSolana.rpcsReached || 0,
+            solanaSlot: freshSolana.slot || 0,
+            solanaEpochMemoVerified: Boolean(freshSolana.epochMemoVerified),
+            solanaStatus: freshSolana.status || "offline",
+          },
+          ...(Array.isArray(fresh.bundle?.unions) && fresh.bundle.unions.length > 0
+            ? { cachedDataUnions: fresh.bundle.unions }
+            : {}),
+        });
         ({ res: attestRes, json: attestJson } = await submitAttestation(fresh.verified));
       }
     }
@@ -394,14 +453,20 @@ async function runLightNodeWitnessCycle(manual = false) {
     await api.storage.local.set({
       ...(attestJson.networkHealth ? { cachedNetworkHealth: attestJson.networkHealth } : {}),
     });
+    const pairingNote = lastLightNodeProof.groth16PairingVerifiedCount > 0
+      ? `${lastLightNodeProof.groth16PairingVerifiedCount} BLS12-381 Groth16 proofs in ${lastLightNodeProof.pairingLatencyMs}ms`
+      : "RISC Zero claims";
+    const solanaNote = lastLightNodeProof.solanaRpcVerified
+      ? ` · Solana Mainnet (${lastLightNodeProof.solanaRpcsReached}/${lastLightNodeProof.solanaRpcsQueried} RPCs)`
+      : "";
     await appendAuditEntry(
       {
         kind: "witness",
-        summary: `Verified ${attestJson.unionsVerified} Data Unions are zero-PII & untampered`,
+        summary: `Verified ${attestJson.unionsVerified} unions locally (${pairingNote}${solanaNote})`,
       },
       "attested"
     );
-    return { ok: true, attestation: attestJson };
+    return { ok: true, attestation: attestJson, proof: lastLightNodeProof };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "Network error" };
   }

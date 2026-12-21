@@ -104,13 +104,13 @@
           <div id="blockedChips" class="chips"></div>
         </div>
 
-        <!-- Pure B2B Community Light Node -->
+        <!-- Pure B2B Trustless ZK Light Node -->
         <div class="setting-card">
           <div class="setting-row">
             <div>
-              <div class="setting-title">🌐 Fair Trade Light Node</div>
+              <div class="setting-title">🌐 Fair Trade ZK Light Node</div>
               <div class="setting-desc" id="lightNodeDesc">
-                Quietly verifies zero-PII Data Union proofs every 10 minutes. No wallet needed — 96.5% of Data Union USDC supports verified websites (3.5% Foundation).
+                Mathematically verifies BLS12-381 Groth16 zero-PII proofs locally against a pinned key &amp; cross-checks Solana Mainnet every 10 minutes. No wallet needed — 96.5% of Data Union USDC supports verified websites (3.5% Foundation).
               </div>
             </div>
             <label class="switch sm" title="Toggle Community Light Node">
@@ -121,6 +121,9 @@
           <div class="setting-row" style="font-size: 11.5px; color: #a7d4e2">
             <span>Verified Unions: <strong id="verifiedUnionsText">10/10</strong> · Active Nodes: <strong id="networkNodesText">Live</strong></span>
             <button type="button" id="verifyNowBtn" class="btn-soft">Check Now</button>
+          </div>
+          <div id="zkLocalProofStatus" style="font-size: 11px; color: #86efac; margin-top: 6px; line-height: 1.45">
+            Local BLS12-381 Pairings: Ready · Pinned VK &amp; Solana Mainnet Cross-Check
           </div>
         </div>
 

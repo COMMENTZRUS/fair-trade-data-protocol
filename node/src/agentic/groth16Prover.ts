@@ -14,6 +14,7 @@ import {
 import { FtdpStore } from "../store";
 import { ensureAgenticState } from "./agenticStore";
 import { buildLightNodeWitnessBundle } from "./passport";
+import { publishSolanaEpochAnchor } from "./solanaAnchor";
 
 const Fr = bls12_381.fields.Fr;
 const R = Fr.ORDER;
@@ -473,6 +474,33 @@ export class RailwayGroth16EpochWorker {
 
   start(intervalMs = 600_000): void {
     this.stop();
+    const maybeAnchorOnSolana = () => {
+      if (!(process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY || "").trim()) return;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const bundle = buildLightNodeWitnessBundle(this.store, nowSec);
+      void publishSolanaEpochAnchor({
+        store: this.store,
+        networkDigest: bundle.networkDigest,
+        pinnedImageId: bundle.pinnedImageId,
+        groth16VkDigest: bundle.groth16VkDigest,
+        unionCount: bundle.unionCount,
+        nowSec,
+      })
+        .then((res) => {
+          if (res.ok && !res.skipped) {
+            console.log(
+              JSON.stringify({
+                level: "info",
+                msg: "Solana Mainnet-Beta ZK epoch memo anchored",
+                txSignature: res.anchor.txSignature,
+                networkDigest: res.anchor.networkDigest,
+              })
+            );
+          }
+        })
+        .catch(() => {});
+    };
+
     try {
       const summary = this.runOnce(false);
       console.log(
@@ -485,6 +513,7 @@ export class RailwayGroth16EpochWorker {
           totalTimeMs: summary.totalTimeMs,
         })
       );
+      maybeAnchorOnSolana();
     } catch (err) {
       console.error(
         JSON.stringify({
@@ -507,6 +536,7 @@ export class RailwayGroth16EpochWorker {
               totalTimeMs: summary.totalTimeMs,
             })
           );
+          maybeAnchorOnSolana();
         }
       } catch (err) {
         console.error(

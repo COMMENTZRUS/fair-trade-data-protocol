@@ -2117,3 +2117,114 @@ test("Living History App: AES-256-GCM encrypted vault, Sync Key auth, Privacy Sh
   assert.ok(capturedSystemPrompt.includes("Solid-State Solar Storage Guide"));
   assert.ok(!capturedSystemPrompt.includes("Bank Balance"), "Sensitive host must be scrubbed even in local-chat");
 });
+
+test("v3.2.0 Trustless Light Node: witness-bundle embeds Groth16 proofs + VK digest, Solana Memo epoch anchor & pairing attestation metrics", async () => {
+  const store = new FtdpStore();
+  let capturedSendTxBase64 = "";
+  const srv = createFtdpServer({
+    store,
+    apiKey: "zk-anchor-op-key",
+    jwtSecret: "zk-anchor-jwt",
+    outboundFetchOpts: {
+      lookupAll: async () => [{ address: "147.75.83.83", family: 4 }],
+      fetchImpl: (async (_url: string, init?: RequestInit) => {
+        const req = JSON.parse(String(init?.body || "{}")) as { method?: string; params?: unknown[] };
+        if (req.method === "getLatestBlockhash") {
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              result: {
+                context: { slot: 484180000 },
+                value: { blockhash: "11111111111111111111111111111111" },
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        if (req.method === "sendTransaction") {
+          capturedSendTxBase64 = String(req.params?.[0] || "");
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 2,
+              result: "5xAnchoredSolanaMemoTxSig111111111111111111111111111111111111111",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response("{}", { status: 400 });
+      }) as unknown as typeof fetch,
+    },
+  });
+
+  const call = async (method: string, route: string, headers: Record<string, string> = {}, body?: unknown) => {
+    const res = await srv.handleRequest(
+      method,
+      route,
+      { host: "ftdp.local", "content-type": "application/json", ...headers },
+      body ? JSON.stringify(body) : "",
+      "198.51.100.42"
+    );
+    return { status: res.status, json: () => JSON.parse(res.body) };
+  };
+
+  // 1. Trigger Groth16 proving across all unions
+  const proveRes = await call("POST", "/v1/zk/prove-now", { "x-ftdp-api-key": "zk-anchor-op-key" }, { force: true });
+  assert.equal(proveRes.status, 200);
+  assert.ok(proveRes.json().provedCount >= 1);
+
+  // 2. Witness bundle embeds full groth16Proof (a, b, c), groth16VkDigest, and solanaAnchor metadata
+  const bundleRes = await call("GET", "/v1/passport/witness-bundle");
+  assert.equal(bundleRes.status, 200);
+  const bundle = bundleRes.json();
+  assert.match(bundle.groth16VkDigest, /^0x[0-9a-f]{64}$/);
+  assert.equal(bundle.solanaAnchor.adminUnionProgramId, "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK");
+  const firstUnion = bundle.unions[0];
+  assert.equal(firstUnion.zkClaim.groth16Verified, true);
+  assert.ok(firstUnion.zkClaim.groth16Proof?.a?.x, "witness-bundle must include Groth16 proof coordinates for local browser pairing");
+  assert.equal(firstUnion.zkClaim.groth16PublicInputs.length, 3);
+
+  // 3. POST /v1/zk/anchor-solana rejects unauthenticated callers (401)
+  assert.equal((await call("POST", "/v1/zk/anchor-solana")).status, 401);
+
+  // 4. Operator anchors epoch on Solana via SPL Memo using Ed25519 secret key
+  const prevKey = process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY;
+  process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY = "11".repeat(32); // 32-byte Ed25519 seed hex
+  try {
+    const anchorRes = await call("POST", "/v1/zk/anchor-solana", { "x-ftdp-api-key": "zk-anchor-op-key" });
+    assert.equal(anchorRes.status, 200);
+    const anchored = anchorRes.json().anchor;
+    assert.equal(anchored.txSignature, "5xAnchoredSolanaMemoTxSig111111111111111111111111111111111111111");
+    assert.ok(anchored.memo.includes(bundle.networkDigest));
+    assert.ok(anchored.memo.includes("pii=0"));
+    assert.ok(Buffer.from(capturedSendTxBase64, "base64").length > 120);
+
+    // Witness bundle now advertises latestEpochAnchor
+    const bundle2 = (await call("GET", "/v1/passport/witness-bundle")).json();
+    assert.equal(bundle2.solanaAnchor.latestEpochAnchor.txSignature, anchored.txSignature);
+  } finally {
+    if (prevKey === undefined) delete process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY;
+    else process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY = prevKey;
+  }
+
+  // 5. Browser Light Node attestation records local BLS12-381 pairing + Solana RPC verification counters
+  const attestRes = await call("POST", "/v1/passport/attest", {}, {
+    nodeId: "node_abcdef1234567890",
+    verifiedNetworkDigest: bundle.networkDigest,
+    unionsVerified: bundle.unionCount,
+    zeroPiiVerified: true,
+    schemaIntegrityVerified: true,
+    groth16PairingVerifiedCount: bundle.unionCount,
+    solanaRpcVerified: true,
+    solanaAnchorVerified: true,
+    pairingLatencyMs: 24,
+    latencyMs: 95,
+    extensionVersion: "3.2.0",
+  });
+  assert.equal(attestRes.status, 201);
+  const health = attestRes.json().networkHealth;
+  assert.equal(health.groth16PairingVerifiedAttestations, 1);
+  assert.equal(health.solanaRpcVerifiedAttestations, 1);
+  assert.equal(health.groth16VkDigest, bundle.groth16VkDigest);
+});

@@ -29,6 +29,11 @@ import {
 import { resolvePinnedImageId, RISC0_CLAIM_SPEC, RISC0_GROTH16_SELECTOR } from "./risc0Verifier";
 import { getFtdpGroth16Keypair, proveAllUnionsEpochGroth16 } from "./groth16Prover";
 import {
+  buildSolanaAnchorDescriptor,
+  computeVerifyingKeyDigest,
+  publishSolanaEpochAnchor,
+} from "./solanaAnchor";
+import {
   authenticateLivingHistorySyncKey,
   deleteLivingHistorySession,
   getLivingHistorySyncKeyStatus,
@@ -452,13 +457,31 @@ export async function tryHandleAgenticRoute(
         pairingCurve: "BLS12-381",
         groth16CircuitId: kp.circuitId,
         groth16ProofBytes: 196,
+        groth16VkDigest: computeVerifyingKeyDigest(kp.vk),
         groth16VerifyingKey: kp.vk,
         pinnedImageId: resolvePinnedImageId(),
+        solanaAnchor: buildSolanaAnchorDescriptor(store),
         bonsaiConfigured: Boolean(process.env.BONSAI_API_KEY && process.env.BONSAI_API_URL),
         guestCrate: "zk/risc0-union-prover/methods/guest",
       },
       { "Cache-Control": "public, max-age=120" }
     );
+  }
+
+  if (method === "POST" && pathname === "/v1/zk/anchor-solana") {
+    if (!requireNodeOperator()) return operatorDenied("Forbidden: operator auth required to anchor ZK epoch on Solana");
+    const bundle = buildLightNodeWitnessBundle(store, nowSec);
+    const res = await publishSolanaEpochAnchor({
+      store,
+      networkDigest: bundle.networkDigest,
+      pinnedImageId: bundle.pinnedImageId,
+      groth16VkDigest: bundle.groth16VkDigest,
+      unionCount: bundle.unionCount,
+      nowSec,
+      fetchImpl: ctx.outboundFetchOpts?.fetchImpl,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { ok: true, skipped: Boolean(res.skipped), anchor: res.anchor });
   }
 
   if (method === "POST" && pathname === "/v1/zk/prove-now") {
