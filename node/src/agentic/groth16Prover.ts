@@ -344,19 +344,28 @@ export function proveAllUnionsEpochGroth16(params: {
       journalDigest: u.zkClaim.journalDigest,
     });
 
-    if (
+    const existingValidUnderCurrentVk = Boolean(
       !force &&
-      existing &&
-      existing.groth16Verified &&
-      existing.claimDigest.toLowerCase() === currentClaim.claimDigest.toLowerCase() &&
-      existing.groth16Proof
-    ) {
+        existing &&
+        existing.groth16Verified &&
+        existing.claimDigest.toLowerCase() === currentClaim.claimDigest.toLowerCase() &&
+        existing.groth16Proof &&
+        Array.isArray(existing.groth16PublicInputs) &&
+        existing.groth16PublicInputs.length === 3 &&
+        verifyGroth16PairingProof({
+          vk: kp.vk,
+          proof: existing.groth16Proof,
+          publicInputs: existing.groth16PublicInputs.map((v) => BigInt(v)),
+        }).valid
+    );
+
+    if (existingValidUnderCurrentVk) {
       skippedCount += 1;
       results.push({
         unionId: u.unionId,
-        claimDigest: existing.claimDigest,
-        proofMode: existing.proofMode,
-        proofByteLength: existing.proofByteLength || 196,
+        claimDigest: existing!.claimDigest,
+        proofMode: existing!.proofMode,
+        proofByteLength: existing!.proofByteLength || 196,
         provingTimeMs: 0,
         status: "up_to_date",
       });
