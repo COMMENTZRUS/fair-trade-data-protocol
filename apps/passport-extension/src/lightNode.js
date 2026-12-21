@@ -458,9 +458,14 @@ export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
   // If the server published an on-chain Solana Memo epoch anchor tx, verify it cryptographically on-chain
   let epochMemoVerified = false;
   let arweaveMemoVerified = false;
+  let epochMatchesLive = false;
   if (latestEpochAnchor?.txSignature) {
     const memoChecks = healthy.map((r) => r.memoAnchorCheck).filter(Boolean);
-    const expectedDigestLower = String(bundle.networkDigest || "").toLowerCase();
+    const liveDigestLower = String(bundle.networkDigest || "").toLowerCase();
+    // Compare on-chain Memo against the anchored epoch digest (live traffic may advance bundle.networkDigest
+    // between 10-minute epoch anchor transactions without invalidating the finalized on-chain epoch!)
+    const anchoredDigestLower = String(latestEpochAnchor.networkDigest || bundle.networkDigest || "").toLowerCase();
+    epochMatchesLive = Boolean(liveDigestLower && anchoredDigestLower === liveDigestLower);
     const expectedImgShort = PINNED_RISC0_IMAGE_ID.toLowerCase().slice(0, 18);
     const expectedArweaveId =
       typeof latestEpochAnchor.arweaveTxId === "string" && latestEpochAnchor.arweaveTxId.trim()
@@ -478,7 +483,7 @@ export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
       }
       const matched = mc.memos.some(
         (m) =>
-          m.toLowerCase().includes(expectedDigestLower) &&
+          m.toLowerCase().includes(anchoredDigestLower) &&
           m.toLowerCase().includes(expectedImgShort) &&
           m.toLowerCase().includes("pii=0")
       );
@@ -488,7 +493,7 @@ export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
           hardFailure: true,
           verified: false,
           rpcsReached: healthy.length,
-          reason: "Solana on-chain Memo payload does not match verified networkDigest & pinned imageId",
+          reason: "Solana on-chain Memo payload does not match anchored epoch networkDigest & pinned imageId",
         };
       }
       if (expectedArweaveId) {
@@ -517,6 +522,7 @@ export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
     slot: Math.max(...healthy.map((r) => r.slot || 0)),
     splitterInitialized: healthy.some((r) => r.splitterInitialized),
     epochMemoVerified,
+    epochMatchesLive,
     arweaveMemoVerified,
     solanaExplorerUrl: latestEpochAnchor?.explorerUrl || null,
     arweaveUrl: latestEpochAnchor?.arweaveUrl || bundle.arweaveUrl || null,

@@ -588,6 +588,23 @@ test("Solana Mainnet-Beta multi-RPC cross-check verifies deployed programs, SPL 
   assert.equal(badMemo.valid, false);
   assert.equal(badMemo.hardFailure, true);
 
+  // 3b. Live traffic advancing bundle.networkDigest between 10-min epochs still verifies the finalized anchored epoch
+  const advancedLive = await verifySolanaMainnetCrossCheck(
+    {
+      ...bundle,
+      networkDigest: "0x" + "cd".repeat(32),
+      solanaAnchor: {
+        ...bundle.solanaAnchor,
+        latestEpochAnchor: { ...bundle.solanaAnchor.latestEpochAnchor, networkDigest },
+      },
+    },
+    { fetchImpl: makeMockRpcFetch() }
+  );
+  assert.equal(advancedLive.valid, true);
+  assert.equal(advancedLive.epochMemoVerified, true);
+  assert.equal(advancedLive.arweaveMemoVerified, true);
+  assert.equal(advancedLive.epochMatchesLive, false);
+
   // 4. Both public RPCs offline -> soft-degrade gracefully without false tamper alert
   const offline = await verifySolanaMainnetCrossCheck(bundle, {
     fetchImpl: async () => {
