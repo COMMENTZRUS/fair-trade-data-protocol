@@ -1,0 +1,186 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import crypto from "crypto";
+import {
+  ARWEAVE_FREE_MAX_BYTES,
+  buildAns104SigningPayload,
+  buildRfc6962MerkleTree,
+  buildSignedSolanaMemoTx,
+  buildSolscanTxUrl,
+  createMerkleReceipt,
+  deepHash,
+  encodeZigZagVarint,
+  fetchJsonFromArweave,
+  formatEpochMemo,
+  getRfc6962MerkleProof,
+  isValidArweaveTxId,
+  parseSolanaEd25519Keypair,
+  rfc6962LeafHash,
+  rfc6962LeafHashJson,
+  rfc6962NodeHash,
+  serializeAns104Tags,
+  serializeSignedAns104DataItem,
+  SOLANA_MEMO_MAX_BYTES,
+  uploadAns104ToTurbo,
+  verifyRfc6962MerkleProof,
+} from "../index";
+
+function createTestEd25519Signer() {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+  const spki = publicKey.export({ format: "der", type: "spki" }) as Buffer;
+  const ownerPubkeyBytes = Buffer.from(spki.subarray(spki.length - 32));
+  const pkcs8 = privateKey.export({ format: "der", type: "pkcs8" }) as Buffer;
+  const seed32 = Buffer.from(pkcs8.subarray(pkcs8.length - 32));
+  const solSecret64 = Buffer.concat([seed32, ownerPubkeyBytes]);
+  return { publicKey, privateKey, ownerPubkeyBytes, solSecret64 };
+}
+
+test("ANS-104 encoding, deepHash, Turbo fallback & spoofed txId rejection", async () => {
+  assert.deepEqual(encodeZigZagVarint(0), Buffer.from([0x00]));
+  assert.deepEqual(encodeZigZagVarint(1), Buffer.from([0x02]));
+  assert.deepEqual(encodeZigZagVarint(64), Buffer.from([0x80, 0x01]));
+
+  const tags = [
+    { name: "Content-Type", value: "application/json" },
+    { name: "Protocol", value: "ftdp-test" },
+  ];
+  const serializedTags = serializeAns104Tags(tags);
+  assert.ok(serializedTags.length > 0);
+  assert.equal(serializedTags[serializedTags.length - 1], 0x00);
+
+  const dh1 = deepHash([Buffer.from("a"), Buffer.from("b")]);
+  const dh2 = deepHash([Buffer.from("ab")]);
+  assert.equal(dh1.length, 48);
+  assert.notEqual(dh1.toString("hex"), dh2.toString("hex"));
+
+  const kp = createTestEd25519Signer();
+  const dataBytes = Buffer.from(JSON.stringify({ ok: true, piiFields: 0 }), "utf8");
+  const payload48 = buildAns104SigningPayload({
+    ownerPubkeyBytes: kp.ownerPubkeyBytes,
+    serializedTags,
+    dataBytes,
+  });
+  const sig64 = crypto.sign(null, payload48, kp.privateKey);
+  const { rawDataItem, txId } = serializeSignedAns104DataItem({
+    signature64: sig64,
+    ownerPubkeyBytes: kp.ownerPubkeyBytes,
+    tags,
+    serializedTags,
+    dataBytes,
+  });
+  assert.equal(isValidArweaveTxId(txId), true);
+  assert.equal(rawDataItem.readUInt16LE(0), 2);
+
+  // First endpoint returns 503, second returns spoofed ID -> returns null safely
+  let calls = 0;
+  const spoofedRes = await uploadAns104ToTurbo({
+    dataBytes,
+    tags,
+    signer: { mode: "local-keypair", ownerPubkeyBytes: kp.ownerPubkeyBytes, privateKey: kp.privateKey },
+    endpoints: ["https://fail.local/v1", "https://spoof.local/v1"],
+    maxDataBytes: ARWEAVE_FREE_MAX_BYTES,
+    onWarn: () => {},
+    fetchImpl: async () => {
+      calls++;
+      if (calls === 1) return new Response("unavailable", { status: 503 });
+      return new Response(JSON.stringify({ id: "A".repeat(43) }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    },
+  });
+  assert.equal(spoofedRes, null);
+  assert.equal(calls, 2);
+
+  // Valid upload returns exact matching txId on fallback endpoint
+  calls = 0;
+  const okRes = await uploadAns104ToTurbo({
+    dataBytes,
+    tags,
+    signer: { mode: "local-keypair", ownerPubkeyBytes: kp.ownerPubkeyBytes, privateKey: kp.privateKey },
+    endpoints: ["https://fail.local/v1", "https://ok.local/v1"],
+    onWarn: () => {},
+    fetchImpl: async (_url, init) => {
+      calls++;
+      if (calls === 1) return new Response("down", { status: 502 });
+      const bodyBuf = Buffer.from(init?.body as Uint8Array);
+      const itemSig = bodyBuf.subarray(2, 66);
+      const computedId = crypto.createHash("sha256").update(itemSig).digest("base64url");
+      return new Response(JSON.stringify({ id: computedId }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    },
+  });
+  assert.ok(okRes);
+  assert.equal(okRes.arweaveUrl, `https://arweave.net/${okRes.txId}`);
+
+  // Bounded fetch rejects invalid txId and oversized response
+  assert.equal(await fetchJsonFromArweave("bad-id"), null);
+  const fetched = await fetchJsonFromArweave<{ hello: string }>("B".repeat(43), {
+    maxBytes: 1024,
+    fetchImpl: async () => new Response(JSON.stringify({ hello: "world" }), { status: 200 }),
+  });
+  assert.deepEqual(fetched, { hello: "world" });
+});
+
+test("Solana SPL Memo v2 formatting, 566-byte guard, keypair parsing & signed tx", () => {
+  const kp = createTestEd25519Signer();
+  const parsed = parseSolanaEd25519Keypair(JSON.stringify(Array.from(kp.solSecret64)));
+  assert.equal(Buffer.compare(parsed.pubkeyBytes, kp.ownerPubkeyBytes), 0);
+
+  const arId = "C".repeat(43);
+  const memo = formatEpochMemo({
+    prefix: "ftdp:zk-epoch:v1|",
+    epochDigest: "0x" + "ab".repeat(32),
+    fields: { u: 4, pii: 0 },
+    arweaveTxId: arId,
+  });
+  assert.ok(memo.includes(`|ar=${arId}`));
+  assert.ok(Buffer.byteLength(memo, "utf8") <= SOLANA_MEMO_MAX_BYTES);
+
+  assert.throws(() =>
+    formatEpochMemo({
+      prefix: "ftdp:zk-epoch:v1|",
+      epochDigest: "0x" + "ab".repeat(32),
+      fields: { pad: "x".repeat(600) },
+    })
+  );
+
+  const blockhash = Buffer.alloc(32, 7);
+  const fakeHash = crypto.createHash("sha256").update(blockhash).digest();
+  // Encode 32 bytes as base58 via helper indirectly via keypair address shape
+  const { rawTx, txSignature } = buildSignedSolanaMemoTx({
+    signer: parsed,
+    memo,
+    recentBlockhash: parsed.address,
+  });
+  assert.ok(rawTx.length > 100);
+  assert.ok(txSignature.length >= 64);
+  assert.match(buildSolscanTxUrl(txSignature, "mainnet-beta"), /^https:\/\/solscan\.io\/tx\//);
+  assert.match(buildSolscanTxUrl(txSignature, "devnet"), /\?cluster=devnet$/);
+  void fakeHash;
+});
+
+test("RFC-6962 Merkle tree proofs, receipts & second-preimage resistance", () => {
+  const leaves = [
+    rfc6962LeafHashJson({ id: "c1", value: 1 }),
+    rfc6962LeafHashJson({ id: "c2", value: 2 }),
+    rfc6962LeafHashJson({ id: "c3", value: 3 }),
+  ];
+  const tree = buildRfc6962MerkleTree(leaves);
+  for (let i = 0; i < leaves.length; i++) {
+    const proof = getRfc6962MerkleProof(tree.layers, i);
+    assert.equal(verifyRfc6962MerkleProof(leaves[i].toString("hex"), i, proof, tree.rootHex), true);
+    assert.equal(verifyRfc6962MerkleProof(leaves[i].toString("hex"), (i + 1) % 3, proof, tree.rootHex), false);
+  }
+
+  // Second-preimage forgery: treating concat(leaf0, leaf1) as a raw leaf must NOT equal node hash
+  const internalNode = rfc6962NodeHash(leaves[0], leaves[1]);
+  const forgedLeaf = rfc6962LeafHash(Buffer.concat([leaves[0], leaves[1]]));
+  assert.notEqual(internalNode.toString("hex"), forgedLeaf.toString("hex"));
+
+  const receipt = createMerkleReceipt({ leaves, leafIndex: 2, arweaveTxId: "D".repeat(43) });
+  assert.equal(receipt.spec, "rfc6962-sha256.v1");
+  assert.equal(verifyRfc6962MerkleProof(receipt.leafHex, receipt.leafIndex, receipt.proof, receipt.rootHex), true);
+});

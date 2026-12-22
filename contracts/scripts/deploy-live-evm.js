@@ -117,7 +117,10 @@ async function main() {
     "DataUnionFactory",
     "FtdAccessStaking",
     "ComputeToDataEscrow",
-    "AdminControlledSplitter",
+    "FtdpAdminSplitter",
+    "FtdpERC20Splitter",
+    "FtdpShareToken",
+    "VotesSplitterShare",
   ];
   for (const name of requiredArtifacts) loadArtifact(name);
 
@@ -201,8 +204,19 @@ async function main() {
   const market = await deployContract(wallet, "Market", [clientConfig.address, accessPermissions.address]);
   await (await accessPermissions.contract.setAuthorizedMarket(market.address, true)).wait();
 
-  // 3. DataUnionFactory
-  const factory = await deployContract(wallet, "DataUnionFactory", [trackedTokens, multisig]);
+  // 3. Locked Splitter Implementations + DataUnionFactory
+  const adminImpl = await deployContract(wallet, "FtdpAdminSplitter", [true, "FTDPDataUnion"]);
+  const erc20Impl = await deployContract(wallet, "FtdpERC20Splitter", [true, "FTDPDataUnion"]);
+  const shareImpl = await deployContract(wallet, "FtdpShareToken", [true]);
+  const votesImpl = await deployContract(wallet, "VotesSplitterShare", [true]);
+  const factory = await deployContract(wallet, "DataUnionFactory", [
+    trackedTokens,
+    multisig,
+    adminImpl.address,
+    erc20Impl.address,
+    shareImpl.address,
+    votesImpl.address,
+  ]);
 
   // 4. Phase 4 v2 Modules
   const staking = await deployContract(wallet, "FtdAccessStaking", [
@@ -237,7 +251,7 @@ async function main() {
     const topNewsSub = await createTier("top-news-tier3", "Top News Community Pool (Tier-3)", commentSub);
     const rmvSub = await createTier("ratemyvideo-tier3", "RateMyVideo Reviewer Pool (Tier-3)", commentSub);
 
-    const splitterAbi = loadArtifact("AdminControlledSplitter").abi;
+    const splitterAbi = loadArtifact("FtdpAdminSplitter").abi;
     const rootContract = new ethers.Contract(rootAddr, splitterAbi, wallet);
     await (
       await rootContract.setSharesMulti([
@@ -295,6 +309,10 @@ async function main() {
       clientConfigManager: clientConfig.address,
       accessPermissions: accessPermissions.address,
       market: market.address,
+      adminSplitterImpl: adminImpl.address,
+      erc20SplitterImpl: erc20Impl.address,
+      dynamicShareImpl: shareImpl.address,
+      votesShareImpl: votesImpl.address,
       dataUnionFactory: factory.address,
       ftdAccessStaking: staking.address,
       computeToDataEscrow: c2dEscrow.address,

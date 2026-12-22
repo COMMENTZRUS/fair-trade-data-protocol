@@ -3,6 +3,8 @@ import { HolderShareUpdate } from "./types";
 
 export const ADMIN_SPLITTER_ABI = [
   "function owner() view returns (address)",
+  "function pendingOwner() view returns (address)",
+  "function activeShareholders() view returns (uint256)",
   "function upstreamSplitter() view returns (address)",
   "function shares(address shareholder) view returns (uint256)",
   "function totalShares() view returns (uint256)",
@@ -14,6 +16,7 @@ export const ADMIN_SPLITTER_ABI = [
   "function withdrawn(address shareholder, address token) view returns (uint256)",
   "function supportedTokensAll() view returns (address[])",
   "function beneficiary(address user) view returns (address)",
+  "function beneficiaryOf(address shareholder) view returns (address)",
   "function nonces(address owner) view returns (uint256)",
   "function setShares(address shareholder, uint256 newShares)",
   "function setSharesMulti((address shareholder, uint256 shares)[] hs)",
@@ -21,7 +24,10 @@ export const ADMIN_SPLITTER_ABI = [
   "function setBeneficiary(address beneficiary_)",
   "function setBeneficiaryMeta(address user, address beneficiary_, uint256 deadline, uint8 v, bytes32 r, bytes32 s)",
   "function releaseUnallocated()",
+  "function releaseUnallocatedToPool(address token, uint256 amount)",
+  "function sweepUnallocated(address token, address recipient, uint256 amount)",
   "function transferOwnership(address newOwner)",
+  "function acceptOwnership()",
   "function withdraw(address shareholder, address tokenAddress, uint256 amount)",
   "function withdrawAll(address shareholder, address tokenAddress) returns (uint256)",
 ];

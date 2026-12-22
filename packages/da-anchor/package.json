@@ -1,0 +1,54 @@
+{
+  "name": "@ftdp/da-anchor",
+  "version": "1.0.0",
+  "description": "Shared zero-dependency Arweave ANS-104 Turbo uploader, Solana SPL Memo v2 epoch anchoring, and RFC-6962 Merkle receipt helpers for FTDP, Comment Protocol, and Panorama.",
+  "license": "MIT",
+  "homepage": "https://fairtradedata.org",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/COMMENTZRUS/fair-trade-data-protocol.git",
+    "directory": "packages/da-anchor"
+  },
+  "main": "./dist/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/index.js"
+    },
+    "./arweave": {
+      "types": "./dist/arweave.d.ts",
+      "import": "./dist/esm/arweave.js",
+      "require": "./dist/arweave.js"
+    },
+    "./solana-memo": {
+      "types": "./dist/solanaMemo.d.ts",
+      "import": "./dist/esm/solanaMemo.js",
+      "require": "./dist/solanaMemo.js"
+    },
+    "./merkle": {
+      "types": "./dist/merkle.d.ts",
+      "import": "./dist/esm/merkle.js",
+      "require": "./dist/merkle.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "!dist/test/**",
+    "!dist/esm/test/**"
+  ],
+  "scripts": {
+    "build": "node scripts/build.js",
+    "test": "node --test dist/test/*.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.2"
+  }
+}

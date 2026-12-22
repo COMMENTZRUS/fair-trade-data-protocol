@@ -1,6 +1,7 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { parseEther, parseUnits, ZeroAddress } from "ethers";
+import { deployDataUnionFactory } from "./helpers/factory";
 
 describe("MultiSplitter Hardening & Regression Suite", function () {
   async function deployFixture() {
@@ -12,8 +13,7 @@ describe("MultiSplitter Hardening & Regression Suite", function () {
 
     const tokens = [ZeroAddress, await usdc.getAddress(), await ftd.getAddress()];
 
-    const Factory = await ethers.getContractFactory("DataUnionFactory");
-    const factory = await Factory.deploy(tokens, owner.address);
+    const factory = await deployDataUnionFactory(tokens, owner.address);
 
     await usdc.mint(owner.address, parseUnits("1000000", 6));
     await ftd.mint(owner.address, parseEther("1000000"));
@@ -26,7 +26,7 @@ describe("MultiSplitter Hardening & Regression Suite", function () {
 
     await factory.createAdminDataUnion("multi-token-test", "MultiToken Union", admin.address, tokens, ZeroAddress, 0);
     const unionAddr = await factory.allUnions(0);
-    const union = await ethers.getContractAt("AdminControlledSplitter", unionAddr);
+    const union = await ethers.getContractAt("FtdpAdminSplitter", unionAddr);
 
     // u1 starts with 100% of shares
     await union.connect(admin).setShares(u1.address, 100);
@@ -59,12 +59,12 @@ describe("MultiSplitter Hardening & Regression Suite", function () {
     // Tier-1 Root Union
     await factory.createAdminDataUnion("root-union", "Root Union", admin.address, tokens, ZeroAddress, 0);
     const rootAddr = await factory.allUnions(0);
-    const root = await ethers.getContractAt("AdminControlledSplitter", rootAddr);
+    const root = await ethers.getContractAt("FtdpAdminSplitter", rootAddr);
 
     // Tier-2 Sub-Splitter pointing at Root Union via init()
     await factory.createAdminDataUnion("sub-union", "App Sub-Splitter", admin.address, tokens, rootAddr, 0);
     const subAddr = await factory.allUnions(1);
-    const sub = await ethers.getContractAt("AdminControlledSplitter", subAddr);
+    const sub = await ethers.getContractAt("FtdpAdminSplitter", subAddr);
 
     expect(await sub.upstreamSplitter()).to.equal(rootAddr);
 
@@ -94,7 +94,7 @@ describe("MultiSplitter Hardening & Regression Suite", function () {
 
     await factory.createAdminDataUnion("meta-union", "Meta Union", admin.address, tokens, ZeroAddress, 0);
     const unionAddr = await factory.allUnions(0);
-    const union = await ethers.getContractAt("AdminControlledSplitter", unionAddr);
+    const union = await ethers.getContractAt("FtdpAdminSplitter", unionAddr);
 
     const network = await ethers.provider.getNetwork();
     const block = await ethers.provider.getBlock("latest");
@@ -146,7 +146,7 @@ describe("MultiSplitter Hardening & Regression Suite", function () {
 
     await factory.createAdminDataUnion("reentrancy-union", "Guard Union", admin.address, tokens, ZeroAddress, 0);
     const unionAddr = await factory.allUnions(0);
-    const union = await ethers.getContractAt("AdminControlledSplitter", unionAddr);
+    const union = await ethers.getContractAt("FtdpAdminSplitter", unionAddr);
 
     const Attacker = await ethers.getContractFactory("ReentrantReceiver");
     const attacker = await Attacker.deploy(unionAddr);
@@ -178,7 +178,7 @@ describe("MultiSplitter Hardening & Regression Suite", function () {
 
     const splitterAddr = await factory.allUnions(0);
     const info = await factory.unionInfo(splitterAddr);
-    const splitter = await ethers.getContractAt("ERC20SharesSplitter", splitterAddr);
+    const splitter = await ethers.getContractAt("FtdpERC20Splitter", splitterAddr);
     const shareToken = await ethers.getContractAt("VotesSplitterShare", info.sharesToken);
 
     expect(await shareToken.name()).to.equal("FTDP News DAO Union");

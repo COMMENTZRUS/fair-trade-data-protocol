@@ -1587,6 +1587,26 @@ export const DATA_UNION_FACTORY_COMPILED_ABI = [
         "internalType": "address",
         "name": "initialOwner",
         "type": "address"
+      },
+      {
+        "internalType": "address",
+        "name": "adminSplitterImpl_",
+        "type": "address"
+      },
+      {
+        "internalType": "address",
+        "name": "erc20SplitterImpl_",
+        "type": "address"
+      },
+      {
+        "internalType": "address",
+        "name": "dynamicShareImpl_",
+        "type": "address"
+      },
+      {
+        "internalType": "address",
+        "name": "votesShareImpl_",
+        "type": "address"
       }
     ],
     "stateMutability": "nonpayable",
@@ -1638,6 +1658,11 @@ export const DATA_UNION_FACTORY_COMPILED_ABI = [
       }
     ],
     "name": "OwnableUnauthorizedAccount",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "ZeroImplementation",
     "type": "error"
   },
   {
@@ -2139,9 +2164,14 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
   {
     "inputs": [
       {
-        "internalType": "address",
-        "name": "owner_",
-        "type": "address"
+        "internalType": "bool",
+        "name": "lockImplementation",
+        "type": "bool"
+      },
+      {
+        "internalType": "string",
+        "name": "eip712Name_",
+        "type": "string"
       }
     ],
     "stateMutability": "nonpayable",
@@ -2180,8 +2210,19 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
     "type": "error"
   },
   {
-    "inputs": [],
-    "name": "EmptyTokenList",
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "to",
+        "type": "address"
+      },
+      {
+        "internalType": "uint256",
+        "name": "amount",
+        "type": "uint256"
+      }
+    ],
+    "name": "EthTransferFailed",
     "type": "error"
   },
   {
@@ -2197,7 +2238,23 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
         "type": "uint256"
       }
     ],
-    "name": "InsufficientFunds",
+    "name": "InsufficientAllotment",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "uint256",
+        "name": "requested",
+        "type": "uint256"
+      },
+      {
+        "internalType": "uint256",
+        "name": "available",
+        "type": "uint256"
+      }
+    ],
+    "name": "InsufficientUnallocated",
     "type": "error"
   },
   {
@@ -2218,11 +2275,6 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
   },
   {
     "inputs": [],
-    "name": "InvalidAddress",
-    "type": "error"
-  },
-  {
-    "inputs": [],
     "name": "InvalidShortString",
     "type": "error"
   },
@@ -2232,18 +2284,39 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
     "type": "error"
   },
   {
-    "inputs": [],
-    "name": "NoSharesToDistribute",
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "upstream",
+        "type": "address"
+      }
+    ],
+    "name": "InvalidUpstream",
     "type": "error"
   },
   {
     "inputs": [],
-    "name": "NotInitializer",
+    "name": "NoActiveShares",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "NoTokensSpecified",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "NotInitialized",
     "type": "error"
   },
   {
     "inputs": [],
     "name": "NotOwner",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "NotPendingOwner",
     "type": "error"
   },
   {
@@ -2264,6 +2337,22 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
   },
   {
     "inputs": [],
+    "name": "SharesAlreadyIssued",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "uint256",
+        "name": "deadline",
+        "type": "uint256"
+      },
+      {
+        "internalType": "uint256",
+        "name": "currentTime",
+        "type": "uint256"
+      }
+    ],
     "name": "SignatureExpired",
     "type": "error"
   },
@@ -2286,17 +2375,6 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
         "type": "address"
       }
     ],
-    "name": "SupportedTokenNotAvailableForRecover",
-    "type": "error"
-  },
-  {
-    "inputs": [
-      {
-        "internalType": "address",
-        "name": "token",
-        "type": "address"
-      }
-    ],
     "name": "TokenAlreadySupported",
     "type": "error"
   },
@@ -2308,7 +2386,7 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
         "type": "address"
       }
     ],
-    "name": "TokenNotSupportedBySplitter",
+    "name": "TokenIsSupported",
     "type": "error"
   },
   {
@@ -2317,19 +2395,9 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
         "internalType": "address",
         "name": "token",
         "type": "address"
-      },
-      {
-        "internalType": "address",
-        "name": "recipient",
-        "type": "address"
-      },
-      {
-        "internalType": "uint256",
-        "name": "amount",
-        "type": "uint256"
       }
     ],
-    "name": "TransferFailed",
+    "name": "TokenNotSupported",
     "type": "error"
   },
   {
@@ -2338,16 +2406,27 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
     "type": "error"
   },
   {
+    "inputs": [],
+    "name": "ZeroAddress",
+    "type": "error"
+  },
+  {
     "anonymous": false,
     "inputs": [
       {
         "indexed": true,
         "internalType": "address",
-        "name": "token",
+        "name": "shareholder",
+        "type": "address"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "beneficiary",
         "type": "address"
       }
     ],
-    "name": "AddSupportedToken",
+    "name": "BeneficiaryUpdated",
     "type": "event"
   },
   {
@@ -2362,41 +2441,9 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
       {
         "indexed": true,
         "internalType": "address",
-        "name": "token",
+        "name": "previousOwner",
         "type": "address"
       },
-      {
-        "indexed": false,
-        "internalType": "uint256",
-        "name": "amount",
-        "type": "uint256"
-      }
-    ],
-    "name": "FundsParkedUnallocated",
-    "type": "event"
-  },
-  {
-    "anonymous": false,
-    "inputs": [
-      {
-        "indexed": true,
-        "internalType": "address",
-        "name": "token",
-        "type": "address"
-      },
-      {
-        "indexed": false,
-        "internalType": "uint256",
-        "name": "amount",
-        "type": "uint256"
-      }
-    ],
-    "name": "NewAmountAccounted",
-    "type": "event"
-  },
-  {
-    "anonymous": false,
-    "inputs": [
       {
         "indexed": true,
         "internalType": "address",
@@ -2404,7 +2451,7 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
         "type": "address"
       }
     ],
-    "name": "NewOwner",
+    "name": "OwnershipTransferStarted",
     "type": "event"
   },
   {
@@ -2413,30 +2460,42 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
       {
         "indexed": true,
         "internalType": "address",
-        "name": "upstreamSplitter",
-        "type": "address"
-      }
-    ],
-    "name": "NewUpstreamSplitter",
-    "type": "event"
-  },
-  {
-    "anonymous": false,
-    "inputs": [
-      {
-        "indexed": true,
-        "internalType": "address",
-        "name": "user",
+        "name": "previousOwner",
         "type": "address"
       },
       {
         "indexed": true,
         "internalType": "address",
-        "name": "beneficiary",
+        "name": "newOwner",
         "type": "address"
       }
     ],
-    "name": "SetBeneficiary",
+    "name": "OwnershipTransferred",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "token",
+        "type": "address"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint256",
+        "name": "accountedAmount",
+        "type": "uint256"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint256",
+        "name": "newRPS",
+        "type": "uint256"
+      }
+    ],
+    "name": "RevenueAccounted",
     "type": "event"
   },
   {
@@ -2459,9 +2518,28 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
         "internalType": "uint256",
         "name": "newShares",
         "type": "uint256"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint256",
+        "name": "newTotalShares",
+        "type": "uint256"
       }
     ],
-    "name": "SetShares",
+    "name": "SharesUpdated",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "token",
+        "type": "address"
+      }
+    ],
+    "name": "TokenAdded",
     "type": "event"
   },
   {
@@ -2480,7 +2558,64 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
         "type": "uint256"
       }
     ],
-    "name": "UnallocatedReleased",
+    "name": "UnallocatedParked",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "token",
+        "type": "address"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint256",
+        "name": "amount",
+        "type": "uint256"
+      }
+    ],
+    "name": "UnallocatedReleasedToPool",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "token",
+        "type": "address"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "recipient",
+        "type": "address"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint256",
+        "name": "amount",
+        "type": "uint256"
+      }
+    ],
+    "name": "UnallocatedSwept",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "upstreamSplitter",
+        "type": "address"
+      }
+    ],
+    "name": "UpstreamSplitterUpdated",
     "type": "event"
   },
   {
@@ -2515,12 +2650,34 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
     "type": "event"
   },
   {
-    "stateMutability": "payable",
-    "type": "fallback"
+    "inputs": [],
+    "name": "CONFIG_REQUIRE_SELF_WITHDRAW",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
   },
   {
     "inputs": [],
     "name": "DOMAIN_SEPARATOR",
+    "outputs": [
+      {
+        "internalType": "bytes32",
+        "name": "",
+        "type": "bytes32"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "HOLDER_AND_SHARES_TYPEHASH",
     "outputs": [
       {
         "internalType": "bytes32",
@@ -2546,7 +2703,7 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
   },
   {
     "inputs": [],
-    "name": "_HOLDERANDSHARES_TYPEHASH",
+    "name": "SET_BENEFICIARY_TYPEHASH",
     "outputs": [
       {
         "internalType": "bytes32",
@@ -2559,12 +2716,32 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
   },
   {
     "inputs": [],
-    "name": "_SETSHARES_TYPEHASH",
+    "name": "SET_SHARES_MULTI_TYPEHASH",
     "outputs": [
       {
         "internalType": "bytes32",
         "name": "",
         "type": "bytes32"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "acceptOwnership",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "activeShareholders",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "",
+        "type": "uint256"
       }
     ],
     "stateMutability": "view",
@@ -2579,7 +2756,7 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
       },
       {
         "internalType": "address",
-        "name": "tokenAddress",
+        "name": "token",
         "type": "address"
       }
     ],
@@ -2621,7 +2798,7 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
       },
       {
         "internalType": "uint256",
-        "name": "RPS_atLastShareChange",
+        "name": "rpsAtLastShareChange",
         "type": "uint256"
       }
     ],
@@ -2637,6 +2814,25 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
       }
     ],
     "name": "beneficiary",
+    "outputs": [
+      {
+        "internalType": "address",
+        "name": "",
+        "type": "address"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "shareholder",
+        "type": "address"
+      }
+    ],
+    "name": "beneficiaryOf",
     "outputs": [
       {
         "internalType": "address",
@@ -2676,6 +2872,19 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
     "name": "decreaseShares",
     "outputs": [],
     "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "domainSeparatorV4",
+    "outputs": [
+      {
+        "internalType": "bytes32",
+        "name": "",
+        "type": "bytes32"
+      }
+    ],
+    "stateMutability": "view",
     "type": "function"
   },
   {
@@ -2743,7 +2952,7 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
     "inputs": [
       {
         "internalType": "address",
-        "name": "newOwnerIfUnset",
+        "name": "owner_",
         "type": "address"
       },
       {
@@ -2765,6 +2974,64 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
     "name": "init",
     "outputs": [],
     "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "owner_",
+        "type": "address"
+      },
+      {
+        "internalType": "address[]",
+        "name": "tokens",
+        "type": "address[]"
+      },
+      {
+        "internalType": "address",
+        "name": "upstreamSplitter_",
+        "type": "address"
+      },
+      {
+        "internalType": "uint256",
+        "name": "configOptions_",
+        "type": "uint256"
+      },
+      {
+        "components": [
+          {
+            "internalType": "address",
+            "name": "shareholder",
+            "type": "address"
+          },
+          {
+            "internalType": "uint256",
+            "name": "shares",
+            "type": "uint256"
+          }
+        ],
+        "internalType": "struct FtdpAdminSplitter.HolderAndShares[]",
+        "name": "initialShares",
+        "type": "tuple[]"
+      }
+    ],
+    "name": "initWithShares",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "initialized",
+    "outputs": [
+      {
+        "internalType": "bool",
+        "name": "",
+        "type": "bool"
+      }
+    ],
+    "stateMutability": "view",
     "type": "function"
   },
   {
@@ -2800,19 +3067,27 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
     "type": "function"
   },
   {
-    "inputs": [
-      {
-        "internalType": "contract ISplitter",
-        "name": "upstreamSplitter",
-        "type": "address"
-      },
+    "inputs": [],
+    "name": "pendingOwner",
+    "outputs": [
       {
         "internalType": "address",
-        "name": "tokenAddress",
+        "name": "",
         "type": "address"
       }
     ],
-    "name": "pullAllFromUpstream",
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "token",
+        "type": "address"
+      }
+    ],
+    "name": "pullFromUpstream",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"
@@ -2821,7 +3096,7 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
     "inputs": [
       {
         "internalType": "address",
-        "name": "tokenAddress",
+        "name": "token",
         "type": "address"
       }
     ],
@@ -2854,7 +3129,7 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
         "type": "uint256"
       }
     ],
-    "name": "recoverFrozenTokens",
+    "name": "recoverNonSplitToken",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"
@@ -2862,6 +3137,37 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
   {
     "inputs": [],
     "name": "releaseUnallocated",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "token",
+        "type": "address"
+      }
+    ],
+    "name": "releaseUnallocated",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "token",
+        "type": "address"
+      },
+      {
+        "internalType": "uint256",
+        "name": "amount",
+        "type": "uint256"
+      }
+    ],
+    "name": "releaseUnallocatedToPool",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"
@@ -2890,7 +3196,7 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
     "inputs": [
       {
         "internalType": "address",
-        "name": "beneficiary_",
+        "name": "newBeneficiary",
         "type": "address"
       }
     ],
@@ -2970,8 +3276,8 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
             "type": "uint256"
           }
         ],
-        "internalType": "struct HolderAndShares[]",
-        "name": "hs",
+        "internalType": "struct FtdpAdminSplitter.HolderAndShares[]",
+        "name": "updates",
         "type": "tuple[]"
       }
     ],
@@ -2995,8 +3301,8 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
             "type": "uint256"
           }
         ],
-        "internalType": "struct HolderAndShares[]",
-        "name": "hsm",
+        "internalType": "struct FtdpAdminSplitter.HolderAndShares[]",
+        "name": "updates",
         "type": "tuple[]"
       },
       {
@@ -3028,7 +3334,7 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
   {
     "inputs": [
       {
-        "internalType": "contract ISplitter",
+        "internalType": "address",
         "name": "newUpstream",
         "type": "address"
       }
@@ -3108,6 +3414,29 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
         "internalType": "address",
         "name": "token",
         "type": "address"
+      },
+      {
+        "internalType": "address",
+        "name": "recipient",
+        "type": "address"
+      },
+      {
+        "internalType": "uint256",
+        "name": "amount",
+        "type": "uint256"
+      }
+    ],
+    "name": "sweepUnallocated",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "token",
+        "type": "address"
       }
     ],
     "name": "tokenSupported",
@@ -3130,7 +3459,7 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
       },
       {
         "internalType": "address",
-        "name": "tokenAddress",
+        "name": "token",
         "type": "address"
       }
     ],
@@ -3149,7 +3478,7 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
     "inputs": [
       {
         "internalType": "address",
-        "name": "tokenAddress",
+        "name": "token",
         "type": "address"
       }
     ],
@@ -3213,7 +3542,7 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
     "inputs": [
       {
         "internalType": "address",
-        "name": "",
+        "name": "token",
         "type": "address"
       }
     ],
@@ -3229,11 +3558,30 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
     "type": "function"
   },
   {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "",
+        "type": "address"
+      }
+    ],
+    "name": "unallocatedBalance",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
     "inputs": [],
     "name": "upstreamSplitter",
     "outputs": [
       {
-        "internalType": "contract ISplitter",
+        "internalType": "contract IFtdpSplitter",
         "name": "",
         "type": "address"
       }
@@ -3250,7 +3598,7 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
       },
       {
         "internalType": "address",
-        "name": "tokenAddress",
+        "name": "token",
         "type": "address"
       },
       {
@@ -3273,7 +3621,7 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
       },
       {
         "internalType": "address",
-        "name": "tokenAddress",
+        "name": "token",
         "type": "address"
       }
     ],
@@ -3297,7 +3645,7 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
       },
       {
         "internalType": "address",
-        "name": "tokenAddress",
+        "name": "token",
         "type": "address"
       }
     ],
@@ -3321,7 +3669,7 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
       },
       {
         "internalType": "address",
-        "name": "tokenAddress",
+        "name": "token",
         "type": "address"
       }
     ],
@@ -3344,7 +3692,18 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
 
 export const ERC20_SPLITTER_COMPILED_ABI = [
   {
-    "inputs": [],
+    "inputs": [
+      {
+        "internalType": "bool",
+        "name": "lockImplementation",
+        "type": "bool"
+      },
+      {
+        "internalType": "string",
+        "name": "eip712Name_",
+        "type": "string"
+      }
+    ],
     "stateMutability": "nonpayable",
     "type": "constructor"
   },
@@ -3381,8 +3740,19 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
     "type": "error"
   },
   {
-    "inputs": [],
-    "name": "EmptyTokenList",
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "to",
+        "type": "address"
+      },
+      {
+        "internalType": "uint256",
+        "name": "amount",
+        "type": "uint256"
+      }
+    ],
+    "name": "EthTransferFailed",
     "type": "error"
   },
   {
@@ -3398,7 +3768,23 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
         "type": "uint256"
       }
     ],
-    "name": "InsufficientFunds",
+    "name": "InsufficientAllotment",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "uint256",
+        "name": "requested",
+        "type": "uint256"
+      },
+      {
+        "internalType": "uint256",
+        "name": "available",
+        "type": "uint256"
+      }
+    ],
+    "name": "InsufficientUnallocated",
     "type": "error"
   },
   {
@@ -3419,11 +3805,6 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
   },
   {
     "inputs": [],
-    "name": "InvalidAddress",
-    "type": "error"
-  },
-  {
-    "inputs": [],
     "name": "InvalidShortString",
     "type": "error"
   },
@@ -3433,18 +3814,39 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
     "type": "error"
   },
   {
-    "inputs": [],
-    "name": "NoSharesToDistribute",
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "upstream",
+        "type": "address"
+      }
+    ],
+    "name": "InvalidUpstream",
     "type": "error"
   },
   {
     "inputs": [],
-    "name": "NotInitializer",
+    "name": "NoActiveShares",
     "type": "error"
   },
   {
     "inputs": [],
-    "name": "NotOwner",
+    "name": "NoTokensSpecified",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "NotAdmin",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "NotInitialized",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "NotPendingAdmin",
     "type": "error"
   },
   {
@@ -3465,6 +3867,22 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
   },
   {
     "inputs": [],
+    "name": "SharesAlreadyIssued",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "uint256",
+        "name": "deadline",
+        "type": "uint256"
+      },
+      {
+        "internalType": "uint256",
+        "name": "currentTime",
+        "type": "uint256"
+      }
+    ],
     "name": "SignatureExpired",
     "type": "error"
   },
@@ -3487,17 +3905,6 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
         "type": "address"
       }
     ],
-    "name": "SupportedTokenNotAvailableForRecover",
-    "type": "error"
-  },
-  {
-    "inputs": [
-      {
-        "internalType": "address",
-        "name": "token",
-        "type": "address"
-      }
-    ],
     "name": "TokenAlreadySupported",
     "type": "error"
   },
@@ -3509,7 +3916,7 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
         "type": "address"
       }
     ],
-    "name": "TokenNotSupportedBySplitter",
+    "name": "TokenIsSupported",
     "type": "error"
   },
   {
@@ -3518,19 +3925,9 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
         "internalType": "address",
         "name": "token",
         "type": "address"
-      },
-      {
-        "internalType": "address",
-        "name": "recipient",
-        "type": "address"
-      },
-      {
-        "internalType": "uint256",
-        "name": "amount",
-        "type": "uint256"
       }
     ],
-    "name": "TransferFailed",
+    "name": "TokenNotSupported",
     "type": "error"
   },
   {
@@ -3539,16 +3936,65 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
     "type": "error"
   },
   {
+    "inputs": [],
+    "name": "ZeroAddress",
+    "type": "error"
+  },
+  {
     "anonymous": false,
     "inputs": [
       {
         "indexed": true,
         "internalType": "address",
-        "name": "token",
+        "name": "previousAdmin",
+        "type": "address"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "newAdmin",
         "type": "address"
       }
     ],
-    "name": "AddSupportedToken",
+    "name": "AdminTransferStarted",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "previousAdmin",
+        "type": "address"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "newAdmin",
+        "type": "address"
+      }
+    ],
+    "name": "AdminTransferred",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "shareholder",
+        "type": "address"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "beneficiary",
+        "type": "address"
+      }
+    ],
+    "name": "BeneficiaryUpdated",
     "type": "event"
   },
   {
@@ -3569,11 +4015,17 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
       {
         "indexed": false,
         "internalType": "uint256",
-        "name": "amount",
+        "name": "accountedAmount",
+        "type": "uint256"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint256",
+        "name": "newRPS",
         "type": "uint256"
       }
     ],
-    "name": "FundsParkedUnallocated",
+    "name": "RevenueAccounted",
     "type": "event"
   },
   {
@@ -3582,11 +4034,11 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
       {
         "indexed": true,
         "internalType": "address",
-        "name": "newInitializer",
+        "name": "token",
         "type": "address"
       }
     ],
-    "name": "InitializerUpdated",
+    "name": "TokenAdded",
     "type": "event"
   },
   {
@@ -3605,7 +4057,51 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
         "type": "uint256"
       }
     ],
-    "name": "NewAmountAccounted",
+    "name": "UnallocatedParked",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "token",
+        "type": "address"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint256",
+        "name": "amount",
+        "type": "uint256"
+      }
+    ],
+    "name": "UnallocatedReleasedToPool",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "token",
+        "type": "address"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "recipient",
+        "type": "address"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint256",
+        "name": "amount",
+        "type": "uint256"
+      }
+    ],
+    "name": "UnallocatedSwept",
     "type": "event"
   },
   {
@@ -3618,45 +4114,7 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
         "type": "address"
       }
     ],
-    "name": "NewUpstreamSplitter",
-    "type": "event"
-  },
-  {
-    "anonymous": false,
-    "inputs": [
-      {
-        "indexed": true,
-        "internalType": "address",
-        "name": "user",
-        "type": "address"
-      },
-      {
-        "indexed": true,
-        "internalType": "address",
-        "name": "beneficiary",
-        "type": "address"
-      }
-    ],
-    "name": "SetBeneficiary",
-    "type": "event"
-  },
-  {
-    "anonymous": false,
-    "inputs": [
-      {
-        "indexed": true,
-        "internalType": "address",
-        "name": "token",
-        "type": "address"
-      },
-      {
-        "indexed": false,
-        "internalType": "uint256",
-        "name": "amount",
-        "type": "uint256"
-      }
-    ],
-    "name": "UnallocatedReleased",
+    "name": "UpstreamSplitterUpdated",
     "type": "event"
   },
   {
@@ -3691,8 +4149,17 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
     "type": "event"
   },
   {
-    "stateMutability": "payable",
-    "type": "fallback"
+    "inputs": [],
+    "name": "CONFIG_REQUIRE_SELF_WITHDRAW",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
   },
   {
     "inputs": [],
@@ -3721,6 +4188,39 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
     "type": "function"
   },
   {
+    "inputs": [],
+    "name": "SET_BENEFICIARY_TYPEHASH",
+    "outputs": [
+      {
+        "internalType": "bytes32",
+        "name": "",
+        "type": "bytes32"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "acceptAdmin",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "admin",
+    "outputs": [
+      {
+        "internalType": "address",
+        "name": "",
+        "type": "address"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
     "inputs": [
       {
         "internalType": "address",
@@ -3729,7 +4229,7 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
       },
       {
         "internalType": "address",
-        "name": "tokenAddress",
+        "name": "token",
         "type": "address"
       }
     ],
@@ -3771,7 +4271,7 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
       },
       {
         "internalType": "uint256",
-        "name": "RPS_atLastShareChange",
+        "name": "rpsAtLastShareChange",
         "type": "uint256"
       }
     ],
@@ -3798,6 +4298,25 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
     "type": "function"
   },
   {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "shareholder",
+        "type": "address"
+      }
+    ],
+    "name": "beneficiaryOf",
+    "outputs": [
+      {
+        "internalType": "address",
+        "name": "",
+        "type": "address"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
     "inputs": [],
     "name": "configOptions",
     "outputs": [
@@ -3805,6 +4324,19 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
         "internalType": "uint256",
         "name": "",
         "type": "uint256"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "domainSeparatorV4",
+    "outputs": [
+      {
+        "internalType": "bytes32",
+        "name": "",
+        "type": "bytes32"
       }
     ],
     "stateMutability": "view",
@@ -3857,6 +4389,11 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
     "inputs": [
       {
         "internalType": "address",
+        "name": "admin_",
+        "type": "address"
+      },
+      {
+        "internalType": "address",
         "name": "sharesToken_",
         "type": "address"
       },
@@ -3882,46 +4419,13 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
     "type": "function"
   },
   {
-    "inputs": [
-      {
-        "internalType": "address",
-        "name": "sharesToken_",
-        "type": "address"
-      },
-      {
-        "internalType": "address",
-        "name": "admin_",
-        "type": "address"
-      },
-      {
-        "internalType": "address[]",
-        "name": "tokens",
-        "type": "address[]"
-      },
-      {
-        "internalType": "address",
-        "name": "upstreamSplitter_",
-        "type": "address"
-      },
-      {
-        "internalType": "uint256",
-        "name": "configOptions_",
-        "type": "uint256"
-      }
-    ],
-    "name": "initWithAdmin",
-    "outputs": [],
-    "stateMutability": "nonpayable",
-    "type": "function"
-  },
-  {
     "inputs": [],
-    "name": "initializer",
+    "name": "initialized",
     "outputs": [
       {
-        "internalType": "address",
+        "internalType": "bool",
         "name": "",
-        "type": "address"
+        "type": "bool"
       }
     ],
     "stateMutability": "view",
@@ -3947,19 +4451,27 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
     "type": "function"
   },
   {
-    "inputs": [
-      {
-        "internalType": "contract ISplitter",
-        "name": "upstreamSplitter",
-        "type": "address"
-      },
+    "inputs": [],
+    "name": "pendingAdmin",
+    "outputs": [
       {
         "internalType": "address",
-        "name": "tokenAddress",
+        "name": "",
         "type": "address"
       }
     ],
-    "name": "pullAllFromUpstream",
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "token",
+        "type": "address"
+      }
+    ],
+    "name": "pullFromUpstream",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"
@@ -3968,7 +4480,7 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
     "inputs": [
       {
         "internalType": "address",
-        "name": "tokenAddress",
+        "name": "token",
         "type": "address"
       }
     ],
@@ -4001,7 +4513,7 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
         "type": "uint256"
       }
     ],
-    "name": "recoverFrozenTokens",
+    "name": "recoverNonSplitToken",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"
@@ -4009,6 +4521,37 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
   {
     "inputs": [],
     "name": "releaseUnallocated",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "token",
+        "type": "address"
+      }
+    ],
+    "name": "releaseUnallocated",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "token",
+        "type": "address"
+      },
+      {
+        "internalType": "uint256",
+        "name": "amount",
+        "type": "uint256"
+      }
+    ],
+    "name": "releaseUnallocatedToPool",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"
@@ -4037,7 +4580,7 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
     "inputs": [
       {
         "internalType": "address",
-        "name": "beneficiary_",
+        "name": "newBeneficiary",
         "type": "address"
       }
     ],
@@ -4080,6 +4623,19 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
       }
     ],
     "name": "setBeneficiaryMeta",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "newUpstream",
+        "type": "address"
+      }
+    ],
+    "name": "setUpstreamSplitter",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"
@@ -4167,6 +4723,29 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
         "internalType": "address",
         "name": "token",
         "type": "address"
+      },
+      {
+        "internalType": "address",
+        "name": "recipient",
+        "type": "address"
+      },
+      {
+        "internalType": "uint256",
+        "name": "amount",
+        "type": "uint256"
+      }
+    ],
+    "name": "sweepUnallocated",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "token",
+        "type": "address"
       }
     ],
     "name": "tokenSupported",
@@ -4189,7 +4768,7 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
       },
       {
         "internalType": "address",
-        "name": "tokenAddress",
+        "name": "token",
         "type": "address"
       }
     ],
@@ -4208,7 +4787,7 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
     "inputs": [
       {
         "internalType": "address",
-        "name": "tokenAddress",
+        "name": "token",
         "type": "address"
       }
     ],
@@ -4272,7 +4851,7 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
     "inputs": [
       {
         "internalType": "address",
-        "name": "",
+        "name": "token",
         "type": "address"
       }
     ],
@@ -4288,11 +4867,30 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
     "type": "function"
   },
   {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "",
+        "type": "address"
+      }
+    ],
+    "name": "unallocatedBalance",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
     "inputs": [],
     "name": "upstreamSplitter",
     "outputs": [
       {
-        "internalType": "contract ISplitter",
+        "internalType": "contract IFtdpSplitter",
         "name": "",
         "type": "address"
       }
@@ -4309,7 +4907,7 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
       },
       {
         "internalType": "address",
-        "name": "tokenAddress",
+        "name": "token",
         "type": "address"
       },
       {
@@ -4332,7 +4930,7 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
       },
       {
         "internalType": "address",
-        "name": "tokenAddress",
+        "name": "token",
         "type": "address"
       }
     ],
@@ -4356,7 +4954,7 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
       },
       {
         "internalType": "address",
-        "name": "tokenAddress",
+        "name": "token",
         "type": "address"
       }
     ],
@@ -4380,7 +4978,7 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
       },
       {
         "internalType": "address",
-        "name": "tokenAddress",
+        "name": "token",
         "type": "address"
       }
     ],

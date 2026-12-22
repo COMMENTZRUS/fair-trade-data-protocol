@@ -129,7 +129,22 @@ async function createTestEnv(numAccounts = 15, initialEth = "10000") {
     return acct ? acct.balance : 0n;
   }
 
-  return { wallets, sendTx, deploy, bind, getBalance, getTimestamp: () => timestamp };
+  async function deployDataUnionFactory(signer, tokens, initialOwner = signer.address) {
+    const adminImpl = await deploy(signer, "FtdpAdminSplitter", [true, "FTDPDataUnion"]);
+    const erc20Impl = await deploy(signer, "FtdpERC20Splitter", [true, "FTDPDataUnion"]);
+    const shareImpl = await deploy(signer, "FtdpShareToken", [true]);
+    const votesImpl = await deploy(signer, "VotesSplitterShare", [true]);
+    return deploy(signer, "DataUnionFactory", [
+      tokens,
+      initialOwner,
+      adminImpl.address,
+      erc20Impl.address,
+      shareImpl.address,
+      votesImpl.address,
+    ]);
+  }
+
+  return { wallets, sendTx, deploy, deployDataUnionFactory, bind, getBalance, getTimestamp: () => timestamp };
 }
 
 function hashConsentLeaf(uid, flags) {

@@ -2,6 +2,7 @@ import { expect } from "chai";
 import { ethers } from "hardhat";
 import { keccak256, parseEther, parseUnits, solidityPackedKeccak256, ZeroAddress } from "ethers";
 import { buildMerkleTree, hashConsentLeaf } from "./helpers/merkle";
+import { deployDataUnionFactory } from "./helpers/factory";
 
 describe("FTDP Security Audit Remediation Suite (H1, H2, H3, M1, M2, L1)", function () {
   it("FTDP-H1: blocks permissionless key hijacking in registerDeployment & setKey, unbinds cleanly on revoke", async function () {
@@ -58,8 +59,7 @@ describe("FTDP Security Audit Remediation Suite (H1, H2, H3, M1, M2, L1)", funct
       await accessPermissions.getAddress(),
       owner.address
     );
-    const Factory = await ethers.getContractFactory("DataUnionFactory");
-    const factory = await Factory.deploy([ZeroAddress, usdcAddr], owner.address);
+    const factory = await deployDataUnionFactory([ZeroAddress, usdcAddr], owner.address);
     await factory.createAdminDataUnion("h2", "H2 Union", grantorAdmin.address, [ZeroAddress, usdcAddr], ZeroAddress, 0);
     const unionAddr = await factory.allUnions(0);
 
@@ -113,13 +113,12 @@ describe("FTDP Security Audit Remediation Suite (H1, H2, H3, M1, M2, L1)", funct
     await usdc.mint(owner.address, parseUnits("100000", 6));
 
     const tokens = [ZeroAddress, usdcAddr];
-    const Factory = await ethers.getContractFactory("DataUnionFactory");
-    const factory = await Factory.deploy(tokens, owner.address);
+    const factory = await deployDataUnionFactory(tokens, owner.address);
 
     // 1M 18-decimal shares + 1.9 USDC deposit
     await factory.createVotesDataUnion("h3-1m", "H3 1M", "H3M", parseEther("1000000"), h1.address, admin.address, tokens, ZeroAddress, 0);
     const s1mAddr = await factory.allUnions(0);
-    const s1m = await ethers.getContractAt("ERC20SharesSplitter", s1mAddr);
+    const s1m = await ethers.getContractAt("FtdpERC20Splitter", s1mAddr);
 
     const dep1 = parseUnits("1.9", 6);
     await usdc.transfer(s1mAddr, dep1);
@@ -134,7 +133,7 @@ describe("FTDP Security Audit Remediation Suite (H1, H2, H3, M1, M2, L1)", funct
     const info = await factory.unionInfo(s1bAddr);
     const shareToken = await ethers.getContractAt("VotesSplitterShare", info.sharesToken);
     await shareToken.connect(admin).mint(h2.address, parseEther("500000000"));
-    const s1b = await ethers.getContractAt("ERC20SharesSplitter", s1bAddr);
+    const s1b = await ethers.getContractAt("FtdpERC20Splitter", s1bAddr);
 
     const dep2 = parseUnits("500", 6);
     await usdc.transfer(s1bAddr, dep2);
@@ -165,13 +164,12 @@ describe("FTDP Security Audit Remediation Suite (H1, H2, H3, M1, M2, L1)", funct
     await usdc.mint(owner.address, parseUnits("10000", 6));
 
     const tokens = [ZeroAddress, usdcAddr];
-    const Factory = await ethers.getContractFactory("DataUnionFactory");
-    const factory = await Factory.deploy(tokens, owner.address);
+    const factory = await deployDataUnionFactory(tokens, owner.address);
 
     // Sequential onboarding
     await factory.createAdminDataUnion("m1-seq", "M1 Seq", admin.address, tokens, ZeroAddress, 0);
     const seqAddr = await factory.allUnions(0);
-    const seq = await ethers.getContractAt("AdminControlledSplitter", seqAddr);
+    const seq = await ethers.getContractAt("FtdpAdminSplitter", seqAddr);
 
     const preFund = parseUnits("1000", 6);
     await usdc.transfer(seqAddr, preFund);
@@ -182,35 +180,35 @@ describe("FTDP Security Audit Remediation Suite (H1, H2, H3, M1, M2, L1)", funct
     expect(await seq.availableAllotment(memberA.address, usdcAddr)).to.equal(0n);
     expect(await seq.availableAllotment(memberB.address, usdcAddr)).to.equal(0n);
 
-    await seq.connect(admin).releaseUnallocated();
+    await seq.connect(admin)["releaseUnallocated()"]();
     expect(await seq.availableAllotment(memberA.address, usdcAddr)).to.equal(parseUnits("500", 6));
     expect(await seq.availableAllotment(memberB.address, usdcAddr)).to.equal(parseUnits("500", 6));
 
     // Batch setSharesMulti onboarding
     await factory.createAdminDataUnion("m1-batch", "M1 Batch", admin.address, tokens, ZeroAddress, 0);
     const batchAddr = await factory.allUnions(1);
-    const batch = await ethers.getContractAt("AdminControlledSplitter", batchAddr);
+    const batch = await ethers.getContractAt("FtdpAdminSplitter", batchAddr);
     await usdc.transfer(batchAddr, preFund);
     await batch.connect(admin).setSharesMulti([
       { shareholder: memberA.address, shares: 500 },
       { shareholder: memberB.address, shares: 500 },
     ]);
-    await batch.connect(admin).releaseUnallocated();
+    await batch.connect(admin)["releaseUnallocated()"]();
     expect(await batch.availableAllotment(memberA.address, usdcAddr)).to.equal(parseUnits("500", 6));
     expect(await batch.availableAllotment(memberB.address, usdcAddr)).to.equal(parseUnits("500", 6));
 
     // Non-owner releaseUnallocated reverts; zero-share releaseUnallocated reverts; CONFIG_REQUIRE_SELF_WITHDRAW enforced
     await factory.createAdminDataUnion("m1-self", "M1 Self", admin.address, tokens, ZeroAddress, 1);
     const selfAddr = await factory.allUnions(2);
-    const selfSplitter = await ethers.getContractAt("AdminControlledSplitter", selfAddr);
+    const selfSplitter = await ethers.getContractAt("FtdpAdminSplitter", selfAddr);
     await usdc.transfer(selfAddr, preFund);
-    await expect(selfSplitter.connect(memberA).releaseUnallocated()).to.be.revertedWithCustomError(selfSplitter, "NotOwner");
-    await expect(selfSplitter.connect(admin).releaseUnallocated()).to.be.revertedWithCustomError(selfSplitter, "NoSharesToDistribute");
+    await expect(selfSplitter.connect(memberA)["releaseUnallocated()"]()).to.be.revertedWithCustomError(selfSplitter, "NotOwner");
+    await expect(selfSplitter.connect(admin)["releaseUnallocated()"]()).to.be.revertedWithCustomError(selfSplitter, "NoActiveShares");
     await selfSplitter.connect(admin).setSharesMulti([
       { shareholder: memberA.address, shares: 750 },
       { shareholder: memberB.address, shares: 250 },
     ]);
-    await selfSplitter.connect(admin).releaseUnallocated();
+    await selfSplitter.connect(admin)["releaseUnallocated()"]();
     await expect(selfSplitter.connect(memberB).withdrawAll(memberA.address, usdcAddr)).to.be.revertedWithCustomError(selfSplitter, "WithdrawProhibited");
     await selfSplitter.connect(memberA).withdrawAll(memberA.address, usdcAddr);
     expect(await usdc.balanceOf(memberA.address)).to.equal(parseUnits("750", 6));
@@ -295,7 +293,7 @@ describe("FTDP Security Audit Remediation Suite (H1, H2, H3, M1, M2, L1)", funct
     ).to.equal(false);
   });
 
-  it("Factory-Cloned ERC20SharesSplitter: admin can releaseUnallocated & recoverFrozenTokens while non-admins revert", async function () {
+  it("Factory-Cloned FtdpERC20Splitter: admin can releaseUnallocated & recoverNonSplitToken while non-admins revert", async function () {
     const [owner, admin, memberA, memberB, attacker, newAdmin] = await ethers.getSigners();
     const MockERC20 = await ethers.getContractFactory("MockERC20");
     const usdc = await MockERC20.deploy("USD Coin", "USDC", 6);
@@ -306,8 +304,7 @@ describe("FTDP Security Audit Remediation Suite (H1, H2, H3, M1, M2, L1)", funct
     await stray.mint(owner.address, parseEther("500"));
 
     const tokens = [ZeroAddress, usdcAddr];
-    const Factory = await ethers.getContractFactory("DataUnionFactory");
-    const factory = await Factory.deploy(tokens, owner.address);
+    const factory = await deployDataUnionFactory(tokens, owner.address);
 
     await factory.createVotesDataUnion(
       "clone-admin-test",
@@ -322,10 +319,10 @@ describe("FTDP Security Audit Remediation Suite (H1, H2, H3, M1, M2, L1)", funct
     );
     const splitterAddr = await factory.allUnions(0);
     const info = await factory.unionInfo(splitterAddr);
-    const splitter = await ethers.getContractAt("ERC20SharesSplitter", splitterAddr);
+    const splitter = await ethers.getContractAt("FtdpERC20Splitter", splitterAddr);
     const shareToken = await ethers.getContractAt("VotesSplitterShare", info.sharesToken);
 
-    expect(await splitter.initializer()).to.equal(admin.address);
+    expect(await splitter.admin()).to.equal(admin.address);
 
     const preFund = parseUnits("1000", 6);
     const strayAmt = parseEther("500");
@@ -337,28 +334,30 @@ describe("FTDP Security Audit Remediation Suite (H1, H2, H3, M1, M2, L1)", funct
     expect(await splitter.unallocated(usdcAddr)).to.equal(preFund);
     expect(await splitter.availableAllotment(memberA.address, usdcAddr)).to.equal(0n);
 
-    await expect(splitter.connect(attacker).releaseUnallocated()).to.be.revertedWithCustomError(splitter, "NotOwner");
+    await expect(splitter.connect(attacker)["releaseUnallocated()"]()).to.be.revertedWithCustomError(splitter, "NotAdmin");
     await expect(
-      splitter.connect(attacker).recoverFrozenTokens(strayAddr, attacker.address, strayAmt)
-    ).to.be.revertedWithCustomError(splitter, "NotOwner");
+      splitter.connect(attacker).recoverNonSplitToken(strayAddr, attacker.address, strayAmt)
+    ).to.be.revertedWithCustomError(splitter, "NotAdmin");
     await expect(splitter.connect(attacker).transferAdmin(attacker.address)).to.be.revertedWithCustomError(
       splitter,
-      "NotOwner"
+      "NotAdmin"
     );
 
-    await splitter.connect(admin).releaseUnallocated();
+    await splitter.connect(admin)["releaseUnallocated()"]();
     expect(await splitter.availableAllotment(memberA.address, usdcAddr)).to.equal(parseUnits("500", 6));
     expect(await splitter.availableAllotment(memberB.address, usdcAddr)).to.equal(parseUnits("500", 6));
 
     await expect(
-      splitter.connect(admin).recoverFrozenTokens(usdcAddr, admin.address, 1n)
-    ).to.be.revertedWithCustomError(splitter, "SupportedTokenNotAvailableForRecover");
+      splitter.connect(admin).recoverNonSplitToken(usdcAddr, admin.address, 1n)
+    ).to.be.revertedWithCustomError(splitter, "TokenIsSupported");
 
-    await splitter.connect(admin).recoverFrozenTokens(strayAddr, admin.address, strayAmt);
+    await splitter.connect(admin).recoverNonSplitToken(strayAddr, admin.address, strayAmt);
     expect(await stray.balanceOf(admin.address)).to.equal(strayAmt);
 
     await splitter.connect(admin).transferAdmin(newAdmin.address);
-    expect(await splitter.initializer()).to.equal(newAdmin.address);
-    await expect(splitter.connect(admin).releaseUnallocated()).to.be.revertedWithCustomError(splitter, "NotOwner");
+    expect(await splitter.admin()).to.equal(admin.address);
+    await splitter.connect(newAdmin).acceptAdmin();
+    expect(await splitter.admin()).to.equal(newAdmin.address);
+    await expect(splitter.connect(admin)["releaseUnallocated()"]()).to.be.revertedWithCustomError(splitter, "NotAdmin");
   });
 });

@@ -14,7 +14,7 @@ function mulberry32(seed) {
 }
 
 async function runInvariantFuzzSuite() {
-  const { wallets, sendTx, deploy, bind, getBalance: getEthBalance } = await createTestEnv(10, "100000");
+  const { wallets, sendTx, deploy, deployDataUnionFactory, bind, getBalance: getEthBalance } = await createTestEnv(10, "100000");
 
   const [owner, admin, ...users] = wallets;
   const usdc = await deploy(owner, "MockERC20", ["USD Coin", "USDC", 6]);
@@ -23,16 +23,16 @@ async function runInvariantFuzzSuite() {
   await ftd.tx(owner, "mint", [owner.address, ethers.parseEther("100000000")]);
 
   const tokens = [ethers.ZeroAddress, usdc.address, ftd.address];
-  const factory = await deploy(owner, "DataUnionFactory", [tokens, owner.address]);
+  const factory = await deployDataUnionFactory(owner, tokens, owner.address);
 
   // Tier-1 Root + Tier-2 AutoPull Sub-Splitter
   await factory.tx(admin, "createAdminDataUnion", ["fuzz-root", "Fuzz Root", admin.address, tokens, ethers.ZeroAddress, 0n]);
   const rootAddr = await factory.call("allUnions", 0);
-  const root = bind(rootAddr, "AdminControlledSplitter");
+  const root = bind(rootAddr, "FtdpAdminSplitter");
 
   await factory.tx(admin, "createAdminDataUnion", ["fuzz-sub", "Fuzz Sub", admin.address, tokens, rootAddr, 0n]);
   const subAddr = await factory.call("allUnions", 1);
-  const sub = bind(subAddr, "AdminControlledSplitter");
+  const sub = bind(subAddr, "FtdpAdminSplitter");
 
   // Seed initial shares: root splits between users[0] and sub; sub splits across users[1..4]
   await root.tx(admin, "setSharesMulti", [[

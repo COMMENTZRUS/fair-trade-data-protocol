@@ -24,7 +24,8 @@
     "test": "node --test dist/test/*.test.js"
   },
   "dependencies": {
-    "@ftdp/sdk": "^1.0.0",
+    "@ftdp/da-anchor": "^1.0.0",
+    "@ftdp/sdk": "^1.1.0",
     "ethers": "^6.13.4"
   },
   "devDependencies": {

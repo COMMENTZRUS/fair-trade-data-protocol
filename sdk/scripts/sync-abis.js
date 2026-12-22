@@ -10,8 +10,8 @@ const CONTRACTS = [
   ["ACCESS_PERMISSIONS_COMPILED_ABI", "AccessPermissions"],
   ["CLIENT_CONFIG_COMPILED_ABI", "ClientConfigManager"],
   ["DATA_UNION_FACTORY_COMPILED_ABI", "DataUnionFactory"],
-  ["ADMIN_SPLITTER_COMPILED_ABI", "AdminControlledSplitter"],
-  ["ERC20_SPLITTER_COMPILED_ABI", "ERC20SharesSplitter"],
+  ["ADMIN_SPLITTER_COMPILED_ABI", "FtdpAdminSplitter"],
+  ["ERC20_SPLITTER_COMPILED_ABI", "FtdpERC20Splitter"],
 ];
 
 if (!fs.existsSync(buildDir)) {

@@ -28,9 +28,32 @@ async function main() {
 
   await (await accessPermissions.setAuthorizedMarket(await market.getAddress(), true)).wait();
 
-  // 3. Deploy DataUnionFactory (Constant-Time MultiSplitters)
+  // 3. Deploy locked splitter implementations & DataUnionFactory (Constant-Time MultiSplitters)
+  const FtdpAdminSplitter = await ethers.getContractFactory("FtdpAdminSplitter");
+  const adminImpl = await FtdpAdminSplitter.deploy(true, "FTDPDataUnion");
+  await adminImpl.waitForDeployment();
+
+  const FtdpERC20Splitter = await ethers.getContractFactory("FtdpERC20Splitter");
+  const erc20Impl = await FtdpERC20Splitter.deploy(true, "FTDPDataUnion");
+  await erc20Impl.waitForDeployment();
+
+  const FtdpShareToken = await ethers.getContractFactory("FtdpShareToken");
+  const shareImpl = await FtdpShareToken.deploy(true);
+  await shareImpl.waitForDeployment();
+
+  const VotesSplitterShare = await ethers.getContractFactory("VotesSplitterShare");
+  const votesImpl = await VotesSplitterShare.deploy(true);
+  await votesImpl.waitForDeployment();
+
   const DataUnionFactory = await ethers.getContractFactory("DataUnionFactory");
-  const factory = await DataUnionFactory.deploy(supportedTokens, deployer.address);
+  const factory = await DataUnionFactory.deploy(
+    supportedTokens,
+    deployer.address,
+    await adminImpl.getAddress(),
+    await erc20Impl.getAddress(),
+    await shareImpl.getAddress(),
+    await votesImpl.getAddress()
+  );
   await factory.waitForDeployment();
 
   // 4. Demo Cascading Data Union: Tier-1 "News & Curation Data Union" -> Tier-2 Panorama & Top News Sub-Splitters
@@ -70,7 +93,7 @@ async function main() {
   const topNewsSubAddr = await factory.allUnions(2);
 
   // Configure Tier-1 splits: 5% FTDF Treasury, 55% Panorama Sub-Splitter, 40% Top News Sub-Splitter
-  const rootUnion = await ethers.getContractAt("AdminControlledSplitter", rootUnionAddr);
+  const rootUnion = await ethers.getContractAt("FtdpAdminSplitter", rootUnionAddr);
   await (
     await rootUnion.setSharesMulti([
       { shareholder: ftdfTreasury.address, shares: 500 },

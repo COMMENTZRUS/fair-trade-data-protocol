@@ -2,6 +2,7 @@ import { expect } from "chai";
 import { ethers } from "hardhat";
 import { keccak256, parseEther, parseUnits, ZeroAddress } from "ethers";
 import { buildMerkleTree, hashConsentLeaf } from "./helpers/merkle";
+import { deployDataUnionFactory } from "./helpers/factory";
 
 describe("FTDP End-to-End: Panorama + Top News Cascading Data Unions + SLS Market", function () {
   it("Executes full lifecycle: Deployments -> Consent Merkle Proofs -> Market Purchase -> Cascading O(1) Payouts", async function () {
@@ -44,8 +45,7 @@ describe("FTDP End-to-End: Panorama + Top News Cascading Data Unions + SLS Marke
     const market = await Market.deploy(await clientConfig.getAddress(), await accessPermissions.getAddress());
     await accessPermissions.connect(ftdfAdmin).setAuthorizedMarket(await market.getAddress(), true);
 
-    const Factory = await ethers.getContractFactory("DataUnionFactory");
-    const factory = await Factory.deploy(supportedTokens, ftdfAdmin.address);
+    const factory = await deployDataUnionFactory(supportedTokens, ftdfAdmin.address);
 
     // 3. Register Deployments: News Union, Panorama, Top News, and AI Lab Buyer
     const unionDeploymentId = keccak256(ethers.toUtf8Bytes("union:news-curation-v1"));
@@ -126,7 +126,7 @@ describe("FTDP End-to-End: Panorama + Top News Cascading Data Unions + SLS Marke
       0
     );
     const rootUnionAddr = await factory.allUnions(0);
-    const rootUnion = await ethers.getContractAt("AdminControlledSplitter", rootUnionAddr);
+    const rootUnion = await ethers.getContractAt("FtdpAdminSplitter", rootUnionAddr);
 
     await factory.createAdminDataUnion(
       "panorama-tier2",
@@ -137,7 +137,7 @@ describe("FTDP End-to-End: Panorama + Top News Cascading Data Unions + SLS Marke
       0
     );
     const panoramaSubAddr = await factory.allUnions(1);
-    const panoramaSub = await ethers.getContractAt("AdminControlledSplitter", panoramaSubAddr);
+    const panoramaSub = await ethers.getContractAt("FtdpAdminSplitter", panoramaSubAddr);
 
     await factory.createAdminDataUnion(
       "topnews-tier2",
@@ -148,7 +148,7 @@ describe("FTDP End-to-End: Panorama + Top News Cascading Data Unions + SLS Marke
       0
     );
     const topNewsSubAddr = await factory.allUnions(2);
-    const topNewsSub = await ethers.getContractAt("AdminControlledSplitter", topNewsSubAddr);
+    const topNewsSub = await ethers.getContractAt("FtdpAdminSplitter", topNewsSubAddr);
 
     // Tier-1 Splits: 5% FTDF Treasury, 55% Panorama Sub-Splitter, 40% Top News Sub-Splitter
     await rootUnion.connect(ftdfAdmin).setSharesMulti([

@@ -6,7 +6,7 @@ const { createFtdpServer } = require("../node/dist/server.js");
 const { FtdpStore } = require("../node/dist/store.js");
 
 async function runCrossStackTest() {
-  const { wallets, deploy, bind, getTimestamp } = await createTestEnv(8, "1000");
+  const { wallets, deploy, deployDataUnionFactory, bind, getTimestamp } = await createTestEnv(8, "1000");
 
   const [ftdfAdmin, panoramaAdmin, user1, user2, buyerAdmin, buyerReader, relayer] = wallets;
 
@@ -17,7 +17,7 @@ async function runCrossStackTest() {
   const accessPermissions = await deploy(ftdfAdmin, "AccessPermissions", [clientConfig.address, ftdfAdmin.address]);
   const market = await deploy(ftdfAdmin, "Market", [clientConfig.address, accessPermissions.address]);
   await accessPermissions.tx(ftdfAdmin, "setAuthorizedMarket", [market.address, true]);
-  const factory = await deploy(ftdfAdmin, "DataUnionFactory", [[ethers.ZeroAddress, usdc.address], ftdfAdmin.address]);
+  const factory = await deployDataUnionFactory(ftdfAdmin, [ethers.ZeroAddress, usdc.address], ftdfAdmin.address);
 
   // 2. Register Deployments on-chain
   const panoramaDepId = ethers.keccak256(ethers.toUtf8Bytes("deployment:panorama-prod"));
@@ -39,7 +39,7 @@ async function runCrossStackTest() {
     0n,
   ]);
   const splitterAddr = await factory.call("allUnions", 0);
-  const splitter = bind(splitterAddr, "AdminControlledSplitter");
+  const splitter = bind(splitterAddr, "FtdpAdminSplitter");
 
   // 4. Boot ftdp-node wired DIRECTLY to the live Solidity AccessPermissions.canRead()!
   const store = new FtdpStore();

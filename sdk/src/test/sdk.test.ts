@@ -621,7 +621,7 @@ test("P0-4a ABI Drift Guard: every sdk/src/evm.ts ABI fragment matches compiled 
   const hasCompiledBuild = fs.existsSync(buildDir);
 
   const pairs: Array<[string, readonly string[], string, readonly unknown[]]> = [
-    ["ADMIN_SPLITTER_ABI", ADMIN_SPLITTER_ABI, "AdminControlledSplitter", ADMIN_SPLITTER_COMPILED_ABI],
+    ["ADMIN_SPLITTER_ABI", ADMIN_SPLITTER_ABI, "FtdpAdminSplitter", ADMIN_SPLITTER_COMPILED_ABI],
     ["DATA_UNION_FACTORY_ABI", DATA_UNION_FACTORY_ABI, "DataUnionFactory", DATA_UNION_FACTORY_COMPILED_ABI],
     ["ACCESS_PERMISSIONS_ABI", ACCESS_PERMISSIONS_ABI, "AccessPermissions", ACCESS_PERMISSIONS_COMPILED_ABI],
     ["MARKET_ABI", MARKET_ABI, "Market", MARKET_COMPILED_ABI],

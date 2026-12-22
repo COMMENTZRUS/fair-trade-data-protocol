@@ -3,17 +3,18 @@ pragma solidity ^0.8.24;
 
 import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/proxy/Clones.sol";
-import "@ftdp/eth-splitter/contracts/interfaces/InitializableSplitter.sol";
-import "@ftdp/eth-splitter/contracts/interfaces/InitializableShare.sol";
-import "@ftdp/eth-splitter/contracts/splitter/AdminControlledSplitter.sol";
-import "@ftdp/eth-splitter/contracts/splitter/ERC20SharesSplitter.sol";
-import "@ftdp/eth-splitter/contracts/splitter/DynamicSplitterShare.sol";
-import "@ftdp/eth-splitter/contracts/splitter/VotesSplitterShare.sol";
+import "@ftdp/eth-splitter/contracts/FtdpAdminSplitter.sol";
+import "@ftdp/eth-splitter/contracts/FtdpERC20Splitter.sol";
+import "@ftdp/eth-splitter/contracts/VotesSplitterShare.sol";
 
 /// @title DataUnionFactory
 /// @notice Deterministic EIP-1167 factory & on-chain registry for FTDP Data Unions
-///         (Tier-1 Root Unions and cascading Tier-2 App Sub-Splitters).
+///         (Tier-1 Root Unions and cascading Tier-2 App Sub-Splitters), built on
+///         clean-room MIT ftdp-eth-splitter v2.0.0.
 contract DataUnionFactory is Ownable {
+    error EmptyTokenList();
+    error ZeroImplementation();
+
     enum UnionKind {
         ADMIN_CONTROLLED,
         ERC20_SHARES,
@@ -50,12 +51,26 @@ contract DataUnionFactory is Ownable {
         address creator
     );
 
-    constructor(address[] memory defaultTrackedTokens_, address initialOwner) Ownable(initialOwner) {
-        // Deploy non-reinitializable implementation singletons (owner/initializer locked to factory)
-        adminSplitterImpl = address(new AdminControlledSplitter(address(this)));
-        erc20SplitterImpl = address(new ERC20SharesSplitter());
-        dynamicShareImpl = address(new DynamicSplitterShare());
-        votesShareImpl = address(new VotesSplitterShare());
+    constructor(
+        address[] memory defaultTrackedTokens_,
+        address initialOwner,
+        address adminSplitterImpl_,
+        address erc20SplitterImpl_,
+        address dynamicShareImpl_,
+        address votesShareImpl_
+    ) Ownable(initialOwner) {
+        if (
+            adminSplitterImpl_ == address(0) ||
+            erc20SplitterImpl_ == address(0) ||
+            dynamicShareImpl_ == address(0) ||
+            votesShareImpl_ == address(0)
+        ) {
+            revert ZeroImplementation();
+        }
+        adminSplitterImpl = adminSplitterImpl_;
+        erc20SplitterImpl = erc20SplitterImpl_;
+        dynamicShareImpl = dynamicShareImpl_;
+        votesShareImpl = votesShareImpl_;
 
         defaultTrackedTokens = defaultTrackedTokens_;
         emit DefaultTrackedTokensUpdated(defaultTrackedTokens_);
@@ -79,7 +94,7 @@ contract DataUnionFactory is Ownable {
         return Clones.predictDeterministicAddress(implementation, derivedSalt, address(this));
     }
 
-    /// @notice Deploy a contribution-weighted AdminControlledSplitter Data Union (Tier-1 Root or Tier-2 Sub-Splitter).
+    /// @notice Deploy a contribution-weighted FtdpAdminSplitter Data Union (Tier-1 Root or Tier-2 Sub-Splitter).
     function createAdminDataUnion(
         string calldata salt,
         string calldata name,
@@ -91,12 +106,12 @@ contract DataUnionFactory is Ownable {
         address[] memory splitTokens = _resolveTokens(tokens);
         bytes32 derivedSalt = keccak256(abi.encodePacked(msg.sender, salt));
         splitter = Clones.cloneDeterministic(adminSplitterImpl, derivedSalt);
-        InitializableSplitter(splitter).init(admin, splitTokens, upstreamSplitter, configOptions);
+        FtdpAdminSplitter(payable(splitter)).init(admin, splitTokens, upstreamSplitter, configOptions);
 
         _registerUnion(splitter, address(0), upstreamSplitter, UnionKind.ADMIN_CONTROLLED, name);
     }
 
-    /// @notice Deploy a tokenized ERC-20 Data Union (`ERC20SharesSplitter` + `DynamicSplitterShare`).
+    /// @notice Deploy a tokenized ERC-20 Data Union (`FtdpERC20Splitter` + `FtdpShareToken`).
     function createERC20DataUnion(
         string memory salt,
         string memory tokenName,
@@ -117,11 +132,11 @@ contract DataUnionFactory is Ownable {
             upstreamSplitter,
             configOptions
         );
-        InitializableShare(sharesToken).init(splitter, tokenName, tokenSymbol, initialSupply, recipient, minter);
+        FtdpShareToken(sharesToken).init(splitter, tokenName, tokenSymbol, initialSupply, recipient, minter);
         _registerUnion(splitter, sharesToken, upstreamSplitter, UnionKind.ERC20_SHARES, tokenName);
     }
 
-    /// @notice Deploy a DAO-governed ERC20Votes Data Union (`ERC20SharesSplitter` + `VotesSplitterShare`).
+    /// @notice Deploy a DAO-governed ERC20Votes Data Union (`FtdpERC20Splitter` + `VotesSplitterShare`).
     function createVotesDataUnion(
         string memory salt,
         string memory tokenName,
@@ -142,7 +157,7 @@ contract DataUnionFactory is Ownable {
             upstreamSplitter,
             configOptions
         );
-        InitializableShare(sharesToken).init(splitter, tokenName, tokenSymbol, initialSupply, recipient, minter);
+        VotesSplitterShare(sharesToken).init(splitter, tokenName, tokenSymbol, initialSupply, recipient, minter);
         _registerUnion(splitter, sharesToken, upstreamSplitter, UnionKind.VOTES_GOVERNED, tokenName);
     }
 
@@ -159,9 +174,9 @@ contract DataUnionFactory is Ownable {
         bytes32 derivedSalt = keccak256(abi.encodePacked(msg.sender, salt));
         splitter = Clones.cloneDeterministic(splitterImpl, derivedSalt);
         sharesToken = Clones.cloneDeterministic(shareImpl, derivedSalt);
-        ERC20SharesSplitter(payable(splitter)).initWithAdmin(
-            sharesToken,
+        FtdpERC20Splitter(payable(splitter)).init(
             admin,
+            sharesToken,
             splitTokens,
             upstreamSplitter,
             configOptions

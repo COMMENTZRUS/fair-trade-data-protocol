@@ -20,13 +20,13 @@ test("Bug 1 Regression: saveRPS accounts for tokens[1..n] when tokens[0] (ETH) h
   const ftd = await env.deploy(owner, "MockERC20", ["Fair Trade Data", "FTD", 18]);
   const tokens = [ethers.ZeroAddress, usdc.address, ftd.address];
 
-  const factory = await env.deploy(owner, "DataUnionFactory", [tokens, owner.address]);
+  const factory = await env.deployDataUnionFactory(owner, tokens, owner.address);
   await usdc.tx(owner, "mint", [owner.address, ethers.parseUnits("1000000", 6)]);
   await ftd.tx(owner, "mint", [owner.address, ethers.parseEther("1000000")]);
 
   await factory.tx(owner, "createAdminDataUnion", ["multi-token", "MultiToken Union", admin.address, tokens, ethers.ZeroAddress, 0n]);
   const unionAddr = await factory.call("allUnions", 0);
-  const union = env.bind(unionAddr, "AdminControlledSplitter");
+  const union = env.bind(unionAddr, "FtdpAdminSplitter");
 
   await union.tx(admin, "setShares", [u1.address, 100n]);
   const usdcAmt = ethers.parseUnits("1000", 6);
@@ -54,16 +54,16 @@ test("Bug 2 & 4 Regression: AutoPullSplitter wires upstream in init() and pulls 
   const usdc = await env.deploy(owner, "MockERC20", ["USD Coin", "USDC", 6]);
   const tokens = [ethers.ZeroAddress, usdc.address];
 
-  const factory = await env.deploy(owner, "DataUnionFactory", [tokens, owner.address]);
+  const factory = await env.deployDataUnionFactory(owner, tokens, owner.address);
   await usdc.tx(owner, "mint", [owner.address, ethers.parseUnits("100000", 6)]);
 
   await factory.tx(owner, "createAdminDataUnion", ["root", "Root Union", admin.address, tokens, ethers.ZeroAddress, 0n]);
   const rootAddr = await factory.call("allUnions", 0);
-  const root = env.bind(rootAddr, "AdminControlledSplitter");
+  const root = env.bind(rootAddr, "FtdpAdminSplitter");
 
   await factory.tx(owner, "createAdminDataUnion", ["sub", "App Sub", admin.address, tokens, rootAddr, 0n]);
   const subAddr = await factory.call("allUnions", 1);
-  const sub = env.bind(subAddr, "AdminControlledSplitter");
+  const sub = env.bind(subAddr, "FtdpAdminSplitter");
 
   assert.strictEqual(await sub.call("upstreamSplitter"), rootAddr);
 
@@ -89,11 +89,11 @@ test("Bug 3 Regression: setSharesMultiMeta succeeds when relayed by third party 
   const [owner, admin, relayer, u1, u2] = env.wallets;
   const usdc = await env.deploy(owner, "MockERC20", ["USD Coin", "USDC", 6]);
   const tokens = [ethers.ZeroAddress, usdc.address];
-  const factory = await env.deploy(owner, "DataUnionFactory", [tokens, owner.address]);
+  const factory = await env.deployDataUnionFactory(owner, tokens, owner.address);
 
   await factory.tx(owner, "createAdminDataUnion", ["meta", "Meta Union", admin.address, tokens, ethers.ZeroAddress, 0n]);
   const unionAddr = await factory.call("allUnions", 0);
-  const union = env.bind(unionAddr, "AdminControlledSplitter");
+  const union = env.bind(unionAddr, "FtdpAdminSplitter");
 
   const deadline = env.getTimestamp() + 3600n;
   const nonce = await union.call("nonces", admin.address);
@@ -136,11 +136,11 @@ test("Bug 4b Hardening: ReentrancyGuard blocks native ETH reentrancy on withdraw
   const env = await createTestEnv();
   const [owner, admin] = env.wallets;
   const tokens = [ethers.ZeroAddress];
-  const factory = await env.deploy(owner, "DataUnionFactory", [tokens, owner.address]);
+  const factory = await env.deployDataUnionFactory(owner, tokens, owner.address);
 
   await factory.tx(owner, "createAdminDataUnion", ["guard", "Guard Union", admin.address, tokens, ethers.ZeroAddress, 0n]);
   const unionAddr = await factory.call("allUnions", 0);
-  const union = env.bind(unionAddr, "AdminControlledSplitter");
+  const union = env.bind(unionAddr, "FtdpAdminSplitter");
 
   const attacker = await env.deploy(owner, "ReentrantReceiver", [unionAddr]);
   await union.tx(admin, "setShares", [attacker.address, 100n]);
@@ -157,7 +157,7 @@ test("Bug 5 Feature: Clone-deployed VotesSplitterShare supports custom name/symb
   const [owner, admin, , u1, u2] = env.wallets;
   const ftd = await env.deploy(owner, "MockERC20", ["Fair Trade Data", "FTD", 18]);
   const tokens = [ethers.ZeroAddress, ftd.address];
-  const factory = await env.deploy(owner, "DataUnionFactory", [tokens, owner.address]);
+  const factory = await env.deployDataUnionFactory(owner, tokens, owner.address);
   await ftd.tx(owner, "mint", [owner.address, ethers.parseEther("10000")]);
 
   await factory.tx(owner, "createVotesDataUnion", [
@@ -173,7 +173,7 @@ test("Bug 5 Feature: Clone-deployed VotesSplitterShare supports custom name/symb
   ]);
   const splitterAddr = await factory.call("allUnions", 0);
   const info = await factory.call("unionInfo", splitterAddr);
-  const splitter = env.bind(splitterAddr, "ERC20SharesSplitter");
+  const splitter = env.bind(splitterAddr, "FtdpERC20Splitter");
   const shareToken = env.bind(info.sharesToken, "VotesSplitterShare");
 
   assert.strictEqual(await shareToken.call("name"), "FTDP News DAO Union");
@@ -231,7 +231,7 @@ test("FTDP End-to-End: Panorama + Top News Cascading Data Unions + SLS Consent M
   const market = await env.deploy(ftdfAdmin, "Market", [clientConfig.address, accessPermissions.address]);
   await accessPermissions.tx(ftdfAdmin, "setAuthorizedMarket", [market.address, true]);
 
-  const factory = await env.deploy(ftdfAdmin, "DataUnionFactory", [supportedTokens, ftdfAdmin.address]);
+  const factory = await env.deployDataUnionFactory(ftdfAdmin, supportedTokens, ftdfAdmin.address);
 
   const unionDeploymentId = ethers.keccak256(ethers.toUtf8Bytes("union:news-curation-v1"));
   const buyerDeploymentId = ethers.keccak256(ethers.toUtf8Bytes("buyer:ai-lab-v1"));
@@ -298,7 +298,7 @@ test("FTDP End-to-End: Panorama + Top News Cascading Data Unions + SLS Consent M
     0n,
   ]);
   const rootUnionAddr = await factory.call("allUnions", 0);
-  const rootUnion = env.bind(rootUnionAddr, "AdminControlledSplitter");
+  const rootUnion = env.bind(rootUnionAddr, "FtdpAdminSplitter");
 
   await factory.tx(panoramaAdmin, "createAdminDataUnion", [
     "panorama-tier2",
@@ -309,7 +309,7 @@ test("FTDP End-to-End: Panorama + Top News Cascading Data Unions + SLS Consent M
     0n,
   ]);
   const panoramaSubAddr = await factory.call("allUnions", 1);
-  const panoramaSub = env.bind(panoramaSubAddr, "AdminControlledSplitter");
+  const panoramaSub = env.bind(panoramaSubAddr, "FtdpAdminSplitter");
 
   await factory.tx(topNewsAdmin, "createAdminDataUnion", [
     "topnews-tier2",
@@ -320,7 +320,7 @@ test("FTDP End-to-End: Panorama + Top News Cascading Data Unions + SLS Consent M
     0n,
   ]);
   const topNewsSubAddr = await factory.call("allUnions", 2);
-  const topNewsSub = env.bind(topNewsSubAddr, "AdminControlledSplitter");
+  const topNewsSub = env.bind(topNewsSubAddr, "FtdpAdminSplitter");
 
   // Configure Tier-1 (5% FTDF, 55% Panorama, 40% Top News)
   await rootUnion.tx(ftdfAdmin, "setSharesMulti", [[
@@ -484,7 +484,7 @@ test("Phase 4 v2: DataUnionGovernor wired to VotesSplitterShare enables on-chain
   const [owner, member1] = env.wallets;
   const ftd = await env.deploy(owner, "MockERC20", ["Fair Trade Data", "FTD", 18]);
   const tokens = [ethers.ZeroAddress, ftd.address];
-  const factory = await env.deploy(owner, "DataUnionFactory", [tokens, owner.address]);
+  const factory = await env.deployDataUnionFactory(owner, tokens, owner.address);
 
   await factory.tx(owner, "createVotesDataUnion", [
     "gov-union-1",
@@ -539,10 +539,10 @@ test("Phase 4 v2: ComputeToDataEscrow enforces AccessPermissions, pays Data Unio
   const escrow = await env.deploy(owner, "ComputeToDataEscrow", [clientConfig.address, accessPermissions.address, owner.address]);
   await escrow.tx(owner, "setAuthorizedWorker", [worker.address, true]);
 
-  const factory = await env.deploy(owner, "DataUnionFactory", [[ethers.ZeroAddress, usdc.address], owner.address]);
+  const factory = await env.deployDataUnionFactory(owner, [ethers.ZeroAddress, usdc.address], owner.address);
   await factory.tx(grantorAdmin, "createAdminDataUnion", ["c2d-union", "C2D Union", grantorAdmin.address, [ethers.ZeroAddress, usdc.address], ethers.ZeroAddress, 0n]);
   const unionAddr = await factory.call("allUnions", 0);
-  const union = env.bind(unionAddr, "AdminControlledSplitter");
+  const union = env.bind(unionAddr, "FtdpAdminSplitter");
   await union.tx(grantorAdmin, "setSharesMulti", [[
     { shareholder: contributor1.address, shares: 600n },
     { shareholder: contributor2.address, shares: 400n },
@@ -602,26 +602,26 @@ test("3-Tier Cascading AutoPull Data Union: Tier-1 Root -> Tier-2 Comment Protoc
   await usdc.tx(admin, "mint", [payer.address, ethers.parseUnits("100000", 6)]);
   const tokens = [ethers.ZeroAddress, usdc.address];
 
-  const factory = await env.deploy(admin, "DataUnionFactory", [tokens, admin.address]);
+  const factory = await env.deployDataUnionFactory(admin, tokens, admin.address);
 
   // Tier-1 Root
   await factory.tx(admin, "createAdminDataUnion", ["root", "FTDP Root", admin.address, tokens, ethers.ZeroAddress, 0n]);
   const rootAddr = await factory.call("allUnions", 0);
-  const root = env.bind(rootAddr, "AdminControlledSplitter");
+  const root = env.bind(rootAddr, "FtdpAdminSplitter");
 
   // Tier-2 Comment Protocol (upstream = root)
   await factory.tx(admin, "createAdminDataUnion", ["comment-t2", "Comment Protocol", admin.address, tokens, rootAddr, 0n]);
   const commentAddr = await factory.call("allUnions", 1);
-  const comment = env.bind(commentAddr, "AdminControlledSplitter");
+  const comment = env.bind(commentAddr, "FtdpAdminSplitter");
 
   // Tier-3 Top News & RateMyVideo (upstream = comment)
   await factory.tx(admin, "createAdminDataUnion", ["topnews-t3", "Top News", admin.address, tokens, commentAddr, 0n]);
   const topNewsAddr = await factory.call("allUnions", 2);
-  const topNews = env.bind(topNewsAddr, "AdminControlledSplitter");
+  const topNews = env.bind(topNewsAddr, "FtdpAdminSplitter");
 
   await factory.tx(admin, "createAdminDataUnion", ["rmv-t3", "RateMyVideo", admin.address, tokens, commentAddr, 0n]);
   const rmvAddr = await factory.call("allUnions", 3);
-  const rmv = env.bind(rmvAddr, "AdminControlledSplitter");
+  const rmv = env.bind(rmvAddr, "FtdpAdminSplitter");
 
   // Tier-1 weights: 5% FTDF, 35% Panorama, 25% Streamy, 35% Comment Protocol
   await root.tx(admin, "setSharesMulti", [[
@@ -771,7 +771,7 @@ test("Audit Remediation (FTDP-H2): blocks buyer self-beneficiary routing and fee
   const clientConfig = await env.deploy(owner, "ClientConfigManager", [owner.address]);
   const accessPermissions = await env.deploy(owner, "AccessPermissions", [clientConfig.address, owner.address]);
   const escrow = await env.deploy(owner, "ComputeToDataEscrow", [clientConfig.address, accessPermissions.address, owner.address]);
-  const factory = await env.deploy(owner, "DataUnionFactory", [[ethers.ZeroAddress, usdc.address], owner.address]);
+  const factory = await env.deployDataUnionFactory(owner, [ethers.ZeroAddress, usdc.address], owner.address);
   await factory.tx(grantorAdmin, "createAdminDataUnion", ["h2-union", "H2 Union", grantorAdmin.address, [ethers.ZeroAddress, usdc.address], ethers.ZeroAddress, 0n]);
   const unionAddr = await factory.call("allUnions", 0);
 
@@ -845,14 +845,14 @@ test("Audit Remediation (FTDP-H3): 1e27 RPS + ceiling accounting eliminates roun
   await usdc.tx(owner, "mint", [owner.address, ethers.parseUnits("100000", 6)]);
 
   const tokens = [ethers.ZeroAddress, usdc.address];
-  const factory = await env.deploy(owner, "DataUnionFactory", [tokens, owner.address]);
+  const factory = await env.deployDataUnionFactory(owner, tokens, owner.address);
 
   // Case 1: 1M 18-decimal shares (1e24) with 1.9 USDC deposit
   await factory.tx(admin, "createVotesDataUnion", [
     "h3-1m", "H3 1M", "H3M", ethers.parseEther("1000000"), holder1.address, admin.address, tokens, ethers.ZeroAddress, 0n,
   ]);
   const splitter1mAddr = await factory.call("allUnions", 0);
-  const splitter1m = env.bind(splitter1mAddr, "ERC20SharesSplitter");
+  const splitter1m = env.bind(splitter1mAddr, "FtdpERC20Splitter");
 
   const dep1 = ethers.parseUnits("1.9", 6);
   await usdc.tx(owner, "transfer", [splitter1mAddr, dep1]);
@@ -869,7 +869,7 @@ test("Audit Remediation (FTDP-H3): 1e27 RPS + ceiling accounting eliminates roun
   const info1b = await factory.call("unionInfo", splitter1bAddr);
   const share1b = env.bind(info1b.sharesToken, "VotesSplitterShare");
   await share1b.tx(admin, "mint", [holder2.address, ethers.parseEther("500000000")]);
-  const splitter1b = env.bind(splitter1bAddr, "ERC20SharesSplitter");
+  const splitter1b = env.bind(splitter1bAddr, "FtdpERC20Splitter");
 
   const dep2 = ethers.parseUnits("500", 6);
   await usdc.tx(owner, "transfer", [splitter1bAddr, dep2]);
@@ -887,10 +887,10 @@ test("Audit Remediation (FTDP-M1): pre-funded AdminControlledSplitter parks unal
   await usdc.tx(owner, "mint", [owner.address, ethers.parseUnits("10000", 6)]);
   const tokens = [ethers.ZeroAddress, usdc.address];
 
-  const factory = await env.deploy(owner, "DataUnionFactory", [tokens, owner.address]);
+  const factory = await env.deployDataUnionFactory(owner, tokens, owner.address);
   await factory.tx(admin, "createAdminDataUnion", ["m1-seq", "M1 Seq", admin.address, tokens, ethers.ZeroAddress, 0n]);
   const seqAddr = await factory.call("allUnions", 0);
-  const seq = env.bind(seqAddr, "AdminControlledSplitter");
+  const seq = env.bind(seqAddr, "FtdpAdminSplitter");
 
   // Pre-fund 1,000 USDC while totalShares == 0
   const preFund = ethers.parseUnits("1000", 6);
@@ -904,7 +904,7 @@ test("Audit Remediation (FTDP-M1): pre-funded AdminControlledSplitter parks unal
   assert.strictEqual(await seq.call("availableAllotment", memberB.address, usdc.address), 0n);
 
   // Release unallocated -> exact 50/50 split!
-  await seq.tx(admin, "releaseUnallocated", []);
+  await seq.tx(admin, "releaseUnallocated()", []);
   assert.strictEqual(await seq.call("unallocated", usdc.address), 0n);
   assert.strictEqual(await seq.call("availableAllotment", memberA.address, usdc.address), ethers.parseUnits("500", 6));
   assert.strictEqual(await seq.call("availableAllotment", memberB.address, usdc.address), ethers.parseUnits("500", 6));
@@ -912,32 +912,32 @@ test("Audit Remediation (FTDP-M1): pre-funded AdminControlledSplitter parks unal
   // Same test with setSharesMulti batch
   await factory.tx(admin, "createAdminDataUnion", ["m1-batch", "M1 Batch", admin.address, tokens, ethers.ZeroAddress, 0n]);
   const batchAddr = await factory.call("allUnions", 1);
-  const batch = env.bind(batchAddr, "AdminControlledSplitter");
+  const batch = env.bind(batchAddr, "FtdpAdminSplitter");
   await usdc.tx(owner, "transfer", [batchAddr, preFund]);
   await batch.tx(admin, "setSharesMulti", [[
     { shareholder: memberA.address, shares: 500n },
     { shareholder: memberB.address, shares: 500n },
   ]]);
-  await batch.tx(admin, "releaseUnallocated", []);
+  await batch.tx(admin, "releaseUnallocated()", []);
   assert.strictEqual(await batch.call("availableAllotment", memberA.address, usdc.address), ethers.parseUnits("500", 6));
   assert.strictEqual(await batch.call("availableAllotment", memberB.address, usdc.address), ethers.parseUnits("500", 6));
 
   // Finding #5 & Low-severity extra coverage:
-  // 1) Non-owner cannot call releaseUnallocated; zero-share splitter reverts NoSharesToDistribute
+  // 1) Non-owner cannot call releaseUnallocated; zero-share splitter reverts NoActiveShares
   // 2) Unequal shares (75/25) with CONFIG_REQUIRE_SELF_WITHDRAW blocks third-party withdraw calls
   await factory.tx(admin, "createAdminDataUnion", ["m1-self", "M1 Self", admin.address, tokens, ethers.ZeroAddress, 1n]);
   const selfAddr = await factory.call("allUnions", 2);
-  const selfSplitter = env.bind(selfAddr, "AdminControlledSplitter");
+  const selfSplitter = env.bind(selfAddr, "FtdpAdminSplitter");
   await usdc.tx(owner, "transfer", [selfAddr, preFund]);
 
-  await expectRevert(selfSplitter.tx(memberA, "releaseUnallocated", []), "NotOwner", selfSplitter.iface);
-  await expectRevert(selfSplitter.tx(admin, "releaseUnallocated", []), "NoSharesToDistribute", selfSplitter.iface);
+  await expectRevert(selfSplitter.tx(memberA, "releaseUnallocated()", []), "NotOwner", selfSplitter.iface);
+  await expectRevert(selfSplitter.tx(admin, "releaseUnallocated()", []), "NoActiveShares", selfSplitter.iface);
 
   await selfSplitter.tx(admin, "setSharesMulti", [[
     { shareholder: memberA.address, shares: 750n },
     { shareholder: memberB.address, shares: 250n },
   ]]);
-  await selfSplitter.tx(admin, "releaseUnallocated", []);
+  await selfSplitter.tx(admin, "releaseUnallocated()", []);
   assert.strictEqual(await selfSplitter.call("availableAllotment", memberA.address, usdc.address), ethers.parseUnits("750", 6));
   assert.strictEqual(await selfSplitter.call("availableAllotment", memberB.address, usdc.address), ethers.parseUnits("250", 6));
 
@@ -1066,7 +1066,7 @@ test("Factory-Cloned ERC20SharesSplitter: admin can releaseUnallocated & recover
   await stray.tx(owner, "mint", [owner.address, ethers.parseEther("500")]);
 
   const tokens = [ethers.ZeroAddress, usdc.address];
-  const factory = await env.deploy(owner, "DataUnionFactory", [tokens, owner.address]);
+  const factory = await env.deployDataUnionFactory(owner, tokens, owner.address);
 
   // Create Votes Data Union with 0 initialSupply so totalShares == 0 initially, minter = admin
   await factory.tx(owner, "createVotesDataUnion", [
@@ -1082,11 +1082,11 @@ test("Factory-Cloned ERC20SharesSplitter: admin can releaseUnallocated & recover
   ]);
   const splitterAddr = await factory.call("allUnions", 0);
   const info = await factory.call("unionInfo", splitterAddr);
-  const splitter = env.bind(splitterAddr, "ERC20SharesSplitter");
+  const splitter = env.bind(splitterAddr, "FtdpERC20Splitter");
   const shareToken = env.bind(info.sharesToken, "VotesSplitterShare");
 
-  // Verify initializer was set to admin (NOT address(0) or factory)
-  assert.strictEqual(await splitter.call("initializer"), admin.address);
+  // Verify admin was set to admin (NOT address(0) or factory)
+  assert.strictEqual(await splitter.call("admin"), admin.address);
 
   // Pre-fund 1000 USDC while totalShares == 0 + send 500 stray (unsupported) tokens
   const preFund = ethers.parseUnits("1000", 6);
@@ -1100,29 +1100,31 @@ test("Factory-Cloned ERC20SharesSplitter: admin can releaseUnallocated & recover
   assert.strictEqual(await splitter.call("unallocated", usdc.address), preFund);
   assert.strictEqual(await splitter.call("availableAllotment", memberA.address, usdc.address), 0n);
 
-  // Non-admin cannot releaseUnallocated, recoverFrozenTokens, or transferAdmin
-  await expectRevert(splitter.tx(attacker, "releaseUnallocated"), "NotOwner", splitter.iface);
-  await expectRevert(splitter.tx(attacker, "recoverFrozenTokens", [stray.address, attacker.address, strayAmt]), "NotOwner", splitter.iface);
-  await expectRevert(splitter.tx(attacker, "transferAdmin", [attacker.address]), "NotOwner", splitter.iface);
+  // Non-admin cannot releaseUnallocated, recoverNonSplitToken, or transferAdmin
+  await expectRevert(splitter.tx(attacker, "releaseUnallocated()", []), "NotAdmin", splitter.iface);
+  await expectRevert(splitter.tx(attacker, "recoverNonSplitToken", [stray.address, attacker.address, strayAmt]), "NotAdmin", splitter.iface);
+  await expectRevert(splitter.tx(attacker, "transferAdmin", [attacker.address]), "NotAdmin", splitter.iface);
 
   // Admin releases unallocated -> exact 50/50 split (500 USDC each)
-  await splitter.tx(admin, "releaseUnallocated");
+  await splitter.tx(admin, "releaseUnallocated()", []);
   assert.strictEqual(await splitter.call("availableAllotment", memberA.address, usdc.address), ethers.parseUnits("500", 6));
   assert.strictEqual(await splitter.call("availableAllotment", memberB.address, usdc.address), ethers.parseUnits("500", 6));
 
   // Admin cannot recover supported token (USDC), CAN recover stray unsupported token
   await expectRevert(
-    splitter.tx(admin, "recoverFrozenTokens", [usdc.address, admin.address, 1n]),
-    "SupportedTokenNotAvailableForRecover",
+    splitter.tx(admin, "recoverNonSplitToken", [usdc.address, admin.address, 1n]),
+    "TokenIsSupported",
     splitter.iface
   );
-  await splitter.tx(admin, "recoverFrozenTokens", [stray.address, admin.address, strayAmt]);
+  await splitter.tx(admin, "recoverNonSplitToken", [stray.address, admin.address, strayAmt]);
   assert.strictEqual(await stray.call("balanceOf", admin.address), strayAmt);
 
-  // Admin handoff via transferAdmin works and revokes old admin
+  // 2-step admin handoff via transferAdmin + acceptAdmin works and revokes old admin
   await splitter.tx(admin, "transferAdmin", [newAdmin.address]);
-  assert.strictEqual(await splitter.call("initializer"), newAdmin.address);
-  await expectRevert(splitter.tx(admin, "releaseUnallocated"), "NotOwner", splitter.iface);
+  assert.strictEqual(await splitter.call("admin"), admin.address);
+  await splitter.tx(newAdmin, "acceptAdmin", []);
+  assert.strictEqual(await splitter.call("admin"), newAdmin.address);
+  await expectRevert(splitter.tx(admin, "releaseUnallocated()", []), "NotAdmin", splitter.iface);
 });
 
 (async () => {

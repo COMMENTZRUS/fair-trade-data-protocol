@@ -34,8 +34,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install @ftdp/sdk and @ftdp/node workspace dependencies
-        run: npm install --workspace=sdk --workspace=node --no-audit --no-fund
+      - name: Install @ftdp/da-anchor, @ftdp/sdk, and @ftdp/node workspace dependencies
+        run: npm install --workspace=packages/da-anchor --workspace=sdk --workspace=node --no-audit --no-fund
+      - name: Build & test @ftdp/da-anchor
+        working-directory: packages/da-anchor
+        run: |
+          npm run build
+          npm test
       - name: Build & test @ftdp/sdk
         working-directory: sdk
         run: |
@@ -60,11 +65,13 @@ jobs:
         run: |
           npm install --prefix contracts --no-audit --no-fund
           npm run compile:solc --prefix contracts
-          npm install --workspace=sdk --workspace=node --no-audit --no-fund
+          npm install --workspace=packages/da-anchor --workspace=sdk --workspace=node --no-audit --no-fund
+          npm run build --prefix packages/da-anchor
           npm run build --prefix sdk
           npm run build --prefix node
       - name: Run full cross-stack, ecosystem examples, and live smoke tests
         run: |
+          npm test --prefix packages/da-anchor
           npm test --prefix sdk
           node scripts/test-cross-stack.js
           node scripts/test-examples.js
