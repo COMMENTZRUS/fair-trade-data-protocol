@@ -71,7 +71,20 @@ interface BrowserDownloadButtonsProps {
   title?: string;
 }
 
-const BROWSER_TARGETS = [
+interface BrowserTarget {
+  id: string;
+  name: string;
+  shortName: string;
+  sub: string;
+  href: string;
+  download?: string;
+  external?: boolean;
+  accentColor: string;
+  accentBg: string;
+  Logo: ({ size }: { size?: number }) => JSX.Element;
+}
+
+const BROWSER_TARGETS: BrowserTarget[] = [
   {
     id: "chrome",
     name: "Google Chrome",
@@ -79,6 +92,7 @@ const BROWSER_TARGETS = [
     sub: "Free Extension · v3.3.1",
     href: "/downloads/living-history-app-chrome-brave.zip",
     download: "living-history-app-v3.3.1-chrome-brave.zip",
+    external: false,
     accentColor: "#2563eb",
     accentBg: "rgba(37, 99, 235, 0.1)",
     Logo: ChromeLogo,
@@ -87,9 +101,9 @@ const BROWSER_TARGETS = [
     id: "firefox",
     name: "Mozilla Firefox",
     shortName: "Firefox",
-    sub: "Free Add-on · v3.3.1",
-    href: "/downloads/living-history-app-firefox.zip",
-    download: "living-history-app-v3.3.1-firefox.zip",
+    sub: "Firefox Add-ons Store · v3.3.1",
+    href: "https://addons.mozilla.org/en-US/firefox/addon/living-history-app/",
+    external: true,
     accentColor: "#ea580c",
     accentBg: "rgba(234, 88, 12, 0.1)",
     Logo: FirefoxLogo,
@@ -101,11 +115,12 @@ const BROWSER_TARGETS = [
     sub: "Free Extension · v3.3.1",
     href: "/downloads/living-history-app-chrome-brave.zip",
     download: "living-history-app-v3.3.1-chrome-brave.zip",
+    external: false,
     accentColor: "#dc2626",
     accentBg: "rgba(220, 38, 38, 0.1)",
     Logo: BraveLogo,
   },
-] as const;
+];
 
 export function BrowserDownloadButtons({
   compact = false,
@@ -175,13 +190,15 @@ export function BrowserDownloadButtons({
           width: "100%",
         }}
       >
-        {BROWSER_TARGETS.map(({ id, name, shortName, sub, href, download, accentColor, accentBg, Logo }) => {
+        {BROWSER_TARGETS.map(({ id, name, shortName, sub, href, download, external, accentColor, accentBg, Logo }) => {
           const isHover = hoveredId === id;
           return (
             <a
               key={id}
               href={href}
-              download={download}
+              download={!external ? download : undefined}
+              target={external ? "_blank" : undefined}
+              rel={external ? "noopener noreferrer" : undefined}
               onMouseEnter={() => setHoveredId(id)}
               onMouseLeave={() => setHoveredId(null)}
               style={{
@@ -260,7 +277,7 @@ export function BrowserDownloadButtons({
                   boxShadow: `0 0 0 1px ${accentColor}14`,
                 }}
               >
-                Get ↓
+                {external ? "Install ↗" : "Get ↓"}
               </span>
             </a>
           );
@@ -269,16 +286,32 @@ export function BrowserDownloadButtons({
 
       <details style={{ marginTop: 10, fontSize: "0.76rem", color: "#b6d8e8" }}>
         <summary style={{ cursor: "pointer", fontWeight: 700, color: "#9ae8df", userSelect: "none" }}>
-          Quick 30-second ZIP install guide (Chrome, Brave &amp; Firefox)
+          Quick 30-second ZIP install guide (Chrome, Brave &amp; manual Firefox)
         </summary>
         <div style={{ marginTop: 8, lineHeight: 1.55, color: "#cce2ee" }}>
+          <strong>Firefox:</strong> Install directly from the{" "}
+          <a
+            href="https://addons.mozilla.org/en-US/firefox/addon/living-history-app/"
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{ color: "#9ae8df", textDecoration: "underline" }}
+          >
+            official Firefox Add-ons Store
+          </a>{" "}
+          (or download the{" "}
+          <a
+            href="/downloads/living-history-app-firefox.zip"
+            download="living-history-app-v3.3.1-firefox.zip"
+            style={{ color: "#9ae8df", textDecoration: "underline" }}
+          >
+            manual Firefox ZIP
+          </a>{" "}
+          and load <code>manifest.json</code> via <code>about:debugging#/runtime/this-firefox</code>).
+          <br />
           <strong>Chrome / Brave:</strong> Unzip the file → open <code>chrome://extensions</code> (or{" "}
           <code>brave://extensions</code>) → toggle <strong>Developer mode</strong> ON → click{" "}
-          <strong>Load unpacked</strong> and select the unzipped folder.
-          <br />
-          <strong>Firefox:</strong> Open <code>about:debugging#/runtime/this-firefox</code> → click{" "}
-          <strong>Load Temporary Add-on…</strong> and pick <code>manifest.json</code> inside the unzipped folder
-          (official Chrome Web Store &amp; Firefox Add-ons listings pending store review).
+          <strong>Load unpacked</strong> and select the unzipped folder (official Chrome Web Store listing pending
+          store review).
         </div>
       </details>
     </div>
