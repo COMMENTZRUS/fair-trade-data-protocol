@@ -403,6 +403,36 @@ function renderSessions() {
   }
 }
 
+function appendInlineBold(container, text) {
+  const parts = String(text || "").split(/(\*\*[^*]+\*\*)/g);
+  for (const part of parts) {
+    if (!part) continue;
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      const strong = document.createElement("strong");
+      strong.textContent = part.slice(2, -2);
+      container.appendChild(strong);
+    } else {
+      container.appendChild(document.createTextNode(part));
+    }
+  }
+}
+
+function appendFormattedChatText(container, text) {
+  const paragraphs = String(text || "").split(/\n{2,}/);
+  const cleanParas = paragraphs.map((p) => p.trim()).filter(Boolean);
+  if (cleanParas.length === 0) return;
+  cleanParas.forEach((para, idx) => {
+    const pEl = document.createElement("p");
+    pEl.style.margin = idx === cleanParas.length - 1 ? "0" : "0 0 8px";
+    const lines = para.split("\n");
+    lines.forEach((line, lIdx) => {
+      appendInlineBold(pEl, line);
+      if (lIdx < lines.length - 1) pEl.appendChild(document.createElement("br"));
+    });
+    container.appendChild(pEl);
+  });
+}
+
 function renderChat() {
   const focused = focusedSessionId
     ? appState.localSessions.find((s) => s.sessionId === focusedSessionId)
@@ -431,7 +461,7 @@ function renderChat() {
       div.appendChild(meta);
     }
     const body = document.createElement("div");
-    body.textContent = m.content;
+    appendFormattedChatText(body, m.content);
     div.appendChild(body);
     chatMessagesEl.appendChild(div);
   }
@@ -446,9 +476,10 @@ function renderChat() {
   const prompts = focused
     ? ["Summarize this session", "What were the main ideas here?", "What should I explore next?"]
     : [
-        "What was I doing 6 months ago?",
+        "What does my browser history say about me?",
+        "What rabbit holes have I gone down lately?",
         "How has my research evolved over time?",
-        "What was I shopping for recently?",
+        "What was I doing 6 months ago?",
       ];
 
   promptChipsEl.replaceChildren();

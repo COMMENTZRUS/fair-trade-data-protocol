@@ -570,6 +570,7 @@ test("Agentic: Data Union Context Pack (zero-PII) + Direct Union Chat (hosted LL
   const store = new FtdpStore();
   let capturedLlmUrl = "";
   let capturedSystemPrompt = "";
+  let capturedTemperature = 0;
   const srv = createFtdpServer({
     store,
     apiKey: "admin-key-123",
@@ -1826,6 +1827,7 @@ test("Living History App: AES-256-GCM encrypted vault, Sync Key auth, Privacy Sh
   const jwtB = signJwt({ chain: "solana", publicKey: userB, exp: nowSec + 3600 }, jwtSecret);
 
   let capturedSystemPrompt = "";
+  let capturedTemperature = 0;
   const srv = createFtdpServer({
     store,
     apiKey: "admin-lh",
@@ -1838,8 +1840,10 @@ test("Living History App: AES-256-GCM encrypted vault, Sync Key auth, Privacy Sh
       fetchImpl: (async (_url: string, init?: RequestInit) => {
         const body = JSON.parse(String(init?.body || "{}")) as {
           systemInstruction?: { parts?: Array<{ text?: string }> };
+          generationConfig?: { temperature?: number };
         };
         capturedSystemPrompt = body.systemInstruction?.parts?.[0]?.text || "";
+        capturedTemperature = body.generationConfig?.temperature ?? 0;
         return new Response(
           JSON.stringify({
             candidates: [
@@ -2161,6 +2165,61 @@ test("Living History App: AES-256-GCM encrypted vault, Sync Key auth, Privacy Sh
   assert.equal(lcJson.mode, "hosted_llm");
   assert.ok(capturedSystemPrompt.includes("Solid-State Solar Storage Guide"));
   assert.ok(!capturedSystemPrompt.includes("Bank Balance"), "Sensitive host must be scrubbed even in local-chat");
+  assert.ok(capturedTemperature >= 0.7, `Expected candid temperature >= 0.7, got ${capturedTemperature}`);
+
+  // 12. Reflective "what does my browser history tell you about me?" with historyProfile & highlights
+  const reflectiveRes = await call(
+    "POST",
+    "/v1/living-history/local-chat",
+    { origin: "chrome-extension://living-history-b2b" },
+    {
+      nodeId: b2bNodeId,
+      message: "What does my browser history tell you about me?",
+      tzOffsetMinutes: 300,
+      historyProfile: {
+        totalSessions: 24,
+        earliestDate: "2026-06-20",
+        latestDate: "2026-12-22",
+        totalMinutes: 480,
+        avgPageMinutes: 3.4,
+        topTopics: [{ topic: "clean-energy", minutes: 190, sessions: 9 }],
+        topDomains: [
+          { host: "secure.chase.com", visits: 10, minutes: 50 },
+          { host: "github.com", visits: 18, minutes: 210 },
+        ],
+        timeOfDay: { morning: 4, afternoon: 6, evening: 5, lateNight: 9 },
+        channelMix: [{ channel: "news", count: 14 }],
+        topHighlights: ["📖 75% read"],
+      },
+      sessions: [
+        {
+          sessionId: "lh_refl_1",
+          startedAt: nowSec - 3600,
+          title: "Deep Dive: Clean Energy",
+          topics: ["clean-energy"],
+          summary: "Solid-State Solar Storage Guide",
+          highlights: ["📖 75% read"],
+          maxScrollPct: 88,
+          entries: [
+            {
+              host: "github.com",
+              pathClean: "/org/solar-sim",
+              titleClean: "Solar Microgrid Simulator",
+              topic: "clean-energy",
+              dwellSeconds: 420,
+            },
+          ],
+        },
+      ],
+    }
+  );
+  assert.equal(reflectiveRes.status, 200);
+  assert.ok(capturedSystemPrompt.includes("BEHAVIORAL PATTERN SNAPSHOT"));
+  assert.ok(capturedSystemPrompt.includes("github.com (18x)"));
+  assert.ok(!capturedSystemPrompt.includes("chase.com"), "Sensitive domain in historyProfile must be stripped");
+  assert.ok(capturedSystemPrompt.includes("📖 75% read"));
+  assert.ok(capturedSystemPrompt.includes("Max scroll: 88%"));
+  assert.ok(capturedSystemPrompt.includes("read between the lines"));
 });
 
 test("v3.2.0 Trustless Light Node: witness-bundle embeds Groth16 proofs + VK digest, Solana Memo epoch anchor & pairing attestation metrics", async () => {

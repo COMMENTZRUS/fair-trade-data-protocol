@@ -757,7 +757,7 @@ window.FTDP?.trackStoryAction("story_upvote", { storyId: "tn-2026-412", section:
                         <td>MIT</td>
                       </tr>
                       <tr>
-                        <td><code>Living History App (v3.3.3)</code></td>
+                        <td><code>Living History App (v3.3.4)</code></td>
                         <td>Chrome, Brave &amp; Firefox MV3/Gecko trustless ZK-Validium Light Node: local-first session memory, AI chat, Privacy Shield, in-browser BLS12-381 Groth16 verifier, Solana Mainnet cross-check, Arweave proof links, custom federated node URL &amp; L1 Escape Hatch</td>
                         <td>MIT</td>
                       </tr>
@@ -1314,7 +1314,7 @@ curl -s ${cleanNodeUrl}/v1/consent/revocations`}
                   onCopy={props.copyText}
                 />
 
-                <h3>3. True In-Browser Light Verification Node (Living History v3.3.3)</h3>
+                <h3>3. True In-Browser Light Verification Node (Living History v3.3.4)</h3>
                 <p style={{ fontSize: "0.9rem" }}>
                   Instead of trusting Railway or any API server to say &ldquo;trust us, it&apos;s
                   zero-PII&rdquo;, the Living History browser extension checks the math itself on

@@ -17,7 +17,12 @@ import {
   verifySolanaMainnetCrossCheck,
   verifyWitnessBundle,
 } from "./lightNode.js";
-import { attachSessionEngagement, selectSessionsForChat, upsertLocalSessionEntry } from "./sessionStore.js";
+import {
+  attachSessionEngagement,
+  buildLocalHistoryProfile,
+  selectSessionsForChat,
+  upsertLocalSessionEntry,
+} from "./sessionStore.js";
 
 const CDN_WITNESS_BUNDLE_URL = "https://fairtradedata.org/api/witness-bundle";
 const BASE58_PUBKEY_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -1035,6 +1040,8 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               nodeId: settings.nodeId,
               message: question,
               scopeLabel,
+              tzOffsetMinutes: new Date().getTimezoneOffset(),
+              historyProfile: msg.focusedSessionId ? undefined : buildLocalHistoryProfile(localSessions),
               history: Array.isArray(msg.history) ? msg.history.slice(-6) : [],
               sessions: selected,
             }),

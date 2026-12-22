@@ -667,6 +667,342 @@ function formatSessionDate(unixSec: number): string {
   }
 }
 
+const REFLECTIVE_PROFILE_RE =
+  /\b(about me|who am i|tell you about me|say about me|personality|habits?|patterns?|vibe|roast|obsess\w*|interests?|blind ?spots?|kind of person|describe me|profile|rabbit ?holes?|what am i into|analyze my)\b/i;
+
+function isReflectiveProfileQuery(message: string): boolean {
+  return REFLECTIVE_PROFILE_RE.test(message);
+}
+
+function normalizeTzOffsetMinutes(raw: unknown): number | undefined {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return undefined;
+  const rounded = Math.round(raw);
+  if (rounded < -840 || rounded > 840) return undefined;
+  return rounded;
+}
+
+function timeOfDayBucket(
+  unixSec: number,
+  tzOffsetMinutes?: number
+): "morning" | "afternoon" | "evening" | "lateNight" {
+  // JS getTimezoneOffset() is (UTC - local) in minutes, so local time = UTC - offset
+  const offsetMin = tzOffsetMinutes ?? 0;
+  const d = new Date(unixSec * 1000 - offsetMin * 60_000);
+  const hour = d.getUTCHours();
+  if (hour >= 5 && hour < 12) return "morning";
+  if (hour >= 12 && hour < 17) return "afternoon";
+  if (hour >= 17 && hour < 22) return "evening";
+  return "lateNight";
+}
+
+function formatSessionDateTime(unixSec: number, tzOffsetMinutes?: number): string {
+  try {
+    const offsetMin = tzOffsetMinutes ?? 0;
+    const dateStr = new Date(unixSec * 1000 - offsetMin * 60_000).toISOString().slice(0, 10);
+    const bucket = timeOfDayBucket(unixSec, tzOffsetMinutes);
+    const label = bucket === "lateNight" ? "late night" : bucket;
+    return `${dateStr} (${label})`;
+  } catch {
+    return "unknown-date";
+  }
+}
+
+interface SanitizedHistoryProfile {
+  totalSessions: number;
+  earliestDate?: string;
+  latestDate?: string;
+  totalMinutes: number;
+  avgPageMinutes?: number;
+  topTopics: Array<{ topic: string; minutes: number; sessions?: number }>;
+  topDomains: Array<{ host: string; visits: number; minutes?: number }>;
+  timeOfDay: { morning: number; afternoon: number; evening: number; lateNight: number };
+  channelMix: Array<{ channel: string; count: number }>;
+  topHighlights: string[];
+}
+
+function sanitizeClientHistoryProfile(raw: unknown): SanitizedHistoryProfile | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const boundInt = (v: unknown, max: number) =>
+    typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(max, Math.round(v))) : 0;
+
+  const topTopics = Array.isArray(obj.topTopics)
+    ? obj.topTopics
+        .slice(0, 8)
+        .map((t) => {
+          if (!t || typeof t !== "object") return null;
+          const r = t as Record<string, unknown>;
+          const topic = scrubSensitiveText(typeof r.topic === "string" ? r.topic : "", 40);
+          if (!topic) return null;
+          return {
+            topic,
+            minutes: boundInt(r.minutes, 100_000),
+            ...(typeof r.sessions === "number" ? { sessions: boundInt(r.sessions, 10_000) } : {}),
+          };
+        })
+        .filter((x): x is { topic: string; minutes: number; sessions?: number } => Boolean(x))
+    : [];
+
+  const topDomains = Array.isArray(obj.topDomains)
+    ? obj.topDomains
+        .slice(0, 8)
+        .map((d) => {
+          if (!d || typeof d !== "object") return null;
+          const r = d as Record<string, unknown>;
+          const rawHost = typeof r.host === "string" ? r.host.trim().toLowerCase() : "";
+          const hp = cleanHostAndPath(rawHost, "/");
+          if (!hp || isSensitiveHost(hp.host)) return null;
+          return {
+            host: hp.host,
+            visits: boundInt(r.visits, 50_000),
+            ...(typeof r.minutes === "number" ? { minutes: boundInt(r.minutes, 100_000) } : {}),
+          };
+        })
+        .filter((x): x is { host: string; visits: number; minutes?: number } => Boolean(x))
+    : [];
+
+  const todRaw =
+    obj.timeOfDay && typeof obj.timeOfDay === "object" && !Array.isArray(obj.timeOfDay)
+      ? (obj.timeOfDay as Record<string, unknown>)
+      : {};
+
+  const channelMix = Array.isArray(obj.channelMix)
+    ? obj.channelMix
+        .slice(0, 6)
+        .map((c) => {
+          if (!c || typeof c !== "object") return null;
+          const r = c as Record<string, unknown>;
+          const channel = scrubSensitiveText(typeof r.channel === "string" ? r.channel : "", 24);
+          if (!channel) return null;
+          return { channel, count: boundInt(r.count, 50_000) };
+        })
+        .filter((x): x is { channel: string; count: number } => Boolean(x))
+    : [];
+
+  const topHighlights = Array.isArray(obj.topHighlights)
+    ? obj.topHighlights
+        .filter((h): h is string => typeof h === "string" && h.trim().length > 0)
+        .map((h) => scrubSensitiveText(h, 48))
+        .filter(Boolean)
+        .slice(0, 6)
+    : [];
+
+  const earliestDate =
+    typeof obj.earliestDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(obj.earliestDate.trim())
+      ? obj.earliestDate.trim()
+      : undefined;
+  const latestDate =
+    typeof obj.latestDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(obj.latestDate.trim())
+      ? obj.latestDate.trim()
+      : undefined;
+
+  const avgPageMinutes =
+    typeof obj.avgPageMinutes === "number" && Number.isFinite(obj.avgPageMinutes)
+      ? Math.max(0.1, Math.min(240, Math.round(obj.avgPageMinutes * 10) / 10))
+      : undefined;
+
+  return {
+    totalSessions: boundInt(obj.totalSessions, 10_000),
+    earliestDate,
+    latestDate,
+    totalMinutes: boundInt(obj.totalMinutes, 500_000),
+    avgPageMinutes,
+    topTopics,
+    topDomains,
+    timeOfDay: {
+      morning: boundInt(todRaw.morning, 10_000),
+      afternoon: boundInt(todRaw.afternoon, 10_000),
+      evening: boundInt(todRaw.evening, 10_000),
+      lateNight: boundInt(todRaw.lateNight, 10_000),
+    },
+    channelMix,
+    topHighlights,
+  };
+}
+
+interface ProfileSessionInput {
+  startedAt: number;
+  topics: string[];
+  totalDwellSeconds?: number;
+  highlights?: string[];
+  entries: Array<{ host?: string; cleanUrl?: string; topic: string; intentChannel?: string; dwellSeconds: number }>;
+}
+
+function buildBehavioralProfileLines(
+  sessions: ProfileSessionInput[],
+  clientProfile?: SanitizedHistoryProfile | null,
+  tzOffsetMinutes?: number
+): string[] {
+  if (clientProfile && clientProfile.totalSessions > 0) {
+    const lines: string[] = [];
+    const span =
+      clientProfile.earliestDate && clientProfile.latestDate
+        ? `${clientProfile.earliestDate} to ${clientProfile.latestDate}`
+        : "unknown span";
+    const avgPart =
+      typeof clientProfile.avgPageMinutes === "number"
+        ? ` | Avg per page: ${clientProfile.avgPageMinutes}m (${clientProfile.avgPageMinutes >= 3 ? "deep-reader pace" : clientProfile.avgPageMinutes >= 1.2 ? "steady browsing pace" : "quick-skimmer/tab-hopper pace"})`
+        : "";
+    lines.push(
+      `Snapshot: ${clientProfile.totalSessions} total session(s) spanning ${span} | Active time: ${clientProfile.totalMinutes}m${avgPart}`
+    );
+    if (clientProfile.topTopics.length > 0) {
+      lines.push(
+        `Top topics (by time): ${clientProfile.topTopics.map((t) => `${t.topic} (${t.minutes}m)`).join(", ")}`
+      );
+    }
+    if (clientProfile.topDomains.length > 0) {
+      lines.push(
+        `Most revisited sites: ${clientProfile.topDomains.map((d) => `${d.host} (${d.visits}x)`).join(", ")}`
+      );
+    }
+    const tod = clientProfile.timeOfDay;
+    if (tod.morning + tod.afternoon + tod.evening + tod.lateNight > 0) {
+      lines.push(
+        `Time-of-day rhythm: morning ${tod.morning}, afternoon ${tod.afternoon}, evening ${tod.evening}, late night ${tod.lateNight}`
+      );
+    }
+    if (clientProfile.channelMix.length > 0) {
+      lines.push(`Activity mix: ${clientProfile.channelMix.map((c) => `${c.channel}: ${c.count}`).join(", ")}`);
+    }
+    if (clientProfile.topHighlights.length > 0) {
+      lines.push(`Engagement signals: ${clientProfile.topHighlights.join(", ")}`);
+    }
+    return lines;
+  }
+
+  if (sessions.length === 0) return [];
+  let minTs = Infinity;
+  let maxTs = 0;
+  let totalSec = 0;
+  let pageCount = 0;
+  const topicSec = new Map<string, number>();
+  const domainVisits = new Map<string, number>();
+  const tod = { morning: 0, afternoon: 0, evening: 0, lateNight: 0 };
+  const channelCounts = new Map<string, number>();
+  const highlightCounts = new Map<string, number>();
+
+  for (const s of sessions) {
+    if (s.startedAt > 0 && s.startedAt < minTs) minTs = s.startedAt;
+    if (s.startedAt > maxTs) maxTs = s.startedAt;
+    tod[timeOfDayBucket(s.startedAt, tzOffsetMinutes)] += 1;
+    if (Array.isArray(s.highlights)) {
+      for (const h of s.highlights) {
+        highlightCounts.set(h, (highlightCounts.get(h) || 0) + 1);
+      }
+    }
+    for (const e of s.entries) {
+      const sec = Math.max(1, e.dwellSeconds || 20);
+      totalSec += sec;
+      pageCount += 1;
+      const t = (e.topic || s.topics[0] || "general-web").trim();
+      if (t) topicSec.set(t, (topicSec.get(t) || 0) + sec);
+      let host = (e.host || "").trim().toLowerCase();
+      if (!host && e.cleanUrl) {
+        try {
+          host = new URL(e.cleanUrl).hostname.toLowerCase();
+        } catch {
+          host = "";
+        }
+      }
+      host = host.replace(/^www\./, "");
+      if (host && !isSensitiveHost(host)) {
+        domainVisits.set(host, (domainVisits.get(host) || 0) + 1);
+      }
+      const ch = e.intentChannel || "web";
+      channelCounts.set(ch, (channelCounts.get(ch) || 0) + 1);
+    }
+  }
+
+  const totalMinutes = Math.max(1, Math.round(totalSec / 60));
+  const avgPageMinutes = pageCount > 0 ? Math.round((totalSec / pageCount / 60) * 10) / 10 : undefined;
+  const topTopics = Array.from(topicSec.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([topic, sec]) => `${topic} (${Math.max(1, Math.round(sec / 60))}m)`);
+  const topDomains = Array.from(domainVisits.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([host, count]) => `${host} (${count}x)`);
+  const channelMix = Array.from(channelCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([ch, c]) => `${ch}: ${c}`);
+  const topHighlights = Array.from(highlightCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([h]) => h);
+
+  const lines: string[] = [];
+  const span =
+    minTs < Infinity && maxTs > 0
+      ? `${formatSessionDate(minTs)} to ${formatSessionDate(maxTs)}`
+      : "recent sessions";
+  const avgPart =
+    typeof avgPageMinutes === "number"
+      ? ` | Avg per page: ${avgPageMinutes}m (${avgPageMinutes >= 3 ? "deep-reader pace" : avgPageMinutes >= 1.2 ? "steady browsing pace" : "quick-skimmer/tab-hopper pace"})`
+      : "";
+  lines.push(`Snapshot: ${sessions.length} session(s) spanning ${span} | Active time: ${totalMinutes}m${avgPart}`);
+  if (topTopics.length > 0) lines.push(`Top topics (by time): ${topTopics.join(", ")}`);
+  if (topDomains.length > 0) lines.push(`Most revisited sites: ${topDomains.join(", ")}`);
+  lines.push(
+    `Time-of-day rhythm: morning ${tod.morning}, afternoon ${tod.afternoon}, evening ${tod.evening}, late night ${tod.lateNight}`
+  );
+  if (channelMix.length > 0) lines.push(`Activity mix: ${channelMix.join(", ")}`);
+  if (topHighlights.length > 0) lines.push(`Engagement signals: ${topHighlights.join(", ")}`);
+  return lines;
+}
+
+function buildCandidLivingHistorySystemPrompt(params: {
+  todayDate: string;
+  scopeLabel: string;
+  profileLines: string[];
+  contextLines: string[];
+  isReflective: boolean;
+  headerNote: string;
+  totalSessionsNote?: string;
+}): string {
+  const { todayDate, scopeLabel, profileLines, contextLines, isReflective, headerNote, totalSessionsNote } = params;
+  return [
+    "You are the user's private Living History companion — think of a sharp, observant, candid friend looking over their shoulder at their browsing trail.",
+    "Voice: conversational, honest, human, grounded, and lightly witty when the tabs actually earn it. Never robotic, never corporate, never sycophantic.",
+    "",
+    "HOW TO WRITE (STRICT):",
+    "- NEVER open with canned filler like 'Based on your browsing session from today...', 'Here is a summary of...', or 'It looks like you have a great mix of interests!'. Jump straight into your real take.",
+    "- NEVER wrap up with cheesy cheerleading or exclamation-mark pep talks.",
+    "- Write in natural conversational prose (2–4 short paragraphs). Do NOT default to bullet-point link recaps unless the user explicitly asks for a list or links.",
+    "- Do NOT output raw Markdown links like [title](url) — mention sites and pages naturally in plain language (e.g. 'the Claude Code repo on GitHub' or 'that Runner's World trail shoe piece').",
+    isReflective
+      ? "- The user is asking a reflective / pattern question: read between the lines! Surface genuine patterns — recurring obsessions, builder-vs-consumer energy, deep-reading vs tab-hopping dwell times, work-vs-play tensions, time-of-day habits (like late-night rabbit holes), and unfinished threads. If the history only covers a short window or a small handful of sessions so far, say that candidly right up front before giving your honest read."
+      : "- Cite specific dates, sites, pages, dwell times, and personal notes naturally so the user actually remembers what they were doing, researching, or thinking about.",
+    "- Strict factual grounding: ONLY reference sites, pages, topics, dates, dwell times, and patterns present in the snapshot and sessions below. Never fabricate pages, dates, or biographical claims.",
+    "- You may end with one natural, genuinely curious follow-up question if it fits — never force one.",
+    "",
+    `TODAY: ${todayDate}`,
+    `SCOPE: ${scopeLabel}`,
+    ...(totalSessionsNote ? [totalSessionsNote] : []),
+    ...(profileLines.length > 0 ? ["=== BEHAVIORAL PATTERN SNAPSHOT ===", ...profileLines, ""] : []),
+    headerNote,
+    ...contextLines,
+  ].join("\n");
+}
+
+function resolveLivingHistoryLlmConfig(env: NodeJS.ProcessEnv) {
+  const base = resolveHostedChatLlmConfig(env);
+  if (!base) return null;
+  const overrideModel = (env.FTDP_LIVING_HISTORY_LLM_MODEL || "").trim();
+  if (!overrideModel) return base;
+  return {
+    ...base,
+    model: overrideModel,
+    ...(base.wireFormat === "vertex_gemini"
+      ? {
+          endpointUrl: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(overrideModel)}:generateContent`,
+        }
+      : {}),
+  };
+}
+
 export async function handleLivingHistoryChat(params: {
   store: FtdpStore;
   piiCrypto: PiiEnvelopeCrypto;
@@ -763,25 +1099,41 @@ export async function handleLivingHistoryChat(params: {
         return true;
       });
 
-  // Score candidates by keyword relevance + recency
-  const scored = candidates.map((s) => {
-    const text = [
-      s.summary,
-      s.note || "",
-      ...s.topics,
-      ...s.entries.map((e) => `${e.host} ${e.pathClean} ${e.titleClean} ${e.topic}`),
-    ]
-      .join(" ")
-      .toLowerCase();
-    let score = 1;
-    for (const kw of keywords) {
-      if (text.includes(kw)) score += 3;
+  const isReflective = !focusedSession && isReflectiveProfileQuery(message);
+  let selected: DecryptedLivingHistorySession[];
+  if (isReflective && candidates.length > 16) {
+    const byDwell = [...candidates].sort((a, b) => (b.totalDwellSeconds || 0) - (a.totalDwellSeconds || 0));
+    const chronological = [...candidates].sort((a, b) => a.startedAt - b.startedAt);
+    const chosen = new Map<string, DecryptedLivingHistorySession>();
+    for (const s of byDwell.slice(0, 8)) chosen.set(s.sessionId, s);
+    const stepCount = 8;
+    for (let i = 0; i < stepCount; i++) {
+      const idx = Math.round((i * (chronological.length - 1)) / (stepCount - 1));
+      const s = chronological[idx];
+      if (s && chosen.size < 16) chosen.set(s.sessionId, s);
     }
-    return { session: s, score };
-  });
+    selected = Array.from(chosen.values()).sort((a, b) => b.startedAt - a.startedAt);
+  } else {
+    // Score candidates by keyword relevance + recency
+    const scored = candidates.map((s) => {
+      const text = [
+        s.summary,
+        s.note || "",
+        ...s.topics,
+        ...s.entries.map((e) => `${e.host} ${e.pathClean} ${e.titleClean} ${e.topic}`),
+      ]
+        .join(" ")
+        .toLowerCase();
+      let score = 1;
+      for (const kw of keywords) {
+        if (text.includes(kw)) score += 3;
+      }
+      return { session: s, score };
+    });
 
-  scored.sort((a, b) => b.score - a.score || b.session.startedAt - a.session.startedAt);
-  const selected = scored.slice(0, 12).map((x) => x.session);
+    scored.sort((a, b) => b.score - a.score || b.session.startedAt - a.session.startedAt);
+    selected = scored.slice(0, isReflective ? 16 : 12).map((x) => x.session);
+  }
 
   const matchedSummaries = selected.map((s) => ({
     sessionId: s.sessionId,
@@ -815,30 +1167,25 @@ export async function handleLivingHistoryChat(params: {
             .slice(0, 6)
             .map(
               (e) =>
-                `${e.titleClean} (${e.cleanUrl || `https://${e.host}${e.pathClean}`}, ${e.intentChannel ? `${e.intentChannel}:${e.intentStage || e.topic}` : e.topic}, ${e.dwellSeconds}s)`
+                `${e.titleClean} (${e.host}${e.pathClean}, ${e.intentChannel ? `${e.intentChannel}:${e.intentStage || e.topic}` : e.topic}, ${Math.max(1, Math.round(e.dwellSeconds / 60))}m)`
             )
             .join("; ");
-          return `- [${formatSessionDate(s.startedAt)}] Topics: ${s.topics.join(", ")} | Summary: ${s.summary}${s.note ? ` | Personal Note: "${s.note}"` : ""}${pages ? ` | Pages: ${pages}` : ""}`;
+          return `- [${formatSessionDateTime(s.startedAt)}] Topics: ${s.topics.join(", ")} | Summary: ${s.summary}${s.note ? ` | Personal Note: "${s.note}"` : ""}${pages ? ` | Pages: ${pages}` : ""}`;
         })
       : [
           `No sessions fell inside "${timeWindowLabel}". Total sessions in vault: ${all.length} spanning ${formatSessionDate(all[all.length - 1].startedAt)} to ${formatSessionDate(all[0].startedAt)}.`,
         ];
 
-  const systemPrompt = [
-    "You are the user's private **Living History App** memory assistant on Fair Trade Data Protocol.",
-    "You ONLY have access to this signed-in user's decrypted personal browsing sessions from their AES-256-GCM Living History Vault.",
-    "STRICT RULES:",
-    "1. Answer conversationally, insightfully, and accurately based ONLY on the saved sessions below.",
-    "2. Cite specific dates, topics, sites, and notes from the sessions so the user can remember what they were researching, doing, and thinking about during that period.",
-    "3. If no sessions exist for the requested timeframe (for example 6 months ago), say so honestly and mention the actual date range of sessions currently in their vault.",
-    "4. Never fabricate pages, dates, or events that are not in the vault context below.",
-    "",
-    `TODAY'S DATE (UTC): ${formatSessionDate(nowSec)}`,
-    `REQUESTED TIME WINDOW: ${timeWindowLabel}`,
-    `TOTAL SESSIONS IN USER'S PRIVATE VAULT: ${all.length}`,
-    "=== USER'S DECRYPTED LIVING HISTORY SESSIONS ===",
-    ...contextLines,
-  ].join("\n");
+  const profileLines = buildBehavioralProfileLines(all);
+  const systemPrompt = buildCandidLivingHistorySystemPrompt({
+    todayDate: formatSessionDate(nowSec),
+    scopeLabel: timeWindowLabel,
+    totalSessionsNote: `TOTAL SESSIONS IN USER'S PRIVATE VAULT: ${all.length}`,
+    profileLines,
+    contextLines,
+    isReflective,
+    headerNote: "=== USER'S DECRYPTED LIVING HISTORY SESSIONS ===",
+  });
 
   const sanitizedHistory: UnionChatTurn[] = Array.isArray(params.history)
     ? params.history
@@ -847,15 +1194,15 @@ export async function handleLivingHistoryChat(params: {
         .map((t) => ({ role: t.role, content: t.content.trim().slice(0, 800) }))
     : [];
 
-  const llmConfig = resolveHostedChatLlmConfig(env);
+  const llmConfig = resolveLivingHistoryLlmConfig(env);
   if (llmConfig) {
     const llmRes = await callHostedChatLlm({
       config: llmConfig,
       systemPrompt,
       history: sanitizedHistory,
       userMessage: message,
-      temperature: 0.35,
-      maxTokens: 600,
+      temperature: 0.75,
+      maxTokens: 900,
       outboundFetchOpts,
     });
     if (llmRes.ok) {
@@ -874,17 +1221,11 @@ export async function handleLivingHistoryChat(params: {
     }
   }
 
-  // Deterministic grounded fallback
+  // Natural grounded fallback
   const fallbackReply =
     selected.length === 0
-      ? `I didn't find any saved Living History sessions inside **${timeWindowLabel}**. Your vault currently holds **${all.length}** encrypted session${all.length === 1 ? "" : "s"} spanning **${formatSessionDate(all[all.length - 1].startedAt)}** to **${formatSessionDate(all[0].startedAt)}**.`
-      : [
-          `Here is what you were exploring during **${timeWindowLabel}** (${selected.length} matching session${selected.length === 1 ? "" : "s"}):`,
-          ...selected.slice(0, 5).map(
-            (s) =>
-              `- **${formatSessionDate(s.startedAt)}** (${s.topics.slice(0, 3).join(", ")}): ${s.summary}${s.note ? ` — *"${s.note}"*` : ""}`
-          ),
-        ].join("\n");
+      ? `I didn't find anything inside **${timeWindowLabel}**. Right now your vault has **${all.length}** session${all.length === 1 ? "" : "s"} spanning **${formatSessionDate(all[all.length - 1].startedAt)}** to **${formatSessionDate(all[0].startedAt)}**.`
+      : `Your offline summary can't read between the lines quite like Gemini, but across **${timeWindowLabel}** you spent time in **${selected.slice(0, 4).map((s) => `${s.topics.slice(0, 2).join(" & ") || "browsing"} (${formatSessionDate(s.startedAt)})`).join(", ")}**${selected[0]?.note ? ` — including your note: *"${selected[0].note}"*` : ""}.`;
 
   return {
     ok: true,
@@ -947,15 +1288,21 @@ export async function handleLocalLivingHistoryChat(params: {
     return { ok: false, status: 400, error: "Valid anonymous nodeId (node_<hex>) is required" };
   }
 
-  const rawSessions = Array.isArray(body.sessions) ? body.sessions.slice(0, 12) : [];
+  const tzOffsetMinutes = normalizeTzOffsetMinutes(body.tzOffsetMinutes);
+  const clientProfile = sanitizeClientHistoryProfile(body.historyProfile);
+  const rawSessions = Array.isArray(body.sessions) ? body.sessions.slice(0, 16) : [];
   const sanitizedSessions: Array<{
     sessionId: string;
+    startedAt: number;
     date: string;
+    dateLabel: string;
     title: string;
     topics: string[];
     summary: string;
     note?: string;
-    entries: Array<{ titleClean: string; cleanUrl: string; topic: string; intentChannel?: string; dwellSeconds: number }>;
+    highlights?: string[];
+    maxScrollPct?: number;
+    entries: Array<{ host: string; titleClean: string; cleanUrl: string; topic: string; intentChannel?: string; dwellSeconds: number }>;
   }> = [];
 
   for (const item of rawSessions) {
@@ -965,6 +1312,7 @@ export async function handleLocalLivingHistoryChat(params: {
     const startedAt = startedAtRaw > 1e12 ? Math.floor(startedAtRaw / 1000) : startedAtRaw;
     const rawEntries = Array.isArray(s.entries) ? s.entries.slice(0, 12) : [];
     const cleanEntries: Array<{
+      host: string;
       titleClean: string;
       cleanUrl: string;
       topic: string;
@@ -978,6 +1326,7 @@ export async function handleLocalLivingHistoryChat(params: {
       const hp = cleanHostAndPath(e.host ?? e.cleanUrl ?? e.url, e.pathClean ?? e.path);
       if (!hp) continue;
       cleanEntries.push({
+        host: hp.host,
         titleClean: scrubSensitiveText(typeof e.titleClean === "string" ? e.titleClean : hp.host, 120) || hp.host,
         cleanUrl: `https://${hp.host}${hp.pathClean}`,
         topic: typeof e.topic === "string" ? e.topic.trim().slice(0, 40) : "general-web",
@@ -999,16 +1348,31 @@ export async function handleLocalLivingHistoryChat(params: {
     const title = scrubSensitiveText(typeof s.title === "string" ? s.title : topics.join(", ") || "Browsing Session", 100);
     const summary = scrubSensitiveText(typeof s.summary === "string" ? s.summary : title, 320);
     const note = typeof s.note === "string" && s.note.trim() ? scrubSensitiveText(s.note, 400) : undefined;
+    const highlights = Array.isArray(s.highlights)
+      ? s.highlights
+          .filter((h): h is string => typeof h === "string" && h.trim().length > 0)
+          .map((h) => scrubSensitiveText(h, 48))
+          .filter(Boolean)
+          .slice(0, 4)
+      : undefined;
+    const maxScrollPct =
+      typeof s.maxScrollPct === "number" && Number.isFinite(s.maxScrollPct)
+        ? Math.max(0, Math.min(100, Math.round(s.maxScrollPct)))
+        : undefined;
 
     if (cleanEntries.length === 0 && !note && !summary) continue;
 
     sanitizedSessions.push({
       sessionId: typeof s.sessionId === "string" ? s.sessionId.slice(0, 80) : `local_${startedAt}`,
+      startedAt,
       date: formatSessionDate(startedAt),
+      dateLabel: formatSessionDateTime(startedAt, tzOffsetMinutes),
       title: title || "Browsing Session",
       topics,
       summary,
       ...(note ? { note } : {}),
+      ...(highlights && highlights.length > 0 ? { highlights } : {}),
+      ...(typeof maxScrollPct === "number" && maxScrollPct > 0 ? { maxScrollPct } : {}),
       entries: cleanEntries,
     });
   }
@@ -1044,30 +1408,31 @@ export async function handleLocalLivingHistoryChat(params: {
     };
   }
 
+  const isReflective = isReflectiveProfileQuery(message);
   const contextLines = sanitizedSessions.map((s) => {
     const pages = s.entries
       .slice(0, 8)
       .map(
         (e) =>
-          `${e.titleClean} (${e.cleanUrl}${e.intentChannel ? `, ${e.intentChannel}` : ""}, ${Math.max(1, Math.round(e.dwellSeconds / 60))}m)`
+          `${e.titleClean} (${e.host}${e.intentChannel ? `, ${e.intentChannel}` : ""}, ${Math.max(1, Math.round(e.dwellSeconds / 60))}m)`
       )
       .join("; ");
-    return `- [${s.date}] "${s.title}" | Topics: ${s.topics.join(", ")} | ${s.summary}${s.note ? ` | Note: "${s.note}"` : ""}${pages ? ` | Pages: ${pages}` : ""}`;
+    const highlightNote =
+      s.highlights && s.highlights.length > 0 ? ` | Signals: ${s.highlights.join(", ")}` : "";
+    const scrollNote =
+      typeof s.maxScrollPct === "number" && s.maxScrollPct > 0 ? ` | Max scroll: ${s.maxScrollPct}%` : "";
+    return `- [${s.dateLabel}] "${s.title}" | Topics: ${s.topics.join(", ")} | ${s.summary}${highlightNote}${scrollNote}${s.note ? ` | Note: "${s.note}"` : ""}${pages ? ` | Pages: ${pages}` : ""}`;
   });
 
-  const systemPrompt = [
-    "You are the user's friendly, helpful Living History memory assistant built directly into their browser.",
-    "Speak in warm, clear, everyday language (no technical jargon).",
-    "STRICT RULES:",
-    "1. Ground every answer ONLY in the user's saved browser session(s) below. Never invent pages or dates.",
-    "2. Help the user remember what they were exploring, comparing, reading, or thinking about — citing dates, page titles, and clean links when helpful.",
-    "3. Keep answers concise, clear, and easy to scan in a compact browser side-panel.",
-    "",
-    `TODAY (UTC): ${formatSessionDate(nowSec)}`,
-    `SCOPE: ${scopeLabel}`,
-    "=== USER'S LOCAL BROWSER SESSIONS (EPHEMERAL, NOT STORED ON SERVER) ===",
-    ...contextLines,
-  ].join("\n");
+  const profileLines = buildBehavioralProfileLines(sanitizedSessions, clientProfile, tzOffsetMinutes);
+  const systemPrompt = buildCandidLivingHistorySystemPrompt({
+    todayDate: formatSessionDate(nowSec),
+    scopeLabel,
+    profileLines,
+    contextLines,
+    isReflective,
+    headerNote: "=== USER'S LOCAL BROWSER SESSIONS (EPHEMERAL, NOT STORED ON SERVER) ===",
+  });
 
   const sanitizedHistory: UnionChatTurn[] = Array.isArray(body.history)
     ? body.history
@@ -1076,15 +1441,15 @@ export async function handleLocalLivingHistoryChat(params: {
         .map((t) => ({ role: t.role, content: scrubSensitiveText(t.content, 700) }))
     : [];
 
-  const llmConfig = resolveHostedChatLlmConfig(env);
+  const llmConfig = resolveLivingHistoryLlmConfig(env);
   if (llmConfig) {
     const llmRes = await callHostedChatLlm({
       config: llmConfig,
       systemPrompt,
       history: sanitizedHistory,
       userMessage: message,
-      temperature: 0.35,
-      maxTokens: 520,
+      temperature: 0.75,
+      maxTokens: 900,
       outboundFetchOpts,
     });
     if (llmRes.ok) {
@@ -1103,16 +1468,10 @@ export async function handleLocalLivingHistoryChat(params: {
     }
   }
 
-  const fallbackReply = [
-    `Here is what you were exploring (${scopeLabel}):`,
-    ...sanitizedSessions.slice(0, 5).map(
-      (s) =>
-        `- **${s.date} — ${s.title}**: ${s.entries
-          .slice(0, 3)
-          .map((e) => e.titleClean)
-          .join(", ") || s.summary}`
-    ),
-  ].join("\n");
+  const fallbackReply = `I couldn't reach the AI model just now, so this is just a quick local glance across ${scopeLabel}: you spent time jumping through ${sanitizedSessions
+    .slice(0, 4)
+    .map((s) => `${s.title} (${s.date})`)
+    .join(", ")}. Ask again in a moment for the candid take.`;
 
   return {
     ok: true,

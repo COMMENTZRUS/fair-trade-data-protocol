@@ -657,7 +657,7 @@ export function LandingPage({
               </div>
             </div>
 
-            {/* Right: Real v3.3.3 Extension Screenshot Showcase */}
+            {/* Right: Real v3.3.4 Extension Screenshot Showcase */}
             <div
               style={{
                 maxWidth: 400,

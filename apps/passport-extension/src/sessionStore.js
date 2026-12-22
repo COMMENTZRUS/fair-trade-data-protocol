@@ -212,7 +212,115 @@ export function filterLocalSessions(sessions, { q = "", preset = "all", nowSec =
 }
 
 /**
- * Selects only the top 1–8 locally relevant sessions in the browser before calling Gemini,
+ * Computes a compact behavioral pattern snapshot across ALL local sessions (runs 100% in browser)
+ * so Gemini can read time-of-day rhythms, deep-reading vs tab-hopping, and recurring obsessions.
+ */
+export function buildLocalHistoryProfile(sessions, tzOffsetMinutes = new Date().getTimezoneOffset()) {
+  const list = Array.isArray(sessions) ? sessions : [];
+  if (list.length === 0) return null;
+
+  let minTs = Infinity;
+  let maxTs = 0;
+  let totalSec = 0;
+  let pageCount = 0;
+  const topicSec = new Map();
+  const topicSessions = new Map();
+  const domainMap = new Map();
+  const timeOfDay = { morning: 0, afternoon: 0, evening: 0, lateNight: 0 };
+  const channelCounts = new Map();
+  const highlightCounts = new Map();
+
+  for (const s of list) {
+    const startSec = Number(s?.startedAt || 0);
+    if (startSec > 0) {
+      if (startSec < minTs) minTs = startSec;
+      if (startSec > maxTs) maxTs = startSec;
+      const d = new Date(startSec * 1000 - tzOffsetMinutes * 60_000);
+      const hr = d.getUTCHours();
+      if (hr >= 5 && hr < 12) timeOfDay.morning += 1;
+      else if (hr >= 12 && hr < 17) timeOfDay.afternoon += 1;
+      else if (hr >= 17 && hr < 22) timeOfDay.evening += 1;
+      else timeOfDay.lateNight += 1;
+    }
+
+    const seenSessionTopics = new Set();
+    if (Array.isArray(s?.highlights)) {
+      for (const h of s.highlights) {
+        if (typeof h === "string" && h.trim()) {
+          highlightCounts.set(h, (highlightCounts.get(h) || 0) + 1);
+        }
+      }
+    }
+
+    for (const e of Array.isArray(s?.entries) ? s.entries : []) {
+      const sec = Math.max(1, Number(e?.dwellSeconds || 20));
+      totalSec += sec;
+      pageCount += 1;
+      const topic = String(e?.topic || s?.topics?.[0] || "general-web").trim().toLowerCase();
+      if (topic) {
+        topicSec.set(topic, (topicSec.get(topic) || 0) + sec);
+        seenSessionTopics.add(topic);
+      }
+      const host = String(e?.host || "").trim().toLowerCase().replace(/^www\./, "");
+      if (host) {
+        const prev = domainMap.get(host) || { visits: 0, sec: 0 };
+        prev.visits += 1;
+        prev.sec += sec;
+        domainMap.set(host, prev);
+      }
+      const ch = String(e?.intentChannel || "web").trim().toLowerCase();
+      if (ch) channelCounts.set(ch, (channelCounts.get(ch) || 0) + 1);
+    }
+
+    for (const t of seenSessionTopics) {
+      topicSessions.set(t, (topicSessions.get(t) || 0) + 1);
+    }
+  }
+
+  const fmtDate = (sec) => {
+    try {
+      return new Date(sec * 1000 - tzOffsetMinutes * 60_000).toISOString().slice(0, 10);
+    } catch {
+      return undefined;
+    }
+  };
+
+  return {
+    totalSessions: list.length,
+    ...(minTs < Infinity ? { earliestDate: fmtDate(minTs) } : {}),
+    ...(maxTs > 0 ? { latestDate: fmtDate(maxTs) } : {}),
+    totalMinutes: Math.max(1, Math.round(totalSec / 60)),
+    avgPageMinutes: pageCount > 0 ? Math.round((totalSec / pageCount / 60) * 10) / 10 : undefined,
+    topTopics: Array.from(topicSec.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([topic, sec]) => ({
+        topic,
+        minutes: Math.max(1, Math.round(sec / 60)),
+        sessions: topicSessions.get(topic) || 1,
+      })),
+    topDomains: Array.from(domainMap.entries())
+      .sort((a, b) => b[1].visits - a[1].visits || b[1].sec - a[1].sec)
+      .slice(0, 8)
+      .map(([host, info]) => ({
+        host,
+        visits: info.visits,
+        minutes: Math.max(1, Math.round(info.sec / 60)),
+      })),
+    timeOfDay,
+    channelMix: Array.from(channelCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([channel, count]) => ({ channel, count })),
+    topHighlights: Array.from(highlightCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([h]) => h),
+  };
+}
+
+/**
+ * Selects only the top 1–12 locally relevant sessions in the browser before calling Gemini,
  * keeping token usage and server bandwidth tiny.
  */
 export function selectSessionsForChat(sessions, question, focusedSessionId = "", nowSec = Math.floor(Date.now() / 1000)) {
@@ -223,6 +331,44 @@ export function selectSessionsForChat(sessions, question, focusedSessionId = "",
   }
 
   const qLower = String(question || "").toLowerCase();
+
+  // Reflective / "about me" queries: sample diverse deep-dives + chronological spread + distinct topics
+  const isReflectiveQuery =
+    /(about me|who am i|tell you about me|say about me|personality|habits?|patterns?|vibe|roast|obsess|interests?|kind of person|describe me|rabbit ?holes?|what am i into|analyze my)/.test(
+      qLower
+    );
+  if (isReflectiveQuery && list.length > 0) {
+    const maxSample = 12;
+    if (list.length <= maxSample) {
+      return { selected: [...list].sort((a, b) => b.startedAt - a.startedAt), scopeLabel: "Personal Pattern Read (Across Your History)" };
+    }
+    const chosen = new Map();
+    const byDwell = [...list].sort((a, b) => (b.totalDwellSeconds || 0) - (a.totalDwellSeconds || 0));
+    const seenTopics = new Set();
+    for (const s of byDwell) {
+      if (chosen.size >= 6) break;
+      const primaryTopic = s.topics?.[0] || "general-web";
+      if (!seenTopics.has(primaryTopic) || chosen.size < 3) {
+        chosen.set(s.sessionId, s);
+        seenTopics.add(primaryTopic);
+      }
+    }
+    const chronological = [...list].sort((a, b) => a.startedAt - b.startedAt);
+    const chronoSlots = 6;
+    for (let i = 0; i < chronoSlots && chosen.size < maxSample; i++) {
+      const idx = Math.round((i * (chronological.length - 1)) / (chronoSlots - 1));
+      const s = chronological[idx];
+      if (s) chosen.set(s.sessionId, s);
+    }
+    for (const s of byDwell) {
+      if (chosen.size >= maxSample) break;
+      chosen.set(s.sessionId, s);
+    }
+    return {
+      selected: Array.from(chosen.values()).sort((a, b) => b.startedAt - a.startedAt),
+      scopeLabel: "Personal Pattern Read (Across Your History)",
+    };
+  }
 
   // Idea Evolution queries: sample evenly across the user's chronological timeline (oldest -> newest)
   const isEvolutionQuery = /(evolv|chang|over time|from .+ to|arc|progress|journey|timeline|compare .* earlier)/.test(

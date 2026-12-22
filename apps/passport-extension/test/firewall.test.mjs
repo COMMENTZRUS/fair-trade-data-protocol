@@ -27,6 +27,7 @@ import {
 } from "../src/pinnedTrustAnchor.js";
 import {
   attachSessionEngagement,
+  buildLocalHistoryProfile,
   filterLocalSessions,
   findLookingBackSession,
   formatSessionMarkdown,
@@ -717,4 +718,42 @@ test("All 10 live Data Unions are auto-selected by default on fresh install", ()
   const bgSrc = fs.readFileSync(path.join(extRoot, "src", "background.js"), "utf8");
   assert.match(bgSrc, /selectedUnionIds:\s*\[\.\.\.DEFAULT_SELECTED_UNION_IDS\]/);
   assert.match(bgSrc, /if\s*\(!Array\.isArray\(storedSettings\.selectedUnionIds\)\)\s*\{\s*merged\.selectedUnionIds\s*=\s*\[\.\.\.DEFAULT_SELECTED_UNION_IDS\]/);
+});
+
+test("buildLocalHistoryProfile & selectSessionsForChat support reflective pattern reads", () => {
+  const baseSec = Math.floor(Date.UTC(2026, 5, 1, 2, 0, 0) / 1000); // 02:00 UTC -> lateNight at tz=0
+  const sessions = Array.from({ length: 16 }, (_, i) => ({
+    sessionId: `lh_${i}`,
+    startedAt: baseSec + i * 86400 * 7,
+    endedAt: baseSec + i * 86400 * 7 + 600,
+    title: `Session ${i}`,
+    summary: `Summary ${i}`,
+    topics: [i % 2 === 0 ? "artificial-intelligence" : "running-shoes"],
+    totalDwellSeconds: (i + 1) * 120,
+    highlights: i % 3 === 0 ? ["📖 75% read"] : [],
+    entries: [
+      {
+        host: i % 2 === 0 ? "github.com" : "runnersworld.com",
+        pathClean: `/item-${i}`,
+        titleClean: `Article ${i}`,
+        topic: i % 2 === 0 ? "artificial-intelligence" : "running-shoes",
+        intentChannel: i % 2 === 0 ? "web" : "news",
+        dwellSeconds: (i + 1) * 120,
+      },
+    ],
+  }));
+
+  const profile = buildLocalHistoryProfile(sessions, 0);
+  assert.equal(profile.totalSessions, 16);
+  assert.equal(profile.timeOfDay.lateNight, 16);
+  assert.equal(profile.topTopics[0].topic, "running-shoes"); // even/odd dwell favors higher indices (odd)
+  assert.equal(profile.topDomains.length, 2);
+  assert.ok(profile.topHighlights.includes("📖 75% read"));
+
+  const pick = selectSessionsForChat(sessions, "What does my browser history tell you about me?");
+  assert.equal(pick.selected.length, 12);
+  assert.match(pick.scopeLabel, /Personal Pattern Read/i);
+  const pickedIds = new Set(pick.selected.map((s) => s.sessionId));
+  assert.ok(pickedIds.has("lh_0"), "Should include earliest session for chronological spread");
+  assert.ok(pickedIds.has("lh_15"), "Should include highest-dwell / latest session");
 });
