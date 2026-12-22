@@ -129,12 +129,12 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
 
             <h3>5. Living History App Browser Extension (Chrome, Brave &amp; Firefox)</h3>
             <p>
-              The optional open-source <strong>Living History App</strong> browser extension (v3.3.0)
+              The optional open-source <strong>Living History App</strong> browser extension (v3.3.1)
               uses a local-first, zero-PII design with zero wallet or account setup required, and
               includes an in-browser BLS12-381 Groth16 zero-PII proof verifier (using a hardcoded
-              verifying key &amp; RISC Zero imageId) plus read-only Solana Mainnet-Beta multi-RPC
-              cross-checks (<code>api.mainnet-beta.solana.com</code> and{" "}
-              <code>solana-mainnet.g.alchemy.com</code>; zero user browsing data is ever sent to
+              verifying key, RISC Zero imageId, and pinned Solana epoch-anchor signer) plus read-only
+              Solana Mainnet-Beta multi-RPC cross-checks (<code>api.mainnet-beta.solana.com</code>{" "}
+              and <code>api.tatum.io/v3/blockchain/node/solana-mainnet</code>; zero user browsing data is ever sent to
               Solana RPCs):
             </p>
             <ul style={{ paddingLeft: "1.25em" }}>
@@ -145,8 +145,10 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
                 <code>storage.local</code>. Upon installation, the extension initializes a random,
                 pseudonymous browser identifier (<code>node_&lt;hex&gt;</code>, not linked to your
                 name, email, or wallet) with Light Node verification and default Data Union
-                checkboxes enabled; you can uncheck all Data Unions anytime in Settings for 100%
-                local-only mode, toggle the Master Switch OFF, or export/delete all local sessions.
+                checkboxes enabled; unchecking all Data Unions stops anonymous trend sharing
+                (local browsing history only), and toggling the separate ZK Light Node switch OFF
+                also stops 10-minute public zero-PII proof checks. You can toggle the Master Switch
+                OFF or export/delete all local sessions anytime.
               </li>
               <li>
                 <strong>Automatic Privacy Shield &amp; Zero Keystrokes:</strong> Banking, medical,
@@ -159,28 +161,35 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
               <li>
                 <strong>Optional Anonymous Topic Rollups (<code>piiFields: 0</code>):</strong> Only
                 while one or more Data Unions are checked in Settings does the extension send
-                15-minute rolled-up anonymous topic counts (and Light Node integrity attestations)
-                with zero raw URLs and zero personal identifiers. All Data Union USDC licensing
-                revenue goes strictly to verified B2B websites &amp; publishers (96.5% Websites /
-                3.5% Foundation) — there are no individual consumer payouts.
+                15-minute rolled-up anonymous topic counts (strictly to the official FTDP node) with
+                zero raw URLs and zero personal identifiers. All Data Union USDC licensing revenue
+                goes strictly to verified B2B websites &amp; publishers (96.5% Websites / 3.5%
+                Foundation) — there are no individual consumer payouts.
               </li>
               <li>
                 <strong>Ephemeral Ask AI Chat &amp; Optional Encrypted Cloud Sync:</strong> When you
-                explicitly submit a question in the built-in Ask AI tab, the extension sends only
-                your locally matched session context ephemerally — specifically{" "}
-                <code>titleClean</code>, <code>cleanUrl</code> (query/hash stripped),{" "}
-                <code>dwellSeconds</code>, optional user <code>note</code>, and up to 6 recent chat{" "}
-                <code>history</code> turns — to our hosted LLM endpoint to generate a reply, which
-                is never stored on FTDP servers. Cross-device cloud backup is disabled by default
-                and enabled only if you explicitly paste a personal Sync Key (AES-256-GCM encrypted).
+                explicitly submit a question in the built-in Ask AI tab, the extension sends your
+                question, focused scope label, anonymous <code>nodeId</code>, up to 6 recent chat{" "}
+                <code>history</code> turns, and the top 3–8 locally matched session summaries (each
+                containing <code>sessionId</code>, timestamps, clean hosts/paths/query-stripped{" "}
+                <code>cleanUrl</code>, <code>titleClean</code>, <code>topics</code>,{" "}
+                <code>intentChannel</code>/<code>intentStage</code>, <code>dwellSeconds</code>,{" "}
+                <code>summary</code>, and optional user <code>note</code>) ephemerally to the
+                official FTDP node&apos;s LLM endpoint. Ask AI replies are never stored on FTDP
+                servers. Cross-device cloud backup is disabled by default and enabled only if you
+                explicitly paste a personal Sync Key (AES-256-GCM encrypted, pinned strictly to the
+                official FTDP node).
               </li>
               <li>
-                <strong>Public Proof Links, Custom Federated Node &amp; Escape Hatch:</strong>{" "}
+                <strong>Public Proof Links, Custom Verification Node &amp; Escape Hatch:</strong>{" "}
                 Settings displays clickable links to public zero-PII epoch proofs on{" "}
-                <code>arweave.net</code> and <code>solscan.io</code>, lets you optionally connect to
-                any independent community <code>ftdp-node</code> URL (requesting permission only
-                when you enter a custom host via <code>optional_host_permissions</code>), and
-                includes a 1-click Solana Force-Revoke Escape Hatch. Raw browsing history and
+                <code>arweave.net</code> and <code>solscan.io</code> (constructed strictly from
+                validated transaction IDs). Setting a custom community <code>ftdp-node</code> URL
+                (via <code>optional_host_permissions</code>) routes <em>only</em> read-only ZK
+                verification to that host — Sync Keys, Ask AI sessions, and trend batches never leave
+                the official FTDP node. The Escape Hatch immediately pauses all local Data Union
+                sharing and prepares an <em>unsigned</em> Solana SPL Memo v2 revocation payload for
+                your own Solana wallet to sign and broadcast on-chain. Raw browsing history and
                 personal identifiers are <strong>never</strong> uploaded to Arweave or Solana.
               </li>
             </ul>
@@ -201,9 +210,11 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
                 <code>fairtradedata.org</code>.
               </li>
               <li>
-                <strong>Hosted LLM Provider (Google Gemini / Vertex AI):</strong> Ephemerally
-                processes chat prompts for Data Union Chat, Talk to Your Data, and Living History Ask
-                AI without storing user browsing history on FTDP servers.
+                <strong>Hosted LLM Provider (Google Gemini default / OpenAI-compatible):</strong>{" "}
+                Ephemerally processes chat prompts for Data Union Chat, Talk to Your Data, and
+                Living History Ask AI without storing user browsing history on FTDP servers. On
+                self-hosted nodes, operators may optionally configure OpenAI, Groq, OpenRouter, or a
+                custom OpenAI-compatible <code>FTDP_CHAT_BASE_URL</code>.
               </li>
               <li>
                 <strong>Vercel, Railway &amp; Solana RPC:</strong> Web hosting, reference API node
@@ -232,7 +243,7 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
         {/* ==================== 2. TERMS OF SERVICE ==================== */}
         {topic === "terms" && (
           <article className="ftd-card-box">
-            <span className="ftd-badge">EFFECTIVE DATE · NOVEMBER 2026</span>
+            <span className="ftd-badge">EFFECTIVE DATE · DECEMBER 2026</span>
             <h1 className="ftd-section-title" style={{ marginTop: "0.35em" }}>
               Terms of Service
             </h1>
@@ -317,12 +328,13 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
                 never transmitted.
               </li>
               <li>
-                <strong>Optional First-Party Cookie Bridge (One-Way Hashed):</strong> When a partner
-                website enables the v1.4.0 Cookie Bridge, existing first-party analytics cookies
-                (such as <code>_ga</code>, <code>_gid</code>, or Mixpanel anonymous IDs) and prior
-                UTM campaign tags are one-way SHA-256 hashed inside the visitor&apos;s browser to
-                preserve anonymous returning-reader continuity and channel attribution with{" "}
-                <code>piiFields: 0</code>. Raw cookie values are never sent over the network.
+                <strong>First-Party Cookie Bridge (Enabled by Default When <code>cookies: true</code>):</strong>{" "}
+                On partner websites running the v1.4.0 snippet with default{" "}
+                <code>autoCapture.cookies: true</code>, the Cookie Bridge reads only sanitized
+                first-party attribution/UTM parameters and safe non-PII preference keys (it does{" "}
+                <strong>not</strong> read third-party cookies, <code>_gid</code>, auth/session
+                cookies, or raw emails). Existing visitor continuity uses an irreversible one-way
+                hash inside the browser so <code>piiFields: 0</code> holds.
               </li>
               <li>
                 <strong>Explicit Allowlist Only:</strong> Partner websites may optionally allowlist

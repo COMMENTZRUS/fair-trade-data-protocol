@@ -5,7 +5,7 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
-// ../../../../.gemini/antigravity/scratch/fair-trade-data-protocol/node/node_modules/@noble/hashes/esm/_assert.js
+// node/node_modules/@noble/hashes/esm/_assert.js
 function bytes(b, ...lengths) {
   if (!(b instanceof Uint8Array))
     throw new Error("Expected Uint8Array");
@@ -26,11 +26,10 @@ function output(out, instance) {
   }
 }
 
-// ../../../../.gemini/antigravity/scratch/fair-trade-data-protocol/node/node_modules/@noble/hashes/esm/crypto.js
+// node/node_modules/@noble/hashes/esm/crypto.js
 var crypto = typeof globalThis === "object" && "crypto" in globalThis ? globalThis.crypto : void 0;
 
-// ../../../../.gemini/antigravity/scratch/fair-trade-data-protocol/node/node_modules/@noble/hashes/esm/utils.js
-/*! noble-hashes - MIT License (c) 2022 Paul Miller (paulmillr.com) */
+// node/node_modules/@noble/hashes/esm/utils.js
 var u8a = (a) => a instanceof Uint8Array;
 var createView = (arr) => new DataView(arr.buffer, arr.byteOffset, arr.byteLength);
 var rotr = (word, shift) => word << 32 - shift | word >>> shift;
@@ -71,7 +70,7 @@ function randomBytes(bytesLength = 32) {
   throw new Error("crypto.getRandomValues must be defined");
 }
 
-// ../../../../.gemini/antigravity/scratch/fair-trade-data-protocol/node/node_modules/@noble/hashes/esm/_sha2.js
+// node/node_modules/@noble/hashes/esm/_sha2.js
 function setBigUint64(view, byteOffset, value, isLE2) {
   if (typeof view.setBigUint64 === "function")
     return view.setBigUint64(byteOffset, value, isLE2);
@@ -171,7 +170,7 @@ var SHA2 = class extends Hash {
   }
 };
 
-// ../../../../.gemini/antigravity/scratch/fair-trade-data-protocol/node/node_modules/@noble/hashes/esm/sha256.js
+// node/node_modules/@noble/hashes/esm/sha256.js
 var Chi = (a, b, c) => a & b ^ ~a & c;
 var Maj = (a, b, c) => a & b ^ a & c ^ b & c;
 var SHA256_K = /* @__PURE__ */ new Uint32Array([
@@ -323,7 +322,7 @@ var SHA256 = class extends SHA2 {
 };
 var sha256 = /* @__PURE__ */ wrapConstructor(() => new SHA256());
 
-// ../../../../.gemini/antigravity/scratch/fair-trade-data-protocol/node/node_modules/@noble/curves/esm/abstract/utils.js
+// node/node_modules/@noble/curves/esm/abstract/utils.js
 var utils_exports = {};
 __export(utils_exports, {
   bitGet: () => bitGet,
@@ -346,7 +345,6 @@ __export(utils_exports, {
   utf8ToBytes: () => utf8ToBytes2,
   validateObject: () => validateObject
 });
-/*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) */
 var _0n = BigInt(0);
 var _1n = BigInt(1);
 var _2n = BigInt(2);
@@ -539,8 +537,7 @@ function validateObject(object, validators, optValidators = {}) {
   return object;
 }
 
-// ../../../../.gemini/antigravity/scratch/fair-trade-data-protocol/node/node_modules/@noble/curves/esm/abstract/modular.js
-/*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) */
+// node/node_modules/@noble/curves/esm/abstract/modular.js
 var _0n2 = BigInt(0);
 var _1n2 = BigInt(1);
 var _2n2 = BigInt(2);
@@ -798,7 +795,7 @@ function mapHashToField(key, fieldOrder, isLE2 = false) {
   return isLE2 ? numberToBytesLE(reduced, fieldLen) : numberToBytesBE(reduced, fieldLen);
 }
 
-// ../../../../.gemini/antigravity/scratch/fair-trade-data-protocol/node/node_modules/@noble/curves/esm/abstract/hash-to-curve.js
+// node/node_modules/@noble/curves/esm/abstract/hash-to-curve.js
 function validateDST(dst) {
   if (dst instanceof Uint8Array)
     return dst;
@@ -939,8 +936,7 @@ function createHasher(Point, mapToCurve, def) {
   };
 }
 
-// ../../../../.gemini/antigravity/scratch/fair-trade-data-protocol/node/node_modules/@noble/curves/esm/abstract/curve.js
-/*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) */
+// node/node_modules/@noble/curves/esm/abstract/curve.js
 var _0n3 = BigInt(0);
 var _1n3 = BigInt(1);
 function wNAF(c, bits) {
@@ -1058,8 +1054,7 @@ function validateBasic(curve) {
   });
 }
 
-// ../../../../.gemini/antigravity/scratch/fair-trade-data-protocol/node/node_modules/@noble/curves/esm/abstract/weierstrass.js
-/*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) */
+// node/node_modules/@noble/curves/esm/abstract/weierstrass.js
 function validatePointOpts(curve) {
   const opts = validateBasic(curve);
   validateObject(opts, {
@@ -1580,7 +1575,7 @@ function mapToCurveSimpleSWU(Fp3, opts) {
   };
 }
 
-// ../../../../.gemini/antigravity/scratch/fair-trade-data-protocol/node/node_modules/@noble/curves/esm/abstract/bls.js
+// node/node_modules/@noble/curves/esm/abstract/bls.js
 var _2n4 = BigInt(2);
 var _3n3 = BigInt(3);
 function bls(CURVE) {
@@ -1782,8 +1777,7 @@ function bls(CURVE) {
   };
 }
 
-// ../../../../.gemini/antigravity/scratch/fair-trade-data-protocol/node/node_modules/@noble/curves/esm/bls12-381.js
-/*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) */
+// node/node_modules/@noble/curves/esm/bls12-381.js
 var _0n5 = BigInt(0);
 var _1n5 = BigInt(1);
 var _2n5 = BigInt(2);
@@ -2808,7 +2802,7 @@ var bls12_381 = bls({
   randomBytes
 });
 
-// ../../../../.gemini/antigravity/scratch/fair-trade-data-protocol/node/bls12381Groth16-entry.js
+// node/bls12381Groth16-entry.js
 var BLS12_381_FR_ORDER = bls12_381.fields.Fr.ORDER;
 function parseG1(coords) {
   if (!coords || typeof coords.x !== "string" || typeof coords.y !== "string") {

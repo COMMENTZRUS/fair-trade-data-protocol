@@ -32,11 +32,12 @@ const pinnedImageId = resolvePinnedImageId();
 const progs = getMainnetProgramsMetadata();
 
 const trustAnchorSource = `/**
- * Hardcoded Cryptographic Trust Anchor for Living History App v3.2.0 (MIT)
+ * Hardcoded Cryptographic Trust Anchor for Living History App v3.3.1 (MIT)
  *
  * Pinned directly inside the signed browser extension so even a compromised API server
  * CANNOT forge a passing BLS12-381 Groth16 proof, substitute an untrusted verifying key,
- * swap the RISC Zero guest imageId, or spoof FTDP's live Solana Mainnet-Beta programs.
+ * swap the RISC Zero guest imageId, spoof authorized epoch anchor signers, or swap
+ * FTDP's live Solana Mainnet-Beta programs.
  *
  * Generated deterministically from @ftdp/node via \`scripts/build-zk-verifier.mjs\`.
  */
@@ -58,9 +59,12 @@ export const PINNED_SOLANA_MAINNET = {
   usdcMint: ${JSON.stringify(progs.usdcMintMainnet)},
   memoProgramId: ${JSON.stringify(SOLANA_MEMO_PROGRAM_ID)},
   memoPrefix: ${JSON.stringify(SOLANA_EPOCH_MEMO_PREFIX)},
+  authorizedAnchorSigners: [
+    "CxJVSqLVDwMEEaWJEH57hrLYdShBSFsYqqNJ3wfj6Uis",
+  ],
   rpcs: [
     "https://api.mainnet-beta.solana.com",
-    "https://solana-mainnet.g.alchemy.com/v2/demo",
+    "https://api.tatum.io/v3/blockchain/node/solana-mainnet",
   ],
 };
 `;
@@ -173,18 +177,29 @@ await esbuild.build({
   target: ["chrome120", "firefox140"],
   minify: false,
   treeShaking: true,
-  legalComments: "inline",
+  legalComments: "none",
   outfile: outPath,
   banner: {
     js: "// Bundled pure-JS BLS12-381 Groth16 pairing verifier (@noble/curves MIT, unminified for store review).",
   },
 });
 
-const builtCode = fs.readFileSync(outPath, "utf8");
+let builtCode = fs.readFileSync(outPath, "utf8");
+// Strip esbuild relative source-path comments so zero local workstation paths ship in store ZIPs
+builtCode = builtCode
+  .split(/\r?\n/)
+  .filter((line) => !/^\s*\/\/\s*(?:\.\.\/|node_modules\/|[A-Za-z]:\\|\/Users\/|\/home\/)/.test(line))
+  .join("\n");
+fs.writeFileSync(outPath, builtCode, "utf8");
+
 const hasEval = /\beval\s*\(|new\s+Function\s*\(/i.test(builtCode);
+const hasLocalPath = /\.gemini|C:\\Users|\/Users\/|\.\.\/\.\.\//i.test(builtCode);
 console.log(
-  `Built ${outPath} (${Buffer.byteLength(builtCode, "utf8")} bytes, eval/Function check: ${hasEval ? "FOUND!" : "CLEAN"})`
+  `Built ${outPath} (${Buffer.byteLength(builtCode, "utf8")} bytes, eval/Function: ${hasEval ? "FOUND!" : "CLEAN"}, localPaths: ${hasLocalPath ? "FOUND!" : "CLEAN"})`
 );
 if (hasEval) {
   throw new Error("Bundled verifier must not contain eval() or new Function()");
+}
+if (hasLocalPath) {
+  throw new Error("Bundled verifier must not contain local workstation paths");
 }

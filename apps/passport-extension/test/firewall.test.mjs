@@ -14,6 +14,7 @@ import { createRequire } from "node:module";
 import {
   computeRisc0ReceiptClaimWebCrypto,
   computeWitnessBundleDigest,
+  validateCustomNodeUrl,
   verifySolanaMainnetCrossCheck,
   verifyWitnessBundle,
 } from "../src/lightNode.js";
@@ -172,11 +173,13 @@ test("Browser Light Verification Node independently verifies RISC Zero ReceiptCl
       },
     },
   ];
+  const nowSec = Math.floor(Date.now() / 1000);
   const digest = await computeWitnessBundleDigest(sampleUnions);
   const valid = await verifyWitnessBundle({
     bundleVersion: "FTDP_LIGHT_WITNESS_V1",
     pinnedImageId,
     groth16VkDigest: PINNED_GROTH16_VK_DIGEST,
+    timestamp: nowSec,
     unions: sampleUnions,
     networkDigest: digest,
   });
@@ -187,19 +190,41 @@ test("Browser Light Verification Node independently verifies RISC Zero ReceiptCl
   assert.equal(valid.pinnedTrustAnchorVerified, true);
   assert.equal(valid.verifiedNetworkDigest, digest);
 
-  // Bare groth16Verified: true WITHOUT the 196-byte proof MUST fail closed
+  // C-3: Omitted groth16Proof (even with groth16Verified: false), missing VK digest, or stale/missing timestamp MUST fail closed
   const missingProofUnions = [
-    { ...sampleUnions[0], zkClaim: { ...sampleUnions[0].zkClaim, groth16Proof: null } },
+    { ...sampleUnions[0], zkClaim: { ...sampleUnions[0].zkClaim, groth16Verified: false, groth16Proof: null } },
   ];
   const missingProof = await verifyWitnessBundle({
     bundleVersion: "FTDP_LIGHT_WITNESS_V1",
     pinnedImageId,
     groth16VkDigest: PINNED_GROTH16_VK_DIGEST,
+    timestamp: nowSec,
     unions: missingProofUnions,
     networkDigest: await computeWitnessBundleDigest(missingProofUnions),
   });
   assert.equal(missingProof.valid, false);
-  assert.match(missingProof.reason, /without supplying/i);
+  assert.match(missingProof.reason, /missing required BLS12-381 Groth16/i);
+
+  const missingVkDigest = await verifyWitnessBundle({
+    bundleVersion: "FTDP_LIGHT_WITNESS_V1",
+    pinnedImageId,
+    timestamp: nowSec,
+    unions: sampleUnions,
+    networkDigest: digest,
+  });
+  assert.equal(missingVkDigest.valid, false);
+  assert.match(missingVkDigest.reason, /Missing or untrusted Groth16 Verifying Key/i);
+
+  const staleTs = await verifyWitnessBundle({
+    bundleVersion: "FTDP_LIGHT_WITNESS_V1",
+    pinnedImageId,
+    groth16VkDigest: PINNED_GROTH16_VK_DIGEST,
+    timestamp: nowSec - 7200,
+    unions: sampleUnions,
+    networkDigest: digest,
+  });
+  assert.equal(staleTs.valid, false);
+  assert.match(staleTs.reason, /freshness window/i);
 
   // Tampered Groth16 proof coordinate MUST fail real BLS12-381 pairing equation
   const badProofUnions = [
@@ -218,6 +243,7 @@ test("Browser Light Verification Node independently verifies RISC Zero ReceiptCl
     bundleVersion: "FTDP_LIGHT_WITNESS_V1",
     pinnedImageId,
     groth16VkDigest: PINNED_GROTH16_VK_DIGEST,
+    timestamp: nowSec,
     unions: badProofUnions,
     networkDigest: await computeWitnessBundleDigest(badProofUnions),
   });
@@ -228,6 +254,8 @@ test("Browser Light Verification Node independently verifies RISC Zero ReceiptCl
   const spoofedImg = await verifyWitnessBundle({
     bundleVersion: "FTDP_LIGHT_WITNESS_V1",
     pinnedImageId: "0x" + "12".repeat(32),
+    groth16VkDigest: PINNED_GROTH16_VK_DIGEST,
+    timestamp: nowSec,
     unions: sampleUnions,
     networkDigest: digest,
   });
@@ -238,6 +266,7 @@ test("Browser Light Verification Node independently verifies RISC Zero ReceiptCl
     bundleVersion: "FTDP_LIGHT_WITNESS_V1",
     pinnedImageId,
     groth16VkDigest: "0x" + "99".repeat(32),
+    timestamp: nowSec,
     unions: sampleUnions,
     networkDigest: digest,
   });
@@ -251,6 +280,8 @@ test("Browser Light Verification Node independently verifies RISC Zero ReceiptCl
   const badClaim = await verifyWitnessBundle({
     bundleVersion: "FTDP_LIGHT_WITNESS_V1",
     pinnedImageId,
+    groth16VkDigest: PINNED_GROTH16_VK_DIGEST,
+    timestamp: nowSec,
     unions: badClaimUnions,
     networkDigest: await computeWitnessBundleDigest(badClaimUnions),
   });
@@ -261,6 +292,8 @@ test("Browser Light Verification Node independently verifies RISC Zero ReceiptCl
   const tampered = await verifyWitnessBundle({
     bundleVersion: "FTDP_LIGHT_WITNESS_V1",
     pinnedImageId,
+    groth16VkDigest: PINNED_GROTH16_VK_DIGEST,
+    timestamp: nowSec,
     unions: sampleUnions,
     networkDigest: "0x" + "ff".repeat(32),
   });
@@ -271,6 +304,8 @@ test("Browser Light Verification Node independently verifies RISC Zero ReceiptCl
   const leaky = await verifyWitnessBundle({
     bundleVersion: "FTDP_LIGHT_WITNESS_V1",
     pinnedImageId,
+    groth16VkDigest: PINNED_GROTH16_VK_DIGEST,
+    timestamp: nowSec,
     unions: [{ ...sampleUnions[0], piiFields: 1 }],
     networkDigest: digest,
   });
@@ -487,9 +522,18 @@ test("Solana Mainnet-Beta multi-RPC cross-check verifies deployed programs, SPL 
   const vkShort = PINNED_GROTH16_VK_DIGEST.slice(0, 18);
   const arTxId = "TestArweaveProofTxId12345678901234567890123";
   const goodMemo = `ftdp:zk-epoch:v1|${networkDigest}|img=${imgShort}|vk=${vkShort}|u=10|pii=0|ar=${arTxId}`;
-  const fakeTxSig = "5xFakeSolanaMemoTxSig11111111111111111111111111111111111111111111";
+  const fakeTxSig = "5xFakeSo1anaMemoTxSig1111111111111111111111111111111111111111111111111111111111111111111";
 
-  const makeMockRpcFetch = ({ memoText = goodMemo, adminOwner = PINNED_SOLANA_MAINNET.bpfUpgradeableLoader } = {}) =>
+  const nowSec = Math.floor(Date.now() / 1000);
+  const authorizedSigner = PINNED_SOLANA_MAINNET.authorizedAnchorSigners[0];
+
+  const makeMockRpcFetch = ({
+    memoText = goodMemo,
+    adminOwner = PINNED_SOLANA_MAINNET.bpfUpgradeableLoader,
+    signerPubkey = authorizedSigner,
+    blockTime = nowSec - 60,
+    includeMemoIx = true,
+  } = {}) =>
     async (_url, init) => {
       const req = JSON.parse(init.body);
       if (req.method === "getMultipleAccounts") {
@@ -515,12 +559,14 @@ test("Solana Mainnet-Beta multi-RPC cross-check verifies deployed programs, SPL 
             jsonrpc: "2.0",
             id: 1,
             result: {
+              blockTime,
               meta: { err: null, logMessages: [`Program log: Memo (len 120): "${memoText}"`] },
               transaction: {
                 message: {
-                  instructions: [
-                    { program: "spl-memo", programId: PINNED_SOLANA_MAINNET.memoProgramId, parsed: memoText },
-                  ],
+                  accountKeys: [{ pubkey: signerPubkey, signer: true }],
+                  instructions: includeMemoIx
+                    ? [{ program: "spl-memo", programId: PINNED_SOLANA_MAINNET.memoProgramId, parsed: memoText }]
+                    : [],
                 },
               },
             },
@@ -541,6 +587,7 @@ test("Solana Mainnet-Beta multi-RPC cross-check verifies deployed programs, SPL 
       splitterPda: PINNED_SOLANA_MAINNET.panoramaSplitterPda,
       latestEpochAnchor: {
         txSignature: fakeTxSig,
+        networkDigest,
         explorerUrl: `https://solscan.io/tx/${fakeTxSig}`,
         arweaveTxId: arTxId,
         arweaveUrl: `https://arweave.net/${arTxId}`,
@@ -571,7 +618,7 @@ test("Solana Mainnet-Beta multi-RPC cross-check verifies deployed programs, SPL 
   );
   assert.equal(badAr.valid, false);
   assert.equal(badAr.hardFailure, true);
-  assert.match(badAr.reason, /Arweave txId/i);
+  assert.match(badAr.reason, /Arweave/i);
 
   // 2. Spoofed Solana program ID reported by compromised API -> HARD-FAIL
   const spoofedPid = await verifySolanaMainnetCrossCheck(
@@ -614,4 +661,46 @@ test("Solana Mainnet-Beta multi-RPC cross-check verifies deployed programs, SPL 
   assert.equal(offline.valid, true);
   assert.equal(offline.verified, false);
   assert.equal(offline.status, "offline");
+
+  // 5. H-8: Unauthorized signer, spoofed logMessages without SPL Memo ix, and stale blockTime MUST hard-fail
+  const badSigner = await verifySolanaMainnetCrossCheck(bundle, {
+    fetchImpl: makeMockRpcFetch({ signerPubkey: "EvilSigner111111111111111111111111111111111" }),
+  });
+  assert.equal(badSigner.valid, false);
+  assert.equal(badSigner.hardFailure, true);
+  assert.match(badSigner.reason, /unauthorized wallet/i);
+
+  const spoofedLog = await verifySolanaMainnetCrossCheck(bundle, {
+    fetchImpl: makeMockRpcFetch({ includeMemoIx: false }),
+  });
+  assert.equal(spoofedLog.valid, false);
+  assert.equal(spoofedLog.hardFailure, true);
+
+  const staleAnchor = await verifySolanaMainnetCrossCheck(bundle, {
+    fetchImpl: makeMockRpcFetch({ blockTime: nowSec - 30 * 86400 }),
+  });
+  assert.equal(staleAnchor.valid, false);
+  assert.equal(staleAnchor.hardFailure, true);
+  assert.match(staleAnchor.reason, /stale/i);
+});
+
+test("H-10: validateCustomNodeUrl blocks SSRF/private/metadata IPs, creds & cleartext HTTP", () => {
+  const blocked = [
+    "https://169.254.169.254/latest/meta-data",
+    "https://10.0.0.1",
+    "https://192.168.1.1",
+    "https://172.16.0.5",
+    "https://[::1]:4000",
+    "https://metadata.google.internal",
+    "https://user:pass@node.example.com",
+    "http://node.example.com",
+    "https://localhost:4000",
+  ];
+  for (const url of blocked) {
+    assert.equal(validateCustomNodeUrl(url, false).ok, false, `Expected ${url} to be blocked`);
+  }
+  const ok = validateCustomNodeUrl("https://community-node.example.com:8443/api");
+  assert.equal(ok.ok, true);
+  assert.equal(ok.origin, "https://community-node.example.com:8443");
+  assert.equal(ok.permissionPattern, "https://community-node.example.com/*");
 });

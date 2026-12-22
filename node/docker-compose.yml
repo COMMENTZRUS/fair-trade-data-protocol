@@ -7,12 +7,17 @@ services:
       dockerfile: node/defradb/Dockerfile
     container_name: ftdp-defradb-rs
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
     ports:
-      - "9181:9181" # HTTP / GraphQL (DQL) API
+      - "127.0.0.1:9181:9181" # HTTP / GraphQL (DQL) API bound strictly to loopback
       - "9171:9171" # libp2p P2P sync port
     environment:
       PORT: "9181"
-      DEFRA_KEYRING_SECRET: "${DEFRA_KEYRING_SECRET:-dev-keyring-secret-change-me}"
+      DEFRADB_API_ADDR: "0.0.0.0:9181"
+      DEFRADB_REQUIRE_ACP: "${DEFRADB_REQUIRE_ACP:-true}"
+      DEFRA_KEYRING_SECRET: "${DEFRA_KEYRING_SECRET:?DEFRA_KEYRING_SECRET must be set}"
+      FTDP_DEFRADB_PEERS: "${FTDP_DEFRADB_PEERS:-}"
     volumes:
       - defra_data:/data/defradb
     healthcheck:
@@ -21,12 +26,14 @@ services:
       timeout: 5s
       retries: 5
 
-  ftdp-gateway:
+  ftdp-node:
     build:
       context: ..
       dockerfile: node/Dockerfile
-    container_name: ftdp-gateway
+    container_name: ftdp-node
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
     depends_on:
       defradb:
         condition: service_healthy
@@ -35,20 +42,33 @@ services:
     environment:
       PORT: "4000"
       HOST: "0.0.0.0"
+      FTDP_STRICT_PROD_SECRETS: "true"
       FTDP_STORAGE_DRIVER: "defradb"
       DEFRADB_URL: "http://defradb:9181"
       FTDP_DATA_DIR: "/data"
-      FTDP_SEED_DEMO: "${FTDP_SEED_DEMO:-true}"
-      FTDP_PII_MASTER_KEY: "${FTDP_PII_MASTER_KEY:-change-me-in-production}"
-      FTDP_API_KEY: "${FTDP_API_KEY:-}"
-      FTDP_JWT_SECRET: "${FTDP_JWT_SECRET:-change-me-in-production}"
+      FTDP_SEED_DEMO: "${FTDP_SEED_DEMO:-false}"
+      FTDP_PII_MASTER_KEY: "${FTDP_PII_MASTER_KEY:?FTDP_PII_MASTER_KEY must be set}"
+      FTDP_API_KEY: "${FTDP_API_KEY:?FTDP_API_KEY must be set}"
+      FTDP_JWT_SECRET: "${FTDP_JWT_SECRET:?FTDP_JWT_SECRET must be set}"
+      FTDP_ZK_WORKER_SECRET: "${FTDP_ZK_WORKER_SECRET:-}"
+      FTDP_ZK_CEREMONY_KEY_PATH: "${FTDP_ZK_CEREMONY_KEY_PATH:-}"
+      PRIVY_APP_ID: "${PRIVY_APP_ID:-}"
+      PRIVY_APP_SECRET: "${PRIVY_APP_SECRET:-}"
+      FTDP_PRIVY_ANCHOR_WALLET_ID: "${FTDP_PRIVY_ANCHOR_WALLET_ID:-}"
+      FTDP_SOLANA_CLUSTER: "${FTDP_SOLANA_CLUSTER:-mainnet-beta}"
+      FTDP_SOLANA_RPC_URL: "${FTDP_SOLANA_RPC_URL:-}"
+      FTDP_ARWEAVE_DA_ENABLED: "${FTDP_ARWEAVE_DA_ENABLED:-}"
+      FTDP_ARWEAVE_SOLANA_KEYPAIR: "${FTDP_ARWEAVE_SOLANA_KEYPAIR:-}"
+      FTDP_SOLANA_REVOKE_INBOX_ADDRESS: "${FTDP_SOLANA_REVOKE_INBOX_ADDRESS:-}"
+      FTDP_FEDERATED_MODE: "${FTDP_FEDERATED_MODE:-}"
+      FTDP_CORS_ORIGIN: "${FTDP_CORS_ORIGIN:-https://fairtradedata.org}"
       FTDP_RPC_URL: "${FTDP_RPC_URL:-}"
       FTDP_CLIENT_CONFIG_ADDRESS: "${FTDP_CLIENT_CONFIG_ADDRESS:-}"
       FTDP_ACCESS_PERMISSIONS_ADDRESS: "${FTDP_ACCESS_PERMISSIONS_ADDRESS:-}"
       FTDP_OPERATOR_PRIVATE_KEY: "${FTDP_OPERATOR_PRIVATE_KEY:-}"
     volumes:
-      - ftdp_gateway_data:/data
+      - ftdp_node_data:/data
 
 volumes:
   defra_data:
-  ftdp_gateway_data:
+  ftdp_node_data:

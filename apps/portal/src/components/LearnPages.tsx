@@ -901,11 +901,11 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                 {
                   badge: "LIVE NOW · NEW",
                   live: true,
-                  title: "M4.6: ZK-Validium Decentralization Suite & Living History v3.3.0",
+                  title: "M4.6: ZK-Validium Decentralization Suite & Living History v3.3.1",
                   items: [
                     "Permanent $0 Arweave receipts dual-anchored inside Solana Mainnet-Beta Memos (zero raw user data or PII ever uploaded to Arweave or Solana).",
-                    "Living History v3.3.0 Chrome/Brave/Firefox extension verifies BLS12-381 Groth16 proofs right in your browser, links to Arweave & Solscan receipts, and supports custom community node URLs.",
-                    "Permissionless Solana L1 Force-Revoke Escape Hatch, 1-command federated zero-PII DefraDB replicas (FtdpPiiVault never synced), and optional client-wrapped v1-client: PII vaults.",
+                    "Living History v3.3.1 Chrome/Brave/Firefox extension verifies BLS12-381 Groth16 proofs fail-closed right in your browser against pinned VK, imageId, and anchor signer(s).",
+                    "Permissionless Solana L1 Force-Revoke Escape Hatch, 1-command read-only federated zero-PII DefraDB replicas (FtdpPiiVault never synced), and optional client-wrapped v1-client: PII vaults.",
                   ],
                 },
                 {

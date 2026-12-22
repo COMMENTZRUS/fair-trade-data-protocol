@@ -35,6 +35,7 @@ import {
   publishSolanaEpochAnchor,
 } from "./solanaAnchor";
 import {
+  buildPublicRevocationRootArtifact,
   getConsentRevocationSummary,
   ingestForceRevoke,
   prepareForceRevokePayload,
@@ -114,6 +115,30 @@ function safeDecode(segment: string): string {
   }
 }
 
+const ipRouteWindows = new Map<string, { count: number; resetAtMs: number }>();
+
+function consumeIpRouteLimit(routeKey: string, clientIp: string, maxPerWindow: number, windowMs: number, nowSec: number): boolean {
+  const nowMs = nowSec * 1000;
+  if (ipRouteWindows.size > 5000) {
+    for (const [k, v] of ipRouteWindows.entries()) {
+      if (nowMs >= v.resetAtMs) ipRouteWindows.delete(k);
+    }
+    if (ipRouteWindows.size > 5000) {
+      const oldest = ipRouteWindows.keys().next().value;
+      if (oldest) ipRouteWindows.delete(oldest);
+    }
+  }
+  const key = `${routeKey}:${clientIp || "unknown"}`;
+  let entry = ipRouteWindows.get(key);
+  if (!entry || nowMs >= entry.resetAtMs) {
+    entry = { count: 0, resetAtMs: nowMs + windowMs };
+    ipRouteWindows.set(key, entry);
+  }
+  if (entry.count >= maxPerWindow) return false;
+  entry.count += 1;
+  return true;
+}
+
 export async function tryHandleAgenticRoute(
   ctx: AgenticRouterContext,
   req: AgenticRequestInput
@@ -150,13 +175,35 @@ export async function tryHandleAgenticRoute(
   const isAllowlistedOperatorSession = Boolean(
     session && operatorSubjects.has(session.subject.toLowerCase())
   );
+  // Federated read-only replica enforcement (H-12)
+  const isReplicaMode = (process.env.FTDP_FEDERATED_MODE || "").trim().toLowerCase() === "replica";
+  if (
+    isReplicaMode &&
+    method !== "GET" &&
+    method !== "HEAD" &&
+    method !== "OPTIONS" &&
+    pathname !== "/v1/living-history/local-chat" &&
+    !pathname.endsWith("/chat")
+  ) {
+    return jsonReply(403, {
+      error: "replica_read_only",
+      message: "This federated replica node is read-only.",
+    });
+  }
+
   // Strict Node Operator privilege: NEVER satisfied by arbitrary signed-in Privy/wallet sessions!
+  // Fail closed when NODE_ENV=production unless FTDP_ALLOW_UNAUTHENTICATED_DEV=true.
   const isNodeOperator = Boolean(
     hasValidApiKey ||
       isAllowlistedOperatorSession ||
       (agentKey && hasAgentScope(agentKey, "manage:union"))
   );
-  const requireNodeOperator = () => (apiKeyConfigured ? isNodeOperator : true);
+  const allowUnauthDev =
+    !apiKeyConfigured &&
+    process.env.NODE_ENV !== "production" &&
+    !process.env.RAILWAY_ENVIRONMENT;
+  const requireNodeOperator = () =>
+    apiKeyConfigured ? isNodeOperator : allowUnauthDev || process.env.FTDP_ALLOW_UNAUTHENTICATED_DEV === "true";
   const operatorDenied = (message = "Forbidden: node operator privileges required") =>
     session || agentKey
       ? jsonReply(403, { error: message })
@@ -399,6 +446,9 @@ export async function tryHandleAgenticRoute(
 
   // ==================== 4A. OPT-IN FAIR TRADE PASSPORT EXTENSION ====================
   if (method === "POST" && pathname === "/v1/passport/signals") {
+    if (!consumeIpRouteLimit("passport_signals", clientIp, 60, 600_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limit_exceeded", message: "Too many passport signal requests from this IP" });
+    }
     const result = ingestPassportSignal({
       store,
       sybilLimiter,
@@ -409,6 +459,9 @@ export async function tryHandleAgenticRoute(
   }
 
   if (method === "POST" && pathname === "/v1/passport/batch-signals") {
+    if (!consumeIpRouteLimit("passport_batch", clientIp, 20, 600_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limit_exceeded", message: "Too many batch-signal requests from this IP" });
+    }
     const result = ingestPassportBatchSignals({
       store,
       sybilLimiter,
@@ -435,6 +488,9 @@ export async function tryHandleAgenticRoute(
   }
 
   if (method === "POST" && pathname === "/v1/passport/attest") {
+    if (!consumeIpRouteLimit("passport_attest", clientIp, 12, 600_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limit_exceeded", message: "Too many Light Node attestations from this IP" });
+    }
     const result = recordLightNodeAttestation({
       store,
       rawBody: parseBody(),
@@ -457,6 +513,7 @@ export async function tryHandleAgenticRoute(
       {
         zkEngine: "RISC Zero zkVM + Railway BLS12-381 Groth16 (Hybrid)",
         proverMode: "railway-hybrid-self-hosted",
+        srsMode: kp.srsMode,
         boundlessRequired: false,
         claimSpec: RISC0_CLAIM_SPEC,
         groth16Selector: RISC0_GROTH16_SELECTOR,
@@ -478,30 +535,9 @@ export async function tryHandleAgenticRoute(
     if (!requireNodeOperator()) return operatorDenied("Forbidden: operator auth required to anchor ZK epoch on Solana");
     const bundle = buildLightNodeWitnessBundle(store, nowSec);
     const revSummary = getConsentRevocationSummary(store);
-    const body = (parseBody() || {}) as { upgradeMissingArweave?: boolean };
+    const body = (parseBody() || {}) as { upgradeMissingArweave?: boolean; force?: boolean };
     const epochReceiptPayload = buildPublicEpochReceiptPayload(bundle, revSummary);
-    const revocationRootPayload =
-      revSummary.revokedCount > 0
-        ? {
-            schema: "ftdp-consent-revocation-root.v1",
-            version: "1.0.0",
-            piiFields: 0,
-            networkDigest: bundle.networkDigest,
-            consentRevocationRoot: revSummary.consentRevocationRoot,
-            revokedCount: revSummary.revokedCount,
-            revocations: revSummary.revocations.map((r) => ({
-              id: r.id,
-              unionId: r.unionId,
-              userPubkeyHash: r.userPubkeyHash,
-              consentHash: r.consentHash,
-              timestampIso: r.timestampIso,
-              nonce: r.nonce,
-              source: r.source,
-              ingestedAt: r.ingestedAt,
-            })),
-            timestamp: nowSec,
-          }
-        : undefined;
+    const revocationRootPayload = buildPublicRevocationRootArtifact(store, bundle.networkDigest, nowSec);
     const res = await publishSolanaEpochAnchor({
       store,
       networkDigest: bundle.networkDigest,
@@ -514,6 +550,7 @@ export async function tryHandleAgenticRoute(
       consentRevocationRoot: revSummary.consentRevocationRoot,
       revokedCount: revSummary.revokedCount,
       upgradeMissingArweave: Boolean(body.upgradeMissingArweave),
+      force: Boolean(body.force),
       fetchImpl: ctx.outboundFetchOpts?.fetchImpl,
     });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
@@ -529,6 +566,8 @@ export async function tryHandleAgenticRoute(
       {
         bundleVersion: bundle.bundleVersion,
         proverMode: bundle.proverMode,
+        srsMode: bundle.srsMode,
+        proofModel: bundle.proofModel,
         pinnedImageId: bundle.pinnedImageId,
         groth16VkDigest: bundle.groth16VkDigest,
         networkDigest: bundle.networkDigest,
@@ -575,7 +614,7 @@ export async function tryHandleAgenticRoute(
       store,
       rawBody: parseBody(),
       nowSec,
-      starkWorkerSecret: process.env.FTDP_ZK_WORKER_SECRET || signingSecret,
+      starkWorkerSecret: (process.env.FTDP_ZK_WORKER_SECRET || "").trim() || undefined,
     });
     if (!res.ok) return jsonReply(res.status, { error: res.error, ...(res.code ? { code: res.code } : {}) });
     return jsonReply(201, { accepted: true, receipt: res.receipt });
@@ -616,6 +655,9 @@ export async function tryHandleAgenticRoute(
 
   // ==================== 4A-REV. PERMISSIONLESS SOLANA CONSENT FORCE-REVOKE ESCAPE HATCH ====================
   if (method === "POST" && pathname === "/v1/consent/force-revoke/prepare") {
+    if (!consumeIpRouteLimit("force_revoke_prepare", clientIp, 30, 600_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limit_exceeded", message: "Too many prepare requests from this IP" });
+    }
     const body = (parseBody() || {}) as {
       unionId?: string;
       userSolanaPubkey?: string;
@@ -632,6 +674,9 @@ export async function tryHandleAgenticRoute(
   }
 
   if (method === "POST" && pathname === "/v1/consent/force-revoke/ingest") {
+    if (!consumeIpRouteLimit("force_revoke_ingest", clientIp, 20, 600_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limit_exceeded", message: "Too many revocation ingest requests from this IP" });
+    }
     const body = (parseBody() || {}) as {
       memoPayload?: unknown;
       txSignature?: string;
@@ -656,13 +701,18 @@ export async function tryHandleAgenticRoute(
   if (method === "GET" && pathname === "/v1/consent/revocations") {
     const revSummary = getConsentRevocationSummary(store);
     const ag = ensureAgenticState(store);
+    const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit") || "100")));
+    const offset = Math.max(0, Math.floor(Number(url.searchParams.get("offset") || "0")));
+    const page = revSummary.revocations.slice(offset, offset + limit);
     return jsonReply(200, {
       piiFields: 0,
       consentRevocationRoot: revSummary.consentRevocationRoot,
       revokedCount: revSummary.revokedCount,
+      limit,
+      offset,
       arweaveTxId: ag.solanaEpochAnchor?.revocationArweaveTxId || ag.solanaEpochAnchor?.arweaveTxId || null,
       arweaveUrl: ag.solanaEpochAnchor?.revocationArweaveUrl || ag.solanaEpochAnchor?.arweaveUrl || null,
-      revocations: revSummary.revocations.map((r) => ({
+      revocations: page.map((r) => ({
         id: r.id,
         unionId: r.unionId,
         userPubkeyHash: r.userPubkeyHash,
@@ -997,6 +1047,7 @@ export async function tryHandleAgenticRoute(
   }
 
   if (pathname === "/v1/agents/ledger" && method === "GET") {
+    if (!requireNodeOperator()) return operatorDenied("Forbidden: node operator privileges required to view ledger");
     const ag = ensureAgenticState(store);
     const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") || "50")));
     const entries = ag.ledger.slice(-limit).reverse();

@@ -4,14 +4,18 @@ FROM ubuntu:24.04
 
 ARG DEFRADB_VERSION=v0.20.0
 ARG TARGETARCH=amd64
+ARG DEFRADB_SHA256_AMD64=""
+ARG DEFRADB_SHA256_ARM64=""
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl libssl3t64 libdbus-1-3 \
+      ca-certificates curl jq libssl3t64 libdbus-1-3 \
     && rm -rf /var/lib/apt/lists/*
 
 RUN ARCH="${TARGETARCH}" && \
-    if [ "${ARCH}" != "arm64" ]; then ARCH="amd64"; fi && \
+    EXPECTED_SHA="${DEFRADB_SHA256_AMD64}" && \
+    if [ "${ARCH}" = "arm64" ]; then EXPECTED_SHA="${DEFRADB_SHA256_ARM64}"; else ARCH="amd64"; fi && \
     curl -fsSL "https://github.com/sourcenetwork/defradb.rs/releases/download/${DEFRADB_VERSION}/defra_${DEFRADB_VERSION}_linux_${ARCH}.tar.gz" -o /tmp/defradb.tar.gz && \
+    if [ -n "${EXPECTED_SHA}" ]; then echo "${EXPECTED_SHA}  /tmp/defradb.tar.gz" | sha256sum -c -; fi && \
     tar -xzf /tmp/defradb.tar.gz -C /usr/local/bin && \
     rm -f /tmp/defradb.tar.gz && \
     chmod +x /usr/local/bin/defradb || chmod +x /usr/local/bin/defra || true && \
@@ -23,8 +27,13 @@ COPY node/defradb/policies ./policies
 COPY node/defradb/schemas ./schemas
 COPY node/defradb/bootstrap-defradb.sh ./bootstrap-defradb.sh
 COPY node/defradb/entrypoint.sh ./entrypoint.sh
-RUN sed -i 's/\r$//' ./bootstrap-defradb.sh ./entrypoint.sh && chmod +x ./bootstrap-defradb.sh ./entrypoint.sh && mkdir -p /data/defradb
+RUN groupadd -r defradb && useradd -r -g defradb -d /data/defradb -s /sbin/nologin defradb && \
+    sed -i 's/\r$//' ./bootstrap-defradb.sh ./entrypoint.sh && \
+    chmod +x ./bootstrap-defradb.sh ./entrypoint.sh && \
+    mkdir -p /data/defradb/keys && \
+    chown -R defradb:defradb /data/defradb /opt/ftdp-defradb
 
+USER defradb
 ENV PORT=9181
 EXPOSE 9181 9171
 

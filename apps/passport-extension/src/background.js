@@ -9,13 +9,18 @@ import {
 } from "./firewall.js";
 import { normalizeContentIntentEvent } from "./engagement.js";
 import {
+  buildSafeArweaveUrl,
+  buildSafeSolscanTxUrl,
   sha256HexWebCrypto,
+  validateCustomNodeUrl,
   verifySolanaMainnetCrossCheck,
   verifyWitnessBundle,
 } from "./lightNode.js";
 import { attachSessionEngagement, selectSessionsForChat, upsertLocalSessionEntry } from "./sessionStore.js";
 
 const CDN_WITNESS_BUNDLE_URL = "https://fairtradedata.org/api/witness-bundle";
+const BASE58_PUBKEY_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const SAFE_FETCH_OPTS = { credentials: "omit", redirect: "error" };
 
 const DEFAULT_SETTINGS = {
   enabled: true, // Auto-saves non-sensitive sessions locally on-device; sensitive domains always blocked
@@ -34,6 +39,7 @@ const MAX_AUDIT_LOG = 35;
 
 let storageLockChain = Promise.resolve();
 let isFlushingBatch = false;
+let revocationEpoch = 0;
 
 function withStorageLock(fn) {
   const next = storageLockChain.then(fn, fn);
@@ -240,14 +246,21 @@ async function flushEdgeIntentBatch() {
     }
     if (items.length === 0) return { ok: true, skipped: true };
 
+    const flushStartEpoch = revocationEpoch;
     const nodeId = String(settings.nodeId || "").trim().toLowerCase();
-    const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
+    // Always route anonymous trend batching to the official default FTDP node (never redirect to untrusted custom node)
+    const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
     const batchCommitment = await sha256HexWebCrypto(
       JSON.stringify({ nodeId, unionIds, items })
     );
 
+    if (flushStartEpoch !== revocationEpoch) {
+      return { ok: true, skipped: true };
+    }
+
     const res = await fetch(`${nodeBase}/v1/passport/batch-signals`, {
       method: "POST",
+      ...SAFE_FETCH_OPTS,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         nodeId,
@@ -261,7 +274,7 @@ async function flushEdgeIntentBatch() {
       }),
     });
 
-    if (res.ok) {
+    if (res.ok && flushStartEpoch === revocationEpoch) {
       const json = await res.json();
       await withStorageLock(async () => {
         const latest = await getStateUnlocked();
@@ -306,7 +319,7 @@ async function flushEdgeIntentBatch() {
 }
 
 async function fetchAndVerifyBundle(url) {
-  const res = await fetch(url).catch(() => null);
+  const res = await fetch(url, SAFE_FETCH_OPTS).catch(() => null);
   if (!res || !res.ok) return { ok: false, status: res?.status || 0 };
   const bundle = await res.json().catch(() => null);
   const verified = await verifyWitnessBundle(bundle);
@@ -367,12 +380,16 @@ async function runLightNodeWitnessCycle(manual = false) {
       solanaRpcsQueried: solanaCheck.rpcsQueried || 2,
       solanaSlot: solanaCheck.slot || 0,
       solanaEpochMemoVerified: Boolean(solanaCheck.epochMemoVerified),
+      epochMatchesLive: Boolean(solanaCheck.epochMatchesLive),
       solanaStatus: solanaCheck.status || "offline",
-      solanaExplorerUrl: solanaCheck.solanaExplorerUrl || fetched.verified.solanaExplorerUrl || null,
+      solanaTxSignature: fetched.bundle?.solanaAnchor?.latestEpochAnchor?.txSignature || null,
+      solanaExplorerUrl:
+        buildSafeSolscanTxUrl(fetched.bundle?.solanaAnchor?.latestEpochAnchor?.txSignature) || null,
       arweaveTxId: fetched.verified.arweaveTxId || null,
-      arweaveUrl: solanaCheck.arweaveUrl || fetched.verified.arweaveUrl || null,
+      arweaveUrl: buildSafeArweaveUrl(fetched.verified.arweaveTxId) || null,
       consentRevocationRoot: fetched.verified.consentRevocationRoot || null,
       revokedCount: fetched.verified.revokedCount || 0,
+      srsMode: fetched.verified.srsMode || "deterministic-dev-default",
     };
 
     // Only cache verified Data Union list & proof telemetry AFTER cryptographic verification succeeds
@@ -388,6 +405,7 @@ async function runLightNodeWitnessCycle(manual = false) {
       const latencyMs = Math.max(1, Date.now() - t0);
       const res = await fetch(`${nodeBase}/v1/passport/attest`, {
         method: "POST",
+        ...SAFE_FETCH_OPTS,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           nodeId: settings.nodeId,
@@ -432,7 +450,13 @@ async function runLightNodeWitnessCycle(manual = false) {
             solanaRpcsReached: freshSolana.rpcsReached || 0,
             solanaSlot: freshSolana.slot || 0,
             solanaEpochMemoVerified: Boolean(freshSolana.epochMemoVerified),
+            epochMatchesLive: Boolean(freshSolana.epochMatchesLive),
             solanaStatus: freshSolana.status || "offline",
+            solanaTxSignature: fresh.bundle?.solanaAnchor?.latestEpochAnchor?.txSignature || null,
+            solanaExplorerUrl:
+              buildSafeSolscanTxUrl(fresh.bundle?.solanaAnchor?.latestEpochAnchor?.txSignature) || null,
+            arweaveTxId: fresh.verified.arweaveTxId || null,
+            arweaveUrl: buildSafeArweaveUrl(fresh.verified.arweaveTxId) || null,
           },
           ...(Array.isArray(fresh.bundle?.unions) && fresh.bundle.unions.length > 0
             ? { cachedDataUnions: fresh.bundle.unions }
@@ -485,11 +509,13 @@ async function syncOptionalCloudSession(settings, entry) {
   if (!syncKey || !syncKey.startsWith("ftdp_lh_")) return;
   const nowSec = entry.visitedAt || Math.floor(Date.now() / 1000);
   const sessionId = `lh_${Math.floor(nowSec / 7200)}`;
-  const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
+  // SECURITY (H-9): NEVER send Cloud Backup Sync Key to an untrusted custom federated nodeUrl
+  const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
 
   try {
     await fetch(`${nodeBase}/v1/living-history/sessions`, {
       method: "POST",
+      ...SAFE_FETCH_OPTS,
       headers: {
         "Content-Type": "application/json",
         "x-living-history-key": syncKey,
@@ -895,24 +921,31 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             ? normalizeUnionIdList(msg.selectedUnionIds)
             : settings.selectedUnionIds;
           let nextNodeUrl = settings.nodeUrl || DEFAULT_NODE_URL;
+          const prevNodeUrl = settings.nodeUrl || DEFAULT_NODE_URL;
           if (typeof msg.nodeUrl === "string") {
             const candidate = msg.nodeUrl.trim().replace(/\/+$/, "");
             if (!candidate) {
               nextNodeUrl = DEFAULT_NODE_URL;
             } else {
-              let parsedUrl;
-              try {
-                parsedUrl = new URL(candidate);
-              } catch {
-                return { ok: false, error: "Invalid node URL format." };
+              const check = validateCustomNodeUrl(candidate, Boolean(msg.allowLocalDev));
+              if (!check.ok) {
+                return { ok: false, error: check.error };
               }
-              const isLocalHttp =
-                parsedUrl.protocol === "http:" &&
-                (parsedUrl.hostname === "localhost" || parsedUrl.hostname === "127.0.0.1");
-              if (parsedUrl.protocol !== "https:" && !isLocalHttp) {
-                return { ok: false, error: "Custom ftdp-node URL must use https:// (or localhost)." };
-              }
-              nextNodeUrl = parsedUrl.origin;
+              nextNodeUrl = check.origin;
+            }
+          }
+          // Revoke superseded custom host permission when changing or resetting nodeUrl (H-10)
+          if (
+            prevNodeUrl.toLowerCase() !== DEFAULT_NODE_URL.replace(/\/+$/, "").toLowerCase() &&
+            prevNodeUrl.toLowerCase() !== nextNodeUrl.toLowerCase() &&
+            api.permissions?.remove
+          ) {
+            try {
+              const oldParsed = new URL(prevNodeUrl);
+              const oldPattern = `${oldParsed.protocol}//${oldParsed.hostname.toLowerCase()}/*`;
+              await api.permissions.remove({ origins: [oldPattern] }).catch(() => {});
+            } catch {
+              // ignore malformed legacy URL
             }
           }
           const next = {
@@ -990,10 +1023,12 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           question,
           msg.focusedSessionId || ""
         );
-        const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
+        // SECURITY (H-9): Always route Ask AI local session snippets to the official default FTDP node
+        const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
         try {
           const res = await fetch(`${nodeBase}/v1/living-history/local-chat`, {
             method: "POST",
+            ...SAFE_FETCH_OPTS,
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               nodeId: settings.nodeId,
@@ -1016,11 +1051,12 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
 
       if (msg?.type === "PREPARE_FORCE_REVOKE") {
-        const { settings } = await getState();
-        const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
+        // SECURITY (H-9): Always route Force-Revoke preparation to the official default FTDP node
+        const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
         const pubkey = String(msg.userSolanaPubkey || "").trim();
         const unionId = String(msg.unionId || "*").trim() || "*";
-        // Immediately opt out locally so the user stops contributing right away
+        // Immediately opt out locally AND bump revocationEpoch so any in-flight batch flush aborts
+        revocationEpoch += 1;
         await withStorageLock(async () => {
           const latest = await getStateUnlocked();
           await api.storage.local.set({
@@ -1030,25 +1066,48 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         });
         await appendAuditEntry({
           kind: "blocked",
-          summary: "Local Data Union sharing paused via Force-Revoke Escape Hatch",
+          summary: "Local Data Union sharing paused via Escape Hatch",
         });
         if (!pubkey) {
           sendResponse({
             ok: true,
             localOptOutOnly: true,
-            message: "All Data Unions unchecked locally. Enter a Solana address to generate an L1 SPL Memo revocation payload.",
+            message: "All Data Unions paused locally. Enter a Solana address to prepare an unsigned L1 SPL Memo payload.",
+          });
+          return;
+        }
+        if (!BASE58_PUBKEY_RE.test(pubkey)) {
+          sendResponse({
+            ok: false,
+            error: "Local unions paused. Enter a valid Base58 Solana address to prepare an L1 memo.",
           });
           return;
         }
         try {
           const res = await fetch(`${nodeBase}/v1/consent/force-revoke/prepare`, {
             method: "POST",
+            ...SAFE_FETCH_OPTS,
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ unionId, userSolanaPubkey: pubkey }),
           });
           const json = await res.json().catch(() => ({}));
           if (!res.ok) {
             sendResponse({ ok: false, error: json.error || `HTTP ${res.status}` });
+            return;
+          }
+          // Canonically validate returned memo template & signingMessage before returning to popup (Medium #13)
+          const tmpl = json.memoTemplate;
+          const expectedMsg =
+            tmpl &&
+            tmpl.p === "ftdp" &&
+            tmpl.v === 1 &&
+            tmpl.t === "revoke" &&
+            tmpl.w === pubkey &&
+            tmpl.u === unionId
+              ? `ftdp:revoke:v1|u=${tmpl.u}|w=${tmpl.w}|ch=${tmpl.ch}|ts=${tmpl.ts}|n=${tmpl.n}`
+              : "";
+          if (!expectedMsg || json.signingMessage !== expectedMsg) {
+            sendResponse({ ok: false, error: "Server returned invalid force-revoke signingMessage format." });
             return;
           }
           sendResponse({ ok: true, localOptOutOnly: false, data: json });
@@ -1061,16 +1120,19 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg?.type === "REFRESH_NETWORK") {
         const { settings, cachedNetworkHealth, availableUnions } = await getState();
         const nodeBase = (settings.nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
+        const isCustomNode = nodeBase.toLowerCase() !== DEFAULT_NODE_URL.replace(/\/+$/, "").toLowerCase();
         let networkHealth = cachedNetworkHealth;
         let nextAvailableUnions = availableUnions;
         try {
-          const netRes = await fetch(`${nodeBase}/v1/passport/network`).catch(() => null);
+          const netRes = await fetch(`${nodeBase}/v1/passport/network`, SAFE_FETCH_OPTS).catch(() => null);
           if (netRes?.ok) {
             networkHealth = await netRes.json();
             await api.storage.local.set({ cachedNetworkHealth: networkHealth });
           }
-          let fetched = await fetchAndVerifyBundle(CDN_WITNESS_BUNDLE_URL);
-          if (!fetched.ok) {
+          let fetched = isCustomNode
+            ? await fetchAndVerifyBundle(`${nodeBase}/v1/passport/witness-bundle`)
+            : await fetchAndVerifyBundle(CDN_WITNESS_BUNDLE_URL);
+          if (!fetched.ok && !isCustomNode) {
             fetched = await fetchAndVerifyBundle(`${nodeBase}/v1/passport/witness-bundle`);
           }
           if (fetched.ok && fetched.verified.valid && Array.isArray(fetched.bundle?.unions)) {

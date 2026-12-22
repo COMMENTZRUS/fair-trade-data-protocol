@@ -203,6 +203,14 @@ export function verifyGroth16PairingProof(params: {
   }
 }
 
+export function isValidSplitClaim128Bit(publicInputs: bigint[]): boolean {
+  if (publicInputs.length !== 3) return false;
+  const max128 = 1n << 128n;
+  const [c0, c1, prod] = publicInputs;
+  if (c0 < 0n || c0 >= max128 || c1 < 0n || c1 >= max128) return false;
+  return prod === (c0 * c1) % bls12_381.fields.Fr.ORDER;
+}
+
 export interface StoredRisc0Receipt {
   unionId: string;
   epochId: number;
@@ -216,6 +224,7 @@ export interface StoredRisc0Receipt {
     | "risc0-groth16-verified"
     | "risc0-stark-verified"
     | "risc0-claim-digest-witness";
+  srsMode?: "ceremony" | "operator-seeded" | "deterministic-dev-default";
   groth16Verified: boolean;
   groth16Proof?: Groth16Proof;
   groth16PublicInputs?: string[];
@@ -232,6 +241,8 @@ export interface StoredRisc0Receipt {
     consentRoot: string;
     schemaHash: string;
     shareWeightsRoot: string;
+    consentRevocationRoot?: string;
+    revokedExcludedCount?: number;
     totalRecords: number;
     contributorCount: number;
     piiFields: 0;

@@ -11,7 +11,11 @@ import {
   computeVerifyingKeyDigest,
   SolanaAnchorDescriptor,
 } from "./solanaAnchor";
-import { getConsentRevocationSummary } from "./forceRevoke";
+import {
+  computeCanonicalShareWeightsRoot,
+  getConsentRevocationSummary,
+  isConsentRevoked,
+} from "./forceRevoke";
 import {
   computeRisc0ReceiptClaim,
   Groth16Proof,
@@ -104,6 +108,7 @@ export interface WitnessUnionSnapshot {
   consentRoot: string;
   latestReceiptId: string | null;
   latestJournalDigest: string | null;
+  epochUpToDate?: boolean;
   zkClaim: {
     spec: typeof RISC0_CLAIM_SPEC;
     imageId: string;
@@ -127,6 +132,8 @@ export interface LightNodeWitnessBundle {
   bundleVersion: "FTDP_LIGHT_WITNESS_V1";
   zkEngine: string;
   proverMode: "railway-hybrid-self-hosted";
+  srsMode: "ceremony" | "operator-seeded" | "deterministic-dev-default";
+  proofModel: "risc0-stark-plus-bls12-381" | "bls12-381-epoch-attestation";
   boundlessRequired: false;
   pinnedImageId: string;
   groth16VkDigest: string;
@@ -464,6 +471,16 @@ export function ingestPassportSignal(params: {
 
   const targetUnionId = profile.id;
   const actorKey = (sig.payoutWallet || sig.nodeId || "anonymous-node").toLowerCase();
+  if (isConsentRevoked(store, { unionId: targetUnionId, wallet: sig.payoutWallet || undefined })) {
+    return {
+      ok: false,
+      status: 403,
+      payload: {
+        error: "consent_revoked",
+        message: "Consent for this contributor has been revoked on FTDP/Solana",
+      },
+    };
+  }
   const isPureB2bNode = !sig.payoutWallet;
   const contributorIdHash = `0x${crypto
     .createHash("sha256")
@@ -585,41 +602,129 @@ export function computeWitnessNetworkDigest(unions: WitnessUnionSnapshot[]): str
 }
 
 /**
+ * Recomputes the canonical live journal commitment for a Data Union from current store state
+ * (including active zero-PII scanning, live revocation exclusion, canonical `shareWeightsRoot`,
+ * and canonical `consentRevocationRoot`).
+ */
+export function computeLiveUnionJournal(
+  store: FtdpStore,
+  profile: { id: string; schema: Record<string, string>; stats: { signalCount: number } }
+): {
+  consentRoot: string;
+  schemaHash: string;
+  shareWeightsRoot: string;
+  consentRevocationRoot: string;
+  revokedExcludedCount: number;
+  totalSignals: number;
+  contributorCount: number;
+  journalDigest: string;
+} {
+  const ag = ensureAgenticState(store);
+  const unionRecord = store.state.unions[profile.id];
+  const deploymentIds = unionRecord?.deploymentIds || [];
+  const depRoots = deploymentIds.map((did) => store.buildConsentTree(did).root).sort();
+  const consentRoot =
+    depRoots.length === 1
+      ? depRoots[0]
+      : `0x${crypto
+          .createHash("sha256")
+          .update(`ftdp:union-consent:${profile.id}:${depRoots.join("|")}`, "utf8")
+          .digest("hex")}`;
+
+  let depEventCount = 0;
+  let revokedExcludedCount = 0;
+  let piiQuarantinedCount = 0;
+  for (const did of deploymentIds) {
+    for (const rec of store.state.anonRecords[did] || []) {
+      if (isConsentRevoked(store, { unionId: profile.id, uidHash: rec.meta.uidHash })) {
+        revokedExcludedCount += 1;
+        continue;
+      }
+      const piiHit = scanForRawPii(rec.anon, `union.${profile.id}.anon`);
+      if (piiHit) {
+        // Quarantine offending legacy anon record instead of 500-crashing all Data Unions
+        piiQuarantinedCount += 1;
+        continue;
+      }
+      depEventCount += 1;
+    }
+  }
+  const unionSignals = ag.signals[profile.id] || [];
+  const activeSignalCounts = new Map<string, number>();
+  for (const [pubId, cnt] of Object.entries(ag.publisherSignalCounts[profile.id] || {})) {
+    if (isConsentRevoked(store, { unionId: profile.id, uidHash: pubId })) {
+      revokedExcludedCount += 1;
+      continue;
+    }
+    activeSignalCounts.set(pubId, cnt);
+  }
+  for (const sig of unionSignals.slice(-200)) {
+    const piiHit = scanForRawPii(sig.metadata || {}, `union.${profile.id}.signal`);
+    if (piiHit) {
+      piiQuarantinedCount += 1;
+    }
+  }
+
+  const totalSignals = Math.max(profile.stats.signalCount, 0) + depEventCount;
+  const schemaHash = computeSchemaHash(profile.schema);
+  const revSummary = getConsentRevocationSummary(store);
+  const shareWeightsRoot = computeCanonicalShareWeightsRoot(Array.from(activeSignalCounts.entries()));
+
+  const canonicalJournal = JSON.stringify({
+    version: "FTDP_RISC0_V1",
+    unionId: profile.id,
+    consentRoot,
+    schemaHash,
+    shareWeightsRoot,
+    consentRevocationRoot: revSummary.consentRevocationRoot,
+    revokedExcludedCount,
+    ...(piiQuarantinedCount > 0 ? { piiQuarantinedCount } : {}),
+    signalCount: totalSignals,
+    piiFields: 0,
+  });
+  const journalDigest = `0x${crypto.createHash("sha256").update(canonicalJournal, "utf8").digest("hex")}`;
+
+  return {
+    consentRoot,
+    schemaHash,
+    shareWeightsRoot,
+    consentRevocationRoot: revSummary.consentRevocationRoot,
+    revokedExcludedCount,
+    totalSignals,
+    contributorCount: activeSignalCounts.size,
+    journalDigest,
+  };
+}
+
+/**
  * Builds the lightweight RISC Zero ReceiptClaim + Merkle & zero-PII verification bundle polled every 10 minutes
- * by Browser Light Verification Nodes (Fair Trade Data Passport v1.2.0+).
+ * by Browser Light Verification Nodes (Living History App v3.3.1+).
  */
 export function buildLightNodeWitnessBundle(store: FtdpStore, nowSec: number): LightNodeWitnessBundle {
   const ag = ensureAgenticState(store);
   const pinnedImageId = resolvePinnedImageId();
   const profiles = Object.values(ag.unionCatalog).sort((a, b) => a.id.localeCompare(b.id));
   const allReceipts = Object.values(ag.receipts || {});
+  const kp = getFtdpGroth16Keypair();
 
   const unions: WitnessUnionSnapshot[] = profiles.map((profile) => {
-    const unionRecord = store.state.unions[profile.id];
-    const deploymentIds = unionRecord?.deploymentIds || [];
-    const depRoots = deploymentIds.map((did) => store.buildConsentTree(did).root).sort();
-    const consentRoot =
-      depRoots.length === 1
-        ? depRoots[0]
-        : `0x${crypto
-            .createHash("sha256")
-            .update(`ftdp:union-consent:${profile.id}:${depRoots.join("|")}`, "utf8")
-            .digest("hex")}`;
-
-    const depEventCount = deploymentIds.reduce(
-      (sum, did) => sum + (store.state.anonRecords[did]?.length || 0),
-      0
-    );
-    const totalSignals = Math.max(profile.stats.signalCount, 0) + depEventCount;
-    const schemaHash = computeSchemaHash(profile.schema);
+    const live = computeLiveUnionJournal(store, profile);
+    const { consentRoot, totalSignals, schemaHash, journalDigest: liveJournalDigest } = live;
 
     const latestReceipt = allReceipts
       .filter((r) => r.unionId === profile.id)
       .sort((a, b) => b.timestamp - a.timestamp)[0];
 
     const storedZk = ag.zkReceipts?.[profile.id];
+    const liveClaim = computeRisc0ReceiptClaim({ imageId: pinnedImageId, journalDigest: liveJournalDigest });
     let zkClaim: WitnessUnionSnapshot["zkClaim"];
 
+    // Serve the latest verified proof even while live traffic advances between 10-minute proving cycles;
+    // `proveAllUnionsEpochGroth16` always re-computes `computeLiveUnionJournal` directly (H-1 fixed) so
+    // the next proving cycle updates the proof whenever live state/revocations change.
+    const epochUpToDate = Boolean(
+      storedZk && storedZk.claimDigest.toLowerCase() === liveClaim.claimDigest.toLowerCase()
+    );
     if (storedZk && (storedZk.groth16Verified || storedZk.starkVerified)) {
       zkClaim = {
         spec: RISC0_CLAIM_SPEC,
@@ -639,24 +744,13 @@ export function buildLightNodeWitnessBundle(store: FtdpStore, nowSec: number): L
         sealPrefix: storedZk.sealPrefix || (storedZk.groth16Verified ? RISC0_GROTH16_SELECTOR : null),
       };
     } else {
-      // Deterministic canonical RISC Zero journal & ReceiptClaim commitment
-      const canonicalJournal = JSON.stringify({
-        version: "FTDP_RISC0_V1",
-        unionId: profile.id,
-        consentRoot,
-        schemaHash,
-        signalCount: totalSignals,
-        piiFields: 0,
-      });
-      const journalDigest = `0x${crypto.createHash("sha256").update(canonicalJournal, "utf8").digest("hex")}`;
-      const claim = computeRisc0ReceiptClaim({ imageId: pinnedImageId, journalDigest });
       zkClaim = {
         spec: RISC0_CLAIM_SPEC,
-        imageId: claim.imageId,
-        journalDigest: claim.journalDigest,
-        outputDigest: claim.outputDigest,
-        claimDigest: claim.claimDigest,
-        splitClaim: claim.splitClaim,
+        imageId: liveClaim.imageId,
+        journalDigest: liveClaim.journalDigest,
+        outputDigest: liveClaim.outputDigest,
+        claimDigest: liveClaim.claimDigest,
+        splitClaim: liveClaim.splitClaim,
         proofMode: "risc0-claim-digest-witness",
         groth16Verified: false,
         groth16Proof: null,
@@ -680,18 +774,21 @@ export function buildLightNodeWitnessBundle(store: FtdpStore, nowSec: number): L
       latestReceiptId: latestReceipt?.receiptId || null,
       latestJournalDigest: latestReceipt?.journalDigest || zkClaim.journalDigest,
       zkClaim,
+      ...(storedZk ? { epochUpToDate } : {}),
     };
   });
 
   const networkDigest = computeWitnessNetworkDigest(unions);
-  const kp = getFtdpGroth16Keypair();
   const groth16VkDigest = computeVerifyingKeyDigest(kp.vk);
   const solanaAnchor = buildSolanaAnchorDescriptor(store);
   const revSummary = getConsentRevocationSummary(store);
+  const hasAnyStark = unions.some((u) => u.zkClaim.starkVerified);
   return {
     bundleVersion: "FTDP_LIGHT_WITNESS_V1",
     zkEngine: "RISC Zero zkVM + Railway BLS12-381 Groth16 (Hybrid)",
     proverMode: "railway-hybrid-self-hosted",
+    srsMode: kp.srsMode,
+    proofModel: hasAnyStark ? "risc0-stark-plus-bls12-381" : "bls12-381-epoch-attestation",
     boundlessRequired: false,
     pinnedImageId,
     groth16VkDigest,
@@ -722,6 +819,8 @@ export function buildPublicEpochReceiptPayload(
     schema: "ftdp-union-epoch-receipt.v1",
     version: "1.0.0",
     proverMode: bundle.proverMode,
+    srsMode: bundle.srsMode,
+    proofModel: bundle.proofModel,
     zkEngine: bundle.zkEngine,
     boundlessRequired: false,
     networkDigest: bundle.networkDigest,
@@ -919,13 +1018,13 @@ export function submitVerifiedRisc0Receipt(params: {
         error: "Valid 32-byte 0x-prefixed starkReceiptHash is required",
       };
     }
-    const secret = starkWorkerSecret || process.env.FTDP_ZK_WORKER_SECRET || process.env.FTDP_API_KEY || "";
+    const secret = (starkWorkerSecret || process.env.FTDP_ZK_WORKER_SECRET || "").trim();
     if (!secret || !/^[0-9a-f]{64}$/.test(attestRaw)) {
       return {
         ok: false,
         status: 400,
         code: "unverified_stark_flag",
-        error: "STARK receipt requires a valid HMAC-SHA256 starkAttestation signed by a trusted prover worker",
+        error: "STARK receipt requires a valid HMAC-SHA256 starkAttestation signed with FTDP_ZK_WORKER_SECRET",
       };
     }
     const expectedAttest = computeStarkWorkerAttestation({
@@ -1242,6 +1341,16 @@ export function recordLightNodeAttestation(params: {
     existing.unionIds.push(DEFAULT_PASSPORT_UNION_ID);
   }
   ag.passportContributors[walletKey] = existing;
+  // Cap contributor map size to prevent unbounded growth from rotating anonymous node IDs
+  const contribKeys = Object.keys(ag.passportContributors);
+  if (contribKeys.length > 10_000) {
+    const sorted = contribKeys.sort(
+      (a, b) => (ag.passportContributors![a]?.lastSignalAt || 0) - (ag.passportContributors![b]?.lastSignalAt || 0)
+    );
+    for (let i = 0; i < sorted.length - 10_000; i++) {
+      delete ag.passportContributors[sorted[i]];
+    }
+  }
 
   ag.lightNodeNetwork.totalAttestations += 1;
   if (typeof obj.groth16PairingVerifiedCount === "number" && obj.groth16PairingVerifiedCount > 0) {
@@ -1253,6 +1362,15 @@ export function recordLightNodeAttestation(params: {
       (ag.lightNodeNetwork.solanaRpcVerifiedAttestations || 0) + 1;
   }
   ag.lightNodeNetwork.witnessLastSeen[contributorIdHash] = nowSec;
+  const witnessKeys = Object.keys(ag.lightNodeNetwork.witnessLastSeen);
+  if (witnessKeys.length > 10_000) {
+    const sortedW = witnessKeys.sort(
+      (a, b) => (ag.lightNodeNetwork!.witnessLastSeen[a] || 0) - (ag.lightNodeNetwork!.witnessLastSeen[b] || 0)
+    );
+    for (let i = 0; i < sortedW.length - 10_000; i++) {
+      delete ag.lightNodeNetwork.witnessLastSeen[sortedW[i]];
+    }
+  }
   ag.lightNodeNetwork.latestNetworkDigest = liveBundle.networkDigest;
   ag.lightNodeNetwork.lastAttestedAt = nowSec;
 

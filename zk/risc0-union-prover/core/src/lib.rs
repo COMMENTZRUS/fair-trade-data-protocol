@@ -63,17 +63,58 @@ fn to_hex_prefixed(bytes: &[u8]) -> String {
     out
 }
 
+fn is_hex32(s: &str) -> bool {
+    s.starts_with("0x") && s.len() == 66 && s[2..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Canonical length-prefixed SHA-256 root over sorted unique lowercase identifiers.
+/// Matches `computeCanonicalRevocationSetRoot` in `node/src/agentic/forceRevoke.ts` byte-for-byte.
+pub fn compute_canonical_revocation_root(entries: &BTreeSet<String>) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"ftdp:revocations:v2\0");
+    if entries.is_empty() {
+        hasher.update(b"EMPTY");
+    } else {
+        for item in entries {
+            let bytes = item.as_bytes();
+            hasher.update((bytes.len() as u32).to_be_bytes());
+            hasher.update(bytes);
+        }
+    }
+    to_hex_prefixed(&hasher.finalize())
+}
+
+/// Canonical length-prefixed SHA-256 root over sorted `(contributor_id, weight)` pairs.
+/// Matches `computeCanonicalShareWeightsRoot` in `node/src/agentic/forceRevoke.ts` byte-for-byte.
+pub fn compute_canonical_share_weights_root(shares: &BTreeMap<String, u64>) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"ftdp:shares:v2\0");
+    if shares.is_empty() {
+        hasher.update(b"EMPTY");
+    } else {
+        for (contributor, &weight) in shares {
+            let id_bytes = contributor.as_bytes();
+            hasher.update((id_bytes.len() as u32).to_be_bytes());
+            hasher.update(id_bytes);
+            hasher.update(weight.to_be_bytes());
+        }
+    }
+    to_hex_prefixed(&hasher.finalize())
+}
+
+const MAX_RECORD_WEIGHT: u64 = 1_000_000;
+
 /// Deterministically verifies zero-PII invariants and computes per-contributor USDC share weights.
 /// Executed inside the RISC Zero zkVM guest so any PII violation or tampered split cannot produce a valid proof.
 pub fn verify_and_aggregate_epoch(witness: &UnionEpochWitness) -> Result<UnionEpochJournal, &'static str> {
-    if witness.union_id.is_empty() {
-        return Err("union_id must be non-empty");
+    if witness.union_id.trim().is_empty() || witness.union_id.trim() != witness.union_id {
+        return Err("union_id must be non-empty and trimmed");
     }
-    if !witness.consent_root.starts_with("0x") || witness.consent_root.len() != 66 {
-        return Err("consent_root must be a 32-byte 0x-prefixed hex hash");
+    if !is_hex32(&witness.consent_root) {
+        return Err("consent_root must be a valid 32-byte 0x-prefixed hex hash");
     }
-    if !witness.schema_hash.starts_with("0x") || witness.schema_hash.len() != 66 {
-        return Err("schema_hash must be a 32-byte 0x-prefixed hex hash");
+    if !is_hex32(&witness.schema_hash) {
+        return Err("schema_hash must be a valid 32-byte 0x-prefixed hex hash");
     }
 
     // Build sorted set of forced revocation hashes (enforcing Solana L1 consent escape hatch inside zkVM)
@@ -84,64 +125,64 @@ pub fn verify_and_aggregate_epoch(witness: &UnionEpochWitness) -> Result<UnionEp
             revoked_set.insert(norm);
         }
     }
-    let mut rev_hasher = Sha256::new();
-    rev_hasher.update(b"ftdp:risc0:revocations:v1:");
-    for (idx, rev) in revoked_set.iter().enumerate() {
-        if idx > 0 {
-            rev_hasher.update(b"|");
-        }
-        rev_hasher.update(rev.as_bytes());
-    }
-    let revocation_root = to_hex_prefixed(&rev_hasher.finalize());
+    let revocation_root = compute_canonical_revocation_root(&revoked_set);
 
+    let mut seen_record_ids: BTreeSet<String> = BTreeSet::new();
     let mut contributor_shares: BTreeMap<String, u64> = BTreeMap::new();
     let mut total_share_units: u64 = 0;
     let mut included_records: u64 = 0;
     let mut revoked_excluded_count: u64 = 0;
 
     for rec in &witness.records {
-        // Hard zero-PII & explicit consent invariants enforced inside zkVM circuit
+        // Hard zero-PII, deduplication & explicit consent invariants enforced inside zkVM circuit
         if rec.pii_fields != 0 {
             return Err("pii_forbidden: non-zero pii_fields rejected inside zkVM");
         }
         if !rec.consent_granted {
             return Err("consent_required: unconsented record rejected inside zkVM");
         }
-        if rec.uid_hash.len() != 66 || !rec.uid_hash.starts_with("0x") {
-            return Err("invalid_uid_hash: must be salted SHA-256 hash");
+        if rec.record_id.trim().is_empty() || !seen_record_ids.insert(rec.record_id.trim().into()) {
+            return Err("duplicate_record_id: record_id must be non-empty and unique per epoch");
+        }
+        if rec.contributor_id.trim().is_empty() || rec.contributor_id.trim() != rec.contributor_id {
+            return Err("invalid_contributor_id: contributor_id must be non-empty and trimmed");
+        }
+        if !is_hex32(&rec.uid_hash) {
+            return Err("invalid_uid_hash: must be valid 32-byte 0x-prefixed salted SHA-256 hash");
         }
         if rec.topic.contains('@') || rec.topic.contains("http") || rec.topic.contains('?') {
             return Err("pii_forbidden: topic contains raw email or URL");
+        }
+        if rec.weight > MAX_RECORD_WEIGHT {
+            return Err("invalid_weight: record weight exceeds per-record safety cap");
         }
 
         // Exclude any user or contributor present in forced_revocations
         let uid_lower = rec.uid_hash.trim().to_ascii_lowercase();
         let contrib_lower = rec.contributor_id.trim().to_ascii_lowercase();
         if revoked_set.contains(&uid_lower) || revoked_set.contains(&contrib_lower) {
-            revoked_excluded_count = revoked_excluded_count.saturating_add(1);
+            revoked_excluded_count = revoked_excluded_count
+                .checked_add(1)
+                .ok_or("overflow: revoked_excluded_count overflow")?;
             continue;
         }
 
-        let units = rec.weight.max(1).saturating_mul(100);
+        let units = rec
+            .weight
+            .max(1)
+            .checked_mul(100)
+            .ok_or("overflow: record share units overflow")?;
         let entry = contributor_shares.entry(rec.contributor_id.clone()).or_insert(0);
-        *entry = entry.saturating_add(units);
-        total_share_units = total_share_units.saturating_add(units);
-        included_records = included_records.saturating_add(1);
+        *entry = entry.checked_add(units).ok_or("overflow: contributor share overflow")?;
+        total_share_units = total_share_units
+            .checked_add(units)
+            .ok_or("overflow: total share units overflow")?;
+        included_records = included_records
+            .checked_add(1)
+            .ok_or("overflow: included_records overflow")?;
     }
 
-    // Deterministic SHA-256 commitment over sorted (contributor_id, share_units) pairs
-    let mut hasher = Sha256::new();
-    hasher.update(b"ftdp:risc0:share-weights:v1:");
-    hasher.update(witness.union_id.as_bytes());
-    hasher.update(b":");
-    hasher.update(witness.epoch_id.to_le_bytes());
-    for (contributor, shares) in &contributor_shares {
-        hasher.update(b"|");
-        hasher.update(contributor.as_bytes());
-        hasher.update(b"=");
-        hasher.update(format!("{}", shares).as_bytes());
-    }
-    let share_weights_root = to_hex_prefixed(&hasher.finalize());
+    let share_weights_root = compute_canonical_share_weights_root(&contributor_shares);
 
     Ok(UnionEpochJournal {
         version: String::from("FTDP_RISC0_V1"),
@@ -226,5 +267,42 @@ mod tests {
     fn rejects_non_zero_pii_inside_zkvm() {
         let err = verify_and_aggregate_epoch(&sample_witness(1)).unwrap_err();
         assert!(err.contains("pii_forbidden"));
+    }
+
+    #[test]
+    fn rejects_duplicate_record_ids_and_invalid_hex_and_weight_overflow() {
+        let mut dup = sample_witness(0);
+        dup.records[1].record_id = dup.records[0].record_id.clone();
+        assert_eq!(verify_and_aggregate_epoch(&dup).unwrap_err(), "duplicate_record_id: record_id must be non-empty and unique per epoch");
+
+        let mut bad_hex = sample_witness(0);
+        bad_hex.consent_root = format!("0x{}", "zz".repeat(32));
+        assert!(verify_and_aggregate_epoch(&bad_hex).unwrap_err().contains("consent_root"));
+
+        let mut bad_weight = sample_witness(0);
+        bad_weight.records[0].weight = MAX_RECORD_WEIGHT + 1;
+        assert!(verify_and_aggregate_epoch(&bad_weight).unwrap_err().contains("invalid_weight"));
+
+        let mut bad_contrib = sample_witness(0);
+        bad_contrib.records[0].contributor_id = String::from(" padded ");
+        assert!(verify_and_aggregate_epoch(&bad_contrib).unwrap_err().contains("invalid_contributor_id"));
+    }
+
+    #[test]
+    fn canonical_v2_roots_are_delimiter_collision_resistant() {
+        let mut s1 = BTreeSet::new();
+        s1.insert(String::from("a|b"));
+        s1.insert(String::from("c"));
+        let mut s2 = BTreeSet::new();
+        s2.insert(String::from("a"));
+        s2.insert(String::from("b|c"));
+        assert_ne!(compute_canonical_revocation_root(&s1), compute_canonical_revocation_root(&s2));
+
+        let mut m1 = BTreeMap::new();
+        m1.insert(String::from("pub:a"), 100u64);
+        m1.insert(String::from("pub:b"), 200u64);
+        let r1 = compute_canonical_share_weights_root(&m1);
+        assert!(r1.starts_with("0x"));
+        assert_eq!(r1.len(), 66);
     }
 }

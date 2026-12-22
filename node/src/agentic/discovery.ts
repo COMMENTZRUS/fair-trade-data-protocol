@@ -93,6 +93,8 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       witnessBundle: `${cleanApi}/v1/passport/witness-bundle`,
       kyaReputation: `${cleanApi}/v1/kya/{actorId}`,
       a2aDealRoom: `${cleanApi}/v1/a2a/rfds`,
+      a2aQuotes: `${cleanApi}/v1/a2a/rfds/{id}/quotes`,
+      a2aClear: `${cleanApi}/v1/a2a/rfds/{id}/clear`,
       stewardAgents: `${cleanApi}/v1/agents/stewards/{unionId}`,
       agentLedger: `${cleanApi}/v1/agents/ledger`,
       killSwitch: `${cleanApi}/v1/agents/kill-switch`,
@@ -337,10 +339,30 @@ export function buildOpenApiJson(apiBaseUrl: string) {
           summary: "Submit verified RISC Zero STARK + Groth16 receipt (pinned server VK + HMAC starkAttestation)",
           security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
           responses: {
-            "200": { description: "Verified ZK receipt stored" },
+            "201": { description: "Verified ZK receipt stored" },
             "400": { description: "untrusted_verifying_key or unverified_stark_flag" },
             "401": { description: "Unauthorized" },
           },
+        },
+      },
+      "/v1/zk/anchor-solana": {
+        post: {
+          summary: "Anchor latest zero-PII epoch digest (& Arweave txId) on Solana via SPL Memo (operator auth required)",
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
+          responses: { "200": { description: "Anchor published or skipped" }, "401": { description: "Unauthorized" } },
+        },
+      },
+      "/v1/zk/receipts/{unionId}": {
+        get: {
+          summary: "Inspect a single Data Union's zero-PII ZK receipt, Groth16 proof & pinned verifying key",
+          parameters: [{ name: "unionId", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "Union ZK receipt" }, "404": { description: "Not found" } },
+        },
+      },
+      "/v1/passport/batch-signals": {
+        post: {
+          summary: "Ingest edge-aggregated anonymous topic intent batches from Living History App (v3.3.1+)",
+          responses: { "201": { description: "Batch accepted" }, "400": { description: "pii_forbidden or invalid batch" }, "429": { description: "Rate cap exceeded" } },
         },
       },
       "/v1/consent/force-revoke/prepare": {

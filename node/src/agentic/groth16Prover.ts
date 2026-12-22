@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import fs from "fs";
 import { bls12_381 } from "@noble/curves/bls12-381";
 import {
   computeRisc0ReceiptClaim,
@@ -6,6 +7,7 @@ import {
   Groth16G2Coords,
   Groth16Proof,
   Groth16VerifyingKey,
+  isValidSplitClaim128Bit,
   resolvePinnedImageId,
   RISC0_GROTH16_SELECTOR,
   StoredRisc0Receipt,
@@ -13,8 +15,12 @@ import {
 } from "./risc0Verifier";
 import { FtdpStore } from "../store";
 import { ensureAgenticState } from "./agenticStore";
-import { buildLightNodeWitnessBundle, buildPublicEpochReceiptPayload } from "./passport";
-import { getConsentRevocationSummary } from "./forceRevoke";
+import {
+  buildLightNodeWitnessBundle,
+  buildPublicEpochReceiptPayload,
+  computeLiveUnionJournal,
+} from "./passport";
+import { buildPublicRevocationRootArtifact, getConsentRevocationSummary } from "./forceRevoke";
 import { isSolanaAnchorConfigured, publishSolanaEpochAnchor } from "./solanaAnchor";
 
 const Fr = bls12_381.fields.Fr;
@@ -78,7 +84,7 @@ function mulG2(s: bigint): InstanceType<typeof G2> {
 }
 
 /**
- * FTDP Epoch Integrity R1CS Circuit (BLS12-381 Groth16 QAP):
+ * FTDP Epoch Integrity R1CS Circuit (BLS12-381 Groth16 QAP — 5 variables, 2 constraints):
  *
  * Public wires:
  *   w0 = 1
@@ -86,17 +92,23 @@ function mulG2(s: bigint): InstanceType<typeof G2> {
  *   w2 = c1 (lower 128 bits of official RISC Zero ReceiptClaim digest)
  *   w3 = claimProd = (c0 * c1) mod r
  *
- * Private witness wires:
+ * Private witness wire:
  *   w4 = piiFields (enforced == 0 by Constraint 2)
- *   w5 = epochSalt = H(consentRoot || schemaHash || shareWeightsRoot) mod r
+ *
+ * All union state (`consentRoot`, `schemaHash`, `shareWeightsRoot`, `consentRevocationRoot`,
+ * `revokedExcludedCount`, `signalCount`, `piiFields: 0`) is canonically committed inside
+ * `journalDigest -> claimDigest -> (c0, c1)` (no unconstrained dummy wire).
  *
  * Constraints (vanishing polynomial t(x) = (x - 1)(x - 2)):
  *   1 (x = 1): w1 * w2 = w3                   (quadratically binds RISC Zero claim digest)
  *   2 (x = 2): w0 * w4 = 0                    (strictly enforces piiFields == 0 with no witness bypass)
  */
+export type Groth16SrsMode = "ceremony" | "operator-seeded" | "deterministic-dev-default";
+
 export interface FtdpGroth16Keypair {
   circuitId: string;
   curve: "bls12-381";
+  srsMode: Groth16SrsMode;
   vk: Groth16VerifyingKey;
   pk: {
     alphaG1: InstanceType<typeof G1>;
@@ -107,25 +119,100 @@ export interface FtdpGroth16Keypair {
     uG1: InstanceType<typeof G1>[];
     vG1: InstanceType<typeof G1>[];
     vG2: InstanceType<typeof G2>[];
-    lG1: InstanceType<typeof G1>[]; // private wires [w4, w5]
+    lG1: InstanceType<typeof G1>[]; // private wire [w4]
     hG1: InstanceType<typeof G1>;
   };
 }
 
 let cachedKeypair: FtdpGroth16Keypair | null = null;
-let cachedSeed = "";
+let cachedCacheKey = "";
 let warnedDefaultSeed = false;
 
+function coordsToG1(c: Groth16G1Coords): InstanceType<typeof G1> {
+  const pt = G1.fromAffine({ x: BigInt(c.x), y: BigInt(c.y) });
+  pt.assertValidity();
+  return pt;
+}
+
+function coordsToG2(c: Groth16G2Coords): InstanceType<typeof G2> {
+  const pt = G2.fromAffine({
+    x: { c0: BigInt(c.x[0]), c1: BigInt(c.x[1]) },
+    y: { c0: BigInt(c.y[0]), c1: BigInt(c.y[1]) },
+  });
+  pt.assertValidity();
+  return pt;
+}
+
+function loadCeremonyKeypairFromFile(filePath: string): FtdpGroth16Keypair {
+  const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as {
+    circuitId?: string;
+    vk: Groth16VerifyingKey;
+    pk: {
+      alphaG1: Groth16G1Coords;
+      betaG1: Groth16G1Coords;
+      betaG2: Groth16G2Coords;
+      deltaG1: Groth16G1Coords;
+      deltaG2: Groth16G2Coords;
+      uG1: Groth16G1Coords[];
+      vG1: Groth16G1Coords[];
+      vG2: Groth16G2Coords[];
+      lG1: Groth16G1Coords[];
+      hG1: Groth16G1Coords;
+    };
+  };
+  if (!raw?.vk || !raw?.pk || !Array.isArray(raw.vk.ic) || raw.vk.ic.length !== 4) {
+    throw new Error("Invalid ceremony keypair file: expected vk.ic length 4 and pk group elements");
+  }
+  return {
+    circuitId: raw.circuitId || "ftdp-risc0-claim-zero-pii-v2",
+    curve: "bls12-381",
+    srsMode: "ceremony",
+    vk: raw.vk,
+    pk: {
+      alphaG1: coordsToG1(raw.pk.alphaG1),
+      betaG1: coordsToG1(raw.pk.betaG1),
+      betaG2: coordsToG2(raw.pk.betaG2),
+      deltaG1: coordsToG1(raw.pk.deltaG1),
+      deltaG2: coordsToG2(raw.pk.deltaG2),
+      uG1: raw.pk.uG1.map(coordsToG1),
+      vG1: raw.pk.vG1.map(coordsToG1),
+      vG2: raw.pk.vG2.map(coordsToG2),
+      lG1: raw.pk.lG1.map(coordsToG1),
+      hG1: coordsToG1(raw.pk.hG1),
+    },
+  };
+}
+
 export function getFtdpGroth16Keypair(seedOverride?: string): FtdpGroth16Keypair {
+  const ceremonyPath = !seedOverride ? (process.env.FTDP_ZK_CEREMONY_KEY_PATH || "").trim() : "";
+  if (ceremonyPath) {
+    const key = `ceremony:${ceremonyPath}`;
+    if (cachedKeypair && cachedCacheKey === key) return cachedKeypair;
+    const kp = loadCeremonyKeypairFromFile(ceremonyPath);
+    cachedKeypair = kp;
+    cachedCacheKey = key;
+    return kp;
+  }
+
   const envSeed = (process.env.FTDP_ZK_SRS_SEED || process.env.FTDP_GROTH16_SEED || "").trim();
+  const srsMode: Groth16SrsMode = seedOverride || envSeed ? "operator-seeded" : "deterministic-dev-default";
+
+  // Fail closed ONLY when operator explicitly opts into strict ceremony enforcement
+  if (!seedOverride && process.env.FTDP_ZK_STRICT_CEREMONY === "true") {
+    throw new Error(
+      "FTDP_ZK_STRICT_CEREMONY=true requires FTDP_ZK_CEREMONY_KEY_PATH pointing to a trapdoor-free ceremony keypair"
+    );
+  }
+
   if (!seedOverride && !envSeed && process.env.NODE_ENV === "production" && !warnedDefaultSeed) {
     warnedDefaultSeed = true;
     console.warn(
-      "[FTDP ZK] WARNING: FTDP_ZK_SRS_SEED / FTDP_GROTH16_SEED not set in production; using deterministic default SRS seed."
+      "[FTDP ZK] WARNING: FTDP_ZK_CEREMONY_KEY_PATH / FTDP_ZK_SRS_SEED not set in production; using deterministic dev default SRS seed (srsMode=deterministic-dev-default)."
     );
   }
   const seed = (seedOverride || envSeed || "ftdp:bls12-381:groth16:epoch-v2:fairtradedata.org").trim();
-  if (cachedKeypair && cachedSeed === seed) {
+  const cacheKey = `seed:${srsMode}:${seed}`;
+  if (cachedKeypair && cachedCacheKey === cacheKey) {
     return cachedKeypair;
   }
 
@@ -141,12 +228,12 @@ export function getFtdpGroth16Keypair(seedOverride?: string): FtdpGroth16Keypair
   const L2 = subR(tau, 1n);
   const tTau = mulR(subR(tau, 1n), subR(tau, 2n));
 
-  // Wire evaluations [w0..w5] at tau:
+  // Wire evaluations [w0..w4] at tau (no unconstrained dummy wire w5):
   // Constraint 1 (x=1): w1 * w2 = w3
-  // Constraint 2 (x=2): 1 * w4 = 0  (w0 * w4 = 0 — immune to w5 = -1 bypass!)
-  const u = [L2, L1, 0n, 0n, 0n, 0n];
-  const v = [0n, 0n, L1, 0n, L2, 0n];
-  const w = [0n, 0n, 0n, L1, 0n, 0n];
+  // Constraint 2 (x=2): 1 * w4 = 0
+  const u = [L2, L1, 0n, 0n, 0n];
+  const v = [0n, 0n, L1, 0n, L2];
+  const w = [0n, 0n, 0n, L1, 0n];
 
   const invGamma = invR(gamma);
   const invDelta = invR(delta);
@@ -158,16 +245,15 @@ export function getFtdpGroth16Keypair(seedOverride?: string): FtdpGroth16Keypair
     ic.push(g1ToCoords(mulG1(mulR(num, invGamma))));
   }
 
-  // Private L terms for wires 4 and 5
-  const lG1: InstanceType<typeof G1>[] = [];
-  for (const i of [4, 5]) {
-    const num = addR(addR(mulR(beta, u[i]), mulR(alpha, v[i])), w[i]);
-    lG1.push(mulG1(mulR(num, invDelta)));
-  }
+  // Private L term for wire 4 (piiFields)
+  const lG1: InstanceType<typeof G1>[] = [
+    mulG1(mulR(addR(addR(mulR(beta, u[4]), mulR(alpha, v[4])), w[4]), invDelta)),
+  ];
 
   const keypair: FtdpGroth16Keypair = {
-    circuitId: "ftdp-risc0-claim-zero-pii-v1",
+    circuitId: "ftdp-risc0-claim-zero-pii-v2",
     curve: "bls12-381",
+    srsMode,
     vk: {
       curve: "bls12-381",
       alpha: g1ToCoords(mulG1(alpha)),
@@ -191,7 +277,7 @@ export function getFtdpGroth16Keypair(seedOverride?: string): FtdpGroth16Keypair
   };
 
   cachedKeypair = keypair;
-  cachedSeed = seed;
+  cachedCacheKey = cacheKey;
   return keypair;
 }
 
@@ -222,11 +308,11 @@ export function proveFtdpEpochGroth16(params: {
   const c0 = modR(BigInt(params.splitClaim[0]));
   const c1 = modR(BigInt(params.splitClaim[1]));
   const claimProd = mulR(c0, c1);
+  if (!isValidSplitClaim128Bit([c0, c1, claimProd])) {
+    throw new Error("Groth16 circuit constraint violated: splitClaim elements must fit in 128 bits");
+  }
   const piiScalar = modR(BigInt(params.piiFields));
-  let salt = modR(BigInt(`0x${params.epochSaltHex.replace(/^0x/i, "").slice(0, 60) || "1"}`));
-  if (salt === subR(0n, 1n)) salt = 2n; // ensure (1 + salt) != 0
-
-  const wires = [1n, c0, c1, claimProd, piiScalar, salt];
+  const wires = [1n, c0, c1, claimProd, piiScalar];
 
   // Exact QAP quotient scalar h0 for A(x)B(x) - C(x) = h0 * (x - 1)(x - 2)
   // Leading coeff of A(x) is (1 - c0); leading coeff of B(x) is (piiScalar - c1)
@@ -239,7 +325,7 @@ export function proveFtdpEpochGroth16(params: {
   // A = alpha*G1 + sum(a_i * u_i(tau)*G1) + rBlind * delta*G1
   let pA = kp.pk.alphaG1.add(kp.pk.deltaG1.multiply(rBlind));
   for (let i = 0; i < wires.length; i++) {
-    if (wires[i] !== 0n && !kp.pk.uG1[i].equals(G1.ZERO)) {
+    if (wires[i] !== 0n && kp.pk.uG1[i] && !kp.pk.uG1[i].equals(G1.ZERO)) {
       pA = pA.add(kp.pk.uG1[i].multiply(wires[i]));
     }
   }
@@ -249,19 +335,16 @@ export function proveFtdpEpochGroth16(params: {
   // B1 = beta*G1 + sum(a_i * v_i(tau)*G1) + sBlind * delta*G1
   let pB1 = kp.pk.betaG1.add(kp.pk.deltaG1.multiply(sBlind));
   for (let i = 0; i < wires.length; i++) {
-    if (wires[i] !== 0n && !kp.pk.vG2[i].equals(G2.ZERO)) {
+    if (wires[i] !== 0n && kp.pk.vG2[i] && !kp.pk.vG2[i].equals(G2.ZERO)) {
       pB = pB.add(kp.pk.vG2[i].multiply(wires[i]));
       pB1 = pB1.add(kp.pk.vG1[i].multiply(wires[i]));
     }
   }
 
-  // C = sum_{i=4..5}(a_i * l_i) + h0 * hG1 + sBlind * A + rBlind * B1 - (rBlind * sBlind) * delta*G1
+  // C = a_4 * l_0 + h0 * hG1 + sBlind * A + rBlind * B1 - (rBlind * sBlind) * delta*G1
   let pC = G1.ZERO;
-  if (wires[4] !== 0n && !kp.pk.lG1[0].equals(G1.ZERO)) {
+  if (wires[4] !== 0n && kp.pk.lG1[0] && !kp.pk.lG1[0].equals(G1.ZERO)) {
     pC = pC.add(kp.pk.lG1[0].multiply(wires[4]));
-  }
-  if (wires[5] !== 0n && !kp.pk.lG1[1].equals(G1.ZERO)) {
-    pC = pC.add(kp.pk.lG1[1].multiply(wires[5]));
   }
   if (h0 !== 0n) {
     pC = pC.add(kp.pk.hG1.multiply(h0));
@@ -325,7 +408,6 @@ export function proveAllUnionsEpochGroth16(params: {
 
   const kp = getFtdpGroth16Keypair();
   const pinnedImageId = resolvePinnedImageId();
-  const bundle = buildLightNodeWitnessBundle(store, nowSec);
 
   let provedCount = 0;
   let skippedCount = 0;
@@ -338,32 +420,53 @@ export function proveAllUnionsEpochGroth16(params: {
     status: "proved" | "up_to_date";
   }> = [];
 
-  for (const u of bundle.unions) {
-    const existing = ag.zkReceipts[u.unionId];
+  const profiles = Object.values(ag.unionCatalog).sort((a, b) => a.id.localeCompare(b.id));
+  for (const profile of profiles) {
+    const existing = ag.zkReceipts[profile.id];
+    const live = computeLiveUnionJournal(store, profile);
     const currentClaim = computeRisc0ReceiptClaim({
       imageId: pinnedImageId,
-      journalDigest: u.zkClaim.journalDigest,
+      journalDigest: live.journalDigest,
     });
+    const expectedPubBigInts = [
+      modR(BigInt(currentClaim.splitClaim[0])),
+      modR(BigInt(currentClaim.splitClaim[1])),
+      mulR(modR(BigInt(currentClaim.splitClaim[0])), modR(BigInt(currentClaim.splitClaim[1]))),
+    ];
 
-    const existingValidUnderCurrentVk = Boolean(
+    let existingValidUnderCurrentVk = false;
+    if (
       !force &&
-        existing &&
-        existing.groth16Verified &&
-        existing.claimDigest.toLowerCase() === currentClaim.claimDigest.toLowerCase() &&
-        existing.groth16Proof &&
-        Array.isArray(existing.groth16PublicInputs) &&
-        existing.groth16PublicInputs.length === 3 &&
-        verifyGroth16PairingProof({
-          vk: kp.vk,
-          proof: existing.groth16Proof,
-          publicInputs: existing.groth16PublicInputs.map((v) => BigInt(v)),
-        }).valid
-    );
+      existing &&
+      existing.groth16Verified &&
+      existing.claimDigest.toLowerCase() === currentClaim.claimDigest.toLowerCase() &&
+      existing.groth16Proof &&
+      Array.isArray(existing.groth16PublicInputs) &&
+      existing.groth16PublicInputs.length === 3
+    ) {
+      try {
+        const parsedPub = existing.groth16PublicInputs.map((v) => BigInt(v));
+        const pubMatch =
+          parsedPub[0] === expectedPubBigInts[0] &&
+          parsedPub[1] === expectedPubBigInts[1] &&
+          parsedPub[2] === expectedPubBigInts[2] &&
+          isValidSplitClaim128Bit(parsedPub);
+        if (pubMatch) {
+          existingValidUnderCurrentVk = verifyGroth16PairingProof({
+            vk: kp.vk,
+            proof: existing.groth16Proof,
+            publicInputs: parsedPub,
+          }).valid;
+        }
+      } catch {
+        existingValidUnderCurrentVk = false;
+      }
+    }
 
     if (existingValidUnderCurrentVk) {
       skippedCount += 1;
       results.push({
-        unionId: u.unionId,
+        unionId: profile.id,
         claimDigest: existing!.claimDigest,
         proofMode: existing!.proofMode,
         proofByteLength: existing!.proofByteLength || 196,
@@ -373,14 +476,9 @@ export function proveAllUnionsEpochGroth16(params: {
       continue;
     }
 
-    const shareWeightsRoot = `0x${crypto
-      .createHash("sha256")
-      .update(JSON.stringify(ag.publisherSignalCounts[u.unionId] || {}), "utf8")
-      .digest("hex")}`;
-
     const epochSaltHex = crypto
       .createHash("sha256")
-      .update(`${u.consentRoot}:${u.schemaHash}:${shareWeightsRoot}`, "utf8")
+      .update(`${live.consentRoot}:${live.schemaHash}:${live.shareWeightsRoot}:${live.consentRevocationRoot}`, "utf8")
       .digest("hex");
 
     const generated = proveFtdpEpochGroth16({
@@ -397,15 +495,19 @@ export function proveAllUnionsEpochGroth16(params: {
       publicInputs: generated.publicInputs.map((v) => BigInt(v)),
     });
     if (!check.valid) {
-      throw new Error(`Internal Groth16 self-verification failed for ${u.unionId}: ${check.reason}`);
+      throw new Error(`Internal Groth16 self-verification failed for ${profile.id}: ${check.reason}`);
     }
 
-    const hasStark = Boolean(existing?.starkVerified && existing?.starkReceiptHash);
+    // Only preserve STARK attestation if it was genuinely issued for THIS EXACT claimDigest
+    const hasStark = Boolean(
+      existing?.starkVerified &&
+        existing?.starkReceiptHash &&
+        existing.claimDigest.toLowerCase() === currentClaim.claimDigest.toLowerCase()
+    );
     const nextEpochId = (existing?.epochId || 0) + 1;
-    const contributorCount = Object.keys(ag.publisherSignalCounts[u.unionId] || {}).length;
 
     const stored: StoredRisc0Receipt = {
-      unionId: u.unionId,
+      unionId: profile.id,
       epochId: nextEpochId,
       imageId: currentClaim.imageId,
       journalDigest: currentClaim.journalDigest,
@@ -413,6 +515,7 @@ export function proveAllUnionsEpochGroth16(params: {
       claimDigest: currentClaim.claimDigest,
       splitClaim: currentClaim.splitClaim,
       proofMode: hasStark ? "hybrid-risc0-stark+groth16" : "risc0-groth16-verified",
+      srsMode: kp.srsMode,
       groth16Verified: true,
       groth16Proof: generated.proof,
       groth16PublicInputs: generated.publicInputs,
@@ -428,22 +531,24 @@ export function proveAllUnionsEpochGroth16(params: {
         : {}),
       journal: {
         version: "FTDP_RISC0_V1",
-        unionId: u.unionId,
+        unionId: profile.id,
         epochId: nextEpochId,
-        consentRoot: u.consentRoot,
-        schemaHash: u.schemaHash,
-        shareWeightsRoot,
-        totalRecords: u.signalCount,
-        contributorCount,
+        consentRoot: live.consentRoot,
+        schemaHash: live.schemaHash,
+        shareWeightsRoot: live.shareWeightsRoot,
+        consentRevocationRoot: live.consentRevocationRoot,
+        revokedExcludedCount: live.revokedExcludedCount,
+        totalRecords: live.totalSignals,
+        contributorCount: live.contributorCount,
         piiFields: 0,
       },
       verifiedAt: nowSec,
     };
 
-    ag.zkReceipts[u.unionId] = stored;
+    ag.zkReceipts[profile.id] = stored;
     provedCount += 1;
     results.push({
-      unionId: u.unionId,
+      unionId: profile.id,
       claimDigest: stored.claimDigest,
       proofMode: stored.proofMode,
       proofByteLength: generated.proofByteLength,
@@ -459,7 +564,7 @@ export function proveAllUnionsEpochGroth16(params: {
   return {
     provedCount,
     skippedCount,
-    totalUnions: bundle.unions.length,
+    totalUnions: profiles.length,
     totalTimeMs: Math.max(1, Date.now() - started),
     results,
   };
@@ -490,28 +595,7 @@ export class RailwayGroth16EpochWorker {
       const bundle = buildLightNodeWitnessBundle(this.store, nowSec);
       const revSummary = getConsentRevocationSummary(this.store);
       const epochReceiptPayload = buildPublicEpochReceiptPayload(bundle, revSummary);
-      const revocationRootPayload =
-        revSummary.revokedCount > 0
-          ? {
-              schema: "ftdp-consent-revocation-root.v1",
-              version: "1.0.0",
-              piiFields: 0,
-              networkDigest: bundle.networkDigest,
-              consentRevocationRoot: revSummary.consentRevocationRoot,
-              revokedCount: revSummary.revokedCount,
-              revocations: revSummary.revocations.map((r) => ({
-                id: r.id,
-                unionId: r.unionId,
-                userPubkeyHash: r.userPubkeyHash,
-                consentHash: r.consentHash,
-                timestampIso: r.timestampIso,
-                nonce: r.nonce,
-                source: r.source,
-                ingestedAt: r.ingestedAt,
-              })),
-              timestamp: nowSec,
-            }
-          : undefined;
+      const revocationRootPayload = buildPublicRevocationRootArtifact(this.store, bundle.networkDigest, nowSec);
       void publishSolanaEpochAnchor({
         store: this.store,
         networkDigest: bundle.networkDigest,

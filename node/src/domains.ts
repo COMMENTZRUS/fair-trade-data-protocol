@@ -77,7 +77,9 @@ export function isOriginAllowedForDeployment(
 
   try {
     const host = new URL(originHeader).hostname.toLowerCase();
-    if (host === "localhost" || host === "127.0.0.1") return true;
+    const allowLocalhost =
+      process.env.NODE_ENV !== "production" || process.env.FTDP_ALLOW_LOCALHOST_ORIGINS === "true";
+    if (allowLocalhost && (host === "localhost" || host === "127.0.0.1")) return true;
     return verifiedDomains.some((d) => matchesDomain(host, d.domain));
   } catch {
     return false;

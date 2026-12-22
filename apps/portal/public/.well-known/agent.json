@@ -19,6 +19,7 @@
     "piiFieldsOnUnionFeeds": 0,
     "receiptFormat": "FTDP_CONSENT_V1",
     "receiptVerifierEndpoint": "https://ftdp-node-production.up.railway.app/v1/receipts/{receiptId}",
+    "merkleConsentProofs": "https://ftdp-node-production.up.railway.app/api/v1/deployments/{deploymentId}/merkle/proof/{uidHash}",
     "arweaveDaEnabled": true,
     "solanaMemoEpochAnchoring": true,
     "permissionlessForceRevoke": true,

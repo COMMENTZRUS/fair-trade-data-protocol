@@ -6,6 +6,7 @@ import {
   SolanaShareUpdate,
 } from "@ftdp/sdk";
 import { FtdpStore } from "./store";
+import { isConsentRevoked } from "./agentic/forceRevoke";
 
 export interface UnionMeteringOutput {
   totalConsentedRecords: number;
@@ -37,6 +38,7 @@ export function meterUnionContributions(
     const flagsByUid = store.state.userFlags[depId] || {};
 
     for (const rec of recs) {
+      if (isConsentRevoked(store, { unionId: union.id, uidHash: rec.meta.uidHash })) continue;
       const activeFlags = BigInt(flagsByUid[rec.meta.uidHash.toLowerCase()] || rec.flags);
       if ((activeFlags & requiredFlags) !== requiredFlags) continue;
 

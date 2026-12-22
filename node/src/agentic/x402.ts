@@ -16,6 +16,7 @@ import {
 import { computeSchemaHash, FtdpConsentReceipt, issueConsentReceipt, sha256Prefixed } from "./receipts";
 import { emitSignedWebhookEvent } from "./webhooks";
 import { SafeFetchOptions } from "./ssrfGuard";
+import { isConsentRevoked } from "./forceRevoke";
 
 export const X402_NONCE_TTL_MS = 15 * 60 * 1000;
 
@@ -270,6 +271,7 @@ export function buildZeroPiiCohortPayload(
   const depIds = union ? union.deploymentIds : Object.keys(store.state.deployments);
   for (const depId of depIds) {
     for (const rec of store.state.anonRecords[depId] || []) {
+      if (isConsentRevoked(store, { unionId, uidHash: rec.meta.uidHash })) continue;
       const cat = typeof rec.anon.topic === "string" && rec.anon.topic.trim() ? rec.anon.topic.trim().toLowerCase() : "general";
       if (filterNorm && !cat.includes(filterNorm)) continue;
       totalSignals += 1;

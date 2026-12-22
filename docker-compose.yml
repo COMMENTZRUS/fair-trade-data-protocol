@@ -6,12 +6,21 @@ services:
     container_name: ftdp-defradb-rs
     restart: unless-stopped
     profiles: ["defradb"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    deploy:
+      resources:
+        limits:
+          memory: 2G
     ports:
-      - "9181:9181"
+      # API bound strictly to loopback — never expose unauthenticated DefraDB admin API on 0.0.0.0
+      - "127.0.0.1:9181:9181"
       - "9171:9171"
     environment:
       PORT: "9181"
-      DEFRA_KEYRING_SECRET: "${DEFRA_KEYRING_SECRET:-dev-keyring-secret-change-me}"
+      DEFRADB_API_ADDR: "0.0.0.0:9181"
+      DEFRADB_REQUIRE_ACP: "${DEFRADB_REQUIRE_ACP:-true}"
+      DEFRA_KEYRING_SECRET: "${DEFRA_KEYRING_SECRET:?DEFRA_KEYRING_SECRET must be set}"
       FTDP_DEFRADB_PEERS: "${FTDP_DEFRADB_PEERS:-}"
     volumes:
       - defra_data:/data/defradb
@@ -24,12 +33,20 @@ services:
     container_name: ftdp-defradb-replica
     restart: unless-stopped
     profiles: ["federated-replica"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    deploy:
+      resources:
+        limits:
+          memory: 2G
     ports:
-      - "9281:9181"
+      - "127.0.0.1:9281:9181"
       - "9271:9171"
     environment:
       PORT: "9181"
-      DEFRA_KEYRING_SECRET: "${DEFRA_KEYRING_SECRET:-replica-keyring-secret-change-me}"
+      DEFRADB_API_ADDR: "0.0.0.0:9181"
+      DEFRADB_REQUIRE_ACP: "${DEFRADB_REQUIRE_ACP:-true}"
+      DEFRA_KEYRING_SECRET: "${FTDP_REPLICA_DEFRA_KEYRING_SECRET:?FTDP_REPLICA_DEFRA_KEYRING_SECRET must be set}"
       FTDP_DEFRADB_PEERS: "${FTDP_DEFRADB_PEERS:-}"
     volumes:
       - defra_replica_data:/data/defradb
@@ -40,19 +57,28 @@ services:
       dockerfile: node/Dockerfile
     container_name: ftdp-node
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    deploy:
+      resources:
+        limits:
+          memory: 2G
     ports:
       - "4000:4000"
     environment:
       PORT: "4000"
       HOST: "0.0.0.0"
+      FTDP_STRICT_PROD_SECRETS: "true"
       FTDP_STORAGE_DRIVER: "${FTDP_STORAGE_DRIVER:-file}"
       DEFRADB_URL: "${DEFRADB_URL:-}"
       FTDP_DATA_DIR: "/data"
-      FTDP_SEED_DEMO: "${FTDP_SEED_DEMO:-true}"
-      FTDP_PII_MASTER_KEY: "${FTDP_PII_MASTER_KEY:-change-me-in-production}"
-      FTDP_API_KEY: "${FTDP_API_KEY:-}"
-      FTDP_JWT_SECRET: "${FTDP_JWT_SECRET:-change-me-in-production}"
-      FTDP_CORS_ORIGIN: "${FTDP_CORS_ORIGIN:-*}"
+      FTDP_SEED_DEMO: "${FTDP_SEED_DEMO:-false}"
+      FTDP_PII_MASTER_KEY: "${FTDP_PII_MASTER_KEY:?FTDP_PII_MASTER_KEY must be set}"
+      FTDP_API_KEY: "${FTDP_API_KEY:?FTDP_API_KEY must be set}"
+      FTDP_JWT_SECRET: "${FTDP_JWT_SECRET:?FTDP_JWT_SECRET must be set}"
+      FTDP_ZK_WORKER_SECRET: "${FTDP_ZK_WORKER_SECRET:-}"
+      FTDP_ZK_CEREMONY_KEY_PATH: "${FTDP_ZK_CEREMONY_KEY_PATH:-}"
+      FTDP_CORS_ORIGIN: "${FTDP_CORS_ORIGIN:-https://fairtradedata.org}"
       FTDP_RPC_URL: "${FTDP_RPC_URL:-}"
       FTDP_CLIENT_CONFIG_ADDRESS: "${FTDP_CLIENT_CONFIG_ADDRESS:-}"
       FTDP_ACCESS_PERMISSIONS_ADDRESS: "${FTDP_ACCESS_PERMISSIONS_ADDRESS:-}"
@@ -63,7 +89,7 @@ services:
     volumes:
       - ftdp_data:/data
 
-  # Federated independent publisher/steward verify node (reads zero-PII Data Union state from defradb-replica)
+  # Federated independent publisher/steward verify node (strictly read-only; reads zero-PII Data Union state from defradb-replica)
   ftdp-replica-node:
     build:
       context: .
@@ -71,6 +97,12 @@ services:
     container_name: ftdp-replica-node
     restart: unless-stopped
     profiles: ["federated-replica"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    deploy:
+      resources:
+        limits:
+          memory: 1G
     depends_on:
       - defradb-replica
     ports:
@@ -78,14 +110,16 @@ services:
     environment:
       PORT: "4000"
       HOST: "0.0.0.0"
+      FTDP_STRICT_PROD_SECRETS: "true"
       FTDP_FEDERATED_MODE: "replica"
       FTDP_STORAGE_DRIVER: "defradb"
       DEFRADB_URL: "http://defradb-replica:9181"
       FTDP_DATA_DIR: "/data"
       FTDP_SEED_DEMO: "false"
-      FTDP_PII_MASTER_KEY: "${FTDP_PII_MASTER_KEY:-replica-change-me}"
-      FTDP_JWT_SECRET: "${FTDP_JWT_SECRET:-replica-jwt-change-me}"
-      FTDP_CORS_ORIGIN: "${FTDP_CORS_ORIGIN:-*}"
+      FTDP_PII_MASTER_KEY: "${FTDP_REPLICA_PII_MASTER_KEY:?FTDP_REPLICA_PII_MASTER_KEY must be set}"
+      FTDP_API_KEY: "${FTDP_REPLICA_API_KEY:?FTDP_REPLICA_API_KEY must be set}"
+      FTDP_JWT_SECRET: "${FTDP_REPLICA_JWT_SECRET:?FTDP_REPLICA_JWT_SECRET must be set}"
+      FTDP_CORS_ORIGIN: "${FTDP_CORS_ORIGIN:-https://fairtradedata.org}"
       FTDP_SOLANA_REVOKE_INBOX_ADDRESS: "${FTDP_SOLANA_REVOKE_INBOX_ADDRESS:-}"
     volumes:
       - ftdp_replica_data:/data
@@ -96,6 +130,7 @@ services:
       dockerfile: Dockerfile
     container_name: ftdp-portal
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     depends_on:
       ftdp-node:
         condition: service_healthy

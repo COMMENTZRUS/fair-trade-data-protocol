@@ -1,14 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { BrowserDownloadButtons } from "./BrowserDownloadButtons";
 import { DEFAULT_NODE_URL, GITHUB_URL, LIVE_ZK_VALIDIUM_PROOFS } from "../lib/constants";
-
-function isSafeArweaveUrl(url: unknown): url is string {
-  return typeof url === "string" && /^https:\/\/arweave\.net\/[A-Za-z0-9_-]+/.test(url);
-}
-
-function isSafeSolscanUrl(url: unknown): url is string {
-  return typeof url === "string" && /^https:\/\/solscan\.io\//.test(url);
-}
+import { fetchWithTimeout, isSafeArweaveUrl, isSafeSolscanUrl } from "../lib/safeUrls";
 
 interface LivingHistoryEntry {
   host: string;
@@ -159,7 +152,7 @@ export function LivingHistoryPage({
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch(`${apiBase}/v1/zk/receipts`);
+        const res = await fetchWithTimeout(`${apiBase}/v1/zk/receipts`);
         if (!res.ok) return;
         const json = (await res.json()) as {
           arweaveUrl?: unknown;
@@ -519,7 +512,7 @@ export function LivingHistoryPage({
                     Pick Data Unions to Support &amp; Verify the Network
                   </div>
                   <div style={{ fontSize: "0.84rem", color: "#b6d4e4", lineHeight: 1.5 }}>
-                    Check which zero-PII Data Unions you want to support in Settings (or uncheck all to stay 100% local-only). Your browser checks the privacy math itself — zero trusting our servers — cross-checks public Solana &amp; permanent Arweave receipts, lets you point at any independent community node, and gives you a 1-click Solana Force-Revoke Escape Hatch.
+                    Check which zero-PII Data Unions receive anonymous topic counts (or uncheck all to stop sharing trends; toggle the ZK Light Node switch off too for zero background proof checks). Your browser checks the privacy math itself, cross-checks public Solana &amp; Arweave receipts, lets you point verification at an independent community node, and includes an Escape Hatch that immediately pauses sharing and prepares an unsigned Solana SPL Memo opt-out payload for your wallet to sign and broadcast.
                   </div>
                 </div>
               </div>
@@ -768,7 +761,7 @@ export function LivingHistoryPage({
               {
                 tab: "Tab 3 · ⚙️ Settings",
                 title: "Data Union Checkboxes, Proof Links & Escape Hatch",
-                desc: "Ignore extra domains, check live Solana & Arweave proof links, connect to any custom community node URL, hit the 1-click Solana Force-Revoke Escape Hatch, or choose which zero-PII Data Unions to support.",
+                desc: "Ignore extra domains, check live Solana & Arweave proof links, point verification at a custom community node URL, pause sharing & prepare an unsigned Solana Memo opt-out payload, or pick which zero-PII Data Unions to support.",
                 img: "/images/living-history-v3-settings.png",
                 alt: "Living History App Settings Tab showing Data Unions to Join checkbox list, Privacy Shield blocked sites, and Light Node status",
               },

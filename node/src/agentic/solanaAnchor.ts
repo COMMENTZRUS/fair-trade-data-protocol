@@ -62,11 +62,29 @@ for (let i = 0; i < BASE58_ALPHABET.length; i++) {
   BASE58_MAP.set(BASE58_ALPHABET[i], i);
 }
 
-const cachedPrivyWalletAddresses = new Map<string, string>();
+const cachedPrivyWalletAddresses = new Map<string, { address: string; expiresAtMs: number }>();
+const pendingArweaveUploads = new Map<
+  string,
+  { arweaveTxId?: string; arweaveUrl?: string; revocationArweaveTxId?: string; revocationArweaveUrl?: string }
+>();
+let inFlightAnchorPromise: Promise<
+  { ok: true; skipped?: boolean; anchor: SolanaEpochAnchorRecord } | { ok: false; status: number; error: string }
+> | null = null;
+let anchorDailyCounter = { dayKey: "", count: 0 };
+let lastAnchorBroadcastMs = 0;
+
+const HEX32_RE = /^0x[0-9a-f]{64}$/i;
+const ARWEAVE_TX_ID_RE = /^[A-Za-z0-9_-]{43}$/;
+const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 
 export function resolveSolanaCaip2(cluster: string): string {
   const key = cluster.trim().toLowerCase();
-  return SOLANA_CAIP2_BY_CLUSTER[key] || SOLANA_CAIP2_BY_CLUSTER["mainnet-beta"];
+  const normalized = key === "mainnet" ? "mainnet-beta" : key;
+  const match = SOLANA_CAIP2_BY_CLUSTER[normalized];
+  if (!match) {
+    throw new Error(`Unsupported Solana cluster "${cluster}" (expected mainnet-beta, devnet, or testnet)`);
+  }
+  return match;
 }
 
 export function isPrivyAnchorConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -183,17 +201,24 @@ export function formatSolanaEpochMemo(params: {
   networkDigest: string;
   pinnedImageId: string;
   groth16VkDigest: string;
+  consentRevocationRoot?: string;
   unionCount: number;
   arweaveTxId?: string;
 }): string {
-  const netShort = params.networkDigest.toLowerCase();
-  const imgShort = params.pinnedImageId.toLowerCase().slice(0, 18); // 0x + 16 hex
-  const vkShort = params.groth16VkDigest.toLowerCase().slice(0, 18);
-  const arPart =
-    params.arweaveTxId && /^[A-Za-z0-9_-]{32,64}$/.test(params.arweaveTxId.trim())
-      ? `|ar=${params.arweaveTxId.trim()}`
-      : "";
-  const memo = `${SOLANA_EPOCH_MEMO_PREFIX}${netShort}|img=${imgShort}|vk=${vkShort}|u=${params.unionCount}|pii=0${arPart}`;
+  const netDigest = params.networkDigest.trim().toLowerCase();
+  const imgDigest = params.pinnedImageId.trim().toLowerCase();
+  const vkDigest = params.groth16VkDigest.trim().toLowerCase();
+  if (!HEX32_RE.test(netDigest)) throw new Error("Invalid networkDigest for Solana Memo");
+  if (!HEX32_RE.test(imgDigest)) throw new Error("Invalid pinnedImageId for Solana Memo");
+  if (!HEX32_RE.test(vkDigest)) throw new Error("Invalid groth16VkDigest for Solana Memo");
+  if (!Number.isInteger(params.unionCount) || params.unionCount < 0) {
+    throw new Error("Invalid unionCount for Solana Memo");
+  }
+  const revDigest = params.consentRevocationRoot?.trim().toLowerCase();
+  const revPart = revDigest && HEX32_RE.test(revDigest) ? `|rev=${revDigest}` : "";
+  const arCandidate = params.arweaveTxId?.trim();
+  const arPart = arCandidate && ARWEAVE_TX_ID_RE.test(arCandidate) ? `|ar=${arCandidate}` : "";
+  const memo = `${SOLANA_EPOCH_MEMO_PREFIX}${netDigest}|img=${imgDigest}|vk=${vkDigest}${revPart}|u=${params.unionCount}|pii=0${arPart}`;
   if (Buffer.byteLength(memo, "utf8") > SOLANA_MEMO_MAX_BYTES) {
     throw new Error(`Solana epoch Memo exceeds ${SOLANA_MEMO_MAX_BYTES} bytes`);
   }
@@ -298,15 +323,15 @@ export function parseAnchorKeypair(rawSecret: string): { privateKey: crypto.KeyO
       throw new Error("FTDP_SOLANA_ANCHOR_SECRET_KEY JSON array must be 32 or 64 bytes");
     }
     rawBytes = Buffer.from(arr);
-  } else if (/^(?:0x)?[0-9a-fA-F]{64,128}$/.test(trimmed)) {
+  } else if (/^(?:0x)?(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{128})$/.test(trimmed)) {
     rawBytes = Buffer.from(trimmed.replace(/^0x/i, ""), "hex");
   } else {
     rawBytes = base58Decode(trimmed);
   }
-  const seed32 = rawBytes.subarray(0, 32);
-  if (seed32.length !== 32) {
-    throw new Error("Solana Ed25519 seed must be 32 bytes");
+  if (rawBytes.length !== 32 && rawBytes.length !== 64) {
+    throw new Error(`Solana Ed25519 keypair must be exactly 32 or 64 bytes (got ${rawBytes.length})`);
   }
+  const seed32 = rawBytes.subarray(0, 32);
   // PKCS#8 DER prefix for raw 32-byte Ed25519 private key: 302e020100300506032b657004220420
   const pkcs8Prefix = Buffer.from("302e020100300506032b657004220420", "hex");
   const privateKey = crypto.createPrivateKey({
@@ -316,6 +341,9 @@ export function parseAnchorKeypair(rawSecret: string): { privateKey: crypto.KeyO
   });
   const spki = crypto.createPublicKey(privateKey).export({ format: "der", type: "spki" }) as Buffer;
   const pubkeyBytes = spki.subarray(spki.length - 32);
+  if (rawBytes.length === 64 && !rawBytes.subarray(32, 64).equals(pubkeyBytes)) {
+    throw new Error("Solana 64-byte Ed25519 keypair public key half does not match seed");
+  }
   return { privateKey, pubkeyBytes };
 }
 
@@ -359,16 +387,22 @@ async function resolvePrivyAnchorWalletAddress(params: {
   doFetch: typeof fetch;
 }): Promise<string> {
   const explicitAddr = (process.env.FTDP_PRIVY_ANCHOR_WALLET_ADDRESS || "").trim();
-  if (explicitAddr) return explicitAddr;
+  if (explicitAddr) {
+    if (base58Decode(explicitAddr).length !== 32) {
+      throw new Error("FTDP_PRIVY_ANCHOR_WALLET_ADDRESS is not a valid 32-byte Base58 Solana pubkey");
+    }
+    return explicitAddr;
+  }
 
   const cached = cachedPrivyWalletAddresses.get(params.walletId);
-  if (cached) return cached;
+  if (cached && cached.expiresAtMs > Date.now()) return cached.address;
 
   const res = await params.doFetch(
     `${PRIVY_API_BASE_URL}/wallets/${encodeURIComponent(params.walletId)}`,
     {
       method: "GET",
       headers: buildPrivyHeaders(params.appId, params.appSecret),
+      signal: AbortSignal.timeout(12_000),
     }
   );
   const json = (await res.json().catch(() => null)) as { address?: string; error?: string; message?: string } | null;
@@ -381,17 +415,25 @@ async function resolvePrivyAnchorWalletAddress(params: {
   if (base58Decode(addr).length !== 32) {
     throw new Error(`Privy wallet ${params.walletId} address is not a valid 32-byte Solana pubkey`);
   }
-  cachedPrivyWalletAddresses.set(params.walletId, addr);
+  cachedPrivyWalletAddresses.set(params.walletId, { address: addr, expiresAtMs: Date.now() + 10 * 60_000 });
   return addr;
 }
 
 /**
+ * Clears in-memory Solana anchor mutex/budget/cache state (used by unit tests).
+ */
+export function resetSolanaAnchorGuardsForTests(): void {
+  pendingArweaveUploads.clear();
+  cachedPrivyWalletAddresses.clear();
+  inFlightAnchorPromise = null;
+  anchorDailyCounter = { dayKey: "", count: 0 };
+  lastAnchorBroadcastMs = 0;
+}
+
+/**
  * Anchors the current proven Data Union `networkDigest` on Solana via SPL Memo.
- *
- * Supports two signer modes (Privy Server Wallet preferred — zero raw private key on Railway):
- *   1. Privy Server Wallet: `PRIVY_APP_ID` + `PRIVY_APP_SECRET` + `FTDP_PRIVY_ANCHOR_WALLET_ID`
- *      (optional: `FTDP_PRIVY_ANCHOR_WALLET_ADDRESS`, `FTDP_PRIVY_SPONSOR_GAS=true`)
- *   2. Self-hosted fallback: `FTDP_SOLANA_ANCHOR_SECRET_KEY` (Base58 / JSON array / hex)
+ * Includes single-flight coalescing, cooldown/daily budget, preflight `getBalance`,
+ * `privy-idempotency-key`, pending Arweave upload caching, and confirmation polling.
  */
 export async function publishSolanaEpochAnchor(params: {
   store: FtdpStore;
@@ -405,298 +447,443 @@ export async function publishSolanaEpochAnchor(params: {
   consentRevocationRoot?: string;
   revokedCount?: number;
   upgradeMissingArweave?: boolean;
+  force?: boolean;
   fetchImpl?: typeof fetch;
 }): Promise<
-  | { ok: true; skipped?: boolean; anchor: SolanaEpochAnchorRecord }
+  | { ok: true; skipped?: boolean; reason?: string; anchor: SolanaEpochAnchorRecord }
   | { ok: false; status: number; error: string }
 > {
-  const mode = resolveSolanaAnchorMode(process.env);
-  if (mode === "unconfigured") {
-    return {
-      ok: false,
-      status: 400,
-      error:
-        "Configure Privy Server Wallet (PRIVY_APP_ID + PRIVY_APP_SECRET + FTDP_PRIVY_ANCHOR_WALLET_ID) or FTDP_SOLANA_ANCHOR_SECRET_KEY",
-    };
+  if (inFlightAnchorPromise) {
+    return inFlightAnchorPromise;
   }
 
-  const ag = ensureAgenticState(params.store);
-  const existingAnchor = ag.solanaEpochAnchor;
-  const sameDigest =
-    Boolean(existingAnchor) &&
-    existingAnchor!.networkDigest.toLowerCase() === params.networkDigest.toLowerCase();
-  const shouldUpgradeArweave =
-    Boolean(params.upgradeMissingArweave) && isArweaveDaEnabled(process.env) && !existingAnchor?.arweaveTxId;
-
-  if (sameDigest && !shouldUpgradeArweave) {
-    return { ok: true, skipped: true, anchor: existingAnchor! };
-  }
-
-  const rpcUrl = (process.env.FTDP_SOLANA_RPC_URL || DEFAULT_SOLANA_MAINNET_RPC).trim();
-  const cluster = (process.env.FTDP_SOLANA_CLUSTER || "mainnet-beta").trim();
-  const doFetch = params.fetchImpl || fetch;
-
-  // Step 1: Optionally upload public zero-PII epoch receipt (& revocation root) to permanent Arweave DA via ArDrive Turbo
-  let arweaveTxId: string | undefined;
-  let arweaveUrl: string | undefined;
-  let revocationArweaveTxId: string | undefined;
-  let revocationArweaveUrl: string | undefined;
-
-  if (isArweaveDaEnabled(process.env)) {
-    try {
-      let arSigner: ArweaveAns104Signer | null = null;
-      const explicitArKey = (process.env.FTDP_ARWEAVE_SOLANA_KEYPAIR || "").trim();
-      if (explicitArKey) {
-        const kp = parseAnchorKeypair(explicitArKey);
-        arSigner = { mode: "local-keypair", ownerPubkeyBytes: kp.pubkeyBytes, privateKey: kp.privateKey };
-      } else if (isPrivyAnchorConfigured(process.env)) {
-        const appId = (process.env.PRIVY_APP_ID || "").trim();
-        const appSecret = (process.env.PRIVY_APP_SECRET || "").trim();
-        const walletId = (process.env.FTDP_PRIVY_ANCHOR_WALLET_ID || "").trim();
-        const addr = await resolvePrivyAnchorWalletAddress({ appId, appSecret, walletId, doFetch });
-        arSigner = {
-          mode: "privy-server-wallet",
-          ownerPubkeyBytes: base58Decode(addr),
-          signMessage: async (messageBytes: Buffer) => {
-            const signRes = await doFetch(
-              `${PRIVY_API_BASE_URL}/wallets/${encodeURIComponent(walletId)}/rpc`,
-              {
-                method: "POST",
-                headers: buildPrivyHeaders(appId, appSecret),
-                body: JSON.stringify({
-                  method: "signMessage",
-                  params: {
-                    message: messageBytes.toString("base64"),
-                    encoding: "base64",
-                  },
-                }),
-              }
-            );
-            const signJson = (await signRes.json().catch(() => null)) as {
-              data?: { signature?: string };
-              error?: string;
-              message?: string;
-            } | null;
-            if (!signRes.ok || !signJson?.data?.signature) {
-              throw new Error(
-                `Privy signMessage failed (${signRes.status}): ${signJson?.error || signJson?.message || "missing signature"}`
-              );
-            }
-            return Buffer.from(signJson.data.signature, "base64");
-          },
-        };
-      } else if ((process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY || "").trim()) {
-        const kp = parseAnchorKeypair((process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY || "").trim());
-        arSigner = { mode: "local-keypair", ownerPubkeyBytes: kp.pubkeyBytes, privateKey: kp.privateKey };
-      }
-
-      if (arSigner) {
-        const epochPayload: Record<string, unknown> = params.epochReceiptPayload || {
-          schema: "ftdp-union-epoch-receipt.v1",
-          networkDigest: params.networkDigest,
-          pinnedImageId: params.pinnedImageId,
-          groth16VkDigest: params.groth16VkDigest,
-          unionCount: params.unionCount,
-          consentRevocationRoot: params.consentRevocationRoot,
-          revokedCount: params.revokedCount ?? 0,
-          piiFields: 0,
-          timestamp: params.nowSec,
-        };
-        const uploadedEpoch = await uploadPublicArtifactToArweave({
-          schema: "ftdp-union-epoch-receipt.v1",
-          payload: epochPayload,
-          networkDigest: params.networkDigest,
-          signer: arSigner,
-          nowSec: params.nowSec,
-          fetchImpl: doFetch,
-        });
-        if (uploadedEpoch) {
-          arweaveTxId = uploadedEpoch.txId;
-          arweaveUrl = uploadedEpoch.arweaveUrl;
-        }
-
-        if (params.revocationRootPayload && (params.revokedCount || 0) > 0) {
-          const uploadedRev = await uploadPublicArtifactToArweave({
-            schema: "ftdp-consent-revocation-root.v1",
-            payload: params.revocationRootPayload,
-            networkDigest: params.networkDigest,
-            signer: arSigner,
-            nowSec: params.nowSec,
-            fetchImpl: doFetch,
-          });
-          if (uploadedRev) {
-            revocationArweaveTxId = uploadedRev.txId;
-            revocationArweaveUrl = uploadedRev.arweaveUrl;
-          }
-        }
-      }
-    } catch (err) {
-      console.warn(
-        JSON.stringify({
-          level: "warn",
-          msg: "Arweave DA pre-upload skipped (continuing with Solana anchor)",
-          error: err instanceof Error ? err.message : String(err),
-        })
-      );
-    }
-  }
-
-  // Never spend SOL re-anchoring an unchanged digest if Arweave upgrade didn't yield a txId
-  if (sameDigest && shouldUpgradeArweave && !arweaveTxId) {
-    return { ok: true, skipped: true, anchor: existingAnchor! };
-  }
-
-  const memo = formatSolanaEpochMemo({
-    networkDigest: params.networkDigest,
-    pinnedImageId: params.pinnedImageId,
-    groth16VkDigest: params.groth16VkDigest,
-    unionCount: params.unionCount,
-    arweaveTxId,
-  });
-
-  try {
-    const bhRes = await doFetch(rpcUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "getLatestBlockhash",
-        params: [{ commitment: "finalized" }],
-      }),
-    });
-    const bhJson = (await bhRes.json()) as {
-      result?: { context?: { slot?: number }; value?: { blockhash?: string } };
-      error?: { message?: string };
-    };
-    const recentBlockhash = bhJson?.result?.value?.blockhash;
-    if (!recentBlockhash) {
+  const run = async (): Promise<
+    | { ok: true; skipped?: boolean; reason?: string; anchor: SolanaEpochAnchorRecord }
+    | { ok: false; status: number; error: string }
+  > => {
+    const mode = resolveSolanaAnchorMode(process.env);
+    if (mode === "unconfigured") {
       return {
         ok: false,
-        status: 502,
-        error: `Solana getLatestBlockhash failed: ${bhJson?.error?.message || bhRes.status}`,
+        status: 400,
+        error:
+          "Configure Privy Server Wallet (PRIVY_APP_ID + PRIVY_APP_SECRET + FTDP_PRIVY_ANCHOR_WALLET_ID) or FTDP_SOLANA_ANCHOR_SECRET_KEY",
       };
     }
 
-    let txSignature = "";
-    let signerAddress = "";
+    let cluster = (process.env.FTDP_SOLANA_CLUSTER || "mainnet-beta").trim().toLowerCase();
+    if (cluster === "mainnet") cluster = "mainnet-beta";
+    let caip2: string;
+    try {
+      caip2 = resolveSolanaCaip2(cluster);
+    } catch (err) {
+      return { ok: false, status: 400, error: err instanceof Error ? err.message : "Invalid cluster" };
+    }
 
-    if (mode === "privy-server-wallet") {
-      const appId = (process.env.PRIVY_APP_ID || "").trim();
-      const appSecret = (process.env.PRIVY_APP_SECRET || "").trim();
-      const walletId = (process.env.FTDP_PRIVY_ANCHOR_WALLET_ID || "").trim();
-      const sponsorGas = (process.env.FTDP_PRIVY_SPONSOR_GAS || "").trim().toLowerCase() === "true";
+    const ag = ensureAgenticState(params.store);
+    const existingAnchor = ag.solanaEpochAnchor;
+    const sameDigest =
+      Boolean(existingAnchor) &&
+      existingAnchor!.networkDigest.toLowerCase() === params.networkDigest.toLowerCase();
+    const sameRevRoot =
+      !params.consentRevocationRoot ||
+      (existingAnchor?.consentRevocationRoot || "").toLowerCase() ===
+        params.consentRevocationRoot.toLowerCase();
+    const shouldUpgradeArweave =
+      Boolean(params.upgradeMissingArweave) &&
+      isArweaveDaEnabled(process.env) &&
+      !existingAnchor?.arweaveTxId;
 
-      signerAddress = await resolvePrivyAnchorWalletAddress({
-        appId,
-        appSecret,
-        walletId,
-        doFetch,
-      });
+    if (sameDigest && sameRevRoot && !shouldUpgradeArweave && !params.force) {
+      return { ok: true, skipped: true, anchor: existingAnchor! };
+    }
 
-      const unsigned = buildUnsignedSolanaMemoTx({
-        payerPubkeyBase58: signerAddress,
-        recentBlockhash,
-        memo,
-      });
+    // Cooldown & daily budget guard (protects Privy wallet SOL from signal spam)
+    const minIntervalMs = Number(process.env.FTDP_SOLANA_ANCHOR_MIN_INTERVAL_MS || "60000");
+    const dailyCap = Number(process.env.FTDP_SOLANA_ANCHOR_DAILY_CAP || "200");
+    const nowMs = Date.now();
+    const dayKey = new Date(params.nowSec * 1000).toISOString().slice(0, 10);
+    if (anchorDailyCounter.dayKey !== dayKey) {
+      anchorDailyCounter = { dayKey, count: 0 };
+    }
+    if (!params.force && existingAnchor && minIntervalMs > 0 && nowMs - lastAnchorBroadcastMs < minIntervalMs) {
+      return { ok: true, skipped: true, reason: "cooldown_active", anchor: existingAnchor };
+    }
+    if (!params.force && dailyCap > 0 && anchorDailyCounter.count >= dailyCap && existingAnchor) {
+      return { ok: true, skipped: true, reason: "daily_budget_reached", anchor: existingAnchor };
+    }
 
-      const rpcBody: Record<string, unknown> = {
-        method: "signAndSendTransaction",
-        caip2: resolveSolanaCaip2(cluster),
-        params: {
-          transaction: unsigned.serializedBase64,
-          encoding: "base64",
-        },
-      };
-      if (sponsorGas) {
-        rpcBody.sponsor = true;
-      }
+    const rpcUrl = (process.env.FTDP_SOLANA_RPC_URL || DEFAULT_SOLANA_MAINNET_RPC).trim();
+    const doFetch = params.fetchImpl || fetch;
 
-      const privyRes = await doFetch(
-        `${PRIVY_API_BASE_URL}/wallets/${encodeURIComponent(walletId)}/rpc`,
-        {
-          method: "POST",
-          headers: buildPrivyHeaders(appId, appSecret),
-          body: JSON.stringify(rpcBody),
+    // Cache pending Arweave uploads by (networkDigest + consentRevocationRoot) so retries don't duplicate
+    const cacheKey = `${params.networkDigest.toLowerCase()}:${(params.consentRevocationRoot || "").toLowerCase()}`;
+    const cachedAr = pendingArweaveUploads.get(cacheKey);
+    let arweaveTxId = cachedAr?.arweaveTxId;
+    let arweaveUrl = cachedAr?.arweaveUrl;
+    let revocationArweaveTxId = cachedAr?.revocationArweaveTxId;
+    let revocationArweaveUrl = cachedAr?.revocationArweaveUrl;
+
+    if (isArweaveDaEnabled(process.env) && (!arweaveTxId || ((params.revokedCount || 0) > 0 && !revocationArweaveTxId))) {
+      try {
+        let arSigner: ArweaveAns104Signer | null = null;
+        const explicitArKey = (process.env.FTDP_ARWEAVE_SOLANA_KEYPAIR || "").trim();
+        if (explicitArKey) {
+          const kp = parseAnchorKeypair(explicitArKey);
+          arSigner = { mode: "local-keypair", ownerPubkeyBytes: kp.pubkeyBytes, privateKey: kp.privateKey };
+        } else if (isPrivyAnchorConfigured(process.env)) {
+          const appId = (process.env.PRIVY_APP_ID || "").trim();
+          const appSecret = (process.env.PRIVY_APP_SECRET || "").trim();
+          const walletId = (process.env.FTDP_PRIVY_ANCHOR_WALLET_ID || "").trim();
+          const addr = await resolvePrivyAnchorWalletAddress({ appId, appSecret, walletId, doFetch });
+          const ownerPubkeyBytes = base58Decode(addr);
+          const ownerPubKeyObj = crypto.createPublicKey({
+            key: Buffer.concat([ED25519_SPKI_PREFIX, ownerPubkeyBytes]),
+            format: "der",
+            type: "spki",
+          });
+          arSigner = {
+            mode: "privy-server-wallet",
+            ownerPubkeyBytes,
+            signMessage: async (messageBytes: Buffer) => {
+              const signRes = await doFetch(
+                `${PRIVY_API_BASE_URL}/wallets/${encodeURIComponent(walletId)}/rpc`,
+                {
+                  method: "POST",
+                  headers: buildPrivyHeaders(appId, appSecret),
+                  signal: AbortSignal.timeout(12_000),
+                  body: JSON.stringify({
+                    method: "signMessage",
+                    params: {
+                      message: messageBytes.toString("base64"),
+                      encoding: "base64",
+                    },
+                  }),
+                }
+              );
+              const signJson = (await signRes.json().catch(() => null)) as {
+                data?: { signature?: string };
+                error?: string;
+                message?: string;
+              } | null;
+              if (!signRes.ok || !signJson?.data?.signature) {
+                throw new Error(
+                  `Privy signMessage failed (${signRes.status}): ${signJson?.error || signJson?.message || "missing signature"}`
+                );
+              }
+              const sigBuf = Buffer.from(signJson.data.signature, "base64");
+              if (sigBuf.length !== 64 || !crypto.verify(null, messageBytes, ownerPubKeyObj, sigBuf)) {
+                throw new Error("Privy signMessage returned invalid Ed25519 signature");
+              }
+              return sigBuf;
+            },
+          };
+        } else if ((process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY || "").trim()) {
+          const kp = parseAnchorKeypair((process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY || "").trim());
+          arSigner = { mode: "local-keypair", ownerPubkeyBytes: kp.pubkeyBytes, privateKey: kp.privateKey };
         }
-      );
-      const privyJson = (await privyRes.json().catch(() => null)) as {
-        data?: { hash?: string; signature?: string; transaction_id?: string };
-        error?: string;
-        message?: string;
-      } | null;
 
-      txSignature = privyJson?.data?.hash || privyJson?.data?.signature || "";
-      if (!privyRes.ok || !txSignature) {
-        return {
-          ok: false,
-          status: 502,
-          error: `Privy signAndSendTransaction failed (${privyRes.status}): ${privyJson?.error || privyJson?.message || "no tx hash"}`,
-        };
-      }
-    } else {
-      const secretKeyRaw = (process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY || "").trim();
-      const signed = buildSignedSolanaMemoTx({
-        secretKeyRaw,
-        recentBlockhash,
-        memo,
-      });
-      signerAddress = signed.signerPubkeyBase58;
+        if (arSigner) {
+          if (!arweaveTxId) {
+            const epochPayload: Record<string, unknown> = params.epochReceiptPayload || {
+              schema: "ftdp-union-epoch-receipt.v1",
+              networkDigest: params.networkDigest,
+              pinnedImageId: params.pinnedImageId,
+              groth16VkDigest: params.groth16VkDigest,
+              unionCount: params.unionCount,
+              consentRevocationRoot: params.consentRevocationRoot,
+              revokedCount: params.revokedCount ?? 0,
+              piiFields: 0,
+              timestamp: params.nowSec,
+            };
+            const uploadedEpoch = await uploadPublicArtifactToArweave({
+              schema: "ftdp-union-epoch-receipt.v1",
+              payload: epochPayload,
+              networkDigest: params.networkDigest,
+              signer: arSigner,
+              nowSec: params.nowSec,
+              fetchImpl: doFetch,
+            });
+            if (uploadedEpoch) {
+              arweaveTxId = uploadedEpoch.txId;
+              arweaveUrl = uploadedEpoch.arweaveUrl;
+            }
+          }
 
-      const sendRes = await doFetch(rpcUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 2,
-          method: "sendTransaction",
-          params: [signed.serializedBase64, { encoding: "base64", preflightCommitment: "confirmed" }],
-        }),
-      });
-      const sendJson = (await sendRes.json()) as {
-        result?: string;
-        error?: { message?: string };
-      };
-      txSignature = sendJson?.result || "";
-      if (!txSignature) {
-        return {
-          ok: false,
-          status: 502,
-          error: `Solana sendTransaction failed: ${sendJson?.error?.message || sendRes.status}`,
-        };
+          if (params.revocationRootPayload && (params.revokedCount || 0) > 0 && !revocationArweaveTxId) {
+            const uploadedRev = await uploadPublicArtifactToArweave({
+              schema: "ftdp-consent-revocation-root.v1",
+              payload: params.revocationRootPayload,
+              networkDigest: params.networkDigest,
+              signer: arSigner,
+              nowSec: params.nowSec,
+              fetchImpl: doFetch,
+            });
+            if (uploadedRev) {
+              revocationArweaveTxId = uploadedRev.txId;
+              revocationArweaveUrl = uploadedRev.arweaveUrl;
+            }
+          }
+
+          if (arweaveTxId || revocationArweaveTxId) {
+            if (pendingArweaveUploads.size > 32) {
+              const firstKey = pendingArweaveUploads.keys().next().value;
+              if (firstKey) pendingArweaveUploads.delete(firstKey);
+            }
+            pendingArweaveUploads.set(cacheKey, {
+              arweaveTxId,
+              arweaveUrl,
+              revocationArweaveTxId,
+              revocationArweaveUrl,
+            });
+          }
+        }
+      } catch (err) {
+        console.warn(
+          JSON.stringify({
+            level: "warn",
+            msg: "Arweave DA pre-upload skipped (continuing with Solana anchor)",
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
       }
     }
 
-    const explorerSuffix = cluster === "mainnet-beta" ? "" : `?cluster=${encodeURIComponent(cluster)}`;
-    const anchor: SolanaEpochAnchorRecord = {
-      txSignature,
-      cluster,
-      signerMode: mode,
-      signerAddress,
-      memoProgramId: SOLANA_MEMO_PROGRAM_ID,
-      memo,
+    if (sameDigest && sameRevRoot && shouldUpgradeArweave && !arweaveTxId && !params.force) {
+      return { ok: true, skipped: true, anchor: existingAnchor! };
+    }
+
+    const memo = formatSolanaEpochMemo({
       networkDigest: params.networkDigest,
       pinnedImageId: params.pinnedImageId,
       groth16VkDigest: params.groth16VkDigest,
+      consentRevocationRoot: params.consentRevocationRoot,
       unionCount: params.unionCount,
-      piiFields: 0,
-      ...(arweaveTxId ? { arweaveTxId, arweaveUrl } : {}),
-      ...(revocationArweaveTxId ? { revocationArweaveTxId, revocationArweaveUrl } : {}),
-      ...(params.consentRevocationRoot ? { consentRevocationRoot: params.consentRevocationRoot } : {}),
-      ...(params.revokedCount !== undefined ? { revokedCount: params.revokedCount } : {}),
-      slot: bhJson?.result?.context?.slot,
-      anchoredAt: params.nowSec,
-      explorerUrl: `https://solscan.io/tx/${txSignature}${explorerSuffix}`,
-    };
+      arweaveTxId,
+    });
 
-    ag.solanaEpochAnchor = anchor;
-    params.store.persist();
-    return { ok: true, anchor };
-  } catch (err) {
-    return {
-      ok: false,
-      status: 502,
-      error: err instanceof Error ? err.message : "Solana epoch anchor failed",
-    };
+    try {
+      // Resolve signer pubkey upfront for preflight balance guard
+      let signerAddress = "";
+      let localKeypairRaw = "";
+      if (mode === "privy-server-wallet") {
+        const appId = (process.env.PRIVY_APP_ID || "").trim();
+        const appSecret = (process.env.PRIVY_APP_SECRET || "").trim();
+        const walletId = (process.env.FTDP_PRIVY_ANCHOR_WALLET_ID || "").trim();
+        signerAddress = await resolvePrivyAnchorWalletAddress({ appId, appSecret, walletId, doFetch });
+      } else {
+        localKeypairRaw = (process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY || "").trim();
+        signerAddress = base58Encode(parseAnchorKeypair(localKeypairRaw).pubkeyBytes);
+      }
+
+      // Preflight balance check (best-effort if RPC supports getBalance)
+      const sponsorGas = (process.env.FTDP_PRIVY_SPONSOR_GAS || "").trim().toLowerCase() === "true";
+      if (!sponsorGas) {
+        try {
+          const balRes = await doFetch(rpcUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: AbortSignal.timeout(8_000),
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 0,
+              method: "getBalance",
+              params: [signerAddress, { commitment: "finalized" }],
+            }),
+          });
+          if (balRes.ok) {
+            const balJson = (await balRes.json().catch(() => null)) as {
+              result?: { value?: number };
+            } | null;
+            const lamports = balJson?.result?.value;
+            if (typeof lamports === "number" && lamports < 50_000 && existingAnchor) {
+              return { ok: true, skipped: true, reason: "insufficient_sol_balance", anchor: existingAnchor };
+            }
+          }
+        } catch {
+          // Proceed if RPC balance query times out
+        }
+      }
+
+      const bhRes = await doFetch(rpcUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(12_000),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "getLatestBlockhash",
+          params: [{ commitment: "finalized" }],
+        }),
+      });
+      if (!bhRes.ok) {
+        return { ok: false, status: 502, error: `Solana getLatestBlockhash HTTP ${bhRes.status}` };
+      }
+      const bhJson = (await bhRes.json().catch(() => null)) as {
+        result?: { context?: { slot?: number }; value?: { blockhash?: string } };
+        error?: { message?: string };
+      } | null;
+      const recentBlockhash = bhJson?.result?.value?.blockhash;
+      if (!recentBlockhash) {
+        return {
+          ok: false,
+          status: 502,
+          error: `Solana getLatestBlockhash failed: ${bhJson?.error?.message || bhRes.status}`,
+        };
+      }
+
+      let txSignature = "";
+      if (mode === "privy-server-wallet") {
+        const appId = (process.env.PRIVY_APP_ID || "").trim();
+        const appSecret = (process.env.PRIVY_APP_SECRET || "").trim();
+        const walletId = (process.env.FTDP_PRIVY_ANCHOR_WALLET_ID || "").trim();
+        const unsigned = buildUnsignedSolanaMemoTx({
+          payerPubkeyBase58: signerAddress,
+          recentBlockhash,
+          memo,
+        });
+
+        const rpcBody: Record<string, unknown> = {
+          method: "signAndSendTransaction",
+          caip2,
+          params: {
+            transaction: unsigned.serializedBase64,
+            encoding: "base64",
+          },
+        };
+        if (sponsorGas) rpcBody.sponsor = true;
+
+        const idempotencyKey = `ftdp-anchor-${params.networkDigest.slice(2, 18)}-${(params.consentRevocationRoot || "000000000000").slice(2, 14)}`;
+        const privyRes = await doFetch(
+          `${PRIVY_API_BASE_URL}/wallets/${encodeURIComponent(walletId)}/rpc`,
+          {
+            method: "POST",
+            headers: {
+              ...buildPrivyHeaders(appId, appSecret),
+              "privy-idempotency-key": idempotencyKey,
+            },
+            signal: AbortSignal.timeout(15_000),
+            body: JSON.stringify(rpcBody),
+          }
+        );
+        const privyJson = (await privyRes.json().catch(() => null)) as {
+          data?: { hash?: string; signature?: string; transaction_id?: string };
+          error?: string;
+          message?: string;
+        } | null;
+
+        txSignature = privyJson?.data?.hash || privyJson?.data?.signature || "";
+        if (!privyRes.ok || !txSignature) {
+          return {
+            ok: false,
+            status: 502,
+            error: `Privy signAndSendTransaction failed (${privyRes.status}): ${privyJson?.error || privyJson?.message || "no tx hash"}`,
+          };
+        }
+      } else {
+        const signed = buildSignedSolanaMemoTx({
+          secretKeyRaw: localKeypairRaw,
+          recentBlockhash,
+          memo,
+        });
+        signerAddress = signed.signerPubkeyBase58;
+
+        const sendRes = await doFetch(rpcUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(12_000),
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 2,
+            method: "sendTransaction",
+            params: [signed.serializedBase64, { encoding: "base64", preflightCommitment: "confirmed" }],
+          }),
+        });
+        if (!sendRes.ok) {
+          return { ok: false, status: 502, error: `Solana sendTransaction HTTP ${sendRes.status}` };
+        }
+        const sendJson = (await sendRes.json().catch(() => null)) as {
+          result?: string;
+          error?: { message?: string };
+        } | null;
+        txSignature = sendJson?.result || "";
+        if (!txSignature) {
+          return {
+            ok: false,
+            status: 502,
+            error: `Solana sendTransaction failed: ${sendJson?.error?.message || sendRes.status}`,
+          };
+        }
+      }
+
+      // Brief status check to catch immediate on-chain execution errors before persisting
+      try {
+        const statusRes = await doFetch(rpcUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(8_000),
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 3,
+            method: "getSignatureStatuses",
+            params: [[txSignature], { searchTransactionHistory: false }],
+          }),
+        });
+        if (statusRes.ok) {
+          const stJson = (await statusRes.json().catch(() => null)) as {
+            result?: { value?: Array<{ err?: unknown } | null> };
+          } | null;
+          const st = stJson?.result?.value?.[0];
+          if (st && st.err !== null && st.err !== undefined) {
+            return { ok: false, status: 502, error: "Solana anchor transaction failed on-chain" };
+          }
+        }
+      } catch {
+        // Non-fatal: RPC mock/node may not answer getSignatureStatuses immediately
+      }
+
+      lastAnchorBroadcastMs = Date.now();
+      anchorDailyCounter.count += 1;
+      pendingArweaveUploads.delete(cacheKey);
+
+      const explorerSuffix = cluster === "mainnet-beta" ? "" : `?cluster=${encodeURIComponent(cluster)}`;
+      const anchor: SolanaEpochAnchorRecord = {
+        txSignature,
+        cluster,
+        signerMode: mode,
+        signerAddress,
+        memoProgramId: SOLANA_MEMO_PROGRAM_ID,
+        memo,
+        networkDigest: params.networkDigest,
+        pinnedImageId: params.pinnedImageId,
+        groth16VkDigest: params.groth16VkDigest,
+        unionCount: params.unionCount,
+        piiFields: 0,
+        ...(arweaveTxId ? { arweaveTxId, arweaveUrl } : {}),
+        ...(revocationArweaveTxId ? { revocationArweaveTxId, revocationArweaveUrl } : {}),
+        ...(params.consentRevocationRoot ? { consentRevocationRoot: params.consentRevocationRoot } : {}),
+        ...(params.revokedCount !== undefined ? { revokedCount: params.revokedCount } : {}),
+        slot: bhJson?.result?.context?.slot,
+        anchoredAt: params.nowSec,
+        explorerUrl: `https://solscan.io/tx/${txSignature}${explorerSuffix}`,
+      };
+
+      ag.solanaEpochAnchor = anchor;
+      params.store.persist();
+      return { ok: true, anchor };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 502,
+        error: err instanceof Error ? err.message : "Solana epoch anchor failed",
+      };
+    }
+  };
+
+  inFlightAnchorPromise = run();
+  try {
+    return await inFlightAnchorPromise;
+  } finally {
+    inFlightAnchorPromise = null;
   }
 }

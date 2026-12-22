@@ -137,7 +137,7 @@ const API_ENDPOINTS = [
   { group: "Union Chat & Context", method: "GET", path: "/v1/unions/:id/context-pack", desc: "Export zero-PII Markdown/JSON Data Union knowledge pack ready to paste into Claude, ChatGPT, or Cursor" },
   { group: "Union Chat & Context", method: "POST", path: "/v1/unions/:id/chat", desc: "IP-rate-limited direct AI chat grounded in live Data Union zero-PII signals, topics, and consent receipts" },
   { group: "Backfill", method: "POST", path: "/api/v1/deployments/:id/import/historical", desc: "Ingest client-shredded zero-PII historical cohorts (CSV or @ftdp/import CLI; owner auth required)" },
-  { group: "Backfill", method: "POST", path: "/api/v1/deployments/:id/connectors/backfill", desc: "Zero-storage historical backfill via Plausible, GA4 Data API, or Shopify read-only APIs (SSRF-guarded)" },
+  { group: "Backfill", method: "POST", path: "/api/v1/deployments/:id/import/connector", desc: "Zero-storage historical backfill via Plausible, GA4 Data API, or Shopify read-only APIs (SSRF-guarded)" },
   { group: "ZK & Light Node", method: "GET", path: "/v1/zk/config", desc: "Public Hybrid ZK configuration (pinned RISC Zero imageId, Groth16 verifying key, curve & selector)" },
   { group: "ZK & Light Node", method: "GET", path: "/v1/zk/receipts", desc: "Public zero-PII epoch receipts with permanent Arweave DA URL and Solana Memo anchor links" },
   { group: "ZK & Light Node", method: "GET", path: "/v1/zk/receipts/:unionId", desc: "Single Data Union zero-PII ZK claim, Groth16 proof/VK, Arweave receipt, and Solscan anchor" },
@@ -389,9 +389,11 @@ curl -s -X POST ${cleanNodeUrl}/api/v1/deployments/${effectiveDepId || "YOUR_DEP
   -d '{"domain":"your-site.com"}'
 
 # 3. Ingest a consent-segregated behavioral event (0 raw PII leaves the local vault)
-# Optional: add -H "x-ftdp-user-vault-key: <32+-char-user-derived-key>" for v1-client: zero-knowledge vaulting
+# Production requires Bearer JWT, x-ftdp-api-key, or matching verified Origin header.
+# Optional: add -H "x-ftdp-user-vault-key: <single-token-32+-chars-256bit-key>" for v1-client: zero-knowledge vaulting
 curl -s -X POST ${cleanNodeUrl}/v1/records \\
   -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
   -d '{
     "meta": {
       "recordId": "evt-001",
@@ -755,7 +757,7 @@ window.FTDP?.trackStoryAction("story_upvote", { storyId: "tn-2026-412", section:
                         <td>MIT</td>
                       </tr>
                       <tr>
-                        <td><code>Living History App (v3.3.0)</code></td>
+                        <td><code>Living History App (v3.3.1)</code></td>
                         <td>Chrome, Brave &amp; Firefox MV3/Gecko trustless ZK-Validium Light Node: local-first session memory, AI chat, Privacy Shield, in-browser BLS12-381 Groth16 verifier, Solana Mainnet cross-check, Arweave proof links, custom federated node URL &amp; L1 Escape Hatch</td>
                         <td>MIT</td>
                       </tr>
@@ -1122,17 +1124,18 @@ console.log(receipts.arweaveUrl, receipts.solanaAnchor?.latestEpochAnchor?.explo
                   <div style={{ padding: 16, borderRadius: 10, background: "#fef2f2", border: "1px solid #fecaca" }}>
                     <strong style={{ color: "#991b1b" }}>Hard-Blocked in Browser (0 Bytes Sent)</strong>
                     <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: "0.86rem", lineHeight: 1.6 }}>
-                      <li><code>input[type=&quot;password&quot;]</code>, <code>input[type=&quot;file&quot;]</code>, hidden CSRF tokens, and sensitive <code>autocomplete</code> attributes (<code>cc-*</code>, <code>one-time-code</code>, <code>current-password</code>, <code>email</code>, <code>tel</code>)</li>
-                      <li>Value-level blocking for credit cards, CVVs, SSNs, JWTs, IPv4/IPv6 addresses, emails, and phones (including inside <code>role=&quot;search&quot;</code> inputs &amp; button labels)</li>
+                      <li><code>input[type=&quot;password&quot;]</code>, <code>input[type=&quot;file&quot;]</code>, hidden CSRF tokens, and payment/auth <code>autocomplete</code> attributes (<code>cc-*</code>, <code>one-time-code</code>, <code>current-password</code>, <code>new-password</code>) — contact fields like <code>email</code>/<code>tel</code> are routed only to your encrypted <code>FtdpPiiVault</code>, never to public trends</li>
+                      <li>Value-level blocking for credit cards, CVVs, SSNs, JWTs, IPv4/IPv6 addresses, emails, and phones inside anonymous event payloads (including <code>role=&quot;search&quot;</code> inputs &amp; button labels)</li>
                       <li>Auth cookies (<code>session_id</code>, <code>jwt</code>, <code>token</code>, <code>auth</code>, <code>csrf</code>), <code>document.referrer</code> query/hash parameters, outbound URL fragments, and <code>mailto:</code> / <code>tel:</code> / <code>javascript:</code> links</li>
                     </ul>
                   </div>
                   <div style={{ padding: 16, borderRadius: 10, background: "#f2fbf5", border: "1px solid #bbf7d0" }}>
                     <strong style={{ color: "#15803d" }}>Hashed-PII CSV Export Schema</strong>
                     <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: "0.86rem", lineHeight: 1.6 }}>
-                      <li><code>record_id, timestamp_iso, uid_hash_sha256</code></li>
-                      <li><code>event_type, topic_cohort, consent_mask, source</code></li>
-                      <li><code>pii_vault_encrypted (boolean), raw_pii_shared (0)</code></li>
+                      <li><code>record_id, timestamp_iso, unix_timestamp, deployment_id, uid_hash</code></li>
+                      <li><code>pii_hash_sha256, pii_status, consent_flags, source, event, topic</code></li>
+                      <li><code>payout_rail, payout_wallet, anon_payload_json</code></li>
+                      <li>Client-wrapped <code>v1-client:</code> envelopes report <code>client_wrapped_unreadable</code> (zero operator decryption)</li>
                     </ul>
                   </div>
                 </div>
@@ -1250,7 +1253,7 @@ await ftdp.ingestV1Record(record, { "x-ftdp-user-vault-key": userVaultKey });`}
                 </p>
                 <CodeBlock
                   title="Solana SPL Memo v2 Format (<= 566 Bytes)"
-                  code={`ftdp:zk-epoch:v1|0x<networkDigest>|img=0x<imageIdPrefix>|vk=0x<vkPrefix>|u=<unionCount>|pii=0|ar=<arweaveTxId>`}
+                  code={`ftdp:zk-epoch:v1|0x<networkDigest>|img=0x<fullImageId>|vk=0x<fullVkDigest>|rev=0x<revocationRoot>|u=<unionCount>|pii=0|ar=<arweaveTxId>`}
                   onCopy={props.copyText}
                 />
                 <CodeBlock
@@ -1311,7 +1314,7 @@ curl -s ${cleanNodeUrl}/v1/consent/revocations`}
                   onCopy={props.copyText}
                 />
 
-                <h3>3. True In-Browser Light Verification Node (Living History v3.3.0)</h3>
+                <h3>3. True In-Browser Light Verification Node (Living History v3.3.1)</h3>
                 <p style={{ fontSize: "0.9rem" }}>
                   Instead of trusting Railway or any API server to say &ldquo;trust us, it&apos;s
                   zero-PII&rdquo;, the Living History browser extension checks the math itself on
@@ -1320,25 +1323,32 @@ curl -s ${cleanNodeUrl}/v1/consent/revocations`}
                 <ul style={{ fontSize: "0.9rem", lineHeight: 1.7 }}>
                   <li>
                     <strong>Pure-JS BLS12-381 Groth16 Verifier (<code>src/bls12381Groth16.js</code>):</strong>{" "}
-                    Verifies each union&apos;s 196-byte pairing proof locally with zero WASM and zero{" "}
-                    <code>eval</code>.
+                    Fails closed unless every union supplies a valid 196-byte pairing proof matching
+                    the pinned VK digest and a fresh timestamp (zero WASM, zero <code>eval</code>).
+                    The API transparently reports <code>srsMode</code> (<code>ceremony</code>,{" "}
+                    <code>operator-seeded</code>, or <code>deterministic-dev-default</code>) and{" "}
+                    <code>proofModel</code> (<code>bls12-381-epoch-attestation</code> vs{" "}
+                    <code>risc0-stark-plus-bls12-381</code>).
                   </li>
                   <li>
                     <strong>Hardcoded Trust Anchor (<code>src/pinnedTrustAnchor.js</code>):</strong>{" "}
-                    Pins the Groth16 verifying key and RISC Zero <code>imageId</code> directly inside
-                    the extension bundle so a compromised server cannot forge a passing proof.
+                    Pins the Groth16 verifying key, RISC Zero <code>imageId</code>, Splitter PDA,
+                    and authorized Solana epoch-anchor signer(s) directly inside the extension.
                   </li>
                   <li>
                     <strong>Dual Solana RPC Cross-Check + Arweave Links:</strong> Independently
-                    queries two public Solana Mainnet-Beta RPCs to confirm the finalized Memo anchor
-                    and renders clickable <code>Solscan Memo ↗</code> and{" "}
-                    <code>Arweave Permanent Proof ↗</code> links right in Settings.
+                    queries two public Solana Mainnet-Beta RPCs (<code>api.mainnet-beta.solana.com</code>{" "}
+                    and <code>api.tatum.io/v3/blockchain/node/solana-mainnet</code>) to verify the SPL Memo instruction
+                    (never spoofable log lines), signer, and <code>blockTime</code>, surfacing{" "}
+                    <code>Solscan Memo ↗</code> and <code>Arweave Permanent Proof ↗</code> links
+                    constructed strictly from validated IDs.
                   </li>
                   <li>
-                    <strong>Custom Federated Node URL:</strong> Uses{" "}
-                    <code>optional_host_permissions: [&quot;https://*/*&quot;]</code> so users can
-                    point the extension at any independent community-run <code>ftdp-node</code> with
-                    1-click permission grant.
+                    <strong>Read-Only Custom Verification Node:</strong> Uses{" "}
+                    <code>optional_host_permissions: [&quot;https://*/*&quot;]</code> (SSRF-guarded
+                    against private/metadata IPs) to route <em>only</em> ZK verification reads to a
+                    community <code>ftdp-node</code> — Sync Keys, Ask AI sessions, and trend batches
+                    remain pinned to the official node.
                   </li>
                 </ul>
               </>
@@ -1496,10 +1506,13 @@ export FTDP_SOLANA_SPL_SPLITTER_PDA="<YOUR_INITIALIZED_SPL_SPLITTER_PDA>"
 export FTDP_JWT_SECRET="$(openssl rand -hex 32)"
 export FTDP_PII_MASTER_KEY="$(openssl rand -hex 32)"
 
-# Production fail-closed operator auth & deterministic Groth16 SRS pinning
+# Production fail-closed operator auth & trapdoor-free Groth16 ceremony keys
 export FTDP_API_KEY="$(openssl rand -hex 32)"
+export FTDP_ZK_WORKER_SECRET="$(openssl rand -hex 32)"         # Dedicated secret for STARK prover attestations
 export FTDP_OPERATOR_SUBJECTS="did:privy:YOUR_OPERATOR_SUBJECT" # Optional Privy operator allowlist
-export FTDP_ZK_SRS_SEED="$(openssl rand -hex 32)"               # Pins BLS12-381 Groth16 VK across restarts
+export FTDP_ZK_CEREMONY_KEY_PATH="/secrets/groth16-ceremony.json" # Generate via node/scripts/generate-groth16-ceremony.mjs
+export FTDP_ZK_STRICT_CEREMONY="true"                           # Fails closed unless srsMode === "ceremony"
+export FTDP_STRICT_PROD_SECRETS="true"                          # Rejects missing/placeholder secrets
 export FTDP_TRUST_PROXY="true"                                  # Uses rightmost proxy hop for client IP rate limits
 
 # Optional: Solana + Arweave ($0 subsidized <100 KB) Dual-Anchoring via Privy Server Wallet
@@ -1519,10 +1532,13 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`}
                 <h3>Run a Federated Zero-PII DefraDB Replica (1 Command)</h3>
                 <p style={{ fontSize: "0.9rem" }}>
                   Independent publishers, partners, or community stewards can run their own
-                  peer-to-peer read/verify replica. Replicas sync <strong>only</strong> zero-PII
+                  strictly read-only peer-to-peer verify replica (<code>FTDP_FEDERATED_MODE=replica</code>{" "}
+                  rejects state-mutating <code>POST/PUT/PATCH/DELETE</code> calls with{" "}
+                  <code>403 replica_read_only</code>). Replicas sync <strong>only</strong> zero-PII
                   Data Union collections (<code>FtdpAnonRecord</code>, consent state, and public
                   records) — private <code>FtdpPiiVault</code> collections are{" "}
-                  <strong>never</strong> replicated across peers.
+                  <strong>never</strong> replicated across peers, and DefraDB&apos;s HTTP API binds
+                  strictly to <code>127.0.0.1</code> inside Compose.
                 </p>
                 <CodeBlock
                   title="1-Command Federated Zero-PII Replica (docker-compose.yml)"

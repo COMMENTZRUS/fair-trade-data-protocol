@@ -230,7 +230,7 @@ export function AnalyticsTab({
         <TopicCohorts3DChart topics={topics} totalEvents={totals.totalEvents} />
       </section>
 
-      {/* v1.2.0 Reading Depth, Loyalty, Dayparts, Channels, Devices, Outbound & Search */}
+      {/* v1.4.0 Reading Depth, Loyalty, Dayparts, Channels, Devices, Outbound & Search */}
       <ReaderEngagement3DSuite analytics={analytics} />
 
       {/* Bottom Row: Data Union + Live Feed */}

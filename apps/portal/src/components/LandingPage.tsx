@@ -11,14 +11,7 @@ import {
   SOLANA_MAINNET_USDC_MINT,
 } from "../lib/constants";
 import { truncateAddress } from "../lib/format";
-
-function isSafeArweaveUrl(url: unknown): url is string {
-  return typeof url === "string" && /^https:\/\/arweave\.net\/[A-Za-z0-9_-]+/.test(url);
-}
-
-function isSafeSolscanUrl(url: unknown): url is string {
-  return typeof url === "string" && /^https:\/\/solscan\.io\//.test(url);
-}
+import { fetchWithTimeout, isSafeArweaveUrl, isSafeSolscanUrl } from "../lib/safeUrls";
 
 interface LandingPageProps {
   isSignedIn: boolean;
@@ -125,16 +118,17 @@ const PROTOCOL_LAYERS = [
       "Optional 'only-you-hold-the-key' mode (v1-client:) lets users wrap private vault data so not even the server operator can unlock it",
       "Powered by open-source Source Network defradb.rs — independent operators can run read/verify replicas in one command",
     ],
-    codeTitle: "Two-Box Storage Isolation",
-    code: `type FtdpAnonRecord @replicated(p2p: true) {
-  recordId: String @index
-  uidHash: String
+    codeTitle: "Two-Box Storage Isolation (Conceptual Summary — see node/defradb/schemas/)",
+    code: `// Conceptual summary of FtdpAnonRecord vs local-only FtdpPiiVault
+type FtdpAnonRecord {
+  recordId: String @index(unique: true)
+  uidHash: String @index
   flags: String
-  anonPayload: JSON  // 100% privacy-safe trends
+  anonJson: String   // 100% privacy-safe trends (synced peer-to-peer)
 }
 
-type FtdpPiiVault @replicated(p2p: false) {
-  ciphertext: String // AES-256 local safe (never synced; optional v1-client: user key)
+type FtdpPiiVault {
+  piiCiphertext: String // AES-256-GCM local safe (never synced; optional v1-client: user key)
 }`,
   },
   {
@@ -181,10 +175,10 @@ const HERO_TABS = [
 const agent = new FtdpAgentClient({
   baseUrl: "${DEFAULT_NODE_URL}",
   agentKey: "ftdp_agt_...",
-  x402Signer: panoramaUsdcSigner, // Automatic 402 -> Solana USDC -> retry
+  x402Pay: panoramaUsdcPayHandler, // Automatic 402 -> Solana USDC -> retry
 });
 
-const { cohort, receipt } = await agent.queryUnion("du_topnews_crypto_pulse");
+const { data, receipt } = await agent.queryUnion("du_topnews_crypto_pulse");
 // receipt.format === "FTDP_CONSENT_V1" && receipt.piiFields === 0`,
   },
   {
@@ -233,7 +227,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "What if a server goes offline or ignores my request to stop sharing?",
-    a: "Nobody gets locked in. You can point the Living History browser extension at any independent community FTDP server, or use the 1-click Force-Revoke Escape Hatch to publish a tiny signed opt-out note directly on Solana. Every participating node watches Solana automatically and drops revoked consent from future math proofs.",
+    a: "Nobody gets locked in. You can point the Living History browser extension's proof checker at any independent community FTDP server, or use the Escape Hatch to pause sharing immediately and prepare an unsigned opt-out note for your Solana wallet to sign and publish on-chain. Participating nodes watch Solana automatically and drop revoked consent from future math proofs.",
   },
 ];
 
@@ -279,7 +273,7 @@ export function LandingPage({
     const base = (nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
     (async () => {
       try {
-        const res = await fetch(`${base}/v1/zk/receipts`);
+        const res = await fetchWithTimeout(`${base}/v1/zk/receipts`);
         if (!res.ok) return;
         const json = (await res.json()) as {
           arweaveUrl?: unknown;
@@ -636,8 +630,7 @@ export function LandingPage({
                   <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
                   <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
                     <strong style={{ color: "#ffffff" }}>You Pick Your Data Unions, Custom Server &amp; 1-Click Opt-Out:</strong>{" "}
-                    Check which zero-PII Data Unions to support (or stay 100% local-only), connect to any independent
-                    community server, or hit the 1-click Solana Escape Hatch to revoke consent anytime.
+                    Check which zero-PII Data Unions receive anonymous topic counts (or uncheck all to stop sharing trends), point verification at any independent community node, or use the Escape Hatch to pause sharing and prepare an unsigned Solana opt-out note.
                   </div>
                 </div>
               </div>
@@ -664,7 +657,7 @@ export function LandingPage({
               </div>
             </div>
 
-            {/* Right: Real v3.3.0 Extension Screenshot Showcase */}
+            {/* Right: Real v3.3.1 Extension Screenshot Showcase */}
             <div
               style={{
                 maxWidth: 400,

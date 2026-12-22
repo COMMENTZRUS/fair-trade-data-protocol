@@ -1,19 +1,14 @@
 /**
- * Living History App — Trustless Solana + RISC Zero + BLS12-381 Groth16 Light Verification Node (v3.2.0, MIT)
+ * Living History App — Trustless Solana + RISC Zero + BLS12-381 Groth16 Light Verification Node (v3.3.1, MIT)
  *
  * Mathematically verifies FTDP Data Unions inside the user's browser with ZERO trust in the API server:
  * 1. Pins the RISC Zero guest `PINNED_RISC0_IMAGE_ID`, BLS12-381 Groth16 `PINNED_GROTH16_VK`,
- *    and FTDP Solana Mainnet-Beta program IDs directly inside the signed extension (`pinnedTrustAnchor.js`).
- * 2. Independently recomputes official RISC Zero v1.2 `tagged_struct` digests via WebCrypto SHA-256:
- *      - `risc0.SystemState` (zero post-state)
- *      - `risc0.Output` (journalDigest, assumptionsDigest=0)
- *      - `risc0.ReceiptClaim` (input=0, pre=PINNED_RISC0_IMAGE_ID, post=SystemState(0), output, exit=(Halted, 0))
- * 3. Derives Groth16 public inputs `[c0, c1, (c0 * c1) mod r]` directly from the browser-recomputed
- *    `claimDigest` and executes the real BLS12-381 elliptic-curve bilinear pairing equation:
- *      e(A, B) == e(alpha, beta) * e(vk_x, gamma) * e(C, delta)
- *    against `PINNED_GROTH16_VK` right on the user's CPU (proving `piiFields == 0` cryptographically).
- * 4. Cross-checks FTDP's live Solana Mainnet-Beta programs (and optional SPL Memo epoch anchor tx)
- *    directly against 2 independent public Solana JSON-RPC endpoints.
+ *    authorized Solana epoch anchor signer(s), and FTDP Solana Mainnet-Beta program IDs (`pinnedTrustAnchor.js`).
+ * 2. Independently recomputes official RISC Zero v1.2 `tagged_struct` digests via WebCrypto SHA-256.
+ * 3. Fails closed unless `groth16VkDigest`, fresh `timestamp`, 128-bit split-claim bounds, and the
+ *    BLS12-381 Groth16 pairing proof ALL pass for every Data Union in the bundle.
+ * 4. Cross-checks FTDP's live Solana Mainnet-Beta programs and SPL Memo instruction (never spoofable logs)
+ *    against pinned signer pubkey(s) across 2 independent public Solana JSON-RPC endpoints.
  */
 
 import { BLS12_381_FR_ORDER, verifyGroth16PairingProofBrowser } from "./bls12381Groth16.js";
@@ -25,7 +20,71 @@ import {
 } from "./pinnedTrustAnchor.js";
 
 const HEX32_RE = /^0x[0-9a-f]{64}$/i;
+const ARWEAVE_TX_ID_RE = /^[A-Za-z0-9_-]{43}$/;
+const BASE58_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{64,96}$/;
+const MAX_SPLIT_CLAIM_128 = 1n << 128n;
 const ZERO32 = new Uint8Array(32);
+const EPOCH_MEMO_STRICT_RE =
+  /^ftdp:zk-epoch:v1\|(0x[0-9a-f]{64})\|img=(0x[0-9a-f]{16,64})\|vk=(0x[0-9a-f]{16,64})(?:\|rev=(0x[0-9a-f]{16,64}))?\|u=([0-9]+)\|pii=0(?:\|ar=([A-Za-z0-9_-]{43}))?$/i;
+
+const PRIVATE_OR_METADATA_HOST_RE =
+  /^(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|0\.0\.0\.0|metadata\.google\.internal|metadata|.*\.local|.*\.internal)$/i;
+
+/**
+ * Validates a custom federated `ftdp-node` URL against SSRF, embedded credentials,
+ * cleartext HTTP, and private/link-local/metadata addresses.
+ */
+export function validateCustomNodeUrl(rawUrl, allowLocalDev = false) {
+  const candidate = String(rawUrl || "").trim().replace(/\/+$/, "");
+  if (!candidate) return { ok: true, origin: "", permissionPattern: "" };
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return { ok: false, error: "Invalid node URL format." };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: "Embedded credentials in custom node URL are prohibited." };
+  }
+  const host = parsed.hostname.toLowerCase();
+  const bareIpv6 = host.replace(/^\[|\]$/g, "");
+  const isIpv6Private =
+    bareIpv6 === "::1" ||
+    bareIpv6 === "::" ||
+    bareIpv6.startsWith("fe80:") ||
+    bareIpv6.startsWith("fc") ||
+    bareIpv6.startsWith("fd");
+  const isLocalHost = host === "localhost" || host === "127.0.0.1" || bareIpv6 === "::1";
+
+  if (parsed.protocol === "http:") {
+    if (!allowLocalDev || !isLocalHost) {
+      return { ok: false, error: "Custom ftdp-node URL must use https://." };
+    }
+  } else if (parsed.protocol !== "https:") {
+    return { ok: false, error: "Custom ftdp-node URL must use https://." };
+  }
+
+  if (!allowLocalDev && (PRIVATE_OR_METADATA_HOST_RE.test(host) || isIpv6Private)) {
+    return { ok: false, error: "Private, loopback, and metadata addresses are prohibited for custom node URLs." };
+  }
+
+  // Match pattern without port for Chrome MV3 permissions.request compatibility
+  const permissionPattern = `${parsed.protocol}//${host}/*`;
+  return { ok: true, origin: parsed.origin, host: parsed.host, permissionPattern };
+}
+
+/**
+ * Builds canonical verified links strictly from validated IDs (never trusts arbitrary server URLs).
+ */
+export function buildSafeSolscanTxUrl(txSignature) {
+  const s = String(txSignature || "").trim();
+  return BASE58_SIG_RE.test(s) ? `https://solscan.io/tx/${s}` : null;
+}
+
+export function buildSafeArweaveUrl(txId) {
+  const s = String(txId || "").trim();
+  return ARWEAVE_TX_ID_RE.test(s) ? `https://arweave.net/${s}` : null;
+}
 
 function hexToBytes(hex) {
   const clean = String(hex || "").trim().replace(/^0x/i, "");
@@ -151,21 +210,24 @@ export async function verifyWitnessBundle(bundle, options = {}) {
       reason: `Untrusted RISC Zero imageId: server reported ${bundle.pinnedImageId.slice(0, 14)}..., expected hardcoded ${expectedImageId.slice(0, 14)}...`,
     };
   }
+  // Fail closed on missing or mismatched Groth16 Verifying Key digest (C-3)
   if (
-    typeof bundle.groth16VkDigest === "string" &&
-    bundle.groth16VkDigest.trim() &&
-    bundle.groth16VkDigest.toLowerCase() !== expectedVkDigest
+    typeof bundle.groth16VkDigest !== "string" ||
+    !HEX32_RE.test(bundle.groth16VkDigest.trim()) ||
+    bundle.groth16VkDigest.trim().toLowerCase() !== expectedVkDigest
   ) {
     return {
       valid: false,
-      reason: "Untrusted Groth16 Verifying Key digest — does not match hardcoded extension VK",
+      reason: "Missing or untrusted Groth16 Verifying Key digest — does not match hardcoded extension VK",
     };
   }
-  if (typeof bundle.timestamp === "number" && Number.isFinite(bundle.timestamp)) {
-    const nowSec = Math.floor(Date.now() / 1000);
-    if (Math.abs(nowSec - bundle.timestamp) > 86400) {
-      return { valid: false, reason: "Witness bundle timestamp outside allowed freshness window" };
-    }
+  // Fail closed on missing or stale/future witness bundle timestamp (C-3)
+  if (typeof bundle.timestamp !== "number" || !Number.isFinite(bundle.timestamp)) {
+    return { valid: false, reason: "Missing witness bundle timestamp" };
+  }
+  const nowSec = Math.floor((options.nowMs ?? Date.now()) / 1000);
+  if (bundle.timestamp < nowSec - 3600 || bundle.timestamp > nowSec + 300) {
+    return { valid: false, reason: "Witness bundle timestamp outside allowed freshness window" };
   }
 
   const pairingStart = Date.now();
@@ -210,27 +272,42 @@ export async function verifyWitnessBundle(bundle, options = {}) {
       };
     }
 
-    // 2. Execute REAL in-browser BLS12-381 Groth16 pairing verification against HARDCODED VK
-    if (zk.groth16Verified === true || zk.groth16Proof) {
-      if (!zk.groth16Proof || typeof zk.groth16Proof !== "object") {
-        return {
-          valid: false,
-          reason: `Union "${u.unionId}" claimed groth16Verified without supplying the 196-byte Groth16 proof`,
-        };
-      }
-      const pairing = verifyGroth16PairingProofBrowser({
-        vk: expectedVk,
-        proof: zk.groth16Proof,
-        publicInputs: recomputed.publicInputs,
-      });
-      if (!pairing.valid) {
-        return {
-          valid: false,
-          reason: `In-browser BLS12-381 Groth16 pairing FAILED for union "${u.unionId}": ${pairing.reason || "invalid proof"}`,
-        };
-      }
-      groth16PairingVerifiedCount += 1;
+    // 2. Fail closed unless REAL 196-byte BLS12-381 Groth16 proof is present AND passes pairing check (C-3)
+    const [c0, c1, claimProd] = recomputed.publicInputs;
+    if (c0 < 0n || c0 >= MAX_SPLIT_CLAIM_128 || c1 < 0n || c1 >= MAX_SPLIT_CLAIM_128) {
+      return { valid: false, reason: `Split-claim digest out of 128-bit range for union "${u.unionId}"` };
     }
+    if (Array.isArray(zk.groth16PublicInputs)) {
+      if (zk.groth16PublicInputs.length !== 3) {
+        return { valid: false, reason: `Malformed groth16PublicInputs length for union "${u.unionId}"` };
+      }
+      try {
+        const provided = zk.groth16PublicInputs.map((v) => BigInt(v));
+        if (provided[0] !== c0 || provided[1] !== c1 || provided[2] !== claimProd) {
+          return { valid: false, reason: `groth16PublicInputs mismatch for union "${u.unionId}"` };
+        }
+      } catch {
+        return { valid: false, reason: `Malformed groth16PublicInputs scalar for union "${u.unionId}"` };
+      }
+    }
+    if (!zk.groth16Proof || typeof zk.groth16Proof !== "object") {
+      return {
+        valid: false,
+        reason: `Union "${u.unionId}" is missing required BLS12-381 Groth16 pairing proof`,
+      };
+    }
+    const pairing = verifyGroth16PairingProofBrowser({
+      vk: expectedVk,
+      proof: zk.groth16Proof,
+      publicInputs: recomputed.publicInputs,
+    });
+    if (!pairing.valid) {
+      return {
+        valid: false,
+        reason: `In-browser BLS12-381 Groth16 pairing FAILED for union "${u.unionId}": ${pairing.reason || "invalid proof"}`,
+      };
+    }
+    groth16PairingVerifiedCount += 1;
   }
 
   const pairingLatencyMs = Math.max(1, Date.now() - pairingStart);
@@ -249,6 +326,9 @@ export async function verifyWitnessBundle(bundle, options = {}) {
   }
 
   const latestAnchor = bundle.solanaAnchor?.latestEpochAnchor || null;
+  const safeArweaveId = ARWEAVE_TX_ID_RE.test(String(bundle.arweaveTxId || latestAnchor?.arweaveTxId || ""))
+    ? String(bundle.arweaveTxId || latestAnchor?.arweaveTxId)
+    : null;
   return {
     valid: true,
     verifiedNetworkDigest: computedDigest,
@@ -260,9 +340,10 @@ export async function verifyWitnessBundle(bundle, options = {}) {
     zeroPiiVerified: true,
     schemaIntegrityVerified: true,
     risc0ClaimsVerified: true,
-    arweaveTxId: bundle.arweaveTxId || latestAnchor?.arweaveTxId || null,
-    arweaveUrl: bundle.arweaveUrl || latestAnchor?.arweaveUrl || null,
-    solanaExplorerUrl: latestAnchor?.explorerUrl || null,
+    srsMode: bundle.srsMode || "deterministic-dev-default",
+    arweaveTxId: safeArweaveId,
+    arweaveUrl: buildSafeArweaveUrl(safeArweaveId),
+    solanaExplorerUrl: buildSafeSolscanTxUrl(latestAnchor?.txSignature),
     consentRevocationRoot: bundle.consentRevocationRoot || latestAnchor?.consentRevocationRoot || null,
     revokedCount: typeof bundle.revokedCount === "number" ? bundle.revokedCount : 0,
   };
@@ -292,48 +373,68 @@ async function solanaRpcCall(rpcUrl, method, params, fetchImpl, timeoutMs = 6000
   }
 }
 
+/**
+ * Extracts Memo strings strictly from SPL Memo program instructions (NEVER spoofable `meta.logMessages`).
+ */
 function extractMemoTextFromSolanaTx(txResult) {
   if (!txResult || typeof txResult !== "object") return [];
+  if (!txResult.meta || txResult.meta.err !== null) return [];
   const memos = [];
-  const logs = txResult.meta?.logMessages;
-  if (Array.isArray(logs)) {
-    for (const line of logs) {
-      if (typeof line === "string" && line.includes(PINNED_SOLANA_MAINNET.memoPrefix)) {
-        memos.push(line);
-      }
+  const checkIx = (ix) => {
+    if (
+      ix &&
+      (ix.programId === PINNED_SOLANA_MAINNET.memoProgramId || (ix.program === "spl-memo" && !ix.programId)) &&
+      typeof ix.parsed === "string"
+    ) {
+      memos.push(ix.parsed);
     }
-  }
+  };
   const ixs = txResult.transaction?.message?.instructions;
   if (Array.isArray(ixs)) {
-    for (const ix of ixs) {
-      if (
-        ix &&
-        (ix.program === "spl-memo" || ix.programId === PINNED_SOLANA_MAINNET.memoProgramId) &&
-        typeof ix.parsed === "string"
-      ) {
-        memos.push(ix.parsed);
+    for (const ix of ixs) checkIx(ix);
+  }
+  const inner = txResult.meta?.innerInstructions;
+  if (Array.isArray(inner)) {
+    for (const grp of inner) {
+      if (Array.isArray(grp?.instructions)) {
+        for (const ix of grp.instructions) checkIx(ix);
       }
     }
   }
   return memos;
 }
 
+function extractTxFeePayerPubkey(txResult) {
+  const keys = txResult?.transaction?.message?.accountKeys;
+  if (!Array.isArray(keys) || keys.length === 0) return "";
+  const first = keys[0];
+  if (typeof first === "string") return first;
+  if (first && typeof first === "object" && typeof first.pubkey === "string") {
+    return first.signer === false ? "" : first.pubkey;
+  }
+  return "";
+}
+
 /**
  * Cross-checks FTDP's pinned Solana Mainnet-Beta programs (and optional SPL Memo epoch anchor tx)
  * directly against 2 independent public Solana JSON-RPC endpoints.
- *
- * - HARD-FAILS (`valid: false, hardFailure: true`) on any on-chain tampering: wrong program owner,
- *   non-executable program, cross-RPC state disagreement, or mismatched on-chain Memo epoch digest.
- * - Soft-degrades (`valid: true, verified: false, status: "offline"`) if public RPCs are transiently unreachable.
  */
 export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
   const fetchImpl = options.fetchImpl || fetch;
   const rpcs = Array.isArray(options.rpcs) && options.rpcs.length > 0 ? options.rpcs : PINNED_SOLANA_MAINNET.rpcs;
   const expectedAdminPid = PINNED_SOLANA_MAINNET.adminUnionProgramId;
   const expectedSplPid = PINNED_SOLANA_MAINNET.splUnionProgramId;
+  const expectedSplitterPda = PINNED_SOLANA_MAINNET.panoramaSplitterPda;
   const expectedLoader = PINNED_SOLANA_MAINNET.bpfUpgradeableLoader;
+  const authorizedSigners = new Set(
+    Array.isArray(options.authorizedAnchorSigners)
+      ? options.authorizedAnchorSigners
+      : PINNED_SOLANA_MAINNET.authorizedAnchorSigners || []
+  );
+  const nowSec = Math.floor((options.nowMs ?? Date.now()) / 1000);
+  const maxAnchorAgeSec = options.maxAnchorAgeSec ?? 7 * 86400;
 
-  // Verify the server didn't try to spoof program IDs in bundle.solanaAnchor
+  // Verify the server didn't try to spoof program IDs or splitter PDA in bundle.solanaAnchor
   const anchor = bundle?.solanaAnchor;
   if (anchor && typeof anchor === "object") {
     if (anchor.adminUnionProgramId && anchor.adminUnionProgramId !== expectedAdminPid) {
@@ -352,10 +453,17 @@ export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
         reason: `Solana splUnionProgramId mismatch: server reported ${anchor.splUnionProgramId}`,
       };
     }
+    if (anchor.splitterPda && anchor.splitterPda !== expectedSplitterPda) {
+      return {
+        valid: false,
+        hardFailure: true,
+        verified: false,
+        reason: `Solana splitterPda mismatch: server reported ${anchor.splitterPda}`,
+      };
+    }
   }
 
-  const splitterPda = anchor?.splitterPda || PINNED_SOLANA_MAINNET.panoramaSplitterPda;
-  const accountsToQuery = [expectedAdminPid, expectedSplPid, splitterPda];
+  const accountsToQuery = [expectedAdminPid, expectedSplPid, expectedSplitterPda];
   const latestEpochAnchor = anchor?.latestEpochAnchor || null;
 
   const perRpc = await Promise.all(
@@ -383,11 +491,15 @@ export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
         if (txRes.ok && txRes.result) {
           memoAnchorCheck = {
             found: true,
-            succeeded: txRes.result.meta?.err === null,
+            succeeded: Boolean(txRes.result.meta && txRes.result.meta.err === null),
+            signerPubkey: extractTxFeePayerPubkey(txRes.result),
+            blockTime: typeof txRes.result.blockTime === "number" ? txRes.result.blockTime : null,
             memos: extractMemoTextFromSolanaTx(txRes.result),
           };
         } else if (txRes.ok && txRes.result === null) {
-          memoAnchorCheck = { found: false, succeeded: false, memos: [] };
+          memoAnchorCheck = { found: false, succeeded: false, signerPubkey: "", blockTime: null, memos: [] };
+        } else {
+          memoAnchorCheck = { rpcError: true, found: false, succeeded: false, signerPubkey: "", blockTime: null, memos: [] };
         }
       }
 
@@ -413,6 +525,7 @@ export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
       rpcsReached: 0,
       rpcsQueried: rpcs.length,
       epochMemoVerified: false,
+      epochMatchesLive: false,
       status: "offline",
     };
   }
@@ -455,22 +568,49 @@ export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
     }
   }
 
-  // If the server published an on-chain Solana Memo epoch anchor tx, verify it cryptographically on-chain
+  // Verify on-chain SPL Memo anchor strictly (program instruction + pinned signer + blockTime + full-string regex)
   let epochMemoVerified = false;
   let arweaveMemoVerified = false;
   let epochMatchesLive = false;
   if (latestEpochAnchor?.txSignature) {
-    const memoChecks = healthy.map((r) => r.memoAnchorCheck).filter(Boolean);
+    const txSig = String(latestEpochAnchor.txSignature).trim();
+    if (!BASE58_SIG_RE.test(txSig)) {
+      return {
+        valid: false,
+        hardFailure: true,
+        verified: false,
+        rpcsReached: healthy.length,
+        reason: "Advertised Solana anchor txSignature is invalid Base58",
+      };
+    }
+    const memoChecks = healthy.map((r) => r.memoAnchorCheck).filter((mc) => mc && !mc.rpcError);
+    if (memoChecks.length === 0) {
+      return {
+        valid: false,
+        hardFailure: true,
+        verified: false,
+        rpcsReached: healthy.length,
+        reason: "Could not retrieve advertised Solana epoch anchor transaction from any reached RPC",
+      };
+    }
+
     const liveDigestLower = String(bundle.networkDigest || "").toLowerCase();
-    // Compare on-chain Memo against the anchored epoch digest (live traffic may advance bundle.networkDigest
-    // between 10-minute epoch anchor transactions without invalidating the finalized on-chain epoch!)
-    const anchoredDigestLower = String(latestEpochAnchor.networkDigest || bundle.networkDigest || "").toLowerCase();
+    const anchoredDigestLower = String(latestEpochAnchor.networkDigest || "").toLowerCase();
+    if (!HEX32_RE.test(anchoredDigestLower)) {
+      return {
+        valid: false,
+        hardFailure: true,
+        verified: false,
+        rpcsReached: healthy.length,
+        reason: "Invalid anchored epoch networkDigest",
+      };
+    }
     epochMatchesLive = Boolean(liveDigestLower && anchoredDigestLower === liveDigestLower);
-    const expectedImgShort = PINNED_RISC0_IMAGE_ID.toLowerCase().slice(0, 18);
+    const expectedImgFull = PINNED_RISC0_IMAGE_ID.toLowerCase();
+    const expectedVkFull = PINNED_GROTH16_VK_DIGEST.toLowerCase();
     const expectedArweaveId =
-      typeof latestEpochAnchor.arweaveTxId === "string" && latestEpochAnchor.arweaveTxId.trim()
-        ? latestEpochAnchor.arweaveTxId.trim()
-        : "";
+      typeof latestEpochAnchor.arweaveTxId === "string" ? latestEpochAnchor.arweaveTxId.trim() : "";
+
     for (const mc of memoChecks) {
       if (!mc.found || !mc.succeeded) {
         return {
@@ -478,40 +618,73 @@ export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
           hardFailure: true,
           verified: false,
           rpcsReached: healthy.length,
-          reason: `Anchored Solana Memo tx ${latestEpochAnchor.txSignature.slice(0, 12)}... not finalized on-chain`,
+          reason: `Anchored Solana Memo tx ${txSig.slice(0, 12)}... not finalized on-chain`,
         };
       }
-      const matched = mc.memos.some(
-        (m) =>
-          m.toLowerCase().includes(anchoredDigestLower) &&
-          m.toLowerCase().includes(expectedImgShort) &&
-          m.toLowerCase().includes("pii=0")
-      );
-      if (!matched) {
+      if (authorizedSigners.size > 0 && !authorizedSigners.has(mc.signerPubkey)) {
         return {
           valid: false,
           hardFailure: true,
           verified: false,
           rpcsReached: healthy.length,
-          reason: "Solana on-chain Memo payload does not match anchored epoch networkDigest & pinned imageId",
+          reason: `Solana Memo anchor signed by unauthorized wallet "${mc.signerPubkey || "unknown"}"`,
         };
       }
-      if (expectedArweaveId) {
-        const hasArMatch = mc.memos.some((m) => m.includes(`|ar=${expectedArweaveId}`));
-        if (!hasArMatch) {
-          return {
-            valid: false,
-            hardFailure: true,
-            verified: false,
-            rpcsReached: healthy.length,
-            reason: "Solana on-chain Memo payload does not match advertised Arweave txId",
-          };
-        }
-        arweaveMemoVerified = true;
+      if (typeof mc.blockTime !== "number" || !Number.isFinite(mc.blockTime)) {
+        return {
+          valid: false,
+          hardFailure: true,
+          verified: false,
+          rpcsReached: healthy.length,
+          reason: "Solana Memo anchor missing confirmed blockTime",
+        };
       }
+      if (mc.blockTime > nowSec + 300 || nowSec - mc.blockTime > maxAnchorAgeSec) {
+        return {
+          valid: false,
+          hardFailure: true,
+          verified: false,
+          rpcsReached: healthy.length,
+          reason: "Solana Memo anchor blockTime is stale or outside allowed freshness window",
+        };
+      }
+
+      let matchedMemo = false;
+      let matchedAr = false;
+      for (const memoStr of mc.memos) {
+        const m = memoStr.trim().match(EPOCH_MEMO_STRICT_RE);
+        if (!m) continue;
+        const [, memoNet, memoImg, memoVk, , , memoAr] = m;
+        const netOk = memoNet.toLowerCase() === anchoredDigestLower;
+        const imgOk = expectedImgFull.startsWith(memoImg.toLowerCase());
+        const vkOk = expectedVkFull.startsWith(memoVk.toLowerCase());
+        if (netOk && imgOk && vkOk) {
+          if (expectedArweaveId) {
+            if (!memoAr || memoAr !== expectedArweaveId) continue;
+            matchedAr = true;
+          }
+          matchedMemo = true;
+          break;
+        }
+      }
+
+      if (!matchedMemo) {
+        return {
+          valid: false,
+          hardFailure: true,
+          verified: false,
+          rpcsReached: healthy.length,
+          reason: "Solana SPL Memo instruction failed strict regex / digest / imageId / VK / Arweave check",
+        };
+      }
+      if (expectedArweaveId && matchedAr) arweaveMemoVerified = true;
       epochMemoVerified = true;
     }
   }
+
+  const safeArId = ARWEAVE_TX_ID_RE.test(String(latestEpochAnchor?.arweaveTxId || bundle.arweaveTxId || ""))
+    ? String(latestEpochAnchor?.arweaveTxId || bundle.arweaveTxId)
+    : null;
 
   return {
     valid: true,
@@ -524,8 +697,8 @@ export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
     epochMemoVerified,
     epochMatchesLive,
     arweaveMemoVerified,
-    solanaExplorerUrl: latestEpochAnchor?.explorerUrl || null,
-    arweaveUrl: latestEpochAnchor?.arweaveUrl || bundle.arweaveUrl || null,
+    solanaExplorerUrl: buildSafeSolscanTxUrl(latestEpochAnchor?.txSignature),
+    arweaveUrl: buildSafeArweaveUrl(safeArId),
     status: healthy.length >= 2 ? "multi-rpc-consensus" : "single-rpc-verified",
   };
 }

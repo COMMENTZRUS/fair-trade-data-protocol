@@ -1,9 +1,10 @@
 /**
- * Hardcoded Cryptographic Trust Anchor for Living History App v3.2.0 (MIT)
+ * Hardcoded Cryptographic Trust Anchor for Living History App v3.3.1 (MIT)
  *
  * Pinned directly inside the signed browser extension so even a compromised API server
  * CANNOT forge a passing BLS12-381 Groth16 proof, substitute an untrusted verifying key,
- * swap the RISC Zero guest imageId, or spoof FTDP's live Solana Mainnet-Beta programs.
+ * swap the RISC Zero guest imageId, spoof authorized epoch anchor signers, or swap
+ * FTDP's live Solana Mainnet-Beta programs.
  *
  * Generated deterministically from @ftdp/node via `scripts/build-zk-verifier.mjs`.
  */
@@ -11,7 +12,7 @@
 export const PINNED_RISC0_CLAIM_SPEC = "risc0.ReceiptClaim/v1.2";
 export const PINNED_RISC0_GROTH16_SELECTOR = "0x50bd1769";
 export const PINNED_RISC0_IMAGE_ID = "0x6dfa017c21b8745ed6bb58104babbaa325e42279e2b066e079060f65fb29e18c";
-export const PINNED_GROTH16_CIRCUIT_ID = "ftdp-risc0-claim-zero-pii-v1";
+export const PINNED_GROTH16_CIRCUIT_ID = "ftdp-risc0-claim-zero-pii-v2";
 export const PINNED_GROTH16_VK_DIGEST = "0x704c6c0a27c0280242d708777df2c1e2c29a9309b3ec74e2a788ffd59efb28b7";
 
 export const PINNED_GROTH16_VK = {
@@ -79,8 +80,11 @@ export const PINNED_SOLANA_MAINNET = {
   usdcMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
   memoProgramId: "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr",
   memoPrefix: "ftdp:zk-epoch:v1|",
+  authorizedAnchorSigners: [
+    "CxJVSqLVDwMEEaWJEH57hrLYdShBSFsYqqNJ3wfj6Uis",
+  ],
   rpcs: [
     "https://api.mainnet-beta.solana.com",
-    "https://solana-mainnet.g.alchemy.com/v2/demo",
+    "https://api.tatum.io/v3/blockchain/node/solana-mainnet",
   ],
 };

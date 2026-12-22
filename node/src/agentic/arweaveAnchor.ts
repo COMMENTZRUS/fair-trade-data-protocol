@@ -9,21 +9,39 @@ export const ARDRIVE_TURBO_ENDPOINTS = [
 export const ARWEAVE_GATEWAY_BASE = "https://arweave.net";
 export const ARWEAVE_FREE_MAX_BYTES = 95_000; // Strictly under ArDrive Turbo's 100 KB $0.00 subsidized limit
 
-const ALLOWED_PUBLIC_ARWEAVE_KEYS = new Set([
-  "format",
+const ARWEAVE_TX_ID_RE = /^[A-Za-z0-9_-]{43}$/;
+const HEX32_RE = /^0x[0-9a-f]{64}$/i;
+
+const EPOCH_RECEIPT_ROOT_KEYS = new Set([
   "schema",
   "version",
-  "piiFields",
-  "zeroPiiGuaranteed",
+  "proverMode",
+  "srsMode",
+  "proofModel",
+  "zkEngine",
+  "boundlessRequired",
   "networkDigest",
   "pinnedImageId",
   "groth16VkDigest",
+  "consentRevocationRoot",
+  "revokedCount",
   "unionCount",
+  "piiFields",
+  "zeroPiiGuaranteed",
+  "timestamp",
   "unions",
+]);
+
+const EPOCH_RECEIPT_UNION_KEYS = new Set([
   "unionId",
   "name",
   "consentRoot",
   "schemaHash",
+  "shareWeightsRoot",
+  "consentRevocationRoot",
+  "revokedExcludedCount",
+  "signalCount",
+  "piiFields",
   "claimDigest",
   "journalDigest",
   "outputDigest",
@@ -31,25 +49,37 @@ const ALLOWED_PUBLIC_ARWEAVE_KEYS = new Set([
   "proofMode",
   "groth16Verified",
   "starkVerified",
-  "signalCount",
-  "contributorCount",
-  "timestamp",
+]);
+
+const REVOCATION_ARTIFACT_ROOT_KEYS = new Set([
+  "schema",
+  "version",
+  "piiFields",
+  "networkDigest",
   "consentRevocationRoot",
   "revokedCount",
+  "truncated",
   "revocations",
+  "timestamp",
+]);
+
+const REVOCATION_ARTIFACT_ITEM_KEYS = new Set([
   "id",
+  "unionId",
   "userPubkeyHash",
   "consentHash",
   "timestampIso",
-  "nonce",
   "source",
   "ingestedAt",
-  "proverMode",
-  "zkEngine",
-  "boundlessRequired",
-  "shareWeightsRoot",
-  "epochId",
 ]);
+
+function assertAllowedKeys(obj: Record<string, unknown>, allowed: ReadonlySet<string>, path: string): void {
+  for (const k of Object.keys(obj)) {
+    if (!allowed.has(k)) {
+      throw new Error(`arweave_pii_forbidden: disallowed key "${path}.${k}" in public Arweave artifact`);
+    }
+  }
+}
 
 export interface Ans104Tag {
   name: string;
@@ -206,24 +236,90 @@ export function serializeSignedAns104DataItem(params: {
 }
 
 /**
- * Fail-closed privacy & size guard: strictly prevents raw user events, URLs, PII, or >95 KB blobs
- * from ever leaving ftdp-node toward public Arweave DA.
+ * Fail-closed privacy & size guard: strictly prevents raw user events, URLs, PII, `.toJSON()` bypasses,
+ * unknown nested keys, or >95 KB blobs from ever leaving ftdp-node toward public Arweave DA.
  */
 export function assertPublicZeroPiiArweavePayload(payload: Record<string, unknown>): Buffer {
-  if (payload.piiFields !== 0) {
-    throw new Error("arweave_pii_forbidden: public Arweave artifact must enforce piiFields === 0");
+  let json: string;
+  try {
+    json = JSON.stringify(payload);
+  } catch {
+    throw new Error("arweave_pii_forbidden: payload is not safely JSON-serializable");
   }
-  const piiHit = scanForRawPii(payload, "arweave", 0, ALLOWED_PUBLIC_ARWEAVE_KEYS);
-  if (piiHit) {
-    throw new Error(`arweave_pii_forbidden: ${piiHit.field} (${piiHit.reason})`);
+  if (!json) {
+    throw new Error("arweave_pii_forbidden: empty serialized payload");
   }
-  const json = JSON.stringify(payload);
   const dataBytes = Buffer.from(json, "utf8");
   if (dataBytes.length > ARWEAVE_FREE_MAX_BYTES) {
     throw new Error(
       `arweave_payload_too_large: ${dataBytes.length} bytes exceeds ${ARWEAVE_FREE_MAX_BYTES}-byte free Turbo limit`
     );
   }
+
+  // Re-parse serialized JSON so `.toJSON()` getters cannot inject unseen fields or PII after validation
+  const plain = JSON.parse(json) as unknown;
+  if (!plain || typeof plain !== "object" || Array.isArray(plain)) {
+    throw new Error("arweave_pii_forbidden: public Arweave artifact must be a JSON object");
+  }
+  const root = plain as Record<string, unknown>;
+  if (root.piiFields !== 0) {
+    throw new Error("arweave_pii_forbidden: public Arweave artifact must enforce piiFields === 0");
+  }
+
+  const schema = root.schema;
+  if (schema === "ftdp-union-epoch-receipt.v1") {
+    assertAllowedKeys(root, EPOCH_RECEIPT_ROOT_KEYS, "arweave");
+    if (root.unions !== undefined) {
+      if (!Array.isArray(root.unions)) {
+        throw new Error("arweave_pii_forbidden: unions must be an array");
+      }
+      for (let i = 0; i < root.unions.length; i++) {
+        const u = root.unions[i];
+        if (!u || typeof u !== "object" || Array.isArray(u)) {
+          throw new Error(`arweave_pii_forbidden: unions[${i}] must be an object`);
+        }
+        const uObj = u as Record<string, unknown>;
+        assertAllowedKeys(uObj, EPOCH_RECEIPT_UNION_KEYS, `arweave.unions[${i}]`);
+        if (uObj.piiFields !== 0) {
+          throw new Error(`arweave_pii_forbidden: unions[${i}].piiFields must equal 0`);
+        }
+      }
+    }
+    const piiHit = scanForRawPii(root, "arweave", 0, new Set([...EPOCH_RECEIPT_ROOT_KEYS, ...EPOCH_RECEIPT_UNION_KEYS]));
+    if (piiHit) {
+      throw new Error(`arweave_pii_forbidden: ${piiHit.field} (${piiHit.reason})`);
+    }
+  } else if (schema === "ftdp-consent-revocation-root.v1") {
+    assertAllowedKeys(root, REVOCATION_ARTIFACT_ROOT_KEYS, "arweave");
+    if (root.revocations !== undefined) {
+      if (!Array.isArray(root.revocations)) {
+        throw new Error("arweave_pii_forbidden: revocations must be an array");
+      }
+      for (let i = 0; i < root.revocations.length; i++) {
+        const r = root.revocations[i];
+        if (!r || typeof r !== "object" || Array.isArray(r)) {
+          throw new Error(`arweave_pii_forbidden: revocations[${i}] must be an object`);
+        }
+        assertAllowedKeys(r as Record<string, unknown>, REVOCATION_ARTIFACT_ITEM_KEYS, `arweave.revocations[${i}]`);
+      }
+    }
+    const piiHit = scanForRawPii(
+      root,
+      "arweave",
+      0,
+      new Set([...REVOCATION_ARTIFACT_ROOT_KEYS, ...REVOCATION_ARTIFACT_ITEM_KEYS])
+    );
+    if (piiHit) {
+      throw new Error(`arweave_pii_forbidden: ${piiHit.field} (${piiHit.reason})`);
+    }
+  } else {
+    const piiHit = scanForRawPii(root, "arweave", 0);
+    if (piiHit) {
+      throw new Error(`arweave_pii_forbidden: ${piiHit.field} (${piiHit.reason})`);
+    }
+    throw new Error(`arweave_pii_forbidden: unsupported or missing public Arweave schema "${String(schema || "")}"`);
+  }
+
   return dataBytes;
 }
 
@@ -242,8 +338,16 @@ export async function uploadPublicArtifactToArweave(params: {
   endpoints?: readonly string[];
   timeoutMs?: number;
 }): Promise<ArweaveUploadResult | null> {
+  if (!HEX32_RE.test(params.networkDigest.trim())) {
+    throw new Error("arweave_pii_forbidden: networkDigest tag must be a 32-byte 0x-prefixed hex digest");
+  }
+  // Ensure schema tag matches payload schema before validating
+  const candidate = { ...params.payload, schema: params.payload.schema ?? params.schema };
+  if (candidate.schema !== params.schema) {
+    throw new Error("arweave_pii_forbidden: payload schema mismatch");
+  }
   // Always enforce zero-PII & size guard (throws synchronously on PII violations!)
-  const dataBytes = assertPublicZeroPiiArweavePayload(params.payload);
+  const dataBytes = assertPublicZeroPiiArweavePayload(candidate);
 
   const tags: Ans104Tag[] = [
     { name: "Content-Type", value: "application/json" },
@@ -274,7 +378,7 @@ export async function uploadPublicArtifactToArweave(params: {
 
   const doFetch = params.fetchImpl || fetch;
   const endpoints = params.endpoints || ARDRIVE_TURBO_ENDPOINTS;
-  const timeoutMs = params.timeoutMs ?? 8000;
+  const timeoutMs = params.timeoutMs ?? 15_000;
 
   for (const endpoint of endpoints) {
     const controller = new AbortController();
@@ -301,11 +405,35 @@ export async function uploadPublicArtifactToArweave(params: {
         );
         continue;
       }
-      const json = (await res.json().catch(() => null)) as { id?: string } | null;
-      const finalTxId = typeof json?.id === "string" && json.id.trim() ? json.id.trim() : txId;
+      let json: { id?: unknown } | null = null;
+      try {
+        json = (await res.json()) as { id?: unknown };
+      } catch {
+        console.warn(
+          JSON.stringify({
+            level: "warn",
+            msg: "ArDrive Turbo returned non-JSON 200 response",
+            endpoint,
+          })
+        );
+        continue;
+      }
+      const returnedId = typeof json?.id === "string" ? json.id.trim() : "";
+      if (!ARWEAVE_TX_ID_RE.test(returnedId) || returnedId !== txId) {
+        console.warn(
+          JSON.stringify({
+            level: "warn",
+            msg: "ArDrive Turbo response id did not match locally signed ANS-104 txId",
+            endpoint,
+            expectedTxId: txId,
+            returnedId: returnedId.slice(0, 64),
+          })
+        );
+        continue;
+      }
       return {
-        txId: finalTxId,
-        arweaveUrl: `${ARWEAVE_GATEWAY_BASE}/${finalTxId}`,
+        txId,
+        arweaveUrl: `${ARWEAVE_GATEWAY_BASE}/${txId}`,
         endpoint,
         byteLength: rawDataItem.length,
         schema: params.schema,

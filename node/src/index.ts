@@ -273,6 +273,37 @@ function seedDemoData(store: FtdpStore, piiCrypto: PiiEnvelopeCrypto) {
   store.persist();
 }
 
+function parseIntervalEnv(name: string, defaultMs: number, minMs = 5_000): number {
+  const raw = process.env[name];
+  if (!raw || !raw.trim()) return defaultMs;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < minMs) {
+    console.warn(
+      JSON.stringify({ level: "warn", msg: `Invalid ${name}; using default`, defaultMs })
+    );
+    return defaultMs;
+  }
+  return Math.floor(parsed);
+}
+
+const WEAK_PLACEHOLDER_RE = /(?:^change-me|change-me|dev-keyring|replica-.*change-me)/i;
+function assertProductionSecretSafety() {
+  const isProd = process.env.NODE_ENV === "production";
+  if (!isProd) return;
+  const strict = process.env.FTDP_STRICT_PROD_SECRETS === "true";
+  for (const key of ["FTDP_JWT_SECRET", "FTDP_PII_MASTER_KEY", "FTDP_API_KEY"] as const) {
+    const val = (process.env[key] || "").trim();
+    if (strict && key !== "FTDP_API_KEY" && !val) {
+      throw new Error(`${key} must be set when FTDP_STRICT_PROD_SECRETS=true`);
+    }
+    if (val && (WEAK_PLACEHOLDER_RE.test(val) || (key !== "FTDP_API_KEY" && val.length < 16))) {
+      throw new Error(`${key} is set to a weak or placeholder value in NODE_ENV=production`);
+    }
+  }
+}
+
+assertProductionSecretSafety();
+
 const port = Number(process.env.PORT || 4000);
 const host = process.env.HOST || "0.0.0.0";
 const store = new FtdpStore(process.env.FTDP_DATA_DIR || undefined);
@@ -313,7 +344,7 @@ const chainBridge =
     : undefined;
 
 const reaper = new GrantExpirationReaper(defraClient);
-reaper.startInterval(Number(process.env.FTDP_REAPER_INTERVAL_MS || 60_000));
+reaper.startInterval(parseIntervalEnv("FTDP_REAPER_INTERVAL_MS", 60_000));
 
 let merkleWorker: MerkleCommitWorker | undefined;
 let meteringWorker: DualChainMeteringWorker | undefined;
@@ -321,7 +352,7 @@ let meteringWorker: DualChainMeteringWorker | undefined;
 if (process.env.FTDP_ENABLE_WORKERS === "true") {
   if (chainBridge) {
     merkleWorker = new MerkleCommitWorker(store, chainBridge);
-    merkleWorker.start(Number(process.env.FTDP_MERKLE_INTERVAL_MS || 300_000));
+    merkleWorker.start(parseIntervalEnv("FTDP_MERKLE_INTERVAL_MS", 300_000));
   }
 
   const rpcUrl = process.env.FTDP_RPC_URL;
@@ -374,14 +405,14 @@ if (process.env.FTDP_ENABLE_WORKERS === "true") {
         );
       },
     });
-    meteringWorker.start(Number(process.env.FTDP_METERING_INTERVAL_MS || 600_000));
+    meteringWorker.start(parseIntervalEnv("FTDP_METERING_INTERVAL_MS", 600_000));
   }
 }
 
 const zkEpochWorker =
   process.env.FTDP_ZK_AUTO_PROVE !== "false" ? new RailwayGroth16EpochWorker(store) : null;
 if (zkEpochWorker) {
-  zkEpochWorker.start(Number(process.env.FTDP_ZK_PROVE_INTERVAL_MS || 600_000));
+  zkEpochWorker.start(parseIntervalEnv("FTDP_ZK_PROVE_INTERVAL_MS", 600_000));
 }
 
 const revokeInboxAddress = (
@@ -394,7 +425,7 @@ const forceRevokeWorker =
     ? new SolanaForceRevokeWorker(store, revokeInboxAddress)
     : null;
 if (forceRevokeWorker) {
-  forceRevokeWorker.start(Number(process.env.FTDP_SOLANA_REVOKE_INTERVAL_MS || 300_000));
+  forceRevokeWorker.start(parseIntervalEnv("FTDP_SOLANA_REVOKE_INTERVAL_MS", 300_000));
 }
 
 const { server } = createFtdpServer({

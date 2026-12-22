@@ -13,8 +13,19 @@ import {
   serializeSignedAns104DataItem,
   uploadPublicArtifactToArweave,
 } from "../agentic/arweaveAnchor";
-import { base58Encode, formatSolanaEpochMemo, SOLANA_MEMO_MAX_BYTES } from "../agentic/solanaAnchor";
-import { scanSolanaForceRevokeInbox } from "../agentic/forceRevoke";
+import {
+  base58Encode,
+  formatSolanaEpochMemo,
+  resetSolanaAnchorGuardsForTests,
+  resolveSolanaCaip2,
+  SOLANA_MEMO_MAX_BYTES,
+} from "../agentic/solanaAnchor";
+import {
+  buildPublicRevocationRootArtifact,
+  computeCanonicalRevocationSetRoot,
+  computeCanonicalShareWeightsRoot,
+  scanSolanaForceRevokeInbox,
+} from "../agentic/forceRevoke";
 
 function makeEd25519SolanaKeypair() {
   const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
@@ -88,18 +99,21 @@ test("Phase 1: ANS-104 Solana DataItem (sigType=2), SHA-384 deepHash, Avro tags,
     /arweave_payload_too_large/
   );
 
-  // 5. Fallback from primary upload.ardrive.io -> turbo.ardrive.io succeeds
+  // 5. Fallback from primary upload.ardrive.io -> turbo.ardrive.io succeeds ONLY when json.id === locally signed ANS-104 txId
   const calledUrls: string[] = [];
+  let expectedTurboTxId = "";
   const uploaded = await uploadPublicArtifactToArweave({
     schema: "ftdp-union-epoch-receipt.v1",
     payload: { schema: "ftdp-union-epoch-receipt.v1", piiFields: 0, unionCount: 10 },
     networkDigest: "0x" + "aa".repeat(32),
     signer: { mode: "local-keypair", ownerPubkeyBytes: kp.pubkeyBytes, privateKey: kp.privateKey },
     nowSec: 1797900000,
-    fetchImpl: (async (url: string) => {
+    fetchImpl: (async (url: string, init?: RequestInit) => {
       calledUrls.push(String(url));
+      const rawBody = Buffer.from(init?.body as Uint8Array);
+      expectedTurboTxId = crypto.createHash("sha256").update(rawBody.subarray(2, 66)).digest("base64url");
       if (calledUrls.length === 1) return new Response("unavailable", { status: 503 });
-      return new Response(JSON.stringify({ id: "ArweaveTestTxId1234567890123456789012345678" }), {
+      return new Response(JSON.stringify({ id: expectedTurboTxId }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
@@ -107,8 +121,33 @@ test("Phase 1: ANS-104 Solana DataItem (sigType=2), SHA-384 deepHash, Avro tags,
   });
   assert.equal(calledUrls.length, 2);
   assert.ok(uploaded);
-  assert.equal(uploaded.txId, "ArweaveTestTxId1234567890123456789012345678");
-  assert.equal(uploaded.arweaveUrl, "https://arweave.net/ArweaveTestTxId1234567890123456789012345678");
+  assert.equal(uploaded.txId, expectedTurboTxId);
+  assert.equal(uploaded.arweaveUrl, `https://arweave.net/${expectedTurboTxId}`);
+
+  // 5b. H-5: Mismatched json.id or non-JSON 200 OK MUST be rejected (returns null)
+  const spoofRejected = await uploadPublicArtifactToArweave({
+    schema: "ftdp-union-epoch-receipt.v1",
+    payload: { schema: "ftdp-union-epoch-receipt.v1", piiFields: 0, unionCount: 10 },
+    networkDigest: "0x" + "aa".repeat(32),
+    signer: { mode: "local-keypair", ownerPubkeyBytes: kp.pubkeyBytes, privateKey: kp.privateKey },
+    nowSec: 1797900000,
+    fetchImpl: (async () =>
+      new Response(JSON.stringify({ id: "SpoofedArweaveTxId1234567890123456789012345" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })) as unknown as typeof fetch,
+  });
+  assert.equal(spoofRejected, null);
+
+  const nonJsonRejected = await uploadPublicArtifactToArweave({
+    schema: "ftdp-union-epoch-receipt.v1",
+    payload: { schema: "ftdp-union-epoch-receipt.v1", piiFields: 0, unionCount: 10 },
+    networkDigest: "0x" + "aa".repeat(32),
+    signer: { mode: "local-keypair", ownerPubkeyBytes: kp.pubkeyBytes, privateKey: kp.privateKey },
+    nowSec: 1797900000,
+    fetchImpl: (async () => new Response("OK", { status: 200 })) as unknown as typeof fetch,
+  });
+  assert.equal(nonJsonRejected, null);
 
   // 6. Solana Memo with |ar=<txId> stays well under 566 bytes
   const memo = formatSolanaEpochMemo({
@@ -126,7 +165,8 @@ test("Phase 1 + 2A: Dual-anchor via Privy signMessage + ArDrive Turbo, GET /v1/z
   const store = new FtdpStore();
   const userKp = makeEd25519SolanaKeypair();
   const anchorKp = makeEd25519SolanaKeypair();
-  const fakeArTxId = "DualAnchorArweaveTxId1234567890123456789012";
+  resetSolanaAnchorGuardsForTests();
+  let fakeArTxId = "";
   const fakeSolTxSig = "5xDualAnchorSolanaMemoSig11111111111111111111111111111111111111";
 
   let turboPosted = false;
@@ -146,6 +186,7 @@ test("Phase 1 + 2A: Dual-anchor via Privy signMessage + ArDrive Turbo, GET /v1/z
           assert.equal((init?.headers as Record<string, string>)["Content-Type"], "application/octet-stream");
           const rawBody = Buffer.from(init?.body as Uint8Array);
           assert.equal(rawBody.readUInt16LE(0), 2);
+          fakeArTxId = crypto.createHash("sha256").update(rawBody.subarray(2, 66)).digest("base64url");
           return new Response(JSON.stringify({ id: fakeArTxId }), { status: 200 });
         }
         if (u.endsWith("/rpc")) {
@@ -291,13 +332,13 @@ test("Phase 1 + 2A: Dual-anchor via Privy signMessage + ArDrive Turbo, GET /v1/z
     const replayRes = await call("POST", "/v1/consent/force-revoke/ingest", {}, { memoPayload: signedMemo });
     assert.equal(replayRes.status, 409);
 
-    // Forged signature must return 401
+    // Forged signature must return 401 (use valid 16-hex nonce)
     const forgedSig = base58Encode(crypto.sign(null, Buffer.from("wrong-msg", "utf8"), userKp.privateKey));
     const forgedRes = await call(
       "POST",
       "/v1/consent/force-revoke/ingest",
       {},
-      { memoPayload: { ...prep.memoTemplate, n: "freshnonce123456", s: forgedSig } }
+      { memoPayload: { ...prep.memoTemplate, n: "abcdef0123456789", s: forgedSig } }
     );
     assert.equal(forgedRes.status, 401);
 
@@ -318,8 +359,13 @@ test("Phase 1 + 2A: Dual-anchor via Privy signMessage + ArDrive Turbo, GET /v1/z
       fetchImpl: (async (_u: string, init?: RequestInit) => {
         const req = JSON.parse(String(init?.body || "{}")) as { method?: string };
         if (req.method === "getSignaturesForAddress") {
+          const validScanTxSig = base58Encode(Buffer.alloc(64, 0x22));
           return new Response(
-            JSON.stringify({ jsonrpc: "2.0", id: 1, result: [{ signature: "5xScanRevokeTx222", err: null }] }),
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              result: [{ signature: validScanTxSig, err: null }],
+            }),
             { status: 200 }
           );
         }
@@ -425,4 +471,187 @@ test("Phase 3.3: Client-wrapped PII vault keys (x-ftdp-user-vault-key) are zero-
   );
   assert.equal(okRes.status, 201);
   assert.equal(JSON.parse(okRes.body).piiVaultMode, "client-wrapped-v1");
+
+  // Multi-value / whitespace x-ftdp-user-vault-key must fail closed (400)
+  const badMultiRes = await srv.handleRequest(
+    "POST",
+    "/v1/records",
+    { host: "ftdp.local", "content-type": "application/json", "x-ftdp-api-key": "vault-op-key", "x-ftdp-user-vault-key": `${userKey},extra` },
+    JSON.stringify({ ...recBody, meta: { ...recBody.meta, recordId: "rec_zk_vault_2" } }),
+    "127.0.0.1"
+  );
+  assert.equal(badMultiRes.status, 400);
+
+  // CSV export must label v1-client: envelopes as client_wrapped_unreadable
+  const csvRes = await srv.handleRequest(
+    "GET",
+    `/api/v1/deployments/${depId}/export/csv`,
+    { host: "ftdp.local", "x-ftdp-api-key": "vault-op-key" },
+    "",
+    "127.0.0.1"
+  );
+  assert.equal(csvRes.status, 200);
+  assert.ok(csvRes.body.includes("client_wrapped_unreadable"));
+});
+
+test("Audit Regressions (H-1..H-12): toJSON bypass, Force-Revoke nonce/txSig/cap, Memo injection, unknown cluster, replica read-only & prod localhost Origin", async () => {
+  // H-2: .toJSON() getter injection & secret tokens & nested piiFields: 1 must fail closed
+  const toJsonTrap = {
+    schema: "ftdp-union-epoch-receipt.v1",
+    piiFields: 0,
+    toJSON() {
+      return { schema: "ftdp-union-epoch-receipt.v1", piiFields: 0, note: "leak alice@example.com" };
+    },
+  };
+  assert.throws(() => assertPublicZeroPiiArweavePayload(toJsonTrap as unknown as Record<string, unknown>), /arweave_pii_forbidden/);
+  assert.throws(
+    () =>
+      assertPublicZeroPiiArweavePayload({
+        schema: "ftdp-union-epoch-receipt.v1",
+        piiFields: 0,
+        unions: [{ unionId: "u1", piiFields: 1 }],
+      }),
+    /arweave_pii_forbidden/
+  );
+  assert.throws(
+    () =>
+      assertPublicZeroPiiArweavePayload({
+        schema: "ftdp-union-epoch-receipt.v1",
+        piiFields: 0,
+        version: "sk-1234567890abcdefghijklmnop",
+      }),
+    /arweave_pii_forbidden/
+  );
+
+  // H-6 / Medium #2 & #5: unknown Solana cluster throws; Memo rejects delimiter injection
+  assert.throws(() => resolveSolanaCaip2("solana-fake-cluster"), /Unsupported Solana cluster/);
+  assert.throws(
+    () =>
+      formatSolanaEpochMemo({
+        networkDigest: "0x" + "aa".repeat(32) + "|evil=1",
+        pinnedImageId: "0x" + "bb".repeat(32),
+        groth16VkDigest: "0x" + "cc".repeat(32),
+        unionCount: 1,
+      }),
+    /Invalid networkDigest/
+  );
+
+  // H-3 & H-4: Force-Revoke rejects PII nonce, ignores client txSignature when memoPayload provided, omits nonce in Arweave artifact
+  const store = new FtdpStore();
+  const userKp = makeEd25519SolanaKeypair();
+  const srv = createFtdpServer({ store, apiKey: "audit-op-key", jwtSecret: "audit-jwt-secret" });
+  const prepRes = await srv.handleRequest(
+    "POST",
+    "/v1/consent/force-revoke/prepare",
+    { host: "ftdp.local", "content-type": "application/json" },
+    JSON.stringify({ unionId: "*", userSolanaPubkey: userKp.pubkeyBase58 }),
+    "198.51.100.12"
+  );
+  const prep = JSON.parse(prepRes.body);
+  const piiNonce = "alice@example.com";
+  const piiMsg = `ftdp:revoke:v1|u=*|w=${userKp.pubkeyBase58}|ch=${prep.memoTemplate.ch}|ts=${prep.memoTemplate.ts}|n=${piiNonce}`;
+  const piiSig = base58Encode(crypto.sign(null, Buffer.from(piiMsg, "utf8"), userKp.privateKey));
+  const badNonceRes = await srv.handleRequest(
+    "POST",
+    "/v1/consent/force-revoke/ingest",
+    { host: "ftdp.local", "content-type": "application/json" },
+    JSON.stringify({ memoPayload: { ...prep.memoTemplate, n: piiNonce, s: piiSig } }),
+    "198.51.100.12"
+  );
+  assert.equal(badNonceRes.status, 400);
+  assert.equal(JSON.parse(badNonceRes.body).code, "invalid_nonce");
+
+  const validSig = base58Encode(crypto.sign(null, Buffer.from(prep.signingMessage, "utf8"), userKp.privateKey));
+  const poisonTxRes = await srv.handleRequest(
+    "POST",
+    "/v1/consent/force-revoke/ingest",
+    { host: "ftdp.local", "content-type": "application/json" },
+    JSON.stringify({ memoPayload: { ...prep.memoTemplate, s: validSig }, txSignature: "FakeClientTxSig" }),
+    "198.51.100.12"
+  );
+  assert.equal(poisonTxRes.status, 201);
+  assert.equal(JSON.parse(poisonTxRes.body).revocation.txSignature, undefined);
+
+  const revArtifact = buildPublicRevocationRootArtifact(store, "0x" + "aa".repeat(32), Math.floor(Date.now() / 1000))!;
+  assert.equal(revArtifact.schema, "ftdp-consent-revocation-root.v1");
+  const serializedRev = JSON.stringify(revArtifact);
+  assert.ok(!serializedRev.includes('"nonce"'), "Public Arweave revocation snapshot must omit raw nonce");
+  assert.ok(Buffer.byteLength(serializedRev, "utf8") <= 90_000);
+
+  // H-1: live revocation mutation advances computeLiveUnionJournal & triggers re-proving
+  const { proveAllUnionsEpochGroth16 } = await import("../agentic/groth16Prover");
+  const p1 = proveAllUnionsEpochGroth16({ store, nowSec: Math.floor(Date.now() / 1000) });
+  assert.ok(p1.provedCount >= 1);
+  const p2 = proveAllUnionsEpochGroth16({ store, nowSec: Math.floor(Date.now() / 1000) });
+  assert.equal(p2.provedCount, 0);
+  // Adding a second revocation MUST invalidate the cached proof and trigger re-proving
+  const prep2 = JSON.parse(
+    (
+      await srv.handleRequest(
+        "POST",
+        "/v1/consent/force-revoke/prepare",
+        { host: "ftdp.local", "content-type": "application/json" },
+        JSON.stringify({ unionId: "du_ai_training_verified", userSolanaPubkey: userKp.pubkeyBase58 }),
+        "198.51.100.13"
+      )
+    ).body
+  );
+  const sig2 = base58Encode(crypto.sign(null, Buffer.from(prep2.signingMessage, "utf8"), userKp.privateKey));
+  await srv.handleRequest(
+    "POST",
+    "/v1/consent/force-revoke/ingest",
+    { host: "ftdp.local", "content-type": "application/json" },
+    JSON.stringify({ memoPayload: { ...prep2.memoTemplate, s: sig2 } }),
+    "198.51.100.13"
+  );
+  const p3 = proveAllUnionsEpochGroth16({ store, nowSec: Math.floor(Date.now() / 1000) });
+  assert.ok(p3.provedCount >= 1, "H-1: revocation change must trigger fresh Groth16 epoch proof");
+
+  // H-12: FTDP_FEDERATED_MODE=replica rejects mutations with 403; localhost Origin fails in NODE_ENV=production
+  const savedFed = process.env.FTDP_FEDERATED_MODE;
+  const savedEnv = process.env.NODE_ENV;
+  try {
+    process.env.FTDP_FEDERATED_MODE = "replica";
+    const repRes = await srv.handleRequest(
+      "POST",
+      "/v1/consent/force-revoke/prepare",
+      { host: "ftdp.local", "content-type": "application/json" },
+      JSON.stringify({ userSolanaPubkey: userKp.pubkeyBase58 }),
+      "198.51.100.14"
+    );
+    assert.equal(repRes.status, 403);
+    assert.equal(JSON.parse(repRes.body).error, "replica_read_only");
+
+    delete process.env.FTDP_FEDERATED_MODE;
+    process.env.NODE_ENV = "production";
+    const { isOriginAllowedForDeployment } = await import("../domains");
+    assert.equal(
+      isOriginAllowedForDeployment("http://localhost:5173", [
+        {
+          domain: "example.com",
+          deploymentId: "0x1",
+          txtHost: "_ftdp-verify.example.com",
+          txtValue: "ftdp-verify=abc",
+          verified: true,
+          createdAt: 1,
+        },
+      ]),
+      false
+    );
+  } finally {
+    if (savedFed === undefined) delete process.env.FTDP_FEDERATED_MODE;
+    else process.env.FTDP_FEDERATED_MODE = savedFed;
+    if (savedEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = savedEnv;
+  }
+
+  // Canonical v2 root delimiter collision resistance (matches Rust core/src/lib.rs byte-for-byte)
+  const rA = computeCanonicalRevocationSetRoot(["a|b", "c"]);
+  const rB = computeCanonicalRevocationSetRoot(["a", "b|c"]);
+  assert.notEqual(rA, rB);
+  const sRoot = computeCanonicalShareWeightsRoot([
+    ["pub:a", 100],
+    ["pub:b", 200],
+  ]);
+  assert.match(sRoot, /^0x[0-9a-f]{64}$/);
 });

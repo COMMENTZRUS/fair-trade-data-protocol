@@ -553,8 +553,12 @@ test("6 & 8. Steward Agent AES-256-GCM BYO LLM key clearing, SSRF guard, Kill Sw
   });
   assert.equal(frozenSteward.status, 503);
 
-  // Unified Live Ledger captures all events
-  const ledgerRes = await callApi("/v1/agents/ledger");
+  // Unified Live Ledger requires operator auth (H-11)
+  const unauthLedgerRes = await callApi("/v1/agents/ledger");
+  assert.equal(unauthLedgerRes.status, 401);
+  const ledgerRes = await callApi("/v1/agents/ledger", {
+    headers: { "x-ftdp-api-key": "admin-key-123" },
+  });
   assert.equal(ledgerRes.status, 200);
   const ledger = (await ledgerRes.json()) as { killSwitch: { active: boolean }; entries: unknown[]; totals: { totalUsdc: number } };
   assert.equal(ledger.killSwitch.active, true);
@@ -1726,27 +1730,68 @@ test("Browser Light Verification Node witness bundle, cryptographic attestation,
   assert.equal(bareStarkRes.status, 400);
   assert.equal(bareStarkRes.json().code, "unverified_stark_flag");
 
-  // Submitting an HMAC-attested RISC Zero STARK receipt over the same journal upgrades union to hybrid-risc0-stark+groth16
-  const starkReceiptHash = "0x" + "ef".repeat(32);
-  const starkAttestation = computeStarkWorkerAttestation({
-    unionId: "du_ai_training_verified",
-    claimDigest: claim.claimDigest,
-    starkReceiptHash,
-    secret: "lightnode-test-secret",
-  });
-  const starkUpgradeRes = await callOpZk({
-    unionId: "du_ai_training_verified",
-    epochId: provedUnionRes.zkClaim.epochId || 8,
-    imageId: pinnedImageId,
-    journal,
-    journalHex: `0x${Buffer.from(JSON.stringify(journal), "utf8").toString("hex")}`,
-    starkVerified: true,
-    starkReceiptHash,
-    starkAttestation,
-    starkProverHost: "railway-risc0-stark-worker",
-  });
-  assert.equal(starkUpgradeRes.status, 201);
-  assert.equal(starkUpgradeRes.json().receipt.starkVerified, true);
+  // Submitting an HMAC-attested RISC Zero STARK receipt using dedicated FTDP_ZK_WORKER_SECRET
+  // over the LIVE journal upgrades union to hybrid-risc0-stark+groth16 across re-proving cycles
+  const savedWorkerSecret = process.env.FTDP_ZK_WORKER_SECRET;
+  process.env.FTDP_ZK_WORKER_SECRET = "worker-test-secret-123456";
+  try {
+    const liveUnionProfile = store.state.agentic
+      ? ((store.state.agentic as { unionCatalog?: Record<string, { id: string; schema: Record<string, string>; stats: { signalCount: number } }> }).unionCatalog?.["du_ai_training_verified"])
+      : undefined;
+    const { computeLiveUnionJournal } = await import("../agentic/passport");
+    const liveJ = computeLiveUnionJournal(store, liveUnionProfile!);
+    const liveJournalObj = {
+      version: "FTDP_RISC0_V1" as const,
+      unionId: "du_ai_training_verified",
+      epochId: provedUnionRes.zkClaim.epochId || 8,
+      consentRoot: liveJ.consentRoot,
+      schemaHash: liveJ.schemaHash,
+      shareWeightsRoot: liveJ.shareWeightsRoot,
+      consentRevocationRoot: liveJ.consentRevocationRoot,
+      revokedExcludedCount: liveJ.revokedExcludedCount,
+      totalRecords: liveJ.totalSignals,
+      contributorCount: liveJ.contributorCount,
+      piiFields: 0 as const,
+    };
+    const liveCanonicalJournalJson = JSON.stringify({
+      version: "FTDP_RISC0_V1",
+      unionId: "du_ai_training_verified",
+      consentRoot: liveJ.consentRoot,
+      schemaHash: liveJ.schemaHash,
+      shareWeightsRoot: liveJ.shareWeightsRoot,
+      consentRevocationRoot: liveJ.consentRevocationRoot,
+      revokedExcludedCount: liveJ.revokedExcludedCount,
+      signalCount: liveJ.totalSignals,
+      piiFields: 0,
+    });
+    const liveClaim = computeRisc0ReceiptClaim({
+      imageId: pinnedImageId,
+      journalDigest: liveJ.journalDigest,
+    });
+    const starkReceiptHash = "0x" + "ef".repeat(32);
+    const starkAttestation = computeStarkWorkerAttestation({
+      unionId: "du_ai_training_verified",
+      claimDigest: liveClaim.claimDigest,
+      starkReceiptHash,
+      secret: "worker-test-secret-123456",
+    });
+    const starkUpgradeRes = await callOpZk({
+      unionId: "du_ai_training_verified",
+      epochId: provedUnionRes.zkClaim.epochId || 8,
+      imageId: pinnedImageId,
+      journal: liveJournalObj,
+      journalHex: `0x${Buffer.from(liveCanonicalJournalJson, "utf8").toString("hex")}`,
+      starkVerified: true,
+      starkReceiptHash,
+      starkAttestation,
+      starkProverHost: "railway-risc0-stark-worker",
+    });
+    assert.equal(starkUpgradeRes.status, 201);
+    assert.equal(starkUpgradeRes.json().receipt.starkVerified, true);
+  } finally {
+    if (savedWorkerSecret === undefined) delete process.env.FTDP_ZK_WORKER_SECRET;
+    else process.env.FTDP_ZK_WORKER_SECRET = savedWorkerSecret;
+  }
 
   // Re-proving Groth16 over the STARK-verified union produces hybrid-risc0-stark+groth16!
   const hybridRes = await srv.handleRequest(

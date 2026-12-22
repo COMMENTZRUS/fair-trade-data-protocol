@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Living History App",
   "short_name": "Living History",
-  "version": "3.3.0",
+  "version": "3.3.1",
   "description": "Private, searchable Living History: auto-save clean sessions, chat with past research, and verify zero-PII Data Unions.",
   "permissions": [
     "storage",
@@ -13,7 +13,7 @@
     "https://ftdp-node-production.up.railway.app/*",
     "https://fairtradedata.org/*",
     "https://api.mainnet-beta.solana.com/*",
-    "https://solana-mainnet.g.alchemy.com/*"
+    "https://api.tatum.io/*"
   ],
   "optional_host_permissions": [
     "https://*/*"

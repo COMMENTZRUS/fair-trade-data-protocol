@@ -17,11 +17,42 @@ const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
 const IPV4_RE = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/;
 const IPV6_RE = /\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\b|::1\b/;
 const SSN_RE = /\b\d{3}[-\s]?\d{2}[-\s]?\d{4}\b/;
-const CARD_RE = /(?:\d[ -]*?){13,19}/;
+const CARD_CANDIDATE_RE = /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g;
 const PHONE_RE = /(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]\d{3}[\s.-]\d{4}\b/;
 const JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/;
+const SECRET_TOKEN_RE =
+  /\b(?:sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|privy_app_secret_[A-Za-z0-9]{16,}|v1-client:[0-9a-f]{24}:)/i;
 const QUERY_URL_RE = /https?:\/\/[^\s]+\?[^\s]+/i;
+const PII_QUERY_PARAM_RE = /[?&/](?:email|e-mail|token|password|passwd|ssn|secret|api_?key|authorization)=/i;
 const COOKIE_PAIR_RE = /\b(session_?id|auth_?token|connect\.sid|_ga|_fbp|csrf_?token)\s*=/i;
+
+function passesLuhn(digits: string): boolean {
+  let sum = 0;
+  let dbl = false;
+  for (let i = digits.length - 1; i >= 0; i--) {
+    let d = digits.charCodeAt(i) - 48;
+    if (d < 0 || d > 9) return false;
+    if (dbl) {
+      d *= 2;
+      if (d > 9) d -= 9;
+    }
+    sum += d;
+    dbl = !dbl;
+  }
+  return sum % 10 === 0;
+}
+
+function hasCardSequence(val: string): boolean {
+  const matches = val.match(CARD_CANDIDATE_RE);
+  if (!matches) return false;
+  for (const m of matches) {
+    const digits = m.replace(/\D/g, "");
+    if (digits.length >= 13 && digits.length <= 19 && passesLuhn(digits)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export interface ZeroPiiSignalInput {
   unionId: string;
@@ -60,10 +91,12 @@ export function scanForRawPii(
     if (EMAIL_RE.test(val)) return { field: path, reason: "Raw email address detected" };
     if (IPV4_RE.test(val) || IPV6_RE.test(val)) return { field: path, reason: "Raw IP address detected" };
     if (QUERY_URL_RE.test(val)) return { field: path, reason: "Full URL with query string is forbidden" };
+    if (PII_QUERY_PARAM_RE.test(val)) return { field: path, reason: "Sensitive query/path parameter detected" };
     if (JWT_RE.test(val)) return { field: path, reason: "Authentication JWT/token detected" };
+    if (SECRET_TOKEN_RE.test(val)) return { field: path, reason: "API secret/token/ciphertext prefix detected" };
     if (COOKIE_PAIR_RE.test(val)) return { field: path, reason: "Tracking or auth cookie string detected" };
     if (SSN_RE.test(val)) return { field: path, reason: "SSN-like identifier detected" };
-    if (CARD_RE.test(val)) return { field: path, reason: "Payment card digit sequence detected" };
+    if (hasCardSequence(val)) return { field: path, reason: "Payment card digit sequence detected" };
     if (PHONE_RE.test(val)) return { field: path, reason: "Phone number detected" };
     return null;
   }

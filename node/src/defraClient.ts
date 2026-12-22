@@ -239,4 +239,41 @@ export class DefraClient {
     });
     if (!res.ok) throw new Error(`DefraDB removeP2pReplicator failed (HTTP ${res.status})`);
   }
+
+  async deleteDocument(collection: string, docId: string): Promise<void> {
+    const mutation = `
+      mutation DeleteDoc($docID: String!) {
+        delete_${collection}(docID: $docID) {
+          _docID
+        }
+      }
+    `;
+    await this.graphql(mutation, { docID: docId });
+  }
+
+  async deleteDeploymentDocuments(deploymentId: string): Promise<{ anonDeleted: number; piiDeleted: number }> {
+    let anonDeleted = 0;
+    let piiDeleted = 0;
+    try {
+      const anonRows = await this.queryAnonRecords({ deploymentId });
+      for (const row of anonRows) {
+        if (!row._docID) continue;
+        await this.deleteDocument("FtdpAnonRecord", row._docID);
+        anonDeleted += 1;
+      }
+    } catch {
+      // Best-effort purge; caller logs failure
+    }
+    try {
+      const piiRows = await this.queryPiiVault(deploymentId);
+      for (const row of piiRows) {
+        if (!row._docID) continue;
+        await this.deleteDocument("FtdpPiiVault", row._docID);
+        piiDeleted += 1;
+      }
+    } catch {
+      // Best-effort purge; caller logs failure
+    }
+    return { anonDeleted, piiDeleted };
+  }
 }

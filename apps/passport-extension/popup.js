@@ -1,4 +1,5 @@
 import { DEFAULT_DATA_UNIONS } from "./src/firewall.js";
+import { buildSafeArweaveUrl, buildSafeSolscanTxUrl, validateCustomNodeUrl } from "./src/lightNode.js";
 import { filterLocalSessions, findLookingBackSession, formatSessionMarkdown } from "./src/sessionStore.js";
 
 const api = typeof browser !== "undefined" ? browser : chrome;
@@ -577,9 +578,9 @@ function renderSettings() {
 
   const net = appState.cachedNetworkHealth;
   if (net) {
-    const g16 = net.groth16VerifiedUnions ?? net.totalVerifiedUnions ?? 10;
-    const tot = net.totalVerifiedUnions ?? 10;
-    verifiedUnionsText.textContent = `${g16}/${tot}`;
+    const g16 = net.groth16VerifiedUnions ?? net.totalVerifiedUnions ?? 0;
+    const tot = net.totalVerifiedUnions ?? 0;
+    verifiedUnionsText.textContent = tot > 0 ? `${g16}/${tot}` : "—";
     networkNodesText.textContent = String(net.activeLightNodes ?? 0);
   }
   if (zkLocalProofStatusEl) {
@@ -588,11 +589,22 @@ function renderSettings() {
       const pairPart =
         lp.groth16PairingVerifiedCount > 0
           ? `✓ ${lp.groth16PairingVerifiedCount}/${lp.unionsVerified} Groth16 pairings verified locally (${lp.pairingLatencyMs}ms)`
-          : `✓ ${lp.unionsVerified} RISC Zero claims verified locally`;
+          : `⚠️ 0 Groth16 pairings verified locally`;
+      const memoLabel = lp.solanaEpochMemoVerified
+        ? lp.epochMatchesLive === false
+          ? " + Anchor Verified (Newer Local Epoch Pending)"
+          : " + Memo Anchor ✓"
+        : "";
       const solPart = lp.solanaRpcVerified
-        ? ` · Solana Mainnet ${lp.solanaRpcsReached}/${lp.solanaRpcsQueried} RPCs${lp.solanaEpochMemoVerified ? " + Memo Anchor ✓" : " ✓"}`
+        ? ` · Solana Mainnet ${lp.solanaRpcsReached}/${lp.solanaRpcsQueried} RPCs${memoLabel}`
         : " · Solana RPC pending";
-      zkLocalProofStatusEl.textContent = `${pairPart}${solPart}`;
+      const srsPart =
+        lp.srsMode === "ceremony"
+          ? " · SRS: ceremony"
+          : lp.srsMode === "operator-seeded"
+            ? " · SRS: operator-seeded"
+            : " · SRS: dev-default";
+      zkLocalProofStatusEl.textContent = `${pairPart}${solPart}${srsPart}`;
     } else {
       zkLocalProofStatusEl.textContent =
         "Pinned VK & RISC Zero ImageID active · Tap Check Now to run local BLS12-381 pairings & Solana cross-check";
@@ -602,10 +614,11 @@ function renderSettings() {
     zkAnchorLinksEl.replaceChildren();
     const lp = appState.lastLightNodeProof;
     const netAnchor = appState.cachedNetworkHealth?.solanaAnchor?.latestEpochAnchor;
-    const solUrl = lp?.solanaExplorerUrl || netAnchor?.explorerUrl || "";
-    const arUrl = lp?.arweaveUrl || netAnchor?.arweaveUrl || "";
+    // Construct Solscan/Arweave URLs strictly client-side from validated IDs (never trust arbitrary server URLs)
+    const solUrl = buildSafeSolscanTxUrl(lp?.solanaTxSignature || netAnchor?.txSignature);
+    const arUrl = buildSafeArweaveUrl(lp?.arweaveTxId || netAnchor?.arweaveTxId);
     const addSafeProofLink = (label, url) => {
-      if (typeof url !== "string" || !/^https:\/\/(?:solscan\.io|arweave\.net)\//i.test(url)) return;
+      if (!url) return;
       const a = document.createElement("a");
       a.href = url;
       a.target = "_blank";
@@ -787,34 +800,33 @@ saveCustomNodeBtn?.addEventListener("click", async () => {
     }
     return;
   }
-  let parsed;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    showToast("Enter a valid https:// node URL", true);
+  const check = validateCustomNodeUrl(raw, false);
+  if (!check.ok) {
+    showToast(check.error || "Invalid custom node URL", true);
     return;
   }
-  const isLocalHttp =
-    parsed.protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1");
-  if (parsed.protocol !== "https:" && !isLocalHttp) {
-    showToast("Custom node URL must use https://", true);
-    return;
-  }
-  if (!isLocalHttp && api.permissions?.request) {
-    const granted = await api.permissions.request({ origins: [`${parsed.origin}/*`] }).catch(() => false);
-    if (!granted) {
-      showToast("Host permission denied for custom node", true);
-      return;
+  if (api.permissions?.request && check.permissionPattern) {
+    const alreadyGranted = api.permissions.contains
+      ? await api.permissions.contains({ origins: [check.permissionPattern] }).catch(() => false)
+      : false;
+    if (!alreadyGranted) {
+      const granted = await api.permissions
+        .request({ origins: [check.permissionPattern] })
+        .catch(() => false);
+      if (!granted) {
+        showToast("Host permission denied (or popup closed before confirming) — try from full-tab view ⤢", true);
+        return;
+      }
     }
   }
-  const res = await api.runtime.sendMessage({ type: "SAVE_SETTINGS", nodeUrl: parsed.origin });
+  const res = await api.runtime.sendMessage({ type: "SAVE_SETTINGS", nodeUrl: check.origin });
   if (!res?.ok) {
     showToast(res?.error || "Could not save custom node URL", true);
     return;
   }
   appState.settings = res.settings;
   renderSettings();
-  showToast(`Custom node set: ${parsed.host}`);
+  showToast(`Custom verification node set: ${check.host}`);
 });
 
 resetCustomNodeBtn?.addEventListener("click", async () => {
@@ -828,7 +840,7 @@ resetCustomNodeBtn?.addEventListener("click", async () => {
 
 forceRevokeBtn?.addEventListener("click", async () => {
   forceRevokeBtn.disabled = true;
-  forceRevokeBtn.textContent = "Revoking...";
+  forceRevokeBtn.textContent = "Pausing...";
   try {
     const pubkey = (forceRevokePubkeyInput?.value || "").trim();
     const res = await api.runtime.sendMessage({
@@ -839,14 +851,19 @@ forceRevokeBtn?.addEventListener("click", async () => {
     if (res?.ok) {
       appState.settings = { ...appState.settings, selectedUnionIds: [] };
       renderSettings();
-      if (res.data?.memoTemplate && forceRevokeOutputEl) {
-        const memoJson = JSON.stringify(res.data.memoTemplate, null, 2);
+      const tmpl = res.data?.memoTemplate;
+      const expectedMsg =
+        tmpl && tmpl.p === "ftdp" && tmpl.v === 1 && tmpl.t === "revoke" && tmpl.w === pubkey
+          ? `ftdp:revoke:v1|u=${tmpl.u}|w=${tmpl.w}|ch=${tmpl.ch}|ts=${tmpl.ts}|n=${tmpl.n}`
+          : "";
+      if (tmpl && expectedMsg && res.data?.signingMessage === expectedMsg && forceRevokeOutputEl) {
+        const memoJson = JSON.stringify(tmpl, null, 2);
         forceRevokeOutputEl.style.display = "block";
-        forceRevokeOutputEl.textContent = `Sign this message with your Solana wallet and place signature in "s":\n${res.data.signingMessage}\n\nSPL Memo (${res.data.estimatedSignedBytes}/${res.data.maxBytes}B):\n${memoJson}`;
+        forceRevokeOutputEl.textContent = `Unsigned message — sign with your Solana wallet & place Base58 signature in "s":\n${expectedMsg}\n\nSPL Memo (${res.data.estimatedSignedBytes}/${res.data.maxBytes}B):\n${memoJson}`;
         if (navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(res.data.signingMessage).catch(() => {});
+          await navigator.clipboard.writeText(expectedMsg).catch(() => {});
         }
-        showToast("All unions paused + revoke memo ready (message copied)!");
+        showToast("Unions paused + unsigned revoke memo ready (copied)!");
       } else {
         showToast(res.message || "All Data Unions paused locally");
       }
@@ -855,7 +872,7 @@ forceRevokeBtn?.addEventListener("click", async () => {
     }
   } finally {
     forceRevokeBtn.disabled = false;
-    forceRevokeBtn.textContent = "Force-Revoke";
+    forceRevokeBtn.textContent = "Pause & Prep Memo";
   }
 });
 

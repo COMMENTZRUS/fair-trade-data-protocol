@@ -19,6 +19,7 @@ struct ExportedRisc0Receipt {
     proof_mode: &'static str,
     stark_verified: bool,
     stark_receipt_hash: String,
+    stark_attestation: Option<String>,
     stark_prover_host: String,
     seal_hex: String,
 }
@@ -37,6 +38,56 @@ struct WitnessBundleUnion {
     consent_root: String,
     signal_count: u64,
     pii_fields: u8,
+    #[serde(default)]
+    zk_claim: Option<WitnessBundleClaim>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WitnessBundleClaim {
+    claim_digest: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RevocationsResponse {
+    #[serde(default)]
+    revocations: Vec<RevocationEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RevocationEntry {
+    union_id: String,
+    user_pubkey_hash: String,
+    consent_hash: String,
+}
+
+/// Pure-Rust RFC 2104 HMAC-SHA256 matching `computeStarkWorkerAttestation` on `ftdp-node`.
+fn hmac_sha256_hex(secret: &[u8], message: &[u8]) -> String {
+    const BLOCK_SIZE: usize = 64;
+    let mut key_block = [0u8; BLOCK_SIZE];
+    if secret.len() > BLOCK_SIZE {
+        let digest = Sha256::digest(secret);
+        key_block[..digest.len()].copy_from_slice(&digest);
+    } else {
+        key_block[..secret.len()].copy_from_slice(secret);
+    }
+    let mut ipad = [0x36u8; BLOCK_SIZE];
+    let mut opad = [0x5cu8; BLOCK_SIZE];
+    for i in 0..BLOCK_SIZE {
+        ipad[i] ^= key_block[i];
+        opad[i] ^= key_block[i];
+    }
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(message);
+    let inner_hash = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_hash);
+    hex::encode(outer.finalize())
 }
 
 fn image_id_to_hex(words: [u32; 8]) -> String {
@@ -57,72 +108,111 @@ fn normalize_hex32(hex_str: &str) -> String {
     }
 }
 
-fn prove_witness(witness: &UnionEpochWitness, use_groth16: bool) -> ExportedRisc0Receipt {
+fn is_allowed_node_url(url: &str) -> bool {
+    if url.starts_with("https://") {
+        return true;
+    }
+    url.starts_with("http://127.0.0.1") || url.starts_with("http://localhost")
+}
+
+fn prove_witness(
+    witness: &UnionEpochWitness,
+    use_groth16: bool,
+    worker_secret: Option<&str>,
+    claim_digest_hint: Option<&str>,
+) -> Result<ExportedRisc0Receipt, String> {
     let exec_env = ExecutorEnv::builder()
         .write(witness)
-        .expect("Failed to serialize witness")
+        .map_err(|e| format!("Failed to serialize witness: {}", e))?
         .build()
-        .expect("Failed to build ExecutorEnv");
+        .map_err(|e| format!("Failed to build ExecutorEnv: {}", e))?;
 
     let prover = default_prover();
     let opts = if use_groth16 {
         ProverOpts::groth16()
     } else {
-        // Pure Rust CPU Succinct STARK receipt — zero Docker-in-Docker, zero Boundless/Bonsai!
         ProverOpts::succinct()
     };
 
     let prove_info = prover
         .prove_with_opts(exec_env, FTDP_UNION_GUEST_ELF, &opts)
-        .expect("RISC Zero proving failed");
+        .map_err(|e| format!("RISC Zero proving failed: {}", e))?;
     let receipt = prove_info.receipt;
 
-    // Self-verify cryptographically against pinned FTDP_UNION_GUEST_ID before publishing
     receipt
         .verify(FTDP_UNION_GUEST_ID)
-        .expect("Generated RISC Zero receipt failed cryptographic self-verification");
+        .map_err(|e| format!("Generated RISC Zero receipt failed self-verification: {}", e))?;
 
-    let journal: UnionEpochJournal = receipt.journal.decode().expect("Failed to decode journal");
-    let serialized_receipt = serde_json::to_vec(&receipt).unwrap_or_default();
-    let stark_hash = Sha256::digest(&serialized_receipt);
+    let journal: UnionEpochJournal = receipt
+        .journal
+        .decode()
+        .map_err(|e| format!("Failed to decode journal: {}", e))?;
+    let canonical_journal_json =
+        serde_json::to_vec(&journal).map_err(|e| format!("Failed to encode journal JSON: {}", e))?;
+    let serialized_receipt =
+        serde_json::to_vec(&receipt).map_err(|e| format!("Failed to serialize receipt: {}", e))?;
+    let stark_hash = format!("0x{}", hex::encode(Sha256::digest(&serialized_receipt)));
     let seal_bytes = receipt
         .inner
         .groth16()
         .map(|g| g.seal.clone())
         .unwrap_or_default();
 
+    let stark_attestation = match (worker_secret, claim_digest_hint) {
+        (Some(secret), Some(claim_digest)) if !secret.is_empty() => {
+            let msg = format!(
+                "ftdp:stark-attest:v1:{}:{}:{}",
+                journal.union_id,
+                claim_digest.to_ascii_lowercase(),
+                stark_hash.to_ascii_lowercase()
+            );
+            Some(hmac_sha256_hex(secret.as_bytes(), msg.as_bytes()))
+        }
+        _ => None,
+    };
+
     let prover_host = env::var("RAILWAY_SERVICE_NAME")
         .or_else(|_| env::var("HOSTNAME"))
         .unwrap_or_else(|_| "railway-risc0-stark-worker".to_string());
 
-    ExportedRisc0Receipt {
+    Ok(ExportedRisc0Receipt {
         union_id: journal.union_id.clone(),
         epoch_id: journal.epoch_id,
         image_id: image_id_to_hex(FTDP_UNION_GUEST_ID),
         journal,
-        journal_hex: format!("0x{}", hex::encode(&receipt.journal.bytes)),
+        journal_hex: format!("0x{}", hex::encode(canonical_journal_json)),
         proof_mode: if use_groth16 {
             "risc0-groth16-verified"
         } else {
             "risc0-stark-verified"
         },
         stark_verified: true,
-        stark_receipt_hash: format!("0x{}", hex::encode(stark_hash)),
+        stark_receipt_hash: stark_hash,
+        stark_attestation,
         stark_prover_host: prover_host,
         seal_hex: format!("0x{}", hex::encode(seal_bytes)),
-    }
+    })
 }
 
-fn run_railway_daemon() {
+fn run_railway_daemon() -> Result<(), String> {
     let api_base = env::var("FTDP_NODE_URL")
         .unwrap_or_else(|_| "https://ftdp-node-production.up.railway.app".to_string())
         .trim_end_matches('/')
         .to_string();
-    let api_key = env::var("FTDP_API_KEY").expect("FTDP_API_KEY env var is required in --daemon mode");
+    if !is_allowed_node_url(&api_base) {
+        return Err(format!("FTDP_NODE_URL must use https:// (got {})", api_base));
+    }
+    let api_key = env::var("FTDP_API_KEY").map_err(|_| "FTDP_API_KEY env var is required in --daemon mode".to_string())?;
+    let worker_secret = env::var("FTDP_ZK_WORKER_SECRET").ok();
     let interval_sec: u64 = env::var("FTDP_PROVE_INTERVAL_SEC")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(900);
+
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))
+        .build();
 
     let image_id_hex = image_id_to_hex(FTDP_UNION_GUEST_ID);
     println!(
@@ -136,8 +226,17 @@ fn run_railway_daemon() {
         .unwrap_or(1);
 
     loop {
+        let rev_url = format!("{}/v1/consent/revocations?limit=500", api_base);
+        let live_revocations: Vec<RevocationEntry> = agent
+            .get(&rev_url)
+            .call()
+            .ok()
+            .and_then(|r| r.into_json::<RevocationsResponse>().ok())
+            .map(|p| p.revocations)
+            .unwrap_or_default();
+
         let bundle_url = format!("{}/v1/passport/witness-bundle", api_base);
-        match ureq::get(&bundle_url).call() {
+        match agent.get(&bundle_url).call() {
             Ok(resp) => match resp.into_json::<WitnessBundleResponse>() {
                 Ok(bundle) => {
                     for u in bundle.unions {
@@ -147,6 +246,13 @@ fn run_railway_daemon() {
                         }
                         let consent_root = normalize_hex32(&u.consent_root);
                         let schema_hash = normalize_hex32(&u.schema_hash);
+                        let mut forced_revocations: Vec<String> = Vec::new();
+                        for r in &live_revocations {
+                            if r.union_id == "*" || r.union_id == u.union_id {
+                                forced_revocations.push(r.user_pubkey_hash.clone());
+                                forced_revocations.push(r.consent_hash.clone());
+                            }
+                        }
                         let uid_hash = normalize_hex32(&format!("union-epoch:{}:{}", u.union_id, epoch_counter));
                         let witness = UnionEpochWitness {
                             union_id: u.union_id.clone(),
@@ -161,18 +267,34 @@ fn run_railway_daemon() {
                                 flags: "11".to_string(),
                                 consent_granted: true,
                                 pii_fields: 0,
-                                weight: u.signal_count.max(1),
+                                weight: u.signal_count.clamp(1, 1_000_000),
                             }],
-                            forced_revocations: Vec::new(),
+                            forced_revocations,
                         };
 
+                        let claim_hint = u.zk_claim.as_ref().map(|c| c.claim_digest.as_str());
                         println!("Proving RISC Zero STARK for {} (epoch {})...", u.union_id, epoch_counter);
-                        let exported = prove_witness(&witness, false);
+                        let exported = match prove_witness(&witness, false, worker_secret.as_deref(), claim_hint) {
+                            Ok(exp) => exp,
+                            Err(e) => {
+                                eprintln!("Proving failed for {}: {}", u.union_id, e);
+                                continue;
+                            }
+                        };
+
+                        let payload = match serde_json::to_value(&exported) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                eprintln!("JSON encode failed for {}: {}", u.union_id, e);
+                                continue;
+                            }
+                        };
 
                         let post_url = format!("{}/v1/zk/receipts", api_base);
-                        match ureq::post(&post_url)
+                        match agent
+                            .post(&post_url)
                             .set("x-ftdp-api-key", &api_key)
-                            .send_json(serde_json::to_value(&exported).unwrap())
+                            .send_json(payload)
                         {
                             Ok(r) => println!(
                                 "Published RISC Zero STARK receipt for {} -> HTTP {} (starkHash={})",
@@ -197,7 +319,10 @@ fn run_railway_daemon() {
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.iter().any(|a| a == "--daemon") {
-        run_railway_daemon();
+        if let Err(e) = run_railway_daemon() {
+            eprintln!("Daemon error: {}", e);
+            std::process::exit(1);
+        }
         return;
     }
 
@@ -208,13 +333,41 @@ fn main() {
         std::process::exit(1);
     }
 
-    let witness_json = fs::read_to_string(&args[1]).expect("Failed to read witness JSON");
-    let witness: UnionEpochWitness = serde_json::from_str(&witness_json).expect("Invalid witness JSON");
+    let witness_json = match fs::read_to_string(&args[1]) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("Failed to read witness JSON: {}", e);
+            std::process::exit(1);
+        }
+    };
+    let witness: UnionEpochWitness = match serde_json::from_str(&witness_json) {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("Invalid witness JSON: {}", e);
+            std::process::exit(1);
+        }
+    };
     let use_groth16 = args.iter().any(|a| a == "--groth16");
+    let worker_secret = env::var("FTDP_ZK_WORKER_SECRET").ok();
 
-    let exported = prove_witness(&witness, use_groth16);
-    fs::write(&args[2], serde_json::to_string_pretty(&exported).unwrap())
-        .expect("Failed to write exported receipt");
+    let exported = match prove_witness(&witness, use_groth16, worker_secret.as_deref(), None) {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!("{}", e);
+            std::process::exit(1);
+        }
+    };
+    let serialized = match serde_json::to_string_pretty(&exported) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("Failed to format receipt JSON: {}", e);
+            std::process::exit(1);
+        }
+    };
+    if let Err(e) = fs::write(&args[2], serialized) {
+        eprintln!("Failed to write exported receipt: {}", e);
+        std::process::exit(1);
+    }
     println!(
         "Proved & verified FTDP RISC Zero epoch receipt -> {} (mode: {}, imageId: {})",
         args[2], exported.proof_mode, exported.image_id

@@ -443,11 +443,19 @@ export function createFtdpServer(options: FtdpServerOptions) {
     const pathname = url.pathname;
 
     const reqOrigin = typeof headers.origin === "string" ? headers.origin : undefined;
+    const pinnedExtensionOrigins = new Set(
+      (process.env.FTDP_ALLOWED_EXTENSION_ORIGINS || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    );
     const isPassportExtensionOrigin = Boolean(
       reqOrigin &&
         (reqOrigin.startsWith("chrome-extension://") || reqOrigin.startsWith("moz-extension://")) &&
+        (pinnedExtensionOrigins.size === 0 || pinnedExtensionOrigins.has(reqOrigin)) &&
         (pathname.startsWith("/v1/passport/") ||
           pathname.startsWith("/v1/living-history/") ||
+          pathname.startsWith("/v1/consent/") ||
           pathname === "/v1/x402/unions" ||
           pathname === "/v1/x402/data-unions")
     );
@@ -455,21 +463,23 @@ export function createFtdpServer(options: FtdpServerOptions) {
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
-    const resolvedCorsOrigin =
-      allowedOrigins.includes("*")
-        ? "*"
-        : isPassportExtensionOrigin && reqOrigin
-        ? reqOrigin
-        : reqOrigin &&
-          (allowedOrigins.includes(reqOrigin) ||
-            isVerifiedOriginAcrossDeployments(reqOrigin, store.state.domains))
-        ? reqOrigin
-        : allowedOrigins[0] || "*";
+    const isWildcardCors = allowedOrigins.includes("*");
+    const resolvedCorsOrigin = isWildcardCors
+      ? "*"
+      : isPassportExtensionOrigin && reqOrigin
+      ? reqOrigin
+      : reqOrigin &&
+        (allowedOrigins.includes(reqOrigin) ||
+          reqOrigin === "https://fairtradedata.org" ||
+          reqOrigin === "https://www.fairtradedata.org" ||
+          isVerifiedOriginAcrossDeployments(reqOrigin, store.state.domains))
+      ? reqOrigin
+      : allowedOrigins[0] || "https://fairtradedata.org";
 
     const baseHeaders: Record<string, string> = {
       "Content-Type": "application/json; charset=utf-8",
       "Access-Control-Allow-Origin": resolvedCorsOrigin,
-      ...(allowedOrigins.includes("*") ? {} : { Vary: "Origin" }),
+      ...(isWildcardCors ? {} : { Vary: "Origin" }),
       "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
       "Access-Control-Allow-Headers":
         "Content-Type, Authorization, x-ftdp-api-key, x-ftdp-agent-key, x-ftdp-actor-id, x-ftdp-signature, x-ftdp-message, x-ftdp-user-vault-key, x-living-history-key, x-payment, x-payment-proof, x-x402-payment",
@@ -488,6 +498,20 @@ export function createFtdpServer(options: FtdpServerOptions) {
 
     if (method === "OPTIONS") {
       return { status: 204, headers: baseHeaders, body: "" };
+    }
+
+    // Federated read-only replica enforcement (H-12)
+    if (
+      (process.env.FTDP_FEDERATED_MODE || "").trim().toLowerCase() === "replica" &&
+      method !== "GET" &&
+      method !== "HEAD" &&
+      pathname !== "/v1/living-history/local-chat" &&
+      !pathname.endsWith("/chat")
+    ) {
+      return reply(403, {
+        error: "replica_read_only",
+        message: "This federated replica node is read-only.",
+      });
     }
 
     // Derive client IP safely: when running behind Railway/trusted reverse proxy, take the rightmost
@@ -583,10 +607,15 @@ export function createFtdpServer(options: FtdpServerOptions) {
 
       // Defense-in-depth: ALWAYS encrypt PII with AES-256-GCM envelope.
       // If caller supplies `x-ftdp-user-vault-key`, encrypt strictly with the user's derived key (zero-knowledge to node operator).
-      const userVaultKeyRaw =
-        typeof headers["x-ftdp-user-vault-key"] === "string" ? headers["x-ftdp-user-vault-key"].trim() : "";
-      if (userVaultKeyRaw && userVaultKeyRaw.length < 32) {
-        return reply(400, { error: "Invalid x-ftdp-user-vault-key: must be at least 32 characters" });
+      const vaultHeaderVal = headers["x-ftdp-user-vault-key"];
+      if (Array.isArray(vaultHeaderVal)) {
+        return reply(400, { error: "Invalid x-ftdp-user-vault-key: multiple header values prohibited" });
+      }
+      const userVaultKeyRaw = typeof vaultHeaderVal === "string" ? vaultHeaderVal.trim() : "";
+      if (userVaultKeyRaw && (userVaultKeyRaw.length < 32 || /[\s,]/.test(userVaultKeyRaw))) {
+        return reply(400, {
+          error: "Invalid x-ftdp-user-vault-key: must be a single token of at least 32 characters (256-bit recommended)",
+        });
       }
       let encryptedPiiEnvelope: { piiCiphertext: string; kmsKeyVersion: string } | undefined;
       if (rec.pii && Object.keys(rec.pii).length > 0) {
@@ -601,22 +630,28 @@ export function createFtdpServer(options: FtdpServerOptions) {
         const created = await defraClient.createAnonRecord(rec);
         defraDocId = created.docId;
         defraCid = created.cid;
-        if (encryptedPiiEnvelope) {
-          await defraClient.createPiiVaultRecord({
-            recordId: rec.meta.recordId,
+        try {
+          if (encryptedPiiEnvelope) {
+            await defraClient.createPiiVaultRecord({
+              recordId: rec.meta.recordId,
+              deploymentId: rec.meta.deploymentId,
+              uidHash: rec.meta.uidHash,
+              piiCiphertext: encryptedPiiEnvelope.piiCiphertext,
+              kmsKeyVersion: encryptedPiiEnvelope.kmsKeyVersion,
+              timestamp: rec.meta.timestamp,
+            });
+          }
+          await defraClient.upsertConsentState({
             deploymentId: rec.meta.deploymentId,
             uidHash: rec.meta.uidHash,
-            piiCiphertext: encryptedPiiEnvelope.piiCiphertext,
-            kmsKeyVersion: encryptedPiiEnvelope.kmsKeyVersion,
-            timestamp: rec.meta.timestamp,
+            flags: rec.flags,
+            updatedAt: rec.meta.timestamp,
           });
+        } catch (dualWriteErr) {
+          // Best-effort compensating rollback of FtdpAnonRecord if secondary write fails
+          await defraClient.deleteDocument("FtdpAnonRecord", defraDocId).catch(() => {});
+          throw dualWriteErr;
         }
-        await defraClient.upsertConsentState({
-          deploymentId: rec.meta.deploymentId,
-          uidHash: rec.meta.uidHash,
-          flags: rec.flags,
-          updatedAt: rec.meta.timestamp,
-        });
       }
 
       store.addRecord(rec.meta.deploymentId, {
@@ -936,6 +971,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
           const authz = canManageDeployment(dep, session, hasValidApiKey, apiKeyConfigured);
           if (!authz.allowed) return reply(authz.status, { error: authz.error });
           store.deleteDeploymentData(deploymentId);
+          if (defraClient) {
+            void defraClient.deleteDeploymentDocuments(deploymentId).catch(() => {});
+          }
           return reply(200, { deleted: true, id: deploymentId });
         }
       }
@@ -1449,19 +1487,26 @@ export function createFtdpServer(options: FtdpServerOptions) {
           const piiObj = piiByRecordId.get(r.meta.recordId);
           // Decrypt AES-256-GCM envelope in memory and hash canonical plaintext deterministically — NEVER export raw PII
           let deterministicPiiInput: string | null = null;
+          let isClientWrapped = false;
           if (piiObj) {
             if (isEncryptedPiiEnvelope(piiObj)) {
-              try {
-                const decrypted = piiCrypto.decrypt(deploymentId, piiObj.piiCiphertext, piiObj.kmsKeyVersion);
-                deterministicPiiInput = canonicalJson(decrypted);
-              } catch {
-                deterministicPiiInput = piiObj.piiCiphertext;
+              if (piiObj.piiCiphertext.startsWith("v1-client:") || piiObj.kmsKeyVersion === "client-wrapped-v1") {
+                isClientWrapped = true;
+              } else {
+                try {
+                  const decrypted = piiCrypto.decrypt(deploymentId, piiObj.piiCiphertext, piiObj.kmsKeyVersion);
+                  deterministicPiiInput = canonicalJson(decrypted);
+                } catch {
+                  deterministicPiiInput = piiObj.piiCiphertext;
+                }
               }
             } else {
               deterministicPiiInput = canonicalJson(piiObj);
             }
           }
-          const piiHash = deterministicPiiInput
+          const piiHash = isClientWrapped
+            ? "client_wrapped_unreadable"
+            : deterministicPiiInput
             ? `sha256:${crypto
                 .createHash("sha256")
                 .update(`${deploymentId}:${r.meta.uidHash}:${deterministicPiiInput}`)
@@ -1470,7 +1515,11 @@ export function createFtdpServer(options: FtdpServerOptions) {
                 .createHash("sha256")
                 .update(`${deploymentId}:${r.meta.uidHash}:no-pii`)
                 .digest("hex")}`;
-          const piiStatus = piiObj ? "hashed_from_aes256_vault" : "none_collected";
+          const piiStatus = isClientWrapped
+            ? "client_wrapped_unreadable"
+            : piiObj
+            ? "hashed_from_aes256_vault"
+            : "none_collected";
           const payoutRail =
             typeof r.anon.payoutRail === "string"
               ? r.anon.payoutRail
@@ -1992,6 +2041,10 @@ export function createFtdpServer(options: FtdpServerOptions) {
         const deploymentId = safeDecodeParam(domainsMatch[1]);
         if (!store.state.domains) store.state.domains = {};
         if (method === "GET") {
+          const dep = store.state.deployments[deploymentId];
+          if (!dep) return reply(404, { error: "Deployment not found" });
+          const authz = canManageDeployment(dep, session, hasValidApiKey, apiKeyConfigured);
+          if (!authz.allowed) return reply(authz.status, { error: authz.error });
           return reply(200, { deploymentId, data: store.state.domains[deploymentId] || [] });
         }
         if (method === "POST") {
@@ -2410,7 +2463,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
           : msg === "Invalid JSON body" || msg.startsWith("Invalid domain name:")
           ? 400
           : 500;
-      return reply(status, { error: msg });
+      return reply(status, { error: status === 500 ? "Internal server error" : msg });
     }
   }
 
@@ -2454,7 +2507,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
       res.end(out.body);
     } catch (err: unknown) {
       const status = err instanceof HttpError ? err.status : 500;
-      const msg = err instanceof Error ? err.message : "Internal server error";
+      const msg = status === 500 ? "Internal server error" : err instanceof Error ? err.message : "Request error";
       res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
       res.end(JSON.stringify({ error: msg }));
     }
