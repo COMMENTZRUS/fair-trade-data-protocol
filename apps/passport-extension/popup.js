@@ -507,7 +507,7 @@ function getSelectedUnionIds() {
   if (Array.isArray(appState.settings.selectedUnionIds)) {
     return appState.settings.selectedUnionIds;
   }
-  return appState.settings.unionId ? [appState.settings.unionId] : [];
+  return DEFAULT_DATA_UNIONS.map((u) => u.id);
 }
 
 async function saveSelectedUnionIds(nextIds) {

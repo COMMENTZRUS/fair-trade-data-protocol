@@ -1,7 +1,7 @@
 import { AutoCaptureConfig, PlatformGuide, UsdcPayoutRail } from "./types";
 
 export const SNIPPET_VERSION = "1.4.0";
-export const EXTENSION_VERSION = "3.3.1";
+export const EXTENSION_VERSION = "3.3.3";
 
 export const DEFAULT_AUTO_CAPTURE: AutoCaptureConfig = {
   pageViews: true,

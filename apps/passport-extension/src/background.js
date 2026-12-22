@@ -2,6 +2,7 @@ import {
   buildZeroPiiPassportSignal,
   DEFAULT_DATA_UNIONS,
   DEFAULT_NODE_URL,
+  DEFAULT_SELECTED_UNION_IDS,
   DEFAULT_UNION_ID,
   evaluateUrlFirewall,
   EXTENSION_VERSION,
@@ -28,7 +29,7 @@ const DEFAULT_SETTINGS = {
   nodeId: "", // Anonymous random local node_<hex>
   livingHistorySyncKey: "", // Optional cross-device cloud backup key (ftdp_lh_...)
   unionId: DEFAULT_UNION_ID,
-  selectedUnionIds: [DEFAULT_UNION_ID], // Checkbox multi-select of B2B Data Unions (empty = local-only)
+  selectedUnionIds: [...DEFAULT_SELECTED_UNION_IDS], // All 10 Data Unions auto-selected on fresh install (empty = local-only)
   nodeUrl: DEFAULT_NODE_URL,
   customBlockedDomains: [],
   pausedUntilMs: 0,
@@ -130,7 +131,7 @@ async function getStateUnlocked() {
   const storedSettings = data.settings || {};
   const merged = { ...DEFAULT_SETTINGS, ...storedSettings };
   if (!Array.isArray(storedSettings.selectedUnionIds)) {
-    merged.selectedUnionIds = [merged.unionId || DEFAULT_UNION_ID];
+    merged.selectedUnionIds = [...DEFAULT_SELECTED_UNION_IDS];
   } else {
     merged.selectedUnionIds = normalizeUnionIdList(storedSettings.selectedUnionIds);
   }

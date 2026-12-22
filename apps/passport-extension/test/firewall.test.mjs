@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import {
   buildZeroPiiPassportSignal,
   classifyCoarseTopic,
+  DEFAULT_DATA_UNIONS,
+  DEFAULT_SELECTED_UNION_IDS,
   detectPayoutRail,
   evaluateUrlFirewall,
   sanitizeLocalVisitMeta,
@@ -703,4 +705,16 @@ test("H-10: validateCustomNodeUrl blocks SSRF/private/metadata IPs, creds & clea
   assert.equal(ok.ok, true);
   assert.equal(ok.origin, "https://community-node.example.com:8443");
   assert.equal(ok.permissionPattern, "https://community-node.example.com/*");
+});
+
+test("All 10 live Data Unions are auto-selected by default on fresh install", () => {
+  assert.equal(DEFAULT_DATA_UNIONS.length, 10);
+  const ids = DEFAULT_DATA_UNIONS.map((u) => u.id);
+  assert.equal(new Set(ids).size, 10, "All 10 Data Union IDs must be unique");
+  assert.equal(DEFAULT_SELECTED_UNION_IDS.length, 10);
+  assert.deepEqual(DEFAULT_SELECTED_UNION_IDS, ids);
+
+  const bgSrc = fs.readFileSync(path.join(extRoot, "src", "background.js"), "utf8");
+  assert.match(bgSrc, /selectedUnionIds:\s*\[\.\.\.DEFAULT_SELECTED_UNION_IDS\]/);
+  assert.match(bgSrc, /if\s*\(!Array\.isArray\(storedSettings\.selectedUnionIds\)\)\s*\{\s*merged\.selectedUnionIds\s*=\s*\[\.\.\.DEFAULT_SELECTED_UNION_IDS\]/);
 });

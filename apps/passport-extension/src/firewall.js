@@ -11,7 +11,7 @@
  *    (e.g. "running-shoes", "clean-energy", "artificial-intelligence") with `piiFields: 0`.
  */
 
-export const EXTENSION_VERSION = "3.3.1";
+export const EXTENSION_VERSION = "3.3.3";
 export const DEFAULT_NODE_URL = "https://ftdp-node-production.up.railway.app";
 export const DEFAULT_UNION_ID = "ftdp-panorama-behavioral-ad-union";
 
@@ -46,7 +46,29 @@ export const DEFAULT_DATA_UNIONS = [
     name: "FTDP Verified Viewers Union",
     summary: "Verified audience cohorts (96.5% USDC to websites)",
   },
+  {
+    id: "ftdp-spl-transfer-hook-union-mainnet",
+    name: "Token-2022 Transfer-Hook Data Union",
+    summary: "SPL Token-2022 transfer-hook Data Union on Solana Mainnet",
+  },
+  {
+    id: "news-curation-root",
+    name: "News & Curation Data Union (Tier-1 Root)",
+    summary: "Root news curation & editorial trend signals across publishers",
+  },
+  {
+    id: "panorama-pool",
+    name: "Panorama Contributor Pool (Tier-2 AutoPull)",
+    summary: "Pooled Panorama publisher behavioral & intent trends",
+  },
+  {
+    id: "topnews-pool",
+    name: "Top News Contributor Pool (Tier-2 AutoPull)",
+    summary: "Pooled Top News headline & topic engagement velocity",
+  },
 ];
+
+export const DEFAULT_SELECTED_UNION_IDS = DEFAULT_DATA_UNIONS.map((u) => u.id);
 
 /**
  * Built-in sensitive domain & path protection rules (fail-closed).

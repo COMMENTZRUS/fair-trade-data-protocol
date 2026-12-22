@@ -129,7 +129,7 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
 
             <h3>5. Living History App Browser Extension (Chrome, Brave &amp; Firefox)</h3>
             <p>
-              The optional open-source <strong>Living History App</strong> browser extension (v3.3.1)
+              The optional open-source <strong>Living History App</strong> browser extension (v3.3.3)
               uses a local-first, zero-PII design with zero wallet or account setup required, and
               includes an in-browser BLS12-381 Groth16 zero-PII proof verifier (using a hardcoded
               verifying key, RISC Zero imageId, and pinned Solana epoch-anchor signer) plus read-only
@@ -144,7 +144,7 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
                 as scroll depth or video watch progress) are stored locally on your device via{" "}
                 <code>storage.local</code>. Upon installation, the extension initializes a random,
                 pseudonymous browser identifier (<code>node_&lt;hex&gt;</code>, not linked to your
-                name, email, or wallet) with Light Node verification and default Data Union
+                name, email, or wallet) with Light Node verification and all 10 default Data Union
                 checkboxes enabled; unchecking all Data Unions stops anonymous trend sharing
                 (local browsing history only), and toggling the separate ZK Light Node switch OFF
                 also stops 10-minute public zero-PII proof checks. You can toggle the Master Switch
