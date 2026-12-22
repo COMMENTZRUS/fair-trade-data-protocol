@@ -98,7 +98,7 @@ const USE_CASES: UseCaseProfile[] = [
         isReturningReader: true,
         trafficChannel: "social",
         deviceClass: "desktop",
-        snippetVersion: "1.2.0",
+        snippetVersion: "1.4.0",
       },
     },
   },
@@ -566,7 +566,7 @@ export function UseCasesPage({
                 </div>
                 <div className="v2-comic-panel-foot">
                   Panorama checks real screen visibility &amp; creates a Zero-Knowledge math receipt
-                  with zero personal data stored.
+                  stamped on Solana and saved permanently on Arweave — zero personal data ever uploaded.
                 </div>
               </article>
 
@@ -770,7 +770,7 @@ export function UseCasesPage({
                   <tr>
                     <td><strong>Consent Compliance</strong></td>
                     <td>Unverifiable PDF checkboxes with high GDPR / CCPA audit risk</td>
-                    <td>Cryptographic <strong>Opt-In Consent Merkle Proofs</strong> verifiable per session</td>
+                    <td>Cryptographic <strong>Opt-In Consent Merkle Proofs</strong>, permanent Arweave/Solana zero-PII receipts &amp; 1-click <strong>Solana Force-Revoke Escape Hatch</strong></td>
                   </tr>
                   <tr>
                     <td><strong>AI Agent Licensing</strong></td>
@@ -780,7 +780,7 @@ export function UseCasesPage({
                   <tr>
                     <td><strong>Data Ownership</strong></td>
                     <td>Locked inside proprietary vendor silos</td>
-                    <td>Open-source Source Network <code>defradb.rs</code> + 1-click <strong>Hashed-PII CSV export</strong></td>
+                    <td>Open-source Source Network <code>defradb.rs</code>, federated community nodes &amp; 1-click <strong>Hashed-PII CSV export</strong></td>
                   </tr>
                 </tbody>
               </table>

@@ -7,6 +7,7 @@ import {
 } from "./Graphics";
 import {
   DEVNET_E2E_PAYOUT_TX_URL,
+  LIVE_ZK_VALIDIUM_PROOFS,
   SOLANA_DEVNET_PROGRAMS,
   SOLANA_MAINNET_PROGRAMS,
 } from "../lib/constants";
@@ -625,7 +626,8 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                   <li>Granular opt-in consent flags committed to a cryptographic Merkle root.</li>
                   <li>Strict PII separation: passwords/CVV dropped at browser; email/name encrypted in a private vault.</li>
                   <li>Buyers pay directly into a Solana Data Union — 96.5% goes to contributors &amp; publishers.</li>
-                  <li>Time-bounded access grants automatically expire and revoke via Source Network Zanzibar ACP.</li>
+                  <li>Tiny zero-PII math proofs are timestamped on Solana and saved permanently on Arweave — never raw user data.</li>
+                  <li>Time-bounded access grants auto-expire, and anyone can hit the 1-click Solana Force-Revoke Escape Hatch to opt out even if a server goes offline.</li>
                 </ul>
               </div>
             </div>
@@ -710,9 +712,11 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
             </h1>
             <p style={{ fontSize: "1.12rem", maxWidth: 840 }}>
               Most platforms ask you to trust their privacy policy. FTDP enforces privacy at{" "}
-              <strong>three independent technical walls</strong>: inside the browser snippet, inside
-              the DNS-locked ingestion gateway, and inside Source Network&apos;s open-source{" "}
-              <strong>defradb.rs</strong> (Apache-2.0 / MIT) storage engine.
+              <strong>four independent technical walls</strong>: inside the browser snippet, inside
+              per-website encrypted local vaults (with optional &ldquo;only-you-hold-the-key&rdquo;
+              wrapping), across federated zero-PII <strong>defradb.rs</strong> replicas, and via
+              public zero-PII math receipts on Solana &amp; Arweave with a Solana Force-Revoke Escape
+              Hatch.
             </p>
 
             <div className="ftd-grid-2" style={{ margin: "1.5em 0" }}>
@@ -724,7 +728,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                   <li><strong>Consent Bitmask</strong>: exact permissions you toggled on (Analytics, Data Union, AI Training, Ads, Karma).</li>
                   <li><strong>Hashed Pseudonym (<code>uidHash</code>)</strong>: one-way SHA-256 hash — cannot be reversed into your email or name.</li>
                   <li><strong>Non-PII Behavioral Signals</strong>: page path, UTM tags, topic selections, ratings, scroll depth, and allowlisted theme/locale cookies.</li>
-                  <li><strong>Cryptographic Merkle Proof</strong>: proves your opt-in status before any buyer query is answered.</li>
+                  <li><strong>Public Zero-PII Math Receipts (Solana + Arweave)</strong>: every 10 minutes a tiny proof showing <code>piiFields: 0</code> is timestamped on Solana and archived permanently on Arweave — zero raw browsing data ever goes on-chain.</li>
                 </ul>
               </div>
               <div className="ftd-card-box">
@@ -734,21 +738,21 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                 <ul style={{ paddingLeft: "1.2em", marginBottom: 0 }}>
                   <li><strong>Passwords, PINs, CVV, Card Numbers, SSNs, File Uploads</strong>: hard-dropped inside the browser before any network request is made.</li>
                   <li><strong>Auth / Session / JWT / CSRF Cookies</strong>: automatically stripped by regex blocklist — never captured.</li>
-                  <li><strong>Email, Name, Phone, Street Address</strong>: auto-routed into <code>FtdpPiiVault</code>, encrypted per-deployment with AES-256-GCM (HKDF + AAD), and hard-blocked from P2P replication.</li>
-                  <li><strong>Spoofed Websites</strong>: blocked with <code>HTTP 403</code> unless the browser <code>Origin</code> matches a DNS TXT verified domain.</li>
+                  <li><strong>Email, Name, Phone, Street Address</strong>: auto-routed into <code>FtdpPiiVault</code> (AES-256-GCM local-only, or optional <code>v1-client:</code> user-only key so not even the server operator can unlock it) and hard-blocked from federated peer replication.</li>
+                  <li><strong>Spoofed Websites &amp; Ignored Opt-Outs</strong>: unverified origins are blocked with <code>HTTP 403</code>, and anyone can post a signed Force-Revoke Escape Hatch note directly on Solana to withdraw consent permissionlessly.</li>
                 </ul>
               </div>
             </div>
 
             <div className="ftd-sub-box">
-              <h4>Why Source Network <code>defradb.rs</code>?</h4>
+              <h4>Why Source Network <code>defradb.rs</code> + Federated Replicas?</h4>
               <p style={{ marginBottom: 0 }}>
                 FTDP runs on Source Network&apos;s pure-Rust <strong>defradb.rs v0.20.0</strong>{" "}
-                (dual-licensed Apache-2.0 / MIT — avoiding restrictive BSL licenses). Every
-                anonymized document gets a content-addressed IPFS CID in Regolith storage, supports
-                peer-to-peer libp2p replication across Data Union nodes, enforces Local Zanzibar
-                Access Control Policies (ACP), and evolves schemas non-destructively via compiled
-                WebAssembly (LensVM) transforms.
+                (dual-licensed Apache-2.0 / MIT — avoiding restrictive BSL licenses). Community
+                operators can launch a federated read/verify replica in one command
+                (<code>docker compose --profile federated-replica up -d</code>) that syncs strictly
+                zero-PII Data Union collections (<code>FtdpAnonRecord</code>) over libp2p —{" "}
+                <strong>never</strong> replicating private <code>FtdpPiiVault</code> vaults.
               </p>
             </div>
           </div>
@@ -895,6 +899,16 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                   ],
                 },
                 {
+                  badge: "LIVE NOW · NEW",
+                  live: true,
+                  title: "M4.6: ZK-Validium Decentralization Suite & Living History v3.3.0",
+                  items: [
+                    "Permanent $0 Arweave receipts dual-anchored inside Solana Mainnet-Beta Memos (zero raw user data or PII ever uploaded to Arweave or Solana).",
+                    "Living History v3.3.0 Chrome/Brave/Firefox extension verifies BLS12-381 Groth16 proofs right in your browser, links to Arweave & Solscan receipts, and supports custom community node URLs.",
+                    "Permissionless Solana L1 Force-Revoke Escape Hatch, 1-command federated zero-PII DefraDB replicas (FtdpPiiVault never synced), and optional client-wrapped v1-client: PII vaults.",
+                  ],
+                },
+                {
                   badge: "NEXT MILESTONES",
                   live: false,
                   title: "M5–M6: External Audit, Squads v4 Handover & npm Publish",
@@ -947,6 +961,22 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                   Mainnet Transfer-Hook USDC Union
                 </a>
                 <a
+                  className="ftd-btn ftd-btn-primary ftd-btn-sm"
+                  href={LIVE_ZK_VALIDIUM_PROOFS.arweaveReceiptUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Live Arweave Receipt ↗
+                </a>
+                <a
+                  className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                  href={LIVE_ZK_VALIDIUM_PROOFS.solanaDualAnchorUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Solana Dual-Anchor Memo ↗
+                </a>
+                <a
                   className="ftd-btn ftd-btn-outline ftd-btn-sm"
                   href={DEVNET_E2E_PAYOUT_TX_URL}
                   target="_blank"
@@ -970,9 +1000,9 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
             <div className="ftd-grid-2">
               {[
                 {
-                  tag: "UPGRADE 1 · STORAGE & P2P",
+                  tag: "UPGRADE 1 · STORAGE & P2P (PROFILE LIVE)",
                   title: "Multi-Node Self-Hosted defradb.rs P2P Mesh",
-                  desc: "Community operators and partner apps spin up additional Apache-2.0/MIT defradb.rs nodes linked over libp2p. Anonymized datasets (FtdpAnonRecord, CommentRecord, RatingRecord, VoteRecord) replicate seamlessly across peers while FtdpPiiVault remains strictly local-only and hard-blocked from P2P sync.",
+                  desc: "The 1-command federated-replica Docker profile is now live for community operators (FTDP_DEFRADB_PEERS). Anonymized datasets (FtdpAnonRecord, CommentRecord, RatingRecord, VoteRecord) sync across peers while FtdpPiiVault remains strictly local-only and hard-blocked from P2P sync.",
                 },
                 {
                   tag: "UPGRADE 2 · DECENTRALIZED KMS & ACP",
@@ -990,9 +1020,9 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                   desc: "Expand live Solana USDC Data Unions across Panorama Protocol Behavioral Ads, Streamy Video & Ethical Ads, and Top News / TTN Web3 Discussion Boards, paired with permissionless Compute-to-Data worker nodes settled automatically in USDC via on-chain escrow.",
                 },
                 {
-                  tag: "UPGRADE 5 · PUBLISHER ANALYTICS & COHORT SDK",
-                  title: "Self-Serve Behavioral Cohort Builder & ZK Consent Receipts",
-                  desc: "Turnkey publisher dashboards and zero-knowledge consent proofs so enterprise websites can define high-value behavioral segments for Panorama Protocol advertisers with automated GDPR/CCPA compliance reporting.",
+                  tag: "UPGRADE 5 · ZK SETTLEMENT (PROOFS LIVE)",
+                  title: "On-Chain ZK-Gated MultiSplitter Settlement (Next)",
+                  desc: "BLS12-381 Groth16 + permanent Arweave/Solana ZK-Validium receipts are live today with zero-PII proof checks right inside the browser. Next up: optional Devnet-verified smart contract adapters that let ZK proofs update Data Union share weights automatically without any admin signer.",
                 },
                 {
                   tag: "UPGRADE 6 · FOUNDATION GOVERNANCE",

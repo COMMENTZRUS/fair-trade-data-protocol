@@ -4,6 +4,7 @@ import {
   computeFlagMask,
   DEVNET_E2E_PAYOUT_TX_URL,
   ETH_MAINNET_USDC_ADDRESS,
+  LIVE_ZK_VALIDIUM_PROOFS,
   SOLANA_DEVNET_PROGRAMS,
   SOLANA_MAINNET_PROGRAMS,
   SOLANA_MAINNET_USDC_MINT,
@@ -56,6 +57,7 @@ type DocSectionId =
   | "sdk"
   | "api"
   | "privacy-spec"
+  | "zk-validium"
   | "solana-contracts"
   | "evm-contracts"
   | "self-host"
@@ -69,16 +71,17 @@ const DOC_NAV_GROUPS: Array<{
     group: "Getting Started",
     items: [
       { id: "quickstart", label: "Quickstart (5-Min Setup)", badge: "Start", keywords: "html shopify wordpress react nextjs dns txt snippet" },
-      { id: "architecture", label: "Protocol Architecture", keywords: "defradb crdt flow layers ports lensvm schema" },
+      { id: "architecture", label: "Protocol Architecture", keywords: "defradb crdt flow layers ports lensvm schema federated replica arweave validium" },
     ],
   },
   {
     group: "SDK & APIs",
     items: [
       { id: "agentic", label: "Agentic Economy (x402 & MCP)", badge: "New", keywords: "x402 402 mcp agent sdk ftdp_agt llms.txt agent.json receipt consent steward kill switch kya rfd a2a webhooks zk groth16 risc0" },
-      { id: "sdk", label: "TypeScript SDK (@ftdp/sdk)", badge: "Dual ESM/CJS", keywords: "solana pda anchor web3 evm client isClaimableSolanaWallet import cli" },
-      { id: "api", label: "REST API Reference", badge: "50+ Routes", keywords: "http endpoints curl health records deployments csv analytics jwt x402 mcp kya rfd webhooks zk light node living history backfill chat" },
-      { id: "privacy-spec", label: "Privacy Firewall & Consent", keywords: "pii vault aes-256-gcm merkle bitmask gdpr ccpa csv hashed autocomplete jwt referrer" },
+      { id: "sdk", label: "TypeScript SDK (@ftdp/sdk)", badge: "Dual ESM/CJS", keywords: "solana pda anchor web3 evm client isClaimableSolanaWallet import cli vault key x-ftdp-user-vault-key arweave" },
+      { id: "api", label: "REST API Reference", badge: "55+ Routes", keywords: "http endpoints curl health records deployments csv analytics jwt x402 mcp kya rfd webhooks zk light node living history backfill chat arweave validium force-revoke vault key" },
+      { id: "privacy-spec", label: "Privacy Firewall & Consent", keywords: "pii vault aes-256-gcm merkle bitmask gdpr ccpa csv hashed autocomplete jwt referrer vault key x-ftdp-user-vault-key v1-client force-revoke" },
+      { id: "zk-validium", label: "ZK-Validium, Arweave & Escape Hatch", badge: "v3.3", keywords: "zk validium arweave ans-104 turbo solana memo escape hatch force revoke revocation groth16 bls12-381 risc0 light node living history" },
     ],
   },
   {
@@ -91,7 +94,7 @@ const DOC_NAV_GROUPS: Array<{
   {
     group: "Operations & Tools",
     items: [
-      { id: "self-host", label: "Self-Hosting & Docker", keywords: "docker compose railway defradb env mainnet pda fail-fast" },
+      { id: "self-host", label: "Self-Hosting & Docker", keywords: "docker compose railway defradb env mainnet pda fail-fast federated replica arweave privy force-revoke" },
       { id: "sandbox", label: "Live Interactive Sandbox", badge: "Try Live", keywords: "test ingest dns verify snippet metering" },
     ],
   },
@@ -113,9 +116,12 @@ const API_ENDPOINTS = [
   { group: "Analytics", method: "GET", path: "/api/v1/deployments/:id/export/csv", desc: "Download behavioral CSV dataset with deterministic SHA-256 hashed PII (zero raw PII)" },
   { group: "Domain Lock", method: "POST", path: "/api/v1/deployments/:id/domains", desc: "Generate _ftdp-verify.<domain> DNS TXT ownership challenge" },
   { group: "Domain Lock", method: "POST", path: "/api/v1/deployments/:id/domains/verify", desc: "Verify DNS TXT (_ftdp-verify or apex) and enforce browser Origin lock" },
-  { group: "Ingestion", method: "POST", path: "/v1/records", desc: "Ingest consent-segregated record into defradb.rs (anon + AES-256-GCM PII vault)" },
+  { group: "Ingestion", method: "POST", path: "/v1/records", desc: "Ingest consent-segregated record into defradb.rs (anon + AES-256-GCM PII vault; optional x-ftdp-user-vault-key for client-wrapped v1-client: zero-knowledge storage)" },
   { group: "Consent", method: "GET", path: "/api/v1/deployments/:id/merkle/root", desc: "Fetch latest opt-in consent Merkle root and leaf count" },
   { group: "Consent", method: "GET", path: "/api/v1/deployments/:id/merkle/proof/:uidHash", desc: "Fetch verifiable double-hashed Merkle inclusion proof for a user's consent bitmask" },
+  { group: "Consent", method: "POST", path: "/v1/consent/force-revoke/prepare", desc: "Build a <=566B Solana SPL Memo v2 consent force-revoke payload for user Ed25519 signing" },
+  { group: "Consent", method: "POST", path: "/v1/consent/force-revoke/ingest", desc: "Submit a signed force-revoke memo payload or finalized Solana txSignature (replay-protected)" },
+  { group: "Consent", method: "GET", path: "/v1/consent/revocations", desc: "Public zero-PII consent revocation Merkle root and hashed revocation log" },
   { group: "Access Gate", method: "POST", path: "/api/v1/deployments/:id/records/read", desc: "Serve strictly anonymized records after verifying consent flags & access grant" },
   { group: "Comment v1", method: "GET", path: "/api/v1/comments/thread?targetUri=...", desc: "Read threaded discussions, average ratings, and aggregate vote score" },
   { group: "Comment v1", method: "GET", path: "/api/v1/comments/karma/:uidHash", desc: "Query portable cross-app user karma across all participating deployments" },
@@ -133,6 +139,9 @@ const API_ENDPOINTS = [
   { group: "Backfill", method: "POST", path: "/api/v1/deployments/:id/import/historical", desc: "Ingest client-shredded zero-PII historical cohorts (CSV or @ftdp/import CLI; owner auth required)" },
   { group: "Backfill", method: "POST", path: "/api/v1/deployments/:id/connectors/backfill", desc: "Zero-storage historical backfill via Plausible, GA4 Data API, or Shopify read-only APIs (SSRF-guarded)" },
   { group: "ZK & Light Node", method: "GET", path: "/v1/zk/config", desc: "Public Hybrid ZK configuration (pinned RISC Zero imageId, Groth16 verifying key, curve & selector)" },
+  { group: "ZK & Light Node", method: "GET", path: "/v1/zk/receipts", desc: "Public zero-PII epoch receipts with permanent Arweave DA URL and Solana Memo anchor links" },
+  { group: "ZK & Light Node", method: "GET", path: "/v1/zk/receipts/:unionId", desc: "Single Data Union zero-PII ZK claim, Groth16 proof/VK, Arweave receipt, and Solscan anchor" },
+  { group: "ZK & Light Node", method: "POST", path: "/v1/zk/anchor-solana", desc: "Publish permanent Arweave DA receipt and Solana dual-anchor SPL Memo v2 tx (operator auth)" },
   { group: "ZK & Light Node", method: "POST", path: "/v1/zk/prove-now", desc: "Trigger immediate BLS12-381 Groth16 epoch proving across active Data Unions (operator auth required)" },
   { group: "ZK & Light Node", method: "POST", path: "/v1/zk/receipts", desc: "Submit verified RISC Zero STARK + Groth16 receipts (pinned VK + HMAC-SHA256 starkAttestation; operator auth)" },
   { group: "ZK & Light Node", method: "GET", path: "/v1/passport/witness-bundle", desc: "Fetch CDN-cacheable witness bundle (Consent Roots, FTDP_CONSENT_V1 receipts & Groth16 proofs) for Light Nodes" },
@@ -380,6 +389,7 @@ curl -s -X POST ${cleanNodeUrl}/api/v1/deployments/${effectiveDepId || "YOUR_DEP
   -d '{"domain":"your-site.com"}'
 
 # 3. Ingest a consent-segregated behavioral event (0 raw PII leaves the local vault)
+# Optional: add -H "x-ftdp-user-vault-key: <32+-char-user-derived-key>" for v1-client: zero-knowledge vaulting
 curl -s -X POST ${cleanNodeUrl}/v1/records \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -396,7 +406,13 @@ curl -s -X POST ${cleanNodeUrl}/v1/records \\
     "pii": { "hint": "aes-256-gcm-local-only" }
   }'
 
-# 4. Export Hashed-PII CSV behavioral dataset
+# 4. Inspect public zero-PII ZK-Validium receipts (Solana Memo + Arweave permanent link)
+curl -s ${cleanNodeUrl}/v1/zk/receipts
+
+# 5. Inspect public consent revocation Merkle root (Solana Force-Revoke Escape Hatch)
+curl -s ${cleanNodeUrl}/v1/consent/revocations
+
+# 6. Export Hashed-PII CSV behavioral dataset
 curl -s -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
   "${cleanNodeUrl}/api/v1/deployments/${effectiveDepId || "YOUR_DEPLOYMENT_ID"}/export/csv"`;
 
@@ -417,6 +433,9 @@ curl -s -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
                 <span className="v2-pill" style={{ background: "rgba(228, 156, 48, 0.16)", color: "#fde68a", borderColor: "rgba(228, 156, 48, 0.35)" }}>
                   Solana Mainnet-Beta · 100% USDC
                 </span>
+                <span className="v2-pill dark-live">
+                  Solana + Arweave ZK-Validium
+                </span>
               </div>
               <h1 className="v2-hero-title" style={{ fontSize: "clamp(1.75rem, 3vw, 2.4rem)", marginBottom: 6 }}>
                 Developer Documentation &amp; Protocol Reference
@@ -424,7 +443,9 @@ curl -s -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
               <p style={{ color: "rgba(230, 242, 249, 0.82)", marginBottom: 0, maxWidth: 740, fontSize: "0.96rem" }}>
                 Everything you need to embed the privacy firewall snippet, integrate <code>@ftdp/sdk</code>{" "}
                 &amp; <code>@ftdp/agent-sdk</code>, pay per query via HTTP 402 (<code>x402</code>) &amp;
-                Remote MCP (<code>/mcp</code>), audit Solana &amp; EVM MultiSplitters, or self-host a node.
+                Remote MCP (<code>/mcp</code>), verify permanent Arweave receipts, trigger Solana
+                Force-Revoke opt-outs, lock PII with client-wrapped vault keys, or run a federated
+                zero-PII replica.
               </p>
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
@@ -461,7 +482,7 @@ curl -s -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
               Docs Menu:{" "}
               {DOC_NAV_GROUPS.flatMap((g) => g.items).find((i) => i.id === section)?.label || "Quickstart"}
             </span>
-            <span>{mobileDocsMenuOpen ? "Hide ▴" : "Browse 10 Guides ▾"}</span>
+            <span>{mobileDocsMenuOpen ? "Hide ▴" : "Browse 11 Guides ▾"}</span>
           </button>
 
           {/* Sticky Searchable Sidebar */}
@@ -655,10 +676,12 @@ window.FTDP?.trackStoryAction("story_upvote", { storyId: "tn-2026-412", section:
                 <span className="v2-pill aqua" style={{ marginBottom: 10 }}>System Design</span>
                 <h2>Protocol Architecture &amp; Data Flow</h2>
                 <p>
-                  Fair Trade Data Protocol separates privacy-safe behavioral telemetry from personal
-                  identity at the browser edge, stores replicated CRDT records in Source Network{" "}
-                  <code>defradb.rs v0.20.0</code>, and settles campaign payouts in constant time on
-                  Solana Mainnet-Beta.
+                  Think of FTDP like a <strong>sealed off-chain bank vault paired with a public
+                  notary receipt</strong>. Personal info and raw browsing rows stay private inside
+                  each deployment&apos;s off-chain vault, anonymized trends replicate across federated
+                  Source Network <code>defradb.rs v0.20.0</code> peers, tiny zero-PII math proofs are
+                  timestamped on Solana and archived permanently on Arweave, and revenue splits settle
+                  in constant time on Solana Mainnet-Beta.
                 </p>
 
                 <div
@@ -686,9 +709,11 @@ window.FTDP?.trackStoryAction("story_upvote", { storyId: "tn-2026-412", section:
                   <div style={{ padding: 16, borderRadius: 10, background: "#fffaf0", border: "1px solid rgba(228, 156, 48, 0.35)" }}>
                     <strong style={{ color: "#9a5d08" }}>FtdpPiiVault (Local-Only · Encrypted)</strong>
                     <p style={{ fontSize: "0.86rem", marginTop: 6, marginBottom: 0 }}>
-                      Physically blocked from peer-to-peer sync and buyer read APIs. Any optional
-                      operator-retained fields are encrypted per deployment using{" "}
-                      <code>HKDF-SHA256 + AES-256-GCM</code> with authenticated associated data (AAD).
+                      Physically blocked from peer-to-peer sync (even across federated{" "}
+                      <code>FTDP_DEFRADB_PEERS</code> replicas) and buyer read APIs. Any optional
+                      operator-retained fields use <code>HKDF-SHA256 + AES-256-GCM</code> with AAD —
+                      or optional <code>v1-client:</code> wrapping via <code>x-ftdp-user-vault-key</code>{" "}
+                      so not even the node operator can decrypt them.
                     </p>
                   </div>
                 </div>
@@ -945,6 +970,39 @@ const langGraphTools = createLangGraphTools(client);`}
                 <h3>Core Client &amp; Solana Mainnet Builders</h3>
                 <CodeBlock title="src/ftdp-integration.ts" code={sdkFullExample} onCopy={props.copyText} />
 
+                <h3>Client-Wrapped PII Vaults &amp; Zero-PII ZK-Validium Receipts</h3>
+                <p style={{ fontSize: "0.9rem" }}>
+                  Want zero-knowledge-to-operator PII storage? Pass a 32+ character user-derived key
+                  via <code>x-ftdp-user-vault-key</code> so even the server operator cannot unlock the
+                  encrypted PII vault. You can also fetch live Solana + Arweave zero-PII proofs
+                  directly over REST:
+                </p>
+                <CodeBlock
+                  title="Optional v1-client: Vault Key + Fetch Live Arweave & Solana Proofs"
+                  code={`// 1. Store optional PII wrapped with a user-only key (server refuses to decrypt v1-client: envelopes)
+await ftdp.ingestV1Record(
+  {
+    meta: {
+      recordId: "evt-zk-01",
+      deploymentId: "${effectiveDepId || "YOUR_DEPLOYMENT_ID"}",
+      uidHash: "0x1111111111111111111111111111111111111111111111111111111111111111",
+      schemaVersion: "1.0.0",
+      timestamp: Math.floor(Date.now() / 1000),
+      source: "serverApi",
+    },
+    flags: "${activeFlagMask}",
+    anon: { event: "article_read", topic: "clean-energy" },
+    pii: { email: "buyer@example.com" },
+  },
+  { "x-ftdp-user-vault-key": userDerivedVaultKey32PlusChars }
+);
+
+// 2. Fetch public zero-PII epoch proofs (permanent Arweave URL + Solscan Memo anchor)
+const receipts = await fetch("${cleanNodeUrl}/v1/zk/receipts").then((r) => r.json());
+console.log(receipts.arweaveUrl, receipts.solanaAnchor?.latestEpochAnchor?.explorerUrl);`}
+                  onCopy={props.copyText}
+                />
+
                 <h3>Key Exported Helpers</h3>
                 <div style={{ overflowX: "auto" }}>
                   <table className="v2-table">
@@ -1109,6 +1167,180 @@ const langGraphTools = createLangGraphTools(client);`}
                   prevent Merkle second-preimage attacks. Buyers can verify inclusion proofs via{" "}
                   <code>GET /api/v1/deployments/:id/merkle/proof/:uidHash</code>.
                 </div>
+
+                <h3>Optional &ldquo;Only-You-Hold-the-Key&rdquo; PII Vault (<code>x-ftdp-user-vault-key</code>)</h3>
+                <p style={{ fontSize: "0.9rem" }}>
+                  By default, optional personal fields are sealed with the node&apos;s per-deployment
+                  AES-256-GCM key. For extra protection, callers can pass their own 32+ character
+                  key (for example, derived from a user&apos;s wallet signature) in the{" "}
+                  <code>x-ftdp-user-vault-key</code> header. FTDP wraps the record in a{" "}
+                  <code>v1-client:</code> envelope that <strong>not even the server operator can
+                  decrypt</strong>.
+                </p>
+                <CodeBlock
+                  title="Zero-Knowledge-to-Operator PII Ingestion (curl & TypeScript)"
+                  code={`# curl: wrap PII with a user-only key (server returns 400 if shorter than 32 chars)
+curl -s -X POST ${cleanNodeUrl}/v1/records \\
+  -H "Content-Type: application/json" \\
+  -H "x-ftdp-user-vault-key: <32+-char-user-derived-secret-never-stored-by-server>" \\
+  -d '{
+    "meta": {
+      "recordId": "evt-vault-01",
+      "deploymentId": "${effectiveDepId || "YOUR_DEPLOYMENT_ID"}",
+      "uidHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
+      "schemaVersion": "1.0.0",
+      "timestamp": ${Math.floor(Date.now() / 1000)},
+      "source": "webSdk"
+    },
+    "flags": "${activeFlagMask}",
+    "anon": { "event": "article_read", "topic": "privacy" },
+    "pii": { "email": "reader@example.com" }
+  }'
+
+# @ftdp/sdk TypeScript
+await ftdp.ingestV1Record(record, { "x-ftdp-user-vault-key": userVaultKey });`}
+                  onCopy={props.copyText}
+                />
+
+                <div className="v2-callout green">
+                  <strong>Need an Operator-Proof Opt-Out?</strong> Any user can revoke consent
+                  directly on Solana Mainnet-Beta — even if a server ignores them — using the{" "}
+                  <button
+                    type="button"
+                    onClick={() => setSection("zk-validium")}
+                    style={{
+                      background: "none",
+                      border: "none",
+                      padding: 0,
+                      color: "var(--v2-navy)",
+                      fontWeight: 700,
+                      textDecoration: "underline",
+                      cursor: "pointer",
+                      fontSize: "inherit",
+                    }}
+                  >
+                    ZK-Validium, Arweave &amp; Solana Escape Hatch guide →
+                  </button>
+                </div>
+              </>
+            )}
+
+            {/* 5B. ZK-VALIDIUM, ARWEAVE DA & SOLANA FORCE-REVOKE ESCAPE HATCH */}
+            {section === "zk-validium" && (
+              <>
+                <span className="v2-pill live" style={{ marginBottom: 10 }}>ZK-Validium Suite · Live</span>
+                <h2>ZK-Validium, Permanent Arweave Receipts &amp; Solana Escape Hatch</h2>
+                <div className="v2-callout green">
+                  <strong>What Is a ZK-Validium (In Plain English)?</strong> Think of a sealed
+                  off-chain bank vault paired with a public notary receipt. Your actual browsing data
+                  and optional personal info stay strictly private off-chain (fast, cheap, and
+                  GDPR-deletable) — <strong>never uploaded to Arweave or Solana</strong>. Every 10
+                  minutes, FTDP publishes only a tiny public math receipt proving{" "}
+                  <code>piiFields == 0</code>, timestamped on Solana and saved permanently on
+                  Arweave for <strong>$0.00</strong> (ArDrive Turbo subsidizes uploads under 100 KB).
+                </div>
+
+                <h3>1. Permanent Arweave Receipts &amp; Solana Dual-Anchoring</h3>
+                <p style={{ fontSize: "0.9rem" }}>
+                  Each epoch anchor uploads two strictly zero-PII JSON artifacts (<code>ftdp-union-epoch-receipt.v1</code>{" "}
+                  and, when revocations exist, <code>ftdp-consent-revocation-root.v1</code>) via
+                  zero-dependency ANS-104 Solana Ed25519 signing, then stamps{" "}
+                  <code>|ar=&lt;txId&gt;</code> inside the Solana Mainnet-Beta SPL Memo v2 anchor
+                  (<code>&lt;= 566 B</code>):
+                </p>
+                <CodeBlock
+                  title="Solana SPL Memo v2 Format (<= 566 Bytes)"
+                  code={`ftdp:zk-epoch:v1|0x<networkDigest>|img=0x<imageIdPrefix>|vk=0x<vkPrefix>|u=<unionCount>|pii=0|ar=<arweaveTxId>`}
+                  onCopy={props.copyText}
+                />
+                <CodeBlock
+                  title="Query Public Zero-PII Receipts & Verifier Config (No Auth Required)"
+                  code={`# 1. All Data Union receipts + permanent Arweave URL + Solscan Memo link
+curl -s ${cleanNodeUrl}/v1/zk/receipts
+
+# 2. Single Data Union proof, BLS12-381 Groth16 bytes & verifying key
+curl -s ${cleanNodeUrl}/v1/zk/receipts/ftdp-panorama-behavioral-ad-union
+
+# 3. Pinned RISC Zero imageId, Groth16 selector & active Solana anchor wallet
+curl -s ${cleanNodeUrl}/v1/zk/config
+
+# Live Verified Production Proofs:
+# Arweave Permanent Receipt: ${LIVE_ZK_VALIDIUM_PROOFS.arweaveReceiptUrl}
+# Solana Dual-Anchor Memo:   ${LIVE_ZK_VALIDIUM_PROOFS.solanaDualAnchorUrl}`}
+                  onCopy={props.copyText}
+                />
+
+                <h3>2. Permissionless Consent Force-Revoke Escape Hatch (Solana L1)</h3>
+                <p style={{ fontSize: "0.9rem" }}>
+                  In plain English: <strong>even if a server operator ignores your opt-out request,
+                  you can post a tiny signed &ldquo;stop sharing my data&rdquo; note directly on
+                  Solana.</strong> Every FTDP node polls the Solana inbox automatically
+                  (<code>FTDP_SOLANA_REVOKE_INTERVAL_MS</code>), verifies the Ed25519 signature and
+                  replay nonce, updates the public consent revocation Merkle root, and excludes
+                  revoked consent hashes inside the RISC Zero epoch circuit (<code>forced_revocations</code>).
+                </p>
+                <CodeBlock
+                  title="Force-Revoke Flow (curl + TypeScript)"
+                  code={`# Step 1: Prepare a compact <=566B SPL Memo v2 template & canonical signingMessage
+curl -s -X POST ${cleanNodeUrl}/v1/consent/force-revoke/prepare \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "unionId": "ftdp-panorama-behavioral-ad-union",
+    "userSolanaPubkey": "<YOUR_SOLANA_BASE58_PUBKEY>"
+  }'
+
+# Step 2: Sign signingMessage locally with user's Ed25519 Solana key (Phantom/Solflare/CLI)
+# Optionally submit the memo JSON on Solana Mainnet-Beta via SPL Memo v2, then ingest:
+curl -s -X POST ${cleanNodeUrl}/v1/consent/force-revoke/ingest \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "memoPayload": {
+      "p": "ftdp", "v": 1, "t": "revoke",
+      "u": "ftdp-panorama-behavioral-ad-union",
+      "w": "<YOUR_SOLANA_BASE58_PUBKEY>",
+      "ch": "0x<consentHash>",
+      "ts": "2026-12-21T00:00:00.000Z",
+      "n": "<uniqueNonce>",
+      "s": "<ed25519SigBase58>"
+    },
+    "txSignature": "<optionalSolanaL1TxSig>"
+  }'
+
+# Step 3: Verify the updated public revocation Merkle root (raw wallets are SHA-256 hashed!)
+curl -s ${cleanNodeUrl}/v1/consent/revocations`}
+                  onCopy={props.copyText}
+                />
+
+                <h3>3. True In-Browser Light Verification Node (Living History v3.3.0)</h3>
+                <p style={{ fontSize: "0.9rem" }}>
+                  Instead of trusting Railway or any API server to say &ldquo;trust us, it&apos;s
+                  zero-PII&rdquo;, the Living History browser extension checks the math itself on
+                  every user&apos;s CPU:
+                </p>
+                <ul style={{ fontSize: "0.9rem", lineHeight: 1.7 }}>
+                  <li>
+                    <strong>Pure-JS BLS12-381 Groth16 Verifier (<code>src/bls12381Groth16.js</code>):</strong>{" "}
+                    Verifies each union&apos;s 196-byte pairing proof locally with zero WASM and zero{" "}
+                    <code>eval</code>.
+                  </li>
+                  <li>
+                    <strong>Hardcoded Trust Anchor (<code>src/pinnedTrustAnchor.js</code>):</strong>{" "}
+                    Pins the Groth16 verifying key and RISC Zero <code>imageId</code> directly inside
+                    the extension bundle so a compromised server cannot forge a passing proof.
+                  </li>
+                  <li>
+                    <strong>Dual Solana RPC Cross-Check + Arweave Links:</strong> Independently
+                    queries two public Solana Mainnet-Beta RPCs to confirm the finalized Memo anchor
+                    and renders clickable <code>Solscan Memo ↗</code> and{" "}
+                    <code>Arweave Permanent Proof ↗</code> links right in Settings.
+                  </li>
+                  <li>
+                    <strong>Custom Federated Node URL:</strong> Uses{" "}
+                    <code>optional_host_permissions: [&quot;https://*/*&quot;]</code> so users can
+                    point the extension at any independent community-run <code>ftdp-node</code> with
+                    1-click permission grant.
+                  </li>
+                </ul>
               </>
             )}
 
@@ -1270,7 +1502,36 @@ export FTDP_OPERATOR_SUBJECTS="did:privy:YOUR_OPERATOR_SUBJECT" # Optional Privy
 export FTDP_ZK_SRS_SEED="$(openssl rand -hex 32)"               # Pins BLS12-381 Groth16 VK across restarts
 export FTDP_TRUST_PROXY="true"                                  # Uses rightmost proxy hop for client IP rate limits
 
+# Optional: Solana + Arweave ($0 subsidized <100 KB) Dual-Anchoring via Privy Server Wallet
+export PRIVY_APP_ID="<your-privy-app-id>"
+export PRIVY_APP_SECRET="<your-privy-app-secret>"
+export FTDP_PRIVY_ANCHOR_WALLET_ID="<privy-solana-server-wallet-id>"
+export FTDP_PRIVY_ANCHOR_WALLET_ADDRESS="<privy-solana-pubkey>"
+# export FTDP_SOLANA_ANCHOR_SECRET_KEY="<base58-or-json>"       # Self-hosted fallback without Privy
+export FTDP_ARWEAVE_DA_ENABLED="true"                           # Uploads zero-PII epoch receipts only
+# export FTDP_ARWEAVE_SOLANA_KEYPAIR="<base58-or-json>"         # Optional separate Arweave signer
+export FTDP_SOLANA_REVOKE_INBOX_ADDRESS="<solana-pubkey>"       # Optional custom L1 Force-Revoke inbox
+
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`}
+                  onCopy={props.copyText}
+                />
+
+                <h3>Run a Federated Zero-PII DefraDB Replica (1 Command)</h3>
+                <p style={{ fontSize: "0.9rem" }}>
+                  Independent publishers, partners, or community stewards can run their own
+                  peer-to-peer read/verify replica. Replicas sync <strong>only</strong> zero-PII
+                  Data Union collections (<code>FtdpAnonRecord</code>, consent state, and public
+                  records) — private <code>FtdpPiiVault</code> collections are{" "}
+                  <strong>never</strong> replicated across peers.
+                </p>
+                <CodeBlock
+                  title="1-Command Federated Zero-PII Replica (docker-compose.yml)"
+                  code={`# Point FTDP_DEFRADB_PEERS at any primary node's libp2p multiaddr
+FTDP_DEFRADB_PEERS="/dns4/primary-defradb/tcp/9171/p2p/<PEER_ID>" \\
+  docker compose --profile federated-replica up -d
+
+# Verify replica health & synced zero-PII records (port 4100)
+curl -s http://localhost:4100/health`}
                   onCopy={props.copyText}
                 />
 

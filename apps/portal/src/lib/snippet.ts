@@ -47,7 +47,7 @@ export function buildSnippetCode(opts: SnippetOptions): string {
       : `    payoutRail: "solana-usdc",\n    contributorSolanaWallet: ${JSON.stringify(wallet)},`;
 
   const allowedCookiesLine = opts.includeAllowedCookies
-    ? `,\n    allowedCookies: ["theme", "locale"] // passwords, CVV & auth cookies are hard-blocked`
+    ? `,\n    allowedCookies: ["theme", "locale"] // Passwords, cards & logins shredded locally in browser; zero raw PII`
     : "";
 
   return `${headerComment}

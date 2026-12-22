@@ -78,6 +78,7 @@ export function Footer({
             <div className="v2-footer-heading">Developers</div>
             <button type="button" className="v2-footer-link" onClick={onOpenDevelopers}>Documentation &amp; Quickstart</button>
             <button type="button" className="v2-footer-link" onClick={onOpenDevelopers}>x402, Remote MCP &amp; @ftdp/agent-sdk</button>
+            <button type="button" className="v2-footer-link" onClick={onOpenDevelopers}>ZK-Validium &amp; Escape Hatch</button>
             <a className="v2-footer-link" href="/.well-known/agent.json" target="_blank" rel="noreferrer">
               /.well-known/agent.json ↗
             </a>
@@ -131,7 +132,7 @@ export function Footer({
               alt="Fair Trade Data Scale Emblem"
               style={{ width: 28, height: 28, borderRadius: 6, opacity: 0.9 }}
             />
-            <span>Solana Mainnet-Beta USDC MultiSplitter · Zero Raw PII Shared</span>
+            <span>Solana Mainnet-Beta USDC MultiSplitter · Zero-PII ZK-Validium Proofs</span>
           </div>
         </div>
       </div>

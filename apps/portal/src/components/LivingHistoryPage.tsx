@@ -1,6 +1,14 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { BrowserDownloadButtons } from "./BrowserDownloadButtons";
-import { DEFAULT_NODE_URL, GITHUB_URL } from "../lib/constants";
+import { DEFAULT_NODE_URL, GITHUB_URL, LIVE_ZK_VALIDIUM_PROOFS } from "../lib/constants";
+
+function isSafeArweaveUrl(url: unknown): url is string {
+  return typeof url === "string" && /^https:\/\/arweave\.net\/[A-Za-z0-9_-]+/.test(url);
+}
+
+function isSafeSolscanUrl(url: unknown): url is string {
+  return typeof url === "string" && /^https:\/\/solscan\.io\//.test(url);
+}
 
 interface LivingHistoryEntry {
   host: string;
@@ -137,6 +145,45 @@ export function LivingHistoryPage({
   const [vaultData, setVaultData] = useState<LivingHistoryListResponse | null>(null);
   const [loadingVault, setLoadingVault] = useState(false);
   const [vaultError, setVaultError] = useState<string | null>(null);
+  const [liveZkProof, setLiveZkProof] = useState<{
+    arweaveUrl: string;
+    solanaUrl: string;
+    unionCount: number | null;
+  }>({
+    arweaveUrl: LIVE_ZK_VALIDIUM_PROOFS.arweaveReceiptUrl,
+    solanaUrl: LIVE_ZK_VALIDIUM_PROOFS.solanaDualAnchorUrl,
+    unionCount: null,
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`${apiBase}/v1/zk/receipts`);
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          arweaveUrl?: unknown;
+          unionCount?: unknown;
+          solanaAnchor?: { latestEpochAnchor?: { explorerUrl?: unknown } };
+        };
+        if (cancelled) return;
+        setLiveZkProof({
+          arweaveUrl: isSafeArweaveUrl(json.arweaveUrl)
+            ? json.arweaveUrl
+            : LIVE_ZK_VALIDIUM_PROOFS.arweaveReceiptUrl,
+          solanaUrl: isSafeSolscanUrl(json.solanaAnchor?.latestEpochAnchor?.explorerUrl)
+            ? json.solanaAnchor!.latestEpochAnchor!.explorerUrl
+            : LIVE_ZK_VALIDIUM_PROOFS.solanaDualAnchorUrl,
+          unionCount: typeof json.unionCount === "number" ? json.unionCount : null,
+        });
+      } catch {
+        // Keep verified fallback proof links
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [apiBase]);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedTopic, setSelectedTopic] = useState("");
@@ -380,7 +427,7 @@ export function LivingHistoryPage({
             <div style={{ minWidth: 0 }}>
               <div className="v2-eyebrow dark" style={{ marginBottom: 14 }}>
                 <span className="v2-live-dot" />
-                JOIN THE LIGHT NODE PROGRAM · LIVING HISTORY APP v3.3.0 · TRUSTLESS SOLANA + ARWEAVE ZK-VALIDIUM
+                JOIN THE LIGHT NODE PROGRAM · LIVING HISTORY APP v3.3.0 · INDEPENDENT PRIVACY VERIFIER
               </div>
               <h1
                 style={{
@@ -472,7 +519,7 @@ export function LivingHistoryPage({
                     Pick Data Unions to Support &amp; Verify the Network
                   </div>
                   <div style={{ fontSize: "0.84rem", color: "#b6d4e4", lineHeight: 1.5 }}>
-                    Check which zero-PII Data Unions you want to support in Settings (or uncheck all to stay 100% local-only). Your Light Node quietly verifies privacy proofs while 96.5% of Data Union USDC revenue goes to verified websites &amp; publishers (3.5% Foundation).
+                    Check which zero-PII Data Unions you want to support in Settings (or uncheck all to stay 100% local-only). Your browser checks the privacy math itself — zero trusting our servers — cross-checks public Solana &amp; permanent Arweave receipts, lets you point at any independent community node, and gives you a 1-click Solana Force-Revoke Escape Hatch.
                   </div>
                 </div>
               </div>
@@ -549,7 +596,17 @@ export function LivingHistoryPage({
               {
                 icon: "🤝",
                 title: "You Choose Which Data Unions to Support",
-                body: "Use simple checkboxes in Settings to pick which verified B2B Data Unions receive your anonymous trend counts — or uncheck all of them to keep Living History 100% local-only. Every 10 minutes, your Light Node also double-checks that Data Unions stay honest and zero-PII.",
+                body: "Use simple checkboxes in Settings to pick which verified B2B Data Unions receive your anonymous trend counts — or uncheck all of them to keep Living History 100% local-only. Every 10 minutes, your Light Node double-checks that Data Unions stay honest and zero-PII.",
+              },
+              {
+                icon: "🔍",
+                title: "Checks Privacy Math Right on Your Device",
+                body: "Instead of taking anyone's word for it, your browser verifies the zero-PII math proof directly on your own computer and checks matching public receipts timestamped on Solana and permanently archived on Arweave — zero personal browsing history ever goes on-chain.",
+              },
+              {
+                icon: "🚪",
+                title: "Zero Lock-In & 1-Click Solana Escape Hatch",
+                body: "Never stuck with one server. Point your extension at any independent community FTDP server anytime — or click Force-Revoke on Solana to post a tiny signed opt-out note directly on-chain that every participating node automatically honors.",
               },
             ].map((item) => (
               <div
@@ -585,6 +642,79 @@ export function LivingHistoryPage({
                 </p>
               </div>
             ))}
+          </div>
+
+          {/* Live Independent Privacy Proof Verification Bar (Solana + Arweave) */}
+          <div
+            className="v2-card"
+            style={{
+              marginTop: 22,
+              padding: "18px 22px",
+              background: "#f2fbf9",
+              border: "1px solid rgba(15, 118, 110, 0.28)",
+              borderRadius: 16,
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 16,
+            }}
+          >
+            <div style={{ maxWidth: 640 }}>
+              <div
+                style={{
+                  display: "inline-flex",
+                  flexWrap: "wrap",
+                  gap: 8,
+                  alignItems: "center",
+                  marginBottom: 6,
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: "0.72rem",
+                    fontWeight: 800,
+                    textTransform: "uppercase",
+                    letterSpacing: "0.06em",
+                    color: "#0f766e",
+                    background: "rgba(15, 118, 110, 0.12)",
+                    padding: "3px 10px",
+                    borderRadius: 999,
+                  }}
+                >
+                  ● Live Independent Privacy Proof (Solana + Arweave)
+                </span>
+                <span style={{ fontSize: "0.76rem", fontWeight: 700, color: "#0b2538" }}>
+                  {liveZkProof.unionCount !== null ? `${liveZkProof.unionCount} Pools Verified · ` : ""}
+                  0 Bytes Personal Info
+                </span>
+              </div>
+              <p style={{ color: "#3d5566", fontSize: "0.86rem", lineHeight: 1.55, margin: 0 }}>
+                Your browsing history stays strictly on your device. Only the tiny public math receipt
+                proving zero personal info leaked is timestamped on Solana and stored permanently on
+                Arweave so anyone can inspect it directly.
+              </p>
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <a
+                href={liveZkProof.arweaveUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="v2-btn v2-btn-primary v2-btn-sm"
+                style={{ textDecoration: "none" }}
+              >
+                Permanent Arweave Receipt ↗
+              </a>
+              <a
+                href={liveZkProof.solanaUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="v2-btn v2-btn-outline v2-btn-sm"
+                style={{ textDecoration: "none" }}
+              >
+                Solana Timestamp on Solscan ↗
+              </a>
+            </div>
           </div>
         </div>
       </section>
@@ -637,8 +767,8 @@ export function LivingHistoryPage({
               },
               {
                 tab: "Tab 3 · ⚙️ Settings",
-                title: "Data Union Checkboxes & Privacy Shield",
-                desc: "Ignore any extra domains, toggle your Fair Trade Light Node, and check exactly which zero-PII Data Unions you want to join (or stay local-only).",
+                title: "Data Union Checkboxes, Proof Links & Escape Hatch",
+                desc: "Ignore extra domains, check live Solana & Arweave proof links, connect to any custom community node URL, hit the 1-click Solana Force-Revoke Escape Hatch, or choose which zero-PII Data Unions to support.",
                 img: "/images/living-history-v3-settings.png",
                 alt: "Living History App Settings Tab showing Data Unions to Join checkbox list, Privacy Shield blocked sites, and Light Node status",
               },

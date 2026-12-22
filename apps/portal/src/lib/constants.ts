@@ -13,6 +13,15 @@ export const GITHUB_URL =
 export const DEVNET_E2E_PAYOUT_TX_URL =
   "https://solscan.io/tx/5TT2nLNkonUKXG2XEi6mma6KhxAiWqg7du2VcQQHBP9PyShaXNAG2pWSsRkMM9BMyjsEqpNJ8yHQWLrJisjHrUUv?cluster=devnet";
 
+export const LIVE_ZK_VALIDIUM_PROOFS = {
+  arweaveReceiptTxId: "_yFD1xRBZ7VFGNSSEwQ2SCe-z5tNtZuxL3ApSvkvLw0",
+  arweaveReceiptUrl: "https://arweave.net/_yFD1xRBZ7VFGNSSEwQ2SCe-z5tNtZuxL3ApSvkvLw0",
+  solanaDualAnchorTx:
+    "4qnknogapQEdoNwk9DuM1DvRosLLmiuZ3iZvP7U75ne3AgUefcqSWEuMAXxyJSESQcrwUTPfCsY4UbamLQTC47oN",
+  solanaDualAnchorUrl:
+    "https://solscan.io/tx/4qnknogapQEdoNwk9DuM1DvRosLLmiuZ3iZvP7U75ne3AgUefcqSWEuMAXxyJSESQcrwUTPfCsY4UbamLQTC47oN",
+};
+
 export const SOLANA_MAINNET_PROGRAMS = {
   cluster: "mainnet-beta" as const,
   settlementCurrency: "USDC" as const,

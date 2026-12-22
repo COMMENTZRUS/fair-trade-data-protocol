@@ -18,7 +18,11 @@
     "zeroPiiGuaranteed": true,
     "piiFieldsOnUnionFeeds": 0,
     "receiptFormat": "FTDP_CONSENT_V1",
-    "receiptVerifierEndpoint": "https://ftdp-node-production.up.railway.app/v1/receipts/{receiptId}"
+    "receiptVerifierEndpoint": "https://ftdp-node-production.up.railway.app/v1/receipts/{receiptId}",
+    "arweaveDaEnabled": true,
+    "solanaMemoEpochAnchoring": true,
+    "permissionlessForceRevoke": true,
+    "clientWrappedVaultKeys": true
   },
   "mcp": {
     "package": "@ftdp/agent-sdk",
@@ -57,6 +61,11 @@
     "unionChat": "https://ftdp-node-production.up.railway.app/v1/unions/{id}/chat",
     "consentReceipts": "https://ftdp-node-production.up.railway.app/v1/receipts/{receiptId}",
     "zkConfig": "https://ftdp-node-production.up.railway.app/v1/zk/config",
+    "zkReceipts": "https://ftdp-node-production.up.railway.app/v1/zk/receipts",
+    "zkReceiptByUnion": "https://ftdp-node-production.up.railway.app/v1/zk/receipts/{unionId}",
+    "forceRevokePrepare": "https://ftdp-node-production.up.railway.app/v1/consent/force-revoke/prepare",
+    "forceRevokeIngest": "https://ftdp-node-production.up.railway.app/v1/consent/force-revoke/ingest",
+    "consentRevocations": "https://ftdp-node-production.up.railway.app/v1/consent/revocations",
     "witnessBundle": "https://ftdp-node-production.up.railway.app/v1/passport/witness-bundle",
     "kyaReputation": "https://ftdp-node-production.up.railway.app/v1/kya/{actorId}",
     "a2aDealRoom": "https://ftdp-node-production.up.railway.app/v1/a2a/rfds",

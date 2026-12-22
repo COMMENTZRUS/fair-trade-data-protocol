@@ -52,6 +52,10 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       receiptFormat: "FTDP_CONSENT_V1",
       receiptVerifierEndpoint: `${cleanApi}/v1/receipts/{receiptId}`,
       merkleConsentProofs: `${cleanApi}/api/v1/deployments/{deploymentId}/merkle/proof/{uidHash}`,
+      arweaveDaEnabled: true,
+      solanaMemoEpochAnchoring: true,
+      permissionlessForceRevoke: true,
+      clientWrappedVaultKeys: true,
     },
     mcp: {
       package: "@ftdp/agent-sdk",
@@ -80,6 +84,13 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       unionContextPack: `${cleanApi}/v1/unions/{id}/context-pack`,
       unionChat: `${cleanApi}/v1/unions/{id}/chat`,
       consentReceipts: `${cleanApi}/v1/receipts/{receiptId}`,
+      zkConfig: `${cleanApi}/v1/zk/config`,
+      zkReceipts: `${cleanApi}/v1/zk/receipts`,
+      zkReceiptByUnion: `${cleanApi}/v1/zk/receipts/{unionId}`,
+      forceRevokePrepare: `${cleanApi}/v1/consent/force-revoke/prepare`,
+      forceRevokeIngest: `${cleanApi}/v1/consent/force-revoke/ingest`,
+      consentRevocations: `${cleanApi}/v1/consent/revocations`,
+      witnessBundle: `${cleanApi}/v1/passport/witness-bundle`,
       kyaReputation: `${cleanApi}/v1/kya/{actorId}`,
       a2aDealRoom: `${cleanApi}/v1/a2a/rfds`,
       stewardAgents: `${cleanApi}/v1/agents/stewards/{unionId}`,
@@ -165,6 +176,16 @@ ${unionLines}
 
 ## Cryptographic Consent Receipts, KYA & A2A Deal Room
 - Receipt Verifier: GET ${cleanApi}/v1/receipts/:id (FTDP_CONSENT_V1)
+- Zero-PII ZK Proofs, Arweave DA & Light Node Witness:
+  - GET ${cleanApi}/v1/zk/config
+  - GET ${cleanApi}/v1/zk/receipts (permanent Arweave URL + Solana Memo anchor; zero raw user data on-chain)
+  - GET ${cleanApi}/v1/zk/receipts/:unionId
+  - GET ${cleanApi}/v1/passport/witness-bundle
+- Permissionless Solana L1 Consent Force-Revoke Escape Hatch:
+  - POST ${cleanApi}/v1/consent/force-revoke/prepare
+  - POST ${cleanApi}/v1/consent/force-revoke/ingest
+  - GET ${cleanApi}/v1/consent/revocations
+- Optional Client-Wrapped Zero-Knowledge PII Vault: Pass \`x-ftdp-user-vault-key\` (32+ chars) on POST /v1/records for \`v1-client:\` AES-256-GCM encryption the node operator cannot decrypt.
 - Know Your Agent (KYA) Trust Score (0-100): GET ${cleanApi}/v1/kya/:actorId
 - A2A Request-for-Data (RFD) Deal Room: POST ${cleanApi}/v1/a2a/rfds -> POST ${cleanApi}/v1/a2a/rfds/:id/quotes -> POST ${cleanApi}/v1/a2a/rfds/:id/clear
 - Steward Agents, Ceilings, Live Ledger & Emergency Kill Switch:

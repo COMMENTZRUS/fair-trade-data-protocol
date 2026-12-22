@@ -94,7 +94,10 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
                 <strong>Encrypted Local-Only PII Vault (<code>FtdpPiiVault</code>):</strong> Any
                 optional contact field retained by a website operator is encrypted with per-website
                 AES-256-GCM envelope encryption, isolated inside the operator&apos;s local vault,
-                and hard-blocked from peer-to-peer replication and advertiser queries.
+                and hard-blocked from peer-to-peer replication (including federated replicas) and
+                advertiser queries. Callers may also supply an optional client-wrapped vault key (
+                <code>x-ftdp-user-vault-key</code> / <code>v1-client:</code>) so not even the node
+                operator can decrypt the stored vault entry.
               </li>
             </ul>
 
@@ -110,14 +113,18 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
               transactions are inherently public on Solana and Ethereum.
             </p>
 
-            <h3>4. Consent Controls, GDPR &amp; CCPA / CPRA Rights</h3>
+            <h3>4. Consent Controls, Escape Hatch, GDPR &amp; CCPA / CPRA Rights</h3>
             <p>
               End visitors and data subjects retain full control over their consent bitmask.
               Revoking a consent flag immediately updates the Opt-In Consent Merkle Root so future
-              queries exclude those records. Depending on your jurisdiction (including EEA/UK GDPR
-              and California CCPA/CPRA), you may request access, correction, export, or deletion of
-              personal data held by a participating website directly through that website operator
-              or by opening a privacy request via our open-source repository.
+              queries exclude those records. In addition, anyone can use the permissionless{" "}
+              <strong>Solana L1 Force-Revoke Escape Hatch</strong> to publish a signed opt-out note
+              directly on Solana even if a server ignores a request — participating nodes watch
+              Solana automatically and exclude revoked consent hashes from future epoch proofs.
+              Depending on your jurisdiction (including EEA/UK GDPR and California CCPA/CPRA), you
+              may request access, correction, export, or deletion of personal data held by a
+              participating website directly through that website operator or by opening a privacy
+              request via our open-source repository.
             </p>
 
             <h3>5. Living History App Browser Extension (Chrome, Brave &amp; Firefox)</h3>
@@ -167,6 +174,15 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
                 is never stored on FTDP servers. Cross-device cloud backup is disabled by default
                 and enabled only if you explicitly paste a personal Sync Key (AES-256-GCM encrypted).
               </li>
+              <li>
+                <strong>Public Proof Links, Custom Federated Node &amp; Escape Hatch:</strong>{" "}
+                Settings displays clickable links to public zero-PII epoch proofs on{" "}
+                <code>arweave.net</code> and <code>solscan.io</code>, lets you optionally connect to
+                any independent community <code>ftdp-node</code> URL (requesting permission only
+                when you enter a custom host via <code>optional_host_permissions</code>), and
+                includes a 1-click Solana Force-Revoke Escape Hatch. Raw browsing history and
+                personal identifiers are <strong>never</strong> uploaded to Arweave or Solana.
+              </li>
             </ul>
 
             <h3>6. Infrastructure &amp; Third-Party Sub-Processors</h3>
@@ -192,6 +208,12 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
               <li>
                 <strong>Vercel, Railway &amp; Solana RPC:</strong> Web hosting, reference API node
                 compute, and public on-chain USDC balance / settlement queries.
+              </li>
+              <li>
+                <strong>Arweave / ArDrive Turbo:</strong> Permanently archives strictly public,
+                zero-PII epoch proof receipts and hashed consent revocation roots (
+                <code>piiFields: 0</code>). Raw browsing events, URLs, and personal data are never
+                uploaded to Arweave.
               </li>
             </ul>
 
@@ -341,12 +363,15 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
               </div>
             </div>
 
-            <h3>2. Audited Hardening &amp; Public Audit Brief</h3>
+            <h3>2. Audited Hardening, ZK-Validium Proofs &amp; Public Audit Brief</h3>
             <p>
               Both Solana USDC programs use checked <code>u128</code> fixed-point RPS precision (
               <code>1e18</code>), strict program-owner verification, multi-ATA transfer-hook
-              protection, explicit PDA derivation checks, and rent-exempt reserve guards. Full
-              invariants, audit remediation history, and Devnet E2E proofs are published openly
+              protection, explicit PDA derivation checks, and rent-exempt reserve guards. Epoch
+              proofs are dual-anchored as permanent zero-PII Arweave receipts stamped inside Solana
+              Mainnet-Beta SPL Memo v2 transactions (with optional zero-knowledge-to-operator{" "}
+              <code>v1-client:</code> PII vault encryption via <code>x-ftdp-user-vault-key</code>).
+              Full invariants, audit remediation history, and Devnet E2E proofs are published openly
               in <code>docs/SECURITY-AUDIT-BRIEF.md</code>.
             </p>
 

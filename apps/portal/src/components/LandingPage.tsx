@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { LearnTopic } from "./LearnPages";
 import { DataUnionChatHub } from "./DataUnionChatHub";
 import { TalkToUnionsAnimatedVisual } from "./TalkToUnionsAnimatedVisual";
@@ -6,10 +6,19 @@ import { BrowserDownloadButtons } from "./BrowserDownloadButtons";
 import {
   DEFAULT_NODE_URL,
   GITHUB_URL,
+  LIVE_ZK_VALIDIUM_PROOFS,
   SOLANA_MAINNET_PROGRAMS,
   SOLANA_MAINNET_USDC_MINT,
 } from "../lib/constants";
 import { truncateAddress } from "../lib/format";
+
+function isSafeArweaveUrl(url: unknown): url is string {
+  return typeof url === "string" && /^https:\/\/arweave\.net\/[A-Za-z0-9_-]+/.test(url);
+}
+
+function isSafeSolscanUrl(url: unknown): url is string {
+  return typeof url === "string" && /^https:\/\/solscan\.io\//.test(url);
+}
 
 interface LandingPageProps {
   isSignedIn: boolean;
@@ -86,14 +95,14 @@ const PROTOCOL_LAYERS = [
     num: "02",
     tag: "Consent & Verification",
     title: "Verified Website & Consent Proof",
-    subtitle: "Confirms you own your website and saves tamper-proof math receipts of visitor consent.",
+    subtitle: "Confirms you own your site, timestamps zero-PII math receipts on Solana & Arweave every 10 minutes, and honors on-chain opt-outs.",
     guarantees: [
       "One quick DNS TXT record proves domain ownership and blocks unauthorized traffic automatically",
-      "Every licensed data response carries a signed FTDP_CONSENT_V1 provenance receipt proving 0 raw PII",
-      "Download a clean Hashed-PII CSV of your site's behavioral trends anytime from your dashboard",
-      "Open-source REST + Remote MCP (/mcp) API you can connect to in minutes — or self-host",
+      "Every 10 minutes, a tiny math proof (piiFields: 0) is timestamped on Solana and saved permanently on Arweave — never raw user data",
+      "Even if a server goes offline or ignores a request, anyone can force-revoke consent directly on Solana with a signed message",
+      "Download a clean Hashed-PII CSV anytime or connect over open-source REST & Remote MCP (/mcp)",
     ],
-    codeTitle: "FTDP_CONSENT_V1 · Verifiable Consent & Provenance Receipt",
+    codeTitle: "FTDP_CONSENT_V1 · Dual-Anchored Proof Receipt (Solana + Arweave)",
     code: `{
   "format": "FTDP_CONSENT_V1",
   "receiptId": "rcpt_9c4e71a2b8f0",
@@ -101,19 +110,20 @@ const PROTOCOL_LAYERS = [
   "contributorCount": 42,
   "consentRoot": "0x4c9b82a1...f713e9",
   "piiFields": 0,
-  "journalDigest": "sha256:88f1d4...2a9c"
+  "arweaveUrl": "${LIVE_ZK_VALIDIUM_PROOFS.arweaveReceiptUrl}",
+  "solanaMemoAnchor": "${LIVE_ZK_VALIDIUM_PROOFS.solanaDualAnchorUrl}"
 }`,
   },
   {
     num: "03",
     tag: "Two-Box Isolation",
     title: "Safe Trends Box vs. Locked Private Vault",
-    subtitle: "Safe anonymous trends go into the shared pool; personal info stays locked in an encrypted local safe.",
+    subtitle: "Safe anonymous trends sync across community nodes; personal info stays locked locally — optionally with a key only you hold.",
     guarantees: [
-      "Box 1 (Anonymous Trends): Safe signals like 'visitor read a tech article' pool together for advertisers",
-      "Box 2 (Locked Private Vault): Any optional operator fields are bank-encrypted (AES-256) locally and blocked from buyers",
-      "Buyers can run aggregate audience reports without ever downloading raw visitor rows",
-      "Powered by open-source Source Network storage built for privacy and transparency",
+      "Box 1 (Anonymous Trends): Safe signals like 'visitor read a tech article' pool together and sync across federated community nodes",
+      "Box 2 (Locked Private Vault): Optional personal fields are bank-encrypted (AES-256) locally and blocked from buyers and peer sync",
+      "Optional 'only-you-hold-the-key' mode (v1-client:) lets users wrap private vault data so not even the server operator can unlock it",
+      "Powered by open-source Source Network defradb.rs — independent operators can run read/verify replicas in one command",
     ],
     codeTitle: "Two-Box Storage Isolation",
     code: `type FtdpAnonRecord @replicated(p2p: true) {
@@ -124,7 +134,7 @@ const PROTOCOL_LAYERS = [
 }
 
 type FtdpPiiVault @replicated(p2p: false) {
-  ciphertext: String // Bank-encrypted local safe (never shared)
+  ciphertext: String // AES-256 local safe (never synced; optional v1-client: user key)
 }`,
   },
   {
@@ -158,7 +168,7 @@ const HERO_TABS = [
     deploymentId: "your-verified-site-id",
     consentFlags: "11",
     payoutRail: "solana-usdc",
-    autoCapture: { pageViews: true, clicks: true, scrollDepth: true, forms: true }
+    autoCapture: { pageViews: true, clicks: true, scrollDepth: true, forms: true, cookies: true }
   });
 </script>`,
   },
@@ -217,6 +227,14 @@ const FAQ_ITEMS = [
     q: "Can I add multiple websites under one account?",
     a: "Yes. Your publisher dashboard supports unlimited websites under a single login — each with its own domain lock, consent switches, live 3D analytics charts, Agent Economy controls, and one-click Hashed-PII CSV export.",
   },
+  {
+    q: "What is a ZK-Validium, and does my personal data ever go on Solana or Arweave?",
+    a: "Think of it like a sealed bank vault paired with a public notary receipt. Your actual browsing data and any optional personal info stay off-chain in private, GDPR-deletable vaults — NEVER uploaded to Solana or Arweave. Only a tiny public math receipt proving zero personal info was shared (piiFields: 0) is timestamped on Solana and saved permanently on Arweave so anyone can double-check it forever.",
+  },
+  {
+    q: "What if a server goes offline or ignores my request to stop sharing?",
+    a: "Nobody gets locked in. You can point the Living History browser extension at any independent community FTDP server, or use the 1-click Force-Revoke Escape Hatch to publish a tiny signed opt-out note directly on Solana. Every participating node watches Solana automatically and drops revoked consent from future math proofs.",
+  },
 ];
 
 export function LandingPage({
@@ -245,6 +263,49 @@ export function LandingPage({
   const [samplePassword, setSamplePassword] = useState("SuperSecret99!");
   const [sampleCvv, setSampleCvv] = useState("842");
   const [userConsented, setUserConsented] = useState(true);
+
+  const [liveProofLinks, setLiveProofLinks] = useState<{
+    arweaveUrl: string;
+    solanaUrl: string;
+    unionCount: number | null;
+  }>({
+    arweaveUrl: LIVE_ZK_VALIDIUM_PROOFS.arweaveReceiptUrl,
+    solanaUrl: LIVE_ZK_VALIDIUM_PROOFS.solanaDualAnchorUrl,
+    unionCount: null,
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    const base = (nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
+    (async () => {
+      try {
+        const res = await fetch(`${base}/v1/zk/receipts`);
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          arweaveUrl?: unknown;
+          unionCount?: unknown;
+          solanaAnchor?: { latestEpochAnchor?: { explorerUrl?: unknown } };
+        };
+        if (cancelled) return;
+        const nextArweave = isSafeArweaveUrl(json.arweaveUrl)
+          ? json.arweaveUrl
+          : LIVE_ZK_VALIDIUM_PROOFS.arweaveReceiptUrl;
+        const nextSolana = isSafeSolscanUrl(json.solanaAnchor?.latestEpochAnchor?.explorerUrl)
+          ? json.solanaAnchor!.latestEpochAnchor!.explorerUrl
+          : LIVE_ZK_VALIDIUM_PROOFS.solanaDualAnchorUrl;
+        setLiveProofLinks({
+          arweaveUrl: nextArweave,
+          solanaUrl: nextSolana,
+          unionCount: typeof json.unionCount === "number" ? json.unionCount : null,
+        });
+      } catch {
+        // Keep verified fallback proof links
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [nodeUrl]);
 
   const currentHeroTab = HERO_TABS.find((t) => t.id === heroTab) || HERO_TABS[0];
   const currentLayer = PROTOCOL_LAYERS[activeLayer];
@@ -566,17 +627,17 @@ export function LandingPage({
                 <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
                   <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
                   <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
-                    <strong style={{ color: "#ffffff" }}>Zero-Keystroke Privacy Shield:</strong>{" "}
-                    Automatically ignores banking, medical, email, login/checkout pages, Private windows, keystrokes,
-                    and anything you type into forms — while tracking safe reading depth, video watch &amp; shopping badges locally.
+                    <strong style={{ color: "#ffffff" }}>Checks Privacy Math Right in Your Browser (Zero Trust in Servers):</strong>{" "}
+                    Every 10 minutes, your browser mathematically verifies the zero-PII proof on your own device and
+                    cross-checks public Solana &amp; permanent Arweave receipts — with clickable links right inside Settings.
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
                   <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
                   <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
-                    <strong style={{ color: "#ffffff" }}>You Pick Your Data Unions (or Stay Local-Only):</strong>{" "}
-                    Use simple checkboxes in Settings to pick which zero-PII Data Unions receive 15-minute rolled-up
-                    topic counts — or uncheck all to keep Living History 100% local on your device.
+                    <strong style={{ color: "#ffffff" }}>You Pick Your Data Unions, Custom Server &amp; 1-Click Opt-Out:</strong>{" "}
+                    Check which zero-PII Data Unions to support (or stay 100% local-only), connect to any independent
+                    community server, or hit the 1-click Solana Escape Hatch to revoke consent anytime.
                   </div>
                 </div>
               </div>
@@ -603,7 +664,7 @@ export function LandingPage({
               </div>
             </div>
 
-            {/* Right: Real v3.1.3 Extension Screenshot Showcase */}
+            {/* Right: Real v3.3.0 Extension Screenshot Showcase */}
             <div
               style={{
                 maxWidth: 400,
@@ -644,7 +705,7 @@ export function LandingPage({
                   ✓ Zero Keystrokes · 0 Bytes PII
                 </span>
                 <span style={{ background: "rgba(104,199,189,0.14)", color: "#99e6de", border: "1px solid rgba(104,199,189,0.35)", padding: "3px 9px", borderRadius: 999 }}>
-                  ✓ Private Local Memory · Free &amp; Open Source
+                  ✓ In-Browser Proof Check · Solana + Arweave
                 </span>
               </div>
             </div>
@@ -1369,6 +1430,54 @@ export function LandingPage({
                 Only you can claim your website&apos;s USDC payouts, and you can export a clean
                 Hashed-PII CSV of your site&apos;s behavioral analytics anytime — zero vendor lock-in.
               </p>
+            </div>
+          </div>
+
+          <div
+            className="v2-card"
+            style={{
+              marginTop: 18,
+              padding: "18px 20px",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 14,
+              background: "#f4fbf9",
+              borderColor: "rgba(15, 118, 110, 0.28)",
+            }}
+          >
+            <div style={{ maxWidth: 660 }}>
+              <span className="v2-pill live" style={{ marginBottom: 6 }}>
+                Live Public Privacy Receipt · Solana + Arweave
+                {liveProofLinks.unionCount !== null ? ` · ${liveProofLinks.unionCount} Pools Verified` : ""}
+              </span>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.02rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 4px" }}>
+                Verify Our Zero-PII Math Receipt Yourself — Anytime
+              </h3>
+              <p style={{ fontSize: "0.86rem", color: "var(--v2-slate)", marginBottom: 0, lineHeight: 1.55 }}>
+                Raw browsing data and personal info <strong>never</strong> touch a public blockchain.
+                Only the tiny public math proof showing <strong>0 bytes of personal info shared</strong>{" "}
+                is timestamped on Solana and archived permanently on Arweave.
+              </p>
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <a
+                className="v2-btn v2-btn-primary v2-btn-sm"
+                href={liveProofLinks.arweaveUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Permanent Receipt on Arweave ↗
+              </a>
+              <a
+                className="v2-btn v2-btn-outline v2-btn-sm"
+                href={liveProofLinks.solanaUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Solana Timestamp on Solscan ↗
+              </a>
             </div>
           </div>
         </div>

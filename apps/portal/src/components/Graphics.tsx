@@ -244,7 +244,7 @@ export function RoadmapTimelineDiagram() {
   const nodes = [
     { x: 16, phase: "M1–M2", status: "LIVE", done: true, title: "Core + DefraDB", sub1: "Open-source CI green", sub2: "defradb.rs + volumes" },
     { x: 204, phase: "M3", status: "E2E PASS", done: true, title: "Solana Devnet", sub1: "5 pre-audit fixes", sub2: "0 dust & 0 dilution" },
-    { x: 392, phase: "M4–M5", status: "LIVE NOW", done: true, title: "Mainnet-Beta", sub1: "2 Solana programs live", sub2: "Ed25519 + strict CORS" },
+    { x: 392, phase: "M4–M4.6", status: "LIVE NOW", done: true, title: "Mainnet + ZK", sub1: "Solana USDC + x402", sub2: "Arweave DA + v3.3" },
     { x: 580, phase: "M6", status: "NEXT", done: false, title: "Audit & Squads", sub1: "3rd-party audit report", sub2: "Squads v4 + npm 1.0" },
     { x: 768, phase: "PHASE 2", status: "UPGRADES", done: false, title: "P2P & Orbis", sub1: "Multi-node libp2p", sub2: "SourceHub + C2D" },
   ];
