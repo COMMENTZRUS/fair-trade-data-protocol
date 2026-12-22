@@ -543,19 +543,32 @@ export function ensureAgenticState(store: FtdpStore): AgenticState {
 
     // 3. Fold catalog stats & remove legacy entry
     if (legacyProfile && targetProfile) {
-      targetProfile.stats.queriesCount += legacyProfile.stats.queriesCount || 0;
-      targetProfile.stats.totalUsdc = Number((targetProfile.stats.totalUsdc + (legacyProfile.stats.totalUsdc || 0)).toFixed(6));
-      targetProfile.stats.publisherShareUsdc = Number(
-        (targetProfile.stats.publisherShareUsdc + (legacyProfile.stats.publisherShareUsdc || 0)).toFixed(6)
-      );
-      targetProfile.stats.protocolFeeUsdc = Number(
-        (targetProfile.stats.protocolFeeUsdc + (legacyProfile.stats.protocolFeeUsdc || 0)).toFixed(6)
-      );
-      targetProfile.stats.signalCount += legacyProfile.stats.signalCount || 0;
-      targetProfile.stats.lastSignalAt = Math.max(
-        targetProfile.stats.lastSignalAt || 0,
-        legacyProfile.stats.lastSignalAt || 0
-      );
+      if (!targetProfile.stats) {
+        targetProfile.stats = {
+          queriesCount: 0,
+          totalUsdc: 0,
+          publisherShareUsdc: 0,
+          protocolFeeUsdc: 0,
+          signalCount: 0,
+          lastSignalAt: 0,
+        };
+      }
+      const ls = legacyProfile.stats;
+      if (ls) {
+        targetProfile.stats.queriesCount += ls.queriesCount || 0;
+        targetProfile.stats.totalUsdc = Number((targetProfile.stats.totalUsdc + (ls.totalUsdc || 0)).toFixed(6));
+        targetProfile.stats.publisherShareUsdc = Number(
+          (targetProfile.stats.publisherShareUsdc + (ls.publisherShareUsdc || 0)).toFixed(6)
+        );
+        targetProfile.stats.protocolFeeUsdc = Number(
+          (targetProfile.stats.protocolFeeUsdc + (ls.protocolFeeUsdc || 0)).toFixed(6)
+        );
+        targetProfile.stats.signalCount += ls.signalCount || 0;
+        targetProfile.stats.lastSignalAt = Math.max(
+          targetProfile.stats.lastSignalAt || 0,
+          ls.lastSignalAt || 0
+        );
+      }
     }
     delete ag.unionCatalog[legacyId];
     if (ag.zkReceipts) delete ag.zkReceipts[legacyId];
@@ -564,6 +577,7 @@ export function ensureAgenticState(store: FtdpStore): AgenticState {
     const legacyUnion = store.state.unions[legacyId];
     const targetUnion = store.state.unions[targetId];
     if (legacyUnion && targetUnion) {
+      if (!Array.isArray(targetUnion.deploymentIds)) targetUnion.deploymentIds = [];
       for (const did of legacyUnion.deploymentIds || []) {
         if (!targetUnion.deploymentIds.includes(did)) {
           targetUnion.deploymentIds.push(did);

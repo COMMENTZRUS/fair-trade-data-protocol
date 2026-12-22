@@ -96,6 +96,7 @@ function ensureCanonicalSolanaUnions(store: FtdpStore) {
     const legacyUnion = store.state.unions[legacyId];
     const targetUnion = store.state.unions[targetId];
     if (legacyUnion && targetUnion) {
+      if (!Array.isArray(targetUnion.deploymentIds)) targetUnion.deploymentIds = [];
       for (const did of legacyUnion.deploymentIds || []) {
         if (!targetUnion.deploymentIds.includes(did)) {
           targetUnion.deploymentIds.push(did);
@@ -420,9 +421,6 @@ if (process.env.FTDP_ENABLE_WORKERS === "true") {
 
 const dailySnapshotWorker =
   process.env.FTDP_ZK_AUTO_PROVE !== "false" ? new DailyEpochSnapshotWorker(store) : null;
-if (dailySnapshotWorker) {
-  dailySnapshotWorker.start();
-}
 
 const revokeInboxAddress = (
   process.env.FTDP_SOLANA_REVOKE_INBOX_ADDRESS ||
@@ -433,9 +431,6 @@ const forceRevokeWorker =
   revokeInboxAddress && process.env.FTDP_SOLANA_REVOKE_SCANNER !== "false"
     ? new SolanaForceRevokeWorker(store, revokeInboxAddress)
     : null;
-if (forceRevokeWorker) {
-  forceRevokeWorker.start(parseIntervalEnv("FTDP_SOLANA_REVOKE_INTERVAL_MS", 300_000));
-}
 
 const { server } = createFtdpServer({
   store,
@@ -463,6 +458,14 @@ server.listen(port, host, () => {
       workersEnabled: Boolean(merkleWorker || meteringWorker),
     })
   );
+  setImmediate(() => {
+    if (dailySnapshotWorker) {
+      dailySnapshotWorker.start();
+    }
+    if (forceRevokeWorker) {
+      forceRevokeWorker.start(parseIntervalEnv("FTDP_SOLANA_REVOKE_INTERVAL_MS", 300_000));
+    }
+  });
 });
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
