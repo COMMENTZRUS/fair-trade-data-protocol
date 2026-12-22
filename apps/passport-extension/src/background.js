@@ -23,6 +23,21 @@ import {
   selectSessionsForChat,
   upsertLocalSessionEntry,
 } from "./sessionStore.js";
+import {
+  buildLivingHistoryContextMessages,
+  buildOpenRouterAuthUrl,
+  callOpenRouterChat,
+  CURATED_OPENROUTER_MODELS,
+  DEFAULT_OPENROUTER_MODEL,
+  exchangeOpenRouterPkceCode,
+  generatePkcePair,
+  isValidOpenRouterModelId,
+  maskApiKey,
+  mergeLiveOpenRouterModels,
+  OPENROUTER_ORIGIN,
+  OPENROUTER_PERMISSION_PATTERN,
+  parseOpenRouterCallbackUrl,
+} from "./byoModel.js";
 
 const CDN_WITNESS_BUNDLE_URL = "https://fairtradedata.org/api/witness-bundle";
 const BASE58_PUBKEY_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -33,6 +48,8 @@ const DEFAULT_SETTINGS = {
   lightNodeEnabled: true, // Pure B2B RISC Zero Light Node (zero wallet setup)
   nodeId: "", // Anonymous random local node_<hex>
   livingHistorySyncKey: "", // Optional cross-device cloud backup key (ftdp_lh_...)
+  aiProvider: "ftdp-default", // Always defaults to Living History's Google Gemini model
+  openRouterModel: DEFAULT_OPENROUTER_MODEL,
   unionId: DEFAULT_UNION_ID,
   selectedUnionIds: [...DEFAULT_SELECTED_UNION_IDS], // All 10 Data Unions auto-selected on fresh install (empty = local-only)
   nodeUrl: DEFAULT_NODE_URL,
@@ -46,6 +63,7 @@ const MAX_AUDIT_LOG = 35;
 let storageLockChain = Promise.resolve();
 let isFlushingBatch = false;
 let revocationEpoch = 0;
+const completingOAuthCodeSet = new Set();
 
 function withStorageLock(fn) {
   const next = storageLockChain.then(fn, fn);
@@ -121,6 +139,154 @@ function generateAnonymousNodeId() {
   return `node_${hex}`;
 }
 
+function buildSafeAiAuthSummary(creds, oauthStatus) {
+  const rawKey = typeof creds?.openRouterApiKey === "string" ? creds.openRouterApiKey.trim() : "";
+  return {
+    openRouterConnected: Boolean(rawKey),
+    openRouterKeyPreview: maskApiKey(rawKey),
+    openRouterConnectedAt: Number(creds?.openRouterConnectedAt || 0),
+    lastOAuthError: typeof oauthStatus?.error === "string" ? oauthStatus.error : "",
+    lastOAuthConnectedAt: Number(oauthStatus?.connectedAt || 0),
+  };
+}
+
+async function getRawOpenRouterKey() {
+  const api = getBrowserApi();
+  const data = await api.storage.local.get(["aiCredentials"]);
+  const rawKey = data?.aiCredentials?.openRouterApiKey;
+  return typeof rawKey === "string" ? rawKey.trim() : "";
+}
+
+async function getPendingOpenRouterOAuth() {
+  const area = getSessionStorageArea();
+  const data = await area.get(["pendingOpenRouterOAuth"]);
+  return data?.pendingOpenRouterOAuth || null;
+}
+
+async function setPendingOpenRouterOAuth(pending) {
+  const area = getSessionStorageArea();
+  if (!pending) {
+    await area.remove(["pendingOpenRouterOAuth"]).catch(() => area.set({ pendingOpenRouterOAuth: null }));
+    return;
+  }
+  await area.set({ pendingOpenRouterOAuth: pending });
+}
+
+async function refreshOpenRouterModels() {
+  const api = getBrowserApi();
+  try {
+    const res = await fetch(`${OPENROUTER_ORIGIN}/api/v1/models`, SAFE_FETCH_OPTS);
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    const json = await res.json().catch(() => ({}));
+    const merged = mergeLiveOpenRouterModels(json?.data);
+    await api.storage.local.set({ cachedOpenRouterModels: merged });
+    return { ok: true, openRouterModels: merged };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Could not load OpenRouter models" };
+  }
+}
+
+async function handleOpenRouterOAuthCallback(tabId, parsed) {
+  const api = getBrowserApi();
+  if (!parsed) return;
+  const dedupeKey = parsed.code || `err:${tabId}:${parsed.error}`;
+  if (completingOAuthCodeSet.has(dedupeKey)) return;
+  completingOAuthCodeSet.add(dedupeKey);
+  setTimeout(() => completingOAuthCodeSet.delete(dedupeKey), 30_000);
+
+  const pending = await withStorageLock(async () => {
+    const p = await getPendingOpenRouterOAuth();
+    if (!p) return null;
+    await setPendingOpenRouterOAuth(null);
+    return p;
+  });
+
+  if (!pending) return;
+  const isExpired = !pending.startedAtMs || Date.now() - pending.startedAtMs > 600_000;
+  if (isExpired) {
+    await api.storage.local.set({
+      lastOAuthStatus: { error: "OAuth sign-in expired. Please try again.", connectedAt: 0, ts: Date.now() },
+    });
+    return;
+  }
+  if (parsed.state) {
+    if (parsed.state !== pending.state) {
+      await api.storage.local.set({
+        lastOAuthStatus: { error: "OAuth state mismatch. Please try signing in again.", connectedAt: 0, ts: Date.now() },
+      });
+      return;
+    }
+  } else if (pending.tabId !== null && pending.tabId !== undefined && pending.tabId !== tabId) {
+    return;
+  }
+
+  const closeTabSoon = () => {
+    if (typeof tabId === "number") {
+      setTimeout(() => {
+        try {
+          void api.tabs.remove(tabId).catch(() => {});
+        } catch {
+          // ignore
+        }
+      }, 700);
+    }
+  };
+
+  if (parsed.error || !parsed.code) {
+    await api.storage.local.set({
+      lastOAuthStatus: {
+        error: parsed.error || "Sign-in was canceled.",
+        connectedAt: 0,
+        ts: Date.now(),
+      },
+    });
+    closeTabSoon();
+    return;
+  }
+
+  const exchanged = await exchangeOpenRouterPkceCode({
+    code: parsed.code,
+    codeVerifier: pending.codeVerifier,
+  });
+  if (!exchanged.ok) {
+    await api.storage.local.set({
+      lastOAuthStatus: { error: exchanged.error || "Could not complete OpenRouter OAuth.", connectedAt: 0, ts: Date.now() },
+    });
+    closeTabSoon();
+    return;
+  }
+
+  const nowMs = Date.now();
+  await withStorageLock(async () => {
+    const latest = await getStateUnlocked();
+    const nextSettings = {
+      ...latest.settings,
+      aiProvider: "openrouter",
+      openRouterModel: isValidOpenRouterModelId(latest.settings.openRouterModel)
+        ? latest.settings.openRouterModel
+        : DEFAULT_OPENROUTER_MODEL,
+    };
+    await api.storage.local.set({
+      aiCredentials: {
+        openRouterApiKey: exchanged.apiKey,
+        openRouterConnectedAt: nowMs,
+      },
+      settings: nextSettings,
+      lastOAuthStatus: {
+        error: "",
+        connectedAt: nowMs,
+        ts: nowMs,
+      },
+    });
+  });
+  await appendAuditEntry({
+    kind: "witness",
+    summary: "Connected OpenRouter OAuth (local key)",
+  });
+  void refreshOpenRouterModels();
+  closeTabSoon();
+}
+
 async function getStateUnlocked() {
   const api = getBrowserApi();
   const data = await api.storage.local.get([
@@ -132,6 +298,9 @@ async function getStateUnlocked() {
     "cachedNetworkHealth",
     "cachedDataUnions",
     "lastLightNodeProof",
+    "aiCredentials",
+    "cachedOpenRouterModels",
+    "lastOAuthStatus",
   ]);
   const storedSettings = data.settings || {};
   const merged = { ...DEFAULT_SETTINGS, ...storedSettings };
@@ -140,6 +309,14 @@ async function getStateUnlocked() {
   } else {
     merged.selectedUnionIds = normalizeUnionIdList(storedSettings.selectedUnionIds);
   }
+  const hasOpenRouterKey = Boolean(
+    typeof data.aiCredentials?.openRouterApiKey === "string" &&
+      data.aiCredentials.openRouterApiKey.trim().length > 0
+  );
+  merged.aiProvider = hasOpenRouterKey && merged.aiProvider === "openrouter" ? "openrouter" : "ftdp-default";
+  merged.openRouterModel = isValidOpenRouterModelId(merged.openRouterModel)
+    ? merged.openRouterModel.trim()
+    : DEFAULT_OPENROUTER_MODEL;
   if (!merged.nodeId || !/^node_[a-f0-9]{12,48}$/i.test(merged.nodeId)) {
     merged.nodeId = generateAnonymousNodeId();
     await api.storage.local.set({ settings: merged });
@@ -156,6 +333,11 @@ async function getStateUnlocked() {
     cachedNetworkHealth: data.cachedNetworkHealth || null,
     lastLightNodeProof: data.lastLightNodeProof || null,
     availableUnions: mergeAvailableUnions(data.cachedDataUnions),
+    aiAuth: buildSafeAiAuthSummary(data.aiCredentials, data.lastOAuthStatus),
+    openRouterModels:
+      Array.isArray(data.cachedOpenRouterModels) && data.cachedOpenRouterModels.length > 0
+        ? data.cachedOpenRouterModels
+        : CURATED_OPENROUTER_MODELS,
   };
 }
 
@@ -761,7 +943,13 @@ browserApi.tabs.onActivated.addListener(async ({ tabId }) => {
   }
 });
 
-browserApi.tabs.onUpdated.addListener(async (_tabId, changeInfo, tab) => {
+browserApi.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  // Intercept OpenRouter OAuth PKCE callback BEFORE tracking so the code/URL is never recorded in history
+  const callbackParsed = parseOpenRouterCallbackUrl(changeInfo.url || tab?.url || "");
+  if (callbackParsed) {
+    await handleOpenRouterOAuthCallback(tabId, callbackParsed);
+    return;
+  }
   // Handle both full page loads AND SPA pushState/replaceState URL changes for Privacy Shield
   if ((changeInfo.status === "complete" || Boolean(changeInfo.url)) && tab?.active) {
     await trackActiveTab(tab);
@@ -892,8 +1080,11 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
       // 2. Privilege boundary: reject any content-script/webpage tab attempting privileged popup actions
       if (sender?.tab) {
-        sendResponse({ ok: false, error: "Forbidden from webpage context" });
-        return;
+        const extPrefix = api.runtime.getURL("");
+        if (!String(sender?.url || "").startsWith(extPrefix)) {
+          sendResponse({ ok: false, error: "Forbidden from webpage context" });
+          return;
+        }
       }
 
       if (msg?.type === "GET_FULL_STATE") {
@@ -941,6 +1132,69 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
 
+      if (msg?.type === "START_OPENROUTER_OAUTH") {
+        const pkce = await generatePkcePair();
+        await setPendingOpenRouterOAuth({
+          codeVerifier: pkce.codeVerifier,
+          state: pkce.state,
+          tabId: null,
+          startedAtMs: Date.now(),
+        });
+        await api.storage.local.set({
+          lastOAuthStatus: { error: "", connectedAt: 0, ts: Date.now() },
+        });
+        const authUrl = buildOpenRouterAuthUrl({
+          codeChallenge: pkce.codeChallenge,
+          state: pkce.state,
+        });
+        const createdTab = await api.tabs.create({ url: authUrl, active: true });
+        await withStorageLock(async () => {
+          const current = await getPendingOpenRouterOAuth();
+          if (current && current.state === pkce.state) {
+            await setPendingOpenRouterOAuth({
+              ...current,
+              tabId: typeof createdTab?.id === "number" ? createdTab.id : null,
+            });
+          }
+        });
+        sendResponse({ ok: true });
+        return;
+      }
+
+      if (msg?.type === "DISCONNECT_OPENROUTER") {
+        await withStorageLock(async () => {
+          const latest = await getStateUnlocked();
+          await setPendingOpenRouterOAuth(null);
+          await api.storage.local.remove(["aiCredentials", "lastOAuthStatus"]);
+          await api.storage.local.set({
+            settings: {
+              ...latest.settings,
+              aiProvider: "ftdp-default",
+            },
+          });
+        });
+        if (api.permissions?.remove) {
+          await api.permissions.remove({ origins: [OPENROUTER_PERMISSION_PATTERN] }).catch(() => {});
+        }
+        await appendAuditEntry({
+          kind: "blocked",
+          summary: "Disconnected OpenRouter OAuth (using Google Gemini Default)",
+        });
+        const nextState = await getState();
+        sendResponse({ ok: true, settings: nextState.settings, aiAuth: nextState.aiAuth });
+        return;
+      }
+
+      if (msg?.type === "FETCH_OPENROUTER_MODELS") {
+        const result = await refreshOpenRouterModels();
+        if (!result.ok) {
+          sendResponse({ ok: false, error: result.error });
+          return;
+        }
+        sendResponse({ ok: true, openRouterModels: result.openRouterModels });
+        return;
+      }
+
       if (msg?.type === "SAVE_SETTINGS") {
         const result = await withStorageLock(async () => {
           const { settings } = await getStateUnlocked();
@@ -950,6 +1204,29 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               : settings.livingHistorySyncKey || "";
           if (syncKey && !syncKey.startsWith("ftdp_lh_")) {
             return { ok: false, error: 'Sync Key must start with "ftdp_lh_".' };
+          }
+          let nextAiProvider = settings.aiProvider || "ftdp-default";
+          if (typeof msg.aiProvider === "string") {
+            const candidateProvider = msg.aiProvider.trim();
+            if (candidateProvider === "ftdp-default") {
+              nextAiProvider = "ftdp-default";
+            } else if (candidateProvider === "openrouter") {
+              const key = await getRawOpenRouterKey();
+              if (!key) {
+                return { ok: false, error: "Sign in with OpenRouter OAuth first." };
+              }
+              nextAiProvider = "openrouter";
+            } else {
+              return { ok: false, error: "Unsupported AI provider." };
+            }
+          }
+          let nextOpenRouterModel = settings.openRouterModel || DEFAULT_OPENROUTER_MODEL;
+          if (typeof msg.openRouterModel === "string") {
+            const candidateModel = msg.openRouterModel.trim();
+            if (!isValidOpenRouterModelId(candidateModel)) {
+              return { ok: false, error: "Enter a valid model ID like openai/gpt-4o or anthropic/claude-3.5-sonnet." };
+            }
+            nextOpenRouterModel = candidateModel;
           }
           const nextSelectedUnionIds = Array.isArray(msg.selectedUnionIds)
             ? normalizeUnionIdList(msg.selectedUnionIds)
@@ -986,6 +1263,8 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             ...settings,
             nodeUrl: nextNodeUrl,
             livingHistorySyncKey: syncKey,
+            aiProvider: nextAiProvider,
+            openRouterModel: nextOpenRouterModel,
             selectedUnionIds: nextSelectedUnionIds,
             unionId:
               typeof msg.unionId === "string" && msg.unionId.trim()
@@ -1057,6 +1336,60 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           question,
           msg.focusedSessionId || ""
         );
+        const useOpenRouter = settings.aiProvider === "openrouter";
+        const openRouterKey = useOpenRouter ? await getRawOpenRouterKey() : "";
+        if (useOpenRouter && openRouterKey) {
+          const activeModel = isValidOpenRouterModelId(settings.openRouterModel)
+            ? settings.openRouterModel
+            : DEFAULT_OPENROUTER_MODEL;
+          if (selected.length === 0) {
+            sendResponse({
+              ok: true,
+              data: {
+                reply:
+                  "I didn't find any saved local sessions yet. Browse normally with Living History ON and I'll attach your session right into your connected model's context window!",
+                mode: "oauth_openrouter",
+                provider: "openrouter",
+                model: activeModel,
+                timeWindowLabel: scopeLabel || "All History",
+                contextSessionCount: 0,
+                ephemeral: true,
+              },
+            });
+            return;
+          }
+          const built = buildLivingHistoryContextMessages({
+            question,
+            selectedSessions: selected,
+            allSessions: localSessions,
+            scopeLabel,
+            focusedSessionId: msg.focusedSessionId || "",
+            history: Array.isArray(msg.history) ? msg.history.slice(-6) : [],
+            tzOffsetMinutes: new Date().getTimezoneOffset(),
+          });
+          const chatRes = await callOpenRouterChat({
+            apiKey: openRouterKey,
+            model: activeModel,
+            messages: built.messages,
+          });
+          if (!chatRes.ok) {
+            sendResponse({ ok: false, error: chatRes.error });
+            return;
+          }
+          sendResponse({
+            ok: true,
+            data: {
+              reply: chatRes.reply,
+              mode: "oauth_openrouter",
+              provider: "openrouter",
+              model: chatRes.model || activeModel,
+              timeWindowLabel: built.effectiveScopeLabel,
+              contextSessionCount: built.contextSessionCount,
+              ephemeral: true,
+            },
+          });
+          return;
+        }
         // SECURITY (H-9): Always route Ask AI local session snippets to the official default FTDP node
         const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
         try {

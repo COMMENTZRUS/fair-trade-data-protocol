@@ -41,6 +41,20 @@ import {
   isForbiddenInputElement,
   normalizeContentIntentEvent,
 } from "../src/engagement.js";
+import {
+  buildLivingHistoryContextMessages,
+  buildOpenRouterAuthUrl,
+  callOpenRouterChat,
+  computePkceChallengeS256,
+  exchangeOpenRouterPkceCode,
+  formatModelShortLabel,
+  generatePkcePair,
+  isValidOpenRouterModelId,
+  maskApiKey,
+  mergeLiveOpenRouterModels,
+  OPENROUTER_CALLBACK_URL,
+  parseOpenRouterCallbackUrl,
+} from "../src/byoModel.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extRoot = path.resolve(__dirname, "..");
@@ -48,10 +62,11 @@ const extRoot = path.resolve(__dirname, "..");
 test("Manifest V3 declares minimal permissions, native sidebar, and Chrome/Firefox compatibility", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, "3.4.2");
+  assert.equal(manifest.version, "3.5.0");
   assert.equal(manifest.name, "Living History App");
   assert.ok(!manifest.permissions.includes("cookies"), "Extension must NEVER request cookies permission");
   assert.ok(!manifest.permissions.includes("history"), "Extension must NEVER request browsing history permission");
+  assert.ok(!manifest.permissions.includes("identity"), "Extension must NOT add mandatory identity permission");
   assert.ok(!manifest.permissions.includes("<all_urls>"), "Extension must NEVER request <all_urls> permission");
   assert.equal(manifest.action?.default_popup, undefined, "Sidebar mode must omit action.default_popup");
   assert.equal(manifest.side_panel?.default_path, "popup.html", "Chrome/Brave side_panel must point to popup.html");
@@ -782,4 +797,175 @@ test("buildLocalHistoryProfile & selectSessionsForChat support reflective patter
   const pickedIds = new Set(pick.selected.map((s) => s.sessionId));
   assert.ok(pickedIds.has("lh_0"), "Should include earliest session for chronological spread");
   assert.ok(pickedIds.has("lh_15"), "Should include highest-dwell / latest session");
+});
+
+test("OpenRouter OAuth PKCE flow, defense-in-depth context injection & direct chat client work cleanly", async () => {
+  // 1. RFC 7636 PKCE pair + S256 verification + auth URL construction
+  const pkce = await generatePkcePair();
+  assert.ok(pkce.codeVerifier.length >= 40);
+  assert.equal(await computePkceChallengeS256(pkce.codeVerifier), pkce.codeChallenge);
+  assert.match(pkce.state, /^[0-9a-f]{32}$/);
+
+  const authUrl = buildOpenRouterAuthUrl({ codeChallenge: pkce.codeChallenge, state: pkce.state });
+  const parsedAuth = new URL(authUrl);
+  assert.equal(parsedAuth.origin, "https://openrouter.ai");
+  assert.equal(parsedAuth.pathname, "/auth");
+  assert.equal(parsedAuth.searchParams.get("callback_url"), OPENROUTER_CALLBACK_URL);
+  assert.equal(parsedAuth.searchParams.get("code_challenge"), pkce.codeChallenge);
+  assert.equal(parsedAuth.searchParams.get("code_challenge_method"), "S256");
+  assert.equal(parsedAuth.searchParams.get("state"), pkce.state);
+
+  // 2. Callback URL parser accepts exact portal path and rejects spoofed origins/paths
+  const validCb = parseOpenRouterCallbackUrl(`${OPENROUTER_CALLBACK_URL}?code=or_code_123&state=${pkce.state}`);
+  assert.deepEqual(validCb, { code: "or_code_123", state: pkce.state, error: "" });
+  assert.equal(parseOpenRouterCallbackUrl("https://evil.example.com/oauth/openrouter?code=bad"), null);
+  assert.equal(parseOpenRouterCallbackUrl("https://fairtradedata.org/other?code=bad"), null);
+
+  // 3. PKCE exchange posts exact JSON body & validates returned key
+  const fakeKey = "sk-or-v1-testkey1234567890abcdef";
+  const exchanged = await exchangeOpenRouterPkceCode({
+    code: "or_code_123",
+    codeVerifier: pkce.codeVerifier,
+    fetchImpl: async (url, init) => {
+      assert.equal(url, "https://openrouter.ai/api/v1/auth/keys");
+      assert.equal(init.method, "POST");
+      assert.equal(init.credentials, "omit");
+      assert.equal(init.redirect, "error");
+      const body = JSON.parse(init.body);
+      assert.equal(body.code, "or_code_123");
+      assert.equal(body.code_verifier, pkce.codeVerifier);
+      assert.equal(body.code_challenge_method, "S256");
+      return new Response(JSON.stringify({ key: fakeKey }), { status: 200 });
+    },
+  });
+  assert.equal(exchanged.ok, true);
+  assert.equal(exchanged.apiKey, fakeKey);
+  assert.equal(maskApiKey(fakeKey), "sk-or-v1-…cdef");
+  assert.equal(formatModelShortLabel("ftdp-default", "openai/gpt-4o"), "Google Gemini");
+  assert.equal(formatModelShortLabel("openrouter", "openai/gpt-4o"), "GPT-4o");
+  assert.equal(isValidOpenRouterModelId("anthropic/claude-3.5-sonnet"), true);
+  assert.equal(isValidOpenRouterModelId("bad model id"), false);
+
+  const mergedModels = mergeLiveOpenRouterModels([
+    { id: "openai/gpt-5", name: "OpenAI: GPT-5" },
+    { id: "unknownvendor/foo", name: "Ignored" },
+  ]);
+  assert.ok(mergedModels.some((m) => m.id === "openai/gpt-5" && m.name === "GPT-5"));
+  assert.ok(!mergedModels.some((m) => m.id === "unknownvendor/foo"));
+
+  // 4. Context window builder scrubs PII, drops sensitive hosts defense-in-depth & attaches profile snapshot
+  const baseSec = Math.floor(Date.UTC(2026, 11, 20, 14, 0, 0) / 1000);
+  const sessions = [
+    {
+      sessionId: "lh_1",
+      startedAt: baseSec,
+      title: "Solar & AI Research",
+      summary: "Reading for alice@example.com ssn 123-45-6789",
+      topics: ["clean-energy", "artificial-intelligence"],
+      totalDwellSeconds: 600,
+      highlights: ["📖 75% read"],
+      maxScrollPct: 82,
+      entries: [
+        {
+          host: "cleantechnica.com",
+          pathClean: "/solar-batteries",
+          cleanUrl: "https://cleantechnica.com/solar-batteries",
+          titleClean: "Solar Batteries Guide alice@example.com",
+          topic: "clean-energy",
+          intentChannel: "news",
+          dwellSeconds: 300,
+        },
+        {
+          host: "secure.chase.com",
+          pathClean: "/dashboard",
+          cleanUrl: "https://secure.chase.com/dashboard",
+          titleClean: "Private Bank Dashboard",
+          topic: "finance",
+          dwellSeconds: 180,
+        },
+        {
+          host: "mail.google.com",
+          pathClean: "/mail",
+          cleanUrl: "https://mail.google.com/mail",
+          titleClean: "Private Inbox",
+          topic: "email",
+          dwellSeconds: 120,
+        },
+      ],
+    },
+  ];
+  const allCtx = buildLivingHistoryContextMessages({
+    question: "What does my browser history tell you about me?",
+    selectedSessions: sessions,
+    allSessions: sessions,
+    scopeLabel: "Personal Pattern Read",
+    focusedSessionId: "",
+    history: [{ role: "user", content: "hi eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signature123456" }],
+    tzOffsetMinutes: 0,
+    nowSec: baseSec,
+  });
+  const sysPromptAll = allCtx.messages[0].content;
+  assert.equal(allCtx.contextSessionCount, 1);
+  assert.ok(sysPromptAll.includes("BEHAVIORAL PATTERN SNAPSHOT"));
+  assert.ok(sysPromptAll.includes("cleantechnica.com"));
+  assert.ok(!sysPromptAll.includes("chase.com"), "Sensitive banking host must be dropped defense-in-depth");
+  assert.ok(!sysPromptAll.includes("mail.google.com"), "Sensitive webmail host must be dropped defense-in-depth");
+  assert.ok(!sysPromptAll.includes("alice@example.com"), "Email must be scrubbed from context prompt");
+  assert.ok(!sysPromptAll.includes("123-45-6789"), "SSN must be scrubbed from context prompt");
+  assert.ok(!allCtx.messages[1].content.includes("eyJhbGciOiJIUzI1NiJ9"), "JWT must be scrubbed from chat history");
+
+  const focusedCtx = buildLivingHistoryContextMessages({
+    question: "Summarize this session",
+    selectedSessions: sessions,
+    allSessions: sessions,
+    focusedSessionId: "lh_1",
+    tzOffsetMinutes: 0,
+    nowSec: baseSec,
+  });
+  assert.ok(!focusedCtx.messages[0].content.includes("BEHAVIORAL PATTERN SNAPSHOT"), "Single-session focus omits all-history snapshot");
+
+  // 5. OpenRouter chat client sends Bearer auth + extracts reply + maps 401/402/429 without leaking key
+  const chatOk = await callOpenRouterChat({
+    apiKey: fakeKey,
+    model: "openai/gpt-4o-mini",
+    messages: focusedCtx.messages,
+    fetchImpl: async (url, init) => {
+      assert.equal(url, "https://openrouter.ai/api/v1/chat/completions");
+      assert.equal(init.headers.Authorization, `Bearer ${fakeKey}`);
+      const body = JSON.parse(init.body);
+      assert.equal(body.model, "openai/gpt-4o-mini");
+      assert.equal(body.messages.length, focusedCtx.messages.length);
+      return new Response(
+        JSON.stringify({ model: "openai/gpt-4o-mini", choices: [{ message: { content: "You spent solid time on solar batteries." } }] }),
+        { status: 200 }
+      );
+    },
+  });
+  assert.equal(chatOk.ok, true);
+  assert.match(chatOk.reply, /solar batteries/i);
+
+  for (const [status, pattern] of [
+    [401, /expired or was revoked/i],
+    [402, /no remaining credits/i],
+    [429, /rate-limited/i],
+  ]) {
+    const errRes = await callOpenRouterChat({
+      apiKey: fakeKey,
+      model: "openai/gpt-4o-mini",
+      messages: focusedCtx.messages,
+      fetchImpl: async () => new Response(JSON.stringify({ error: { message: `err ${fakeKey}` } }), { status }),
+    });
+    assert.equal(errRes.ok, false);
+    assert.match(errRes.error, pattern);
+    assert.ok(!errRes.error.includes(fakeKey), "Error message must never echo API key");
+  }
+
+  // 6. Static security checks across byoModel.js, background.js & popup.js
+  const byoSrc = fs.readFileSync(path.join(extRoot, "src", "byoModel.js"), "utf8");
+  assert.ok(!/\beval\s*\(|new\s+Function\s*\(/i.test(byoSrc), "byoModel.js must not use eval/Function");
+  const bgSrc = fs.readFileSync(path.join(extRoot, "src", "background.js"), "utf8");
+  assert.ok(bgSrc.includes("if (sender?.tab)"), "background.js must preserve sender?.tab privilege boundary");
+  assert.match(bgSrc, /aiProvider:\s*"ftdp-default"/, "Default AI provider must remain ftdp-default (Google Gemini)");
+  const popupSrc = fs.readFileSync(path.join(extRoot, "popup.js"), "utf8");
+  assert.ok(!/\.innerHTML\b/.test(popupSrc), "popup.js must maintain zero innerHTML");
 });

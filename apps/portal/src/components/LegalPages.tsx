@@ -129,7 +129,7 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
 
             <h3>5. Living History App Browser Extension (Chrome, Brave &amp; Firefox)</h3>
             <p>
-              The optional open-source <strong>Living History App</strong> browser extension (v3.4.2)
+              The optional open-source <strong>Living History App</strong> browser extension (v3.5.0)
               uses a local-first, zero-PII design with zero wallet or account setup required, and
               includes an in-browser BLS12-381 Groth16 zero-PII proof verifier (using a hardcoded
               verifying key, RISC Zero imageId, and pinned Solana epoch-anchor signer) plus read-only
@@ -176,9 +176,15 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
                 <code>intentChannel</code>/<code>intentStage</code>, <code>dwellSeconds</code>,{" "}
                 <code>summary</code>, and optional user <code>note</code>) ephemerally to the
                 official FTDP node&apos;s LLM endpoint. Ask AI replies are never stored on FTDP
-                servers. Cross-device cloud backup is disabled by default and enabled only if you
-                explicitly paste a personal Sync Key (AES-256-GCM encrypted, pinned strictly to the
-                official FTDP node).
+                servers. Optionally, in Settings, you may connect your own OpenRouter account via
+                client-side OAuth PKCE (requesting on-demand host permission only for{" "}
+                <code>openrouter.ai</code>); your resulting OAuth token stays strictly on your
+                device in <code>storage.local</code> and is never sent to FTDP servers. When you
+                select an OpenRouter OAuth model, locally scrubbed browsing session context is sent
+                directly from your browser to <code>openrouter.ai</code> instead of FTDP&apos;s
+                default Google Gemini endpoint. Cross-device cloud backup is disabled by default and
+                enabled only if you explicitly paste a personal Sync Key (AES-256-GCM encrypted,
+                pinned strictly to the official FTDP node).
               </li>
               <li>
                 <strong>Public Proof Links, Custom Verification Node &amp; Escape Hatch:</strong>{" "}

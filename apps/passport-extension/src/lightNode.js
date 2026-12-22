@@ -1,5 +1,5 @@
 /**
- * Living History App — Trustless Solana + RISC Zero + BLS12-381 Groth16 Light Verification Node (v3.4.2, MIT)
+ * Living History App — Trustless Solana + RISC Zero + BLS12-381 Groth16 Light Verification Node (v3.5.0, MIT)
  *
  * Mathematically verifies FTDP Data Unions inside the user's browser with ZERO trust in the API server:
  * 1. Pins the RISC Zero guest `PINNED_RISC0_IMAGE_ID`, BLS12-381 Groth16 `PINNED_GROTH16_VK`,

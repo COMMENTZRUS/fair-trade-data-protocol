@@ -43,6 +43,12 @@
           <button type="button" id="resetScopeBtn" class="btn-soft" hidden>All History</button>
         </div>
 
+        <div class="chat-model-bar">
+          <span id="chatModelContextBadge" class="chat-model-badge">✨ Google Gemini (Default)</span>
+          <select id="chatModelQuickSelect" class="chat-model-select" hidden aria-label="Switch AI model"></select>
+          <button type="button" id="openModelSettingsBtn" class="btn-link">Use My Model (OAuth) →</button>
+        </div>
+
         <div class="chat-messages" id="chatMessages"></div>
 
         <div class="prompt-chips" id="promptChips"></div>
@@ -85,6 +91,50 @@
       <!-- TAB 3: SETTINGS (Privacy Shield, Light Node, Optional Sync & Logs) -->
       <section class="tab-panel" id="panel-settings">
         <div id="settingsToast" class="toast" hidden></div>
+
+        <!-- AI Chat Model (Default Google Gemini + Optional OpenRouter OAuth) -->
+        <div class="setting-card" id="aiModelCard">
+          <div class="setting-row">
+            <div class="setting-title">🤖 AI Chat Model</div>
+            <span id="aiModelStatusPill" class="union-count-pill">Google Gemini</span>
+          </div>
+          <div class="setting-desc">
+            Uses Living History&apos;s Google Gemini model by default (free, zero setup). Optionally sign in via OpenRouter OAuth to chat with your own ChatGPT, Claude, Gemini, Grok, or DeepSeek model — your browsing session is added to its context window directly from your browser.
+          </div>
+
+          <div id="aiOAuthDisconnectedBox" style="display: flex; flex-direction: column; gap: 6px">
+            <button type="button" id="connectOpenRouterBtn" class="btn-oauth-primary">
+              🔐 Sign in with OpenRouter (OAuth)
+            </button>
+            <div class="setting-desc" style="font-size: 10.5px">
+              Unlocks OpenAI, Claude, Gemini, Grok, DeepSeek &amp; Llama. Your OAuth token stays strictly on this device.
+            </div>
+          </div>
+
+          <div id="aiOAuthConnectedBox" hidden style="display: flex; flex-direction: column; gap: 8px">
+            <label for="settingsModelSelect" class="setting-desc" style="font-weight: 700; color: #cde6f2">
+              Active Model
+            </label>
+            <select id="settingsModelSelect" class="input-sm"></select>
+            <div class="row-gap">
+              <input
+                type="text"
+                id="customModelIdInput"
+                class="input-sm"
+                placeholder="Custom model ID (e.g. openai/gpt-4o)"
+                spellcheck="false"
+              />
+              <button type="button" id="saveCustomModelBtn" class="btn-soft">Use</button>
+            </div>
+            <div class="setting-row" style="gap: 6px; flex-wrap: wrap">
+              <span id="openRouterKeyStatus" class="setting-desc" style="font-size: 11px"></span>
+              <div style="display: flex; align-items: center; gap: 6px">
+                <button type="button" id="refreshModelsBtn" class="btn-link">↻ Refresh</button>
+                <button type="button" id="disconnectOpenRouterBtn" class="btn-danger-soft" style="margin-left: 0">Disconnect</button>
+              </div>
+            </div>
+          </div>
+        </div>
 
         <!-- Privacy Shield & Blocked Domains -->
         <div class="setting-card">

@@ -47,7 +47,7 @@
   - POST https://ftdp-node-production.up.railway.app/v1/consent/force-revoke/ingest
   - GET https://ftdp-node-production.up.railway.app/v1/consent/revocations
 - Optional Client-Wrapped Zero-Knowledge PII Vault: Pass `x-ftdp-user-vault-key` (single token, 32+ chars, 256-bit recommended) on POST /v1/records for `v1-client:` AES-256-GCM encryption the node operator cannot decrypt.
-- Living History App Browser Extension (v3.4.2): POST https://ftdp-node-production.up.railway.app/v1/passport/batch-signals (zero-PII edge rollups)
+- Living History App Browser Extension (v3.5.0): POST https://ftdp-node-production.up.railway.app/v1/passport/batch-signals (zero-PII edge rollups)
 - Steward Agents, Ceilings, Ledger (operator auth required) & Kill Switch: /v1/agents/stewards/:unionId, /v1/agents/ceilings, /v1/agents/ledger, /v1/agents/kill-switch
 
 ## Mainnet Programs

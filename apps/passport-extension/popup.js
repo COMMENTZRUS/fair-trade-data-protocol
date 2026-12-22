@@ -1,6 +1,13 @@
 import { DEFAULT_DATA_UNIONS } from "./src/firewall.js";
 import { buildSafeArweaveUrl, buildSafeSolscanTxUrl, validateCustomNodeUrl } from "./src/lightNode.js";
 import { filterLocalSessions, findLookingBackSession, formatSessionMarkdown } from "./src/sessionStore.js";
+import {
+  CURATED_OPENROUTER_MODELS,
+  DEFAULT_OPENROUTER_MODEL,
+  formatModelShortLabel,
+  isValidOpenRouterModelId,
+  OPENROUTER_PERMISSION_PATTERN,
+} from "./src/byoModel.js";
 
 const api = typeof browser !== "undefined" ? browser : chrome;
 
@@ -31,6 +38,9 @@ const footerStats = document.getElementById("footerStats");
 // Chat Tab
 const chatScopeLabel = document.getElementById("chatScopeLabel");
 const resetScopeBtn = document.getElementById("resetScopeBtn");
+const chatModelContextBadge = document.getElementById("chatModelContextBadge");
+const chatModelQuickSelect = document.getElementById("chatModelQuickSelect");
+const openModelSettingsBtn = document.getElementById("openModelSettingsBtn");
 const chatMessagesEl = document.getElementById("chatMessages");
 const promptChipsEl = document.getElementById("promptChips");
 const chatForm = document.getElementById("chatForm");
@@ -39,6 +49,17 @@ const chatSendBtn = document.getElementById("chatSendBtn");
 
 // Settings Tab
 const settingsToast = document.getElementById("settingsToast");
+const aiModelCard = document.getElementById("aiModelCard");
+const aiModelStatusPill = document.getElementById("aiModelStatusPill");
+const aiOAuthDisconnectedBox = document.getElementById("aiOAuthDisconnectedBox");
+const connectOpenRouterBtn = document.getElementById("connectOpenRouterBtn");
+const aiOAuthConnectedBox = document.getElementById("aiOAuthConnectedBox");
+const settingsModelSelect = document.getElementById("settingsModelSelect");
+const customModelIdInput = document.getElementById("customModelIdInput");
+const saveCustomModelBtn = document.getElementById("saveCustomModelBtn");
+const openRouterKeyStatus = document.getElementById("openRouterKeyStatus");
+const refreshModelsBtn = document.getElementById("refreshModelsBtn");
+const disconnectOpenRouterBtn = document.getElementById("disconnectOpenRouterBtn");
 const blockDomainInput = document.getElementById("blockDomainInput");
 const addBlockBtn = document.getElementById("addBlockBtn");
 const blockedChips = document.getElementById("blockedChips");
@@ -71,10 +92,20 @@ let appState = {
     enabled: true,
     lightNodeEnabled: true,
     livingHistorySyncKey: "",
+    aiProvider: "ftdp-default",
+    openRouterModel: DEFAULT_OPENROUTER_MODEL,
     unionId: "ftdp-panorama-behavioral-ad-union",
     selectedUnionIds: DEFAULT_DATA_UNIONS.map((u) => u.id),
     customBlockedDomains: [],
   },
+  aiAuth: {
+    openRouterConnected: false,
+    openRouterKeyPreview: "",
+    openRouterConnectedAt: 0,
+    lastOAuthError: "",
+    lastOAuthConnectedAt: 0,
+  },
+  openRouterModels: CURATED_OPENROUTER_MODELS,
   availableUnions: DEFAULT_DATA_UNIONS,
   localSessions: [],
   auditLog: [],
@@ -433,7 +464,140 @@ function appendFormattedChatText(container, text) {
   });
 }
 
+function getActiveModelCatalog() {
+  return Array.isArray(appState.openRouterModels) && appState.openRouterModels.length > 0
+    ? appState.openRouterModels
+    : CURATED_OPENROUTER_MODELS;
+}
+
+function getActiveSelectValue() {
+  const connected = Boolean(appState.aiAuth?.openRouterConnected);
+  if (connected && appState.settings.aiProvider === "openrouter") {
+    return appState.settings.openRouterModel || DEFAULT_OPENROUTER_MODEL;
+  }
+  return "ftdp-default";
+}
+
+function populateModelSelectElement(selectEl) {
+  if (!selectEl) return;
+  const catalog = getActiveModelCatalog();
+  const activeVal = getActiveSelectValue();
+  selectEl.replaceChildren();
+
+  const defaultOpt = document.createElement("option");
+  defaultOpt.value = "ftdp-default";
+  defaultOpt.textContent = "✨ Living History AI — Google Gemini (Default)";
+  selectEl.appendChild(defaultOpt);
+
+  const byGroup = new Map();
+  for (const m of catalog) {
+    if (!m?.id) continue;
+    const g = m.group || "OpenRouter Models";
+    if (!byGroup.has(g)) byGroup.set(g, []);
+    byGroup.get(g).push(m);
+  }
+
+  // Ensure custom model ID remains selectable even if not in catalog
+  if (activeVal !== "ftdp-default" && !catalog.some((m) => m.id === activeVal)) {
+    const customGroup = "Custom";
+    if (!byGroup.has(customGroup)) byGroup.set(customGroup, []);
+    byGroup.get(customGroup).unshift({ id: activeVal, name: activeVal, group: customGroup });
+  }
+
+  for (const [groupName, items] of byGroup.entries()) {
+    const og = document.createElement("optgroup");
+    og.label = groupName;
+    for (const item of items) {
+      const opt = document.createElement("option");
+      opt.value = item.id;
+      opt.textContent = item.name || item.id;
+      og.appendChild(opt);
+    }
+    selectEl.appendChild(og);
+  }
+
+  selectEl.value = activeVal;
+}
+
+function renderModelControls() {
+  const connected = Boolean(appState.aiAuth?.openRouterConnected);
+  const usingOpenRouter = connected && appState.settings.aiProvider === "openrouter";
+  const catalog = getActiveModelCatalog();
+  const shortLabel = formatModelShortLabel(
+    usingOpenRouter ? "openrouter" : "ftdp-default",
+    appState.settings.openRouterModel,
+    catalog
+  );
+
+  // Chat tab model bar
+  if (chatModelContextBadge) {
+    if (usingOpenRouter) {
+      const ctxLabel = focusedSessionId
+        ? "1 session"
+        : `${Math.min(appState.localSessions.length, 12)} session${appState.localSessions.length === 1 ? "" : "s"}`;
+      chatModelContextBadge.textContent = `🔗 ${shortLabel} · 📎 ${ctxLabel}`;
+    } else {
+      chatModelContextBadge.textContent = "✨ Google Gemini (Default)";
+    }
+  }
+  if (chatModelQuickSelect) {
+    chatModelQuickSelect.hidden = !connected;
+    if (connected) populateModelSelectElement(chatModelQuickSelect);
+  }
+  if (openModelSettingsBtn) {
+    openModelSettingsBtn.hidden = connected;
+  }
+
+  // Settings tab AI Model card
+  if (aiModelStatusPill) {
+    aiModelStatusPill.textContent = usingOpenRouter ? shortLabel : "Google Gemini";
+  }
+  if (aiOAuthDisconnectedBox) {
+    aiOAuthDisconnectedBox.hidden = connected;
+    aiOAuthDisconnectedBox.style.display = connected ? "none" : "flex";
+  }
+  if (aiOAuthConnectedBox) {
+    aiOAuthConnectedBox.hidden = !connected;
+    aiOAuthConnectedBox.style.display = connected ? "flex" : "none";
+  }
+  if (connected && settingsModelSelect) {
+    populateModelSelectElement(settingsModelSelect);
+  }
+  if (connected && customModelIdInput && document.activeElement !== customModelIdInput) {
+    customModelIdInput.value = appState.settings.openRouterModel || "";
+  }
+  if (openRouterKeyStatus) {
+    const preview = appState.aiAuth?.openRouterKeyPreview || "";
+    openRouterKeyStatus.textContent = preview
+      ? `Connected via OAuth (${preview}) · Stored locally`
+      : "Connected via OAuth · Stored locally";
+  }
+}
+
+async function applyModelSelection(value) {
+  const nextProvider = value === "ftdp-default" ? "ftdp-default" : "openrouter";
+  const payload =
+    nextProvider === "ftdp-default"
+      ? { type: "SAVE_SETTINGS", aiProvider: "ftdp-default" }
+      : { type: "SAVE_SETTINGS", aiProvider: "openrouter", openRouterModel: value };
+  const res = await api.runtime.sendMessage(payload);
+  if (!res?.ok) {
+    showToast(res?.error || "Could not switch model", true);
+    renderModelControls();
+    return;
+  }
+  appState.settings = res.settings;
+  renderModelControls();
+  const label = formatModelShortLabel(res.settings.aiProvider, res.settings.openRouterModel, getActiveModelCatalog());
+  showToast(
+    nextProvider === "ftdp-default"
+      ? "Switched to Google Gemini (Default)"
+      : `Using ${label} via OpenRouter OAuth`
+  );
+}
+
 function renderChat() {
+  renderModelControls();
   const focused = focusedSessionId
     ? appState.localSessions.find((s) => s.sessionId === focusedSessionId)
     : null;
@@ -525,10 +689,21 @@ async function sendChatMessage(overrideText) {
       content: res?.error || "Could not reach the AI assistant right now. Please try again in a moment.",
     });
   } else {
+    let metaParts = [];
+    if (res.data.mode === "oauth_openrouter") {
+      const mLabel = formatModelShortLabel("openrouter", res.data.model, getActiveModelCatalog());
+      const ctxCount = Number(res.data.contextSessionCount || 0);
+      metaParts.push(`${mLabel} (OpenRouter OAuth)`);
+      metaParts.push(`${ctxCount} session${ctxCount === 1 ? "" : "s"} in context`);
+    } else {
+      metaParts.push("Google Gemini (Default)");
+      if (res.data.timeWindowLabel) metaParts.push(res.data.timeWindowLabel);
+      metaParts.push("Private & Ephemeral");
+    }
     chatHistory.push({
       role: "assistant",
       content: res.data.reply,
-      meta: res.data.timeWindowLabel ? `${res.data.timeWindowLabel} · Private & Ephemeral` : undefined,
+      meta: metaParts.join(" · "),
     });
   }
   renderChat();
@@ -558,6 +733,7 @@ async function saveSelectedUnionIds(nextIds) {
 }
 
 function renderSettings() {
+  renderModelControls();
   lightNodeToggle.checked = Boolean(appState.settings.lightNodeEnabled);
   if (document.activeElement !== syncKeyInput) {
     syncKeyInput.value = appState.settings.livingHistorySyncKey || "";
@@ -743,6 +919,86 @@ resetScopeBtn.addEventListener("click", () => {
 chatForm.addEventListener("submit", (e) => {
   e.preventDefault();
   void sendChatMessage();
+});
+
+openModelSettingsBtn?.addEventListener("click", () => {
+  switchTab("settings");
+  aiModelCard?.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+
+chatModelQuickSelect?.addEventListener("change", () => {
+  void applyModelSelection(chatModelQuickSelect.value);
+});
+
+settingsModelSelect?.addEventListener("change", () => {
+  void applyModelSelection(settingsModelSelect.value);
+});
+
+connectOpenRouterBtn?.addEventListener("click", async () => {
+  if (api.permissions?.request) {
+    const alreadyGranted = api.permissions.contains
+      ? await api.permissions.contains({ origins: [OPENROUTER_PERMISSION_PATTERN] }).catch(() => false)
+      : false;
+    if (!alreadyGranted) {
+      const granted = await api.permissions
+        .request({ origins: [OPENROUTER_PERMISSION_PATTERN] })
+        .catch(() => false);
+      if (!granted) {
+        showToast("Allow openrouter.ai permission (or tap ⤢ full-tab view to connect)", true);
+        return;
+      }
+    }
+  }
+  connectOpenRouterBtn.disabled = true;
+  connectOpenRouterBtn.textContent = "Opening OpenRouter...";
+  try {
+    const res = await api.runtime.sendMessage({ type: "START_OPENROUTER_OAUTH" });
+    if (!res?.ok) {
+      showToast(res?.error || "Could not start OpenRouter OAuth", true);
+      return;
+    }
+    showToast("Finish signing in on the OpenRouter tab — this sidebar will connect automatically!");
+  } finally {
+    connectOpenRouterBtn.disabled = false;
+    connectOpenRouterBtn.textContent = "🔐 Sign in with OpenRouter (OAuth)";
+  }
+});
+
+saveCustomModelBtn?.addEventListener("click", async () => {
+  const candidate = (customModelIdInput?.value || "").trim();
+  if (!isValidOpenRouterModelId(candidate)) {
+    showToast("Enter a valid model ID like openai/gpt-4o or anthropic/claude-3.5-sonnet", true);
+    return;
+  }
+  await applyModelSelection(candidate);
+});
+
+refreshModelsBtn?.addEventListener("click", async () => {
+  refreshModelsBtn.disabled = true;
+  refreshModelsBtn.textContent = "Loading...";
+  try {
+    const res = await api.runtime.sendMessage({ type: "FETCH_OPENROUTER_MODELS" });
+    if (!res?.ok) {
+      showToast(res?.error || "Could not refresh models", true);
+      return;
+    }
+    appState.openRouterModels = res.openRouterModels;
+    renderModelControls();
+    showToast(`Loaded ${res.openRouterModels.length} OpenRouter models`);
+  } finally {
+    refreshModelsBtn.disabled = false;
+    refreshModelsBtn.textContent = "↻ Refresh";
+  }
+});
+
+disconnectOpenRouterBtn?.addEventListener("click", async () => {
+  const res = await api.runtime.sendMessage({ type: "DISCONNECT_OPENROUTER" });
+  if (res?.ok) {
+    appState.settings = res.settings;
+    if (res.aiAuth) appState.aiAuth = res.aiAuth;
+    renderModelControls();
+    showToast("Disconnected OpenRouter — back to Google Gemini (Default)");
+  }
 });
 
 addBlockBtn.addEventListener("click", async () => {
@@ -992,6 +1248,35 @@ api.storage?.onChanged?.addListener((changes, areaName) => {
   if (changes.cachedNetworkHealth?.newValue) {
     appState.cachedNetworkHealth = changes.cachedNetworkHealth.newValue;
     settingsDirty = true;
+  }
+  if (Array.isArray(changes.cachedOpenRouterModels?.newValue)) {
+    appState.openRouterModels = changes.cachedOpenRouterModels.newValue;
+    settingsDirty = true;
+  }
+  if (changes.lastOAuthStatus?.newValue) {
+    const nextStatus = changes.lastOAuthStatus.newValue;
+    if (nextStatus.error && nextStatus.error !== appState.aiAuth?.lastOAuthError) {
+      showToast(nextStatus.error, true);
+    }
+    if (nextStatus.connectedAt && nextStatus.connectedAt !== appState.aiAuth?.lastOAuthConnectedAt) {
+      showToast("Connected OpenRouter OAuth! Pick any model above.");
+    }
+    appState.aiAuth = {
+      ...appState.aiAuth,
+      lastOAuthError: nextStatus.error || "",
+      lastOAuthConnectedAt: nextStatus.connectedAt || 0,
+    };
+    settingsDirty = true;
+  }
+  if (changes.aiCredentials) {
+    // Re-read sanitized aiAuth summary from background so raw OAuth key never enters popup state
+    void api.runtime.sendMessage({ type: "GET_FULL_STATE" }).then((res) => {
+      if (res?.ok) {
+        appState = { ...appState, ...res };
+        renderChat();
+        renderSettings();
+      }
+    });
   }
 
   if (headerDirty) renderHeader();
