@@ -45,17 +45,30 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extRoot = path.resolve(__dirname, "..");
 
-test("Manifest V3 declares minimal permissions and Chrome/Firefox compatibility", () => {
+test("Manifest V3 declares minimal permissions, native sidebar, and Chrome/Firefox compatibility", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
+  assert.equal(manifest.version, "3.4.0");
   assert.equal(manifest.name, "Living History App");
   assert.ok(!manifest.permissions.includes("cookies"), "Extension must NEVER request cookies permission");
   assert.ok(!manifest.permissions.includes("history"), "Extension must NEVER request browsing history permission");
   assert.ok(!manifest.permissions.includes("<all_urls>"), "Extension must NEVER request <all_urls> permission");
+  assert.equal(manifest.action?.default_popup, undefined, "Sidebar mode must omit action.default_popup");
+  assert.equal(manifest.side_panel?.default_path, "popup.html", "Chrome/Brave side_panel must point to popup.html");
+  assert.equal(manifest.sidebar_action?.default_panel, "popup.html", "Firefox sidebar_action must point to popup.html");
   assert.ok(manifest.browser_specific_settings?.gecko?.id, "Firefox Gecko manifest ID must be present");
   for (const size of ["16", "48", "128"]) {
     assert.ok(fs.existsSync(path.join(extRoot, manifest.icons[size])), `Icon ${size}px must exist`);
   }
+
+  const bgSrc = fs.readFileSync(path.join(extRoot, "src", "background.js"), "utf8");
+  assert.match(bgSrc, /openPanelOnActionClick:\s*true/, "Chrome/Brave must open Side Panel on toolbar click");
+  assert.match(bgSrc, /sidebarAction\??\.toggle/, "Firefox must toggle native sidebar on toolbar click");
+
+  const zipBuilderSrc = fs.readFileSync(path.join(extRoot, "scripts", "build-zips.mjs"), "utf8");
+  assert.match(zipBuilderSrc, /filter\(\(p\)\s*=>\s*p\s*!==\s*"sidePanel"\)/, "Firefox ZIP must strip Chromium-only sidePanel permission");
+  assert.match(zipBuilderSrc, /side_panel:\s*baseManifest\.side_panel/, "Chromium ZIP must include side_panel");
+  assert.match(zipBuilderSrc, /sidebar_action:\s*baseManifest\.sidebar_action/, "Firefox ZIP must include sidebar_action");
 });
 
 test("Local PII Firewall auto-blocks banking, medical, webmail, auth, gov, crypto, private IPs, and incognito", () => {

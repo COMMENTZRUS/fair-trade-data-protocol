@@ -11,7 +11,7 @@
  *    (e.g. "running-shoes", "clean-energy", "artificial-intelligence") with `piiFields: 0`.
  */
 
-export const EXTENSION_VERSION = "3.3.4";
+export const EXTENSION_VERSION = "3.4.0";
 export const DEFAULT_NODE_URL = "https://ftdp-node-production.up.railway.app";
 export const DEFAULT_UNION_ID = "ftdp-panorama-behavioral-ad-union";
 

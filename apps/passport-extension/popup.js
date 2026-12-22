@@ -72,7 +72,7 @@ let appState = {
     lightNodeEnabled: true,
     livingHistorySyncKey: "",
     unionId: "ftdp-panorama-behavioral-ad-union",
-    selectedUnionIds: ["ftdp-panorama-behavioral-ad-union"],
+    selectedUnionIds: DEFAULT_DATA_UNIONS.map((u) => u.id),
     customBlockedDomains: [],
   },
   availableUnions: DEFAULT_DATA_UNIONS,
@@ -89,7 +89,7 @@ let chatHistory = [
   {
     role: "assistant",
     content:
-      "Hi! Ask me anything about your browsing history — like \"What was I researching 6 months ago?\" or tap 💬 Chat on any session to dive into just that session.",
+      "Hi! Your Living History sidebar stays open as you browse. Ask me anything about your history — like \"What does my browser history say about me?\" or \"What was I researching 6 months ago?\" — or tap 💬 Chat on any session to dive into just that session.",
   },
 ];
 
@@ -845,7 +845,7 @@ saveCustomNodeBtn?.addEventListener("click", async () => {
         .request({ origins: [check.permissionPattern] })
         .catch(() => false);
       if (!granted) {
-        showToast("Host permission denied (or popup closed before confirming) — try from full-tab view ⤢", true);
+        showToast("Host permission denied (sidebar permission prompt was dismissed) — try from full-tab view ⤢", true);
         return;
       }
     }
@@ -958,3 +958,43 @@ async function loadAll() {
 }
 
 void loadAll();
+
+// Live-sync the persistent sidebar as browsing continues in the background (without disturbing chat or focused inputs)
+api.storage?.onChanged?.addListener((changes, areaName) => {
+  if (areaName !== "local") return;
+  let headerDirty = false;
+  let sessionsDirty = false;
+  let settingsDirty = false;
+
+  if (changes.settings?.newValue) {
+    appState.settings = { ...appState.settings, ...changes.settings.newValue };
+    headerDirty = true;
+    settingsDirty = true;
+  }
+  if (Array.isArray(changes.localSessions?.newValue)) {
+    appState.localSessions = changes.localSessions.newValue;
+    headerDirty = true;
+    sessionsDirty = true;
+  }
+  if (Array.isArray(changes.auditLog?.newValue)) {
+    appState.auditLog = changes.auditLog.newValue;
+    settingsDirty = true;
+  }
+  if (changes.localCounts?.newValue) {
+    appState.localCounts = changes.localCounts.newValue;
+    headerDirty = true;
+    settingsDirty = true;
+  }
+  if (changes.lastLightNodeProof?.newValue) {
+    appState.lastLightNodeProof = changes.lastLightNodeProof.newValue;
+    settingsDirty = true;
+  }
+  if (changes.cachedNetworkHealth?.newValue) {
+    appState.cachedNetworkHealth = changes.cachedNetworkHealth.newValue;
+    settingsDirty = true;
+  }
+
+  if (headerDirty) renderHeader();
+  if (sessionsDirty) renderSessions();
+  if (settingsDirty) renderSettings();
+});

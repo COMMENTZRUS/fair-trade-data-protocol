@@ -674,7 +674,34 @@ async function trackActiveTab(tab) {
 
 const browserApi = getBrowserApi();
 
+function configureSidePanelBehavior() {
+  try {
+    if (browserApi.sidePanel?.setPanelBehavior) {
+      void browserApi.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+    }
+  } catch {
+    // ignore on browsers without chrome.sidePanel
+  }
+}
+
+configureSidePanelBehavior();
+
+browserApi.action?.onClicked?.addListener((tab) => {
+  try {
+    if (browserApi.sidebarAction?.toggle) {
+      void browserApi.sidebarAction.toggle();
+      return;
+    }
+    if (browserApi.sidePanel?.open && tab?.windowId != null) {
+      void browserApi.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+    }
+  } catch {
+    // ignore
+  }
+});
+
 browserApi.runtime.onInstalled.addListener(async () => {
+  configureSidePanelBehavior();
   const { settings } = await getState();
   await syncIdleBadge(settings);
   await ensureAlarms(settings);
@@ -684,6 +711,7 @@ browserApi.runtime.onInstalled.addListener(async () => {
 });
 
 browserApi.runtime.onStartup?.addListener(async () => {
+  configureSidePanelBehavior();
   const { settings } = await getState();
   await syncIdleBadge(settings);
   await ensureAlarms(settings);

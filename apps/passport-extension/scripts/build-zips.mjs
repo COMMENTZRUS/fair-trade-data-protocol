@@ -15,7 +15,7 @@ const baseManifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.jso
 
 fs.mkdirSync(outDir, { recursive: true });
 
-// 1. Strict Chromium MV3 manifest (Chrome Web Store & Brave reject `background.scripts` + warn on `gecko`)
+// 1. Strict Chromium MV3 manifest (Chrome Web Store & Brave — native Side Panel, no Firefox keys)
 const chromiumManifest = {
   manifest_version: 3,
   name: baseManifest.name,
@@ -31,17 +31,18 @@ const chromiumManifest = {
     type: "module",
   },
   action: baseManifest.action,
+  side_panel: baseManifest.side_panel,
   icons: baseManifest.icons,
 };
 
-// 2. Strict Firefox AMO MV3 manifest (uses `background.scripts` + `browser_specific_settings.gecko`)
+// 2. Strict Firefox AMO MV3 manifest (native sidebar_action — strips Chromium-only `sidePanel` & `side_panel`)
 const firefoxManifest = {
   manifest_version: 3,
   name: baseManifest.name,
   short_name: baseManifest.short_name,
   version: baseManifest.version,
   description: baseManifest.description,
-  permissions: baseManifest.permissions,
+  permissions: (baseManifest.permissions || []).filter((p) => p !== "sidePanel"),
   host_permissions: baseManifest.host_permissions,
   optional_host_permissions: baseManifest.optional_host_permissions || [],
   content_scripts: baseManifest.content_scripts,
@@ -50,6 +51,7 @@ const firefoxManifest = {
     type: "module",
   },
   action: baseManifest.action,
+  sidebar_action: baseManifest.sidebar_action,
   icons: baseManifest.icons,
   browser_specific_settings: baseManifest.browser_specific_settings,
 };

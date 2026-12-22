@@ -4,9 +4,14 @@
   padding: 0;
 }
 
+html,
 body {
-  width: 390px;
-  height: 600px;
+  width: 100%;
+  height: 100%;
+  min-width: 280px;
+}
+
+body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
   background: #071722;
   color: #edf5fa;
