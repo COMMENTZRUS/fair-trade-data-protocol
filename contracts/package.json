@@ -43,7 +43,7 @@
     "typescript": "^5.7.2"
   },
   "dependencies": {
-    "@ftdp/eth-splitter": "file:../packages/ftdp-eth-splitter",
+    "@ftdp/eth-splitter": "https://github.com/COMMENTZRUS/ftdp-eth-splitter/releases/download/v2.0.0/ftdp-eth-splitter-2.0.0.tgz",
     "@openzeppelin/contracts": "^5.1.0",
     "ethers": "^6.13.4"
   }
