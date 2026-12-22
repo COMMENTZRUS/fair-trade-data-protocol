@@ -84,9 +84,9 @@ interface BrowserTarget {
   Logo: ({ size }: { size?: number }) => JSX.Element;
 }
 
-const CHROME_STORE_URL =
+export const CHROME_STORE_URL =
   "https://chromewebstore.google.com/detail/living-history-app/mmdppfbldaimlmajdhfblcbghnfadplf";
-const FIREFOX_STORE_URL =
+export const FIREFOX_STORE_URL =
   "https://addons.mozilla.org/en-US/firefox/addon/living-history-app/";
 
 const BROWSER_TARGETS: BrowserTarget[] = [
@@ -127,7 +127,7 @@ const BROWSER_TARGETS: BrowserTarget[] = [
 
 export function BrowserDownloadButtons({
   compact = false,
-  title = "Download Living History App — Free Extension",
+  title = "Install Living History App — Official Browser Extension Stores",
 }: BrowserDownloadButtonsProps) {
   const [hoveredId, setHoveredId] = React.useState<string | null>(null);
 
@@ -161,10 +161,10 @@ export function BrowserDownloadButtons({
               letterSpacing: "-0.01em",
             }}
           >
-            ⬇ {title}
+            {title}
           </div>
           <div style={{ fontSize: "0.78rem", color: "#b6d8e8", marginTop: 2 }}>
-            Choose your browser below · Free · Zero account or wallet required
+            1-click install from Chrome Web Store &amp; Firefox Add-ons · Free · Zero account or wallet required
           </div>
         </div>
         <span

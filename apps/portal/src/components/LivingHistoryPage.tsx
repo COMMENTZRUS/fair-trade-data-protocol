@@ -420,7 +420,7 @@ export function LivingHistoryPage({
             <div style={{ minWidth: 0 }}>
               <div className="v2-eyebrow dark" style={{ marginBottom: 14 }}>
                 <span className="v2-live-dot" />
-                JOIN THE LIGHT NODE PROGRAM · LIVING HISTORY APP v3.3.0 · INDEPENDENT PRIVACY VERIFIER
+                JOIN THE LIGHT NODE PROGRAM · LIVING HISTORY APP v3.3.3 · INDEPENDENT PRIVACY VERIFIER
               </div>
               <h1
                 style={{
@@ -521,7 +521,7 @@ export function LivingHistoryPage({
 
           {/* Full-Width High-Contrast Download Call to Action */}
           <div style={{ marginTop: 28 }}>
-            <BrowserDownloadButtons title="Download Living History App — Choose Your Browser" />
+            <BrowserDownloadButtons title="Install Living History App — Official Extension Stores" />
           </div>
         </div>
       </section>

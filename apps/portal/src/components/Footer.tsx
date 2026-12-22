@@ -2,6 +2,7 @@ import React from "react";
 import { LearnTopic } from "./LearnPages";
 import { LegalTopic } from "./LegalPages";
 import { SOLANA_MAINNET_PROGRAMS } from "../lib/constants";
+import { CHROME_STORE_URL, FIREFOX_STORE_URL } from "./BrowserDownloadButtons";
 
 interface FooterProps {
   githubUrl: string;
@@ -68,6 +69,12 @@ export function Footer({
             <button type="button" className="v2-footer-link" onClick={onGoHome}>Protocol Overview</button>
             <button type="button" className="v2-footer-link" onClick={onOpenUseCases}>Use Cases &amp; Visual Guide</button>
             <button type="button" className="v2-footer-link" onClick={onOpenLivingHistory}>Living History App (Light Node)</button>
+            <a className="v2-footer-link" href={CHROME_STORE_URL} target="_blank" rel="noopener noreferrer">
+              Chrome / Brave Web Store ↗
+            </a>
+            <a className="v2-footer-link" href={FIREFOX_STORE_URL} target="_blank" rel="noopener noreferrer">
+              Firefox Add-ons Store ↗
+            </a>
             <button type="button" className="v2-footer-link" onClick={onOpenOnboard}>Connect Your Website</button>
             <button type="button" className="v2-footer-link" onClick={onOpenDashboard}>Publisher Dashboard</button>
             <button type="button" className="v2-footer-link" onClick={() => onOpenLearn("data-unions")}>Data Unions Guide</button>

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { LearnTopic } from "./LearnPages";
 import { DataUnionChatHub } from "./DataUnionChatHub";
 import { TalkToUnionsAnimatedVisual } from "./TalkToUnionsAnimatedVisual";
-import { BrowserDownloadButtons } from "./BrowserDownloadButtons";
+import { BrowserDownloadButtons, CHROME_STORE_URL, FIREFOX_STORE_URL } from "./BrowserDownloadButtons";
 import {
   DEFAULT_NODE_URL,
   GITHUB_URL,
@@ -706,7 +706,7 @@ export function LandingPage({
 
           {/* Full-Width High-Contrast Download CTA */}
           <div style={{ marginTop: 28 }}>
-            <BrowserDownloadButtons title="Download Living History App — Choose Your Browser" />
+            <BrowserDownloadButtons title="Install Living History App — Official Extension Stores" />
           </div>
         </div>
       </section>
@@ -1525,23 +1525,24 @@ export function LandingPage({
               <button type="button" className="v2-btn v2-btn-gold v2-btn-lg" onClick={onOpenOnboard}>
                 Connect Website Now →
               </button>
-              {onOpenLivingHistory ? (
-                <button
-                  type="button"
-                  className="v2-btn v2-btn-glass v2-btn-lg"
-                  onClick={onOpenLivingHistory}
-                >
-                  ⬇ Get Living History App
-                </button>
-              ) : (
-                <a
-                  href="#fair-trade-data-passport"
-                  className="v2-btn v2-btn-glass v2-btn-lg"
-                  style={{ textDecoration: "none" }}
-                >
-                  ⬇ Get Living History App
-                </a>
-              )}
+              <a
+                href={CHROME_STORE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="v2-btn v2-btn-glass v2-btn-lg"
+                style={{ textDecoration: "none" }}
+              >
+                Install for Chrome / Brave ↗
+              </a>
+              <a
+                href={FIREFOX_STORE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="v2-btn v2-btn-glass v2-btn-lg"
+                style={{ textDecoration: "none" }}
+              >
+                Install for Firefox ↗
+              </a>
               <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenDevelopers}>
                 Explore Developer Docs
               </button>
