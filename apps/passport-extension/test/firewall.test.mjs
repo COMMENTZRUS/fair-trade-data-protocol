@@ -48,7 +48,7 @@ const extRoot = path.resolve(__dirname, "..");
 test("Manifest V3 declares minimal permissions, native sidebar, and Chrome/Firefox compatibility", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, "3.4.0");
+  assert.equal(manifest.version, "3.4.1");
   assert.equal(manifest.name, "Living History App");
   assert.ok(!manifest.permissions.includes("cookies"), "Extension must NEVER request cookies permission");
   assert.ok(!manifest.permissions.includes("history"), "Extension must NEVER request browsing history permission");
@@ -69,6 +69,15 @@ test("Manifest V3 declares minimal permissions, native sidebar, and Chrome/Firef
   assert.match(zipBuilderSrc, /filter\(\(p\)\s*=>\s*p\s*!==\s*"sidePanel"\)/, "Firefox ZIP must strip Chromium-only sidePanel permission");
   assert.match(zipBuilderSrc, /side_panel:\s*baseManifest\.side_panel/, "Chromium ZIP must include side_panel");
   assert.match(zipBuilderSrc, /sidebar_action:\s*baseManifest\.sidebar_action/, "Firefox ZIP must include sidebar_action");
+
+  const popupHtml = fs.readFileSync(path.join(extRoot, "popup.html"), "utf8");
+  const chatBtnIdx = popupHtml.indexOf('id="tabBtnChat"');
+  const historyBtnIdx = popupHtml.indexOf('id="tabBtnHistory"');
+  assert.ok(chatBtnIdx > -1 && historyBtnIdx > chatBtnIdx, "Living History AI Chat tab must appear before Sessions tab");
+  assert.match(popupHtml, /class="tab-btn active"[^>]*id="tabBtnChat"[^>]*>[^<]*Living History AI Chat/, "Chat tab must be active and labeled Living History AI Chat");
+  assert.match(popupHtml, /class="tab-btn"[^>]*id="tabBtnHistory"[^>]*>[^<]*Sessions/, "Second tab must be labeled Sessions");
+  assert.match(popupHtml, /class="tab-panel chat-panel active" id="panel-chat"/, "Chat panel must be active by default");
+  assert.match(popupHtml, /class="tab-panel" id="panel-history"/, "Sessions panel must not be active by default");
 });
 
 test("Local PII Firewall auto-blocks banking, medical, webmail, auth, gov, crypto, private IPs, and incognito", () => {

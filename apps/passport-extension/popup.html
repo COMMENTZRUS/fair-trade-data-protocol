@@ -31,36 +31,13 @@
 
       <!-- 3 Intuitive Built-In Tabs -->
       <nav class="nav-tabs" aria-label="Living History sections">
-        <button type="button" class="tab-btn active" data-tab="history" id="tabBtnHistory">📚 History</button>
-        <button type="button" class="tab-btn" data-tab="chat" id="tabBtnChat">💬 Ask AI</button>
+        <button type="button" class="tab-btn active" data-tab="chat" id="tabBtnChat">💬 Living History AI Chat</button>
+        <button type="button" class="tab-btn" data-tab="history" id="tabBtnHistory">📚 Sessions</button>
         <button type="button" class="tab-btn" data-tab="settings" id="tabBtnSettings">⚙️ Settings</button>
       </nav>
 
-      <!-- TAB 1: HISTORY (Searchable Local Memory Timeline) -->
-      <section class="tab-panel active" id="panel-history">
-        <input
-          type="search"
-          id="historySearch"
-          class="search-input"
-          placeholder="Search your memories, sites, or topics..."
-        />
-
-        <div class="pill-row" id="timePills">
-          <button type="button" class="time-pill active" data-preset="all">All</button>
-          <button type="button" class="time-pill" data-preset="today">Today</button>
-          <button type="button" class="time-pill" data-preset="7d">This Week</button>
-          <button type="button" class="time-pill" data-preset="1m">1 mo ago</button>
-          <button type="button" class="time-pill" data-preset="3m">3 mo ago</button>
-          <button type="button" class="time-pill" data-preset="6m">6 mo ago</button>
-        </div>
-
-        <div id="lookingBackSlot" hidden></div>
-
-        <div class="session-list" id="sessionList"></div>
-      </section>
-
-      <!-- TAB 2: BUILT-IN GEMINI AI CHAT (All History OR Any Single Session) -->
-      <section class="tab-panel chat-panel" id="panel-chat">
+      <!-- TAB 1: BUILT-IN GEMINI AI CHAT (All History OR Any Single Session) -->
+      <section class="tab-panel chat-panel active" id="panel-chat">
         <div class="chat-scope-bar">
           <span id="chatScopeLabel">✨ Chatting with: <strong>All Your History</strong></span>
           <button type="button" id="resetScopeBtn" class="btn-soft" hidden>All History</button>
@@ -80,6 +57,29 @@
           />
           <button type="submit" id="chatSendBtn" class="btn-send">Send</button>
         </form>
+      </section>
+
+      <!-- TAB 2: SESSIONS (Searchable Local Memory Timeline) -->
+      <section class="tab-panel" id="panel-history">
+        <input
+          type="search"
+          id="historySearch"
+          class="search-input"
+          placeholder="Search your memories, sites, or topics..."
+        />
+
+        <div class="pill-row" id="timePills">
+          <button type="button" class="time-pill active" data-preset="all">All</button>
+          <button type="button" class="time-pill" data-preset="today">Today</button>
+          <button type="button" class="time-pill" data-preset="7d">This Week</button>
+          <button type="button" class="time-pill" data-preset="1m">1 mo ago</button>
+          <button type="button" class="time-pill" data-preset="3m">3 mo ago</button>
+          <button type="button" class="time-pill" data-preset="6m">6 mo ago</button>
+        </div>
+
+        <div id="lookingBackSlot" hidden></div>
+
+        <div class="session-list" id="sessionList"></div>
       </section>
 
       <!-- TAB 3: SETTINGS (Privacy Shield, Light Node, Optional Sync & Logs) -->
