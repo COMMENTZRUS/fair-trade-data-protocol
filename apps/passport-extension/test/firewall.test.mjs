@@ -62,7 +62,7 @@ const extRoot = path.resolve(__dirname, "..");
 test("Manifest V3 declares minimal permissions, native sidebar, and Chrome/Firefox compatibility", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, "3.5.0");
+  assert.equal(manifest.version, "3.5.1");
   assert.equal(manifest.name, "Living History App");
   assert.ok(!manifest.permissions.includes("cookies"), "Extension must NEVER request cookies permission");
   assert.ok(!manifest.permissions.includes("history"), "Extension must NEVER request browsing history permission");
@@ -749,16 +749,18 @@ test("H-10: validateCustomNodeUrl blocks SSRF/private/metadata IPs, creds & clea
   assert.equal(ok.permissionPattern, "https://community-node.example.com/*");
 });
 
-test("All 10 live Data Unions are auto-selected by default on fresh install", () => {
-  assert.equal(DEFAULT_DATA_UNIONS.length, 10);
+test("All 4 core Data Unions are auto-selected by default and legacy aliases normalize cleanly", () => {
+  assert.equal(DEFAULT_DATA_UNIONS.length, 4);
   const ids = DEFAULT_DATA_UNIONS.map((u) => u.id);
-  assert.equal(new Set(ids).size, 10, "All 10 Data Union IDs must be unique");
-  assert.equal(DEFAULT_SELECTED_UNION_IDS.length, 10);
+  assert.equal(new Set(ids).size, 4, "All 4 core Data Union IDs must be unique");
+  assert.equal(DEFAULT_SELECTED_UNION_IDS.length, 4);
   assert.deepEqual(DEFAULT_SELECTED_UNION_IDS, ids);
 
   const bgSrc = fs.readFileSync(path.join(extRoot, "src", "background.js"), "utf8");
   assert.match(bgSrc, /selectedUnionIds:\s*\[\.\.\.DEFAULT_SELECTED_UNION_IDS\]/);
   assert.match(bgSrc, /if\s*\(!Array\.isArray\(storedSettings\.selectedUnionIds\)\)\s*\{\s*merged\.selectedUnionIds\s*=\s*\[\.\.\.DEFAULT_SELECTED_UNION_IDS\]/);
+  assert.ok(bgSrc.includes("LEGACY_UNION_ID_ALIASES"), "background.js must normalize legacy union IDs");
+  assert.ok(bgSrc.includes("HIDDEN_LEGACY_UNION_IDS"), "background.js must hide internal union variants");
 });
 
 test("buildLocalHistoryProfile & selectSessionsForChat support reflective pattern reads", () => {

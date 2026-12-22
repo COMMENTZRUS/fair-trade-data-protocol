@@ -12,8 +12,13 @@ import {
   hasAgentScope,
   issueScopedAgentKey,
   recordKyaEvent,
+  resolveCanonicalUnionId,
   WebhookEventName,
 } from "./agenticStore";
+import {
+  buildDailySnapshotScheduleSummary,
+  runDailyEpochSnapshotAndSettle,
+} from "./dailySnapshot";
 import { buildAgentDiscoveryJson, buildLlmsTxt, buildOpenApiJson } from "./discovery";
 import { buildMcpGetDescriptor, handleMcpPost } from "./mcp";
 import { PublisherSybilLimiter, validateZeroPiiSignalPayload } from "./piiGuard";
@@ -386,7 +391,7 @@ export async function tryHandleAgenticRoute(
   // ==================== 4. ZERO-PII SIGNAL INGESTION BRIDGE ====================
   const signalMatch = pathname.match(/^\/v1\/unions\/([^/]+)\/signals$/);
   if (signalMatch && method === "POST") {
-    const unionId = safeDecode(signalMatch[1]);
+    const unionId = resolveCanonicalUnionId(safeDecode(signalMatch[1]));
     const ag = ensureAgenticState(store);
     const profile = ag.unionCatalog[unionId];
     if (!profile) return jsonReply(404, { error: "Data Union not found", unionId });
@@ -500,8 +505,46 @@ export async function tryHandleAgenticRoute(
   }
 
   if (method === "GET" && pathname === "/v1/passport/network") {
-    return jsonReply(200, buildLightNodeNetworkHealth(store, nowSec), {
-      "Cache-Control": "public, max-age=30",
+    return jsonReply(
+      200,
+      {
+        ...buildLightNodeNetworkHealth(store, nowSec),
+        dailySnapshotSchedule: buildDailySnapshotScheduleSummary(store, nowSec),
+      },
+      { "Cache-Control": "public, max-age=30" }
+    );
+  }
+
+  // ==================== 4A-DAILY. DAILY 03:00 AM ET SNAPSHOTS & PROPORTIONAL SHARES ====================
+  if (method === "GET" && pathname === "/v1/epochs/daily") {
+    const ag = ensureAgenticState(store);
+    const limit = Math.min(60, Math.max(1, Number(url.searchParams.get("limit") || "14")));
+    return jsonReply(
+      200,
+      {
+        schedule: buildDailySnapshotScheduleSummary(store, nowSec),
+        snapshots: (ag.dailyEpochSnapshots || []).slice(0, limit),
+      },
+      { "Cache-Control": "public, max-age=30" }
+    );
+  }
+
+  if (method === "POST" && pathname === "/v1/epochs/daily/run") {
+    if (!requireNodeOperator()) {
+      return operatorDenied("Forbidden: operator auth required to run daily epoch snapshot");
+    }
+    const body = (parseBody() || {}) as { force?: boolean };
+    const snapshot = await runDailyEpochSnapshotAndSettle({
+      store,
+      nowSec,
+      trigger: "manual",
+      force: body.force !== false,
+      fetchImpl: ctx.outboundFetchOpts?.fetchImpl,
+    });
+    return jsonReply(200, {
+      ok: true,
+      schedule: buildDailySnapshotScheduleSummary(store, nowSec),
+      snapshot,
     });
   }
 
@@ -578,6 +621,7 @@ export async function tryHandleAgenticRoute(
         revocationArweaveTxId: latestAnchor?.revocationArweaveTxId || null,
         revocationArweaveUrl: latestAnchor?.revocationArweaveUrl || null,
         solanaAnchor: bundle.solanaAnchor,
+        dailySnapshotSchedule: buildDailySnapshotScheduleSummary(store, nowSec),
         unionCount: bundle.unionCount,
         receipts: bundle.unions.map((u) => ({
           unionId: u.unionId,

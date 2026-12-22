@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { DataUnionRecord, SolanaDataUnionClient, SolanaShareUpdate, SolanaTransactionInstruction } from "@ftdp/sdk";
 import { FtdpStore } from "../store";
 import { ensureAgenticState, getMainnetProgramsMetadata } from "./agenticStore";
 import { ArweaveAns104Signer, uploadPublicArtifactToArweave } from "./arweaveAnchor";
@@ -886,4 +887,406 @@ export async function publishSolanaEpochAnchor(params: {
   } finally {
     inFlightAnchorPromise = null;
   }
+}
+
+export function chunkSolanaInstructions<T>(items: T[], maxPerTx = 4): T[][] {
+  const size = Math.max(1, Math.min(8, Math.floor(maxPerTx)));
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
+/**
+ * Serializes arbitrary Solana instructions into a canonical legacy Transaction Message
+ * (payer guaranteed at index 0 as writable signer). Zero external dependencies.
+ */
+export function buildLegacySolanaMessageFromInstructions(params: {
+  payerPubkeyBase58: string;
+  recentBlockhash: string;
+  instructions: SolanaTransactionInstruction[];
+}): Buffer {
+  if (!params.instructions.length) {
+    throw new Error("At least one Solana instruction is required");
+  }
+  const blockhashBytes = base58Decode(params.recentBlockhash);
+  if (blockhashBytes.length !== 32) {
+    throw new Error("Invalid recentBlockhash (expected 32 decoded bytes)");
+  }
+  const payerBytes = base58Decode(params.payerPubkeyBase58);
+  if (payerBytes.length !== 32) {
+    throw new Error("Invalid payerPubkeyBase58 (expected 32 decoded bytes)");
+  }
+
+  const metaByKey = new Map<string, { pubkey: string; isSigner: boolean; isWritable: boolean }>();
+  metaByKey.set(params.payerPubkeyBase58, {
+    pubkey: params.payerPubkeyBase58,
+    isSigner: true,
+    isWritable: true,
+  });
+
+  const mergeMeta = (pubkey: string, isSigner: boolean, isWritable: boolean) => {
+    const existing = metaByKey.get(pubkey);
+    if (!existing) {
+      metaByKey.set(pubkey, { pubkey, isSigner, isWritable });
+      return;
+    }
+    existing.isSigner = existing.isSigner || isSigner;
+    existing.isWritable = existing.isWritable || isWritable;
+  };
+
+  for (const ix of params.instructions) {
+    for (const k of ix.keys) {
+      mergeMeta(k.pubkey, Boolean(k.isSigner), Boolean(k.isWritable));
+    }
+    mergeMeta(ix.programId, false, false);
+  }
+
+  const writableSigners: string[] = [params.payerPubkeyBase58];
+  const readonlySigners: string[] = [];
+  const writableNonSigners: string[] = [];
+  const readonlyNonSigners: string[] = [];
+
+  for (const m of metaByKey.values()) {
+    if (m.pubkey === params.payerPubkeyBase58) continue;
+    if (m.isSigner && m.isWritable) writableSigners.push(m.pubkey);
+    else if (m.isSigner && !m.isWritable) readonlySigners.push(m.pubkey);
+    else if (!m.isSigner && m.isWritable) writableNonSigners.push(m.pubkey);
+    else readonlyNonSigners.push(m.pubkey);
+  }
+
+  const orderedKeys = [
+    ...writableSigners,
+    ...readonlySigners,
+    ...writableNonSigners,
+    ...readonlyNonSigners,
+  ];
+  const keyIndex = new Map<string, number>();
+  orderedKeys.forEach((k, idx) => keyIndex.set(k, idx));
+
+  const keyBytesList = orderedKeys.map((k) => {
+    const decoded = base58Decode(k);
+    if (decoded.length !== 32) {
+      throw new Error(`Invalid Solana account key length for "${k}"`);
+    }
+    return decoded;
+  });
+
+  const numRequiredSignatures = writableSigners.length + readonlySigners.length;
+  const numReadonlySignedAccounts = readonlySigners.length;
+  const numReadonlyUnsignedAccounts = readonlyNonSigners.length;
+
+  const compiledIxs: Buffer[] = params.instructions.map((ix) => {
+    const progIdx = keyIndex.get(ix.programId);
+    if (progIdx === undefined) throw new Error(`Missing programId index for "${ix.programId}"`);
+    const acctIndices = ix.keys.map((k) => {
+      const idx = keyIndex.get(k.pubkey);
+      if (idx === undefined) throw new Error(`Missing account index for "${k.pubkey}"`);
+      return idx;
+    });
+    const dataBuf = Buffer.isBuffer(ix.data) ? ix.data : Buffer.from(ix.data);
+    return Buffer.concat([
+      Buffer.from([progIdx]),
+      encodeCompactU16(acctIndices.length),
+      Buffer.from(acctIndices),
+      encodeCompactU16(dataBuf.length),
+      dataBuf,
+    ]);
+  });
+
+  return Buffer.concat([
+    Buffer.from([numRequiredSignatures, numReadonlySignedAccounts, numReadonlyUnsignedAccounts]),
+    encodeCompactU16(orderedKeys.length),
+    ...keyBytesList,
+    blockhashBytes,
+    encodeCompactU16(compiledIxs.length),
+    ...compiledIxs,
+  ]);
+}
+
+export function buildUnsignedSolanaTxFromInstructions(params: {
+  payerPubkeyBase58: string;
+  recentBlockhash: string;
+  instructions: SolanaTransactionInstruction[];
+}): { serializedBase64: string; byteLength: number; messageBytes: Buffer } {
+  const messageBytes = buildLegacySolanaMessageFromInstructions(params);
+  const wireTx = Buffer.concat([encodeCompactU16(1), Buffer.alloc(64, 0), messageBytes]);
+  return {
+    serializedBase64: wireTx.toString("base64"),
+    byteLength: wireTx.length,
+    messageBytes,
+  };
+}
+
+export function buildSignedSolanaTxFromInstructions(params: {
+  secretKeyRaw: string;
+  recentBlockhash: string;
+  instructions: SolanaTransactionInstruction[];
+}): { serializedBase64: string; byteLength: number; signatureBase58: string; signerPubkeyBase58: string } {
+  const { privateKey, pubkeyBytes } = parseAnchorKeypair(params.secretKeyRaw);
+  const signerPubkeyBase58 = base58Encode(pubkeyBytes);
+  const messageBytes = buildLegacySolanaMessageFromInstructions({
+    payerPubkeyBase58: signerPubkeyBase58,
+    recentBlockhash: params.recentBlockhash,
+    instructions: params.instructions,
+  });
+  const sig = crypto.sign(null, messageBytes, privateKey);
+  const wireTx = Buffer.concat([encodeCompactU16(1), sig, messageBytes]);
+  return {
+    serializedBase64: wireTx.toString("base64"),
+    byteLength: wireTx.length,
+    signatureBase58: base58Encode(sig),
+    signerPubkeyBase58,
+  };
+}
+
+export async function fetchSolanaSplitterOwner(params: {
+  rpcUrl: string;
+  splitterPda: string;
+  fetchImpl?: typeof fetch;
+}): Promise<string | null> {
+  const doFetch = params.fetchImpl || fetch;
+  try {
+    const res = await doFetch(params.rpcUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(10_000),
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "getAccountInfo",
+        params: [params.splitterPda, { encoding: "base64", commitment: "finalized" }],
+      }),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json().catch(() => null)) as {
+      result?: { value?: { data?: [string, string] | string } | null };
+    } | null;
+    const rawData = json?.result?.value?.data;
+    const b64 = Array.isArray(rawData) ? rawData[0] : typeof rawData === "string" ? rawData : "";
+    if (!b64) return null;
+    const buf = Buffer.from(b64, "base64");
+    if (buf.length < 40) return null;
+    // Anchor SplitterInfo layout: 8-byte discriminator + 32-byte owner Pubkey
+    return base58Encode(buf.subarray(8, 40));
+  } catch {
+    return null;
+  }
+}
+
+export interface SolanaModifySharesSyncResult {
+  status: "broadcasted" | "planned" | "owner-mismatch" | "unchanged" | "skipped";
+  changedCount: number;
+  totalContributors: number;
+  chunkCount: number;
+  txSignatures: string[];
+  reason?: string;
+}
+
+/**
+ * Delta-only chunked Solana `modify_shares` broadcaster (`<= 4` instructions per tx, `< 1,232 B`).
+ * Safety-gated behind `FTDP_SOLANA_AUTO_MODIFY_SHARES=true` AND preflight `onChainOwner === signerAddress`.
+ */
+export async function broadcastSolanaModifySharesChunks(params: {
+  store: FtdpStore;
+  union: DataUnionRecord;
+  solanaUpdates: SolanaShareUpdate[];
+  fetchImpl?: typeof fetch;
+  env?: NodeJS.ProcessEnv;
+  maxInstructionsPerTx?: number;
+}): Promise<SolanaModifySharesSyncResult> {
+  const { store, union, solanaUpdates, env = process.env } = params;
+  const doFetch = params.fetchImpl || fetch;
+  if (!union.solana || union.solana.variant === "spl-transfer-hook") {
+    return {
+      status: "skipped",
+      changedCount: 0,
+      totalContributors: solanaUpdates.length,
+      chunkCount: 0,
+      txSignatures: [],
+      reason: "union does not use Solana admin modify_shares",
+    };
+  }
+
+  const ag = ensureAgenticState(store);
+  if (!ag.lastAppliedSolanaShares) ag.lastAppliedSolanaShares = {};
+  const appliedMap = ag.lastAppliedSolanaShares[union.id] || {};
+  const changedUpdates = solanaUpdates.filter((u) => appliedMap[u.shareholder] !== u.shares);
+
+  if (changedUpdates.length === 0) {
+    return {
+      status: "unchanged",
+      changedCount: 0,
+      totalContributors: solanaUpdates.length,
+      chunkCount: 0,
+      txSignatures: [],
+    };
+  }
+
+  const maxPerTx = params.maxInstructionsPerTx ?? 4;
+  const chunksOfUpdates = chunkSolanaInstructions(changedUpdates, maxPerTx);
+  const autoBroadcast = (env.FTDP_SOLANA_AUTO_MODIFY_SHARES || "").trim().toLowerCase() === "true";
+
+  const localOwnerKey = (env.FTDP_SOLANA_OWNER_SECRET_KEY || env.FTDP_SOLANA_ANCHOR_SECRET_KEY || "").trim();
+  const privyReady = isPrivyAnchorConfigured(env);
+  if (!autoBroadcast) {
+    return {
+      status: "planned",
+      changedCount: changedUpdates.length,
+      totalContributors: solanaUpdates.length,
+      chunkCount: chunksOfUpdates.length,
+      txSignatures: [],
+      reason: "Dry-run plan ready (set FTDP_SOLANA_AUTO_MODIFY_SHARES=true to auto-broadcast)",
+    };
+  }
+  if (!localOwnerKey && !privyReady) {
+    return {
+      status: "planned",
+      changedCount: changedUpdates.length,
+      totalContributors: solanaUpdates.length,
+      chunkCount: chunksOfUpdates.length,
+      txSignatures: [],
+      reason: "No Solana owner signer configured",
+    };
+  }
+
+  const rpcUrl = (env.FTDP_SOLANA_RPC_URL || DEFAULT_SOLANA_MAINNET_RPC).trim();
+  let cluster = (env.FTDP_SOLANA_CLUSTER || union.solana.cluster || "mainnet-beta").trim().toLowerCase();
+  if (cluster === "mainnet") cluster = "mainnet-beta";
+  const caip2 = resolveSolanaCaip2(cluster);
+
+  let signerAddress = "";
+  if (localOwnerKey) {
+    signerAddress = base58Encode(parseAnchorKeypair(localOwnerKey).pubkeyBytes);
+  } else {
+    const appId = (env.PRIVY_APP_ID || "").trim();
+    const appSecret = (env.PRIVY_APP_SECRET || "").trim();
+    const walletId = (env.FTDP_PRIVY_ANCHOR_WALLET_ID || "").trim();
+    signerAddress = await resolvePrivyAnchorWalletAddress({ appId, appSecret, walletId, doFetch });
+  }
+
+  // Preflight check: verify signer matches live SplitterInfo.owner so we never burn SOL on rejected txs
+  const onChainOwner = await fetchSolanaSplitterOwner({
+    rpcUrl,
+    splitterPda: union.solana.splitterPda,
+    fetchImpl: doFetch,
+  });
+  if (!onChainOwner || onChainOwner !== signerAddress) {
+    return {
+      status: "owner-mismatch",
+      changedCount: changedUpdates.length,
+      totalContributors: solanaUpdates.length,
+      chunkCount: chunksOfUpdates.length,
+      txSignatures: [],
+      reason: onChainOwner
+        ? `On-chain SplitterInfo.owner (${onChainOwner}) does not match configured signer (${signerAddress})`
+        : "Could not read on-chain SplitterInfo.owner for preflight verification",
+    };
+  }
+
+  const solClient = new SolanaDataUnionClient(union.solana);
+  const txSignatures: string[] = [];
+  if (!ag.lastAppliedSolanaShares[union.id]) ag.lastAppliedSolanaShares[union.id] = {};
+
+  for (const updateChunk of chunksOfUpdates) {
+    const ixs = solClient.buildAdminModifySharesInstructions(signerAddress, updateChunk);
+    const bhRes = await doFetch(rpcUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(12_000),
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "getLatestBlockhash",
+        params: [{ commitment: "finalized" }],
+      }),
+    });
+    const bhJson = (await bhRes.json().catch(() => null)) as {
+      result?: { value?: { blockhash?: string } };
+    } | null;
+    const recentBlockhash = bhJson?.result?.value?.blockhash;
+    if (!bhRes.ok || !recentBlockhash) {
+      throw new Error(`Failed to fetch Solana blockhash for modify_shares chunk`);
+    }
+
+    let txSig = "";
+    if (localOwnerKey) {
+      const signed = buildSignedSolanaTxFromInstructions({
+        secretKeyRaw: localOwnerKey,
+        recentBlockhash,
+        instructions: ixs,
+      });
+      if (signed.byteLength > 1232) {
+        throw new Error(`Solana modify_shares tx chunk exceeded 1232B MTU (${signed.byteLength}B)`);
+      }
+      const sendRes = await doFetch(rpcUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(12_000),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "sendTransaction",
+          params: [signed.serializedBase64, { encoding: "base64", preflightCommitment: "confirmed" }],
+        }),
+      });
+      const sendJson = (await sendRes.json().catch(() => null)) as { result?: string; error?: { message?: string } } | null;
+      txSig = sendJson?.result || "";
+      if (!sendRes.ok || !txSig) {
+        throw new Error(`Solana modify_shares sendTransaction failed: ${sendJson?.error?.message || sendRes.status}`);
+      }
+    } else {
+      const appId = (env.PRIVY_APP_ID || "").trim();
+      const appSecret = (env.PRIVY_APP_SECRET || "").trim();
+      const walletId = (env.FTDP_PRIVY_ANCHOR_WALLET_ID || "").trim();
+      const unsigned = buildUnsignedSolanaTxFromInstructions({
+        payerPubkeyBase58: signerAddress,
+        recentBlockhash,
+        instructions: ixs,
+      });
+      if (unsigned.byteLength > 1232) {
+        throw new Error(`Solana modify_shares tx chunk exceeded 1232B MTU (${unsigned.byteLength}B)`);
+      }
+      const privyRes = await doFetch(
+        `${PRIVY_API_BASE_URL}/wallets/${encodeURIComponent(walletId)}/rpc`,
+        {
+          method: "POST",
+          headers: buildPrivyHeaders(appId, appSecret),
+          signal: AbortSignal.timeout(15_000),
+          body: JSON.stringify({
+            method: "signAndSendTransaction",
+            caip2,
+            params: {
+              transaction: unsigned.serializedBase64,
+              encoding: "base64",
+            },
+          }),
+        }
+      );
+      const privyJson = (await privyRes.json().catch(() => null)) as {
+        data?: { hash?: string; signature?: string };
+        error?: string;
+        message?: string;
+      } | null;
+      txSig = privyJson?.data?.hash || privyJson?.data?.signature || "";
+      if (!privyRes.ok || !txSig) {
+        throw new Error(`Privy modify_shares failed: ${privyJson?.error || privyJson?.message || privyRes.status}`);
+      }
+    }
+
+    txSignatures.push(txSig);
+    for (const u of updateChunk) {
+      ag.lastAppliedSolanaShares[union.id][u.shareholder] = u.shares;
+    }
+    store.persist();
+  }
+
+  return {
+    status: "broadcasted",
+    changedCount: changedUpdates.length,
+    totalContributors: solanaUpdates.length,
+    chunkCount: chunksOfUpdates.length,
+    txSignatures,
+  };
 }

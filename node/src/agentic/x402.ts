@@ -7,6 +7,7 @@ import {
   ensureAgenticState,
   evaluateKyaReputation,
   recordKyaEvent,
+  resolveCanonicalUnionId,
   resolvePrimaryTreasuryRecipient,
   resolveUsdcMint,
   StoredAgentKey,
@@ -371,7 +372,8 @@ export async function handleX402UnionQuery(params: {
   extraHeaders?: Record<string, string>;
   body: Record<string, unknown>;
 }> {
-  const { store, unionId, topicFilter, headers, queryProof, agentKey, actorId, nowSec, signingSecret } = params;
+  const { store, unionId: rawUnionId, topicFilter, headers, queryProof, agentKey, actorId, nowSec, signingSecret } = params;
+  const unionId = resolveCanonicalUnionId(rawUnionId);
   const ag = ensureAgenticState(store);
   const profile = ag.unionCatalog[unionId];
   if (!profile) {

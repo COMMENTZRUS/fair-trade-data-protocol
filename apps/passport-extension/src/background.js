@@ -6,6 +6,8 @@ import {
   DEFAULT_UNION_ID,
   evaluateUrlFirewall,
   EXTENSION_VERSION,
+  HIDDEN_LEGACY_UNION_IDS,
+  LEGACY_UNION_ID_ALIASES,
   sanitizeLocalVisitMeta,
 } from "./firewall.js";
 import { normalizeContentIntentEvent } from "./engagement.js";
@@ -51,7 +53,7 @@ const DEFAULT_SETTINGS = {
   aiProvider: "ftdp-default", // Always defaults to Living History's Google Gemini model
   openRouterModel: DEFAULT_OPENROUTER_MODEL,
   unionId: DEFAULT_UNION_ID,
-  selectedUnionIds: [...DEFAULT_SELECTED_UNION_IDS], // All 10 Data Unions auto-selected on fresh install (empty = local-only)
+  selectedUnionIds: [...DEFAULT_SELECTED_UNION_IDS], // All 4 core Data Unions auto-selected on fresh install (empty = local-only)
   nodeUrl: DEFAULT_NODE_URL,
   customBlockedDomains: [],
   pausedUntilMs: 0,
@@ -101,7 +103,11 @@ function normalizeUnionIdList(rawIds) {
     new Set(
       rawIds
         .filter((id) => typeof id === "string" && id.trim().length > 0)
-        .map((id) => id.trim())
+        .map((id) => {
+          const clean = id.trim();
+          return LEGACY_UNION_ID_ALIASES[clean] || clean;
+        })
+        .filter((id) => !HIDDEN_LEGACY_UNION_IDS.has(id))
     )
   ).slice(0, 12);
 }
@@ -113,8 +119,10 @@ function mergeAvailableUnions(liveUnions) {
   }
   if (Array.isArray(liveUnions)) {
     for (const raw of liveUnions) {
-      const id = String(raw?.id || raw?.unionId || "").trim();
-      if (!id) continue;
+      const rawId = String(raw?.id || raw?.unionId || "").trim();
+      if (!rawId) continue;
+      if (LEGACY_UNION_ID_ALIASES[rawId] || HIDDEN_LEGACY_UNION_IDS.has(rawId)) continue;
+      const id = rawId;
       const existing = byId.get(id);
       const cleanName = String(raw?.name || existing?.name || id)
         .replace(/\s*\(Solana Mainnet-Beta[^)]*\)/i, "")

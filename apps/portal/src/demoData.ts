@@ -46,7 +46,7 @@ export const DEMO_DEPLOYMENTS: Deployment[] = [
 export const DEMO_UNIONS: DataUnion[] = [
   {
     id: "ftdp-panorama-behavioral-ad-union",
-    name: "Panorama Behavioral Ad Data Union (Solana Mainnet-Beta — Admin MultiSplitter)",
+    name: "Panorama Behavioral & Shopping Intent",
     chainMode: "solana",
     solana: {
       cluster: "mainnet-beta",
@@ -61,7 +61,7 @@ export const DEMO_UNIONS: DataUnion[] = [
   },
   {
     id: "du_ai_training_verified",
-    name: "Verified AI Training & RAG Data Union (Solana Mainnet-Beta — USDC MultiSplitter)",
+    name: "Verified AI Training & RAG",
     chainMode: "solana",
     solana: {
       cluster: "mainnet-beta",
@@ -75,18 +75,33 @@ export const DEMO_UNIONS: DataUnion[] = [
     deploymentIds: [DEMO_DEPLOYMENTS[0].id],
   },
   {
-    id: "ftdp-spl-transfer-hook-union-mainnet",
-    name: "FTDP Transfer-Hook USDC Data Union (Solana Mainnet-Beta — MultiSplitter)",
+    id: "du_topnews_crypto_pulse",
+    name: "News, Media & Crypto Pulse",
     chainMode: "solana",
     solana: {
       cluster: "mainnet-beta",
-      programId: SOLANA_MAINNET_PROGRAMS.splUnion.programId,
+      programId: SOLANA_MAINNET_PROGRAMS.adminUnion.programId,
       splitterPda: "",
-      variant: "spl-transfer-hook",
+      variant: "admin",
       payoutMint: SOLANA_MAINNET_USDC_MINT,
       payoutSymbol: "USDC",
     },
-    kind: "ERC20_SHARES",
+    kind: "ADMIN_CONTROLLED",
     deploymentIds: [DEMO_DEPLOYMENTS[1].id],
+  },
+  {
+    id: "du_ugc_creator_trends",
+    name: "Creator & Community Trends",
+    chainMode: "solana",
+    solana: {
+      cluster: "mainnet-beta",
+      programId: SOLANA_MAINNET_PROGRAMS.adminUnion.programId,
+      splitterPda: "",
+      variant: "admin",
+      payoutMint: SOLANA_MAINNET_USDC_MINT,
+      payoutSymbol: "USDC",
+    },
+    kind: "ADMIN_CONTROLLED",
+    deploymentIds: [DEMO_DEPLOYMENTS[0].id],
   },
 ];

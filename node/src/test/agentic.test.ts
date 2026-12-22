@@ -1466,7 +1466,7 @@ test("Browser Light Verification Node witness bundle, cryptographic attestation,
   assert.equal(bundleRes.status, 200);
   const bundle = bundleRes.json();
   assert.equal(bundle.bundleVersion, "FTDP_LIGHT_WITNESS_V1");
-  assert.ok(bundle.unions.length >= 5);
+  assert.ok(bundle.unions.length >= 4);
   assert.ok(bundle.unions.every((u: { piiFields: number; zeroPiiGuaranteed: boolean }) => u.piiFields === 0 && u.zeroPiiGuaranteed === true));
   assert.match(bundle.networkDigest, /^0x[0-9a-f]{64}$/);
 

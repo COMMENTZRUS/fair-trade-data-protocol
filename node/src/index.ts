@@ -15,7 +15,8 @@ import { PiiEnvelopeCrypto } from "./piiCrypto";
 import { EthersChainBridge } from "./chainBridge";
 import { GrantExpirationReaper } from "./reaper";
 import { DualChainMeteringWorker, MerkleCommitWorker } from "./workers";
-import { RailwayGroth16EpochWorker } from "./agentic/groth16Prover";
+import { DailyEpochSnapshotWorker } from "./agentic/dailySnapshot";
+import { LEGACY_UNION_ALIASES } from "./agentic/agenticStore";
 import { SolanaForceRevokeWorker } from "./agentic/forceRevoke";
 import { resolveSolanaUnionConfig } from "./solanaConfig";
 
@@ -24,115 +25,123 @@ function ensureCanonicalSolanaUnions(store: FtdpStore) {
     resolveSolanaUnionConfig(process.env);
   let changed = false;
 
-  const existingAdmin = store.state.unions["ftdp-panorama-behavioral-ad-union"];
-  if (!existingAdmin) {
-    store.state.unions["ftdp-panorama-behavioral-ad-union"] = {
+  const coreAdminUnions: Array<{ id: string; name: string }> = [
+    {
       id: "ftdp-panorama-behavioral-ad-union",
-      name: "Panorama Behavioral Ad Data Union (Solana Mainnet-Beta — USDC MultiSplitter)",
-      chainMode: "solana",
-      solana: {
-        cluster,
-        programId: adminPid,
-        splitterPda: adminSplitterPda,
-        variant: "admin",
-        payoutMint: usdcMint,
-        payoutSymbol: "USDC",
-      },
-      kind: "ADMIN_CONTROLLED",
-      deploymentIds: Object.keys(store.state.deployments),
-      createdAt: Math.floor(Date.now() / 1000),
-    };
-    changed = true;
-  } else if (existingAdmin.solana) {
-    if (existingAdmin.solana.programId !== adminPid) {
-      existingAdmin.solana.programId = adminPid;
-      if (
-        existingAdmin.solana.splitterPda === "4oo3DPXPuCiAYEdwatSFi498G1o2ZBCe1uqJmCSBuGSz" ||
-        existingAdmin.solana.splitterPda === "ENHUBZnTAaLhnWhmqBkcJzhiZWpXGZXa6L1e1DBy95FN"
-      ) {
-        existingAdmin.solana.splitterPda = adminSplitterPda;
-      }
-      changed = true;
-    }
-    if (process.env.FTDP_SOLANA_ADMIN_SPLITTER_PDA && existingAdmin.solana.splitterPda !== adminSplitterPda) {
-      existingAdmin.solana.splitterPda = adminSplitterPda;
-      changed = true;
-    }
-    if (existingAdmin.solana.payoutMint !== usdcMint || existingAdmin.solana.payoutSymbol !== "USDC") {
-      existingAdmin.solana.payoutMint = usdcMint;
-      existingAdmin.solana.payoutSymbol = "USDC";
-      existingAdmin.name = "Panorama Behavioral Ad Data Union (Solana Mainnet-Beta — USDC MultiSplitter)";
-      changed = true;
-    }
-  }
-
-  const existingSpl = store.state.unions["ftdp-spl-transfer-hook-union-mainnet"];
-  if (!existingSpl && splSplitterPda) {
-    store.state.unions["ftdp-spl-transfer-hook-union-mainnet"] = {
-      id: "ftdp-spl-transfer-hook-union-mainnet",
-      name: "FTDP Transfer-Hook USDC Data Union (Solana Mainnet-Beta — MultiSplitter)",
-      chainMode: "solana",
-      solana: {
-        cluster,
-        programId: splPid,
-        splitterPda: splSplitterPda,
-        variant: "spl-transfer-hook",
-        ...(splShareMint ? { shareMint: splShareMint } : {}),
-        payoutMint: usdcMint,
-        payoutSymbol: "USDC",
-        splitMints: [usdcMint],
-      },
-      kind: "ERC20_SHARES",
-      deploymentIds: Object.keys(store.state.deployments),
-      createdAt: Math.floor(Date.now() / 1000),
-    };
-    changed = true;
-  } else if (existingSpl?.solana) {
-    if (existingSpl.solana.programId !== splPid) {
-      existingSpl.solana.programId = splPid;
-      if (splSplitterPda && existingSpl.solana.splitterPda === "412hhEqVzEcx6xhWemRP4TZcaffzensarnnzpCmHXgo9") {
-        existingSpl.solana.splitterPda = splSplitterPda;
-      }
-      changed = true;
-    }
-    if (splSplitterPda && existingSpl.solana.splitterPda !== splSplitterPda) {
-      existingSpl.solana.splitterPda = splSplitterPda;
-      changed = true;
-    }
-    if (splShareMint && existingSpl.solana.shareMint !== splShareMint) {
-      existingSpl.solana.shareMint = splShareMint;
-      changed = true;
-    }
-    if (existingSpl.solana.payoutMint !== usdcMint || existingSpl.solana.payoutSymbol !== "USDC") {
-      existingSpl.solana.payoutMint = usdcMint;
-      existingSpl.solana.payoutSymbol = "USDC";
-      existingSpl.solana.splitMints = [usdcMint];
-      changed = true;
-    }
-  }
-
-  const existingAiTraining = store.state.unions["du_ai_training_verified"];
-  if (!existingAiTraining) {
-    store.state.unions["du_ai_training_verified"] = {
+      name: "Panorama Behavioral & Shopping Intent",
+    },
+    {
       id: "du_ai_training_verified",
-      name: "Verified AI Training & RAG Data Union (Solana Mainnet-Beta — USDC MultiSplitter)",
-      chainMode: "solana",
-      solana: {
-        cluster,
-        programId: adminPid,
-        splitterPda: adminSplitterPda,
-        variant: "admin",
-        payoutMint: usdcMint,
-        payoutSymbol: "USDC",
-      },
-      kind: "ADMIN_CONTROLLED",
-      deploymentIds: [],
-      createdAt: Math.floor(Date.now() / 1000),
-    };
-    changed = true;
-  } else if (existingAiTraining.solana && process.env.FTDP_SOLANA_ADMIN_SPLITTER_PDA && existingAiTraining.solana.splitterPda !== adminSplitterPda) {
-    existingAiTraining.solana.splitterPda = adminSplitterPda;
-    changed = true;
+      name: "Verified AI Training & RAG",
+    },
+    {
+      id: "du_topnews_crypto_pulse",
+      name: "News, Media & Crypto Pulse",
+    },
+    {
+      id: "du_ugc_creator_trends",
+      name: "Creator & Community Trends",
+    },
+  ];
+
+  for (const def of coreAdminUnions) {
+    const existing = store.state.unions[def.id];
+    if (!existing) {
+      store.state.unions[def.id] = {
+        id: def.id,
+        name: def.name,
+        chainMode: "solana",
+        solana: {
+          cluster,
+          programId: adminPid,
+          splitterPda: adminSplitterPda,
+          variant: "admin",
+          payoutMint: usdcMint,
+          payoutSymbol: "USDC",
+        },
+        kind: "ADMIN_CONTROLLED",
+        deploymentIds: def.id === "ftdp-panorama-behavioral-ad-union" ? Object.keys(store.state.deployments) : [],
+        createdAt: Math.floor(Date.now() / 1000),
+      };
+      changed = true;
+    } else if (existing.solana) {
+      if (existing.name !== def.name) {
+        existing.name = def.name;
+        changed = true;
+      }
+      if (existing.solana.programId !== adminPid) {
+        existing.solana.programId = adminPid;
+        if (
+          existing.solana.splitterPda === "4oo3DPXPuCiAYEdwatSFi498G1o2ZBCe1uqJmCSBuGSz" ||
+          existing.solana.splitterPda === "ENHUBZnTAaLhnWhmqBkcJzhiZWpXGZXa6L1e1DBy95FN"
+        ) {
+          existing.solana.splitterPda = adminSplitterPda;
+        }
+        changed = true;
+      }
+      if (process.env.FTDP_SOLANA_ADMIN_SPLITTER_PDA && existing.solana.splitterPda !== adminSplitterPda) {
+        existing.solana.splitterPda = adminSplitterPda;
+        changed = true;
+      }
+      if (existing.solana.payoutMint !== usdcMint || existing.solana.payoutSymbol !== "USDC") {
+        existing.solana.payoutMint = usdcMint;
+        existing.solana.payoutSymbol = "USDC";
+        changed = true;
+      }
+    }
+  }
+
+  // Fold any enrolled deployments from legacy unions into their canonical targets (zero data loss)
+  for (const [legacyId, targetId] of Object.entries(LEGACY_UNION_ALIASES)) {
+    const legacyUnion = store.state.unions[legacyId];
+    const targetUnion = store.state.unions[targetId];
+    if (legacyUnion && targetUnion) {
+      for (const did of legacyUnion.deploymentIds || []) {
+        if (!targetUnion.deploymentIds.includes(did)) {
+          targetUnion.deploymentIds.push(did);
+          changed = true;
+        }
+      }
+    }
+  }
+
+  // Only expose the optional SPL Token-2022 transfer-hook contract variant when explicitly opted in
+  if (process.env.FTDP_ENABLE_SPL_HOOK_UNION === "true") {
+    const existingSpl = store.state.unions["ftdp-spl-transfer-hook-union-mainnet"];
+    if (!existingSpl && splSplitterPda) {
+      store.state.unions["ftdp-spl-transfer-hook-union-mainnet"] = {
+        id: "ftdp-spl-transfer-hook-union-mainnet",
+        name: "FTDP Transfer-Hook USDC Data Union (Solana Mainnet-Beta — MultiSplitter)",
+        chainMode: "solana",
+        solana: {
+          cluster,
+          programId: splPid,
+          splitterPda: splSplitterPda,
+          variant: "spl-transfer-hook",
+          ...(splShareMint ? { shareMint: splShareMint } : {}),
+          payoutMint: usdcMint,
+          payoutSymbol: "USDC",
+          splitMints: [usdcMint],
+        },
+        kind: "ERC20_SHARES",
+        deploymentIds: Object.keys(store.state.deployments),
+        createdAt: Math.floor(Date.now() / 1000),
+      };
+      changed = true;
+    } else if (existingSpl?.solana) {
+      if (existingSpl.solana.programId !== splPid) {
+        existingSpl.solana.programId = splPid;
+        changed = true;
+      }
+      if (splSplitterPda && existingSpl.solana.splitterPda !== splSplitterPda) {
+        existingSpl.solana.splitterPda = splSplitterPda;
+        changed = true;
+      }
+      if (splShareMint && existingSpl.solana.shareMint !== splShareMint) {
+        existingSpl.solana.shareMint = splShareMint;
+        changed = true;
+      }
+    }
   }
 
   if (changed) {
@@ -409,10 +418,10 @@ if (process.env.FTDP_ENABLE_WORKERS === "true") {
   }
 }
 
-const zkEpochWorker =
-  process.env.FTDP_ZK_AUTO_PROVE !== "false" ? new RailwayGroth16EpochWorker(store) : null;
-if (zkEpochWorker) {
-  zkEpochWorker.start(parseIntervalEnv("FTDP_ZK_PROVE_INTERVAL_MS", 600_000));
+const dailySnapshotWorker =
+  process.env.FTDP_ZK_AUTO_PROVE !== "false" ? new DailyEpochSnapshotWorker(store) : null;
+if (dailySnapshotWorker) {
+  dailySnapshotWorker.start();
 }
 
 const revokeInboxAddress = (
@@ -462,7 +471,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
     reaper.stopInterval();
     merkleWorker?.stop();
     meteringWorker?.stop();
-    zkEpochWorker?.stop();
+    dailySnapshotWorker?.stop();
     forceRevokeWorker?.stop();
     server.close(() => process.exit(0));
   });

@@ -11,60 +11,42 @@
  *    (e.g. "running-shoes", "clean-energy", "artificial-intelligence") with `piiFields: 0`.
  */
 
-export const EXTENSION_VERSION = "3.5.0";
+export const EXTENSION_VERSION = "3.5.1";
 export const DEFAULT_NODE_URL = "https://ftdp-node-production.up.railway.app";
 export const DEFAULT_UNION_ID = "ftdp-panorama-behavioral-ad-union";
+
+export const LEGACY_UNION_ID_ALIASES = {
+  split_du_verified_viewers: "ftdp-panorama-behavioral-ad-union",
+  du_web3_ctr_benchmarks: "ftdp-panorama-behavioral-ad-union",
+  "panorama-pool": "ftdp-panorama-behavioral-ad-union",
+  "topnews-pool": "du_topnews_crypto_pulse",
+  "news-curation-root": "du_topnews_crypto_pulse",
+};
+
+export const HIDDEN_LEGACY_UNION_IDS = new Set([
+  "ftdp-spl-transfer-hook-union-mainnet",
+]);
 
 export const DEFAULT_DATA_UNIONS = [
   {
     id: "ftdp-panorama-behavioral-ad-union",
-    name: "Panorama Behavioral Ad Data Union",
-    summary: "Anonymous shopping, news & open-web browsing trends",
+    name: "Panorama Behavioral & Shopping Intent",
+    summary: "Open-web shopping, product research & ad/CTR benchmarks",
   },
   {
     id: "du_ai_training_verified",
-    name: "Verified AI Training & RAG Data Union",
-    summary: "Ethically consented reading depth & topic signals for AI",
+    name: "Verified AI Training & RAG",
+    summary: "Consented reading depth, scroll completion & topic signals for AI",
   },
   {
     id: "du_topnews_crypto_pulse",
-    name: "TopNews Crypto & Web3 Pulse",
-    summary: "Trending crypto, open-protocol & news publisher velocity",
-  },
-  {
-    id: "du_web3_ctr_benchmarks",
-    name: "Behavioral & CTR Benchmarks",
-    summary: "Privacy-safe engagement curves & traffic benchmarks",
+    name: "News, Media & Crypto Pulse",
+    summary: "Breaking news, editorial dwell time & crypto/Web3 velocity",
   },
   {
     id: "du_ugc_creator_trends",
-    name: "UGC Creator & Community Index",
-    summary: "Community discussion & creator category momentum",
-  },
-  {
-    id: "split_du_verified_viewers",
-    name: "FTDP Verified Viewers Union",
-    summary: "Verified audience cohorts (96.5% USDC to websites)",
-  },
-  {
-    id: "ftdp-spl-transfer-hook-union-mainnet",
-    name: "Token-2022 Transfer-Hook Data Union",
-    summary: "SPL Token-2022 transfer-hook Data Union on Solana Mainnet",
-  },
-  {
-    id: "news-curation-root",
-    name: "News & Curation Data Union (Tier-1 Root)",
-    summary: "Root news curation & editorial trend signals across publishers",
-  },
-  {
-    id: "panorama-pool",
-    name: "Panorama Contributor Pool (Tier-2 AutoPull)",
-    summary: "Pooled Panorama publisher behavioral & intent trends",
-  },
-  {
-    id: "topnews-pool",
-    name: "Top News Contributor Pool (Tier-2 AutoPull)",
-    summary: "Pooled Top News headline & topic engagement velocity",
+    name: "Creator & Community Trends",
+    summary: "Video engagement, forum discussions & creator momentum",
   },
 ];
 

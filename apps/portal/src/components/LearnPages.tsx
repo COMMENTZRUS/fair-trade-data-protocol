@@ -728,7 +728,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                   <li><strong>Consent Bitmask</strong>: exact permissions you toggled on (Analytics, Data Union, AI Training, Ads, Karma).</li>
                   <li><strong>Hashed Pseudonym (<code>uidHash</code>)</strong>: one-way SHA-256 hash — cannot be reversed into your email or name.</li>
                   <li><strong>Non-PII Behavioral Signals</strong>: page path, UTM tags, topic selections, ratings, scroll depth, and allowlisted theme/locale cookies.</li>
-                  <li><strong>Public Zero-PII Math Receipts (Solana + Arweave)</strong>: every 10 minutes a tiny proof showing <code>piiFields: 0</code> is timestamped on Solana and archived permanently on Arweave — zero raw browsing data ever goes on-chain.</li>
+                  <li><strong>Public Zero-PII Math Receipts (Solana + Arweave)</strong>: daily at 3:00 AM ET, proportional contributor shares and a proof showing <code>piiFields: 0</code> are snapshotted, proven with RISC Zero, timestamped on Solana, and archived permanently on Arweave — zero raw browsing data ever goes on-chain.</li>
                 </ul>
               </div>
               <div className="ftd-card-box">
@@ -901,10 +901,10 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                 {
                   badge: "LIVE NOW · NEW",
                   live: true,
-                  title: "M4.6: ZK-Validium Decentralization Suite & Living History v3.5.0",
+                  title: "M4.6: ZK-Validium Decentralization Suite & Living History v3.5.1",
                   items: [
                     "Permanent $0 Arweave receipts dual-anchored inside Solana Mainnet-Beta Memos (zero raw user data or PII ever uploaded to Arweave or Solana).",
-                    "Living History v3.5.0 Chrome/Brave/Firefox extension verifies BLS12-381 Groth16 proofs fail-closed right in your browser against pinned VK, imageId, and anchor signer(s).",
+                    "Living History v3.5.1 Chrome/Brave/Firefox extension verifies BLS12-381 Groth16 proofs fail-closed right in your browser against pinned VK, imageId, and anchor signer(s).",
                     "Permissionless Solana L1 Force-Revoke Escape Hatch, 1-command read-only federated zero-PII DefraDB replicas (FtdpPiiVault never synced), and optional client-wrapped v1-client: PII vaults.",
                   ],
                 },

@@ -235,6 +235,67 @@ export interface LightNodeNetworkState {
   lastAttestedAt?: number;
 }
 
+export interface DailyEpochUnionSnapshot {
+  unionId: string;
+  name: string;
+  totalConsentedRecords: number;
+  contributorCount: number;
+  totalShares: string;
+  shareWeightsRoot: string;
+  consentRoot: string;
+  consentRevocationRoot: string;
+  zkClaimDigest: string | null;
+  groth16Verified: boolean;
+  piiFields: 0;
+  shareTable: Array<{
+    shareholder: string;
+    rail: "solana-usdc" | "ethereum-usdc";
+    recordsContributed: number;
+    shares: string;
+    shareBps: number;
+    sharePct: number;
+  }>;
+  solanaSplitterSync?: {
+    status: "broadcasted" | "planned" | "owner-mismatch" | "unchanged" | "skipped";
+    changedCount: number;
+    totalContributors: number;
+    chunkCount: number;
+    txSignatures: string[];
+    reason?: string;
+  };
+  evmSplitterSync?: {
+    status: "relayed" | "skipped";
+    updatedCount: number;
+    txHash?: string;
+  };
+}
+
+export interface DailyEpochSnapshotRecord {
+  snapshotId: string;
+  dayKey: string; // YYYY-MM-DD in Eastern Time (America/New_York)
+  timeZone: string;
+  scheduledHour: number;
+  scheduledMinute: number;
+  executedAt: number;
+  trigger: "scheduled" | "manual";
+  networkDigest: string;
+  unionCount: number;
+  provedCount: number;
+  solanaAnchorTx?: string | null;
+  solanaExplorerUrl?: string | null;
+  arweaveTxId?: string | null;
+  arweaveUrl?: string | null;
+  unions: DailyEpochUnionSnapshot[];
+}
+
+export interface DailySnapshotScheduleState {
+  timeZone: string;
+  hour: number;
+  minute: number;
+  lastCompletedDayKey?: string;
+  lastRunAt?: number;
+}
+
 export interface AgenticState {
   agentKeys: Record<string, StoredAgentKey>;
   x402Challenges: Record<string, X402ChallengeRecord>;
@@ -264,15 +325,90 @@ export interface AgenticState {
   livingHistorySessions?: Record<string, StoredLivingHistorySessionEnvelope[]>;
   /** keyHash => owner-scoped revocable extension sync keys */
   livingHistorySyncKeys?: Record<string, StoredLivingHistorySyncKey>;
+  /** Latest 60 daily 3:00 AM ET snapshot & RISC Zero settlement records */
+  dailyEpochSnapshots?: DailyEpochSnapshotRecord[];
+  dailySnapshotSchedule?: DailySnapshotScheduleState;
+  /** unionId => shareholderPubkey => last applied share count string on Solana */
+  lastAppliedSolanaShares?: Record<string, Record<string, string>>;
+}
+
+export const CANONICAL_DATA_UNION_IDS = [
+  "ftdp-panorama-behavioral-ad-union",
+  "du_ai_training_verified",
+  "du_topnews_crypto_pulse",
+  "du_ugc_creator_trends",
+] as const;
+
+export const LEGACY_UNION_ALIASES: Record<string, string> = {
+  split_du_verified_viewers: "ftdp-panorama-behavioral-ad-union",
+  du_web3_ctr_benchmarks: "ftdp-panorama-behavioral-ad-union",
+  "panorama-pool": "ftdp-panorama-behavioral-ad-union",
+  "topnews-pool": "du_topnews_crypto_pulse",
+  "news-curation-root": "du_topnews_crypto_pulse",
+};
+
+export const HIDDEN_INTERNAL_UNION_IDS = new Set<string>([
+  "ftdp-spl-transfer-hook-union-mainnet",
+]);
+
+export function resolveCanonicalUnionId(rawId: string): string {
+  const trimmed = String(rawId || "").trim();
+  if (!trimmed) return trimmed;
+  return LEGACY_UNION_ALIASES[trimmed] || trimmed;
 }
 
 const DEFAULT_UNION_PROFILES: UnionCatalogProfile[] = [
   {
+    id: "ftdp-panorama-behavioral-ad-union",
+    name: "Panorama Behavioral & Shopping Intent",
+    category: "behavioral-ads",
+    description:
+      "Flagship zero-PII B2B Data Union pooling open-web shopping intent, product research, browsing cohorts, and CTR/engagement benchmarks settled 96.5% to verified websites in USDC.",
+    pricePerQueryUsdc: 0.02,
+    minPriceUsdc: 0.005,
+    maxPriceUsdc: 1.0,
+    splitBps: { publishers: 9650, protocol: 350 },
+    zeroPiiGuaranteed: true,
+    schema: {
+      topic: "string",
+      eventCount: "integer",
+      engagementBuckets: "map<string, integer>",
+      trafficChannels: "map<string, integer>",
+      deviceClasses: "map<desktop|mobile|tablet, integer>",
+      regionCohorts: "map<iso2, integer>",
+      piiFields: "0 (enforced fail-closed)",
+    },
+    stats: { queriesCount: 0, totalUsdc: 0, publisherShareUsdc: 0, protocolFeeUsdc: 0, signalCount: 0, lastSignalAt: 0 },
+  },
+  {
+    id: "du_ai_training_verified",
+    name: "Verified AI Training & RAG",
+    category: "ai-training-rag",
+    description:
+      "Ethically consented, zero-PII human reading-depth, scroll completion, topic taxonomy, and curated open-web signals licensed for LLM training, RLHF quality weighting, and real-time RAG grounding — backed by FTDP_CONSENT_V1 receipts.",
+    pricePerQueryUsdc: 0.05,
+    minPriceUsdc: 0.01,
+    maxPriceUsdc: 2.5,
+    splitBps: { publishers: 9650, protocol: 350 },
+    zeroPiiGuaranteed: true,
+    schema: {
+      topic: "string (verified editorial / open-web taxonomy slug)",
+      contentType: "string (article | documentation | discussion)",
+      avgActiveReadSeconds: "number (verified human dwell time)",
+      completedReadRatePct: "number (human attention quality weight)",
+      searchIntentTerms: "array<string> (PII-redacted query cohorts)",
+      engagementBuckets: "map<string, integer>",
+      consentReceipt: "FTDP_CONSENT_V1 cryptographic provenance proof",
+      piiFields: "0 (enforced fail-closed)",
+    },
+    stats: { queriesCount: 0, totalUsdc: 0, publisherShareUsdc: 0, protocolFeeUsdc: 0, signalCount: 0, lastSignalAt: 0 },
+  },
+  {
     id: "du_topnews_crypto_pulse",
-    name: "TopNews Verified Crypto & Web3 Pulse",
+    name: "News, Media & Crypto Pulse",
     category: "crypto-news",
     description:
-      "Real-time zero-PII trending category velocity, active reading time, headline click interest, and outbound curation signals across verified news publishers.",
+      "Real-time zero-PII breaking news velocity, editorial dwell time, headline click interest, and crypto/Web3 curation signals across verified publishers.",
     pricePerQueryUsdc: 0.01,
     minPriceUsdc: 0.002,
     maxPriceUsdc: 0.5,
@@ -289,31 +425,11 @@ const DEFAULT_UNION_PROFILES: UnionCatalogProfile[] = [
     stats: { queriesCount: 0, totalUsdc: 0, publisherShareUsdc: 0, protocolFeeUsdc: 0, signalCount: 0, lastSignalAt: 0 },
   },
   {
-    id: "du_web3_ctr_benchmarks",
-    name: "Panorama Verified Behavioral & CTR Benchmarks",
-    category: "adtech-benchmarks",
-    description:
-      "Live consented behavioral engagement curves, device cohorts, and traffic channel performance benchmarks interoperable with Panorama Protocol.",
-    pricePerQueryUsdc: 0.025,
-    minPriceUsdc: 0.005,
-    maxPriceUsdc: 1.0,
-    splitBps: { publishers: 9650, protocol: 350 },
-    zeroPiiGuaranteed: true,
-    schema: {
-      category: "string",
-      trafficChannels: "map<string, integer>",
-      deviceClasses: "map<desktop|mobile|tablet, integer>",
-      engagementBuckets: "map<string, integer>",
-      piiFields: "0 (enforced fail-closed)",
-    },
-    stats: { queriesCount: 0, totalUsdc: 0, publisherShareUsdc: 0, protocolFeeUsdc: 0, signalCount: 0, lastSignalAt: 0 },
-  },
-  {
     id: "du_ugc_creator_trends",
-    name: "UGC Creator & Community Sentiment Index",
+    name: "Creator & Community Trends",
     category: "ugc-creator",
     description:
-      "Aggregated discussion velocity, category ratings, and portable non-PII community engagement cohorts.",
+      "Aggregated video engagement, forum discussion velocity, category ratings, and portable non-PII creator/community momentum cohorts.",
     pricePerQueryUsdc: 0.015,
     minPriceUsdc: 0.003,
     maxPriceUsdc: 0.75,
@@ -323,69 +439,6 @@ const DEFAULT_UNION_PROFILES: UnionCatalogProfile[] = [
       category: "string",
       engagementBuckets: "map<string, integer>",
       contributorCount: "integer",
-      piiFields: "0 (enforced fail-closed)",
-    },
-    stats: { queriesCount: 0, totalUsdc: 0, publisherShareUsdc: 0, protocolFeeUsdc: 0, signalCount: 0, lastSignalAt: 0 },
-  },
-  {
-    id: "split_du_verified_viewers",
-    name: "FTDP Verified Viewers Data Union (split_du_verified_viewers)",
-    category: "data-union",
-    description:
-      "Panorama-compatible zero-PII verified audience cohort feed settled 96.5% to contributing websites on Solana Mainnet-Beta.",
-    pricePerQueryUsdc: 0.02,
-    minPriceUsdc: 0.004,
-    maxPriceUsdc: 1.0,
-    splitBps: { publishers: 9650, protocol: 350 },
-    zeroPiiGuaranteed: true,
-    schema: {
-      category: "string",
-      engagementBuckets: "map<string, integer>",
-      regionCohorts: "map<iso2, integer>",
-      piiFields: "0 (enforced fail-closed)",
-    },
-    stats: { queriesCount: 0, totalUsdc: 0, publisherShareUsdc: 0, protocolFeeUsdc: 0, signalCount: 0, lastSignalAt: 0 },
-  },
-  {
-    id: "ftdp-panorama-behavioral-ad-union",
-    name: "Panorama Behavioral Ad Data Union (Solana Mainnet-Beta — USDC MultiSplitter)",
-    category: "behavioral-ads",
-    description:
-      "Flagship FTDP B2B behavioral Data Union pooling verified publisher browsing cohorts, news topics, and shopping intent with zero raw PII.",
-    pricePerQueryUsdc: 0.02,
-    minPriceUsdc: 0.005,
-    maxPriceUsdc: 1.0,
-    splitBps: { publishers: 9650, protocol: 350 },
-    zeroPiiGuaranteed: true,
-    schema: {
-      topic: "string",
-      eventCount: "integer",
-      engagementBuckets: "map<string, integer>",
-      trafficChannels: "map<string, integer>",
-      regionCohorts: "map<iso2, integer>",
-      piiFields: "0 (enforced fail-closed)",
-    },
-    stats: { queriesCount: 0, totalUsdc: 0, publisherShareUsdc: 0, protocolFeeUsdc: 0, signalCount: 0, lastSignalAt: 0 },
-  },
-  {
-    id: "du_ai_training_verified",
-    name: "Verified AI Training & RAG Data Union",
-    category: "ai-training-rag",
-    description:
-      "Ethically consented, zero-PII human reading-depth, topic taxonomy, search intent, and curated open-web signals licensed for LLM training, RLHF quality weighting, and real-time RAG grounding — backed by FTDP_CONSENT_V1 cryptographic receipts.",
-    pricePerQueryUsdc: 0.05,
-    minPriceUsdc: 0.01,
-    maxPriceUsdc: 2.5,
-    splitBps: { publishers: 9650, protocol: 350 },
-    zeroPiiGuaranteed: true,
-    schema: {
-      topic: "string (verified editorial / open-web taxonomy slug)",
-      contentType: "string (article | documentation | discussion)",
-      avgActiveReadSeconds: "number (verified human dwell time)",
-      completedReadRatePct: "number (human attention quality weight)",
-      searchIntentTerms: "array<string> (PII-redacted query cohorts)",
-      engagementBuckets: "map<string, integer>",
-      consentReceipt: "FTDP_CONSENT_V1 cryptographic provenance proof",
       piiFields: "0 (enforced fail-closed)",
     },
     stats: { queriesCount: 0, totalUsdc: 0, publisherShareUsdc: 0, protocolFeeUsdc: 0, signalCount: 0, lastSignalAt: 0 },
@@ -452,9 +505,83 @@ export function ensureAgenticState(store: FtdpStore): AgenticState {
         schema: { ...def.schema },
         stats: { ...def.stats },
       };
+    } else {
+      // Keep canonical display metadata fresh without overwriting live stats/pricing overrides
+      ag.unionCatalog[def.id].name = def.name;
+      ag.unionCatalog[def.id].category = def.category;
+      ag.unionCatalog[def.id].description = def.description;
+      ag.unionCatalog[def.id].schema = { ...def.schema };
     }
   }
+
+  // Idempotent 10 -> 4 legacy Data Union consolidation (zero signal, stat, or deployment loss)
+  for (const [legacyId, targetId] of Object.entries(LEGACY_UNION_ALIASES)) {
+    const targetProfile = ag.unionCatalog[targetId];
+    const legacyProfile = ag.unionCatalog[legacyId];
+
+    // 1. Fold signals
+    if (Array.isArray(ag.signals[legacyId]) && ag.signals[legacyId].length > 0) {
+      if (!ag.signals[targetId]) ag.signals[targetId] = [];
+      for (const sig of ag.signals[legacyId]) {
+        ag.signals[targetId].push({ ...sig, unionId: targetId });
+      }
+      if (ag.signals[targetId].length > 5000) {
+        ag.signals[targetId] = ag.signals[targetId].slice(-5000);
+      }
+      delete ag.signals[legacyId];
+    }
+
+    // 2. Fold publisherSignalCounts
+    if (ag.publisherSignalCounts[legacyId]) {
+      if (!ag.publisherSignalCounts[targetId]) ag.publisherSignalCounts[targetId] = {};
+      for (const [pubId, cnt] of Object.entries(ag.publisherSignalCounts[legacyId])) {
+        ag.publisherSignalCounts[targetId][pubId] =
+          (ag.publisherSignalCounts[targetId][pubId] || 0) + (Number(cnt) || 0);
+      }
+      delete ag.publisherSignalCounts[legacyId];
+    }
+
+    // 3. Fold catalog stats & remove legacy entry
+    if (legacyProfile && targetProfile) {
+      targetProfile.stats.queriesCount += legacyProfile.stats.queriesCount || 0;
+      targetProfile.stats.totalUsdc = Number((targetProfile.stats.totalUsdc + (legacyProfile.stats.totalUsdc || 0)).toFixed(6));
+      targetProfile.stats.publisherShareUsdc = Number(
+        (targetProfile.stats.publisherShareUsdc + (legacyProfile.stats.publisherShareUsdc || 0)).toFixed(6)
+      );
+      targetProfile.stats.protocolFeeUsdc = Number(
+        (targetProfile.stats.protocolFeeUsdc + (legacyProfile.stats.protocolFeeUsdc || 0)).toFixed(6)
+      );
+      targetProfile.stats.signalCount += legacyProfile.stats.signalCount || 0;
+      targetProfile.stats.lastSignalAt = Math.max(
+        targetProfile.stats.lastSignalAt || 0,
+        legacyProfile.stats.lastSignalAt || 0
+      );
+    }
+    delete ag.unionCatalog[legacyId];
+    if (ag.zkReceipts) delete ag.zkReceipts[legacyId];
+
+    // 4. Fold enrolled deployments from store.state.unions[legacyId] -> target
+    const legacyUnion = store.state.unions[legacyId];
+    const targetUnion = store.state.unions[targetId];
+    if (legacyUnion && targetUnion) {
+      for (const did of legacyUnion.deploymentIds || []) {
+        if (!targetUnion.deploymentIds.includes(did)) {
+          targetUnion.deploymentIds.push(did);
+        }
+      }
+    }
+  }
+
+  for (const hiddenId of HIDDEN_INTERNAL_UNION_IDS) {
+    if (process.env.FTDP_ENABLE_SPL_HOOK_UNION !== "true") {
+      delete ag.unionCatalog[hiddenId];
+      if (ag.zkReceipts) delete ag.zkReceipts[hiddenId];
+    }
+  }
+
   for (const union of Object.values(store.state.unions)) {
+    if (LEGACY_UNION_ALIASES[union.id]) continue;
+    if (HIDDEN_INTERNAL_UNION_IDS.has(union.id) && process.env.FTDP_ENABLE_SPL_HOOK_UNION !== "true") continue;
     if (!ag.unionCatalog[union.id]) {
       ag.unionCatalog[union.id] = {
         id: union.id,

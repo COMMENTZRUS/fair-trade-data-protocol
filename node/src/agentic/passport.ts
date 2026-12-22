@@ -2,7 +2,12 @@ import crypto from "crypto";
 import { bls12_381 } from "@noble/curves/bls12-381";
 import { isClaimableSolanaWallet, isValidPayoutWallet, UsdcPayoutRail } from "@ftdp/sdk";
 import { FtdpStore } from "../store";
-import { ensureAgenticState, PassportContributorRecord } from "./agenticStore";
+import { meterUnionContributions, ProportionalShareEntry } from "../metering";
+import {
+  ensureAgenticState,
+  PassportContributorRecord,
+  resolveCanonicalUnionId,
+} from "./agenticStore";
 import { getFtdpGroth16Keypair } from "./groth16Prover";
 import { PublisherSybilLimiter, scanForRawPii } from "./piiGuard";
 import { computeSchemaHash } from "./receipts";
@@ -456,8 +461,9 @@ export function ingestPassportSignal(params: {
 
   const sig = validated.signal;
   const ag = ensureAgenticState(store);
+  const canonicalUnionId = resolveCanonicalUnionId(sig.unionId);
   const profile =
-    ag.unionCatalog[sig.unionId] ||
+    ag.unionCatalog[canonicalUnionId] ||
     ag.unionCatalog[DEFAULT_PASSPORT_UNION_ID] ||
     Object.values(ag.unionCatalog)[0];
 
@@ -617,6 +623,8 @@ export function computeLiveUnionJournal(
   revokedExcludedCount: number;
   totalSignals: number;
   contributorCount: number;
+  totalShares: string;
+  shareTable: ProportionalShareEntry[];
   journalDigest: string;
 } {
   const ag = ensureAgenticState(store);
@@ -665,10 +673,29 @@ export function computeLiveUnionJournal(
     }
   }
 
+  // Unify MultiSplitter proportional B2B share table into the ZK `shareWeightsRoot`
+  let shareTable: ProportionalShareEntry[] = [];
+  let totalShares = "0";
+  const weightEntries = new Map<string, number>();
+  if (unionRecord) {
+    const metered = meterUnionContributions(store, unionRecord, {
+      requiredFlags: 0n,
+      weightPerRecord: 100n,
+    });
+    shareTable = metered.shareTable;
+    totalShares = metered.totalShares;
+    for (const entry of metered.shareTable) {
+      weightEntries.set(`b2b:${entry.shareholder}`, Number(entry.shares));
+    }
+  }
+  for (const [pubId, cnt] of activeSignalCounts.entries()) {
+    weightEntries.set(pubId, cnt);
+  }
+
   const totalSignals = Math.max(profile.stats.signalCount, 0) + depEventCount;
   const schemaHash = computeSchemaHash(profile.schema);
   const revSummary = getConsentRevocationSummary(store);
-  const shareWeightsRoot = computeCanonicalShareWeightsRoot(Array.from(activeSignalCounts.entries()));
+  const shareWeightsRoot = computeCanonicalShareWeightsRoot(Array.from(weightEntries.entries()));
 
   const canonicalJournal = JSON.stringify({
     version: "FTDP_RISC0_V1",
@@ -691,7 +718,9 @@ export function computeLiveUnionJournal(
     consentRevocationRoot: revSummary.consentRevocationRoot,
     revokedExcludedCount,
     totalSignals,
-    contributorCount: activeSignalCounts.size,
+    contributorCount: Math.max(activeSignalCounts.size, shareTable.length),
+    totalShares,
+    shareTable,
     journalDigest,
   };
 }
@@ -1498,9 +1527,14 @@ export function ingestPassportBatchSignals(params: {
   }
 
   const ag = ensureAgenticState(store);
-  const targetProfiles = (hasMultiUnions ? rawUnionIds : [reqUnionId])
-    .map((id) => ag.unionCatalog[id])
-    .filter((p): p is NonNullable<typeof p> => Boolean(p));
+  const targetProfiles = Array.from(
+    new Map(
+      (hasMultiUnions ? rawUnionIds : [reqUnionId])
+        .map((id) => ag.unionCatalog[resolveCanonicalUnionId(id)])
+        .filter((p): p is NonNullable<typeof p> => Boolean(p))
+        .map((p) => [p.id, p])
+    ).values()
+  );
 
   if (targetProfiles.length === 0) {
     const fallback = ag.unionCatalog[DEFAULT_PASSPORT_UNION_ID] || Object.values(ag.unionCatalog)[0];

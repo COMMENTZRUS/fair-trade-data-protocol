@@ -88,7 +88,7 @@ const PROTOCOL_LAYERS = [
     num: "02",
     tag: "Consent & Verification",
     title: "Verified Website & Consent Proof",
-    subtitle: "Confirms you own your site, timestamps zero-PII math receipts on Solana & Arweave every 10 minutes, and honors on-chain opt-outs.",
+    subtitle: "Confirms you own your site, snapshots proportional shares & zero-PII RISC Zero proofs daily at 3:00 AM ET on Solana & Arweave, and honors on-chain opt-outs.",
     guarantees: [
       "One quick DNS TXT record proves domain ownership and blocks unauthorized traffic automatically",
       "Every 10 minutes, a tiny math proof (piiFields: 0) is timestamped on Solana and saved permanently on Arweave — never raw user data",
@@ -657,7 +657,7 @@ export function LandingPage({
               </div>
             </div>
 
-            {/* Right: Real v3.5.0 Extension Screenshot Showcase */}
+            {/* Right: Real v3.5.1 Extension Screenshot Showcase */}
             <div
               style={{
                 maxWidth: 400,

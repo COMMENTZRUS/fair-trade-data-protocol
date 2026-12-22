@@ -42,6 +42,7 @@ import {
   signJwt,
 } from "./auth";
 import { meterUnionContributions } from "./metering";
+import { resolveCanonicalUnionId } from "./agentic/agenticStore";
 import { PublisherSybilLimiter } from "./agentic/piiGuard";
 import { tryHandleAgenticRoute } from "./agentic/router";
 import { SafeFetchOptions } from "./agentic/ssrfGuard";
@@ -143,8 +144,9 @@ function timingSafeStringEqual(a: string, b: string): boolean {
 
 const CANONICAL_OPEN_B2B_UNIONS = new Set([
   "ftdp-panorama-behavioral-ad-union",
-  "ftdp-spl-transfer-hook-union-mainnet",
   "du_ai_training_verified",
+  "du_topnews_crypto_pulse",
+  "du_ugc_creator_trends",
 ]);
 
 function sanitizeDeploymentForCaller(
@@ -1803,7 +1805,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
       // Enroll Deployment in Data Union
       const unionEnrollMatch = pathname.match(/^\/api\/v1\/unions\/([^/]+)\/deployments$/);
       if (unionEnrollMatch && method === "POST") {
-        const unionId = safeDecodeParam(unionEnrollMatch[1]);
+        const unionId = resolveCanonicalUnionId(safeDecodeParam(unionEnrollMatch[1]));
         const union = store.state.unions[unionId];
         if (!union) return reply(404, { error: "Union not found" });
         const body = parseBody() as { deploymentId?: string };
@@ -1828,26 +1830,34 @@ export function createFtdpServer(options: FtdpServerOptions) {
       // Dual-Chain Data Union Metering -> produces EVM HolderAndShares[] AND Solana share updates
       const meterMatch = pathname.match(/^\/api\/v1\/unions\/([^/]+)\/meter$/);
       if (meterMatch && method === "POST") {
-        const unionId = safeDecodeParam(meterMatch[1]);
+        const unionId = resolveCanonicalUnionId(safeDecodeParam(meterMatch[1]));
         const union = store.state.unions[unionId];
         if (!union) return reply(404, { error: "Data Union not found" });
         const body = parseBody() as { requiredFlags?: string; weightPerRecord?: string };
         const requiredFlags = safeParseBigInt(body.requiredFlags, "requiredFlags", 0n);
         const weightPerRecord = safeParseBigInt(body.weightPerRecord, "weightPerRecord", 100n);
 
-        const { totalConsentedRecords, evmUpdates, solanaUpdates } = meterUnionContributions(store, union, {
-          requiredFlags,
-          weightPerRecord,
-        });
+        const { totalConsentedRecords, totalShares, contributorCount, shareTable, evmUpdates, solanaUpdates } =
+          meterUnionContributions(store, union, {
+            requiredFlags,
+            weightPerRecord,
+          });
 
         metrics.meteringRuns += 1;
-        const result: MeteringResult = {
+        const result: MeteringResult & {
+          totalShares: string;
+          contributorCount: number;
+          shareTable: typeof shareTable;
+        } = {
           unionId: union.id,
           chainMode:
             union.chainMode || (union.solana && union.splitterAddress ? "dual" : union.solana ? "solana" : "evm"),
           splitterAddress: union.evm?.splitterAddress || union.splitterAddress,
           solanaSplitterPda: union.solana?.splitterPda,
           totalConsentedRecords,
+          totalShares,
+          contributorCount,
+          shareTable,
           updates: evmUpdates.map((u) => ({ shareholder: u.shareholder, shares: u.shares.toString() })),
           solanaUpdates,
           generatedAt: currentNowSec(),

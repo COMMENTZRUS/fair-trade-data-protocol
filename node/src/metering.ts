@@ -7,20 +7,38 @@ import {
 } from "@ftdp/sdk";
 import { FtdpStore } from "./store";
 import { isConsentRevoked } from "./agentic/forceRevoke";
+import { scanForRawPii } from "./agentic/piiGuard";
+import { ensureAgenticState } from "./agentic/agenticStore";
+
+export interface ProportionalShareEntry {
+  shareholder: string;
+  rail: "solana-usdc" | "ethereum-usdc";
+  recordsContributed: number;
+  shares: string;
+  shareBps: number;
+  sharePct: number;
+}
 
 export interface UnionMeteringOutput {
   totalConsentedRecords: number;
+  totalShares: string;
+  contributorCount: number;
+  shareTable: ProportionalShareEntry[];
   evmUpdates: HolderShareUpdate[];
   solanaUpdates: SolanaShareUpdate[];
 }
 
 /**
- * Shared deterministic Data Union metering engine consumed by both
- * `POST /api/v1/unions/:id/meter` and `DualChainMeteringWorker`.
+ * Shared deterministic Data Union metering engine consumed by `POST /api/v1/unions/:id/meter`,
+ * `DualChainMeteringWorker`, `computeLiveUnionJournal` (RISC Zero `shareWeightsRoot`), and
+ * `DailyEpochSnapshotWorker`.
  *
- * Credits explicit per-record `contributorWallet` / `contributorSolanaWallet`, and
- * falls back to the publisher deployment's configured `payoutWallet` in B2B mode
- * when no per-visitor contributor wallet is present on the record.
+ * Unifies:
+ *   A. Website snippet `anonRecords` from enrolled deployments
+ *   B. Direct B2B publisher API signals (`ag.publisherSignalCounts[union.id]`)
+ *
+ * Excludes revoked contributors and consumer Living History slugs (`b2b-node:*`, `passport:*`)
+ * so 100% of MultiSplitter contributor shares go proportionally to verified B2B websites.
  */
 export function meterUnionContributions(
   store: FtdpStore,
@@ -30,8 +48,21 @@ export function meterUnionContributions(
   const { requiredFlags, weightPerRecord } = options;
   const evmTally = new Map<string, bigint>();
   const solTally = new Map<string, bigint>();
+  const evmRecords = new Map<string, number>();
+  const solRecords = new Map<string, number>();
   let totalConsentedRecords = 0;
 
+  const creditEvm = (addr: string, weight: bigint, recCount: number) => {
+    const normalized = ethers.getAddress(addr);
+    evmTally.set(normalized, (evmTally.get(normalized) || 0n) + weight);
+    evmRecords.set(normalized, (evmRecords.get(normalized) || 0) + recCount);
+  };
+  const creditSol = (addr: string, weight: bigint, recCount: number) => {
+    solTally.set(addr, (solTally.get(addr) || 0n) + weight);
+    solRecords.set(addr, (solRecords.get(addr) || 0) + recCount);
+  };
+
+  // Source A: Website snippet `anonRecords` across enrolled deployments
   for (const depId of union.deploymentIds) {
     const dep = store.state.deployments[depId];
     const recs = store.state.anonRecords[depId] || [];
@@ -39,36 +70,97 @@ export function meterUnionContributions(
 
     for (const rec of recs) {
       if (isConsentRevoked(store, { unionId: union.id, uidHash: rec.meta.uidHash })) continue;
+      if (scanForRawPii(rec.anon, `meter.${union.id}.anon`)) continue;
       const activeFlags = BigInt(flagsByUid[rec.meta.uidHash.toLowerCase()] || rec.flags);
       if ((activeFlags & requiredFlags) !== requiredFlags) continue;
 
       let counted = false;
       const evmWallet = rec.anon.contributorWallet;
       if (typeof evmWallet === "string" && ethers.isAddress(evmWallet)) {
-        const normalized = ethers.getAddress(evmWallet);
-        evmTally.set(normalized, (evmTally.get(normalized) || 0n) + weightPerRecord);
+        creditEvm(evmWallet, weightPerRecord, 1);
         counted = true;
       }
 
       const solWallet = rec.anon.contributorSolanaWallet;
       if (typeof solWallet === "string" && isValidSolanaPubkey(solWallet)) {
-        solTally.set(solWallet, (solTally.get(solWallet) || 0n) + weightPerRecord);
+        creditSol(solWallet, weightPerRecord, 1);
         counted = true;
       }
 
       // B2B publisher payout fallback when no per-visitor wallet is attached
       if (!counted && dep?.payoutWallet) {
         if (dep.payoutRail === "ethereum-usdc" && ethers.isAddress(dep.payoutWallet)) {
-          const normalized = ethers.getAddress(dep.payoutWallet);
-          evmTally.set(normalized, (evmTally.get(normalized) || 0n) + weightPerRecord);
+          creditEvm(dep.payoutWallet, weightPerRecord, 1);
           counted = true;
         } else if (isValidSolanaPubkey(dep.payoutWallet)) {
-          solTally.set(dep.payoutWallet, (solTally.get(dep.payoutWallet) || 0n) + weightPerRecord);
+          creditSol(dep.payoutWallet, weightPerRecord, 1);
           counted = true;
         }
       }
 
       if (counted) totalConsentedRecords += 1;
+    }
+  }
+
+  // Source B: Direct B2B publisher API signals (`POST /v1/unions/:id/signals`)
+  const ag = ensureAgenticState(store);
+  const directCounts = ag.publisherSignalCounts[union.id];
+  if (directCounts && Object.keys(directCounts).length > 0) {
+    const pubLookup = new Map<string, { wallet: string; rail: "solana-usdc" | "ethereum-usdc" }>();
+    const registerDeployment = (depId: string) => {
+      const dep = store.state.deployments[depId];
+      if (!dep?.payoutWallet) return;
+      const isEvm = dep.payoutRail === "ethereum-usdc" && ethers.isAddress(dep.payoutWallet);
+      const isSol = !isEvm && isValidSolanaPubkey(dep.payoutWallet);
+      if (!isEvm && !isSol) return;
+      const target = {
+        wallet: isEvm ? ethers.getAddress(dep.payoutWallet) : dep.payoutWallet,
+        rail: (isEvm ? "ethereum-usdc" : "solana-usdc") as "solana-usdc" | "ethereum-usdc",
+      };
+      pubLookup.set(dep.id.toLowerCase(), target);
+      if (dep.name) pubLookup.set(dep.name.trim().toLowerCase(), target);
+      pubLookup.set(dep.payoutWallet.trim().toLowerCase(), target);
+      for (const domRec of store.state.domains?.[dep.id] || []) {
+        if (!domRec?.verified || !domRec?.domain) continue;
+        const cleanDom = domRec.domain.trim().toLowerCase().replace(/^www\./, "");
+        if (cleanDom) {
+          pubLookup.set(cleanDom, target);
+          pubLookup.set(`www.${cleanDom}`, target);
+        }
+      }
+    };
+    // Index all deployments first, then enrolled union deployments overwrite with priority
+    for (const depId of Object.keys(store.state.deployments)) {
+      registerDeployment(depId);
+    }
+    for (const depId of union.deploymentIds) {
+      registerDeployment(depId);
+    }
+
+    for (const [rawPubId, rawCnt] of Object.entries(directCounts)) {
+      const count = Math.floor(Number(rawCnt || 0));
+      if (!Number.isFinite(count) || count <= 0) continue;
+      const pubLower = rawPubId.trim().toLowerCase();
+      // Living History consumer browser extension nodes contribute 0 consumer share units (100% B2B pool)
+      if (pubLower.startsWith("b2b-node:") || pubLower.startsWith("passport:")) continue;
+      if (isConsentRevoked(store, { unionId: union.id, uidHash: rawPubId })) continue;
+
+      const resolved = pubLookup.get(pubLower);
+      const weight = BigInt(count) * weightPerRecord;
+      if (resolved) {
+        if (resolved.rail === "ethereum-usdc") {
+          creditEvm(resolved.wallet, weight, count);
+        } else {
+          creditSol(resolved.wallet, weight, count);
+        }
+        totalConsentedRecords += count;
+      } else if (ethers.isAddress(rawPubId.trim())) {
+        creditEvm(rawPubId.trim(), weight, count);
+        totalConsentedRecords += count;
+      } else if (isValidSolanaPubkey(rawPubId.trim())) {
+        creditSol(rawPubId.trim(), weight, count);
+        totalConsentedRecords += count;
+      }
     }
   }
 
@@ -80,8 +172,47 @@ export function meterUnionContributions(
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([shareholder, shares]) => ({ shareholder, shares: shares.toString() }));
 
+  let totalSharesBig = 0n;
+  for (const s of evmTally.values()) totalSharesBig += s;
+  for (const s of solTally.values()) totalSharesBig += s;
+
+  const shareTable: ProportionalShareEntry[] = [];
+  for (const u of evmUpdates) {
+    const bps = totalSharesBig > 0n ? Number((u.shares * 10_000n) / totalSharesBig) : 0;
+    const pct = totalSharesBig > 0n ? Number((u.shares * 1_000_000n) / totalSharesBig) / 10_000 : 0;
+    shareTable.push({
+      shareholder: u.shareholder,
+      rail: "ethereum-usdc",
+      recordsContributed: evmRecords.get(u.shareholder) || 0,
+      shares: u.shares.toString(),
+      shareBps: bps,
+      sharePct: pct,
+    });
+  }
+  for (const u of solanaUpdates) {
+    const sBig = BigInt(u.shares);
+    const bps = totalSharesBig > 0n ? Number((sBig * 10_000n) / totalSharesBig) : 0;
+    const pct = totalSharesBig > 0n ? Number((sBig * 1_000_000n) / totalSharesBig) / 10_000 : 0;
+    shareTable.push({
+      shareholder: u.shareholder,
+      rail: "solana-usdc",
+      recordsContributed: solRecords.get(u.shareholder) || 0,
+      shares: u.shares,
+      shareBps: bps,
+      sharePct: pct,
+    });
+  }
+  shareTable.sort((a, b) => {
+    const diff = BigInt(b.shares) - BigInt(a.shares);
+    if (diff !== 0n) return diff > 0n ? 1 : -1;
+    return a.shareholder < b.shareholder ? -1 : a.shareholder > b.shareholder ? 1 : 0;
+  });
+
   return {
     totalConsentedRecords,
+    totalShares: totalSharesBig.toString(),
+    contributorCount: shareTable.length,
+    shareTable,
     evmUpdates,
     solanaUpdates,
   };
