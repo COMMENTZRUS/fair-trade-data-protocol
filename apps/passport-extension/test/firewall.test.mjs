@@ -48,7 +48,7 @@ const extRoot = path.resolve(__dirname, "..");
 test("Manifest V3 declares minimal permissions, native sidebar, and Chrome/Firefox compatibility", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, "3.4.1");
+  assert.equal(manifest.version, "3.4.2");
   assert.equal(manifest.name, "Living History App");
   assert.ok(!manifest.permissions.includes("cookies"), "Extension must NEVER request cookies permission");
   assert.ok(!manifest.permissions.includes("history"), "Extension must NEVER request browsing history permission");
@@ -57,6 +57,8 @@ test("Manifest V3 declares minimal permissions, native sidebar, and Chrome/Firef
   assert.equal(manifest.side_panel?.default_path, "popup.html", "Chrome/Brave side_panel must point to popup.html");
   assert.equal(manifest.sidebar_action?.default_panel, "popup.html", "Firefox sidebar_action must point to popup.html");
   assert.ok(manifest.browser_specific_settings?.gecko?.id, "Firefox Gecko manifest ID must be present");
+  assert.equal(manifest.commands?._execute_action?.suggested_key?.default, "Alt+X");
+  assert.equal(manifest.commands?._execute_action?.suggested_key?.mac, "Alt+X");
   for (const size of ["16", "48", "128"]) {
     assert.ok(fs.existsSync(path.join(extRoot, manifest.icons[size])), `Icon ${size}px must exist`);
   }
@@ -68,7 +70,9 @@ test("Manifest V3 declares minimal permissions, native sidebar, and Chrome/Firef
   const zipBuilderSrc = fs.readFileSync(path.join(extRoot, "scripts", "build-zips.mjs"), "utf8");
   assert.match(zipBuilderSrc, /filter\(\(p\)\s*=>\s*p\s*!==\s*"sidePanel"\)/, "Firefox ZIP must strip Chromium-only sidePanel permission");
   assert.match(zipBuilderSrc, /side_panel:\s*baseManifest\.side_panel/, "Chromium ZIP must include side_panel");
+  assert.match(zipBuilderSrc, /commands:\s*baseManifest\.commands/, "Chromium ZIP must include _execute_action shortcut");
   assert.match(zipBuilderSrc, /sidebar_action:\s*baseManifest\.sidebar_action/, "Firefox ZIP must include sidebar_action");
+  assert.match(zipBuilderSrc, /_execute_sidebar_action/, "Firefox ZIP must emit _execute_sidebar_action shortcut");
 
   const popupHtml = fs.readFileSync(path.join(extRoot, "popup.html"), "utf8");
   const chatBtnIdx = popupHtml.indexOf('id="tabBtnChat"');

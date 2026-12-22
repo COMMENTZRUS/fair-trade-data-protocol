@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Living History App",
   "short_name": "Living History",
-  "version": "3.4.1",
+  "version": "3.4.2",
   "description": "Private, searchable Living History: auto-save clean sessions, chat with past research, and verify zero-PII Data Unions.",
   "permissions": [
     "storage",
@@ -39,7 +39,7 @@
     "type": "module"
   },
   "action": {
-    "default_title": "Toggle Living History Sidebar",
+    "default_title": "Toggle Living History Sidebar (Alt+X)",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",
@@ -58,6 +58,15 @@
       "128": "icons/icon128.png"
     },
     "open_at_install": false
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+X",
+        "mac": "Alt+X"
+      },
+      "description": "Toggle Living History sidebar"
+    }
   },
   "icons": {
     "16": "icons/icon16.png",

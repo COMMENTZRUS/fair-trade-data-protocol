@@ -32,6 +32,7 @@ const chromiumManifest = {
   },
   action: baseManifest.action,
   side_panel: baseManifest.side_panel,
+  commands: baseManifest.commands,
   icons: baseManifest.icons,
 };
 
@@ -52,6 +53,17 @@ const firefoxManifest = {
   },
   action: baseManifest.action,
   sidebar_action: baseManifest.sidebar_action,
+  commands: {
+    _execute_sidebar_action: {
+      suggested_key: baseManifest.commands?._execute_action?.suggested_key || {
+        default: "Alt+X",
+        mac: "Alt+X",
+      },
+      description:
+        baseManifest.commands?._execute_action?.description ||
+        "Toggle Living History sidebar",
+    },
+  },
   icons: baseManifest.icons,
   browser_specific_settings: baseManifest.browser_specific_settings,
 };
