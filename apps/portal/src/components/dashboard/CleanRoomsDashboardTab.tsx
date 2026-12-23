@@ -60,6 +60,7 @@ interface CleanRoomView {
   approvedAlgorithms: CleanRoomAlgorithm[];
   pricePerQueryUsdc: number;
   active: boolean;
+  hashingSalt?: string;
   myRole: string;
   datasetCount: number;
   participantCount: number;
@@ -192,6 +193,7 @@ export function CleanRoomsDashboardTab({
     "alice@brand-demo.com,outdoor-runners,running-shoes,true,145\nbob@brand-demo.com,outdoor-runners,running-shoes,false,0\ncarol@brand-demo.com,ev-shoppers,electric-vehicles,true,220"
   );
   const [roomSalt, setRoomSalt] = useState("");
+  const lastSyncedSaltRoomRef = useRef("");
   const [hashPreview, setHashPreview] = useState("");
   const [selectedDepId, setSelectedDepId] = useState("");
   const [joinRoomId, setJoinRoomId] = useState("");
@@ -273,6 +275,13 @@ export function CleanRoomsDashboardTab({
   }, []);
 
   const activeRoom = rooms.find((r) => r.id === activeRoomId) || rooms[0] || null;
+  useEffect(() => {
+    if (!activeRoom) return;
+    if (lastSyncedSaltRoomRef.current !== activeRoom.id) {
+      lastSyncedSaltRoomRef.current = activeRoom.id;
+      setRoomSalt(activeRoom.hashingSalt || "");
+    }
+  }, [activeRoom?.id, activeRoom?.hashingSalt]);
 
   useEffect(() => {
     setAuditEntries([]);
@@ -778,7 +787,31 @@ export function CleanRoomsDashboardTab({
                   Target Room: <strong>{activeRoom.name}</strong> (CSV files hash straight in memory — zero raw PII in DOM)
                 </div>
                 <input aria-label="Dataset name" className="ftd-input" value={dsName} onChange={(e) => setDsName(e.target.value)} />
-                <input aria-label="Optional shared room salt" className="ftd-input" placeholder="Optional shared partner salt (recommended)" value={roomSalt} onChange={(e) => setRoomSalt(e.target.value)} />
+                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  <input
+                    aria-label="Shared 256-bit room hashing salt"
+                    className="ftd-input"
+                    placeholder="Auto-generated 256-bit room salt (recommended)"
+                    value={roomSalt}
+                    onChange={(e) => setRoomSalt(e.target.value)}
+                    style={{ flex: 1, fontFamily: "var(--v2-mono)", fontSize: "0.76rem" }}
+                  />
+                  {activeRoom.hashingSalt && (
+                    <button
+                      type="button"
+                      className="v2-btn v2-btn-outline v2-btn-sm"
+                      onClick={() => {
+                        navigator.clipboard
+                          ?.writeText(activeRoom.hashingSalt || "")
+                          .then(() => notify("Copied 256-bit room salt."))
+                          .catch(() => notify("Copy failed — select and copy manually.", true));
+                      }}
+                      style={{ whiteSpace: "nowrap" }}
+                    >
+                      Copy 256-bit Room Salt
+                    </button>
+                  )}
+                </div>
                 <input aria-label="Upload CSV cohort file to hash locally" type="file" accept=".csv,text/csv" disabled={busy || !canAttachDatasets} onChange={(e) => void handleCsvFile(e)} style={{ fontSize: "0.8rem" }} />
                 <textarea aria-label="Manual sample rows to hash locally" className="ftd-input" rows={4} value={rawLines} onChange={(e) => setRawLines(e.target.value)} style={{ fontFamily: "var(--v2-mono)", fontSize: "0.74rem" }} />
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
@@ -935,7 +968,7 @@ export function CleanRoomsDashboardTab({
             })}
           </div>
           <div style={{ fontSize: "0.8rem", color: "var(--v2-slate)", marginBottom: 12, padding: "8px 12px", borderRadius: 8, background: "var(--v2-sand)" }}>
-            Guardrails: <strong>k ≥ {simK}</strong> · DP <strong>{simDpEnabled ? `ON (ε=${simEps}/job, max ${selectedBp.maxEpsilonBudget})` : "OFF"}</strong> · Profile <strong>{selectedBp.complianceProfile}</strong>
+            Guardrails: <strong>k ≥ {simK}</strong> · DP <strong>{simDpEnabled ? `ON · Discrete Gaussian (zCDP) ε=${simEps}/job + Per-Key Privacy Odometer (max ${selectedBp.maxEpsilonBudget})` : "OFF"}</strong> · Profile <strong>{selectedBp.complianceProfile}</strong>
           </div>
           <div className="v2-grid-2" style={{ gap: 12, marginBottom: 14 }}>
             <div>

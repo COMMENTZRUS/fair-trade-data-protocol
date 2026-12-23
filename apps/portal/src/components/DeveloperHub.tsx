@@ -163,7 +163,7 @@ const API_ENDPOINTS = [
   { group: "Private Unions", method: "POST", path: "/v1/private-unions/:id/allowlist", desc: "Add/remove approved members, buyers, deployments, or toggle pause kill switch (admin / manage:union)" },
   { group: "Private Unions", method: "POST", path: "/v1/private-unions/:id/query", desc: "Query k-anonymous zero-PII aggregates from an allowlisted buyer (unbilled private_union_query receipt)" },
   { group: "Clean Rooms", method: "GET", path: "/v1/clean-rooms/templates", desc: "Public enterprise Data Clean Room blueprints (retail media, overlap, AI sandbox, regulated cohort)" },
-  { group: "Clean Rooms", method: "POST", path: "/v1/clean-rooms/simulate", desc: "Public synthetic clean-room simulator enforcing complementary k-anonymity & L1-calibrated Laplace DP" },
+  { group: "Clean Rooms", method: "POST", path: "/v1/clean-rooms/simulate", desc: "Public synthetic clean-room simulator enforcing complementary k-anonymity & Discrete Gaussian zCDP" },
   { group: "Clean Rooms", method: "GET/POST", path: "/v1/clean-rooms", desc: "List or create multi-party Data Clean Rooms with compliance floors & ε-DP budgets (manage:union for POST)" },
   { group: "Clean Rooms", method: "GET", path: "/v1/clean-rooms/:id", desc: "Get details of a specific Data Clean Room (members only; hashedRows never returned)" },
   { group: "Clean Rooms", method: "POST", path: "/v1/clean-rooms/:id/status", desc: "Pause or resume a Data Clean Room (room admin / manage:union)" },
@@ -777,7 +777,7 @@ window.FTDP?.trackStoryAction("story_upvote", { storyId: "tn-2026-412", section:
                         <td>MIT</td>
                       </tr>
                       <tr>
-                        <td><code>Living History App (v3.5.1)</code></td>
+                        <td><code>Living History App (v3.6.0)</code></td>
                         <td>Chrome, Brave &amp; Firefox MV3/Gecko trustless ZK-Validium Light Node: local-first session memory, AI chat, Privacy Shield, in-browser BLS12-381 Groth16 verifier, Solana Mainnet cross-check, Arweave proof links, custom federated node URL &amp; L1 Escape Hatch</td>
                         <td>MIT</td>
                       </tr>
@@ -1335,7 +1335,7 @@ curl -s ${cleanNodeUrl}/v1/consent/revocations`}
                   onCopy={props.copyText}
                 />
 
-                <h3>3. True In-Browser Light Verification Node (Living History v3.5.1)</h3>
+                <h3>3. True In-Browser Light Verification Node (Living History v3.6.0)</h3>
                 <p style={{ fontSize: "0.9rem" }}>
                   Instead of trusting Railway or any API server to say &ldquo;trust us, it&apos;s
                   zero-PII&rdquo;, the Living History browser extension checks the math itself on

@@ -229,10 +229,52 @@ export interface LightNodeNetworkState {
   totalAttestations: number;
   groth16PairingVerifiedAttestations?: number;
   solanaRpcVerifiedAttestations?: number;
+  edgeDpProtectedBatches?: number;
   /** contributorIdHash => lastAttestedAt unix seconds */
   witnessLastSeen: Record<string, number>;
   latestNetworkDigest?: string;
   lastAttestedAt?: number;
+}
+
+export interface IndividualKeyPrivacyEntry {
+  rhoSpent: number;
+  epsilonSpent: number;
+  maxEpsilon: number;
+  dpRequired: boolean;
+  updatedAt: number;
+}
+
+export interface FrozenUnionEpochSnapshot {
+  key: string;
+  unionId: string;
+  epochId: number;
+  topicFilter: string;
+  createdAt: number;
+  payload: {
+    unionId: string;
+    piiFields: 0;
+    contributorCount: number;
+    totalConsentedSignals: number;
+    freshnessTimestamp: number;
+    topCategories: Array<{ category: string; count: number; pct: number }>;
+    engagementBuckets: Record<string, number>;
+    trafficChannels: Record<string, number>;
+    deviceClasses: Record<string, number>;
+    regionCohorts: Record<string, number>;
+    avgActiveReadSeconds: number;
+    privacyGuarantees: {
+      antiReconstructionMode: "strict" | "standard";
+      mechanism: "discrete-gaussian-zcdp" | "none";
+      epochId: number;
+      epochDurationSec: number;
+      kThreshold: number;
+      maxUserEventsPerEpoch: number;
+      epsilon: number;
+      delta: number;
+      rhoSpent: number;
+      suppressedBuckets: number;
+    };
+  };
 }
 
 export interface DailyEpochUnionSnapshot {
@@ -338,6 +380,14 @@ export interface AgenticState {
   cleanRooms?: Record<string, import("./enterpriseRooms").DataCleanRoomRecord>;
   /** Cumulative differential-privacy epsilon spent per underlying dataset/deployment epoch */
   datasetEpsilonUsage?: Record<string, number | DatasetPrivacyLedgerEntry>;
+  /** Server-local HMAC secret used for deterministic epoch noise & salted privacy odometers */
+  epochNoiseSecret?: string;
+  /** Frozen hourly zero-PII epoch cohort snapshots preventing averaging / differencing attacks */
+  unionEpochSnapshots?: Record<string, FrozenUnionEpochSnapshot>;
+  /** Salted per-individual key privacy odometer across all Clean Rooms */
+  keyPrivacyOdometer?: Record<string, IndividualKeyPrivacyEntry>;
+  /** Per-deployment hourly zCDP rho budget ledger for /v1/compute/jobs */
+  computeEpochBudgets?: Record<string, { rhoSpent: number; maxRho: number; updatedAt: number }>;
 }
 
 export interface DatasetPrivacyLedgerEntry {
@@ -486,6 +536,10 @@ export function createEmptyAgenticState(): AgenticState {
     kya: {},
     rfds: {},
     webhooks: {},
+    epochNoiseSecret: crypto.randomBytes(32).toString("hex"),
+    unionEpochSnapshots: {},
+    keyPrivacyOdometer: {},
+    computeEpochBudgets: {},
   };
 }
 
@@ -644,7 +698,20 @@ export function ensureAgenticState(store: FtdpStore): AgenticState {
   if (!ag.privateUnions) ag.privateUnions = {};
   if (!ag.cleanRooms) ag.cleanRooms = {};
   if (!ag.datasetEpsilonUsage) ag.datasetEpsilonUsage = {};
+  if (!ag.epochNoiseSecret) ag.epochNoiseSecret = crypto.randomBytes(32).toString("hex");
+  if (!ag.unionEpochSnapshots) ag.unionEpochSnapshots = {};
+  if (!ag.keyPrivacyOdometer) ag.keyPrivacyOdometer = {};
+  if (!ag.computeEpochBudgets) ag.computeEpochBudgets = {};
   return ag;
+}
+
+export function getOrInitEpochNoiseSecret(store: FtdpStore): string {
+  const ag = ensureAgenticState(store);
+  if (!ag.epochNoiseSecret || ag.epochNoiseSecret.length < 32) {
+    ag.epochNoiseSecret = crypto.randomBytes(32).toString("hex");
+    store.persist();
+  }
+  return ag.epochNoiseSecret;
 }
 
 const MAX_AGENT_KEYS = 500;

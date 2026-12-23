@@ -168,6 +168,7 @@ export async function handleMcpPost(params: {
   signingSecret: string;
   paymentVerifier?: X402PaymentVerifier;
   webhookFetchOpts?: Pick<SafeFetchOptions, "lookupAll" | "fetchImpl" | "timeoutMs">;
+  antiReconstructionStrict?: boolean;
 }): Promise<{ status: number; body: Record<string, unknown> }> {
   const { store, piiCrypto, headers, body, nowSec, signingSecret } = params;
   const req = (body && typeof body === "object" ? body : {}) as JsonRpcRequest;
@@ -301,6 +302,7 @@ export async function handleMcpPost(params: {
           piiCrypto,
           paymentVerifier: params.paymentVerifier,
           webhookFetchOpts: params.webhookFetchOpts,
+          antiReconstructionStrict: params.antiReconstructionStrict,
         });
         return wrapToolResult(
           {
@@ -325,7 +327,10 @@ export async function handleMcpPost(params: {
             signalCount,
             sharePct: totalPubSignals > 0 ? Number(((signalCount / totalPubSignals) * 100).toFixed(2)) : 0,
           }));
-        const cohort = buildZeroPiiCohortPayload(store, unionId);
+        const cohort = buildZeroPiiCohortPayload(store, unionId, undefined, {
+          nowSec,
+          antiReconstructionStrict: params.antiReconstructionStrict,
+        });
         return wrapToolResult({
           unionId,
           contributorCount: cohort.contributorCount,

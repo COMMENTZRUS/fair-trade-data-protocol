@@ -11,7 +11,7 @@
  *    (e.g. "running-shoes", "clean-energy", "artificial-intelligence") with `piiFields: 0`.
  */
 
-export const EXTENSION_VERSION = "3.5.1";
+export const EXTENSION_VERSION = "3.6.0";
 export const DEFAULT_NODE_URL = "https://ftdp-node-production.up.railway.app";
 export const DEFAULT_UNION_ID = "ftdp-panorama-behavioral-ad-union";
 
@@ -210,6 +210,8 @@ export const COARSE_TOPIC_RULES = [
     re: /\b(breaking news|world news|geopolitics|economics|policy|journalism|associated press|bbc news|npr|guardian|top news)\b/i,
   },
 ];
+
+export const CANONICAL_EDGE_TOPICS = COARSE_TOPIC_RULES.map((r) => r.topic);
 
 /**
  * Strips any query strings, fragments, emails, IPs, SSNs, cards, or long hex/UUID tokens

@@ -62,7 +62,7 @@ const extRoot = path.resolve(__dirname, "..");
 test("Manifest V3 declares minimal permissions, native sidebar, and Chrome/Firefox compatibility", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, "3.5.1");
+  assert.equal(manifest.version, "3.6.0");
   assert.equal(manifest.name, "Living History App");
   assert.ok(!manifest.permissions.includes("cookies"), "Extension must NEVER request cookies permission");
   assert.ok(!manifest.permissions.includes("history"), "Extension must NEVER request browsing history permission");
@@ -970,4 +970,70 @@ test("OpenRouter OAuth PKCE flow, defense-in-depth context injection & direct ch
   assert.match(bgSrc, /aiProvider:\s*"ftdp-default"/, "Default AI provider must remain ftdp-default (Google Gemini)");
   const popupSrc = fs.readFileSync(path.join(extRoot, "popup.js"), "utf8");
   assert.ok(!/\.innerHTML\b/.test(popupSrc), "popup.js must maintain zero innerHTML");
+});
+
+test("Edge LDP (v3.6.0): k-RR randomized response, clamping, 6h rotating node ID, and zero innerHTML", async () => {
+  const {
+    applyEdgeRandomizedResponse,
+    clampEdgeBatchItems,
+    deriveEphemeralNodeId,
+    EDGE_CLAMP_MAX_PER_TOPIC,
+    EDGE_CLAMP_MAX_TOTAL,
+  } = await import("../src/edgePrivacy.js");
+  const { CANONICAL_EDGE_TOPICS, EXTENSION_VERSION } = await import("../src/firewall.js");
+
+  assert.equal(EXTENSION_VERSION, "3.6.0");
+  assert.ok(CANONICAL_EDGE_TOPICS.length >= 10, "Canonical edge topic universe must be non-trivial");
+
+  // 1. Rotating 6-hour ephemeral node ID
+  const t0 = Date.UTC(2026, 11, 23, 0, 10, 0);
+  const tSameBucket = t0 + 2 * 3600 * 1000;
+  const tNextBucket = t0 + 7 * 3600 * 1000;
+  const id0 = await deriveEphemeralNodeId("node_local_seed_1234", t0, 6);
+  const idSame = await deriveEphemeralNodeId("node_local_seed_1234", tSameBucket, 6);
+  const idNext = await deriveEphemeralNodeId("node_local_seed_1234", tNextBucket, 6);
+  assert.match(id0, /^node_[a-f0-9]{24}$/);
+  assert.equal(id0, idSame, "Same 6-hour bucket must produce identical ephemeral ID");
+  assert.notEqual(id0, idNext, "Next 6-hour bucket must rotate ephemeral ID");
+
+  // 2. Per-topic and total clamping
+  const clamped = clampEdgeBatchItems([
+    { topic: "running-shoes", count: 9, intentChannel: "ecommerce", intentStage: "cart" },
+    { topic: "clean-energy", count: 5, intentChannel: "web", intentStage: "open-web" },
+    { topic: "space-tech", count: 5, intentChannel: "web", intentStage: "open-web" },
+    { topic: "ai-tools", count: 5, intentChannel: "web", intentStage: "open-web" },
+    { topic: "world-news", count: 5, intentChannel: "news", intentStage: "read" },
+  ]);
+  assert.ok(clamped.every((it) => it.count <= EDGE_CLAMP_MAX_PER_TOPIC));
+  const total = clamped.reduce((s, it) => s + it.count, 0);
+  assert.equal(total, EDGE_CLAMP_MAX_TOTAL);
+
+  // 3. Exact k-RR behavior: low draw preserves topic, high draw flips to another topic
+  const kept = applyEdgeRandomizedResponse(
+    [{ topic: "running-shoes", intentChannel: "web", intentStage: "open-web", count: 2 }],
+    { epsilon: 3.0, topics: CANONICAL_EDGE_TOPICS, randomFn: () => 0.01 }
+  );
+  assert.equal(kept[0].topic, "running-shoes");
+
+  let calls = 0;
+  const flipped = applyEdgeRandomizedResponse(
+    [{ topic: "running-shoes", intentChannel: "web", intentStage: "open-web", count: 2 }],
+    {
+      epsilon: 3.0,
+      topics: CANONICAL_EDGE_TOPICS,
+      randomFn: () => (calls++ === 0 ? 0.9999 : 0.25),
+    }
+  );
+  assert.notEqual(flipped[0].topic, "running-shoes");
+  assert.ok(CANONICAL_EDGE_TOPICS.includes(flipped[0].topic));
+
+  // 4. Settings UI + background wiring + zero innerHTML
+  const html = fs.readFileSync(path.join(extRoot, "popup.html"), "utf8");
+  assert.match(html, /id="edgeDpToggle"\s+checked/);
+  const bg = fs.readFileSync(path.join(extRoot, "src", "background.js"), "utf8");
+  assert.match(bg, /edgeDpEnabled:\s*true/);
+  assert.match(bg, /SET_EDGE_DP/);
+  assert.match(bg, /edge-ldp-krr/);
+  const edgeSrc = fs.readFileSync(path.join(extRoot, "src", "edgePrivacy.js"), "utf8");
+  assert.ok(!/\.innerHTML\b/.test(edgeSrc), "edgePrivacy.js must maintain zero innerHTML");
 });

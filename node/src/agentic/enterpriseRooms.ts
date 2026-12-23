@@ -7,9 +7,19 @@ import { AuthSession, canManageDeployment } from "../auth";
 import {
   DatasetPrivacyLedgerEntry,
   ensureAgenticState,
+  getOrInitEpochNoiseSecret,
   pruneAgenticMap,
   StoredAgentKey,
 } from "./agenticStore";
+import {
+  computeKeySetJaccard,
+  createDeterministicByteStream,
+  DEFAULT_DP_DELTA,
+  epsilonDeltaToRho,
+  rhoToSigmaSquared,
+  saltedPrivacyKeyHash,
+  sampleDiscreteGaussian,
+} from "./privacyMath";
 import { computeCanonicalRevocationSetRoot } from "./forceRevoke";
 import {
   computeSchemaHash,
@@ -62,8 +72,10 @@ const MAX_ROWS_PER_ROOM = 10000;
 const MAX_ALLOWLIST_ENTRIES = 500;
 const MAX_LINKED_DEPLOYMENTS = 50;
 const MAX_DATASET_EPSILON_ENTRIES = 10000;
+const MAX_KEY_PRIVACY_ODOMETER_ENTRIES = 100_000;
 const MAX_RECEIPTS = 2000;
 const MIN_PRIVATE_UNION_TOPIC_K = 5;
+const MAX_PRIVATE_UNION_EVENTS_PER_USER_TOPIC = 3;
 const ZERO_EVM_ADDRESS = "0x0000000000000000000000000000000000000000";
 const ALL_ZERO_HASH = "0".repeat(64);
 const EMPTY_SHA256_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -116,6 +128,8 @@ export interface PrivateDataUnionRecord {
   protocolFeeBps: number;
   requireMemberApproval: boolean;
   requireBuyerApproval: boolean;
+  differentialPrivacyEnabled?: boolean;
+  epsilonPerQuery?: number;
   paused: boolean;
   ownerId: string;
   ownerLabel: string;
@@ -186,6 +200,9 @@ export interface CleanRoomAuditEntry {
   minCohortSize: number;
   differentialPrivacyEnabled: boolean;
   epsilonSpent: number;
+  dpMechanism?: "discrete-gaussian-zcdp" | "none";
+  delta?: number;
+  rhoSpent?: number;
   matchedOverlap: number;
   suppressedSegments: number;
   rowsExposed: 0;
@@ -214,6 +231,8 @@ export interface DataCleanRoomRecord {
   retentionHours: number;
   zeroRowExport: true;
   active: boolean;
+  /** Auto-generated 256-bit room hashing salt shared with approved room members */
+  hashingSalt?: string;
   ownerId: string;
   ownerLabel: string;
   participants: CleanRoomParticipant[];
@@ -697,6 +716,11 @@ export function createPrivateUnion(
   const rawSplit = Number(body.publisherSplitBps ?? 9650);
   const publisherSplitBps = Number.isFinite(rawSplit) ? Math.min(9900, Math.max(5000, Math.round(rawSplit))) : 9650;
   const protocolFeeBps = 10000 - publisherSplitBps;
+  const dpEnabled = body.differentialPrivacyEnabled !== false;
+  const epsRaw = Number(body.epsilonPerQuery ?? 0.5);
+  const epsilonPerQuery = Number.isFinite(epsRaw)
+    ? Math.min(3.0, Math.max(0.1, Number(epsRaw.toFixed(2))))
+    : 0.5;
 
   // org_private always forces strict member & buyer approval
   const requireMemberApproval = visibility === "org_private" ? true : body.requireMemberApproval !== false;
@@ -750,6 +774,8 @@ export function createPrivateUnion(
     protocolFeeBps,
     requireMemberApproval,
     requireBuyerApproval,
+    differentialPrivacyEnabled: dpEnabled,
+    epsilonPerQuery,
     paused: false,
     ownerId: caller.primaryId,
     ownerLabel: caller.primaryLabel,
@@ -1071,6 +1097,7 @@ export function queryPrivateUnion(
 
   const topicCounts: Record<string, number> = Object.create(null);
   const topicUsers = new Map<string, Set<string>>();
+  const userTopicCounts = new Map<string, number>();
   const allUsers = new Set<string>();
   const depRoots: string[] = [];
   let totalEvents = 0;
@@ -1088,16 +1115,22 @@ export function queryPrivateUnion(
       if (depUserFlags && Object.hasOwn(depUserFlags, uidHashLower) && isRevokedConsentFlags(depUserFlags[uidHashLower])) {
         continue;
       }
-      totalEvents += 1;
-      allUsers.add(uidHashLower || r.meta.recordId);
       const topic = typeof r.anon.topic === "string" && r.anon.topic.trim() ? r.anon.topic.trim() : "general";
+      const actorKey = uidHashLower || r.meta.recordId;
+      const utKey = `${actorKey}:${topic}`;
+      const priorUt = userTopicCounts.get(utKey) || 0;
+      if (priorUt >= MAX_PRIVATE_UNION_EVENTS_PER_USER_TOPIC) continue;
+      userTopicCounts.set(utKey, priorUt + 1);
+
+      totalEvents += 1;
+      allUsers.add(actorKey);
       topicCounts[topic] = (topicCounts[topic] || 0) + 1;
       let uSet = topicUsers.get(topic);
       if (!uSet) {
         uSet = new Set<string>();
         topicUsers.set(topic, uSet);
       }
-      uSet.add(uidHashLower || r.meta.recordId);
+      uSet.add(actorKey);
     }
   }
 
@@ -1133,15 +1166,35 @@ export function queryPrivateUnion(
     const users = topicUsers.get(smallest.topic);
     if (users) for (const u of users) otherUsers.add(u);
   }
-  const topTopics = [...safeEntries];
+  let topTopics = [...safeEntries];
   if (otherCount >= MIN_PRIVATE_UNION_TOPIC_K && otherUsers.size >= MIN_PRIVATE_UNION_TOPIC_K) {
     topTopics.push({ topic: "other_aggregated", events: otherCount });
   }
-  if (
+  const epochId = Math.floor(nowSec / 3600);
+  const dpEnabled = union.differentialPrivacyEnabled !== false;
+  const epsilon = typeof union.epsilonPerQuery === "number" && Number.isFinite(union.epsilonPerQuery)
+    ? Math.min(3.0, Math.max(0.1, union.epsilonPerQuery))
+    : 0.5;
+  const rhoSpent = dpEnabled ? epsilonDeltaToRho(epsilon, DEFAULT_DP_DELTA) : 0;
+
+  if (dpEnabled && topTopics.length > 0) {
+    const stream = createDeterministicByteStream(getOrInitEpochNoiseSecret(store), `pdu:${union.id}:${epochId}`);
+    const sigmaSq = rhoToSigmaSquared(rhoSpent / Math.max(1, topTopics.length), MAX_PRIVATE_UNION_EVENTS_PER_USER_TOPIC);
+    topTopics = topTopics
+      .map((entry) => ({
+        topic: entry.topic,
+        events: Math.max(0, entry.events + sampleDiscreteGaussian(sigmaSq, stream)),
+      }))
+      .filter((entry) => entry.events > 0)
+      .sort((a, b) => b.events - a.events || a.topic.localeCompare(b.topic));
+    totalEvents = topTopics.reduce((acc, entry) => acc + entry.events, 0);
+  } else if (
     topTopics.length === 0 &&
     (allUsers.size < MIN_PRIVATE_UNION_TOPIC_K || otherCount < MIN_PRIVATE_UNION_TOPIC_K)
   ) {
     totalEvents = 0;
+  } else {
+    totalEvents = topTopics.reduce((acc, entry) => acc + entry.events, 0);
   }
 
   const revRoot = computeCanonicalRevocationSetRoot(Array.from(revokedHashes));
@@ -1218,23 +1271,23 @@ export function queryPrivateUnion(
         quotedProtocolFeeUsdc: protocolFeeUsdc,
         publisherSplitPct: Number((union.publisherSplitBps / 100).toFixed(2)),
       },
+      privacyGuarantees: {
+        mechanism: dpEnabled ? "discrete-gaussian-zcdp" : "none",
+        epochId,
+        kThreshold: MIN_PRIVATE_UNION_TOPIC_K,
+        maxEventsPerUserTopic: MAX_PRIVATE_UNION_EVENTS_PER_USER_TOPIC,
+        epsilon: dpEnabled ? epsilon : 0,
+        delta: DEFAULT_DP_DELTA,
+        rhoSpent,
+      },
       queriedAt: nowSec,
     },
   };
 }
 
 // =============================================================================
-// 2. ENTERPRISE DATA CLEAN ROOMS (PSI + k-ANONYMITY + LAPLACE DP)
+// 2. ENTERPRISE DATA CLEAN ROOMS (PSI + k-ANONYMITY + DISCRETE GAUSSIAN zCDP)
 // =============================================================================
-
-function sampleLaplaceNoise(epsilon: number, sensitivity = 1): number {
-  const safeEps = Math.max(1e-6, Math.min(10, epsilon));
-  const scale = sensitivity / safeEps;
-  // Cryptographically random uniform in (-0.5, 0.5)
-  const raw = crypto.randomBytes(6).readUIntBE(0, 6) / 0x1000000000000;
-  const u = Math.min(0.499999, Math.max(-0.499999, raw - 0.5));
-  return -scale * Math.sign(u) * Math.log(1 - 2 * Math.abs(u));
-}
 
 function deterministicSeededHash(seed: string): string {
   return crypto.createHash("sha256").update(seed, "utf8").digest("hex");
@@ -1404,7 +1457,9 @@ export interface CleanRoomComputeOutput {
   differentialPrivacy: {
     enabled: boolean;
     epsilonSpent: number;
-    mechanism: "laplace-l1-calibrated" | "none";
+    mechanism: "discrete-gaussian-zcdp" | "none";
+    delta: number;
+    rhoSpent: number;
   };
   partners: Array<{
     partnerId: string;
@@ -1497,6 +1552,8 @@ export function executeCleanRoomAlgorithm(params: {
   priceUsdc: number;
   nowSec: number;
   signingSecret?: string;
+  noiseSecret?: string;
+  dpSeed?: string;
 }): CleanRoomComputeOutput {
   const {
     roomId,
@@ -1508,6 +1565,8 @@ export function executeCleanRoomAlgorithm(params: {
     priceUsdc,
     nowSec,
     signingSecret,
+    noiseSecret,
+    dpSeed,
   } = params;
   const dsA = datasets[0];
   const dsB = datasets[1];
@@ -1515,12 +1574,25 @@ export function executeCleanRoomAlgorithm(params: {
   const mapA = aggregateRowsByKey(dsA.rows);
   const mapB = aggregateRowsByKey(dsB.rows);
 
-  // L1 sensitivity budget split across actual max compositions (up to 16 released stats) with zero clamping above eps/16
-  const perStatEps = epsilon / 16;
+  const datasetsRoot = buildDatasetRowsMerkleRoot(datasets);
+  // Zero-concentrated differential privacy (zCDP) budget split across up to 16 released stats
+  // using exact integer Discrete Gaussian noise (Canonne–Kamath–Steinke 2020)
+  const jobRho = differentialPrivacyEnabled ? epsilonDeltaToRho(epsilon, DEFAULT_DP_DELTA) : 0;
+  const rhoPerStat = jobRho / 16;
+  const dpStream = differentialPrivacyEnabled && noiseSecret
+    ? createDeterministicByteStream(
+        noiseSecret,
+        dpSeed || `dcr:${roomId}:${Math.floor(nowSec / 3600)}:${algorithm}:${datasetsRoot}`
+      )
+    : undefined;
   const addNoise = (val: number, sensitivity = 1) =>
-    differentialPrivacyEnabled ? Math.max(0, Math.round(val + sampleLaplaceNoise(perStatEps, sensitivity))) : val;
+    differentialPrivacyEnabled
+      ? Math.max(0, val + sampleDiscreteGaussian(rhoToSigmaSquared(rhoPerStat, sensitivity), dpStream))
+      : val;
   const addFloatNoise = (val: number, sensitivity = 1) =>
-    differentialPrivacyEnabled ? Math.max(0, val + sampleLaplaceNoise(perStatEps, sensitivity)) : val;
+    differentialPrivacyEnabled
+      ? Math.max(0, val + sampleDiscreteGaussian(rhoToSigmaSquared(rhoPerStat, sensitivity), dpStream))
+      : val;
 
   const segAgg = new Map<
     string,
@@ -1768,17 +1840,19 @@ export function executeCleanRoomAlgorithm(params: {
       : Math.min(99, Math.round(62 + (avgScroll / 100) * 24 + (returningRate / 100) * 13)),
   };
 
-  const datasetsRoot = buildDatasetRowsMerkleRoot(datasets);
   const roomIdBytes32 = ethers.keccak256(ethers.toUtf8Bytes(`ftdp:clean-room:${roomId}`));
+  const dpBlock: CleanRoomComputeOutput["differentialPrivacy"] = {
+    enabled: differentialPrivacyEnabled,
+    epsilonSpent: differentialPrivacyEnabled ? epsilon : 0,
+    mechanism: differentialPrivacyEnabled ? "discrete-gaussian-zcdp" : "none",
+    delta: DEFAULT_DP_DELTA,
+    rhoSpent: jobRho,
+  };
   const canonicalPayload = stableJson({
     roomId,
     algorithm,
     minCohortSize,
-    differentialPrivacy: {
-      enabled: differentialPrivacyEnabled,
-      epsilonSpent: differentialPrivacyEnabled ? epsilon : 0,
-      mechanism: differentialPrivacyEnabled ? "laplace-l1-calibrated" : "none",
-    },
+    differentialPrivacy: dpBlock,
     partners,
     settlement: { priceUsdc, publisherPoolUsdc, foundationFeeUsdc },
     summary,
@@ -1800,11 +1874,7 @@ export function executeCleanRoomAlgorithm(params: {
     rowsExposed: 0,
     piiFields: 0,
     minCohortSize,
-    differentialPrivacy: {
-      enabled: differentialPrivacyEnabled,
-      epsilonSpent: differentialPrivacyEnabled ? epsilon : 0,
-      mechanism: differentialPrivacyEnabled ? "laplace-l1-calibrated" : "none",
-    },
+    differentialPrivacy: dpBlock,
     partners,
     summary,
     segments,
@@ -1881,6 +1951,7 @@ export function sanitizeCleanRoomForCaller(
     retentionHours: room.retentionHours,
     zeroRowExport: true,
     active: room.active,
+    ...(room.hashingSalt ? { hashingSalt: room.hashingSalt } : {}),
     ownerLabel: isOwner ? room.ownerLabel : pseudonymizeId(room.ownerId),
     myRole,
     participantCount: room.participants.length,
@@ -2066,6 +2137,7 @@ export function createCleanRoom(
     retentionHours,
     zeroRowExport: true,
     active: true,
+    hashingSalt: `ftdp_salt_${crypto.randomBytes(16).toString("hex")}`,
     ownerId: caller.primaryId,
     ownerLabel: caller.primaryLabel,
     participants: [
@@ -2246,6 +2318,23 @@ export function addCleanRoomDataset(
         : {}),
       ...(typeof rowObj.returning === "boolean" ? { returning: rowObj.returning } : {}),
     });
+  }
+
+  // Reject near-duplicate delta-probe re-uploads from the same partner (0.90 < Jaccard < 1.0)
+  const deltaSizeCap = Math.max(5, Math.floor(room.minCohortSize / 2));
+  for (const existingDs of room.datasets) {
+    if (existingDs.kind !== "hashed_cohort" || !Array.isArray(existingDs.hashedRows)) continue;
+    if (!caller.ids.has(normalizeId(existingDs.partnerId))) continue;
+    const existingKeys = new Set(existingDs.hashedRows.map((r) => r.keyHash));
+    const jaccard = computeKeySetJaccard(distinctKeys, existingKeys);
+    const sizeDiff = Math.abs(distinctKeys.size - existingKeys.size);
+    if (jaccard > 0.9 && jaccard < 1.0 && sizeDiff <= deltaSizeCap) {
+      return {
+        ok: false,
+        status: 409,
+        error: `delta_probe_rejected: uploaded cohort overlaps ${(jaccard * 100).toFixed(1)}% with an existing dataset from the same partner (Δ=${sizeDiff} keys). Near-duplicate perturbation probes are blocked.`,
+      };
+    }
   }
 
   const dataset: CleanRoomDataset = {
@@ -2562,7 +2651,19 @@ export function runCleanRoomJob(
     }
   }
 
-  // Enforce no DP -> non-DP downgrade on previously DP-queried datasets
+  // Per-individual salted key privacy odometer (closes 1-row perturbation & cross-room re-upload attacks)
+  const noiseSecret = getOrInitEpochNoiseSecret(store);
+  if (!ag.keyPrivacyOdometer) ag.keyPrivacyOdometer = {};
+  const keyOdometer = ag.keyPrivacyOdometer;
+  const saltedKeySet = new Set<string>();
+  for (const m of materialized) {
+    for (const row of m.rows) {
+      if (row.keyHash) saltedKeySet.add(saltedPrivacyKeyHash(noiseSecret, row.keyHash));
+    }
+  }
+  const jobRho = room.differentialPrivacyEnabled ? epsilonDeltaToRho(room.epsilonPerQuery, DEFAULT_DP_DELTA) : 0;
+
+  // Enforce no DP -> non-DP downgrade on previously DP-queried datasets OR individual keys
   if (!room.differentialPrivacyEnabled) {
     for (const key of datasetLedgerKeys) {
       const existing = readLedgerEntry(key);
@@ -2574,9 +2675,19 @@ export function runCleanRoomJob(
         };
       }
     }
+    for (const sKey of saltedKeySet) {
+      const existingKeyEntry = Object.hasOwn(keyOdometer, sKey) ? keyOdometer[sKey] : undefined;
+      if (existingKeyEntry?.dpRequired) {
+        return {
+          ok: false,
+          status: 403,
+          error: "dp_downgrade_forbidden: one or more individual records were previously queried under differential privacy and cannot be queried with differentialPrivacyEnabled=false.",
+        };
+      }
+    }
   }
 
-  // Enforce room epsilon budget AND monotonic cumulative per-dataset/deployment epsilon ceilings
+  // Enforce room epsilon budget AND monotonic cumulative per-dataset/deployment & per-key ceilings
   const effectiveMaxByKey = new Map<string, number>();
   if (room.differentialPrivacyEnabled) {
     if (room.epsilonUsed + room.epsilonPerQuery > room.maxEpsilonBudget + 1e-9) {
@@ -2601,6 +2712,20 @@ export function runCleanRoomJob(
         };
       }
     }
+    for (const sKey of saltedKeySet) {
+      const existingKeyEntry = Object.hasOwn(keyOdometer, sKey) ? keyOdometer[sKey] : undefined;
+      const effectiveKeyMaxEps = existingKeyEntry
+        ? Math.min(existingKeyEntry.maxEpsilon, room.maxEpsilonBudget)
+        : room.maxEpsilonBudget;
+      const keySpentSoFar = existingKeyEntry ? existingKeyEntry.epsilonSpent : 0;
+      if (keySpentSoFar + room.epsilonPerQuery > effectiveKeyMaxEps + 1e-9) {
+        return {
+          ok: false,
+          status: 429,
+          error: `individual_privacy_budget_exhausted: one or more individual records reached their cumulative privacy budget (ε ≤ ${effectiveKeyMaxEps.toFixed(2)}).`,
+        };
+      }
+    }
   }
 
   const result = executeCleanRoomAlgorithm({
@@ -2613,6 +2738,7 @@ export function runCleanRoomJob(
     priceUsdc: room.pricePerQueryUsdc,
     nowSec,
     signingSecret,
+    noiseSecret,
   });
 
   if (room.differentialPrivacyEnabled) {
@@ -2630,6 +2756,19 @@ export function runCleanRoomJob(
     pruneAgenticMap(usage, MAX_DATASET_EPSILON_ENTRIES, (entry) =>
       typeof entry === "number" ? 0 : entry.updatedAt || 0
     );
+    for (const sKey of saltedKeySet) {
+      const existingKeyEntry = Object.hasOwn(keyOdometer, sKey) ? keyOdometer[sKey] : undefined;
+      keyOdometer[sKey] = {
+        rhoSpent: (existingKeyEntry?.rhoSpent || 0) + jobRho,
+        epsilonSpent: Number(((existingKeyEntry?.epsilonSpent || 0) + room.epsilonPerQuery).toFixed(4)),
+        maxEpsilon: existingKeyEntry
+          ? Math.min(existingKeyEntry.maxEpsilon, room.maxEpsilonBudget)
+          : room.maxEpsilonBudget,
+        dpRequired: true,
+        updatedAt: nowSec,
+      };
+    }
+    pruneAgenticMap(keyOdometer, MAX_KEY_PRIVACY_ODOMETER_ENTRIES, (entry) => entry.updatedAt || 0);
   }
 
   const seq = room.nextJobSeq || room.auditLog.length + 1;
@@ -2643,6 +2782,9 @@ export function runCleanRoomJob(
     minCohortSize: room.minCohortSize,
     differentialPrivacyEnabled: room.differentialPrivacyEnabled,
     epsilonSpent: room.differentialPrivacyEnabled ? room.epsilonPerQuery : 0,
+    dpMechanism: result.differentialPrivacy.mechanism,
+    delta: result.differentialPrivacy.delta,
+    rhoSpent: result.differentialPrivacy.rhoSpent,
     matchedOverlap: result.summary.matchedOverlap,
     suppressedSegments: result.summary.suppressedSegmentsCount,
     rowsExposed: 0,

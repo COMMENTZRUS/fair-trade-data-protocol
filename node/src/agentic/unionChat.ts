@@ -389,7 +389,8 @@ export function buildUnionContextPack(
   store: FtdpStore,
   unionId: string,
   apiBaseUrl: string,
-  nowSec = Math.floor(Date.now() / 1000)
+  nowSec = Math.floor(Date.now() / 1000),
+  opts?: { antiReconstructionStrict?: boolean }
 ): UnionContextPack | null {
   const ag = ensureAgenticState(store);
   const profile = ag.unionCatalog[unionId];
@@ -398,7 +399,10 @@ export function buildUnionContextPack(
   const cleanApi = apiBaseUrl.replace(/\/+$/, "");
   const webBase = (process.env.FTDP_WEB_URL || "https://fairtradedata.org").replace(/\/+$/, "");
   const progs = getMainnetProgramsMetadata();
-  const cohort = buildZeroPiiCohortPayload(store, unionId);
+  const cohort = buildZeroPiiCohortPayload(store, unionId, undefined, {
+    nowSec,
+    antiReconstructionStrict: opts?.antiReconstructionStrict,
+  });
   const consentRoot = computeUnionConsentRoot(store, unionId);
   const schemaHash = computeSchemaHash(profile.schema);
   const steward = ag.stewards[unionId];
@@ -719,6 +723,7 @@ export async function handleUnionChat(params: {
   nowSec: number;
   env?: NodeJS.ProcessEnv;
   outboundFetchOpts?: Pick<SafeFetchOptions, "lookupAll" | "fetchImpl" | "timeoutMs">;
+  antiReconstructionStrict?: boolean;
 }): Promise<{ ok: true; data: UnionChatResult } | { ok: false; status: number; error: string }> {
   const { store, unionId, apiBaseUrl, nowSec, env = process.env, outboundFetchOpts } = params;
   const message = typeof params.message === "string" ? params.message.trim() : "";
@@ -729,7 +734,9 @@ export async function handleUnionChat(params: {
     return { ok: false, status: 400, error: `message exceeds maximum length of ${MAX_MESSAGE_CHARS} characters` };
   }
 
-  const pack = buildUnionContextPack(store, unionId, apiBaseUrl, nowSec);
+  const pack = buildUnionContextPack(store, unionId, apiBaseUrl, nowSec, {
+    antiReconstructionStrict: params.antiReconstructionStrict,
+  });
   if (!pack) {
     return { ok: false, status: 404, error: `Unknown Data Union: ${unionId}` };
   }

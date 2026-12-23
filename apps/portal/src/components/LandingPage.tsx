@@ -663,7 +663,7 @@ export function LandingPage({
               </div>
             </div>
 
-            {/* Right: Real v3.5.1 Extension Screenshot Showcase */}
+            {/* Right: Real v3.6.0 Extension Screenshot Showcase */}
             <div
               style={{
                 maxWidth: 400,
@@ -911,7 +911,7 @@ export function LandingPage({
               <p style={{ fontSize: "0.91rem", color: "var(--v2-slate)", lineHeight: 1.56, marginBottom: 14 }}>
                 Match customer overlap, measure closed-loop ad attribution &amp; ROAS, or score AI/RAG readiness across
                 companies without ever sharing raw customer lists. Browser-side SHA-256 hashing, k-anonymity cohort
-                suppression, and Laplace differential privacy budgets enforced end-to-end.
+                suppression, Discrete Gaussian (zCDP), and per-key privacy odometers enforced end-to-end.
               </p>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 16, fontSize: "0.78rem", fontWeight: 600 }}>
                 <span className="v2-pill aqua">Live No-Login Simulator</span>

@@ -1,0 +1,352 @@
+import crypto from "node:crypto";
+
+/**
+ * Default failure probability δ for (ε, δ)-DP and zCDP conversions.
+ * Matches FTDP's cohort privacy budget standard (1e-6).
+ */
+export const DEFAULT_DP_DELTA = 1e-6;
+
+/**
+ * Strict canonical topic slug pattern (lowercase alphanumeric, hyphen, underscore; 1..64 chars).
+ * Rejects regex metacharacters, wildcards, substring probes, and whitespace.
+ */
+export const CANONICAL_TOPIC_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+export interface DeterministicByteStream {
+  nextBytes(count: number): Uint8Array;
+  nextUInt32(): number;
+  nextUniform01(): number;
+  nextBit(): 0 | 1;
+}
+
+/**
+ * Creates a deterministic, cryptographically strong HMAC-SHA256 counter-mode DRBG.
+ * Same (secret, context) always yields the exact same byte sequence, so repeating
+ * the same query inside an epoch returns identical Discrete Gaussian noise (defeating
+ * averaging attacks across repeated queries).
+ */
+export function createDeterministicByteStream(
+  secret: string,
+  context: string
+): DeterministicByteStream {
+  let counter = 0;
+  let buffer: Buffer = Buffer.alloc(0);
+  let offset = 0;
+  let bitBuffer = 0;
+  let bitsRemaining = 0;
+
+  function refill(): void {
+    const hmac = crypto.createHmac("sha256", secret);
+    hmac.update(context, "utf8");
+    hmac.update("\0", "utf8");
+    const ctr = Buffer.allocUnsafe(8);
+    ctr.writeBigUInt64BE(BigInt(counter++), 0);
+    hmac.update(ctr);
+    buffer = hmac.digest();
+    offset = 0;
+  }
+
+  function nextBytes(count: number): Uint8Array {
+    if (count <= 0) return new Uint8Array(0);
+    const out = new Uint8Array(count);
+    let written = 0;
+    while (written < count) {
+      if (offset >= buffer.length) refill();
+      const take = Math.min(count - written, buffer.length - offset);
+      out.set(buffer.subarray(offset, offset + take), written);
+      offset += take;
+      written += take;
+    }
+    return out;
+  }
+
+  function nextUInt32(): number {
+    const b = nextBytes(4);
+    return (((b[0] << 24) >>> 0) + (b[1] << 16) + (b[2] << 8) + b[3]) >>> 0;
+  }
+
+  function nextUniform01(): number {
+    // 53-bit uniform float in [0, 1)
+    const b = nextBytes(7);
+    const hi = ((b[0] & 0x1f) * 0x100000000) + (b[1] * 0x1000000) + (b[2] * 0x10000) + (b[3] * 0x100) + b[4];
+    const lo = (b[5] << 8) | b[6];
+    const combined = hi * 0x10000 + lo;
+    // Use top 53 bits out of 53-bit range (5+8+8+8+8+16 = 53)
+    return combined / 9007199254740992; // 2^53
+  }
+
+  function nextBit(): 0 | 1 {
+    if (bitsRemaining === 0) {
+      bitBuffer = nextBytes(1)[0];
+      bitsRemaining = 8;
+    }
+    const bit = (bitBuffer & 1) as 0 | 1;
+    bitBuffer >>>= 1;
+    bitsRemaining -= 1;
+    return bit;
+  }
+
+  return { nextBytes, nextUInt32, nextUniform01, nextBit };
+}
+
+function createCryptoRandomStream(): DeterministicByteStream {
+  let bitBuffer = 0;
+  let bitsRemaining = 0;
+  const nextBytes = (count: number): Uint8Array => {
+    if (count <= 0) return new Uint8Array(0);
+    return crypto.randomBytes(count);
+  };
+  const nextUInt32 = (): number => crypto.randomBytes(4).readUInt32BE(0);
+  const nextUniform01 = (): number => {
+    const b = crypto.randomBytes(7);
+    const hi = ((b[0] & 0x1f) * 0x100000000) + (b[1] * 0x1000000) + (b[2] * 0x10000) + (b[3] * 0x100) + b[4];
+    const lo = (b[5] << 8) | b[6];
+    return (hi * 0x10000 + lo) / 9007199254740992;
+  };
+  const nextBit = (): 0 | 1 => {
+    if (bitsRemaining === 0) {
+      bitBuffer = crypto.randomBytes(1)[0];
+      bitsRemaining = 8;
+    }
+    const bit = (bitBuffer & 1) as 0 | 1;
+    bitBuffer >>>= 1;
+    bitsRemaining -= 1;
+    return bit;
+  };
+  return { nextBytes, nextUInt32, nextUniform01, nextBit };
+}
+
+function bitLength(n: bigint): number {
+  if (n <= 0n) return 0;
+  return n.toString(2).length;
+}
+
+/**
+ * Unbiased rejection-sampled uniform BigInt in [0, bound - 1].
+ */
+function sampleUniformBigInt(bound: bigint, stream: DeterministicByteStream): bigint {
+  if (bound <= 1n) return 0n;
+  const maxVal = bound - 1n;
+  const bits = bitLength(maxVal);
+  const byteCount = Math.ceil(bits / 8);
+  const topMask = (1 << (bits % 8 === 0 ? 8 : bits % 8)) - 1;
+  while (true) {
+    const bytes = stream.nextBytes(byteCount);
+    bytes[0] &= topMask;
+    let val = 0n;
+    for (let i = 0; i < byteCount; i++) {
+      val = (val << 8n) | BigInt(bytes[i]);
+    }
+    if (val < bound) return val;
+  }
+}
+
+/**
+ * Exact rational Bernoulli(num / den) for 0 <= num <= den, den > 0.
+ */
+function sampleBernoulliRational(
+  num: bigint,
+  den: bigint,
+  stream: DeterministicByteStream
+): boolean {
+  if (num <= 0n) return false;
+  if (num >= den) return true;
+  return sampleUniformBigInt(den, stream) < num;
+}
+
+/**
+ * Exact integer Algorithm 1 from Canonne–Kamath–Steinke (2020):
+ * Samples Bernoulli(exp(-num / den)) using zero floating-point calls.
+ */
+function sampleBernoulliExp(
+  num: bigint,
+  den: bigint,
+  stream: DeterministicByteStream
+): boolean {
+  if (num <= 0n) return true;
+  if (den <= 0n) return false;
+
+  const q = num / den;
+  const r = num % den;
+  // exp(-1000) < 10^-434; safely indistinguishable from 0.
+  if (q > 1000n) return false;
+
+  for (let i = 0n; i < q; i++) {
+    if (!sampleBernoulliExpUnit(den, den, stream)) return false;
+  }
+  return sampleBernoulliExpUnit(r, den, stream);
+}
+
+/**
+ * Helper for 0 <= num <= den: returns true iff odd K is first index where
+ * Bernoulli(num / (K * den)) returns false.
+ */
+function sampleBernoulliExpUnit(
+  num: bigint,
+  den: bigint,
+  stream: DeterministicByteStream
+): boolean {
+  if (num <= 0n) return true;
+  let k = 1n;
+  while (sampleBernoulliRational(num, k * den, stream)) {
+    k += 1n;
+  }
+  return (k & 1n) === 1n;
+}
+
+/**
+ * Exact integer Algorithm 2 from Canonne–Kamath–Steinke (2020):
+ * Samples Discrete Laplace DLap(t) with pmf proportional to exp(-|y| / t).
+ */
+function sampleDiscreteLaplaceInt(t: number, stream: DeterministicByteStream): number {
+  const tBig = BigInt(t);
+  while (true) {
+    const u = sampleUniformBigInt(tBig, stream);
+    if (!sampleBernoulliExp(u, tBig, stream)) continue;
+    let v = 0;
+    while (sampleBernoulliExp(1n, 1n, stream)) {
+      v += 1;
+    }
+    const x = Number(u) + t * v;
+    const neg = stream.nextBit() === 1;
+    if (neg && x === 0) continue;
+    return neg ? -x : x;
+  }
+}
+
+const SIGMA_SQ_SCALE = 1_000_000n;
+
+/**
+ * Exact integer Discrete Gaussian sampler (Canonne–Kamath–Steinke 2020, Algorithm 3).
+ * Samples an integer Z with pmf proportional to exp(-z^2 / (2 * sigmaSquared)).
+ * Uses exact BigInt Bernoulli(exp(-num/den)) + Discrete Laplace proposal so there are
+ * zero IEEE-754 Math.log precision artifacts (closing Mironov 2012 floating-point attacks).
+ */
+export function sampleDiscreteGaussian(
+  sigmaSquared: number,
+  stream?: DeterministicByteStream
+): number {
+  const rng = stream ?? createCryptoRandomStream();
+  const clamped = Number.isFinite(sigmaSquared)
+    ? Math.min(1e12, Math.max(0.01, sigmaSquared))
+    : 1.0;
+
+  const t = Math.max(1, Math.floor(Math.sqrt(clamped)));
+  const tBig = BigInt(t);
+  const sigmaSqNum =
+    clamped >= 1000
+      ? BigInt(Math.round(clamped))
+      : BigInt(Math.max(1, Math.round(clamped * 1_000_000)));
+  const sigmaSqDen = clamped >= 1000 ? 1n : SIGMA_SQ_SCALE;
+  const twoSigmaSqT2Sd = 2n * sigmaSqNum * tBig * tBig * sigmaSqDen;
+
+  const maxAttempts = 10_000;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const y = sampleDiscreteLaplaceInt(t, rng);
+    const absY = BigInt(Math.abs(y));
+    const diff = absY * tBig * sigmaSqDen - sigmaSqNum;
+    const num = diff * diff;
+    if (sampleBernoulliExp(num, twoSigmaSqT2Sd, rng)) {
+      return y;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Converts (epsilon, delta)-DP guarantee to a conservative zCDP parameter rho
+ * such that rho-zCDP implies (epsilon, delta)-DP:
+ *   eps(rho, delta) = rho + 2 * sqrt(rho * ln(1 / delta))
+ * Solving the quadratic in sqrt(rho):
+ *   sqrt(rho) = sqrt(ln(1/delta) + epsilon) - sqrt(ln(1/delta))
+ */
+export function epsilonDeltaToRho(
+  epsilon: number,
+  delta: number = DEFAULT_DP_DELTA
+): number {
+  const eps = Number.isFinite(epsilon) ? Math.max(1e-6, epsilon) : 1.0;
+  const d = Number.isFinite(delta) && delta > 0 && delta < 1 ? delta : DEFAULT_DP_DELTA;
+  const logInvD = Math.log(1 / d);
+  const sqrtRho = Math.sqrt(logInvD + eps) - Math.sqrt(logInvD);
+  return Math.max(1e-9, sqrtRho * sqrtRho);
+}
+
+/**
+ * Converts a rho-zCDP budget to (epsilon, delta)-DP using Bun & Steinke (2016) Proposition 1.3.
+ */
+export function rhoToEpsilon(
+  rho: number,
+  delta: number = DEFAULT_DP_DELTA
+): number {
+  const r = Number.isFinite(rho) ? Math.max(0, rho) : 0;
+  if (r === 0) return 0;
+  const d = Number.isFinite(delta) && delta > 0 && delta < 1 ? delta : DEFAULT_DP_DELTA;
+  return r + 2 * Math.sqrt(r * Math.log(1 / d));
+}
+
+/**
+ * Converts per-statistic zCDP budget rhoPerStat and L2 sensitivity to the Discrete Gaussian
+ * variance parameter sigma^2 = l2Sensitivity^2 / (2 * rhoPerStat).
+ */
+export function rhoToSigmaSquared(
+  rhoPerStat: number,
+  l2Sensitivity: number = 1
+): number {
+  const r = Number.isFinite(rhoPerStat) ? Math.max(1e-9, rhoPerStat) : 1e-6;
+  const sens = Number.isFinite(l2Sensitivity) ? Math.max(0, l2Sensitivity) : 1;
+  return (sens * sens) / (2 * r);
+}
+
+/**
+ * Normalizes a requested topic filter to an exact canonical slug, or returns null when invalid.
+ * Returns "" (empty string) when no topic filter was requested.
+ */
+export function normalizeExactTopicFilter(raw?: string | null): string | null {
+  if (raw === undefined || raw === null) return "";
+  const trimmed = String(raw).trim().toLowerCase();
+  if (!trimmed) return "";
+  return CANONICAL_TOPIC_SLUG_RE.test(trimmed) ? trimmed : null;
+}
+
+/**
+ * Computes a server-salted privacy odometer lookup hash for a partner-submitted keyHash,
+ * avoiding exposing raw key hashes inside global privacy accounting state.
+ */
+export function saltedPrivacyKeyHash(secret: string, keyHash: string): string {
+  return crypto
+    .createHmac("sha256", secret)
+    .update(String(keyHash || "").trim().toLowerCase(), "utf8")
+    .digest("hex")
+    .slice(0, 32);
+}
+
+/**
+ * Computes Jaccard similarity |A ∩ B| / |A ∪ B| between two string sets.
+ */
+export function computeKeySetJaccard(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 && b.size === 0) return 0;
+  let intersection = 0;
+  const smaller = a.size <= b.size ? a : b;
+  const larger = a.size <= b.size ? b : a;
+  for (const item of smaller) {
+    if (larger.has(item)) intersection += 1;
+  }
+  const union = a.size + b.size - intersection;
+  return union === 0 ? 0 : intersection / union;
+}
+
+/**
+ * Determines whether strict anti-reconstruction enforcement (hourly frozen epochs,
+ * k >= 10 suppression, deterministic Discrete Gaussian zCDP noise) is active.
+ * Auto-enabled in production / Railway deployments or when FTDP_ANTI_RECONSTRUCTION_MODE=strict.
+ */
+export function isAntiReconstructionStrict(override?: boolean): boolean {
+  if (typeof override === "boolean") return override;
+  const mode = (process.env.FTDP_ANTI_RECONSTRUCTION_MODE || "").trim().toLowerCase();
+  if (mode === "strict") return true;
+  if (mode === "standard" || mode === "off" || mode === "dev") return false;
+  return (
+    process.env.NODE_ENV === "production" ||
+    Boolean(process.env.RAILWAY_ENVIRONMENT)
+  );
+}

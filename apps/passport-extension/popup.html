@@ -176,6 +176,18 @@
             Local BLS12-381 Pairings: Ready · Pinned VK &amp; Solana Mainnet Cross-Check
           </div>
           <div id="zkAnchorLinks" style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; font-size: 11px"></div>
+          <div class="setting-row" style="margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.2)">
+            <div>
+              <div style="font-size: 12px; font-weight: 600; color: #f1f5f9">🛡️ Anti-Reconstruction Edge DP (k-RR + 6h Rotating ID)</div>
+              <div class="setting-desc" style="font-size: 11px">
+                Applies local randomized response, per-topic clamping, and rotates your anonymous node ID every 6 hours before syncing trends.
+              </div>
+            </div>
+            <label class="switch sm" title="Toggle Anti-Reconstruction Edge Differential Privacy">
+              <input type="checkbox" id="edgeDpToggle" checked />
+              <span class="slider"></span>
+            </label>
+          </div>
         </div>
 
         <!-- Data Unions Checkbox List -->

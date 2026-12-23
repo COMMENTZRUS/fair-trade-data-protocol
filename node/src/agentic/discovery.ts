@@ -210,7 +210,7 @@ ${MCP_TOOL_NAMES.map((t) => `- ${t}`).join("\n")}
 - Allowlist / Pause: POST ${cleanApi}/v1/private-unions/:id/allowlist
 - Authorized Query: POST ${cleanApi}/v1/private-unions/:id/query (returns zero-PII aggregates + FTDP_CONSENT_V1 receipt)
 
-## Enterprise Data Clean Rooms (PSI + k-Anonymity + Laplace DP)
+## Enterprise Data Clean Rooms (PSI + k-Anonymity + Discrete Gaussian zCDP)
 - Public Blueprints: GET ${cleanApi}/v1/clean-rooms/templates
 - Live Synthetic Simulator: POST ${cleanApi}/v1/clean-rooms/simulate
 - Create / List / Delete Rooms: POST/GET ${cleanApi}/v1/clean-rooms | DELETE ${cleanApi}/v1/clean-rooms/:id
@@ -589,7 +589,7 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       },
       "/v1/clean-rooms/simulate": {
         post: {
-          summary: "Run live synthetic Data Clean Room simulation with complementary k-anonymity & L1-calibrated Laplace DP",
+          summary: "Run live synthetic Data Clean Room simulation with complementary k-anonymity & Discrete Gaussian zCDP",
           responses: { "200": { description: "Simulated clean-room result (0 raw rows exposed, piiFields: 0)" } },
         },
       },

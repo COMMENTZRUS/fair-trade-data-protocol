@@ -6,6 +6,9 @@ import {
   checkAndConsumeTenantCeiling,
   ensureAgenticState,
   evaluateKyaReputation,
+  FrozenUnionEpochSnapshot,
+  getOrInitEpochNoiseSecret,
+  pruneAgenticMap,
   recordKyaEvent,
   resolveCanonicalUnionId,
   resolvePrimaryTreasuryRecipient,
@@ -18,8 +21,22 @@ import { computeSchemaHash, FtdpConsentReceipt, issueConsentReceipt, sha256Prefi
 import { emitSignedWebhookEvent } from "./webhooks";
 import { SafeFetchOptions } from "./ssrfGuard";
 import { isConsentRevoked } from "./forceRevoke";
+import {
+  createDeterministicByteStream,
+  DEFAULT_DP_DELTA,
+  epsilonDeltaToRho,
+  isAntiReconstructionStrict,
+  normalizeExactTopicFilter,
+  rhoToSigmaSquared,
+  sampleDiscreteGaussian,
+} from "./privacyMath";
 
 export const X402_NONCE_TTL_MS = 15 * 60 * 1000;
+const X402_EPOCH_DURATION_SEC = 3600;
+const X402_K_THRESHOLD = 10;
+const MAX_USER_EVENTS_PER_UNION_EPOCH = 3;
+const X402_EPOCH_EPSILON = 1.0;
+const MAX_CACHED_EPOCH_SNAPSHOTS = 500;
 
 export interface X402PaymentRequirements {
   scheme: "exact-solana-spl";
@@ -233,106 +250,310 @@ export function computeUnionConsentRoot(store: FtdpStore, unionId: string): stri
   return sha256Prefixed(`ftdp-union-consent:${unionId}:${parts.join("|")}`);
 }
 
+function applyKAnonAndNoiseToMap(params: {
+  counts: Map<string, number>;
+  actors: Map<string, Set<string>>;
+  kThreshold: number;
+  sigmaSq: number;
+  stream: ReturnType<typeof createDeterministicByteStream>;
+  includeOtherBucket?: boolean;
+}): { out: Record<string, number>; suppressedBuckets: number } {
+  const { counts, actors, kThreshold, sigmaSq, stream, includeOtherBucket = true } = params;
+  const surviving: Array<[string, number]> = [];
+  let suppressedBuckets = 0;
+  let suppressedCount = 0;
+  const suppressedActors = new Set<string>();
+
+  const entries = Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  for (const [key, val] of entries) {
+    const distinct = actors.get(key)?.size ?? 0;
+    if (distinct < kThreshold) {
+      suppressedBuckets += 1;
+      suppressedCount += val;
+      for (const act of actors.get(key) || []) suppressedActors.add(act);
+    } else {
+      surviving.push([key, val]);
+    }
+  }
+
+  // Complementary suppression: if exactly 1 bucket was suppressed and >=1 survived,
+  // also suppress the smallest surviving bucket so it cannot be recovered by subtraction.
+  if (suppressedBuckets === 1 && surviving.length >= 1) {
+    surviving.sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
+    const [secKey, secVal] = surviving.shift()!;
+    suppressedBuckets += 1;
+    suppressedCount += secVal;
+    for (const act of actors.get(secKey) || []) suppressedActors.add(act);
+  }
+
+  const out: Record<string, number> = {};
+  surviving.sort((a, b) => a[0].localeCompare(b[0]));
+  for (const [key, val] of surviving) {
+    const noisy = Math.max(0, val + sampleDiscreteGaussian(sigmaSq, stream));
+    if (noisy > 0) out[key] = noisy;
+  }
+
+  if (includeOtherBucket && suppressedCount > 0 && suppressedActors.size >= kThreshold) {
+    const noisyOther = Math.max(0, suppressedCount + sampleDiscreteGaussian(sigmaSq, stream));
+    if (noisyOther > 0) out.other_suppressed = noisyOther;
+  }
+
+  return { out, suppressedBuckets };
+}
+
 /**
  * Builds a strictly aggregated, zero-PII cohort payload for a Data Union.
  * Never returns raw uidHashes, emails, IPs, or individual rows.
+ * In strict anti-reconstruction mode (auto-on in production), enforces:
+ *   - exact canonical topic matching
+ *   - user contribution clamping (<= 3 events/uidHash/epoch)
+ *   - hourly frozen epoch snapshot caching
+ *   - k >= 10 suppression with complementary suppression
+ *   - deterministic HMAC-seeded Discrete Gaussian (zCDP) noise
  */
 export function buildZeroPiiCohortPayload(
   store: FtdpStore,
   unionId: string,
-  topicFilter?: string
-): {
-  unionId: string;
-  piiFields: 0;
-  contributorCount: number;
-  totalConsentedSignals: number;
-  freshnessTimestamp: number;
-  topCategories: Array<{ category: string; count: number; pct: number }>;
-  engagementBuckets: Record<string, number>;
-  trafficChannels: Record<string, number>;
-  deviceClasses: Record<string, number>;
-  regionCohorts: Record<string, number>;
-  avgActiveReadSeconds: number;
-} {
+  topicFilter?: string,
+  opts?: { nowSec?: number; antiReconstructionStrict?: boolean }
+): FrozenUnionEpochSnapshot["payload"] {
   const ag = ensureAgenticState(store);
+  const nowSec = typeof opts?.nowSec === "number" && Number.isFinite(opts.nowSec)
+    ? Math.floor(opts.nowSec)
+    : Math.floor(Date.now() / 1000);
+  const epochId = Math.floor(nowSec / X402_EPOCH_DURATION_SEC);
+  const strict = isAntiReconstructionStrict(opts?.antiReconstructionStrict);
+  const filterNorm = normalizeExactTopicFilter(topicFilter);
+
+  const emptyGuarantees: FrozenUnionEpochSnapshot["payload"]["privacyGuarantees"] = {
+    antiReconstructionMode: strict ? "strict" : "standard",
+    mechanism: strict ? "discrete-gaussian-zcdp" : "none",
+    epochId,
+    epochDurationSec: X402_EPOCH_DURATION_SEC,
+    kThreshold: strict ? X402_K_THRESHOLD : 0,
+    maxUserEventsPerEpoch: MAX_USER_EVENTS_PER_UNION_EPOCH,
+    epsilon: strict ? X402_EPOCH_EPSILON : 0,
+    delta: DEFAULT_DP_DELTA,
+    rhoSpent: strict ? epsilonDeltaToRho(X402_EPOCH_EPSILON, DEFAULT_DP_DELTA) : 0,
+    suppressedBuckets: 0,
+  };
+
+  if (filterNorm === null) {
+    return {
+      unionId,
+      piiFields: 0,
+      contributorCount: getContributorCountForUnion(store, unionId),
+      totalConsentedSignals: 0,
+      freshnessTimestamp: strict ? epochId * X402_EPOCH_DURATION_SEC : 0,
+      topCategories: [],
+      engagementBuckets: {},
+      trafficChannels: {},
+      deviceClasses: {},
+      regionCohorts: {},
+      avgActiveReadSeconds: 0,
+      privacyGuarantees: emptyGuarantees,
+    };
+  }
+
+  const snapshotKey = `${unionId}:${epochId}:${filterNorm || "*"}`;
+  if (strict && ag.unionEpochSnapshots && Object.hasOwn(ag.unionEpochSnapshots, snapshotKey)) {
+    const cached = ag.unionEpochSnapshots[snapshotKey];
+    return JSON.parse(JSON.stringify(cached.payload)) as FrozenUnionEpochSnapshot["payload"];
+  }
+
   const catCounts = new Map<string, number>();
-  const engagementBuckets: Record<string, number> = {};
-  const trafficChannels: Record<string, number> = {};
-  const deviceClasses: Record<string, number> = {};
-  const regionCohorts: Record<string, number> = {};
+  const engCounts = new Map<string, number>();
+  const chCounts = new Map<string, number>();
+  const devCounts = new Map<string, number>();
+  const regCounts = new Map<string, number>();
+
+  const catActors = new Map<string, Set<string>>();
+  const engActors = new Map<string, Set<string>>();
+  const chActors = new Map<string, Set<string>>();
+  const devActors = new Map<string, Set<string>>();
+  const regActors = new Map<string, Set<string>>();
+
+  const addActor = (m: Map<string, Set<string>>, key: string, actor: string) => {
+    let s = m.get(key);
+    if (!s) {
+      s = new Set<string>();
+      m.set(key, s);
+    }
+    s.add(actor);
+  };
+
+  const userEventCounts = new Map<string, number>();
   let totalSignals = 0;
   let freshness = 0;
   let readSecSum = 0;
   let readSecCount = 0;
 
-  const filterNorm = topicFilter ? topicFilter.trim().toLowerCase() : "";
-
-  // 1. Include consented anonRecords from enrolled deployments
+  // 1. Include consented anonRecords from enrolled deployments (clamped per uidHash)
   const union = store.state.unions[unionId];
   const depIds = union ? union.deploymentIds : Object.keys(store.state.deployments);
   for (const depId of depIds) {
     for (const rec of store.state.anonRecords[depId] || []) {
-      if (isConsentRevoked(store, { unionId, uidHash: rec.meta.uidHash })) continue;
+      const uidHash = rec.meta.uidHash || "";
+      if (isConsentRevoked(store, { unionId, uidHash })) continue;
       const cat = typeof rec.anon.topic === "string" && rec.anon.topic.trim() ? rec.anon.topic.trim().toLowerCase() : "general";
-      if (filterNorm && !cat.includes(filterNorm)) continue;
+      if (filterNorm && cat !== filterNorm) continue;
+      const actorKey = uidHash ? `u:${uidHash}` : `d:${depId}:${rec.meta.timestamp}`;
+      const prior = userEventCounts.get(actorKey) || 0;
+      if (prior >= MAX_USER_EVENTS_PER_UNION_EPOCH) continue;
+      userEventCounts.set(actorKey, prior + 1);
+
       totalSignals += 1;
       if (rec.meta.timestamp > freshness) freshness = rec.meta.timestamp;
       catCounts.set(cat, (catCounts.get(cat) || 0) + 1);
+      addActor(catActors, cat, actorKey);
       const ev = typeof rec.anon.event === "string" && rec.anon.event.trim() ? rec.anon.event.trim().toLowerCase() : "page_view";
-      engagementBuckets[ev] = (engagementBuckets[ev] || 0) + 1;
+      engCounts.set(ev, (engCounts.get(ev) || 0) + 1);
+      addActor(engActors, ev, actorKey);
       if (typeof rec.anon.trafficChannel === "string" && rec.anon.trafficChannel.trim()) {
         const ch = rec.anon.trafficChannel.trim().toLowerCase();
-        trafficChannels[ch] = (trafficChannels[ch] || 0) + 1;
+        chCounts.set(ch, (chCounts.get(ch) || 0) + 1);
+        addActor(chActors, ch, actorKey);
       }
       if (typeof rec.anon.deviceClass === "string" && rec.anon.deviceClass.trim() && rec.anon.deviceClass !== "unknown") {
         const dev = rec.anon.deviceClass.trim().toLowerCase();
-        deviceClasses[dev] = (deviceClasses[dev] || 0) + 1;
+        devCounts.set(dev, (devCounts.get(dev) || 0) + 1);
+        addActor(devActors, dev, actorKey);
       }
       if (typeof rec.anon.region === "string" && rec.anon.region.trim()) {
         const reg = rec.anon.region.trim().toUpperCase();
-        regionCohorts[reg] = (regionCohorts[reg] || 0) + 1;
+        regCounts.set(reg, (regCounts.get(reg) || 0) + 1);
+        addActor(regActors, reg, actorKey);
       }
       if (typeof rec.anon.activeReadSeconds === "number" && Number.isFinite(rec.anon.activeReadSeconds)) {
-        readSecSum += rec.anon.activeReadSeconds;
+        const clampedSec = Math.max(0, Math.min(300, rec.anon.activeReadSeconds));
+        readSecSum += clampedSec;
         readSecCount += 1;
       }
     }
   }
 
-  // 2. Include zero-PII aggregate signals from the 1-snippet Panorama bridge
+  // 2. Include zero-PII aggregate signals from the 1-snippet Panorama bridge / Edge LDP nodes
   for (const sig of ag.signals[unionId] || []) {
-    if (filterNorm && !sig.category.includes(filterNorm)) continue;
-    totalSignals += sig.weight || 1;
+    const cat = String(sig.category || "").trim().toLowerCase();
+    if (filterNorm && cat !== filterNorm) continue;
+    const weight = sig.weight || 1;
+    const actorKey = sig.publisherId ? `p:${sig.publisherId}` : `s:${sig.signalId}`;
+    totalSignals += weight;
     if (sig.receivedAt > freshness) freshness = sig.receivedAt;
-    catCounts.set(sig.category, (catCounts.get(sig.category) || 0) + (sig.weight || 1));
-    engagementBuckets[sig.engagementBucket] = (engagementBuckets[sig.engagementBucket] || 0) + (sig.weight || 1);
-    if (sig.trafficChannel) trafficChannels[sig.trafficChannel] = (trafficChannels[sig.trafficChannel] || 0) + 1;
-    if (sig.deviceClass) deviceClasses[sig.deviceClass] = (deviceClasses[sig.deviceClass] || 0) + 1;
-    if (sig.region) regionCohorts[sig.region] = (regionCohorts[sig.region] || 0) + 1;
+    catCounts.set(cat, (catCounts.get(cat) || 0) + weight);
+    addActor(catActors, cat, actorKey);
+    engCounts.set(sig.engagementBucket, (engCounts.get(sig.engagementBucket) || 0) + weight);
+    addActor(engActors, sig.engagementBucket, actorKey);
+    if (sig.trafficChannel) {
+      chCounts.set(sig.trafficChannel, (chCounts.get(sig.trafficChannel) || 0) + 1);
+      addActor(chActors, sig.trafficChannel, actorKey);
+    }
+    if (sig.deviceClass) {
+      devCounts.set(sig.deviceClass, (devCounts.get(sig.deviceClass) || 0) + 1);
+      addActor(devActors, sig.deviceClass, actorKey);
+    }
+    if (sig.region) {
+      regCounts.set(sig.region, (regCounts.get(sig.region) || 0) + 1);
+      addActor(regActors, sig.region, actorKey);
+    }
   }
 
-  const topCategories = Array.from(catCounts.entries())
-    .sort((a, b) => b[1] - a[1])
+  if (!strict) {
+    const topCategories = Array.from(catCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 12)
+      .map(([category, count]) => ({
+        category,
+        count,
+        pct: totalSignals > 0 ? Math.round((count / totalSignals) * 100) : 0,
+      }));
+    return {
+      unionId,
+      piiFields: 0,
+      contributorCount: getContributorCountForUnion(store, unionId),
+      totalConsentedSignals: totalSignals,
+      freshnessTimestamp: freshness,
+      topCategories,
+      engagementBuckets: Object.fromEntries(engCounts.entries()),
+      trafficChannels: Object.fromEntries(chCounts.entries()),
+      deviceClasses: Object.fromEntries(devCounts.entries()),
+      regionCohorts: Object.fromEntries(regCounts.entries()),
+      avgActiveReadSeconds: readSecCount > 0 ? Math.round(readSecSum / readSecCount) : 0,
+      privacyGuarantees: emptyGuarantees,
+    };
+  }
+
+  // Strict anti-reconstruction mode: deterministic HMAC-seeded Discrete Gaussian zCDP noise + k>=10
+  const secret = getOrInitEpochNoiseSecret(store);
+  const stream = createDeterministicByteStream(secret, `x402:${snapshotKey}`);
+  const totalRho = epsilonDeltaToRho(X402_EPOCH_EPSILON, DEFAULT_DP_DELTA);
+  const rhoPerStat = totalRho / 8;
+  const sigmaSq = rhoToSigmaSquared(rhoPerStat, MAX_USER_EVENTS_PER_UNION_EPOCH);
+  const readSumSigmaSq = rhoToSigmaSquared(rhoPerStat, MAX_USER_EVENTS_PER_UNION_EPOCH * 300);
+
+  const noisyCat = applyKAnonAndNoiseToMap({ counts: catCounts, actors: catActors, kThreshold: X402_K_THRESHOLD, sigmaSq, stream });
+  const noisyEng = applyKAnonAndNoiseToMap({ counts: engCounts, actors: engActors, kThreshold: X402_K_THRESHOLD, sigmaSq, stream });
+  const noisyCh = applyKAnonAndNoiseToMap({ counts: chCounts, actors: chActors, kThreshold: X402_K_THRESHOLD, sigmaSq, stream });
+  const noisyDev = applyKAnonAndNoiseToMap({ counts: devCounts, actors: devActors, kThreshold: X402_K_THRESHOLD, sigmaSq, stream });
+  const noisyReg = applyKAnonAndNoiseToMap({ counts: regCounts, actors: regActors, kThreshold: X402_K_THRESHOLD, sigmaSq, stream });
+
+  const suppressedBuckets =
+    noisyCat.suppressedBuckets +
+    noisyEng.suppressedBuckets +
+    noisyCh.suppressedBuckets +
+    noisyDev.suppressedBuckets +
+    noisyReg.suppressedBuckets;
+
+  const noisyCatEntries = Object.entries(noisyCat.out);
+  const noisyTotal = noisyCatEntries.reduce((acc, [, v]) => acc + v, 0);
+  const topCategories = noisyCatEntries
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, 12)
     .map(([category, count]) => ({
       category,
       count,
-      pct: totalSignals > 0 ? Math.round((count / totalSignals) * 100) : 0,
+      pct: noisyTotal > 0 ? Math.round((count / noisyTotal) * 100) : 0,
     }));
 
-  return {
+  const noisyReadCount = readSecCount >= X402_K_THRESHOLD
+    ? Math.max(0, readSecCount + sampleDiscreteGaussian(sigmaSq, stream))
+    : 0;
+  const noisyReadSum = noisyReadCount >= X402_K_THRESHOLD
+    ? Math.max(0, readSecSum + sampleDiscreteGaussian(readSumSigmaSq, stream))
+    : 0;
+
+  const payload: FrozenUnionEpochSnapshot["payload"] = {
     unionId,
     piiFields: 0,
     contributorCount: getContributorCountForUnion(store, unionId),
-    totalConsentedSignals: totalSignals,
-    freshnessTimestamp: freshness,
+    totalConsentedSignals: noisyTotal,
+    freshnessTimestamp: epochId * X402_EPOCH_DURATION_SEC,
     topCategories,
-    engagementBuckets,
-    trafficChannels,
-    deviceClasses,
-    regionCohorts,
-    avgActiveReadSeconds: readSecCount > 0 ? Math.round(readSecSum / readSecCount) : 0,
+    engagementBuckets: noisyEng.out,
+    trafficChannels: noisyCh.out,
+    deviceClasses: noisyDev.out,
+    regionCohorts: noisyReg.out,
+    avgActiveReadSeconds: noisyReadCount >= X402_K_THRESHOLD ? Math.min(300, Math.round(noisyReadSum / noisyReadCount)) : 0,
+    privacyGuarantees: {
+      ...emptyGuarantees,
+      rhoSpent: totalRho,
+      suppressedBuckets,
+    },
   };
+
+  if (!ag.unionEpochSnapshots) ag.unionEpochSnapshots = {};
+  ag.unionEpochSnapshots[snapshotKey] = {
+    key: snapshotKey,
+    unionId,
+    epochId,
+    topicFilter: filterNorm,
+    createdAt: nowSec,
+    payload: JSON.parse(JSON.stringify(payload)) as FrozenUnionEpochSnapshot["payload"],
+  };
+  pruneAgenticMap(ag.unionEpochSnapshots, MAX_CACHED_EPOCH_SNAPSHOTS, (s) => s.createdAt);
+  store.persist();
+
+  return payload;
 }
 
 export function listX402Catalog(store: FtdpStore) {
@@ -367,6 +588,7 @@ export async function handleX402UnionQuery(params: {
   piiCrypto?: PiiEnvelopeCrypto;
   paymentVerifier?: X402PaymentVerifier;
   webhookFetchOpts?: Pick<SafeFetchOptions, "lookupAll" | "fetchImpl" | "timeoutMs">;
+  antiReconstructionStrict?: boolean;
 }): Promise<{
   status: number;
   extraHeaders?: Record<string, string>;
@@ -378,6 +600,15 @@ export async function handleX402UnionQuery(params: {
   const profile = ag.unionCatalog[unionId];
   if (!profile) {
     return { status: 404, body: { error: "Data Union not found", unionId } };
+  }
+  if (topicFilter !== undefined && normalizeExactTopicFilter(topicFilter) === null) {
+    return {
+      status: 400,
+      body: {
+        error: "invalid_topic_filter",
+        message: "Topic filter must be a canonical lowercase slug matching ^[a-z0-9][a-z0-9_-]{0,63}$",
+      },
+    };
   }
 
   // Emergency 1-click Kill Switch check
@@ -585,7 +816,10 @@ export async function handleX402UnionQuery(params: {
   profile.stats.protocolFeeUsdc = Number((profile.stats.protocolFeeUsdc + protocolFeeUsdc).toFixed(6));
 
   // Build zero-PII cohort data & cryptographic FTDP_CONSENT_V1 receipt
-  const cohortData = buildZeroPiiCohortPayload(store, unionId, topicFilter);
+  const cohortData = buildZeroPiiCohortPayload(store, unionId, topicFilter, {
+    nowSec,
+    antiReconstructionStrict: params.antiReconstructionStrict,
+  });
   const receipt: FtdpConsentReceipt = issueConsentReceipt({
     unionId,
     contributorCount: cohortData.contributorCount,

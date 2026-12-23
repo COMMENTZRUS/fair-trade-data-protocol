@@ -108,6 +108,7 @@ export interface AgenticRouterContext {
   chatEnv?: NodeJS.ProcessEnv;
   paymentVerifier?: X402PaymentVerifier;
   outboundFetchOpts?: Pick<SafeFetchOptions, "lookupAll" | "fetchImpl" | "timeoutMs">;
+  antiReconstructionStrict?: boolean;
 }
 
 export interface AgenticRequestInput {
@@ -313,6 +314,7 @@ export async function tryHandleAgenticRoute(
       piiCrypto,
       paymentVerifier: ctx.paymentVerifier,
       webhookFetchOpts: ctx.outboundFetchOpts,
+      antiReconstructionStrict: ctx.antiReconstructionStrict,
     });
     return jsonReply(result.status, result.body, result.extraHeaders);
   }
@@ -331,6 +333,7 @@ export async function tryHandleAgenticRoute(
       signingSecret,
       paymentVerifier: ctx.paymentVerifier,
       webhookFetchOpts: ctx.outboundFetchOpts,
+      antiReconstructionStrict: ctx.antiReconstructionStrict,
     });
     return jsonReply(result.status, result.body);
   }
@@ -959,7 +962,9 @@ export async function tryHandleAgenticRoute(
   const contextPackMatch = pathname.match(/^\/v1\/unions\/([^/]+)\/context-pack$/);
   if (contextPackMatch && method === "GET") {
     const unionId = safeDecode(contextPackMatch[1]);
-    const pack = buildUnionContextPack(store, unionId, apiBaseUrl, nowSec);
+    const pack = buildUnionContextPack(store, unionId, apiBaseUrl, nowSec, {
+      antiReconstructionStrict: ctx.antiReconstructionStrict,
+    });
     if (!pack) {
       return jsonReply(404, { error: "Data Union not found", unionId });
     }
@@ -1005,6 +1010,7 @@ export async function tryHandleAgenticRoute(
       nowSec,
       env: ctx.chatEnv,
       outboundFetchOpts: ctx.outboundFetchOpts,
+      antiReconstructionStrict: ctx.antiReconstructionStrict,
     });
     if (!result.ok) {
       return jsonReply(result.status, { error: result.error });

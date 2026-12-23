@@ -6,6 +6,7 @@ import { meterUnionContributions, ProportionalShareEntry } from "../metering";
 import {
   ensureAgenticState,
   PassportContributorRecord,
+  pruneAgenticMap,
   resolveCanonicalUnionId,
 } from "./agenticStore";
 import { getFtdpGroth16Keypair } from "./groth16Prover";
@@ -160,6 +161,7 @@ export interface LightNodeNetworkHealthView {
   totalWitnessAttestations: number;
   groth16PairingVerifiedAttestations: number;
   solanaRpcVerifiedAttestations: number;
+  edgeDpProtectedBatches: number;
   totalVerifiedUnions: number;
   groth16VerifiedUnions: number;
   starkVerifiedUnions: number;
@@ -899,6 +901,7 @@ export function buildLightNodeNetworkHealth(store: FtdpStore, nowSec: number): L
     totalWitnessAttestations: net.totalAttestations || 0,
     groth16PairingVerifiedAttestations: net.groth16PairingVerifiedAttestations || 0,
     solanaRpcVerifiedAttestations: net.solanaRpcVerifiedAttestations || 0,
+    edgeDpProtectedBatches: net.edgeDpProtectedBatches || 0,
     totalVerifiedUnions: bundle.unionCount,
     groth16VerifiedUnions,
     starkVerifiedUnions,
@@ -1430,7 +1433,11 @@ const ALLOWED_BATCH_KEYS = new Set([
   "consentGranted",
   "piiFields",
   "extensionVersion",
+  "privacyMode",
+  "edgeEpsilon",
 ]);
+
+const VALID_BATCH_PRIVACY_MODES = new Set(["edge-ldp-krr", "standard"]);
 
 const ALLOWED_BATCH_ITEM_KEYS = new Set([
   "topic",
@@ -1475,6 +1482,26 @@ export function ingestPassportBatchSignals(params: {
       status: 400,
       payload: { error: "pii_forbidden", message: "consentGranted=true and piiFields=0 are mandatory" },
     };
+  }
+  const privacyModeRaw = typeof obj.privacyMode === "string" ? obj.privacyMode.trim() : "standard";
+  if (!VALID_BATCH_PRIVACY_MODES.has(privacyModeRaw)) {
+    return {
+      ok: false,
+      status: 400,
+      payload: { error: "invalid_privacy_mode", message: 'privacyMode must be "edge-ldp-krr" or "standard"' },
+    };
+  }
+  let edgeEpsilon: number | undefined;
+  if (obj.edgeEpsilon !== undefined) {
+    const parsedEps = Number(obj.edgeEpsilon);
+    if (!Number.isFinite(parsedEps) || parsedEps < 0.5 || parsedEps > 10) {
+      return {
+        ok: false,
+        status: 400,
+        payload: { error: "invalid_edge_epsilon", message: "edgeEpsilon must be between 0.5 and 10" },
+      };
+    }
+    edgeEpsilon = parsedEps;
   }
   const nodeId = typeof obj.nodeId === "string" ? obj.nodeId.trim().toLowerCase() : "";
   if (!NODE_ID_RE.test(nodeId)) {
@@ -1656,6 +1683,13 @@ export function ingestPassportBatchSignals(params: {
   existing.signalsContributed += totalWeightPerUnion;
   existing.lastSignalAt = nowSec;
   ag.passportContributors[nodeId] = existing;
+  pruneAgenticMap(ag.passportContributors, 5000, (c) => c.lastSignalAt || c.firstSeenAt);
+  if (privacyModeRaw === "edge-ldp-krr") {
+    if (!ag.lightNodeNetwork) {
+      ag.lightNodeNetwork = { totalAttestations: 0, witnessLastSeen: {} };
+    }
+    ag.lightNodeNetwork.edgeDpProtectedBatches = (ag.lightNodeNetwork.edgeDpProtectedBatches || 0) + 1;
+  }
   store.persist();
 
   return {
@@ -1668,6 +1702,8 @@ export function ingestPassportBatchSignals(params: {
       acceptedBuckets: validatedItems.length,
       totalSignalsRolledUp: totalWeightPerUnion,
       commitmentVerified,
+      privacyMode: privacyModeRaw,
+      ...(edgeEpsilon !== undefined ? { edgeEpsilon } : {}),
       piiFields: 0,
       consumerShareUnits: 0,
       b2bPoolAllocationPct: 100,

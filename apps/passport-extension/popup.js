@@ -64,6 +64,7 @@ const blockDomainInput = document.getElementById("blockDomainInput");
 const addBlockBtn = document.getElementById("addBlockBtn");
 const blockedChips = document.getElementById("blockedChips");
 const lightNodeToggle = document.getElementById("lightNodeToggle");
+const edgeDpToggle = document.getElementById("edgeDpToggle");
 const verifiedUnionsText = document.getElementById("verifiedUnionsText");
 const networkNodesText = document.getElementById("networkNodesText");
 const verifyNowBtn = document.getElementById("verifyNowBtn");
@@ -91,6 +92,8 @@ let appState = {
   settings: {
     enabled: true,
     lightNodeEnabled: true,
+    edgeDpEnabled: true,
+    ephemeralNodeRotation: true,
     livingHistorySyncKey: "",
     aiProvider: "ftdp-default",
     openRouterModel: DEFAULT_OPENROUTER_MODEL,
@@ -735,6 +738,9 @@ async function saveSelectedUnionIds(nextIds) {
 function renderSettings() {
   renderModelControls();
   lightNodeToggle.checked = Boolean(appState.settings.lightNodeEnabled);
+  if (edgeDpToggle) {
+    edgeDpToggle.checked = appState.settings.edgeDpEnabled !== false;
+  }
   if (document.activeElement !== syncKeyInput) {
     syncKeyInput.value = appState.settings.livingHistorySyncKey || "";
   }
@@ -1029,6 +1035,22 @@ lightNodeToggle.addEventListener("change", async () => {
   if (res?.ok) {
     appState.settings = res.settings;
     showToast(lightNodeToggle.checked ? "Community Light Node active" : "Community Light Node paused");
+  }
+});
+
+edgeDpToggle?.addEventListener("change", async () => {
+  const res = await api.runtime.sendMessage({
+    type: "SET_EDGE_DP",
+    edgeDpEnabled: edgeDpToggle.checked,
+    ephemeralNodeRotation: edgeDpToggle.checked,
+  });
+  if (res?.ok) {
+    appState.settings = res.settings;
+    showToast(
+      edgeDpToggle.checked
+        ? "Edge DP (k-RR + 6h rotating ID) enabled"
+        : "Edge DP paused — standard clamped trend rollup"
+    );
   }
 });
 

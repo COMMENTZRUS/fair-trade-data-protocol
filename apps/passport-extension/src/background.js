@@ -1,5 +1,6 @@
 import {
   buildZeroPiiPassportSignal,
+  CANONICAL_EDGE_TOPICS,
   DEFAULT_DATA_UNIONS,
   DEFAULT_NODE_URL,
   DEFAULT_SELECTED_UNION_IDS,
@@ -10,6 +11,13 @@ import {
   LEGACY_UNION_ID_ALIASES,
   sanitizeLocalVisitMeta,
 } from "./firewall.js";
+import {
+  applyEdgeRandomizedResponse,
+  clampEdgeBatchItems,
+  deriveEphemeralNodeId,
+  EDGE_DP_DEFAULT_EPSILON,
+  EPHEMERAL_EPOCH_HOURS,
+} from "./edgePrivacy.js";
 import { normalizeContentIntentEvent } from "./engagement.js";
 import {
   buildSafeArweaveUrl,
@@ -48,7 +56,10 @@ const SAFE_FETCH_OPTS = { credentials: "omit", redirect: "error" };
 const DEFAULT_SETTINGS = {
   enabled: true, // Auto-saves non-sensitive sessions locally on-device; sensitive domains always blocked
   lightNodeEnabled: true, // Pure B2B RISC Zero Light Node (zero wallet setup)
-  nodeId: "", // Anonymous random local node_<hex>
+  edgeDpEnabled: true, // Local k-RR differential privacy + per-topic clamping before rollup upload
+  edgeDpEpsilon: EDGE_DP_DEFAULT_EPSILON,
+  ephemeralNodeRotation: true, // Rotates outbound node_<hex> every 6 hours to prevent cross-batch linkage
+  nodeId: "", // Anonymous random local node_<hex> seed (never uploaded directly when rotation is on)
   livingHistorySyncKey: "", // Optional cross-device cloud backup key (ftdp_lh_...)
   aiProvider: "ftdp-default", // Always defaults to Living History's Google Gemini model
   openRouterModel: DEFAULT_OPENROUTER_MODEL,
@@ -443,31 +454,52 @@ async function flushEdgeIntentBatch() {
     if (items.length === 0) return { ok: true, skipped: true };
 
     const flushStartEpoch = revocationEpoch;
-    const nodeId = String(settings.nodeId || "").trim().toLowerCase();
+    const localNodeSeed = String(settings.nodeId || "").trim().toLowerCase();
+    const edgeDpOn = settings.edgeDpEnabled !== false;
+    const edgeEpsRaw = Number(settings.edgeDpEpsilon ?? EDGE_DP_DEFAULT_EPSILON);
+    const edgeEpsilon = Number.isFinite(edgeEpsRaw) ? Math.min(10, Math.max(0.5, edgeEpsRaw)) : EDGE_DP_DEFAULT_EPSILON;
+    const rotateNodeId = settings.ephemeralNodeRotation !== false;
+
+    const outgoingNodeId = rotateNodeId
+      ? await deriveEphemeralNodeId(localNodeSeed, Date.now(), EPHEMERAL_EPOCH_HOURS)
+      : localNodeSeed;
+    const outboundItems = edgeDpOn
+      ? applyEdgeRandomizedResponse(clampEdgeBatchItems(items), {
+          epsilon: edgeEpsilon,
+          topics: CANONICAL_EDGE_TOPICS,
+        })
+      : items;
+    if (outboundItems.length === 0) return { ok: true, skipped: true };
+
+    const privacyMode = edgeDpOn ? "edge-ldp-krr" : "standard";
     // Always route anonymous trend batching to the official default FTDP node (never redirect to untrusted custom node)
     const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
     const batchCommitment = await sha256HexWebCrypto(
-      JSON.stringify({ nodeId, unionIds, items })
+      JSON.stringify({ nodeId: outgoingNodeId, unionIds, items: outboundItems })
     );
 
     if (flushStartEpoch !== revocationEpoch) {
       return { ok: true, skipped: true };
     }
 
+    const bodyObj = {
+      nodeId: outgoingNodeId,
+      unionId: unionIds[0],
+      unionIds,
+      batchCommitment,
+      consentGranted: true,
+      piiFields: 0,
+      extensionVersion: EXTENSION_VERSION,
+      privacyMode,
+      ...(edgeDpOn ? { edgeEpsilon } : {}),
+      items: outboundItems,
+    };
+
     const res = await fetch(`${nodeBase}/v1/passport/batch-signals`, {
       method: "POST",
       ...SAFE_FETCH_OPTS,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        nodeId,
-        unionId: unionIds[0],
-        unionIds,
-        batchCommitment,
-        consentGranted: true,
-        piiFields: 0,
-        extensionVersion: EXTENSION_VERSION,
-        items,
-      }),
+      body: JSON.stringify(bodyObj),
     });
 
     if (res.ok && flushStartEpoch === revocationEpoch) {
@@ -1130,6 +1162,22 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (next.lightNodeEnabled) {
           void runLightNodeWitnessCycle(false);
         }
+        sendResponse({ ok: true, settings: next });
+        return;
+      }
+
+      if (msg?.type === "SET_EDGE_DP") {
+        const next = await withStorageLock(async () => {
+          const { settings } = await getStateUnlocked();
+          const enabled = Boolean(msg.edgeDpEnabled);
+          const updated = {
+            ...settings,
+            edgeDpEnabled: enabled,
+            ephemeralNodeRotation: msg.ephemeralNodeRotation !== undefined ? Boolean(msg.ephemeralNodeRotation) : enabled,
+          };
+          await api.storage.local.set({ settings: updated });
+          return updated;
+        });
         sendResponse({ ok: true, settings: next });
         return;
       }

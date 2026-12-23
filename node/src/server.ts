@@ -42,7 +42,20 @@ import {
   signJwt,
 } from "./auth";
 import { meterUnionContributions } from "./metering";
-import { resolveCanonicalUnionId } from "./agentic/agenticStore";
+import {
+  ensureAgenticState,
+  getOrInitEpochNoiseSecret,
+  pruneAgenticMap,
+  resolveCanonicalUnionId,
+} from "./agentic/agenticStore";
+import {
+  createDeterministicByteStream,
+  DEFAULT_DP_DELTA,
+  epsilonDeltaToRho,
+  isAntiReconstructionStrict,
+  rhoToSigmaSquared,
+  sampleDiscreteGaussian,
+} from "./agentic/privacyMath";
 import { pruneAllExpiredCleanRoomDatasets } from "./agentic/enterpriseRooms";
 import { PublisherSybilLimiter } from "./agentic/piiGuard";
 import { tryHandleAgenticRoute } from "./agentic/router";
@@ -96,6 +109,8 @@ export interface FtdpServerOptions {
   privyVerificationKey?: string;
   /** Optional server-side clock override (seconds) for deterministic testing */
   nowSec?: () => number;
+  /** Optional override for strict anti-reconstruction enforcement (auto-on in production) */
+  antiReconstructionStrict?: boolean;
 }
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB
@@ -697,6 +712,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
           chatEnv: options.chatEnv,
           paymentVerifier: options.x402PaymentVerifier,
           outboundFetchOpts: options.outboundFetchOpts,
+          antiReconstructionStrict: options.antiReconstructionStrict,
         },
         {
           method,
@@ -2411,6 +2427,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
         }
         const algorithm = body.algorithm || "engagement_summary";
         const requiredFlags = safeParseBigInt(body.requiredFlags, "requiredFlags", 0n);
+        const strictCompute =
+          isAntiReconstructionStrict(options.antiReconstructionStrict) ||
+          (!isOwnerOrOperator && Boolean(recoveredBuyer));
 
         const { tree, records } = await collectPermittedAnonRecords({
           deploymentId: body.deploymentId,
@@ -2419,36 +2438,204 @@ export function createFtdpServer(options: FtdpServerOptions) {
           requiredFlags,
         });
 
-        const topicCounts: Record<string, number> = Object.create(null);
-        let ratingSum = 0;
-        let ratingCount = 0;
+        let aggregateResult: Record<string, unknown>;
+        if (!strictCompute) {
+          const topicCounts: Record<string, number> = Object.create(null);
+          let ratingSum = 0;
+          let ratingCount = 0;
 
-        for (const rec of records) {
-          const topic = typeof rec.anon.topic === "string" ? rec.anon.topic : "unclassified";
-          topicCounts[topic] = (topicCounts[topic] || 0) + 1;
-          if (typeof rec.anon.score === "number") {
-            ratingSum += rec.anon.score;
-            ratingCount += 1;
+          for (const rec of records) {
+            const topic = typeof rec.anon.topic === "string" ? rec.anon.topic : "unclassified";
+            topicCounts[topic] = (topicCounts[topic] || 0) + 1;
+            if (typeof rec.anon.score === "number") {
+              ratingSum += rec.anon.score;
+              ratingCount += 1;
+            }
+          }
+
+          const eligibleCount = records.length;
+          aggregateResult =
+            algorithm === "topic_counts"
+              ? { algorithm, eligibleRecords: eligibleCount, topicCounts }
+              : algorithm === "avg_rating"
+              ? {
+                  algorithm,
+                  eligibleRecords: eligibleCount,
+                  ratingCount,
+                  averageRating: ratingCount > 0 ? Number((ratingSum / ratingCount).toFixed(3)) : null,
+                }
+              : {
+                  algorithm,
+                  eligibleRecords: eligibleCount,
+                  distinctTopics: Object.keys(topicCounts).length,
+                  topicCounts,
+                };
+        } else {
+          const COMPUTE_K_THRESHOLD = 10;
+          const COMPUTE_JOB_EPSILON = 0.5;
+          const COMPUTE_EPOCH_MAX_EPSILON = 3.0;
+          const nowEpochSec = currentNowSec();
+          const epochId = Math.floor(nowEpochSec / 3600);
+          const budgetKey = `${body.deploymentId}:${epochId}`;
+          const jobRho = epsilonDeltaToRho(COMPUTE_JOB_EPSILON, DEFAULT_DP_DELTA);
+          const maxRho = epsilonDeltaToRho(COMPUTE_EPOCH_MAX_EPSILON, DEFAULT_DP_DELTA);
+          const ag = ensureAgenticState(store);
+          if (!ag.computeEpochBudgets) ag.computeEpochBudgets = {};
+          const existingBudget = ag.computeEpochBudgets[budgetKey] || {
+            rhoSpent: 0,
+            maxRho,
+            updatedAt: nowEpochSec,
+          };
+          if (existingBudget.rhoSpent + jobRho > maxRho + 1e-12) {
+            return reply(429, {
+              error: "compute_privacy_budget_exhausted",
+              message: `Hourly differential privacy budget exhausted for deployment ${body.deploymentId} (epoch ${epochId})`,
+              epochId,
+              rhoSpent: existingBudget.rhoSpent,
+              maxRho,
+            });
+          }
+
+          // Clamp <= 1 record per (uidHash, topic)
+          const seenUserTopic = new Set<string>();
+          const distinctUsers = new Set<string>();
+          const topicCountsRaw = new Map<string, number>();
+          const topicActors = new Map<string, Set<string>>();
+          let ratingSum = 0;
+          let ratingCount = 0;
+
+          for (const rec of records) {
+            const topic = typeof rec.anon.topic === "string" && rec.anon.topic.trim()
+              ? rec.anon.topic.trim().toLowerCase()
+              : "unclassified";
+            const uid = rec.meta.uidHash || `anon:${rec.meta.timestamp}`;
+            const dedupKey = `${uid}:${topic}`;
+            if (seenUserTopic.has(dedupKey)) continue;
+            seenUserTopic.add(dedupKey);
+            distinctUsers.add(uid);
+
+            topicCountsRaw.set(topic, (topicCountsRaw.get(topic) || 0) + 1);
+            let actors = topicActors.get(topic);
+            if (!actors) {
+              actors = new Set<string>();
+              topicActors.set(topic, actors);
+            }
+            actors.add(uid);
+
+            if (typeof rec.anon.score === "number" && Number.isFinite(rec.anon.score)) {
+              ratingSum += Math.max(0, Math.min(5, rec.anon.score));
+              ratingCount += 1;
+            }
+          }
+
+          existingBudget.rhoSpent += jobRho;
+          existingBudget.maxRho = maxRho;
+          existingBudget.updatedAt = nowEpochSec;
+          ag.computeEpochBudgets[budgetKey] = existingBudget;
+          pruneAgenticMap(ag.computeEpochBudgets, 10_000, (b) => b.updatedAt);
+          store.persist();
+
+          const seed = `compute:${body.deploymentId}:${epochId}:${body.dataId || "*"}:${requiredFlags.toString()}:${algorithm}`;
+          const stream = createDeterministicByteStream(getOrInitEpochNoiseSecret(store), seed);
+          const rhoPerStat = jobRho / 4;
+          const countSigmaSq = rhoToSigmaSquared(rhoPerStat, 1);
+          const ratingSumSigmaSq = rhoToSigmaSquared(rhoPerStat, 5);
+
+          const privacyGuarantees = {
+            antiReconstructionMode: "strict",
+            mechanism: "discrete-gaussian-zcdp",
+            epochId,
+            kThreshold: COMPUTE_K_THRESHOLD,
+            epsilon: COMPUTE_JOB_EPSILON,
+            delta: DEFAULT_DP_DELTA,
+            rhoSpent: jobRho,
+            epochRhoTotal: existingBudget.rhoSpent,
+            epochMaxRho: maxRho,
+          };
+
+          if (distinctUsers.size < COMPUTE_K_THRESHOLD) {
+            aggregateResult =
+              algorithm === "avg_rating"
+                ? {
+                    algorithm,
+                    suppressed: true,
+                    eligibleRecords: 0,
+                    ratingCount: 0,
+                    averageRating: null,
+                    privacyGuarantees,
+                  }
+                : {
+                    algorithm,
+                    suppressed: true,
+                    eligibleRecords: 0,
+                    distinctTopics: 0,
+                    topicCounts: {},
+                    privacyGuarantees,
+                  };
+          } else {
+            const surviving: Array<[string, number]> = [];
+            let suppressedTopics = 0;
+            let suppressedCount = 0;
+            for (const [topic, cnt] of Array.from(topicCountsRaw.entries()).sort((a, b) => a[0].localeCompare(b[0]))) {
+              if ((topicActors.get(topic)?.size || 0) < COMPUTE_K_THRESHOLD) {
+                suppressedTopics += 1;
+                suppressedCount += cnt;
+              } else {
+                surviving.push([topic, cnt]);
+              }
+            }
+            if (suppressedTopics === 1 && surviving.length >= 1) {
+              surviving.sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
+              const [, secCnt] = surviving.shift()!;
+              suppressedTopics += 1;
+              suppressedCount += secCnt;
+            }
+            const topicCounts: Record<string, number> = {};
+            for (const [topic, cnt] of surviving) {
+              const noisy = Math.max(0, cnt + sampleDiscreteGaussian(countSigmaSq, stream));
+              if (noisy > 0) topicCounts[topic] = noisy;
+            }
+            if (suppressedCount >= COMPUTE_K_THRESHOLD) {
+              const noisyOther = Math.max(0, suppressedCount + sampleDiscreteGaussian(countSigmaSq, stream));
+              if (noisyOther > 0) topicCounts.other_suppressed = noisyOther;
+            }
+
+            const noisyEligible = Math.max(0, seenUserTopic.size + sampleDiscreteGaussian(countSigmaSq, stream));
+            const noisyRatingCount = ratingCount >= COMPUTE_K_THRESHOLD
+              ? Math.max(0, ratingCount + sampleDiscreteGaussian(countSigmaSq, stream))
+              : 0;
+            const noisyRatingSum = noisyRatingCount >= COMPUTE_K_THRESHOLD
+              ? ratingSum + sampleDiscreteGaussian(ratingSumSigmaSq, stream)
+              : 0;
+            const noisyAvg = noisyRatingCount >= COMPUTE_K_THRESHOLD
+              ? Number(Math.max(0, Math.min(5, noisyRatingSum / noisyRatingCount)).toFixed(3))
+              : null;
+
+            aggregateResult =
+              algorithm === "topic_counts"
+                ? {
+                    algorithm,
+                    eligibleRecords: noisyEligible,
+                    topicCounts,
+                    privacyGuarantees: { ...privacyGuarantees, suppressedTopics },
+                  }
+                : algorithm === "avg_rating"
+                ? {
+                    algorithm,
+                    eligibleRecords: noisyEligible,
+                    ratingCount: noisyRatingCount,
+                    averageRating: noisyAvg,
+                    privacyGuarantees,
+                  }
+                : {
+                    algorithm,
+                    eligibleRecords: noisyEligible,
+                    distinctTopics: Object.keys(topicCounts).length,
+                    topicCounts,
+                    privacyGuarantees: { ...privacyGuarantees, suppressedTopics },
+                  };
           }
         }
-
-        const eligibleCount = records.length;
-        const aggregateResult =
-          algorithm === "topic_counts"
-            ? { algorithm, eligibleRecords: eligibleCount, topicCounts }
-            : algorithm === "avg_rating"
-            ? {
-                algorithm,
-                eligibleRecords: eligibleCount,
-                ratingCount,
-                averageRating: ratingCount > 0 ? Number((ratingSum / ratingCount).toFixed(3)) : null,
-              }
-            : {
-                algorithm,
-                eligibleRecords: eligibleCount,
-                distinctTopics: Object.keys(topicCounts).length,
-                topicCounts,
-              };
 
         const canonicalResult = JSON.stringify(aggregateResult);
         const resultCidHash = ethers.keccak256(ethers.toUtf8Bytes(canonicalResult));

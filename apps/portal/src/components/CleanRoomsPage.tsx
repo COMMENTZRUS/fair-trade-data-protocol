@@ -107,6 +107,7 @@ interface CleanRoomView {
   approvedAlgorithms: CleanRoomAlgorithm[];
   pricePerQueryUsdc: number;
   active: boolean;
+  hashingSalt?: string;
   myRole: string;
   datasetCount: number;
   participantCount: number;
@@ -240,6 +241,7 @@ export function CleanRoomsPage({
   // Client-side SHA-256 hashing upload state
   const [dsName, setDsName] = useState("Partner CRM Cohort (Hashed Locally)");
   const [roomSalt, setRoomSalt] = useState("");
+  const lastSyncedSaltRoomRef = useRef("");
   const [rawLines, setRawLines] = useState(
     "alice@brand-demo.com,outdoor-runners,running-shoes,true,145\nbob@brand-demo.com,outdoor-runners,running-shoes,false,0\ncarol@brand-demo.com,ev-shoppers,electric-vehicles,true,220"
   );
@@ -327,6 +329,13 @@ export function CleanRoomsPage({
   }, [loadRooms]);
 
   const activeRoom = rooms.find((r) => r.id === activeRoomId) || rooms[0] || null;
+  useEffect(() => {
+    if (!activeRoom) return;
+    if (lastSyncedSaltRoomRef.current !== activeRoom.id) {
+      lastSyncedSaltRoomRef.current = activeRoom.id;
+      setRoomSalt(activeRoom.hashingSalt || "");
+    }
+  }, [activeRoom?.id, activeRoom?.hashingSalt]);
   const scopedJobResult = activeRoom && jobResult?.roomId === activeRoom.id ? jobResult.data : null;
   const canAttachDatasets = Boolean(
     activeRoom && activeRoom.active && (activeRoom.myRole === "admin" || activeRoom.myRole === "contributor")
@@ -830,7 +839,9 @@ export function CleanRoomsPage({
                   <div style={{ fontSize: "0.74rem", color: "#86efac", textTransform: "uppercase" }}>Raw PII / Rows Leaked</div>
                   <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "#6ee7b7" }}>0 / 0</div>
                   <div style={{ fontSize: "0.78rem", color: "#cbd5e1" }}>
-                    {simResult.differentialPrivacy.enabled ? `Laplace ε=${simResult.differentialPrivacy.epsilonSpent}` : "k-Anonymity Only"}
+                    {simResult.differentialPrivacy.enabled
+                      ? `Discrete Gaussian (zCDP) ε=${simResult.differentialPrivacy.epsilonSpent} + Per-Key Privacy Odometer`
+                      : "k-Anonymity Only"}
                   </div>
                 </div>
               </div>
@@ -1079,15 +1090,27 @@ export function CleanRoomsPage({
                     onChange={(e) => setDsName(e.target.value)}
                     style={{ width: "100%", marginBottom: 8 }}
                   />
-                  <input
-                    type="text"
-                    aria-label="Optional shared partner salt"
-                    className="ftd-input"
-                    placeholder="Optional shared partner salt (must match partners)"
-                    value={roomSalt}
-                    onChange={(e) => setRoomSalt(e.target.value)}
-                    style={{ width: "100%", marginBottom: 8 }}
-                  />
+                  <div style={{ display: "flex", gap: 6, marginBottom: 8, alignItems: "center" }}>
+                    <input
+                      type="text"
+                      aria-label="Shared 256-bit room hashing salt"
+                      className="ftd-input"
+                      placeholder="Auto-generated 256-bit room salt (must match partners)"
+                      value={roomSalt}
+                      onChange={(e) => setRoomSalt(e.target.value)}
+                      style={{ flex: 1, fontFamily: "var(--v2-mono)", fontSize: "0.76rem" }}
+                    />
+                    {activeRoom.hashingSalt && (
+                      <button
+                        type="button"
+                        className="v2-copy-btn"
+                        onClick={() => copyText("256-bit Room Salt", activeRoom.hashingSalt || "")}
+                        style={{ whiteSpace: "nowrap" }}
+                      >
+                        Copy 256-bit Room Salt
+                      </button>
+                    )}
+                  </div>
                   <input
                     type="file"
                     aria-label="Upload CSV cohort file to hash in browser"
