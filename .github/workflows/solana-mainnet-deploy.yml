@@ -20,6 +20,17 @@ on:
           - both
           - admin-union
           - spl-union
+      deploy_mode:
+        description: "upgrade (default, preserves live Mainnet Program IDs) or fresh-deploy (explicit new keypair opt-in)"
+        required: true
+        default: "upgrade"
+        type: choice
+        options:
+          - upgrade
+          - fresh-deploy
+
+permissions:
+  contents: read
 
 jobs:
   deploy-solana-mainnet:
@@ -84,17 +95,34 @@ jobs:
         working-directory: contracts-solana/admin-union
         run: |
           mkdir -p target/deploy
-          solana-keygen new --no-bip39-passphrase --force -o target/deploy/multi_splitter_solana-keypair.json
-          ADMIN_PID=$(solana address -k target/deploy/multi_splitter_solana-keypair.json)
-          sed -i "s/declare_id!(\"[^\"]*\")/declare_id!(\"$ADMIN_PID\")/" programs/multi-splitter-solana/src/lib.rs
+          CANONICAL_ADMIN_PID="5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK"
+          if [ "${{ inputs.deploy_mode }}" = "fresh-deploy" ]; then
+            solana-keygen new --no-bip39-passphrase --force -o target/deploy/multi_splitter_solana-keypair.json
+            ADMIN_PID=$(solana address -k target/deploy/multi_splitter_solana-keypair.json)
+            sed -i "s/declare_id!(\"[^\"]*\")/declare_id!(\"$ADMIN_PID\")/" programs/multi-splitter-solana/src/lib.rs
+          else
+            ADMIN_PID="$CANONICAL_ADMIN_PID"
+            grep -q "declare_id!(\"$CANONICAL_ADMIN_PID\")" programs/multi-splitter-solana/src/lib.rs || {
+              echo "Aborted: declare_id! does not match live Mainnet admin-union ID $CANONICAL_ADMIN_PID"
+              exit 1
+            }
+          fi
           cargo build-sbf --tools-version v1.58 --arch v3 \
             --manifest-path programs/multi-splitter-solana/Cargo.toml \
             --sbf-out-dir target/deploy
-          solana program deploy target/deploy/multi_splitter_solana.so \
-            --program-id target/deploy/multi_splitter_solana-keypair.json \
-            --url "$SOLANA_RPC_RESOLVED" \
-            --with-compute-unit-price 50000 \
-            --max-sign-attempts 100
+          if [ "${{ inputs.deploy_mode }}" = "fresh-deploy" ]; then
+            solana program deploy target/deploy/multi_splitter_solana.so \
+              --program-id target/deploy/multi_splitter_solana-keypair.json \
+              --url "$SOLANA_RPC_RESOLVED" \
+              --with-compute-unit-price 50000 \
+              --max-sign-attempts 100
+          else
+            solana program deploy target/deploy/multi_splitter_solana.so \
+              --program-id "$CANONICAL_ADMIN_PID" \
+              --url "$SOLANA_RPC_RESOLVED" \
+              --with-compute-unit-price 50000 \
+              --max-sign-attempts 100
+          fi
           TARGET_AUTH="${{ inputs.squads_multisig_authority }}"
           if [ "$TARGET_AUTH" != "$DEPLOYER_PUBKEY" ]; then
             solana program set-upgrade-authority "$ADMIN_PID" \
@@ -105,7 +133,7 @@ jobs:
             echo "Keeping deployer ($DEPLOYER_PUBKEY) as single-signer upgrade authority for now."
           fi
           echo "ADMIN_UNION_MAINNET_PROGRAM_ID=$ADMIN_PID"
-          echo "### FTDP Admin Union (Mainnet-Beta)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### FTDP Admin Union (Mainnet-Beta, ${{ inputs.deploy_mode }})" >> "$GITHUB_STEP_SUMMARY"
           echo "- Program ID: \`$ADMIN_PID\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Upgrade Authority: \`$TARGET_AUTH\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Solscan: https://solscan.io/account/$ADMIN_PID" >> "$GITHUB_STEP_SUMMARY"
@@ -115,17 +143,34 @@ jobs:
         working-directory: contracts-solana/spl-union
         run: |
           mkdir -p target/deploy
-          solana-keygen new --no-bip39-passphrase --force -o target/deploy/multi_splitter_solana-keypair.json
-          SPL_PID=$(solana address -k target/deploy/multi_splitter_solana-keypair.json)
-          sed -i "s/declare_id!(\"[^\"]*\")/declare_id!(\"$SPL_PID\")/" programs/multi-splitter-solana/src/lib.rs
+          CANONICAL_SPL_PID="7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw"
+          if [ "${{ inputs.deploy_mode }}" = "fresh-deploy" ]; then
+            solana-keygen new --no-bip39-passphrase --force -o target/deploy/multi_splitter_solana-keypair.json
+            SPL_PID=$(solana address -k target/deploy/multi_splitter_solana-keypair.json)
+            sed -i "s/declare_id!(\"[^\"]*\")/declare_id!(\"$SPL_PID\")/" programs/multi-splitter-solana/src/lib.rs
+          else
+            SPL_PID="$CANONICAL_SPL_PID"
+            grep -q "declare_id!(\"$CANONICAL_SPL_PID\")" programs/multi-splitter-solana/src/lib.rs || {
+              echo "Aborted: declare_id! does not match live Mainnet spl-union ID $CANONICAL_SPL_PID"
+              exit 1
+            }
+          fi
           cargo build-sbf --tools-version v1.58 --arch v3 \
             --manifest-path programs/multi-splitter-solana/Cargo.toml \
             --sbf-out-dir target/deploy
-          solana program deploy target/deploy/multi_splitter_solana.so \
-            --program-id target/deploy/multi_splitter_solana-keypair.json \
-            --url "$SOLANA_RPC_RESOLVED" \
-            --with-compute-unit-price 50000 \
-            --max-sign-attempts 100
+          if [ "${{ inputs.deploy_mode }}" = "fresh-deploy" ]; then
+            solana program deploy target/deploy/multi_splitter_solana.so \
+              --program-id target/deploy/multi_splitter_solana-keypair.json \
+              --url "$SOLANA_RPC_RESOLVED" \
+              --with-compute-unit-price 50000 \
+              --max-sign-attempts 100
+          else
+            solana program deploy target/deploy/multi_splitter_solana.so \
+              --program-id "$CANONICAL_SPL_PID" \
+              --url "$SOLANA_RPC_RESOLVED" \
+              --with-compute-unit-price 50000 \
+              --max-sign-attempts 100
+          fi
           TARGET_AUTH="${{ inputs.squads_multisig_authority }}"
           if [ "$TARGET_AUTH" != "$DEPLOYER_PUBKEY" ]; then
             solana program set-upgrade-authority "$SPL_PID" \
@@ -137,7 +182,7 @@ jobs:
           fi
           echo "SPL_UNION_MAINNET_PROGRAM_ID=$SPL_PID"
           echo "Remaining deployer balance: $(solana balance --url "$SOLANA_RPC_RESOLVED")"
-          echo "### FTDP SPL Transfer-Hook Union (Mainnet-Beta)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### FTDP SPL Transfer-Hook Union (Mainnet-Beta, ${{ inputs.deploy_mode }})" >> "$GITHUB_STEP_SUMMARY"
           echo "- Program ID: \`$SPL_PID\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Upgrade Authority: \`$TARGET_AUTH\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Solscan: https://solscan.io/account/$SPL_PID" >> "$GITHUB_STEP_SUMMARY"
