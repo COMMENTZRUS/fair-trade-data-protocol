@@ -128,11 +128,12 @@ jobs:
         run: |
           docker build -f node/Dockerfile -t ftdp-node:ci .
           docker run -d --name ftdp-ci -p 4000:4000 \
-            -e FTDP_STORE_PATH=/data/ci-store.json \
+            -e FTDP_SOLANA_CLUSTER=devnet \
+            -e FTDP_DATA_DIR=/data \
             ftdp-node:ci
           trap 'docker logs ftdp-ci || true; docker rm -f ftdp-ci || true' EXIT
           for i in $(seq 1 20); do
-            if curl -sf http://127.0.0.1:4000/health | grep -q '"ok"\|"status"'; then
+            if curl -sf http://127.0.0.1:4000/health | grep -Eq '"ok"|"status"'; then
               echo "Docker /health OK on attempt $i"
               exit 0
             fi
