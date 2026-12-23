@@ -77,6 +77,7 @@ export function Footer({
             <button type="button" className="v2-footer-link" onClick={onOpenLivingHistory}>Living History App (Light Node)</button>
             <button type="button" className="v2-footer-link" onClick={onOpenPrivateUnions}>Private Data Unions (Invite-Only)</button>
             <button type="button" className="v2-footer-link" onClick={onOpenCleanRooms}>Enterprise Data Clean Rooms</button>
+            <button type="button" className="v2-footer-link" onClick={onOpenAntiReconstruction}>Data Attacks</button>
             <a className="v2-footer-link" href={CHROME_STORE_URL} target="_blank" rel="noopener noreferrer">
               Chrome / Brave Web Store ↗
             </a>
@@ -130,9 +131,6 @@ export function Footer({
             </button>
             <button type="button" className="v2-footer-link" onClick={() => onOpenLegal("cookies")}>
               Cookie &amp; Data Notice
-            </button>
-            <button type="button" className="v2-footer-link" onClick={onOpenAntiReconstruction}>
-              Anti-Reconstruction Defense
             </button>
             <button type="button" className="v2-footer-link" onClick={() => onOpenLegal("security")}>
               Security &amp; Audit Disclosure

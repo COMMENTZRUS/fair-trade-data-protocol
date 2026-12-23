@@ -948,7 +948,7 @@ export function LandingPage({
                 className="v2-btn v2-btn-outline v2-btn-sm"
                 onClick={onOpenAntiReconstruction}
               >
-                🛡️ How FTDP prevents reconstruction &amp; re-identification attacks →
+                🛡️ Data Attacks: See how FTDP prevents reconstruction &amp; re-identification →
               </button>
             </div>
           )}

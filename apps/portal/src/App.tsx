@@ -207,7 +207,7 @@ export default function App() {
     setLearnMenuOpen(false);
     setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
-    pushHash("anti-reconstruction");
+    pushHash("data-attacks");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -225,6 +225,9 @@ export default function App() {
       } else if (h === "clean-rooms" || h === "data-clean-rooms" || h === "cleanroom") {
         setView("clean-rooms");
       } else if (
+        h === "data-attacks" ||
+        h === "dataattacks" ||
+        h === "attacks" ||
         h === "anti-reconstruction" ||
         h === "privacy-defense" ||
         h === "reconstruction" ||

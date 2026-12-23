@@ -338,7 +338,7 @@ export function AntiReconstructionPage({
         <div className="v2-container">
           <div style={{ maxWidth: 820, marginBottom: 28 }}>
             <span className="v2-eyebrow gold">
-              MATHEMATICAL PRIVACY DEFENSE · ANTI-RECONSTRUCTION SUITE v3.6.0
+              DATA ATTACKS &amp; PRIVACY DEFENSE · FTDP v3.6.0
             </span>
             <h1
               style={{
@@ -349,7 +349,7 @@ export function AntiReconstructionPage({
                 margin: "12px 0 16px",
               }}
             >
-              How FTDP Stops Reconstruction &amp; Re-Identification Attacks
+              Data Attacks — And How FTDP Stops Them
             </h1>
             <p style={{ fontSize: "1.06rem", lineHeight: 1.65, color: "rgba(235, 245, 250, 0.86)", marginBottom: 22 }}>
               Removing names, emails, and IP addresses is only half the job. Clever attackers can still

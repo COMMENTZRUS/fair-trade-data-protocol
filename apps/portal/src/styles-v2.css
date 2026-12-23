@@ -161,7 +161,7 @@ pre code {
   font-size: 0.87rem;
   font-weight: 600;
   color: var(--v2-slate);
-  padding: 7px 13px;
+  padding: 7px 10px;
   border-radius: 8px;
   cursor: pointer;
   transition: background 160ms ease, color 160ms ease;
