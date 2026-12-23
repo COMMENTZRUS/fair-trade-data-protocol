@@ -432,10 +432,11 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                 <span className="v2-pill aqua">Permissioned</span>
               </div>
 
-              <label style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 5 }}>
+              <label htmlFor="pdu-name" style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 5 }}>
                 Union Name
               </label>
               <input
+                id="pdu-name"
                 type="text"
                 className="ftd-input"
                 value={name}
@@ -445,10 +446,11 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                 style={{ width: "100%", marginBottom: 12 }}
               />
 
-              <label style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 5 }}>
+              <label htmlFor="pdu-desc" style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 5 }}>
                 Description &amp; Purpose
               </label>
               <textarea
+                id="pdu-desc"
                 className="ftd-input"
                 rows={2}
                 value={description}
@@ -458,10 +460,11 @@ PrivateDataUnionRegistry.registerPrivateUnion(
 
               <div className="v2-grid-2" style={{ gap: 12, marginBottom: 12 }}>
                 <div>
-                  <label style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 5 }}>
+                  <label htmlFor="pdu-compliance" style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 5 }}>
                     Compliance Profile
                   </label>
                   <select
+                    id="pdu-compliance"
                     className="ftd-input"
                     value={complianceProfile}
                     onChange={(e) => setComplianceProfile(e.target.value)}
@@ -473,10 +476,11 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                   </select>
                 </div>
                 <div>
-                  <label style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 5 }}>
+                  <label htmlFor="pdu-rail" style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 5 }}>
                     Settlement Rail (USDC)
                   </label>
                   <select
+                    id="pdu-rail"
                     className="ftd-input"
                     value={settlementRail}
                     onChange={(e) => setSettlementRail(e.target.value as "solana-usdc" | "ethereum-usdc" | "dual")}
@@ -491,10 +495,11 @@ PrivateDataUnionRegistry.registerPrivateUnion(
 
               <div className="v2-grid-2" style={{ gap: 12, marginBottom: 12 }}>
                 <div>
-                  <label style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 5 }}>
+                  <label htmlFor="pdu-price" style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 5 }}>
                     Price per Query (USDC)
                   </label>
                   <input
+                    id="pdu-price"
                     type="number"
                     min="0.01"
                     step="0.01"
@@ -505,10 +510,11 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                   />
                 </div>
                 <div>
-                  <label style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 5 }}>
+                  <label htmlFor="pdu-category" style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 5 }}>
                     Category Tag
                   </label>
                   <input
+                    id="pdu-category"
                     type="text"
                     className="ftd-input"
                     value={category}
@@ -518,10 +524,11 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                 </div>
               </div>
 
-              <label style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 4 }}>
+              <label htmlFor="pdu-split" style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 4 }}>
                 Contributor Split: {publisherSplitPct.toFixed(1)}% Members / {(100 - publisherSplitPct).toFixed(1)}% Protocol
               </label>
               <input
+                id="pdu-split"
                 type="range"
                 min="80"
                 max="99"
@@ -572,6 +579,7 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                 <input
                   type="text"
                   className="ftd-input"
+                  aria-label="Private Union ID"
                   value={joinUnionId}
                   onChange={(e) => setJoinUnionId(e.target.value)}
                   placeholder="Private Union ID (e.g. pdu_retail_...)"
@@ -580,6 +588,7 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                 <input
                   type="text"
                   className="ftd-input"
+                  aria-label="Invite code"
                   value={joinCode}
                   onChange={(e) => setJoinCode(e.target.value)}
                   placeholder="Invite code (ftdp_inv_...)"
@@ -662,7 +671,14 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
                         <div>
                           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
-                            <span className={`v2-pill ${activeUnion.paused ? "demo" : "live"}`}>
+                            <span
+                              className={`v2-pill ${activeUnion.paused ? "" : "live"}`}
+                              style={
+                                activeUnion.paused
+                                  ? { background: "rgba(217, 119, 6, 0.14)", color: "#92400e", border: "1px solid rgba(217, 119, 6, 0.35)" }
+                                  : undefined
+                              }
+                            >
                               {activeUnion.paused ? "Paused" : "Active"}
                             </span>
                             <span className="v2-pill aqua">{activeUnion.complianceProfile}</span>
@@ -746,14 +762,17 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                               <input
                                 type="text"
                                 className="ftd-input"
+                                aria-label="Approve member email or wallet"
                                 placeholder="Approve member email / wallet"
                                 value={newMemberInput}
                                 onChange={(e) => setNewMemberInput(e.target.value)}
+                                disabled={busy}
                                 style={{ flex: 1 }}
                               />
                               <button
                                 type="button"
                                 className="v2-btn v2-btn-outline v2-btn-sm"
+                                disabled={busy || !newMemberInput.trim()}
                                 onClick={() => {
                                   if (!newMemberInput.trim()) return;
                                   void handleAllowlistUpdate({ addMember: newMemberInput.trim() }, "Member added.");
@@ -763,18 +782,49 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                                 Add
                               </button>
                             </div>
+                            {(activeUnion.approvedMembers?.length ?? 0) > 0 && (
+                              <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginBottom: 8 }}>
+                                {activeUnion.approvedMembers?.map((m) => (
+                                  <span
+                                    key={`m-${m}`}
+                                    className="v2-pill"
+                                    style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: "0.74rem" }}
+                                  >
+                                    <span>{m}</span>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      aria-label={`Remove member ${m}`}
+                                      onClick={() => {
+                                        if (m === activeUnion.ownerLabel) {
+                                          notify("Cannot remove the union owner from the allowlist.", true);
+                                          return;
+                                        }
+                                        void handleAllowlistUpdate({ removeMember: m }, `Removed member ${m}.`);
+                                      }}
+                                      style={{ background: "none", border: "none", color: "inherit", cursor: busy ? "not-allowed" : "pointer", padding: 0, fontWeight: 700, lineHeight: 1 }}
+                                    >
+                                      ×
+                                    </button>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                             <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
                               <input
                                 type="text"
                                 className="ftd-input"
+                                aria-label="Approve buyer email or wallet"
                                 placeholder="Approve buyer email / wallet"
                                 value={newBuyerInput}
                                 onChange={(e) => setNewBuyerInput(e.target.value)}
+                                disabled={busy}
                                 style={{ flex: 1 }}
                               />
                               <button
                                 type="button"
                                 className="v2-btn v2-btn-outline v2-btn-sm"
+                                disabled={busy || !newBuyerInput.trim()}
                                 onClick={() => {
                                   if (!newBuyerInput.trim()) return;
                                   void handleAllowlistUpdate({ addBuyer: newBuyerInput.trim() }, "Buyer added.");
@@ -784,12 +834,42 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                                 Add
                               </button>
                             </div>
+                            {(activeUnion.approvedBuyers?.length ?? 0) > 0 && (
+                              <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginBottom: 8 }}>
+                                {activeUnion.approvedBuyers?.map((b) => (
+                                  <span
+                                    key={`b-${b}`}
+                                    className="v2-pill aqua"
+                                    style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: "0.74rem" }}
+                                  >
+                                    <span>{b}</span>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      aria-label={`Remove buyer ${b}`}
+                                      onClick={() => {
+                                        if (b === activeUnion.ownerLabel) {
+                                          notify("Cannot remove the union owner from the allowlist.", true);
+                                          return;
+                                        }
+                                        void handleAllowlistUpdate({ removeBuyer: b }, `Removed buyer ${b}.`);
+                                      }}
+                                      style={{ background: "none", border: "none", color: "inherit", cursor: busy ? "not-allowed" : "pointer", padding: 0, fontWeight: 700, lineHeight: 1 }}
+                                    >
+                                      ×
+                                    </button>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                             {myDeployments.length > 0 && (
-                              <div style={{ display: "flex", gap: 6 }}>
+                              <div style={{ display: "flex", gap: 6, marginBottom: (activeUnion.deploymentIds?.length ?? 0) > 0 ? 8 : 0 }}>
                                 <select
                                   className="ftd-input"
+                                  aria-label="Link verified website deployment"
                                   value={selectedDepToLink}
                                   onChange={(e) => setSelectedDepToLink(e.target.value)}
+                                  disabled={busy}
                                   style={{ flex: 1 }}
                                 >
                                   <option value="">Link one of your verified websites...</option>
@@ -800,6 +880,7 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                                 <button
                                   type="button"
                                   className="v2-btn v2-btn-outline v2-btn-sm"
+                                  disabled={busy || !selectedDepToLink}
                                   onClick={() => {
                                     if (!selectedDepToLink) return;
                                     void handleAllowlistUpdate({ addDeploymentId: selectedDepToLink }, "Website linked to private union.");
@@ -808,6 +889,32 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                                 >
                                   Link
                                 </button>
+                              </div>
+                            )}
+                            {(activeUnion.deploymentIds?.length ?? 0) > 0 && (
+                              <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                                {activeUnion.deploymentIds?.map((depId) => {
+                                  const match = myDeployments.find((d) => d.id === depId);
+                                  const label = match ? match.name : depId;
+                                  return (
+                                    <span
+                                      key={`d-${depId}`}
+                                      className="v2-pill gold"
+                                      style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: "0.74rem" }}
+                                    >
+                                      <span>{label}</span>
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        aria-label={`Unlink deployment ${label}`}
+                                        onClick={() => void handleAllowlistUpdate({ removeDeploymentId: depId }, `Unlinked ${label}.`)}
+                                        style={{ background: "none", border: "none", color: "inherit", cursor: busy ? "not-allowed" : "pointer", padding: 0, fontWeight: 700, lineHeight: 1 }}
+                                      >
+                                        ×
+                                      </button>
+                                    </span>
+                                  );
+                                })}
                               </div>
                             )}
                           </div>
