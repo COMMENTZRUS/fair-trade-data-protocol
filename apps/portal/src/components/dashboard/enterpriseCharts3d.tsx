@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useId, useMemo, useState } from "react";
 
 export interface PrivateUnion3DSummary {
   name: string;
@@ -71,6 +71,10 @@ const PALETTE_3D = [
   { top: "#FDBA74", front: "#F97316", side: "#C2410C", glow: "rgba(249, 115, 22, 0.45)" },
 ];
 
+function finiteOr(val: unknown, fallback: number): number {
+  return typeof val === "number" && Number.isFinite(val) ? val : fallback;
+}
+
 function ringArcPath(
   cx: number,
   cy: number,
@@ -82,21 +86,43 @@ function ringArcPath(
   a1: number,
   yShift = 0
 ): string {
-  const clampedA1 = a1 - a0 >= Math.PI * 2 - 0.001 ? a0 + Math.PI * 2 - 0.002 : a1;
-  const large = clampedA1 - a0 > Math.PI ? 1 : 0;
+  if (!Number.isFinite(a0) || !Number.isFinite(a1) || a1 <= a0) return "";
+  const sweep = a1 - a0;
+  // Split full circles (>= 2π - ε) into two π-radian arcs to prevent visible seam/collapse at 12 o'clock
+  if (sweep >= Math.PI * 2 - 0.001) {
+    const mid = a0 + Math.PI;
+    const ox0 = (cx + Math.cos(a0) * rxOut).toFixed(2);
+    const oy0 = (cy + yShift + Math.sin(a0) * ryOut).toFixed(2);
+    const oxm = (cx + Math.cos(mid) * rxOut).toFixed(2);
+    const oym = (cy + yShift + Math.sin(mid) * ryOut).toFixed(2);
+    const ix0 = (cx + Math.cos(a0) * rxIn).toFixed(2);
+    const iy0 = (cy + yShift + Math.sin(a0) * ryIn).toFixed(2);
+    const ixm = (cx + Math.cos(mid) * rxIn).toFixed(2);
+    const iym = (cy + yShift + Math.sin(mid) * ryIn).toFixed(2);
+    return [
+      `M ${ox0} ${oy0}`,
+      `A ${rxOut} ${ryOut} 0 1 1 ${oxm} ${oym}`,
+      `A ${rxOut} ${ryOut} 0 1 1 ${ox0} ${oy0}`,
+      `M ${ix0} ${iy0}`,
+      `A ${rxIn} ${ryIn} 0 1 0 ${ixm} ${iym}`,
+      `A ${rxIn} ${ryIn} 0 1 0 ${ix0} ${iy0}`,
+      "Z",
+    ].join(" ");
+  }
+  const large = sweep > Math.PI ? 1 : 0;
   const ox0 = cx + Math.cos(a0) * rxOut;
   const oy0 = cy + yShift + Math.sin(a0) * ryOut;
-  const ox1 = cx + Math.cos(clampedA1) * rxOut;
-  const oy1 = cy + yShift + Math.sin(clampedA1) * ryOut;
-  const ix1 = cx + Math.cos(clampedA1) * rxIn;
-  const iy1 = cy + yShift + Math.sin(clampedA1) * ryIn;
+  const ox1 = cx + Math.cos(a1) * rxOut;
+  const oy1 = cy + yShift + Math.sin(a1) * ryOut;
+  const ix1 = cx + Math.cos(a1) * rxIn;
+  const iy1 = cy + yShift + Math.sin(a1) * ryIn;
   const ix0 = cx + Math.cos(a0) * rxIn;
   const iy0 = cy + yShift + Math.sin(a0) * ryIn;
   return [
-    `M ${ox0.toFixed(1)} ${oy0.toFixed(1)}`,
-    `A ${rxOut} ${ryOut} 0 ${large} 1 ${ox1.toFixed(1)} ${oy1.toFixed(1)}`,
-    `L ${ix1.toFixed(1)} ${iy1.toFixed(1)}`,
-    `A ${rxIn} ${ryIn} 0 ${large} 0 ${ix0.toFixed(1)} ${iy0.toFixed(1)}`,
+    `M ${ox0.toFixed(2)} ${oy0.toFixed(2)}`,
+    `A ${rxOut} ${ryOut} 0 ${large} 1 ${ox1.toFixed(2)} ${oy1.toFixed(2)}`,
+    `L ${ix1.toFixed(2)} ${iy1.toFixed(2)}`,
+    `A ${rxIn} ${ryIn} 0 ${large} 0 ${ix0.toFixed(2)} ${iy0.toFixed(2)}`,
     "Z",
   ].join(" ");
 }
@@ -132,19 +158,22 @@ function isoPrism(
 export function PrivateUnionVault3D({
   union,
   totalUnions,
+  isPreview,
 }: {
   union: PrivateUnion3DSummary | null;
   totalUnions: number;
+  isPreview?: boolean;
 }) {
+  const uid = useId().replace(/:/g, "");
   const [mode, setMode] = useState<"topology" | "split">("topology");
   const [hoverNode, setHoverNode] = useState<"members" | "vault" | "buyers" | null>(null);
 
-  const memberCount = union?.memberCount ?? 0;
-  const buyerCount = union?.buyerCount ?? 0;
-  const depCount = union?.deploymentCount ?? 0;
+  const memberCount = finiteOr(union?.memberCount, 0);
+  const buyerCount = finiteOr(union?.buyerCount, 0);
+  const depCount = finiteOr(union?.deploymentCount, 0);
   const paused = Boolean(union?.paused);
-  const pubPct = union ? Number((union.publisherSplitBps / 100).toFixed(1)) : 96.5;
-  const protoPct = union ? Number((union.protocolFeeBps / 100).toFixed(1)) : 3.5;
+  const pubPct = union ? Math.min(100, Math.max(0, Number((finiteOr(union.publisherSplitBps, 9650) / 100).toFixed(1)))) : 96.5;
+  const protoPct = Math.max(0, Number((100 - pubPct).toFixed(1)));
   const railLabel =
     union?.settlementRail === "ethereum-usdc"
       ? "Ethereum USDC"
@@ -177,8 +206,24 @@ export function PrivateUnionVault3D({
     <div className="ftd-viz3d-card" style={{ marginBottom: "1.25em" }}>
       <div className="ftd-row ftd-between" style={{ marginBottom: "0.85em", gap: "0.75em", flexWrap: "wrap" }}>
         <div>
-          <div className="ftd-viz3d-eyebrow">
-            3D PERMISSIONED VAULT · {union ? union.complianceProfile : `${totalUnions} PRIVATE UNIONS`}
+          <div className="ftd-viz3d-eyebrow" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <span>3D PERMISSIONED VAULT · {union ? union.complianceProfile : `${totalUnions} PRIVATE UNIONS`}</span>
+            {isPreview && (
+              <span
+                style={{
+                  background: "rgba(253, 224, 155, 0.18)",
+                  color: "#FDE08B",
+                  border: "1px solid rgba(253, 224, 155, 0.45)",
+                  borderRadius: 999,
+                  padding: "1px 8px",
+                  fontSize: "0.66rem",
+                  fontWeight: 800,
+                  letterSpacing: "0.06em",
+                }}
+              >
+                PREVIEW
+              </span>
+            )}
           </div>
           <h3 className="ftd-viz3d-title">
             {union ? union.name : "Private Data Union Architecture"}
@@ -190,10 +235,10 @@ export function PrivateUnionVault3D({
           </div>
         </div>
         <div className="ftd-viz3d-toggle">
-          <button type="button" className={mode === "topology" ? "active" : ""} onClick={() => setMode("topology")}>
+          <button type="button" aria-pressed={mode === "topology"} className={mode === "topology" ? "active" : ""} onClick={() => setMode("topology")}>
             3D Vault Topology
           </button>
-          <button type="button" className={mode === "split" ? "active" : ""} onClick={() => setMode("split")}>
+          <button type="button" aria-pressed={mode === "split"} className={mode === "split" ? "active" : ""} onClick={() => setMode("split")}>
             3D Split Ring
           </button>
         </div>
@@ -202,24 +247,24 @@ export function PrivateUnionVault3D({
       {mode === "topology" ? (
         <svg
           viewBox="0 0 720 260"
-          role="img"
+          role="group"
           aria-label="3D isometric Private Data Union vault topology"
           style={{ width: "100%", height: "auto", display: "block" }}
         >
           <defs>
-            <linearGradient id="pduVaultFloor" x1="0" y1="0" x2="1" y2="1">
+            <linearGradient id={`pduVaultFloor-${uid}`} x1="0" y1="0" x2="1" y2="1">
               <stop offset="0%" stopColor="rgba(43, 181, 167, 0.14)" />
               <stop offset="100%" stopColor="rgba(228, 156, 48, 0.06)" />
             </linearGradient>
-            <linearGradient id="pduArcIn" x1="0" y1="0" x2="1" y2="0">
+            <linearGradient id={`pduArcIn-${uid}`} x1="0" y1="0" x2="1" y2="0">
               <stop offset="0%" stopColor="#7CE5DA" stopOpacity="0.95" />
               <stop offset="100%" stopColor={paused ? "#F43F5E" : "#4ADE80"} stopOpacity="0.9" />
             </linearGradient>
-            <linearGradient id="pduArcUsdc" x1="1" y1="0" x2="0" y2="0">
+            <linearGradient id={`pduArcUsdc-${uid}`} x1="1" y1="0" x2="0" y2="0">
               <stop offset="0%" stopColor="#FDE08B" />
               <stop offset="100%" stopColor="#E49C30" />
             </linearGradient>
-            <filter id="pduVaultGlow" x="-40%" y="-40%" width="180%" height="180%">
+            <filter id={`pduVaultGlow-${uid}`} x="-40%" y="-40%" width="180%" height="180%">
               <feGaussianBlur stdDeviation="5" result="blur" />
               <feMerge>
                 <feMergeNode in="blur" />
@@ -231,7 +276,7 @@ export function PrivateUnionVault3D({
           {/* Perspective grid floor */}
           <polygon
             points="44,216 118,164 606,164 676,216"
-            fill="url(#pduVaultFloor)"
+            fill={`url(#pduVaultFloor-${uid})`}
             stroke="rgba(124, 229, 218, 0.22)"
             strokeWidth="1"
           />
@@ -243,7 +288,7 @@ export function PrivateUnionVault3D({
           <path
             d="M 176 132 C 232 94, 270 94, 316 122"
             fill="none"
-            stroke="url(#pduArcIn)"
+            stroke={`url(#pduArcIn-${uid})`}
             strokeWidth="2.6"
             strokeDasharray={paused ? "5 7" : "8 6"}
             className={paused ? undefined : "ftd-stream-flow-line"}
@@ -262,7 +307,7 @@ export function PrivateUnionVault3D({
           <path
             d="M 556 174 C 460 232, 270 232, 174 174"
             fill="none"
-            stroke="url(#pduArcUsdc)"
+            stroke={`url(#pduArcUsdc-${uid})`}
             strokeWidth="2.8"
             strokeDasharray="10 6"
             className={paused ? undefined : "ftd-stream-flow-line"}
@@ -274,10 +319,15 @@ export function PrivateUnionVault3D({
 
           {/* Left: 3D Contributor / Website Cluster */}
           <g
-            style={{ cursor: "pointer", transition: "transform 180ms ease" }}
+            tabIndex={0}
+            role="button"
+            aria-label={`Approved members: ${memberCount} members and ${depCount} linked sites`}
+            style={{ cursor: "pointer", transition: "transform 180ms ease", outline: "none" }}
             transform={hoverNode === "members" ? "translate(0,-5)" : undefined}
             onMouseEnter={() => setHoverNode("members")}
             onMouseLeave={() => setHoverNode(null)}
+            onFocus={() => setHoverNode("members")}
+            onBlur={() => setHoverNode(null)}
           >
             <ellipse cx="142" cy="184" rx="50" ry="12" fill="rgba(0,0,0,0.45)" />
             {isoPrism(116, 172, 24, 42, 11, -8, PALETTE_3D[0])}
@@ -293,12 +343,17 @@ export function PrivateUnionVault3D({
 
           {/* Center: 3D Private Data Union Vault Core */}
           <g
-            style={{ cursor: "pointer", transition: "transform 180ms ease" }}
+            tabIndex={0}
+            role="button"
+            aria-label={`Private union vault: ${paused ? "paused and locked" : "active"}, ${union?.stats.queriesCount ?? 0} queries`}
+            style={{ cursor: "pointer", transition: "transform 180ms ease", outline: "none" }}
             transform={hoverNode === "vault" ? "translate(0,-6)" : undefined}
             onMouseEnter={() => setHoverNode("vault")}
             onMouseLeave={() => setHoverNode(null)}
+            onFocus={() => setHoverNode("vault")}
+            onBlur={() => setHoverNode(null)}
           >
-            <ellipse cx="366" cy="184" rx="68" ry="16" fill={paused ? "rgba(244,63,94,0.28)" : "rgba(43,181,167,0.32)"} filter="url(#pduVaultGlow)" />
+            <ellipse cx="366" cy="184" rx="68" ry="16" fill={paused ? "rgba(244,63,94,0.28)" : "rgba(43,181,167,0.32)"} filter={`url(#pduVaultGlow-${uid})`} />
             {isoPrism(
               360,
               174,
@@ -312,12 +367,12 @@ export function PrivateUnionVault3D({
               "rgba(255,255,255,0.55)"
             )}
             {/* Lock / Allowlist Emblem on front face */}
-            <circle cx="360" cy="133" r="16" fill="rgba(6, 17, 26, 0.72)" stroke={paused ? "#FDA4AF" : "#7CE5DA"} strokeWidth="1.5" />
-            <text x="360" y="138" textAnchor="middle" fontSize="12" fontWeight="800" fill={paused ? "#FDA4AF" : "#FDE08B"}>
+            <circle cx="360" cy="133" r="19" fill="rgba(6, 17, 26, 0.78)" stroke={paused ? "#FDA4AF" : "#7CE5DA"} strokeWidth="1.5" />
+            <text x="360" y="137" textAnchor="middle" fontSize="9.8" fontWeight="800" fill={paused ? "#FDA4AF" : "#FDE08B"}>
               {paused ? "LOCK" : "0 PII"}
             </text>
             <text x="366" y="64" textAnchor="middle" fontSize="10.5" fontWeight="700" fill={paused ? "#FDA4AF" : "#86EFAC"} letterSpacing="0.06em">
-              {paused ? "PAUSED · LOCKED" : "ALLOWLIST VAULT ACTIVE"}
+              {paused ? "PAUSED · LOCKED" : isPreview ? "ALLOWLIST VAULT (PREVIEW)" : "ALLOWLIST VAULT ACTIVE"}
             </text>
             <text x="366" y="194" textAnchor="middle" fontSize="9.5" fill="#DCEBF3">
               PrivateDataUnionRegistry.sol
@@ -326,10 +381,15 @@ export function PrivateUnionVault3D({
 
           {/* Right: 3D Approved Buyer / AI Agent Cluster */}
           <g
-            style={{ cursor: "pointer", transition: "transform 180ms ease" }}
+            tabIndex={0}
+            role="button"
+            aria-label={`Vetted buyers: ${buyerCount} approved buyers`}
+            style={{ cursor: "pointer", transition: "transform 180ms ease", outline: "none" }}
             transform={hoverNode === "buyers" ? "translate(0,-5)" : undefined}
             onMouseEnter={() => setHoverNode("buyers")}
             onMouseLeave={() => setHoverNode(null)}
+            onFocus={() => setHoverNode("buyers")}
+            onBlur={() => setHoverNode(null)}
           >
             <ellipse cx="586" cy="184" rx="50" ry="12" fill="rgba(0,0,0,0.45)" />
             {isoPrism(564, 172, 24, 52, 11, -8, PALETTE_3D[1])}
@@ -385,7 +445,7 @@ export function PrivateUnionVault3D({
         </svg>
       ) : (
         <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "2em", flexWrap: "wrap", padding: "0.8em 0" }}>
-          <svg width="240" height="196" viewBox="0 0 240 196" role="img" aria-label="3D revenue split ring">
+          <svg viewBox="0 0 240 196" role="img" aria-label="3D revenue split ring" style={{ width: "100%", maxWidth: 240, height: "auto" }}>
             <ellipse cx="120" cy="116" rx="84" ry="52" fill="rgba(0,0,0,0.45)" />
             {[18, 14, 10, 6, 3].map((dy) =>
               splitSlices.map((s) => (
@@ -459,12 +519,13 @@ export function CleanRoomOverlap3D({
   roomName?: string;
   isSimulated?: boolean;
 }) {
+  const uid = useId().replace(/:/g, "");
   const [tilt, setTilt] = useState(true);
   const [hover, setHover] = useState<"a" | "overlap" | "b" | null>(null);
 
-  const totalA = result?.summary.totalUniquePartnerA ?? 0;
-  const totalB = result?.summary.totalUniquePartnerB ?? 0;
-  const overlap = result?.summary.matchedOverlap ?? 0;
+  const totalA = finiteOr(result?.summary.totalUniquePartnerA, 0);
+  const totalB = finiteOr(result?.summary.totalUniquePartnerB, 0);
+  const overlap = finiteOr(result?.summary.matchedOverlap, 0);
   const labelA = result?.partners?.[0]?.partnerLabel || "Partner A (Brand)";
   const labelB = result?.partners?.[1]?.partnerLabel || "Partner B (Publisher)";
 
@@ -481,10 +542,10 @@ export function CleanRoomOverlap3D({
           </div>
         </div>
         <div className="ftd-viz3d-toggle">
-          <button type="button" className={tilt ? "active" : ""} onClick={() => setTilt(true)}>
+          <button type="button" aria-pressed={tilt} className={tilt ? "active" : ""} onClick={() => setTilt(true)}>
             3D Tilt
           </button>
-          <button type="button" className={!tilt ? "active" : ""} onClick={() => setTilt(false)}>
+          <button type="button" aria-pressed={!tilt} className={!tilt ? "active" : ""} onClick={() => setTilt(false)}>
             Flat
           </button>
         </div>
@@ -494,16 +555,16 @@ export function CleanRoomOverlap3D({
         <div className={`ftd-map-plane ${tilt ? "is-3d" : ""}`}>
           <svg
             viewBox="0 0 560 250"
-            role="img"
+            role="group"
             aria-label="3D intersecting cylinders showing hashed clean-room audience overlap"
             style={{ width: "100%", height: "auto", display: "block", overflow: "visible" }}
           >
             <defs>
-              <radialGradient id="dcrStageGlow" cx="50%" cy="54%" r="55%">
+              <radialGradient id={`dcrStageGlow-${uid}`} cx="50%" cy="54%" r="55%">
                 <stop offset="0%" stopColor="rgba(43, 181, 167, 0.25)" />
                 <stop offset="100%" stopColor="rgba(8, 22, 33, 0)" />
               </radialGradient>
-              <filter id="dcrOverlapGlow" x="-40%" y="-40%" width="180%" height="180%">
+              <filter id={`dcrOverlapGlow-${uid}`} x="-40%" y="-40%" width="180%" height="180%">
                 <feGaussianBlur stdDeviation="4.5" result="blur" />
                 <feMerge>
                   <feMergeNode in="blur" />
@@ -512,14 +573,19 @@ export function CleanRoomOverlap3D({
               </filter>
             </defs>
 
-            <ellipse cx="280" cy="148" rx="236" ry="86" fill="url(#dcrStageGlow)" />
+            <ellipse cx="280" cy="148" rx="236" ry="86" fill={`url(#dcrStageGlow-${uid})`} />
 
             {/* Left 3D Cylinder: Partner A */}
             <g
-              style={{ cursor: "pointer", transition: "transform 200ms ease" }}
+              tabIndex={0}
+              role="button"
+              aria-label={`${labelA}: ${totalA.toLocaleString()} hashed keys`}
+              style={{ cursor: "pointer", transition: "transform 200ms ease", outline: "none" }}
               transform={hover === "a" ? "translate(0,-6)" : undefined}
               onMouseEnter={() => setHover("a")}
               onMouseLeave={() => setHover(null)}
+              onFocus={() => setHover("a")}
+              onBlur={() => setHover(null)}
             >
               {[22, 18, 14, 10, 6].map((dy) => (
                 <ellipse key={`ca-${dy}`} cx="204" cy={136 + dy} rx="108" ry="62" fill="#0E5C63" fillOpacity="0.88" />
@@ -535,10 +601,15 @@ export function CleanRoomOverlap3D({
 
             {/* Right 3D Cylinder: Partner B */}
             <g
-              style={{ cursor: "pointer", transition: "transform 200ms ease" }}
+              tabIndex={0}
+              role="button"
+              aria-label={`${labelB}: ${totalB.toLocaleString()} hashed keys`}
+              style={{ cursor: "pointer", transition: "transform 200ms ease", outline: "none" }}
               transform={hover === "b" ? "translate(0,-6)" : undefined}
               onMouseEnter={() => setHover("b")}
               onMouseLeave={() => setHover(null)}
+              onFocus={() => setHover("b")}
+              onBlur={() => setHover(null)}
             >
               {[22, 18, 14, 10, 6].map((dy) => (
                 <ellipse key={`cb-${dy}`} cx="356" cy={136 + dy} rx="108" ry="62" fill="#8A4D06" fillOpacity="0.82" />
@@ -554,12 +625,17 @@ export function CleanRoomOverlap3D({
 
             {/* Center Elevated 3D Emerald Intersection Prism */}
             <g
-              style={{ cursor: "pointer", transition: "transform 200ms ease" }}
+              tabIndex={0}
+              role="button"
+              aria-label={`Matched overlap: ${overlap.toLocaleString()} keys, 0 raw rows exposed`}
+              style={{ cursor: "pointer", transition: "transform 200ms ease", outline: "none" }}
               transform={hover === "overlap" ? "translate(0,-8)" : undefined}
               onMouseEnter={() => setHover("overlap")}
               onMouseLeave={() => setHover(null)}
+              onFocus={() => setHover("overlap")}
+              onBlur={() => setHover(null)}
             >
-              <ellipse cx="280" cy="136" rx="46" ry="30" fill="rgba(34, 197, 94, 0.35)" filter="url(#dcrOverlapGlow)" />
+              <ellipse cx="280" cy="136" rx="46" ry="30" fill="rgba(34, 197, 94, 0.35)" filter={`url(#dcrOverlapGlow-${uid})`} />
               {isoPrism(280, 148, 56, 68, 16, -11, { top: "#BBF7D0", front: "#16A34A", side: "#14532D" }, "#FFFFFF")}
               <text x="280" y="108" textAnchor="middle" fontFamily="MuseoModerno, sans-serif" fontSize="20" fontWeight="700" fill="#FFFFFF">
                 {overlap.toLocaleString()}
@@ -623,11 +699,13 @@ export function PrivacyBudget3DGauge({
   partners: Array<{ partnerLabel: string; sharePct: number; payoutUsdc: number }>;
   foundationFeeUsdc: number;
 }) {
-  const safeMax = Math.max(0.1, maxEpsilonBudget);
-  const remaining = Math.max(0, safeMax - epsilonUsed);
+  const safeMax = Math.max(0.1, finiteOr(maxEpsilonBudget, 1));
+  const safeUsed = Math.max(0, finiteOr(epsilonUsed, 0));
+  const safeK = Math.max(10, Math.round(finiteOr(minCohortSize, 10)));
+  const remaining = Math.max(0, safeMax - safeUsed);
   const remainingFrac = dpEnabled ? Math.min(1, remaining / safeMax) : 1;
   const startA = -Math.PI / 2;
-  const remEnd = startA + Math.max(0.02, remainingFrac) * Math.PI * 2;
+  const remEnd = remainingFrac > 0 ? startA + remainingFrac * Math.PI * 2 : startA;
   const budgetColor =
     !dpEnabled
       ? PALETTE_3D[2]
@@ -637,17 +715,27 @@ export function PrivacyBudget3DGauge({
       ? PALETTE_3D[1]
       : { top: "#FDA4AF", front: "#F43F5E", side: "#9F1239", glow: "rgba(244,63,94,0.45)" };
 
+  const totalPartnerPct = useMemo(() => {
+    if (partners.length === 0) return 0;
+    const raw = partners.reduce((acc, p) => acc + Math.max(0, finiteOr(p.sharePct, 0)), 0);
+    return Number(Math.min(100, (raw / 100) * 96.5).toFixed(1));
+  }, [partners]);
+
   const payoutSlices = useMemo(() => {
     const items = [
       ...partners.map((p, idx) => ({
-        label: p.partnerLabel.split(" ")[0] || `Partner ${idx + 1}`,
-        pct: Math.max(1, (p.sharePct / 100) * 96.5),
-        usdc: p.payoutUsdc,
+        key: `${idx}-${p.partnerLabel}`,
+        label: p.partnerLabel.length > 14 ? `${p.partnerLabel.slice(0, 13)}…` : p.partnerLabel,
+        pct: Math.max(0, (Math.max(0, finiteOr(p.sharePct, 0)) / 100) * 96.5),
+        usdc: Math.max(0, finiteOr(p.payoutUsdc, 0)),
         pal: PALETTE_3D[idx % 2],
       })),
-      { label: "Foundation", pct: 3.5, usdc: foundationFeeUsdc, pal: PALETTE_3D[2] },
-    ];
-    const total = items.reduce((acc, i) => acc + i.pct, 0) || 100;
+      ...(partners.length > 0
+        ? [{ key: "foundation", label: "Foundation", pct: 3.5, usdc: Math.max(0, finiteOr(foundationFeeUsdc, 0)), pal: PALETTE_3D[2] }]
+        : []),
+    ].filter((i) => i.pct > 0);
+    const total = items.reduce((acc, i) => acc + i.pct, 0);
+    if (total <= 0) return [];
     let cur = -Math.PI / 2;
     return items.map((item) => {
       const end = cur + (item.pct / total) * Math.PI * 2;
@@ -667,10 +755,10 @@ export function PrivacyBudget3DGauge({
         </div>
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 14, alignItems: "center" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 14, alignItems: "center" }}>
         {/* Left Ring: DP Budget */}
         <div style={{ textAlign: "center" }}>
-          <svg width="168" height="148" viewBox="0 0 168 148" role="img" aria-label="3D differential privacy budget gauge" style={{ margin: "0 auto", display: "block" }}>
+          <svg viewBox="0 0 168 148" role="img" aria-label="3D differential privacy budget gauge" style={{ margin: "0 auto", display: "block", width: "100%", maxWidth: 168, height: "auto" }}>
             <ellipse cx="84" cy="96" rx="60" ry="38" fill="rgba(0,0,0,0.42)" />
             {[14, 10, 6, 3].map((dy) => (
               <path
@@ -679,12 +767,15 @@ export function PrivacyBudget3DGauge({
                 fill="rgba(255,255,255,0.08)"
               />
             ))}
-            {[14, 10, 6, 3].map((dy) => (
-              <path key={`bext-${dy}`} d={ringArcPath(84, 72, 58, 40, 36, 25, startA, remEnd, dy)} fill={budgetColor.side} />
-            ))}
-            <path d={ringArcPath(84, 72, 58, 40, 36, 25, startA, remEnd, 0)} fill={budgetColor.front} stroke="rgba(255,255,255,0.35)" strokeWidth="0.8" />
+            {remainingFrac > 0 &&
+              [14, 10, 6, 3].map((dy) => (
+                <path key={`bext-${dy}`} d={ringArcPath(84, 72, 58, 40, 36, 25, startA, remEnd, dy)} fill={budgetColor.side} />
+              ))}
+            {remainingFrac > 0 && (
+              <path d={ringArcPath(84, 72, 58, 40, 36, 25, startA, remEnd, 0)} fill={budgetColor.front} stroke="rgba(255,255,255,0.35)" strokeWidth="0.8" />
+            )}
             <text x="84" y="70" textAnchor="middle" fontFamily="MuseoModerno, sans-serif" fontSize="18" fontWeight="600" fill="#FFFFFF">
-              {dpEnabled ? remaining.toFixed(1) : `k≥${minCohortSize}`}
+              {dpEnabled ? remaining.toFixed(1) : `k≥${safeK}`}
             </text>
             <text x="84" y="84" textAnchor="middle" fontSize="8" fontWeight="700" fill={budgetColor.top}>
               {dpEnabled ? `OF ${safeMax.toFixed(1)} ε LEFT` : "K-ANON ONLY"}
@@ -695,16 +786,24 @@ export function PrivacyBudget3DGauge({
 
         {/* Right Ring: Partner Split */}
         <div style={{ textAlign: "center" }}>
-          <svg width="168" height="148" viewBox="0 0 168 148" role="img" aria-label="3D partner USDC payout split ring" style={{ margin: "0 auto", display: "block" }}>
+          <svg viewBox="0 0 168 148" role="img" aria-label="3D partner USDC payout split ring" style={{ margin: "0 auto", display: "block", width: "100%", maxWidth: 168, height: "auto" }}>
             <ellipse cx="84" cy="96" rx="60" ry="38" fill="rgba(0,0,0,0.42)" />
+            {payoutSlices.length === 0 &&
+              [14, 10, 6, 3].map((dy) => (
+                <path
+                  key={`ptrack-${dy}`}
+                  d={ringArcPath(84, 72, 58, 40, 36, 25, startA, startA + Math.PI * 2, dy)}
+                  fill="rgba(255,255,255,0.08)"
+                />
+              ))}
             {[14, 10, 6, 3].map((dy) =>
               payoutSlices.map((s) => (
-                <path key={`pext-${dy}-${s.label}`} d={ringArcPath(84, 72, 58, 40, 36, 25, s.start, s.end, dy)} fill={s.pal.side} />
+                <path key={`pext-${dy}-${s.key}`} d={ringArcPath(84, 72, 58, 40, 36, 25, s.start, s.end, dy)} fill={s.pal.side} />
               ))
             )}
             {payoutSlices.map((s) => (
               <path
-                key={`ptop-${s.label}`}
+                key={`ptop-${s.key}`}
                 d={ringArcPath(84, 72, 58, 40, 36, 25, s.start, s.end, 0)}
                 fill={s.pal.front}
                 stroke="rgba(255,255,255,0.3)"
@@ -712,10 +811,10 @@ export function PrivacyBudget3DGauge({
               />
             ))}
             <text x="84" y="70" textAnchor="middle" fontFamily="MuseoModerno, sans-serif" fontSize="18" fontWeight="600" fill="#FFFFFF">
-              96.5%
+              {partners.length > 0 ? `${totalPartnerPct}%` : "—"}
             </text>
             <text x="84" y="84" textAnchor="middle" fontSize="8" fontWeight="700" fill="#FDE08B">
-              PARTNERS USDC
+              {partners.length > 0 ? "PARTNERS USDC" : "RUN JOB FIRST"}
             </text>
           </svg>
           <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "#E2E8F0" }}>Escrow Payout Split</div>
@@ -724,7 +823,7 @@ export function PrivacyBudget3DGauge({
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, justifyContent: "center", marginTop: "0.85em" }}>
         {payoutSlices.map((s) => (
-          <span key={s.label} className="ftd-viz3d-chip">
+          <span key={s.key} className="ftd-viz3d-chip">
             <span style={{ width: 8, height: 8, borderRadius: 2, background: s.pal.front }} />
             <span>{s.label}</span>
             <strong>${s.usdc.toFixed(2)}</strong>
@@ -747,8 +846,10 @@ export function CohortSuppression3DChart({
   dpEnabled: boolean;
   epsilonSpent: number;
 }) {
+  const uid = useId().replace(/:/g, "");
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
+  const safeK = Math.max(10, Math.round(finiteOr(minCohortSize, 10)));
   const svgW = 740;
   const svgH = 266;
   const padL = 56;
@@ -762,20 +863,21 @@ export function CohortSuppression3DChart({
   const dy = -9;
 
   const visibleSegments = segments.slice(0, 8);
+  const hiddenCount = Math.max(0, segments.length - visibleSegments.length);
   const maxVal = Math.max(
-    minCohortSize * 1.35,
-    ...visibleSegments.map((s) => (s.suppressed ? 0 : s.matchedCount ?? 0)),
+    safeK * 1.35,
+    ...visibleSegments.map((s) => (s.suppressed ? 0 : finiteOr(s.matchedCount, 0))),
     40
   );
-  const kPlaneY = baselineY - Math.min(plotH - 18, Math.max(24, (minCohortSize / maxVal) * (plotH - 14)));
+  const kPlaneY = baselineY - Math.min(plotH - 22, Math.max(38, (safeK / maxVal) * (plotH - 14)));
 
   const barW = Math.min(44, Math.max(24, plotW / Math.max(1, visibleSegments.length * 1.85)));
   const items = visibleSegments.map((seg, idx) => {
     const step = plotW / Math.max(1, visibleSegments.length);
     const x = padL + step * idx + step / 2;
     const rawH = seg.suppressed
-      ? Math.max(12, Math.min(baselineY - kPlaneY - 8, 26))
-      : Math.max(14, ((seg.matchedCount ?? 0) / maxVal) * (plotH - 14));
+      ? Math.max(12, Math.min(baselineY - kPlaneY - 14, 22))
+      : Math.max(14, (Math.max(0, finiteOr(seg.matchedCount, 0)) / maxVal) * (plotH - 14));
     const yTop = baselineY - rawH;
     const pal = seg.suppressed
       ? { top: "#64748B", front: "#334155", side: "#1E293B", glow: "rgba(244,63,94,0.4)" }
@@ -790,9 +892,10 @@ export function CohortSuppression3DChart({
       <div className="ftd-row ftd-between" style={{ marginBottom: "0.75em", gap: "0.75em", flexWrap: "wrap" }}>
         <div>
           <div className="ftd-viz3d-eyebrow">3D ISOMETRIC COHORT SHIELD · K-ANONYMITY ENFORCED</div>
-          <h3 className="ftd-viz3d-title">Matched Cohort Segments vs. k ≥ {minCohortSize} Shield</h3>
+          <h3 className="ftd-viz3d-title">Matched Cohort Segments vs. k ≥ {safeK} Shield</h3>
           <div className="ftd-viz3d-sub">
-            Bars above the red laser plane exit safely as aggregates; small cohorts below k={minCohortSize} are locked automatically
+            Bars above the red laser plane exit safely as aggregates; small cohorts below k={safeK} are locked automatically
+            {hiddenCount > 0 ? ` (+${hiddenCount} additional cohorts)` : ""}
           </div>
         </div>
         <span className="ftd-dash-pill-dark gold" style={{ fontSize: "0.72rem" }}>
@@ -807,16 +910,16 @@ export function CohortSuppression3DChart({
       ) : (
         <svg
           viewBox={`0 0 ${svgW} ${svgH}`}
-          role="img"
+          role="group"
           aria-label="3D cohort bar chart with k-anonymity threshold laser plane"
           style={{ width: "100%", height: "auto", display: "block" }}
         >
           <defs>
-            <linearGradient id="dcrKFloor" x1="0" y1="0" x2="0" y2="1">
+            <linearGradient id={`dcrKFloor-${uid}`} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="rgba(124, 229, 218, 0.12)" />
               <stop offset="100%" stopColor="rgba(124, 229, 218, 0.02)" />
             </linearGradient>
-            <linearGradient id="dcrKLaser" x1="0" y1="0" x2="1" y2="0">
+            <linearGradient id={`dcrKLaser-${uid}`} x1="0" y1="0" x2="1" y2="0">
               <stop offset="0%" stopColor="rgba(244, 63, 94, 0.25)" />
               <stop offset="50%" stopColor="rgba(244, 63, 94, 0.12)" />
               <stop offset="100%" stopColor="rgba(251, 146, 60, 0.22)" />
@@ -826,7 +929,7 @@ export function CohortSuppression3DChart({
           {/* 3D Perspective Floor */}
           <polygon
             points={`${padL},${baselineY} ${padL + dx + 8},${baselineY + dy - 4} ${svgW - padR + dx},${baselineY + dy - 4} ${svgW - padR},${baselineY}`}
-            fill="url(#dcrKFloor)"
+            fill={`url(#dcrKFloor-${uid})`}
             stroke="rgba(146, 186, 211, 0.2)"
           />
 
@@ -857,10 +960,19 @@ export function CohortSuppression3DChart({
             const labelShort = item.seg.segment.length > 13 ? `${item.seg.segment.slice(0, 12)}…` : item.seg.segment;
             return (
               <g
-                key={item.seg.segment}
+                key={`${idx}-${item.seg.segment}`}
+                tabIndex={0}
+                role="button"
+                aria-label={
+                  item.seg.suppressed
+                    ? `Suppressed cohort below k=${safeK}`
+                    : `${item.seg.segment}: ${item.seg.matchedCount?.toLocaleString() ?? 0} matched`
+                }
                 onMouseEnter={() => setHoveredIdx(idx)}
                 onMouseLeave={() => setHoveredIdx(null)}
-                style={{ cursor: "pointer", transition: "opacity 160ms ease" }}
+                onFocus={() => setHoveredIdx(idx)}
+                onBlur={() => setHoveredIdx(null)}
+                style={{ cursor: "pointer", transition: "opacity 160ms ease", outline: "none" }}
                 opacity={hoveredIdx === null || isHot ? 1 : 0.48}
               >
                 <rect x={item.x - barW * 0.8} y={padT} width={barW * 1.6} height={plotH + 30} fill="transparent" />
@@ -869,9 +981,9 @@ export function CohortSuppression3DChart({
                   {isoPrism(item.x, baselineY, barW, item.h, dx, dy, item.pal, isHot ? "#FFFFFF" : "rgba(255,255,255,0.2)")}
                   <text
                     x={item.x + 2}
-                    y={item.yTop - 13}
+                    y={item.seg.suppressed ? Math.min(item.yTop - 6, baselineY - 4) : item.yTop - 13}
                     textAnchor="middle"
-                    fontSize="9.5"
+                    fontSize="9.2"
                     fontWeight="700"
                     fill={item.seg.suppressed ? "#FDA4AF" : item.pal.top}
                   >
@@ -904,7 +1016,7 @@ export function CohortSuppression3DChart({
           {/* Translucent 3D Horizontal k-Anonymity Laser Shield Plane */}
           <polygon
             points={`${padL},${kPlaneY} ${padL + dx},${kPlaneY + dy} ${svgW - padR + dx},${kPlaneY + dy} ${svgW - padR},${kPlaneY}`}
-            fill="url(#dcrKLaser)"
+            fill={`url(#dcrKLaser-${uid})`}
             pointerEvents="none"
           />
           <line

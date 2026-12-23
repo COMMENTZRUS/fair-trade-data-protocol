@@ -936,6 +936,7 @@ export default function App() {
         <PrivateUnionsPage
           api={api}
           isSignedIn={isSignedIn}
+          hasBearerJwt={Boolean(authJwt)}
           myDeployments={myDeployments}
           onSignIn={handlePrimarySignIn}
           onOpenCleanRooms={openCleanRooms}
@@ -949,6 +950,7 @@ export default function App() {
         <CleanRoomsPage
           api={api}
           isSignedIn={isSignedIn}
+          hasBearerJwt={Boolean(authJwt)}
           myDeployments={myDeployments}
           onSignIn={handlePrimarySignIn}
           onOpenPrivateUnions={openPrivateUnions}
@@ -987,6 +989,7 @@ export default function App() {
           nodeOnline={nodeOnline}
           defradbConnected={defradbConnected}
           authenticated={privyAuth.authenticated}
+          hasBearerJwt={Boolean(authJwt)}
           userEmail={privyAuth.email}
           solanaWallet={solanaWallet}
           evmWallet={evmWallet}

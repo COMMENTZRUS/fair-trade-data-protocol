@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { FtdpApiClient } from "../lib/api";
 import { Deployment } from "../lib/types";
+import { chunkCohortRows, hashCsvTextToCohort, readAndHashCsvFile } from "../lib/csvHash";
 import {
   CleanRoomOverlap3D,
   CohortSuppression3DChart,
@@ -10,6 +11,7 @@ import {
 interface CleanRoomsPageProps {
   api: FtdpApiClient;
   isSignedIn: boolean;
+  hasBearerJwt?: boolean;
   myDeployments: Deployment[];
   onSignIn: () => void;
   onOpenPrivateUnions: () => void;
@@ -197,17 +199,10 @@ const ALGO_LABELS: Record<CleanRoomAlgorithm, string> = {
   engagement_benchmark: "Cross-Partner Engagement Benchmark",
 };
 
-async function sha256Browser(input: string): Promise<string> {
-  const bytes = new TextEncoder().encode(input.trim().toLowerCase());
-  const hashBuf = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(hashBuf))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
 export function CleanRoomsPage({
   api,
   isSignedIn,
+  hasBearerJwt,
   myDeployments,
   onSignIn,
   onOpenPrivateUnions,
@@ -244,7 +239,7 @@ export function CleanRoomsPage({
   const [joinRoomId, setJoinRoomId] = useState("");
   const [joinCode, setJoinCode] = useState("");
   const [jobResult, setJobResult] = useState<CleanRoomResult | null>(null);
-  const [latestInvite, setLatestInvite] = useState<string>("");
+  const [latestInvite, setLatestInvite] = useState<{ roomId: string; code: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -297,7 +292,7 @@ export function CleanRoomsPage({
     } catch {
       setRooms([]);
     }
-  }, [api, isSignedIn]);
+  }, [api, isSignedIn, hasBearerJwt]);
 
   useEffect(() => {
     void loadRooms();
@@ -363,33 +358,21 @@ export function CleanRoomsPage({
     if (!activeRoom) return;
     setBusy(true);
     try {
-      const lines = rawLines
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean);
-      const hashedRows = [];
-      for (const line of lines) {
-        const [rawId, seg = "general", topic = seg, conv = "false", rev = "0"] = line.split(",").map((p) => p.trim());
-        if (!rawId) continue;
-        const digest = await sha256Browser(rawId);
-        hashedRows.push({
-          keyHash: digest,
-          segment: seg,
-          topic,
-          converted: conv.toLowerCase() === "true",
-          revenueUsdc: Number(rev) || 0,
-        });
-      }
-      if (hashedRows.length === 0) {
-        notify("Paste at least one row to hash locally.", true);
+      const parsed = await hashCsvTextToCohort(rawLines);
+      if (parsed.rows.length === 0) {
+        notify("Paste at least one valid row to hash locally.", true);
         return;
       }
-      setHashPreview(`${hashedRows[0].keyHash.slice(0, 24)}... (hashed locally in browser — raw emails NEVER sent!)`);
-      await api.agenticRequest(`/v1/clean-rooms/${encodeURIComponent(activeRoom.id)}/datasets`, {
-        method: "POST",
-        body: { name: dsName.trim() || "Client-Hashed Cohort", hashedRows },
-      });
-      notify(`Uploaded ${hashedRows.length} SHA-256 hashed records with zero raw PII transmitted!`);
+      setHashPreview(`${parsed.rows.length} rows hashed locally (${parsed.previewDigest}) — raw emails NEVER sent!`);
+      const chunks = chunkCohortRows(parsed.rows);
+      for (let i = 0; i < chunks.length; i++) {
+        const label = chunks.length > 1 ? `${dsName.trim() || "Client-Hashed Cohort"} (${i + 1}/${chunks.length})` : dsName.trim() || "Client-Hashed Cohort";
+        await api.agenticRequest(`/v1/clean-rooms/${encodeURIComponent(activeRoom.id)}/datasets`, {
+          method: "POST",
+          body: { name: label, hashedRows: chunks[i] },
+        });
+      }
+      notify(`Uploaded ${parsed.rows.length} SHA-256 hashed records with zero raw PII transmitted!`);
       await loadRooms();
     } catch (err) {
       notify(err instanceof Error ? err.message : "Upload failed.", true);
@@ -398,15 +381,47 @@ export function CleanRoomsPage({
     }
   }
 
+  async function handleCsvFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !activeRoom) return;
+    setBusy(true);
+    try {
+      const parsed = await readAndHashCsvFile(file);
+      if (parsed.rows.length === 0) {
+        notify("No valid rows found in CSV file.", true);
+        return;
+      }
+      const cleanName = file.name.replace(/\.csv$/i, "").slice(0, 80) || "CSV Hashed Cohort";
+      setDsName(cleanName);
+      setHashPreview(`${parsed.rows.length} rows hashed in memory from ${file.name} (${parsed.previewDigest})`);
+      const chunks = chunkCohortRows(parsed.rows);
+      for (let i = 0; i < chunks.length; i++) {
+        const label = chunks.length > 1 ? `${cleanName} (${i + 1}/${chunks.length})` : cleanName;
+        await api.agenticRequest(`/v1/clean-rooms/${encodeURIComponent(activeRoom.id)}/datasets`, {
+          method: "POST",
+          body: { name: label, hashedRows: chunks[i] },
+        });
+      }
+      notify(`Uploaded ${parsed.rows.length} SHA-256 hashed rows from "${file.name}".`);
+      await loadRooms();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "CSV upload failed.", true);
+    } finally {
+      e.target.value = "";
+      setBusy(false);
+    }
+  }
+
   async function handleLinkDeployment() {
     if (!activeRoom || !selectedDepId) return;
+    const depLabel = myDeployments.find((d) => d.id === selectedDepId)?.name || "FTDP Deployment Dataset";
     setBusy(true);
     try {
       await api.agenticRequest(`/v1/clean-rooms/${encodeURIComponent(activeRoom.id)}/datasets`, {
         method: "POST",
-        body: { name: `FTDP Deployment Dataset`, deploymentId: selectedDepId },
+        body: { name: depLabel, deploymentId: selectedDepId },
       });
-      notify("Linked your verified FTDP website dataset to this Clean Room.");
+      notify(`Linked "${depLabel}" to this Clean Room.`);
       setSelectedDepId("");
       await loadRooms();
     } catch (err) {
@@ -442,7 +457,7 @@ export function CleanRoomsPage({
         `/v1/clean-rooms/${encodeURIComponent(activeRoom.id)}/invites`,
         { method: "POST", body: { role, expiresInHours: 168 } }
       );
-      setLatestInvite(res.inviteCode);
+      setLatestInvite({ roomId: activeRoom.id, code: res.inviteCode });
       notify(`Generated single-use ${role} invite code.`);
     } catch (err) {
       notify(err instanceof Error ? err.message : "Could not mint invite.", true);
@@ -457,6 +472,11 @@ export function CleanRoomsPage({
       onSignIn();
       return;
     }
+    if (!joinRoomId.trim() || !joinCode.trim()) {
+      notify("Enter both the Clean Room ID and invite code.", true);
+      return;
+    }
+    setBusy(true);
     try {
       const res = await api.agenticRequest<{ data: CleanRoomView }>(
         `/v1/clean-rooms/${encodeURIComponent(joinRoomId.trim())}/join`,
@@ -468,6 +488,8 @@ export function CleanRoomsPage({
       setActiveRoomId(res.data.id);
     } catch (err) {
       notify(err instanceof Error ? err.message : "Failed to join clean room.", true);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -634,14 +656,17 @@ export function CleanRoomsPage({
                   k-Anonymity Floor: k ≥ {simK} people
                 </label>
                 <input
+                  aria-label="k-Anonymity floor"
                   type="range"
                   min={10}
                   max={150}
                   step={5}
                   value={simK}
-                  onChange={(e) => setSimK(Number(e.target.value))}
-                  onMouseUp={() => void runSimulation(simAlgo, simK, simDpEnabled, simEpsilon)}
-                  onTouchEnd={() => void runSimulation(simAlgo, simK, simDpEnabled, simEpsilon)}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    setSimK(next);
+                    void runSimulation(simAlgo, next, simDpEnabled, simEpsilon);
+                  }}
                   style={{ width: "100%" }}
                 />
               </div>
@@ -660,15 +685,18 @@ export function CleanRoomsPage({
                   Differential Privacy Noise (ε = {simEpsilon})
                 </label>
                 <input
+                  aria-label="Differential privacy epsilon"
                   type="range"
                   min={0.1}
                   max={2.0}
                   step={0.1}
                   disabled={!simDpEnabled}
                   value={simEpsilon}
-                  onChange={(e) => setSimEpsilon(Number(e.target.value))}
-                  onMouseUp={() => void runSimulation(simAlgo, simK, simDpEnabled, simEpsilon)}
-                  onTouchEnd={() => void runSimulation(simAlgo, simK, simDpEnabled, simEpsilon)}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    setSimEpsilon(next);
+                    void runSimulation(simAlgo, simK, simDpEnabled, next);
+                  }}
                   style={{ width: "100%" }}
                 />
               </div>
@@ -693,7 +721,7 @@ export function CleanRoomsPage({
                   </div>
                   <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "#fde09b" }}>
                     {simResult.summary.conversionLiftPct !== undefined
-                      ? `+${simResult.summary.conversionLiftPct}%`
+                      ? `${simResult.summary.conversionLiftPct >= 0 ? "+" : ""}${simResult.summary.conversionLiftPct}%`
                       : `${simResult.summary.readinessScore}/99`}
                   </div>
                   <div style={{ fontSize: "0.78rem", color: "#cbd5e1" }}>
@@ -933,12 +961,22 @@ export function CleanRoomsPage({
                   <div style={{ fontWeight: 700, marginBottom: 6 }}>Attach Client-Side SHA-256 Hashed Cohort</div>
                   <input
                     type="text"
+                    aria-label="Dataset name"
                     className="ftd-input"
                     value={dsName}
                     onChange={(e) => setDsName(e.target.value)}
                     style={{ width: "100%", marginBottom: 8 }}
                   />
+                  <input
+                    type="file"
+                    aria-label="Upload CSV cohort file to hash in browser"
+                    accept=".csv,text/csv"
+                    disabled={busy || !activeRoom.active}
+                    onChange={(e) => void handleCsvFile(e)}
+                    style={{ width: "100%", fontSize: "0.78rem", marginBottom: 8 }}
+                  />
                   <textarea
+                    aria-label="Manual CSV lines to hash locally"
                     className="ftd-input"
                     rows={3}
                     value={rawLines}
@@ -964,7 +1002,7 @@ export function CleanRoomsPage({
                           <option key={d.id} value={d.id}>{d.name}</option>
                         ))}
                       </select>
-                      <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => void handleLinkDeployment()}>
+                      <button type="button" disabled={busy || !selectedDepId || !activeRoom.active} className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => void handleLinkDeployment()}>
                         Link
                       </button>
                     </div>
@@ -992,20 +1030,20 @@ export function CleanRoomsPage({
                     <div>
                       <div style={{ fontWeight: 700, marginBottom: 6 }}>Invite Enterprise Partner</div>
                       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                        <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => void handleMintPartnerInvite("contributor")}>
+                        <button type="button" disabled={busy} className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => void handleMintPartnerInvite("contributor")}>
                           + Contributor Invite
                         </button>
-                        <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => void handleMintPartnerInvite("analyst")}>
+                        <button type="button" disabled={busy} className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => void handleMintPartnerInvite("analyst")}>
                           + Analyst Invite
                         </button>
-                        <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => void handleMintPartnerInvite("auditor")}>
+                        <button type="button" disabled={busy} className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => void handleMintPartnerInvite("auditor")}>
                           + Auditor Invite
                         </button>
                       </div>
-                      {latestInvite && (
+                      {latestInvite && latestInvite.roomId === activeRoom.id && (
                         <div style={{ marginTop: 8, fontSize: "0.78rem" }}>
-                          <code>{latestInvite}</code>{" "}
-                          <button type="button" className="v2-copy-btn" onClick={() => copyText("Clean Room Invite", latestInvite)}>
+                          <code>{latestInvite.code}</code>{" "}
+                          <button type="button" className="v2-copy-btn" onClick={() => copyText("Clean Room Invite", latestInvite.code)}>
                             Copy
                           </button>
                         </div>

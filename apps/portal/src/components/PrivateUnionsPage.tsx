@@ -8,6 +8,7 @@ import { PrivateUnion3DSummary, PrivateUnionVault3D } from "./dashboard/enterpri
 interface PrivateUnionsPageProps {
   api: FtdpApiClient;
   isSignedIn: boolean;
+  hasBearerJwt?: boolean;
   myDeployments: Deployment[];
   onSignIn: () => void;
   onOpenCleanRooms: () => void;
@@ -68,6 +69,7 @@ const COMPLIANCE_OPTIONS = [
 export function PrivateUnionsPage({
   api,
   isSignedIn,
+  hasBearerJwt,
   myDeployments,
   onSignIn,
   onOpenCleanRooms,
@@ -123,7 +125,7 @@ export function PrivateUnionsPage({
     } finally {
       setLoading(false);
     }
-  }, [api, isSignedIn]);
+  }, [api, isSignedIn, hasBearerJwt]);
 
   useEffect(() => {
     void loadUnions();
@@ -262,12 +264,12 @@ export function PrivateUnionsPage({
   "${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 28) || "private-union"}",
   "${name || "Private Union"}",
   unionAdmin,
-  [0x0, USDC],
-  0x0,
+  [address(0), USDC],
+  address(0),
   0
 );
 PrivateDataUnionRegistry.registerPrivateUnion(
-  unionIdBytes32,
+  salt,
   splitterAddress,
   policyHash, // ${complianceProfile}
   ${requireMemberApproval}, // requireMemberApproval
@@ -419,6 +421,7 @@ PrivateDataUnionRegistry.registerPrivateUnion(
           <PrivateUnionVault3D
             union={activeUnion || previewUnionSummary}
             totalUnions={unions.length}
+            isPreview={!activeUnion}
           />
 
           <div className="v2-grid-2" style={{ alignItems: "start", gap: 22 }}>

@@ -33,6 +33,7 @@ interface PublisherDashboardProps {
   nodeOnline: boolean;
   defradbConnected: boolean;
   authenticated: boolean;
+  hasBearerJwt?: boolean;
   userEmail: string;
   solanaWallet: string;
   evmWallet: string;
@@ -149,6 +150,7 @@ const SAMPLE_STREAMS: Array<{ event: string; topic: string; extra: Record<string
 export function PublisherDashboard(props: PublisherDashboardProps) {
   const [activeTab, setActiveTab] = useState<DashTab>("analytics");
   const [gate2Tab, setGate2Tab] = useState<Gate2Tab>("setup");
+  const hadDepRef = React.useRef(false);
   const [analytics, setAnalytics] = useState<AnalyticsPayload | null>(null);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -180,6 +182,16 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
       null,
     [props.myDeployments, props.selectedDepId]
   );
+
+  // Preserve active Enterprise/Chat tab when websites hydrate asynchronously (Gate 2 -> Full Dashboard)
+  useEffect(() => {
+    if (!hadDepRef.current && currentDep) {
+      if (gate2Tab === "private-unions") setActiveTab("private-unions");
+      else if (gate2Tab === "clean-rooms") setActiveTab("clean-rooms");
+      else if (gate2Tab === "chat") setActiveTab("union-chat");
+    }
+    hadDepRef.current = Boolean(currentDep);
+  }, [currentDep, gate2Tab]);
 
   // Keep flags & settings synced with selected deployment and async wallet updates
   useEffect(() => {
@@ -548,6 +560,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
           {gate2Tab === "private-unions" && (
             <PrivateUnionsDashboardTab
               api={props.api}
+              hasBearerJwt={props.hasBearerJwt}
               myDeployments={props.myDeployments}
               copyText={props.copyText}
               notify={props.notify}
@@ -558,6 +571,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
           {gate2Tab === "clean-rooms" && (
             <CleanRoomsDashboardTab
               api={props.api}
+              hasBearerJwt={props.hasBearerJwt}
               myDeployments={props.myDeployments}
               copyText={props.copyText}
               notify={props.notify}
@@ -890,6 +904,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
         {activeTab === "private-unions" && (
           <PrivateUnionsDashboardTab
             api={props.api}
+            hasBearerJwt={props.hasBearerJwt}
             myDeployments={props.myDeployments}
             copyText={props.copyText}
             notify={props.notify}
@@ -900,6 +915,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
         {activeTab === "clean-rooms" && (
           <CleanRoomsDashboardTab
             api={props.api}
+            hasBearerJwt={props.hasBearerJwt}
             myDeployments={props.myDeployments}
             copyText={props.copyText}
             notify={props.notify}

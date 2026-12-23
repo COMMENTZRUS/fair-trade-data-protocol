@@ -95,15 +95,27 @@ export function Navbar({
 }: NavbarProps) {
   const dropdownRef = useRef<HTMLDivElement | null>(null);
   const enterpriseRef = useRef<HTMLDivElement | null>(null);
+  const learnTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const enterpriseTriggerRef = useRef<HTMLButtonElement | null>(null);
   const isSignedIn = Boolean(authenticated || solanaWallet || evmWallet);
+
+  const closeAllMenus = () => {
+    setLearnMenuOpen(false);
+    setEnterpriseMenuOpen(false);
+    setMobileMenuOpen(false);
+  };
 
   useEffect(() => {
     if (!learnMenuOpen && !enterpriseMenuOpen && !mobileMenuOpen) return;
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
+        const returnToEnterprise = enterpriseMenuOpen;
+        const returnToLearn = learnMenuOpen;
         setLearnMenuOpen(false);
         setEnterpriseMenuOpen(false);
         setMobileMenuOpen(false);
+        if (returnToEnterprise) enterpriseTriggerRef.current?.focus();
+        else if (returnToLearn) learnTriggerRef.current?.focus();
       }
     }
     function handleMouseDown(e: MouseEvent) {
@@ -136,7 +148,7 @@ export function Navbar({
             type="button"
             className="v2-brand"
             aria-label="Fair Trade Data Protocol Home"
-            onClick={onGoHome}
+            onClick={() => { closeAllMenus(); onGoHome(); }}
           >
             <img src="/images/hero-logo.png" alt="Fair Trade Data Protocol" className="v2-brand-logo" />
             <span className="v2-brand-text">
@@ -152,7 +164,7 @@ export function Navbar({
             <button
               type="button"
               className={`v2-nav-item ${view === "home" ? "active" : ""}`}
-              onClick={onGoHome}
+              onClick={() => { closeAllMenus(); onGoHome(); }}
             >
               Protocol
             </button>
@@ -160,7 +172,7 @@ export function Navbar({
             <button
               type="button"
               className={`v2-nav-item ${view === "use-cases" ? "active" : ""}`}
-              onClick={onOpenUseCases}
+              onClick={() => { closeAllMenus(); onOpenUseCases(); }}
             >
               Use Cases
             </button>
@@ -168,13 +180,14 @@ export function Navbar({
             <button
               type="button"
               className={`v2-nav-item ${view === "living-history" ? "active" : ""}`}
-              onClick={onOpenLivingHistory}
+              onClick={() => { closeAllMenus(); onOpenLivingHistory(); }}
             >
               Living History
             </button>
 
             <div className="ftd-dropdown" ref={enterpriseRef}>
               <button
+                ref={enterpriseTriggerRef}
                 type="button"
                 className={`v2-nav-item ${view === "private-unions" || view === "clean-rooms" ? "active" : ""}`}
                 aria-expanded={enterpriseMenuOpen}
@@ -192,7 +205,7 @@ export function Navbar({
                     type="button"
                     role="menuitem"
                     className="ftd-dropdown-item"
-                    onClick={onOpenPrivateUnions}
+                    onClick={() => { closeAllMenus(); onOpenPrivateUnions(); }}
                   >
                     <strong>Private Data Unions</strong>
                     <span>Invite-only permissioned co-ops &amp; allowlists (USDC)</span>
@@ -201,7 +214,7 @@ export function Navbar({
                     type="button"
                     role="menuitem"
                     className="ftd-dropdown-item"
-                    onClick={onOpenCleanRooms}
+                    onClick={() => { closeAllMenus(); onOpenCleanRooms(); }}
                   >
                     <strong>Data Clean Rooms</strong>
                     <span>Zero-row overlap, attribution &amp; k-anon compute</span>
@@ -213,18 +226,22 @@ export function Navbar({
             <button
               type="button"
               className={`v2-nav-item ${view === "developers" ? "active" : ""}`}
-              onClick={onOpenDevelopers}
+              onClick={() => { closeAllMenus(); onOpenDevelopers(); }}
             >
               Docs
             </button>
 
             <div className="ftd-dropdown" ref={dropdownRef}>
               <button
+                ref={learnTriggerRef}
                 type="button"
                 className={`v2-nav-item ${view === "learn" ? "active" : ""}`}
                 aria-expanded={learnMenuOpen}
                 aria-haspopup="menu"
-                onClick={() => setLearnMenuOpen((o) => !o)}
+                onClick={() => {
+                  setEnterpriseMenuOpen(false);
+                  setLearnMenuOpen((o) => !o);
+                }}
               >
                 Learn ▾
               </button>
@@ -236,7 +253,7 @@ export function Navbar({
                       type="button"
                       role="menuitem"
                       className="ftd-dropdown-item"
-                      onClick={() => onOpenLearn(item.topic)}
+                      onClick={() => { closeAllMenus(); onOpenLearn(item.topic); }}
                     >
                       <strong>{item.title}</strong>
                       <span>{item.subtitle}</span>
@@ -249,7 +266,7 @@ export function Navbar({
             <button
               type="button"
               className={`v2-nav-item ${view === "dashboard" ? "active" : ""}`}
-              onClick={onOpenDashboard}
+              onClick={() => { closeAllMenus(); onOpenDashboard(); }}
             >
               Dashboard
             </button>
@@ -259,7 +276,7 @@ export function Navbar({
             <button
               type="button"
               className="v2-btn v2-btn-outline v2-btn-sm"
-              onClick={onOpenOnboard}
+              onClick={() => { closeAllMenus(); onOpenOnboard(); }}
             >
               Connect Site
             </button>
@@ -269,7 +286,7 @@ export function Navbar({
                 <button
                   type="button"
                   className="v2-btn v2-btn-primary v2-btn-sm"
-                  onClick={onOpenDashboard}
+                  onClick={() => { closeAllMenus(); onOpenDashboard(); }}
                   title="Open your Live Data Union Dashboard"
                 >
                   {accountLabel}
@@ -278,7 +295,7 @@ export function Navbar({
                   type="button"
                   className="v2-nav-item"
                   style={{ fontSize: "0.78rem", padding: "6px 8px" }}
-                  onClick={onSignOut}
+                  onClick={() => { closeAllMenus(); onSignOut(); }}
                 >
                   Sign Out
                 </button>
@@ -287,7 +304,7 @@ export function Navbar({
               <button
                 type="button"
                 className="v2-btn v2-btn-primary v2-btn-sm"
-                onClick={onSignIn}
+                onClick={() => { closeAllMenus(); onSignIn(); }}
                 data-testid="navbar-privy-login"
               >
                 {privyEnabled ? "Log In" : "Connect Wallet"}
@@ -297,14 +314,14 @@ export function Navbar({
 
           <div className="ftd-mobile-header-actions">
             {isSignedIn ? (
-              <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={onOpenDashboard}>
+              <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={() => { closeAllMenus(); onOpenDashboard(); }}>
                 Dashboard
               </button>
             ) : (
               <button
                 type="button"
                 className="v2-btn v2-btn-primary v2-btn-sm"
-                onClick={onSignIn}
+                onClick={() => { closeAllMenus(); onSignIn(); }}
                 data-testid="mobile-privy-login"
               >
                 {privyEnabled ? "Log In" : "Connect"}
@@ -316,7 +333,8 @@ export function Navbar({
               className="ftd-hamburger-btn"
               aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
               aria-expanded={mobileMenuOpen}
-              onClick={() => setMobileMenuOpen((o) => !o)}
+              aria-controls="ftd-mobile-drawer"
+              onClick={() => { setLearnMenuOpen(false); setEnterpriseMenuOpen(false); setMobileMenuOpen((o) => !o); }}
             >
               {mobileMenuOpen ? (
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
@@ -335,7 +353,7 @@ export function Navbar({
         </div>
       </header>
 
-      <nav className={`ftd-mobile-drawer ${mobileMenuOpen ? "is-open" : ""}`} aria-label="Mobile navigation">
+      <nav id="ftd-mobile-drawer" className={`ftd-mobile-drawer ${mobileMenuOpen ? "is-open" : ""}`} aria-label="Mobile navigation">
         <div className="ftd-mobile-drawer-list">
           <button
             type="button"

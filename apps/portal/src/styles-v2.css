@@ -2351,7 +2351,8 @@ pre code {
   .v2-talk-pill-float-2,
   .v2-talk-pill-float-3,
   .v2-talk-dash,
-  .v2-talk-dot {
+  .v2-talk-dot,
+  .ftd-stream-flow-line {
     animation: none !important;
   }
 }

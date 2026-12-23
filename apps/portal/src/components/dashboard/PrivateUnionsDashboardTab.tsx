@@ -5,6 +5,7 @@ import { PrivateUnionVault3D } from "./enterpriseCharts3d";
 
 interface PrivateUnionsDashboardTabProps {
   api: FtdpApiClient;
+  hasBearerJwt?: boolean;
   myDeployments: Deployment[];
   copyText: (label: string, text: string) => void;
   notify: (text: string, isError?: boolean) => void;
@@ -64,6 +65,7 @@ const COMPLIANCE_CARDS = [
 
 export function PrivateUnionsDashboardTab({
   api,
+  hasBearerJwt,
   myDeployments,
   copyText,
   notify,
@@ -71,6 +73,7 @@ export function PrivateUnionsDashboardTab({
 }: PrivateUnionsDashboardTabProps) {
   const [subView, setSubView] = useState<SubView>("manage");
   const [unions, setUnions] = useState<PrivateUnionView[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState("");
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -101,17 +104,19 @@ export function PrivateUnionsDashboardTab({
 
   const loadUnions = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await api.agenticRequest<{ data: PrivateUnionView[] }>("/v1/private-unions");
       const list = Array.isArray(res.data) ? res.data : [];
       setUnions(list);
       setSelectedId((prev) => (prev && list.some((u) => u.id === prev) ? prev : list[0]?.id || ""));
-    } catch {
+    } catch (err) {
       setUnions([]);
+      setLoadError(err instanceof Error ? err.message : "Could not load Private Data Unions. Complete sign-in and retry.");
     } finally {
       setLoading(false);
     }
-  }, [api]);
+  }, [api, hasBearerJwt]);
 
   useEffect(() => {
     void loadUnions();
@@ -136,7 +141,7 @@ export function PrivateUnionsDashboardTab({
           category: category.trim() || "retail-media",
           complianceProfile: preset?.complianceProfile || complianceProfile,
           settlementRail,
-          pricePerQueryUsdc: Number(priceUsdc) || 15,
+          pricePerQueryUsdc: Number.isFinite(Number(priceUsdc)) && Number(priceUsdc) >= 0.01 ? Number(priceUsdc) : 15,
           publisherSplitBps: Math.round(splitPct * 100),
           requireMemberApproval,
           requireBuyerApproval,
@@ -337,7 +342,16 @@ export function PrivateUnionsDashboardTab({
                   <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10, paddingTop: 12, borderTop: "1px solid var(--v2-border)" }}>
                     <div>
                       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 4 }}>
-                        <span className={`v2-pill ${activeUnion.paused ? "demo" : "live"}`}>{activeUnion.paused ? "Paused" : "Active"}</span>
+                        <span
+                          className={`v2-pill ${activeUnion.paused ? "" : "live"}`}
+                          style={
+                            activeUnion.paused
+                              ? { background: "#fee2e2", color: "#991b1b", border: "1px solid #fecaca" }
+                              : undefined
+                          }
+                        >
+                          {activeUnion.paused ? "Paused" : "Active"}
+                        </span>
                         <span className="v2-pill aqua">{activeUnion.complianceProfile}</span>
                         <span className="v2-pill gold">${activeUnion.pricePerQueryUsdc} USDC/query</span>
                         <span className="v2-pill">Role: {activeUnion.myRole}</span>
@@ -424,8 +438,34 @@ export function PrivateUnionsDashboardTab({
                         <div style={{ fontWeight: 700, color: "var(--v2-navy)" }}>
                           Allowlist Chips ({activeUnion.memberCount} Members · {activeUnion.buyerCount} Buyers)
                         </div>
+                        {loadError && (
+                          <div style={{ fontSize: "0.78rem", color: "#991b1b", background: "#fef2f2", padding: "6px 10px", borderRadius: 8 }}>
+                            {loadError}
+                          </div>
+                        )}
+                        {(activeUnion.deploymentIds || []).length > 0 && (
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
+                            {(activeUnion.deploymentIds || []).map((depId) => {
+                              const depName = myDeployments.find((d) => d.id === depId)?.name || depId.slice(0, 14);
+                              return (
+                                <span key={`d-${depId}`} className="v2-pill" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                                  {depName}
+                                  <button
+                                    type="button"
+                                    aria-label={`Unlink website ${depName}`}
+                                    disabled={busy}
+                                    onClick={() => void handleAllowlist({ removeDeploymentId: depId }, "Website unlinked.")}
+                                    style={{ background: "none", border: "none", cursor: "pointer", padding: 0, fontWeight: 800, color: "inherit" }}
+                                  >
+                                    ×
+                                  </button>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
                         <div style={{ display: "flex", gap: 6 }}>
-                          <input className="ftd-input" placeholder="Add member email or wallet" value={newMember} onChange={(e) => setNewMember(e.target.value)} style={{ flex: 1 }} />
+                          <input aria-label="Member email or wallet" className="ftd-input" placeholder="Add member email or wallet" value={newMember} onChange={(e) => setNewMember(e.target.value)} style={{ flex: 1 }} />
                           <button
                             type="button"
                             className="v2-btn v2-btn-outline v2-btn-sm"
@@ -454,7 +494,7 @@ export function PrivateUnionsDashboardTab({
                           ))}
                         </div>
                         <div style={{ display: "flex", gap: 6 }}>
-                          <input className="ftd-input" placeholder="Add buyer email or wallet" value={newBuyer} onChange={(e) => setNewBuyer(e.target.value)} style={{ flex: 1 }} />
+                          <input aria-label="Buyer email or wallet" className="ftd-input" placeholder="Add buyer email or wallet" value={newBuyer} onChange={(e) => setNewBuyer(e.target.value)} style={{ flex: 1 }} />
                           <button
                             type="button"
                             className="v2-btn v2-btn-outline v2-btn-sm"

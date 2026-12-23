@@ -12,8 +12,11 @@ export const DEFAULT_AUTO_CAPTURE: AutoCaptureConfig = {
 };
 
 export function getSnippetHost(): string {
-  if (typeof window !== "undefined" && window.location.origin.startsWith("http")) {
-    return window.location.origin;
+  if (typeof window !== "undefined") {
+    const origin = window.location.origin;
+    if (origin.startsWith("https://") && !/localhost|127\.0\.0\.1/i.test(origin)) {
+      return origin;
+    }
   }
   return "https://fairtradedata.org";
 }

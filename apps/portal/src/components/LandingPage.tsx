@@ -312,7 +312,7 @@ export function LandingPage({
     if (copyText) {
       copyText(label, text);
     } else if (navigator.clipboard) {
-      void navigator.clipboard.writeText(text);
+      void navigator.clipboard.writeText(text).catch(() => {});
     }
   }
 
@@ -446,7 +446,9 @@ export function LandingPage({
             </div>
             <div className="v2-metric-tile">
               <div className="v2-metric-label">Live Data Unions</div>
-              <div className="v2-metric-value">2 Active</div>
+              <div className="v2-metric-value">
+                {liveProofLinks?.unionCount ? `${liveProofLinks.unionCount} Active` : "4 Core"}
+              </div>
               <div className="v2-metric-sub">Audited On-Chain Pools</div>
             </div>
           </div>

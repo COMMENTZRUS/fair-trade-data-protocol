@@ -156,17 +156,28 @@ const API_ENDPOINTS = [
   { group: "KYA & A2A RFD", method: "GET", path: "/v1/kya/:actorId", desc: "Deterministic 0–100 Know Your Agent (KYA) trust score, tier, discount & rate limit" },
   { group: "KYA & A2A RFD", method: "POST", path: "/v1/a2a/rfds", desc: "Open an authenticated A2A Request-for-Data deal; POST /:id/quotes to bid (write:pricing); POST /:id/clear for atomic SLS v2 license" },
   { group: "Webhooks", method: "POST", path: "/v1/webhooks", desc: "Register SSRF-guarded HMAC-SHA256 webhooks (secrets AES-256-GCM encrypted at rest; operator auth)" },
-  { group: "Private Unions", method: "GET/POST", path: "/v1/private-unions", desc: "List or create invite-only Private Data Unions with allowlists & US compliance profiles (auth required)" },
-  { group: "Private Unions", method: "POST", path: "/v1/private-unions/:id/invites", desc: "Mint single-use invite code (plaintext returned once, SHA-256 hash stored; admin only)" },
+  { group: "Private Unions", method: "GET/POST", path: "/v1/private-unions", desc: "List or create invite-only Private Data Unions with allowlists & US compliance profiles (manage:union for POST)" },
+  { group: "Private Unions", method: "GET", path: "/v1/private-unions/:id", desc: "Get details for a specific Private Data Union (admin, approved member, or buyer)" },
+  { group: "Private Unions", method: "POST", path: "/v1/private-unions/:id/invites", desc: "Mint single-use invite code (plaintext returned once, SHA-256 hash stored; admin / manage:union)" },
   { group: "Private Unions", method: "POST", path: "/v1/private-unions/:id/join", desc: "Redeem a single-use ftdp_inv_... invite code as member, buyer, or both" },
-  { group: "Private Unions", method: "POST", path: "/v1/private-unions/:id/allowlist", desc: "Add/remove approved members, buyers, deployments, or toggle pause kill switch (admin only)" },
-  { group: "Private Unions", method: "POST", path: "/v1/private-unions/:id/query", desc: "Query zero-PII aggregates from an allowlisted buyer and receive a signed FTDP_CONSENT_V1 receipt" },
+  { group: "Private Unions", method: "POST", path: "/v1/private-unions/:id/allowlist", desc: "Add/remove approved members, buyers, deployments, or toggle pause kill switch (admin / manage:union)" },
+  { group: "Private Unions", method: "POST", path: "/v1/private-unions/:id/query", desc: "Query k-anonymous zero-PII aggregates from an allowlisted buyer (unbilled private_union_query receipt)" },
   { group: "Clean Rooms", method: "GET", path: "/v1/clean-rooms/templates", desc: "Public enterprise Data Clean Room blueprints (retail media, overlap, AI sandbox, regulated cohort)" },
-  { group: "Clean Rooms", method: "POST", path: "/v1/clean-rooms/simulate", desc: "Public synthetic clean-room simulator enforcing k-anonymity suppression & Laplace ε-DP noise" },
-  { group: "Clean Rooms", method: "GET/POST", path: "/v1/clean-rooms", desc: "List or create multi-party Data Clean Rooms with k-anonymity & ε-DP budgets (auth required)" },
-  { group: "Clean Rooms", method: "POST", path: "/v1/clean-rooms/:id/datasets", desc: "Attach owned FTDP deployment or client-hashed SHA-256 cohort (raw PII rejected fail-closed)" },
-  { group: "Clean Rooms", method: "POST", path: "/v1/clean-rooms/:id/jobs", desc: "Execute approved PSI/attribution job (0 raw rows exposed, 429 on ε budget exhaustion)" },
-  { group: "Clean Rooms", method: "GET", path: "/v1/clean-rooms/:id/audit", desc: "Immutable clean-room execution audit log (members only)" },
+  { group: "Clean Rooms", method: "POST", path: "/v1/clean-rooms/simulate", desc: "Public synthetic clean-room simulator enforcing complementary k-anonymity & L1-calibrated Laplace DP" },
+  { group: "Clean Rooms", method: "GET/POST", path: "/v1/clean-rooms", desc: "List or create multi-party Data Clean Rooms with compliance floors & ε-DP budgets (manage:union for POST)" },
+  { group: "Clean Rooms", method: "GET", path: "/v1/clean-rooms/:id", desc: "Get details of a specific Data Clean Room (members only; hashedRows never returned)" },
+  { group: "Clean Rooms", method: "POST", path: "/v1/clean-rooms/:id/status", desc: "Pause or resume a Data Clean Room (room admin / manage:union)" },
+  { group: "Clean Rooms", method: "POST", path: "/v1/clean-rooms/:id/invites", desc: "Mint single-use partner invite code with optional restrictedTo identity lock (admin / manage:union)" },
+  { group: "Clean Rooms", method: "POST", path: "/v1/clean-rooms/:id/join", desc: "Redeem a single-use ftdp_dcr_... invite code (upgrades role cleanly without burning on downgrade)" },
+  { group: "Clean Rooms", method: "POST", path: "/v1/clean-rooms/:id/datasets", desc: "Attach owned FTDP deployment or client-hashed SHA-256 cohort (<=3,000 rows; strict zero-PII allowlist)" },
+  { group: "Clean Rooms", method: "DELETE", path: "/v1/clean-rooms/:id/datasets/:datasetId", desc: "Delete an attached dataset from a Clean Room (dataset owner or room admin)" },
+  { group: "Clean Rooms", method: "DELETE", path: "/v1/clean-rooms/:id/participants/:participantId", desc: "Remove a non-owner participant from a Clean Room (room admin / manage:union)" },
+  { group: "Clean Rooms", method: "POST", path: "/v1/clean-rooms/:id/jobs", desc: "Execute approved PSI/attribution job (admin/analyst only; 2 distinct partners; signed attestation)" },
+  { group: "Clean Rooms", method: "GET", path: "/v1/clean-rooms/:id/audit", desc: "Immutable clean-room execution audit log (actorIds pseudonymized for non-owners/non-auditors)" },
+  { group: "Agent Safety", method: "GET", path: "/v1/agents/key/whoami", desc: "Inspect scopes, tenantId, and ceilings for the active scoped ftdp_agt_ key" },
+  { group: "Agent Safety", method: "GET", path: "/v1/agents/kill-switch", desc: "Inspect current emergency kill-switch state across autonomous & enterprise routes" },
+  { group: "Epochs & Sync", method: "GET/POST", path: "/v1/epochs/daily", desc: "View daily 3:00 AM ET snapshot schedule; POST /v1/epochs/daily/run triggers manual settlement" },
+  { group: "Living History", method: "GET/POST", path: "/v1/living-history/sync-key", desc: "Check status or issue an owner-scoped revocable extension sync key" },
 ];
 
 function methodClass(method: string): string {
@@ -383,12 +394,10 @@ const solUnion = new SolanaDataUnionClient({
   variant: "admin",
 });
 
-const [shareholderPda, bump] = solUnion.deriveShareholderPda(publisherWallet);
-const updateIx = solUnion.buildAdminModifySharesIx({
-  admin: adminPubkey,
-  shareholder: publisherWallet,
-  newShares: 500n,
-});`;
+const pdas = solUnion.derivePdas({ user: publisherWallet });
+const updateIxs = solUnion.buildAdminModifySharesInstructions(adminPubkey, [
+  { shareholder: publisherWallet, shares: 500n },
+]);`;
 
   const curlQuickstart = `# 1. Check live FTDP Node + Source Network defradb.rs status
 curl -s ${cleanNodeUrl}/health
@@ -1195,6 +1204,7 @@ console.log(receipts.arweaveUrl, receipts.solanaAnchor?.latestEpochAnchor?.explo
                   title="Zero-Knowledge-to-Operator PII Ingestion (curl & TypeScript)"
                   code={`# curl: wrap PII with a user-only key (server returns 400 if shorter than 32 chars)
 curl -s -X POST ${cleanNodeUrl}/v1/records \\
+  -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
   -H "Content-Type: application/json" \\
   -H "x-ftdp-user-vault-key: <32+-char-user-derived-secret-never-stored-by-server>" \\
   -d '{
