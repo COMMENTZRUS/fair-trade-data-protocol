@@ -99,13 +99,13 @@ export class FtdpStore {
   persist() {
     if (!this.dataDir) return;
     fs.mkdirSync(this.dataDir, { recursive: true });
-    // Atomic write via temp file + rename
+    // Atomic write via temp file + rename (compact JSON to minimize event-loop stalls & disk footprint)
     const tmpState = `${this.statePath}.tmp`;
-    fs.writeFileSync(tmpState, JSON.stringify(this.state, null, 2), "utf8");
+    fs.writeFileSync(tmpState, JSON.stringify(this.state), "utf8");
     fs.renameSync(tmpState, this.statePath);
 
     const tmpPii = `${this.piiPath}.tmp`;
-    fs.writeFileSync(tmpPii, JSON.stringify(this.piiVault, null, 2), "utf8");
+    fs.writeFileSync(tmpPii, JSON.stringify(this.piiVault), "utf8");
     fs.renameSync(tmpPii, this.piiPath);
   }
 
@@ -161,6 +161,16 @@ export class FtdpStore {
     delete this.piiVault.piiRecords[deploymentId];
     for (const union of Object.values(this.state.unions)) {
       union.deploymentIds = union.deploymentIds.filter((id) => id !== deploymentId);
+    }
+    if (this.state.agentic?.privateUnions) {
+      for (const pu of Object.values(this.state.agentic.privateUnions)) {
+        pu.deploymentIds = pu.deploymentIds.filter((id: string) => id !== deploymentId);
+      }
+    }
+    if (this.state.agentic?.cleanRooms) {
+      for (const cr of Object.values(this.state.agentic.cleanRooms)) {
+        cr.datasets = cr.datasets.filter((ds: { deploymentId?: string }) => ds.deploymentId !== deploymentId);
+      }
     }
     this.persist();
   }

@@ -198,6 +198,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
   const sybilLimiter = new PublisherSybilLimiter(options.sybilMaxPerWindow ?? 120, 60_000);
   const chatLimiter = new UnionChatRateLimiter(options.chatMaxPerWindow ?? 25, 5 * 60_000);
   const receiptSigningSecret = process.env.FTDP_RECEIPT_SIGNING_SECRET || jwtSecret;
+  if (!process.env.FTDP_RECEIPT_SIGNING_SECRET && (process.env.NODE_ENV === "production" || process.env.RAILWAY_ENVIRONMENT)) {
+    console.warn("[ftdp-node] FTDP_RECEIPT_SIGNING_SECRET is not set; falling back to jwtSecret. Persisted receipts may fail verification across restarts.");
+  }
   let lastPruneMs = Date.now();
 
   async function fetchSolanaUsdcVaultBalance(
@@ -508,6 +511,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
       method !== "GET" &&
       method !== "HEAD" &&
       pathname !== "/v1/living-history/local-chat" &&
+      pathname !== "/v1/clean-rooms/simulate" &&
       !pathname.endsWith("/chat")
     ) {
       return reply(403, {

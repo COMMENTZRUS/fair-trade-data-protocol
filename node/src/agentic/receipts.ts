@@ -13,10 +13,10 @@ export interface FtdpConsentReceipt {
   signature: string;
   buyerActorId?: string;
   amountUsdc?: number;
-  licenseType: "x402_query" | "a2a_rfd" | "mcp_query";
+  licenseType: "x402_query" | "a2a_rfd" | "mcp_query" | "private_union_query";
 }
 
-function stableJson(value: unknown): string {
+export function stableJson(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
   const entries = Object.entries(value as Record<string, unknown>)

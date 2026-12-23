@@ -334,6 +334,8 @@ export interface AgenticState {
   privateUnions?: Record<string, import("./enterpriseRooms").PrivateDataUnionRecord>;
   /** Enterprise Data Clean Rooms (multi-party PSI + k-anonymity + DP compute) */
   cleanRooms?: Record<string, import("./enterpriseRooms").DataCleanRoomRecord>;
+  /** Cumulative differential-privacy epsilon spent per underlying dataset/deployment epoch */
+  datasetEpsilonUsage?: Record<string, number>;
 }
 
 export const CANONICAL_DATA_UNION_IDS = [
@@ -630,7 +632,24 @@ export function ensureAgenticState(store: FtdpStore): AgenticState {
   }
   if (!ag.privateUnions) ag.privateUnions = {};
   if (!ag.cleanRooms) ag.cleanRooms = {};
+  if (!ag.datasetEpsilonUsage) ag.datasetEpsilonUsage = {};
   return ag;
+}
+
+const MAX_AGENT_KEYS = 500;
+const MAX_DAILY_SPEND_CEILING_USDC = 1_000_000;
+const MAX_DAILY_QUERY_CEILING = 1_000_000;
+
+export function pruneAgenticMap<T>(map: Record<string, T>, maxEntries: number, scoreFn?: (v: T) => number): void {
+  const keys = Object.keys(map);
+  if (keys.length <= maxEntries) return;
+  const sorted = scoreFn
+    ? keys.sort((a, b) => scoreFn(map[a]) - scoreFn(map[b]))
+    : keys;
+  const removeCount = keys.length - maxEntries;
+  for (let i = 0; i < removeCount; i++) {
+    delete map[sorted[i]];
+  }
 }
 
 export function hashAgentKey(rawKey: string): string {
@@ -652,6 +671,8 @@ export function issueScopedAgentKey(
   const ag = ensureAgenticState(store);
   const rawToken = `ftdp_agt_${crypto.randomBytes(24).toString("base64url")}`;
   const id = `agt_${crypto.randomBytes(8).toString("hex")}`;
+  const spendRaw = params.dailySpendCeilingUsdc;
+  const queryRaw = params.dailyQueryCeiling;
   const record: StoredAgentKey = {
     id,
     name: params.name.trim().slice(0, 80) || "FTDP Agent Key",
@@ -661,16 +682,17 @@ export function issueScopedAgentKey(
     tenantId: params.tenantId.trim() || "default",
     ownerAddress: params.ownerAddress.trim() || "operator",
     dailySpendCeilingUsdc:
-      typeof params.dailySpendCeilingUsdc === "number" && params.dailySpendCeilingUsdc > 0
-        ? params.dailySpendCeilingUsdc
+      typeof spendRaw === "number" && Number.isFinite(spendRaw) && spendRaw > 0
+        ? Math.min(MAX_DAILY_SPEND_CEILING_USDC, spendRaw)
         : 25,
     dailyQueryCeiling:
-      typeof params.dailyQueryCeiling === "number" && params.dailyQueryCeiling > 0
-        ? Math.floor(params.dailyQueryCeiling)
+      typeof queryRaw === "number" && Number.isFinite(queryRaw) && queryRaw > 0
+        ? Math.min(MAX_DAILY_QUERY_CEILING, Math.floor(queryRaw))
         : 5000,
     createdAt: params.nowSec,
   };
   ag.agentKeys[id] = record;
+  pruneAgenticMap(ag.agentKeys, MAX_AGENT_KEYS, (k) => k.lastUsedAt || k.createdAt);
   store.persist();
   return { rawKey: rawToken, record };
 }

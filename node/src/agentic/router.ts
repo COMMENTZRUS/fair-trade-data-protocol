@@ -79,6 +79,7 @@ import {
   createCleanRoomInvite,
   createPrivateUnion,
   createPrivateUnionInvite,
+  deleteCleanRoomDataset,
   extractCallerIdentities,
   getCleanRoomForCaller,
   getPrivateUnionForCaller,
@@ -87,8 +88,11 @@ import {
   listCleanRoomsForCaller,
   listPrivateUnionsForCaller,
   queryPrivateUnion,
+  removeCleanRoomParticipant,
   runCleanRoomJob,
+  sanitizeCleanRoomAuditForCaller,
   simulateCleanRoomJob,
+  toggleCleanRoomStatus,
   updatePrivateUnionAllowlist,
 } from "./enterpriseRooms";
 import { handleX402UnionQuery, listX402Catalog, X402PaymentVerifier } from "./x402";
@@ -143,24 +147,35 @@ const ipRouteWindows = new Map<string, { count: number; resetAtMs: number }>();
 
 function consumeIpRouteLimit(routeKey: string, clientIp: string, maxPerWindow: number, windowMs: number, nowSec: number): boolean {
   const nowMs = nowSec * 1000;
+  const bucketPrefix = `${routeKey}:`;
   if (ipRouteWindows.size > 5000) {
+    // Evict ONLY expired entries first so rotating IPs cannot reset unexpired rate-limit windows
     for (const [k, v] of ipRouteWindows.entries()) {
       if (nowMs >= v.resetAtMs) ipRouteWindows.delete(k);
     }
-    if (ipRouteWindows.size > 5000) {
-      const oldest = ipRouteWindows.keys().next().value;
-      if (oldest) ipRouteWindows.delete(oldest);
-    }
   }
-  const key = `${routeKey}:${clientIp || "unknown"}`;
+  const key = `${bucketPrefix}${clientIp || "unknown"}`;
   let entry = ipRouteWindows.get(key);
   if (!entry || nowMs >= entry.resetAtMs) {
+    if (!entry && ipRouteWindows.size >= 10000) {
+      // Hard memory cap: fail closed rather than dropping active attackers' windows
+      return false;
+    }
     entry = { count: 0, resetAtMs: nowMs + windowMs };
     ipRouteWindows.set(key, entry);
   }
   if (entry.count >= maxPerWindow) return false;
   entry.count += 1;
   return true;
+}
+
+function parsePlainObjectBody(parseBody: () => unknown): { ok: true; body: Record<string, unknown> } | { ok: false; error: string } {
+  const raw = parseBody();
+  if (raw === undefined || raw === null) return { ok: true, body: {} };
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "Request body must be a JSON object." };
+  }
+  return { ok: true, body: raw as Record<string, unknown> };
 }
 
 export async function tryHandleAgenticRoute(
@@ -223,12 +238,13 @@ export async function tryHandleAgenticRoute(
       isAllowlistedOperatorSession ||
       (agentKey && hasAgentScope(agentKey, "manage:union"))
   );
+  const isProductionEnv =
+    process.env.NODE_ENV === "production" || Boolean(process.env.RAILWAY_ENVIRONMENT);
   const allowUnauthDev =
-    !apiKeyConfigured &&
-    process.env.NODE_ENV !== "production" &&
-    !process.env.RAILWAY_ENVIRONMENT;
+    !isProductionEnv &&
+    (!apiKeyConfigured || process.env.FTDP_ALLOW_UNAUTHENTICATED_DEV === "true");
   const requireNodeOperator = () =>
-    apiKeyConfigured ? isNodeOperator : allowUnauthDev || process.env.FTDP_ALLOW_UNAUTHENTICATED_DEV === "true";
+    apiKeyConfigured ? isNodeOperator : allowUnauthDev;
   const operatorDenied = (message = "Forbidden: node operator privileges required") =>
     session || agentKey
       ? jsonReply(403, { error: message })
@@ -371,8 +387,11 @@ export async function tryHandleAgenticRoute(
     const resolvedTenantId = operatorCanMint
       ? typeof body.tenantId === "string" && body.tenantId.trim()
         ? body.tenantId.trim()
-        : session?.subject || "default"
+        : session?.subject || ""
       : session!.subject;
+    if (!resolvedTenantId) {
+      return jsonReply(400, { error: "Explicit non-empty tenantId is required when operator mints an agent key." });
+    }
     const resolvedOwner = operatorCanMint ? session?.subject || "operator" : session!.subject;
 
     const { rawKey, record } = issueScopedAgentKey(store, {
@@ -998,9 +1017,18 @@ export async function tryHandleAgenticRoute(
   if (receiptMatch && method === "GET") {
     const receiptId = safeDecode(receiptMatch[1]);
     const ag = ensureAgenticState(store);
-    const rec = ag.receipts[receiptId];
+    const rec = Object.hasOwn(ag.receipts, receiptId) ? ag.receipts[receiptId] : undefined;
     if (!rec) return jsonReply(404, { verified: false, error: "Receipt not found", receiptId });
     const check = verifyConsentReceipt(rec, signingSecret);
+    if (rec.licenseType === "private_union_query" && !hasValidApiKey && !session && !agentKey) {
+      const { buyerActorId: _buyer, amountUsdc: _amt, ...publicReceipt } = rec;
+      return jsonReply(200, {
+        verified: check.valid,
+        ...(check.reason ? { reason: check.reason } : {}),
+        redacted: true,
+        receipt: publicReceipt,
+      });
+    }
     return jsonReply(200, {
       verified: check.valid,
       ...(check.reason ? { reason: check.reason } : {}),
@@ -1089,14 +1117,28 @@ export async function tryHandleAgenticRoute(
       return jsonReply(403, { error: "Forbidden: you can only modify your own tenant ceiling" });
     }
     const tenantId = operatorCanEditAny ? requestedTenant || "default" : session!.subject;
+    if (
+      body.dailySpendCeilingUsdc !== undefined &&
+      (typeof body.dailySpendCeilingUsdc !== "number" ||
+        !Number.isFinite(body.dailySpendCeilingUsdc) ||
+        body.dailySpendCeilingUsdc < 0 ||
+        body.dailySpendCeilingUsdc > 1_000_000)
+    ) {
+      return jsonReply(400, { error: "dailySpendCeilingUsdc must be a finite number between 0 and 1,000,000." });
+    }
+    if (
+      body.dailyQueryCeiling !== undefined &&
+      (typeof body.dailyQueryCeiling !== "number" ||
+        !Number.isFinite(body.dailyQueryCeiling) ||
+        body.dailyQueryCeiling < 0 ||
+        body.dailyQueryCeiling > 1_000_000)
+    ) {
+      return jsonReply(400, { error: "dailyQueryCeiling must be a finite number between 0 and 1,000,000." });
+    }
     const dailySpendCeilingUsdc =
-      typeof body.dailySpendCeilingUsdc === "number" && body.dailySpendCeilingUsdc >= 0
-        ? body.dailySpendCeilingUsdc
-        : 25;
+      typeof body.dailySpendCeilingUsdc === "number" ? body.dailySpendCeilingUsdc : 25;
     const dailyQueryCeiling =
-      typeof body.dailyQueryCeiling === "number" && body.dailyQueryCeiling >= 0
-        ? Math.floor(body.dailyQueryCeiling)
-        : 5000;
+      typeof body.dailyQueryCeiling === "number" ? Math.floor(body.dailyQueryCeiling) : 5000;
     const ag = ensureAgenticState(store);
     const existing = ag.tenantCeilings[tenantId];
     ag.tenantCeilings[tenantId] = {
@@ -1325,17 +1367,26 @@ export async function tryHandleAgenticRoute(
   }
 
   // ==================== 10. PRIVATE DATA UNIONS (PERMISSIONED / INVITE-ONLY) ====================
-  const enterpriseCaller = extractCallerIdentities(session, hasValidApiKey, agentKey);
+  const enterpriseCaller = extractCallerIdentities(session, hasValidApiKey, agentKey, apiKeyConfigured);
   const hasEnterpriseAuth = Boolean(session || agentKey || hasValidApiKey);
   const resolveEnterpriseCaller = () => {
     if (hasEnterpriseAuth) return enterpriseCaller;
-    if (allowUnauthDev || process.env.FTDP_ALLOW_UNAUTHENTICATED_DEV === "true") {
+    if (allowUnauthDev && !isProductionEnv) {
       return {
         ids: new Set(["dev-local"]),
         primaryId: "dev-local",
         primaryLabel: "Local Dev",
         isOperator: true,
+        session: null,
+        hasValidApiKey: false,
+        apiKeyConfigured: false,
       };
+    }
+    return null;
+  };
+  const checkEnterpriseScope = (scope: AgentKeyScope): AgenticResponseOutput | null => {
+    if (agentKey && !hasAgentScope(agentKey, scope)) {
+      return jsonReply(403, { error: `Forbidden: agent key lacks required scope "${scope}".` });
     }
     return null;
   };
@@ -1343,14 +1394,22 @@ export async function tryHandleAgenticRoute(
   if (pathname === "/v1/private-unions" && method === "GET") {
     const caller = resolveEnterpriseCaller();
     if (!caller) return jsonReply(401, { error: "Sign in or provide an API key to view Private Data Unions." });
+    const denied = checkEnterpriseScope("read:catalog");
+    if (denied) return denied;
     return jsonReply(200, { data: listPrivateUnionsForCaller(store, caller) });
   }
 
   if (pathname === "/v1/private-unions" && method === "POST") {
     const caller = resolveEnterpriseCaller();
     if (!caller) return jsonReply(401, { error: "Sign in or provide an API key to create a Private Data Union." });
-    const body = (parseBody() || {}) as Record<string, unknown>;
-    const res = createPrivateUnion(store, caller, body, nowSec);
+    const denied = checkEnterpriseScope("manage:union");
+    if (denied) return denied;
+    if (!consumeIpRouteLimit("pdu-create", clientIp, 30, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for creating Private Data Unions." });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = createPrivateUnion(store, caller, parsed.body, nowSec);
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     const view = getPrivateUnionForCaller(store, res.union.id, caller);
     return jsonReply(201, { data: view.ok ? view.view : res.union });
@@ -1360,6 +1419,8 @@ export async function tryHandleAgenticRoute(
   if (pduDetailMatch && method === "GET") {
     const caller = resolveEnterpriseCaller();
     if (!caller) return jsonReply(401, { error: "Authentication required" });
+    const denied = checkEnterpriseScope("read:catalog");
+    if (denied) return denied;
     const res = getPrivateUnionForCaller(store, safeDecode(pduDetailMatch[1]), caller);
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, { data: res.view });
@@ -1369,8 +1430,14 @@ export async function tryHandleAgenticRoute(
   if (pduInviteMatch && method === "POST") {
     const caller = resolveEnterpriseCaller();
     if (!caller) return jsonReply(401, { error: "Authentication required" });
-    const body = (parseBody() || {}) as Record<string, unknown>;
-    const res = createPrivateUnionInvite(store, safeDecode(pduInviteMatch[1]), caller, body, nowSec);
+    const denied = checkEnterpriseScope("manage:union");
+    if (denied) return denied;
+    if (!consumeIpRouteLimit("pdu-invite", clientIp, 60, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for invite creation." });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = createPrivateUnionInvite(store, safeDecode(pduInviteMatch[1]), caller, parsed.body, nowSec);
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(201, res);
   }
@@ -1379,8 +1446,14 @@ export async function tryHandleAgenticRoute(
   if (pduJoinMatch && method === "POST") {
     const caller = resolveEnterpriseCaller();
     if (!caller) return jsonReply(401, { error: "Sign in to redeem a Private Data Union invite code." });
-    const body = (parseBody() || {}) as Record<string, unknown>;
-    const inviteCode = typeof body.inviteCode === "string" ? body.inviteCode : "";
+    const denied = checkEnterpriseScope("query:union");
+    if (denied) return denied;
+    if (!consumeIpRouteLimit("pdu-join", clientIp, 20, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Too many invite redemption attempts. Try again later." });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const inviteCode = typeof parsed.body.inviteCode === "string" ? parsed.body.inviteCode : "";
     const res = joinPrivateUnionWithInvite(store, safeDecode(pduJoinMatch[1]), caller, inviteCode, nowSec);
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, { joined: true, data: res.union });
@@ -1390,8 +1463,11 @@ export async function tryHandleAgenticRoute(
   if (pduAllowMatch && method === "POST") {
     const caller = resolveEnterpriseCaller();
     if (!caller) return jsonReply(401, { error: "Authentication required" });
-    const body = (parseBody() || {}) as Record<string, unknown>;
-    const res = updatePrivateUnionAllowlist(store, safeDecode(pduAllowMatch[1]), caller, body, nowSec);
+    const denied = checkEnterpriseScope("manage:union");
+    if (denied) return denied;
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = updatePrivateUnionAllowlist(store, safeDecode(pduAllowMatch[1]), caller, parsed.body, nowSec);
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, { data: res.union });
   }
@@ -1400,6 +1476,11 @@ export async function tryHandleAgenticRoute(
   if (pduQueryMatch && method === "POST") {
     const caller = resolveEnterpriseCaller();
     if (!caller) return jsonReply(401, { error: "Authentication required to query a Private Data Union." });
+    const denied = checkEnterpriseScope("query:union");
+    if (denied) return denied;
+    if (!consumeIpRouteLimit("pdu-query", `${caller.primaryId}:${clientIp}`, 60, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for Private Data Union queries." });
+    }
     const res = queryPrivateUnion(store, safeDecode(pduQueryMatch[1]), caller, signingSecret, nowSec);
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, { data: res.payload, receipt: res.receipt });
@@ -1414,24 +1495,33 @@ export async function tryHandleAgenticRoute(
     if (!consumeIpRouteLimit("clean-room-sim", clientIp, 30, 15 * 60 * 1000, nowSec)) {
       return jsonReply(429, { error: "Rate limit exceeded for clean-room simulator. Try again shortly." });
     }
-    const body = (parseBody() || {}) as Record<string, unknown>;
-    const result = simulateCleanRoomJob(body, nowSec);
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const result = simulateCleanRoomJob(parsed.body, nowSec);
     return jsonReply(200, { simulated: true, data: result });
   }
 
   if (pathname === "/v1/clean-rooms" && method === "GET") {
     const caller = resolveEnterpriseCaller();
     if (!caller) return jsonReply(401, { error: "Sign in or provide an API key to view Data Clean Rooms." });
+    const denied = checkEnterpriseScope("read:catalog");
+    if (denied) return denied;
     return jsonReply(200, { data: listCleanRoomsForCaller(store, caller) });
   }
 
   if (pathname === "/v1/clean-rooms" && method === "POST") {
     const caller = resolveEnterpriseCaller();
     if (!caller) return jsonReply(401, { error: "Sign in or provide an API key to create a Data Clean Room." });
-    const body = (parseBody() || {}) as Record<string, unknown>;
-    const res = createCleanRoom(store, caller, body, nowSec);
+    const denied = checkEnterpriseScope("manage:union");
+    if (denied) return denied;
+    if (!consumeIpRouteLimit("dcr-create", clientIp, 30, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for creating Data Clean Rooms." });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = createCleanRoom(store, caller, parsed.body, nowSec);
     if (!res.ok) return jsonReply(res.status, { error: res.error });
-    const view = getCleanRoomForCaller(store, res.room.id, caller);
+    const view = getCleanRoomForCaller(store, res.room.id, caller, nowSec);
     return jsonReply(201, { data: view.ok ? view.view : res.room });
   }
 
@@ -1441,17 +1531,75 @@ export async function tryHandleAgenticRoute(
     if (roomId === "templates" || roomId === "simulate") return jsonReply(404, { error: "Clean Room not found" });
     const caller = resolveEnterpriseCaller();
     if (!caller) return jsonReply(401, { error: "Authentication required" });
-    const res = getCleanRoomForCaller(store, roomId, caller);
+    const denied = checkEnterpriseScope("read:catalog");
+    if (denied) return denied;
+    const res = getCleanRoomForCaller(store, roomId, caller, nowSec);
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, { data: res.view });
+  }
+
+  const dcrStatusMatch = pathname.match(/^\/v1\/clean-rooms\/([^/]+)\/status$/);
+  if (dcrStatusMatch && method === "POST") {
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Authentication required" });
+    const denied = checkEnterpriseScope("manage:union");
+    if (denied) return denied;
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    if (typeof parsed.body.active !== "boolean") {
+      return jsonReply(400, { error: 'Field "active" (boolean) is required.' });
+    }
+    const res = toggleCleanRoomStatus(store, safeDecode(dcrStatusMatch[1]), caller, parsed.body.active, nowSec);
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { data: res.room });
+  }
+
+  const dcrDatasetDelMatch = pathname.match(/^\/v1\/clean-rooms\/([^/]+)\/datasets\/([^/]+)$/);
+  if (dcrDatasetDelMatch && method === "DELETE") {
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Authentication required" });
+    const denied = checkEnterpriseScope("write:signals");
+    if (denied) return denied;
+    const res = deleteCleanRoomDataset(
+      store,
+      safeDecode(dcrDatasetDelMatch[1]),
+      safeDecode(dcrDatasetDelMatch[2]),
+      caller,
+      nowSec
+    );
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { data: res.room });
+  }
+
+  const dcrParticipantDelMatch = pathname.match(/^\/v1\/clean-rooms\/([^/]+)\/participants\/([^/]+)$/);
+  if (dcrParticipantDelMatch && method === "DELETE") {
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Authentication required" });
+    const denied = checkEnterpriseScope("manage:union");
+    if (denied) return denied;
+    const res = removeCleanRoomParticipant(
+      store,
+      safeDecode(dcrParticipantDelMatch[1]),
+      safeDecode(dcrParticipantDelMatch[2]),
+      caller,
+      nowSec
+    );
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { data: res.room });
   }
 
   const dcrDatasetMatch = pathname.match(/^\/v1\/clean-rooms\/([^/]+)\/datasets$/);
   if (dcrDatasetMatch && method === "POST") {
     const caller = resolveEnterpriseCaller();
     if (!caller) return jsonReply(401, { error: "Authentication required" });
-    const body = (parseBody() || {}) as Record<string, unknown>;
-    const res = addCleanRoomDataset(store, safeDecode(dcrDatasetMatch[1]), caller, body, nowSec);
+    const denied = checkEnterpriseScope("write:signals");
+    if (denied) return denied;
+    if (!consumeIpRouteLimit("dcr-dataset", clientIp, 40, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for clean-room dataset uploads." });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = addCleanRoomDataset(store, safeDecode(dcrDatasetMatch[1]), caller, parsed.body, nowSec);
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(201, { data: res.dataset });
   }
@@ -1460,8 +1608,14 @@ export async function tryHandleAgenticRoute(
   if (dcrInviteMatch && method === "POST") {
     const caller = resolveEnterpriseCaller();
     if (!caller) return jsonReply(401, { error: "Authentication required" });
-    const body = (parseBody() || {}) as Record<string, unknown>;
-    const res = createCleanRoomInvite(store, safeDecode(dcrInviteMatch[1]), caller, body, nowSec);
+    const denied = checkEnterpriseScope("manage:union");
+    if (denied) return denied;
+    if (!consumeIpRouteLimit("dcr-invite", clientIp, 60, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for clean-room invites." });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = createCleanRoomInvite(store, safeDecode(dcrInviteMatch[1]), caller, parsed.body, nowSec);
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(201, res);
   }
@@ -1470,8 +1624,14 @@ export async function tryHandleAgenticRoute(
   if (dcrJoinMatch && method === "POST") {
     const caller = resolveEnterpriseCaller();
     if (!caller) return jsonReply(401, { error: "Sign in to redeem a Clean Room invite code." });
-    const body = (parseBody() || {}) as Record<string, unknown>;
-    const inviteCode = typeof body.inviteCode === "string" ? body.inviteCode : "";
+    const denied = checkEnterpriseScope("query:union");
+    if (denied) return denied;
+    if (!consumeIpRouteLimit("dcr-join", clientIp, 20, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Too many invite redemption attempts. Try again later." });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const inviteCode = typeof parsed.body.inviteCode === "string" ? parsed.body.inviteCode : "";
     const res = joinCleanRoomWithInvite(store, safeDecode(dcrJoinMatch[1]), caller, inviteCode, nowSec);
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, { joined: true, data: res.room });
@@ -1481,8 +1641,14 @@ export async function tryHandleAgenticRoute(
   if (dcrJobMatch && method === "POST") {
     const caller = resolveEnterpriseCaller();
     if (!caller) return jsonReply(401, { error: "Authentication required" });
-    const body = (parseBody() || {}) as Record<string, unknown>;
-    const res = runCleanRoomJob(store, safeDecode(dcrJobMatch[1]), caller, body, nowSec);
+    const denied = checkEnterpriseScope("query:union");
+    if (denied) return denied;
+    if (!consumeIpRouteLimit("dcr-job", `${caller.primaryId}:${clientIp}`, 60, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for clean-room jobs." });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = runCleanRoomJob(store, safeDecode(dcrJobMatch[1]), caller, parsed.body, nowSec, signingSecret);
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, { data: res.result, auditEntry: res.auditEntry });
   }
@@ -1491,9 +1657,11 @@ export async function tryHandleAgenticRoute(
   if (dcrAuditMatch && method === "GET") {
     const caller = resolveEnterpriseCaller();
     if (!caller) return jsonReply(401, { error: "Authentication required" });
-    const res = getCleanRoomForCaller(store, safeDecode(dcrAuditMatch[1]), caller);
+    const denied = checkEnterpriseScope("read:catalog");
+    if (denied) return denied;
+    const res = getCleanRoomForCaller(store, safeDecode(dcrAuditMatch[1]), caller, nowSec);
     if (!res.ok) return jsonReply(res.status, { error: res.error });
-    return jsonReply(200, { data: res.room.auditLog });
+    return jsonReply(200, { data: sanitizeCleanRoomAuditForCaller(res.room, caller) });
   }
 
   return null;
