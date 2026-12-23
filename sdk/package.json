@@ -1,6 +1,9 @@
 {
   "name": "@ftdp/sdk",
-  "version": "1.1.0",
+  "version": "1.1.1",
+  "engines": {
+    "node": ">=18"
+  },
   "description": "Fair Trade Data Protocol (FTDP) TypeScript SDK, Data Union client, SLS v2 ABIs, Merkle consent engine, Solana PDA/instruction builders, and embeddable web snippet",
   "homepage": "https://fairtradedata.org",
   "keywords": [
@@ -21,14 +24,24 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/esm/index.js",
-      "require": "./dist/index.js"
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
     },
     "./abis": {
-      "types": "./dist/abis.d.ts",
-      "import": "./dist/esm/abis.js",
-      "require": "./dist/abis.js"
+      "import": {
+        "types": "./dist/esm/abis.d.ts",
+        "default": "./dist/esm/abis.js"
+      },
+      "require": {
+        "types": "./dist/abis.d.ts",
+        "default": "./dist/abis.js"
+      }
     },
     "./snippet": "./dist/ftdp-snippet.js"
   },

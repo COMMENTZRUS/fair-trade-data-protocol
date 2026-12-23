@@ -5,21 +5,35 @@ for (let i = 0; i < BASE58_ALPHABET.length; i++) {
 }
 
 export const ARWEAVE_TX_ID_RE = /^[A-Za-z0-9_-]{43}$/;
+export const SOLANA_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
 export const HEX32_PREFIXED_RE = /^0x[0-9a-f]{64}$/i;
 export const HEX32_RAW_RE = /^[0-9a-f]{64}$/i;
+const MAX_BASE58_INPUT_LEN = 256;
 
 export function isValidArweaveTxId(txId: string): boolean {
-  return typeof txId === "string" && ARWEAVE_TX_ID_RE.test(txId.trim());
+  return typeof txId === "string" && ARWEAVE_TX_ID_RE.test(txId);
+}
+
+export function isValidSolanaSignature(signature: string): boolean {
+  if (typeof signature !== "string" || !SOLANA_SIG_RE.test(signature)) return false;
+  try {
+    return base58Decode(signature).length === 64;
+  } catch {
+    return false;
+  }
 }
 
 export function isHex32(value: string, requirePrefix = true): boolean {
   if (typeof value !== "string") return false;
-  return requirePrefix ? HEX32_PREFIXED_RE.test(value.trim()) : HEX32_RAW_RE.test(value.trim());
+  return requirePrefix ? HEX32_PREFIXED_RE.test(value) : HEX32_RAW_RE.test(value);
 }
 
 export function base58Decode(input: string): Buffer {
-  const s = input.trim();
-  if (!s) throw new Error("Empty Base58 input");
+  if (typeof input !== "string" || input.length === 0) throw new Error("Empty Base58 input");
+  if (input.length > MAX_BASE58_INPUT_LEN) {
+    throw new Error(`Base58 input exceeds max length (${MAX_BASE58_INPUT_LEN})`);
+  }
+  const s = input;
   let leadingZeros = 0;
   while (leadingZeros < s.length && s[leadingZeros] === "1") leadingZeros++;
   if (leadingZeros === s.length) return Buffer.alloc(leadingZeros, 0);
@@ -69,6 +83,9 @@ export function base58Encode(buf: Uint8Array): string {
 }
 
 export function encodeCompactU16(val: number): Buffer {
+  if (!Number.isInteger(val) || val < 0 || val > 0xffff) {
+    throw new Error(`compact-u16 value out of range (expected integer 0..65535, got ${val})`);
+  }
   const out: number[] = [];
   let rem = val;
   while (true) {

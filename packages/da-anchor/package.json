@@ -1,6 +1,9 @@
 {
   "name": "@ftdp/da-anchor",
-  "version": "1.0.0",
+  "version": "1.0.1",
+  "engines": {
+    "node": ">=18"
+  },
   "description": "Shared zero-dependency Arweave ANS-104 Turbo uploader, Solana SPL Memo v2 epoch anchoring, and RFC-6962 Merkle receipt helpers for FTDP, Comment Protocol, and Panorama.",
   "license": "MIT",
   "homepage": "https://fairtradedata.org",
@@ -17,24 +20,44 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/esm/index.js",
-      "require": "./dist/index.js"
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
     },
     "./arweave": {
-      "types": "./dist/arweave.d.ts",
-      "import": "./dist/esm/arweave.js",
-      "require": "./dist/arweave.js"
+      "import": {
+        "types": "./dist/esm/arweave.d.ts",
+        "default": "./dist/esm/arweave.js"
+      },
+      "require": {
+        "types": "./dist/arweave.d.ts",
+        "default": "./dist/arweave.js"
+      }
     },
     "./solana-memo": {
-      "types": "./dist/solanaMemo.d.ts",
-      "import": "./dist/esm/solanaMemo.js",
-      "require": "./dist/solanaMemo.js"
+      "import": {
+        "types": "./dist/esm/solanaMemo.d.ts",
+        "default": "./dist/esm/solanaMemo.js"
+      },
+      "require": {
+        "types": "./dist/solanaMemo.d.ts",
+        "default": "./dist/solanaMemo.js"
+      }
     },
     "./merkle": {
-      "types": "./dist/merkle.d.ts",
-      "import": "./dist/esm/merkle.js",
-      "require": "./dist/merkle.js"
+      "import": {
+        "types": "./dist/esm/merkle.d.ts",
+        "default": "./dist/esm/merkle.js"
+      },
+      "require": {
+        "types": "./dist/merkle.d.ts",
+        "default": "./dist/merkle.js"
+      }
     }
   },
   "files": [

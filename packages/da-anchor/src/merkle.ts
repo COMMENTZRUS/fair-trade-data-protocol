@@ -1,8 +1,9 @@
 import crypto from "crypto";
-import { isHex32 } from "./encoding";
+import { isHex32, isValidArweaveTxId, isValidSolanaSignature } from "./encoding";
 
 const LEAF_DOMAIN_PREFIX = Buffer.from([0x00]);
 const NODE_DOMAIN_PREFIX = Buffer.from([0x01]);
+const EMPTY_TREE_ROOT = crypto.createHash("sha256").digest();
 
 /**
  * RFC-6962 domain-separated leaf hash: `SHA-256(0x00 || payload)`.
@@ -23,82 +24,184 @@ export function rfc6962NodeHash(left: Buffer, right: Buffer): Buffer {
   return crypto.createHash("sha256").update(NODE_DOMAIN_PREFIX).update(left).update(right).digest();
 }
 
+/**
+ * Largest power of two strictly less than `n` (RFC-6962 Section 2.1 split point).
+ */
+function largestPowerOf2LessThan(n: number): number {
+  let k = 1;
+  while ((k << 1) > 0 && (k << 1) < n) {
+    k <<= 1;
+  }
+  return k;
+}
+
+function mth(leaves: Buffer[]): Buffer {
+  const n = leaves.length;
+  if (n === 0) return Buffer.from(EMPTY_TREE_ROOT);
+  if (n === 1) return Buffer.from(leaves[0]);
+  const k = largestPowerOf2LessThan(n);
+  return rfc6962NodeHash(mth(leaves.slice(0, k)), mth(leaves.slice(k)));
+}
+
+function rfc6962AuditPath(leaves: Buffer[], leafIndex: number): Buffer[] {
+  const n = leaves.length;
+  if (n <= 1) return [];
+  const k = largestPowerOf2LessThan(n);
+  if (leafIndex < k) {
+    return [...rfc6962AuditPath(leaves.slice(0, k), leafIndex), mth(leaves.slice(k))];
+  }
+  return [...rfc6962AuditPath(leaves.slice(k), leafIndex - k), mth(leaves.slice(0, k))];
+}
+
+function expectedAuditPathLength(leafIndex: number, leafCount: number): number {
+  let n = leafCount;
+  let m = leafIndex;
+  let len = 0;
+  while (n > 1) {
+    const k = largestPowerOf2LessThan(n);
+    len += 1;
+    if (m < k) {
+      n = k;
+    } else {
+      m -= k;
+      n -= k;
+    }
+  }
+  return len;
+}
+
 export interface Rfc6962MerkleTree {
   root: Buffer;
   rootHex: string;
+  leafCount: number;
+  leaves: Buffer[];
+  /** Retained for backward-compatible callers; level 0 holds the original leaves. */
   layers: Buffer[][];
 }
 
 /**
- * Builds bottom-up RFC-6962 Merkle tree layers (odd nodes duplicate the trailing leaf/node).
+ * Builds an RFC-6962 Section 2.1 Merkle tree (splitting at the largest power of 2 < n —
+ * never duplicating odd trailing leaves, eliminating CVE-2012-2459 aliasing).
  */
 export function buildRfc6962MerkleTree(leaves: Buffer[]): Rfc6962MerkleTree {
   if (leaves.length === 0) {
     throw new Error("Cannot build Merkle tree with zero leaves");
   }
-  const layers: Buffer[][] = [leaves.map((l) => Buffer.from(l))];
+  const copied = leaves.map((l) => {
+    if (l.length !== 32) {
+      throw new Error(`Merkle leaf digest must be 32 bytes (got ${l.length})`);
+    }
+    return Buffer.from(l);
+  });
+  const root = mth(copied);
+  // Build standard promotion layers (odd trailing node is promoted unchanged, NOT duplicated)
+  const layers: Buffer[][] = [copied.map((l) => Buffer.from(l))];
   while (layers[layers.length - 1].length > 1) {
     const prev = layers[layers.length - 1];
     const next: Buffer[] = [];
     for (let i = 0; i < prev.length; i += 2) {
-      const left = prev[i];
-      const right = i + 1 < prev.length ? prev[i + 1] : prev[i];
-      next.push(rfc6962NodeHash(left, right));
+      if (i + 1 < prev.length) {
+        next.push(rfc6962NodeHash(prev[i], prev[i + 1]));
+      } else {
+        next.push(Buffer.from(prev[i]));
+      }
     }
     layers.push(next);
   }
-  const root = layers[layers.length - 1][0];
-  return { root, rootHex: root.toString("hex"), layers };
+  return { root, rootHex: root.toString("hex"), leafCount: copied.length, leaves: copied, layers };
 }
 
 export function getRfc6962MerkleProof(layers: Buffer[][], leafIndex: number): string[] {
-  if (!Number.isInteger(leafIndex) || leafIndex < 0 || layers.length === 0 || leafIndex >= layers[0].length) {
+  if (
+    !Array.isArray(layers) ||
+    layers.length === 0 ||
+    !Number.isInteger(leafIndex) ||
+    leafIndex < 0 ||
+    leafIndex >= layers[0].length
+  ) {
     throw new Error("Invalid leafIndex");
   }
-  const proof: string[] = [];
-  let idx = leafIndex;
-  for (let level = 0; level < layers.length - 1; level++) {
-    const layer = layers[level];
-    const siblingIdx = idx % 2 === 0 ? idx + 1 : idx - 1;
-    const sibling = siblingIdx >= 0 && siblingIdx < layer.length ? layer[siblingIdx] : layer[idx];
-    proof.push(sibling.toString("hex"));
-    idx = Math.floor(idx / 2);
+  return rfc6962AuditPath(layers[0], leafIndex).map((b) => b.toString("hex"));
+}
+
+function foldRfc6962Path(leafBuf: Buffer, leafIndex: number, proof: string[], leafCount: number): Buffer | null {
+  if (
+    !Array.isArray(proof) ||
+    !Number.isInteger(leafCount) ||
+    leafCount < 1 ||
+    !Number.isInteger(leafIndex) ||
+    leafIndex < 0 ||
+    leafIndex >= leafCount
+  ) {
+    return null;
   }
-  return proof;
+  if (proof.length !== expectedAuditPathLength(leafIndex, leafCount)) {
+    return null;
+  }
+  for (const s of proof) {
+    if (typeof s !== "string" || !isHex32(s, false)) return null;
+  }
+
+  // Reconstruct the exact RFC-6962 §2.1 split stack from root down to leaf.
+  const dirs: Array<"left" | "right"> = [];
+  let n = leafCount;
+  let m = leafIndex;
+  while (n > 1) {
+    const k = largestPowerOf2LessThan(n);
+    if (m < k) {
+      dirs.push("left");
+      n = k;
+    } else {
+      dirs.push("right");
+      m -= k;
+      n -= k;
+    }
+  }
+
+  let acc: Buffer = Buffer.from(leafBuf);
+  for (let i = 0; i < proof.length; i++) {
+    const sibling = Buffer.from(proof[i], "hex");
+    const dir = dirs[dirs.length - 1 - i];
+    acc = dir === "left" ? rfc6962NodeHash(acc, sibling) : rfc6962NodeHash(sibling, acc);
+  }
+  return acc;
 }
 
 /**
- * Timing-safe RFC-6962 Merkle inclusion verification over raw 64-hex digests.
+ * Timing-safe RFC-6962 Section 2.1 Merkle inclusion verification over raw 64-hex leaf digests.
+ * Requires `leafCount` to bind exact audit-path depth and prevent root-as-leaf / empty-proof forgery.
  */
 export function verifyRfc6962MerkleProof(
   leafHex: string,
   leafIndex: number,
   proof: string[],
-  rootHex: string
+  rootHex: string,
+  leafCount: number
 ): boolean {
-  if (
-    !isHex32(leafHex, false) ||
-    !isHex32(rootHex, false) ||
-    !Number.isInteger(leafIndex) ||
-    leafIndex < 0
-  ) {
+  if (!isHex32(leafHex, false) || !isHex32(rootHex, false)) {
     return false;
   }
-
-  let computed: Buffer = Buffer.from(leafHex, "hex");
-  let idx = leafIndex;
-  for (const siblingHex of proof) {
-    if (typeof siblingHex !== "string" || !isHex32(siblingHex, false)) {
-      return false;
-    }
-    const sibling = Buffer.from(siblingHex, "hex");
-    computed = idx % 2 === 0 ? rfc6962NodeHash(computed, sibling) : rfc6962NodeHash(sibling, computed);
-    idx = Math.floor(idx / 2);
-  }
-
-  if (idx !== 0) return false;
+  const computed = foldRfc6962Path(Buffer.from(leafHex, "hex"), leafIndex, proof, leafCount);
+  if (!computed) return false;
   const expectedRoot = Buffer.from(rootHex, "hex");
   return crypto.timingSafeEqual(computed, expectedRoot);
+}
+
+/**
+ * Verifies raw leaf payload bytes against an RFC-6962 root by domain-separating with `0x00 || rawLeafBytes` first.
+ */
+export function verifyRfc6962RawLeafProof(
+  rawLeafBytes: Buffer | Uint8Array | string,
+  leafIndex: number,
+  proof: string[],
+  rootHex: string,
+  leafCount: number
+): boolean {
+  if (!isHex32(rootHex, false)) return false;
+  const leafHash = rfc6962LeafHash(rawLeafBytes);
+  const computed = foldRfc6962Path(leafHash, leafIndex, proof, leafCount);
+  if (!computed) return false;
+  return crypto.timingSafeEqual(computed, Buffer.from(rootHex, "hex"));
 }
 
 export interface MerkleReceipt {
@@ -118,6 +221,12 @@ export function createMerkleReceipt(params: {
   arweaveTxId?: string;
   solanaTxSignature?: string;
 }): MerkleReceipt {
+  if (params.arweaveTxId !== undefined && !isValidArweaveTxId(params.arweaveTxId)) {
+    throw new Error("Invalid arweaveTxId (expected 43-char base64url Arweave TX ID)");
+  }
+  if (params.solanaTxSignature !== undefined && !isValidSolanaSignature(params.solanaTxSignature)) {
+    throw new Error("Invalid solanaTxSignature (expected 64-byte Base58 Solana signature)");
+  }
   const tree = buildRfc6962MerkleTree(params.leaves);
   const proof = getRfc6962MerkleProof(tree.layers, params.leafIndex);
   return {

@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   contracts:
     runs-on: ubuntu-latest
@@ -34,10 +37,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install @ftdp/da-anchor, @ftdp/sdk, and @ftdp/node workspace dependencies
-        run: npm install --workspace=packages/da-anchor --workspace=sdk --workspace=node --no-audit --no-fund
+      - name: Install @ftdp/da-anchor, @ftdp/agent-sdk, @ftdp/sdk, and @ftdp/node workspace dependencies
+        run: npm install --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --no-audit --no-fund
       - name: Build & test @ftdp/da-anchor
         working-directory: packages/da-anchor
+        run: |
+          npm run build
+          npm test
+      - name: Build & test @ftdp/agent-sdk
+        working-directory: packages/agent-sdk
         run: |
           npm run build
           npm test
@@ -51,6 +59,16 @@ jobs:
         run: |
           npm run build
           npm test
+      - name: Clean-install .tgz CJS/ESM/node16 consumer check
+        run: |
+          mkdir -p /tmp/ftdp-tarballs /tmp/ftdp-consumer
+          (cd packages/da-anchor && npm pack --pack-destination /tmp/ftdp-tarballs)
+          (cd sdk && npm pack --pack-destination /tmp/ftdp-tarballs)
+          cd /tmp/ftdp-consumer
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund /tmp/ftdp-tarballs/*.tgz
+          node -e "const da = require('@ftdp/da-anchor'); if (!da.verifyRfc6962RawLeafProof) throw new Error('missing CJS da-anchor'); const sdk = require('@ftdp/sdk'); if (!sdk.SPL_MEMO_PROGRAM_ID) throw new Error('missing CJS sdk');"
+          node --input-type=module -e "import { verifyRfc6962RawLeafProof } from '@ftdp/da-anchor'; import { SPL_MEMO_PROGRAM_ID } from '@ftdp/sdk'; if (!verifyRfc6962RawLeafProof || !SPL_MEMO_PROGRAM_ID) throw new Error('missing ESM exports');"
 
   cross-stack-e2e:
     runs-on: ubuntu-latest
@@ -68,6 +86,7 @@ jobs:
           npm install --workspace=packages/da-anchor --workspace=sdk --workspace=node --no-audit --no-fund
           npm run build --prefix packages/da-anchor
           npm run build --prefix sdk
+          git diff --exit-code sdk/src/abis.ts
           npm run build --prefix node
       - name: Run full cross-stack, ecosystem examples, and live smoke tests
         run: |
@@ -100,6 +119,27 @@ jobs:
       - name: Check & unit-test standalone FTDP Solana SPL Token-2022 Transfer-Hook MultiSplitter (u128 RPS)
         working-directory: contracts-solana/spl-union
         run: cargo test --lib
+
+  docker-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & smoke-test node/Dockerfile /health endpoint
+        run: |
+          docker build -f node/Dockerfile -t ftdp-node:ci .
+          docker run -d --name ftdp-ci -p 4000:4000 \
+            -e FTDP_STORE_PATH=/data/ci-store.json \
+            ftdp-node:ci
+          trap 'docker logs ftdp-ci || true; docker rm -f ftdp-ci || true' EXIT
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:4000/health | grep -q '"ok"\|"status"'; then
+              echo "Docker /health OK on attempt $i"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Docker /health failed to respond cleanly"
+          exit 1
 
   portal:
     runs-on: ubuntu-latest

@@ -15,14 +15,19 @@ import {
   getRfc6962MerkleProof,
   isValidArweaveTxId,
   parseSolanaEd25519Keypair,
+  resolveSolanaCaip2,
   rfc6962LeafHash,
   rfc6962LeafHashJson,
   rfc6962NodeHash,
   serializeAns104Tags,
   serializeSignedAns104DataItem,
+  signAndBuildAns104DataItem,
   SOLANA_MEMO_MAX_BYTES,
   uploadAns104ToTurbo,
   verifyRfc6962MerkleProof,
+  verifyRfc6962RawLeafProof,
+  encodeCompactU16,
+  base58Decode,
 } from "../index";
 
 function createTestEd25519Signer() {
@@ -171,9 +176,22 @@ test("RFC-6962 Merkle tree proofs, receipts & second-preimage resistance", () =>
   const tree = buildRfc6962MerkleTree(leaves);
   for (let i = 0; i < leaves.length; i++) {
     const proof = getRfc6962MerkleProof(tree.layers, i);
-    assert.equal(verifyRfc6962MerkleProof(leaves[i].toString("hex"), i, proof, tree.rootHex), true);
-    assert.equal(verifyRfc6962MerkleProof(leaves[i].toString("hex"), (i + 1) % 3, proof, tree.rootHex), false);
+    assert.equal(verifyRfc6962MerkleProof(leaves[i].toString("hex"), i, proof, tree.rootHex, leaves.length), true);
+    assert.equal(verifyRfc6962MerkleProof(leaves[i].toString("hex"), (i + 1) % 3, proof, tree.rootHex, leaves.length), false);
+    assert.equal(verifyRfc6962MerkleProof(leaves[i].toString("hex"), i, proof, tree.rootHex, leaves.length + 2), false);
   }
+  assert.equal(
+    verifyRfc6962MerkleProof(leaves[2].toString("hex"), 2, getRfc6962MerkleProof(tree.layers, 2), tree.rootHex, 4),
+    false
+  );
+
+  // H-8: CVE-2012-2459 non-aliasing — [L0, L1, L2] != [L0, L1, L2, L2]
+  const dupTree = buildRfc6962MerkleTree([...leaves, leaves[2]]);
+  assert.notEqual(tree.rootHex, dupTree.rootHex);
+
+  // H-8: root-as-leaf empty-proof forgery rejected for leafCount > 1
+  assert.equal(verifyRfc6962MerkleProof(tree.rootHex, 0, [], tree.rootHex, 3), false);
+  assert.equal(verifyRfc6962RawLeafProof(JSON.stringify({ id: "c1", value: 1 }), 0, getRfc6962MerkleProof(tree.layers, 0), tree.rootHex, 3), true);
 
   // Second-preimage forgery: treating concat(leaf0, leaf1) as a raw leaf must NOT equal node hash
   const internalNode = rfc6962NodeHash(leaves[0], leaves[1]);
@@ -182,5 +200,40 @@ test("RFC-6962 Merkle tree proofs, receipts & second-preimage resistance", () =>
 
   const receipt = createMerkleReceipt({ leaves, leafIndex: 2, arweaveTxId: "D".repeat(43) });
   assert.equal(receipt.spec, "rfc6962-sha256.v1");
-  assert.equal(verifyRfc6962MerkleProof(receipt.leafHex, receipt.leafIndex, receipt.proof, receipt.rootHex), true);
+  assert.equal(verifyRfc6962MerkleProof(receipt.leafHex, receipt.leafIndex, receipt.proof, receipt.rootHex, receipt.leafCount), true);
+});
+
+test("Sprint 4 hardening: Ed25519 sig verify, tag/size caps, memo injection, prototype & encoding guards", async () => {
+  const kp = createTestEd25519Signer();
+  // H-9: bogus remote-signer signature rejected
+  await assert.rejects(() =>
+    signAndBuildAns104DataItem({
+      dataBytes: Buffer.from("{}", "utf8"),
+      tags: [{ name: "a", value: "b" }],
+      signer: {
+        mode: "privy-server-wallet",
+        ownerPubkeyBytes: kp.ownerPubkeyBytes,
+        signMessage: async () => Buffer.alloc(64, 0xaa),
+      },
+    })
+  );
+  // H-9: tag count/byte caps & https guard
+  assert.throws(() => serializeAns104Tags(Array.from({ length: 129 }, (_, i) => ({ name: `k${i}`, value: "v" }))));
+  assert.throws(() => serializeAns104Tags([{ name: "k", value: "v".repeat(3073) }]));
+  assert.equal(await fetchJsonFromArweave("B".repeat(43), { maxBytes: Number.NaN }).catch(() => "threw"), "threw");
+  await assert.rejects(() => fetchJsonFromArweave("B".repeat(43), { gatewayBase: "http://insecure.local" }));
+
+  // H-10 & M-12: memo delimiter injection, invalid arweaveTxId, prototype lookup, compact-u16, base58, keypair byte check
+  assert.throws(() =>
+    formatEpochMemo({ prefix: "ftdp:zk-epoch:v1|", epochDigest: "0x" + "ab".repeat(32), fields: { u: "1|pii=1" } })
+  );
+  assert.throws(() =>
+    formatEpochMemo({ prefix: "ftdp:zk-epoch:v1|", epochDigest: "0x" + "ab".repeat(32), arweaveTxId: "bad" })
+  );
+  assert.throws(() => resolveSolanaCaip2("constructor"));
+  assert.throws(() => encodeCompactU16(-1));
+  assert.throws(() => encodeCompactU16(0x10000));
+  assert.throws(() => base58Decode(" 1111 "));
+  assert.throws(() => base58Decode("1".repeat(257)));
+  assert.throws(() => parseSolanaEd25519Keypair(JSON.stringify(Array.from({ length: 32 }, () => 256))));
 });

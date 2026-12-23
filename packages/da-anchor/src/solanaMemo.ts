@@ -1,9 +1,22 @@
 import crypto from "crypto";
-import { base58Decode, base58Encode, encodeCompactU16, isHex32, isValidArweaveTxId } from "./encoding";
+import {
+  base58Decode,
+  base58Encode,
+  encodeCompactU16,
+  isHex32,
+  isValidArweaveTxId,
+  isValidSolanaSignature,
+} from "./encoding";
 
 export const SOLANA_MEMO_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
 export const SOLANA_MEMO_MAX_BYTES = 566;
+export const SOLANA_LEGACY_TX_MAX_BYTES = 1232;
+export const MAX_MEMO_EXTRA_ACCOUNTS = 20;
 export const DEFAULT_SOLANA_MAINNET_RPC = "https://api.mainnet-beta.solana.com";
+const MAX_RPC_RESPONSE_BYTES = 65_536;
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const ALLOWED_CLUSTERS = new Set(["mainnet-beta", "mainnet", "devnet", "testnet"]);
 
 export const SOLANA_CAIP2_BY_CLUSTER: Record<string, string> = {
   "mainnet-beta": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
@@ -14,17 +27,60 @@ export const SOLANA_CAIP2_BY_CLUSTER: Record<string, string> = {
 
 const ED25519_PKCS8_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");
 
+function assertSafeRpcUrl(rawUrl: string, allowInsecureHttp = false): string {
+  const trimmed = rawUrl.trim();
+  const parsed = new URL(trimmed);
+  if (parsed.protocol !== "https:" && !(allowInsecureHttp && parsed.protocol === "http:")) {
+    throw new Error(`Unsafe Solana RPC protocol "${parsed.protocol}" (https required)`);
+  }
+  return trimmed;
+}
+
+async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
+  const contentLength = res.headers.get("content-length");
+  if (contentLength) {
+    const declared = Number(contentLength);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error(`Solana RPC response exceeds ${maxBytes} bytes`);
+    }
+  }
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error(`Solana RPC response exceeds ${maxBytes} bytes`);
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("utf8");
+}
+
 export function resolveSolanaCaip2(cluster: string): string {
   const key = cluster.trim().toLowerCase();
   const normalized = key === "mainnet" ? "mainnet-beta" : key;
-  const match = SOLANA_CAIP2_BY_CLUSTER[normalized];
-  if (!match) {
+  if (!Object.hasOwn(SOLANA_CAIP2_BY_CLUSTER, normalized)) {
     throw new Error(`Unsupported Solana cluster "${cluster}" (expected mainnet-beta, devnet, or testnet)`);
   }
-  return match;
+  return SOLANA_CAIP2_BY_CLUSTER[normalized];
 }
 
 export function assertValidSolanaMemo(memo: string): Buffer {
+  if (typeof memo !== "string" || CONTROL_CHAR_RE.test(memo) || LONE_SURROGATE_RE.test(memo)) {
+    throw new Error("Solana SPL Memo payload contains forbidden control characters or lone surrogates");
+  }
   const buf = Buffer.from(memo, "utf8");
   if (buf.byteLength === 0) {
     throw new Error("Solana SPL Memo payload cannot be empty");
@@ -36,7 +92,13 @@ export function assertValidSolanaMemo(memo: string): Buffer {
 }
 
 export function buildSolscanTxUrl(signature: string, cluster = "mainnet-beta"): string {
+  if (!isValidSolanaSignature(signature)) {
+    throw new Error("Invalid Solana transaction signature for Solscan URL");
+  }
   const norm = cluster.trim().toLowerCase();
+  if (!ALLOWED_CLUSTERS.has(norm)) {
+    throw new Error(`Unsupported Solana cluster "${cluster}" for Solscan URL`);
+  }
   const suffix = norm === "mainnet-beta" || norm === "mainnet" ? "" : `?cluster=${encodeURIComponent(norm)}`;
   return `https://solscan.io/tx/${encodeURIComponent(signature)}${suffix}`;
 }
@@ -51,11 +113,17 @@ export function parseSolanaEd25519Keypair(rawSecret: string): ParsedSolanaKeypai
   const trimmed = rawSecret.trim();
   let secretBytes: Buffer;
   if (trimmed.startsWith("[")) {
-    const arr = JSON.parse(trimmed) as number[];
+    const arr = JSON.parse(trimmed) as unknown[];
     if (!Array.isArray(arr) || (arr.length !== 64 && arr.length !== 32)) {
       throw new Error("Solana JSON keypair must be a 32- or 64-byte array");
     }
-    secretBytes = Buffer.from(arr);
+    for (let i = 0; i < arr.length; i++) {
+      const b = arr[i];
+      if (typeof b !== "number" || !Number.isInteger(b) || b < 0 || b > 255) {
+        throw new Error(`Solana JSON keypair byte at index ${i} must be an integer 0..255`);
+      }
+    }
+    secretBytes = Buffer.from(arr as number[]);
   } else {
     secretBytes = base58Decode(trimmed);
     if (secretBytes.length !== 64 && secretBytes.length !== 32) {
@@ -80,8 +148,22 @@ export function parseSolanaEd25519Keypair(rawSecret: string): ParsedSolanaKeypai
   };
 }
 
+function assertMemoTokenSafe(token: string, label: string, rejectPipe: boolean): void {
+  if (CONTROL_CHAR_RE.test(token) || LONE_SURROGATE_RE.test(token)) {
+    throw new Error(`Memo ${label} contains forbidden control characters or lone surrogates`);
+  }
+  if (token.includes("=")) {
+    throw new Error(`Memo ${label} must not contain "="`);
+  }
+  if (rejectPipe && token.includes("|")) {
+    throw new Error(`Memo ${label} must not contain "|"`);
+  }
+}
+
 /**
  * Formats a compact <=566-byte epoch commitment memo suitable for SPL Memo Program v2.
+ * Strictly blocks delimiter/field injection (`|`, `=`, control chars, lone surrogates) and
+ * rejects invalid `arweaveTxId` values rather than silently dropping them.
  */
 export function formatEpochMemo(params: {
   prefix: string;
@@ -91,6 +173,7 @@ export function formatEpochMemo(params: {
 }): string {
   const prefix = params.prefix.trim();
   if (!prefix) throw new Error("Memo prefix is required");
+  assertMemoTokenSafe(prefix, "prefix", false);
   const digest = params.epochDigest.trim().toLowerCase();
   if (!isHex32(digest, true)) throw new Error("epochDigest must be a 32-byte 0x-prefixed hex digest");
 
@@ -98,11 +181,21 @@ export function formatEpochMemo(params: {
   if (params.fields) {
     for (const [key, value] of Object.entries(params.fields)) {
       if (value === undefined) continue;
-      parts.push(`${key}=${String(value)}`);
+      if (!key) throw new Error("Memo field key cannot be empty");
+      assertMemoTokenSafe(key, `field key "${key}"`, true);
+      if (key === "ar") {
+        throw new Error('Memo field key "ar" is reserved for arweaveTxId');
+      }
+      const strVal = String(value);
+      assertMemoTokenSafe(strVal, `field value for "${key}"`, true);
+      parts.push(`${key}=${strVal}`);
     }
   }
-  if (params.arweaveTxId && isValidArweaveTxId(params.arweaveTxId)) {
-    parts.push(`ar=${params.arweaveTxId.trim()}`);
+  if (params.arweaveTxId !== undefined) {
+    if (!isValidArweaveTxId(params.arweaveTxId)) {
+      throw new Error("Invalid arweaveTxId for Solana Memo (expected 43-char base64url)");
+    }
+    parts.push(`ar=${params.arweaveTxId}`);
   }
   const memo = parts.join("|");
   assertValidSolanaMemo(memo);
@@ -127,12 +220,17 @@ export function buildSolanaMemoMessage(params: {
     throw new Error("recentBlockhash must decode to 32 bytes");
   }
   const memoProgramBytes = base58Decode(SOLANA_MEMO_PROGRAM_ID);
+  const extras = params.extraReadOnlyPubkeys || [];
+  if (extras.length > MAX_MEMO_EXTRA_ACCOUNTS) {
+    throw new Error(`extraReadOnlyPubkeys count (${extras.length}) exceeds cap (${MAX_MEMO_EXTRA_ACCOUNTS})`);
+  }
 
   const accountKeys: Buffer[] = [params.signerPubkeyBytes];
   const ixKeyIndices: number[] = [0];
 
-  for (const extra of params.extraReadOnlyPubkeys || []) {
+  for (const extra of extras) {
     if (extra.length !== 32) throw new Error("extraReadOnlyPubkeys entries must be 32 bytes");
+    if (extra.equals(memoProgramBytes)) continue;
     const existingIdx = accountKeys.findIndex((k) => k.equals(extra));
     if (existingIdx >= 0) {
       if (!ixKeyIndices.includes(existingIdx)) ixKeyIndices.push(existingIdx);
@@ -154,7 +252,7 @@ export function buildSolanaMemoMessage(params: {
     memoBytes,
   ]);
 
-  return Buffer.concat([
+  const message = Buffer.concat([
     header,
     encodeCompactU16(accountKeys.length),
     ...accountKeys,
@@ -162,6 +260,13 @@ export function buildSolanaMemoMessage(params: {
     encodeCompactU16(1),
     instruction,
   ]);
+  const wireTxLen = 1 + 64 + message.length;
+  if (wireTxLen > SOLANA_LEGACY_TX_MAX_BYTES) {
+    throw new Error(
+      `Solana legacy Memo transaction (${wireTxLen} bytes) exceeds ${SOLANA_LEGACY_TX_MAX_BYTES}-byte MTU`
+    );
+  }
+  return message;
 }
 
 export function buildSignedSolanaMemoTx(params: {
@@ -184,14 +289,16 @@ export function buildSignedSolanaMemoTx(params: {
 export async function fetchSolanaLatestBlockhash(params: {
   rpcUrl?: string;
   commitment?: "processed" | "confirmed" | "finalized";
+  allowInsecureHttp?: boolean;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }): Promise<string> {
-  const rpcUrl = (params.rpcUrl || DEFAULT_SOLANA_MAINNET_RPC).trim();
+  const rpcUrl = assertSafeRpcUrl(params.rpcUrl || DEFAULT_SOLANA_MAINNET_RPC, params.allowInsecureHttp);
   const doFetch = params.fetchImpl || fetch;
   const res = await doFetch(rpcUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    redirect: "error",
     signal: AbortSignal.timeout(params.timeoutMs ?? 12_000),
     body: JSON.stringify({
       jsonrpc: "2.0",
@@ -200,7 +307,8 @@ export async function fetchSolanaLatestBlockhash(params: {
       params: [{ commitment: params.commitment || "confirmed" }],
     }),
   });
-  const json = (await res.json().catch(() => null)) as {
+  const text = await readBoundedText(res, MAX_RPC_RESPONSE_BYTES);
+  const json = (text ? (() => { try { return JSON.parse(text); } catch { return null; } })() : null) as {
     result?: { value?: { blockhash?: string } };
     error?: { message?: string };
   } | null;
@@ -216,14 +324,19 @@ export async function broadcastSolanaRawTransaction(params: {
   rawTx: Buffer;
   skipPreflight?: boolean;
   preflightCommitment?: "processed" | "confirmed" | "finalized";
+  allowInsecureHttp?: boolean;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }): Promise<string> {
-  const rpcUrl = (params.rpcUrl || DEFAULT_SOLANA_MAINNET_RPC).trim();
+  const rpcUrl = assertSafeRpcUrl(params.rpcUrl || DEFAULT_SOLANA_MAINNET_RPC, params.allowInsecureHttp);
+  if (params.rawTx.length > SOLANA_LEGACY_TX_MAX_BYTES) {
+    throw new Error(`Solana raw transaction (${params.rawTx.length} bytes) exceeds ${SOLANA_LEGACY_TX_MAX_BYTES}-byte MTU`);
+  }
   const doFetch = params.fetchImpl || fetch;
   const res = await doFetch(rpcUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    redirect: "error",
     signal: AbortSignal.timeout(params.timeoutMs ?? 15_000),
     body: JSON.stringify({
       jsonrpc: "2.0",
@@ -239,7 +352,8 @@ export async function broadcastSolanaRawTransaction(params: {
       ],
     }),
   });
-  const json = (await res.json().catch(() => null)) as {
+  const text = await readBoundedText(res, MAX_RPC_RESPONSE_BYTES);
+  const json = (text ? (() => { try { return JSON.parse(text); } catch { return null; } })() : null) as {
     result?: string;
     error?: { message?: string };
   } | null;

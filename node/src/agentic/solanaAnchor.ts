@@ -1,22 +1,35 @@
 import crypto from "crypto";
+import {
+  DEFAULT_SOLANA_MAINNET_RPC,
+  SOLANA_CAIP2_BY_CLUSTER,
+  SOLANA_MEMO_MAX_BYTES,
+  SOLANA_MEMO_PROGRAM_ID,
+  assertValidSolanaMemo,
+  base58Decode,
+  base58Encode,
+  buildSolanaMemoMessage as buildSharedSolanaMemoMessage,
+  encodeCompactU16,
+  isValidArweaveTxId,
+  resolveSolanaCaip2,
+} from "@ftdp/da-anchor";
 import { DataUnionRecord, SolanaDataUnionClient, SolanaShareUpdate, SolanaTransactionInstruction } from "@ftdp/sdk";
 import { FtdpStore } from "../store";
 import { ensureAgenticState, getMainnetProgramsMetadata } from "./agenticStore";
 import { ArweaveAns104Signer, uploadPublicArtifactToArweave } from "./arweaveAnchor";
 import { Groth16VerifyingKey } from "./risc0Verifier";
 
-export const SOLANA_MEMO_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
-export const SOLANA_EPOCH_MEMO_PREFIX = "ftdp:zk-epoch:v1|";
-export const SOLANA_MEMO_MAX_BYTES = 566;
-export const DEFAULT_SOLANA_MAINNET_RPC = "https://api.mainnet-beta.solana.com";
-export const PRIVY_API_BASE_URL = "https://api.privy.io/v1";
-
-export const SOLANA_CAIP2_BY_CLUSTER: Record<string, string> = {
-  "mainnet-beta": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
-  mainnet: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
-  devnet: "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
-  testnet: "solana:4uhcVJyU9pJkvQyS88uRDiswHXSCkY3z",
+export {
+  DEFAULT_SOLANA_MAINNET_RPC,
+  SOLANA_CAIP2_BY_CLUSTER,
+  SOLANA_MEMO_MAX_BYTES,
+  SOLANA_MEMO_PROGRAM_ID,
+  base58Decode,
+  base58Encode,
+  resolveSolanaCaip2,
 };
+
+export const SOLANA_EPOCH_MEMO_PREFIX = "ftdp:zk-epoch:v1|";
+export const PRIVY_API_BASE_URL = "https://api.privy.io/v1";
 
 export type SolanaAnchorSignerMode = "privy-server-wallet" | "local-keypair" | "unconfigured";
 
@@ -57,12 +70,6 @@ export interface SolanaAnchorDescriptor {
   latestEpochAnchor: SolanaEpochAnchorRecord | null;
 }
 
-const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-const BASE58_MAP = new Map<string, number>();
-for (let i = 0; i < BASE58_ALPHABET.length; i++) {
-  BASE58_MAP.set(BASE58_ALPHABET[i], i);
-}
-
 const cachedPrivyWalletAddresses = new Map<string, { address: string; expiresAtMs: number }>();
 const pendingArweaveUploads = new Map<
   string,
@@ -75,18 +82,7 @@ let anchorDailyCounter = { dayKey: "", count: 0 };
 let lastAnchorBroadcastMs = 0;
 
 const HEX32_RE = /^0x[0-9a-f]{64}$/i;
-const ARWEAVE_TX_ID_RE = /^[A-Za-z0-9_-]{43}$/;
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
-
-export function resolveSolanaCaip2(cluster: string): string {
-  const key = cluster.trim().toLowerCase();
-  const normalized = key === "mainnet" ? "mainnet-beta" : key;
-  const match = SOLANA_CAIP2_BY_CLUSTER[normalized];
-  if (!match) {
-    throw new Error(`Unsupported Solana cluster "${cluster}" (expected mainnet-beta, devnet, or testnet)`);
-  }
-  return match;
-}
 
 export function isPrivyAnchorConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
   return Boolean(
@@ -104,73 +100,6 @@ export function resolveSolanaAnchorMode(env: NodeJS.ProcessEnv = process.env): S
 
 export function isSolanaAnchorConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
   return resolveSolanaAnchorMode(env) !== "unconfigured";
-}
-
-export function base58Decode(input: string): Buffer {
-  const s = input.trim();
-  if (!s) throw new Error("Empty Base58 input");
-  let leadingZeros = 0;
-  while (leadingZeros < s.length && s[leadingZeros] === "1") leadingZeros++;
-  if (leadingZeros === s.length) return Buffer.alloc(leadingZeros, 0);
-  const bytes: number[] = [];
-  for (let i = leadingZeros; i < s.length; i++) {
-    const val = BASE58_MAP.get(s[i]);
-    if (val === undefined) throw new Error(`Invalid Base58 character "${s[i]}"`);
-    let carry = val;
-    for (let j = 0; j < bytes.length; j++) {
-      carry += bytes[j] * 58;
-      bytes[j] = carry & 0xff;
-      carry >>= 8;
-    }
-    while (carry > 0) {
-      bytes.push(carry & 0xff);
-      carry >>= 8;
-    }
-  }
-  const out = Buffer.alloc(leadingZeros + bytes.length, 0);
-  for (let i = 0; i < bytes.length; i++) {
-    out[leadingZeros + i] = bytes[bytes.length - 1 - i];
-  }
-  return out;
-}
-
-export function base58Encode(buf: Uint8Array): string {
-  let leadingZeros = 0;
-  while (leadingZeros < buf.length && buf[leadingZeros] === 0) leadingZeros++;
-  const digits: number[] = [0];
-  for (let i = leadingZeros; i < buf.length; i++) {
-    let carry = buf[i];
-    for (let j = 0; j < digits.length; j++) {
-      carry += digits[j] << 8;
-      digits[j] = carry % 58;
-      carry = Math.floor(carry / 58);
-    }
-    while (carry > 0) {
-      digits.push(carry % 58);
-      carry = Math.floor(carry / 58);
-    }
-  }
-  let res = "1".repeat(leadingZeros);
-  for (let i = digits.length - 1; i >= 0; i--) {
-    res += BASE58_ALPHABET[digits[i]];
-  }
-  return res;
-}
-
-function encodeCompactU16(val: number): Buffer {
-  const out: number[] = [];
-  let rem = val;
-  while (true) {
-    let elem = rem & 0x7f;
-    rem >>= 7;
-    if (rem === 0) {
-      out.push(elem);
-      break;
-    }
-    elem |= 0x80;
-    out.push(elem);
-  }
-  return Buffer.from(out);
 }
 
 /**
@@ -215,14 +144,23 @@ export function formatSolanaEpochMemo(params: {
   if (!Number.isInteger(params.unionCount) || params.unionCount < 0) {
     throw new Error("Invalid unionCount for Solana Memo");
   }
-  const revDigest = params.consentRevocationRoot?.trim().toLowerCase();
-  const revPart = revDigest && HEX32_RE.test(revDigest) ? `|rev=${revDigest}` : "";
-  const arCandidate = params.arweaveTxId?.trim();
-  const arPart = arCandidate && ARWEAVE_TX_ID_RE.test(arCandidate) ? `|ar=${arCandidate}` : "";
-  const memo = `${SOLANA_EPOCH_MEMO_PREFIX}${netDigest}|img=${imgDigest}|vk=${vkDigest}${revPart}|u=${params.unionCount}|pii=0${arPart}`;
-  if (Buffer.byteLength(memo, "utf8") > SOLANA_MEMO_MAX_BYTES) {
-    throw new Error(`Solana epoch Memo exceeds ${SOLANA_MEMO_MAX_BYTES} bytes`);
+  let revPart = "";
+  if (params.consentRevocationRoot !== undefined) {
+    const revDigest = params.consentRevocationRoot.trim().toLowerCase();
+    if (!HEX32_RE.test(revDigest)) {
+      throw new Error("Invalid consentRevocationRoot for Solana Memo (expected 0x-prefixed 32-byte hex)");
+    }
+    revPart = `|rev=${revDigest}`;
   }
+  let arPart = "";
+  if (params.arweaveTxId !== undefined) {
+    if (!isValidArweaveTxId(params.arweaveTxId)) {
+      throw new Error("Invalid arweaveTxId for Solana Memo (expected 43-char base64url)");
+    }
+    arPart = `|ar=${params.arweaveTxId}`;
+  }
+  const memo = `${SOLANA_EPOCH_MEMO_PREFIX}${netDigest}|img=${imgDigest}|vk=${vkDigest}${revPart}|u=${params.unionCount}|pii=0${arPart}`;
+  assertValidSolanaMemo(memo);
   return memo;
 }
 
@@ -247,37 +185,18 @@ export function buildSolanaAnchorDescriptor(store: FtdpStore): SolanaAnchorDescr
 }
 
 /**
- * Builds the canonical legacy Solana SPL Memo message bytes for a payer public key.
+ * Builds the canonical legacy Solana SPL Memo message bytes for a payer public key (delegating to @ftdp/da-anchor).
  */
 function buildSolanaMemoMessage(params: {
   payerPubkeyBytes: Buffer;
   recentBlockhash: string;
   memo: string;
 }): Buffer {
-  const memoProgramBytes = base58Decode(SOLANA_MEMO_PROGRAM_ID);
-  const blockhashBytes = base58Decode(params.recentBlockhash);
-  if (params.payerPubkeyBytes.length !== 32) {
-    throw new Error("Invalid Solana payer public key length (expected 32 bytes)");
-  }
-  if (memoProgramBytes.length !== 32 || blockhashBytes.length !== 32) {
-    throw new Error("Invalid Solana Memo program ID or recent blockhash");
-  }
-  const memoBytes = Buffer.from(params.memo, "utf8");
-
-  // Legacy Message: header [1,0,1] + accountKeys [payer, memoProgram] + blockhash + 1 Memo instruction
-  return Buffer.concat([
-    Buffer.from([1, 0, 1]),
-    encodeCompactU16(2),
-    params.payerPubkeyBytes,
-    memoProgramBytes,
-    blockhashBytes,
-    encodeCompactU16(1),
-    Buffer.from([1]), // programIdIndex = 1 (SPL Memo program)
-    encodeCompactU16(1),
-    Buffer.from([0]), // account index 0 = payer signer
-    encodeCompactU16(memoBytes.length),
-    memoBytes,
-  ]);
+  return buildSharedSolanaMemoMessage({
+    signerPubkeyBytes: params.payerPubkeyBytes,
+    recentBlockhash: params.recentBlockhash,
+    memo: params.memo,
+  });
 }
 
 /**
@@ -866,7 +785,7 @@ export async function publishSolanaEpochAnchor(params: {
         ...(params.revokedCount !== undefined ? { revokedCount: params.revokedCount } : {}),
         slot: bhJson?.result?.context?.slot,
         anchoredAt: params.nowSec,
-        explorerUrl: `https://solscan.io/tx/${txSignature}${explorerSuffix}`,
+        explorerUrl: `https://solscan.io/tx/${encodeURIComponent(txSignature)}${explorerSuffix}`,
       };
 
       ag.solanaEpochAnchor = anchor;

@@ -24,6 +24,7 @@ export const ADMIN_SPLITTER_ABI = [
   "function setBeneficiary(address beneficiary_)",
   "function setBeneficiaryMeta(address user, address beneficiary_, uint256 deadline, uint8 v, bytes32 r, bytes32 s)",
   "function releaseUnallocated()",
+  "function releaseUnallocated(address token)",
   "function releaseUnallocatedToPool(address token, uint256 amount)",
   "function sweepUnallocated(address token, address recipient, uint256 amount)",
   "function transferOwnership(address newOwner)",
@@ -89,12 +90,22 @@ export async function signSetSharesMultiMeta(
     updates: HolderShareUpdate[];
     nonce: bigint;
     deadline: bigint;
+    domainName?: string;
+    domainVersion?: string;
   }
 ): Promise<SignedMetaPayload> {
+  if (!isAddress(params.splitterAddress)) {
+    throw new Error(`Invalid EVM splitterAddress: ${params.splitterAddress}`);
+  }
+  for (const u of params.updates) {
+    if (!isAddress(u.shareholder)) {
+      throw new Error(`Invalid EVM shareholder address: ${u.shareholder}`);
+    }
+  }
   const sigHex = await signer.signTypedData(
     {
-      name: "FTDPDataUnion",
-      version: "1",
+      name: params.domainName || "FTDPDataUnion",
+      version: params.domainVersion || "1",
       chainId: params.chainId,
       verifyingContract: params.splitterAddress,
     },
@@ -131,12 +142,23 @@ export async function signSetBeneficiaryMeta(
     beneficiary: string;
     nonce: bigint;
     deadline: bigint;
+    domainName?: string;
+    domainVersion?: string;
   }
 ): Promise<SignedMetaPayload> {
+  if (!isAddress(params.splitterAddress)) {
+    throw new Error(`Invalid EVM splitterAddress: ${params.splitterAddress}`);
+  }
+  if (!isAddress(params.user)) {
+    throw new Error(`Invalid EVM user address: ${params.user}`);
+  }
+  if (!isAddress(params.beneficiary)) {
+    throw new Error(`Invalid EVM beneficiary address: ${params.beneficiary}`);
+  }
   const sigHex = await signer.signTypedData(
     {
-      name: "FTDPDataUnion",
-      version: "1",
+      name: params.domainName || "FTDPDataUnion",
+      version: params.domainVersion || "1",
       chainId: params.chainId,
       verifyingContract: params.splitterAddress,
     },
@@ -198,7 +220,8 @@ export const SPLITTER_SELECTORS = {
   shares: ADMIN_SPLITTER_IFACE.getFunction("shares")!.selector,
   nonces: ADMIN_SPLITTER_IFACE.getFunction("nonces")!.selector,
   owner: ADMIN_SPLITTER_IFACE.getFunction("owner")!.selector,
-  releaseUnallocated: ADMIN_SPLITTER_IFACE.getFunction("releaseUnallocated")!.selector,
+  releaseUnallocated: ADMIN_SPLITTER_IFACE.getFunction("releaseUnallocated()")!.selector,
+  releaseUnallocatedToken: ADMIN_SPLITTER_IFACE.getFunction("releaseUnallocated(address)")!.selector,
 } as const;
 
 export function encodeAvailableAllotmentCall(shareholder: string, tokenAddress: string = ZeroAddress): string {

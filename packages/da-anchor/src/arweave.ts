@@ -9,6 +9,21 @@ export const ARDRIVE_TURBO_ENDPOINTS = [
 export const ARWEAVE_GATEWAY_BASE = "https://arweave.net";
 export const ARWEAVE_FREE_MAX_BYTES = 95_000;
 const MAX_ARWEAVE_FETCH_BYTES = 512_000;
+const MAX_TURBO_RESPONSE_BYTES = 65_536;
+const MAX_ANS104_TAGS = 128;
+const MAX_ANS104_TAG_NAME_BYTES = 1024;
+const MAX_ANS104_TAG_VALUE_BYTES = 3072;
+const MAX_DEEP_HASH_DEPTH = 16;
+const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
+
+function assertSafeHttpUrl(rawUrl: string, allowInsecureHttp = false, label = "URL"): string {
+  const trimmed = rawUrl.trim();
+  const parsed = new URL(trimmed);
+  if (parsed.protocol !== "https:" && !(allowInsecureHttp && parsed.protocol === "http:")) {
+    throw new Error(`Unsafe ${label} protocol "${parsed.protocol}" (https required)`);
+  }
+  return trimmed;
+}
 
 export interface Ans104Tag {
   name: string;
@@ -61,14 +76,26 @@ export function encodeZigZagVarint(value: number | bigint): Buffer {
 }
 
 /**
- * Serializes ANS-104 tags using canonical Apache Avro binary encoding.
+ * Serializes ANS-104 tags using canonical Apache Avro binary encoding with strict byte caps.
  */
 export function serializeAns104Tags(tags: Ans104Tag[]): Buffer {
   if (!tags || tags.length === 0) return Buffer.alloc(0);
+  if (tags.length > MAX_ANS104_TAGS) {
+    throw new Error(`ANS-104 tag count (${tags.length}) exceeds max (${MAX_ANS104_TAGS})`);
+  }
   const parts: Buffer[] = [encodeZigZagVarint(tags.length)];
   for (const tag of tags) {
+    if (typeof tag.name !== "string" || typeof tag.value !== "string") {
+      throw new Error("ANS-104 tag name and value must be strings");
+    }
     const nameBytes = Buffer.from(tag.name, "utf8");
     const valueBytes = Buffer.from(tag.value, "utf8");
+    if (nameBytes.length === 0 || nameBytes.length > MAX_ANS104_TAG_NAME_BYTES) {
+      throw new Error(`ANS-104 tag name byte length (${nameBytes.length}) must be 1..${MAX_ANS104_TAG_NAME_BYTES}`);
+    }
+    if (valueBytes.length > MAX_ANS104_TAG_VALUE_BYTES) {
+      throw new Error(`ANS-104 tag value byte length (${valueBytes.length}) exceeds ${MAX_ANS104_TAG_VALUE_BYTES}`);
+    }
     parts.push(
       encodeZigZagVarint(nameBytes.length),
       nameBytes,
@@ -85,14 +112,17 @@ function sha384(buf: Buffer): Buffer {
 }
 
 /**
- * Official Arweave ANS-104 recursive SHA-384 Deep-Hash over nested Blob/List chunks.
+ * Official Arweave ANS-104 recursive SHA-384 Deep-Hash over nested Blob/List chunks (depth-capped).
  */
-export function deepHash(data: DeepHashChunk): Buffer {
+export function deepHash(data: DeepHashChunk, depth = 0): Buffer {
+  if (depth > MAX_DEEP_HASH_DEPTH) {
+    throw new Error(`deepHash exceeded maximum nesting depth (${MAX_DEEP_HASH_DEPTH})`);
+  }
   if (Array.isArray(data)) {
     const listTag = Buffer.from(`list${data.length}`, "utf8");
     let acc = sha384(listTag);
     for (const item of data) {
-      acc = sha384(Buffer.concat([acc, deepHash(item)]));
+      acc = sha384(Buffer.concat([acc, deepHash(item, depth + 1)]));
     }
     return acc;
   }
@@ -133,13 +163,16 @@ function writeU64LE(n: number): Buffer {
 
 /**
  * Serializes a signed ANS-104 Solana Ed25519 DataItem (`signatureType = 2`).
+ * Always serializes `tags` internally so header length/bytes can never desync from `tags`.
  */
 export function serializeSignedAns104DataItem(params: {
   signature64: Buffer;
   ownerPubkeyBytes: Buffer;
   tags: Ans104Tag[];
-  serializedTags: Buffer;
+  serializedTags?: Buffer;
   dataBytes: Buffer;
+  targetBytes?: Buffer;
+  anchorBytes?: Buffer;
 }): { rawDataItem: Buffer; txId: string } {
   if (params.signature64.length !== 64) {
     throw new Error("ANS-104 Solana Ed25519 signature must be 64 bytes");
@@ -147,18 +180,36 @@ export function serializeSignedAns104DataItem(params: {
   if (params.ownerPubkeyBytes.length !== 32) {
     throw new Error("ANS-104 Solana owner pubkey must be 32 bytes");
   }
+  if (params.targetBytes !== undefined && params.targetBytes.length !== 32) {
+    throw new Error("ANS-104 target must be 32 bytes when provided");
+  }
+  if (params.anchorBytes !== undefined && params.anchorBytes.length !== 32) {
+    throw new Error("ANS-104 anchor must be 32 bytes when provided");
+  }
+  const canonicalTags = serializeAns104Tags(params.tags);
+  if (params.serializedTags !== undefined && !params.serializedTags.equals(canonicalTags)) {
+    throw new Error("ANS-104 serializedTags mismatch against tags");
+  }
+
   const sigType = Buffer.alloc(2);
   sigType.writeUInt16LE(2, 0);
+
+  const targetField = params.targetBytes
+    ? Buffer.concat([Buffer.from([0x01]), params.targetBytes])
+    : Buffer.from([0x00]);
+  const anchorField = params.anchorBytes
+    ? Buffer.concat([Buffer.from([0x01]), params.anchorBytes])
+    : Buffer.from([0x00]);
 
   const rawDataItem = Buffer.concat([
     sigType,
     params.signature64,
     params.ownerPubkeyBytes,
-    Buffer.from([0x00]),
-    Buffer.from([0x00]),
+    targetField,
+    anchorField,
     writeU64LE(params.tags.length),
-    writeU64LE(params.serializedTags.length),
-    params.serializedTags,
+    writeU64LE(canonicalTags.length),
+    canonicalTags,
     params.dataBytes,
   ]);
 
@@ -167,35 +218,51 @@ export function serializeSignedAns104DataItem(params: {
 }
 
 /**
- * Builds and signs an ANS-104 DataItem (signatureType = 2 = Solana Ed25519).
+ * Builds, signs, and cryptographically verifies an ANS-104 DataItem (signatureType = 2 = Solana Ed25519).
  */
 export async function signAndBuildAns104DataItem(params: {
   dataBytes: Buffer;
   tags: Ans104Tag[];
   signer: Ans104Signer;
+  targetBytes?: Buffer;
+  anchorBytes?: Buffer;
 }): Promise<{ rawDataItem: Buffer; txId: string }> {
   const serializedTags = serializeAns104Tags(params.tags);
   const deepHash48 = buildAns104SigningPayload({
     ownerPubkeyBytes: params.signer.ownerPubkeyBytes,
     serializedTags,
     dataBytes: params.dataBytes,
+    targetBytes: params.targetBytes,
+    anchorBytes: params.anchorBytes,
   });
   const signature64 =
     params.signer.mode === "local-keypair"
       ? crypto.sign(null, deepHash48, params.signer.privateKey)
       : await params.signer.signMessage(deepHash48);
+  if (signature64.length !== 64) {
+    throw new Error("ANS-104 signer returned invalid signature length (expected 64 bytes)");
+  }
+  const pubKeyObj = crypto.createPublicKey({
+    key: Buffer.concat([ED25519_SPKI_PREFIX, params.signer.ownerPubkeyBytes]),
+    format: "der",
+    type: "spki",
+  });
+  if (!crypto.verify(null, deepHash48, pubKeyObj, signature64)) {
+    throw new Error("ANS-104 Ed25519 signature verification failed for ownerPubkeyBytes");
+  }
   return serializeSignedAns104DataItem({
     signature64,
     ownerPubkeyBytes: params.signer.ownerPubkeyBytes,
     tags: params.tags,
-    serializedTags,
     dataBytes: params.dataBytes,
+    targetBytes: params.targetBytes,
+    anchorBytes: params.anchorBytes,
   });
 }
 
 /**
- * Uploads a signed ANS-104 DataItem to ArDrive Turbo endpoints with strict response-ID matching.
- * Gracefully returns `null` if all endpoints fail or return invalid responses.
+ * Uploads a signed ANS-104 DataItem to ArDrive Turbo endpoints with strict response-ID matching,
+ * redirect blocking, bounded response reads, and total DataItem size capping.
  */
 export async function uploadAns104ToTurbo(params: {
   dataBytes: Buffer;
@@ -206,26 +273,37 @@ export async function uploadAns104ToTurbo(params: {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   maxDataBytes?: number;
+  allowInsecureHttp?: boolean;
   onWarn?: (event: Record<string, unknown>) => void;
 }): Promise<TurboUploadResult | null> {
-  if (params.maxDataBytes !== undefined && params.dataBytes.length > params.maxDataBytes) {
-    throw new Error(
-      `arweave_payload_too_large: ${params.dataBytes.length} bytes exceeds ${params.maxDataBytes}-byte limit`
-    );
+  const maxBytes = params.maxDataBytes ?? ARWEAVE_FREE_MAX_BYTES;
+  if (!Number.isFinite(maxBytes) || maxBytes < 1) {
+    throw new Error("maxDataBytes must be a finite positive number");
   }
   const { rawDataItem, txId } = await signAndBuildAns104DataItem({
     dataBytes: params.dataBytes,
     tags: params.tags,
     signer: params.signer,
   });
+  if (rawDataItem.length > maxBytes) {
+    throw new Error(
+      `arweave_payload_too_large: signed DataItem (${rawDataItem.length} bytes) exceeds ${maxBytes}-byte limit`
+    );
+  }
 
   const doFetch = params.fetchImpl || fetch;
   const endpoints = params.endpoints || ARDRIVE_TURBO_ENDPOINTS;
   const timeoutMs = params.timeoutMs ?? 15_000;
+  const gatewayBase = assertSafeHttpUrl(
+    params.gatewayBase || ARWEAVE_GATEWAY_BASE,
+    params.allowInsecureHttp,
+    "Arweave gateway URL"
+  );
   const warn =
     params.onWarn || ((event) => console.warn(JSON.stringify({ level: "warn", ...event })));
 
-  for (const endpoint of endpoints) {
+  for (const rawEndpoint of endpoints) {
+    const endpoint = assertSafeHttpUrl(rawEndpoint, params.allowInsecureHttp, "Turbo endpoint URL");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -233,26 +311,31 @@ export async function uploadAns104ToTurbo(params: {
         method: "POST",
         headers: { "Content-Type": "application/octet-stream" },
         body: new Uint8Array(rawDataItem),
+        redirect: "error",
         signal: controller.signal,
       });
+      const respText = await readResponseTextWithLimit(res, MAX_TURBO_RESPONSE_BYTES, controller);
       if (!res.ok) {
-        const errBody = await res.text().catch(() => "");
         warn({
           msg: "ArDrive Turbo upload returned non-OK",
           endpoint,
           status: res.status,
-          detail: errBody.slice(0, 200),
+          detail: (respText || "").slice(0, 200),
         });
+        continue;
+      }
+      if (!respText) {
+        warn({ msg: "ArDrive Turbo returned empty or oversized 200 response", endpoint });
         continue;
       }
       let json: { id?: unknown } | null = null;
       try {
-        json = (await res.json()) as { id?: unknown };
+        json = JSON.parse(respText) as { id?: unknown };
       } catch {
         warn({ msg: "ArDrive Turbo returned non-JSON 200 response", endpoint });
         continue;
       }
-      const returnedId = typeof json?.id === "string" ? json.id.trim() : "";
+      const returnedId = typeof json?.id === "string" ? json.id : "";
       if (!isValidArweaveTxId(returnedId) || returnedId !== txId) {
         warn({
           msg: "ArDrive Turbo response id did not match locally signed ANS-104 txId",
@@ -264,7 +347,7 @@ export async function uploadAns104ToTurbo(params: {
       }
       return {
         txId,
-        arweaveUrl: arweaveTxUrl(txId, params.gatewayBase),
+        arweaveUrl: arweaveTxUrl(txId, gatewayBase),
         endpoint,
         byteLength: rawDataItem.length,
         dataByteLength: params.dataBytes.length,
@@ -331,15 +414,30 @@ async function readResponseTextWithLimit(
  */
 export async function fetchJsonFromArweave<T = unknown>(
   txId: string,
-  options: { gatewayBase?: string; maxBytes?: number; timeoutMs?: number; fetchImpl?: typeof fetch } = {}
+  options: {
+    gatewayBase?: string;
+    maxBytes?: number;
+    timeoutMs?: number;
+    allowInsecureHttp?: boolean;
+    fetchImpl?: typeof fetch;
+  } = {}
 ): Promise<T | null> {
   if (!isValidArweaveTxId(txId)) return null;
-  const safeMaxBytes = Math.max(1, Math.floor(options.maxBytes ?? MAX_ARWEAVE_FETCH_BYTES));
+  const rawMax = options.maxBytes ?? MAX_ARWEAVE_FETCH_BYTES;
+  if (!Number.isFinite(rawMax) || rawMax < 1) {
+    throw new Error("fetchJsonFromArweave maxBytes must be a finite number >= 1");
+  }
+  const safeMaxBytes = Math.floor(rawMax);
+  const safeBase = assertSafeHttpUrl(
+    options.gatewayBase || ARWEAVE_GATEWAY_BASE,
+    options.allowInsecureHttp,
+    "Arweave gateway URL"
+  );
   const doFetch = options.fetchImpl || fetch;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 12_000);
   try {
-    const res = await doFetch(arweaveTxUrl(txId, options.gatewayBase), {
+    const res = await doFetch(arweaveTxUrl(txId, safeBase), {
       headers: { Accept: "application/json" },
       redirect: "error",
       signal: controller.signal,

@@ -12,6 +12,7 @@ export const SYSTEM_PROGRAM_ID = "11111111111111111111111111111111";
 export const SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 export const SPL_TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 export const ASSOCIATED_TOKEN_PROGRAM_ID = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+export const SPL_MEMO_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
 export const BPF_LOADER_PROGRAM_ID = "BPFLoader2111111111111111111111111111111111";
 export const BPF_LOADER_UPGRADEABLE_PROGRAM_ID = "BPFLoaderUpgradeab1e11111111111111111111111";
 
@@ -20,6 +21,7 @@ export const KNOWN_SOLANA_PROGRAM_IDS: ReadonlySet<string> = new Set([
   SPL_TOKEN_PROGRAM_ID,
   SPL_TOKEN_2022_PROGRAM_ID,
   ASSOCIATED_TOKEN_PROGRAM_ID,
+  SPL_MEMO_PROGRAM_ID,
   BPF_LOADER_PROGRAM_ID,
   BPF_LOADER_UPGRADEABLE_PROGRAM_ID,
   SOLANA_MAINNET_PROGRAMS.adminUnion.programId,
@@ -144,6 +146,9 @@ export function findProgramAddressSync(
   if (!isValidSolanaPubkey(programId)) {
     throw new Error(`Invalid Solana programId for PDA derivation: ${programId}`);
   }
+  if (seeds.length > 16) {
+    throw new Error(`Max PDA seed count exceeded (${seeds.length} > 16)`);
+  }
   const programBytes = decodeBase58(programId);
   const seedBufs = seeds.map((s) => {
     const buf = toSeedBuffer(s);
@@ -217,6 +222,8 @@ export async function assertClaimableSolanaWalletOnChain(
   const res = await fetchImpl(rpcUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(12_000),
     body: JSON.stringify({
       jsonrpc: "2.0",
       id: 1,
@@ -227,7 +234,16 @@ export async function assertClaimableSolanaWalletOnChain(
   if (!res.ok) {
     throw new Error(`Solana RPC getAccountInfo failed with HTTP ${res.status}`);
   }
-  const payload = (await res.json()) as {
+  const declaredLen = Number(res.headers.get("content-length") || "0");
+  if (Number.isFinite(declaredLen) && declaredLen > 262_144) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error("Solana RPC getAccountInfo response exceeded 256 KiB cap");
+  }
+  const text = await res.text();
+  if (Buffer.byteLength(text, "utf8") > 262_144) {
+    throw new Error("Solana RPC getAccountInfo response exceeded 256 KiB cap");
+  }
+  const payload = JSON.parse(text) as {
     result?: { value?: { executable?: boolean; owner?: string } | null };
     error?: { message?: string };
   };

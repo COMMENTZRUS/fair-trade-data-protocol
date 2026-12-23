@@ -99,6 +99,14 @@ function assertAllowedKeys(obj: Record<string, unknown>, allowed: ReadonlySet<st
   }
 }
 
+function assertNoNestedObjects(obj: Record<string, unknown>, path: string): void {
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== null && typeof v === "object") {
+      throw new Error(`arweave_pii_forbidden: unexpected nested object/array at "${path}.${k}"`);
+    }
+  }
+}
+
 export interface ArweaveUploadResult {
   txId: string;
   arweaveUrl: string;
@@ -112,7 +120,10 @@ export interface ArweaveUploadResult {
  * Fail-closed privacy & size guard: strictly prevents raw user events, URLs, PII, `.toJSON()` bypasses,
  * unknown nested keys, or >95 KB blobs from ever leaving ftdp-node toward public Arweave DA.
  */
-export function assertPublicZeroPiiArweavePayload(payload: Record<string, unknown>): Buffer {
+export function assertPublicZeroPiiArweavePayload(
+  payload: Record<string, unknown>,
+  expectedSchema?: "ftdp-union-epoch-receipt.v1" | "ftdp-consent-revocation-root.v1"
+): Buffer {
   let json: string;
   try {
     json = JSON.stringify(payload);
@@ -140,8 +151,18 @@ export function assertPublicZeroPiiArweavePayload(payload: Record<string, unknow
   }
 
   const schema = root.schema;
+  if (expectedSchema && schema !== expectedSchema) {
+    throw new Error(
+      `arweave_pii_forbidden: payload schema "${String(schema || "")}" does not match expected "${expectedSchema}"`
+    );
+  }
   if (schema === "ftdp-union-epoch-receipt.v1") {
     assertAllowedKeys(root, EPOCH_RECEIPT_ROOT_KEYS, "arweave");
+    for (const [k, v] of Object.entries(root)) {
+      if (k !== "unions" && v !== null && typeof v === "object") {
+        throw new Error(`arweave_pii_forbidden: unexpected nested object/array at "arweave.${k}"`);
+      }
+    }
     if (root.unions !== undefined) {
       if (!Array.isArray(root.unions)) {
         throw new Error("arweave_pii_forbidden: unions must be an array");
@@ -153,6 +174,7 @@ export function assertPublicZeroPiiArweavePayload(payload: Record<string, unknow
         }
         const uObj = u as Record<string, unknown>;
         assertAllowedKeys(uObj, EPOCH_RECEIPT_UNION_KEYS, `arweave.unions[${i}]`);
+        assertNoNestedObjects(uObj, `arweave.unions[${i}]`);
         if (uObj.piiFields !== 0) {
           throw new Error(`arweave_pii_forbidden: unions[${i}].piiFields must equal 0`);
         }
@@ -164,6 +186,11 @@ export function assertPublicZeroPiiArweavePayload(payload: Record<string, unknow
     }
   } else if (schema === "ftdp-consent-revocation-root.v1") {
     assertAllowedKeys(root, REVOCATION_ARTIFACT_ROOT_KEYS, "arweave");
+    for (const [k, v] of Object.entries(root)) {
+      if (k !== "revocations" && v !== null && typeof v === "object") {
+        throw new Error(`arweave_pii_forbidden: unexpected nested object/array at "arweave.${k}"`);
+      }
+    }
     if (root.revocations !== undefined) {
       if (!Array.isArray(root.revocations)) {
         throw new Error("arweave_pii_forbidden: revocations must be an array");
@@ -173,7 +200,9 @@ export function assertPublicZeroPiiArweavePayload(payload: Record<string, unknow
         if (!r || typeof r !== "object" || Array.isArray(r)) {
           throw new Error(`arweave_pii_forbidden: revocations[${i}] must be an object`);
         }
-        assertAllowedKeys(r as Record<string, unknown>, REVOCATION_ARTIFACT_ITEM_KEYS, `arweave.revocations[${i}]`);
+        const rObj = r as Record<string, unknown>;
+        assertAllowedKeys(rObj, REVOCATION_ARTIFACT_ITEM_KEYS, `arweave.revocations[${i}]`);
+        assertNoNestedObjects(rObj, `arweave.revocations[${i}]`);
       }
     }
     const piiHit = scanForRawPii(
@@ -217,8 +246,8 @@ export async function uploadPublicArtifactToArweave(params: {
   if (candidate.schema !== params.schema) {
     throw new Error("arweave_pii_forbidden: payload schema mismatch");
   }
-  // Always enforce zero-PII & size guard synchronously before any signing/network call
-  const dataBytes = assertPublicZeroPiiArweavePayload(candidate);
+  // Always enforce zero-PII, expectedSchema (post-.toJSON()), & size guard synchronously before signing/upload
+  const dataBytes = assertPublicZeroPiiArweavePayload(candidate, params.schema);
 
   const tags: Ans104Tag[] = [
     { name: "Content-Type", value: "application/json" },
