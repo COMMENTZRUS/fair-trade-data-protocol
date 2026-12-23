@@ -23,6 +23,8 @@ import { PayoutSettingsTab } from "./dashboard/PayoutSettingsTab";
 import { AgentEconomyTab } from "./dashboard/AgentEconomyTab";
 import { TalkToYourDataTab } from "./dashboard/TalkToYourDataTab";
 import { HistoricalImportTab } from "./dashboard/HistoricalImportTab";
+import { PrivateUnionsDashboardTab } from "./dashboard/PrivateUnionsDashboardTab";
+import { CleanRoomsDashboardTab } from "./dashboard/CleanRoomsDashboardTab";
 import { DataUnionChatHub } from "./DataUnionChatHub";
 
 interface PublisherDashboardProps {
@@ -64,7 +66,18 @@ interface PublisherDashboardProps {
   notify: (text: string, isError?: boolean) => void;
 }
 
-type DashTab = "analytics" | "union-chat" | "import" | "agents" | "enterprise" | "dns-snippet" | "privacy" | "payouts";
+type DashTab =
+  | "analytics"
+  | "union-chat"
+  | "import"
+  | "agents"
+  | "private-unions"
+  | "clean-rooms"
+  | "dns-snippet"
+  | "privacy"
+  | "payouts";
+
+type Gate2Tab = "setup" | "private-unions" | "clean-rooms" | "chat";
 
 const SAMPLE_STREAMS: Array<{ event: string; topic: string; extra: Record<string, unknown> }> = [
   {
@@ -135,6 +148,7 @@ const SAMPLE_STREAMS: Array<{ event: string; topic: string; extra: Record<string
 
 export function PublisherDashboard(props: PublisherDashboardProps) {
   const [activeTab, setActiveTab] = useState<DashTab>("analytics");
+  const [gate2Tab, setGate2Tab] = useState<Gate2Tab>("setup");
   const [analytics, setAnalytics] = useState<AnalyticsPayload | null>(null);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -387,7 +401,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
   if (!currentDep) {
     return (
       <main className="ftd-section ftd-section-light ftd-portal-panel">
-        <div className="ftd-container" style={{ maxWidth: 920 }}>
+        <div className="ftd-container" style={{ maxWidth: 1140 }}>
           <section className="ftd-dash-hero">
             <div className="ftd-dash-hero-top">
               <div>
@@ -402,9 +416,9 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                   Welcome{props.userEmail ? `, ${props.userEmail.split("@")[0]}` : ""}!
                 </h1>
                 <p className="ftd-dash-hero-sub">
-                  Your real publisher account is active and your USDC payout wallets are ready.
-                  Connect your first website to start streaming live data — zero fake or demo data
-                  is shown here.
+                  Your real account and USDC wallets are ready. Launch Private Data Unions or
+                  Enterprise Data Clean Rooms right away, or connect your first website for live
+                  behavioral telemetry — zero fake or demo data is shown as your account data.
                 </p>
               </div>
               <button
@@ -441,52 +455,147 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                   </button>
                 )}
               </div>
+
+              <div className="ftd-dash-tabs" role="tablist">
+                {(
+                  [
+                    { id: "setup", label: "Connect Website" },
+                    { id: "private-unions", label: "Private Unions" },
+                    { id: "clean-rooms", label: "Data Clean Rooms" },
+                    { id: "chat", label: "Talk to Data Unions" },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={gate2Tab === tab.id}
+                    className={`ftd-dash-tab ${gate2Tab === tab.id ? "active" : ""}`}
+                    onClick={() => setGate2Tab(tab.id)}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </section>
 
-          <div className="ftd-viz-card" style={{ textAlign: "center", padding: "2.2em 1.6em", marginBottom: "1.4em" }}>
-            <h2 style={{ color: "var(--ftd-heading-light)", marginBottom: "0.35em" }}>
-              Ready to Connect Your First Website?
-            </h2>
-            <p style={{ color: "var(--ftd-text-light-muted)", maxWidth: 620, margin: "0 auto 1.4em" }}>
-              Add your domain, verify 1 DNS TXT record, and paste 1 lightweight script tag. As soon
-              as you connect a site, all live charts, private Talk to My Data Union insights, DNS
-              verification, consent controls, and hashed-PII CSV downloads appear right here.
-            </p>
-            <button type="button" className="ftd-btn ftd-btn-primary" onClick={props.onStartOnboard}>
-              Connect My First Website Now →
-            </button>
-          </div>
+          {gate2Tab === "setup" && (
+            <>
+              <div className="ftd-viz-card" style={{ textAlign: "center", padding: "2.2em 1.6em", marginBottom: "1.4em" }}>
+                <h2 style={{ color: "var(--ftd-heading-light)", marginBottom: "0.35em" }}>
+                  Ready to Connect Your First Website?
+                </h2>
+                <p style={{ color: "var(--ftd-text-light-muted)", maxWidth: 640, margin: "0 auto 1.4em" }}>
+                  Add your domain, verify 1 DNS TXT record, and paste 1 lightweight script tag. Or
+                  open the <strong>Private Unions</strong> and <strong>Data Clean Rooms</strong> tabs
+                  above right now to manage invite-only co-ops and privacy-safe overlap rooms with zero
+                  website setup required.
+                </p>
+                <div style={{ display: "flex", justifyContent: "center", gap: "0.65em", flexWrap: "wrap" }}>
+                  <button type="button" className="ftd-btn ftd-btn-primary" onClick={props.onStartOnboard}>
+                    Connect My First Website Now →
+                  </button>
+                  <button
+                    type="button"
+                    className="ftd-btn ftd-btn-outline"
+                    onClick={() => setGate2Tab("private-unions")}
+                  >
+                    Launch Private Union
+                  </button>
+                  <button
+                    type="button"
+                    className="ftd-btn ftd-btn-outline"
+                    onClick={() => setGate2Tab("clean-rooms")}
+                  >
+                    Open Clean Room Studio
+                  </button>
+                </div>
+              </div>
 
-          <section
-            style={{
-              background: "linear-gradient(155deg, #0d2536, #12364d)",
-              borderRadius: 16,
-              padding: "20px 22px",
-              border: "1px solid rgba(104, 199, 189, 0.28)",
-            }}
-          >
-            <div style={{ marginBottom: 14 }}>
-              <span className="v2-eyebrow gold" style={{ marginBottom: 6 }}>
-                Talk to Your Data Unions
-              </span>
-              <h2
+              <section
                 style={{
-                  fontFamily: "var(--ftd-font-display)",
-                  fontSize: "1.4rem",
-                  color: "#ffffff",
-                  margin: "0 0 4px",
+                  background: "linear-gradient(155deg, #0d2536, #12364d)",
+                  borderRadius: 16,
+                  padding: "20px 22px",
+                  border: "1px solid rgba(104, 199, 189, 0.28)",
                 }}
               >
-                Explore &amp; Chat With Live Data Unions While You Set Up
-              </h2>
-              <p style={{ color: "rgba(225, 240, 248, 0.8)", fontSize: "0.86rem", marginBottom: 0 }}>
-                Once your website is connected above, this tab automatically unlocks private
-                owner-only analytics for your own site.
-              </p>
-            </div>
-            <DataUnionChatHub nodeUrl={props.nodeUrl} compact copyText={props.copyText} />
-          </section>
+                <div style={{ marginBottom: 14 }}>
+                  <span className="v2-eyebrow gold" style={{ marginBottom: 6 }}>
+                    Talk to Your Data Unions
+                  </span>
+                  <h2
+                    style={{
+                      fontFamily: "var(--ftd-font-display)",
+                      fontSize: "1.4rem",
+                      color: "#ffffff",
+                      margin: "0 0 4px",
+                    }}
+                  >
+                    Explore &amp; Chat With Live Data Unions While You Set Up
+                  </h2>
+                  <p style={{ color: "rgba(225, 240, 248, 0.8)", fontSize: "0.86rem", marginBottom: 0 }}>
+                    Once your website is connected above, this tab automatically unlocks private
+                    owner-only analytics for your own site.
+                  </p>
+                </div>
+                <DataUnionChatHub nodeUrl={props.nodeUrl} compact copyText={props.copyText} />
+              </section>
+            </>
+          )}
+
+          {gate2Tab === "private-unions" && (
+            <PrivateUnionsDashboardTab
+              api={props.api}
+              myDeployments={props.myDeployments}
+              copyText={props.copyText}
+              notify={props.notify}
+              onOpenPublicPage={props.onOpenPrivateUnions}
+            />
+          )}
+
+          {gate2Tab === "clean-rooms" && (
+            <CleanRoomsDashboardTab
+              api={props.api}
+              myDeployments={props.myDeployments}
+              copyText={props.copyText}
+              notify={props.notify}
+              onOpenPublicPage={props.onOpenCleanRooms}
+            />
+          )}
+
+          {gate2Tab === "chat" && (
+            <section
+              style={{
+                background: "linear-gradient(155deg, #0d2536, #12364d)",
+                borderRadius: 16,
+                padding: "20px 22px",
+                border: "1px solid rgba(104, 199, 189, 0.28)",
+              }}
+            >
+              <div style={{ marginBottom: 14 }}>
+                <span className="v2-eyebrow gold" style={{ marginBottom: 6 }}>
+                  Talk to Your Data Unions
+                </span>
+                <h2
+                  style={{
+                    fontFamily: "var(--ftd-font-display)",
+                    fontSize: "1.4rem",
+                    color: "#ffffff",
+                    margin: "0 0 4px",
+                  }}
+                >
+                  Explore &amp; Chat With Live Data Unions
+                </h2>
+                <p style={{ color: "rgba(225, 240, 248, 0.8)", fontSize: "0.86rem", marginBottom: 0 }}>
+                  Once your website is connected, private owner-only analytics for your own site unlock
+                  automatically inside your dashboard.
+                </p>
+              </div>
+              <DataUnionChatHub nodeUrl={props.nodeUrl} compact copyText={props.copyText} />
+            </section>
+          )}
         </div>
       </main>
     );
@@ -630,7 +739,8 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                   { id: "union-chat", label: "💬 Talk to My Data Union" },
                   { id: "import", label: "📥 Import Historical Data" },
                   { id: "agents", label: "Agent Economy" },
-                  { id: "enterprise", label: "Private & Clean Rooms" },
+                  { id: "private-unions", label: "Private Unions" },
+                  { id: "clean-rooms", label: "Data Clean Rooms" },
                   { id: "dns-snippet", label: "DNS & Snippet" },
                   { id: "privacy", label: "Consent & Privacy" },
                   { id: "payouts", label: "USDC Payout Settings" },
@@ -777,39 +887,24 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
           />
         )}
 
-        {activeTab === "enterprise" && (
-          <div className="ftd-grid-2" style={{ gap: 18 }}>
-            <div className="v2-card v2-card-primary" style={{ padding: 22 }}>
-              <span className="v2-pill aqua" style={{ marginBottom: 10 }}>Permissioned Co-Ops</span>
-              <h3 style={{ margin: "0 0 8px", color: "var(--v2-navy)" }}>Private Data Unions</h3>
-              <p style={{ fontSize: "0.9rem", color: "var(--v2-slate)", lineHeight: 1.55, marginBottom: 14 }}>
-                Spin up invite-only unions bound to <code>PrivateDataUnionRegistry.sol</code>. Approve vetted
-                websites and enterprise buyers, mint single-use invite codes, and pause access in one click.
-              </p>
-              <button
-                type="button"
-                className="v2-btn v2-btn-primary v2-btn-sm"
-                onClick={() => props.onOpenPrivateUnions?.()}
-              >
-                Open Private Union Studio →
-              </button>
-            </div>
-            <div className="v2-card" style={{ padding: 22 }}>
-              <span className="v2-pill gold" style={{ marginBottom: 10 }}>Multi-Party Compute</span>
-              <h3 style={{ margin: "0 0 8px", color: "var(--v2-navy)" }}>Enterprise Data Clean Rooms</h3>
-              <p style={{ fontSize: "0.9rem", color: "var(--v2-slate)", lineHeight: 1.55, marginBottom: 14 }}>
-                Match customer overlap, ad attribution, and AI readiness with partners without sharing raw customer
-                lists. Enforce k-anonymity minimums, ε-differential privacy budgets, and zero-row exports.
-              </p>
-              <button
-                type="button"
-                className="v2-btn v2-btn-gold v2-btn-sm"
-                onClick={() => props.onOpenCleanRooms?.()}
-              >
-                Open Data Clean Room Studio →
-              </button>
-            </div>
-          </div>
+        {activeTab === "private-unions" && (
+          <PrivateUnionsDashboardTab
+            api={props.api}
+            myDeployments={props.myDeployments}
+            copyText={props.copyText}
+            notify={props.notify}
+            onOpenPublicPage={props.onOpenPrivateUnions}
+          />
+        )}
+
+        {activeTab === "clean-rooms" && (
+          <CleanRoomsDashboardTab
+            api={props.api}
+            myDeployments={props.myDeployments}
+            copyText={props.copyText}
+            notify={props.notify}
+            onOpenPublicPage={props.onOpenCleanRooms}
+          />
         )}
 
         {activeTab === "dns-snippet" && (

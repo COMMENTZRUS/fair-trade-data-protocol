@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { FtdpApiClient } from "../lib/api";
 import { Deployment } from "../lib/types";
+import {
+  CleanRoomOverlap3D,
+  CohortSuppression3DChart,
+  PrivacyBudget3DGauge,
+} from "./dashboard/enterpriseCharts3d";
 
 interface CleanRoomsPageProps {
   api: FtdpApiClient;
@@ -712,6 +717,36 @@ export function CleanRoomsPage({
                   </div>
                 </div>
               </div>
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
+                  gap: 16,
+                  alignItems: "stretch",
+                }}
+              >
+                <CleanRoomOverlap3D
+                  result={simResult}
+                  roomName="Retail Brand × Publisher (Demo)"
+                  isSimulated
+                />
+                <PrivacyBudget3DGauge
+                  epsilonUsed={simResult.differentialPrivacy.epsilonSpent}
+                  maxEpsilonBudget={selectedBp.maxEpsilonBudget}
+                  minCohortSize={simResult.minCohortSize}
+                  dpEnabled={simResult.differentialPrivacy.enabled}
+                  partners={simResult.partners}
+                  foundationFeeUsdc={simResult.settlement.foundationFeeUsdc}
+                />
+              </div>
+
+              <CohortSuppression3DChart
+                segments={simResult.segments}
+                minCohortSize={simResult.minCohortSize}
+                dpEnabled={simResult.differentialPrivacy.enabled}
+                epsilonSpent={simResult.differentialPrivacy.epsilonSpent}
+              />
 
               <div className="v2-card" style={{ padding: 0, overflowX: "auto" }}>
                 <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 640, fontSize: "0.86rem" }}>

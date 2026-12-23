@@ -3,6 +3,7 @@ import { FtdpApiClient } from "../lib/api";
 import { Deployment } from "../lib/types";
 import { SOLANA_MAINNET_PROGRAMS } from "../lib/constants";
 import { truncateAddress } from "../lib/format";
+import { PrivateUnion3DSummary, PrivateUnionVault3D } from "./dashboard/enterpriseCharts3d";
 
 interface PrivateUnionsPageProps {
   api: FtdpApiClient;
@@ -130,6 +131,20 @@ export function PrivateUnionsPage({
 
   const activeUnion = unions.find((u) => u.id === selectedId) || unions[0] || null;
   const isOwner = activeUnion?.myRole === "owner";
+
+  const previewUnionSummary: PrivateUnion3DSummary = {
+    name: name.trim() || "Private Data Union Preview",
+    complianceProfile,
+    paused: false,
+    memberCount: 3,
+    buyerCount: 2,
+    deploymentCount: myDeployments.length || 3,
+    pricePerQueryUsdc: Number(priceUsdc) || 15,
+    publisherSplitBps: Math.round(publisherSplitPct * 100),
+    protocolFeeBps: Math.round((100 - publisherSplitPct) * 100),
+    settlementRail,
+    stats: { queriesCount: 0, totalUsdc: 0 },
+  };
 
   async function handleCreateUnion(e: React.FormEvent) {
     e.preventDefault();
@@ -400,6 +415,11 @@ PrivateDataUnionRegistry.registerPrivateUnion(
               </button>
             )}
           </div>
+
+          <PrivateUnionVault3D
+            union={activeUnion || previewUnionSummary}
+            totalUnions={unions.length}
+          />
 
           <div className="v2-grid-2" style={{ alignItems: "start", gap: 22 }}>
             {/* Create Form */}
