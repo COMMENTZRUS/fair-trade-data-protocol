@@ -14,6 +14,7 @@ import "@ftdp/eth-splitter/contracts/VotesSplitterShare.sol";
 contract DataUnionFactory is Ownable {
     error EmptyTokenList();
     error ZeroImplementation();
+    error UninitializedImplementation();
 
     enum UnionKind {
         ADMIN_CONTROLLED,
@@ -66,6 +67,14 @@ contract DataUnionFactory is Ownable {
             votesShareImpl_ == address(0)
         ) {
             revert ZeroImplementation();
+        }
+        if (
+            !FtdpAdminSplitter(payable(adminSplitterImpl_)).initialized() ||
+            !FtdpERC20Splitter(payable(erc20SplitterImpl_)).initialized() ||
+            !FtdpShareToken(dynamicShareImpl_).initialized() ||
+            !VotesSplitterShare(votesShareImpl_).initialized()
+        ) {
+            revert UninitializedImplementation();
         }
         adminSplitterImpl = adminSplitterImpl_;
         erc20SplitterImpl = erc20SplitterImpl_;

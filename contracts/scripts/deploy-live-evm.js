@@ -117,6 +117,8 @@ async function main() {
     "DataUnionFactory",
     "FtdAccessStaking",
     "ComputeToDataEscrow",
+    "PrivateDataUnionRegistry",
+    "DataCleanRoomEscrow",
     "FtdpAdminSplitter",
     "FtdpERC20Splitter",
     "FtdpShareToken",
@@ -139,7 +141,7 @@ async function main() {
     console.log("  3. AccessPermissions");
     console.log("  4. Market + AccessPermissions.setAuthorizedMarket(market, true)");
     console.log("  5. DataUnionFactory (tracked tokens: [ETH, USDC, FTD])");
-    console.log("  6. FtdAccessStaking + ComputeToDataEscrow (Phase 4 v2)");
+    console.log("  6. FtdAccessStaking + ComputeToDataEscrow + PrivateDataUnionRegistry + DataCleanRoomEscrow");
     if (opts.with3TierUnion) {
       console.log("  7. 3-Tier Cascading Data Union: Tier-1 Root -> FTDF(5%) + Panorama(35%) + Streamy(25%) + Tier-2 Comment(35%) -> Tier-3 Top News(55%) & RateMyVideo(45%)");
     }
@@ -231,15 +233,29 @@ async function main() {
     accessPermissions.address,
     multisig,
   ]);
+  const privateUnionRegistry = await deployContract(wallet, "PrivateDataUnionRegistry", []);
+  const cleanRoomEscrow = await deployContract(wallet, "DataCleanRoomEscrow", [multisig]);
 
   // 5. Optional 3-Tier Cascading Data Union
   let unions;
   if (opts.with3TierUnion) {
     console.log("\nDeploying 3-Tier Cascading Data Union topology...");
     async function createTier(id, name, upstream) {
-      await (await factory.contract.createAdminDataUnion(id, name, wallet.address, trackedTokens, upstream, 0n)).wait();
-      const count = Number(await factory.contract.getUnionCount());
-      const addr = await factory.contract.allUnions(count - 1);
+      const tx = await factory.contract.createAdminDataUnion(id, name, wallet.address, trackedTokens, upstream, 0n);
+      const receipt = await tx.wait();
+      let addr = "";
+      for (const log of receipt?.logs || []) {
+        try {
+          const parsed = factory.contract.interface.parseLog(log);
+          if (parsed && parsed.name === "DataUnionCreated") {
+            addr = parsed.args.splitter;
+            break;
+          }
+        } catch {}
+      }
+      if (!addr) {
+        throw new Error(`DataUnionCreated event missing for tier "${id}" (tx: ${receipt?.hash})`);
+      }
       console.log(`  Created ${id.padEnd(24)} -> ${addr}`);
       return addr;
     }
@@ -316,6 +332,8 @@ async function main() {
       dataUnionFactory: factory.address,
       ftdAccessStaking: staking.address,
       computeToDataEscrow: c2dEscrow.address,
+      privateDataUnionRegistry: privateUnionRegistry.address,
+      dataCleanRoomEscrow: cleanRoomEscrow.address,
     },
     ...(unions ? { unions } : {}),
   };
@@ -326,6 +344,12 @@ async function main() {
   fs.writeFileSync(outFile, JSON.stringify(manifest, null, 2), "utf8");
 
   console.log("\nManifest saved to:", outFile);
+  if (multisig.toLowerCase() !== wallet.address.toLowerCase() && unions) {
+    console.log("\n=== Action Required: Accept 2-Step Splitter Ownership From Multisig ===");
+    for (const [label, addr] of Object.entries(unions)) {
+      console.log(`  ${label}: call acceptOwnership() on ${addr} from ${multisig}`);
+    }
+  }
   console.log("\n=== Next: Wire into Railway ftdp-node & Vercel Portal ===");
   console.log(`FTDP_CHAIN_ID=${net.chainId}`);
   console.log(`FTDP_RPC_URL=${rpcUrl}`);

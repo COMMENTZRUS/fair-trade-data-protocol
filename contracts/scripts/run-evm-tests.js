@@ -838,7 +838,7 @@ test("Audit Remediation (FTDP-H2): blocks buyer self-beneficiary routing and fee
   );
 });
 
-test("Audit Remediation (FTDP-H3): 1e27 RPS + ceiling accounting eliminates rounding trap for 1M and 1B 18-dec shares", async () => {
+test("Audit Remediation (FTDP-H3): 1e30 RPS + ceiling accounting eliminates rounding trap for 1M and 1B 18-dec shares", async () => {
   const env = await createTestEnv(5);
   const [owner, admin, holder1, holder2] = env.wallets;
   const usdc = await env.deploy(owner, "MockERC20", ["USD Coin", "USDC", 6]);
@@ -1127,7 +1127,7 @@ test("Factory-Cloned ERC20SharesSplitter: admin can releaseUnallocated & recover
   await expectRevert(splitter.tx(admin, "releaseUnallocated()", []), "NotAdmin", splitter.iface);
 });
 
-test("PrivateDataUnionRegistry: permissioned allowlists, single-use invites, replay guard, pause & 2-step admin", async () => {
+test("PrivateDataUnionRegistry: recipient-bound invites, revoke, replay guard, pause, invalid splitter & 2-step admin", async () => {
   const env = await createTestEnv(8);
   const [owner, unionAdmin, memberA, buyerA, outsider, newAdmin] = env.wallets;
   const usdc = await env.deploy(owner, "MockERC20", ["USD Coin", "USDC", 6]);
@@ -1144,10 +1144,18 @@ test("PrivateDataUnionRegistry: permissioned allowlists, single-use invites, rep
   ]);
   const splitterAddr = await factory.call("allUnions", 0);
   const registry = await env.deploy(owner, "PrivateDataUnionRegistry", []);
-  const unionId = ethers.keccak256(ethers.toUtf8Bytes("private:retail-media-1"));
+  const salt = ethers.keccak256(ethers.toUtf8Bytes("private:retail-media-1"));
+  const unionId = await registry.call("predictUnionId", unionAdmin.address, salt);
   const policyHash = ethers.keccak256(ethers.toUtf8Bytes("policy:us-ccpa-soc2-v1"));
 
-  await registry.tx(unionAdmin, "registerPrivateUnion", [unionId, splitterAddr, policyHash, true, true]);
+  // EOA splitter rejected (H-5)
+  await expectRevert(
+    registry.tx(unionAdmin, "registerPrivateUnion", [salt, memberA.address, policyHash, true, true]),
+    "InvalidSplitter",
+    registry.iface
+  );
+
+  await registry.tx(unionAdmin, "registerPrivateUnion", [salt, splitterAddr, policyHash, true, true]);
   assert.strictEqual(await registry.call("canContribute", unionId, unionAdmin.address), true);
   assert.strictEqual(await registry.call("canQuery", unionId, outsider.address), false);
   assert.strictEqual(await registry.call("canContribute", unionId, memberA.address), false);
@@ -1159,18 +1167,47 @@ test("PrivateDataUnionRegistry: permissioned allowlists, single-use invites, rep
     registry.iface
   );
 
-  // Admin creates single-use member invite committed strictly as keccak256 hash
+  // Admin creates single-use recipient-bound member invite (H-4, M-3)
   const inviteCode = "ftdp_inv_enterprise_2026";
-  const inviteHash = ethers.solidityPackedKeccak256(["bytes32", "string"], [unionId, inviteCode]);
+  const coder = ethers.AbiCoder.defaultAbiCoder();
+  const inviteHash = ethers.keccak256(
+    coder.encode(["bytes32", "address", "string"], [unionId, memberA.address, inviteCode])
+  );
   const expiresAt = env.getTimestamp() + 3600n;
   await registry.tx(unionAdmin, "createInvite", [unionId, inviteHash, 1n, expiresAt]);
+  await expectRevert(
+    registry.tx(unionAdmin, "createInvite", [unionId, inviteHash, 1n, expiresAt]),
+    "InviteAlreadyExists",
+    registry.iface
+  );
+
+  // Front-runner cannot steal memberA's invite
+  await expectRevert(
+    registry.tx(outsider, "acceptInvite", [unionId, inviteCode]),
+    "InviteNotFound",
+    registry.iface
+  );
+
   await registry.tx(memberA, "acceptInvite", [unionId, inviteCode]);
   assert.strictEqual(await registry.call("canContribute", unionId, memberA.address), true);
   assert.strictEqual(await registry.call("canQuery", unionId, memberA.address), false);
 
   // Invite replay must revert
   await expectRevert(
-    registry.tx(outsider, "acceptInvite", [unionId, inviteCode]),
+    registry.tx(memberA, "acceptInvite", [unionId, inviteCode]),
+    "InviteAlreadyUsed",
+    registry.iface
+  );
+
+  // Revoke unused invite (M-3)
+  const revCode = "ftdp_inv_revoked";
+  const revHash = ethers.keccak256(
+    coder.encode(["bytes32", "address", "string"], [unionId, outsider.address, revCode])
+  );
+  await registry.tx(unionAdmin, "createInvite", [unionId, revHash, 2n, expiresAt]);
+  await registry.tx(unionAdmin, "revokeInvite", [unionId, revHash]);
+  await expectRevert(
+    registry.tx(outsider, "acceptInvite", [unionId, revCode]),
     "InviteAlreadyUsed",
     registry.iface
   );
@@ -1184,14 +1221,16 @@ test("PrivateDataUnionRegistry: permissioned allowlists, single-use invites, rep
   await registry.tx(unionAdmin, "setPaused", [unionId, false]);
   assert.strictEqual(await registry.call("canQuery", unionId, buyerA.address), true);
 
-  // 2-step admin transfer
+  // 2-step admin transfer clears previous admin flags (L-15)
   await registry.tx(unionAdmin, "transferUnionAdmin", [unionId, newAdmin.address]);
   await expectRevert(registry.tx(outsider, "acceptUnionAdmin", [unionId]), "NotPendingUnionAdmin", registry.iface);
   await registry.tx(newAdmin, "acceptUnionAdmin", [unionId]);
+  assert.strictEqual(await registry.call("approvedMembers", unionId, unionAdmin.address), false);
+  assert.strictEqual(await registry.call("approvedBuyers", unionId, unionAdmin.address), false);
   await expectRevert(registry.tx(unionAdmin, "setPaused", [unionId, true]), "NotUnionAdmin", registry.iface);
 });
 
-test("DataCleanRoomEscrow: role-gated analysts, algorithm allowlist, k-anonymity floor & 60/40 USDC splitter payout", async () => {
+test("DataCleanRoomEscrow: worker-only attestation, snapshotted k-floor, DP budget, deadline & 2-step admin", async () => {
   const env = await createTestEnv(8);
   const [owner, roomAdmin, partnerA, partnerB, analyst, outsider, worker] = env.wallets;
   const usdc = await env.deploy(owner, "MockERC20", ["USD Coin", "USDC", 6]);
@@ -1219,19 +1258,32 @@ test("DataCleanRoomEscrow: role-gated analysts, algorithm allowlist, k-anonymity
   const escrow = await env.deploy(owner, "DataCleanRoomEscrow", [owner.address]);
   await escrow.tx(owner, "setAuthorizedWorker", [worker.address, true]);
 
-  const roomId = ethers.keccak256(ethers.toUtf8Bytes("room:retail-media-q4"));
+  const salt = ethers.keccak256(ethers.toUtf8Bytes("room:retail-media-q4"));
+  const roomId = await escrow.call("predictRoomId", roomAdmin.address, salt);
   const algoApproved = ethers.keccak256(ethers.toUtf8Bytes("algo:audience_overlap:v1"));
   const algoBlocked = ethers.keccak256(ethers.toUtf8Bytes("algo:raw_row_dump:v1"));
   const policyHash = ethers.keccak256(ethers.toUtf8Bytes("policy:k50-dp-0.5"));
 
   // Below MIN_ALLOWED_COHORT (10) reverts
   await expectRevert(
-    escrow.tx(roomAdmin, "createCleanRoom", [roomId, splitterAddr, usdc.address, 5n, 50000n, policyHash]),
+    escrow.tx(roomAdmin, "createCleanRoom", [salt, splitterAddr, usdc.address, 5n, 50000n, policyHash]),
     "CohortBelowMinimum",
     escrow.iface
   );
+  // EOA beneficiary rejected (H-5)
+  await expectRevert(
+    escrow.tx(roomAdmin, "createCleanRoom", [salt, partnerA.address, usdc.address, 50n, 50000n, policyHash]),
+    "InvalidSplitter",
+    escrow.iface
+  );
 
-  await escrow.tx(roomAdmin, "createCleanRoom", [roomId, splitterAddr, usdc.address, 50n, 50000n, policyHash]);
+  await escrow.tx(roomAdmin, "createCleanRoom", [salt, splitterAddr, usdc.address, 50n, 50000n, policyHash]);
+  // Invalid role mask rejected (L-16)
+  await expectRevert(
+    escrow.tx(roomAdmin, "setParticipant", [roomId, analyst.address, 8n]),
+    "InvalidRoleMask",
+    escrow.iface
+  );
   await escrow.tx(roomAdmin, "setParticipant", [roomId, analyst.address, 2n]); // ROLE_ANALYST
   await escrow.tx(roomAdmin, "setApprovedAlgorithm", [roomId, algoApproved, true]);
 
@@ -1256,26 +1308,49 @@ test("DataCleanRoomEscrow: role-gated analysts, algorithm allowlist, k-anonymity
 
   // Valid job submission
   await escrow.tx(analyst, "submitRoomJob", [roomId, algoApproved, paramsHash, fee, deadline]);
+  // Lowering room minCohortSize cannot weaken open job (M-4)
+  await escrow.tx(roomAdmin, "updateMinCohortSize", [roomId, 10n]);
+
   const resultCidHash = ethers.keccak256(ethers.toUtf8Bytes("result:overlap-ok"));
   const attestationHash = ethers.keccak256(ethers.toUtf8Bytes("attest:tee-zero-pii"));
 
-  // k-anonymity enforcement: cohortSize 25 < minCohortSize 50 MUST revert
+  // Room admin bypass blocked, zero attestation blocked (H-3)
   await expectRevert(
-    escrow.tx(worker, "completeRoomJob", [1n, resultCidHash, attestationHash, 25n]),
+    escrow.tx(roomAdmin, "completeRoomJob", [1n, resultCidHash, attestationHash, 142n, 10000n]),
+    "Unauthorized",
+    escrow.iface
+  );
+  await expectRevert(
+    escrow.tx(worker, "completeRoomJob", [1n, resultCidHash, ethers.ZeroHash, 142n, 10000n]),
+    "InvalidParams",
+    escrow.iface
+  );
+
+  // k-anonymity enforcement against snapshotted minCohortSize 50 MUST revert
+  await expectRevert(
+    escrow.tx(worker, "completeRoomJob", [1n, resultCidHash, attestationHash, 25n, 10000n]),
     "CohortTooSmall",
     escrow.iface
   );
 
+  // DP budget ceiling enforcement (M-5)
+  await expectRevert(
+    escrow.tx(worker, "completeRoomJob", [1n, resultCidHash, attestationHash, 142n, 60000n]),
+    "EpsilonBudgetExceeded",
+    escrow.iface
+  );
+
   // Valid completion (cohortSize 142 >= 50) pays splitter 2,500 USDC -> 1,500 / 1,000 split
-  await escrow.tx(worker, "completeRoomJob", [1n, resultCidHash, attestationHash, 142n]);
+  await escrow.tx(worker, "completeRoomJob", [1n, resultCidHash, attestationHash, 142n, 10000n]);
   await splitter.tx(partnerA, "withdrawAll", [partnerA.address, usdc.address]);
   await splitter.tx(partnerB, "withdrawAll", [partnerB.address, usdc.address]);
   assert.strictEqual(await usdc.call("balanceOf", partnerA.address), ethers.parseUnits("1500", 6));
   assert.strictEqual(await usdc.call("balanceOf", partnerB.address), ethers.parseUnits("1000", 6));
 
   // Fee-on-transfer room rejects taxed ERC-20 token
-  const fotRoomId = ethers.keccak256(ethers.toUtf8Bytes("room:fot-test"));
-  await escrow.tx(roomAdmin, "createCleanRoom", [fotRoomId, splitterAddr, fot.address, 10n, 0n, policyHash]);
+  const fotSalt = ethers.keccak256(ethers.toUtf8Bytes("room:fot-test"));
+  const fotRoomId = await escrow.call("predictRoomId", roomAdmin.address, fotSalt);
+  await escrow.tx(roomAdmin, "createCleanRoom", [fotSalt, splitterAddr, fot.address, 10n, 0n, policyHash]);
   await escrow.tx(roomAdmin, "setParticipant", [fotRoomId, analyst.address, 2n]);
   await escrow.tx(roomAdmin, "setApprovedAlgorithm", [fotRoomId, algoApproved, true]);
   await fot.tx(analyst, "approve", [escrow.address, fee]);
@@ -1285,13 +1360,20 @@ test("DataCleanRoomEscrow: role-gated analysts, algorithm allowlist, k-anonymity
     escrow.iface
   );
 
-  // Expired job refund returns USDC to analyst
+  // Expired job refund returns USDC to analyst and completion after deadline reverts (M-4)
   const shortDeadline = env.getTimestamp() + 15n;
   await escrow.tx(analyst, "submitRoomJob", [roomId, algoApproved, paramsHash, fee, shortDeadline]);
   const balBefore = await usdc.call("balanceOf", analyst.address);
   await usdc.tx(analyst, "approve", [escrow.address, 0n]);
   await escrow.tx(analyst, "refundExpiredRoomJob", [2n]);
   assert.strictEqual(await usdc.call("balanceOf", analyst.address), balBefore + fee);
+
+  // 2-step room admin transfer clears previous admin roles (L-16)
+  await escrow.tx(roomAdmin, "transferRoomAdmin", [roomId, partnerA.address]);
+  await expectRevert(escrow.tx(outsider, "acceptRoomAdmin", [roomId]), "NotPendingRoomAdmin", escrow.iface);
+  await escrow.tx(partnerA, "acceptRoomAdmin", [roomId]);
+  assert.strictEqual(await escrow.call("participantRoles", roomId, roomAdmin.address), 0n);
+  assert.strictEqual(await escrow.call("participantRoles", roomId, partnerA.address), 7n);
 });
 
 (async () => {

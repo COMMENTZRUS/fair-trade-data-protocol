@@ -44,6 +44,7 @@ contract PrivateDataUnionRegistry {
     event BuyerUpdated(bytes32 indexed unionId, address indexed buyer, bool approved);
     event InviteCreated(bytes32 indexed unionId, bytes32 indexed inviteHash, uint8 role, uint64 expiresAt);
     event InviteAccepted(bytes32 indexed unionId, bytes32 indexed inviteHash, address indexed account, uint8 role);
+    event InviteRevoked(bytes32 indexed unionId, bytes32 indexed inviteHash);
     event PolicyHashUpdated(bytes32 indexed unionId, bytes32 policyHash);
     event UnionPausedUpdated(bytes32 indexed unionId, bool paused);
     event UnionAdminTransferStarted(bytes32 indexed unionId, address indexed currentAdmin, address indexed pendingAdmin);
@@ -51,12 +52,14 @@ contract PrivateDataUnionRegistry {
 
     error ZeroAddress();
     error InvalidParams();
+    error InvalidSplitter();
     error UnionAlreadyExists(bytes32 unionId);
     error UnionNotFound(bytes32 unionId);
     error NotUnionAdmin();
     error NotPendingUnionAdmin();
     error UnionPaused(bytes32 unionId);
     error InvalidInviteRole(uint8 role);
+    error InviteAlreadyExists();
     error InviteNotFound();
     error InviteAlreadyUsed();
     error InviteExpired(uint64 expiresAt, uint256 nowTs);
@@ -68,15 +71,23 @@ contract PrivateDataUnionRegistry {
         _;
     }
 
+    function predictUnionId(address creator, bytes32 salt) external pure returns (bytes32) {
+        return keccak256(abi.encodePacked(creator, salt));
+    }
+
+    /// @notice Register a permissioned Private Data Union whose unionId is bound to `(msg.sender, salt)`
+    ///         to prevent front-running/squatting, and verify `splitter` is a deployed contract.
     function registerPrivateUnion(
-        bytes32 unionId,
+        bytes32 salt,
         address splitter,
         bytes32 policyHash,
         bool requireMemberApproval,
         bool requireBuyerApproval
-    ) external {
-        if (unionId == bytes32(0)) revert InvalidParams();
+    ) external returns (bytes32 unionId) {
+        if (salt == bytes32(0)) revert InvalidParams();
         if (splitter == address(0)) revert ZeroAddress();
+        if (splitter.code.length == 0) revert InvalidSplitter();
+        unionId = keccak256(abi.encodePacked(msg.sender, salt));
         if (unions[unionId].admin != address(0)) revert UnionAlreadyExists(unionId);
 
         unions[unionId] = PrivateUnion({
@@ -143,7 +154,8 @@ contract PrivateDataUnionRegistry {
         }
     }
 
-    /// @notice Create a single-use invite commitment. `inviteHash = keccak256(abi.encodePacked(unionId, inviteCode))`.
+    /// @notice Create a single-use, recipient-bound invite commitment.
+    ///         `inviteHash = keccak256(abi.encode(unionId, recipient, inviteCode))`.
     function createInvite(
         bytes32 unionId,
         bytes32 inviteHash,
@@ -152,6 +164,7 @@ contract PrivateDataUnionRegistry {
     ) external onlyUnionAdmin(unionId) {
         if (inviteHash == bytes32(0) || expiresAt <= block.timestamp) revert InvalidParams();
         if (role != ROLE_MEMBER && role != ROLE_BUYER && role != ROLE_BOTH) revert InvalidInviteRole(role);
+        if (invites[unionId][inviteHash].role != 0) revert InviteAlreadyExists();
 
         invites[unionId][inviteHash] = InviteRecord({
             role: role,
@@ -161,13 +174,22 @@ contract PrivateDataUnionRegistry {
         emit InviteCreated(unionId, inviteHash, role, expiresAt);
     }
 
-    /// @notice Redeem a single-use invite code to gain approved member and/or buyer status.
+    /// @notice Revoke an unused single-use invite commitment.
+    function revokeInvite(bytes32 unionId, bytes32 inviteHash) external onlyUnionAdmin(unionId) {
+        InviteRecord storage rec = invites[unionId][inviteHash];
+        if (rec.role == 0) revert InviteNotFound();
+        if (rec.used) revert InviteAlreadyUsed();
+        rec.used = true;
+        emit InviteRevoked(unionId, inviteHash);
+    }
+
+    /// @notice Redeem a single-use recipient-bound invite code to gain approved member and/or buyer status.
     function acceptInvite(bytes32 unionId, string calldata inviteCode) external {
         PrivateUnion storage u = unions[unionId];
         if (u.admin == address(0)) revert UnionNotFound(unionId);
         if (u.paused) revert UnionPaused(unionId);
 
-        bytes32 inviteHash = keccak256(abi.encodePacked(unionId, inviteCode));
+        bytes32 inviteHash = keccak256(abi.encode(unionId, msg.sender, inviteCode));
         InviteRecord storage rec = invites[unionId][inviteHash];
         if (rec.role == 0) revert InviteNotFound();
         if (rec.used) revert InviteAlreadyUsed();
@@ -211,9 +233,15 @@ contract PrivateDataUnionRegistry {
         address prev = u.admin;
         u.admin = msg.sender;
         u.pendingAdmin = address(0);
+        approvedMembers[unionId][prev] = false;
+        approvedBuyers[unionId][prev] = false;
         approvedMembers[unionId][msg.sender] = true;
         approvedBuyers[unionId][msg.sender] = true;
 
+        emit MemberUpdated(unionId, prev, false);
+        emit BuyerUpdated(unionId, prev, false);
+        emit MemberUpdated(unionId, msg.sender, true);
+        emit BuyerUpdated(unionId, msg.sender, true);
         emit UnionAdminTransferred(unionId, prev, msg.sender);
     }
 

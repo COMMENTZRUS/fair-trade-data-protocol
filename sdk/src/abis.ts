@@ -1662,6 +1662,11 @@ export const DATA_UNION_FACTORY_COMPILED_ABI = [
   },
   {
     "inputs": [],
+    "name": "UninitializedImplementation",
+    "type": "error"
+  },
+  {
+    "inputs": [],
     "name": "ZeroImplementation",
     "type": "error"
   },
@@ -2183,33 +2188,6 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
     "type": "error"
   },
   {
-    "inputs": [],
-    "name": "ECDSAInvalidSignature",
-    "type": "error"
-  },
-  {
-    "inputs": [
-      {
-        "internalType": "uint256",
-        "name": "length",
-        "type": "uint256"
-      }
-    ],
-    "name": "ECDSAInvalidSignatureLength",
-    "type": "error"
-  },
-  {
-    "inputs": [
-      {
-        "internalType": "bytes32",
-        "name": "s",
-        "type": "bytes32"
-      }
-    ],
-    "name": "ECDSAInvalidSignatureS",
-    "type": "error"
-  },
-  {
     "inputs": [
       {
         "internalType": "address",
@@ -2341,6 +2319,11 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
     "type": "error"
   },
   {
+    "inputs": [],
+    "name": "ShortStringTooLong",
+    "type": "error"
+  },
+  {
     "inputs": [
       {
         "internalType": "uint256",
@@ -2398,6 +2381,11 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
       }
     ],
     "name": "TokenNotSupported",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "TooManyTokens",
     "type": "error"
   },
   {
@@ -2611,6 +2599,25 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
       {
         "indexed": true,
         "internalType": "address",
+        "name": "upstream",
+        "type": "address"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "token",
+        "type": "address"
+      }
+    ],
+    "name": "UpstreamPullFailed",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
         "name": "upstreamSplitter",
         "type": "address"
       }
@@ -2683,6 +2690,32 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
         "internalType": "bytes32",
         "name": "",
         "type": "bytes32"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "MAX_SUPPORTED_TOKENS",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "MAX_UPSTREAM_DEPTH",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "",
+        "type": "uint256"
       }
     ],
     "stateMutability": "view",
@@ -3196,6 +3229,19 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
     "inputs": [
       {
         "internalType": "address",
+        "name": "token",
+        "type": "address"
+      }
+    ],
+    "name": "saveRPSForToken",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
         "name": "newBeneficiary",
         "type": "address"
       }
@@ -3239,6 +3285,34 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
       }
     ],
     "name": "setBeneficiaryMeta",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "user",
+        "type": "address"
+      },
+      {
+        "internalType": "address",
+        "name": "beneficiary_",
+        "type": "address"
+      },
+      {
+        "internalType": "uint256",
+        "name": "deadline",
+        "type": "uint256"
+      },
+      {
+        "internalType": "bytes",
+        "name": "signature",
+        "type": "bytes"
+      }
+    ],
+    "name": "setBeneficiaryMetaBytes",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"
@@ -3327,6 +3401,41 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
       }
     ],
     "name": "setSharesMultiMeta",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "components": [
+          {
+            "internalType": "address",
+            "name": "shareholder",
+            "type": "address"
+          },
+          {
+            "internalType": "uint256",
+            "name": "shares",
+            "type": "uint256"
+          }
+        ],
+        "internalType": "struct FtdpAdminSplitter.HolderAndShares[]",
+        "name": "updates",
+        "type": "tuple[]"
+      },
+      {
+        "internalType": "uint256",
+        "name": "deadline",
+        "type": "uint256"
+      },
+      {
+        "internalType": "bytes",
+        "name": "signature",
+        "type": "bytes"
+      }
+    ],
+    "name": "setSharesMultiMetaBytes",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"
@@ -3713,33 +3822,6 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
     "type": "error"
   },
   {
-    "inputs": [],
-    "name": "ECDSAInvalidSignature",
-    "type": "error"
-  },
-  {
-    "inputs": [
-      {
-        "internalType": "uint256",
-        "name": "length",
-        "type": "uint256"
-      }
-    ],
-    "name": "ECDSAInvalidSignatureLength",
-    "type": "error"
-  },
-  {
-    "inputs": [
-      {
-        "internalType": "bytes32",
-        "name": "s",
-        "type": "bytes32"
-      }
-    ],
-    "name": "ECDSAInvalidSignatureS",
-    "type": "error"
-  },
-  {
     "inputs": [
       {
         "internalType": "address",
@@ -3871,6 +3953,11 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
     "type": "error"
   },
   {
+    "inputs": [],
+    "name": "ShortStringTooLong",
+    "type": "error"
+  },
+  {
     "inputs": [
       {
         "internalType": "uint256",
@@ -3928,6 +4015,11 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
       }
     ],
     "name": "TokenNotSupported",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "TooManyTokens",
     "type": "error"
   },
   {
@@ -4110,6 +4202,25 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
       {
         "indexed": true,
         "internalType": "address",
+        "name": "upstream",
+        "type": "address"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "token",
+        "type": "address"
+      }
+    ],
+    "name": "UpstreamPullFailed",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
         "name": "upstreamSplitter",
         "type": "address"
       }
@@ -4169,6 +4280,32 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
         "internalType": "bytes32",
         "name": "",
         "type": "bytes32"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "MAX_SUPPORTED_TOKENS",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "MAX_UPSTREAM_DEPTH",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "",
+        "type": "uint256"
       }
     ],
     "stateMutability": "view",
@@ -4580,6 +4717,19 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
     "inputs": [
       {
         "internalType": "address",
+        "name": "token",
+        "type": "address"
+      }
+    ],
+    "name": "saveRPSForToken",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
         "name": "newBeneficiary",
         "type": "address"
       }
@@ -4623,6 +4773,34 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
       }
     ],
     "name": "setBeneficiaryMeta",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "user",
+        "type": "address"
+      },
+      {
+        "internalType": "address",
+        "name": "beneficiary_",
+        "type": "address"
+      },
+      {
+        "internalType": "uint256",
+        "name": "deadline",
+        "type": "uint256"
+      },
+      {
+        "internalType": "bytes",
+        "name": "signature",
+        "type": "bytes"
+      }
+    ],
+    "name": "setBeneficiaryMetaBytes",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"
@@ -5018,6 +5196,16 @@ export const PRIVATE_UNION_REGISTRY_COMPILED_ABI = [
   },
   {
     "inputs": [],
+    "name": "InvalidSplitter",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "InviteAlreadyExists",
+    "type": "error"
+  },
+  {
+    "inputs": [],
     "name": "InviteAlreadyUsed",
     "type": "error"
   },
@@ -5175,6 +5363,25 @@ export const PRIVATE_UNION_REGISTRY_COMPILED_ABI = [
       }
     ],
     "name": "InviteCreated",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "bytes32",
+        "name": "unionId",
+        "type": "bytes32"
+      },
+      {
+        "indexed": true,
+        "internalType": "bytes32",
+        "name": "inviteHash",
+        "type": "bytes32"
+      }
+    ],
+    "name": "InviteRevoked",
     "type": "event"
   },
   {
@@ -5564,8 +5771,32 @@ export const PRIVATE_UNION_REGISTRY_COMPILED_ABI = [
   {
     "inputs": [
       {
+        "internalType": "address",
+        "name": "creator",
+        "type": "address"
+      },
+      {
         "internalType": "bytes32",
-        "name": "unionId",
+        "name": "salt",
+        "type": "bytes32"
+      }
+    ],
+    "name": "predictUnionId",
+    "outputs": [
+      {
+        "internalType": "bytes32",
+        "name": "",
+        "type": "bytes32"
+      }
+    ],
+    "stateMutability": "pure",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "salt",
         "type": "bytes32"
       },
       {
@@ -5590,6 +5821,30 @@ export const PRIVATE_UNION_REGISTRY_COMPILED_ABI = [
       }
     ],
     "name": "registerPrivateUnion",
+    "outputs": [
+      {
+        "internalType": "bytes32",
+        "name": "unionId",
+        "type": "bytes32"
+      }
+    ],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "unionId",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "bytes32",
+        "name": "inviteHash",
+        "type": "bytes32"
+      }
+    ],
+    "name": "revokeInvite",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"
@@ -5875,6 +6130,22 @@ export const DATA_CLEAN_ROOM_ESCROW_COMPILED_ABI = [
   {
     "inputs": [
       {
+        "internalType": "uint64",
+        "name": "attemptedTotal",
+        "type": "uint64"
+      },
+      {
+        "internalType": "uint32",
+        "name": "maxEpsilonBps",
+        "type": "uint32"
+      }
+    ],
+    "name": "EpsilonBudgetExceeded",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
         "internalType": "uint256",
         "name": "expected",
         "type": "uint256"
@@ -5912,12 +6183,54 @@ export const DATA_CLEAN_ROOM_ESCROW_COMPILED_ABI = [
   {
     "inputs": [
       {
+        "internalType": "uint8",
+        "name": "roleMask",
+        "type": "uint8"
+      }
+    ],
+    "name": "InvalidRoleMask",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "InvalidSplitter",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "uint256",
+        "name": "jobId",
+        "type": "uint256"
+      },
+      {
+        "internalType": "uint256",
+        "name": "deadline",
+        "type": "uint256"
+      },
+      {
+        "internalType": "uint256",
+        "name": "nowTs",
+        "type": "uint256"
+      }
+    ],
+    "name": "JobExpired",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
         "internalType": "uint256",
         "name": "jobId",
         "type": "uint256"
       }
     ],
     "name": "JobNotOpen",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "NotPendingRoomAdmin",
     "type": "error"
   },
   {
@@ -6066,9 +6379,9 @@ export const DATA_CLEAN_ROOM_ESCROW_COMPILED_ABI = [
       },
       {
         "indexed": false,
-        "internalType": "uint16",
+        "internalType": "uint32",
         "name": "maxEpsilonBps",
-        "type": "uint16"
+        "type": "uint32"
       },
       {
         "indexed": false,
@@ -6160,6 +6473,56 @@ export const DATA_CLEAN_ROOM_ESCROW_COMPILED_ABI = [
       }
     ],
     "name": "RoomActiveUpdated",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "bytes32",
+        "name": "roomId",
+        "type": "bytes32"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "currentAdmin",
+        "type": "address"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "pendingAdmin",
+        "type": "address"
+      }
+    ],
+    "name": "RoomAdminTransferStarted",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "bytes32",
+        "name": "roomId",
+        "type": "bytes32"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "previousAdmin",
+        "type": "address"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "newAdmin",
+        "type": "address"
+      }
+    ],
+    "name": "RoomAdminTransferred",
     "type": "event"
   },
   {
@@ -6324,6 +6687,32 @@ export const DATA_CLEAN_ROOM_ESCROW_COMPILED_ABI = [
   },
   {
     "inputs": [],
+    "name": "ALL_ROLES_MASK",
+    "outputs": [
+      {
+        "internalType": "uint8",
+        "name": "",
+        "type": "uint8"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "MAX_ALLOWED_EPSILON_BPS",
+    "outputs": [
+      {
+        "internalType": "uint32",
+        "name": "",
+        "type": "uint32"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
     "name": "MIN_ALLOWED_COHORT",
     "outputs": [
       {
@@ -6372,6 +6761,19 @@ export const DATA_CLEAN_ROOM_ESCROW_COMPILED_ABI = [
       }
     ],
     "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "roomId",
+        "type": "bytes32"
+      }
+    ],
+    "name": "acceptRoomAdmin",
+    "outputs": [],
+    "stateMutability": "nonpayable",
     "type": "function"
   },
   {
@@ -6438,6 +6840,11 @@ export const DATA_CLEAN_ROOM_ESCROW_COMPILED_ABI = [
         "internalType": "uint32",
         "name": "cohortSize",
         "type": "uint32"
+      },
+      {
+        "internalType": "uint32",
+        "name": "epsilonUsedBps",
+        "type": "uint32"
       }
     ],
     "name": "completeRoomJob",
@@ -6449,7 +6856,7 @@ export const DATA_CLEAN_ROOM_ESCROW_COMPILED_ABI = [
     "inputs": [
       {
         "internalType": "bytes32",
-        "name": "roomId",
+        "name": "salt",
         "type": "bytes32"
       },
       {
@@ -6468,9 +6875,9 @@ export const DATA_CLEAN_ROOM_ESCROW_COMPILED_ABI = [
         "type": "uint32"
       },
       {
-        "internalType": "uint16",
+        "internalType": "uint32",
         "name": "maxEpsilonBps",
-        "type": "uint16"
+        "type": "uint32"
       },
       {
         "internalType": "bytes32",
@@ -6479,7 +6886,13 @@ export const DATA_CLEAN_ROOM_ESCROW_COMPILED_ABI = [
       }
     ],
     "name": "createCleanRoom",
-    "outputs": [],
+    "outputs": [
+      {
+        "internalType": "bytes32",
+        "name": "roomId",
+        "type": "bytes32"
+      }
+    ],
     "stateMutability": "nonpayable",
     "type": "function"
   },
@@ -6563,6 +6976,11 @@ export const DATA_CLEAN_ROOM_ESCROW_COMPILED_ABI = [
         "type": "address"
       },
       {
+        "internalType": "uint32",
+        "name": "minCohortSize",
+        "type": "uint32"
+      },
+      {
         "internalType": "uint256",
         "name": "deadline",
         "type": "uint256"
@@ -6644,6 +7062,30 @@ export const DATA_CLEAN_ROOM_ESCROW_COMPILED_ABI = [
   {
     "inputs": [
       {
+        "internalType": "address",
+        "name": "creator",
+        "type": "address"
+      },
+      {
+        "internalType": "bytes32",
+        "name": "salt",
+        "type": "bytes32"
+      }
+    ],
+    "name": "predictRoomId",
+    "outputs": [
+      {
+        "internalType": "bytes32",
+        "name": "",
+        "type": "bytes32"
+      }
+    ],
+    "stateMutability": "pure",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
         "internalType": "uint256",
         "name": "jobId",
         "type": "uint256"
@@ -6678,6 +7120,11 @@ export const DATA_CLEAN_ROOM_ESCROW_COMPILED_ABI = [
       },
       {
         "internalType": "address",
+        "name": "pendingAdmin",
+        "type": "address"
+      },
+      {
+        "internalType": "address",
         "name": "splitterBeneficiary",
         "type": "address"
       },
@@ -6692,9 +7139,14 @@ export const DATA_CLEAN_ROOM_ESCROW_COMPILED_ABI = [
         "type": "uint32"
       },
       {
-        "internalType": "uint16",
+        "internalType": "uint32",
         "name": "maxEpsilonBps",
-        "type": "uint16"
+        "type": "uint32"
+      },
+      {
+        "internalType": "uint64",
+        "name": "epsilonSpentBps",
+        "type": "uint64"
       },
       {
         "internalType": "bytes32",
@@ -6868,6 +7320,24 @@ export const DATA_CLEAN_ROOM_ESCROW_COMPILED_ABI = [
       }
     ],
     "name": "transferOwnership",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "roomId",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "address",
+        "name": "newAdmin",
+        "type": "address"
+      }
+    ],
+    "name": "transferRoomAdmin",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"

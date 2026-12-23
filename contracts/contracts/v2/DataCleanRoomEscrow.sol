@@ -17,7 +17,9 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
     uint8 public constant ROLE_CONTRIBUTOR = 1;
     uint8 public constant ROLE_ANALYST = 2;
     uint8 public constant ROLE_AUDITOR = 4;
+    uint8 public constant ALL_ROLES_MASK = ROLE_CONTRIBUTOR | ROLE_ANALYST | ROLE_AUDITOR;
     uint32 public constant MIN_ALLOWED_COHORT = 10;
+    uint32 public constant MAX_ALLOWED_EPSILON_BPS = 100_000;
 
     enum RoomJobStatus {
         OPEN,
@@ -27,10 +29,12 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
 
     struct CleanRoom {
         address admin;
+        address pendingAdmin;
         address splitterBeneficiary;
         address paymentToken; // address(0) for native ETH, or ERC-20 (e.g. USDC)
         uint32 minCohortSize;
-        uint16 maxEpsilonBps; // e.g. 50000 = 5.0 epsilon DP ceiling (0 = DP disabled/unbounded)
+        uint32 maxEpsilonBps; // e.g. 50000 = 5.0 epsilon DP ceiling (0 = DP disabled)
+        uint64 epsilonSpentBps;
         bytes32 policyHash;
         bool active;
         uint64 createdAt;
@@ -45,6 +49,7 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
         address paymentToken;
         uint256 paymentAmount;
         address beneficiary;
+        uint32 minCohortSize;
         uint256 deadline;
         bytes32 resultCidHash;
         bytes32 attestationHash;
@@ -66,13 +71,15 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
         address indexed splitterBeneficiary,
         address paymentToken,
         uint32 minCohortSize,
-        uint16 maxEpsilonBps,
+        uint32 maxEpsilonBps,
         bytes32 policyHash
     );
     event ParticipantUpdated(bytes32 indexed roomId, address indexed participant, uint8 roleMask);
     event AlgorithmApprovalUpdated(bytes32 indexed roomId, bytes32 indexed algorithmHash, bool approved);
     event RoomActiveUpdated(bytes32 indexed roomId, bool active);
     event MinCohortSizeUpdated(bytes32 indexed roomId, uint32 minCohortSize);
+    event RoomAdminTransferStarted(bytes32 indexed roomId, address indexed currentAdmin, address indexed pendingAdmin);
+    event RoomAdminTransferred(bytes32 indexed roomId, address indexed previousAdmin, address indexed newAdmin);
     event RoomJobSubmitted(
         uint256 indexed jobId,
         bytes32 indexed roomId,
@@ -97,16 +104,21 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
 
     error ZeroAddress();
     error InvalidParams();
+    error InvalidSplitter();
+    error InvalidRoleMask(uint8 roleMask);
     error RoomAlreadyExists(bytes32 roomId);
     error RoomNotFound(bytes32 roomId);
     error RoomInactive(bytes32 roomId);
     error Unauthorized();
+    error NotPendingRoomAdmin();
     error CohortBelowMinimum(uint32 provided, uint32 minimum);
     error AlgorithmNotApproved(bytes32 roomId, bytes32 algorithmHash);
     error CohortTooSmall(uint32 cohortSize, uint32 minCohortSize);
+    error EpsilonBudgetExceeded(uint64 attemptedTotal, uint32 maxEpsilonBps);
     error FeeOnTransferNotSupported(uint256 expected, uint256 received);
     error InsufficientNativePayment(uint256 required, uint256 provided);
     error JobNotOpen(uint256 jobId);
+    error JobExpired(uint256 jobId, uint256 deadline, uint256 nowTs);
     error DeadlineNotReached(uint256 nowTs, uint256 deadline);
     error TransferFailed();
 
@@ -125,33 +137,42 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
         emit WorkerAuthorized(worker, authorized);
     }
 
+    function predictRoomId(address creator, bytes32 salt) external pure returns (bytes32) {
+        return keccak256(abi.encodePacked(creator, salt));
+    }
+
     function createCleanRoom(
-        bytes32 roomId,
+        bytes32 salt,
         address splitterBeneficiary,
         address paymentToken,
         uint32 minCohortSize,
-        uint16 maxEpsilonBps,
+        uint32 maxEpsilonBps,
         bytes32 policyHash
-    ) external {
-        if (roomId == bytes32(0)) revert InvalidParams();
+    ) external returns (bytes32 roomId) {
+        if (salt == bytes32(0)) revert InvalidParams();
         if (splitterBeneficiary == address(0)) revert ZeroAddress();
-        if (rooms[roomId].admin != address(0)) revert RoomAlreadyExists(roomId);
+        if (splitterBeneficiary.code.length == 0) revert InvalidSplitter();
+        if (maxEpsilonBps > MAX_ALLOWED_EPSILON_BPS) revert InvalidParams();
         if (minCohortSize < MIN_ALLOWED_COHORT) {
             revert CohortBelowMinimum(minCohortSize, MIN_ALLOWED_COHORT);
         }
+        roomId = keccak256(abi.encodePacked(msg.sender, salt));
+        if (rooms[roomId].admin != address(0)) revert RoomAlreadyExists(roomId);
 
         rooms[roomId] = CleanRoom({
             admin: msg.sender,
+            pendingAdmin: address(0),
             splitterBeneficiary: splitterBeneficiary,
             paymentToken: paymentToken,
             minCohortSize: minCohortSize,
             maxEpsilonBps: maxEpsilonBps,
+            epsilonSpentBps: 0,
             policyHash: policyHash,
             active: true,
             createdAt: uint64(block.timestamp)
         });
 
-        uint8 fullRole = ROLE_CONTRIBUTOR | ROLE_ANALYST | ROLE_AUDITOR;
+        uint8 fullRole = ALL_ROLES_MASK;
         participantRoles[roomId][msg.sender] = fullRole;
 
         emit CleanRoomCreated(
@@ -172,6 +193,7 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
         uint8 roleMask
     ) external onlyRoomAdmin(roomId) {
         if (participant == address(0)) revert ZeroAddress();
+        if ((roleMask & ALL_ROLES_MASK) != roleMask) revert InvalidRoleMask(roleMask);
         participantRoles[roomId][participant] = roleMask;
         emit ParticipantUpdated(roomId, participant, roleMask);
     }
@@ -185,9 +207,30 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
         for (uint256 i = 0; i < participants.length; i++) {
             address participant = participants[i];
             if (participant == address(0)) revert ZeroAddress();
+            if ((roleMasks[i] & ALL_ROLES_MASK) != roleMasks[i]) revert InvalidRoleMask(roleMasks[i]);
             participantRoles[roomId][participant] = roleMasks[i];
             emit ParticipantUpdated(roomId, participant, roleMasks[i]);
         }
+    }
+
+    function transferRoomAdmin(bytes32 roomId, address newAdmin) external onlyRoomAdmin(roomId) {
+        if (newAdmin == address(0)) revert ZeroAddress();
+        rooms[roomId].pendingAdmin = newAdmin;
+        emit RoomAdminTransferStarted(roomId, msg.sender, newAdmin);
+    }
+
+    function acceptRoomAdmin(bytes32 roomId) external {
+        CleanRoom storage room = rooms[roomId];
+        if (room.admin == address(0)) revert RoomNotFound(roomId);
+        if (msg.sender != room.pendingAdmin) revert NotPendingRoomAdmin();
+        address prev = room.admin;
+        room.admin = msg.sender;
+        room.pendingAdmin = address(0);
+        participantRoles[roomId][prev] = 0;
+        participantRoles[roomId][msg.sender] = ALL_ROLES_MASK;
+        emit ParticipantUpdated(roomId, prev, 0);
+        emit ParticipantUpdated(roomId, msg.sender, ALL_ROLES_MASK);
+        emit RoomAdminTransferred(roomId, prev, msg.sender);
     }
 
     function setApprovedAlgorithm(
@@ -233,8 +276,6 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
         }
         if (paymentAmount == 0 || deadline <= block.timestamp) revert InvalidParams();
 
-        _lockPayment(room.paymentToken, paymentAmount);
-
         jobId = nextJobId++;
         jobs[jobId] = RoomJob({
             id: jobId,
@@ -245,12 +286,15 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
             paymentToken: room.paymentToken,
             paymentAmount: paymentAmount,
             beneficiary: room.splitterBeneficiary,
+            minCohortSize: room.minCohortSize,
             deadline: deadline,
             resultCidHash: bytes32(0),
             attestationHash: bytes32(0),
             cohortSize: 0,
             status: RoomJobStatus.OPEN
         });
+
+        _lockPayment(room.paymentToken, paymentAmount);
 
         emit RoomJobSubmitted(
             jobId,
@@ -264,24 +308,36 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
         );
     }
 
-    /// @notice Authorized compute worker, room admin, or contract owner settles a job after verifying
-    ///         k-anonymity (`cohortSize >= room.minCohortSize`), transferring funds to the room splitter.
+    /// @notice Authorized compute worker settles an unexpired job after verifying k-anonymity
+    ///         against the snapshotted `job.minCohortSize`, non-zero attestation hash, and DP budget,
+    ///         transferring escrowed funds to the room splitter beneficiary.
     function completeRoomJob(
         uint256 jobId,
         bytes32 resultCidHash,
         bytes32 attestationHash,
-        uint32 cohortSize
+        uint32 cohortSize,
+        uint32 epsilonUsedBps
     ) external nonReentrant {
         RoomJob storage job = jobs[jobId];
         if (job.id == 0 || job.status != RoomJobStatus.OPEN) revert JobNotOpen(jobId);
-        if (resultCidHash == bytes32(0)) revert InvalidParams();
+        if (block.timestamp >= job.deadline) revert JobExpired(jobId, job.deadline, block.timestamp);
+        if (resultCidHash == bytes32(0) || attestationHash == bytes32(0)) revert InvalidParams();
 
-        CleanRoom storage room = rooms[job.roomId];
-        if (!authorizedWorkers[msg.sender] && msg.sender != room.admin && msg.sender != owner()) {
+        if (!authorizedWorkers[msg.sender]) {
             revert Unauthorized();
         }
-        if (cohortSize < room.minCohortSize) {
-            revert CohortTooSmall(cohortSize, room.minCohortSize);
+        if (cohortSize < job.minCohortSize) {
+            revert CohortTooSmall(cohortSize, job.minCohortSize);
+        }
+
+        CleanRoom storage room = rooms[job.roomId];
+        if (room.maxEpsilonBps > 0) {
+            if (epsilonUsedBps == 0) revert InvalidParams();
+            uint64 nextSpent = room.epsilonSpentBps + uint64(epsilonUsedBps);
+            if (nextSpent > room.maxEpsilonBps) {
+                revert EpsilonBudgetExceeded(nextSpent, room.maxEpsilonBps);
+            }
+            room.epsilonSpentBps = nextSpent;
         }
 
         job.status = RoomJobStatus.COMPLETED;

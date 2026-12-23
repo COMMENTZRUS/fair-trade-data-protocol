@@ -1,6 +1,6 @@
 {
   "name": "@ftdp/contracts",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Fair Trade Data Protocol (FTDP) smart contracts: SLS v2 AccessPermissions, ClientConfigManager, Market, and DataUnionFactory importing @ftdp/eth-splitter",
   "license": "MIT",
   "homepage": "https://fairtradedata.org",
@@ -43,7 +43,7 @@
     "typescript": "^5.7.2"
   },
   "dependencies": {
-    "@ftdp/eth-splitter": "https://github.com/COMMENTZRUS/ftdp-eth-splitter/releases/download/v2.0.0/ftdp-eth-splitter-2.0.0.tgz",
+    "@ftdp/eth-splitter": "https://github.com/COMMENTZRUS/ftdp-eth-splitter/releases/download/v2.0.2/ftdp-eth-splitter-2.0.2.tgz",
     "@openzeppelin/contracts": "^5.1.0",
     "ethers": "^6.13.4"
   }

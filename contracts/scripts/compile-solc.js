@@ -28,7 +28,12 @@ function findImports(importPath) {
     path.join(nodeModulesDir, importPath),
   ];
   if (importPath.startsWith("@ftdp/eth-splitter/")) {
-    candidates.push(path.join(ethSplitterPkgDir, importPath.slice("@ftdp/eth-splitter/".length)));
+    const subPath = importPath.slice("@ftdp/eth-splitter/".length);
+    const nmCandidate = path.join(nodeModulesDir, "@ftdp/eth-splitter", subPath);
+    const pkgCandidate = path.join(ethSplitterPkgDir, subPath);
+    // Prefer installed tarball package in node_modules, fall back to submodule.
+    candidates.unshift(nmCandidate);
+    candidates.push(pkgCandidate);
   }
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {
