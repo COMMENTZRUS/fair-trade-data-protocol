@@ -2,7 +2,17 @@ export type UsdcPayoutRail = "solana-usdc" | "ethereum-usdc";
 
 export type PlatformGuide = "shopify" | "wordpress" | "custom";
 
-export type ViewMode = "home" | "use-cases" | "living-history" | "onboard" | "dashboard" | "learn" | "developers" | "legal";
+export type ViewMode =
+  | "home"
+  | "use-cases"
+  | "living-history"
+  | "private-unions"
+  | "clean-rooms"
+  | "onboard"
+  | "dashboard"
+  | "learn"
+  | "developers"
+  | "legal";
 
 export interface ConsentFlagDefinition {
   bit: number;

@@ -72,6 +72,25 @@ import {
   UnionChatRateLimiter,
   UnionChatTurn,
 } from "./unionChat";
+import {
+  addCleanRoomDataset,
+  CLEAN_ROOM_BLUEPRINTS,
+  createCleanRoom,
+  createCleanRoomInvite,
+  createPrivateUnion,
+  createPrivateUnionInvite,
+  extractCallerIdentities,
+  getCleanRoomForCaller,
+  getPrivateUnionForCaller,
+  joinCleanRoomWithInvite,
+  joinPrivateUnionWithInvite,
+  listCleanRoomsForCaller,
+  listPrivateUnionsForCaller,
+  queryPrivateUnion,
+  runCleanRoomJob,
+  simulateCleanRoomJob,
+  updatePrivateUnionAllowlist,
+} from "./enterpriseRooms";
 import { handleX402UnionQuery, listX402Catalog, X402PaymentVerifier } from "./x402";
 
 export interface AgenticRouterContext {
@@ -188,6 +207,7 @@ export async function tryHandleAgenticRoute(
     method !== "HEAD" &&
     method !== "OPTIONS" &&
     pathname !== "/v1/living-history/local-chat" &&
+    pathname !== "/v1/clean-rooms/simulate" &&
     !pathname.endsWith("/chat")
   ) {
     return jsonReply(403, {
@@ -1302,6 +1322,178 @@ export async function tryHandleAgenticRoute(
     delete ag.webhooks[id];
     store.persist();
     return jsonReply(200, { deleted: true, id });
+  }
+
+  // ==================== 10. PRIVATE DATA UNIONS (PERMISSIONED / INVITE-ONLY) ====================
+  const enterpriseCaller = extractCallerIdentities(session, hasValidApiKey, agentKey);
+  const hasEnterpriseAuth = Boolean(session || agentKey || hasValidApiKey);
+  const resolveEnterpriseCaller = () => {
+    if (hasEnterpriseAuth) return enterpriseCaller;
+    if (allowUnauthDev || process.env.FTDP_ALLOW_UNAUTHENTICATED_DEV === "true") {
+      return {
+        ids: new Set(["dev-local"]),
+        primaryId: "dev-local",
+        primaryLabel: "Local Dev",
+        isOperator: true,
+      };
+    }
+    return null;
+  };
+
+  if (pathname === "/v1/private-unions" && method === "GET") {
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Sign in or provide an API key to view Private Data Unions." });
+    return jsonReply(200, { data: listPrivateUnionsForCaller(store, caller) });
+  }
+
+  if (pathname === "/v1/private-unions" && method === "POST") {
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Sign in or provide an API key to create a Private Data Union." });
+    const body = (parseBody() || {}) as Record<string, unknown>;
+    const res = createPrivateUnion(store, caller, body, nowSec);
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    const view = getPrivateUnionForCaller(store, res.union.id, caller);
+    return jsonReply(201, { data: view.ok ? view.view : res.union });
+  }
+
+  const pduDetailMatch = pathname.match(/^\/v1\/private-unions\/([^/]+)$/);
+  if (pduDetailMatch && method === "GET") {
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Authentication required" });
+    const res = getPrivateUnionForCaller(store, safeDecode(pduDetailMatch[1]), caller);
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { data: res.view });
+  }
+
+  const pduInviteMatch = pathname.match(/^\/v1\/private-unions\/([^/]+)\/invites$/);
+  if (pduInviteMatch && method === "POST") {
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Authentication required" });
+    const body = (parseBody() || {}) as Record<string, unknown>;
+    const res = createPrivateUnionInvite(store, safeDecode(pduInviteMatch[1]), caller, body, nowSec);
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(201, res);
+  }
+
+  const pduJoinMatch = pathname.match(/^\/v1\/private-unions\/([^/]+)\/join$/);
+  if (pduJoinMatch && method === "POST") {
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Sign in to redeem a Private Data Union invite code." });
+    const body = (parseBody() || {}) as Record<string, unknown>;
+    const inviteCode = typeof body.inviteCode === "string" ? body.inviteCode : "";
+    const res = joinPrivateUnionWithInvite(store, safeDecode(pduJoinMatch[1]), caller, inviteCode, nowSec);
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { joined: true, data: res.union });
+  }
+
+  const pduAllowMatch = pathname.match(/^\/v1\/private-unions\/([^/]+)\/allowlist$/);
+  if (pduAllowMatch && method === "POST") {
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Authentication required" });
+    const body = (parseBody() || {}) as Record<string, unknown>;
+    const res = updatePrivateUnionAllowlist(store, safeDecode(pduAllowMatch[1]), caller, body, nowSec);
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { data: res.union });
+  }
+
+  const pduQueryMatch = pathname.match(/^\/v1\/private-unions\/([^/]+)\/query$/);
+  if (pduQueryMatch && method === "POST") {
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Authentication required to query a Private Data Union." });
+    const res = queryPrivateUnion(store, safeDecode(pduQueryMatch[1]), caller, signingSecret, nowSec);
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { data: res.payload, receipt: res.receipt });
+  }
+
+  // ==================== 11. ENTERPRISE DATA CLEAN ROOMS ====================
+  if (pathname === "/v1/clean-rooms/templates" && method === "GET") {
+    return jsonReply(200, { data: CLEAN_ROOM_BLUEPRINTS });
+  }
+
+  if (pathname === "/v1/clean-rooms/simulate" && method === "POST") {
+    if (!consumeIpRouteLimit("clean-room-sim", clientIp, 30, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for clean-room simulator. Try again shortly." });
+    }
+    const body = (parseBody() || {}) as Record<string, unknown>;
+    const result = simulateCleanRoomJob(body, nowSec);
+    return jsonReply(200, { simulated: true, data: result });
+  }
+
+  if (pathname === "/v1/clean-rooms" && method === "GET") {
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Sign in or provide an API key to view Data Clean Rooms." });
+    return jsonReply(200, { data: listCleanRoomsForCaller(store, caller) });
+  }
+
+  if (pathname === "/v1/clean-rooms" && method === "POST") {
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Sign in or provide an API key to create a Data Clean Room." });
+    const body = (parseBody() || {}) as Record<string, unknown>;
+    const res = createCleanRoom(store, caller, body, nowSec);
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    const view = getCleanRoomForCaller(store, res.room.id, caller);
+    return jsonReply(201, { data: view.ok ? view.view : res.room });
+  }
+
+  const dcrDetailMatch = pathname.match(/^\/v1\/clean-rooms\/([^/]+)$/);
+  if (dcrDetailMatch && method === "GET") {
+    const roomId = safeDecode(dcrDetailMatch[1]);
+    if (roomId === "templates" || roomId === "simulate") return jsonReply(404, { error: "Clean Room not found" });
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Authentication required" });
+    const res = getCleanRoomForCaller(store, roomId, caller);
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { data: res.view });
+  }
+
+  const dcrDatasetMatch = pathname.match(/^\/v1\/clean-rooms\/([^/]+)\/datasets$/);
+  if (dcrDatasetMatch && method === "POST") {
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Authentication required" });
+    const body = (parseBody() || {}) as Record<string, unknown>;
+    const res = addCleanRoomDataset(store, safeDecode(dcrDatasetMatch[1]), caller, body, nowSec);
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(201, { data: res.dataset });
+  }
+
+  const dcrInviteMatch = pathname.match(/^\/v1\/clean-rooms\/([^/]+)\/invites$/);
+  if (dcrInviteMatch && method === "POST") {
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Authentication required" });
+    const body = (parseBody() || {}) as Record<string, unknown>;
+    const res = createCleanRoomInvite(store, safeDecode(dcrInviteMatch[1]), caller, body, nowSec);
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(201, res);
+  }
+
+  const dcrJoinMatch = pathname.match(/^\/v1\/clean-rooms\/([^/]+)\/join$/);
+  if (dcrJoinMatch && method === "POST") {
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Sign in to redeem a Clean Room invite code." });
+    const body = (parseBody() || {}) as Record<string, unknown>;
+    const inviteCode = typeof body.inviteCode === "string" ? body.inviteCode : "";
+    const res = joinCleanRoomWithInvite(store, safeDecode(dcrJoinMatch[1]), caller, inviteCode, nowSec);
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { joined: true, data: res.room });
+  }
+
+  const dcrJobMatch = pathname.match(/^\/v1\/clean-rooms\/([^/]+)\/jobs$/);
+  if (dcrJobMatch && method === "POST") {
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Authentication required" });
+    const body = (parseBody() || {}) as Record<string, unknown>;
+    const res = runCleanRoomJob(store, safeDecode(dcrJobMatch[1]), caller, body, nowSec);
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { data: res.result, auditEntry: res.auditEntry });
+  }
+
+  const dcrAuditMatch = pathname.match(/^\/v1\/clean-rooms\/([^/]+)\/audit$/);
+  if (dcrAuditMatch && method === "GET") {
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Authentication required" });
+    const res = getCleanRoomForCaller(store, safeDecode(dcrAuditMatch[1]), caller);
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { data: res.room.auditLog });
   }
 
   return null;

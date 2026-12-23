@@ -156,6 +156,17 @@ const API_ENDPOINTS = [
   { group: "KYA & A2A RFD", method: "GET", path: "/v1/kya/:actorId", desc: "Deterministic 0–100 Know Your Agent (KYA) trust score, tier, discount & rate limit" },
   { group: "KYA & A2A RFD", method: "POST", path: "/v1/a2a/rfds", desc: "Open an authenticated A2A Request-for-Data deal; POST /:id/quotes to bid (write:pricing); POST /:id/clear for atomic SLS v2 license" },
   { group: "Webhooks", method: "POST", path: "/v1/webhooks", desc: "Register SSRF-guarded HMAC-SHA256 webhooks (secrets AES-256-GCM encrypted at rest; operator auth)" },
+  { group: "Private Unions", method: "GET/POST", path: "/v1/private-unions", desc: "List or create invite-only Private Data Unions with allowlists & US compliance profiles (auth required)" },
+  { group: "Private Unions", method: "POST", path: "/v1/private-unions/:id/invites", desc: "Mint single-use invite code (plaintext returned once, SHA-256 hash stored; admin only)" },
+  { group: "Private Unions", method: "POST", path: "/v1/private-unions/:id/join", desc: "Redeem a single-use ftdp_inv_... invite code as member, buyer, or both" },
+  { group: "Private Unions", method: "POST", path: "/v1/private-unions/:id/allowlist", desc: "Add/remove approved members, buyers, deployments, or toggle pause kill switch (admin only)" },
+  { group: "Private Unions", method: "POST", path: "/v1/private-unions/:id/query", desc: "Query zero-PII aggregates from an allowlisted buyer and receive a signed FTDP_CONSENT_V1 receipt" },
+  { group: "Clean Rooms", method: "GET", path: "/v1/clean-rooms/templates", desc: "Public enterprise Data Clean Room blueprints (retail media, overlap, AI sandbox, regulated cohort)" },
+  { group: "Clean Rooms", method: "POST", path: "/v1/clean-rooms/simulate", desc: "Public synthetic clean-room simulator enforcing k-anonymity suppression & Laplace ε-DP noise" },
+  { group: "Clean Rooms", method: "GET/POST", path: "/v1/clean-rooms", desc: "List or create multi-party Data Clean Rooms with k-anonymity & ε-DP budgets (auth required)" },
+  { group: "Clean Rooms", method: "POST", path: "/v1/clean-rooms/:id/datasets", desc: "Attach owned FTDP deployment or client-hashed SHA-256 cohort (raw PII rejected fail-closed)" },
+  { group: "Clean Rooms", method: "POST", path: "/v1/clean-rooms/:id/jobs", desc: "Execute approved PSI/attribution job (0 raw rows exposed, 429 on ε budget exhaustion)" },
+  { group: "Clean Rooms", method: "GET", path: "/v1/clean-rooms/:id/audit", desc: "Immutable clean-room execution audit log (members only)" },
 ];
 
 function methodClass(method: string): string {
@@ -1467,9 +1478,11 @@ curl -s ${cleanNodeUrl}/v1/consent/revocations`}
 
                 <h3>Key Solidity Invariants &amp; Signatures</h3>
                 <ul style={{ fontSize: "0.9rem", lineHeight: 1.7 }}>
-                  <li><strong><code>1e27</code> Fixed-Point Precision + Remainder Carry-Forward:</strong> Eliminates precision-loss rounding traps on small USDC deposits.</li>
-                  <li><strong><code>AdminControlledSplitter.releaseUnallocated()</code>:</strong> Zero-argument canonical v2 release of funds deposited while <code>totalShares == 0</code>, verified against <code>@ftdp/sdk</code> by automated CI ABI drift tests.</li>
-                  <li><strong><code>ERC20SharesSplitter.initWithAdmin()</code>:</strong> Factory-clonable EIP-1167 minimal proxy pattern for multi-tier AutoPull child pools.</li>
+                  <li><strong><code>1e30</code> Fixed-Point Precision (<code>Math.mulDiv</code>):</strong> Eliminates precision-loss rounding traps on small USDC deposits in clean-room MIT <code>FtdpBaseSplitter</code>.</li>
+                  <li><strong><code>FtdpAdminSplitter.releaseUnallocated()</code>:</strong> Batched <code>saveRPS()</code> + <code>activeShareholders</code> counter + 2-step ownership handoff, synced to <code>@ftdp/sdk</code> by automated ABI drift tests.</li>
+                  <li><strong><code>FtdpERC20Splitter</code> &amp; <code>VotesSplitterShare</code>:</strong> Factory-clonable EIP-1167 minimal proxies via <code>DataUnionFactory</code> (accepts 4 pre-deployed locked implementation addresses).</li>
+                  <li><strong><code>PrivateDataUnionRegistry.sol</code>:</strong> On-chain permissioned member/buyer allowlists, single-use keccak256 invite codes, pause kill switch, and 2-step union admin transfer.</li>
+                  <li><strong><code>DataCleanRoomEscrow.sol</code>:</strong> Multi-party clean-room escrow enforcing participant role masks, approved algorithm allowlists, hard <code>minCohortSize &gt;= 10</code> k-anonymity floor, and automatic USDC splitter payout.</li>
                 </ul>
 
                 <CodeBlock

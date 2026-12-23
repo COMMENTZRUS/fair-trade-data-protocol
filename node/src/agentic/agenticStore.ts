@@ -330,6 +330,10 @@ export interface AgenticState {
   dailySnapshotSchedule?: DailySnapshotScheduleState;
   /** unionId => shareholderPubkey => last applied share count string on Solana */
   lastAppliedSolanaShares?: Record<string, Record<string, string>>;
+  /** Permissioned / invite-only Private Data Unions */
+  privateUnions?: Record<string, import("./enterpriseRooms").PrivateDataUnionRecord>;
+  /** Enterprise Data Clean Rooms (multi-party PSI + k-anonymity + DP compute) */
+  cleanRooms?: Record<string, import("./enterpriseRooms").DataCleanRoomRecord>;
 }
 
 export const CANONICAL_DATA_UNION_IDS = [
@@ -624,6 +628,8 @@ export function ensureAgenticState(store: FtdpStore): AgenticState {
       };
     }
   }
+  if (!ag.privateUnions) ag.privateUnions = {};
+  if (!ag.cleanRooms) ag.cleanRooms = {};
   return ag;
 }
 

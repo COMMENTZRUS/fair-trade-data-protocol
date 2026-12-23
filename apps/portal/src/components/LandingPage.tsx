@@ -24,6 +24,8 @@ interface LandingPageProps {
   onOpenOnboard: () => void;
   onOpenUseCases: () => void;
   onOpenLivingHistory?: () => void;
+  onOpenPrivateUnions?: () => void;
+  onOpenCleanRooms?: () => void;
   onOpenLearn: (topic: LearnTopic) => void;
   onOpenDevelopers: () => void;
   copyText?: (label: string, text: string) => void;
@@ -241,6 +243,8 @@ export function LandingPage({
   onOpenOnboard,
   onOpenUseCases,
   onOpenLivingHistory,
+  onOpenPrivateUnions,
+  onOpenCleanRooms,
   onOpenLearn,
   onOpenDevelopers,
   copyText,
@@ -848,6 +852,90 @@ export function LandingPage({
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      </section>
+
+      {/* ==================== 4B. ENTERPRISE MARKETPLACE: PRIVATE UNIONS & DATA CLEAN ROOMS ==================== */}
+      <section id="enterprise-marketplace" className="v2-band v2-band-sand">
+        <div className="v2-container">
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", justifyContent: "space-between", gap: 16, marginBottom: 22 }}>
+            <div>
+              <span className="v2-eyebrow gold">Enterprise Data Marketplace · Built in the USA</span>
+              <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>
+                Private Data Unions &amp; Enterprise Data Clean Rooms
+              </h2>
+              <p className="v2-section-lead" style={{ marginBottom: 0, maxWidth: 780 }}>
+                Everything enterprise teams wanted from Ocean Protocol and Snowflake Clean Rooms — without volatile tokens,
+                complex CLI tooling, or handing over raw customer lists. Settled directly in US Dollars (USDC).
+              </p>
+            </div>
+          </div>
+
+          <div className="v2-grid-2" style={{ marginBottom: 18 }}>
+            <div className="v2-card v2-card-primary" style={{ padding: 24 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
+                <span className="v2-pill aqua">Invite-Only · Permissioned</span>
+                <span className="v2-pill gold">PrivateDataUnionRegistry.sol</span>
+              </div>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.22rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 8px" }}>
+                Private Data Unions
+              </h3>
+              <p style={{ fontSize: "0.91rem", color: "var(--v2-slate)", lineHeight: 1.56, marginBottom: 14 }}>
+                Spin up closed, non-permissionless data co-ops for vetted media alliances, retail networks, or internal
+                enterprise partners. Control every member and buyer on-chain via allowlists, single-use invite codes, and
+                a 1-click pause switch — with automatic USDC payouts.
+              </p>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 16, fontSize: "0.78rem", fontWeight: 600 }}>
+                <span className="v2-pill live">US-CCPA &amp; SOC 2 Profiles</span>
+                <span className="v2-pill">Custom Revenue Splits</span>
+                <span className="v2-pill">0 Bytes Raw PII</span>
+              </div>
+              {onOpenPrivateUnions && (
+                <button type="button" className="v2-btn v2-btn-primary" onClick={onOpenPrivateUnions}>
+                  Launch Private Union Studio →
+                </button>
+              )}
+            </div>
+
+            <div className="v2-card" style={{ padding: 24, borderColor: "rgba(228, 156, 48, 0.42)", background: "#fffdf8" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
+                <span className="v2-pill gold">Zero-Row Compute · k-Anon + ε-DP</span>
+                <span className="v2-pill">DataCleanRoomEscrow.sol</span>
+              </div>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.22rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 8px" }}>
+                Enterprise Data Clean Rooms
+              </h3>
+              <p style={{ fontSize: "0.91rem", color: "var(--v2-slate)", lineHeight: 1.56, marginBottom: 14 }}>
+                Match customer overlap, measure closed-loop ad attribution &amp; ROAS, or score AI/RAG readiness across
+                companies without ever sharing raw customer lists. Browser-side SHA-256 hashing, k-anonymity cohort
+                suppression, and Laplace differential privacy budgets enforced end-to-end.
+              </p>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 16, fontSize: "0.78rem", fontWeight: 600 }}>
+                <span className="v2-pill aqua">Live No-Login Simulator</span>
+                <span className="v2-pill">Approved Algo Allowlist</span>
+                <span className="v2-pill">Immutable Audit Log</span>
+              </div>
+              {onOpenCleanRooms && (
+                <button type="button" className="v2-btn v2-btn-gold" onClick={onOpenCleanRooms}>
+                  Open Data Clean Room Studio →
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="v2-grid-4">
+            {[
+              { title: "100% US Dollars (USDC)", sub: "No volatile marketplace tokens or liquidity pool fees to manage." },
+              { title: "2-Minute No-Code Setup", sub: "Point-and-click enterprise studio instead of complex CLI scripts." },
+              { title: "On-Chain Guardrails", sub: "Allowlists, pause switches & k-anonymity floors enforced in Solidity." },
+              { title: "AI-Agent Ready", sub: "Built-in x402 billing, MCP tools & FTDP_CONSENT_V1 audit receipts." },
+            ].map((item) => (
+              <div key={item.title} className="v2-card" style={{ padding: 14, background: "#ffffff" }}>
+                <div style={{ fontWeight: 700, fontSize: "0.88rem", color: "var(--v2-navy)", marginBottom: 4 }}>✓ {item.title}</div>
+                <div style={{ fontSize: "0.8rem", color: "var(--v2-slate)", lineHeight: 1.45 }}>{item.sub}</div>
+              </div>
+            ))}
           </div>
         </div>
       </section>

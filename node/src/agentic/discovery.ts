@@ -99,6 +99,10 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       agentLedger: `${cleanApi}/v1/agents/ledger`,
       killSwitch: `${cleanApi}/v1/agents/kill-switch`,
       webhooks: `${cleanApi}/v1/webhooks`,
+      privateUnions: `${cleanApi}/v1/private-unions`,
+      cleanRoomTemplates: `${cleanApi}/v1/clean-rooms/templates`,
+      cleanRoomSimulate: `${cleanApi}/v1/clean-rooms/simulate`,
+      cleanRooms: `${cleanApi}/v1/clean-rooms`,
     },
     capabilities: {
       x402: {
@@ -199,6 +203,20 @@ ${unionLines}
 
 ## MCP Tools (${cleanApi}/mcp)
 ${MCP_TOOL_NAMES.map((t) => `- ${t}`).join("\n")}
+
+## Private Data Unions (Permissioned / Invite-Only)
+- Create / List: POST/GET ${cleanApi}/v1/private-unions
+- Invite & Join: POST ${cleanApi}/v1/private-unions/:id/invites -> POST ${cleanApi}/v1/private-unions/:id/join
+- Allowlist / Pause: POST ${cleanApi}/v1/private-unions/:id/allowlist
+- Authorized Query: POST ${cleanApi}/v1/private-unions/:id/query (returns zero-PII aggregates + FTDP_CONSENT_V1 receipt)
+
+## Enterprise Data Clean Rooms (PSI + k-Anonymity + Laplace DP)
+- Public Blueprints: GET ${cleanApi}/v1/clean-rooms/templates
+- Live Synthetic Simulator: POST ${cleanApi}/v1/clean-rooms/simulate
+- Create / List Rooms: POST/GET ${cleanApi}/v1/clean-rooms
+- Attach Client-Hashed Dataset: POST ${cleanApi}/v1/clean-rooms/:id/datasets (SHA-256 hashed identifiers only; raw PII rejected)
+- Execute Approved Compute Job: POST ${cleanApi}/v1/clean-rooms/:id/jobs (zero raw rows exported; enforces k-anonymity & ε-DP budget)
+- Audit Log: GET ${cleanApi}/v1/clean-rooms/:id/audit
 `;
 }
 
@@ -493,6 +511,91 @@ export function buildOpenApiJson(apiBaseUrl: string) {
           summary: "Register an SSRF-verified HMAC webhook endpoint (secrets AES-256-GCM encrypted at rest; operator auth)",
           security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
           responses: { "201": { description: "Created" }, "401": { description: "Unauthorized" } },
+        },
+      },
+      "/v1/private-unions": {
+        get: {
+          summary: "List caller's Private Data Unions (admin, member, or buyer)",
+          security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" } },
+        },
+        post: {
+          summary: "Create a permissioned invite-only Private Data Union with allowlists and US compliance profile",
+          security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }],
+          responses: { "201": { description: "Created" }, "401": { description: "Unauthorized" } },
+        },
+      },
+      "/v1/private-unions/{id}/invites": {
+        post: {
+          summary: "Generate a single-use invite code (plaintext returned once, SHA-256 hash stored)",
+          security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }],
+          responses: { "201": { description: "Invite created" }, "403": { description: "Forbidden" } },
+        },
+      },
+      "/v1/private-unions/{id}/join": {
+        post: {
+          summary: "Redeem a single-use invite code to join as member and/or buyer",
+          security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "Joined" }, "403": { description: "Forbidden" }, "409": { description: "Already used" } },
+        },
+      },
+      "/v1/private-unions/{id}/allowlist": {
+        post: {
+          summary: "Add/remove approved members, buyers, deployments, or toggle pause switch (union admin only)",
+          security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "Updated" }, "403": { description: "Forbidden" } },
+        },
+      },
+      "/v1/private-unions/{id}/query": {
+        post: {
+          summary: "Query zero-PII aggregates from a Private Data Union (allowlisted buyers only; issues FTDP_CONSENT_V1 receipt)",
+          security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "OK + FTDP_CONSENT_V1 receipt" }, "403": { description: "Forbidden / Paused" } },
+        },
+      },
+      "/v1/clean-rooms/templates": {
+        get: {
+          summary: "List enterprise Data Clean Room blueprints (retail media, overlap, AI sandbox, regulated cohort)",
+          responses: { "200": { description: "OK" } },
+        },
+      },
+      "/v1/clean-rooms/simulate": {
+        post: {
+          summary: "Run live synthetic Data Clean Room simulation with k-anonymity suppression & Laplace DP noise",
+          responses: { "200": { description: "Simulated clean-room result (0 raw rows exposed, piiFields: 0)" } },
+        },
+      },
+      "/v1/clean-rooms": {
+        get: {
+          summary: "List caller's enterprise Data Clean Rooms",
+          security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" } },
+        },
+        post: {
+          summary: "Create a multi-party enterprise Data Clean Room with k-anonymity & ε-DP budgets",
+          security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }],
+          responses: { "201": { description: "Created" }, "401": { description: "Unauthorized" } },
+        },
+      },
+      "/v1/clean-rooms/{id}/datasets": {
+        post: {
+          summary: "Attach an owned FTDP deployment or client-hashed SHA-256 cohort (raw PII rejected fail-closed)",
+          security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }],
+          responses: { "201": { description: "Attached" }, "400": { description: "Raw PII rejected" } },
+        },
+      },
+      "/v1/clean-rooms/{id}/jobs": {
+        post: {
+          summary: "Execute approved PSI/attribution clean-room job (k-anonymity + ε-DP budget enforced; 0 rows exposed)",
+          security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "OK + attestationHash" }, "429": { description: "privacy_budget_exhausted" } },
+        },
+      },
+      "/v1/clean-rooms/{id}/audit": {
+        get: {
+          summary: "Fetch immutable clean-room execution audit log (members only)",
+          security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "OK" }, "403": { description: "Forbidden" } },
         },
       },
     },

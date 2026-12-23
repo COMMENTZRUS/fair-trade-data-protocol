@@ -29,6 +29,8 @@ import { Footer } from "./components/Footer";
 import { LandingPage } from "./components/LandingPage";
 import { UseCasesPage } from "./components/UseCasesPage";
 import { LivingHistoryPage } from "./components/LivingHistoryPage";
+import { PrivateUnionsPage } from "./components/PrivateUnionsPage";
+import { CleanRoomsPage } from "./components/CleanRoomsPage";
 
 function pushHash(hash: string) {
   if (typeof window === "undefined") return;
@@ -44,6 +46,7 @@ export default function App() {
   const [learnTopic, setLearnTopic] = useState<LearnTopic>("how-it-works");
   const [legalTopic, setLegalTopic] = useState<LegalTopic>("privacy");
   const [learnMenuOpen, setLearnMenuOpen] = useState(false);
+  const [enterpriseMenuOpen, setEnterpriseMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ text: string; isError?: boolean } | null>(null);
 
@@ -167,8 +170,27 @@ export default function App() {
   function openLivingHistory() {
     setView("living-history");
     setLearnMenuOpen(false);
+    setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
     pushHash("living-history");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function openPrivateUnions() {
+    setView("private-unions");
+    setLearnMenuOpen(false);
+    setEnterpriseMenuOpen(false);
+    setMobileMenuOpen(false);
+    pushHash("private-unions");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function openCleanRooms() {
+    setView("clean-rooms");
+    setLearnMenuOpen(false);
+    setEnterpriseMenuOpen(false);
+    setMobileMenuOpen(false);
+    pushHash("clean-rooms");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -181,6 +203,10 @@ export default function App() {
         setView("home");
       } else if (h === "living-history" || h === "light-node" || h === "light-node-program") {
         setView("living-history");
+      } else if (h === "private-unions" || h === "private-data-unions") {
+        setView("private-unions");
+      } else if (h === "clean-rooms" || h === "data-clean-rooms" || h === "cleanroom") {
+        setView("clean-rooms");
       } else if (h === "use-cases" || h === "usecases" || h === "visual-guide" || h === "comic") {
         setView("use-cases");
       } else if (h === "onboard" || h === "get-started") {
@@ -844,6 +870,8 @@ export default function App() {
         learnTopic={learnTopic}
         learnMenuOpen={learnMenuOpen}
         setLearnMenuOpen={setLearnMenuOpen}
+        enterpriseMenuOpen={enterpriseMenuOpen}
+        setEnterpriseMenuOpen={setEnterpriseMenuOpen}
         mobileMenuOpen={mobileMenuOpen}
         setMobileMenuOpen={setMobileMenuOpen}
         authenticated={privyAuth.authenticated}
@@ -856,6 +884,8 @@ export default function App() {
         onGoHome={goHome}
         onOpenUseCases={openUseCases}
         onOpenLivingHistory={openLivingHistory}
+        onOpenPrivateUnions={openPrivateUnions}
+        onOpenCleanRooms={openCleanRooms}
         onOpenLearn={openLearn}
         onOpenOnboard={openOnboard}
         onOpenDashboard={() => openDashboard()}
@@ -876,6 +906,8 @@ export default function App() {
           onOpenOnboard={openOnboard}
           onOpenUseCases={openUseCases}
           onOpenLivingHistory={openLivingHistory}
+          onOpenPrivateUnions={openPrivateUnions}
+          onOpenCleanRooms={openCleanRooms}
           onOpenLearn={openLearn}
           onOpenDevelopers={openDevelopers}
           copyText={copyText}
@@ -897,6 +929,32 @@ export default function App() {
           authJwt={authJwt}
           onSignIn={handlePrimarySignIn}
           onNotify={notify}
+        />
+      )}
+
+      {view === "private-unions" && (
+        <PrivateUnionsPage
+          api={api}
+          isSignedIn={isSignedIn}
+          myDeployments={myDeployments}
+          onSignIn={handlePrimarySignIn}
+          onOpenCleanRooms={openCleanRooms}
+          onOpenDevelopers={openDevelopers}
+          copyText={copyText}
+          notify={notify}
+        />
+      )}
+
+      {view === "clean-rooms" && (
+        <CleanRoomsPage
+          api={api}
+          isSignedIn={isSignedIn}
+          myDeployments={myDeployments}
+          onSignIn={handlePrimarySignIn}
+          onOpenPrivateUnions={openPrivateUnions}
+          onOpenDevelopers={openDevelopers}
+          copyText={copyText}
+          notify={notify}
         />
       )}
 
@@ -938,6 +996,8 @@ export default function App() {
           unions={unions}
           onSignIn={handlePrimarySignIn}
           onStartOnboard={openOnboard}
+          onOpenPrivateUnions={openPrivateUnions}
+          onOpenCleanRooms={openCleanRooms}
           onAddDomain={addDomainForWebsite}
           onVerifyDomain={verifyDomainForDeployment}
           onUpdateFlags={updateWebsiteFlags}
@@ -1007,6 +1067,8 @@ export default function App() {
         onGoHome={goHome}
         onOpenUseCases={openUseCases}
         onOpenLivingHistory={openLivingHistory}
+        onOpenPrivateUnions={openPrivateUnions}
+        onOpenCleanRooms={openCleanRooms}
         onOpenOnboard={openOnboard}
         onOpenDashboard={() => openDashboard()}
         onOpenLearn={openLearn}

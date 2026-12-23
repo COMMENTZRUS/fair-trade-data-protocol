@@ -40,6 +40,8 @@ interface PublisherDashboardProps {
   unions: DataUnion[];
   onSignIn: () => void;
   onStartOnboard: () => void;
+  onOpenPrivateUnions?: () => void;
+  onOpenCleanRooms?: () => void;
   onAddDomain: (deploymentId: string, domain: string) => Promise<DomainRecord | null>;
   onVerifyDomain: (deploymentId: string, domain: string) => Promise<DomainRecord | null>;
   onUpdateFlags: (deploymentId: string, flags: ConsentFlagDefinition[]) => Promise<boolean>;
@@ -62,7 +64,7 @@ interface PublisherDashboardProps {
   notify: (text: string, isError?: boolean) => void;
 }
 
-type DashTab = "analytics" | "union-chat" | "import" | "agents" | "dns-snippet" | "privacy" | "payouts";
+type DashTab = "analytics" | "union-chat" | "import" | "agents" | "enterprise" | "dns-snippet" | "privacy" | "payouts";
 
 const SAMPLE_STREAMS: Array<{ event: string; topic: string; extra: Record<string, unknown> }> = [
   {
@@ -628,6 +630,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                   { id: "union-chat", label: "💬 Talk to My Data Union" },
                   { id: "import", label: "📥 Import Historical Data" },
                   { id: "agents", label: "Agent Economy" },
+                  { id: "enterprise", label: "Private & Clean Rooms" },
                   { id: "dns-snippet", label: "DNS & Snippet" },
                   { id: "privacy", label: "Consent & Privacy" },
                   { id: "payouts", label: "USDC Payout Settings" },
@@ -772,6 +775,41 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
             copyText={props.copyText}
             notify={props.notify}
           />
+        )}
+
+        {activeTab === "enterprise" && (
+          <div className="ftd-grid-2" style={{ gap: 18 }}>
+            <div className="v2-card v2-card-primary" style={{ padding: 22 }}>
+              <span className="v2-pill aqua" style={{ marginBottom: 10 }}>Permissioned Co-Ops</span>
+              <h3 style={{ margin: "0 0 8px", color: "var(--v2-navy)" }}>Private Data Unions</h3>
+              <p style={{ fontSize: "0.9rem", color: "var(--v2-slate)", lineHeight: 1.55, marginBottom: 14 }}>
+                Spin up invite-only unions bound to <code>PrivateDataUnionRegistry.sol</code>. Approve vetted
+                websites and enterprise buyers, mint single-use invite codes, and pause access in one click.
+              </p>
+              <button
+                type="button"
+                className="v2-btn v2-btn-primary v2-btn-sm"
+                onClick={() => props.onOpenPrivateUnions?.()}
+              >
+                Open Private Union Studio →
+              </button>
+            </div>
+            <div className="v2-card" style={{ padding: 22 }}>
+              <span className="v2-pill gold" style={{ marginBottom: 10 }}>Multi-Party Compute</span>
+              <h3 style={{ margin: "0 0 8px", color: "var(--v2-navy)" }}>Enterprise Data Clean Rooms</h3>
+              <p style={{ fontSize: "0.9rem", color: "var(--v2-slate)", lineHeight: 1.55, marginBottom: 14 }}>
+                Match customer overlap, ad attribution, and AI readiness with partners without sharing raw customer
+                lists. Enforce k-anonymity minimums, ε-differential privacy budgets, and zero-row exports.
+              </p>
+              <button
+                type="button"
+                className="v2-btn v2-btn-gold v2-btn-sm"
+                onClick={() => props.onOpenCleanRooms?.()}
+              >
+                Open Data Clean Room Studio →
+              </button>
+            </div>
+          </div>
         )}
 
         {activeTab === "dns-snippet" && (

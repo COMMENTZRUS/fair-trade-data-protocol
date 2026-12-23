@@ -9,6 +9,8 @@ interface FooterProps {
   onGoHome: () => void;
   onOpenUseCases: () => void;
   onOpenLivingHistory: () => void;
+  onOpenPrivateUnions: () => void;
+  onOpenCleanRooms: () => void;
   onOpenOnboard: () => void;
   onOpenDashboard: () => void;
   onOpenLearn: (topic: LearnTopic) => void;
@@ -21,6 +23,8 @@ export function Footer({
   onGoHome,
   onOpenUseCases,
   onOpenLivingHistory,
+  onOpenPrivateUnions,
+  onOpenCleanRooms,
   onOpenOnboard,
   onOpenDashboard,
   onOpenLearn,
@@ -69,6 +73,8 @@ export function Footer({
             <button type="button" className="v2-footer-link" onClick={onGoHome}>Protocol Overview</button>
             <button type="button" className="v2-footer-link" onClick={onOpenUseCases}>Use Cases &amp; Visual Guide</button>
             <button type="button" className="v2-footer-link" onClick={onOpenLivingHistory}>Living History App (Light Node)</button>
+            <button type="button" className="v2-footer-link" onClick={onOpenPrivateUnions}>Private Data Unions (Invite-Only)</button>
+            <button type="button" className="v2-footer-link" onClick={onOpenCleanRooms}>Enterprise Data Clean Rooms</button>
             <a className="v2-footer-link" href={CHROME_STORE_URL} target="_blank" rel="noopener noreferrer">
               Chrome / Brave Web Store ↗
             </a>

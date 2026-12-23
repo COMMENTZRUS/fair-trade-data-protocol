@@ -8,6 +8,8 @@ interface NavbarProps {
   learnTopic: LearnTopic;
   learnMenuOpen: boolean;
   setLearnMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  enterpriseMenuOpen: boolean;
+  setEnterpriseMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
   mobileMenuOpen: boolean;
   setMobileMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
   authenticated: boolean;
@@ -20,6 +22,8 @@ interface NavbarProps {
   onGoHome: () => void;
   onOpenUseCases: () => void;
   onOpenLivingHistory: () => void;
+  onOpenPrivateUnions: () => void;
+  onOpenCleanRooms: () => void;
   onOpenLearn: (topic: LearnTopic) => void;
   onOpenOnboard: () => void;
   onOpenDashboard: () => void;
@@ -66,6 +70,8 @@ export function Navbar({
   learnTopic,
   learnMenuOpen,
   setLearnMenuOpen,
+  enterpriseMenuOpen,
+  setEnterpriseMenuOpen,
   mobileMenuOpen,
   setMobileMenuOpen,
   authenticated,
@@ -78,6 +84,8 @@ export function Navbar({
   onGoHome,
   onOpenUseCases,
   onOpenLivingHistory,
+  onOpenPrivateUnions,
+  onOpenCleanRooms,
   onOpenLearn,
   onOpenOnboard,
   onOpenDashboard,
@@ -86,19 +94,24 @@ export function Navbar({
   onSignOut,
 }: NavbarProps) {
   const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const enterpriseRef = useRef<HTMLDivElement | null>(null);
   const isSignedIn = Boolean(authenticated || solanaWallet || evmWallet);
 
   useEffect(() => {
-    if (!learnMenuOpen && !mobileMenuOpen) return;
+    if (!learnMenuOpen && !enterpriseMenuOpen && !mobileMenuOpen) return;
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         setLearnMenuOpen(false);
+        setEnterpriseMenuOpen(false);
         setMobileMenuOpen(false);
       }
     }
     function handleMouseDown(e: MouseEvent) {
       if (learnMenuOpen && dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
         setLearnMenuOpen(false);
+      }
+      if (enterpriseMenuOpen && enterpriseRef.current && !enterpriseRef.current.contains(e.target as Node)) {
+        setEnterpriseMenuOpen(false);
       }
     }
     document.addEventListener("keydown", handleKeyDown);
@@ -107,7 +120,7 @@ export function Navbar({
       document.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("mousedown", handleMouseDown);
     };
-  }, [learnMenuOpen, mobileMenuOpen, setLearnMenuOpen, setMobileMenuOpen]);
+  }, [learnMenuOpen, enterpriseMenuOpen, mobileMenuOpen, setLearnMenuOpen, setEnterpriseMenuOpen, setMobileMenuOpen]);
 
   const accountLabel = userEmail
     ? `${userEmail.split("@")[0].slice(0, 12)}${hasBearerJwt ? " ✓" : ""}`
@@ -159,6 +172,43 @@ export function Navbar({
             >
               Living History
             </button>
+
+            <div className="ftd-dropdown" ref={enterpriseRef}>
+              <button
+                type="button"
+                className={`v2-nav-item ${view === "private-unions" || view === "clean-rooms" ? "active" : ""}`}
+                aria-expanded={enterpriseMenuOpen}
+                aria-haspopup="menu"
+                onClick={() => {
+                  setLearnMenuOpen(false);
+                  setEnterpriseMenuOpen((o) => !o);
+                }}
+              >
+                Enterprise ▾
+              </button>
+              {enterpriseMenuOpen && (
+                <div className="ftd-dropdown-menu" role="menu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="ftd-dropdown-item"
+                    onClick={onOpenPrivateUnions}
+                  >
+                    <strong>Private Data Unions</strong>
+                    <span>Invite-only permissioned co-ops &amp; allowlists (USDC)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="ftd-dropdown-item"
+                    onClick={onOpenCleanRooms}
+                  >
+                    <strong>Data Clean Rooms</strong>
+                    <span>Zero-row overlap, attribution &amp; k-anon compute</span>
+                  </button>
+                </div>
+              )}
+            </div>
 
             <button
               type="button"
@@ -307,6 +357,21 @@ export function Navbar({
             onClick={onOpenLivingHistory}
           >
             Living History (Light Node Program)
+          </button>
+          <div className="ftd-mobile-section-label">Enterprise Marketplace</div>
+          <button
+            type="button"
+            className={`ftd-mobile-link sub ${view === "private-unions" ? "active" : ""}`}
+            onClick={onOpenPrivateUnions}
+          >
+            Private Data Unions (Invite-Only)
+          </button>
+          <button
+            type="button"
+            className={`ftd-mobile-link sub ${view === "clean-rooms" ? "active" : ""}`}
+            onClick={onOpenCleanRooms}
+          >
+            Enterprise Data Clean Rooms
           </button>
           <button
             type="button"
