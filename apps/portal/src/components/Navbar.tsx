@@ -24,6 +24,7 @@ interface NavbarProps {
   onOpenLivingHistory: () => void;
   onOpenPrivateUnions: () => void;
   onOpenCleanRooms: () => void;
+  onOpenAntiReconstruction: () => void;
   onOpenLearn: (topic: LearnTopic) => void;
   onOpenOnboard: () => void;
   onOpenDashboard: () => void;
@@ -86,6 +87,7 @@ export function Navbar({
   onOpenLivingHistory,
   onOpenPrivateUnions,
   onOpenCleanRooms,
+  onOpenAntiReconstruction,
   onOpenLearn,
   onOpenOnboard,
   onOpenDashboard,
@@ -257,7 +259,7 @@ export function Navbar({
               <button
                 ref={learnTriggerRef}
                 type="button"
-                className={`v2-nav-item ${view === "learn" ? "active" : ""}`}
+                className={`v2-nav-item ${view === "learn" || view === "anti-reconstruction" ? "active" : ""}`}
                 aria-expanded={learnMenuOpen}
                 aria-haspopup="menu"
                 onClick={() => {
@@ -281,6 +283,15 @@ export function Navbar({
                       <span>{item.subtitle}</span>
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="ftd-dropdown-item"
+                    onClick={() => { closeAllMenus(); onOpenAntiReconstruction(); }}
+                  >
+                    <strong>Anti-Reconstruction Defense</strong>
+                    <span>How FTDP stops differencing, averaging &amp; re-identification</span>
+                  </button>
                 </div>
               )}
             </div>
@@ -440,6 +451,13 @@ export function Navbar({
               {item.mobileLabel}
             </button>
           ))}
+          <button
+            type="button"
+            className={`ftd-mobile-link sub ${view === "anti-reconstruction" ? "active" : ""}`}
+            onClick={onOpenAntiReconstruction}
+          >
+            Anti-Reconstruction Defense
+          </button>
 
           <div style={{ marginTop: "12px", display: "flex", gap: "8px", flexWrap: "wrap" }}>
             <button

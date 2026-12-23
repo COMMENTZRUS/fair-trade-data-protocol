@@ -31,6 +31,7 @@ import { UseCasesPage } from "./components/UseCasesPage";
 import { LivingHistoryPage } from "./components/LivingHistoryPage";
 import { PrivateUnionsPage } from "./components/PrivateUnionsPage";
 import { CleanRoomsPage } from "./components/CleanRoomsPage";
+import { AntiReconstructionPage } from "./components/AntiReconstructionPage";
 
 function pushHash(hash: string) {
   if (typeof window === "undefined") return;
@@ -201,6 +202,15 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  function openAntiReconstruction() {
+    setView("anti-reconstruction");
+    setLearnMenuOpen(false);
+    setEnterpriseMenuOpen(false);
+    setMobileMenuOpen(false);
+    pushHash("anti-reconstruction");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   // Bidirectional URL hash + ?view= query param + browser Back/Forward synchronization
   useEffect(() => {
     const syncHash = () => {
@@ -214,6 +224,13 @@ export default function App() {
         setView("private-unions");
       } else if (h === "clean-rooms" || h === "data-clean-rooms" || h === "cleanroom") {
         setView("clean-rooms");
+      } else if (
+        h === "anti-reconstruction" ||
+        h === "privacy-defense" ||
+        h === "reconstruction" ||
+        h === "differential-privacy"
+      ) {
+        setView("anti-reconstruction");
       } else if (h === "use-cases" || h === "usecases" || h === "visual-guide" || h === "comic") {
         setView("use-cases");
       } else if (h === "onboard" || h === "get-started") {
@@ -893,6 +910,7 @@ export default function App() {
         onOpenLivingHistory={openLivingHistory}
         onOpenPrivateUnions={openPrivateUnions}
         onOpenCleanRooms={openCleanRooms}
+        onOpenAntiReconstruction={openAntiReconstruction}
         onOpenLearn={openLearn}
         onOpenOnboard={openOnboard}
         onOpenDashboard={() => openDashboard()}
@@ -915,6 +933,7 @@ export default function App() {
           onOpenLivingHistory={openLivingHistory}
           onOpenPrivateUnions={openPrivateUnions}
           onOpenCleanRooms={openCleanRooms}
+          onOpenAntiReconstruction={openAntiReconstruction}
           onOpenLearn={openLearn}
           onOpenDevelopers={openDevelopers}
           copyText={copyText}
@@ -1029,6 +1048,16 @@ export default function App() {
         />
       )}
 
+      {view === "anti-reconstruction" && (
+        <AntiReconstructionPage
+          onOpenCleanRooms={openCleanRooms}
+          onOpenLivingHistory={openLivingHistory}
+          onOpenDevelopers={openDevelopers}
+          onOpenOnboard={openOnboard}
+          githubUrl={GITHUB_URL}
+        />
+      )}
+
       {view === "developers" && (
         <DeveloperHub
           nodeUrl={nodeUrl}
@@ -1079,6 +1108,7 @@ export default function App() {
         onOpenLivingHistory={openLivingHistory}
         onOpenPrivateUnions={openPrivateUnions}
         onOpenCleanRooms={openCleanRooms}
+        onOpenAntiReconstruction={openAntiReconstruction}
         onOpenOnboard={openOnboard}
         onOpenDashboard={() => openDashboard()}
         onOpenLearn={openLearn}

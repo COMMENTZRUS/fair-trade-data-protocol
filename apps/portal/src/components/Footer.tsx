@@ -11,6 +11,7 @@ interface FooterProps {
   onOpenLivingHistory: () => void;
   onOpenPrivateUnions: () => void;
   onOpenCleanRooms: () => void;
+  onOpenAntiReconstruction: () => void;
   onOpenOnboard: () => void;
   onOpenDashboard: () => void;
   onOpenLearn: (topic: LearnTopic) => void;
@@ -25,6 +26,7 @@ export function Footer({
   onOpenLivingHistory,
   onOpenPrivateUnions,
   onOpenCleanRooms,
+  onOpenAntiReconstruction,
   onOpenOnboard,
   onOpenDashboard,
   onOpenLearn,
@@ -128,6 +130,9 @@ export function Footer({
             </button>
             <button type="button" className="v2-footer-link" onClick={() => onOpenLegal("cookies")}>
               Cookie &amp; Data Notice
+            </button>
+            <button type="button" className="v2-footer-link" onClick={onOpenAntiReconstruction}>
+              Anti-Reconstruction Defense
             </button>
             <button type="button" className="v2-footer-link" onClick={() => onOpenLegal("security")}>
               Security &amp; Audit Disclosure

@@ -11,6 +11,7 @@ export type ViewMode =
   | "onboard"
   | "dashboard"
   | "learn"
+  | "anti-reconstruction"
   | "developers"
   | "legal";
 

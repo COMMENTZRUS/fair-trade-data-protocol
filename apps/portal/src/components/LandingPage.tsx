@@ -26,6 +26,7 @@ interface LandingPageProps {
   onOpenLivingHistory?: () => void;
   onOpenPrivateUnions?: () => void;
   onOpenCleanRooms?: () => void;
+  onOpenAntiReconstruction?: () => void;
   onOpenLearn: (topic: LearnTopic) => void;
   onOpenDevelopers: () => void;
   copyText?: (label: string, text: string) => void;
@@ -245,6 +246,7 @@ export function LandingPage({
   onOpenLivingHistory,
   onOpenPrivateUnions,
   onOpenCleanRooms,
+  onOpenAntiReconstruction,
   onOpenLearn,
   onOpenDevelopers,
   copyText,
@@ -939,6 +941,17 @@ export function LandingPage({
               </div>
             ))}
           </div>
+          {onOpenAntiReconstruction && (
+            <div style={{ textAlign: "center", marginTop: 18 }}>
+              <button
+                type="button"
+                className="v2-btn v2-btn-outline v2-btn-sm"
+                onClick={onOpenAntiReconstruction}
+              >
+                🛡️ How FTDP prevents reconstruction &amp; re-identification attacks →
+              </button>
+            </div>
+          )}
         </div>
       </section>
 
