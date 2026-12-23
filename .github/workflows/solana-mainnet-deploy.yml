@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       squads_multisig_authority:
-        description: "Upgrade Authority Pubkey (Squads v4 Multisig or single-signer wallet; deployer stays authority if matching deployer)"
+        description: "Upgrade Authority Pubkey (Squads v4 Multisig; single-signer deployer requires allow_single_signer_authority=true)"
         required: true
         type: string
       program:
@@ -21,13 +21,24 @@ on:
           - admin-union
           - spl-union
       deploy_mode:
-        description: "upgrade (default, preserves live Mainnet Program IDs) or fresh-deploy (explicit new keypair opt-in)"
+        description: "write-buffer (default, Squads v4 multisig safe), upgrade, or fresh-deploy"
         required: true
-        default: "upgrade"
+        default: "write-buffer"
         type: choice
         options:
+          - write-buffer
           - upgrade
           - fresh-deploy
+      cleanup_stale_buffers:
+        description: "Explicitly close deployer-owned stale upgrade buffers before deploying"
+        required: false
+        default: false
+        type: boolean
+      allow_single_signer_authority:
+        description: "Allow keeping the single-signer deployer as upgrade authority (NOT recommended for Mainnet)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -36,30 +47,37 @@ jobs:
   deploy-solana-mainnet:
     runs-on: ubuntu-latest
     steps:
-      - name: Safety Gate — Verify Confirmation & Mandatory Squads Multisig
+      - name: Safety Gate — Verify Confirmation & Squads Multisig
+        env:
+          CONFIRM_INPUT: ${{ inputs.confirm }}
+          SQUADS_INPUT: ${{ inputs.squads_multisig_authority }}
+          DEPLOY_MODE: ${{ inputs.deploy_mode }}
         run: |
-          if [ "${{ inputs.confirm }}" != "DEPLOY-MAINNET-BETA" ]; then
+          if [ "$CONFIRM_INPUT" != "DEPLOY-MAINNET-BETA" ]; then
             echo "Aborted: confirmation string did not match DEPLOY-MAINNET-BETA"
             exit 1
           fi
-          SQUADS="${{ inputs.squads_multisig_authority }}"
-          if [ -z "$SQUADS" ]; then
+          if [ -z "$SQUADS_INPUT" ]; then
             echo "Aborted: squads_multisig_authority is mandatory for Mainnet-Beta"
             exit 1
           fi
-          if ! printf '%s' "$SQUADS" | grep -Eq '^[1-9A-HJ-NP-Za-km-z]{32,44}$'; then
+          if ! printf '%s' "$SQUADS_INPUT" | grep -Eq '^[1-9A-HJ-NP-Za-km-z]{32,44}$'; then
             echo "Aborted: squads_multisig_authority is not a valid base58 Solana pubkey"
             exit 1
           fi
+          echo "Validated deploy_mode=$DEPLOY_MODE target_authority=$SQUADS_INPUT"
 
       - uses: actions/checkout@v4
         with:
           submodules: recursive
 
-      - name: Install Agave / Solana CLI & sBPFv3 Platform Tools (x86_64 Linux)
+      - name: Install Pinned Agave / Solana CLI & sBPFv3 Platform Tools (x86_64 Linux)
         run: |
-          sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"
-          echo "$HOME/.local/share/solana/install/active_release/bin" >> $GITHUB_PATH
+          INSTALLER=$(mktemp)
+          curl -sSfL "https://release.anza.xyz/v2.1.21/install" -o "$INSTALLER"
+          sh "$INSTALLER"
+          rm -f "$INSTALLER"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
           solana --version
           cargo build-sbf --tools-version v1.58 --install-only
@@ -68,6 +86,11 @@ jobs:
         env:
           SOLANA_MAINNET_KEYPAIR_JSON: ${{ secrets.SOLANA_MAINNET_KEYPAIR_JSON }}
           SOLANA_MAINNET_RPC_URL: ${{ secrets.SOLANA_MAINNET_RPC_URL }}
+          PROGRAM_INPUT: ${{ inputs.program }}
+          DEPLOY_MODE: ${{ inputs.deploy_mode }}
+          CLEANUP_STALE_BUFFERS: ${{ inputs.cleanup_stale_buffers }}
+          SQUADS_INPUT: ${{ inputs.squads_multisig_authority }}
+          ALLOW_SINGLE_SIGNER: ${{ inputs.allow_single_signer_authority }}
         run: |
           if [ -z "$SOLANA_MAINNET_KEYPAIR_JSON" ]; then
             echo "Missing GitHub secret SOLANA_MAINNET_KEYPAIR_JSON"
@@ -78,25 +101,37 @@ jobs:
           RPC="${SOLANA_MAINNET_RPC_URL:-https://api.mainnet-beta.solana.com}"
           echo "SOLANA_RPC_RESOLVED=$RPC" >> "$GITHUB_ENV"
           solana config set --url "$RPC"
-          solana program close --buffers --url "$RPC" || true
           DEPLOYER_PUBKEY=$(solana address)
           echo "DEPLOYER_PUBKEY=$DEPLOYER_PUBKEY" >> "$GITHUB_ENV"
           echo "Deployer Mainnet address: $DEPLOYER_PUBKEY"
+          if [ "$SQUADS_INPUT" = "$DEPLOYER_PUBKEY" ] && [ "$ALLOW_SINGLE_SIGNER" != "true" ]; then
+            echo "Aborted: target authority matches single-signer deployer; set allow_single_signer_authority=true to override"
+            exit 1
+          fi
+          if [ "$DEPLOY_MODE" = "fresh-deploy" ] || [ "$CLEANUP_STALE_BUFFERS" = "true" ]; then
+            solana program close --buffers --url "$RPC" || true
+          else
+            echo "Skipping stale buffer cleanup (deploy_mode=$DEPLOY_MODE, cleanup_stale_buffers=$CLEANUP_STALE_BUFFERS)"
+          fi
           BAL_SOL=$(solana balance | awk '{print $1}')
           echo "Deployer Mainnet balance: ${BAL_SOL} SOL"
           MIN_SOL="3.5"
-          if [ "${{ inputs.program }}" != "both" ]; then
+          if [ "$PROGRAM_INPUT" != "both" ]; then
             MIN_SOL="1.5"
           fi
           awk -v bal="$BAL_SOL" -v min="$MIN_SOL" 'BEGIN { if (bal + 0 < min + 0) { printf "Aborted: need at least %s SOL on Mainnet-Beta to deploy safely (have %s SOL)\n", min, bal; exit 1 } }'
 
-      - name: Build, Deploy & Transfer Authority — FTDP Admin Union (Mainnet-Beta, sBPFv3)
+      - name: Build & Deploy / Write Buffer — FTDP Admin Union (Mainnet-Beta, sBPFv3)
         if: ${{ inputs.program == 'both' || inputs.program == 'admin-union' }}
         working-directory: contracts-solana/admin-union
+        env:
+          DEPLOY_MODE: ${{ inputs.deploy_mode }}
+          TARGET_AUTH: ${{ inputs.squads_multisig_authority }}
+          ALLOW_SINGLE_SIGNER: ${{ inputs.allow_single_signer_authority }}
         run: |
           mkdir -p target/deploy
           CANONICAL_ADMIN_PID="5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK"
-          if [ "${{ inputs.deploy_mode }}" = "fresh-deploy" ]; then
+          if [ "$DEPLOY_MODE" = "fresh-deploy" ]; then
             solana-keygen new --no-bip39-passphrase --force -o target/deploy/multi_splitter_solana-keypair.json
             ADMIN_PID=$(solana address -k target/deploy/multi_splitter_solana-keypair.json)
             sed -i "s/declare_id!(\"[^\"]*\")/declare_id!(\"$ADMIN_PID\")/" programs/multi-splitter-solana/src/lib.rs
@@ -110,41 +145,63 @@ jobs:
           cargo build-sbf --tools-version v1.58 --arch v3 \
             --manifest-path programs/multi-splitter-solana/Cargo.toml \
             --sbf-out-dir target/deploy
-          if [ "${{ inputs.deploy_mode }}" = "fresh-deploy" ]; then
-            solana program deploy target/deploy/multi_splitter_solana.so \
-              --program-id target/deploy/multi_splitter_solana-keypair.json \
+          if [ "$DEPLOY_MODE" = "write-buffer" ]; then
+            BUF_OUT=$(solana program write-buffer target/deploy/multi_splitter_solana.so \
               --url "$SOLANA_RPC_RESOLVED" \
               --with-compute-unit-price 50000 \
-              --max-sign-attempts 100
-          else
-            solana program deploy target/deploy/multi_splitter_solana.so \
-              --program-id "$CANONICAL_ADMIN_PID" \
-              --url "$SOLANA_RPC_RESOLVED" \
-              --with-compute-unit-price 50000 \
-              --max-sign-attempts 100
-          fi
-          TARGET_AUTH="${{ inputs.squads_multisig_authority }}"
-          if [ "$TARGET_AUTH" != "$DEPLOYER_PUBKEY" ]; then
-            solana program set-upgrade-authority "$ADMIN_PID" \
-              --new-upgrade-authority "$TARGET_AUTH" \
-              --skip-new-upgrade-authority-signer-check \
+              --max-sign-attempts 100)
+            echo "$BUF_OUT"
+            BUFFER_PUBKEY=$(printf '%s' "$BUF_OUT" | sed -n 's/.*Buffer: \([1-9A-HJ-NP-Za-km-z]\{32,44\}\).*/\1/p' | tail -n 1)
+            if [ -z "$BUFFER_PUBKEY" ]; then
+              echo "Aborted: failed to parse Buffer pubkey from solana program write-buffer output"
+              exit 1
+            fi
+            solana program set-buffer-authority "$BUFFER_PUBKEY" \
+              --new-buffer-authority "$TARGET_AUTH" \
               --url "$SOLANA_RPC_RESOLVED"
+            echo "### FTDP Admin Union (Mainnet-Beta, write-buffer for Squads v4)" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Program ID: \`$ADMIN_PID\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Buffer Account: \`$BUFFER_PUBKEY\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Buffer Authority (Squads v4): \`$TARGET_AUTH\`" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "Keeping deployer ($DEPLOYER_PUBKEY) as single-signer upgrade authority for now."
+            if [ "$DEPLOY_MODE" = "fresh-deploy" ]; then
+              solana program deploy target/deploy/multi_splitter_solana.so \
+                --program-id target/deploy/multi_splitter_solana-keypair.json \
+                --url "$SOLANA_RPC_RESOLVED" \
+                --with-compute-unit-price 50000 \
+                --max-sign-attempts 100
+            else
+              solana program deploy target/deploy/multi_splitter_solana.so \
+                --program-id "$CANONICAL_ADMIN_PID" \
+                --url "$SOLANA_RPC_RESOLVED" \
+                --with-compute-unit-price 50000 \
+                --max-sign-attempts 100
+            fi
+            if [ "$TARGET_AUTH" != "$DEPLOYER_PUBKEY" ]; then
+              solana program set-upgrade-authority "$ADMIN_PID" \
+                --new-upgrade-authority "$TARGET_AUTH" \
+                --skip-new-upgrade-authority-signer-check \
+                --url "$SOLANA_RPC_RESOLVED"
+            elif [ "$ALLOW_SINGLE_SIGNER" = "true" ]; then
+              echo "Keeping deployer ($DEPLOYER_PUBKEY) as single-signer upgrade authority (explicit override)."
+            fi
+            echo "### FTDP Admin Union (Mainnet-Beta, $DEPLOY_MODE)" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Program ID: \`$ADMIN_PID\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Upgrade Authority: \`$TARGET_AUTH\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Solscan: https://solscan.io/account/$ADMIN_PID" >> "$GITHUB_STEP_SUMMARY"
           fi
-          echo "ADMIN_UNION_MAINNET_PROGRAM_ID=$ADMIN_PID"
-          echo "### FTDP Admin Union (Mainnet-Beta, ${{ inputs.deploy_mode }})" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Program ID: \`$ADMIN_PID\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Upgrade Authority: \`$TARGET_AUTH\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Solscan: https://solscan.io/account/$ADMIN_PID" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Build, Deploy & Transfer Authority — FTDP SPL Transfer-Hook Union (Mainnet-Beta, sBPFv3)
+      - name: Build & Deploy / Write Buffer — FTDP SPL Transfer-Hook Union (Mainnet-Beta, sBPFv3)
         if: ${{ inputs.program == 'both' || inputs.program == 'spl-union' }}
         working-directory: contracts-solana/spl-union
+        env:
+          DEPLOY_MODE: ${{ inputs.deploy_mode }}
+          TARGET_AUTH: ${{ inputs.squads_multisig_authority }}
+          ALLOW_SINGLE_SIGNER: ${{ inputs.allow_single_signer_authority }}
         run: |
           mkdir -p target/deploy
           CANONICAL_SPL_PID="7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw"
-          if [ "${{ inputs.deploy_mode }}" = "fresh-deploy" ]; then
+          if [ "$DEPLOY_MODE" = "fresh-deploy" ]; then
             solana-keygen new --no-bip39-passphrase --force -o target/deploy/multi_splitter_solana-keypair.json
             SPL_PID=$(solana address -k target/deploy/multi_splitter_solana-keypair.json)
             sed -i "s/declare_id!(\"[^\"]*\")/declare_id!(\"$SPL_PID\")/" programs/multi-splitter-solana/src/lib.rs
@@ -158,31 +215,49 @@ jobs:
           cargo build-sbf --tools-version v1.58 --arch v3 \
             --manifest-path programs/multi-splitter-solana/Cargo.toml \
             --sbf-out-dir target/deploy
-          if [ "${{ inputs.deploy_mode }}" = "fresh-deploy" ]; then
-            solana program deploy target/deploy/multi_splitter_solana.so \
-              --program-id target/deploy/multi_splitter_solana-keypair.json \
+          if [ "$DEPLOY_MODE" = "write-buffer" ]; then
+            BUF_OUT=$(solana program write-buffer target/deploy/multi_splitter_solana.so \
               --url "$SOLANA_RPC_RESOLVED" \
               --with-compute-unit-price 50000 \
-              --max-sign-attempts 100
-          else
-            solana program deploy target/deploy/multi_splitter_solana.so \
-              --program-id "$CANONICAL_SPL_PID" \
-              --url "$SOLANA_RPC_RESOLVED" \
-              --with-compute-unit-price 50000 \
-              --max-sign-attempts 100
-          fi
-          TARGET_AUTH="${{ inputs.squads_multisig_authority }}"
-          if [ "$TARGET_AUTH" != "$DEPLOYER_PUBKEY" ]; then
-            solana program set-upgrade-authority "$SPL_PID" \
-              --new-upgrade-authority "$TARGET_AUTH" \
-              --skip-new-upgrade-authority-signer-check \
+              --max-sign-attempts 100)
+            echo "$BUF_OUT"
+            BUFFER_PUBKEY=$(printf '%s' "$BUF_OUT" | sed -n 's/.*Buffer: \([1-9A-HJ-NP-Za-km-z]\{32,44\}\).*/\1/p' | tail -n 1)
+            if [ -z "$BUFFER_PUBKEY" ]; then
+              echo "Aborted: failed to parse Buffer pubkey from solana program write-buffer output"
+              exit 1
+            fi
+            solana program set-buffer-authority "$BUFFER_PUBKEY" \
+              --new-buffer-authority "$TARGET_AUTH" \
               --url "$SOLANA_RPC_RESOLVED"
+            echo "### FTDP SPL Transfer-Hook Union (Mainnet-Beta, write-buffer for Squads v4)" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Program ID: \`$SPL_PID\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Buffer Account: \`$BUFFER_PUBKEY\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Buffer Authority (Squads v4): \`$TARGET_AUTH\`" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "Keeping deployer ($DEPLOYER_PUBKEY) as single-signer upgrade authority for now."
+            if [ "$DEPLOY_MODE" = "fresh-deploy" ]; then
+              solana program deploy target/deploy/multi_splitter_solana.so \
+                --program-id target/deploy/multi_splitter_solana-keypair.json \
+                --url "$SOLANA_RPC_RESOLVED" \
+                --with-compute-unit-price 50000 \
+                --max-sign-attempts 100
+            else
+              solana program deploy target/deploy/multi_splitter_solana.so \
+                --program-id "$CANONICAL_SPL_PID" \
+                --url "$SOLANA_RPC_RESOLVED" \
+                --with-compute-unit-price 50000 \
+                --max-sign-attempts 100
+            fi
+            if [ "$TARGET_AUTH" != "$DEPLOYER_PUBKEY" ]; then
+              solana program set-upgrade-authority "$SPL_PID" \
+                --new-upgrade-authority "$TARGET_AUTH" \
+                --skip-new-upgrade-authority-signer-check \
+                --url "$SOLANA_RPC_RESOLVED"
+            elif [ "$ALLOW_SINGLE_SIGNER" = "true" ]; then
+              echo "Keeping deployer ($DEPLOYER_PUBKEY) as single-signer upgrade authority (explicit override)."
+            fi
+            echo "Remaining deployer balance: $(solana balance --url "$SOLANA_RPC_RESOLVED")"
+            echo "### FTDP SPL Transfer-Hook Union (Mainnet-Beta, $DEPLOY_MODE)" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Program ID: \`$SPL_PID\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Upgrade Authority: \`$TARGET_AUTH\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Solscan: https://solscan.io/account/$SPL_PID" >> "$GITHUB_STEP_SUMMARY"
           fi
-          echo "SPL_UNION_MAINNET_PROGRAM_ID=$SPL_PID"
-          echo "Remaining deployer balance: $(solana balance --url "$SOLANA_RPC_RESOLVED")"
-          echo "### FTDP SPL Transfer-Hook Union (Mainnet-Beta, ${{ inputs.deploy_mode }})" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Program ID: \`$SPL_PID\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Upgrade Authority: \`$TARGET_AUTH\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Solscan: https://solscan.io/account/$SPL_PID" >> "$GITHUB_STEP_SUMMARY"

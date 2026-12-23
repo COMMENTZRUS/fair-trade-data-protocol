@@ -313,7 +313,8 @@ test("1,000-website scale: chunked Solana modify_shares txs fit <1232B MTU & del
     }
     if (req.method === "sendTransaction") {
       sendCount += 1;
-      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 2, result: `sig_chunk_${sendCount}` }), { status: 200 });
+      const fakeSig = base58Encode(Buffer.alloc(64, sendCount));
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 2, result: fakeSig }), { status: 200 });
     }
     return new Response("{}", { status: 400 });
   }) as typeof fetch;

@@ -41,6 +41,7 @@ interface PrivateUnionView {
   requireBuyerApproval: boolean;
   paused: boolean;
   ownerLabel: string;
+  ownerId?: string;
   policyHash: string;
   memberCount: number;
   buyerCount: number;
@@ -102,6 +103,7 @@ export function PrivateUnionsPage({
 
   // Manage state
   const [inviteRole, setInviteRole] = useState<"member" | "buyer" | "both">("buyer");
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [latestInviteCode, setLatestInviteCode] = useState<{ unionId: string; code: string; hash: string } | null>(null);
   const [newMemberInput, setNewMemberInput] = useState("");
   const [newBuyerInput, setNewBuyerInput] = useState("");
@@ -112,16 +114,19 @@ export function PrivateUnionsPage({
   const loadUnions = useCallback(async () => {
     if (!isSignedIn) {
       setUnions([]);
+      setLoadError(null);
       return;
     }
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await api.agenticRequest<{ data: PrivateUnionView[] }>("/v1/private-unions");
       const list = Array.isArray(res.data) ? res.data : [];
       setUnions(list);
       setSelectedId((prev) => (prev && list.some((u) => u.id === prev) ? prev : list[0]?.id || ""));
-    } catch {
+    } catch (err) {
       setUnions([]);
+      setLoadError(err instanceof Error ? err.message : "Could not load Private Data Unions. Please retry.");
     } finally {
       setLoading(false);
     }
@@ -154,6 +159,11 @@ export function PrivateUnionsPage({
       onSignIn();
       return;
     }
+    const parsedPrice = Number(priceUsdc);
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0.01 || parsedPrice > 10000) {
+      notify("Price per query must be a valid number between 0.01 and 10,000 USDC.", true);
+      return;
+    }
     setCreating(true);
     try {
       const res = await api.agenticRequest<{ data: PrivateUnionView }>("/v1/private-unions", {
@@ -164,7 +174,7 @@ export function PrivateUnionsPage({
           category: category.trim(),
           complianceProfile,
           settlementRail,
-          pricePerQueryUsdc: Number(priceUsdc) || 15,
+          pricePerQueryUsdc: Number(parsedPrice.toFixed(4)),
           publisherSplitBps: Math.round(publisherSplitPct * 100),
           requireMemberApproval,
           requireBuyerApproval,
@@ -260,9 +270,13 @@ export function PrivateUnionsPage({
     }
   }
 
+  const escapedSolName = (name || "Private Union")
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/[\r\n]+/g, " ");
   const previewFactoryCall = `DataUnionFactory.createAdminDataUnion(
   "${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 28) || "private-union"}",
-  "${name || "Private Union"}",
+  "${escapedSolName}",
   unionAdmin,
   [address(0), USDC],
   address(0),
@@ -643,6 +657,15 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                 </button>
               </div>
 
+              {loadError && (
+                <div style={{ marginBottom: 12, padding: "10px 14px", borderRadius: 10, background: "#fef2f2", color: "#991b1b", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, fontSize: "0.84rem" }}>
+                  <span>{loadError}</span>
+                  <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" disabled={loading} onClick={() => void loadUnions()}>
+                    Retry
+                  </button>
+                </div>
+              )}
+
               {unions.length === 0 ? (
                 <div style={{ padding: 20, borderRadius: 10, background: "var(--v2-sand)", fontSize: "0.88rem", color: "var(--v2-slate)" }}>
                   No Private Data Unions yet. Create your first invite-only union above or redeem a partner&apos;s invite code.
@@ -796,7 +819,7 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                                       disabled={busy}
                                       aria-label={`Remove member ${m}`}
                                       onClick={() => {
-                                        if (m === activeUnion.ownerLabel) {
+                                        if (m.toLowerCase() === (activeUnion.ownerId || activeUnion.ownerLabel || "").toLowerCase()) {
                                           notify("Cannot remove the union owner from the allowlist.", true);
                                           return;
                                         }
@@ -848,7 +871,7 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                                       disabled={busy}
                                       aria-label={`Remove buyer ${b}`}
                                       onClick={() => {
-                                        if (b === activeUnion.ownerLabel) {
+                                        if (b.toLowerCase() === (activeUnion.ownerId || activeUnion.ownerLabel || "").toLowerCase()) {
                                           notify("Cannot remove the union owner from the allowlist.", true);
                                           return;
                                         }

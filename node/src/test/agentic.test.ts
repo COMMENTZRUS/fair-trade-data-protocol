@@ -7,6 +7,7 @@ import { PiiEnvelopeCrypto } from "../piiCrypto";
 import { assertSafeExternalUrl, safeOutboundFetch } from "../agentic/ssrfGuard";
 import { verifyWebhookSignature } from "../agentic/webhooks";
 import { AgenticState } from "../agentic/agenticStore";
+import { base58Encode } from "../agentic/solanaAnchor";
 
 function createTestServer(overrides: { nowSec?: () => number; sybilMax?: number } = {}) {
   const store = new FtdpStore();
@@ -2252,7 +2253,7 @@ test("v3.2.0 Trustless Light Node: witness-bundle embeds Groth16 proofs + VK dig
             JSON.stringify({
               jsonrpc: "2.0",
               id: 2,
-              result: "5xAnchoredSolanaMemoTxSig111111111111111111111111111111111111111",
+              result: base58Encode(Buffer.alloc(64, 0x33)),
             }),
             { status: 200, headers: { "Content-Type": "application/json" } }
           );
@@ -2299,7 +2300,7 @@ test("v3.2.0 Trustless Light Node: witness-bundle embeds Groth16 proofs + VK dig
     const anchorRes = await call("POST", "/v1/zk/anchor-solana", { "x-ftdp-api-key": "zk-anchor-op-key" });
     assert.equal(anchorRes.status, 200);
     const anchored = anchorRes.json().anchor;
-    assert.equal(anchored.txSignature, "5xAnchoredSolanaMemoTxSig111111111111111111111111111111111111111");
+    assert.equal(anchored.txSignature, base58Encode(Buffer.alloc(64, 0x33)));
     assert.ok(anchored.memo.includes(bundle.networkDigest));
     assert.ok(anchored.memo.includes("pii=0"));
     assert.ok(Buffer.from(capturedSendTxBase64, "base64").length > 120);
@@ -2340,7 +2341,7 @@ test("Privy Server Wallet Solana epoch anchoring: auto-resolves wallet address, 
   let rpcAppIdHeader = "";
   let rpcBodyCaptured: Record<string, unknown> = {};
   const walletAddress = "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK";
-  const privySig = "5xPrivyServerWalletMemoSig11111111111111111111111111111111111111";
+  const privySig = base58Encode(Buffer.alloc(64, 0x44));
 
   const srv = createFtdpServer({
     store,

@@ -1662,6 +1662,11 @@ export const DATA_UNION_FACTORY_COMPILED_ABI = [
   },
   {
     "inputs": [],
+    "name": "TooManyTokens",
+    "type": "error"
+  },
+  {
+    "inputs": [],
     "name": "UninitializedImplementation",
     "type": "error"
   },
@@ -1744,6 +1749,19 @@ export const DATA_UNION_FACTORY_COMPILED_ABI = [
     ],
     "name": "OwnershipTransferred",
     "type": "event"
+  },
+  {
+    "inputs": [],
+    "name": "MAX_DEFAULT_TRACKED_TOKENS",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
   },
   {
     "inputs": [],
@@ -2253,6 +2271,11 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
   },
   {
     "inputs": [],
+    "name": "InvalidBeneficiary",
+    "type": "error"
+  },
+  {
+    "inputs": [],
     "name": "InvalidShortString",
     "type": "error"
   },
@@ -2755,6 +2778,19 @@ export const ADMIN_SPLITTER_COMPILED_ABI = [
         "internalType": "bytes32",
         "name": "",
         "type": "bytes32"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "UPSTREAM_STATICCALL_GAS",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "",
+        "type": "uint256"
       }
     ],
     "stateMutability": "view",
@@ -3887,6 +3923,11 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
   },
   {
     "inputs": [],
+    "name": "InvalidBeneficiary",
+    "type": "error"
+  },
+  {
+    "inputs": [],
     "name": "InvalidShortString",
     "type": "error"
   },
@@ -4332,6 +4373,19 @@ export const ERC20_SPLITTER_COMPILED_ABI = [
         "internalType": "bytes32",
         "name": "",
         "type": "bytes32"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "UPSTREAM_STATICCALL_GAS",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "",
+        "type": "uint256"
       }
     ],
     "stateMutability": "view",
@@ -6563,6 +6617,18 @@ export const DATA_CLEAN_ROOM_ESCROW_COMPILED_ABI = [
         "internalType": "uint32",
         "name": "cohortSize",
         "type": "uint32"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint32",
+        "name": "epsilonUsedBps",
+        "type": "uint32"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint64",
+        "name": "epsilonSpentBps",
+        "type": "uint64"
       },
       {
         "indexed": false,

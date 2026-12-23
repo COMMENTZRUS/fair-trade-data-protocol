@@ -2345,6 +2345,14 @@ pre code {
   }
 }
 
+.ftd-svg-focusable {
+  outline: none;
+}
+.ftd-svg-focusable:focus-visible {
+  outline: 2px solid #14b8a6;
+  outline-offset: 2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .v2-talk-cube-wrap,
   .v2-talk-pill-float-1,

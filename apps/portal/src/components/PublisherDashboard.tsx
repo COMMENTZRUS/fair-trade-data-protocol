@@ -409,122 +409,193 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
     );
   }
 
-  // ==================== GATE 2: SIGNED IN, 0 WEBSITES CONNECTED YET ====================
-  if (!currentDep) {
-    return (
-      <main className="ftd-section ftd-section-light ftd-portal-panel">
-        <div className="ftd-container" style={{ maxWidth: 1140 }}>
-          <section className="ftd-dash-hero">
-            <div className="ftd-dash-hero-top">
-              <div>
-                <div style={{ display: "flex", gap: "0.5em", flexWrap: "wrap" }}>
-                  <span className="ftd-dash-pill-dark live">
-                    <span className="ftd-dash-live-dot" />
-                    Signed In
-                  </span>
-                  <span className="ftd-dash-pill-dark gold">0 Websites Connected Yet</span>
+  // ==================== UNIFIED GATE 2 & FULL DASHBOARD SHELL ====================
+  // Keeps PrivateUnionsDashboardTab & CleanRoomsDashboardTab in identical React tree slots
+  // so async deployment hydration never unmounts them or discards one-time invite codes.
+  const showPrivateUnions = !currentDep ? gate2Tab === "private-unions" : activeTab === "private-unions";
+  const showCleanRooms = !currentDep ? gate2Tab === "clean-rooms" : activeTab === "clean-rooms";
+
+  const payoutRail: UsdcPayoutRail =
+    analytics?.deployment.payoutRail || currentDep?.payoutRail || "solana-usdc";
+  const payoutWallet =
+    analytics?.deployment.payoutWallet ||
+    currentDep?.payoutWallet ||
+    (payoutRail === "ethereum-usdc" ? props.evmWallet : props.solanaWallet) ||
+    "";
+  const primaryUnion =
+    analytics?.enrolledUnions?.[0] || {
+      id: props.unions[0]?.id || "ftdp-panorama-behavioral-ad-union",
+      name:
+        props.unions[0]?.name ||
+        "Panorama Behavioral Ad Data Union (Solana Mainnet-Beta — USDC)",
+      programId:
+        props.unions[0]?.solana?.programId || SOLANA_MAINNET_PROGRAMS.adminUnion.programId,
+      payoutMint: props.unions[0]?.solana?.payoutMint || SOLANA_MAINNET_PROGRAMS.usdcMint,
+      payoutSymbol: props.unions[0]?.solana?.payoutSymbol || "USDC",
+    };
+
+  const primaryDomain = analytics?.domains?.[0]?.domain || "your-site.com";
+  const liveSnippetCode = currentDep
+    ? buildSnippetCode({
+        nodeUrl: props.nodeUrl,
+        deploymentId: currentDep.id,
+        namespace: primaryDomain,
+        consentFlags: computeFlagMask(activeBits),
+        payoutRail,
+        payoutWallet,
+        siteName: currentDep.name,
+      })
+    : "";
+
+  return (
+    <main className="ftd-section ftd-section-light ftd-portal-panel">
+      <div className="ftd-container" style={{ maxWidth: currentDep ? 1160 : 1140 }}>
+        {!currentDep ? (
+          <>
+            <section className="ftd-dash-hero">
+              <div className="ftd-dash-hero-top">
+                <div>
+                  <div style={{ display: "flex", gap: "0.5em", flexWrap: "wrap" }}>
+                    <span className="ftd-dash-pill-dark live">
+                      <span className="ftd-dash-live-dot" />
+                      Signed In
+                    </span>
+                    <span className="ftd-dash-pill-dark gold">0 Websites Connected Yet</span>
+                  </div>
+                  <h1 className="ftd-dash-hero-title">
+                    Welcome{props.userEmail ? `, ${props.userEmail.split("@")[0]}` : ""}!
+                  </h1>
+                  <p className="ftd-dash-hero-sub">
+                    Your real account and USDC wallets are ready. Launch Private Data Unions or
+                    Enterprise Data Clean Rooms right away, or connect your first website for live
+                    behavioral telemetry — zero fake or demo data is shown as your account data.
+                  </p>
                 </div>
-                <h1 className="ftd-dash-hero-title">
-                  Welcome{props.userEmail ? `, ${props.userEmail.split("@")[0]}` : ""}!
-                </h1>
-                <p className="ftd-dash-hero-sub">
-                  Your real account and USDC wallets are ready. Launch Private Data Unions or
-                  Enterprise Data Clean Rooms right away, or connect your first website for live
-                  behavioral telemetry — zero fake or demo data is shown as your account data.
-                </p>
-              </div>
-              <button
-                type="button"
-                className="ftd-btn ftd-btn-primary"
-                onClick={props.onStartOnboard}
-              >
-                + Connect Your First Website →
-              </button>
-            </div>
-
-            <div className="ftd-dash-controls-bar">
-              <div style={{ display: "flex", gap: "0.65em", flexWrap: "wrap" }}>
-                {props.solanaWallet && (
-                  <button
-                    type="button"
-                    className="ftd-dash-wallet-chip mono"
-                    onClick={() => props.copyText("Solana USDC Wallet", props.solanaWallet)}
-                    style={{ cursor: "pointer" }}
-                  >
-                    <span style={{ color: "#fde68a", fontWeight: 700 }}>SOL USDC</span>
-                    <span>{truncateAddress(props.solanaWallet, 8, 6)} ⧉</span>
-                  </button>
-                )}
-                {props.evmWallet && (
-                  <button
-                    type="button"
-                    className="ftd-dash-wallet-chip mono"
-                    onClick={() => props.copyText("Ethereum USDC Wallet", props.evmWallet)}
-                    style={{ cursor: "pointer" }}
-                  >
-                    <span style={{ color: "#92bad3", fontWeight: 700 }}>ETH USDC</span>
-                    <span>{truncateAddress(props.evmWallet, 8, 6)} ⧉</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="ftd-btn ftd-btn-primary"
+                  onClick={props.onStartOnboard}
+                >
+                  + Connect Your First Website →
+                </button>
               </div>
 
-              <div className="ftd-dash-tabs" role="tablist">
-                {(
-                  [
-                    { id: "setup", label: "Connect Website" },
-                    { id: "private-unions", label: "Private Unions" },
-                    { id: "clean-rooms", label: "Data Clean Rooms" },
-                    { id: "chat", label: "Talk to Data Unions" },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={gate2Tab === tab.id}
-                    className={`ftd-dash-tab ${gate2Tab === tab.id ? "active" : ""}`}
-                    onClick={() => setGate2Tab(tab.id)}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </section>
+              <div className="ftd-dash-controls-bar">
+                <div style={{ display: "flex", gap: "0.65em", flexWrap: "wrap" }}>
+                  {props.solanaWallet && (
+                    <button
+                      type="button"
+                      className="ftd-dash-wallet-chip mono"
+                      onClick={() => props.copyText("Solana USDC Wallet", props.solanaWallet)}
+                      style={{ cursor: "pointer" }}
+                    >
+                      <span style={{ color: "#fde68a", fontWeight: 700 }}>SOL USDC</span>
+                      <span>{truncateAddress(props.solanaWallet, 8, 6)} ⧉</span>
+                    </button>
+                  )}
+                  {props.evmWallet && (
+                    <button
+                      type="button"
+                      className="ftd-dash-wallet-chip mono"
+                      onClick={() => props.copyText("Ethereum USDC Wallet", props.evmWallet)}
+                      style={{ cursor: "pointer" }}
+                    >
+                      <span style={{ color: "#92bad3", fontWeight: 700 }}>ETH USDC</span>
+                      <span>{truncateAddress(props.evmWallet, 8, 6)} ⧉</span>
+                    </button>
+                  )}
+                </div>
 
-          {gate2Tab === "setup" && (
-            <>
-              <div className="ftd-viz-card" style={{ textAlign: "center", padding: "2.2em 1.6em", marginBottom: "1.4em" }}>
-                <h2 style={{ color: "var(--ftd-heading-light)", marginBottom: "0.35em" }}>
-                  Ready to Connect Your First Website?
-                </h2>
-                <p style={{ color: "var(--ftd-text-light-muted)", maxWidth: 640, margin: "0 auto 1.4em" }}>
-                  Add your domain, verify 1 DNS TXT record, and paste 1 lightweight script tag. Or
-                  open the <strong>Private Unions</strong> and <strong>Data Clean Rooms</strong> tabs
-                  above right now to manage invite-only co-ops and privacy-safe overlap rooms with zero
-                  website setup required.
-                </p>
-                <div style={{ display: "flex", justifyContent: "center", gap: "0.65em", flexWrap: "wrap" }}>
-                  <button type="button" className="ftd-btn ftd-btn-primary" onClick={props.onStartOnboard}>
-                    Connect My First Website Now →
-                  </button>
-                  <button
-                    type="button"
-                    className="ftd-btn ftd-btn-outline"
-                    onClick={() => setGate2Tab("private-unions")}
-                  >
-                    Launch Private Union
-                  </button>
-                  <button
-                    type="button"
-                    className="ftd-btn ftd-btn-outline"
-                    onClick={() => setGate2Tab("clean-rooms")}
-                  >
-                    Open Clean Room Studio
-                  </button>
+                <div className="ftd-dash-tabs" role="tablist">
+                  {(
+                    [
+                      { id: "setup", label: "Connect Website" },
+                      { id: "private-unions", label: "Private Unions" },
+                      { id: "clean-rooms", label: "Data Clean Rooms" },
+                      { id: "chat", label: "Talk to Data Unions" },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={gate2Tab === tab.id}
+                      className={`ftd-dash-tab ${gate2Tab === tab.id ? "active" : ""}`}
+                      onClick={() => setGate2Tab(tab.id)}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
                 </div>
               </div>
+            </section>
 
+            {gate2Tab === "setup" && (
+              <>
+                <div className="ftd-viz-card" style={{ textAlign: "center", padding: "2.2em 1.6em", marginBottom: "1.4em" }}>
+                  <h2 style={{ color: "var(--ftd-heading-light)", marginBottom: "0.35em" }}>
+                    Ready to Connect Your First Website?
+                  </h2>
+                  <p style={{ color: "var(--ftd-text-light-muted)", maxWidth: 640, margin: "0 auto 1.4em" }}>
+                    Add your domain, verify 1 DNS TXT record, and paste 1 lightweight script tag. Or
+                    open the <strong>Private Unions</strong> and <strong>Data Clean Rooms</strong> tabs
+                    above right now to manage invite-only co-ops and privacy-safe overlap rooms with zero
+                    website setup required.
+                  </p>
+                  <div style={{ display: "flex", justifyContent: "center", gap: "0.65em", flexWrap: "wrap" }}>
+                    <button type="button" className="ftd-btn ftd-btn-primary" onClick={props.onStartOnboard}>
+                      Connect My First Website Now →
+                    </button>
+                    <button
+                      type="button"
+                      className="ftd-btn ftd-btn-outline"
+                      onClick={() => setGate2Tab("private-unions")}
+                    >
+                      Launch Private Union
+                    </button>
+                    <button
+                      type="button"
+                      className="ftd-btn ftd-btn-outline"
+                      onClick={() => setGate2Tab("clean-rooms")}
+                    >
+                      Open Clean Room Studio
+                    </button>
+                  </div>
+                </div>
+
+                <section
+                  style={{
+                    background: "linear-gradient(155deg, #0d2536, #12364d)",
+                    borderRadius: 16,
+                    padding: "20px 22px",
+                    border: "1px solid rgba(104, 199, 189, 0.28)",
+                  }}
+                >
+                  <div style={{ marginBottom: 14 }}>
+                    <span className="v2-eyebrow gold" style={{ marginBottom: 6 }}>
+                      Talk to Your Data Unions
+                    </span>
+                    <h2
+                      style={{
+                        fontFamily: "var(--ftd-font-display)",
+                        fontSize: "1.4rem",
+                        color: "#ffffff",
+                        margin: "0 0 4px",
+                      }}
+                    >
+                      Explore &amp; Chat With Live Data Unions While You Set Up
+                    </h2>
+                    <p style={{ color: "rgba(225, 240, 248, 0.8)", fontSize: "0.86rem", marginBottom: 0 }}>
+                      Once your website is connected above, this tab automatically unlocks private
+                      owner-only analytics for your own site.
+                    </p>
+                  </div>
+                  <DataUnionChatHub nodeUrl={props.nodeUrl} compact copyText={props.copyText} />
+                </section>
+              </>
+            )}
+
+            {gate2Tab === "chat" && (
               <section
                 style={{
                   background: "linear-gradient(155deg, #0d2536, #12364d)",
@@ -545,139 +616,48 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                       margin: "0 0 4px",
                     }}
                   >
-                    Explore &amp; Chat With Live Data Unions While You Set Up
+                    Explore &amp; Chat With Live Data Unions
                   </h2>
                   <p style={{ color: "rgba(225, 240, 248, 0.8)", fontSize: "0.86rem", marginBottom: 0 }}>
-                    Once your website is connected above, this tab automatically unlocks private
-                    owner-only analytics for your own site.
+                    Once your website is connected, private owner-only analytics for your own site unlock
+                    automatically inside your dashboard.
                   </p>
                 </div>
                 <DataUnionChatHub nodeUrl={props.nodeUrl} compact copyText={props.copyText} />
               </section>
-            </>
-          )}
+            )}
+          </>
+        ) : (
+          <>
+            {/* ==================== MARITIME SLATE HERO BANNER ==================== */}
+            <section className="ftd-dash-hero">
+              <div className="ftd-dash-hero-top">
+                <div>
+                  <div style={{ display: "flex", gap: "0.5em", flexWrap: "wrap", alignItems: "center" }}>
+                    <span className="ftd-dash-pill-dark live">
+                      <span className="ftd-dash-live-dot" />
+                      {props.nodeOnline ? "Live Production Node" : "Offline"}
+                    </span>
+                    {props.defradbConnected && (
+                      <span className="ftd-dash-pill-dark">Source defradb.rs</span>
+                    )}
+                    <span className="ftd-dash-pill-dark gold">
+                      {payoutRail === "solana-usdc" ? "USDC · Solana" : "USDC · Ethereum"}
+                    </span>
+                  </div>
+                  <h1 className="ftd-dash-hero-title">{currentDep.name}</h1>
+                  <p className="ftd-dash-hero-sub">
+                    Live privacy-safe behavioral telemetry, DNS &amp; snippet management, consent rules,
+                    and real-time Solana Mainnet-Beta USDC settlement.
+                  </p>
+                </div>
 
-          {gate2Tab === "private-unions" && (
-            <PrivateUnionsDashboardTab
-              api={props.api}
-              hasBearerJwt={props.hasBearerJwt}
-              myDeployments={props.myDeployments}
-              copyText={props.copyText}
-              notify={props.notify}
-              onOpenPublicPage={props.onOpenPrivateUnions}
-            />
-          )}
-
-          {gate2Tab === "clean-rooms" && (
-            <CleanRoomsDashboardTab
-              api={props.api}
-              hasBearerJwt={props.hasBearerJwt}
-              myDeployments={props.myDeployments}
-              copyText={props.copyText}
-              notify={props.notify}
-              onOpenPublicPage={props.onOpenCleanRooms}
-            />
-          )}
-
-          {gate2Tab === "chat" && (
-            <section
-              style={{
-                background: "linear-gradient(155deg, #0d2536, #12364d)",
-                borderRadius: 16,
-                padding: "20px 22px",
-                border: "1px solid rgba(104, 199, 189, 0.28)",
-              }}
-            >
-              <div style={{ marginBottom: 14 }}>
-                <span className="v2-eyebrow gold" style={{ marginBottom: 6 }}>
-                  Talk to Your Data Unions
-                </span>
-                <h2
-                  style={{
-                    fontFamily: "var(--ftd-font-display)",
-                    fontSize: "1.4rem",
-                    color: "#ffffff",
-                    margin: "0 0 4px",
-                  }}
-                >
-                  Explore &amp; Chat With Live Data Unions
-                </h2>
-                <p style={{ color: "rgba(225, 240, 248, 0.8)", fontSize: "0.86rem", marginBottom: 0 }}>
-                  Once your website is connected, private owner-only analytics for your own site unlock
-                  automatically inside your dashboard.
-                </p>
-              </div>
-              <DataUnionChatHub nodeUrl={props.nodeUrl} compact copyText={props.copyText} />
-            </section>
-          )}
-        </div>
-      </main>
-    );
-  }
-
-  // ==================== FULL-FEATURED REAL ACCOUNT DASHBOARD ====================
-  const payoutRail: UsdcPayoutRail =
-    analytics?.deployment.payoutRail || currentDep.payoutRail || "solana-usdc";
-  const payoutWallet =
-    analytics?.deployment.payoutWallet ||
-    currentDep.payoutWallet ||
-    (payoutRail === "ethereum-usdc" ? props.evmWallet : props.solanaWallet) ||
-    "";
-  const primaryUnion =
-    analytics?.enrolledUnions?.[0] || {
-      id: props.unions[0]?.id || "ftdp-panorama-behavioral-ad-union",
-      name:
-        props.unions[0]?.name ||
-        "Panorama Behavioral Ad Data Union (Solana Mainnet-Beta — USDC)",
-      programId:
-        props.unions[0]?.solana?.programId || SOLANA_MAINNET_PROGRAMS.adminUnion.programId,
-      payoutMint: props.unions[0]?.solana?.payoutMint || SOLANA_MAINNET_PROGRAMS.usdcMint,
-      payoutSymbol: props.unions[0]?.solana?.payoutSymbol || "USDC",
-    };
-
-  const primaryDomain = analytics?.domains?.[0]?.domain || "your-site.com";
-  const liveSnippetCode = buildSnippetCode({
-    nodeUrl: props.nodeUrl,
-    deploymentId: currentDep.id,
-    namespace: primaryDomain,
-    consentFlags: computeFlagMask(activeBits),
-    payoutRail,
-    payoutWallet,
-    siteName: currentDep.name,
-  });
-
-  return (
-    <main className="ftd-section ftd-section-light ftd-portal-panel">
-      <div className="ftd-container" style={{ maxWidth: 1160 }}>
-        {/* ==================== MARITIME SLATE HERO BANNER ==================== */}
-        <section className="ftd-dash-hero">
-          <div className="ftd-dash-hero-top">
-            <div>
-              <div style={{ display: "flex", gap: "0.5em", flexWrap: "wrap", alignItems: "center" }}>
-                <span className="ftd-dash-pill-dark live">
-                  <span className="ftd-dash-live-dot" />
-                  {props.nodeOnline ? "Live Production Node" : "Offline"}
-                </span>
-                {props.defradbConnected && (
-                  <span className="ftd-dash-pill-dark">Source defradb.rs</span>
-                )}
-                <span className="ftd-dash-pill-dark gold">
-                  {payoutRail === "solana-usdc" ? "USDC · Solana" : "USDC · Ethereum"}
-                </span>
-              </div>
-              <h1 className="ftd-dash-hero-title">{currentDep.name}</h1>
-              <p className="ftd-dash-hero-sub">
-                Live privacy-safe behavioral telemetry, DNS &amp; snippet management, consent rules,
-                and real-time Solana Mainnet-Beta USDC settlement.
-              </p>
-            </div>
-
-            <div className="ftd-row" style={{ gap: "0.55em" }}>
-              <button
-                type="button"
-                className="ftd-btn ftd-btn-primary ftd-btn-sm"
-                onClick={props.onStartOnboard}
-              >
+                <div className="ftd-row" style={{ gap: "0.55em" }}>
+                  <button
+                    type="button"
+                    className="ftd-btn ftd-btn-primary ftd-btn-sm"
+                    onClick={props.onStartOnboard}
+                  >
                 + Add Website
               </button>
               <button
@@ -901,28 +881,6 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
           />
         )}
 
-        {activeTab === "private-unions" && (
-          <PrivateUnionsDashboardTab
-            api={props.api}
-            hasBearerJwt={props.hasBearerJwt}
-            myDeployments={props.myDeployments}
-            copyText={props.copyText}
-            notify={props.notify}
-            onOpenPublicPage={props.onOpenPrivateUnions}
-          />
-        )}
-
-        {activeTab === "clean-rooms" && (
-          <CleanRoomsDashboardTab
-            api={props.api}
-            hasBearerJwt={props.hasBearerJwt}
-            myDeployments={props.myDeployments}
-            copyText={props.copyText}
-            notify={props.notify}
-            onOpenPublicPage={props.onOpenCleanRooms}
-          />
-        )}
-
         {activeTab === "dns-snippet" && (
           <DnsSnippetTab
             currentDep={currentDep}
@@ -960,6 +918,30 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
             setConfirmDelete={setConfirmDelete}
             onSaveSettings={handleSaveSettings}
             onDeleteConfirmed={() => void handleDeleteConfirmed()}
+          />
+        )}
+          </>
+        )}
+
+        {showPrivateUnions && (
+          <PrivateUnionsDashboardTab
+            api={props.api}
+            hasBearerJwt={props.hasBearerJwt}
+            myDeployments={props.myDeployments}
+            copyText={props.copyText}
+            notify={props.notify}
+            onOpenPublicPage={props.onOpenPrivateUnions}
+          />
+        )}
+
+        {showCleanRooms && (
+          <CleanRoomsDashboardTab
+            api={props.api}
+            hasBearerJwt={props.hasBearerJwt}
+            myDeployments={props.myDeployments}
+            copyText={props.copyText}
+            notify={props.notify}
+            onOpenPublicPage={props.onOpenCleanRooms}
           />
         )}
       </div>

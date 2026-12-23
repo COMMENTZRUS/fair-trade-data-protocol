@@ -355,7 +355,12 @@ async function main() {
   console.log(`FTDP_RPC_URL=${rpcUrl}`);
   console.log(`FTDP_CLIENT_CONFIG_ADDRESS=${clientConfig.address}`);
   console.log(`FTDP_ACCESS_PERMISSIONS_ADDRESS=${accessPermissions.address}`);
+  console.log(`FTDP_PRIVATE_UNION_REGISTRY_ADDRESS=${privateUnionRegistry.address}`);
+  console.log(`FTDP_CLEAN_ROOM_ESCROW_ADDRESS=${cleanRoomEscrow.address}`);
   console.log(`VITE_FTDP_MARKET_ADDRESS=${market.address}`);
+  console.log("\n=== Action Required: Authorize Compute Worker Keys ===");
+  console.log(`  Call setAuthorizedWorker(<workerAddress>, true) on ComputeToDataEscrow (${c2dEscrow.address})`);
+  console.log(`  Call setAuthorizedWorker(<workerAddress>, true) on DataCleanRoomEscrow (${cleanRoomEscrow.address})`);
 }
 
 main().catch((err) => {

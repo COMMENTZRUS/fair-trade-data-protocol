@@ -59,7 +59,7 @@ jobs:
         run: |
           npm run build
           npm test
-      - name: Clean-install .tgz CJS/ESM/node16 consumer check
+      - name: Clean-install .tgz CJS/ESM/node16/nodenext consumer check
         run: |
           mkdir -p /tmp/ftdp-tarballs /tmp/ftdp-consumer
           (cd packages/da-anchor && npm pack --pack-destination /tmp/ftdp-tarballs)
@@ -67,8 +67,29 @@ jobs:
           cd /tmp/ftdp-consumer
           npm init -y >/dev/null
           npm install --no-audit --no-fund /tmp/ftdp-tarballs/*.tgz
+          npm install --no-audit --no-fund --save-dev typescript @types/node
           node -e "const da = require('@ftdp/da-anchor'); if (!da.verifyRfc6962RawLeafProof) throw new Error('missing CJS da-anchor'); const sdk = require('@ftdp/sdk'); if (!sdk.SPL_MEMO_PROGRAM_ID) throw new Error('missing CJS sdk');"
           node --input-type=module -e "import { verifyRfc6962RawLeafProof } from '@ftdp/da-anchor'; import { SPL_MEMO_PROGRAM_ID } from '@ftdp/sdk'; if (!verifyRfc6962RawLeafProof || !SPL_MEMO_PROGRAM_ID) throw new Error('missing ESM exports');"
+          cat <<'EOF' > check-esm.ts
+          import { verifyRfc6962RawLeafProof } from "@ftdp/da-anchor";
+          import { uploadAns104ToTurbo } from "@ftdp/da-anchor/arweave";
+          import { formatEpochMemo } from "@ftdp/da-anchor/solana-memo";
+          import { rfc6962LeafHash } from "@ftdp/da-anchor/merkle";
+          import { SPL_MEMO_PROGRAM_ID } from "@ftdp/sdk";
+          import { MARKET_COMPILED_ABI } from "@ftdp/sdk/abis";
+          export const ok = { verifyRfc6962RawLeafProof, uploadAns104ToTurbo, formatEpochMemo, rfc6962LeafHash, SPL_MEMO_PROGRAM_ID, MARKET_COMPILED_ABI };
+          EOF
+          cat <<'EOF' > check-cjs.cts
+          import da = require("@ftdp/da-anchor");
+          import ar = require("@ftdp/da-anchor/arweave");
+          import sm = require("@ftdp/da-anchor/solana-memo");
+          import mk = require("@ftdp/da-anchor/merkle");
+          import sdk = require("@ftdp/sdk");
+          import abis = require("@ftdp/sdk/abis");
+          export const ok = { da, ar, sm, mk, sdk, abis };
+          EOF
+          npx tsc --noEmit --module node16 --moduleResolution node16 --skipLibCheck false check-esm.ts check-cjs.cts
+          npx tsc --noEmit --module nodenext --moduleResolution nodenext --skipLibCheck false check-esm.ts check-cjs.cts
 
   cross-stack-e2e:
     runs-on: ubuntu-latest
@@ -83,14 +104,16 @@ jobs:
         run: |
           npm install --prefix contracts --no-audit --no-fund
           npm run compile:solc --prefix contracts
-          npm install --workspace=packages/da-anchor --workspace=sdk --workspace=node --no-audit --no-fund
+          npm install --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --no-audit --no-fund
           npm run build --prefix packages/da-anchor
+          npm run build --prefix packages/agent-sdk
           npm run build --prefix sdk
           git diff --exit-code sdk/src/abis.ts
           npm run build --prefix node
       - name: Run full cross-stack, ecosystem examples, and live smoke tests
         run: |
           npm test --prefix packages/da-anchor
+          npm test --prefix packages/agent-sdk
           npm test --prefix sdk
           node scripts/test-cross-stack.js
           node scripts/test-examples.js
@@ -133,13 +156,14 @@ jobs:
             ftdp-node:ci
           trap 'docker logs ftdp-ci || true; docker rm -f ftdp-ci || true' EXIT
           for i in $(seq 1 20); do
-            if curl -sf http://127.0.0.1:4000/health | grep -Eq '"ok"|"status"'; then
-              echo "Docker /health OK on attempt $i"
+            if curl -sf http://127.0.0.1:4000/health | grep -Eq '"ok"|"status"' && \
+               curl -sf http://127.0.0.1:4000/v1/clean-rooms/templates | grep -q '"data"'; then
+              echo "Docker /health & /v1/clean-rooms/templates OK on attempt $i"
               exit 0
             fi
             sleep 1
           done
-          echo "Docker /health failed to respond cleanly"
+          echo "Docker smoke endpoints failed to respond cleanly"
           exit 1
 
   portal:

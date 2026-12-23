@@ -110,6 +110,7 @@ export default function App() {
   function goHome() {
     setView("home");
     setLearnMenuOpen(false);
+    setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
     pushHash("");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -119,6 +120,7 @@ export default function App() {
     setLearnTopic(topic);
     setView("learn");
     setLearnMenuOpen(false);
+    setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
     pushHash(topic === "roadmap" ? "roadmap" : topic);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -128,6 +130,7 @@ export default function App() {
     setWizardSessionKey((k) => k + 1);
     setView("onboard");
     setLearnMenuOpen(false);
+    setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
     pushHash("onboard");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -137,6 +140,7 @@ export default function App() {
     if (targetDepId) setSelectedDepId(targetDepId);
     setView("dashboard");
     setLearnMenuOpen(false);
+    setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
     pushHash("dashboard");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -146,6 +150,7 @@ export default function App() {
     setLegalTopic(topic);
     setView("legal");
     setLearnMenuOpen(false);
+    setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
     pushHash(topic);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -154,6 +159,7 @@ export default function App() {
   function openDevelopers() {
     setView("developers");
     setLearnMenuOpen(false);
+    setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
     pushHash("developers");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -162,6 +168,7 @@ export default function App() {
   function openUseCases() {
     setView("use-cases");
     setLearnMenuOpen(false);
+    setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
     pushHash("use-cases");
     window.scrollTo({ top: 0, behavior: "smooth" });

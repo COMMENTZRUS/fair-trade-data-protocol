@@ -203,6 +203,9 @@ export function assertPublicZeroPiiArweavePayload(
         const rObj = r as Record<string, unknown>;
         assertAllowedKeys(rObj, REVOCATION_ARTIFACT_ITEM_KEYS, `arweave.revocations[${i}]`);
         assertNoNestedObjects(rObj, `arweave.revocations[${i}]`);
+        if (typeof rObj.id === "string" && /https?:\/\//i.test(rObj.id)) {
+          throw new Error(`arweave_pii_forbidden: plain URL forbidden in revocations[${i}].id`);
+        }
       }
     }
     const piiHit = scanForRawPii(
@@ -248,6 +251,13 @@ export async function uploadPublicArtifactToArweave(params: {
   }
   // Always enforce zero-PII, expectedSchema (post-.toJSON()), & size guard synchronously before signing/upload
   const dataBytes = assertPublicZeroPiiArweavePayload(candidate, params.schema);
+  const parsedRoot = JSON.parse(dataBytes.toString("utf8")) as Record<string, unknown>;
+  if (
+    (params.schema === "ftdp-union-epoch-receipt.v1" || parsedRoot.networkDigest !== undefined) &&
+    String(parsedRoot.networkDigest || "").toLowerCase() !== params.networkDigest.toLowerCase()
+  ) {
+    throw new Error("arweave_pii_forbidden: payload networkDigest does not match FTDP-Network-Digest tag");
+  }
 
   const tags: Ans104Tag[] = [
     { name: "Content-Type", value: "application/json" },

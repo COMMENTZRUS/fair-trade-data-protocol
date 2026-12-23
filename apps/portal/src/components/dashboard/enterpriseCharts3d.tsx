@@ -322,7 +322,8 @@ export function PrivateUnionVault3D({
             tabIndex={0}
             role="button"
             aria-label={`Approved members: ${memberCount} members and ${depCount} linked sites`}
-            style={{ cursor: "pointer", transition: "transform 180ms ease", outline: "none" }}
+            className="ftd-svg-focusable"
+            style={{ cursor: "pointer", transition: "transform 180ms ease" }}
             transform={hoverNode === "members" ? "translate(0,-5)" : undefined}
             onMouseEnter={() => setHoverNode("members")}
             onMouseLeave={() => setHoverNode(null)}
@@ -346,7 +347,8 @@ export function PrivateUnionVault3D({
             tabIndex={0}
             role="button"
             aria-label={`Private union vault: ${paused ? "paused and locked" : "active"}, ${union?.stats.queriesCount ?? 0} queries`}
-            style={{ cursor: "pointer", transition: "transform 180ms ease", outline: "none" }}
+            className="ftd-svg-focusable"
+            style={{ cursor: "pointer", transition: "transform 180ms ease" }}
             transform={hoverNode === "vault" ? "translate(0,-6)" : undefined}
             onMouseEnter={() => setHoverNode("vault")}
             onMouseLeave={() => setHoverNode(null)}
@@ -384,7 +386,8 @@ export function PrivateUnionVault3D({
             tabIndex={0}
             role="button"
             aria-label={`Vetted buyers: ${buyerCount} approved buyers`}
-            style={{ cursor: "pointer", transition: "transform 180ms ease", outline: "none" }}
+            className="ftd-svg-focusable"
+            style={{ cursor: "pointer", transition: "transform 180ms ease" }}
             transform={hoverNode === "buyers" ? "translate(0,-5)" : undefined}
             onMouseEnter={() => setHoverNode("buyers")}
             onMouseLeave={() => setHoverNode(null)}
@@ -580,7 +583,8 @@ export function CleanRoomOverlap3D({
               tabIndex={0}
               role="button"
               aria-label={`${labelA}: ${totalA.toLocaleString()} hashed keys`}
-              style={{ cursor: "pointer", transition: "transform 200ms ease", outline: "none" }}
+              className="ftd-svg-focusable"
+              style={{ cursor: "pointer", transition: "transform 200ms ease" }}
               transform={hover === "a" ? "translate(0,-6)" : undefined}
               onMouseEnter={() => setHover("a")}
               onMouseLeave={() => setHover(null)}
@@ -604,7 +608,8 @@ export function CleanRoomOverlap3D({
               tabIndex={0}
               role="button"
               aria-label={`${labelB}: ${totalB.toLocaleString()} hashed keys`}
-              style={{ cursor: "pointer", transition: "transform 200ms ease", outline: "none" }}
+              className="ftd-svg-focusable"
+              style={{ cursor: "pointer", transition: "transform 200ms ease" }}
               transform={hover === "b" ? "translate(0,-6)" : undefined}
               onMouseEnter={() => setHover("b")}
               onMouseLeave={() => setHover(null)}
@@ -628,7 +633,8 @@ export function CleanRoomOverlap3D({
               tabIndex={0}
               role="button"
               aria-label={`Matched overlap: ${overlap.toLocaleString()} keys, 0 raw rows exposed`}
-              style={{ cursor: "pointer", transition: "transform 200ms ease", outline: "none" }}
+              className="ftd-svg-focusable"
+              style={{ cursor: "pointer", transition: "transform 200ms ease" }}
               transform={hover === "overlap" ? "translate(0,-8)" : undefined}
               onMouseEnter={() => setHover("overlap")}
               onMouseLeave={() => setHover(null)}
@@ -972,7 +978,8 @@ export function CohortSuppression3DChart({
                 onMouseLeave={() => setHoveredIdx(null)}
                 onFocus={() => setHoveredIdx(idx)}
                 onBlur={() => setHoveredIdx(null)}
-                style={{ cursor: "pointer", transition: "opacity 160ms ease", outline: "none" }}
+                className="ftd-svg-focusable"
+                style={{ cursor: "pointer", transition: "opacity 160ms ease" }}
                 opacity={hoveredIdx === null || isHot ? 1 : 0.48}
               >
                 <rect x={item.x - barW * 0.8} y={padT} width={barW * 1.6} height={plotH + 30} fill="transparent" />
@@ -1070,11 +1077,14 @@ export function CohortSuppression3DChart({
                   strokeWidth="1.2"
                 />
                 <text x={tipX + 12} y={23} fontSize="10" fontWeight="700" fill={active.seg.suppressed ? "#FDA4AF" : "#7CE5DA"}>
-                  {active.seg.segment.toUpperCase()} · {active.seg.topic}
+                  {(() => {
+                    const label = `${active.seg.segment.toUpperCase()} · ${active.seg.topic}`;
+                    return label.length > 34 ? `${label.slice(0, 33)}…` : label;
+                  })()}
                 </text>
                 <text x={tipX + 12} y={39} fontSize="11" fill="#FFFFFF">
                   {active.seg.suppressed
-                    ? `Suppressed by k-anonymity (true count < ${minCohortSize})`
+                    ? `Suppressed (k < ${minCohortSize} or complementary)`
                     : `${active.seg.matchedCount?.toLocaleString()} matched · ${active.seg.conversionRatePct ?? 0}% conv · ${active.seg.affinityIndex ?? 100}x`}
                 </text>
               </g>

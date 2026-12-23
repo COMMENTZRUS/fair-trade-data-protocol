@@ -4,7 +4,13 @@ import { buildRfc6962MerkleTree, rfc6962LeafHash } from "@ftdp/da-anchor";
 import { SOLANA_MAINNET_PROGRAMS, SOLANA_MAINNET_USDC_MINT } from "@ftdp/sdk";
 import { FtdpStore } from "../store";
 import { AuthSession, canManageDeployment } from "../auth";
-import { ensureAgenticState, pruneAgenticMap, StoredAgentKey } from "./agenticStore";
+import {
+  DatasetPrivacyLedgerEntry,
+  ensureAgenticState,
+  pruneAgenticMap,
+  StoredAgentKey,
+} from "./agenticStore";
+import { computeCanonicalRevocationSetRoot } from "./forceRevoke";
 import {
   computeSchemaHash,
   FtdpConsentReceipt,
@@ -51,8 +57,11 @@ const MAX_PRIVATE_UNIONS_GLOBAL = 500;
 const MAX_CLEAN_ROOMS_PER_OWNER = 50;
 const MAX_CLEAN_ROOMS_GLOBAL = 500;
 const MAX_DATASETS_PER_ROOM = 10;
-const MAX_ROWS_PER_UPLOAD = 3000;
+const MAX_ROWS_PER_UPLOAD = 2000;
 const MAX_ROWS_PER_ROOM = 10000;
+const MAX_ALLOWLIST_ENTRIES = 500;
+const MAX_LINKED_DEPLOYMENTS = 50;
+const MAX_DATASET_EPSILON_ENTRIES = 10000;
 const MAX_RECEIPTS = 2000;
 const MIN_PRIVATE_UNION_TOPIC_K = 5;
 const ZERO_EVM_ADDRESS = "0x0000000000000000000000000000000000000000";
@@ -122,6 +131,8 @@ export interface PrivateDataUnionRecord {
     solanaProgramId: string;
     solanaSettlementMint: string;
     unionIdBytes32: string;
+    salt?: string;
+    unionIdDerivedFromCreator?: boolean;
   };
   stats: {
     queriesCount: number;
@@ -219,6 +230,8 @@ export interface DataCleanRoomRecord {
     solanaProgramId: string;
     solanaSettlementMint: string;
     approvedAlgorithmHashes: Record<string, string>;
+    salt?: string;
+    roomIdDerivedFromCreator?: boolean;
   };
   createdAt: number;
   updatedAt: number;
@@ -524,11 +537,71 @@ function normalizeParticipantShares(room: DataCleanRoomRecord): void {
   }
 }
 
+function findCallerEvmAddress(caller: EnterpriseCaller): string | null {
+  const wallet = caller.session?.verifiedWallet;
+  if (wallet && ethers.isAddress(wallet)) {
+    const norm = ethers.getAddress(wallet);
+    if (norm.toLowerCase() !== ZERO_EVM_ADDRESS) return norm;
+  }
+  for (const id of caller.ids) {
+    if (ethers.isAddress(id)) {
+      const norm = ethers.getAddress(id);
+      if (norm.toLowerCase() !== ZERO_EVM_ADDRESS) return norm;
+    }
+  }
+  return null;
+}
+
+function resolveOrGenerateSalt(raw: unknown): { ok: true; salt: string } | { ok: false; error: string } {
+  if (raw === undefined || raw === null || raw === "") {
+    return { ok: true, salt: ethers.hexlify(crypto.randomBytes(32)) };
+  }
+  if (typeof raw !== "string") {
+    return { ok: false, error: "salt must be a 0x-prefixed 32-byte hex string." };
+  }
+  const trimmed = raw.trim();
+  if (!/^0x[0-9a-fA-F]{64}$/.test(trimmed)) {
+    return { ok: false, error: "salt must be a 0x-prefixed 32-byte hex string (66 chars)." };
+  }
+  return { ok: true, salt: trimmed.toLowerCase() };
+}
+
+function isRevokedConsentFlags(flags: unknown): boolean {
+  if (flags === 0 || flags === 0n) return true;
+  if (typeof flags === "string") {
+    const trimmed = flags.trim();
+    if (/^\d+$/.test(trimmed)) {
+      try {
+        return BigInt(trimmed) === 0n;
+      } catch {
+        return false;
+      }
+    }
+  }
+  return false;
+}
+
 function pruneExpiredRoomDatasets(room: DataCleanRoomRecord, nowSec: number): boolean {
   const ttlSec = Math.max(1, room.retentionHours) * 3600;
   const before = room.datasets.length;
   room.datasets = room.datasets.filter((ds) => ds.uploadedAt + ttlSec > nowSec);
   return room.datasets.length !== before;
+}
+
+export function pruneAllExpiredCleanRoomDatasets(store: FtdpStore, nowSec: number): number {
+  const ag = ensureAgenticState(store);
+  let removed = 0;
+  for (const room of Object.values(ag.cleanRooms || {})) {
+    const before = room.datasets.length;
+    if (pruneExpiredRoomDatasets(room, nowSec)) {
+      removed += before - room.datasets.length;
+      room.updatedAt = nowSec;
+    }
+  }
+  if (removed > 0) {
+    store.persist();
+  }
+  return removed;
 }
 
 export function sanitizePrivateUnionForCaller(
@@ -565,6 +638,7 @@ export function sanitizePrivateUnionForCaller(
     updatedAt: union.updatedAt,
     ...(isOwner
       ? {
+          ownerId: union.ownerId,
           approvedMembers: union.approvedMembers,
           approvedBuyers: union.approvedBuyers,
           deploymentIds: union.deploymentIds,
@@ -629,7 +703,13 @@ export function createPrivateUnion(
   const requireBuyerApproval = visibility === "org_private" ? true : body.requireBuyerApproval !== false;
 
   const id = makeSlugId("pdu", name);
-  const unionIdBytes32 = ethers.keccak256(ethers.toUtf8Bytes(`ftdp:private-union:${id}`));
+  const saltRes = resolveOrGenerateSalt(body.salt);
+  if (!saltRes.ok) return { ok: false, status: 400, error: saltRes.error };
+  const creatorEvm = findCallerEvmAddress(caller);
+  const unionIdDerivedFromCreator = Boolean(creatorEvm);
+  const unionIdBytes32 = creatorEvm
+    ? ethers.solidityPackedKeccak256(["address", "bytes32"], [creatorEvm, saltRes.salt])
+    : ethers.keccak256(ethers.toUtf8Bytes(`ftdp:private-union:${id}`));
   const policyHash = computePrivateUnionPolicyHash({
     id,
     complianceProfile,
@@ -651,7 +731,7 @@ export function createPrivateUnion(
       if (dep && callerCanManageDeployment(dep, caller)) {
         seen.add(d);
         deploymentIds.push(d);
-        if (deploymentIds.length >= 50) break;
+        if (deploymentIds.length >= MAX_LINKED_DEPLOYMENTS) break;
       }
     }
   }
@@ -680,11 +760,13 @@ export function createPrivateUnion(
     policyHash,
     onChainPlan: {
       evmFactoryCall: `DataUnionFactory.createAdminDataUnion("${id}", "${safeSolName}", admin, [address(0), USDC], address(0), 0)`,
-      evmRegistryCall: `PrivateDataUnionRegistry.registerPrivateUnion(salt, splitterAddr, ${policyHash}, ${requireMemberApproval}, ${requireBuyerApproval})`,
+      evmRegistryCall: `PrivateDataUnionRegistry.registerPrivateUnion(${saltRes.salt}, splitterAddr, ${policyHash}, ${requireMemberApproval}, ${requireBuyerApproval})`,
       evmRegistryRoleMask: { member: 1, buyer: 2, both: 3 },
       solanaProgramId: SOLANA_MAINNET_PROGRAMS.adminUnion.programId,
       solanaSettlementMint: SOLANA_MAINNET_USDC_MINT,
       unionIdBytes32,
+      salt: saltRes.salt,
+      unionIdDerivedFromCreator,
     },
     stats: { queriesCount: 0, unbilledQueriesCount: 0, totalUsdc: 0 },
     createdAt: nowSec,
@@ -782,18 +864,21 @@ export function createPrivateUnionInvite(
   union.updatedAt = nowSec;
   store.persist();
 
+  const restrictedEvm = restrictedTo && ethers.isAddress(restrictedTo) ? ethers.getAddress(restrictedTo) : null;
+  const onChainInviteHash = restrictedEvm
+    ? ethers.keccak256(
+        ethers.AbiCoder.defaultAbiCoder().encode(
+          ["bytes32", "address", "string"],
+          [union.onChainPlan.unionIdBytes32, restrictedEvm, rawCode]
+        )
+      )
+    : null;
+
   return {
     ok: true as const,
     inviteCode: rawCode,
     invite: sanitizeInviteForView(invite),
-    onChainInviteHash: restrictedTo
-      ? ethers.keccak256(
-          ethers.AbiCoder.defaultAbiCoder().encode(
-            ["bytes32", "string", "string"],
-            [union.onChainPlan.unionIdBytes32, restrictedTo, rawCode]
-          )
-        )
-      : ethers.solidityPackedKeccak256(["bytes32", "string"], [union.onChainPlan.unionIdBytes32, rawCode]),
+    onChainInviteHash,
   };
 }
 
@@ -826,19 +911,51 @@ export function joinPrivateUnionWithInvite(
     return { ok: false as const, status: 403, error: "Invite code is restricted to a different identity" };
   }
 
+  const alreadyMember = callerInList(caller, union.approvedMembers);
+  const alreadyBuyer = callerInList(caller, union.approvedBuyers);
+  const redundantRole =
+    (match.role === "member" && alreadyMember) ||
+    (match.role === "buyer" && alreadyBuyer) ||
+    (match.role === "both" && alreadyMember && alreadyBuyer);
+  if (redundantRole) {
+    return { ok: false as const, status: 409, error: "Already holds requested role(s). Invite was NOT consumed." };
+  }
+
   match.usedAt = nowSec;
   match.usedBy = caller.primaryId;
 
   if ((match.role === "member" || match.role === "both") && !union.approvedMembers.includes(caller.primaryId)) {
+    if (union.approvedMembers.length >= MAX_ALLOWLIST_ENTRIES) {
+      return { ok: false as const, status: 400, error: `Maximum ${MAX_ALLOWLIST_ENTRIES} approved members reached.` };
+    }
     union.approvedMembers.push(caller.primaryId);
   }
   if ((match.role === "buyer" || match.role === "both") && !union.approvedBuyers.includes(caller.primaryId)) {
+    if (union.approvedBuyers.length >= MAX_ALLOWLIST_ENTRIES) {
+      return { ok: false as const, status: 400, error: `Maximum ${MAX_ALLOWLIST_ENTRIES} approved buyers reached.` };
+    }
     union.approvedBuyers.push(caller.primaryId);
   }
   union.updatedAt = nowSec;
   store.persist();
 
   return { ok: true as const, union: sanitizePrivateUnionForCaller(union, caller) };
+}
+
+export function deletePrivateUnion(
+  store: FtdpStore,
+  unionId: string,
+  caller: { ids: Set<string>; isOperator: boolean }
+): { ok: true; id: string } | { ok: false; status: number; error: string } {
+  const ag = ensureAgenticState(store);
+  const union = safeGet(ag.privateUnions, unionId);
+  if (!union) return { ok: false, status: 404, error: "Private Data Union not found" };
+  if (!callerHasAccess(caller, union.ownerId)) {
+    return { ok: false, status: 403, error: "Forbidden: only the union owner or operator can delete this union" };
+  }
+  delete ag.privateUnions![unionId];
+  store.persist();
+  return { ok: true, id: unionId };
 }
 
 export function updatePrivateUnionAllowlist(
@@ -858,7 +975,12 @@ export function updatePrivateUnionAllowlist(
   if (typeof body.paused === "boolean") union.paused = body.paused;
   if (typeof body.addMember === "string" && isNonEmptyIdentity(body.addMember)) {
     const id = normalizeId(body.addMember);
-    if (!union.approvedMembers.includes(id)) union.approvedMembers.push(id);
+    if (!union.approvedMembers.includes(id)) {
+      if (union.approvedMembers.length >= MAX_ALLOWLIST_ENTRIES) {
+        return { ok: false as const, status: 400, error: `Maximum ${MAX_ALLOWLIST_ENTRIES} approved members per private union.` };
+      }
+      union.approvedMembers.push(id);
+    }
   }
   if (typeof body.removeMember === "string" && isNonEmptyIdentity(body.removeMember)) {
     const id = normalizeId(body.removeMember);
@@ -869,7 +991,12 @@ export function updatePrivateUnionAllowlist(
   }
   if (typeof body.addBuyer === "string" && isNonEmptyIdentity(body.addBuyer)) {
     const id = normalizeId(body.addBuyer);
-    if (!union.approvedBuyers.includes(id)) union.approvedBuyers.push(id);
+    if (!union.approvedBuyers.includes(id)) {
+      if (union.approvedBuyers.length >= MAX_ALLOWLIST_ENTRIES) {
+        return { ok: false as const, status: 400, error: `Maximum ${MAX_ALLOWLIST_ENTRIES} approved buyers per private union.` };
+      }
+      union.approvedBuyers.push(id);
+    }
   }
   if (typeof body.removeBuyer === "string" && isNonEmptyIdentity(body.removeBuyer)) {
     const id = normalizeId(body.removeBuyer);
@@ -886,6 +1013,9 @@ export function updatePrivateUnionAllowlist(
       return { ok: false as const, status: 403, error: "Forbidden: you do not own that deployment." };
     }
     if (!union.deploymentIds.includes(depId)) {
+      if (union.deploymentIds.length >= MAX_LINKED_DEPLOYMENTS) {
+        return { ok: false as const, status: 400, error: `Maximum ${MAX_LINKED_DEPLOYMENTS} linked deployments per private union.` };
+      }
       union.deploymentIds.push(depId);
     }
   }
@@ -940,6 +1070,8 @@ export function queryPrivateUnion(
   );
 
   const topicCounts: Record<string, number> = Object.create(null);
+  const topicUsers = new Map<string, Set<string>>();
+  const allUsers = new Set<string>();
   const depRoots: string[] = [];
   let totalEvents = 0;
 
@@ -947,34 +1079,72 @@ export function queryPrivateUnion(
     const dep = safeGet(store.state.deployments, depId);
     if (!dep) continue;
     depRoots.push(store.buildConsentTree(depId).root);
+    const depUserFlags = store.state.userFlags[depId];
     const recs = store.state.anonRecords[depId] || [];
     for (const r of recs) {
       const uidHashLower = String(r.meta.uidHash || "").toLowerCase();
       if (revokedHashes.has(uidHashLower)) continue;
-      if (typeof r.flags === "number" && r.flags === 0) continue;
+      if (isRevokedConsentFlags(r.flags)) continue;
+      if (depUserFlags && Object.hasOwn(depUserFlags, uidHashLower) && isRevokedConsentFlags(depUserFlags[uidHashLower])) {
+        continue;
+      }
       totalEvents += 1;
+      allUsers.add(uidHashLower || r.meta.recordId);
       const topic = typeof r.anon.topic === "string" && r.anon.topic.trim() ? r.anon.topic.trim() : "general";
       topicCounts[topic] = (topicCounts[topic] || 0) + 1;
+      let uSet = topicUsers.get(topic);
+      if (!uSet) {
+        uSet = new Set<string>();
+        topicUsers.set(topic, uSet);
+      }
+      uSet.add(uidHashLower || r.meta.recordId);
     }
   }
 
-  // Enforce k-anonymity minimum per topic bucket so tiny topics cannot single out contributors
+  // Enforce k-anonymity minimum on BOTH events AND distinct users per topic bucket
   let otherCount = 0;
+  const otherUsers = new Set<string>();
   const safeEntries: Array<{ topic: string; events: number }> = [];
   for (const [topic, events] of Object.entries(topicCounts)) {
-    if (events < MIN_PRIVATE_UNION_TOPIC_K) {
+    const users = topicUsers.get(topic) || new Set<string>();
+    if (events < MIN_PRIVATE_UNION_TOPIC_K || users.size < MIN_PRIVATE_UNION_TOPIC_K) {
       otherCount += events;
+      for (const u of users) otherUsers.add(u);
     } else {
       safeEntries.push({ topic, events });
     }
   }
   safeEntries.sort((a, b) => b.events - a.events);
-  const topTopics = safeEntries.slice(0, 12);
-  if (otherCount >= MIN_PRIVATE_UNION_TOPIC_K) {
+  if (safeEntries.length > 12) {
+    for (const extra of safeEntries.splice(12)) {
+      otherCount += extra.events;
+      const users = topicUsers.get(extra.topic);
+      if (users) for (const u of users) otherUsers.add(u);
+    }
+  }
+  // Complementary suppression so totalEvents - sum(topTopics) never reveals a small otherCount < k
+  while (
+    otherCount > 0 &&
+    (otherCount < MIN_PRIVATE_UNION_TOPIC_K || otherUsers.size < MIN_PRIVATE_UNION_TOPIC_K) &&
+    safeEntries.length > 0
+  ) {
+    const smallest = safeEntries.pop()!;
+    otherCount += smallest.events;
+    const users = topicUsers.get(smallest.topic);
+    if (users) for (const u of users) otherUsers.add(u);
+  }
+  const topTopics = [...safeEntries];
+  if (otherCount >= MIN_PRIVATE_UNION_TOPIC_K && otherUsers.size >= MIN_PRIVATE_UNION_TOPIC_K) {
     topTopics.push({ topic: "other_aggregated", events: otherCount });
   }
+  if (
+    topTopics.length === 0 &&
+    (allUsers.size < MIN_PRIVATE_UNION_TOPIC_K || otherCount < MIN_PRIVATE_UNION_TOPIC_K)
+  ) {
+    totalEvents = 0;
+  }
 
-  const revRoot = ethers.keccak256(ethers.toUtf8Bytes(Array.from(revokedHashes).sort().join("|")));
+  const revRoot = computeCanonicalRevocationSetRoot(Array.from(revokedHashes));
   const topicsDigest = ethers.keccak256(ethers.toUtf8Bytes(stableJson(topTopics)));
   const consentRoot = ethers.keccak256(
     ethers.toUtf8Bytes(
@@ -996,7 +1166,7 @@ export function queryPrivateUnion(
   };
   const schemaHash = computeSchemaHash(schema);
   // Plain POST /v1/private-unions/:id/query does not collect an x402 payment proof;
-  // issue a clearly typed unbilled private_union_query receipt (amountUsdc: 0) and never inflate totalUsdc.
+  // issue a clearly typed unbilled private_union_query receipt (amountUsdc: 0) in a separate bounded map.
   const receipt = issueConsentReceipt({
     unionId: union.id,
     contributorCount: Math.max(union.approvedMembers.length, union.deploymentIds.length),
@@ -1008,8 +1178,9 @@ export function queryPrivateUnion(
     buyerActorId: caller.primaryId,
     amountUsdc: 0,
   });
-  ag.receipts[receipt.receiptId] = receipt;
-  pruneAgenticMap(ag.receipts, MAX_RECEIPTS, (r) => r.timestamp);
+  if (!ag.privateUnionReceipts) ag.privateUnionReceipts = {};
+  ag.privateUnionReceipts[receipt.receiptId] = receipt;
+  pruneAgenticMap(ag.privateUnionReceipts, MAX_RECEIPTS, (r) => r.timestamp);
 
   union.stats.queriesCount += 1;
   union.stats.unbilledQueriesCount = (union.stats.unbilledQueriesCount || 0) + 1;
@@ -1057,7 +1228,7 @@ export function queryPrivateUnion(
 // =============================================================================
 
 function sampleLaplaceNoise(epsilon: number, sensitivity = 1): number {
-  const safeEps = Math.max(0.01, Math.min(10, epsilon));
+  const safeEps = Math.max(1e-6, Math.min(10, epsilon));
   const scale = sensitivity / safeEps;
   // Cryptographically random uniform in (-0.5, 0.5)
   const raw = crypto.randomBytes(6).readUIntBE(0, 6) / 0x1000000000000;
@@ -1165,11 +1336,23 @@ const CACHED_SYNTHETIC_DATASETS: CleanRoomDataset[] = buildSyntheticCleanRoomDat
 function materializeDeploymentDataset(store: FtdpStore, ds: CleanRoomDataset): HashedCleanRoomRow[] {
   if (Array.isArray(ds.hashedRows) && ds.hashedRows.length > 0) return ds.hashedRows;
   if (ds.kind === "deployment" && ds.deploymentId) {
+    const ag = ensureAgenticState(store);
+    const revokedHashes = new Set<string>(
+      (ag.forcedRevocations || []).map((r) => String(r.consentHash || "").toLowerCase()).filter(Boolean)
+    );
+    const depUserFlags = store.state.userFlags[ds.deploymentId];
     const recs = store.state.anonRecords[ds.deploymentId] || [];
-    return recs.map((r) => {
+    const out: HashedCleanRoomRow[] = [];
+    for (const r of recs) {
+      const uidHashLower = String(r.meta.uidHash || "").toLowerCase();
+      if (revokedHashes.has(uidHashLower)) continue;
+      if (isRevokedConsentFlags(r.flags)) continue;
+      if (depUserFlags && Object.hasOwn(depUserFlags, uidHashLower) && isRevokedConsentFlags(depUserFlags[uidHashLower])) {
+        continue;
+      }
       const keyHash = normalizeHex64(r.meta.uidHash) || deterministicSeededHash(r.meta.uidHash || r.meta.recordId);
       const topic = typeof r.anon.topic === "string" && r.anon.topic.trim() ? r.anon.topic.trim() : "general";
-      return {
+      out.push({
         keyHash,
         segment: topic,
         topic,
@@ -1179,8 +1362,9 @@ function materializeDeploymentDataset(store: FtdpStore, ds: CleanRoomDataset): H
         dwellSeconds: typeof r.anon.activeReadSeconds === "number" ? Math.max(0, r.anon.activeReadSeconds) : 35,
         scrollPct: typeof r.anon.maxScrollPct === "number" ? Math.min(100, Math.max(0, r.anon.maxScrollPct)) : 60,
         returning: Boolean(r.anon.isReturningReader),
-      };
-    });
+      });
+    }
+    return out;
   }
   return [];
 }
@@ -1273,29 +1457,33 @@ export interface CleanRoomComputeOutput {
   };
 }
 
-function buildDatasetRowsMerkleRoot(datasets: Array<{ dataset: CleanRoomDataset; rows: HashedCleanRoomRow[] }>): string {
-  const leaves: Buffer[] = [];
-  for (const d of datasets) {
-    const rowDigests = d.rows.map((r) =>
-      rfc6962LeafHash(
-        Buffer.from(
-          stableJson({
-            keyHash: r.keyHash,
-            segment: r.segment,
-            topic: r.topic,
-            converted: Boolean(r.converted),
-            revenueUsdc: r.revenueUsdc ?? 0,
-          }),
-          "utf8"
-        )
+function computeSingleDatasetMerkleRootHex(dataset: CleanRoomDataset, rows: HashedCleanRoomRow[]): string {
+  const rowDigests = rows.map((r) =>
+    rfc6962LeafHash(
+      Buffer.from(
+        stableJson({
+          keyHash: r.keyHash,
+          segment: r.segment,
+          topic: r.topic,
+          converted: Boolean(r.converted),
+          revenueUsdc: r.revenueUsdc ?? 0,
+          exposed: Boolean(r.exposed),
+          dwellSeconds: r.dwellSeconds ?? 0,
+          scrollPct: r.scrollPct ?? 0,
+          returning: Boolean(r.returning),
+        }),
+        "utf8"
       )
-    );
-    if (rowDigests.length > 0) {
-      leaves.push(buildRfc6962MerkleTree(rowDigests).root);
-    } else {
-      leaves.push(rfc6962LeafHash(Buffer.from(`empty:${d.dataset.id}`, "utf8")));
-    }
+    )
+  );
+  if (rowDigests.length > 0) {
+    return buildRfc6962MerkleTree(rowDigests).rootHex;
   }
+  return rfc6962LeafHash(Buffer.from(`empty:${dataset.id}`, "utf8")).toString("hex");
+}
+
+function buildDatasetRowsMerkleRoot(datasets: Array<{ dataset: CleanRoomDataset; rows: HashedCleanRoomRow[] }>): string {
+  const leaves = datasets.map((d) => Buffer.from(computeSingleDatasetMerkleRootHex(d.dataset, d.rows), "hex"));
   return `0x${buildRfc6962MerkleTree(leaves).rootHex}`;
 }
 
@@ -1327,8 +1515,8 @@ export function executeCleanRoomAlgorithm(params: {
   const mapA = aggregateRowsByKey(dsA.rows);
   const mapB = aggregateRowsByKey(dsB.rows);
 
-  // L1 sensitivity budget split across released statistics so total query loss stays bounded by `epsilon`
-  const perStatEps = Math.max(0.01, epsilon / 8);
+  // L1 sensitivity budget split across actual max compositions (up to 16 released stats) with zero clamping above eps/16
+  const perStatEps = epsilon / 16;
   const addNoise = (val: number, sensitivity = 1) =>
     differentialPrivacyEnabled ? Math.max(0, Math.round(val + sampleLaplaceNoise(perStatEps, sensitivity))) : val;
   const addFloatNoise = (val: number, sensitivity = 1) =>
@@ -1349,7 +1537,7 @@ export function executeCleanRoomAlgorithm(params: {
   >();
 
   const touchSeg = (seg: string, topic: string) => {
-    const key = `${seg}\0${topic}`;
+    const key = JSON.stringify([seg, topic]);
     let e = segAgg.get(key);
     if (!e) {
       e = {
@@ -1432,9 +1620,9 @@ export function executeCleanRoomAlgorithm(params: {
   const noisyUnion = Math.max(1, noisyTotalA + noisyTotalB - displayedOverlap);
   const noisyBaseOverlapRate = displayedOverlap / Math.max(1, noisyTotalA);
 
-  // Determine suppressed cohorts (primary k-anonymity + complementary suppression when exactly 1 segment is hidden)
+  // Determine suppressed cohorts (primary k-anonymity + complementary suppression)
   const rawEntries = Array.from(segAgg.values());
-  const suppressionMap = new Map<typeof rawEntries[number], "below_k_anonymity_threshold" | "complementary_suppression">();
+  const suppressionMap = new Map<typeof rawEntries[number], "below_k_anonymity_threshold">();
   for (const s of rawEntries) {
     if (s.matched < minCohortSize) {
       suppressionMap.set(s, "below_k_anonymity_threshold");
@@ -1445,7 +1633,19 @@ export function executeCleanRoomAlgorithm(params: {
       .filter((s) => !suppressionMap.has(s))
       .sort((a, b) => a.matched - b.matched)[0];
     if (nextSmallest) {
-      suppressionMap.set(nextSmallest, "complementary_suppression");
+      suppressionMap.set(nextSmallest, "below_k_anonymity_threshold");
+    }
+  }
+  if (!differentialPrivacyEnabled && suppressionMap.size >= 2) {
+    let suppressedSum = 0;
+    for (const s of suppressionMap.keys()) suppressedSum += s.matched;
+    const candidates = rawEntries
+      .filter((s) => !suppressionMap.has(s))
+      .sort((a, b) => a.matched - b.matched);
+    for (const cand of candidates) {
+      if (suppressedSum >= 2 * minCohortSize) break;
+      suppressionMap.set(cand, "below_k_anonymity_threshold");
+      suppressedSum += cand.matched;
     }
   }
 
@@ -1465,7 +1665,7 @@ export function executeCleanRoomAlgorithm(params: {
         affinityIndex: null,
         avgDwellSeconds: null,
         suppressed: true,
-        suppressionReason: reason,
+        suppressionReason: "below_k_anonymity_threshold",
       });
       continue;
     }
@@ -1484,7 +1684,10 @@ export function executeCleanRoomAlgorithm(params: {
       partnerBCount: noisyB,
       conversionRatePct: Number(((noisyMatchedConv / Math.max(1, noisyMatched)) * 100).toFixed(1)),
       affinityIndex: Math.round((segOverlapRate / Math.max(0.01, noisyBaseOverlapRate)) * 100),
-      avgDwellSeconds: noisyDwellN > 0 ? Math.min(600, Math.round(noisyDwellSum / noisyDwellN)) : null,
+      avgDwellSeconds:
+        s.dwellCount >= minCohortSize && noisyDwellN > 0
+          ? Math.min(600, Math.round(noisyDwellSum / noisyDwellN))
+          : null,
       suppressed: false,
     });
   }
@@ -1506,11 +1709,11 @@ export function executeCleanRoomAlgorithm(params: {
       : Number((((exposedRate - controlRate) / controlRate) * 100).toFixed(1));
   const noisyRevenue = overlapSuppressed ? 0 : Math.round(addFloatNoise(totalRevenue, 1000));
   const avgDwell =
-    overlapSuppressed || totalDwellN === 0
+    overlapSuppressed || totalDwellN < minCohortSize
       ? 0
       : Math.min(600, Math.round(addFloatNoise(totalDwellSum, 600) / Math.max(1, addNoise(totalDwellN))));
   const avgScroll =
-    overlapSuppressed || totalScrollN === 0
+    overlapSuppressed || totalScrollN < minCohortSize
       ? 0
       : Math.min(100, Math.round(addFloatNoise(totalScrollSum, 100) / Math.max(1, addNoise(totalScrollN))));
   const returningRate = overlapSuppressed
@@ -1774,19 +1977,31 @@ export function createCleanRoom(
     ? Math.min(epsMaxPerQuery, Math.max(0.05, Number(epsRaw.toFixed(2))))
     : bp.defaultEpsilon;
 
-  // Cap maxEpsilonBudget at 6.5 (aligns with DataCleanRoomEscrow uint16 maxEpsilonBps <= 65000) and 2.0 for HIPAA-DeID
+  // Cap maxEpsilonBudget at 6.5 (aligns with DataCleanRoomEscrow uint32 maxEpsilonBps <= 65000) and 2.0 for HIPAA-DeID
   const maxBudgetCap = complianceProfile === "HIPAA-DeID" ? 2.0 : 6.5;
   const budgetRaw = Number(body.maxEpsilonBudget ?? bp.maxEpsilonBudget);
   const maxEpsilonBudget = Number.isFinite(budgetRaw)
     ? Math.max(epsilonPerQuery, Math.min(maxBudgetCap, Number(budgetRaw.toFixed(2))))
     : Math.min(maxBudgetCap, bp.maxEpsilonBudget);
 
+  if (body.pricePerQueryUsdc !== undefined) {
+    const p = Number(body.pricePerQueryUsdc);
+    if (!Number.isFinite(p) || p < 1 || p > 10000) {
+      return { ok: false, status: 400, error: "pricePerQueryUsdc must be a finite number between 1 and 10,000 USDC." };
+    }
+  }
   const priceRaw = Number(body.pricePerQueryUsdc ?? bp.suggestedPriceUsdc);
   const pricePerQueryUsdc =
     Number.isFinite(priceRaw) && priceRaw >= 1 && priceRaw <= 10000
       ? Number(priceRaw.toFixed(2))
       : bp.suggestedPriceUsdc;
 
+  if (body.retentionHours !== undefined) {
+    const rh = Number(body.retentionHours);
+    if (!Number.isFinite(rh) || rh < 1 || rh > 8760) {
+      return { ok: false, status: 400, error: "retentionHours must be a finite number between 1 and 8,760 hours." };
+    }
+  }
   const retentionRaw = Number(body.retentionHours ?? bp.retentionHours);
   const retentionHours = Number.isFinite(retentionRaw)
     ? Math.min(8760, Math.max(1, Math.round(retentionRaw)))
@@ -1806,7 +2021,13 @@ export function createCleanRoom(
   }
 
   const id = makeSlugId("dcr", name);
-  const roomIdBytes32 = ethers.keccak256(ethers.toUtf8Bytes(`ftdp:clean-room:${id}`));
+  const saltRes = resolveOrGenerateSalt(body.salt);
+  if (!saltRes.ok) return { ok: false, status: 400, error: saltRes.error };
+  const creatorEvm = findCallerEvmAddress(caller);
+  const roomIdDerivedFromCreator = Boolean(creatorEvm);
+  const roomIdBytes32 = creatorEvm
+    ? ethers.solidityPackedKeccak256(["address", "bytes32"], [creatorEvm, saltRes.salt])
+    : ethers.keccak256(ethers.toUtf8Bytes(`ftdp:clean-room:${id}`));
   const policyHash = ethers.keccak256(
     ethers.toUtf8Bytes(
       stableJson({
@@ -1858,11 +2079,14 @@ export function createCleanRoom(
       roomIdBytes32,
       policyHash,
       minCohortSize,
+      // uint32 maxEpsilonBps <= 65000 (6.5 epsilon cap)
       maxEpsilonBps: dpEnabled ? Math.min(65000, Math.round(maxEpsilonBudget * 10000)) : 0,
       settlementRail,
       solanaProgramId: SOLANA_MAINNET_PROGRAMS.adminUnion.programId,
       solanaSettlementMint: SOLANA_MAINNET_USDC_MINT,
       approvedAlgorithmHashes,
+      salt: saltRes.salt,
+      roomIdDerivedFromCreator,
     },
     createdAt: nowSec,
     updatedAt: nowSec,
@@ -1929,11 +2153,18 @@ export function addCleanRoomDataset(
   if (typeof body.deploymentId === "string" && body.deploymentId.trim()) {
     const depId = body.deploymentId.trim();
     const dep = safeGet(store.state.deployments, depId);
-    if (!dep) return { ok: false, status: 404, error: "Referenced FTDP deployment not found" };
-    if (!callerCanManageDeployment(dep, caller)) {
-      return { ok: false, status: 403, error: "Forbidden: you do not own that deployment." };
+    if (!dep || !callerCanManageDeployment(dep, caller)) {
+      return { ok: false, status: 404, error: "Referenced FTDP deployment not found or not accessible." };
     }
     const recs = store.state.anonRecords[depId] || [];
+    const existingRows = room.datasets.reduce((acc, d) => acc + (d.hashedRows?.length ?? d.rowCount ?? 0), 0);
+    if (existingRows + recs.length > MAX_ROWS_PER_ROOM) {
+      return {
+        ok: false,
+        status: 400,
+        error: `Room row capacity (${MAX_ROWS_PER_ROOM}) exceeded. Remove old datasets first.`,
+      };
+    }
     const keys = new Set(recs.map((r) => r.meta.uidHash.toLowerCase()));
     const topics = Array.from(
       new Set(recs.map((r) => (typeof r.anon.topic === "string" ? r.anon.topic : "general")))
@@ -2054,6 +2285,22 @@ export function toggleCleanRoomStatus(
   room.updatedAt = nowSec;
   store.persist();
   return { ok: true as const, room: sanitizeCleanRoomForCaller(room, caller) };
+}
+
+export function deleteCleanRoom(
+  store: FtdpStore,
+  roomId: string,
+  caller: { ids: Set<string>; isOperator: boolean }
+): { ok: true; id: string } | { ok: false; status: number; error: string } {
+  const ag = ensureAgenticState(store);
+  const room = safeGet(ag.cleanRooms, roomId);
+  if (!room) return { ok: false, status: 404, error: "Data Clean Room not found" };
+  if (!callerHasAccess(caller, room.ownerId)) {
+    return { ok: false, status: 403, error: "Forbidden: only the room admin or operator can delete this room" };
+  }
+  delete ag.cleanRooms![roomId];
+  store.persist();
+  return { ok: true, id: roomId };
 }
 
 export function deleteCleanRoomDataset(
@@ -2191,7 +2438,7 @@ export function joinCleanRoomWithInvite(
   }
 
   const inviteRole = match.role as CleanRoomRole;
-  const existing = room.participants.find((p) => normalizeId(p.id) === normalizeId(caller.primaryId));
+  const existing = room.participants.find((p) => caller.ids.has(normalizeId(p.id)));
   if (existing) {
     if (CLEAN_ROOM_ROLE_RANK[inviteRole] <= CLEAN_ROOM_ROLE_RANK[existing.role]) {
       return {
@@ -2258,7 +2505,10 @@ export function runCleanRoomJob(
 
   // Require at least 2 distinct partner datasets (blocks 1-dataset self-join & squatting)
   let selectedDatasets: CleanRoomDataset[] = [];
-  if (Array.isArray(body.datasetIds) && body.datasetIds.length === 2) {
+  if (body.datasetIds !== undefined) {
+    if (!Array.isArray(body.datasetIds) || body.datasetIds.length !== 2) {
+      return { ok: false, status: 400, error: "datasetIds must be an array of exactly two distinct dataset IDs." };
+    }
     const [idA, idB] = body.datasetIds;
     const dsA = room.datasets.find((d) => d.id === idA);
     const dsB = room.datasets.find((d) => d.id === idB);
@@ -2290,7 +2540,44 @@ export function runCleanRoomJob(
     return { ok: false, status: 400, error: "Both selected partner datasets must contain at least one record." };
   }
 
-  // Enforce room epsilon budget AND cumulative per-deployment/dataset epoch epsilon budget
+  // Track cumulative DP privacy ledger by BOTH content Merkle root AND deploymentId
+  const usage = ag.datasetEpsilonUsage!;
+  const readLedgerEntry = (key: string): DatasetPrivacyLedgerEntry | null => {
+    if (!Object.hasOwn(usage, key)) return null;
+    const raw = usage[key];
+    if (typeof raw === "number") {
+      return { spent: raw, maxBudget: room.maxEpsilonBudget, dpRequired: true, updatedAt: 0 };
+    }
+    if (raw && typeof raw === "object" && typeof raw.spent === "number") {
+      return raw;
+    }
+    return null;
+  };
+  const datasetLedgerKeys = new Set<string>();
+  for (const m of materialized) {
+    const contentRootHex = computeSingleDatasetMerkleRootHex(m.dataset, m.rows);
+    datasetLedgerKeys.add(`hash:${contentRootHex}`);
+    if (m.dataset.deploymentId) {
+      datasetLedgerKeys.add(`dep:${m.dataset.deploymentId}`);
+    }
+  }
+
+  // Enforce no DP -> non-DP downgrade on previously DP-queried datasets
+  if (!room.differentialPrivacyEnabled) {
+    for (const key of datasetLedgerKeys) {
+      const existing = readLedgerEntry(key);
+      if (existing?.dpRequired) {
+        return {
+          ok: false,
+          status: 403,
+          error: `dp_downgrade_forbidden: dataset (${key.slice(0, 16)}) was previously queried under differential privacy and cannot be queried with differentialPrivacyEnabled=false.`,
+        };
+      }
+    }
+  }
+
+  // Enforce room epsilon budget AND monotonic cumulative per-dataset/deployment epsilon ceilings
+  const effectiveMaxByKey = new Map<string, number>();
   if (room.differentialPrivacyEnabled) {
     if (room.epsilonUsed + room.epsilonPerQuery > room.maxEpsilonBudget + 1e-9) {
       return {
@@ -2299,17 +2586,19 @@ export function runCleanRoomJob(
         error: `privacy_budget_exhausted: ε budget (${room.epsilonUsed.toFixed(2)} / ${room.maxEpsilonBudget.toFixed(2)}) exhausted.`,
       };
     }
-    const usage = ag.datasetEpsilonUsage!;
-    for (const ds of selectedDatasets) {
-      if (ds.deploymentId) {
-        const key = `dep:${ds.deploymentId}`;
-        if ((usage[key] || 0) + room.epsilonPerQuery > room.maxEpsilonBudget + 1e-9) {
-          return {
-            ok: false,
-            status: 429,
-            error: `dataset_privacy_budget_exhausted: deployment "${ds.deploymentId}" reached cumulative ε limit.`,
-          };
-        }
+    for (const key of datasetLedgerKeys) {
+      const existing = readLedgerEntry(key);
+      const effectiveMaxBudget = existing
+        ? Math.min(existing.maxBudget, room.maxEpsilonBudget)
+        : room.maxEpsilonBudget;
+      effectiveMaxByKey.set(key, effectiveMaxBudget);
+      const spentSoFar = existing ? existing.spent : 0;
+      if (spentSoFar + room.epsilonPerQuery > effectiveMaxBudget + 1e-9) {
+        return {
+          ok: false,
+          status: 429,
+          error: `dataset_privacy_budget_exhausted: dataset (${key.slice(0, 16)}) reached cumulative ε limit (${effectiveMaxBudget.toFixed(2)}).`,
+        };
       }
     }
   }
@@ -2328,13 +2617,19 @@ export function runCleanRoomJob(
 
   if (room.differentialPrivacyEnabled) {
     room.epsilonUsed = Number((room.epsilonUsed + room.epsilonPerQuery).toFixed(4));
-    const usage = ag.datasetEpsilonUsage!;
-    for (const ds of selectedDatasets) {
-      if (ds.deploymentId) {
-        const key = `dep:${ds.deploymentId}`;
-        usage[key] = Number(((usage[key] || 0) + room.epsilonPerQuery).toFixed(4));
-      }
+    for (const key of datasetLedgerKeys) {
+      const existing = readLedgerEntry(key);
+      const effectiveMaxBudget = effectiveMaxByKey.get(key) ?? room.maxEpsilonBudget;
+      usage[key] = {
+        spent: Number(((existing?.spent || 0) + room.epsilonPerQuery).toFixed(4)),
+        maxBudget: effectiveMaxBudget,
+        dpRequired: true,
+        updatedAt: nowSec,
+      };
     }
+    pruneAgenticMap(usage, MAX_DATASET_EPSILON_ENTRIES, (entry) =>
+      typeof entry === "number" ? 0 : entry.updatedAt || 0
+    );
   }
 
   const seq = room.nextJobSeq || room.auditLog.length + 1;

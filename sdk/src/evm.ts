@@ -21,8 +21,11 @@ export const ADMIN_SPLITTER_ABI = [
   "function setShares(address shareholder, uint256 newShares)",
   "function setSharesMulti((address shareholder, uint256 shares)[] hs)",
   "function setSharesMultiMeta((address shareholder, uint256 shares)[] hsm, uint256 deadline, uint8 v, bytes32 r, bytes32 s)",
+  "function setSharesMultiMetaBytes((address shareholder, uint256 shares)[] hsm, uint256 deadline, bytes signature)",
   "function setBeneficiary(address beneficiary_)",
   "function setBeneficiaryMeta(address user, address beneficiary_, uint256 deadline, uint8 v, bytes32 r, bytes32 s)",
+  "function setBeneficiaryMetaBytes(address user, address beneficiary_, uint256 deadline, bytes signature)",
+  "function saveRPSForToken(address token)",
   "function releaseUnallocated()",
   "function releaseUnallocated(address token)",
   "function releaseUnallocatedToPool(address token, uint256 amount)",
@@ -102,10 +105,15 @@ export async function signSetSharesMultiMeta(
       throw new Error(`Invalid EVM shareholder address: ${u.shareholder}`);
     }
   }
+  const domainName = params.domainName ?? "FTDPDataUnion";
+  const domainVersion = params.domainVersion ?? "1";
+  if (!domainName.trim() || !domainVersion.trim()) {
+    throw new Error("EIP-712 domainName and domainVersion must be non-empty when specified");
+  }
   const sigHex = await signer.signTypedData(
     {
-      name: params.domainName || "FTDPDataUnion",
-      version: params.domainVersion || "1",
+      name: domainName,
+      version: domainVersion,
       chainId: params.chainId,
       verifyingContract: params.splitterAddress,
     },
@@ -155,10 +163,15 @@ export async function signSetBeneficiaryMeta(
   if (!isAddress(params.beneficiary)) {
     throw new Error(`Invalid EVM beneficiary address: ${params.beneficiary}`);
   }
+  const domainName = params.domainName ?? "FTDPDataUnion";
+  const domainVersion = params.domainVersion ?? "1";
+  if (!domainName.trim() || !domainVersion.trim()) {
+    throw new Error("EIP-712 domainName and domainVersion must be non-empty when specified");
+  }
   const sigHex = await signer.signTypedData(
     {
-      name: params.domainName || "FTDPDataUnion",
-      version: params.domainVersion || "1",
+      name: domainName,
+      version: domainVersion,
       chainId: params.chainId,
       verifyingContract: params.splitterAddress,
     },

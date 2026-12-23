@@ -25,14 +25,14 @@ export function rfc6962NodeHash(left: Buffer, right: Buffer): Buffer {
 }
 
 /**
- * Largest power of two strictly less than `n` (RFC-6962 Section 2.1 split point).
+ * Largest power of two strictly less than `n` (RFC-6962 Section 2.1 split point, BigInt-safe).
  */
+function largestPowerOf2LessThanBigInt(n: bigint): bigint {
+  return 1n << BigInt((n - 1n).toString(2).length - 1);
+}
+
 function largestPowerOf2LessThan(n: number): number {
-  let k = 1;
-  while ((k << 1) > 0 && (k << 1) < n) {
-    k <<= 1;
-  }
-  return k;
+  return Number(largestPowerOf2LessThanBigInt(BigInt(n)));
 }
 
 function mth(leaves: Buffer[]): Buffer {
@@ -54,11 +54,11 @@ function rfc6962AuditPath(leaves: Buffer[], leafIndex: number): Buffer[] {
 }
 
 function expectedAuditPathLength(leafIndex: number, leafCount: number): number {
-  let n = leafCount;
-  let m = leafIndex;
+  let n = BigInt(leafCount);
+  let m = BigInt(leafIndex);
   let len = 0;
-  while (n > 1) {
-    const k = largestPowerOf2LessThan(n);
+  while (n > 1n) {
+    const k = largestPowerOf2LessThanBigInt(n);
     len += 1;
     if (m < k) {
       n = k;
@@ -115,6 +115,7 @@ export function getRfc6962MerkleProof(layers: Buffer[][], leafIndex: number): st
   if (
     !Array.isArray(layers) ||
     layers.length === 0 ||
+    !Array.isArray(layers[0]) ||
     !Number.isInteger(leafIndex) ||
     leafIndex < 0 ||
     leafIndex >= layers[0].length
@@ -127,9 +128,9 @@ export function getRfc6962MerkleProof(layers: Buffer[][], leafIndex: number): st
 function foldRfc6962Path(leafBuf: Buffer, leafIndex: number, proof: string[], leafCount: number): Buffer | null {
   if (
     !Array.isArray(proof) ||
-    !Number.isInteger(leafCount) ||
+    !Number.isSafeInteger(leafCount) ||
     leafCount < 1 ||
-    !Number.isInteger(leafIndex) ||
+    !Number.isSafeInteger(leafIndex) ||
     leafIndex < 0 ||
     leafIndex >= leafCount
   ) {
@@ -142,12 +143,12 @@ function foldRfc6962Path(leafBuf: Buffer, leafIndex: number, proof: string[], le
     if (typeof s !== "string" || !isHex32(s, false)) return null;
   }
 
-  // Reconstruct the exact RFC-6962 §2.1 split stack from root down to leaf.
+  // Reconstruct the exact RFC-6962 §2.1 split stack from root down to leaf (BigInt-safe).
   const dirs: Array<"left" | "right"> = [];
-  let n = leafCount;
-  let m = leafIndex;
-  while (n > 1) {
-    const k = largestPowerOf2LessThan(n);
+  let n = BigInt(leafCount);
+  let m = BigInt(leafIndex);
+  while (n > 1n) {
+    const k = largestPowerOf2LessThanBigInt(n);
     if (m < k) {
       dirs.push("left");
       n = k;

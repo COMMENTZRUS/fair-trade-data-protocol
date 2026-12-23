@@ -330,12 +330,21 @@ export interface AgenticState {
   dailySnapshotSchedule?: DailySnapshotScheduleState;
   /** unionId => shareholderPubkey => last applied share count string on Solana */
   lastAppliedSolanaShares?: Record<string, Record<string, string>>;
+  /** Unbilled private_union_query receipts kept separate from paid x402 receipts */
+  privateUnionReceipts?: Record<string, FtdpConsentReceipt>;
   /** Permissioned / invite-only Private Data Unions */
   privateUnions?: Record<string, import("./enterpriseRooms").PrivateDataUnionRecord>;
   /** Enterprise Data Clean Rooms (multi-party PSI + k-anonymity + DP compute) */
   cleanRooms?: Record<string, import("./enterpriseRooms").DataCleanRoomRecord>;
   /** Cumulative differential-privacy epsilon spent per underlying dataset/deployment epoch */
-  datasetEpsilonUsage?: Record<string, number>;
+  datasetEpsilonUsage?: Record<string, number | DatasetPrivacyLedgerEntry>;
+}
+
+export interface DatasetPrivacyLedgerEntry {
+  spent: number;
+  maxBudget: number;
+  dpRequired: boolean;
+  updatedAt: number;
 }
 
 export const CANONICAL_DATA_UNION_IDS = [
@@ -469,6 +478,7 @@ export function createEmptyAgenticState(): AgenticState {
     signals: {},
     publisherSignalCounts: {},
     receipts: {},
+    privateUnionReceipts: {},
     stewards: {},
     killSwitch: { active: false },
     tenantCeilings: {},
@@ -495,6 +505,7 @@ export function ensureAgenticState(store: FtdpStore): AgenticState {
   if (!ag.signals) ag.signals = {};
   if (!ag.publisherSignalCounts) ag.publisherSignalCounts = {};
   if (!ag.receipts) ag.receipts = {};
+  if (!ag.privateUnionReceipts) ag.privateUnionReceipts = {};
   if (!ag.stewards) ag.stewards = {};
   if (!ag.killSwitch) ag.killSwitch = { active: false };
   if (!ag.tenantCeilings) ag.tenantCeilings = {};

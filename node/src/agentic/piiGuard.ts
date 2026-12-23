@@ -15,16 +15,49 @@ function isForbiddenPiiKey(key: string): boolean {
 
 const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
 const IPV4_RE = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/;
-const IPV6_RE = /\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\b|::1\b/;
+const IPV6_RE =
+  /(?:^|[\s,;"'(])(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,7}:|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,5}(?::[0-9a-fA-F]{1,4}){1,2}|(?:[0-9a-fA-F]{1,4}:){1,4}(?::[0-9a-fA-F]{1,4}){1,3}|(?:[0-9a-fA-F]{1,4}:){1,3}(?::[0-9a-fA-F]{1,4}){1,4}|(?:[0-9a-fA-F]{1,4}:){1,2}(?::[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(?::[0-9a-fA-F]{1,4}){1,6}|::(?:[0-9a-fA-F]{1,4}:){0,5}(?:[0-9a-fA-F]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d))|::1)(?=$|[\s,;"')])/i;
 const SSN_RE = /\b\d{3}[-\s]?\d{2}[-\s]?\d{4}\b/;
 const CARD_CANDIDATE_RE = /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g;
+const IBAN_CANDIDATE_RE = /\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g;
 const PHONE_RE = /(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]\d{3}[\s.-]\d{4}\b/;
+const INTL_PHONE_RE = /(?<!\d)\+[1-9]\d{0,2}[\s.-]?\d{2,4}[\s.-]?\d{3,4}[\s.-]?\d{3,4}(?!\d)/;
+const PLAIN_US_PHONE_RE = /(?<!\d)[2-9]\d{2}[2-9]\d{6}(?!\d)/;
 const JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/;
 const SECRET_TOKEN_RE =
   /\b(?:sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|privy_app_secret_[A-Za-z0-9]{16,}|v1-client:[0-9a-f]{24}:)/i;
 const QUERY_URL_RE = /https?:\/\/[^\s]+\?[^\s]+/i;
+const PLAIN_URL_RE = /https?:\/\/[^\s]+/i;
 const PII_QUERY_PARAM_RE = /[?&/](?:email|e-mail|token|password|passwd|ssn|secret|api_?key|authorization)=/i;
 const COOKIE_PAIR_RE = /\b(session_?id|auth_?token|connect\.sid|_ga|_fbp|csrf_?token)\s*=/i;
+
+function isValidIban(candidate: string): boolean {
+  const rearranged = candidate.slice(4) + candidate.slice(0, 4);
+  let remainder = 0;
+  for (let i = 0; i < rearranged.length; i++) {
+    const code = rearranged.charCodeAt(i);
+    if (code >= 48 && code <= 57) {
+      remainder = (remainder * 10 + (code - 48)) % 97;
+    } else if (code >= 65 && code <= 90) {
+      const val = code - 55;
+      remainder = (remainder * 100 + val) % 97;
+    } else {
+      return false;
+    }
+  }
+  return remainder === 1;
+}
+
+function hasIban(val: string): boolean {
+  const matches = val.toUpperCase().match(IBAN_CANDIDATE_RE);
+  if (!matches) return false;
+  for (const m of matches) {
+    if (m.length >= 15 && m.length <= 34 && isValidIban(m)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function passesLuhn(digits: string): boolean {
   let sum = 0;
@@ -77,7 +110,8 @@ export function scanForRawPii(
   val: unknown,
   path = "",
   depth = 0,
-  allowedKeys?: ReadonlySet<string>
+  allowedKeys?: ReadonlySet<string>,
+  opts?: { allowPlainUrls?: boolean }
 ): { field: string; reason: string } | null {
   if (depth > 5) {
     return { field: path, reason: "Nesting depth exceeded for zero-PII signal" };
@@ -86,24 +120,31 @@ export function scanForRawPii(
 
   if (typeof val === "string") {
     // Valid 32-byte cryptographic hashes and anonymous B2B Light Node IDs are never raw PII/card numbers
-    if (/^0x[0-9a-fA-F]{64}$/.test(val.trim())) return null;
-    if (/^node_[0-9a-fA-F]{12,48}$/.test(val.trim())) return null;
+    const trimmed = val.trim();
+    if (/^(?:0x)?[0-9a-fA-F]{64}$/.test(trimmed)) return null;
+    if (/^node_[0-9a-fA-F]{12,48}$/.test(trimmed)) return null;
     if (EMAIL_RE.test(val)) return { field: path, reason: "Raw email address detected" };
     if (IPV4_RE.test(val) || IPV6_RE.test(val)) return { field: path, reason: "Raw IP address detected" };
     if (QUERY_URL_RE.test(val)) return { field: path, reason: "Full URL with query string is forbidden" };
+    if (!opts?.allowPlainUrls && PLAIN_URL_RE.test(val)) {
+      return { field: path, reason: "Raw URL is forbidden in zero-PII payload" };
+    }
     if (PII_QUERY_PARAM_RE.test(val)) return { field: path, reason: "Sensitive query/path parameter detected" };
     if (JWT_RE.test(val)) return { field: path, reason: "Authentication JWT/token detected" };
     if (SECRET_TOKEN_RE.test(val)) return { field: path, reason: "API secret/token/ciphertext prefix detected" };
     if (COOKIE_PAIR_RE.test(val)) return { field: path, reason: "Tracking or auth cookie string detected" };
     if (SSN_RE.test(val)) return { field: path, reason: "SSN-like identifier detected" };
+    if (hasIban(val)) return { field: path, reason: "IBAN bank account identifier detected" };
     if (hasCardSequence(val)) return { field: path, reason: "Payment card digit sequence detected" };
-    if (PHONE_RE.test(val)) return { field: path, reason: "Phone number detected" };
+    if (PHONE_RE.test(val) || INTL_PHONE_RE.test(val) || PLAIN_US_PHONE_RE.test(val)) {
+      return { field: path, reason: "Phone number detected" };
+    }
     return null;
   }
 
   if (Array.isArray(val)) {
     for (let i = 0; i < val.length; i++) {
-      const hit = scanForRawPii(val[i], `${path}[${i}]`, depth + 1, allowedKeys);
+      const hit = scanForRawPii(val[i], `${path}[${i}]`, depth + 1, allowedKeys, opts);
       if (hit) return hit;
     }
     return null;
@@ -115,7 +156,7 @@ export function scanForRawPii(
       if (!allowedKeys?.has(k) && isForbiddenPiiKey(k)) {
         return { field: childPath, reason: `Forbidden PII/identity field "${k}"` };
       }
-      const hit = scanForRawPii(v, childPath, depth + 1, allowedKeys);
+      const hit = scanForRawPii(v, childPath, depth + 1, allowedKeys, opts);
       if (hit) return hit;
     }
   }

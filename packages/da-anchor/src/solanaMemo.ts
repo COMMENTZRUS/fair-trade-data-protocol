@@ -15,7 +15,9 @@ export const MAX_MEMO_EXTRA_ACCOUNTS = 20;
 export const DEFAULT_SOLANA_MAINNET_RPC = "https://api.mainnet-beta.solana.com";
 const MAX_RPC_RESPONSE_BYTES = 65_536;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const BIDI_ZERO_WIDTH_RE = /[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/;
 const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const RESERVED_MEMO_KEYS = new Set(["ar", "img", "vk", "rev", "u", "pii"]);
 const ALLOWED_CLUSTERS = new Set(["mainnet-beta", "mainnet", "devnet", "testnet"]);
 
 export const SOLANA_CAIP2_BY_CLUSTER: Record<string, string> = {
@@ -149,8 +151,8 @@ export function parseSolanaEd25519Keypair(rawSecret: string): ParsedSolanaKeypai
 }
 
 function assertMemoTokenSafe(token: string, label: string, rejectPipe: boolean): void {
-  if (CONTROL_CHAR_RE.test(token) || LONE_SURROGATE_RE.test(token)) {
-    throw new Error(`Memo ${label} contains forbidden control characters or lone surrogates`);
+  if (CONTROL_CHAR_RE.test(token) || BIDI_ZERO_WIDTH_RE.test(token) || LONE_SURROGATE_RE.test(token)) {
+    throw new Error(`Memo ${label} contains forbidden control, bidi, zero-width, or lone surrogate characters`);
   }
   if (token.includes("=")) {
     throw new Error(`Memo ${label} must not contain "="`);
@@ -162,29 +164,60 @@ function assertMemoTokenSafe(token: string, label: string, rejectPipe: boolean):
 
 /**
  * Formats a compact <=566-byte epoch commitment memo suitable for SPL Memo Program v2.
- * Strictly blocks delimiter/field injection (`|`, `=`, control chars, lone surrogates) and
- * rejects invalid `arweaveTxId` values rather than silently dropping them.
+ * Strictly blocks delimiter/field injection (`|`, `=`, control/bidi chars, lone surrogates),
+ * reserves canonical keys (`ar`, `img`, `vk`, `rev`, `u`, `pii`), and rejects invalid `arweaveTxId` values.
  */
 export function formatEpochMemo(params: {
   prefix: string;
   epochDigest: string;
   fields?: Record<string, string | number | undefined>;
+  unionCount?: number;
+  piiFields?: 0;
+  imageId?: string;
+  vkDigest?: string;
+  revocationRoot?: string;
   arweaveTxId?: string;
 }): string {
-  const prefix = params.prefix.trim();
-  if (!prefix) throw new Error("Memo prefix is required");
-  assertMemoTokenSafe(prefix, "prefix", false);
+  const rawPrefix = params.prefix.trim();
+  if (!rawPrefix) throw new Error("Memo prefix is required");
+  const basePrefix = rawPrefix.endsWith("|") ? rawPrefix.slice(0, -1) : rawPrefix;
+  if (!basePrefix) throw new Error("Memo prefix is required");
+  assertMemoTokenSafe(basePrefix, "prefix", true);
   const digest = params.epochDigest.trim().toLowerCase();
   if (!isHex32(digest, true)) throw new Error("epochDigest must be a 32-byte 0x-prefixed hex digest");
 
-  const parts: string[] = [`${prefix}${digest}`];
+  const parts: string[] = [`${basePrefix}|${digest}`];
+  if (params.imageId !== undefined) {
+    assertMemoTokenSafe(params.imageId, "imageId", true);
+    parts.push(`img=${params.imageId}`);
+  }
+  if (params.vkDigest !== undefined) {
+    assertMemoTokenSafe(params.vkDigest, "vkDigest", true);
+    parts.push(`vk=${params.vkDigest}`);
+  }
+  if (params.revocationRoot !== undefined) {
+    assertMemoTokenSafe(params.revocationRoot, "revocationRoot", true);
+    parts.push(`rev=${params.revocationRoot}`);
+  }
+  if (params.unionCount !== undefined) {
+    if (!Number.isInteger(params.unionCount) || params.unionCount < 0) {
+      throw new Error("Memo unionCount must be a non-negative integer");
+    }
+    parts.push(`u=${params.unionCount}`);
+  }
+  if (params.piiFields !== undefined) {
+    if (params.piiFields !== 0) {
+      throw new Error("Memo piiFields must be 0");
+    }
+    parts.push(`pii=0`);
+  }
   if (params.fields) {
     for (const [key, value] of Object.entries(params.fields)) {
       if (value === undefined) continue;
       if (!key) throw new Error("Memo field key cannot be empty");
       assertMemoTokenSafe(key, `field key "${key}"`, true);
-      if (key === "ar") {
-        throw new Error('Memo field key "ar" is reserved for arweaveTxId');
+      if (RESERVED_MEMO_KEYS.has(key)) {
+        throw new Error(`Memo field key "${key}" is reserved for canonical typed parameter`);
       }
       const strVal = String(value);
       assertMemoTokenSafe(strVal, `field value for "${key}"`, true);

@@ -52,9 +52,20 @@ export interface TurboUploadResult {
   dataByteLength: number;
 }
 
-export function arweaveTxUrl(txId: string, gatewayBase = ARWEAVE_GATEWAY_BASE): string {
-  const cleanBase = gatewayBase.trim().replace(/\/+$/, "");
-  return `${cleanBase}/${encodeURIComponent(txId.trim())}`;
+export function arweaveTxUrl(
+  txId: string,
+  gatewayBase = ARWEAVE_GATEWAY_BASE,
+  allowInsecureHttp = false
+): string {
+  const cleanTx = txId.trim();
+  if (!isValidArweaveTxId(cleanTx)) {
+    throw new Error("Invalid Arweave txId (expected 43-char base64url)");
+  }
+  const safeBase = assertSafeHttpUrl(gatewayBase || ARWEAVE_GATEWAY_BASE, allowInsecureHttp, "Arweave gateway URL").replace(
+    /\/+$/,
+    ""
+  );
+  return `${safeBase}/${encodeURIComponent(cleanTx)}`;
 }
 
 /**
@@ -143,6 +154,12 @@ export function buildAns104SigningPayload(params: {
   if (params.ownerPubkeyBytes.length !== 32) {
     throw new Error("Solana ANS-104 owner public key must be 32 bytes");
   }
+  if (params.targetBytes !== undefined && params.targetBytes.length !== 32) {
+    throw new Error("ANS-104 target must be 32 bytes when provided");
+  }
+  if (params.anchorBytes !== undefined && params.anchorBytes.length !== 32) {
+    throw new Error("ANS-104 anchor must be 32 bytes when provided");
+  }
   return deepHash([
     Buffer.from("dataitem", "utf8"),
     Buffer.from("1", "utf8"),
@@ -227,13 +244,17 @@ export async function signAndBuildAns104DataItem(params: {
   targetBytes?: Buffer;
   anchorBytes?: Buffer;
 }): Promise<{ rawDataItem: Buffer; txId: string }> {
-  const serializedTags = serializeAns104Tags(params.tags);
+  const tagsSnapshot = params.tags.map((t) => ({ name: String(t.name), value: String(t.value) }));
+  const targetCopy = params.targetBytes ? Buffer.from(params.targetBytes) : undefined;
+  const anchorCopy = params.anchorBytes ? Buffer.from(params.anchorBytes) : undefined;
+  const dataCopy = Buffer.from(params.dataBytes);
+  const serializedTags = serializeAns104Tags(tagsSnapshot);
   const deepHash48 = buildAns104SigningPayload({
     ownerPubkeyBytes: params.signer.ownerPubkeyBytes,
     serializedTags,
-    dataBytes: params.dataBytes,
-    targetBytes: params.targetBytes,
-    anchorBytes: params.anchorBytes,
+    dataBytes: dataCopy,
+    targetBytes: targetCopy,
+    anchorBytes: anchorCopy,
   });
   const signature64 =
     params.signer.mode === "local-keypair"
@@ -253,10 +274,11 @@ export async function signAndBuildAns104DataItem(params: {
   return serializeSignedAns104DataItem({
     signature64,
     ownerPubkeyBytes: params.signer.ownerPubkeyBytes,
-    tags: params.tags,
-    dataBytes: params.dataBytes,
-    targetBytes: params.targetBytes,
-    anchorBytes: params.anchorBytes,
+    tags: tagsSnapshot,
+    serializedTags,
+    dataBytes: dataCopy,
+    targetBytes: targetCopy,
+    anchorBytes: anchorCopy,
   });
 }
 
@@ -268,6 +290,8 @@ export async function uploadAns104ToTurbo(params: {
   dataBytes: Buffer;
   tags: Ans104Tag[];
   signer: Ans104Signer;
+  targetBytes?: Buffer;
+  anchorBytes?: Buffer;
   endpoints?: readonly string[];
   gatewayBase?: string;
   fetchImpl?: typeof fetch;
@@ -284,6 +308,8 @@ export async function uploadAns104ToTurbo(params: {
     dataBytes: params.dataBytes,
     tags: params.tags,
     signer: params.signer,
+    targetBytes: params.targetBytes,
+    anchorBytes: params.anchorBytes,
   });
   if (rawDataItem.length > maxBytes) {
     throw new Error(

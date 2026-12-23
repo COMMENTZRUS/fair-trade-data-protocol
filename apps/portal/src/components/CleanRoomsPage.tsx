@@ -1,7 +1,12 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { FtdpApiClient } from "../lib/api";
 import { Deployment } from "../lib/types";
-import { chunkCohortRows, hashCsvTextToCohort, readAndHashCsvFile } from "../lib/csvHash";
+import {
+  chunkCohortRows,
+  hashCsvTextToCohort,
+  readAndHashCsvFile,
+  sanitizeDatasetFileName,
+} from "../lib/csvHash";
 import {
   CleanRoomOverlap3D,
   CohortSuppression3DChart,
@@ -220,9 +225,12 @@ export function CleanRoomsPage({
   const [simEpsilon, setSimEpsilon] = useState(0.5);
   const [simResult, setSimResult] = useState<CleanRoomResult | null>(null);
   const [simRunning, setSimRunning] = useState(false);
+  const simSeqRef = useRef(0);
+  const simDebounceRef = useRef<number | null>(null);
 
   // Authenticated workspace state
   const [rooms, setRooms] = useState<CleanRoomView[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [activeRoomId, setActiveRoomId] = useState("");
   const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
   const [roomName, setRoomName] = useState("Q4 Brand × Publisher Clean Room");
@@ -231,6 +239,7 @@ export function CleanRoomsPage({
 
   // Client-side SHA-256 hashing upload state
   const [dsName, setDsName] = useState("Partner CRM Cohort (Hashed Locally)");
+  const [roomSalt, setRoomSalt] = useState("");
   const [rawLines, setRawLines] = useState(
     "alice@brand-demo.com,outdoor-runners,running-shoes,true,145\nbob@brand-demo.com,outdoor-runners,running-shoes,false,0\ncarol@brand-demo.com,ev-shoppers,electric-vehicles,true,220"
   );
@@ -238,7 +247,7 @@ export function CleanRoomsPage({
   const [selectedDepId, setSelectedDepId] = useState("");
   const [joinRoomId, setJoinRoomId] = useState("");
   const [joinCode, setJoinCode] = useState("");
-  const [jobResult, setJobResult] = useState<CleanRoomResult | null>(null);
+  const [jobResult, setJobResult] = useState<{ roomId: string; data: CleanRoomResult } | null>(null);
   const [latestInvite, setLatestInvite] = useState<{ roomId: string; code: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -253,6 +262,7 @@ export function CleanRoomsPage({
 
   const runSimulation = useCallback(
     async (algo = simAlgo, k = simK, dp = simDpEnabled, eps = simEpsilon) => {
+      const seq = ++simSeqRef.current;
       setSimRunning(true);
       try {
         const res = await api.agenticRequest<{ data: CleanRoomResult }>("/v1/clean-rooms/simulate", {
@@ -265,32 +275,50 @@ export function CleanRoomsPage({
             priceUsdc: selectedBp.suggestedPriceUsdc,
           },
         });
-        setSimResult(res.data);
+        if (seq === simSeqRef.current) setSimResult(res.data);
       } catch (err) {
-        notify(err instanceof Error ? err.message : "Simulator temporarily unreachable.", true);
+        if (seq === simSeqRef.current) {
+          notify(err instanceof Error ? err.message : "Simulator temporarily unreachable.", true);
+        }
       } finally {
-        setSimRunning(false);
+        if (seq === simSeqRef.current) setSimRunning(false);
       }
     },
     [api, simAlgo, simK, simDpEnabled, simEpsilon, selectedBp.suggestedPriceUsdc, notify]
   );
 
+  const scheduleSimulation = useCallback(
+    (algo: CleanRoomAlgorithm, k: number, dp: boolean, eps: number) => {
+      if (simDebounceRef.current !== null) window.clearTimeout(simDebounceRef.current);
+      simDebounceRef.current = window.setTimeout(() => {
+        void runSimulation(algo, k, dp, eps);
+      }, 220);
+    },
+    [runSimulation]
+  );
+
   useEffect(() => {
     void runSimulation("conversion_attribution", 50, true, 0.5);
+    return () => {
+      if (simDebounceRef.current !== null) window.clearTimeout(simDebounceRef.current);
+    };
   }, []);
 
   const loadRooms = useCallback(async () => {
     if (!isSignedIn) {
       setRooms([]);
+      setLoadError(null);
       return;
     }
+    setLoadError(null);
     try {
       const res = await api.agenticRequest<{ data: CleanRoomView[] }>("/v1/clean-rooms");
       const list = Array.isArray(res.data) ? res.data : [];
       setRooms(list);
       setActiveRoomId((prev) => (prev && list.some((r) => r.id === prev) ? prev : list[0]?.id || ""));
-    } catch {
+    } catch (err) {
       setRooms([]);
+      setLoadError(err instanceof Error ? err.message : "Could not load Clean Rooms. Please retry.");
     }
   }, [api, isSignedIn, hasBearerJwt]);
 
@@ -299,16 +327,32 @@ export function CleanRoomsPage({
   }, [loadRooms]);
 
   const activeRoom = rooms.find((r) => r.id === activeRoomId) || rooms[0] || null;
+  const scopedJobResult = activeRoom && jobResult?.roomId === activeRoom.id ? jobResult.data : null;
+  const canAttachDatasets = Boolean(
+    activeRoom && activeRoom.active && (activeRoom.myRole === "admin" || activeRoom.myRole === "contributor")
+  );
+  const canRunLiveJobs = Boolean(
+    activeRoom &&
+      activeRoom.active &&
+      (activeRoom.myRole === "admin" || activeRoom.myRole === "analyst") &&
+      activeRoom.datasetCount >= 2
+  );
 
   useEffect(() => {
-    if (!isSignedIn || !activeRoom) {
-      setAuditEntries([]);
-      return;
-    }
+    setAuditEntries([]);
+    if (!isSignedIn || !activeRoom) return;
+    let cancelled = false;
     api
       .agenticRequest<{ data: AuditEntry[] }>(`/v1/clean-rooms/${encodeURIComponent(activeRoom.id)}/audit`)
-      .then((res) => setAuditEntries(Array.isArray(res.data) ? res.data : []))
-      .catch(() => setAuditEntries([]));
+      .then((res) => {
+        if (!cancelled) setAuditEntries(Array.isArray(res.data) ? res.data : []);
+      })
+      .catch(() => {
+        if (!cancelled) setAuditEntries([]);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [api, isSignedIn, activeRoom?.id, activeRoom?.auditCount]);
 
   function applyBlueprint(bp: Blueprint) {
@@ -322,10 +366,49 @@ export function CleanRoomsPage({
     void runSimulation(bp.defaultAlgorithm, bp.defaultMinCohortSize, bp.defaultDpEnabled, bp.defaultEpsilon);
   }
 
+  async function uploadChunksWithRollback(
+    roomId: string,
+    baseName: string,
+    rows: Awaited<ReturnType<typeof hashCsvTextToCohort>>["rows"]
+  ) {
+    const chunks = chunkCohortRows(rows);
+    const createdIds: string[] = [];
+    try {
+      for (let i = 0; i < chunks.length; i++) {
+        const label = chunks.length > 1 ? `${baseName} (${i + 1}/${chunks.length})` : baseName;
+        const res = await api.agenticRequest<{ data?: { id?: string } }>(
+          `/v1/clean-rooms/${encodeURIComponent(roomId)}/datasets`,
+          {
+            method: "POST",
+            body: { name: label, hashedRows: chunks[i] },
+          }
+        );
+        if (res.data?.id) createdIds.push(res.data.id);
+      }
+    } catch (err) {
+      for (const id of createdIds) {
+        try {
+          await api.agenticRequest(
+            `/v1/clean-rooms/${encodeURIComponent(roomId)}/datasets/${encodeURIComponent(id)}`,
+            { method: "DELETE" }
+          );
+        } catch {
+          // Best-effort cleanup of partial chunks
+        }
+      }
+      throw err;
+    }
+  }
+
   async function handleCreateRoom(e: React.FormEvent) {
     e.preventDefault();
     if (!isSignedIn) {
       onSignIn();
+      return;
+    }
+    const parsedPrice = Number(roomPrice);
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 1 || parsedPrice > 10000) {
+      notify("Fee per run must be a valid number between 1 and 10,000 USDC.", true);
       return;
     }
     setCreatingRoom(true);
@@ -340,7 +423,7 @@ export function CleanRoomsPage({
           differentialPrivacyEnabled: simDpEnabled,
           epsilonPerQuery: simEpsilon,
           maxEpsilonBudget: selectedBp.maxEpsilonBudget,
-          pricePerQueryUsdc: Number(roomPrice) || selectedBp.suggestedPriceUsdc,
+          pricePerQueryUsdc: Number(parsedPrice.toFixed(2)),
           approvedAlgorithms: selectedBp.approvedAlgorithms,
         },
       });
@@ -355,24 +438,29 @@ export function CleanRoomsPage({
   }
 
   async function handleHashAndUpload() {
-    if (!activeRoom) return;
+    if (!activeRoom || !canAttachDatasets) return;
     setBusy(true);
     try {
-      const parsed = await hashCsvTextToCohort(rawLines);
+      const parsed = await hashCsvTextToCohort(rawLines, { salt: roomSalt });
       if (parsed.rows.length === 0) {
         notify("Paste at least one valid row to hash locally.", true);
         return;
       }
-      setHashPreview(`${parsed.rows.length} rows hashed locally (${parsed.previewDigest}) — raw emails NEVER sent!`);
-      const chunks = chunkCohortRows(parsed.rows);
-      for (let i = 0; i < chunks.length; i++) {
-        const label = chunks.length > 1 ? `${dsName.trim() || "Client-Hashed Cohort"} (${i + 1}/${chunks.length})` : dsName.trim() || "Client-Hashed Cohort";
-        await api.agenticRequest(`/v1/clean-rooms/${encodeURIComponent(activeRoom.id)}/datasets`, {
-          method: "POST",
-          body: { name: label, hashedRows: chunks[i] },
-        });
-      }
-      notify(`Uploaded ${parsed.rows.length} SHA-256 hashed records with zero raw PII transmitted!`);
+      const notes = [
+        parsed.skippedInvalid ? `${parsed.skippedInvalid} invalid skipped` : "",
+        parsed.truncatedCount ? `${parsed.truncatedCount} truncated` : "",
+      ].filter(Boolean);
+      setHashPreview(
+        `${parsed.rows.length} rows hashed locally (${parsed.previewDigest})${notes.length ? ` · ${notes.join(", ")}` : ""} — raw emails NEVER sent!`
+      );
+      await uploadChunksWithRollback(
+        activeRoom.id,
+        sanitizeDatasetFileName(dsName.trim() || "Client-Hashed Cohort"),
+        parsed.rows
+      );
+      notify(
+        `Uploaded ${parsed.rows.length} SHA-256 hashed records${notes.length ? ` (${notes.join(", ")})` : ""} with zero raw PII transmitted!`
+      );
       await loadRooms();
     } catch (err) {
       notify(err instanceof Error ? err.message : "Upload failed.", true);
@@ -383,26 +471,27 @@ export function CleanRoomsPage({
 
   async function handleCsvFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (!file || !activeRoom) return;
+    if (!file || !activeRoom || !canAttachDatasets) return;
     setBusy(true);
     try {
-      const parsed = await readAndHashCsvFile(file);
+      const parsed = await readAndHashCsvFile(file, { salt: roomSalt });
       if (parsed.rows.length === 0) {
         notify("No valid rows found in CSV file.", true);
         return;
       }
-      const cleanName = file.name.replace(/\.csv$/i, "").slice(0, 80) || "CSV Hashed Cohort";
+      const cleanName = sanitizeDatasetFileName(file.name);
+      const notes = [
+        parsed.skippedInvalid ? `${parsed.skippedInvalid} invalid skipped` : "",
+        parsed.truncatedCount ? `${parsed.truncatedCount} truncated` : "",
+      ].filter(Boolean);
       setDsName(cleanName);
-      setHashPreview(`${parsed.rows.length} rows hashed in memory from ${file.name} (${parsed.previewDigest})`);
-      const chunks = chunkCohortRows(parsed.rows);
-      for (let i = 0; i < chunks.length; i++) {
-        const label = chunks.length > 1 ? `${cleanName} (${i + 1}/${chunks.length})` : cleanName;
-        await api.agenticRequest(`/v1/clean-rooms/${encodeURIComponent(activeRoom.id)}/datasets`, {
-          method: "POST",
-          body: { name: label, hashedRows: chunks[i] },
-        });
-      }
-      notify(`Uploaded ${parsed.rows.length} SHA-256 hashed rows from "${file.name}".`);
+      setHashPreview(
+        `${parsed.rows.length} rows hashed in memory from ${cleanName} (${parsed.previewDigest})${notes.length ? ` · ${notes.join(", ")}` : ""}`
+      );
+      await uploadChunksWithRollback(activeRoom.id, cleanName, parsed.rows);
+      notify(
+        `Uploaded ${parsed.rows.length} SHA-256 hashed rows from "${cleanName}"${notes.length ? ` (${notes.join(", ")})` : ""}.`
+      );
       await loadRooms();
     } catch (err) {
       notify(err instanceof Error ? err.message : "CSV upload failed.", true);
@@ -413,7 +502,7 @@ export function CleanRoomsPage({
   }
 
   async function handleLinkDeployment() {
-    if (!activeRoom || !selectedDepId) return;
+    if (!activeRoom || !selectedDepId || !canAttachDatasets) return;
     const depLabel = myDeployments.find((d) => d.id === selectedDepId)?.name || "FTDP Deployment Dataset";
     setBusy(true);
     try {
@@ -432,14 +521,14 @@ export function CleanRoomsPage({
   }
 
   async function handleRunRoomJob(algo: CleanRoomAlgorithm) {
-    if (!activeRoom) return;
+    if (!activeRoom || !canRunLiveJobs) return;
     setBusy(true);
     try {
       const res = await api.agenticRequest<{ data: CleanRoomResult }>(
         `/v1/clean-rooms/${encodeURIComponent(activeRoom.id)}/jobs`,
         { method: "POST", body: { algorithm: algo } }
       );
-      setJobResult(res.data);
+      setJobResult({ roomId: activeRoom.id, data: res.data });
       notify(`Clean-room job "${ALGO_LABELS[algo]}" completed (0 raw rows exposed, attested).`);
       await loadRooms();
     } catch (err) {
@@ -665,7 +754,7 @@ export function CleanRoomsPage({
                   onChange={(e) => {
                     const next = Number(e.target.value);
                     setSimK(next);
-                    void runSimulation(simAlgo, next, simDpEnabled, simEpsilon);
+                    scheduleSimulation(simAlgo, next, simDpEnabled, simEpsilon);
                   }}
                   style={{ width: "100%" }}
                 />
@@ -695,7 +784,7 @@ export function CleanRoomsPage({
                   onChange={(e) => {
                     const next = Number(e.target.value);
                     setSimEpsilon(next);
-                    void runSimulation(simAlgo, simK, simDpEnabled, next);
+                    scheduleSimulation(simAlgo, simK, simDpEnabled, next);
                   }}
                   style={{ width: "100%" }}
                 />
@@ -866,12 +955,25 @@ export function CleanRoomsPage({
             )}
           </div>
 
+          {loadError && (
+            <div style={{ marginBottom: 14, padding: "10px 14px", borderRadius: 10, background: "#fef2f2", color: "#991b1b", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, fontSize: "0.84rem" }}>
+              <span>{loadError}</span>
+              <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => void loadRooms()}>
+                Retry
+              </button>
+            </div>
+          )}
+
           <div className="v2-grid-2" style={{ alignItems: "start", gap: 22 }}>
             <form className="v2-card" style={{ padding: 20 }} onSubmit={(e) => void handleCreateRoom(e)}>
               <h3 style={{ margin: "0 0 10px", color: "var(--v2-navy)" }}>1. Launch Clean Room ({selectedBp.complianceProfile})</h3>
-              <label style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 4 }}>Room Name</label>
+              <label htmlFor="crp-room-name" style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 4 }}>Room Name</label>
               <input
+                id="crp-room-name"
                 type="text"
+                minLength={3}
+                maxLength={100}
+                required
                 className="ftd-input"
                 value={roomName}
                 onChange={(e) => setRoomName(e.target.value)}
@@ -879,10 +981,13 @@ export function CleanRoomsPage({
               />
               <div className="v2-grid-2" style={{ gap: 10, marginBottom: 12 }}>
                 <div>
-                  <label style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 4 }}>Fee per Run (USDC)</label>
+                  <label htmlFor="crp-room-price" style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 4 }}>Fee per Run (USDC)</label>
                   <input
+                    id="crp-room-price"
                     type="number"
                     min={1}
+                    max={10000}
+                    step="0.01"
                     className="ftd-input"
                     value={roomPrice}
                     onChange={(e) => setRoomPrice(e.target.value)}
@@ -890,7 +995,7 @@ export function CleanRoomsPage({
                   />
                 </div>
                 <div>
-                  <label style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 4 }}>Guardrails</label>
+                  <div style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 4 }}>Guardrails</div>
                   <div style={{ padding: "8px 10px", borderRadius: 8, background: "var(--v2-sand)", fontSize: "0.82rem", fontWeight: 600 }}>
                     k ≥ {simK} · {simDpEnabled ? `ε=${simEpsilon}/${selectedBp.maxEpsilonBudget}` : "No DP"}
                   </div>
@@ -908,6 +1013,7 @@ export function CleanRoomsPage({
               </p>
               <input
                 type="text"
+                aria-label="Clean Room ID"
                 className="ftd-input"
                 placeholder="Clean Room ID (dcr_...)"
                 value={joinRoomId}
@@ -916,13 +1022,14 @@ export function CleanRoomsPage({
               />
               <input
                 type="text"
+                aria-label="Clean Room Invite Code"
                 className="ftd-input"
                 placeholder="Invite Code (ftdp_dcr_...)"
                 value={joinCode}
                 onChange={(e) => setJoinCode(e.target.value)}
                 style={{ width: "100%", marginBottom: 10 }}
               />
-              <button type="submit" className="v2-btn v2-btn-outline v2-btn-sm">
+              <button type="submit" disabled={busy} className="v2-btn v2-btn-outline v2-btn-sm">
                 Redeem Clean-Room Invite
               </button>
             </form>
@@ -930,20 +1037,25 @@ export function CleanRoomsPage({
 
           {isSignedIn && rooms.length > 0 && activeRoom && (
             <div className="v2-card" style={{ padding: 22, marginTop: 22 }}>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
-                {rooms.map((r) => (
-                  <button
-                    key={r.id}
-                    type="button"
-                    className={`v2-btn v2-btn-sm ${r.id === activeRoom.id ? "v2-btn-primary" : "v2-btn-outline"}`}
-                    onClick={() => {
-                      setActiveRoomId(r.id);
-                      setJobResult(null);
-                    }}
-                  >
-                    {r.name}
-                  </button>
-                ))}
+              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 16 }}>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                  {rooms.map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      aria-pressed={r.id === activeRoom.id}
+                      className={`v2-btn v2-btn-sm ${r.id === activeRoom.id ? "v2-btn-primary" : "v2-btn-outline"}`}
+                      onClick={() => {
+                        setActiveRoomId(r.id);
+                      }}
+                    >
+                      {r.name}
+                    </button>
+                  ))}
+                </div>
+                <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" disabled={busy} onClick={() => void loadRooms()}>
+                  ↻ Refresh
+                </button>
               </div>
 
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginBottom: 14 }}>
@@ -968,10 +1080,19 @@ export function CleanRoomsPage({
                     style={{ width: "100%", marginBottom: 8 }}
                   />
                   <input
+                    type="text"
+                    aria-label="Optional shared partner salt"
+                    className="ftd-input"
+                    placeholder="Optional shared partner salt (must match partners)"
+                    value={roomSalt}
+                    onChange={(e) => setRoomSalt(e.target.value)}
+                    style={{ width: "100%", marginBottom: 8 }}
+                  />
+                  <input
                     type="file"
                     aria-label="Upload CSV cohort file to hash in browser"
                     accept=".csv,text/csv"
-                    disabled={busy || !activeRoom.active}
+                    disabled={busy || !canAttachDatasets}
                     onChange={(e) => void handleCsvFile(e)}
                     style={{ width: "100%", fontSize: "0.78rem", marginBottom: 8 }}
                   />
@@ -984,14 +1105,20 @@ export function CleanRoomsPage({
                     style={{ width: "100%", fontFamily: "var(--v2-mono)", fontSize: "0.75rem", marginBottom: 8 }}
                   />
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-                    <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" disabled={busy} onClick={() => void handleHashAndUpload()}>
+                    <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" disabled={busy || !canAttachDatasets} onClick={() => void handleHashAndUpload()}>
                       Hash Locally &amp; Upload
                     </button>
+                    {!canAttachDatasets && (
+                      <span style={{ fontSize: "0.74rem", color: "var(--v2-slate)" }}>
+                        Contributor/Admin role required on an active room.
+                      </span>
+                    )}
                     {hashPreview && <span style={{ fontSize: "0.74rem", color: "#15803d" }}>✓ {hashPreview}</span>}
                   </div>
                   {myDeployments.length > 0 && (
                     <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
                       <select
+                        aria-label="Link verified FTDP website"
                         className="ftd-input"
                         value={selectedDepId}
                         onChange={(e) => setSelectedDepId(e.target.value)}
@@ -1002,7 +1129,7 @@ export function CleanRoomsPage({
                           <option key={d.id} value={d.id}>{d.name}</option>
                         ))}
                       </select>
-                      <button type="button" disabled={busy || !selectedDepId || !activeRoom.active} className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => void handleLinkDeployment()}>
+                      <button type="button" disabled={busy || !selectedDepId || !canAttachDatasets} className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => void handleLinkDeployment()}>
                         Link
                       </button>
                     </div>
@@ -1018,13 +1145,20 @@ export function CleanRoomsPage({
                           key={algo}
                           type="button"
                           className="v2-btn v2-btn-primary v2-btn-sm"
-                          disabled={busy}
+                          disabled={busy || !canRunLiveJobs}
                           onClick={() => void handleRunRoomJob(algo)}
                         >
                           Run {algo.replace(/_/g, " ")}
                         </button>
                       ))}
                     </div>
+                    {!canRunLiveJobs && (
+                      <div style={{ fontSize: "0.74rem", color: "var(--v2-slate)", marginTop: 4 }}>
+                        {activeRoom.datasetCount < 2
+                          ? "Attach datasets from 2 distinct partners to enable live jobs."
+                          : "Admin or Analyst role required on an active room."}
+                      </div>
+                    )}
                   </div>
                   {activeRoom.myRole === "admin" && (
                     <div>
@@ -1053,19 +1187,19 @@ export function CleanRoomsPage({
                 </div>
               </div>
 
-              {jobResult && (
+              {scopedJobResult && (
                 <div className="v2-code-card" style={{ marginTop: 16, marginBottom: 0 }}>
                   <div className="v2-code-header">
                     <span>Latest Clean-Room Job Output (0 Raw Rows Exposed)</span>
                     <button
                       type="button"
                       className="v2-copy-btn"
-                      onClick={() => copyText("Clean-Room Result", JSON.stringify(jobResult, null, 2))}
+                      onClick={() => copyText("Clean-Room Result", JSON.stringify(scopedJobResult, null, 2))}
                     >
                       Copy JSON
                     </button>
                   </div>
-                  <pre className="v2-code-pre">{JSON.stringify(jobResult, null, 2)}</pre>
+                  <pre className="v2-code-pre">{JSON.stringify(scopedJobResult, null, 2)}</pre>
                 </div>
               )}
 

@@ -97,6 +97,7 @@ export function Navbar({
   const enterpriseRef = useRef<HTMLDivElement | null>(null);
   const learnTriggerRef = useRef<HTMLButtonElement | null>(null);
   const enterpriseTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const mobileTriggerRef = useRef<HTMLButtonElement | null>(null);
   const isSignedIn = Boolean(authenticated || solanaWallet || evmWallet);
 
   const closeAllMenus = () => {
@@ -105,17 +106,38 @@ export function Navbar({
     setMobileMenuOpen(false);
   };
 
+  const handleMenuArrowKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+    if (items.length === 0) return;
+    const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      items[(idx + 1 + items.length) % items.length]?.focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      items[(idx - 1 + items.length) % items.length]?.focus();
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      items[0]?.focus();
+    } else if (e.key === "End") {
+      e.preventDefault();
+      items[items.length - 1]?.focus();
+    }
+  };
+
   useEffect(() => {
     if (!learnMenuOpen && !enterpriseMenuOpen && !mobileMenuOpen) return;
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         const returnToEnterprise = enterpriseMenuOpen;
         const returnToLearn = learnMenuOpen;
+        const returnToMobile = mobileMenuOpen;
         setLearnMenuOpen(false);
         setEnterpriseMenuOpen(false);
         setMobileMenuOpen(false);
         if (returnToEnterprise) enterpriseTriggerRef.current?.focus();
         else if (returnToLearn) learnTriggerRef.current?.focus();
+        else if (returnToMobile) mobileTriggerRef.current?.focus();
       }
     }
     function handleMouseDown(e: MouseEvent) {
@@ -200,7 +222,7 @@ export function Navbar({
                 Enterprise ▾
               </button>
               {enterpriseMenuOpen && (
-                <div className="ftd-dropdown-menu" role="menu">
+                <div className="ftd-dropdown-menu" role="menu" onKeyDown={handleMenuArrowKey}>
                   <button
                     type="button"
                     role="menuitem"
@@ -246,7 +268,7 @@ export function Navbar({
                 Learn ▾
               </button>
               {learnMenuOpen && (
-                <div className="ftd-dropdown-menu" role="menu">
+                <div className="ftd-dropdown-menu" role="menu" onKeyDown={handleMenuArrowKey}>
                   {LEARN_DROPDOWN_ITEMS.map((item) => (
                     <button
                       key={item.topic}
@@ -329,6 +351,7 @@ export function Navbar({
             )}
 
             <button
+              ref={mobileTriggerRef}
               type="button"
               className="ftd-hamburger-btn"
               aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}

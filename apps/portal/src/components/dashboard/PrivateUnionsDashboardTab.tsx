@@ -36,6 +36,7 @@ interface PrivateUnionView {
   requireBuyerApproval: boolean;
   paused: boolean;
   ownerLabel: string;
+  ownerId?: string;
   policyHash: string;
   memberCount: number;
   buyerCount: number;
@@ -131,6 +132,15 @@ export function PrivateUnionsDashboardTab({
   const totalUsdc = unions.reduce((acc, u) => acc + u.stats.totalUsdc, 0);
 
   async function handleCreate(preset?: Partial<{ name: string; description: string; complianceProfile: string }>) {
+    const parsedPrice = Number(priceUsdc);
+    if (!preset && (!Number.isFinite(parsedPrice) || parsedPrice < 0.01 || parsedPrice > 10000)) {
+      notify("Price per query must be a valid number between 0.01 and 10,000 USDC.", true);
+      return;
+    }
+    const finalPrice =
+      preset && (!Number.isFinite(parsedPrice) || parsedPrice < 0.01 || parsedPrice > 10000)
+        ? 15
+        : Number(parsedPrice.toFixed(4));
     setBusy(true);
     try {
       const res = await api.agenticRequest<{ data: PrivateUnionView }>("/v1/private-unions", {
@@ -141,7 +151,7 @@ export function PrivateUnionsDashboardTab({
           category: category.trim() || "retail-media",
           complianceProfile: preset?.complianceProfile || complianceProfile,
           settlementRail,
-          pricePerQueryUsdc: Number.isFinite(Number(priceUsdc)) && Number(priceUsdc) >= 0.01 ? Number(priceUsdc) : 15,
+          pricePerQueryUsdc: finalPrice,
           publisherSplitBps: Math.round(splitPct * 100),
           requireMemberApproval,
           requireBuyerApproval,
@@ -261,6 +271,15 @@ export function PrivateUnionsDashboardTab({
         </div>
       </section>
 
+      {loadError && (
+        <div style={{ marginBottom: 12, padding: "10px 14px", borderRadius: 10, background: "#fef2f2", color: "#991b1b", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, fontSize: "0.84rem" }}>
+          <span>{loadError}</span>
+          <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" disabled={loading} onClick={() => void loadUnions()}>
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Modern 3D Vault Topology / Split Ring */}
       <PrivateUnionVault3D union={activeUnion} totalUnions={unions.length} />
 
@@ -346,7 +365,7 @@ export function PrivateUnionsDashboardTab({
                           className={`v2-pill ${activeUnion.paused ? "" : "live"}`}
                           style={
                             activeUnion.paused
-                              ? { background: "#fee2e2", color: "#991b1b", border: "1px solid #fecaca" }
+                              ? { background: "rgba(217, 119, 6, 0.14)", color: "#92400e", border: "1px solid rgba(217, 119, 6, 0.35)" }
                               : undefined
                           }
                         >
@@ -393,7 +412,7 @@ export function PrivateUnionsDashboardTab({
                       <div style={{ padding: 14, borderRadius: 12, background: "var(--v2-sand)", border: "1px solid var(--v2-border)", display: "grid", gap: 10 }}>
                         <div style={{ fontWeight: 700, color: "var(--v2-navy)" }}>Mint Single-Use Invite Code</div>
                         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                          <select className="ftd-input" value={inviteRole} onChange={(e) => setInviteRole(e.target.value as "member" | "buyer" | "both")}>
+                          <select aria-label="Invite role" className="ftd-input" value={inviteRole} onChange={(e) => setInviteRole(e.target.value as "member" | "buyer" | "both")}>
                             <option value="buyer">Buyer (Query Only)</option>
                             <option value="member">Member (Contributor)</option>
                             <option value="both">Both (Member + Buyer)</option>
@@ -413,7 +432,7 @@ export function PrivateUnionsDashboardTab({
                         )}
                         {myDeployments.length > 0 && (
                           <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
-                            <select className="ftd-input" value={linkDepId} onChange={(e) => setLinkDepId(e.target.value)} style={{ flex: 1 }}>
+                            <select aria-label="Link verified website" className="ftd-input" value={linkDepId} onChange={(e) => setLinkDepId(e.target.value)} style={{ flex: 1 }}>
                               <option value="">Link verified website...</option>
                               {myDeployments.map((d) => (
                                 <option key={d.id} value={d.id}>{d.name}</option>
@@ -421,6 +440,7 @@ export function PrivateUnionsDashboardTab({
                             </select>
                             <button
                               type="button"
+                              disabled={busy || !linkDepId}
                               className="v2-btn v2-btn-outline v2-btn-sm"
                               onClick={() => {
                                 if (!linkDepId) return;
@@ -438,11 +458,6 @@ export function PrivateUnionsDashboardTab({
                         <div style={{ fontWeight: 700, color: "var(--v2-navy)" }}>
                           Allowlist Chips ({activeUnion.memberCount} Members · {activeUnion.buyerCount} Buyers)
                         </div>
-                        {loadError && (
-                          <div style={{ fontSize: "0.78rem", color: "#991b1b", background: "#fef2f2", padding: "6px 10px", borderRadius: 8 }}>
-                            {loadError}
-                          </div>
-                        )}
                         {(activeUnion.deploymentIds || []).length > 0 && (
                           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
                             {(activeUnion.deploymentIds || []).map((depId) => {
@@ -468,6 +483,7 @@ export function PrivateUnionsDashboardTab({
                           <input aria-label="Member email or wallet" className="ftd-input" placeholder="Add member email or wallet" value={newMember} onChange={(e) => setNewMember(e.target.value)} style={{ flex: 1 }} />
                           <button
                             type="button"
+                            disabled={busy || !newMember.trim()}
                             className="v2-btn v2-btn-outline v2-btn-sm"
                             onClick={() => {
                               if (!newMember.trim()) return;
@@ -484,8 +500,16 @@ export function PrivateUnionsDashboardTab({
                               {m.slice(0, 18)}
                               <button
                                 type="button"
+                                disabled={busy}
                                 aria-label={`Remove member ${m}`}
-                                onClick={() => void handleAllowlist({ removeMember: m }, "Member removed.")}
+                                onClick={() => {
+                                  const ownerKey = (activeUnion.ownerId || activeUnion.ownerLabel || "").toLowerCase();
+                                  if (m.toLowerCase() === ownerKey) {
+                                    notify("Cannot remove the union owner from the allowlist.", true);
+                                    return;
+                                  }
+                                  void handleAllowlist({ removeMember: m }, "Member removed.");
+                                }}
                                 style={{ background: "none", border: "none", cursor: "pointer", padding: 0, fontWeight: 800, color: "inherit" }}
                               >
                                 ×
@@ -497,6 +521,7 @@ export function PrivateUnionsDashboardTab({
                           <input aria-label="Buyer email or wallet" className="ftd-input" placeholder="Add buyer email or wallet" value={newBuyer} onChange={(e) => setNewBuyer(e.target.value)} style={{ flex: 1 }} />
                           <button
                             type="button"
+                            disabled={busy || !newBuyer.trim()}
                             className="v2-btn v2-btn-outline v2-btn-sm"
                             onClick={() => {
                               if (!newBuyer.trim()) return;
@@ -513,9 +538,17 @@ export function PrivateUnionsDashboardTab({
                               {b.slice(0, 18)}
                               <button
                                 type="button"
+                                disabled={busy}
                                 aria-label={`Remove buyer ${b}`}
-                                onClick={() => void handleAllowlist({ removeBuyer: b }, "Buyer removed.")}
-                                style={{ background: "none", border: "none", cursor: "pointer", padding: 0, fontWeight: 800, color: "inherit" }}
+                                onClick={() => {
+                                  const ownerKey = (activeUnion.ownerId || activeUnion.ownerLabel || "").toLowerCase();
+                                  if (b.toLowerCase() === ownerKey) {
+                                    notify("Cannot remove the union owner from the allowlist.", true);
+                                    return;
+                                  }
+                                  void handleAllowlist({ removeBuyer: b }, "Buyer removed.");
+                                }}
+                                style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: 0, fontWeight: 800 }}
                               >
                                 ×
                               </button>
@@ -573,16 +606,16 @@ export function PrivateUnionsDashboardTab({
           <h3 style={{ margin: "0 0 12px", color: "var(--v2-navy)" }}>Create a New Private Data Union</h3>
           <div className="v2-grid-2" style={{ gap: 12, marginBottom: 12 }}>
             <div>
-              <label style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 4 }}>Union Name</label>
-              <input className="ftd-input" value={name} onChange={(e) => setName(e.target.value)} required style={{ width: "100%" }} />
+              <label htmlFor="pdu-dash-name" style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 4 }}>Union Name</label>
+              <input id="pdu-dash-name" minLength={3} maxLength={100} className="ftd-input" value={name} onChange={(e) => setName(e.target.value)} required style={{ width: "100%" }} />
             </div>
             <div>
-              <label style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 4 }}>Category</label>
-              <input className="ftd-input" value={category} onChange={(e) => setCategory(e.target.value)} style={{ width: "100%" }} />
+              <label htmlFor="pdu-dash-cat" style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 4 }}>Category</label>
+              <input id="pdu-dash-cat" maxLength={48} className="ftd-input" value={category} onChange={(e) => setCategory(e.target.value)} style={{ width: "100%" }} />
             </div>
           </div>
-          <label style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 4 }}>Description</label>
-          <textarea className="ftd-input" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} style={{ width: "100%", marginBottom: 14 }} />
+          <label htmlFor="pdu-dash-desc" style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 4 }}>Description</label>
+          <textarea id="pdu-dash-desc" maxLength={360} className="ftd-input" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} style={{ width: "100%", marginBottom: 14 }} />
 
           <label style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: 6 }}>US Compliance Profile</label>
           <div className="v2-grid-4" style={{ gap: 8, marginBottom: 14 }}>

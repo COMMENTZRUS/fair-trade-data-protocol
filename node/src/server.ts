@@ -43,6 +43,7 @@ import {
 } from "./auth";
 import { meterUnionContributions } from "./metering";
 import { resolveCanonicalUnionId } from "./agentic/agenticStore";
+import { pruneAllExpiredCleanRoomDatasets } from "./agentic/enterpriseRooms";
 import { PublisherSybilLimiter } from "./agentic/piiGuard";
 import { tryHandleAgenticRoute } from "./agentic/router";
 import { SafeFetchOptions } from "./agentic/ssrfGuard";
@@ -2526,6 +2527,18 @@ export function createFtdpServer(options: FtdpServerOptions) {
       res.end(JSON.stringify({ error: msg }));
     }
   });
+
+  // Run clean-room dataset retention pruning on startup and every 15 minutes
+  pruneAllExpiredCleanRoomDatasets(store, currentNowSec());
+  const cleanRoomRetentionTimer = setInterval(() => {
+    try {
+      pruneAllExpiredCleanRoomDatasets(store, currentNowSec());
+    } catch {
+      // Non-fatal periodic cleanup
+    }
+  }, 15 * 60 * 1000);
+  cleanRoomRetentionTimer.unref?.();
+  server.on("close", () => clearInterval(cleanRoomRetentionTimer));
 
   return { server, fetchImpl, handleRequest, buildDeploymentTree, reaper, piiCrypto };
 }

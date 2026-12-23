@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { ConsentMerkleTree, DataUnionRecord, DeploymentConfig, FtdpRecord, MarketOfferSummary } from "@ftdp/sdk";
@@ -99,12 +100,13 @@ export class FtdpStore {
   persist() {
     if (!this.dataDir) return;
     fs.mkdirSync(this.dataDir, { recursive: true });
-    // Atomic write via temp file + rename (compact JSON to minimize event-loop stalls & disk footprint)
-    const tmpState = `${this.statePath}.tmp`;
+    // Atomic write via unique temp file + rename (compact JSON to minimize event-loop stalls & disk footprint)
+    const tmpSuffix = `${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+    const tmpState = `${this.statePath}.${tmpSuffix}`;
     fs.writeFileSync(tmpState, JSON.stringify(this.state), "utf8");
     fs.renameSync(tmpState, this.statePath);
 
-    const tmpPii = `${this.piiPath}.tmp`;
+    const tmpPii = `${this.piiPath}.${tmpSuffix}`;
     fs.writeFileSync(tmpPii, JSON.stringify(this.piiVault), "utf8");
     fs.renameSync(tmpPii, this.piiPath);
   }

@@ -104,7 +104,12 @@ test("Phase 1: ANS-104 Solana DataItem (sigType=2), SHA-384 deepHash, Avro tags,
   let expectedTurboTxId = "";
   const uploaded = await uploadPublicArtifactToArweave({
     schema: "ftdp-union-epoch-receipt.v1",
-    payload: { schema: "ftdp-union-epoch-receipt.v1", piiFields: 0, unionCount: 10 },
+    payload: {
+      schema: "ftdp-union-epoch-receipt.v1",
+      piiFields: 0,
+      unionCount: 10,
+      networkDigest: "0x" + "aa".repeat(32),
+    },
     networkDigest: "0x" + "aa".repeat(32),
     signer: { mode: "local-keypair", ownerPubkeyBytes: kp.pubkeyBytes, privateKey: kp.privateKey },
     nowSec: 1797900000,
@@ -127,7 +132,12 @@ test("Phase 1: ANS-104 Solana DataItem (sigType=2), SHA-384 deepHash, Avro tags,
   // 5b. H-5: Mismatched json.id or non-JSON 200 OK MUST be rejected (returns null)
   const spoofRejected = await uploadPublicArtifactToArweave({
     schema: "ftdp-union-epoch-receipt.v1",
-    payload: { schema: "ftdp-union-epoch-receipt.v1", piiFields: 0, unionCount: 10 },
+    payload: {
+      schema: "ftdp-union-epoch-receipt.v1",
+      piiFields: 0,
+      unionCount: 10,
+      networkDigest: "0x" + "aa".repeat(32),
+    },
     networkDigest: "0x" + "aa".repeat(32),
     signer: { mode: "local-keypair", ownerPubkeyBytes: kp.pubkeyBytes, privateKey: kp.privateKey },
     nowSec: 1797900000,
@@ -141,7 +151,12 @@ test("Phase 1: ANS-104 Solana DataItem (sigType=2), SHA-384 deepHash, Avro tags,
 
   const nonJsonRejected = await uploadPublicArtifactToArweave({
     schema: "ftdp-union-epoch-receipt.v1",
-    payload: { schema: "ftdp-union-epoch-receipt.v1", piiFields: 0, unionCount: 10 },
+    payload: {
+      schema: "ftdp-union-epoch-receipt.v1",
+      piiFields: 0,
+      unionCount: 10,
+      networkDigest: "0x" + "aa".repeat(32),
+    },
     networkDigest: "0x" + "aa".repeat(32),
     signer: { mode: "local-keypair", ownerPubkeyBytes: kp.pubkeyBytes, privateKey: kp.privateKey },
     nowSec: 1797900000,
@@ -167,7 +182,7 @@ test("Phase 1 + 2A: Dual-anchor via Privy signMessage + ArDrive Turbo, GET /v1/z
   const anchorKp = makeEd25519SolanaKeypair();
   resetSolanaAnchorGuardsForTests();
   let fakeArTxId = "";
-  const fakeSolTxSig = "5xDualAnchorSolanaMemoSig11111111111111111111111111111111111111";
+  const fakeSolTxSig = base58Encode(Buffer.alloc(64, 0x2a));
 
   let turboPosted = false;
   let privySignedMessage = false;

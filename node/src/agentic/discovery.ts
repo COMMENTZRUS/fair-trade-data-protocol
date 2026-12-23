@@ -205,7 +205,7 @@ ${unionLines}
 ${MCP_TOOL_NAMES.map((t) => `- ${t}`).join("\n")}
 
 ## Private Data Unions (Permissioned / Invite-Only)
-- Create / List: POST/GET ${cleanApi}/v1/private-unions
+- Create / List / Delete: POST/GET ${cleanApi}/v1/private-unions | DELETE ${cleanApi}/v1/private-unions/:id
 - Invite & Join: POST ${cleanApi}/v1/private-unions/:id/invites -> POST ${cleanApi}/v1/private-unions/:id/join
 - Allowlist / Pause: POST ${cleanApi}/v1/private-unions/:id/allowlist
 - Authorized Query: POST ${cleanApi}/v1/private-unions/:id/query (returns zero-PII aggregates + FTDP_CONSENT_V1 receipt)
@@ -213,8 +213,10 @@ ${MCP_TOOL_NAMES.map((t) => `- ${t}`).join("\n")}
 ## Enterprise Data Clean Rooms (PSI + k-Anonymity + Laplace DP)
 - Public Blueprints: GET ${cleanApi}/v1/clean-rooms/templates
 - Live Synthetic Simulator: POST ${cleanApi}/v1/clean-rooms/simulate
-- Create / List Rooms: POST/GET ${cleanApi}/v1/clean-rooms
-- Attach Client-Hashed Dataset: POST ${cleanApi}/v1/clean-rooms/:id/datasets (SHA-256 hashed identifiers only; raw PII rejected)
+- Create / List / Delete Rooms: POST/GET ${cleanApi}/v1/clean-rooms | DELETE ${cleanApi}/v1/clean-rooms/:id
+- Pause / Resume: POST ${cleanApi}/v1/clean-rooms/:id/status
+- Invite / Join / Remove Partner: POST ${cleanApi}/v1/clean-rooms/:id/invites -> POST ${cleanApi}/v1/clean-rooms/:id/join | DELETE ${cleanApi}/v1/clean-rooms/:id/participants/:participantId
+- Attach / Delete Client-Hashed Dataset: POST ${cleanApi}/v1/clean-rooms/:id/datasets | DELETE ${cleanApi}/v1/clean-rooms/:id/datasets/:datasetId (SHA-256 hashed identifiers only; raw PII rejected)
 - Execute Approved Compute Job: POST ${cleanApi}/v1/clean-rooms/:id/jobs (zero raw rows exported; enforces k-anonymity & ε-DP budget)
 - Audit Log: GET ${cleanApi}/v1/clean-rooms/:id/audit
 `;
@@ -428,19 +430,24 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       "/v1/agents/keys": {
         post: {
           summary: "Mint a revocable scoped agent API key (ftdp_agt_..., tenant-scoped for non-operators)",
-          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }],
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
           responses: { "201": { description: "Key created (shown once)" }, "401": { description: "Unauthorized" } },
         },
         get: {
           summary: "List scoped agent API keys (metadata only, hashes never exposed; tenant-scoped)",
-          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }],
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
           responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" } },
         },
       },
       "/v1/agents/stewards/{unionId}": {
-        get: { summary: "Get Data Union Steward Agent config & last epoch report", responses: { "200": { description: "OK" } } },
+        get: {
+          summary: "Get Data Union Steward Agent config & last epoch report",
+          parameters: [{ name: "unionId", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "OK" } },
+        },
         put: {
           summary: "Configure Steward Agent (quant rules or BYO LLM with AES-256-GCM key & SSRF guard; operator or write:pricing)",
+          parameters: [{ name: "unionId", in: "path", required: true, schema: { type: "string" } }],
           security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
           responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
         },
@@ -448,6 +455,7 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       "/v1/agents/stewards/{unionId}/run": {
         post: {
           summary: "Execute Steward Agent pricing, Sybil flagging & epoch payout report (operator or write:pricing)",
+          parameters: [{ name: "unionId", in: "path", required: true, schema: { type: "string" } }],
           security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
           responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
         },
@@ -455,12 +463,12 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       "/v1/agents/ceilings": {
         get: {
           summary: "Inspect per-tenant daily spend/query ceilings (tenant-scoped)",
-          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }],
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
           responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" } },
         },
         put: {
           summary: "Update per-tenant daily spend/query ceilings (tenant-scoped)",
-          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }],
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
           responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
         },
       },
@@ -490,6 +498,7 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       "/v1/a2a/rfds/{id}/quotes": {
         post: {
           summary: "Data Union Steward Agent submits a quote for an RFD (write:pricing or operator auth)",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
           security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
           responses: { "201": { description: "Quote submitted" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
         },
@@ -497,6 +506,7 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       "/v1/a2a/rfds/{id}/clear": {
         post: {
           summary: "Atomically clear an RFD quote into an FTDP Market/AccessPermissions license + split pool (RFD buyer or operator)",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
           security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
           responses: { "200": { description: "RFD cleared" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
         },
@@ -528,13 +538,21 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       "/v1/private-unions/{id}": {
         get: {
           summary: "Get details of a Private Data Union (admin, member, or buyer)",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
           security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
           responses: { "200": { description: "OK" }, "403": { description: "Forbidden" }, "404": { description: "Not found" } },
+        },
+        delete: {
+          summary: "Delete a Private Data Union (owner or operator; manage:union)",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "Deleted" }, "403": { description: "Forbidden" }, "404": { description: "Not found" } },
         },
       },
       "/v1/private-unions/{id}/invites": {
         post: {
           summary: "Generate a single-use invite code (plaintext returned once, SHA-256 hash stored; manage:union)",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
           security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
           responses: { "201": { description: "Invite created" }, "400": { description: "Invalid role/TTL" }, "403": { description: "Forbidden" } },
         },
@@ -542,13 +560,15 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       "/v1/private-unions/{id}/join": {
         post: {
           summary: "Redeem a single-use invite code to join as member and/or buyer",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
           security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
-          responses: { "200": { description: "Joined" }, "403": { description: "Forbidden" }, "409": { description: "Already used" } },
+          responses: { "200": { description: "Joined" }, "403": { description: "Forbidden" }, "409": { description: "Already used or role held" } },
         },
       },
       "/v1/private-unions/{id}/allowlist": {
         post: {
           summary: "Add/remove approved members, buyers, deployments, or toggle pause switch (union admin / manage:union)",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
           security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
           responses: { "200": { description: "Updated" }, "403": { description: "Forbidden" } },
         },
@@ -556,6 +576,7 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       "/v1/private-unions/{id}/query": {
         post: {
           summary: "Query k-anonymous zero-PII aggregates from a Private Data Union (issues unbilled FTDP_CONSENT_V1 private_union_query receipt)",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
           security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
           responses: { "200": { description: "OK + FTDP_CONSENT_V1 receipt" }, "403": { description: "Forbidden / Paused" } },
         },
@@ -587,13 +608,21 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       "/v1/clean-rooms/{id}": {
         get: {
           summary: "Get details of an enterprise Data Clean Room (members only; hashedRows stripped)",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
           security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
           responses: { "200": { description: "OK" }, "403": { description: "Forbidden" }, "404": { description: "Not found" } },
+        },
+        delete: {
+          summary: "Delete an enterprise Data Clean Room (owner or operator; manage:union)",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "Deleted" }, "403": { description: "Forbidden" }, "404": { description: "Not found" } },
         },
       },
       "/v1/clean-rooms/{id}/status": {
         post: {
           summary: "Pause or resume an enterprise Data Clean Room (room admin / manage:union)",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
           security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
           responses: { "200": { description: "Updated" }, "403": { description: "Forbidden" } },
         },
@@ -601,6 +630,7 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       "/v1/clean-rooms/{id}/invites": {
         post: {
           summary: "Generate a single-use partner invite code with optional restrictedTo identity lock (manage:union)",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
           security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
           responses: { "201": { description: "Invite created" }, "400": { description: "Invalid role/TTL" }, "403": { description: "Forbidden" } },
         },
@@ -608,13 +638,15 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       "/v1/clean-rooms/{id}/join": {
         post: {
           summary: "Redeem a single-use Clean Room invite code (upgrades broader role without burning on downgrade)",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
           security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
           responses: { "200": { description: "Joined" }, "403": { description: "Forbidden" }, "409": { description: "Already used / no upgrade" } },
         },
       },
       "/v1/clean-rooms/{id}/datasets": {
         post: {
-          summary: "Attach an owned FTDP deployment or client-hashed SHA-256 cohort (up to 3,000 rows; raw PII rejected fail-closed; write:signals)",
+          summary: "Attach an owned FTDP deployment or client-hashed SHA-256 cohort (up to 2,000 rows; raw PII rejected fail-closed; write:signals)",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
           security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
           responses: { "201": { description: "Attached" }, "400": { description: "Raw PII or invalid row rejected" } },
         },
@@ -622,6 +654,10 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       "/v1/clean-rooms/{id}/datasets/{datasetId}": {
         delete: {
           summary: "Delete a dataset from an enterprise Data Clean Room (dataset owner or room admin)",
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "string" } },
+            { name: "datasetId", in: "path", required: true, schema: { type: "string" } },
+          ],
           security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
           responses: { "200": { description: "Deleted" }, "403": { description: "Forbidden" }, "404": { description: "Not found" } },
         },
@@ -629,6 +665,10 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       "/v1/clean-rooms/{id}/participants/{participantId}": {
         delete: {
           summary: "Remove a non-owner participant from an enterprise Data Clean Room (room admin / manage:union)",
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "string" } },
+            { name: "participantId", in: "path", required: true, schema: { type: "string" } },
+          ],
           security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
           responses: { "200": { description: "Removed" }, "403": { description: "Forbidden" }, "404": { description: "Not found" } },
         },
@@ -636,6 +676,7 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       "/v1/clean-rooms/{id}/jobs": {
         post: {
           summary: "Execute approved PSI/attribution clean-room job (admin/analyst only; 2 distinct partners required; signed attestation)",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
           security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
           responses: { "200": { description: "OK + signed attestation" }, "403": { description: "Forbidden / unapproved role or algorithm" }, "429": { description: "privacy_budget_exhausted" } },
         },
@@ -643,6 +684,7 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       "/v1/clean-rooms/{id}/audit": {
         get: {
           summary: "Fetch clean-room execution audit log (members only; actorIds pseudonymized for non-owners/non-auditors)",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
           security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
           responses: { "200": { description: "OK" }, "403": { description: "Forbidden" } },
         },

@@ -22,7 +22,7 @@ for (const file of fs.readdirSync(esmDir)) {
   fs.writeFileSync(full, rewriteRelativeSpecifiers(fs.readFileSync(full, "utf8")), "utf8");
 }
 
-// Mirror `.d.ts` declarations as `.d.mts` into dist/esm for moduleResolution: "node16"/"nodenext"
+// Mirror `.d.ts` declarations into dist/esm for moduleResolution: "node16"/"nodenext"
 for (const file of fs.readdirSync(distDir)) {
   if (!file.endsWith(".d.ts")) continue;
   const dts = fs.readFileSync(path.join(distDir, file), "utf8");

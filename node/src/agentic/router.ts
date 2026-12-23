@@ -79,7 +79,9 @@ import {
   createCleanRoomInvite,
   createPrivateUnion,
   createPrivateUnionInvite,
+  deleteCleanRoom,
   deleteCleanRoomDataset,
+  deletePrivateUnion,
   extractCallerIdentities,
   getCleanRoomForCaller,
   getPrivateUnionForCaller,
@@ -231,15 +233,13 @@ export async function tryHandleAgenticRoute(
     });
   }
 
-  // Strict Node Operator privilege: NEVER satisfied by arbitrary signed-in Privy/wallet sessions!
+  // Strict Node Operator privilege: NEVER satisfied by arbitrary signed-in Privy/wallet sessions OR scoped agent keys!
   // Fail closed when NODE_ENV=production unless FTDP_ALLOW_UNAUTHENTICATED_DEV=true.
-  const isNodeOperator = Boolean(
-    hasValidApiKey ||
-      isAllowlistedOperatorSession ||
-      (agentKey && hasAgentScope(agentKey, "manage:union"))
-  );
+  const isNodeOperator = Boolean(hasValidApiKey || isAllowlistedOperatorSession);
   const isProductionEnv =
-    process.env.NODE_ENV === "production" || Boolean(process.env.RAILWAY_ENVIRONMENT);
+    process.env.NODE_ENV === "production" ||
+    Boolean(process.env.RAILWAY_ENVIRONMENT) ||
+    process.env.FTDP_REQUIRE_AUTH === "true";
   const allowUnauthDev =
     !isProductionEnv &&
     (!apiKeyConfigured || process.env.FTDP_ALLOW_UNAUTHENTICATED_DEV === "true");
@@ -417,7 +417,7 @@ export async function tryHandleAgenticRoute(
     if (!operatorCanRevoke && !session) return jsonReply(401, { error: "Unauthorized" });
     const keyId = safeDecode(revokeKeyMatch[1]);
     const ag = ensureAgenticState(store);
-    const rec = ag.agentKeys[keyId];
+    const rec = Object.hasOwn(ag.agentKeys, keyId) ? ag.agentKeys[keyId] : undefined;
     if (!rec) return jsonReply(404, { error: "Agent key not found" });
     if (!operatorCanRevoke && rec.ownerAddress.toLowerCase() !== session!.subject.toLowerCase()) {
       return jsonReply(403, { error: "Forbidden: you can only revoke your own agent keys" });
@@ -1017,17 +1017,27 @@ export async function tryHandleAgenticRoute(
   if (receiptMatch && method === "GET") {
     const receiptId = safeDecode(receiptMatch[1]);
     const ag = ensureAgenticState(store);
-    const rec = Object.hasOwn(ag.receipts, receiptId) ? ag.receipts[receiptId] : undefined;
+    const rec = Object.hasOwn(ag.receipts, receiptId)
+      ? ag.receipts[receiptId]
+      : ag.privateUnionReceipts && Object.hasOwn(ag.privateUnionReceipts, receiptId)
+      ? ag.privateUnionReceipts[receiptId]
+      : undefined;
     if (!rec) return jsonReply(404, { verified: false, error: "Receipt not found", receiptId });
     const check = verifyConsentReceipt(rec, signingSecret);
-    if (rec.licenseType === "private_union_query" && !hasValidApiKey && !session && !agentKey) {
-      const { buyerActorId: _buyer, amountUsdc: _amt, ...publicReceipt } = rec;
-      return jsonReply(200, {
-        verified: check.valid,
-        ...(check.reason ? { reason: check.reason } : {}),
-        redacted: true,
-        receipt: publicReceipt,
-      });
+    if (rec.licenseType === "private_union_query") {
+      const callerIds = extractCallerIdentities(session, hasValidApiKey, agentKey, apiKeyConfigured);
+      const union = ag.privateUnions && Object.hasOwn(ag.privateUnions, rec.unionId) ? ag.privateUnions[rec.unionId] : undefined;
+      const isUnionOwner = Boolean(union && callerIds.ids.has(union.ownerId.trim().toLowerCase()));
+      const isReceiptBuyer = Boolean(rec.buyerActorId && callerIds.ids.has(rec.buyerActorId.trim().toLowerCase()));
+      if (!isNodeOperator && !isUnionOwner && !isReceiptBuyer) {
+        const { buyerActorId: _buyer, amountUsdc: _amt, ...publicReceipt } = rec;
+        return jsonReply(200, {
+          verified: check.valid,
+          ...(check.reason ? { reason: check.reason } : {}),
+          redacted: true,
+          receipt: publicReceipt,
+        });
+      }
     }
     return jsonReply(200, {
       verified: check.valid,
@@ -1425,6 +1435,15 @@ export async function tryHandleAgenticRoute(
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, { data: res.view });
   }
+  if (pduDetailMatch && method === "DELETE") {
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Authentication required" });
+    const denied = checkEnterpriseScope("manage:union");
+    if (denied) return denied;
+    const res = deletePrivateUnion(store, safeDecode(pduDetailMatch[1]), caller);
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { deleted: true, id: res.id });
+  }
 
   const pduInviteMatch = pathname.match(/^\/v1\/private-unions\/([^/]+)\/invites$/);
   if (pduInviteMatch && method === "POST") {
@@ -1536,6 +1555,17 @@ export async function tryHandleAgenticRoute(
     const res = getCleanRoomForCaller(store, roomId, caller, nowSec);
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, { data: res.view });
+  }
+  if (dcrDetailMatch && method === "DELETE") {
+    const roomId = safeDecode(dcrDetailMatch[1]);
+    if (roomId === "templates" || roomId === "simulate") return jsonReply(404, { error: "Clean Room not found" });
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Authentication required" });
+    const denied = checkEnterpriseScope("manage:union");
+    if (denied) return denied;
+    const res = deleteCleanRoom(store, roomId, caller);
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { deleted: true, id: res.id });
   }
 
   const dcrStatusMatch = pathname.match(/^\/v1\/clean-rooms\/([^/]+)\/status$/);

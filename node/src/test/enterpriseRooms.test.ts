@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import test from "node:test";
+import { ethers } from "ethers";
 import { createFtdpServer } from "../server";
 import { FtdpStore } from "../store";
+import { signJwt } from "../auth";
+import { ensureAgenticState } from "../agentic/agenticStore";
 import { executeCleanRoomAlgorithm } from "../agentic/enterpriseRooms";
 
 function sha256Hex(v: string): string {
@@ -550,5 +553,329 @@ test("Clean Room zero revenueUsdc is never fabricated as $120 & replica mode all
   } finally {
     if (prevMode === undefined) delete process.env.FTDP_FEDERATED_MODE;
     else process.env.FTDP_FEDERATED_MODE = prevMode;
+  }
+});
+
+test("Sprint 4 regressions: H-NEW-1..4, unbilled receipt isolation, duplicate-role invite & DELETE lifecycle", async () => {
+  const { store, apiKey, fetchImpl } = makeAuthServer();
+  const ag = ensureAgenticState(store);
+
+  // H-NEW-1: Tenant-scoped manage:union key MUST NOT satisfy global isNodeOperator routes
+  const orgAdminKey = await createAgentKey(fetchImpl, apiKey, "Org Admin", "org_s4_alpha", [
+    "read:catalog",
+    "query:union",
+    "write:signals",
+    "manage:union",
+  ]);
+  const otherOrgKey = await createAgentKey(fetchImpl, apiKey, "Unrelated Org", "org_s4_other", [
+    "read:catalog",
+    "query:union",
+  ]);
+  const killAttempt = await fetchImpl("http://ftdp.local/v1/agents/kill-switch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": orgAdminKey },
+    body: JSON.stringify({ active: true }),
+  });
+  assert.equal(killAttempt.status, 403);
+
+  // H-NEW-2: EVM creator+salt ID derivation & EIP-compliant onChainInviteHash
+  const evmWallet = ethers.Wallet.createRandom();
+  const recipientAddr = ethers.Wallet.createRandom().address;
+  const evmJwt = signJwt(
+    { wallet: evmWallet.address.toLowerCase(), exp: Math.floor(Date.now() / 1000) + 3600 },
+    "test-jwt-secret-enterprise-rooms"
+  );
+
+  const salt = "0x" + "12".repeat(32);
+  const pduRes = await fetchImpl("http://ftdp.local/v1/private-unions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", authorization: `Bearer ${evmJwt}` },
+    body: JSON.stringify({ name: "EVM Bound Union", salt }),
+  });
+  assert.equal(pduRes.status, 201);
+  const pduData = (await pduRes.json()) as {
+    data: { id: string; ownerId?: string; onChainPlan: { unionIdBytes32: string; unionIdDerivedFromCreator?: boolean; salt?: string } };
+  };
+  const expectedUnionId = ethers.solidityPackedKeccak256(["address", "bytes32"], [evmWallet.address, salt]);
+  assert.equal(pduData.data.onChainPlan.unionIdBytes32, expectedUnionId);
+  assert.equal(pduData.data.onChainPlan.unionIdDerivedFromCreator, true);
+  assert.equal(pduData.data.onChainPlan.salt, salt);
+  assert.ok(pduData.data.ownerId, "Owner view must include ownerId for client owner-removal guard");
+
+  // Invite WITH EVM restrictedTo emits AbiCoder(bytes32,address,string) hash; WITHOUT emits null
+  const evmInvRes = await fetchImpl(`http://ftdp.local/v1/private-unions/${pduData.data.id}/invites`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", authorization: `Bearer ${evmJwt}` },
+    body: JSON.stringify({ role: "buyer", restrictedTo: recipientAddr }),
+  });
+  assert.equal(evmInvRes.status, 201);
+  const evmInv = (await evmInvRes.json()) as { inviteCode: string; onChainInviteHash: string | null };
+  assert.equal(
+    evmInv.onChainInviteHash,
+    ethers.keccak256(
+      ethers.AbiCoder.defaultAbiCoder().encode(
+        ["bytes32", "address", "string"],
+        [expectedUnionId, ethers.getAddress(recipientAddr), evmInv.inviteCode]
+      )
+    )
+  );
+  const nullInvRes = await fetchImpl(`http://ftdp.local/v1/private-unions/${pduData.data.id}/invites`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", authorization: `Bearer ${evmJwt}` },
+    body: JSON.stringify({ role: "buyer" }),
+  });
+  const nullInv = (await nullInvRes.json()) as { inviteCode: string; onChainInviteHash: string | null };
+  assert.equal(nullInv.onChainInviteHash, null);
+
+  // Non-burning duplicate-role join check: owner already holds member+buyer -> 409 and code still usable by another caller
+  const dupJoin = await fetchImpl(`http://ftdp.local/v1/private-unions/${pduData.data.id}/join`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", authorization: `Bearer ${evmJwt}` },
+    body: JSON.stringify({ inviteCode: nullInv.inviteCode }),
+  });
+  assert.equal(dupJoin.status, 409);
+  const realJoin = await fetchImpl(`http://ftdp.local/v1/private-unions/${pduData.data.id}/join`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": otherOrgKey },
+    body: JSON.stringify({ inviteCode: nullInv.inviteCode }),
+  });
+  assert.equal(realJoin.status, 200);
+
+  // H-NEW-3 + M-API-3 + M-API-4: string flags "0" & revoked userFlags & distinct-user k>=5 + privateUnionReceipts isolation
+  const depId = "dep_s4_test";
+  store.state.deployments[depId] = {
+    id: depId,
+    organizationId: "org_s4_alpha",
+    name: "Sprint 4 Test Site",
+    adminAddress: evmWallet.address,
+    ownerVerifiedWallet: evmWallet.address.toLowerCase(),
+    flags: [],
+    createdAt: 1700000000,
+  };
+  store.state.userFlags[depId] = {};
+  store.state.anonRecords[depId] = [];
+  const pushRec = (uidSeed: string, topic: string, flags: string, overrideUserFlag?: string) => {
+    const uidHash = "0x" + sha256Hex(uidSeed);
+    store.state.anonRecords[depId].push({
+      meta: {
+        recordId: `rec_${uidSeed}_${topic}`,
+        deploymentId: depId,
+        uidHash,
+        timestamp: 1700000100,
+        schemaVersion: "1.0.0",
+      },
+      flags,
+      anon: { topic },
+    });
+    store.state.userFlags[depId][uidHash.toLowerCase()] = overrideUserFlag ?? flags;
+  };
+  // 5 distinct valid users on "valid-topic", 1 user with 6 events on "single-user-topic", 1 revoked flags:"0", 1 revoked userFlags:"0"
+  for (let i = 0; i < 5; i++) pushRec(`valid-${i}`, "valid-topic", "1");
+  for (let i = 0; i < 6; i++) pushRec("same-user", "single-user-topic", "1");
+  pushRec("rev-inline", "valid-topic", "0");
+  pushRec("rev-override", "valid-topic", "1", "0");
+  store.state.anonRecords[depId].push({
+    meta: { recordId: "rec_force", deploymentId: depId, uidHash: "0x" + sha256Hex("forced-rev"), timestamp: 1700000100, schemaVersion: "1.0.0" },
+    flags: "1",
+    anon: { topic: "valid-topic" },
+  });
+  ag.forcedRevocations = [
+    {
+      id: "fr_1",
+      unionId: "*",
+      userPubkeyHash: "0x" + sha256Hex("pk"),
+      consentHash: "0x" + sha256Hex("forced-rev"),
+      timestampIso: "2026-12-23T00:00:00.000Z",
+      nonce: "0123456789abcdef",
+      source: "api",
+      ingestedAt: 1700000100,
+    },
+  ];
+  await fetchImpl(`http://ftdp.local/v1/private-unions/${pduData.data.id}/allowlist`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", authorization: `Bearer ${evmJwt}` },
+    body: JSON.stringify({ addDeploymentId: depId }),
+  });
+
+  const qRes = await fetchImpl(`http://ftdp.local/v1/private-unions/${pduData.data.id}/query`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${evmJwt}` },
+  });
+  assert.equal(qRes.status, 200);
+  const qJson = (await qRes.json()) as {
+    data: { totalEvents: number; topTopics: Array<{ topic: string; events: number }> };
+    receipt: { receiptId: string };
+  };
+  assert.equal(qJson.data.topTopics.some((t) => t.topic === "single-user-topic"), false, "single-user topic must be suppressed");
+  // Receipt stored strictly in privateUnionReceipts, NOT ag.receipts
+  assert.equal(Object.hasOwn(ag.receipts, qJson.receipt.receiptId), false);
+  assert.equal(Object.hasOwn(ag.privateUnionReceipts || {}, qJson.receipt.receiptId), true);
+
+  // M-API-2: unrelated authenticated org gets redacted receipt; union owner sees full receipt
+  const strangerKey = await createAgentKey(fetchImpl, apiKey, "Stranger", "org_s4_stranger", ["read:catalog"]);
+  const rcptStranger = (await (await fetchImpl(`http://ftdp.local/v1/receipts/${qJson.receipt.receiptId}`, {
+    headers: { "x-ftdp-agent-key": strangerKey },
+  })).json()) as { redacted?: boolean; receipt: { buyerActorId?: string } };
+  assert.equal(rcptStranger.redacted, true);
+  assert.equal(rcptStranger.receipt.buyerActorId, undefined);
+  const rcptOwner = (await (await fetchImpl(`http://ftdp.local/v1/receipts/${qJson.receipt.receiptId}`, {
+    headers: { authorization: `Bearer ${evmJwt}` },
+  })).json()) as { redacted?: boolean; receipt: { buyerActorId?: string } };
+  assert.equal(rcptOwner.redacted, undefined);
+  assert.ok(rcptOwner.receipt.buyerActorId);
+
+  // DELETE private union works for owner and rejects non-owner
+  const badDelPdu = await fetchImpl(`http://ftdp.local/v1/private-unions/${pduData.data.id}`, {
+    method: "DELETE",
+    headers: { "x-ftdp-agent-key": orgAdminKey },
+  });
+  assert.equal(badDelPdu.status, 403);
+  const okDelPdu = await fetchImpl(`http://ftdp.local/v1/private-unions/${pduData.data.id}`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${evmJwt}` },
+  });
+  assert.equal(okDelPdu.status, 200);
+
+  // H-NEW-4: Cross-room content-hash DP budget monotonicity & dp:false downgrade block
+  const pubKey = await createAgentKey(fetchImpl, apiKey, "Pub S4", "org_s4_pub", ["read:catalog", "query:union", "write:signals", "manage:union"]);
+  const r1 = (await (await fetchImpl("http://ftdp.local/v1/clean-rooms", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": orgAdminKey },
+    body: JSON.stringify({
+      name: "DP Room Strict",
+      complianceProfile: "US-CCPA",
+      minCohortSize: 25,
+      differentialPrivacyEnabled: true,
+      epsilonPerQuery: 0.5,
+      maxEpsilonBudget: 0.5,
+    }),
+  })).json()) as { data: { id: string } };
+  const pubInv = (await (await fetchImpl(`http://ftdp.local/v1/clean-rooms/${r1.data.id}/invites`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": orgAdminKey },
+    body: JSON.stringify({ role: "contributor" }),
+  })).json()) as { inviteCode: string };
+  await fetchImpl(`http://ftdp.local/v1/clean-rooms/${r1.data.id}/join`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": pubKey },
+    body: JSON.stringify({ inviteCode: pubInv.inviteCode }),
+  });
+  const cohortA = Array.from({ length: 30 }, (_, i) => ({
+    keyHash: sha256Hex(`s4-a-${i}`),
+    segment: "runners",
+    topic: "shoes",
+    converted: i % 2 === 0,
+    revenueUsdc: 100,
+  }));
+  const cohortB = Array.from({ length: 30 }, (_, i) => ({
+    keyHash: sha256Hex(`s4-a-${i}`),
+    segment: "runners",
+    topic: "shoes",
+  }));
+  await fetchImpl(`http://ftdp.local/v1/clean-rooms/${r1.data.id}/datasets`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": orgAdminKey },
+    body: JSON.stringify({ name: "Cohort A", hashedRows: cohortA }),
+  });
+  await fetchImpl(`http://ftdp.local/v1/clean-rooms/${r1.data.id}/datasets`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": pubKey },
+    body: JSON.stringify({ name: "Cohort B", hashedRows: cohortB }),
+  });
+  assert.equal(
+    (await fetchImpl(`http://ftdp.local/v1/clean-rooms/${r1.data.id}/jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-ftdp-agent-key": orgAdminKey },
+      body: JSON.stringify({ algorithm: "audience_overlap", datasetIds: ["only-one"] }),
+    })).status,
+    400
+  );
+  assert.equal(
+    (await fetchImpl(`http://ftdp.local/v1/clean-rooms/${r1.data.id}/jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-ftdp-agent-key": orgAdminKey },
+      body: JSON.stringify({ algorithm: "audience_overlap" }),
+    })).status,
+    200
+  );
+
+  // Re-uploading the exact same hashed cohort into a second DP-OFF room is rejected 403 dp_downgrade_forbidden
+  const r2 = (await (await fetchImpl("http://ftdp.local/v1/clean-rooms", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": orgAdminKey },
+    body: JSON.stringify({
+      name: "No DP Room",
+      complianceProfile: "US-CCPA",
+      minCohortSize: 25,
+      differentialPrivacyEnabled: false,
+    }),
+  })).json()) as { data: { id: string } };
+  const pubInv2 = (await (await fetchImpl(`http://ftdp.local/v1/clean-rooms/${r2.data.id}/invites`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": orgAdminKey },
+    body: JSON.stringify({ role: "contributor" }),
+  })).json()) as { inviteCode: string };
+  await fetchImpl(`http://ftdp.local/v1/clean-rooms/${r2.data.id}/join`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": pubKey },
+    body: JSON.stringify({ inviteCode: pubInv2.inviteCode }),
+  });
+  await fetchImpl(`http://ftdp.local/v1/clean-rooms/${r2.data.id}/datasets`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": orgAdminKey },
+    body: JSON.stringify({ name: "Cohort A Copy", hashedRows: cohortA }),
+  });
+  await fetchImpl(`http://ftdp.local/v1/clean-rooms/${r2.data.id}/datasets`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": pubKey },
+    body: JSON.stringify({ name: "Cohort B Copy", hashedRows: cohortB }),
+  });
+  const downgradeRes = await fetchImpl(`http://ftdp.local/v1/clean-rooms/${r2.data.id}/jobs`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": orgAdminKey },
+    body: JSON.stringify({ algorithm: "audience_overlap" }),
+  });
+  assert.equal(downgradeRes.status, 403);
+  assert.ok(((await downgradeRes.json()) as { error: string }).error.includes("dp_downgrade_forbidden"));
+
+  // DELETE clean room succeeds for owner
+  const delRoom = await fetchImpl(`http://ftdp.local/v1/clean-rooms/${r2.data.id}`, {
+    method: "DELETE",
+    headers: { "x-ftdp-agent-key": orgAdminKey },
+  });
+  assert.equal(delRoom.status, 200);
+
+  // Uniform suppressionReason check when DP is off & 2 small cohorts exist
+  const dpOffOut = executeCleanRoomAlgorithm({
+    roomId: "test_uniform_reason",
+    datasets: [
+      {
+        dataset: { id: "a", name: "A", partnerId: "pa", partnerLabel: "PA", kind: "hashed_cohort", rowCount: 30, distinctKeys: 30, topics: ["t"], uploadedAt: 1 },
+        rows: [
+          ...Array.from({ length: 28 }, (_, i) => ({ keyHash: sha256Hex(`u-big-${i}`), segment: "big", topic: "t" })),
+          { keyHash: sha256Hex("u-s1"), segment: "s1", topic: "t" },
+          { keyHash: sha256Hex("u-s2"), segment: "s2", topic: "t" },
+        ],
+      },
+      {
+        dataset: { id: "b", name: "B", partnerId: "pb", partnerLabel: "PB", kind: "hashed_cohort", rowCount: 30, distinctKeys: 30, topics: ["t"], uploadedAt: 1 },
+        rows: [
+          ...Array.from({ length: 28 }, (_, i) => ({ keyHash: sha256Hex(`u-big-${i}`), segment: "big", topic: "t" })),
+          { keyHash: sha256Hex("u-s1"), segment: "s1", topic: "t" },
+          { keyHash: sha256Hex("u-s2"), segment: "s2", topic: "t" },
+        ],
+      },
+    ],
+    algorithm: "audience_overlap",
+    minCohortSize: 10,
+    differentialPrivacyEnabled: false,
+    epsilon: 0.5,
+    priceUsdc: 10,
+    nowSec: 1735689600,
+  });
+  const suppressedOnly = dpOffOut.segments.filter((s) => s.suppressed);
+  assert.ok(suppressedOnly.length >= 3, "DP-off must complementarily suppress next cohort when suppressed sum < 2k");
+  for (const s of suppressedOnly) {
+    assert.equal(s.suppressionReason, "below_k_anonymity_threshold");
   }
 });

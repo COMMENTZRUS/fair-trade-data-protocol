@@ -1,6 +1,6 @@
 {
   "name": "@ftdp/sdk",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "engines": {
     "node": ">=18"
   },
@@ -58,6 +58,7 @@
   ],
   "scripts": {
     "sync:abis": "node scripts/sync-abis.js",
+    "prepack": "npm run build",
     "build": "node scripts/sync-abis.js && tsc && tsc -p tsconfig.esm.json && node scripts/finalize-esm.js && node scripts/build-snippet.js",
     "test": "node --test dist/test/*.test.js"
   },

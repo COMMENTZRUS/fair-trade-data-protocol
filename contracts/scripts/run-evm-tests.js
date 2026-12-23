@@ -1228,6 +1228,17 @@ test("PrivateDataUnionRegistry: recipient-bound invites, revoke, replay guard, p
   assert.strictEqual(await registry.call("approvedMembers", unionId, unionAdmin.address), false);
   assert.strictEqual(await registry.call("approvedBuyers", unionId, unionAdmin.address), false);
   await expectRevert(registry.tx(unionAdmin, "setPaused", [unionId, true]), "NotUnionAdmin", registry.iface);
+
+  // PrivateDataUnionRegistry: invite expiry boundary uses >= (matches off-chain & createInvite)
+  const invExpiry = env.getTimestamp() + 20n;
+  const invCode = "ftdp_inv_boundary_1";
+  const invHash = ethers.keccak256(
+    coder.encode(["bytes32", "address", "string"], [unionId, outsider.address, invCode])
+  );
+  await registry.tx(newAdmin, "createInvite", [unionId, invHash, 2n, invExpiry]);
+  await registry.tx(newAdmin, "setPaused", [unionId, false]);
+  await registry.tx(newAdmin, "setPaused", [unionId, false]);
+  await expectRevert(registry.tx(outsider, "acceptInvite", [unionId, invCode]), "InviteExpired", registry.iface);
 });
 
 test("DataCleanRoomEscrow: worker-only attestation, snapshotted k-floor, DP budget, deadline & 2-step admin", async () => {
@@ -1374,6 +1385,61 @@ test("DataCleanRoomEscrow: worker-only attestation, snapshotted k-floor, DP budg
   await escrow.tx(partnerA, "acceptRoomAdmin", [roomId]);
   assert.strictEqual(await escrow.call("participantRoles", roomId, roomAdmin.address), 0n);
   assert.strictEqual(await escrow.call("participantRoles", roomId, partnerA.address), 7n);
+
+  // RoomJobCompleted emits epsilonUsedBps & epsilonSpentBps (LOW #5)
+  const completedEvt = escrow.iface.getEvent("RoomJobCompleted");
+  assert.ok(completedEvt.inputs.some((i) => i.name === "epsilonUsedBps"));
+  assert.ok(completedEvt.inputs.some((i) => i.name === "epsilonSpentBps"));
+});
+
+test("Sprint 1B regressions: ComputeToDataEscrow worker-only/deadline/zero-attestation & DataUnionFactory 33-token cap", async () => {
+  const env = await createTestEnv(5);
+  const [owner, grantorAdmin, buyerAdmin, worker] = env.wallets;
+  const usdc = await env.deploy(owner, "MockERC20", ["USD Coin", "USDC", 6]);
+  const tokens = [ethers.ZeroAddress, usdc.address];
+  const factory = await env.deployDataUnionFactory(owner, tokens, owner.address);
+
+  // DataUnionFactory rejects > 32 default tracked tokens
+  const tooMany = Array.from({ length: 33 }, (_, i) =>
+    ethers.getAddress(`0x${(i + 1).toString(16).padStart(40, "0")}`)
+  );
+  await expectRevert(factory.tx(owner, "setDefaultTrackedTokens", [tooMany]), "TooManyTokens", factory.iface);
+
+  const clientConfig = await env.deploy(owner, "ClientConfigManager", [owner.address]);
+  const accessPermissions = await env.deploy(owner, "AccessPermissions", [clientConfig.address, owner.address]);
+  const escrow = await env.deploy(owner, "ComputeToDataEscrow", [clientConfig.address, accessPermissions.address, owner.address]);
+
+  const grantorDep = ethers.keccak256(ethers.toUtf8Bytes("dep:s1b-g"));
+  const buyerDep = ethers.keccak256(ethers.toUtf8Bytes("dep:s1b-b"));
+  const dataId = ethers.keccak256(ethers.toUtf8Bytes("data:s1b"));
+  const algoHash = ethers.keccak256(ethers.toUtf8Bytes("algo:s1b"));
+  await clientConfig.tx(grantorAdmin, "registerDeployment", [grantorDep, grantorAdmin.address, 0n]);
+  await clientConfig.tx(buyerAdmin, "registerDeployment", [buyerDep, buyerAdmin.address, 0n]);
+  await accessPermissions.tx(grantorAdmin, "setPermissions", [grantorDep, buyerDep, dataId, 0n, 4n, env.getTimestamp() + 7200n]);
+  await factory.tx(grantorAdmin, "createAdminDataUnion", ["s1b-u", "S1B Union", grantorAdmin.address, tokens, ethers.ZeroAddress, 0n]);
+  const unionAddr = await factory.call("allUnions", 0);
+  await escrow.tx(grantorAdmin, "setDeploymentBeneficiary", [grantorDep, unionAddr]);
+  await escrow.tx(owner, "setAuthorizedWorker", [worker.address, true]);
+
+  const fee = ethers.parseUnits("100", 6);
+  await usdc.tx(owner, "mint", [buyerAdmin.address, fee * 2n]);
+  await usdc.tx(buyerAdmin, "approve", [escrow.address, fee * 2n]);
+  const cid = ethers.keccak256(ethers.toUtf8Bytes("cid:s1b"));
+  const att = ethers.keccak256(ethers.toUtf8Bytes("att:s1b"));
+
+  await escrow.tx(buyerAdmin, "submitJob", [grantorDep, dataId, algoHash, usdc.address, fee, unionAddr, env.getTimestamp() + 3600n]);
+  // Zero attestationHash reverts
+  await expectRevert(escrow.tx(worker, "completeJob", [1n, cid, ethers.ZeroHash]), "InvalidParams", escrow.iface);
+  // Owner & grantorAdmin cannot bypass authorizedWorkers
+  await expectRevert(escrow.tx(owner, "completeJob", [1n, cid, att]), "Unauthorized", escrow.iface);
+  await expectRevert(escrow.tx(grantorAdmin, "completeJob", [1n, cid, att]), "Unauthorized", escrow.iface);
+  await escrow.tx(worker, "completeJob", [1n, cid, att]);
+
+  // Expired job reverts JobExpired
+  await escrow.tx(buyerAdmin, "submitJob", [grantorDep, dataId, algoHash, usdc.address, fee, unionAddr, env.getTimestamp() + 15n]);
+  await usdc.tx(buyerAdmin, "approve", [escrow.address, 0n]);
+  await usdc.tx(buyerAdmin, "approve", [escrow.address, 0n]);
+  await expectRevert(escrow.tx(worker, "completeJob", [2n, cid, att]), "JobExpired", escrow.iface);
 });
 
 (async () => {

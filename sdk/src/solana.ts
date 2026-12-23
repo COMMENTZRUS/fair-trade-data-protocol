@@ -34,6 +34,9 @@ export function decodeBase58(input: string): Buffer {
   if (!input || typeof input !== "string") {
     throw new Error("Empty base58 string");
   }
+  if (input.length > 256 || /\s/.test(input)) {
+    throw new Error("Base58 string exceeds 256-char limit or contains whitespace");
+  }
   let num = 0n;
   for (const ch of input) {
     const digit = BASE58_MAP.get(ch);
@@ -208,6 +211,60 @@ export function isClaimableSolanaWallet(
 }
 
 /**
+ * Validates that `addr` is a canonical Base58 32-byte Solana public key and returns its 32 raw bytes.
+ */
+function assertSolanaPubkeyBytes(addr: string, label: string): Buffer {
+  if (!isValidSolanaPubkey(addr)) {
+    throw new Error(`Invalid Solana ${label} public key: ${addr}`);
+  }
+  const bytes = decodeBase58(addr);
+  if (bytes.length !== 32) {
+    throw new Error(`Solana ${label} public key must decode to 32 bytes`);
+  }
+  return bytes;
+}
+
+function assertSafeSolanaRpcUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl || "").trim();
+  const parsed = new URL(trimmed);
+  const isLocal =
+    parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]";
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLocal)) {
+    throw new Error(`Unsafe Solana RPC protocol "${parsed.protocol}" (https required except localhost)`);
+  }
+  return trimmed;
+}
+
+async function readBoundedResponseText(res: Response, maxBytes: number): Promise<string> {
+  const declaredLen = Number(res.headers.get("content-length") || "0");
+  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`Solana RPC getAccountInfo response exceeded ${maxBytes} byte cap`);
+  }
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error(`Solana RPC getAccountInfo response exceeded ${maxBytes} byte cap`);
+        }
+        chunks.push(Buffer.from(value));
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/**
  * On-chain verification helper checking Solana RPC `getAccountInfo` to ensure
  * `address` is NOT an executable program account before sending payouts or claims.
  */
@@ -219,7 +276,8 @@ export async function assertClaimableSolanaWalletOnChain(
   if (!isClaimableSolanaWallet(address, { allowOffCurve: true })) {
     return { claimable: false, reason: "Invalid Solana address or known executable program ID" };
   }
-  const res = await fetchImpl(rpcUrl, {
+  const safeRpcUrl = assertSafeSolanaRpcUrl(rpcUrl);
+  const res = await fetchImpl(safeRpcUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     redirect: "error",
@@ -234,15 +292,7 @@ export async function assertClaimableSolanaWalletOnChain(
   if (!res.ok) {
     throw new Error(`Solana RPC getAccountInfo failed with HTTP ${res.status}`);
   }
-  const declaredLen = Number(res.headers.get("content-length") || "0");
-  if (Number.isFinite(declaredLen) && declaredLen > 262_144) {
-    await res.body?.cancel().catch(() => {});
-    throw new Error("Solana RPC getAccountInfo response exceeded 256 KiB cap");
-  }
-  const text = await res.text();
-  if (Buffer.byteLength(text, "utf8") > 262_144) {
-    throw new Error("Solana RPC getAccountInfo response exceeded 256 KiB cap");
-  }
+  const text = await readBoundedResponseText(res, 262_144);
   const payload = JSON.parse(text) as {
     result?: { value?: { executable?: boolean; owner?: string } | null };
     error?: { message?: string };
@@ -327,25 +377,27 @@ export function deriveAdminUnionPdas(params: {
   balanceInfo?: string;
 } {
   const programId = params.programId || SOLANA_MAINNET_PROGRAMS.adminUnion.programId;
+  assertSolanaPubkeyBytes(programId, "programId");
   let splitterInfo = params.splitterInfo;
   let splitterBump: number | undefined;
   if (!splitterInfo) {
     if (!params.splitterId || !params.creator) {
       throw new Error("deriveAdminUnionPdas requires either `splitterInfo` or both `splitterId` and `creator`");
     }
+    const creatorBytes = assertSolanaPubkeyBytes(params.creator, "creator");
     const [pda, bump] = findProgramAddressSync(
-      [Buffer.from(params.splitterId, "utf8"), decodeBase58(params.creator)],
+      [Buffer.from(params.splitterId, "utf8"), creatorBytes],
       programId
     );
     splitterInfo = pda;
     splitterBump = bump;
   }
-  const splitterBytes = decodeBase58(splitterInfo);
+  const splitterBytes = assertSolanaPubkeyBytes(splitterInfo, "splitterInfo");
   const [tokenStats] = findProgramAddressSync([splitterBytes, Buffer.from("SOL", "utf8")], programId);
   let userInfo: string | undefined;
   let balanceInfo: string | undefined;
   if (params.user) {
-    const userBytes = decodeBase58(params.user);
+    const userBytes = assertSolanaPubkeyBytes(params.user, "user");
     [userInfo] = findProgramAddressSync([splitterBytes, userBytes], programId);
     [balanceInfo] = findProgramAddressSync([splitterBytes, userBytes, Buffer.from("SOL", "utf8")], programId);
   }
@@ -364,12 +416,13 @@ export function deriveSplUnionPdas(params: {
   balanceInfo?: string;
 } {
   const programId = params.programId || SOLANA_MAINNET_PROGRAMS.splUnion.programId;
-  const mintBytes = decodeBase58(params.shareMint);
+  assertSolanaPubkeyBytes(programId, "programId");
+  const mintBytes = assertSolanaPubkeyBytes(params.shareMint, "shareMint");
   const [splitterInfo, splitterBump] = findProgramAddressSync(
     [Buffer.from("splitter", "utf8"), mintBytes],
     programId
   );
-  const splitterBytes = decodeBase58(splitterInfo);
+  const splitterBytes = assertSolanaPubkeyBytes(splitterInfo, "splitterInfo");
   const [tokenStats] = findProgramAddressSync([splitterBytes, Buffer.from("SOL", "utf8")], programId);
   const [extraAccountMetaList] = findProgramAddressSync(
     [Buffer.from("extra-account-metas", "utf8"), mintBytes],
@@ -377,8 +430,9 @@ export function deriveSplUnionPdas(params: {
   );
   let balanceInfo: string | undefined;
   if (params.userTokenAccount) {
+    const userAtaBytes = assertSolanaPubkeyBytes(params.userTokenAccount, "userTokenAccount");
     [balanceInfo] = findProgramAddressSync(
-      [splitterBytes, decodeBase58(params.userTokenAccount), Buffer.from("SOL", "utf8")],
+      [splitterBytes, userAtaBytes, Buffer.from("SOL", "utf8")],
       programId
     );
   }
@@ -394,6 +448,8 @@ export function buildAdminAddUserInstruction(params: {
   vaultTokenAccount?: string;
 }): SolanaTransactionInstruction {
   const programId = params.programId || SOLANA_MAINNET_PROGRAMS.adminUnion.programId;
+  assertSolanaPubkeyBytes(params.signer, "signer");
+  const userBytes = assertSolanaPubkeyBytes(params.user, "user");
   const pdas = deriveAdminUnionPdas({ programId, splitterInfo: params.splitterInfo, user: params.user });
   const keys: SolanaAccountMeta[] = [
     { pubkey: params.signer, isSigner: true, isWritable: true },
@@ -404,11 +460,12 @@ export function buildAdminAddUserInstruction(params: {
     { pubkey: SYSTEM_PROGRAM_ID, isSigner: false, isWritable: false },
   ];
   if (params.vaultTokenAccount) {
+    assertSolanaPubkeyBytes(params.vaultTokenAccount, "vaultTokenAccount");
     keys.push({ pubkey: params.vaultTokenAccount, isSigner: false, isWritable: false });
   }
   const data = Buffer.concat([
     anchorInstructionDiscriminator("add_user"),
-    decodeBase58(params.user),
+    userBytes,
     encodeU64LE(params.shares),
   ]);
   return { programId, keys, data };
@@ -423,6 +480,8 @@ export function buildAdminModifySharesInstruction(params: {
   vaultTokenAccount?: string;
 }): SolanaTransactionInstruction {
   const programId = params.programId || SOLANA_MAINNET_PROGRAMS.adminUnion.programId;
+  assertSolanaPubkeyBytes(params.signer, "signer");
+  const holderBytes = assertSolanaPubkeyBytes(params.shareholder, "shareholder");
   const pdas = deriveAdminUnionPdas({ programId, splitterInfo: params.splitterInfo, user: params.shareholder });
   const keys: SolanaAccountMeta[] = [
     { pubkey: params.signer, isSigner: true, isWritable: false },
@@ -432,11 +491,12 @@ export function buildAdminModifySharesInstruction(params: {
     { pubkey: pdas.tokenStats, isSigner: false, isWritable: true },
   ];
   if (params.vaultTokenAccount) {
+    assertSolanaPubkeyBytes(params.vaultTokenAccount, "vaultTokenAccount");
     keys.push({ pubkey: params.vaultTokenAccount, isSigner: false, isWritable: false });
   }
   const data = Buffer.concat([
     anchorInstructionDiscriminator("modify_shares"),
-    decodeBase58(params.shareholder),
+    holderBytes,
     encodeU64LE(params.shares),
   ]);
   return { programId, keys, data };
@@ -449,6 +509,7 @@ export function buildAdminReleaseUnallocatedInstruction(params: {
   vaultTokenAccount?: string;
 }): SolanaTransactionInstruction {
   const programId = params.programId || SOLANA_MAINNET_PROGRAMS.adminUnion.programId;
+  assertSolanaPubkeyBytes(params.signer, "signer");
   const pdas = deriveAdminUnionPdas({ programId, splitterInfo: params.splitterInfo });
   const keys: SolanaAccountMeta[] = [
     { pubkey: params.signer, isSigner: true, isWritable: false },
@@ -456,6 +517,7 @@ export function buildAdminReleaseUnallocatedInstruction(params: {
     { pubkey: pdas.tokenStats, isSigner: false, isWritable: true },
   ];
   if (params.vaultTokenAccount) {
+    assertSolanaPubkeyBytes(params.vaultTokenAccount, "vaultTokenAccount");
     keys.push({ pubkey: params.vaultTokenAccount, isSigner: false, isWritable: false });
   }
   return { programId, keys, data: anchorInstructionDiscriminator("release_unallocated") };
@@ -472,6 +534,7 @@ export function buildAdminWithdrawInstruction(params: {
   tokenProgramId?: string;
 }): SolanaTransactionInstruction {
   const programId = params.programId || SOLANA_MAINNET_PROGRAMS.adminUnion.programId;
+  assertSolanaPubkeyBytes(params.user, "user");
   const pdas = deriveAdminUnionPdas({ programId, splitterInfo: params.splitterInfo, user: params.user });
   const keys: SolanaAccountMeta[] = [
     { pubkey: params.user, isSigner: true, isWritable: false },
@@ -483,6 +546,10 @@ export function buildAdminWithdrawInstruction(params: {
   ];
 
   const tokenProgram = params.tokenProgramId || SPL_TOKEN_PROGRAM_ID;
+  assertSolanaPubkeyBytes(tokenProgram, "tokenProgramId");
+  if (params.payoutMint) assertSolanaPubkeyBytes(params.payoutMint, "payoutMint");
+  if (params.splitterVaultAta) assertSolanaPubkeyBytes(params.splitterVaultAta, "splitterVaultAta");
+  if (params.userPayoutAta) assertSolanaPubkeyBytes(params.userPayoutAta, "userPayoutAta");
   const splitterAta =
     params.splitterVaultAta ||
     (params.payoutMint ? deriveAssociatedTokenAddress(params.splitterInfo, params.payoutMint, tokenProgram) : undefined);
@@ -507,6 +574,8 @@ export function buildSplRegisterInstruction(params: {
   shareTokenAccount: string;
 }): SolanaTransactionInstruction {
   const programId = params.programId || SOLANA_MAINNET_PROGRAMS.splUnion.programId;
+  assertSolanaPubkeyBytes(params.payer, "payer");
+  const shareAtaBytes = assertSolanaPubkeyBytes(params.shareTokenAccount, "shareTokenAccount");
   const pdas = deriveSplUnionPdas({
     programId,
     shareMint: params.shareMint,
@@ -522,7 +591,7 @@ export function buildSplRegisterInstruction(params: {
   ];
   const data = Buffer.concat([
     anchorInstructionDiscriminator("register"),
-    decodeBase58(params.shareTokenAccount),
+    shareAtaBytes,
   ]);
   return { programId, keys, data };
 }
@@ -540,6 +609,7 @@ export function buildSplWithdrawInstruction(params: {
   tokenProgramId?: string;
 }): SolanaTransactionInstruction {
   const programId = params.programId || SOLANA_MAINNET_PROGRAMS.splUnion.programId;
+  assertSolanaPubkeyBytes(params.user, "user");
   const pdas = deriveSplUnionPdas({
     programId,
     shareMint: params.shareMint,
@@ -556,6 +626,10 @@ export function buildSplWithdrawInstruction(params: {
   ];
 
   const tokenProgram = params.tokenProgramId || SPL_TOKEN_PROGRAM_ID;
+  assertSolanaPubkeyBytes(tokenProgram, "tokenProgramId");
+  if (params.splitMint) assertSolanaPubkeyBytes(params.splitMint, "splitMint");
+  if (params.splitterVaultAta) assertSolanaPubkeyBytes(params.splitterVaultAta, "splitterVaultAta");
+  if (params.userSplitAta) assertSolanaPubkeyBytes(params.userSplitAta, "userSplitAta");
   const splitterAta =
     params.splitterVaultAta ||
     (params.splitMint ? deriveAssociatedTokenAddress(pdas.splitterInfo, params.splitMint, tokenProgram) : undefined);

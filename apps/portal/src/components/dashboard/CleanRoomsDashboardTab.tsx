@@ -1,7 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { FtdpApiClient } from "../../lib/api";
 import { Deployment } from "../../lib/types";
-import { chunkCohortRows, hashCsvTextToCohort, readAndHashCsvFile } from "../../lib/csvHash";
+import {
+  chunkCohortRows,
+  hashCsvTextToCohort,
+  readAndHashCsvFile,
+  sanitizeDatasetFileName,
+} from "../../lib/csvHash";
 import {
   CleanRoomOverlap3D,
   CleanRoomResultLike,
@@ -270,14 +275,20 @@ export function CleanRoomsDashboardTab({
   const activeRoom = rooms.find((r) => r.id === activeRoomId) || rooms[0] || null;
 
   useEffect(() => {
-    if (!activeRoom) {
-      setAuditEntries([]);
-      return;
-    }
+    setAuditEntries([]);
+    if (!activeRoom) return;
+    let cancelled = false;
     api
       .agenticRequest<{ data: AuditEntry[] }>(`/v1/clean-rooms/${encodeURIComponent(activeRoom.id)}/audit`)
-      .then((res) => setAuditEntries(Array.isArray(res.data) ? res.data : []))
-      .catch(() => setAuditEntries([]));
+      .then((res) => {
+        if (!cancelled) setAuditEntries(Array.isArray(res.data) ? res.data : []);
+      })
+      .catch(() => {
+        if (!cancelled) setAuditEntries([]);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [api, activeRoom?.id, activeRoom?.auditCount]);
 
   // Strict SIM vs LIVE separation — NEVER leak Room A results into Room B or mix SIM KPIs onto a live room
@@ -285,23 +296,50 @@ export function CleanRoomsDashboardTab({
   const scopedLiveResult = activeRoom && liveResult?.roomId === activeRoom.id ? liveResult : null;
   const chartData = showingSimulated ? simResult : scopedLiveResult;
   const totalDatasets = rooms.reduce((acc, r) => acc + r.datasetCount, 0);
+  const canAttachDatasets = Boolean(
+    activeRoom && activeRoom.active && (activeRoom.myRole === "admin" || activeRoom.myRole === "contributor")
+  );
   const canRunLiveJobs = Boolean(
     activeRoom && activeRoom.active && (activeRoom.myRole === "admin" || activeRoom.myRole === "analyst") && activeRoom.datasetCount >= 2
   );
 
   async function uploadHashedChunks(roomId: string, name: string, hashedRows: Awaited<ReturnType<typeof hashCsvTextToCohort>>["rows"]) {
     const chunks = chunkCohortRows(hashedRows);
-    for (let i = 0; i < chunks.length; i++) {
-      const label = chunks.length > 1 ? `${name} (part ${i + 1}/${chunks.length})` : name;
-      await api.agenticRequest(`/v1/clean-rooms/${encodeURIComponent(roomId)}/datasets`, {
-        method: "POST",
-        body: { name: label, hashedRows: chunks[i] },
-      });
+    const createdIds: string[] = [];
+    try {
+      for (let i = 0; i < chunks.length; i++) {
+        const label = chunks.length > 1 ? `${name} (part ${i + 1}/${chunks.length})` : name;
+        const res = await api.agenticRequest<{ data?: { id?: string } }>(
+          `/v1/clean-rooms/${encodeURIComponent(roomId)}/datasets`,
+          {
+            method: "POST",
+            body: { name: label, hashedRows: chunks[i] },
+          }
+        );
+        if (res.data?.id) createdIds.push(res.data.id);
+      }
+    } catch (err) {
+      for (const id of createdIds) {
+        try {
+          await api.agenticRequest(
+            `/v1/clean-rooms/${encodeURIComponent(roomId)}/datasets/${encodeURIComponent(id)}`,
+            { method: "DELETE" }
+          );
+        } catch {
+          // Best-effort cleanup of partial chunks
+        }
+      }
+      throw err;
     }
   }
 
   async function handleCreateRoom(e: React.FormEvent) {
     e.preventDefault();
+    const parsedPrice = Number(roomPrice);
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 1 || parsedPrice > 10000) {
+      notify("Fee per run must be a valid number between 1 and 10,000 USDC.", true);
+      return;
+    }
     setBusy(true);
     try {
       const res = await api.agenticRequest<{ data: CleanRoomView }>("/v1/clean-rooms", {
@@ -314,7 +352,7 @@ export function CleanRoomsDashboardTab({
           differentialPrivacyEnabled: simDpEnabled,
           epsilonPerQuery: simEps,
           maxEpsilonBudget: selectedBp.maxEpsilonBudget,
-          pricePerQueryUsdc: Number(roomPrice) || selectedBp.suggestedPriceUsdc,
+          pricePerQueryUsdc: Number(parsedPrice.toFixed(2)),
           approvedAlgorithms: selectedBp.approvedAlgorithms,
         },
       });
@@ -332,7 +370,7 @@ export function CleanRoomsDashboardTab({
   }
 
   async function handleHashAndUpload() {
-    if (!activeRoom) return;
+    if (!activeRoom || !canAttachDatasets) return;
     setBusy(true);
     try {
       const parsed = await hashCsvTextToCohort(rawLines, { salt: roomSalt });
@@ -340,9 +378,19 @@ export function CleanRoomsDashboardTab({
         notify("Add at least one valid row to hash.", true);
         return;
       }
-      setHashPreview(`${parsed.rows.length} rows hashed locally (${parsed.previewDigest}) — raw PII never sent`);
-      await uploadHashedChunks(activeRoom.id, dsName.trim() || "Client-Hashed Cohort", parsed.rows);
-      notify(`Uploaded ${parsed.rows.length} SHA-256 hashed rows!`);
+      const notes = [
+        parsed.skippedInvalid ? `${parsed.skippedInvalid} invalid skipped` : "",
+        parsed.truncatedCount ? `${parsed.truncatedCount} truncated` : "",
+      ].filter(Boolean);
+      setHashPreview(
+        `${parsed.rows.length} rows hashed locally (${parsed.previewDigest})${notes.length ? ` · ${notes.join(", ")}` : ""} — raw PII never sent`
+      );
+      await uploadHashedChunks(
+        activeRoom.id,
+        sanitizeDatasetFileName(dsName.trim() || "Client-Hashed Cohort"),
+        parsed.rows
+      );
+      notify(`Uploaded ${parsed.rows.length} SHA-256 hashed rows${notes.length ? ` (${notes.join(", ")})` : ""}!`);
       await loadRooms();
     } catch (err) {
       notify(err instanceof Error ? err.message : "Upload failed.", true);
@@ -353,7 +401,7 @@ export function CleanRoomsDashboardTab({
 
   async function handleCsvFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (!file || !activeRoom) return;
+    if (!file || !activeRoom || !canAttachDatasets) return;
     setBusy(true);
     try {
       // Hash strictly in memory — raw CSV rows NEVER enter DOM textarea or React state!
@@ -362,14 +410,18 @@ export function CleanRoomsDashboardTab({
         notify("No valid rows found in CSV file.", true);
         return;
       }
-      const cleanName = file.name.replace(/\.csv$/i, "").slice(0, 80) || "CSV Hashed Cohort";
+      const cleanName = sanitizeDatasetFileName(file.name);
+      const notes = [
+        parsed.skippedInvalid ? `${parsed.skippedInvalid} invalid skipped` : "",
+        parsed.truncatedCount ? `${parsed.truncatedCount} truncated` : "",
+      ].filter(Boolean);
       setDsName(cleanName);
       setHashPreview(
-        `${parsed.rows.length} rows hashed in memory from ${file.name} (${parsed.previewDigest}) — raw identifiers discarded`
+        `${parsed.rows.length} rows hashed in memory from ${cleanName} (${parsed.previewDigest})${notes.length ? ` · ${notes.join(", ")}` : ""} — raw identifiers discarded`
       );
       await uploadHashedChunks(activeRoom.id, cleanName, parsed.rows);
       notify(
-        `Uploaded ${parsed.rows.length} SHA-256 hashed rows from "${file.name}"${parsed.skippedHeaders ? " (header skipped)" : ""}.`
+        `Uploaded ${parsed.rows.length} SHA-256 hashed rows from "${cleanName}"${parsed.skippedHeaders ? " (header skipped)" : ""}${notes.length ? ` · ${notes.join(", ")}` : ""}.`
       );
       await loadRooms();
     } catch (err) {
@@ -727,12 +779,17 @@ export function CleanRoomsDashboardTab({
                 </div>
                 <input aria-label="Dataset name" className="ftd-input" value={dsName} onChange={(e) => setDsName(e.target.value)} />
                 <input aria-label="Optional shared room salt" className="ftd-input" placeholder="Optional shared partner salt (recommended)" value={roomSalt} onChange={(e) => setRoomSalt(e.target.value)} />
-                <input aria-label="Upload CSV cohort file to hash locally" type="file" accept=".csv,text/csv" disabled={busy || !activeRoom.active} onChange={(e) => void handleCsvFile(e)} style={{ fontSize: "0.8rem" }} />
+                <input aria-label="Upload CSV cohort file to hash locally" type="file" accept=".csv,text/csv" disabled={busy || !canAttachDatasets} onChange={(e) => void handleCsvFile(e)} style={{ fontSize: "0.8rem" }} />
                 <textarea aria-label="Manual sample rows to hash locally" className="ftd-input" rows={4} value={rawLines} onChange={(e) => setRawLines(e.target.value)} style={{ fontFamily: "var(--v2-mono)", fontSize: "0.74rem" }} />
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-                  <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" disabled={busy || !activeRoom.active} onClick={() => void handleHashAndUpload()}>
+                  <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" disabled={busy || !canAttachDatasets} onClick={() => void handleHashAndUpload()}>
                     Hash in Browser &amp; Upload
                   </button>
+                  {!canAttachDatasets && (
+                    <span style={{ fontSize: "0.74rem", color: "var(--v2-slate)" }}>
+                      Contributor/Admin role required on an active room.
+                    </span>
+                  )}
                   {hashPreview && <span style={{ fontSize: "0.74rem", color: "#15803d" }}>✓ {hashPreview}</span>}
                 </div>
                 {myDeployments.length > 0 && (
@@ -743,7 +800,7 @@ export function CleanRoomsDashboardTab({
                     </select>
                     <button
                       type="button"
-                      disabled={busy || !selectedDepId || !activeRoom.active}
+                      disabled={busy || !selectedDepId || !canAttachDatasets}
                       className="v2-btn v2-btn-outline v2-btn-sm"
                       onClick={async () => {
                         if (!selectedDepId) return;

@@ -88,7 +88,7 @@ const DOC_NAV_GROUPS: Array<{
     group: "Smart Contracts",
     items: [
       { id: "solana-contracts", label: "Solana Mainnet Programs", badge: "Live", keywords: "admin-union spl-union anchor 0.30.1 0.32.1 token-2022 usdc" },
-      { id: "evm-contracts", label: "EVM MultiSplitter & AutoPull", keywords: "solidity 1e27 releaseUnallocated cascading tier-1 tier-2" },
+      { id: "evm-contracts", label: "EVM MultiSplitter & AutoPull", keywords: "solidity 1e30 releaseUnallocated cascading tier-1 tier-2" },
     ],
   },
   {
@@ -1041,14 +1041,14 @@ console.log(receipts.arweaveUrl, receipts.solanaAnchor?.latestEpochAnchor?.explo
                       </tr>
                       <tr>
                         <td><code>SolanaDataUnionClient</code></td>
-                        <td>Pure-JS Ed25519 PDA derivation (<code>deriveSplitterPda</code>, <code>deriveShareholderPda</code>, <code>deriveVaultPda</code>) and Anchor instruction builders</td>
+                        <td>Pure-JS Ed25519 PDA derivation (<code>deriveAdminUnionPdas</code>, <code>deriveSplUnionPdas</code>, <code>client.derivePdas()</code>) and Anchor instruction builders</td>
                       </tr>
                       <tr>
                         <td><code>isClaimableSolanaWallet(addr)</code></td>
                         <td>Validates Base58 32-byte pubkey and rejects known executable Solana program IDs before payout routing</td>
                       </tr>
                       <tr>
-                        <td><code>FtdpEvmClient</code></td>
+                        <td><code>DataUnionClient</code></td>
                         <td>EVM splitter client aligned with compiled artifacts via automated CI ABI drift guard (<code>releaseUnallocated()</code>, <code>getPermissions()</code>)</td>
                       </tr>
                       <tr>
@@ -1491,8 +1491,8 @@ curl -s ${cleanNodeUrl}/v1/consent/revocations`}
                   <li><strong><code>1e30</code> Fixed-Point Precision (<code>Math.mulDiv</code>):</strong> Eliminates precision-loss rounding traps on small USDC deposits in clean-room MIT <code>FtdpBaseSplitter</code>.</li>
                   <li><strong><code>FtdpAdminSplitter.releaseUnallocated()</code>:</strong> Batched <code>saveRPS()</code> + <code>activeShareholders</code> counter + 2-step ownership handoff, synced to <code>@ftdp/sdk</code> by automated ABI drift tests.</li>
                   <li><strong><code>FtdpERC20Splitter</code> &amp; <code>VotesSplitterShare</code>:</strong> Factory-clonable EIP-1167 minimal proxies via <code>DataUnionFactory</code> (accepts 4 pre-deployed locked implementation addresses).</li>
-                  <li><strong><code>PrivateDataUnionRegistry.sol</code>:</strong> On-chain permissioned member/buyer allowlists, single-use keccak256 invite codes, pause kill switch, and 2-step union admin transfer.</li>
-                  <li><strong><code>DataCleanRoomEscrow.sol</code>:</strong> Multi-party clean-room escrow enforcing participant role masks, approved algorithm allowlists, hard <code>minCohortSize &gt;= 10</code> k-anonymity floor, and automatic USDC splitter payout.</li>
+                  <li><strong><code>PrivateDataUnionRegistry.sol</code>:</strong> On-chain permissioned member/buyer allowlists, single-use recipient-bound keccak256 invite codes (<code>abi.encode(unionId, recipient, code)</code>), pause kill switch, and 2-step union admin transfer.</li>
+                  <li><strong><code>DataCleanRoomEscrow.sol</code>:</strong> Multi-party clean-room escrow enforcing participant role masks, approved algorithm allowlists, hard <code>minCohortSize &gt;= 10</code> k-anonymity floor, 5-arg <code>completeRoomJob(roomId, jobId, resultCidHash, attestationHash, epsilonSpentBps)</code>, and automatic USDC splitter payout.</li>
                 </ul>
 
                 <CodeBlock

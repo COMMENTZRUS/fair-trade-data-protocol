@@ -260,7 +260,7 @@ export function DataUnionChatHub({
     if (copyText) {
       copyText(label, text);
     } else if (navigator.clipboard) {
-      void navigator.clipboard.writeText(text);
+      void navigator.clipboard.writeText(text).catch(() => {});
     }
     setCopiedBanner(`Copied ${label}!`);
     window.setTimeout(() => setCopiedBanner(""), 2600);

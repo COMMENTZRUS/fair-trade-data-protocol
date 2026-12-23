@@ -70,6 +70,7 @@ contract ComputeToDataEscrow is Ownable, ReentrancyGuard {
 
     error InvalidAddress();
     error InvalidParams();
+    error JobExpired(uint256 jobId, uint256 deadline, uint256 currentTime);
     error Unauthorized();
     error NoActiveAccessGrant();
     error BeneficiaryNotConfigured(bytes32 deploymentId);
@@ -182,7 +183,7 @@ contract ComputeToDataEscrow is Ownable, ReentrancyGuard {
         );
     }
 
-    /// @notice Authorized compute worker / enclave (or grantor admin) attests job result & releases funds to Data Union.
+    /// @notice Authorized compute worker / enclave attests an unexpired job result & releases funds to Data Union.
     function completeJob(
         uint256 jobId,
         bytes32 resultCidHash,
@@ -190,12 +191,9 @@ contract ComputeToDataEscrow is Ownable, ReentrancyGuard {
     ) external nonReentrant {
         ComputeJob storage job = jobs[jobId];
         if (job.id == 0 || job.status != JobStatus.OPEN) revert JobNotOpen(jobId);
-        if (resultCidHash == bytes32(0)) revert InvalidParams();
-
-        bool isGrantorAdmin = clientConfig.hasRole(job.grantorDeploymentId, msg.sender, clientConfig.ROLE_ADMIN());
-        if (!authorizedWorkers[msg.sender] && !isGrantorAdmin && msg.sender != owner()) {
-            revert Unauthorized();
-        }
+        if (block.timestamp >= job.deadline) revert JobExpired(jobId, job.deadline, block.timestamp);
+        if (resultCidHash == bytes32(0) || attestationHash == bytes32(0)) revert InvalidParams();
+        if (!authorizedWorkers[msg.sender]) revert Unauthorized();
 
         job.status = JobStatus.COMPLETED;
         job.resultCidHash = resultCidHash;

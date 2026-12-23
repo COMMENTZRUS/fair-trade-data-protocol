@@ -193,7 +193,7 @@ contract PrivateDataUnionRegistry {
         InviteRecord storage rec = invites[unionId][inviteHash];
         if (rec.role == 0) revert InviteNotFound();
         if (rec.used) revert InviteAlreadyUsed();
-        if (block.timestamp > rec.expiresAt) revert InviteExpired(rec.expiresAt, block.timestamp);
+        if (block.timestamp >= rec.expiresAt) revert InviteExpired(rec.expiresAt, block.timestamp);
 
         rec.used = true;
 

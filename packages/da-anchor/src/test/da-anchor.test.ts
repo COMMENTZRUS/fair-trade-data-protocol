@@ -135,19 +135,43 @@ test("Solana SPL Memo v2 formatting, 566-byte guard, keypair parsing & signed tx
   assert.equal(Buffer.compare(parsed.pubkeyBytes, kp.ownerPubkeyBytes), 0);
 
   const arId = "C".repeat(43);
+  const digest = "0x" + "ab".repeat(32);
+  const imgHex = "0x" + "11".repeat(32);
+  const vkHex = "0x" + "22".repeat(32);
+  const revHex = "0x" + "33".repeat(32);
+  const lightNodeMemoRe =
+    /^ftdp:zk-epoch:v1\|(0x[0-9a-f]{64})\|img=(0x[0-9a-f]{16,64})\|vk=(0x[0-9a-f]{16,64})(?:\|rev=(0x[0-9a-f]{16,64}))?\|u=([0-9]+)\|pii=0(?:\|ar=([A-Za-z0-9_-]{43}))?$/i;
+
   const memo = formatEpochMemo({
     prefix: "ftdp:zk-epoch:v1|",
-    epochDigest: "0x" + "ab".repeat(32),
-    fields: { u: 4, pii: 0 },
+    epochDigest: digest,
+    imageId: imgHex,
+    vkDigest: vkHex,
+    revocationRoot: revHex,
+    unionCount: 4,
+    piiFields: 0,
     arweaveTxId: arId,
   });
+  const memoNoPipe = formatEpochMemo({
+    prefix: "ftdp:zk-epoch:v1",
+    epochDigest: digest,
+    imageId: imgHex,
+    vkDigest: vkHex,
+    revocationRoot: revHex,
+    unionCount: 4,
+    piiFields: 0,
+    arweaveTxId: arId,
+  });
+  assert.equal(memo, memoNoPipe);
+  assert.match(memo, lightNodeMemoRe);
   assert.ok(memo.includes(`|ar=${arId}`));
+  assert.ok(memo.includes(`|u=4|pii=0`));
   assert.ok(Buffer.byteLength(memo, "utf8") <= SOLANA_MEMO_MAX_BYTES);
 
   assert.throws(() =>
     formatEpochMemo({
       prefix: "ftdp:zk-epoch:v1|",
-      epochDigest: "0x" + "ab".repeat(32),
+      epochDigest: digest,
       fields: { pad: "x".repeat(600) },
     })
   );
@@ -225,10 +249,22 @@ test("Sprint 4 hardening: Ed25519 sig verify, tag/size caps, memo injection, pro
 
   // H-10 & M-12: memo delimiter injection, invalid arweaveTxId, prototype lookup, compact-u16, base58, keypair byte check
   assert.throws(() =>
-    formatEpochMemo({ prefix: "ftdp:zk-epoch:v1|", epochDigest: "0x" + "ab".repeat(32), fields: { u: "1|pii=1" } })
+    formatEpochMemo({ prefix: "ftdp:zk-epoch:v1:", epochDigest: "0x" + "ab".repeat(32), fields: { extra: "1|pii=1" } })
   );
   assert.throws(() =>
-    formatEpochMemo({ prefix: "ftdp:zk-epoch:v1|", epochDigest: "0x" + "ab".repeat(32), arweaveTxId: "bad" })
+    formatEpochMemo({ prefix: "ftdp:zk-epoch:v1|fake|", epochDigest: "0x" + "ab".repeat(32) })
+  );
+  assert.throws(() =>
+    formatEpochMemo({ prefix: "ftdp:zk-epoch:v1:", epochDigest: "0x" + "ab".repeat(32), fields: { pii: "1" } })
+  );
+  assert.throws(() =>
+    formatEpochMemo({ prefix: "ftdp:zk-epoch:v1:", epochDigest: "0x" + "ab".repeat(32), fields: { img: "deadbeef" } })
+  );
+  assert.throws(() =>
+    formatEpochMemo({ prefix: "ftdp:zk-epoch:v1:", epochDigest: "0x" + "ab".repeat(32), fields: { note: "bad\u202e" } })
+  );
+  assert.throws(() =>
+    formatEpochMemo({ prefix: "ftdp:zk-epoch:v1:", epochDigest: "0x" + "ab".repeat(32), arweaveTxId: "bad" })
   );
   assert.throws(() => resolveSolanaCaip2("constructor"));
   assert.throws(() => encodeCompactU16(-1));
@@ -236,4 +272,54 @@ test("Sprint 4 hardening: Ed25519 sig verify, tag/size caps, memo injection, pro
   assert.throws(() => base58Decode(" 1111 "));
   assert.throws(() => base58Decode("1".repeat(257)));
   assert.throws(() => parseSolanaEd25519Keypair(JSON.stringify(Array.from({ length: 32 }, () => 256))));
+
+  // Sprint 3A: BigInt-safe RFC-6962 proof depth > 2^31 and MAX_SAFE_INTEGER (no 32-bit overflow / DoS)
+  const fakeLeaf = "00".repeat(32);
+  const fakeRoot = "ff".repeat(32);
+  const depthBig = 2 ** 31 + 1;
+  // Leaf index 2^31 in tree of size 2^31 + 1 has audit path length 1 (must NOT overflow to 2)
+  assert.equal(verifyRfc6962MerkleProof(fakeLeaf, 2 ** 31, [fakeLeaf], fakeRoot, depthBig), false);
+  // MAX_SAFE_INTEGER returns cleanly in <1ms without looping 8M times
+  const t0 = Date.now();
+  assert.equal(
+    verifyRfc6962MerkleProof(fakeLeaf, Number.MAX_SAFE_INTEGER - 1, [fakeLeaf], fakeRoot, Number.MAX_SAFE_INTEGER),
+    false
+  );
+  assert.ok(Date.now() - t0 < 500);
+  // Malformed layers rejected cleanly
+  assert.throws(() => getRfc6962MerkleProof([null as unknown as Buffer[]], 0));
+
+  // Sprint 3A: async tags mutation TOCTOU + pre-sign targetBytes/anchorBytes validation + arweaveTxUrl
+  const mutableTags = [{ name: "Tag", value: "before" }];
+  const signedItem = await signAndBuildAns104DataItem({
+    dataBytes: Buffer.from("{}", "utf8"),
+    tags: mutableTags,
+    signer: {
+      mode: "privy-server-wallet",
+      ownerPubkeyBytes: kp.ownerPubkeyBytes,
+      signMessage: async (msg) => {
+        mutableTags[0].value = "mutated-mid-sign";
+        return crypto.sign(null, msg, kp.privateKey);
+      },
+    },
+  });
+  assert.ok(signedItem.rawDataItem.includes(Buffer.from("before", "utf8")));
+  assert.ok(!signedItem.rawDataItem.includes(Buffer.from("mutated-mid-sign", "utf8")));
+  let signCalled = false;
+  await assert.rejects(() =>
+    signAndBuildAns104DataItem({
+      dataBytes: Buffer.from("{}", "utf8"),
+      tags: [{ name: "a", value: "b" }],
+      targetBytes: Buffer.alloc(16, 1),
+      signer: {
+        mode: "privy-server-wallet",
+        ownerPubkeyBytes: kp.ownerPubkeyBytes,
+        signMessage: async () => {
+          signCalled = true;
+          return Buffer.alloc(64);
+        },
+      },
+    })
+  );
+  assert.equal(signCalled, false);
 });

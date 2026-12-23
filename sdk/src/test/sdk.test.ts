@@ -784,3 +784,68 @@ test("P0-6 Dual ESM + CJS build loads cleanly via native ESM import()", async ()
     Array.isArray((mod.FTDP_SLS_V2_ABIS as Record<string, unknown>).AccessPermissions)
   );
 });
+
+test("Sprint 3B hardening: 32B pubkey checks, decodeBase58 caps, RPC https + streaming cap, ABI parity & strict domain", async () => {
+  const {
+    assertClaimableSolanaWalletOnChain,
+    buildAdminAddUserInstruction,
+  } = await import("../solana");
+  const validPub = "11111111111111111111111111111111";
+
+  // decodeBase58 rejects whitespace and >256 chars
+  assert.throws(() => decodeBase58("1".repeat(257)));
+  assert.throws(() => decodeBase58("111 111"));
+
+  // PDA & instruction builders reject truncated/invalid pubkeys instead of emitting short data
+  assert.throws(() => deriveAdminUnionPdas({ splitterInfo: "2", user: "3" }));
+  assert.throws(() => deriveSplUnionPdas({ shareMint: "2" }));
+  assert.throws(() =>
+    buildAdminAddUserInstruction({ signer: validPub, splitterInfo: "2", user: "3", shares: 100n })
+  );
+  assert.throws(() =>
+    buildAdminWithdrawInstruction({ user: "not-a-key!", splitterInfo: validPub })
+  );
+  assert.throws(() =>
+    buildSplRegisterInstruction({ payer: validPub, shareMint: validPub, shareTokenAccount: "2" })
+  );
+  assert.throws(() =>
+    buildSplWithdrawInstruction({ user: validPub, shareMint: validPub, userShareTokenAccount: "2" })
+  );
+
+  // RPC https enforcement (http allowed only on localhost/127.0.0.1/[::1]) and streaming 256 KiB cap
+  const userPub = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
+  await assert.rejects(() =>
+    assertClaimableSolanaWalletOnChain("http://insecure.example.com", userPub)
+  );
+  await assert.rejects(() =>
+    assertClaimableSolanaWalletOnChain("https://rpc.example.com", userPub, async () => {
+      const stream = new ReadableStream({
+        start(ctrl) {
+          ctrl.enqueue(new Uint8Array(270_000));
+          ctrl.close();
+        },
+      });
+      return new Response(stream, { status: 200 });
+    })
+  );
+
+  // Explicit empty EIP-712 domainName/domainVersion rejected
+  const w = new Wallet("0x" + "22".repeat(32));
+  await assert.rejects(() =>
+    signSetBeneficiaryMeta(w, {
+      splitterAddress: "0x000000000000000000000000000000000000dEaD",
+      chainId: 1n,
+      user: w.address,
+      beneficiary: w.address,
+      nonce: 0n,
+      deadline: 1999999999n,
+      domainName: "",
+    })
+  );
+
+  // New human-readable ABI fragments present
+  const iface = new Interface(ADMIN_SPLITTER_ABI);
+  assert.ok(iface.getFunction("setSharesMultiMetaBytes"));
+  assert.ok(iface.getFunction("setBeneficiaryMetaBytes"));
+  assert.ok(iface.getFunction("saveRPSForToken"));
+});

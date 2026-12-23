@@ -13,8 +13,11 @@ import "@ftdp/eth-splitter/contracts/VotesSplitterShare.sol";
 ///         clean-room MIT ftdp-eth-splitter v2.0.0.
 contract DataUnionFactory is Ownable {
     error EmptyTokenList();
+    error TooManyTokens();
     error ZeroImplementation();
     error UninitializedImplementation();
+
+    uint256 public constant MAX_DEFAULT_TRACKED_TOKENS = 32;
 
     enum UnionKind {
         ADMIN_CONTROLLED,
@@ -81,11 +84,13 @@ contract DataUnionFactory is Ownable {
         dynamicShareImpl = dynamicShareImpl_;
         votesShareImpl = votesShareImpl_;
 
+        if (defaultTrackedTokens_.length > MAX_DEFAULT_TRACKED_TOKENS) revert TooManyTokens();
         defaultTrackedTokens = defaultTrackedTokens_;
         emit DefaultTrackedTokensUpdated(defaultTrackedTokens_);
     }
 
     function setDefaultTrackedTokens(address[] calldata tokens) external onlyOwner {
+        if (tokens.length > MAX_DEFAULT_TRACKED_TOKENS) revert TooManyTokens();
         defaultTrackedTokens = tokens;
         emit DefaultTrackedTokensUpdated(tokens);
     }

@@ -97,6 +97,8 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
         bytes32 resultCidHash,
         bytes32 attestationHash,
         uint32 cohortSize,
+        uint32 epsilonUsedBps,
+        uint64 epsilonSpentBps,
         address beneficiary,
         uint256 paidAmount
     );
@@ -354,6 +356,8 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
             resultCidHash,
             attestationHash,
             cohortSize,
+            epsilonUsedBps,
+            room.epsilonSpentBps,
             job.beneficiary,
             job.paymentAmount
         );
