@@ -61,7 +61,7 @@ const FALLBACK_UNIONS: X402UnionItem[] = [
     name: "Panorama Behavioral & Shopping Intent",
     category: "behavioral-ads",
     description: "Flagship zero-PII B2B Data Union pooling open-web shopping intent, product research, browsing cohorts, and CTR benchmarks settled 96.5% to verified websites.",
-    pricePerQueryUsdc: 0.02,
+    pricePerQueryUsdc: 0.25,
     contributorCount: 1,
     splitBps: { publishers: 9650, protocol: 350 },
   },
@@ -70,7 +70,7 @@ const FALLBACK_UNIONS: X402UnionItem[] = [
     name: "Verified AI Training & RAG",
     category: "ai-training-rag",
     description: "Ethically consented, zero-PII human reading depth, scroll completion, and topic taxonomy corpora for LLM training, RLHF, and real-time RAG.",
-    pricePerQueryUsdc: 0.05,
+    pricePerQueryUsdc: 0.5,
     contributorCount: 1,
     splitBps: { publishers: 9650, protocol: 350 },
   },
@@ -79,7 +79,7 @@ const FALLBACK_UNIONS: X402UnionItem[] = [
     name: "News, Media & Crypto Pulse",
     category: "crypto-news",
     description: "Local Journalism & Independent Publisher Syndication Co-op — hundreds of local newsrooms, niche blogs & Top News-style aggregators pooling zero-PII breaking news velocity, editorial dwell time & curation signals for 1-click national ad buys, proved daily at 3 AM ET with RISC Zero and settled dynamically via Solana MultiSplitter USDC without 40–60% ad-tech cuts.",
-    pricePerQueryUsdc: 0.01,
+    pricePerQueryUsdc: 0.15,
     contributorCount: 1,
     splitBps: { publishers: 9650, protocol: 350 },
   },
@@ -88,7 +88,7 @@ const FALLBACK_UNIONS: X402UnionItem[] = [
     name: "Creator & Community Trends",
     category: "ugc-creator",
     description: "Aggregated video engagement, forum discussion velocity, and creator/community momentum cohorts.",
-    pricePerQueryUsdc: 0.015,
+    pricePerQueryUsdc: 0.2,
     contributorCount: 1,
     splitBps: { publishers: 9650, protocol: 350 },
   },
@@ -231,7 +231,7 @@ export function DataUnionChatHub({
           {
             id: `welcome-${unionId}`,
             role: "assistant",
-            content: `Hi — I represent **${data.union.name}** (\`${data.union.id}\`).\n\nI hold **${data.union.totalConsentedSignals} consented zero-PII signals** across **${data.union.contributorCount} verified contributor(s)**, priced at **$${data.union.pricePerQueryUsdc} USDC/query** (**${(data.union.splitBps.publishers / 100).toFixed(1)}% to websites / ${(data.union.splitBps.protocol / 100).toFixed(1)}% FTDF**).\n\nAsk me what's inside, what your ad campaign or AI agent can do with this cohort, or copy my **Agent Context Pack** on the right directly into Claude, ChatGPT, or Cursor.`,
+            content: `Hi — I represent **${data.union.name}** (\`${data.union.id}\`).\n\nI hold **${data.union.totalConsentedSignals} consented zero-PII signals** across **${data.union.contributorCount} verified contributor(s)**, priced at **$${Number(data.union.pricePerQueryUsdc).toFixed(2)} USDC/query** (**${(data.union.splitBps.publishers / 100).toFixed(1)}% to websites / ${(data.union.splitBps.protocol / 100).toFixed(1)}% FTDF**).\n\nAsk me what's inside, what your ad campaign or AI agent can do with this cohort, or copy my **Agent Context Pack** on the right directly into Claude, ChatGPT, or Cursor.`,
             mode: "grounded_local",
             provider: "ftdp-grounded",
             model: "live-snapshot",
@@ -418,7 +418,7 @@ export function DataUnionChatHub({
                   opacity: 0.9,
                 }}
               >
-                ${u.pricePerQueryUsdc}
+                ${Number(u.pricePerQueryUsdc).toFixed(2)}
               </span>
             </button>
           );
@@ -452,7 +452,7 @@ export function DataUnionChatHub({
               borderColor: "rgba(228, 156, 48, 0.35)",
             }}
           >
-            ${contextPack?.union.pricePerQueryUsdc ?? activeUnion?.pricePerQueryUsdc ?? 0.02} USDC / query
+            ${Number(contextPack?.union.pricePerQueryUsdc ?? activeUnion?.pricePerQueryUsdc ?? 0.25).toFixed(2)} USDC / query
           </span>
           <span
             className="v2-pill"

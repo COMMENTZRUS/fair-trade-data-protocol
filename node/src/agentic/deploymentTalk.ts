@@ -416,7 +416,7 @@ export function buildDeploymentOwnerSnapshot(
       return {
         id: u.id,
         name: u.name,
-        pricePerQueryUsdc: cat?.pricePerQueryUsdc ?? 0.02,
+        pricePerQueryUsdc: cat?.pricePerQueryUsdc ?? 0.25,
         splitPct: {
           publishers: (cat?.splitBps.publishers ?? 9650) / 100,
           protocol: (cat?.splitBps.protocol ?? 350) / 100,

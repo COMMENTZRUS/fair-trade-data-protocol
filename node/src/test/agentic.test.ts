@@ -260,8 +260,8 @@ test("2, 4, 5 & 7. x402 HTTP 402 pay-per-query, atomic single-use nonce/tx repla
   assert.equal(paidJson.settled, true);
   assert.equal(paidJson.data.piiFields, 0);
   assert.equal(paidJson.data.totalConsentedSignals, 2);
-  assert.equal(paidJson.payment.publisherShareUsdc, 0.00965);
-  assert.equal(paidJson.payment.protocolFeeUsdc, 0.00035);
+  assert.equal(paidJson.payment.publisherShareUsdc, 0.14475);
+  assert.equal(paidJson.payment.protocolFeeUsdc, 0.00525);
   assert.equal(paidJson.receipt.format, "FTDP_CONSENT_V1");
 
   // 5. Public receipt verifier confirms cryptographic signature

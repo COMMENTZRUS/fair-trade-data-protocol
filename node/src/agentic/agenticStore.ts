@@ -462,9 +462,9 @@ const DEFAULT_UNION_PROFILES: UnionCatalogProfile[] = [
     category: "behavioral-ads",
     description:
       "Flagship zero-PII B2B Data Union pooling open-web shopping intent, product research, browsing cohorts, and CTR/engagement benchmarks settled 96.5% to verified websites in USDC.",
-    pricePerQueryUsdc: 0.02,
-    minPriceUsdc: 0.005,
-    maxPriceUsdc: 1.0,
+    pricePerQueryUsdc: 0.25,
+    minPriceUsdc: 0.05,
+    maxPriceUsdc: 10.0,
     splitBps: { publishers: 9650, protocol: 350 },
     zeroPiiGuaranteed: true,
     schema: {
@@ -484,9 +484,9 @@ const DEFAULT_UNION_PROFILES: UnionCatalogProfile[] = [
     category: "ai-training-rag",
     description:
       "Ethically consented, zero-PII human reading-depth, scroll completion, topic taxonomy, and curated open-web signals licensed for LLM training, RLHF quality weighting, and real-time RAG grounding — backed by FTDP_CONSENT_V1 receipts.",
-    pricePerQueryUsdc: 0.05,
-    minPriceUsdc: 0.01,
-    maxPriceUsdc: 2.5,
+    pricePerQueryUsdc: 0.5,
+    minPriceUsdc: 0.1,
+    maxPriceUsdc: 20.0,
     splitBps: { publishers: 9650, protocol: 350 },
     zeroPiiGuaranteed: true,
     schema: {
@@ -507,9 +507,9 @@ const DEFAULT_UNION_PROFILES: UnionCatalogProfile[] = [
     category: "crypto-news",
     description:
       "Local Journalism & Independent Publisher Syndication Co-op — hundreds of local newsrooms, niche blogs & Top News-style aggregators pooling zero-PII breaking news velocity, editorial dwell time & curation signals for 1-click national ad buys, proved daily at 3 AM ET with RISC Zero and settled dynamically via Solana MultiSplitter USDC without 40–60% ad-tech cuts.",
-    pricePerQueryUsdc: 0.01,
-    minPriceUsdc: 0.002,
-    maxPriceUsdc: 0.5,
+    pricePerQueryUsdc: 0.15,
+    minPriceUsdc: 0.05,
+    maxPriceUsdc: 5.0,
     splitBps: { publishers: 9650, protocol: 350 },
     zeroPiiGuaranteed: true,
     schema: {
@@ -528,9 +528,9 @@ const DEFAULT_UNION_PROFILES: UnionCatalogProfile[] = [
     category: "ugc-creator",
     description:
       "Aggregated video engagement, forum discussion velocity, category ratings, and portable non-PII creator/community momentum cohorts.",
-    pricePerQueryUsdc: 0.015,
-    minPriceUsdc: 0.003,
-    maxPriceUsdc: 0.75,
+    pricePerQueryUsdc: 0.2,
+    minPriceUsdc: 0.05,
+    maxPriceUsdc: 5.0,
     splitBps: { publishers: 9650, protocol: 350 },
     zeroPiiGuaranteed: true,
     schema: {
@@ -542,6 +542,13 @@ const DEFAULT_UNION_PROFILES: UnionCatalogProfile[] = [
     stats: { queriesCount: 0, totalUsdc: 0, publisherShareUsdc: 0, protocolFeeUsdc: 0, signalCount: 0, lastSignalAt: 0 },
   },
 ];
+
+const LEGACY_DEFAULT_UNION_PRICES: Record<string, number> = {
+  "ftdp-panorama-behavioral-ad-union": 0.02,
+  du_ai_training_verified: 0.05,
+  du_topnews_crypto_pulse: 0.01,
+  du_ugc_creator_trends: 0.015,
+};
 
 export function createEmptyAgenticState(): AgenticState {
   const unionCatalog: Record<string, UnionCatalogProfile> = {};
@@ -629,6 +636,14 @@ export function ensureAgenticState(store: FtdpStore): AgenticState {
       ag.unionCatalog[def.id].category = def.category;
       ag.unionCatalog[def.id].description = def.description;
       ag.unionCatalog[def.id].schema = { ...def.schema };
+      if (
+        LEGACY_DEFAULT_UNION_PRICES[def.id] !== undefined &&
+        ag.unionCatalog[def.id].pricePerQueryUsdc === LEGACY_DEFAULT_UNION_PRICES[def.id]
+      ) {
+        ag.unionCatalog[def.id].pricePerQueryUsdc = def.pricePerQueryUsdc;
+        ag.unionCatalog[def.id].minPriceUsdc = def.minPriceUsdc;
+        ag.unionCatalog[def.id].maxPriceUsdc = def.maxPriceUsdc;
+      }
     }
   }
 
@@ -720,9 +735,9 @@ export function ensureAgenticState(store: FtdpStore): AgenticState {
         name: union.name,
         category: "data-union",
         description: `Zero-PII Fair Trade Data Union (${union.id}) settling 96.5% to contributing websites in USDC.`,
-        pricePerQueryUsdc: 0.02,
-        minPriceUsdc: 0.004,
-        maxPriceUsdc: 1.0,
+        pricePerQueryUsdc: 0.25,
+        minPriceUsdc: 0.05,
+        maxPriceUsdc: 10.0,
         splitBps: { publishers: 9650, protocol: 350 },
         zeroPiiGuaranteed: true,
         schema: {

@@ -4,6 +4,7 @@ import { createFtdpServer } from "../server";
 import { FtdpStore } from "../store";
 import { signJwt } from "../auth";
 import { ensureAgenticState, issueScopedAgentKey } from "../agentic/agenticStore";
+import { buildSubscriptionPlansForUnion, ensureDefaultComputeAlgorithms } from "../agentic/marketplace";
 import { PiiEnvelopeCrypto } from "../piiCrypto";
 
 function createTestMarketplaceServer() {
@@ -327,4 +328,51 @@ test("Ocean-Inspired USDC Marketplace: free k>=10 sample, SLA score, 1-click USD
   assert.equal(parsedLin.valid, true);
   assert.equal(parsedLin.groth16Verified, true);
   assert.equal(parsedLin.piiFields, 0);
+});
+
+test("Pricing ladder & idempotent legacy default price migration preserve custom overrides", async () => {
+  const store = new FtdpStore();
+  // Seed legacy default prices on 3 unions + custom override on 1 union
+  const agInit = ensureAgenticState(store);
+  agInit.unionCatalog["ftdp-panorama-behavioral-ad-union"].pricePerQueryUsdc = 0.02;
+  agInit.unionCatalog.du_ai_training_verified.pricePerQueryUsdc = 0.05;
+  agInit.unionCatalog.du_topnews_crypto_pulse.pricePerQueryUsdc = 0.01;
+  agInit.unionCatalog.du_ugc_creator_trends.pricePerQueryUsdc = 0.77; // custom override must stay untouched
+
+  // Seed legacy curated algorithm prices
+  const algsInit = ensureDefaultComputeAlgorithms(store);
+  algsInit.alg_ftdp_roas_lift_v1.pricePerRunUsdc = 0.05;
+  algsInit.alg_ftdp_rag_quality_v1.pricePerRunUsdc = 0.03;
+
+  // Re-run idempotent migrations
+  const ag = ensureAgenticState(store);
+  assert.equal(ag.unionCatalog["ftdp-panorama-behavioral-ad-union"].pricePerQueryUsdc, 0.25);
+  assert.equal(ag.unionCatalog.du_ai_training_verified.pricePerQueryUsdc, 0.5);
+  assert.equal(ag.unionCatalog.du_topnews_crypto_pulse.pricePerQueryUsdc, 0.15);
+  assert.equal(ag.unionCatalog.du_ugc_creator_trends.pricePerQueryUsdc, 0.77);
+
+  // Verify fresh store matches complete coherent schedule
+  const freshStore = new FtdpStore();
+  const freshAg = ensureAgenticState(freshStore);
+  const expected: Array<[string, number, [number, number, number]]> = [
+    ["du_topnews_crypto_pulse", 0.15, [12, 135, 1350]],
+    ["du_ugc_creator_trends", 0.2, [16, 180, 1800]],
+    ["ftdp-panorama-behavioral-ad-union", 0.25, [20, 225, 2250]],
+    ["du_ai_training_verified", 0.5, [40, 450, 4500]],
+  ];
+  for (const [id, perQuery, [p24h, p30d, pAnnual]] of expected) {
+    const u = freshAg.unionCatalog[id];
+    assert.equal(u.pricePerQueryUsdc, perQuery);
+    const plans = buildSubscriptionPlansForUnion(u);
+    assert.deepEqual(
+      plans.map((p) => p.priceUsdc),
+      [p24h, p30d, pAnnual]
+    );
+    assert.equal(pAnnual, p30d * 10);
+  }
+
+  const migratedAlgs = ensureDefaultComputeAlgorithms(store);
+  assert.equal(migratedAlgs.alg_ftdp_roas_lift_v1.pricePerRunUsdc, 5.0);
+  assert.equal(migratedAlgs.alg_ftdp_rag_quality_v1.pricePerRunUsdc, 2.5);
+  assert.equal(migratedAlgs.alg_ftdp_cohort_scorer_v1.pricePerRunUsdc, 0);
 });

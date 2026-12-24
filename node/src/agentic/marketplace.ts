@@ -426,14 +426,14 @@ export function buildFreeUnionSample(params: {
 // =========================================================================
 
 export function buildSubscriptionPlansForUnion(profile: UnionCatalogProfile): SubscriptionPlanOption[] {
-  const base = Number(profile.pricePerQueryUsdc || 0.02);
+  const base = Number(profile.pricePerQueryUsdc || 0.25);
   return [
     {
       tier: "24h",
-      label: "24-Hour Sprint Pass",
+      label: "24-Hour Day Pass",
       durationSec: 86_400,
-      priceUsdc: Math.max(1, Number((base * 50).toFixed(2))),
-      queryQuota: 250,
+      priceUsdc: Math.max(5, Math.round(base * 80)),
+      queryQuota: 100,
       currency: "USDC",
       zeroTokensRequired: true,
       splitBps: { ...profile.splitBps },
@@ -442,8 +442,8 @@ export function buildSubscriptionPlansForUnion(profile: UnionCatalogProfile): Su
       tier: "30d",
       label: "30-Day Pro Pass",
       durationSec: 86_400 * 30,
-      priceUsdc: Math.max(19, Number((base * 1200).toFixed(2))),
-      queryQuota: 10_000,
+      priceUsdc: Math.max(49, Math.round(base * 900)),
+      queryQuota: 1_500,
       currency: "USDC",
       zeroTokensRequired: true,
       splitBps: { ...profile.splitBps },
@@ -452,8 +452,8 @@ export function buildSubscriptionPlansForUnion(profile: UnionCatalogProfile): Su
       tier: "annual",
       label: "Annual Enterprise Pass",
       durationSec: 86_400 * 365,
-      priceUsdc: Math.max(190, Number((base * 12_000).toFixed(2))),
-      queryQuota: 150_000,
+      priceUsdc: Math.max(490, Math.round(base * 9_000)),
+      queryQuota: 25_000,
       currency: "USDC",
       zeroTokensRequired: true,
       splitBps: { ...profile.splitBps },
@@ -779,7 +779,7 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     artifactUri: "oci://ghcr.io/commentzrus/ftdp-alg-roas-lift:1.0.0",
     artifactSha256: "0x8a9c4d12e5f07b63a1d4c9e2f8b0a37c51d9e4f2a6b8c0d1e2f3a4b5c6d7e801",
     baseComputeKind: "conversion_attribution",
-    pricePerRunUsdc: 0.05,
+    pricePerRunUsdc: 5.0,
     revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
     minKFloor: 10,
     maxEpsilonPerRun: 1.0,
@@ -799,7 +799,7 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     artifactUri: "oci://ghcr.io/commentzrus/ftdp-alg-rag-quality:1.0.0",
     artifactSha256: "0x3f2e1d0c9b8a76543210fedcba9876543210abcdef0123456789abcdef012302",
     baseComputeKind: "ai_rag_feature_summary",
-    pricePerRunUsdc: 0.03,
+    pricePerRunUsdc: 2.5,
     revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
     minKFloor: 10,
     maxEpsilonPerRun: 1.0,
@@ -828,11 +828,17 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
   },
 ];
 
+const LEGACY_DEFAULT_ALGORITHM_PRICES: Record<string, number> = {
+  alg_ftdp_roas_lift_v1: 0.05,
+  alg_ftdp_rag_quality_v1: 0.03,
+};
+
 export function ensureDefaultComputeAlgorithms(store: FtdpStore): Record<string, ComputeAlgorithmRecord> {
   const ag = ensureAgenticState(store);
   if (!ag.computeAlgorithms) ag.computeAlgorithms = {};
   for (const def of DEFAULT_COMPUTE_ALGORITHMS) {
-    if (!ag.computeAlgorithms[def.id]) {
+    const existing = ag.computeAlgorithms[def.id];
+    if (!existing) {
       ag.computeAlgorithms[def.id] = {
         ...def,
         revenueSplitBps: { ...def.revenueSplitBps },
@@ -840,6 +846,12 @@ export function ensureDefaultComputeAlgorithms(store: FtdpStore): Record<string,
         totalUsdcEarned: 0,
         createdAt: 1_765_000_000,
       };
+    } else if (
+      existing.curated &&
+      LEGACY_DEFAULT_ALGORITHM_PRICES[def.id] !== undefined &&
+      existing.pricePerRunUsdc === LEGACY_DEFAULT_ALGORITHM_PRICES[def.id]
+    ) {
+      existing.pricePerRunUsdc = def.pricePerRunUsdc;
     }
   }
   return ag.computeAlgorithms;

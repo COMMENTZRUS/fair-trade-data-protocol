@@ -213,7 +213,7 @@ const FALLBACK_UNIONS: LiveUnionItem[] = [
     category: "behavioral-ads",
     description:
       "Flagship zero-PII B2B Data Union pooling open-web shopping intent, product research, browsing cohorts, and CTR/engagement benchmarks settled 96.5% to verified websites in USDC.",
-    pricePerQueryUsdc: 0.02,
+    pricePerQueryUsdc: 0.25,
     splitBps: { publishers: 9650, protocol: 350 },
     zeroPiiGuaranteed: true,
     piiFields: 0,
@@ -234,7 +234,7 @@ const FALLBACK_UNIONS: LiveUnionItem[] = [
     category: "ai-training-rag",
     description:
       "Ethically consented, zero-PII human reading-depth, scroll completion, topic taxonomy, and curated open-web signals licensed for LLM training, RLHF quality weighting, and real-time RAG grounding — backed by FTDP_CONSENT_V1 receipts.",
-    pricePerQueryUsdc: 0.05,
+    pricePerQueryUsdc: 0.5,
     splitBps: { publishers: 9650, protocol: 350 },
     zeroPiiGuaranteed: true,
     piiFields: 0,
@@ -256,7 +256,7 @@ const FALLBACK_UNIONS: LiveUnionItem[] = [
     category: "crypto-news",
     description:
       "Local Journalism & Independent Publisher Syndication Co-op — hundreds of local newsrooms, niche blogs & Top News-style aggregators pooling zero-PII breaking news velocity, editorial dwell time & curation signals for 1-click national ad buys, proved daily at 3 AM ET with RISC Zero and settled dynamically via Solana MultiSplitter USDC without 40–60% ad-tech cuts.",
-    pricePerQueryUsdc: 0.01,
+    pricePerQueryUsdc: 0.15,
     splitBps: { publishers: 9650, protocol: 350 },
     zeroPiiGuaranteed: true,
     piiFields: 0,
@@ -276,7 +276,7 @@ const FALLBACK_UNIONS: LiveUnionItem[] = [
     category: "ugc-creator",
     description:
       "Aggregated video engagement, forum discussion velocity, category ratings, and portable non-PII creator/community momentum cohorts.",
-    pricePerQueryUsdc: 0.015,
+    pricePerQueryUsdc: 0.2,
     splitBps: { publishers: 9650, protocol: 350 },
     zeroPiiGuaranteed: true,
     piiFields: 0,
@@ -302,10 +302,10 @@ function defaultPlans(basePrice: number): SubscriptionPlan[] {
   return [
     {
       tier: "24h",
-      label: "24-Hour Sprint Pass",
+      label: "24-Hour Day Pass",
       durationSec: 86_400,
-      priceUsdc: Math.max(1, Number((basePrice * 50).toFixed(2))),
-      queryQuota: 250,
+      priceUsdc: Math.max(5, Math.round(basePrice * 80)),
+      queryQuota: 100,
       currency: "USDC",
       zeroTokensRequired: true,
       splitBps: { publishers: 9650, protocol: 350 },
@@ -314,8 +314,8 @@ function defaultPlans(basePrice: number): SubscriptionPlan[] {
       tier: "30d",
       label: "30-Day Pro Pass",
       durationSec: 86_400 * 30,
-      priceUsdc: Math.max(19, Number((basePrice * 1200).toFixed(2))),
-      queryQuota: 10_000,
+      priceUsdc: Math.max(49, Math.round(basePrice * 900)),
+      queryQuota: 1_500,
       currency: "USDC",
       zeroTokensRequired: true,
       splitBps: { publishers: 9650, protocol: 350 },
@@ -324,8 +324,8 @@ function defaultPlans(basePrice: number): SubscriptionPlan[] {
       tier: "annual",
       label: "Annual Enterprise Pass",
       durationSec: 86_400 * 365,
-      priceUsdc: Math.max(190, Number((basePrice * 12_000).toFixed(2))),
-      queryQuota: 150_000,
+      priceUsdc: Math.max(490, Math.round(basePrice * 9_000)),
+      queryQuota: 25_000,
       currency: "USDC",
       zeroTokensRequired: true,
       splitBps: { publishers: 9650, protocol: 350 },
@@ -336,7 +336,13 @@ function defaultPlans(basePrice: number): SubscriptionPlan[] {
 function formatUsdc(val: number | undefined): string {
   if (typeof val !== "number" || !Number.isFinite(val)) return "$0.00";
   if (val > 0 && val < 0.01) return `$${val.toFixed(4)}`;
-  return `$${val.toFixed(val < 1 ? 3 : 2)}`;
+  return `$${val.toFixed(2)}`;
+}
+
+function formatWholeOrCents(val: number | undefined): string {
+  if (typeof val !== "number" || !Number.isFinite(val)) return "$0";
+  if (Number.isInteger(val)) return `$${val.toLocaleString("en-US")}`;
+  return `$${val.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function formatRelativeTs(tsSec?: number): string {
@@ -454,7 +460,7 @@ export function DataUnionsPage({
   const [newAlgRuntime, setNewAlgRuntime] = useState<"wasm" | "docker">("wasm");
   const [newAlgUri, setNewAlgUri] = useState<string>("oci://ghcr.io/your-org/ftdp-alg:1.0.0");
   const [newAlgSha, setNewAlgSha] = useState<string>("");
-  const [newAlgPrice, setNewAlgPrice] = useState<string>("0.05");
+  const [newAlgPrice, setNewAlgPrice] = useState<string>("2.50");
   const [newAlgWallet, setNewAlgWallet] = useState<string>("");
 
   // (3) Escrowed Data Bounties state
@@ -462,7 +468,7 @@ export function DataUnionsPage({
   const [bountyTitle, setBountyTitle] = useState<string>("");
   const [bountyTopic, setBountyTopic] = useState<string>("trail-running-gear");
   const [bountyDesc, setBountyDesc] = useState<string>("");
-  const [bountyBudget, setBountyBudget] = useState<string>("100");
+  const [bountyBudget, setBountyBudget] = useState<string>("250");
   const [bountyBusy, setBountyBusy] = useState<boolean>(false);
   const [bountyEscrowResult, setBountyEscrowResult] = useState<Record<string, unknown> | null>(null);
 
@@ -934,7 +940,7 @@ curl -s "${baseUrl}/v1/x402/unions/${selectedUnion.id}/query" \\
 const client = new FtdpAgentClient({
   baseUrl: "${baseUrl}",
   agentKey: process.env.FTDP_AGENT_KEY,
-  maxPriceUsdc: ${Math.max(0.05, Number((selectedUnion.pricePerQueryUsdc * 2).toFixed(3)))},
+  maxPriceUsdc: ${Math.max(1.0, Number((selectedUnion.pricePerQueryUsdc * 2).toFixed(2)))},
   x402Pay: async (req) => ({
     txSignature: await paySolanaUsdc(req.recipient, req.amountBaseUnits, req.memo),
     nonce: req.nonce,
@@ -1426,16 +1432,20 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
                     <h3 style={{ margin: "0 0 4px", color: "var(--v2-navy)", fontSize: "1.1rem" }}>{u.name}</h3>
                     <div style={{ fontSize: "0.75rem", fontFamily: "var(--v2-mono)", color: "var(--v2-slate)", marginBottom: 12 }}>{u.id}</div>
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
-                      {plans.map((p) => (
-                        <div key={p.tier} style={{ padding: 10, borderRadius: 9, background: "var(--v2-sand)", border: "1px solid var(--v2-border)", display: "flex", flexDirection: "column", gap: 6 }}>
-                          <span style={{ fontSize: "0.68rem", fontWeight: 700, color: "#156d65", textTransform: "uppercase" }}>{p.tier}</span>
-                          <strong style={{ fontSize: "1.05rem", color: "var(--v2-navy)" }}>${p.priceUsdc}</strong>
-                          <span style={{ fontSize: "0.68rem", color: "var(--v2-slate)" }}>{p.queryQuota.toLocaleString()} queries</span>
-                          <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" style={{ padding: "4px 6px", fontSize: "0.7rem" }} disabled={passBusy} onClick={() => void requestSubscriptionPassInvoice(u.id, p.tier)}>
-                            Get Pass
-                          </button>
-                        </div>
-                      ))}
+                      {plans.map((p) => {
+                        const savingsHint = p.tier === "24h" ? "Save 20% vs PAYG" : p.tier === "30d" ? "Save 40% vs PAYG" : "2 mos free · ~64% off";
+                        return (
+                          <div key={p.tier} style={{ padding: 10, borderRadius: 9, background: "var(--v2-sand)", border: "1px solid var(--v2-border)", display: "flex", flexDirection: "column", gap: 6 }}>
+                            <span style={{ fontSize: "0.68rem", fontWeight: 700, color: "#156d65", textTransform: "uppercase" }}>{p.tier}</span>
+                            <strong style={{ fontSize: "1.05rem", color: "var(--v2-navy)" }}>{formatWholeOrCents(p.priceUsdc)}</strong>
+                            <span style={{ fontSize: "0.68rem", color: "var(--v2-slate)" }}>{p.queryQuota.toLocaleString()} queries</span>
+                            <span style={{ fontSize: "0.64rem", color: "#156d65", fontWeight: 600 }}>{savingsHint}</span>
+                            <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" style={{ padding: "4px 6px", fontSize: "0.7rem", marginTop: "auto" }} disabled={passBusy} onClick={() => void requestSubscriptionPassInvoice(u.id, p.tier)}>
+                              Get Pass
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 );
@@ -1529,7 +1539,7 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
                 </select>
                 <input required placeholder="Artifact URI (oci://, https://, ipfs://, ar://)" value={newAlgUri} onChange={(e) => setNewAlgUri(e.target.value)} style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }} />
                 <input required placeholder="Pinned SHA-256 (0x + 64 hex chars)" value={newAlgSha} onChange={(e) => setNewAlgSha(e.target.value)} style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }} />
-                <input required placeholder="Price per run (USDC, e.g. 0.05)" value={newAlgPrice} onChange={(e) => setNewAlgPrice(e.target.value)} style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }} />
+                <input required placeholder="Price per run (USDC, e.g. 2.50)" value={newAlgPrice} onChange={(e) => setNewAlgPrice(e.target.value)} style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }} />
                 <input required placeholder="Payout Wallet (Solana base58 or ETH 0x)" value={newAlgWallet} onChange={(e) => setNewAlgWallet(e.target.value)} style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }} />
               </div>
               <input required placeholder="Short description (zero raw PII)" value={newAlgDesc} onChange={(e) => setNewAlgDesc(e.target.value)} style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)", marginBottom: 12 }} />
@@ -1563,7 +1573,7 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
                 {bounties.map((b) => (
                   <div key={b.id} className="v2-card" style={{ padding: 20 }}>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
-                      <span className="v2-pill gold">${b.budgetUsdc} USDC</span>
+                      <span className="v2-pill gold">{formatWholeOrCents(b.budgetUsdc)} USDC</span>
                       <span className={`v2-pill ${b.status === "open" ? "live" : ""}`}>{b.status}</span>
                       <span className="v2-pill aqua">escrow: {b.escrowStatus}</span>
                     </div>

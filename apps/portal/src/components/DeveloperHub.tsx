@@ -978,7 +978,7 @@ curl -s ${cleanNodeUrl}/v1/receipts/<receiptId>`}
 const client = new FtdpAgentClient({
   baseUrl: "${cleanNodeUrl}", // HTTPS enforced by default (localhost allowed for dev)
   agentKey: process.env.FTDP_AGENT_KEY, // ftdp_agt_...
-  maxPriceUsdc: 0.25, // Hard spend guard before automatic x402 payment
+  maxPriceUsdc: 1.00, // Hard spend guard before automatic x402 payment
   timeoutMs: 15000,
   // Drop-in compatible with @panorama-protocol/x402-client
   x402Pay: async (req) => ({
