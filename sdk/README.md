@@ -36,7 +36,7 @@ await comments.postRating({
 });
 ```
 
-## Drop-In Website Auto-Capture (`<head>`)
+## Drop-In Website Auto-Capture (`<head>`, `v1.5.0`)
 
 ```html
 <script src="https://fairtradedata.org/sdk/ftdp-snippet.js"></script>
@@ -45,12 +45,52 @@ await comments.postRating({
     endpoint: "https://ftdp-node-production.up.railway.app",
     deploymentId: "0x...",
     namespace: "your-site.com",
-    consentFlags: "3"
+    consentFlags: "3",
+    compliance: {
+      policyVersion: "2026-01",
+      jurisdiction: "US-EU",
+      defaultListSlug: "newsletter"
+    }
   });
 </script>
 ```
 
 Passwords, credit card / CVV inputs, SSNs, file inputs, and auth/session cookies are hard-blocked inside the browser before any request is sent.
+
+## Compliance Proof-as-a-Service & Smart Contact Lists (`v1.5.0`)
+
+Capture timestamped GDPR, CCPA/CPRA, and EU AI Act opt-in proofs with zero extra backend code:
+
+```html
+<!-- Declarative HTML opt-in (works before analytics consent) -->
+<form data-ftdp-compliance-list="newsletter" data-ftdp-purposes="newsletter,product_updates">
+  <input type="email" name="email" required />
+  <input type="checkbox" data-ftdp-consent-checkbox required />
+  <button type="submit">Subscribe</button>
+</form>
+```
+
+```js
+// Programmatic timestamped opt-in proof (POST /v1/compliance/opt-ins)
+await FTDP.recordOptIn({
+  email: "reader@example.com",
+  listSlug: "newsletter",
+  purposes: ["newsletter", "ai_model_opt_in"],
+  policyVersion: "2026-01",
+  jurisdiction: "EU-GDPR",
+  includeContact: true // owner-only AES-256-GCM envelope
+});
+
+// Zero-email opt-out / GDPR Art. 17 erasure (POST /v1/compliance/revocations)
+// Hashes locally in browser — plaintext email is NEVER transmitted
+await FTDP.recordRevocation({
+  email: "reader@example.com",
+  listSlug: "newsletter",
+  reason: "user_opt_out"
+});
+```
+
+Export auto-compliant Smart Contact Lists (`format=json|csv|hubspot|klaviyo|mailchimp`) via `GET /v1/compliance/deployments/:id/smart-contacts` and verify 196B Groth16 exclusion proofs via `GET /v1/compliance/epochs/:epochId/verify` or MCP `ftdp_verify_compliance_epoch`.
 
 ## License
 

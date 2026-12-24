@@ -68,11 +68,11 @@ const PROTOCOL_LAYERS = [
     subtitle: "Blocks passwords, credit cards, and private cookies right on the visitor's device before anything is sent.",
     guarantees: [
       "Automatically shreds passwords, credit card numbers, CVVs, SSNs, file uploads, login cookies, and inline emails/phones locally",
-      "Auto-captures news topics, SPA route changes, active reading time, outbound story clicks, sanitized search, and returning-reader cohorts",
+      "Auto-captures news topics, SPA route changes, active reading time, outbound story clicks, sanitized search, returning-reader cohorts, and v1.5.0 timestamped compliance opt-in proofs",
       "Replaces visitor IDs with an irreversible one-way code so nobody can trace a trend back to a person",
       "Respects each visitor's exact consent switches and stays locked exclusively to your verified website domain",
     ],
-    codeTitle: "ftdp-snippet.js v1.4.0 · Safe Browser Output",
+    codeTitle: "ftdp-snippet.js v1.5.0 · Safe Browser Output",
     code: `// Only safe anonymous trends leave the browser (0 personal info)
 {
   "deploymentId": "0x8a4f...92c1",
@@ -158,7 +158,7 @@ const HERO_TABS = [
   {
     id: "snippet",
     label: "1. Embed Tag",
-    code: `<!-- Drop 1 lightweight tag into your website <head> (v1.4.0) -->
+    code: `<!-- Drop 1 lightweight tag into your website <head> (v1.5.0) -->
 <script src="https://fairtradedata.org/sdk/ftdp-snippet.js"></script>
 <script>
   FTDP.init({
@@ -166,7 +166,8 @@ const HERO_TABS = [
     deploymentId: "your-verified-site-id",
     consentFlags: "11",
     payoutRail: "solana-usdc",
-    autoCapture: { pageViews: true, clicks: true, scrollDepth: true, forms: true, cookies: true }
+    autoCapture: { pageViews: true, clicks: true, scrollDepth: true, forms: true, cookies: true },
+    compliance: { policyVersion: "2026-01", defaultListSlug: "newsletter" }
   });
 </script>`,
   },
@@ -932,6 +933,45 @@ export function LandingPage({
             </div>
           </div>
 
+          <div
+            className="v2-card"
+            style={{
+              padding: 24,
+              marginBottom: 18,
+              borderColor: "rgba(38, 128, 108, 0.38)",
+              background: "linear-gradient(145deg, #f3fbf8, #ffffff)",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 18,
+            }}
+          >
+            <div style={{ flex: "1 1 520px", minWidth: 260 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
+                <span className="v2-pill live">GDPR · CCPA / CPRA · EU AI Act</span>
+                <span className="v2-pill aqua">ftdp-snippet.js v1.5.0</span>
+                <span className="v2-pill">196B Groth16 Exclusion Proofs</span>
+              </div>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.22rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 8px" }}>
+                Compliance Proof-as-a-Service &amp; Auto-Compliant Smart Contact Lists
+              </h3>
+              <p style={{ fontSize: "0.91rem", color: "var(--v2-slate)", lineHeight: 1.56, margin: 0 }}>
+                Even if you never sell data, prove every opt-in and opt-out with court-verifiable math instead of static PDF
+                policies. Drop 3 lines of HTML to record timestamped opt-in hashes, honor zero-email opt-outs &amp; GDPR Art. 17
+                erasure automatically, export scrubbed <strong>HubSpot, Klaviyo, Mailchimp &amp; CSV</strong> Smart Contact Lists,
+                and hand regulators a public zero-PII exclusion proof anytime.
+              </p>
+            </div>
+            {onOpenComplianceProofs && (
+              <div style={{ flex: "0 0 auto" }}>
+                <button type="button" className="v2-btn v2-btn-primary" onClick={onOpenComplianceProofs}>
+                  Launch Compliance Proof Studio →
+                </button>
+              </div>
+            )}
+          </div>
+
           <div className="v2-grid-4">
             {[
               { title: "100% US Dollars (USDC)", sub: "No volatile marketplace tokens or liquidity pool fees to manage." },
@@ -945,26 +985,15 @@ export function LandingPage({
               </div>
             ))}
           </div>
-          {(onOpenComplianceProofs || onOpenAntiReconstruction) && (
+          {onOpenAntiReconstruction && (
             <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 10, marginTop: 18 }}>
-              {onOpenComplianceProofs && (
-                <button
-                  type="button"
-                  className="v2-btn v2-btn-primary v2-btn-sm"
-                  onClick={onOpenComplianceProofs}
-                >
-                  ⚖️ Compliance Proof-as-a-Service &amp; Smart Contact Lists (GDPR / CCPA / EU AI Act) →
-                </button>
-              )}
-              {onOpenAntiReconstruction && (
-                <button
-                  type="button"
-                  className="v2-btn v2-btn-outline v2-btn-sm"
-                  onClick={onOpenAntiReconstruction}
-                >
-                  🛡️ Data Attacks: See how FTDP prevents reconstruction &amp; re-identification →
-                </button>
-              )}
+              <button
+                type="button"
+                className="v2-btn v2-btn-outline v2-btn-sm"
+                onClick={onOpenAntiReconstruction}
+              >
+                🛡️ Data Attacks: See how FTDP prevents reconstruction &amp; re-identification →
+              </button>
             </div>
           )}
         </div>

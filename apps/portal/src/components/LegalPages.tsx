@@ -99,6 +99,13 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
                 <code>x-ftdp-user-vault-key</code> / <code>v1-client:</code>) so not even the node
                 operator can decrypt the stored vault entry.
               </li>
+              <li>
+                <strong>Compliance Proof-as-a-Service &amp; Smart Contact Lists (<code>v1.5.0</code>):</strong>{" "}
+                Optional opt-in contacts captured via <code>FTDP.recordOptIn()</code> or{" "}
+                <code>data-ftdp-compliance-list</code> forms are sealed in owner-only AES-256-GCM{" "}
+                <code>compliance-contact</code> envelopes — never included in public Merkle trees,
+                Groth16 proofs, or auditor endpoints.
+              </li>
             </ul>
 
             <h3>3. Information Provided During B2B Website Onboarding</h3>
@@ -117,7 +124,12 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
             <p>
               End visitors and data subjects retain full control over their consent bitmask.
               Revoking a consent flag immediately updates the Opt-In Consent Merkle Root so future
-              queries exclude those records. In addition, anyone can use the permissionless{" "}
+              queries exclude those records. For Compliance Proof-as-a-Service lists,{" "}
+              <code>FTDP.recordRevocation()</code> hashes your identifier locally in the browser
+              (zero plaintext email is transmitted on opt-out), permanently deletes the encrypted{" "}
+              <code>compliance-contact</code> envelope (GDPR Art. 17 erasure), and records an
+              irreversible zero-PII tombstone so Smart Contact Lists and future audit epochs exclude
+              you automatically. In addition, anyone can use the permissionless{" "}
               <strong>Solana L1 Force-Revoke Escape Hatch</strong> to publish a signed opt-out note
               directly on Solana even if a server ignores a request — participating nodes watch
               Solana automatically and exclude revoked consent hashes from future epoch proofs.
@@ -326,7 +338,7 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
               remains local to your browser.
             </p>
 
-            <h3>2. How <code>ftdp-snippet.js v1.4.0</code> Handles Cookies &amp; Cookie Bridge on Partner Websites</h3>
+            <h3>2. How <code>ftdp-snippet.js v1.5.0</code> Handles Cookies &amp; Cookie Bridge on Partner Websites</h3>
             <ul style={{ paddingLeft: "1.25em" }}>
               <li>
                 <strong>Hard-Blocked Sensitive Cookies:</strong> Any cookie matching authentication,
@@ -335,12 +347,21 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
               </li>
               <li>
                 <strong>First-Party Cookie Bridge (Enabled by Default When <code>cookies: true</code>):</strong>{" "}
-                On partner websites running the v1.4.0 snippet with default{" "}
+                On partner websites running the v1.5.0 snippet with default{" "}
                 <code>autoCapture.cookies: true</code>, the Cookie Bridge reads only sanitized
                 first-party attribution/UTM parameters and safe non-PII preference keys (it does{" "}
                 <strong>not</strong> read third-party cookies, <code>_gid</code>, auth/session
                 cookies, or raw emails). Existing visitor continuity uses an irreversible one-way
                 hash inside the browser so <code>piiFields: 0</code> holds.
+              </li>
+              <li>
+                <strong>Timestamped Compliance Opt-In &amp; Zero-Email Revocation:</strong> When a
+                partner site opts in to <code>compliance</code> mode or adds{" "}
+                <code>data-ftdp-compliance-list</code> attributes to a form,{" "}
+                <code>FTDP.recordOptIn()</code> records a timestamped SHA-256 consent proof (with
+                optional contact encrypted owner-only via AES-256-GCM), while{" "}
+                <code>FTDP.recordRevocation()</code> hashes identifiers locally without transmitting
+                plaintext email and triggers permanent GDPR Art. 17 erasure.
               </li>
               <li>
                 <strong>Explicit Allowlist Only:</strong> Partner websites may optionally allowlist

@@ -91,6 +91,12 @@ test("1. Agent Discovery (/.well-known/agent.json, /llms.txt, /openapi.json) + s
   assert.equal(agentJson.schemaVersion, "1.0");
   assert.ok(Array.isArray(agentJson.dataUnions) && agentJson.dataUnions.length >= 4);
   assert.equal((agentJson.mcp as Record<string, unknown>).remoteUrl as string, "https://api.fairtradedata.org/mcp");
+  const mcpTools = (agentJson.mcp as Record<string, unknown>).tools as string[];
+  assert.ok(mcpTools.includes("ftdp_verify_compliance_epoch"));
+  assert.ok(mcpTools.includes("ftdp_read_user_context"));
+  const endpoints = agentJson.endpoints as Record<string, string>;
+  assert.ok(endpoints.complianceOptIns?.endsWith("/v1/compliance/opt-ins"));
+  assert.ok(endpoints.complianceSmartContacts?.endsWith("/v1/compliance/deployments/{deploymentId}/smart-contacts"));
 
   const llmsRes = await callApi("/llms.txt");
   assert.equal(llmsRes.status, 200);
@@ -99,6 +105,8 @@ test("1. Agent Discovery (/.well-known/agent.json, /llms.txt, /openapi.json) + s
   assert.match(llmsText, /du_topnews_crypto_pulse/);
   assert.match(llmsText, /du_ai_training_verified/);
   assert.match(llmsText, /FTDP_CONSENT_V1/);
+  assert.match(llmsText, /Compliance Proof-as-a-Service/);
+  assert.match(llmsText, /v1\/compliance\/deployments\/:id\/smart-contacts/);
 
   const oaRes = await callApi("/openapi.json");
   assert.equal(oaRes.status, 200);
@@ -106,6 +114,9 @@ test("1. Agent Discovery (/.well-known/agent.json, /llms.txt, /openapi.json) + s
   assert.equal(oa.openapi, "3.1.0");
   assert.ok(oa.paths["/v1/x402/unions/{id}/query"]);
   assert.ok(oa.paths["/mcp"]);
+  assert.ok(oa.paths["/v1/compliance/opt-ins"]);
+  assert.ok(oa.paths["/v1/compliance/deployments/{deploymentId}/smart-contacts"]);
+  assert.ok(oa.paths["/v1/compliance/epochs/{epochId}/verify"]);
 });
 
 test("2, 4, 5 & 7. x402 HTTP 402 pay-per-query, atomic single-use nonce/tx replay guard, zero-PII signal bridge, FTDP_CONSENT_V1 receipts & KYA", async () => {

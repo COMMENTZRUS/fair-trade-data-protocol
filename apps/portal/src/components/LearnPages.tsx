@@ -798,6 +798,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                   <li><strong>Hashed Pseudonym (<code>uidHash</code>)</strong>: one-way SHA-256 hash — cannot be reversed into your email or name.</li>
                   <li><strong>Non-PII Behavioral Signals</strong>: page path, UTM tags, topic selections, ratings, scroll depth, and allowlisted theme/locale cookies.</li>
                   <li><strong>Public Zero-PII Math Receipts (Solana + Arweave)</strong>: daily at 3:00 AM ET, proportional contributor shares and a proof showing <code>piiFields: 0</code> are snapshotted, proven with RISC Zero, timestamped on Solana, and archived permanently on Arweave — zero raw browsing data ever goes on-chain.</li>
+                  <li><strong>Compliance Proof-as-a-Service &amp; Smart Contact Lists (<code>v1.5.0</code>)</strong>: timestamped opt-in hashes (<code>FTDP.recordOptIn()</code> / <code>data-ftdp-compliance-list</code>) and 196B Groth16 exclusion proofs let SaaS apps prove GDPR, CCPA/CPRA, and EU AI Act compliance while feeding HubSpot, Klaviyo, Mailchimp, or CSV lists that auto-exclude revoked users.</li>
                 </ul>
               </div>
               <div className="ftd-card-box">
@@ -808,6 +809,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                   <li><strong>Passwords, PINs, CVV, Card Numbers, SSNs, File Uploads</strong>: hard-dropped inside the browser before any network request is made.</li>
                   <li><strong>Auth / Session / JWT / CSRF Cookies</strong>: automatically stripped by regex blocklist — never captured.</li>
                   <li><strong>Email, Name, Phone, Street Address</strong>: auto-routed into <code>FtdpPiiVault</code> (AES-256-GCM local-only, or optional <code>v1-client:</code> user-only key so not even the server operator can unlock it) and hard-blocked from federated peer replication.</li>
+                  <li><strong>Compliance Contacts &amp; GDPR Art. 17 Tombstones</strong>: optional opt-in contacts live in owner-only AES-256-GCM <code>compliance-contact</code> envelopes (never in public Merkle trees); zero-email <code>FTDP.recordRevocation()</code> permanently erases the envelope and leaves only an irreversible zero-PII tombstone.</li>
                   <li><strong>Spoofed Websites &amp; Ignored Opt-Outs</strong>: unverified origins are blocked with <code>HTTP 403</code>, and anyone can post a signed Force-Revoke Escape Hatch note directly on Solana to withdraw consent permissionlessly.</li>
                 </ul>
               </div>
@@ -962,7 +964,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                   live: true,
                   title: "M4.5: Agentic Data Economy (x402, Remote MCP, Receipts & Kill Switch)",
                   items: [
-                    "Machine-readable /.well-known/agent.json, /llms.txt, /openapi.json, HTTP 402 (x402) pay-per-query USDC licensing, and hosted Streamable-HTTP Remote MCP (/mcp) with 8 scoped tools & @ftdp/agent-sdk.",
+                    "Machine-readable /.well-known/agent.json, /llms.txt, /openapi.json, HTTP 402 (x402) pay-per-query USDC licensing, and hosted Streamable-HTTP Remote MCP (/mcp) with 10 scoped tools & @ftdp/agent-sdk.",
                     "Cryptographic FTDP_CONSENT_V1 provenance receipts (GET /v1/receipts/:id), fail-closed zero-PII Panorama signal bridge (400 pii_forbidden + Sybil caps), and signed HMAC webhooks.",
                     "Autonomous Steward Agents (quant + AES-256-GCM BYO LLM), KYA (0–100) buyer trust scores, A2A Request-for-Data (RFD) deal rooms, daily spend ceilings, and 1-click Emergency Kill Switch in the Publisher Dashboard.",
                   ],
@@ -975,6 +977,16 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                     "Permanent $0 Arweave receipts dual-anchored inside Solana Mainnet-Beta Memos (zero raw user data or PII ever uploaded to Arweave or Solana).",
                     "Living History v3.7.0 Chrome/Brave/Firefox extension verifies BLS12-381 Groth16 proofs fail-closed right in your browser against pinned VK, imageId, and anchor signer(s).",
                     "Permissionless Solana L1 Force-Revoke Escape Hatch, 1-command read-only federated zero-PII DefraDB replicas (FtdpPiiVault never synced), and optional client-wrapped v1-client: PII vaults.",
+                  ],
+                },
+                {
+                  badge: "LIVE NOW · NEW",
+                  live: true,
+                  title: "M4.7: Compliance Proof-as-a-Service, Smart Contact Lists & BYOC AI Vaults",
+                  items: [
+                    "ftdp-snippet.js v1.5.0 declarative HTML opt-in capture (data-ftdp-compliance-list), programmatic FTDP.recordOptIn(), and zero-email local-hash FTDP.recordRevocation() with GDPR Art. 17 erasure tombstones.",
+                    "Auto-compliant Smart Contact Lists (/v1/compliance/deployments/:id/smart-contacts) formatted for HubSpot, Klaviyo, Mailchimp, CSV, and JSON — auto-stripping off-chain & Solana L1 Force-Revoke withdrawals.",
+                    "196B BLS12-381 Groth16 + RISC Zero exclusion audit epochs verifiable publicly or via MCP ftdp_verify_compliance_epoch, plus Living History v3.7.0 portable BYOC encrypted AI memory vaults (ftdp_read_user_context).",
                   ],
                 },
                 {

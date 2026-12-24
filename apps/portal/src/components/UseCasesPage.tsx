@@ -5,6 +5,7 @@ interface UseCasesPageProps {
   onOpenOnboard: () => void;
   onOpenDevelopers: () => void;
   onOpenDashboard: () => void;
+  onOpenComplianceProofs?: () => void;
 }
 
 interface UseCaseProfile {
@@ -101,7 +102,7 @@ const USE_CASES: UseCaseProfile[] = [
         deviceClass: "desktop",
         replication: "defradb-federated-zero-pii",
         settlement: "solana-multisplitter-3am-et-risc0",
-        snippetVersion: "1.4.0",
+        snippetVersion: "1.5.0",
       },
     },
   },
@@ -253,6 +254,48 @@ const USE_CASES: UseCaseProfile[] = [
       },
     },
   },
+  {
+    id: "compliance",
+    tag: "GDPR · CCPA · AI Act",
+    shortTitle: "Compliance & CRM",
+    headline: "Compliance Proof-as-a-Service & Auto-Compliant Smart Contact Lists",
+    recommendedUnion: "FTDP Compliance PaaS · ftdp-snippet.js v1.5.0 + 196B Groth16 Exclusion Proofs",
+    unionBadge: "Live · GDPR / CCPA / EU AI Act",
+    challenge:
+      "Even SaaS apps, newsletters, and AI teams that never sell data face severe GDPR, CCPA/CPRA, and EU AI Act fines if they cannot prove when a user opted in, that opt-outs were permanently honored, and that erased contacts were excluded from campaigns and model training.",
+    solution:
+      "Drop 3 lines of HTML (data-ftdp-compliance-list) or call FTDP.recordOptIn() / FTDP.recordRevocation() via ftdp-snippet.js v1.5.0. Opt-ins create timestamped SHA-256 receipts with optional owner-only AES-256-GCM contact envelopes; revocations hash locally (zero plaintext email transmitted), permanently delete the encrypted contact envelope (GDPR Art. 17 tombstone), and honor Solana L1 Force-Revoke opt-outs automatically. Export scrubbed HubSpot, Klaviyo, Mailchimp, or CSV Smart Contact Lists and verify 196B BLS12-381 Groth16 + RISC Zero exclusion proofs publicly.",
+    metrics: [
+      { label: "Snippet Setup", value: "3 Lines HTML (v1.5.0)" },
+      { label: "CRM Feeds", value: "HubSpot / Klaviyo / CSV" },
+      { label: "Audit Proof", value: "196B Groth16 · 0 PII" },
+    ],
+    signalsStreamed: [
+      "Timestamped SHA-256 subjectHash, policyHash & consentProofHash receipts (works before analytics consent)",
+      "Auto-compliant Smart Contact Lists (json, csv, hubspot, klaviyo, mailchimp) with CSV formula-injection neutralization",
+      "196B BLS12-381 Groth16 + RISC Zero exclusion epochs verifiable via /v1/compliance/epochs/:id/verify & MCP",
+    ],
+    neverShared: [
+      "Plaintext emails or contact records in public proofs, Merkle trees, or revocation calls",
+      "Deleted contact envelopes after GDPR Art. 17 erasure (permanently purged, leaving only a zero-PII tombstone)",
+      "Users who revoked off-chain or via the permissionless Solana L1 Force-Revoke Escape Hatch",
+    ],
+    samplePayload: {
+      endpoint: "GET /v1/compliance/deployments/:id/smart-contacts?format=hubspot",
+      snippetVersion: "1.5.0",
+      consentProof: {
+        policyVersion: "2026-01",
+        jurisdiction: "EU-GDPR",
+        subjectHash: "0x9e3f...a41b",
+        piiFields: 0,
+      },
+      auditEpoch: {
+        groth16Verified: true,
+        revokedExcludedCount: 14,
+        verifyTool: "ftdp_verify_compliance_epoch",
+      },
+    },
+  },
 ];
 
 interface SwitchItem {
@@ -273,6 +316,7 @@ export function UseCasesPage({
   onOpenOnboard,
   onOpenDevelopers,
   onOpenDashboard,
+  onOpenComplianceProofs,
 }: UseCasesPageProps) {
   const [activeId, setActiveId] = useState<string>("ecommerce");
   const [monthlyEventsK, setMonthlyEventsK] = useState<number>(500); // 500k consented events / mo
@@ -441,6 +485,35 @@ export function UseCasesPage({
                 <pre className="v2-code-pre">{JSON.stringify(active.samplePayload, null, 2)}</pre>
               </div>
             </div>
+
+            {active.id === "compliance" && onOpenComplianceProofs && (
+              <div
+                style={{
+                  marginTop: 22,
+                  padding: "18px 20px",
+                  borderRadius: 12,
+                  background: "linear-gradient(145deg, #f3fbf8, #ffffff)",
+                  border: "1px solid rgba(38, 128, 108, 0.35)",
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 14,
+                }}
+              >
+                <div style={{ flex: "1 1 380px" }}>
+                  <strong style={{ color: "var(--v2-navy)", display: "block", marginBottom: 4 }}>
+                    Try the No-Login Groth16 Exclusion Simulator &amp; Smart Contact List Studio
+                  </strong>
+                  <span style={{ fontSize: "0.86rem", color: "var(--v2-slate)" }}>
+                    Copy the 3-line <code>v1.5.0</code> HTML form snippet, run a live GDPR Art. 17 erasure proof, or inspect public auditor verification endpoints.
+                  </span>
+                </div>
+                <button type="button" className="v2-btn v2-btn-primary" onClick={onOpenComplianceProofs}>
+                  Launch Compliance Proof Studio →
+                </button>
+              </div>
+            )}
 
             {active.id === "publishers" && (
               <div
@@ -858,7 +931,7 @@ export function UseCasesPage({
                   <tr>
                     <td><strong>Consent Compliance</strong></td>
                     <td>Unverifiable PDF checkboxes with high GDPR / CCPA audit risk</td>
-                    <td>Cryptographic <strong>Opt-In Consent Merkle Proofs</strong>, permanent Arweave/Solana zero-PII receipts &amp; 1-click <strong>Solana Force-Revoke Escape Hatch</strong></td>
+                    <td><strong>Compliance Proof-as-a-Service</strong>, <strong>Auto-Compliant Smart Contact Lists</strong> (HubSpot/Klaviyo/Mailchimp/CSV), Merkle proofs, permanent Arweave/Solana receipts &amp; 1-click <strong>Solana Force-Revoke Escape Hatch</strong></td>
                   </tr>
                   <tr>
                     <td><strong>AI Agent Licensing</strong></td>

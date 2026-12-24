@@ -23,7 +23,10 @@
     "arweaveDaEnabled": true,
     "solanaMemoEpochAnchoring": true,
     "permissionlessForceRevoke": true,
-    "clientWrappedVaultKeys": true
+    "clientWrappedVaultKeys": true,
+    "complianceProofAsAService": true,
+    "smartContactLists": true,
+    "gdprArt17ErasureTombstones": true
   },
   "mcp": {
     "package": "@ftdp/agent-sdk",
@@ -41,7 +44,9 @@
       "ftdp_get_contributor_stats",
       "ftdp_get_kya_reputation",
       "ftdp_list_rfds",
-      "ftdp_verify_consent_receipt"
+      "ftdp_verify_consent_receipt",
+      "ftdp_read_user_context",
+      "ftdp_verify_compliance_epoch"
     ]
   },
   "sdks": {
@@ -75,7 +80,19 @@
     "stewardAgents": "https://ftdp-node-production.up.railway.app/v1/agents/stewards/{unionId}",
     "agentLedger": "https://ftdp-node-production.up.railway.app/v1/agents/ledger",
     "killSwitch": "https://ftdp-node-production.up.railway.app/v1/agents/kill-switch",
-    "webhooks": "https://ftdp-node-production.up.railway.app/v1/webhooks"
+    "webhooks": "https://ftdp-node-production.up.railway.app/v1/webhooks",
+    "privateUnions": "https://ftdp-node-production.up.railway.app/v1/private-unions",
+    "cleanRoomTemplates": "https://ftdp-node-production.up.railway.app/v1/clean-rooms/templates",
+    "cleanRoomSimulate": "https://ftdp-node-production.up.railway.app/v1/clean-rooms/simulate",
+    "cleanRooms": "https://ftdp-node-production.up.railway.app/v1/clean-rooms",
+    "complianceSimulate": "https://ftdp-node-production.up.railway.app/v1/compliance/simulate",
+    "complianceOptIns": "https://ftdp-node-production.up.railway.app/v1/compliance/opt-ins",
+    "complianceRevocations": "https://ftdp-node-production.up.railway.app/v1/compliance/revocations",
+    "complianceOverview": "https://ftdp-node-production.up.railway.app/v1/compliance/deployments/{deploymentId}/overview",
+    "complianceSmartContacts": "https://ftdp-node-production.up.railway.app/v1/compliance/deployments/{deploymentId}/smart-contacts",
+    "complianceProveEpoch": "https://ftdp-node-production.up.railway.app/v1/compliance/deployments/{deploymentId}/epochs/prove",
+    "complianceVerifyEpoch": "https://ftdp-node-production.up.railway.app/v1/compliance/epochs/{epochId}/verify",
+    "complianceVerifyProof": "https://ftdp-node-production.up.railway.app/v1/compliance/proofs/{consentProofHash}/verify"
   },
   "capabilities": {
     "x402": {

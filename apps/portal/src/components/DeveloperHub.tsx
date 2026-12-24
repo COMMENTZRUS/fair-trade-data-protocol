@@ -57,6 +57,7 @@ type DocSectionId =
   | "sdk"
   | "api"
   | "privacy-spec"
+  | "compliance"
   | "zk-validium"
   | "solana-contracts"
   | "evm-contracts"
@@ -81,6 +82,7 @@ const DOC_NAV_GROUPS: Array<{
       { id: "sdk", label: "TypeScript SDK (@ftdp/sdk)", badge: "Dual ESM/CJS", keywords: "solana pda anchor web3 evm client isClaimableSolanaWallet import cli vault key x-ftdp-user-vault-key arweave" },
       { id: "api", label: "REST API Reference", badge: "55+ Routes", keywords: "http endpoints curl health records deployments csv analytics jwt x402 mcp kya rfd webhooks zk light node living history backfill chat arweave validium force-revoke vault key" },
       { id: "privacy-spec", label: "Privacy Firewall & Consent", keywords: "pii vault aes-256-gcm merkle bitmask gdpr ccpa csv hashed autocomplete jwt referrer vault key x-ftdp-user-vault-key v1-client force-revoke" },
+      { id: "compliance", label: "Compliance PaaS & Smart Contacts", badge: "v1.5.0", keywords: "gdpr ccpa cpra eu ai act compliance opt-in revocation smart contact list hubspot klaviyo mailchimp tombstone groth16 risc0 ftdp_verify_compliance_epoch" },
       { id: "zk-validium", label: "ZK-Validium, Arweave & Escape Hatch", badge: "v3.3", keywords: "zk validium arweave ans-104 turbo solana memo escape hatch force revoke revocation groth16 bls12-381 risc0 light node living history" },
     ],
   },
@@ -103,8 +105,10 @@ const DOC_NAV_GROUPS: Array<{
 const API_ENDPOINTS = [
   { group: "Health & SDK", method: "GET", path: "/health", desc: "Node health, storageDriver ('defradb' | 'local'), settlementRails, and live defradbConnected status" },
   { group: "Health & SDK", method: "GET", path: "/sdk/ftdp-snippet.js", desc: "Hosted zero-dependency auto-capture & compliance <head> browser snippet (v1.5.0 — topics, SPA, Cookie Bridge, timestamped opt-in proofs & zero-email revocations)" },
+  { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/simulate", desc: "Public no-login live Groth16 exclusion proof & Smart Contact List simulator" },
   { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/opt-ins", desc: "Ingest timestamped consent opt-in proof (SHA-256 subjectHash + policyHash; optional email encrypted via AES-256-GCM)" },
   { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/revocations", desc: "Ingest opt-out / GDPR Art. 17 erasure (permanently deletes encrypted contact envelope & records tombstone)" },
+  { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/deployments/:id/overview", desc: "Owner/scoped-agent compliance overview: active/revoked counts, Merkle roots & recent epochs" },
   { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/deployments/:id/smart-contacts", desc: "Owner/scoped-agent Smart Contact List feed (format=json|csv|hubspot|klaviyo|mailchimp; auto-excludes revoked users)" },
   { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/deployments/:id/epochs/prove", desc: "Generate 196B BLS12-381 Groth16 + RISC Zero exclusion proof over active & revocation Merkle roots" },
   { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/epochs/:epochId/verify", desc: "Public zero-PII regulator verification for compliance audit epochs" },
@@ -666,6 +670,12 @@ Value: ftdp-site-verification=<your-unique-token>`}
                           Internal CTA clicks and consent-segregated form submissions (passwords, CVV/cards, SSNs, files, and auth cookies are hard-blocked)
                         </td>
                       </tr>
+                      <tr>
+                        <td className="mono">compliance_opt_in / compliance_revocation</td>
+                        <td>
+                          Declarative <code>&lt;form data-ftdp-compliance-list=&quot;...&quot;&gt;</code> + <code>[data-ftdp-consent-checkbox]</code> capture, <code>FTDP.recordOptIn()</code>, and zero-email local-hash <code>FTDP.recordRevocation()</code> (works even before analytics consent)
+                        </td>
+                      </tr>
                     </tbody>
                   </table>
                 </div>
@@ -687,6 +697,9 @@ window.FTDP?.trackStoryAction("story_upvote", { storyId: "tn-2026-412", section:
                 <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 18 }}>
                   <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={() => setSection("agentic")}>
                     Agentic Economy (x402 &amp; MCP) →
+                  </button>
+                  <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => setSection("compliance")}>
+                    Compliance PaaS &amp; Smart Contacts
                   </button>
                   <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => setSection("sdk")}>
                     TypeScript SDK (@ftdp/sdk)
@@ -919,6 +932,16 @@ curl -s ${cleanNodeUrl}/v1/receipts/<receiptId>`}
                         <td className="mono">ftdp_verify_consent_receipt</td>
                         <td><span className="v2-pill aqua">read:catalog</span></td>
                         <td>Cryptographically verify an <code>FTDP_CONSENT_V1</code> receipt by ID</td>
+                      </tr>
+                      <tr>
+                        <td className="mono">ftdp_read_user_context</td>
+                        <td><span className="v2-pill aqua">read:catalog / BYOC grant</span></td>
+                        <td>Read portable AES-256-GCM BYOC Living History AI memory vault grants with Solana kill-switch verification</td>
+                      </tr>
+                      <tr>
+                        <td className="mono">ftdp_verify_compliance_epoch</td>
+                        <td><span className="v2-pill aqua">read:catalog</span></td>
+                        <td>Verify a Compliance PaaS GDPR/CCPA/EU AI Act exclusion proof epoch (Groth16 + Merkle roots + <code>piiFields: 0</code>)</td>
                       </tr>
                     </tbody>
                   </table>
@@ -1252,6 +1275,139 @@ await ftdp.ingestV1Record(record, { "x-ftdp-user-vault-key": userVaultKey });`}
                     ZK-Validium, Arweave &amp; Solana Escape Hatch guide →
                   </button>
                 </div>
+              </>
+            )}
+
+            {/* 5A. COMPLIANCE PROOF-AS-A-SERVICE & SMART CONTACT LISTS */}
+            {section === "compliance" && (
+              <>
+                <span className="v2-pill gold" style={{ marginBottom: 10 }}>Compliance PaaS · Snippet v1.5.0</span>
+                <h2>Compliance Proof-as-a-Service &amp; Auto-Compliant Smart Contact Lists</h2>
+                <div className="v2-callout green">
+                  <strong>PDF Promises vs. Court-Verifiable Math:</strong> Even SaaS apps and
+                  newsletters that never sell data face massive GDPR, CCPA/CPRA, and EU AI Act audit
+                  risk. With <code>ftdp-snippet.js v1.5.0</code>, every opt-in creates a timestamped
+                  cryptographic consent receipt, every opt-out triggers permanent GDPR Art. 17 erasure
+                  with a zero-PII tombstone, and your CRM pulls{" "}
+                  <strong>auto-compliant Smart Contact Lists</strong> backed by 196-byte BLS12-381
+                  Groth16 + RISC Zero exclusion proofs.
+                </div>
+
+                <h3>1. Declarative 3-Line HTML Opt-In Capture (<code>v1.5.0</code>)</h3>
+                <p style={{ fontSize: "0.9rem" }}>
+                  Add <code>data-ftdp-compliance-list</code>, <code>data-ftdp-purposes</code>, and{" "}
+                  <code>data-ftdp-consent-checkbox</code> to any existing signup or waitlist form.
+                  The snippet hashes the email locally via Web Crypto SHA-256 into{" "}
+                  <code>subjectHash</code>, captures <code>policyHash</code> + ISO timestamp, and
+                  works even before optional analytics consent is granted:
+                </p>
+                <CodeBlock
+                  title="Declarative HTML Form Capture (Works With HubSpot, Klaviyo, Mailchimp & Custom Forms)"
+                  code={`<script src="https://fairtradedata.org/sdk/ftdp-snippet.js"></script>
+<script>
+  FTDP.init({
+    endpoint: "${cleanNodeUrl}",
+    deploymentId: "${effectiveDepId || "YOUR_DEPLOYMENT_ID"}",
+    compliance: {
+      policyVersion: "2026-01",
+      jurisdiction: "US-EU",
+      defaultListSlug: "newsletter"
+    }
+  });
+</script>
+
+<form data-ftdp-compliance-list="newsletter" data-ftdp-purposes="newsletter,product_updates">
+  <input type="email" name="email" required placeholder="you@company.com" />
+  <label>
+    <input type="checkbox" data-ftdp-consent-checkbox required />
+    I agree to the Privacy Policy (v2026-01)
+  </label>
+  <button type="submit">Join List</button>
+</form>`}
+                  onCopy={props.copyText}
+                />
+
+                <h3>2. Programmatic JS API: Opt-In &amp; Zero-Email Revocation</h3>
+                <p style={{ fontSize: "0.9rem" }}>
+                  Opt-ins optionally store the contact in an owner-only AES-256-GCM{" "}
+                  <code>contactEnvelope</code> (AAD suffix <code>compliance-contact</code> — never
+                  present in Merkle trees or public proofs).{" "}
+                  <strong>Revocations never transmit plaintext email:</strong>{" "}
+                  <code>FTDP.recordRevocation()</code> hashes locally, deletes the encrypted{" "}
+                  <code>contactEnvelope</code> permanently (GDPR Art. 17 erasure), and records an
+                  irreversible zero-PII tombstone (even for pre-emptive opt-outs).
+                </p>
+                <CodeBlock
+                  title="FTDP.recordOptIn() & Zero-Email FTDP.recordRevocation()"
+                  code={`// 1. Record timestamped opt-in proof (POST /v1/compliance/opt-ins)
+const proof = await window.FTDP.recordOptIn({
+  email: "reader@example.com",
+  listSlug: "newsletter",
+  purposes: ["newsletter", "ai_model_opt_in"],
+  policyVersion: "2026-01",
+  jurisdiction: "EU-GDPR",
+  includeContact: true // encrypted owner-only via AES-256-GCM
+});
+
+// 2. Zero-email opt-out / GDPR Art. 17 erasure (POST /v1/compliance/revocations)
+// Hashes locally in browser — plaintext email NEVER leaves the device
+await window.FTDP.recordRevocation({
+  email: "reader@example.com",
+  listSlug: "newsletter",
+  reason: "user_opt_out"
+});`}
+                  onCopy={props.copyText}
+                />
+
+                <h3>3. Auto-Compliant SaaS CRM Feeds (Smart Contact Lists)</h3>
+                <p style={{ fontSize: "0.9rem" }}>
+                  Pull live contact lists formatted directly for <code>json</code>,{" "}
+                  <code>csv</code> (formula-injection neutralized), <code>hubspot</code>,{" "}
+                  <code>klaviyo</code>, or <code>mailchimp</code>. Revoked users and Solana L1{" "}
+                  <strong>Force-Revoke Escape Hatch</strong> withdrawals are stripped automatically
+                  before export:
+                </p>
+                <CodeBlock
+                  title="Smart Contact List Pull (Bearer JWT or Scoped Agent Key)"
+                  code={`# Formats: json | csv | hubspot | klaviyo | mailchimp
+curl -s "${cleanNodeUrl}/v1/compliance/deployments/${effectiveDepId || "YOUR_DEPLOYMENT_ID"}/smart-contacts?listSlug=newsletter&format=hubspot" \\
+  -H "Authorization: Bearer <YOUR_JWT_OR_AGENT_KEY>"
+
+# Owner compliance overview (active/revoked counts, Merkle roots, recent epochs)
+curl -s "${cleanNodeUrl}/v1/compliance/deployments/${effectiveDepId || "YOUR_DEPLOYMENT_ID"}/overview" \\
+  -H "Authorization: Bearer <YOUR_JWT_OR_AGENT_KEY>"`}
+                  onCopy={props.copyText}
+                />
+
+                <h3>4. Regulator Audit Proofs &amp; MCP Verification</h3>
+                <p style={{ fontSize: "0.9rem" }}>
+                  Generate a 196-byte BLS12-381 Groth16 + RISC Zero <code>ReceiptClaim</code> over
+                  both <code>consentMerkleRoot</code> and <code>revocationMerkleRoot</code> ({" "}
+                  <code>piiFields == 0</code>). Regulators, customers, and AI agents can verify
+                  proofs publicly with zero access to contact emails:
+                </p>
+                <CodeBlock
+                  title="Prove Epoch, Verify Publicly & Call MCP ftdp_verify_compliance_epoch"
+                  code={`# 1. Prove compliance epoch (owner auth)
+curl -s -X POST "${cleanNodeUrl}/v1/compliance/deployments/${effectiveDepId || "YOUR_DEPLOYMENT_ID"}/epochs/prove" \\
+  -H "Authorization: Bearer <YOUR_JWT_OR_AGENT_KEY>"
+
+# 2. Public regulator verification (no auth, 0 PII)
+curl -s "${cleanNodeUrl}/v1/compliance/epochs/<epochId>/verify"
+curl -s "${cleanNodeUrl}/v1/compliance/proofs/<consentProofHash>/verify"
+
+# 3. No-login live Groth16 exclusion simulator
+curl -s -X POST "${cleanNodeUrl}/v1/compliance/simulate" \\
+  -H "Content-Type: application/json" \\
+  -d '{"listSlug":"newsletter","policyVersion":"2026-01","jurisdiction":"US-EU"}'
+
+# 4. Verify via hosted Remote MCP (/mcp)
+curl -s -X POST "${cleanNodeUrl}/mcp" \\
+  -H "x-ftdp-agent-key: <ftdp_agt_...>" \\
+  -H "Content-Type: application/json" \\
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ftdp_verify_compliance_epoch","arguments":{"epochId":"<epochId>"}}}'`}
+                  onCopy={props.copyText}
+                />
               </>
             )}
 

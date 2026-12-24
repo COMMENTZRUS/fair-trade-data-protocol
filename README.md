@@ -5,9 +5,11 @@
 An open-source, consent-first **B2B Data Union** & **Agentic Data Economy** protocol uniting:
 
 - **Fair Trade Data Foundation (FTDF) Vision** (`https://fairtradedata.org`): Community-governed zero-PII Data Unions settling 100% in canonical USDC (**96.5% participating websites & publishers / 3.5% Fair Trade Data Foundation**).
-- **Storage Layer Security (SLS v2) & Client-Side Privacy Firewall (`v1.4.0`)**: Consent-segregated user records (`anon`, `pii`, `flags`, `meta`), double-hashed Merkle consent proofs, per-deployment `HKDF-SHA256 + AES-256-GCM` PII vaults (with optional zero-knowledge-to-operator `v1-client:` wrapping via `x-ftdp-user-vault-key`), and browser-side PII shredding (`ftdp-snippet.js v1.4.0` + Cookie Bridge).
-- **Agentic Data Economy (`x402`, Remote `/mcp`, KYA, Stewards, A2A RFDs)**: Machine-readable discovery (`/.well-known/agent.json`, `/llms.txt`, `/openapi.json`), HTTP 402 pay-per-query USDC licensing, Streamable-HTTP JSON-RPC 2.0 MCP server with scoped `ftdp_agt_...` keys, signed `FTDP_CONSENT_V1` provenance receipts, deterministic Know Your Agent (KYA) trust scoring, autonomous Steward Agents with 1-click Emergency Kill Switch, and Agent-to-Agent Request-for-Data (RFD) deal rooms.
-- **ZK-Validium Decentralization Suite & Living History App (`v3.3.0`)**: Live BLS12-381 Groth16 epoch proving (`piiFields == 0` enforced in R1CS) + optional Railway RISC Zero zkVM STARK worker, permanent `$0.00` (<100 KB ArDrive Turbo) Arweave ANS-104 epoch receipts dual-anchored inside Solana Mainnet-Beta SPL Memo v2 transactions, permissionless Solana L1 **Consent Force-Revoke Escape Hatch** (`/v1/consent/force-revoke/*`), and 1-command federated zero-PII `defradb.rs` replicas (`FtdpPiiVault` never replicated) — independently verified in-browser by the **Living History App v3.3.0** Chrome/Brave/Firefox extension.
+- **Storage Layer Security (SLS v2) & Client-Side Privacy Firewall (`v1.5.0`)**: Consent-segregated user records (`anon`, `pii`, `flags`, `meta`), double-hashed Merkle consent proofs, per-deployment `HKDF-SHA256 + AES-256-GCM` PII vaults (with optional zero-knowledge-to-operator `v1-client:` wrapping via `x-ftdp-user-vault-key`), and browser-side PII shredding (`ftdp-snippet.js v1.5.0` + Cookie Bridge + Compliance PaaS opt-in/revocation capture).
+- **Compliance Proof-as-a-Service & Auto-Compliant Smart Contact Lists (GDPR, CCPA & EU AI Act)**: Declarative `data-ftdp-compliance-list` HTML forms, `FTDP.recordOptIn()`, and zero-email local-hash `FTDP.recordRevocation()` with GDPR Art. 17 erasure tombstones (`/v1/compliance/*`), SaaS CRM feeds (`json | csv | hubspot | klaviyo | mailchimp`) that auto-exclude off-chain & Solana L1 Force-Revoke withdrawals, 196B BLS12-381 Groth16 + RISC Zero exclusion proofs, and the `ftdp_verify_compliance_epoch` MCP tool.
+- **Private Data Unions & Enterprise Data Clean Rooms**: Invite-only permissioned Data Unions (`/v1/private-unions/*`) and multi-party zero-row Data Clean Rooms (`/v1/clean-rooms/*`) enforcing complementary k-anonymity, Discrete Gaussian zCDP, and per-key privacy odometers.
+- **Agentic Data Economy (`x402`, Remote `/mcp`, KYA, Stewards, A2A RFDs)**: Machine-readable discovery (`/.well-known/agent.json`, `/llms.txt`, `/openapi.json`), HTTP 402 pay-per-query USDC licensing, Streamable-HTTP JSON-RPC 2.0 MCP server (10 scoped tools incl. `ftdp_read_user_context` & `ftdp_verify_compliance_epoch`) with scoped `ftdp_agt_...` keys, signed `FTDP_CONSENT_V1` provenance receipts, deterministic Know Your Agent (KYA) trust scoring, autonomous Steward Agents with 1-click Emergency Kill Switch, and Agent-to-Agent Request-for-Data (RFD) deal rooms.
+- **ZK-Validium Decentralization Suite & Living History App (`v3.7.0`)**: Live BLS12-381 Groth16 epoch proving (`piiFields == 0` enforced in R1CS) + optional Railway RISC Zero zkVM STARK worker, permanent `$0.00` (<100 KB ArDrive Turbo) Arweave ANS-104 epoch receipts dual-anchored inside Solana Mainnet-Beta SPL Memo v2 transactions, permissionless Solana L1 **Consent Force-Revoke Escape Hatch** (`/v1/consent/force-revoke/*`), and 1-command federated zero-PII `defradb.rs` replicas (`FtdpPiiVault` never replicated) — independently verified in-browser by the **Living History App v3.7.0** Chrome/Brave/Firefox extension (with portable BYOC encrypted AI memory vaults & optional OpenRouter OAuth).
 - **Constant-Time MultiSplitter Data Unions (Solana Mainnet-Beta & EVM)**: `O(1)` revenue splitting for unlimited shareholders on Solana (`admin-union` Anchor 0.30.1 & `spl-union` Token-2022 Anchor 0.32.1) and EVM (`MultiSplitter`, `AutoPullSplitter`, gasless EIP-712 updates).
 
 Private applications (such as **Panorama Protocol** and **Top News**) and third-party sites connect to FTDP strictly as registered **Deployments** or via the 1-snippet zero-PII signal bridge, keeping app IP proprietary while participating in open, cryptographically verifiable Data Unions.
@@ -23,16 +25,17 @@ fair-trade-data-protocol/
 ├── spec/                          # FTDP v1 Protocol Specification, Comment Protocol & Dual-Chain specs
 ├── contracts/                     # Hardened EVM MultiSplitter Data Unions, SLS v2 Access/Market & Factory
 ├── contracts-solana/              # Solana Anchor Admin & Token-2022 Transfer-Hook Data Unions
-├── sdk/                           # @ftdp/sdk dual ESM/CJS library + embeddable ftdp-snippet.js (v1.4.0)
+├── sdk/                           # @ftdp/sdk dual ESM/CJS library + embeddable ftdp-snippet.js (v1.5.0)
 ├── packages/
 │   ├── agent-sdk/                 # @ftdp/agent-sdk (x402 auto-pay, MCP, Vercel AI / OpenAI / LangGraph adapters)
+│   ├── da-anchor/                 # @ftdp/da-anchor shared Arweave ANS-104, Solana Memo v2 & RFC-6962 Merkle helpers
 │   ├── ftdp-import/               # @ftdp/import streaming zero-PII log importer CLI (Nginx, Cloudflare, Vercel)
 │   └── ftdp-eth-splitter/         # Standalone EVM MultiSplitter & AutoPull Solidity submodule
-├── node/                          # @ftdp/node reference server (Ingest, DefraDB, x402, MCP, ZK Prover, Connectors)
+├── node/                          # @ftdp/node reference server (Ingest, DefraDB, x402, MCP, Compliance PaaS, ZK Prover)
 ├── zk/risc0-union-prover/         # Optional Railway Rust RISC Zero zkVM STARK worker + shared epoch circuit
 ├── apps/
-│   ├── portal/                    # Unified fairtradedata.org Portal, Dashboard, Docs & Living History showcase
-│   └── passport-extension/        # Living History App v3.3.0 (Chrome/Brave MV3 & Firefox Gecko trustless ZK-Validium Light Node)
+│   ├── portal/                    # Unified fairtradedata.org Portal, Dashboard, Compliance Studio, Docs & Living History showcase
+│   └── passport-extension/        # Living History App v3.7.0 (Chrome/Brave MV3 & Firefox Gecko Light Node + BYOC Vaults)
 └── scripts/
     └── test-cross-stack.js        # Full SDK -> ftdp-node -> Solidity EVM cross-stack integration test
 ```
@@ -40,12 +43,12 @@ fair-trade-data-protocol/
 ## Verify Everything Locally
 
 ```bash
-# Runs Solidity contract tests, @ftdp/sdk build+tests (10), @ftdp/node build+tests (32),
+# Runs Solidity contract tests, @ftdp/sdk build+tests (12), @ftdp/node build+tests (49),
 # Cross-Stack SDK->Node->Solidity EVM test, and FTDP Portal TypeScript verification
 npm run verify:all
 
 # Additional package & extension suites
-node --test apps/passport-extension/test/firewall.test.mjs   # Living History v3.3.0 firewall & Light Node tests (8)
+node --test apps/passport-extension/test/firewall.test.mjs   # Living History v3.7.0 firewall, Light Node & BYOC tests
 npm run build --prefix packages/agent-sdk                   # @ftdp/agent-sdk dual ESM/CJS build
 node --test packages/ftdp-import/test/parser.test.mjs       # @ftdp/import zero-PII parser tests
 ```

@@ -45,6 +45,7 @@ interface PublisherDashboardProps {
   onStartOnboard: () => void;
   onOpenPrivateUnions?: () => void;
   onOpenCleanRooms?: () => void;
+  onOpenComplianceProofs?: () => void;
   onAddDomain: (deploymentId: string, domain: string) => Promise<DomainRecord | null>;
   onVerifyDomain: (deploymentId: string, domain: string) => Promise<DomainRecord | null>;
   onUpdateFlags: (deploymentId: string, flags: ConsentFlagDefinition[]) => Promise<boolean>;
@@ -560,6 +561,15 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                     >
                       Open Clean Room Studio
                     </button>
+                    {props.onOpenComplianceProofs && (
+                      <button
+                        type="button"
+                        className="ftd-btn ftd-btn-outline"
+                        onClick={props.onOpenComplianceProofs}
+                      >
+                        Smart Contact Lists &amp; Compliance
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -826,6 +836,12 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
               <span style={{ fontSize: "1.2rem", lineHeight: 1 }}>＋</span>
               <span>Add Another Website</span>
             </button>
+            {props.onOpenComplianceProofs && (
+              <button type="button" className="ftd-site-add-card" onClick={props.onOpenComplianceProofs}>
+                <span style={{ fontSize: "1.1rem", lineHeight: 1 }}>⚖️</span>
+                <span>Smart Contact Lists &amp; Compliance</span>
+              </button>
+            )}
           </div>
         </section>
 

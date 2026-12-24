@@ -9,6 +9,7 @@ import {
   STANDARD_CONSENT_FLAGS,
 } from "./lib/constants";
 import { normalizeDomainInput, slugify, truncateAddress } from "./lib/format";
+import { SNIPPET_VERSION } from "./lib/snippet";
 import {
   AutoCaptureConfig,
   ConsentFlagDefinition,
@@ -754,7 +755,7 @@ export default function App() {
         anon: {
           event: eventType,
           topic,
-          snippetVersion: "1.2.0",
+          snippetVersion: SNIPPET_VERSION,
           ...extraAnon,
           ...anonWalletFields,
         },
@@ -969,6 +970,7 @@ export default function App() {
           onOpenOnboard={openOnboard}
           onOpenDevelopers={openDevelopers}
           onOpenDashboard={() => openDashboard()}
+          onOpenComplianceProofs={openComplianceProofs}
         />
       )}
 
@@ -1064,6 +1066,7 @@ export default function App() {
           onStartOnboard={openOnboard}
           onOpenPrivateUnions={openPrivateUnions}
           onOpenCleanRooms={openCleanRooms}
+          onOpenComplianceProofs={openComplianceProofs}
           onAddDomain={addDomainForWebsite}
           onVerifyDomain={verifyDomainForDeployment}
           onUpdateFlags={updateWebsiteFlags}

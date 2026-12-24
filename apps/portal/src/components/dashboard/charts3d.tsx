@@ -423,7 +423,7 @@ export function SignalMix3DDonut({
       <div className="ftd-viz3d-eyebrow">3D PERSPECTIVE RING · ZERO PII</div>
       <h3 className="ftd-viz3d-title">Behavioral Signal Mix</h3>
       <div className="ftd-viz3d-sub" style={{ marginBottom: "0.8em" }}>
-        Auto-captured v1.4.0 events (reads, SPA views, outbound &amp; search)
+        Auto-captured v1.5.0 events (reads, SPA views, outbound &amp; search)
       </div>
 
       <div style={{ display: "flex", alignItems: "center", gap: "1em", flexWrap: "wrap" }}>
@@ -818,7 +818,7 @@ export function AudienceWorldMap3D({
             ) : (
               <span style={{ color: "rgba(200, 224, 240, 0.76)" }}>
                 {totalEvents > 0
-                  ? "Locale-based regional beacons appear as v1.4.0 traffic streams in (zero IP tracking)."
+                  ? "Locale-based regional beacons appear as v1.5.0 traffic streams in (zero IP tracking)."
                   : "Send a test event or stream live site traffic to light up privacy-safe regional beacons."}
               </span>
             )}
@@ -832,7 +832,7 @@ export function AudienceWorldMap3D({
           </div>
           {activeMarkers.length === 0 ? (
             <div style={{ fontSize: "0.82rem", color: "rgba(200, 224, 240, 0.72)", lineHeight: 1.55 }}>
-              As visitors browse your site with <code>ftdp-snippet.js v1.4.0</code>, coarse browser locale
+              As visitors browse your site with <code>ftdp-snippet.js v1.5.0</code>, coarse browser locale
               cohorts automatically populate this regional leaderboard — with <strong>0 IP logs</strong>.
             </div>
           ) : (
@@ -932,7 +932,7 @@ export function TopicCohorts3DChart({
             borderRadius: 10,
           }}
         >
-          No topic cohorts ingested yet. Send a test event or stream live pages with <code>v1.4.0</code> to see 3D topic pillars rise in real time.
+          No topic cohorts ingested yet. Send a test event or stream live pages with <code>v1.5.0</code> to see 3D topic pillars rise in real time.
         </div>
       ) : (
         <svg viewBox={`0 0 ${svgW} ${svgH}`} role="img" aria-label="3D isometric topic cohort pillars" style={{ width: "100%", height: "auto", display: "block" }}>
@@ -1108,7 +1108,7 @@ export function ReaderEngagement3DSuite({ analytics }: { analytics: AnalyticsPay
     <section className="ftd-grid-2" style={{ gap: "1.25em", marginBottom: "1.35em" }}>
       {/* Card A: Reading Depth, Loyalty & 3D Daypart Prisms */}
       <div className="ftd-viz3d-card">
-        <div className="ftd-viz3d-eyebrow">ACTIVE ATTENTION &amp; LOYALTY · V1.4.0</div>
+        <div className="ftd-viz3d-eyebrow">ACTIVE ATTENTION &amp; LOYALTY · V1.5.0</div>
         <h3 className="ftd-viz3d-title">Reading Depth &amp; Daypart Rhythm</h3>
         <div className="ftd-viz3d-sub" style={{ marginBottom: "1em" }}>
           Tab-visible reading dwell time, scroll completion &amp; repeat reader loyalty

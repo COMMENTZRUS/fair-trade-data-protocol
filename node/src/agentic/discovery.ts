@@ -58,6 +58,9 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       solanaMemoEpochAnchoring: true,
       permissionlessForceRevoke: true,
       clientWrappedVaultKeys: true,
+      complianceProofAsAService: true,
+      smartContactLists: true,
+      gdprArt17ErasureTombstones: true,
     },
     mcp: {
       package: "@ftdp/agent-sdk",
@@ -105,6 +108,14 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       cleanRoomTemplates: `${cleanApi}/v1/clean-rooms/templates`,
       cleanRoomSimulate: `${cleanApi}/v1/clean-rooms/simulate`,
       cleanRooms: `${cleanApi}/v1/clean-rooms`,
+      complianceSimulate: `${cleanApi}/v1/compliance/simulate`,
+      complianceOptIns: `${cleanApi}/v1/compliance/opt-ins`,
+      complianceRevocations: `${cleanApi}/v1/compliance/revocations`,
+      complianceOverview: `${cleanApi}/v1/compliance/deployments/{deploymentId}/overview`,
+      complianceSmartContacts: `${cleanApi}/v1/compliance/deployments/{deploymentId}/smart-contacts`,
+      complianceProveEpoch: `${cleanApi}/v1/compliance/deployments/{deploymentId}/epochs/prove`,
+      complianceVerifyEpoch: `${cleanApi}/v1/compliance/epochs/{epochId}/verify`,
+      complianceVerifyProof: `${cleanApi}/v1/compliance/proofs/{consentProofHash}/verify`,
     },
     capabilities: {
       x402: {
@@ -221,6 +232,17 @@ ${MCP_TOOL_NAMES.map((t) => `- ${t}`).join("\n")}
 - Attach / Delete Client-Hashed Dataset: POST ${cleanApi}/v1/clean-rooms/:id/datasets | DELETE ${cleanApi}/v1/clean-rooms/:id/datasets/:datasetId (SHA-256 hashed identifiers only; raw PII rejected)
 - Execute Approved Compute Job: POST ${cleanApi}/v1/clean-rooms/:id/jobs (zero raw rows exported; enforces k-anonymity & ε-DP budget)
 - Audit Log: GET ${cleanApi}/v1/clean-rooms/:id/audit
+
+## Compliance Proof-as-a-Service & Auto-Compliant Smart Contact Lists (GDPR, CCPA & EU AI Act)
+- Browser Snippet (v1.5.0): Declarative \`<form data-ftdp-compliance-list="..." data-ftdp-purposes="...">\` + \`[data-ftdp-consent-checkbox]\`, \`FTDP.recordOptIn()\`, and zero-email local-hash \`FTDP.recordRevocation()\`
+- Public Groth16 Exclusion Simulator (no auth): POST ${cleanApi}/v1/compliance/simulate
+- Record Timestamped Opt-In Proof: POST ${cleanApi}/v1/compliance/opt-ins (SHA-256 subjectHash + policyHash; optional contact encrypted owner-only via AES-256-GCM)
+- Zero-Email Opt-Out / GDPR Art. 17 Erasure: POST ${cleanApi}/v1/compliance/revocations (permanently deletes encrypted contact envelope & writes zero-PII tombstone)
+- Compliance Overview (owner / scoped key): GET ${cleanApi}/v1/compliance/deployments/:id/overview
+- Smart Contact Lists Export (owner / scoped key): GET ${cleanApi}/v1/compliance/deployments/:id/smart-contacts?format=json|csv|hubspot|klaviyo|mailchimp (auto-excludes off-chain & Solana L1 Force-Revoke withdrawals; CSV formula-injection neutralized)
+- Prove Audit Epoch (owner / scoped key): POST ${cleanApi}/v1/compliance/deployments/:id/epochs/prove (196B BLS12-381 Groth16 + RISC Zero ReceiptClaim, piiFields: 0)
+- Public Regulator Verification (no auth, 0 PII): GET ${cleanApi}/v1/compliance/epochs/:epochId/verify | GET ${cleanApi}/v1/compliance/proofs/:consentProofHash/verify
+- MCP Tools: \`ftdp_verify_compliance_epoch\` & \`ftdp_read_user_context\` (BYOC AI Memory Vaults, Living History v3.7.0)
 `;
 }
 
@@ -689,6 +711,66 @@ export function buildOpenApiJson(apiBaseUrl: string) {
           parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
           security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
           responses: { "200": { description: "OK" }, "403": { description: "Forbidden" } },
+        },
+      },
+      "/v1/compliance/simulate": {
+        post: {
+          summary: "Run public no-login Compliance PaaS simulator producing a live 196B BLS12-381 Groth16 exclusion proof & sample Smart Contact List",
+          responses: { "200": { description: "Simulated exclusion proof (piiFields: 0)" } },
+        },
+      },
+      "/v1/compliance/opt-ins": {
+        post: {
+          summary: "Ingest timestamped consent opt-in proof from ftdp-snippet.js v1.5.0 (SHA-256 subjectHash + policyHash; optional owner-only AES-256-GCM contactEnvelope)",
+          responses: { "201": { description: "Consent proof recorded" }, "400": { description: "Invalid payload or raw PII rejected" } },
+        },
+      },
+      "/v1/compliance/revocations": {
+        post: {
+          summary: "Ingest zero-email opt-out / GDPR Art. 17 erasure (deletes encrypted contactEnvelope & writes zero-PII revocation tombstone)",
+          responses: { "200": { description: "Revoked & erased" }, "400": { description: "Invalid payload or raw PII rejected" } },
+        },
+      },
+      "/v1/compliance/deployments/{deploymentId}/overview": {
+        get: {
+          summary: "Get compliance deployment overview: active/revoked counts, Merkle roots, and recent proven audit epochs",
+          parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }],
+          security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
+        },
+      },
+      "/v1/compliance/deployments/{deploymentId}/smart-contacts": {
+        get: {
+          summary: "Export auto-compliant Smart Contact List (format=json|csv|hubspot|klaviyo|mailchimp; excludes off-chain & Solana L1 Force-Revoke withdrawals)",
+          parameters: [
+            { name: "deploymentId", in: "path", required: true, schema: { type: "string" } },
+            { name: "listSlug", in: "query", required: false, schema: { type: "string" } },
+            { name: "format", in: "query", required: false, schema: { type: "string", enum: ["json", "csv", "hubspot", "klaviyo", "mailchimp"] } },
+          ],
+          security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "Auto-compliant Smart Contact List" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
+        },
+      },
+      "/v1/compliance/deployments/{deploymentId}/epochs/prove": {
+        post: {
+          summary: "Generate 196B BLS12-381 Groth16 + RISC Zero exclusion proof epoch over active & revocation Merkle roots",
+          parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }],
+          security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
+          responses: { "201": { description: "Proven compliance audit epoch" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
+        },
+      },
+      "/v1/compliance/epochs/{epochId}/verify": {
+        get: {
+          summary: "Public zero-PII regulator verification for a proven compliance audit epoch",
+          parameters: [{ name: "epochId", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "Verification result (piiFields: 0)" }, "404": { description: "Epoch not found" } },
+        },
+      },
+      "/v1/compliance/proofs/{consentProofHash}/verify": {
+        get: {
+          summary: "Public zero-PII single opt-in consent proof verifier with Merkle inclusion proof",
+          parameters: [{ name: "consentProofHash", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "Verification result (piiFields: 0)" }, "404": { description: "Proof not found" } },
         },
       },
     },
