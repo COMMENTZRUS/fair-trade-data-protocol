@@ -15,6 +15,7 @@ export const MCP_TOOL_NAMES = [
   "ftdp_verify_compliance_epoch",
   "ftdp_get_union_sample",
   "ftdp_verify_model_lineage",
+  "ftdp_verify_capability",
 ] as const;
 
 export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
@@ -155,6 +156,28 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
         panoramaCatalogUrl: "https://panorama-market-api-production.up.railway.app/v1/x402/data-unions",
         webhooks: ["union.query_settled", "union.epoch_distributed", "rfd.cleared"],
       },
+      decentralizedAccessControl: {
+        replaces: ["Lit Protocol", "SourceHub x/acp"],
+        utilityTokensRequired: false,
+        portableCapabilities: {
+          format: "ftdp_cap_v1 (Ed25519 UCAN-style delegation chains)",
+          header: "x-ftdp-capability",
+          issuerEndpoint: `${cleanApi}/v1/access/issuer`,
+          issueEndpoint: `${cleanApi}/v1/access/capabilities/issue`,
+          delegateEndpoint: `${cleanApi}/v1/access/capabilities/delegate`,
+          verifyEndpoint: `${cleanApi}/v1/access/capabilities/verify`,
+          revokeEndpoint: `${cleanApi}/v1/access/capabilities/{id}/revoke`,
+        },
+        sealedEnvelopes: {
+          cipher: "X25519 + HKDF-SHA256 + AES-256-GCM (zero-operator custody)",
+          endpoint: `${cleanApi}/v1/access/envelopes`,
+        },
+        solanaAccessGrantPda: {
+          seed: "access_grant",
+          programId: progs.adminUnionMainnet,
+          lookupTemplate: `${cleanApi}/v1/access/solana-grant/{unionId}/{buyerPubkey}`,
+        },
+      },
     },
     dataUnions: unions,
   };
@@ -260,6 +283,13 @@ ${MCP_TOOL_NAMES.map((t) => `- ${t}`).join("\n")}
 - Compute-to-Data Algorithm Marketplace (pinned SHA-256 WASM/Docker, 85% data / 11.5% author / 3.5% FTDF): GET/POST ${cleanApi}/v1/compute/algorithms | POST ${cleanApi}/v1/compute/algorithms/:id/run
 - Public Escrowed Data Bounties Board (over A2A RFDs): GET/POST ${cleanApi}/v1/bounties | POST ${cleanApi}/v1/bounties/:id/claim | POST ${cleanApi}/v1/bounties/:id/award
 - Free Public-Goods Tier ($0.00) & EU AI Act Art. 53 Training Lineage: GET/POST ${cleanApi}/v1/public-goods/datasets | GET ${cleanApi}/v1/public-goods/datasets/:id/query | GET/POST ${cleanApi}/v1/lineage/manifests | GET ${cleanApi}/v1/lineage/manifests/:id/verify
+
+## Decentralized Access Control (No Lit Protocol, No SourceHub, Zero Tokens)
+- Issuer & Trusted Roots: GET ${cleanApi}/v1/access/issuer
+- Portable Ed25519 Capability Keycards (UCAN delegation chains, header \`x-ftdp-capability\`): GET ${cleanApi}/v1/access/capabilities | POST ${cleanApi}/v1/access/capabilities/issue | POST ${cleanApi}/v1/access/capabilities/delegate | POST ${cleanApi}/v1/access/capabilities/verify | POST ${cleanApi}/v1/access/capabilities/:id/revoke
+- Zero-Operator X25519 Sealed Envelopes (ciphertext + wrapped DEKs only): GET/POST ${cleanApi}/v1/access/envelopes | GET ${cleanApi}/v1/access/envelopes/:id | POST ${cleanApi}/v1/access/envelopes/:id/grant | DELETE ${cleanApi}/v1/access/envelopes/:id/recipients/:recipientId
+- Solana On-Chain AccessGrant Companion PDA: GET ${cleanApi}/v1/access/solana-grant/:unionId/:buyerPubkey(?verifyOnChain=true)
+- MCP Verification Tool: \`ftdp_verify_capability\` (13 total MCP tools)
 `;
 }
 
@@ -831,6 +861,25 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       },
       "/v1/lineage/manifests/{id}/verify": {
         get: { summary: "Public zero-PII regulator verification for a model lineage manifest", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Verified" }, "404": { description: "Not found" } } },
+      },
+      "/v1/access/issuer": {
+        get: { summary: "Return this node's deterministic Ed25519 capability issuer pubkey and trusted federation roots", responses: { "200": { description: "OK" } } },
+      },
+      "/v1/access/capabilities/issue": {
+        post: { summary: "Issue a portable Ed25519 capability keycard (ftdp_cap_v1) for an owned resource or active USDC pass", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Issued" } } },
+      },
+      "/v1/access/capabilities/delegate": {
+        post: { summary: "Register a client-signed or server-assisted attenuated sub-capability delegation chain", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Delegated" } } },
+      },
+      "/v1/access/capabilities/verify": {
+        post: { summary: "Verify a portable Ed25519 capability chain against trusted issuers, quotas & Solana Force-Revoke", responses: { "200": { description: "Verification result" } } },
+      },
+      "/v1/access/envelopes": {
+        get: { summary: "List caller's zero-operator X25519 sealed envelope metadata", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "OK" } } },
+        post: { summary: "Store a client-encrypted X25519 multi-recipient sealed envelope (rejects plaintext/DEK)", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Stored" } } },
+      },
+      "/v1/access/solana-grant/{unionId}/{buyerPubkey}": {
+        get: { summary: "Derive companion Solana AccessGrant PDA, build grant/revoke ix plans, and optionally verify on-chain", parameters: [{ name: "unionId", in: "path", required: true, schema: { type: "string" } }, { name: "buyerPubkey", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" } } },
       },
     },
   };

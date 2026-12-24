@@ -150,3 +150,228 @@ export function decryptDatasetPayload<T = unknown>(
   );
   return JSON.parse(decrypted.toString("utf8")) as T;
 }
+
+// ==================== ZERO-OPERATOR X25519 SEALED-ENVELOPE KEY WRAPPING ====================
+// Allows a publisher or user to encrypt private datasets / memory vaults client-side and
+// wrap ONLY the 32-byte AES-256-GCM DEK to each approved recipient's X25519 public key.
+// Relay / storage nodes only ever hold ciphertext — replacing Lit Protocol for private sharing
+// with zero external committees, zero extra tokens, and zero per-request fees.
+
+const X25519_SPKI_PREFIX = Buffer.from("302a300506032b656e032100", "hex");
+const X25519_PKCS8_PREFIX = Buffer.from("302e020100300506032b656e04220420", "hex");
+
+export interface X25519KeyPair {
+  publicKeyHex: string;
+  privateKeyHex: string;
+}
+
+export interface WrappedDekEnvelope {
+  version: "ftdp-x25519-wrap-v1";
+  algorithm: "x25519-hkdf-sha256-aes256gcm";
+  ephemeralPublicKeyHex: string;
+  ivHex: string;
+  authTagHex: string;
+  wrappedKeyHex: string;
+}
+
+export interface SealedMultiRecipientEnvelope {
+  version: "ftdp-sealed-v1";
+  context: string;
+  ciphertextEnvelope: EncryptedDatasetEnvelope;
+  /** recipientId => X25519-wrapped 32-byte DEK */
+  wrappedKeys: Record<string, WrappedDekEnvelope>;
+}
+
+function parseHexBytes(raw: string, expectedLen: number, label: string): Buffer {
+  const cleaned = String(raw || "").trim().replace(/^0x/i, "");
+  if (cleaned.length !== expectedLen * 2 || !/^[0-9a-f]+$/i.test(cleaned)) {
+    throw new Error(`${label} must be exactly ${expectedLen} bytes (${expectedLen * 2} hex chars)`);
+  }
+  return Buffer.from(cleaned, "hex");
+}
+
+function importX25519PublicKey(publicKeyHex: string): crypto.KeyObject {
+  const raw = parseHexBytes(publicKeyHex, 32, "X25519 publicKeyHex");
+  return crypto.createPublicKey({
+    key: Buffer.concat([X25519_SPKI_PREFIX, raw]),
+    format: "der",
+    type: "spki",
+  });
+}
+
+function importX25519PrivateKey(privateKeyHex: string): crypto.KeyObject {
+  const raw = parseHexBytes(privateKeyHex, 32, "X25519 privateKeyHex");
+  return crypto.createPrivateKey({
+    key: Buffer.concat([X25519_PKCS8_PREFIX, raw]),
+    format: "der",
+    type: "pkcs8",
+  });
+}
+
+/**
+ * Generates an X25519 keypair as raw 32-byte hex strings for sealed-envelope sharing.
+ */
+export function generateX25519KeyPair(): X25519KeyPair {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("x25519");
+  const spki = publicKey.export({ format: "der", type: "spki" });
+  const pkcs8 = privateKey.export({ format: "der", type: "pkcs8" });
+  return {
+    publicKeyHex: spki.subarray(spki.length - 32).toString("hex"),
+    privateKeyHex: pkcs8.subarray(pkcs8.length - 32).toString("hex"),
+  };
+}
+
+/**
+ * Derives the raw 32-byte X25519 public key hex from a raw 32-byte X25519 private key hex.
+ */
+export function deriveX25519PublicKeyHex(privateKeyHex: string): string {
+  const priv = importX25519PrivateKey(privateKeyHex);
+  const spki = crypto.createPublicKey(priv).export({ format: "der", type: "spki" });
+  return spki.subarray(spki.length - 32).toString("hex");
+}
+
+/**
+ * Wraps a 32-byte symmetric DEK for a single recipient X25519 public key using ephemeral DH
+ * + HKDF-SHA256 (binding ephemeral pubkey, recipient pubkey, and `context`) + AES-256-GCM.
+ */
+export function wrapDekForRecipient(
+  dekHex: string,
+  recipientPublicKeyHex: string,
+  context: string
+): WrappedDekEnvelope {
+  const dek = parseHexBytes(dekHex, 32, "dekHex");
+  const recipientPub = importX25519PublicKey(recipientPublicKeyHex);
+  const recipientPubHex = parseHexBytes(recipientPublicKeyHex, 32, "X25519 publicKeyHex").toString("hex");
+
+  const eph = generateX25519KeyPair();
+  const ephPriv = importX25519PrivateKey(eph.privateKeyHex);
+  const shared = crypto.diffieHellman({ privateKey: ephPriv, publicKey: recipientPub });
+  const kek = deriveHkdfAesKey(
+    shared,
+    "ftdp-x25519-wrap-v1",
+    `${eph.publicKeyHex}:${recipientPubHex}:${context}`
+  );
+  const { iv, authTag, ciphertext } = aes256GcmEncrypt(kek, dek, context);
+
+  return {
+    version: "ftdp-x25519-wrap-v1",
+    algorithm: "x25519-hkdf-sha256-aes256gcm",
+    ephemeralPublicKeyHex: eph.publicKeyHex,
+    ivHex: iv.toString("hex"),
+    authTagHex: authTag.toString("hex"),
+    wrappedKeyHex: ciphertext.toString("hex"),
+  };
+}
+
+/**
+ * Unwraps an X25519-wrapped 32-byte DEK using the recipient's X25519 private key.
+ */
+export function unwrapDekForRecipient(
+  wrapped: WrappedDekEnvelope,
+  recipientPrivateKeyHex: string,
+  expectedContext: string
+): string {
+  if (
+    !wrapped ||
+    wrapped.version !== "ftdp-x25519-wrap-v1" ||
+    wrapped.algorithm !== "x25519-hkdf-sha256-aes256gcm"
+  ) {
+    throw new Error("Unsupported wrapped DEK envelope format");
+  }
+  const priv = importX25519PrivateKey(recipientPrivateKeyHex);
+  const recipientPubHex = deriveX25519PublicKeyHex(recipientPrivateKeyHex);
+  const ephPubBytes = parseHexBytes(wrapped.ephemeralPublicKeyHex, 32, "ephemeralPublicKeyHex");
+  const ephPubHex = ephPubBytes.toString("hex");
+  const ephPub = importX25519PublicKey(ephPubHex);
+
+  const shared = crypto.diffieHellman({ privateKey: priv, publicKey: ephPub });
+  const kek = deriveHkdfAesKey(
+    shared,
+    "ftdp-x25519-wrap-v1",
+    `${ephPubHex}:${recipientPubHex}:${expectedContext}`
+  );
+  const dek = aes256GcmDecrypt(
+    kek,
+    {
+      iv: parseHexBytes(wrapped.ivHex, 12, "wrapped DEK ivHex"),
+      authTag: parseHexBytes(wrapped.authTagHex, 16, "wrapped DEK authTagHex"),
+      ciphertext: parseHexBytes(wrapped.wrappedKeyHex, 32, "wrapped DEK wrappedKeyHex"),
+    },
+    expectedContext
+  );
+  return dek.toString("hex");
+}
+
+/**
+ * Encrypts `payload` once with a fresh random 256-bit DEK and wraps that DEK for each recipient.
+ * Return `dekHex` so the data owner can grant additional recipients later without re-encrypting.
+ */
+export function sealZeroOperatorEnvelope(
+  payload: unknown,
+  recipients: Array<{ recipientId: string; publicKeyHex: string }>,
+  context: string
+): { envelope: SealedMultiRecipientEnvelope; dekHex: string } {
+  if (!context || typeof context !== "string") {
+    throw new Error("Sealed envelope context is required");
+  }
+  const dekHex = generateDatasetKeyHex();
+  const ciphertextEnvelope = encryptDatasetPayload(payload, dekHex, context);
+  const wrappedKeys: Record<string, WrappedDekEnvelope> = {};
+  for (const r of recipients) {
+    const rid = r.recipientId.trim();
+    if (!rid) throw new Error("Recipient ID must be non-empty");
+    wrappedKeys[rid] = wrapDekForRecipient(dekHex, r.publicKeyHex, context);
+  }
+  return {
+    dekHex,
+    envelope: {
+      version: "ftdp-sealed-v1",
+      context,
+      ciphertextEnvelope,
+      wrappedKeys,
+    },
+  };
+}
+
+/**
+ * Grants a new recipient access to an existing sealed envelope by wrapping only the 32-byte DEK.
+ */
+export function addRecipientToSealedEnvelope(
+  envelope: SealedMultiRecipientEnvelope,
+  dekHex: string,
+  recipientId: string,
+  recipientPublicKeyHex: string
+): SealedMultiRecipientEnvelope {
+  const rid = recipientId.trim();
+  if (!rid) throw new Error("Recipient ID must be non-empty");
+  return {
+    ...envelope,
+    wrappedKeys: {
+      ...envelope.wrappedKeys,
+      [rid]: wrapDekForRecipient(dekHex, recipientPublicKeyHex, envelope.context),
+    },
+  };
+}
+
+/**
+ * Decrypts a sealed zero-operator envelope client-side using the recipient's X25519 private key.
+ */
+export function openZeroOperatorEnvelope<T = unknown>(
+  envelope: SealedMultiRecipientEnvelope,
+  recipientId: string,
+  recipientPrivateKeyHex: string,
+  expectedContext: string
+): T {
+  if (!envelope || envelope.version !== "ftdp-sealed-v1") {
+    throw new Error("Unsupported FTDP sealed envelope version");
+  }
+  if (envelope.context !== expectedContext) {
+    throw new Error("Context mismatch on sealed FTDP envelope");
+  }
+  const wrapped = envelope.wrappedKeys?.[recipientId];
+  if (!wrapped) {
+    throw new Error(`No wrapped key found for recipient '${recipientId}'`);
+  }
+  const dekHex = unwrapDekForRecipient(wrapped, recipientPrivateKeyHex, expectedContext);
+  return decryptDatasetPayload<T>(envelope.ciphertextEnvelope, dekHex, expectedContext);
+}

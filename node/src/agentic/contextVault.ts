@@ -24,6 +24,7 @@ import {
   verifyGroth16PairingProof,
 } from "./risc0Verifier";
 import { computeVerifyingKeyDigest } from "./solanaAnchor";
+import { mintNodeCapabilityForGrant, ownerScopedVaultResource } from "./accessControl";
 
 export const LIVING_HISTORY_VAULT_UNION_ID = "living-history-vault";
 export const MAX_CONTEXT_GRANTS = 2_000;
@@ -178,18 +179,20 @@ export async function createContextGrant(params: {
   rawBody: unknown;
   nowSec: number;
   apiBaseUrl: string;
+  signingSecret?: string;
 }): Promise<
   | {
       ok: true;
       status: 201;
       grant: ReturnType<typeof sanitizeGrantForView>;
       contextToken: string;
+      capabilityToken?: string;
       mcpConfig: string;
       readEndpoint: string;
     }
   | { ok: false; status: number; error: string }
 > {
-  const { store, ownerKey, defraClient, rawBody, nowSec, apiBaseUrl } = params;
+  const { store, ownerKey, defraClient, rawBody, nowSec, apiBaseUrl, signingSecret } = params;
   const obj = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
     ? (rawBody as Record<string, unknown>)
     : {};
@@ -300,6 +303,23 @@ export async function createContextGrant(params: {
   if (!ag.contextGrants) ag.contextGrants = {};
   ag.contextGrants[id] = grant;
   pruneAgenticMap(ag.contextGrants, MAX_CONTEXT_GRANTS, (g) => g.lastReadAt || g.createdAt);
+
+  let capabilityToken: string | undefined;
+  if (signingSecret) {
+    const cap = mintNodeCapabilityForGrant({
+      store,
+      signingSecret,
+      ownerActorId: ownerKey,
+      res: ownerScopedVaultResource(ownerKey),
+      act: scope === "full_clean_sessions" ? ["read", "decrypt_envelope", "delegate"] : ["read", "delegate"],
+      topics: allowedTopics.includes("*") ? undefined : allowedTopics,
+      maxReads,
+      expiresAt: grant.expiresAt,
+      nowSec,
+    });
+    capabilityToken = cap.token;
+  }
+
   store.persist();
 
   const cleanApi = apiBaseUrl.replace(/\/+$/, "");
@@ -308,6 +328,7 @@ export async function createContextGrant(params: {
     status: 201,
     grant: sanitizeGrantForView(grant, store, nowSec),
     contextToken,
+    ...(capabilityToken ? { capabilityToken } : {}),
     mcpConfig: buildContextMcpJson(cleanApi, contextToken),
     readEndpoint: `${cleanApi}/v1/living-history/context-grants/read`,
   };

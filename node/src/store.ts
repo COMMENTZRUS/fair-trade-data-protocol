@@ -37,6 +37,8 @@ export interface NodeSnapshot {
   marketOffers: Record<string, MarketOfferSummary[]>;
   /** deploymentId => DNS TXT verified domain records */
   domains?: Record<string, DomainVerificationRecord[]>;
+  /** Persisted DefraDB Zanzibar ACP grants tracked by GrantExpirationReaper */
+  acpGrants?: Record<string, import("./reaper").TrackedAcpGrant>;
   /** Agentic Data Economy state (x402, MCP keys, receipts, stewards, KYA, A2A RFDs, webhooks) */
   agentic?: Record<string, unknown>;
 }
@@ -88,6 +90,7 @@ export class FtdpStore {
         anonRecords: loaded.anonRecords || {},
         marketOffers: loaded.marketOffers || {},
         domains: loaded.domains || {},
+        ...(loaded.acpGrants ? { acpGrants: loaded.acpGrants } : {}),
         ...(loaded.agentic ? { agentic: loaded.agentic } : {}),
       };
     }

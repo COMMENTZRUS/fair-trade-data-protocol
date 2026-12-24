@@ -308,7 +308,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
   const piiCrypto = options.piiCrypto ?? new PiiEnvelopeCrypto(process.env.FTDP_PII_MASTER_KEY);
   const defraClient = options.defraClient;
   const chainBridge = options.chainBridge;
-  const reaper = options.reaper ?? new GrantExpirationReaper(defraClient);
+  const reaper = options.reaper ?? new GrantExpirationReaper(defraClient, store);
 
   const buildDeploymentTree = (deploymentId: string): ConsentMerkleTree =>
     store.buildConsentTree(deploymentId);

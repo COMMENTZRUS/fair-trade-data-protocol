@@ -936,3 +936,240 @@ export class SolanaDataUnionClient {
     };
   }
 }
+
+// ==================== SOLANA ON-CHAIN ACCESS GRANT COMPANION PDA ====================
+// Matches `contracts-solana/admin-union/programs/multi-splitter-solana/src/state/access_grant.rs`
+// byte-for-byte without touching any existing Mainnet account layout.
+
+export const SOLANA_ACCESS_GRANT_SEED = "access_grant";
+export const SOLANA_ACCESS_GRANT_SPACE = 114;
+
+export const SOLANA_ACCESS_SCOPE = {
+  READ: 1n << 0n,
+  QUERY: 1n << 1n,
+  STREAM: 1n << 2n,
+  COMPUTE: 1n << 3n,
+  DECRYPT_ENVELOPE: 1n << 4n,
+  DELEGATE: 1n << 5n,
+} as const;
+
+export interface DecodedSolanaAccessGrant {
+  splitter: string;
+  buyer: string;
+  scopeMask: bigint;
+  grantedAt: number;
+  expiresAt: number;
+  paidUsdcBaseUnits: bigint;
+  revoked: boolean;
+  nonce: bigint;
+  bump: number;
+}
+
+export function anchorAccountDiscriminator(accountName: string): Buffer {
+  return crypto.createHash("sha256").update(`account:${accountName}`).digest().subarray(0, 8);
+}
+
+export function deriveAccessGrantPda(
+  splitterInfo: string,
+  buyer: string,
+  programId: string = SOLANA_MAINNET_PROGRAMS.adminUnion.programId
+): [string, number] {
+  assertSolanaPubkeyBytes(programId, "programId");
+  const splitterBytes = assertSolanaPubkeyBytes(splitterInfo, "splitterInfo");
+  const buyerBytes = assertSolanaPubkeyBytes(buyer, "buyer");
+  return findProgramAddressSync(
+    [Buffer.from(SOLANA_ACCESS_GRANT_SEED, "utf8"), splitterBytes, buyerBytes],
+    programId
+  );
+}
+
+function encodeI64LE(value: bigint | number | string): Buffer {
+  const n = BigInt(value);
+  const min = -(1n << 63n);
+  const max = (1n << 63n) - 1n;
+  if (n < min || n > max) {
+    throw new Error(`i64 out of range: ${value}`);
+  }
+  const buf = Buffer.alloc(8);
+  buf.writeBigInt64LE(n, 0);
+  return buf;
+}
+
+export function buildGrantAccessInstruction(params: {
+  owner: string;
+  splitterInfo: string;
+  buyer: string;
+  scopeMask: bigint | number | string;
+  expiresAt: bigint | number | string;
+  paidUsdcBaseUnits: bigint | number | string;
+  programId?: string;
+}): SolanaTransactionInstruction {
+  const programId = params.programId || SOLANA_MAINNET_PROGRAMS.adminUnion.programId;
+  assertSolanaPubkeyBytes(params.owner, "owner");
+  assertSolanaPubkeyBytes(params.splitterInfo, "splitterInfo");
+  const buyerBytes = assertSolanaPubkeyBytes(params.buyer, "buyer");
+  const [accessGrantPda] = deriveAccessGrantPda(params.splitterInfo, params.buyer, programId);
+
+  const data = Buffer.concat([
+    anchorInstructionDiscriminator("grant_access"),
+    buyerBytes,
+    encodeU64LE(params.scopeMask),
+    encodeI64LE(params.expiresAt),
+    encodeU64LE(params.paidUsdcBaseUnits),
+  ]);
+
+  return {
+    programId,
+    keys: [
+      { pubkey: params.owner, isSigner: true, isWritable: true },
+      { pubkey: params.splitterInfo, isSigner: false, isWritable: false },
+      { pubkey: accessGrantPda, isSigner: false, isWritable: true },
+      { pubkey: SYSTEM_PROGRAM_ID, isSigner: false, isWritable: false },
+    ],
+    data,
+  };
+}
+
+export function buildRevokeAccessInstruction(params: {
+  signer: string;
+  splitterInfo: string;
+  buyer: string;
+  programId?: string;
+}): SolanaTransactionInstruction {
+  const programId = params.programId || SOLANA_MAINNET_PROGRAMS.adminUnion.programId;
+  assertSolanaPubkeyBytes(params.signer, "signer");
+  assertSolanaPubkeyBytes(params.splitterInfo, "splitterInfo");
+  const buyerBytes = assertSolanaPubkeyBytes(params.buyer, "buyer");
+  const [accessGrantPda] = deriveAccessGrantPda(params.splitterInfo, params.buyer, programId);
+
+  const data = Buffer.concat([anchorInstructionDiscriminator("revoke_access"), buyerBytes]);
+  return {
+    programId,
+    keys: [
+      { pubkey: params.signer, isSigner: true, isWritable: false },
+      { pubkey: params.splitterInfo, isSigner: false, isWritable: false },
+      { pubkey: accessGrantPda, isSigner: false, isWritable: true },
+    ],
+    data,
+  };
+}
+
+export function decodeAccessGrantAccountData(rawData: Buffer | Uint8Array): DecodedSolanaAccessGrant {
+  const buf = Buffer.from(rawData);
+  if (buf.length < SOLANA_ACCESS_GRANT_SPACE) {
+    throw new Error(`Invalid AccessGrant account length (${buf.length} < ${SOLANA_ACCESS_GRANT_SPACE})`);
+  }
+  const expectedDisc = anchorAccountDiscriminator("AccessGrant");
+  if (!buf.subarray(0, 8).equals(expectedDisc)) {
+    throw new Error("Invalid AccessGrant Anchor account discriminator");
+  }
+  let offset = 8;
+  const splitter = encodeBase58(buf.subarray(offset, offset + 32));
+  offset += 32;
+  const buyer = encodeBase58(buf.subarray(offset, offset + 32));
+  offset += 32;
+  const scopeMask = buf.readBigUInt64LE(offset);
+  offset += 8;
+  const grantedAt = Number(buf.readBigInt64LE(offset));
+  offset += 8;
+  const expiresAt = Number(buf.readBigInt64LE(offset));
+  offset += 8;
+  const paidUsdcBaseUnits = buf.readBigUInt64LE(offset);
+  offset += 8;
+  const revoked = buf.readUInt8(offset) !== 0;
+  offset += 1;
+  const nonce = buf.readBigUInt64LE(offset);
+  offset += 8;
+  const bump = buf.readUInt8(offset);
+
+  return {
+    splitter,
+    buyer,
+    scopeMask,
+    grantedAt,
+    expiresAt,
+    paidUsdcBaseUnits,
+    revoked,
+    nonce,
+    bump,
+  };
+}
+
+export async function verifySolanaAccessGrantOnChain(params: {
+  rpcUrl: string;
+  splitterInfo: string;
+  buyer: string;
+  requiredScopeMask?: bigint;
+  programId?: string;
+  nowSec?: number;
+  fetchImpl?: typeof fetch;
+}): Promise<{
+  active: boolean;
+  status: "active" | "not_found" | "revoked" | "expired" | "insufficient_scope" | "invalid_account";
+  pda: string;
+  grant?: DecodedSolanaAccessGrant;
+}> {
+  const programId = params.programId || SOLANA_MAINNET_PROGRAMS.adminUnion.programId;
+  const [pda] = deriveAccessGrantPda(params.splitterInfo, params.buyer, programId);
+  const safeRpcUrl = assertSafeSolanaRpcUrl(params.rpcUrl);
+  const doFetch = params.fetchImpl ?? globalThis.fetch;
+
+  const res = await doFetch(safeRpcUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(12_000),
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "getAccountInfo",
+      params: [pda, { encoding: "base64" }],
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Solana RPC getAccountInfo failed with HTTP ${res.status}`);
+  }
+  const text = await readBoundedResponseText(res, 262_144);
+  const payload = JSON.parse(text) as {
+    result?: { value?: { owner?: string; data?: [string, string] | string } | null };
+    error?: { message?: string };
+  };
+  if (payload.error) {
+    throw new Error(payload.error.message || "Solana RPC error");
+  }
+  const account = payload.result?.value;
+  if (!account) {
+    return { active: false, status: "not_found", pda };
+  }
+  if (account.owner && account.owner !== programId) {
+    return { active: false, status: "invalid_account", pda };
+  }
+  const b64 = Array.isArray(account.data) ? account.data[0] : account.data;
+  if (typeof b64 !== "string") {
+    return { active: false, status: "invalid_account", pda };
+  }
+
+  let grant: DecodedSolanaAccessGrant;
+  try {
+    grant = decodeAccessGrantAccountData(Buffer.from(b64, "base64"));
+  } catch {
+    return { active: false, status: "invalid_account", pda };
+  }
+
+  if (grant.splitter !== params.splitterInfo || grant.buyer !== params.buyer) {
+    return { active: false, status: "invalid_account", pda, grant };
+  }
+  if (grant.revoked) {
+    return { active: false, status: "revoked", pda, grant };
+  }
+  const nowSec = Math.floor(params.nowSec ?? Date.now() / 1000);
+  if (nowSec >= grant.expiresAt) {
+    return { active: false, status: "expired", pda, grant };
+  }
+  if (params.requiredScopeMask !== undefined && params.requiredScopeMask > 0n) {
+    if ((grant.scopeMask & params.requiredScopeMask) !== params.requiredScopeMask) {
+      return { active: false, status: "insufficient_scope", pda, grant };
+    }
+  }
+  return { active: true, status: "active", pda, grant };
+}

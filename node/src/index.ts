@@ -353,7 +353,7 @@ const chainBridge =
       })
     : undefined;
 
-const reaper = new GrantExpirationReaper(defraClient);
+const reaper = new GrantExpirationReaper(defraClient, store);
 reaper.startInterval(parseIntervalEnv("FTDP_REAPER_INTERVAL_MS", 60_000));
 
 let merkleWorker: MerkleCommitWorker | undefined;

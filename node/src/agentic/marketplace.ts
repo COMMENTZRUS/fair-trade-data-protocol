@@ -33,6 +33,7 @@ import {
 } from "./risc0Verifier";
 import { computeVerifyingKeyDigest } from "./solanaAnchor";
 import { assertSafeExternalUrl, SafeFetchOptions } from "./ssrfGuard";
+import { mintNodeCapabilityForGrant } from "./accessControl";
 import { clearA2aRfd, createA2aRfd, submitA2aRfdQuote } from "./stewardAndA2a";
 import {
   buildZeroPiiCohortPayload,
@@ -640,6 +641,19 @@ export async function mintOrChallengeSubscriptionPass(params: {
   ag.subscriptionPasses[passId] = record;
   pruneAgenticMap(ag.subscriptionPasses, MAX_SUBSCRIPTION_PASSES, (p) => p.createdAt);
 
+  // Issue companion portable Ed25519 capability keycard (UCAN-compatible, delegatable)
+  const cap = mintNodeCapabilityForGrant({
+    store,
+    signingSecret,
+    ownerActorId: actorId,
+    aud: typeof input.holderPublicKey === "string" ? input.holderPublicKey : undefined,
+    res: `union:${unionId}`,
+    act: ["read", "query", "stream", "delegate"],
+    maxReads: plan.queryQuota,
+    expiresAt: record.expiresAt,
+    nowSec,
+  });
+
   recordKyaEvent(store, actorId, { settledQueries: 1, settledUsdc: challenge.amountUsdc }, nowSec);
   appendLedger(store, {
     timestamp: nowSec,
@@ -660,8 +674,18 @@ export async function mintOrChallengeSubscriptionPass(params: {
     body: {
       pass: sanitizeSubscriptionPass(record),
       passToken: rawToken,
+      capabilityToken: cap.token,
+      capability: {
+        id: cap.payload.id,
+        iss: cap.payload.iss,
+        aud: cap.payload.aud,
+        res: cap.payload.res,
+        act: cap.payload.act,
+        revHash: cap.payload.revHash,
+        exp: cap.payload.exp,
+      },
       receipt,
-      warning: "Store passToken securely — it is hashed at rest and shown only once.",
+      warning: "Store passToken and capabilityToken securely — tokens are hashed at rest and shown only once.",
     },
   };
 }

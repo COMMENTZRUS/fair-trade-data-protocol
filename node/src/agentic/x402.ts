@@ -27,6 +27,7 @@ import {
   buildSubscriptionPlansForUnion,
   computeUnionQualitySla,
 } from "./marketplace";
+import { authenticateUnionCapabilityHeader } from "./accessControl";
 import {
   createDeterministicByteStream,
   DEFAULT_DP_DELTA,
@@ -649,6 +650,61 @@ export async function handleX402UnionQuery(params: {
     Math.max(0.0001, profile.pricePerQueryUsdc * (1 - kya.discountPct / 100)).toFixed(6)
   );
   const tenantId = agentKey?.tenantId || actorId;
+
+  // Check portable Ed25519 capability token (`x-ftdp-capability`) before minting a new x402 invoice
+  const capTokenRaw =
+    typeof headers["x-ftdp-capability"] === "string"
+      ? headers["x-ftdp-capability"].trim()
+      : "";
+  if (capTokenRaw) {
+    const authCap = authenticateUnionCapabilityHeader({
+      store,
+      signingSecret,
+      token: capTokenRaw,
+      unionId,
+      topicFilter,
+      nowSec,
+    });
+    if (!authCap.ok) {
+      return {
+        status: authCap.status,
+        body: { error: "capability_invalid", message: authCap.error },
+      };
+    }
+    const cohortData = buildZeroPiiCohortPayload(store, unionId, topicFilter, {
+      nowSec,
+      antiReconstructionStrict: params.antiReconstructionStrict,
+    });
+    const receipt = issueConsentReceipt({
+      unionId,
+      contributorCount: cohortData.contributorCount,
+      consentRoot: computeUnionConsentRoot(store, unionId),
+      schemaHash: computeSchemaHash(profile.schema),
+      timestamp: nowSec,
+      licenseType: "x402_query",
+      signingSecret,
+      buyerActorId: authCap.verification.payload?.aud || actorId,
+      amountUsdc: 0,
+    });
+    ag.receipts[receipt.receiptId] = receipt;
+    store.persist();
+    return {
+      status: 200,
+      body: {
+        settled: true,
+        protocol: "ftdp-capability",
+        unionId,
+        capability: {
+          id: authCap.verification.payload?.id,
+          rootIssuer: authCap.verification.rootIssuer,
+          depth: authCap.verification.depth,
+          chainIds: authCap.verification.chainIds,
+        },
+        data: cohortData,
+        receipt,
+      },
+    };
+  }
 
   // Check prepaid 1-click USDC Subscription Pass header before minting a new x402 invoice
   const subTokenRaw =

@@ -421,6 +421,12 @@ export interface AgenticState {
   publicGoodDatasets?: Record<string, import("./marketplace").PublicGoodDatasetRecord>;
   /** EU AI Act Article 53 signed training lineage manifests */
   modelLineageManifests?: Record<string, import("./marketplace").ModelLineageManifestRecord>;
+  /** Portable Ed25519 capability / UCAN metadata (never stores plaintext tokens) */
+  capabilityRecords?: Record<string, import("./accessControl").StoredCapabilityRecord>;
+  /** Canonical revocation hashes for revoked capability tokens */
+  revokedCapabilityHashes?: Record<string, number>;
+  /** Zero-operator X25519 multi-recipient sealed envelopes (ciphertext + wrapped DEKs only) */
+  sealedEnvelopes?: Record<string, import("./accessControl").StoredSealedEnvelope>;
 }
 
 export interface DatasetPrivacyLedgerEntry {
@@ -588,6 +594,9 @@ export function createEmptyAgenticState(): AgenticState {
     computeAlgorithms: {},
     publicGoodDatasets: {},
     modelLineageManifests: {},
+    capabilityRecords: {},
+    revokedCapabilityHashes: {},
+    sealedEnvelopes: {},
   };
 }
 
@@ -621,6 +630,9 @@ export function ensureAgenticState(store: FtdpStore): AgenticState {
   if (!ag.computeAlgorithms) ag.computeAlgorithms = {};
   if (!ag.publicGoodDatasets) ag.publicGoodDatasets = {};
   if (!ag.modelLineageManifests) ag.modelLineageManifests = {};
+  if (!ag.capabilityRecords) ag.capabilityRecords = {};
+  if (!ag.revokedCapabilityHashes) ag.revokedCapabilityHashes = {};
+  if (!ag.sealedEnvelopes) ag.sealedEnvelopes = {};
 
   for (const def of DEFAULT_UNION_PROFILES) {
     if (!ag.unionCatalog[def.id]) {

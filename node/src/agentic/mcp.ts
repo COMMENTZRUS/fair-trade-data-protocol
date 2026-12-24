@@ -13,6 +13,8 @@ import { computeSchemaHash, issueConsentReceipt, verifyConsentReceipt } from "./
 import { readContextWithGrant } from "./contextVault";
 import { verifyComplianceEpochPublic, verifyConsentProofPublic } from "./complianceProofs";
 import { buildFreeUnionSample, verifyModelLineageManifestPublic } from "./marketplace";
+import { verifyCapabilityFromApi } from "./accessControl";
+import { CapabilityAction } from "@ftdp/sdk";
 import {
   buildZeroPiiCohortPayload,
   computeUnionConsentRoot,
@@ -167,6 +169,21 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
       type: "object",
       properties: { manifestId: { type: "string" } },
       required: ["manifestId"],
+    },
+  },
+  {
+    name: "ftdp_verify_capability",
+    description: "Verify a portable Ed25519 capability / UCAN delegation chain locally against trusted issuers, read quota, and Solana Force-Revoke.",
+    requiredScope: "read:catalog",
+    inputSchema: {
+      type: "object",
+      properties: {
+        token: { type: "string" },
+        expectedResource: { type: "string" },
+        requiredAction: { type: "string" },
+        requestedTopic: { type: "string" },
+      },
+      required: ["token"],
     },
   },
 ];
@@ -465,6 +482,24 @@ export async function handleMcpPost(params: {
         const res = verifyModelLineageManifestPublic(store, manifestId);
         if (!res.ok) return wrapToolResult({ error: res.error, status: res.status }, true);
         return wrapToolResult(res.result);
+      }
+
+      case "ftdp_verify_capability": {
+        const token = typeof args.token === "string" ? args.token.trim() : "";
+        const expectedResource = typeof args.expectedResource === "string" ? args.expectedResource.trim() : undefined;
+        const requiredAction =
+          typeof args.requiredAction === "string" ? (args.requiredAction.trim() as CapabilityAction) : undefined;
+        const requestedTopic = typeof args.requestedTopic === "string" ? args.requestedTopic.trim() : undefined;
+        const res = verifyCapabilityFromApi({
+          store,
+          signingSecret,
+          token,
+          expectedResource,
+          requiredAction,
+          requestedTopic,
+          nowSec,
+        });
+        return wrapToolResult(res, !res.valid);
       }
     }
   }

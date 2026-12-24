@@ -83,6 +83,13 @@
 - Public Escrowed Data Bounties Board (over A2A RFDs): GET/POST https://ftdp-node-production.up.railway.app/v1/bounties | POST https://ftdp-node-production.up.railway.app/v1/bounties/:id/claim | POST https://ftdp-node-production.up.railway.app/v1/bounties/:id/award
 - Free Public-Goods Tier ($0.00) & EU AI Act Art. 53 Training Lineage: GET/POST https://ftdp-node-production.up.railway.app/v1/public-goods/datasets | GET https://ftdp-node-production.up.railway.app/v1/public-goods/datasets/:id/query | GET/POST https://ftdp-node-production.up.railway.app/v1/lineage/manifests | GET https://ftdp-node-production.up.railway.app/v1/lineage/manifests/:id/verify
 
+## Decentralized Access Control (No Lit Protocol, No SourceHub, Zero Tokens)
+- Issuer & Trusted Roots: GET https://ftdp-node-production.up.railway.app/v1/access/issuer
+- Portable Ed25519 Capability Keycards (UCAN delegation chains, header `x-ftdp-capability`): GET https://ftdp-node-production.up.railway.app/v1/access/capabilities | POST https://ftdp-node-production.up.railway.app/v1/access/capabilities/issue | POST https://ftdp-node-production.up.railway.app/v1/access/capabilities/delegate | POST https://ftdp-node-production.up.railway.app/v1/access/capabilities/verify | POST https://ftdp-node-production.up.railway.app/v1/access/capabilities/:id/revoke
+- Zero-Operator X25519 Sealed Envelopes (ciphertext + wrapped DEKs only): GET/POST https://ftdp-node-production.up.railway.app/v1/access/envelopes | GET https://ftdp-node-production.up.railway.app/v1/access/envelopes/:id | POST https://ftdp-node-production.up.railway.app/v1/access/envelopes/:id/grant | DELETE https://ftdp-node-production.up.railway.app/v1/access/envelopes/:id/recipients/:recipientId
+- Solana On-Chain AccessGrant Companion PDA: GET https://ftdp-node-production.up.railway.app/v1/access/solana-grant/:unionId/:buyerPubkey(?verifyOnChain=true)
+- MCP Verification Tool: `ftdp_verify_capability` (13 total MCP tools)
+
 ## Mainnet Programs
 - Admin USDC MultiSplitter Union: 5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK (Splitter PDA: CRQJwDUwACWJLPNTn6aP14RyprA69jiEXUJuGxuUDQdH)
 - Token-2022 Transfer-Hook Union: 7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw

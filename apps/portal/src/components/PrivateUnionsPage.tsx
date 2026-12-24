@@ -4,6 +4,7 @@ import { Deployment } from "../lib/types";
 import { SOLANA_MAINNET_PROGRAMS } from "../lib/constants";
 import { truncateAddress } from "../lib/format";
 import { PrivateUnion3DSummary, PrivateUnionVault3D } from "./dashboard/enterpriseCharts3d";
+import { DecentralizedAccessStudio } from "./DecentralizedAccessStudio";
 
 interface PrivateUnionsPageProps {
   api: FtdpApiClient;
@@ -967,6 +968,15 @@ PrivateDataUnionRegistry.registerPrivateUnion(
           )}
         </div>
       </section>
+
+      <DecentralizedAccessStudio
+        api={api}
+        isSignedIn={isSignedIn}
+        activePrivateUnionId={activeUnion?.id}
+        onSignIn={onSignIn}
+        copyText={copyText}
+        notify={notify}
+      />
     </main>
   );
 }

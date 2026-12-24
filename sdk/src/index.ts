@@ -3,6 +3,7 @@ export * from "./constants";
 export * from "./validation";
 export * from "./merkle";
 export * from "./crypto";
+export * from "./capabilities";
 export * from "./abis";
 export * from "./evm";
 export * from "./solana";

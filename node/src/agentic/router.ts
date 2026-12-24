@@ -143,6 +143,22 @@ import {
   revokeSubscriptionPass,
   verifyModelLineageManifestPublic,
 } from "./marketplace";
+import {
+  delegateCapabilityFromApi,
+  getNodeCapabilityIssuer,
+  getSealedEnvelopeForCaller,
+  getTrustedCapabilityRootIssuers,
+  grantEnvelopeRecipientFromApi,
+  issueCapabilityFromApi,
+  listCapabilitiesForCaller,
+  listSealedEnvelopesForCaller,
+  lookupSolanaAccessGrant,
+  revokeCapabilityFromApi,
+  revokeEnvelopeRecipientFromApi,
+  storeSealedEnvelopeFromApi,
+  verifyCapabilityFromApi,
+} from "./accessControl";
+import { CapabilityAction } from "@ftdp/sdk";
 
 export interface AgenticRouterContext {
   store: FtdpStore;
@@ -1071,11 +1087,13 @@ export async function tryHandleAgenticRoute(
         rawBody: parseBody(),
         nowSec,
         apiBaseUrl,
+        signingSecret,
       });
       if (!created.ok) return jsonReply(created.status, { error: created.error });
       return jsonReply(201, {
         grant: created.grant,
         contextToken: created.contextToken,
+        ...(created.capabilityToken ? { capabilityToken: created.capabilityToken } : {}),
         mcpConfig: created.mcpConfig,
         readEndpoint: created.readEndpoint,
       }, { "Cache-Control": "no-store" });
@@ -2340,6 +2358,238 @@ export async function tryHandleAgenticRoute(
     const res = verifyModelLineageManifestPublic(store, manifestId);
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, res.result, { "Cache-Control": "public, max-age=60" });
+  }
+
+  // ==================== 14. DECENTRALIZED ACCESS CONTROL (/v1/access/*) ====================
+  if (pathname === "/v1/access/issuer" && method === "GET") {
+    const issuer = getNodeCapabilityIssuer(signingSecret);
+    return jsonReply(
+      200,
+      {
+        issuerPublicKeyBase58: issuer.publicKeyBase58,
+        trustedRootIssuers: getTrustedCapabilityRootIssuers(signingSecret),
+        format: "ftdp_cap_v1",
+        header: "x-ftdp-capability",
+        sealedEnvelopeVersion: "ftdp-sealed-v1",
+        zeroUtilityTokens: true,
+      },
+      { "Cache-Control": "public, max-age=60" }
+    );
+  }
+
+  if (pathname === "/v1/access/capabilities" && method === "GET") {
+    if (!agentKey && !session && !isNodeOperator) {
+      return jsonReply(401, { error: "Unauthorized: sign in to list capability keycards" });
+    }
+    return jsonReply(200, { data: listCapabilitiesForCaller(store, actorId, isNodeOperator) });
+  }
+
+  if (pathname === "/v1/access/capabilities/issue" && method === "POST") {
+    if (!agentKey && !session && !isNodeOperator) {
+      return jsonReply(401, { error: "Unauthorized: sign in to issue a portable capability keycard" });
+    }
+    const parsedBody = parsePlainObjectBody(parseBody);
+    if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
+    const callerIds = new Set(enterpriseCaller.ids);
+    if (actorId) callerIds.add(actorId.toLowerCase());
+    const res = issueCapabilityFromApi({
+      store,
+      signingSecret,
+      actorId,
+      callerIdentities: callerIds,
+      isOperator: isNodeOperator,
+      input: parsedBody.body,
+      nowSec,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(
+      201,
+      {
+        token: res.token,
+        payload: res.payload,
+        record: res.record,
+        warning: "Store this capability token securely — only its SHA-256 hash is saved.",
+      },
+      { "Cache-Control": "no-store" }
+    );
+  }
+
+  if (pathname === "/v1/access/capabilities/delegate" && method === "POST") {
+    if (!agentKey && !session && !isNodeOperator) {
+      return jsonReply(401, { error: "Unauthorized: sign in to register a delegated capability" });
+    }
+    const parsedBody = parsePlainObjectBody(parseBody);
+    if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
+    const res = delegateCapabilityFromApi({
+      store,
+      signingSecret,
+      actorId,
+      input: parsedBody.body,
+      nowSec,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(
+      201,
+      { token: res.token, payload: res.payload, record: res.record },
+      { "Cache-Control": "no-store" }
+    );
+  }
+
+  if (pathname === "/v1/access/capabilities/verify" && method === "POST") {
+    if (!consumeIpRouteLimit("cap_verify", clientIp, 120, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited" });
+    }
+    const parsedBody = parsePlainObjectBody(parseBody);
+    if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
+    const token = typeof parsedBody.body.token === "string" ? parsedBody.body.token.trim() : "";
+    if (!token) return jsonReply(400, { error: "token is required" });
+    const expectedResource =
+      typeof parsedBody.body.expectedResource === "string" ? parsedBody.body.expectedResource.trim() : undefined;
+    const requiredAction =
+      typeof parsedBody.body.requiredAction === "string"
+        ? (parsedBody.body.requiredAction.trim() as CapabilityAction)
+        : undefined;
+    const requestedTopic =
+      typeof parsedBody.body.requestedTopic === "string" ? parsedBody.body.requestedTopic.trim() : undefined;
+    const result = verifyCapabilityFromApi({
+      store,
+      signingSecret,
+      token,
+      expectedResource,
+      requiredAction,
+      requestedTopic,
+      nowSec,
+    });
+    return jsonReply(200, result, { "Cache-Control": "no-store" });
+  }
+
+  const capRevokeMatch = pathname.match(/^\/v1\/access\/capabilities\/([^/]+)\/revoke$/);
+  if (capRevokeMatch && method === "POST") {
+    if (!agentKey && !session && !isNodeOperator) {
+      return jsonReply(401, { error: "Unauthorized: sign in to revoke a capability" });
+    }
+    const capId = safeDecode(capRevokeMatch[1]);
+    const parsedBody = parsePlainObjectBody(parseBody);
+    const solPub = parsedBody.ok && typeof parsedBody.body.userSolanaPubkey === "string"
+      ? parsedBody.body.userSolanaPubkey.trim()
+      : undefined;
+    const res = revokeCapabilityFromApi({
+      store,
+      actorId,
+      isOperator: isNodeOperator,
+      capId,
+      userSolanaPubkey: solPub,
+      nowSec,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { revoked: true, ...res });
+  }
+
+  // Zero-Operator X25519 Sealed Envelopes
+  if (pathname === "/v1/access/envelopes" && method === "GET") {
+    if (!agentKey && !session && !isNodeOperator) {
+      return jsonReply(401, { error: "Unauthorized: sign in to list sealed envelopes" });
+    }
+    return jsonReply(200, { data: listSealedEnvelopesForCaller(store, actorId, isNodeOperator) });
+  }
+
+  if (pathname === "/v1/access/envelopes" && method === "POST") {
+    if (!agentKey && !session && !isNodeOperator) {
+      return jsonReply(401, { error: "Unauthorized: sign in to store a sealed envelope" });
+    }
+    const parsedBody = parsePlainObjectBody(parseBody);
+    if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
+    const res = storeSealedEnvelopeFromApi({
+      store,
+      actorId,
+      input: parsedBody.body,
+      nowSec,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(201, { data: res.record });
+  }
+
+  const envGrantMatch = pathname.match(/^\/v1\/access\/envelopes\/([^/]+)\/grant$/);
+  if (envGrantMatch && method === "POST") {
+    if (!agentKey && !session && !isNodeOperator) {
+      return jsonReply(401, { error: "Unauthorized: owner auth required to grant recipient access" });
+    }
+    const envelopeId = safeDecode(envGrantMatch[1]);
+    const parsedBody = parsePlainObjectBody(parseBody);
+    if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
+    const recipientId = typeof parsedBody.body.recipientId === "string" ? parsedBody.body.recipientId : "";
+    const res = grantEnvelopeRecipientFromApi({
+      store,
+      envelopeId,
+      actorId,
+      isOperator: isNodeOperator,
+      recipientId,
+      wrappedKey: parsedBody.body.wrappedKey,
+      nowSec,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, res);
+  }
+
+  const envRevokeMatch = pathname.match(/^\/v1\/access\/envelopes\/([^/]+)\/recipients\/([^/]+)$/);
+  if (envRevokeMatch && method === "DELETE") {
+    if (!agentKey && !session && !isNodeOperator) {
+      return jsonReply(401, { error: "Unauthorized: owner auth required to revoke recipient access" });
+    }
+    const envelopeId = safeDecode(envRevokeMatch[1]);
+    const recipientId = safeDecode(envRevokeMatch[2]);
+    const res = revokeEnvelopeRecipientFromApi({
+      store,
+      envelopeId,
+      actorId,
+      isOperator: isNodeOperator,
+      recipientId,
+      nowSec,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, res);
+  }
+
+  const envGetMatch = pathname.match(/^\/v1\/access\/envelopes\/([^/]+)$/);
+  if (envGetMatch && method === "GET") {
+    const envelopeId = safeDecode(envGetMatch[1]);
+    const capHeader = typeof headers["x-ftdp-capability"] === "string" ? headers["x-ftdp-capability"].trim() : undefined;
+    if (!agentKey && !session && !isNodeOperator && !capHeader) {
+      return jsonReply(401, { error: "Unauthorized: sign in or provide x-ftdp-capability" });
+    }
+    const recipientId = url.searchParams.get("recipientId") || undefined;
+    const res = getSealedEnvelopeForCaller({
+      store,
+      signingSecret,
+      envelopeId,
+      actorId,
+      recipientId,
+      isOperator: isNodeOperator,
+      capabilityToken: capHeader,
+      nowSec,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { data: res.data }, { "Cache-Control": "no-store" });
+  }
+
+  // Solana On-Chain AccessGrant Companion PDA Lookup & Optional RPC Verify
+  const solGrantMatch = pathname.match(/^\/v1\/access\/solana-grant\/([^/]+)\/([^/]+)$/);
+  if (solGrantMatch && method === "GET") {
+    if (!consumeIpRouteLimit("sol_grant_lookup", clientIp, 60, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited" });
+    }
+    const unionId = safeDecode(solGrantMatch[1]);
+    const buyerPubkey = safeDecode(solGrantMatch[2]);
+    const verifyOnChain = url.searchParams.get("verifyOnChain") === "true";
+    const res = await lookupSolanaAccessGrant({
+      store,
+      unionId,
+      buyerPubkey,
+      verifyOnChain,
+      nowSec,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { data: res.data }, { "Cache-Control": "public, max-age=30" });
   }
 
   return null;

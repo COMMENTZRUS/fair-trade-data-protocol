@@ -102,7 +102,13 @@
     "dataBounties": "https://ftdp-node-production.up.railway.app/v1/bounties",
     "publicGoodDatasets": "https://ftdp-node-production.up.railway.app/v1/public-goods/datasets",
     "modelLineageManifests": "https://ftdp-node-production.up.railway.app/v1/lineage/manifests",
-    "modelLineageVerify": "https://ftdp-node-production.up.railway.app/v1/lineage/manifests/{id}/verify"
+    "modelLineageVerify": "https://ftdp-node-production.up.railway.app/v1/lineage/manifests/{id}/verify",
+    "accessIssuer": "https://ftdp-node-production.up.railway.app/v1/access/issuer",
+    "accessCapabilitiesIssue": "https://ftdp-node-production.up.railway.app/v1/access/capabilities/issue",
+    "accessCapabilitiesDelegate": "https://ftdp-node-production.up.railway.app/v1/access/capabilities/delegate",
+    "accessCapabilitiesVerify": "https://ftdp-node-production.up.railway.app/v1/access/capabilities/verify",
+    "accessEnvelopes": "https://ftdp-node-production.up.railway.app/v1/access/envelopes",
+    "solanaAccessGrantLookup": "https://ftdp-node-production.up.railway.app/v1/access/solana-grant/{unionId}/{buyerPubkey}"
   },
   "capabilities": {
     "x402": {
@@ -134,6 +140,14 @@
       "sisterProtocol": "Panorama Protocol",
       "panoramaCatalogUrl": "https://panorama-market-api-production.up.railway.app/v1/x402/data-unions",
       "webhooks": ["union.query_settled", "union.epoch_distributed", "rfd.cleared"]
+    },
+    "decentralizedAccessControl": {
+      "replaces": ["Lit Protocol", "SourceHub x/acp"],
+      "utilityTokensRequired": false,
+      "capabilityFormat": "ftdp_cap_v1 (Ed25519 UCAN delegation chains via x-ftdp-capability)",
+      "sealedEnvelopeCipher": "X25519 + HKDF-SHA256 + AES-256-GCM (zero-operator custody)",
+      "solanaAccessGrantSeed": "access_grant",
+      "mcpToolsCount": 13
     }
   }
 }
