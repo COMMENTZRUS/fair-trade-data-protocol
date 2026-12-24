@@ -699,6 +699,75 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
               </div>
             </div>
 
+            <div
+              className="ftd-card-box"
+              style={{
+                margin: "1.5em 0",
+                background: "linear-gradient(155deg, #061b29 0%, #0d3247 100%)",
+                color: "#ffffff",
+                border: "1px solid rgba(104, 199, 189, 0.35)",
+              }}
+            >
+              <span className="ftd-badge solana" style={{ marginBottom: "0.6em" }}>
+                NEWS DATA UNION · PUBLISHER SYNDICATION CO-OP
+              </span>
+              <h3 style={{ color: "#ffffff", marginTop: 0, marginBottom: "0.45em" }}>
+                Spotlight: Local Journalism &amp; Independent Publisher Syndication Co-op
+              </h3>
+              <p style={{ color: "#d6e8f2", fontSize: "0.96rem", lineHeight: 1.6, marginBottom: "1.1em" }}>
+                <strong>The Idea:</strong> Hundreds of small local newsrooms, niche blogs, and Top
+                News-style aggregators pool audience intent into one unified, buyable network so
+                national advertisers can buy across independent media in <strong>one click</strong>{" "}
+                instead of defaulting to Meta or Google.
+              </p>
+
+              <div className="ftd-grid-3" style={{ marginBottom: "1em" }}>
+                <div style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(104,199,189,0.24)", borderRadius: 10, padding: "14px 16px" }}>
+                  <h4 style={{ color: "#8ee0d6", fontSize: "0.94rem", margin: "0 0 6px" }}>
+                    1. Federated DefraDB Replicas
+                  </h4>
+                  <p style={{ color: "#c2dbe8", fontSize: "0.84rem", lineHeight: 1.5, margin: 0 }}>
+                    Independent publishers run lightweight <code>defradb.rs</code> replicas syncing
+                    strictly zero-PII topic streams peer-to-peer — never sharing reader identities
+                    or private vaults.
+                  </p>
+                </div>
+                <div style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(104,199,189,0.24)", borderRadius: 10, padding: "14px 16px" }}>
+                  <h4 style={{ color: "#fde68a", fontSize: "0.94rem", margin: "0 0 6px" }}>
+                    2. RISC Zero Daily Proofs (3:00 AM ET)
+                  </h4>
+                  <p style={{ color: "#c2dbe8", fontSize: "0.84rem", lineHeight: 1.5, margin: 0 }}>
+                    Every morning at 3:00 AM Eastern Time, RISC Zero mathematically proves each
+                    participating newsroom&apos;s exact proportional contribution with{" "}
+                    <code>piiFields == 0</code>.
+                  </p>
+                </div>
+                <div style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(104,199,189,0.24)", borderRadius: 10, padding: "14px 16px" }}>
+                  <h4 style={{ color: "#86efac", fontSize: "0.94rem", margin: "0 0 6px" }}>
+                    3. Dynamic Solana MultiSplitter
+                  </h4>
+                  <p style={{ color: "#c2dbe8", fontSize: "0.84rem", lineHeight: 1.5, margin: 0 }}>
+                    Automatically rebalances every publisher&apos;s share weight and settles USDC
+                    payouts directly — eliminating the 40–60% ad-tech middleman cut.
+                  </p>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  padding: "10px 14px",
+                  borderRadius: 9,
+                  background: "rgba(22, 163, 74, 0.14)",
+                  border: "1px solid rgba(134, 239, 172, 0.35)",
+                  fontSize: "0.86rem",
+                  color: "#e6f9ed",
+                }}
+              >
+                <strong>Fair Trade Journalism:</strong> Keeps local and independent journalism
+                financially viable without invasive third-party tracking pixels.
+              </div>
+            </div>
+
             <MultiSplitterSimulator />
           </div>
         )}

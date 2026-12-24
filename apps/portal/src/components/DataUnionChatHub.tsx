@@ -78,7 +78,7 @@ const FALLBACK_UNIONS: X402UnionItem[] = [
     id: "du_topnews_crypto_pulse",
     name: "News, Media & Crypto Pulse",
     category: "crypto-news",
-    description: "Real-time zero-PII breaking news velocity, editorial dwell time, and crypto/Web3 curation signals.",
+    description: "Local Journalism & Independent Publisher Syndication Co-op — hundreds of local newsrooms, niche blogs & Top News-style aggregators pooling zero-PII breaking news velocity, editorial dwell time & curation signals for 1-click national ad buys, proved daily at 3 AM ET with RISC Zero and settled dynamically via Solana MultiSplitter USDC without 40–60% ad-tech cuts.",
     pricePerQueryUsdc: 0.01,
     contributorCount: 1,
     splitBps: { publishers: 9650, protocol: 350 },

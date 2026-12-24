@@ -64,40 +64,43 @@ const USE_CASES: UseCaseProfile[] = [
   {
     id: "publishers",
     tag: "News & Media",
-    shortTitle: "News & Blogs",
-    headline: "Monetize Engaged Readership Without Intrusive Ad-Tech Spyware",
-    recommendedUnion: "Panorama Behavioral Ad Data Union (Solana Mainnet-Beta — USDC MultiSplitter)",
+    shortTitle: "News Data Union",
+    headline: "Local Journalism & Independent Publisher Syndication Co-op",
+    recommendedUnion: "News, Media & Crypto Pulse Data Union (Solana Mainnet-Beta — Dynamic USDC MultiSplitter)",
     unionBadge: "Live Mainnet · Pool #1",
     challenge:
-      "Digital newsrooms, independent blogs, and curation platforms (like Top News) lose 40–60% of programmatic ad value to opaque ad-tech middlemen while cookie deprecation erodes RPMs.",
+      "Hundreds of small local newsrooms, niche blogs, and Top News-style aggregators individually lack the scale to attract national advertisers — who default to Meta and Google — while losing 40–60% of programmatic ad value to opaque ad-tech middlemen and invasive tracking pixels.",
     solution:
-      "Connect one or multiple editorial domains under a single FTDP account. Our v1.4.0 browser snippet automatically extracts article topics (from OpenGraph, JSON-LD, and URL categories), tracks React/Next.js SPA navigations, measures real active reading time, logs outbound curated story clicks, bridges prior hashed analytics cookies, and captures sanitized on-site searches — all with zero personal info exposed. Monitor live topic analytics, download Hashed-PII CSVs anytime, and withdraw USDC directly on Solana or Ethereum.",
+      "Pool audience intent across independent media into one unified, buyable network so national advertisers can buy across hundreds of local newsrooms, niche blogs, and aggregators in one click instead of defaulting to Meta or Google. Independent publishers run federated defradb.rs replicas syncing strictly zero-PII topic streams; every day at 3:00 AM ET, RISC Zero proves each site's exact proportional contribution (piiFields: 0); and Solana MultiSplitter dynamically adjusts shares and settles USDC directly — with zero 40–60% ad-tech middleman cut.",
     metrics: [
-      { label: "Multi-Site Support", value: "Unlimited Domains" },
-      { label: "Auto-Captured Signals", value: "Topics, Read Time, Outbound" },
-      { label: "Payout Settlement", value: "Solana / ETH USDC" },
+      { label: "Ad-Tech Middleman Cut", value: "0% (vs. 40–60% Legacy)" },
+      { label: "Proportional ZK Proof", value: "Daily 3:00 AM ET (RISC Zero)" },
+      { label: "National Ad Buying", value: "1-Click Unified Co-op" },
     ],
     signalsStreamed: [
-      "Auto-extracted news topics & tags from OpenGraph, JSON-LD & URL paths (e.g. 'finance', 'ai-policy')",
+      "Zero-PII topic streams replicated across federated defradb.rs publisher nodes (OpenGraph, JSON-LD & URL categories)",
       "Active reading time (pauses in background tabs), article_read_complete (>=75% scroll & >=15s), and SPA route views",
-      "Curated outbound story clicks (destination host & path), sanitized on-site search queries, and anonymous returning-reader cohorts",
+      "Curated outbound story clicks (destination host & path), sanitized on-site searches, and proportional daily 3:00 AM ET MultiSplitter share weights",
     ],
     neverShared: [
       "Subscriber login tokens, paywall cookies, or account passwords",
       "Reader email addresses, phone numbers, SSNs, or card numbers (auto-scrubbed even inside search boxes)",
-      "Raw IP addresses, device fingerprints, or outbound URL query strings",
+      "Raw IP addresses, invasive third-party tracking pixels, device fingerprints, or outbound URL query strings",
     ],
     samplePayload: {
       event: "article_read_complete",
       flags: "11",
       anon: {
-        topic: "renewable-energy-markets",
-        topics: ["renewable-energy-markets", "clean-tech", "policy"],
+        union: "du_topnews_crypto_pulse",
+        topic: "local-energy-policy",
+        topics: ["local-energy-policy", "civic-news", "clean-tech"],
         maxScrollPct: 91,
         activeReadSeconds: 64,
         isReturningReader: true,
-        trafficChannel: "social",
+        trafficChannel: "direct",
         deviceClass: "desktop",
+        replication: "defradb-federated-zero-pii",
+        settlement: "solana-multisplitter-3am-et-risc0",
         snippetVersion: "1.4.0",
       },
     },
@@ -438,6 +441,91 @@ export function UseCasesPage({
                 <pre className="v2-code-pre">{JSON.stringify(active.samplePayload, null, 2)}</pre>
               </div>
             </div>
+
+            {active.id === "publishers" && (
+              <div
+                style={{
+                  marginTop: 22,
+                  padding: "20px 22px",
+                  borderRadius: 14,
+                  background: "linear-gradient(155deg, #061b29 0%, #0d3247 100%)",
+                  color: "#ffffff",
+                  border: "1px solid rgba(104, 199, 189, 0.34)",
+                }}
+              >
+                <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 14 }}>
+                  <div>
+                    <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.7rem", textTransform: "uppercase", letterSpacing: "0.06em", color: "#68c7bd", marginBottom: 4 }}>
+                      News Data Union · Syndication Co-op Blueprint
+                    </div>
+                    <h3 style={{ margin: 0, color: "#ffffff", fontSize: "1.18rem", fontWeight: 800 }}>
+                      One Unified, Buyable Network for Independent Journalism
+                    </h3>
+                  </div>
+                  <span className="v2-pill gold">1-Click National Ad Buys</span>
+                </div>
+
+                <div className="v2-grid-3" style={{ gap: 12, marginBottom: 14 }}>
+                  <div style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(104,199,189,0.22)", borderRadius: 10, padding: 14 }}>
+                    <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", color: "#8ee0d6", textTransform: "uppercase", marginBottom: 4 }}>
+                      Step 1 · Federated DefraDB
+                    </div>
+                    <div style={{ fontWeight: 700, fontSize: "0.92rem", color: "#ffffff", marginBottom: 4 }}>
+                      Sync Zero-PII Topic Streams
+                    </div>
+                    <p style={{ fontSize: "0.82rem", color: "#c2dbe8", lineHeight: 1.5, margin: 0 }}>
+                      Local newsrooms, niche blogs, and Top News-style aggregators run federated{" "}
+                      <code>defradb.rs</code> replicas syncing strictly anonymous topic streams
+                      peer-to-peer — never sharing reader identities or private vaults.
+                    </p>
+                  </div>
+
+                  <div style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(104,199,189,0.22)", borderRadius: 10, padding: 14 }}>
+                    <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", color: "#fde68a", textTransform: "uppercase", marginBottom: 4 }}>
+                      Step 2 · Daily 3:00 AM ET
+                    </div>
+                    <div style={{ fontWeight: 700, fontSize: "0.92rem", color: "#ffffff", marginBottom: 4 }}>
+                      RISC Zero Proportional Proofs
+                    </div>
+                    <p style={{ fontSize: "0.82rem", color: "#c2dbe8", lineHeight: 1.5, margin: 0 }}>
+                      Every morning at 3:00 AM Eastern Time, RISC Zero mathematically proves each
+                      participating publisher&apos;s exact proportional contribution to the pool
+                      with <code>piiFields == 0</code>.
+                    </p>
+                  </div>
+
+                  <div style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(104,199,189,0.22)", borderRadius: 10, padding: 14 }}>
+                    <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", color: "#86efac", textTransform: "uppercase", marginBottom: 4 }}>
+                      Step 3 · Solana MultiSplitter
+                    </div>
+                    <div style={{ fontWeight: 700, fontSize: "0.92rem", color: "#ffffff", marginBottom: 4 }}>
+                      Dynamic USDC Settlement
+                    </div>
+                    <p style={{ fontSize: "0.82rem", color: "#c2dbe8", lineHeight: 1.5, margin: 0 }}>
+                      Shares rebalance automatically as sites join or grow, settling USDC directly
+                      to every newsroom with zero 40–60% ad-tech middleman cut.
+                    </p>
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    padding: "11px 14px",
+                    borderRadius: 10,
+                    background: "rgba(22, 163, 74, 0.14)",
+                    border: "1px solid rgba(134, 239, 172, 0.35)",
+                    fontSize: "0.84rem",
+                    color: "#e6f9ed",
+                    lineHeight: 1.52,
+                  }}
+                >
+                  <strong>Fair Trade Journalism Promise:</strong> National brands get one-click
+                  reach across hundreds of trusted independent outlets instead of defaulting to Meta
+                  or Google — keeping local reporting financially viable without invasive third-party
+                  tracking pixels.
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </section>

@@ -71,7 +71,7 @@ export const STANDARD_CONSENT_FLAGS: ConsentFlagDefinition[] = [
   {
     bit: 1,
     name: "News Data Union",
-    description: "Consented reader engagement and content curation cohorts",
+    description: "Pool zero-PII reading topics & curation signals into the independent publisher News Data Union",
   },
   {
     bit: 2,

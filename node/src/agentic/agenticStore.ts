@@ -477,7 +477,7 @@ const DEFAULT_UNION_PROFILES: UnionCatalogProfile[] = [
     name: "News, Media & Crypto Pulse",
     category: "crypto-news",
     description:
-      "Real-time zero-PII breaking news velocity, editorial dwell time, headline click interest, and crypto/Web3 curation signals across verified publishers.",
+      "Local Journalism & Independent Publisher Syndication Co-op — hundreds of local newsrooms, niche blogs & Top News-style aggregators pooling zero-PII breaking news velocity, editorial dwell time & curation signals for 1-click national ad buys, proved daily at 3 AM ET with RISC Zero and settled dynamically via Solana MultiSplitter USDC without 40–60% ad-tech cuts.",
     pricePerQueryUsdc: 0.01,
     minPriceUsdc: 0.002,
     maxPriceUsdc: 0.5,

@@ -831,11 +831,13 @@ export function LandingPage({
             {showStagingUnions && (
               <div className="v2-grid-3" style={{ marginTop: 14 }}>
                 <div className="v2-card" style={{ padding: 16 }}>
-                  <span className="v2-pill demo" style={{ marginBottom: 8 }}>Staging Demo · Parent Pool</span>
-                  <h4 style={{ margin: "0 0 6px", color: "var(--v2-navy)" }}>News &amp; Curation Data Union</h4>
+                  <span className="v2-pill demo" style={{ marginBottom: 8 }}>Syndication Co-op · News Data Union</span>
+                  <h4 style={{ margin: "0 0 6px", color: "var(--v2-navy)" }}>News Data Union — Local Journalism Co-op</h4>
                   <p style={{ fontSize: "0.84rem", marginBottom: 0 }}>
-                    Demo example showing how an umbrella media alliance collects one payment and
-                    routes revenue down to member sub-pools.
+                    Pools local newsrooms, niche blogs &amp; Top News-style aggregators into one
+                    1-click buyable network for national advertisers — synced via federated DefraDB,
+                    proven daily at 3:00 AM ET with RISC Zero, and settled dynamically via Solana
+                    MultiSplitter USDC with zero 40–60% ad-tech cut.
                   </p>
                 </div>
                 <div className="v2-card" style={{ padding: 16 }}>
@@ -1303,8 +1305,10 @@ export function LandingPage({
                 Publishers, Blogs &amp; Newsrooms
               </h3>
               <p style={{ fontSize: "0.86rem", color: "var(--v2-slate)", marginBottom: 12 }}>
-                Turn reading topics and engagement depth (like Top News) into steady US dollar
-                revenue without intrusive third-party ad trackers.
+                Hundreds of local newsrooms, niche blogs, and Top News-style aggregators pool
+                zero-PII reading intent into one unified co-op for 1-click national ad buys —
+                powered by federated DefraDB, daily 3 AM ET RISC Zero proofs, and dynamic Solana
+                MultiSplitter USDC payouts with zero 40–60% middleman cut or tracking pixels.
               </p>
               <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onOpenUseCases}>
                 See Publisher Example →
