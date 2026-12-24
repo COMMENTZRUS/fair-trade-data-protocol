@@ -985,6 +985,7 @@ export default function App() {
         <DataUnionsPage
           nodeUrl={nodeUrl}
           isSignedIn={isSignedIn}
+          authJwt={authJwt}
           onSignIn={handlePrimarySignIn}
           onOpenOnboard={openOnboard}
           onOpenDashboard={() => openDashboard()}

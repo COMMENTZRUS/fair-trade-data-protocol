@@ -22,6 +22,12 @@ import { emitSignedWebhookEvent } from "./webhooks";
 import { SafeFetchOptions } from "./ssrfGuard";
 import { isConsentRevoked } from "./forceRevoke";
 import {
+  authenticateSubscriptionPass,
+  buildSubscriptionFeedPayload,
+  buildSubscriptionPlansForUnion,
+  computeUnionQualitySla,
+} from "./marketplace";
+import {
   createDeterministicByteStream,
   DEFAULT_DP_DELTA,
   epsilonDeltaToRho,
@@ -556,7 +562,7 @@ export function buildZeroPiiCohortPayload(
   return payload;
 }
 
-export function listX402Catalog(store: FtdpStore) {
+export function listX402Catalog(store: FtdpStore, nowSec = Math.floor(Date.now() / 1000)) {
   const ag = ensureAgenticState(store);
   return Object.values(ag.unionCatalog).map((u: UnionCatalogProfile) => ({
     id: u.id,
@@ -572,6 +578,9 @@ export function listX402Catalog(store: FtdpStore) {
     schema: u.schema,
     schemaHash: computeSchemaHash(u.schema),
     stats: u.stats,
+    sampleUrl: `/v1/x402/unions/${encodeURIComponent(u.id)}/sample`,
+    qualitySla: computeUnionQualitySla(store, u.id, nowSec),
+    subscriptionPlans: buildSubscriptionPlansForUnion(u),
   }));
 }
 
@@ -640,6 +649,40 @@ export async function handleX402UnionQuery(params: {
     Math.max(0.0001, profile.pricePerQueryUsdc * (1 - kya.discountPct / 100)).toFixed(6)
   );
   const tenantId = agentKey?.tenantId || actorId;
+
+  // Check prepaid 1-click USDC Subscription Pass header before minting a new x402 invoice
+  const subTokenRaw =
+    typeof headers["x-ftdp-subscription-pass"] === "string"
+      ? headers["x-ftdp-subscription-pass"].trim()
+      : "";
+  if (subTokenRaw) {
+    const authPass = authenticateSubscriptionPass(store, subTokenRaw, unionId, nowSec);
+    if (!authPass.ok) {
+      return {
+        status: authPass.status,
+        body: { error: "subscription_pass_invalid", message: authPass.error },
+      };
+    }
+    const feed = buildSubscriptionFeedPayload({
+      store,
+      pass: authPass.pass,
+      topicFilter,
+      nowSec,
+      signingSecret,
+      antiReconstructionStrict: params.antiReconstructionStrict,
+    });
+    return {
+      status: 200,
+      body: {
+        settled: true,
+        protocol: "subscription-pass",
+        unionId,
+        subscription: feed.subscription,
+        data: feed.data,
+        receipt: feed.receipt,
+      },
+    };
+  }
 
   // Check payment proof header/query
   const proof = parseX402PaymentHeader(headers, queryProof);

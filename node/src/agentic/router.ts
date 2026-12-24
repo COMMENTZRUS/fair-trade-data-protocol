@@ -119,6 +119,30 @@ import {
   updatePrivateUnionAllowlist,
 } from "./enterpriseRooms";
 import { handleX402UnionQuery, listX402Catalog, X402PaymentVerifier } from "./x402";
+import {
+  authenticateSubscriptionPass,
+  awardPublicBounty,
+  buildFreeUnionSample,
+  buildSubscriptionFeedPayload,
+  buildSubscriptionPlansForUnion,
+  claimPublicBounty,
+  createModelLineageManifest,
+  createPublicBounty,
+  executeComputeAlgorithm,
+  formatSseFeedResponse,
+  listComputeAlgorithms,
+  listModelLineageManifests,
+  listPublicBounties,
+  listPublicGoodDatasets,
+  listSubscriptionPassesForCaller,
+  mintOrChallengeSubscriptionPass,
+  publishComputeAlgorithm,
+  publishPublicGoodDataset,
+  queryPublicGoodDataset,
+  removeComputeAlgorithm,
+  revokeSubscriptionPass,
+  verifyModelLineageManifestPublic,
+} from "./marketplace";
 
 export interface AgenticRouterContext {
   store: FtdpStore;
@@ -241,6 +265,17 @@ export async function tryHandleAgenticRoute(
   );
   // Federated read-only replica enforcement (H-12)
   const isReplicaMode = (process.env.FTDP_FEDERATED_MODE || "").trim().toLowerCase() === "replica";
+  // Allow free dry-run algorithm previews even on read-only replicas
+  const allowReplicaDryRun = (() => {
+    if (!isReplicaMode || method !== "POST" || !/^\/v1\/compute\/algorithms\/[^/]+\/run$/.test(pathname)) {
+      return false;
+    }
+    try {
+      return Boolean((parseBody() as { dryRun?: boolean } | null)?.dryRun);
+    } catch {
+      return false;
+    }
+  })();
   if (
     isReplicaMode &&
     method !== "GET" &&
@@ -249,6 +284,7 @@ export async function tryHandleAgenticRoute(
     pathname !== "/v1/living-history/local-chat" &&
     pathname !== "/v1/clean-rooms/simulate" &&
     pathname !== "/v1/compliance/simulate" &&
+    !allowReplicaDryRun &&
     !pathname.endsWith("/chat")
   ) {
     return jsonReply(403, {
@@ -315,7 +351,18 @@ export async function tryHandleAgenticRoute(
 
   // ==================== 2. HTTP 402 (x402) PAY-PER-QUERY DATA UNIONS ====================
   if (method === "GET" && (pathname === "/v1/x402/unions" || pathname === "/v1/x402/data-unions")) {
-    return jsonReply(200, { data: listX402Catalog(store) });
+    return jsonReply(200, { data: listX402Catalog(store, nowSec) });
+  }
+  const x402SampleMatch = pathname.match(/^\/v1\/x402\/(?:unions|data-unions)\/([^/]+)\/sample$/);
+  if (x402SampleMatch && method === "GET") {
+    if (!consumeIpRouteLimit("x402_sample", clientIp, 60, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited", message: "Too many free sample requests; retry shortly." });
+    }
+    const unionId = safeDecode(x402SampleMatch[1]);
+    const topicFilter = url.searchParams.get("topic") || undefined;
+    const res = buildFreeUnionSample({ store, unionId, topicFilter, nowSec });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, res.sample, { "Cache-Control": "public, max-age=30" });
   }
 
   const x402QueryMatch = pathname.match(/^\/v1\/x402\/(?:unions|data-unions)\/([^/]+)\/query$/);
@@ -1996,6 +2043,303 @@ export async function tryHandleAgenticRoute(
       apiBaseUrl,
     });
     return jsonReply(201, proved, { "Cache-Control": "no-store" });
+  }
+
+  // ==================== 13. OCEAN-INSPIRED USDC-ONLY MARKETPLACE UPGRADES ====================
+  // 13A. 1-Click USDC Subscription Passes (24h / 30d / Annual — zero utility tokens)
+  if (pathname === "/v1/subscriptions/plans" && method === "GET") {
+    const ag = ensureAgenticState(store);
+    const plans = Object.values(ag.unionCatalog).map((u) => ({
+      unionId: u.id,
+      name: u.name,
+      category: u.category,
+      pricePerQueryUsdc: u.pricePerQueryUsdc,
+      plans: buildSubscriptionPlansForUnion(u),
+    }));
+    return jsonReply(200, { currency: "USDC", zeroTokensRequired: true, data: plans }, { "Cache-Control": "public, max-age=60" });
+  }
+
+  if (pathname === "/v1/subscriptions/passes" && method === "GET") {
+    if (!agentKey && !session && !isNodeOperator) {
+      return jsonReply(401, { error: "Unauthorized: sign in or provide an agent key to list subscription passes" });
+    }
+    return jsonReply(200, { data: listSubscriptionPassesForCaller(store, actorId, isNodeOperator) }, { "Cache-Control": "no-store" });
+  }
+
+  if (pathname === "/v1/subscriptions/passes" && method === "POST") {
+    if (!agentKey && !session && !isNodeOperator) {
+      return jsonReply(401, { error: "Unauthorized: sign in or provide an agent key to mint a USDC subscription pass" });
+    }
+    if (agentKey && !hasAgentScope(agentKey, "query:union") && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks query:union scope" });
+    }
+    const parsedBody = parsePlainObjectBody(parseBody);
+    if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
+    const res = await mintOrChallengeSubscriptionPass({
+      store,
+      input: parsedBody.body,
+      headers,
+      actorId,
+      tenantId: agentKey?.tenantId || actorId,
+      nowSec,
+      signingSecret,
+      paymentVerifier: ctx.paymentVerifier,
+      lookupAll: ctx.outboundFetchOpts?.lookupAll,
+    });
+    return jsonReply(res.status, res.body, res.extraHeaders);
+  }
+
+  const subRevokeMatch = pathname.match(/^\/v1\/subscriptions\/passes\/([^/]+)$/);
+  if (subRevokeMatch && method === "DELETE") {
+    if (!agentKey && !session && !isNodeOperator) return jsonReply(401, { error: "Unauthorized" });
+    const passId = safeDecode(subRevokeMatch[1]);
+    const res = revokeSubscriptionPass({ store, passId, actorId, isOperator: isNodeOperator });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { revoked: true, pass: res.pass });
+  }
+
+  const subFeedMatch = pathname.match(/^\/v1\/subscriptions\/passes\/([^/]+)\/feed$/);
+  if (subFeedMatch && method === "GET") {
+    const passId = safeDecode(subFeedMatch[1]);
+    const ag = ensureAgenticState(store);
+    const passToken =
+      typeof headers["x-ftdp-subscription-pass"] === "string"
+        ? headers["x-ftdp-subscription-pass"].trim()
+        : "";
+    let passRecord = passToken ? (() => {
+      const check = authenticateSubscriptionPass(store, passToken, "", nowSec);
+      return check.ok ? check.pass : null;
+    })() : null;
+    if (!passRecord) {
+      if (passToken) return jsonReply(401, { error: "Invalid, revoked, expired, or exhausted subscription pass token" });
+      if (!agentKey && !session && !isNodeOperator) {
+        return jsonReply(401, { error: "Unauthorized: supply x-ftdp-subscription-pass header or owner Bearer JWT" });
+      }
+      const candidate = ag.subscriptionPasses?.[passId];
+      if (!candidate) return jsonReply(404, { error: "Subscription pass not found" });
+      if (!isNodeOperator && candidate.buyerActorId !== actorId) {
+        return jsonReply(403, { error: "Forbidden: caller does not own this subscription pass" });
+      }
+      if (candidate.status !== "active") return jsonReply(403, { error: "Subscription pass has been revoked" });
+      if (nowSec > candidate.expiresAt) return jsonReply(403, { error: "Subscription pass has expired" });
+      if (candidate.queriesUsed >= candidate.queryQuota) return jsonReply(429, { error: "Subscription pass query quota exhausted" });
+      passRecord = candidate;
+    } else if (passRecord.passId !== passId) {
+      return jsonReply(403, { error: "Subscription pass token does not match passId" });
+    }
+    const topicFilter = url.searchParams.get("topic") || undefined;
+    const feed = buildSubscriptionFeedPayload({
+      store,
+      pass: passRecord,
+      topicFilter,
+      nowSec,
+      signingSecret,
+      antiReconstructionStrict: ctx.antiReconstructionStrict,
+    });
+    if ((url.searchParams.get("format") || "").toLowerCase() === "sse") {
+      return {
+        status: 200,
+        headers: {
+          ...baseHeaders,
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-store",
+        },
+        body: formatSseFeedResponse(feed),
+      };
+    }
+    return jsonReply(200, feed, { "Cache-Control": "no-store" });
+  }
+
+  // 13B. Compute-to-Data Algorithm Marketplace (pinned SHA-256 WASM/Docker)
+  if (pathname === "/v1/compute/algorithms" && method === "GET") {
+    return jsonReply(200, { data: listComputeAlgorithms(store) }, { "Cache-Control": "public, max-age=30" });
+  }
+
+  if (pathname === "/v1/compute/algorithms" && method === "POST") {
+    if (!agentKey && !session && !isNodeOperator) {
+      return jsonReply(401, { error: "Unauthorized: sign in or provide an agent key to publish an algorithm" });
+    }
+    const parsedBody = parsePlainObjectBody(parseBody);
+    if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
+    const res = await publishComputeAlgorithm({
+      store,
+      authorActorId: actorId,
+      input: parsedBody.body,
+      nowSec,
+      lookupAll: ctx.outboundFetchOpts?.lookupAll,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(201, { data: res.algorithm });
+  }
+
+  const algRunMatch = pathname.match(/^\/v1\/compute\/algorithms\/([^/]+)\/run$/);
+  if (algRunMatch && method === "POST") {
+    const algorithmId = safeDecode(algRunMatch[1]);
+    const parsedBody = parsePlainObjectBody(parseBody);
+    if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
+    const dryRun = Boolean(parsedBody.body.dryRun);
+    if (dryRun && !consumeIpRouteLimit("alg_dry_run", clientIp, 30, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited" });
+    }
+    const res = await executeComputeAlgorithm({
+      store,
+      algorithmId,
+      input: parsedBody.body,
+      headers,
+      actorId,
+      nowSec,
+      signingSecret,
+      paymentVerifier: ctx.paymentVerifier,
+    });
+    return jsonReply(res.status, res.body, res.extraHeaders);
+  }
+
+  const algDelMatch = pathname.match(/^\/v1\/compute\/algorithms\/([^/]+)$/);
+  if (algDelMatch && method === "DELETE") {
+    if (!agentKey && !session && !isNodeOperator) return jsonReply(401, { error: "Unauthorized" });
+    const algorithmId = safeDecode(algDelMatch[1]);
+    const res = removeComputeAlgorithm({ store, algorithmId, actorId, isOperator: isNodeOperator });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { paused: true, data: res.algorithm });
+  }
+
+  // 13C. Public Escrowed Data Bounties Board (over A2A RFDs)
+  if (pathname === "/v1/bounties" && method === "GET") {
+    const statusFilter = url.searchParams.get("status") || undefined;
+    return jsonReply(200, { data: listPublicBounties(store, statusFilter) });
+  }
+
+  if (pathname === "/v1/bounties" && method === "POST") {
+    if (!agentKey && !session && !isNodeOperator) {
+      return jsonReply(401, { error: "Unauthorized: sign in or provide an agent key to post a USDC data bounty" });
+    }
+    const parsedBody = parsePlainObjectBody(parseBody);
+    if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
+    const res = await createPublicBounty({
+      store,
+      buyerActorId: actorId,
+      input: parsedBody.body,
+      headers,
+      nowSec,
+      signingSecret,
+      paymentVerifier: ctx.paymentVerifier,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(res.status, {
+      data: res.bounty,
+      ...(res.escrowChallenge ? { escrowChallenge: res.escrowChallenge } : {}),
+    });
+  }
+
+  const bountyClaimMatch = pathname.match(/^\/v1\/bounties\/([^/]+)\/claim$/);
+  if (bountyClaimMatch && method === "POST") {
+    if (!agentKey && !session && !isNodeOperator) {
+      return jsonReply(401, { error: "Unauthorized: sign in or provide a Steward key to claim a bounty" });
+    }
+    const bountyId = safeDecode(bountyClaimMatch[1]);
+    const parsedBody = parsePlainObjectBody(parseBody);
+    if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
+    const res = claimPublicBounty({
+      store,
+      bountyId,
+      stewardActorId: actorId,
+      input: parsedBody.body,
+      nowSec,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(201, { data: res.quote });
+  }
+
+  const bountyAwardMatch = pathname.match(/^\/v1\/bounties\/([^/]+)\/award$/);
+  if (bountyAwardMatch && method === "POST") {
+    if (!agentKey && !session && !isNodeOperator) {
+      return jsonReply(401, { error: "Unauthorized: bounty creator or operator auth required" });
+    }
+    const bountyId = safeDecode(bountyAwardMatch[1]);
+    const ag = ensureAgenticState(store);
+    const existing = ag.rfds[bountyId];
+    if (!existing) return jsonReply(404, { error: "Bounty not found" });
+    if (!isNodeOperator && existing.buyerActorId !== actorId) {
+      return jsonReply(403, { error: "Forbidden: only the bounty creator or operator can award this bounty" });
+    }
+    const parsedBody = parsePlainObjectBody(parseBody);
+    if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
+    const quoteId = typeof parsedBody.body.quoteId === "string" ? parsedBody.body.quoteId.trim() : "";
+    if (!quoteId) return jsonReply(400, { error: "quoteId is required" });
+    const res = await awardPublicBounty({
+      store,
+      piiCrypto,
+      bountyId,
+      quoteId,
+      actorId,
+      tenantId: agentKey?.tenantId || actorId,
+      nowSec,
+      signingSecret,
+      webhookFetchOpts: ctx.outboundFetchOpts,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { awarded: true, data: res.rfd, receipt: res.receipt });
+  }
+
+  // 13D. Free Public-Goods Datasets ($0.00) & EU AI Act Article 53 Training Lineage
+  if (pathname === "/v1/public-goods/datasets" && method === "GET") {
+    return jsonReply(200, { priceUsdc: 0, data: listPublicGoodDatasets(store) }, { "Cache-Control": "public, max-age=60" });
+  }
+
+  if (pathname === "/v1/public-goods/datasets" && method === "POST") {
+    if (!agentKey && !session && !isNodeOperator) {
+      return jsonReply(401, { error: "Unauthorized: sign in to publish a free public-goods dataset" });
+    }
+    const parsedBody = parsePlainObjectBody(parseBody);
+    if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
+    const res = publishPublicGoodDataset({
+      store,
+      publisherActorId: actorId,
+      input: parsedBody.body,
+      nowSec,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(201, { data: res.dataset });
+  }
+
+  const pgQueryMatch = pathname.match(/^\/v1\/public-goods\/datasets\/([^/]+)\/query$/);
+  if (pgQueryMatch && method === "GET") {
+    if (!consumeIpRouteLimit("pg_query", clientIp, 60, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited" });
+    }
+    const datasetId = safeDecode(pgQueryMatch[1]);
+    const topicFilter = url.searchParams.get("topic") || undefined;
+    const res = queryPublicGoodDataset({ store, datasetId, topicFilter, nowSec, signingSecret });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, res.result, { "Cache-Control": "public, max-age=30" });
+  }
+
+  if (pathname === "/v1/lineage/manifests" && method === "GET") {
+    return jsonReply(200, { data: listModelLineageManifests(store) }, { "Cache-Control": "public, max-age=30" });
+  }
+
+  if (pathname === "/v1/lineage/manifests" && method === "POST") {
+    if (!agentKey && !session && !isNodeOperator) {
+      return jsonReply(401, { error: "Unauthorized: sign in to register an EU AI Act training lineage manifest" });
+    }
+    const parsedBody = parsePlainObjectBody(parseBody);
+    if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
+    const res = createModelLineageManifest({
+      store,
+      ownerActorId: actorId,
+      input: parsedBody.body,
+      nowSec,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(201, { data: res.manifest });
+  }
+
+  const lineageVerifyMatch = pathname.match(/^\/v1\/lineage\/manifests\/([^/]+)\/verify$/);
+  if (lineageVerifyMatch && method === "GET") {
+    const manifestId = safeDecode(lineageVerifyMatch[1]);
+    const res = verifyModelLineageManifestPublic(store, manifestId);
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, res.result, { "Cache-Control": "public, max-age=60" });
   }
 
   return null;

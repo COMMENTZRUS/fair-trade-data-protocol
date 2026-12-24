@@ -205,9 +205,10 @@ export function DataUnionChatHub({
       try {
         const res = await fetch(`${baseUrl}/v1/x402/unions`);
         if (!res.ok) return;
-        const json = (await res.json()) as { unions?: X402UnionItem[] };
-        if (!cancelled && Array.isArray(json.unions) && json.unions.length > 0) {
-          setUnions(json.unions);
+        const json = (await res.json()) as { data?: X402UnionItem[]; unions?: X402UnionItem[] };
+        const liveList = Array.isArray(json.data) ? json.data : Array.isArray(json.unions) ? json.unions : [];
+        if (!cancelled && liveList.length > 0) {
+          setUnions(liveList);
         }
       } catch {
         // Keep fallback union list gracefully

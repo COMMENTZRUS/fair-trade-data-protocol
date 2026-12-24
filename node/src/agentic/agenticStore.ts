@@ -122,7 +122,15 @@ export interface TenantCeilingRecord {
 export interface AgentLedgerEntry {
   id: string;
   timestamp: number;
-  kind: "x402_query" | "rfd_cleared" | "steward_reprice" | "epoch_distributed" | "kill_switch_toggled";
+  kind:
+    | "x402_query"
+    | "rfd_cleared"
+    | "steward_reprice"
+    | "epoch_distributed"
+    | "kill_switch_toggled"
+    | "subscription_pass_minted"
+    | "compute_algorithm_run"
+    | "bounty_escrowed";
   unionId?: string;
   actorId?: string;
   amountUsdc?: number;
@@ -178,6 +186,15 @@ export interface A2aRfdRecord {
   piiFields: 0;
   status: "open" | "cleared" | "expired" | "cancelled";
   quotes: RfdQuote[];
+  title?: string;
+  description?: string;
+  vertical?: string;
+  isPublicBounty?: boolean;
+  escrowStatus?: "unfunded" | "escrowed_usdc" | "released" | "refunded";
+  escrowTxSignature?: string;
+  escrowRecipient?: string;
+  escrowMint?: string;
+  escrowAmountUsdc?: number;
   cleared?: {
     quoteId: string;
     unionId: string;
@@ -396,6 +413,14 @@ export interface AgenticState {
   complianceConsents?: Record<string, import("./complianceProofs").StoredComplianceConsent>;
   /** Verifiable BLS12-381 Groth16 regulatory exclusion audit epochs */
   complianceEpochs?: Record<string, import("./complianceProofs").StoredComplianceEpoch>;
+  /** 1-click prepaid USDC subscription passes (24h / 30d / annual, zero utility tokens) */
+  subscriptionPasses?: Record<string, import("./marketplace").SubscriptionPassRecord>;
+  /** Compute-to-Data pinned-SHA-256 WASM/Docker algorithm marketplace */
+  computeAlgorithms?: Record<string, import("./marketplace").ComputeAlgorithmRecord>;
+  /** Free $0.00 public-goods open datasets linked to zero-PII cohorts */
+  publicGoodDatasets?: Record<string, import("./marketplace").PublicGoodDatasetRecord>;
+  /** EU AI Act Article 53 signed training lineage manifests */
+  modelLineageManifests?: Record<string, import("./marketplace").ModelLineageManifestRecord>;
 }
 
 export interface DatasetPrivacyLedgerEntry {
@@ -552,6 +577,10 @@ export function createEmptyAgenticState(): AgenticState {
     contextTraitProofs: {},
     complianceConsents: {},
     complianceEpochs: {},
+    subscriptionPasses: {},
+    computeAlgorithms: {},
+    publicGoodDatasets: {},
+    modelLineageManifests: {},
   };
 }
 
@@ -581,6 +610,10 @@ export function ensureAgenticState(store: FtdpStore): AgenticState {
   if (!ag.webhooks) ag.webhooks = {};
   if (!ag.complianceConsents) ag.complianceConsents = {};
   if (!ag.complianceEpochs) ag.complianceEpochs = {};
+  if (!ag.subscriptionPasses) ag.subscriptionPasses = {};
+  if (!ag.computeAlgorithms) ag.computeAlgorithms = {};
+  if (!ag.publicGoodDatasets) ag.publicGoodDatasets = {};
+  if (!ag.modelLineageManifests) ag.modelLineageManifests = {};
 
   for (const def of DEFAULT_UNION_PROFILES) {
     if (!ag.unionCatalog[def.id]) {

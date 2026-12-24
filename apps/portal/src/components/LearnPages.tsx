@@ -964,7 +964,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                   live: true,
                   title: "M4.5: Agentic Data Economy (x402, Remote MCP, Receipts & Kill Switch)",
                   items: [
-                    "Machine-readable /.well-known/agent.json, /llms.txt, /openapi.json, HTTP 402 (x402) pay-per-query USDC licensing, and hosted Streamable-HTTP Remote MCP (/mcp) with 10 scoped tools & @ftdp/agent-sdk.",
+                    "Machine-readable /.well-known/agent.json, /llms.txt, /openapi.json, HTTP 402 (x402) pay-per-query USDC licensing, and hosted Streamable-HTTP Remote MCP (/mcp) with 12 scoped tools & @ftdp/agent-sdk.",
                     "Cryptographic FTDP_CONSENT_V1 provenance receipts (GET /v1/receipts/:id), fail-closed zero-PII Panorama signal bridge (400 pii_forbidden + Sybil caps), and signed HMAC webhooks.",
                     "Autonomous Steward Agents (quant + AES-256-GCM BYO LLM), KYA (0–100) buyer trust scores, A2A Request-for-Data (RFD) deal rooms, daily spend ceilings, and 1-click Emergency Kill Switch in the Publisher Dashboard.",
                   ],

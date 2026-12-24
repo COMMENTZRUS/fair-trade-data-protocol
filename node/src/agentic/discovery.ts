@@ -13,6 +13,8 @@ export const MCP_TOOL_NAMES = [
   "ftdp_verify_consent_receipt",
   "ftdp_read_user_context",
   "ftdp_verify_compliance_epoch",
+  "ftdp_get_union_sample",
+  "ftdp_verify_model_lineage",
 ] as const;
 
 export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
@@ -116,6 +118,14 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       complianceProveEpoch: `${cleanApi}/v1/compliance/deployments/{deploymentId}/epochs/prove`,
       complianceVerifyEpoch: `${cleanApi}/v1/compliance/epochs/{epochId}/verify`,
       complianceVerifyProof: `${cleanApi}/v1/compliance/proofs/{consentProofHash}/verify`,
+      unionFreeSample: `${cleanApi}/v1/x402/unions/{id}/sample`,
+      subscriptionPlans: `${cleanApi}/v1/subscriptions/plans`,
+      subscriptionPasses: `${cleanApi}/v1/subscriptions/passes`,
+      computeAlgorithms: `${cleanApi}/v1/compute/algorithms`,
+      dataBounties: `${cleanApi}/v1/bounties`,
+      publicGoodDatasets: `${cleanApi}/v1/public-goods/datasets`,
+      modelLineageManifests: `${cleanApi}/v1/lineage/manifests`,
+      modelLineageVerify: `${cleanApi}/v1/lineage/manifests/{id}/verify`,
     },
     capabilities: {
       x402: {
@@ -243,6 +253,13 @@ ${MCP_TOOL_NAMES.map((t) => `- ${t}`).join("\n")}
 - Prove Audit Epoch (owner / scoped key): POST ${cleanApi}/v1/compliance/deployments/:id/epochs/prove (196B BLS12-381 Groth16 + RISC Zero ReceiptClaim, piiFields: 0)
 - Public Regulator Verification (no auth, 0 PII): GET ${cleanApi}/v1/compliance/epochs/:epochId/verify | GET ${cleanApi}/v1/compliance/proofs/:consentProofHash/verify
 - MCP Tools: \`ftdp_verify_compliance_epoch\` & \`ftdp_read_user_context\` (BYOC AI Memory Vaults, Living History v3.7.0)
+
+## USDC-Only Marketplace Upgrades (Zero Utility Tokens, Zero Staking)
+- Free k>=10 Sample & Quality SLA Score (0-100): GET ${cleanApi}/v1/x402/unions/:id/sample
+- 1-Click USDC Subscription Passes (24h / 30d / Annual): GET ${cleanApi}/v1/subscriptions/plans | POST ${cleanApi}/v1/subscriptions/passes | GET ${cleanApi}/v1/subscriptions/passes/:id/feed?format=sse
+- Compute-to-Data Algorithm Marketplace (pinned SHA-256 WASM/Docker, 85% data / 11.5% author / 3.5% FTDF): GET/POST ${cleanApi}/v1/compute/algorithms | POST ${cleanApi}/v1/compute/algorithms/:id/run
+- Public Escrowed Data Bounties Board (over A2A RFDs): GET/POST ${cleanApi}/v1/bounties | POST ${cleanApi}/v1/bounties/:id/claim | POST ${cleanApi}/v1/bounties/:id/award
+- Free Public-Goods Tier ($0.00) & EU AI Act Art. 53 Training Lineage: GET/POST ${cleanApi}/v1/public-goods/datasets | GET ${cleanApi}/v1/public-goods/datasets/:id/query | GET/POST ${cleanApi}/v1/lineage/manifests | GET ${cleanApi}/v1/lineage/manifests/:id/verify
 `;
 }
 
@@ -772,6 +789,48 @@ export function buildOpenApiJson(apiBaseUrl: string) {
           parameters: [{ name: "consentProofHash", in: "path", required: true, schema: { type: "string" } }],
           responses: { "200": { description: "Verification result (piiFields: 0)" }, "404": { description: "Proof not found" } },
         },
+      },
+      "/v1/x402/unions/{id}/sample": {
+        get: {
+          summary: "Free ($0.00) k>=10 zero-PII sample preview, Data Quality/Freshness SLA score (0-100), and USDC subscription plans",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "OK (priceUsdc: 0, piiFields: 0)" }, "404": { description: "Not found" } },
+        },
+      },
+      "/v1/subscriptions/plans": {
+        get: { summary: "List 24h / 30d / Annual canonical USDC subscription plans (zero utility tokens)", responses: { "200": { description: "OK" } } },
+      },
+      "/v1/subscriptions/passes": {
+        get: { summary: "List caller's USDC subscription passes", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "OK" } } },
+        post: { summary: "Mint a 1-click USDC subscription pass (returns 402 invoice or 201 passToken)", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Minted" }, "402": { description: "Payment required" } } },
+      },
+      "/v1/subscriptions/passes/{passId}/feed": {
+        get: { summary: "Fetch subscription JSON or finite SSE feed snapshot", parameters: [{ name: "passId", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" } } },
+      },
+      "/v1/compute/algorithms": {
+        get: { summary: "List pinned-SHA-256 WASM/Docker C2D algorithms (85/11.5/3.5 USDC split)", responses: { "200": { description: "OK" } } },
+        post: { summary: "Publish a pinned-SHA-256 C2D algorithm", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Published" } } },
+      },
+      "/v1/compute/algorithms/{id}/run": {
+        post: { summary: "Run C2D algorithm (dryRun: true free, or paid x402 USDC)", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" }, "402": { description: "Payment required" } } },
+      },
+      "/v1/bounties": {
+        get: { summary: "List public escrowed USDC Data Bounties over A2A RFDs", responses: { "200": { description: "OK" } } },
+        post: { summary: "Post a USDC Data Bounty with optional x402 escrow challenge", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Created" } } },
+      },
+      "/v1/public-goods/datasets": {
+        get: { summary: "List free ($0.00) public-goods open datasets", responses: { "200": { description: "OK" } } },
+        post: { summary: "Publish a free ($0.00) public-goods dataset", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Published" } } },
+      },
+      "/v1/public-goods/datasets/{id}/query": {
+        get: { summary: "Query free ($0.00) public-goods dataset with k>=10 zCDP privacy", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" } } },
+      },
+      "/v1/lineage/manifests": {
+        get: { summary: "List EU AI Act Article 53 training lineage manifests", responses: { "200": { description: "OK" } } },
+        post: { summary: "Register and Groth16-sign an EU AI Act training lineage manifest", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Created" } } },
+      },
+      "/v1/lineage/manifests/{id}/verify": {
+        get: { summary: "Public zero-PII regulator verification for a model lineage manifest", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Verified" }, "404": { description: "Not found" } } },
       },
     },
   };

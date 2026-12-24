@@ -138,9 +138,18 @@ const API_ENDPOINTS = [
   { group: "Data Unions", method: "POST", path: "/api/v1/unions/:id/meter", desc: "Compute deterministic publisher share weights (Solana modify_shares & EVM EIP-712)" },
   { group: "Discovery", method: "GET", path: "/.well-known/agent.json", desc: "Machine-readable FTDP Agent Discovery descriptor (Data Unions, SLS v2, x402, MCP)" },
   { group: "Discovery", method: "GET", path: "/llms.txt & /openapi.json", desc: "Plaintext LLM guide and OpenAPI 3.1 schema for autonomous agent onboarding" },
-  { group: "x402 Licensing", method: "GET", path: "/v1/x402/unions", desc: "Public catalog of active Data Unions with schema, contributor count & USDC price (alias: /v1/x402/data-unions)" },
-  { group: "x402 Licensing", method: "GET", path: "/v1/x402/unions/:id/query", desc: "HTTP 402 pay-per-query USDC endpoint returning zero-PII cohorts + signed FTDP_CONSENT_V1 receipt" },
-  { group: "MCP & Keys", method: "POST", path: "/mcp", desc: "Hosted Streamable-HTTP JSON-RPC 2.0 MCP server (10 scoped tools incl. ftdp_read_user_context & ftdp_verify_compliance_epoch; GET /mcp for capabilities)" },
+  { group: "x402 Licensing", method: "GET", path: "/v1/x402/unions", desc: "Public catalog of active Data Unions with schema, Quality SLA score (0-100), subscription plans & USDC price" },
+  { group: "x402 Licensing", method: "GET", path: "/v1/x402/unions/:id/sample", desc: "Free ($0.00) k>=10 zero-PII sample preview + Data Quality/Freshness SLA score (0-100)" },
+  { group: "x402 Licensing", method: "GET", path: "/v1/x402/unions/:id/query", desc: "HTTP 402 pay-per-query USDC (or x-ftdp-subscription-pass) returning zero-PII cohorts + FTDP_CONSENT_V1 receipt" },
+  { group: "Marketplace (USDC)", method: "GET", path: "/v1/subscriptions/plans", desc: "24h / 30d / Annual canonical USDC subscription plans (zero utility tokens, zero staking)" },
+  { group: "Marketplace (USDC)", method: "POST", path: "/v1/subscriptions/passes", desc: "Mint 1-click USDC subscription pass (402 invoice -> 201 ftdp_sub_...; GET to list, DELETE /:id to revoke)" },
+  { group: "Marketplace (USDC)", method: "GET", path: "/v1/subscriptions/passes/:id/feed", desc: "Pull subscription JSON or finite SSE feed snapshot (?format=sse)" },
+  { group: "Marketplace (USDC)", method: "GET/POST", path: "/v1/compute/algorithms", desc: "List or publish pinned-SHA-256 WASM/Docker C2D algorithms (85% data / 11.5% author / 3.5% FTDF)" },
+  { group: "Marketplace (USDC)", method: "POST", path: "/v1/compute/algorithms/:id/run", desc: "Execute C2D algorithm (dryRun: true free, or paid x402 USDC with k>=10 zCDP privacy)" },
+  { group: "Marketplace (USDC)", method: "GET/POST", path: "/v1/bounties", desc: "Public escrowed USDC Data Bounties board over A2A RFDs (POST /:id/claim & /:id/award)" },
+  { group: "Marketplace (USDC)", method: "GET/POST", path: "/v1/public-goods/datasets", desc: "Free ($0.00) public-goods open datasets (GET /:id/query returns k>=10 snapshot + receipt)" },
+  { group: "Marketplace (USDC)", method: "GET/POST", path: "/v1/lineage/manifests", desc: "EU AI Act Art. 53 model training lineage manifests (GET /:id/verify public Groth16 check)" },
+  { group: "MCP & Keys", method: "POST", path: "/mcp", desc: "Hosted Streamable-HTTP JSON-RPC 2.0 MCP server (12 scoped tools incl. ftdp_get_union_sample & ftdp_verify_model_lineage; GET /mcp for capabilities)" },
   { group: "MCP & Keys", method: "POST", path: "/v1/agents/keys", desc: "Issue revocable scoped agent keys (ftdp_agt_..., SHA-256 hashed at rest); GET to list, DELETE /:id to revoke" },
   { group: "Signals & Receipts", method: "POST", path: "/v1/unions/:id/signals", desc: "1-snippet Panorama zero-PII signal bridge (fail-closed 400 pii_forbidden + per-publisher Sybil rate caps)" },
   { group: "Signals & Receipts", method: "GET", path: "/v1/receipts/:id", desc: "Public cryptographic verifier for FTDP_CONSENT_V1 provenance & zero-PII consent receipts" },
@@ -942,6 +951,16 @@ curl -s ${cleanNodeUrl}/v1/receipts/<receiptId>`}
                         <td className="mono">ftdp_verify_compliance_epoch</td>
                         <td><span className="v2-pill aqua">read:catalog</span></td>
                         <td>Verify a Compliance PaaS GDPR/CCPA/EU AI Act exclusion proof epoch (Groth16 + Merkle roots + <code>piiFields: 0</code>)</td>
+                      </tr>
+                      <tr>
+                        <td className="mono">ftdp_get_union_sample</td>
+                        <td><span className="v2-pill aqua">read:catalog</span></td>
+                        <td>Fetch free (<code>$0.00</code>) <code>k&gt;=10</code> zero-PII sample preview, Quality SLA score (0–100) &amp; USDC subscription plans</td>
+                      </tr>
+                      <tr>
+                        <td className="mono">ftdp_verify_model_lineage</td>
+                        <td><span className="v2-pill aqua">read:catalog</span></td>
+                        <td>Verify an EU AI Act Art. 53 Model Training Lineage Manifest &amp; its BLS12-381 Groth16 proof</td>
                       </tr>
                     </tbody>
                   </table>

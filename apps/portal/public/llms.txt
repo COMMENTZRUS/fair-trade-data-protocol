@@ -28,6 +28,8 @@
 - ftdp_verify_consent_receipt
 - ftdp_read_user_context
 - ftdp_verify_compliance_epoch
+- ftdp_get_union_sample
+- ftdp_verify_model_lineage
 
 ## Zero-PII Signal Bridge (1-Snippet Panorama Integration)
 - POST https://ftdp-node-production.up.railway.app/v1/unions/:id/signals
@@ -73,6 +75,13 @@
 - Smart Contact Lists Export (owner / scoped key): GET https://ftdp-node-production.up.railway.app/v1/compliance/deployments/:id/smart-contacts?format=json|csv|hubspot|klaviyo|mailchimp (auto-excludes off-chain & Solana L1 Force-Revoke withdrawals)
 - Prove Audit Epoch (owner / scoped key): POST https://ftdp-node-production.up.railway.app/v1/compliance/deployments/:id/epochs/prove (196B BLS12-381 Groth16 + RISC Zero ReceiptClaim, piiFields: 0)
 - Public Regulator Verification (no auth, 0 PII): GET https://ftdp-node-production.up.railway.app/v1/compliance/epochs/:epochId/verify | GET https://ftdp-node-production.up.railway.app/v1/compliance/proofs/:consentProofHash/verify
+
+## USDC-Only Marketplace Upgrades (Zero Utility Tokens, Zero Staking)
+- Free k>=10 Sample & Quality SLA Score (0-100): GET https://ftdp-node-production.up.railway.app/v1/x402/unions/:id/sample
+- 1-Click USDC Subscription Passes (24h / 30d / Annual): GET https://ftdp-node-production.up.railway.app/v1/subscriptions/plans | POST https://ftdp-node-production.up.railway.app/v1/subscriptions/passes | GET https://ftdp-node-production.up.railway.app/v1/subscriptions/passes/:id/feed?format=sse
+- Compute-to-Data Algorithm Marketplace (pinned SHA-256 WASM/Docker, 85% data / 11.5% author / 3.5% FTDF): GET/POST https://ftdp-node-production.up.railway.app/v1/compute/algorithms | POST https://ftdp-node-production.up.railway.app/v1/compute/algorithms/:id/run
+- Public Escrowed Data Bounties Board (over A2A RFDs): GET/POST https://ftdp-node-production.up.railway.app/v1/bounties | POST https://ftdp-node-production.up.railway.app/v1/bounties/:id/claim | POST https://ftdp-node-production.up.railway.app/v1/bounties/:id/award
+- Free Public-Goods Tier ($0.00) & EU AI Act Art. 53 Training Lineage: GET/POST https://ftdp-node-production.up.railway.app/v1/public-goods/datasets | GET https://ftdp-node-production.up.railway.app/v1/public-goods/datasets/:id/query | GET/POST https://ftdp-node-production.up.railway.app/v1/lineage/manifests | GET https://ftdp-node-production.up.railway.app/v1/lineage/manifests/:id/verify
 
 ## Mainnet Programs
 - Admin USDC MultiSplitter Union: 5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK (Splitter PDA: CRQJwDUwACWJLPNTn6aP14RyprA69jiEXUJuGxuUDQdH)

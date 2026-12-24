@@ -13,6 +13,7 @@ import { DataUnionChatHub } from "./DataUnionChatHub";
 interface DataUnionsPageProps {
   nodeUrl?: string;
   isSignedIn: boolean;
+  authJwt?: string;
   onSignIn: () => void;
   onOpenOnboard: () => void;
   onOpenDashboard: () => void;
@@ -22,6 +23,38 @@ interface DataUnionsPageProps {
   onOpenDevelopers: () => void;
   copyText?: (label: string, text: string) => void;
   notify?: (text: string, isError?: boolean) => void;
+}
+
+interface QualitySla {
+  unionId: string;
+  score: number;
+  maxScore: number;
+  grade: string;
+  freshnessSecondsAgo: number | null;
+  breakdown: {
+    zeroPiiIntegrity: number;
+    zkProofHealth: number;
+    freshnessSla: number;
+    contributorDiversity: number;
+    sybilConsentHygiene: number;
+  };
+  flags: {
+    groth16Verified: boolean;
+    onChainAnchored: boolean;
+    piiFields: number;
+    flaggedSybilCount: number;
+  };
+}
+
+interface SubscriptionPlan {
+  tier: "24h" | "30d" | "annual";
+  label: string;
+  durationSec: number;
+  priceUsdc: number;
+  queryQuota: number;
+  currency: "USDC";
+  zeroTokensRequired: boolean;
+  splitBps: { publishers: number; protocol: number };
 }
 
 interface LiveUnionItem {
@@ -37,6 +70,9 @@ interface LiveUnionItem {
   freshnessTimestamp?: number;
   schema: Record<string, string>;
   schemaHash?: string;
+  sampleUrl?: string;
+  qualitySla?: QualitySla;
+  subscriptionPlans?: SubscriptionPlan[];
   stats?: {
     queriesCount: number;
     totalUsdc: number;
@@ -49,99 +85,125 @@ interface LiveUnionItem {
 
 interface ZkReceiptItem {
   unionId: string;
-  name?: string;
   consentRoot?: string;
-  schemaHash?: string;
   signalCount?: number;
-  piiFields?: number;
   zkClaim?: {
     groth16Verified?: boolean;
     claimDigest?: string;
-    proofByteLength?: number;
-    proofHex?: string;
   } | null;
-  arweaveTxId?: string | null;
   arweaveUrl?: string | null;
   solanaExplorerUrl?: string | null;
 }
 
 interface ZkSummaryResponse {
-  proverMode?: string;
-  srsMode?: string;
   proofModel?: string;
   revokedCount?: number;
   arweaveUrl?: string | null;
-  solanaAnchor?: {
-    latestEpochAnchor?: {
-      explorerUrl?: string | null;
-      arweaveUrl?: string | null;
-    } | null;
-  } | null;
+  solanaAnchor?: { latestEpochAnchor?: { explorerUrl?: string | null; arweaveUrl?: string | null } | null } | null;
   receipts?: ZkReceiptItem[];
 }
 
 interface DailyEpochScheduleResponse {
-  schedule?: {
-    timezone?: string;
-    scheduleLabel?: string;
-    nextRunIso?: string;
-    lastRunIso?: string;
-  };
-  snapshots?: Array<{
-    epochId?: string;
-    timestamp?: number;
-    createdAt?: number;
-  }>;
+  schedule?: { scheduleLabel?: string; nextRunIso?: string };
 }
 
 interface ContextPackResponse {
-  schemaVersion?: string;
-  generatedAt?: string;
-  piiFields?: number;
   union?: {
-    id: string;
-    name: string;
-    category: string;
-    description: string;
-    pricePerQueryUsdc: number;
-    minPriceUsdc?: number;
-    maxPriceUsdc?: number;
-    splitBps: { publishers: number; protocol: number };
-    contributorCount: number;
     totalConsentedSignals: number;
-    freshnessTimestamp: number;
     avgActiveReadSeconds: number;
     schemaHash: string;
     consentRoot: string;
     topCategories: Array<{ category: string; count: number; pct: number }>;
   };
-  formats?: {
-    markdown: string;
-    compactJson: string;
-    mcpConfig: string;
-  };
+  formats?: { markdown: string; compactJson: string; mcpConfig: string };
 }
 
-interface X402InvoiceResponse {
-  status: number;
-  error?: string;
-  message?: string;
-  paymentRequirements?: {
-    scheme?: string;
-    network?: string;
-    mint?: string;
-    recipient?: string;
-    amountUsdc?: number;
-    amountBaseUnits?: string;
-    nonce?: string;
-    memo?: string;
-    expiresAt?: string;
-    revenueSplit?: { publishersPct: number; protocolPct: number };
-    kyaDiscountPct?: number;
-  };
-  rawBody: Record<string, unknown>;
+interface SubscriptionPassItem {
+  passId: string;
+  tokenPrefix: string;
+  unionId: string;
+  tier: string;
+  priceUsdc: number;
+  queryQuota: number;
+  queriesUsed: number;
+  remainingQueries: number;
+  status: string;
+  createdAt: number;
+  expiresAt: number;
 }
 
+interface ComputeAlgorithmItem {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  runtime: "wasm" | "docker";
+  artifactUri: string;
+  artifactSha256: string;
+  baseComputeKind: string;
+  pricePerRunUsdc: number;
+  revenueSplitBps: { dataOwners: number; algorithmAuthor: number; protocol: number };
+  minKFloor: number;
+  runCount: number;
+  totalUsdcEarned: number;
+  status: string;
+  curated?: boolean;
+}
+
+interface BountyItem {
+  id: string;
+  title: string;
+  description: string;
+  vertical: string;
+  topic: string;
+  budgetUsdc: number;
+  minContributorSites: number;
+  durationSec: number;
+  status: string;
+  escrowStatus: string;
+  claimsCount: number;
+  quotes: Array<{
+    quoteId: string;
+    unionId: string;
+    priceUsdc: number;
+    contributorCount: number;
+    notes?: string;
+  }>;
+  buyerActorId: string;
+  createdAt: number;
+}
+
+interface PublicGoodItem {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  licenseSpdx: string;
+  linkedUnionId: string;
+  priceUsdc: 0;
+  queryCount: number;
+}
+
+interface LineageManifestSummary {
+  manifestId: string;
+  modelName: string;
+  modelVersion: string;
+  modelArtifactSha256: string;
+  organizationName: string;
+  trainingPurpose: string;
+  unionIds: string[];
+  publicGoodIds: string[];
+  verifiedReceiptsCount: number;
+  verifiedComplianceEpochsCount: number;
+  euAiActArticle53Ready: boolean;
+  manifestHash: string;
+  claimDigest: string;
+  proofByteLength: number;
+  groth16Verified: boolean;
+  createdAt: number;
+}
+
+type MarketplaceSection = "unions" | "passes" | "algorithms" | "bounties" | "public-goods";
 type WorkbenchTab = "live-sample" | "x402" | "subscribe" | "compute" | "chat";
 
 const FALLBACK_UNIONS: LiveUnionItem[] = [
@@ -236,6 +298,41 @@ const CATEGORY_LABELS: Record<string, string> = {
   "ugc-creator": "Creators & UGC",
 };
 
+function defaultPlans(basePrice: number): SubscriptionPlan[] {
+  return [
+    {
+      tier: "24h",
+      label: "24-Hour Sprint Pass",
+      durationSec: 86_400,
+      priceUsdc: Math.max(1, Number((basePrice * 50).toFixed(2))),
+      queryQuota: 250,
+      currency: "USDC",
+      zeroTokensRequired: true,
+      splitBps: { publishers: 9650, protocol: 350 },
+    },
+    {
+      tier: "30d",
+      label: "30-Day Pro Pass",
+      durationSec: 86_400 * 30,
+      priceUsdc: Math.max(19, Number((basePrice * 1200).toFixed(2))),
+      queryQuota: 10_000,
+      currency: "USDC",
+      zeroTokensRequired: true,
+      splitBps: { publishers: 9650, protocol: 350 },
+    },
+    {
+      tier: "annual",
+      label: "Annual Enterprise Pass",
+      durationSec: 86_400 * 365,
+      priceUsdc: Math.max(190, Number((basePrice * 12_000).toFixed(2))),
+      queryQuota: 150_000,
+      currency: "USDC",
+      zeroTokensRequired: true,
+      splitBps: { publishers: 9650, protocol: 350 },
+    },
+  ];
+}
+
 function formatUsdc(val: number | undefined): string {
   if (typeof val !== "number" || !Number.isFinite(val)) return "$0.00";
   if (val > 0 && val < 0.01) return `$${val.toFixed(4)}`;
@@ -292,6 +389,7 @@ function CodeCard({
 export function DataUnionsPage({
   nodeUrl = DEFAULT_NODE_URL,
   isSignedIn,
+  authJwt = "",
   onSignIn,
   onOpenOnboard,
   onOpenDashboard,
@@ -304,6 +402,7 @@ export function DataUnionsPage({
 }: DataUnionsPageProps) {
   const baseUrl = cleanBaseUrl(nodeUrl || DEFAULT_NODE_URL);
 
+  const [activeSection, setActiveSection] = useState<MarketplaceSection>("unions");
   const [unions, setUnions] = useState<LiveUnionItem[]>(FALLBACK_UNIONS);
   const [liveSource, setLiveSource] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
@@ -312,9 +411,8 @@ export function DataUnionsPage({
   const [zkMap, setZkMap] = useState<Record<string, ZkReceiptItem>>({});
   const [globalArweaveUrl, setGlobalArweaveUrl] = useState<string>("");
   const [globalSolanaUrl, setGlobalSolanaUrl] = useState<string>("");
-  const [zkMeta, setZkMeta] = useState<{ proofModel?: string; srsMode?: string; revokedCount?: number }>({});
+  const [zkMeta, setZkMeta] = useState<{ proofModel?: string; revokedCount?: number }>({});
   const [dailyScheduleLabel, setDailyScheduleLabel] = useState<string>("Daily 03:00 AM ET (RISC Zero)");
-  const [nextRunIso, setNextRunIso] = useState<string>("");
 
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
@@ -325,10 +423,67 @@ export function DataUnionsPage({
   const [loadingPack, setLoadingPack] = useState<boolean>(false);
   const [contextFormat, setContextFormat] = useState<"markdown" | "compactJson" | "mcpConfig">("markdown");
 
+  // (5) Free k>=10 Sample & Quality SLA state
+  const [sampleResult, setSampleResult] = useState<Record<string, unknown> | null>(null);
+  const [sampleLoading, setSampleLoading] = useState<boolean>(false);
+
+  // x402 Invoice tester state
   const [invoiceTopic, setInvoiceTopic] = useState<string>("");
   const [testingInvoice, setTestingInvoice] = useState<boolean>(false);
-  const [invoiceResult, setInvoiceResult] = useState<X402InvoiceResponse | null>(null);
+  const [invoiceResult, setInvoiceResult] = useState<{
+    status: number;
+    amountUsdc?: number;
+    amountBaseUnits?: string;
+    memo?: string;
+    network?: string;
+    rawBody: Record<string, unknown>;
+  } | null>(null);
   const [invoiceError, setInvoiceError] = useState<string>("");
+
+  // (1) USDC Subscription Passes state
+  const [myPasses, setMyPasses] = useState<SubscriptionPassItem[]>([]);
+  const [passInvoice, setPassInvoice] = useState<Record<string, unknown> | null>(null);
+  const [passBusy, setPassBusy] = useState<boolean>(false);
+
+  // (2) Compute-to-Data Algorithms state
+  const [algorithms, setAlgorithms] = useState<ComputeAlgorithmItem[]>([]);
+  const [algRunOutput, setAlgRunOutput] = useState<Record<string, unknown> | null>(null);
+  const [algBusyId, setAlgBusyId] = useState<string>("");
+  const [newAlgName, setNewAlgName] = useState<string>("");
+  const [newAlgDesc, setNewAlgDesc] = useState<string>("");
+  const [newAlgRuntime, setNewAlgRuntime] = useState<"wasm" | "docker">("wasm");
+  const [newAlgUri, setNewAlgUri] = useState<string>("oci://ghcr.io/your-org/ftdp-alg:1.0.0");
+  const [newAlgSha, setNewAlgSha] = useState<string>("");
+  const [newAlgPrice, setNewAlgPrice] = useState<string>("0.05");
+  const [newAlgWallet, setNewAlgWallet] = useState<string>("");
+
+  // (3) Escrowed Data Bounties state
+  const [bounties, setBounties] = useState<BountyItem[]>([]);
+  const [bountyTitle, setBountyTitle] = useState<string>("");
+  const [bountyTopic, setBountyTopic] = useState<string>("trail-running-gear");
+  const [bountyDesc, setBountyDesc] = useState<string>("");
+  const [bountyBudget, setBountyBudget] = useState<string>("100");
+  const [bountyBusy, setBountyBusy] = useState<boolean>(false);
+  const [bountyEscrowResult, setBountyEscrowResult] = useState<Record<string, unknown> | null>(null);
+
+  // (4) Free Public-Goods Datasets & EU AI Act Lineage state
+  const [publicGoods, setPublicGoods] = useState<PublicGoodItem[]>([]);
+  const [pgResult, setPgResult] = useState<Record<string, unknown> | null>(null);
+  const [manifests, setManifests] = useState<LineageManifestSummary[]>([]);
+  const [linModelName, setLinModelName] = useState<string>("");
+  const [linModelVersion, setLinModelVersion] = useState<string>("1.0.0");
+  const [linOrgName, setLinOrgName] = useState<string>("");
+  const [linModelSha, setLinModelSha] = useState<string>("");
+  const [linPurpose, setLinPurpose] = useState<"pretraining" | "fine_tuning" | "rag_grounding" | "rlhf_evaluation">("rag_grounding");
+  const [linBusy, setLinBusy] = useState<boolean>(false);
+  const [verifyManifestId, setVerifyManifestId] = useState<string>("");
+  const [verifyResult, setVerifyResult] = useState<Record<string, unknown> | null>(null);
+
+  const authHeaders = useMemo<Record<string, string>>(() => {
+    const h: Record<string, string> = {};
+    if (authJwt) h.Authorization = `Bearer ${authJwt}`;
+    return h;
+  }, [authJwt]);
 
   const handleCopy = useCallback(
     (label: string, text: string) => {
@@ -345,21 +500,24 @@ export function DataUnionsPage({
   const loadLiveUnions = useCallback(async () => {
     setLoading(true);
     try {
-      const [unionsRes, zkRes, dailyRes] = await Promise.allSettled([
+      const [unionsRes, zkRes, dailyRes, algRes, bountyRes, pgRes, linRes] = await Promise.allSettled([
         fetchWithTimeout(`${baseUrl}/v1/x402/unions`),
         fetchWithTimeout(`${baseUrl}/v1/zk/receipts`),
         fetchWithTimeout(`${baseUrl}/v1/epochs/daily?limit=1`),
+        fetchWithTimeout(`${baseUrl}/v1/compute/algorithms`),
+        fetchWithTimeout(`${baseUrl}/v1/bounties`),
+        fetchWithTimeout(`${baseUrl}/v1/public-goods/datasets`),
+        fetchWithTimeout(`${baseUrl}/v1/lineage/manifests`),
       ]);
 
       if (unionsRes.status === "fulfilled" && unionsRes.value.ok) {
-        const json = (await unionsRes.value.json()) as { unions?: LiveUnionItem[] };
-        if (Array.isArray(json.unions) && json.unions.length > 0) {
-          setUnions(json.unions);
+        const json = (await unionsRes.value.json()) as { data?: LiveUnionItem[]; unions?: LiveUnionItem[] };
+        const liveList = Array.isArray(json.data) ? json.data : Array.isArray(json.unions) ? json.unions : [];
+        if (liveList.length > 0) {
+          setUnions(liveList);
           setLiveSource(true);
           setLastSyncedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
-          setSelectedUnionId((prev) =>
-            json.unions!.some((u) => u.id === prev) ? prev : json.unions![0].id
-          );
+          setSelectedUnionId((prev) => (liveList.some((u) => u.id === prev) ? prev : liveList[0].id));
         } else {
           setLiveSource(false);
         }
@@ -370,15 +528,12 @@ export function DataUnionsPage({
       if (zkRes.status === "fulfilled" && zkRes.value.ok) {
         const zkJson = (await zkRes.value.json()) as ZkSummaryResponse;
         const map: Record<string, ZkReceiptItem> = {};
-        if (Array.isArray(zkJson.receipts)) {
-          for (const r of zkJson.receipts) {
-            if (r?.unionId) map[r.unionId] = r;
-          }
+        for (const r of zkJson.receipts || []) {
+          if (r?.unionId) map[r.unionId] = r;
         }
         setZkMap(map);
         setZkMeta({
           proofModel: zkJson.proofModel,
-          srsMode: zkJson.srsMode,
           revokedCount: typeof zkJson.revokedCount === "number" ? zkJson.revokedCount : undefined,
         });
         const arCandidate = zkJson.arweaveUrl || zkJson.solanaAnchor?.latestEpochAnchor?.arweaveUrl;
@@ -389,12 +544,24 @@ export function DataUnionsPage({
 
       if (dailyRes.status === "fulfilled" && dailyRes.value.ok) {
         const dailyJson = (await dailyRes.value.json()) as DailyEpochScheduleResponse;
-        if (dailyJson.schedule?.scheduleLabel) {
-          setDailyScheduleLabel(dailyJson.schedule.scheduleLabel);
-        }
-        if (dailyJson.schedule?.nextRunIso) {
-          setNextRunIso(dailyJson.schedule.nextRunIso);
-        }
+        if (dailyJson.schedule?.scheduleLabel) setDailyScheduleLabel(dailyJson.schedule.scheduleLabel);
+      }
+
+      if (algRes.status === "fulfilled" && algRes.value.ok) {
+        const j = (await algRes.value.json()) as { data?: ComputeAlgorithmItem[] };
+        if (Array.isArray(j.data)) setAlgorithms(j.data);
+      }
+      if (bountyRes.status === "fulfilled" && bountyRes.value.ok) {
+        const j = (await bountyRes.value.json()) as { data?: BountyItem[] };
+        if (Array.isArray(j.data)) setBounties(j.data);
+      }
+      if (pgRes.status === "fulfilled" && pgRes.value.ok) {
+        const j = (await pgRes.value.json()) as { data?: PublicGoodItem[] };
+        if (Array.isArray(j.data)) setPublicGoods(j.data);
+      }
+      if (linRes.status === "fulfilled" && linRes.value.ok) {
+        const j = (await linRes.value.json()) as { data?: LineageManifestSummary[] };
+        if (Array.isArray(j.data)) setManifests(j.data);
       }
     } catch {
       setLiveSource(false);
@@ -403,27 +570,46 @@ export function DataUnionsPage({
     }
   }, [baseUrl]);
 
+  const loadMyPasses = useCallback(async () => {
+    if (!authJwt) {
+      setMyPasses([]);
+      return;
+    }
+    try {
+      const res = await fetchWithTimeout(`${baseUrl}/v1/subscriptions/passes`, { headers: authHeaders });
+      if (res.ok) {
+        const j = (await res.json()) as { data?: SubscriptionPassItem[] };
+        if (Array.isArray(j.data)) setMyPasses(j.data);
+      }
+    } catch {
+      // ignore offline
+    }
+  }, [authJwt, authHeaders, baseUrl]);
+
   useEffect(() => {
     void loadLiveUnions();
   }, [loadLiveUnions]);
+
+  useEffect(() => {
+    void loadMyPasses();
+  }, [loadMyPasses]);
 
   const selectedUnion = useMemo(
     () => unions.find((u) => u.id === selectedUnionId) || unions[0] || FALLBACK_UNIONS[0],
     [unions, selectedUnionId]
   );
-
   const selectedZk = zkMap[selectedUnion.id] || null;
+  const selectedPlans = selectedUnion.subscriptionPlans || defaultPlans(selectedUnion.pricePerQueryUsdc);
 
   useEffect(() => {
     let cancelled = false;
     setLoadingPack(true);
     setInvoiceResult(null);
     setInvoiceError("");
+    setSampleResult(null);
     (async () => {
       try {
-        const res = await fetchWithTimeout(
-          `${baseUrl}/v1/unions/${encodeURIComponent(selectedUnion.id)}/context-pack`
-        );
+        const res = await fetchWithTimeout(`${baseUrl}/v1/unions/${encodeURIComponent(selectedUnion.id)}/context-pack`);
         if (!res.ok) {
           if (!cancelled) setContextPack(null);
           return;
@@ -441,20 +627,14 @@ export function DataUnionsPage({
     };
   }, [baseUrl, selectedUnion.id]);
 
-  const categories = useMemo(() => {
-    const set = new Set<string>(unions.map((u) => u.category));
-    return ["all", ...Array.from(set)];
-  }, [unions]);
+  const categories = useMemo(() => ["all", ...Array.from(new Set(unions.map((u) => u.category)))], [unions]);
 
   const filteredUnions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return unions.filter((u) => {
       if (categoryFilter !== "all" && u.category !== categoryFilter) return false;
       if (!q) return true;
-      const schemaText = Object.entries(u.schema || {})
-        .map(([k, v]) => `${k} ${v}`)
-        .join(" ")
-        .toLowerCase();
+      const schemaText = Object.entries(u.schema || {}).map(([k, v]) => `${k} ${v}`).join(" ").toLowerCase();
       return (
         u.name.toLowerCase().includes(q) ||
         u.id.toLowerCase().includes(q) ||
@@ -465,24 +645,9 @@ export function DataUnionsPage({
     });
   }, [unions, searchQuery, categoryFilter]);
 
-  const totalContributors = useMemo(
-    () => unions.reduce((acc, u) => acc + (u.contributorCount || 0), 0),
-    [unions]
-  );
-
+  const totalContributors = useMemo(() => unions.reduce((acc, u) => acc + (u.contributorCount || 0), 0), [unions]);
   const totalSignals = useMemo(
-    () =>
-      unions.reduce((acc, u) => {
-        const zkCount = zkMap[u.id]?.signalCount;
-        const statCount = u.stats?.signalCount || 0;
-        return acc + Math.max(zkCount || 0, statCount);
-      }, 0),
-    [unions, zkMap]
-  );
-
-  const verifiedProofCount = useMemo(
-    () =>
-      unions.filter((u) => Boolean(zkMap[u.id]?.zkClaim?.groth16Verified || zkMap[u.id]?.consentRoot)).length,
+    () => unions.reduce((acc, u) => acc + Math.max(zkMap[u.id]?.signalCount || 0, u.stats?.signalCount || 0), 0),
     [unions, zkMap]
   );
 
@@ -491,11 +656,27 @@ export function DataUnionsPage({
   const hasLiveProofLinks = Boolean(globalArweaveUrl || globalSolanaUrl);
 
   function selectAndScroll(unionId: string, tab: WorkbenchTab) {
+    setActiveSection("unions");
     setSelectedUnionId(unionId);
     setWorkbenchTab(tab);
     window.setTimeout(() => {
       document.getElementById("union-workbench")?.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 40);
+  }
+
+  async function fetchFreeSample() {
+    setSampleLoading(true);
+    try {
+      const qs = invoiceTopic.trim() ? `?topic=${encodeURIComponent(invoiceTopic.trim().toLowerCase())}` : "";
+      const res = await fetchWithTimeout(`${baseUrl}/v1/x402/unions/${encodeURIComponent(selectedUnion.id)}/sample${qs}`);
+      const json = (await res.json()) as Record<string, unknown>;
+      setSampleResult(json);
+      if (res.ok) notify?.("Loaded free k>=10 zero-PII sample preview!");
+    } catch {
+      notify?.("Could not fetch free sample from ftdp-node", true);
+    } finally {
+      setSampleLoading(false);
+    }
   }
 
   async function runLiveX402InvoiceTest() {
@@ -505,18 +686,15 @@ export function DataUnionsPage({
     try {
       const cleanTopic = invoiceTopic.trim().toLowerCase();
       const qs = cleanTopic ? `?topic=${encodeURIComponent(cleanTopic)}` : "";
-      const res = await fetchWithTimeout(
-        `${baseUrl}/v1/x402/unions/${encodeURIComponent(selectedUnion.id)}/query${qs}`
-      );
+      const res = await fetchWithTimeout(`${baseUrl}/v1/x402/unions/${encodeURIComponent(selectedUnion.id)}/query${qs}`);
       const body = (await res.json()) as Record<string, unknown>;
+      const req = body.paymentRequirements as { amountUsdc?: number; amountBaseUnits?: string; memo?: string; network?: string } | undefined;
       setInvoiceResult({
         status: res.status,
-        error: typeof body.error === "string" ? body.error : undefined,
-        message: typeof body.message === "string" ? body.message : undefined,
-        paymentRequirements:
-          body.paymentRequirements && typeof body.paymentRequirements === "object"
-            ? (body.paymentRequirements as X402InvoiceResponse["paymentRequirements"])
-            : undefined,
+        amountUsdc: req?.amountUsdc,
+        amountBaseUnits: req?.amountBaseUnits,
+        memo: req?.memo,
+        network: req?.network,
         rawBody: body,
       });
     } catch (err) {
@@ -526,13 +704,209 @@ export function DataUnionsPage({
     }
   }
 
+  async function requestSubscriptionPassInvoice(unionId: string, tier: "24h" | "30d" | "annual") {
+    if (!authJwt) {
+      onSignIn();
+      return;
+    }
+    setPassBusy(true);
+    setPassInvoice(null);
+    try {
+      const res = await fetchWithTimeout(`${baseUrl}/v1/subscriptions/passes`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders },
+        body: JSON.stringify({ unionId, tier }),
+      });
+      const json = (await res.json()) as Record<string, unknown>;
+      setPassInvoice({ httpStatus: res.status, ...json });
+      if (res.status === 402) notify?.(`Generated ${tier} USDC Subscription Pass invoice!`);
+      else if (!res.ok) notify?.(String(json.error || "Could not create pass invoice"), true);
+    } catch {
+      notify?.("Could not reach ftdp-node", true);
+    } finally {
+      setPassBusy(false);
+    }
+  }
+
+  async function revokePass(passId: string) {
+    if (!authJwt) return;
+    try {
+      const res = await fetchWithTimeout(`${baseUrl}/v1/subscriptions/passes/${encodeURIComponent(passId)}`, {
+        method: "DELETE",
+        headers: authHeaders,
+      });
+      if (res.ok) {
+        notify?.("Subscription pass revoked.");
+        void loadMyPasses();
+      }
+    } catch {
+      notify?.("Failed to revoke pass", true);
+    }
+  }
+
+  async function runAlgorithmDryRun(algorithmId: string) {
+    setAlgBusyId(algorithmId);
+    setAlgRunOutput(null);
+    try {
+      const res = await fetchWithTimeout(`${baseUrl}/v1/compute/algorithms/${encodeURIComponent(algorithmId)}/run`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders },
+        body: JSON.stringify({ unionId: selectedUnion.id, dryRun: true }),
+      });
+      const json = (await res.json()) as Record<string, unknown>;
+      setAlgRunOutput(json);
+      if (res.ok) notify?.("Dry-run Compute-to-Data algorithm executed (0 raw rows exposed)!");
+    } catch {
+      notify?.("Algorithm dry-run failed", true);
+    } finally {
+      setAlgBusyId("");
+    }
+  }
+
+  async function handlePublishAlgorithm(e: React.FormEvent) {
+    e.preventDefault();
+    if (!authJwt) {
+      onSignIn();
+      return;
+    }
+    setAlgBusyId("publish");
+    try {
+      const res = await fetchWithTimeout(`${baseUrl}/v1/compute/algorithms`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders },
+        body: JSON.stringify({
+          name: newAlgName,
+          description: newAlgDesc,
+          runtime: newAlgRuntime,
+          artifactUri: newAlgUri,
+          artifactSha256: newAlgSha,
+          pricePerRunUsdc: Number(newAlgPrice) || 0,
+          authorPayoutWallet: newAlgWallet,
+          payoutRail: newAlgWallet.startsWith("0x") ? "ethereum-usdc" : "solana-usdc",
+        }),
+      });
+      const json = (await res.json()) as { data?: ComputeAlgorithmItem; error?: string };
+      if (!res.ok) {
+        notify?.(json.error || "Could not publish algorithm", true);
+      } else {
+        notify?.("Published pinned-SHA-256 algorithm to marketplace!");
+        setNewAlgName("");
+        setNewAlgDesc("");
+        setNewAlgSha("");
+        void loadLiveUnions();
+      }
+    } catch {
+      notify?.("Failed to publish algorithm", true);
+    } finally {
+      setAlgBusyId("");
+    }
+  }
+
+  async function handlePostBounty(e: React.FormEvent) {
+    e.preventDefault();
+    if (!authJwt) {
+      onSignIn();
+      return;
+    }
+    setBountyBusy(true);
+    setBountyEscrowResult(null);
+    try {
+      const res = await fetchWithTimeout(`${baseUrl}/v1/bounties`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders },
+        body: JSON.stringify({
+          title: bountyTitle,
+          topic: bountyTopic,
+          description: bountyDesc,
+          budgetUsdc: Number(bountyBudget) || 100,
+          minContributorSites: 1,
+        }),
+      });
+      const json = (await res.json()) as Record<string, unknown>;
+      if (!res.ok) {
+        notify?.(String(json.error || "Could not post bounty"), true);
+      } else {
+        setBountyEscrowResult(json);
+        notify?.("Data Bounty posted with Solana USDC escrow invoice!");
+        setBountyTitle("");
+        setBountyDesc("");
+        void loadLiveUnions();
+      }
+    } catch {
+      notify?.("Could not post bounty", true);
+    } finally {
+      setBountyBusy(false);
+    }
+  }
+
+  async function queryPublicGood(id: string) {
+    setPgResult(null);
+    try {
+      const res = await fetchWithTimeout(`${baseUrl}/v1/public-goods/datasets/${encodeURIComponent(id)}/query`);
+      const json = (await res.json()) as Record<string, unknown>;
+      setPgResult(json);
+      if (res.ok) notify?.("Queried $0.00 public-goods dataset with k>=10 privacy receipt!");
+    } catch {
+      notify?.("Could not query public-goods dataset", true);
+    }
+  }
+
+  async function handleCreateLineage(e: React.FormEvent) {
+    e.preventDefault();
+    if (!authJwt) {
+      onSignIn();
+      return;
+    }
+    setLinBusy(true);
+    try {
+      const res = await fetchWithTimeout(`${baseUrl}/v1/lineage/manifests`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders },
+        body: JSON.stringify({
+          modelName: linModelName,
+          modelVersion: linModelVersion,
+          organizationName: linOrgName,
+          modelArtifactSha256: linModelSha,
+          trainingPurpose: linPurpose,
+          unionIds: [selectedUnion.id],
+          publicGoodIds: publicGoods[0] ? [publicGoods[0].id] : [],
+        }),
+      });
+      const json = (await res.json()) as { data?: LineageManifestSummary; error?: string };
+      if (!res.ok) {
+        notify?.(json.error || "Could not sign lineage manifest", true);
+      } else {
+        notify?.("Created & Groth16-signed EU AI Act Article 53 lineage manifest!");
+        setLinModelName("");
+        setLinModelSha("");
+        if (json.data?.manifestId) setVerifyManifestId(json.data.manifestId);
+        void loadLiveUnions();
+      }
+    } catch {
+      notify?.("Failed to create lineage manifest", true);
+    } finally {
+      setLinBusy(false);
+    }
+  }
+
+  async function handleVerifyLineage(idToCheck?: string) {
+    const id = (idToCheck ?? verifyManifestId).trim();
+    if (!id) return;
+    setVerifyResult(null);
+    try {
+      const res = await fetchWithTimeout(`${baseUrl}/v1/lineage/manifests/${encodeURIComponent(id)}/verify`);
+      const json = (await res.json()) as Record<string, unknown>;
+      setVerifyResult(json);
+    } catch {
+      notify?.("Could not verify lineage manifest", true);
+    }
+  }
+
   function downloadContextPack() {
     const content = contextPack?.formats?.[contextFormat];
     if (!content) return;
     const isJson = contextFormat !== "markdown";
-    const blob = new Blob([content], {
-      type: isJson ? "application/json;charset=utf-8" : "text/markdown;charset=utf-8",
-    });
+    const blob = new Blob([content], { type: isJson ? "application/json;charset=utf-8" : "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -541,97 +915,68 @@ export function DataUnionsPage({
     URL.revokeObjectURL(url);
   }
 
-  const x402CurlSnippet = `# 1. Request a zero-PII cohort (returns HTTP 402 + Solana USDC invoice)
+  const x402CurlSnippet = `# 1. Free k>=10 sample preview + Quality SLA score (no payment!)
+curl -s "${baseUrl}/v1/x402/unions/${selectedUnion.id}/sample"
+
+# 2. Request a zero-PII cohort (returns HTTP 402 + Solana USDC invoice)
 curl -i "${baseUrl}/v1/x402/unions/${selectedUnion.id}/query"
 
-# 2. Pay the exact amountBaseUnits of USDC (${SOLANA_MAINNET_USDC_MINT})
-#    to paymentRequirements.recipient with SPL Memo: paymentRequirements.memo
-
-# 3. Retry with your Solana transaction signature to receive the cohort + FTDP_CONSENT_V1 receipt
+# 3. Retry with Solana USDC txSignature (or use prepaid x-ftdp-subscription-pass)
 curl -s "${baseUrl}/v1/x402/unions/${selectedUnion.id}/query" \\
   -H 'X-Payment: {"nonce":"<NONCE_FROM_402>","txSignature":"<SOLANA_TX_SIG>"}'
 
-# 4. Verify the returned provenance receipt publicly (no auth required)
-curl -s "${baseUrl}/v1/receipts/<RECEIPT_ID>"`;
+# Or query with a 1-click USDC Subscription Pass (24h / 30d / Annual):
+curl -s "${baseUrl}/v1/x402/unions/${selectedUnion.id}/query" \\
+  -H "x-ftdp-subscription-pass: ftdp_sub_<YOUR_PASS_TOKEN>"`;
 
   const agentSdkSnippet = `import { FtdpAgentClient, createVercelAiTools } from "@ftdp/agent-sdk";
 
 const client = new FtdpAgentClient({
   baseUrl: "${baseUrl}",
-  agentKey: process.env.FTDP_AGENT_KEY, // ftdp_agt_... (issued in Dashboard → Agent Economy)
-  maxPriceUsdc: ${Math.max(0.05, Number((selectedUnion.pricePerQueryUsdc * 2).toFixed(3)))}, // Hard spend guard
-  // Drop-in compatible with @panorama-protocol/x402-client
+  agentKey: process.env.FTDP_AGENT_KEY,
+  maxPriceUsdc: ${Math.max(0.05, Number((selectedUnion.pricePerQueryUsdc * 2).toFixed(3)))},
   x402Pay: async (req) => ({
     txSignature: await paySolanaUsdc(req.recipient, req.amountBaseUnits, req.memo),
     nonce: req.nonce,
   }),
 });
 
-// Auto-pays HTTP 402 in Solana USDC & verifies FTDP_CONSENT_V1 receipt
 const { data, receipt } = await client.queryUnion("${selectedUnion.id}");
-console.log(receipt.format, receipt.piiFields); // "FTDP_CONSENT_V1", 0
-
-// Optional: mount directly inside Vercel AI SDK / OpenAI Agents / LangGraph
 const tools = createVercelAiTools(client);`;
 
   const mcpConfigSnippet = `{
   "mcpServers": {
     "ftdp-data-unions": {
       "url": "${baseUrl}/mcp",
-      "headers": {
-        "x-ftdp-agent-key": "ftdp_agt_YOUR_SCOPED_KEY"
-      }
+      "headers": { "x-ftdp-agent-key": "ftdp_agt_YOUR_SCOPED_KEY" }
     }
   }
 }
+// 12 Scoped Tools incl. ftdp_get_union_sample & ftdp_verify_model_lineage`;
 
-// Call tool: ftdp_query_union
-// arguments: { "unionId": "${selectedUnion.id}" }`;
-
-  const rfdSubscribeSnippet = `# Open a 30-day recurring access Request-for-Data (RFD) deal for "${selectedUnion.name}"
-# Steward Agents respond with quotes; clearing locks an atomic SLS v2 AccessPermissions grant
-curl -s -X POST "${baseUrl}/v1/a2a/rfds" \\
+  const rfdSubscribeSnippet = `curl -s -X POST "${baseUrl}/v1/a2a/rfds" \\
   -H "Authorization: Bearer <FTDP_JWT_OR_AGENT_KEY>" \\
   -H "Content-Type: application/json" \\
-  -d '{
-    "topic": "${selectedUnion.category}",
-    "minContributorSites": 1,
-    "budgetUsdc": 25,
-    "durationSec": 2592000,
-    "schema": { "topic": "string", "engagementBuckets": "map<string,integer>" }
-  }'`;
+  -d '{"topic":"${selectedUnion.category}","minContributorSites":1,"budgetUsdc":25,"durationSec":2592000}'`;
 
-  const webhookSubscribeSnippet = `# Subscribe to real-time signed HMAC-SHA256 updates (operator auth required)
-curl -s -X POST "${baseUrl}/v1/webhooks" \\
+  const webhookSubscribeSnippet = `curl -s -X POST "${baseUrl}/v1/webhooks" \\
   -H "x-ftdp-api-key: <OPERATOR_API_KEY>" \\
   -H "Content-Type: application/json" \\
-  -d '{
-    "url": "https://your-app.example/webhooks/ftdp",
-    "events": ["union.query_settled", "union.epoch_distributed", "rfd.cleared"]
-  }'`;
+  -d '{"url":"https://your-app.example/webhooks/ftdp","events":["union.query_settled","union.epoch_distributed","rfd.cleared"]}'`;
 
   const computeSnippet = `# Execute aggregate Compute-to-Data on a consented deployment (zero raw rows leave the vault)
 # algorithms: "topic_counts" | "avg_rating" | "engagement_summary"
 curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
   -H "Authorization: Bearer <FTDP_JWT_OR_AGENT_KEY>" \\
   -H "Content-Type: application/json" \\
-  -d '{
-    "deploymentId": "<YOUR_DEPLOYMENT_ID>",
-    "granteeAddress": "0x<BUYER_EVM_ADDRESS>",
-    "requiredFlags": "8",
-    "algorithm": "engagement_summary"
-  }'`;
+  -d '{"deploymentId":"<YOUR_DEPLOYMENT_ID>","granteeAddress":"0x<BUYER_EVM_ADDRESS>","requiredFlags":"8","algorithm":"engagement_summary"}'`;
 
-  const maxCategoryCount = Math.max(
-    ...(contextPack?.union?.topCategories?.map((c) => c.count) || [1]),
-    1
-  );
-
+  const maxCategoryCount = Math.max(...(contextPack?.union?.topCategories?.map((c) => c.count) || [1]), 1);
   const schemaEntries = Object.entries(selectedUnion.schema || {});
 
   return (
     <main>
-      {/* ==================== HERO & LIVE NETWORK STRIP ==================== */}
+      {/* ==================== HERO ==================== */}
       <section className="v2-docs-banner">
         <div className="v2-container">
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 14 }}>
@@ -640,838 +985,731 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
               {liveSource
                 ? `Live from ftdp-node${lastSyncedAt ? ` · Synced ${lastSyncedAt}` : ""}`
                 : loading
-                ? "Syncing Live Data Unions..."
+                ? "Syncing Live Marketplace..."
                 : "Cached Catalog (node unreachable)"}
             </span>
-
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-              <button
-                type="button"
-                className="v2-btn v2-btn-glass v2-btn-sm"
-                onClick={() => void loadLiveUnions()}
-                disabled={loading}
-              >
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={() => void loadLiveUnions()} disabled={loading}>
                 {loading ? "Refreshing..." : "↻ Refresh Live Data"}
               </button>
-              <a
-                className="v2-btn v2-btn-glass v2-btn-sm"
-                href={verifiedArweaveHref}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
+              <a className="v2-btn v2-btn-glass v2-btn-sm" href={verifiedArweaveHref} target="_blank" rel="noopener noreferrer">
                 {hasLiveProofLinks ? "Live Arweave Proof ↗" : "Latest Arweave Proof ↗"}
               </a>
-              <a
-                className="v2-btn v2-btn-glass v2-btn-sm"
-                href={verifiedSolanaHref}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
+              <a className="v2-btn v2-btn-glass v2-btn-sm" href={verifiedSolanaHref} target="_blank" rel="noopener noreferrer">
                 {hasLiveProofLinks ? "Live Solscan Memo ↗" : "Solscan Anchor Memo ↗"}
               </a>
             </div>
           </div>
 
           <h1 className="v2-hero-title" style={{ fontSize: "clamp(1.95rem, 3.6vw, 2.85rem)", marginBottom: 12 }}>
-            Live Fair Trade Data Unions
+            Live Fair Trade Data Unions Marketplace
           </h1>
-          <p className="v2-hero-sub" style={{ maxWidth: 780, marginBottom: 22 }}>
-            Browse every active zero-PII Data Union on Solana Mainnet-Beta. Test a live{" "}
-            <strong style={{ color: "#ffffff" }}>HTTP 402 (x402) USDC</strong> invoice, subscribe via{" "}
-            <strong style={{ color: "#ffffff" }}>Remote MCP, A2A RFD deals, or signed webhooks</strong>, and inspect{" "}
-            <strong style={{ color: "#fde09b" }}>cryptographic proof receipts</strong> — with{" "}
-            <strong style={{ color: "#fde09b" }}>96.5% paid straight to verified websites</strong> and{" "}
-            <strong style={{ color: "#ffffff" }}>0 bytes of raw personal info</strong>.
+          <p className="v2-hero-sub" style={{ maxWidth: 820, marginBottom: 20 }}>
+            <strong>100% canonical USDC &amp; $0.00 public goods — zero utility tokens, zero staking.</strong> Test free{" "}
+            <code>k&gt;=10</code> samples, buy 1-click <strong>24h / 30d / Annual USDC passes</strong>, run pinned-SHA-256{" "}
+            <strong>Compute-to-Data algorithms</strong>, claim <strong>escrowed USDC data bounties</strong>, and sign{" "}
+            <strong>EU AI Act Article 53 lineage manifests</strong>.
           </p>
 
           <div className="v2-grid-4" style={{ marginBottom: 18 }}>
             <div className="v2-card-dark" style={{ padding: 14 }}>
-              <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", textTransform: "uppercase", color: "#8ee0d6" }}>
-                Live Data Unions
-              </div>
-              <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "#ffffff", marginTop: 2 }}>
-                {unions.length}
-              </div>
-              <div style={{ fontSize: "0.75rem", color: "rgba(220,238,248,0.72)" }}>
-                Canonical USDC pools · 0 tokens
-              </div>
+              <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", textTransform: "uppercase", color: "#8ee0d6" }}>Live Data Unions</div>
+              <div style={{ fontSize: "1.55rem", fontWeight: 800, color: "#ffffff" }}>{unions.length}</div>
+              <div style={{ fontSize: "0.74rem", color: "rgba(220,238,248,0.72)" }}>+ {publicGoods.length || 2} free public-goods pools</div>
             </div>
             <div className="v2-card-dark" style={{ padding: 14 }}>
-              <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", textTransform: "uppercase", color: "#8ee0d6" }}>
-                Active Contributors
-              </div>
-              <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "#ffffff", marginTop: 2 }}>
-                {liveSource ? totalContributors.toLocaleString() : "—"}
-              </div>
-              <div style={{ fontSize: "0.75rem", color: "rgba(220,238,248,0.72)" }}>
-                {liveSource ? "Verified sites & opted-in streams" : "Connect node to load count"}
-              </div>
+              <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", textTransform: "uppercase", color: "#8ee0d6" }}>Active Contributors</div>
+              <div style={{ fontSize: "1.55rem", fontWeight: 800, color: "#ffffff" }}>{liveSource ? totalContributors.toLocaleString() : "—"}</div>
+              <div style={{ fontSize: "0.74rem", color: "rgba(220,238,248,0.72)" }}>Verified sites &amp; consented streams</div>
             </div>
             <div className="v2-card-dark" style={{ padding: 14 }}>
-              <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", textTransform: "uppercase", color: "#8ee0d6" }}>
-                Consented Zero-PII Signals
-              </div>
-              <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "#fde09b", marginTop: 2 }}>
-                {liveSource ? totalSignals.toLocaleString() : "—"}
-              </div>
-              <div style={{ fontSize: "0.75rem", color: "rgba(220,238,248,0.72)" }}>
-                {verifiedProofCount > 0 ? `${verifiedProofCount}/${unions.length} ZK roots live` : "piiFields == 0 enforced"}
-              </div>
+              <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", textTransform: "uppercase", color: "#8ee0d6" }}>Consented Zero-PII Signals</div>
+              <div style={{ fontSize: "1.55rem", fontWeight: 800, color: "#fde09b" }}>{liveSource ? totalSignals.toLocaleString() : "—"}</div>
+              <div style={{ fontSize: "0.74rem", color: "rgba(220,238,248,0.72)" }}>{zkMeta.proofModel || "RISC Zero + BLS12-381 Groth16"}</div>
             </div>
             <div className="v2-card-dark" style={{ padding: 14 }}>
-              <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", textTransform: "uppercase", color: "#8ee0d6" }}>
-                Split &amp; Snapshot Cadence
+              <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", textTransform: "uppercase", color: "#8ee0d6" }}>C2D Algos &amp; Bounties</div>
+              <div style={{ fontSize: "1.55rem", fontWeight: 800, color: "#ffffff" }}>
+                {liveSource ? `${algorithms.length} · ${bounties.length}` : "—"}
               </div>
-              <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "#ffffff", marginTop: 2 }}>
-                96.5% / 3.5%
-              </div>
-              <div style={{ fontSize: "0.75rem", color: "rgba(220,238,248,0.72)" }}>
-                {dailyScheduleLabel}
-              </div>
+              <div style={{ fontSize: "0.74rem", color: "rgba(220,238,248,0.72)" }}>{dailyScheduleLabel}</div>
             </div>
           </div>
 
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-            <button type="button" className="v2-btn v2-btn-gold v2-btn-sm" onClick={onOpenOnboard}>
-              Contribute Your Website (Earn 96.5% USDC) →
-            </button>
-            <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={onOpenPrivateUnions}>
-              Private Data Unions (Invite-Only)
-            </button>
-            <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={onOpenCleanRooms}>
-              Enterprise Data Clean Rooms
-            </button>
-            <span style={{ fontSize: "0.76rem", color: "rgba(215,235,245,0.74)", marginLeft: "auto" }}>
-              {zkMeta.proofModel ? `Proof: ${zkMeta.proofModel}` : "RISC Zero + BLS12-381 Groth16"}
-              {typeof zkMeta.revokedCount === "number" ? ` · ${zkMeta.revokedCount} revocations honored` : ""}
-              {nextRunIso ? ` · Next snapshot: ${new Date(nextRunIso).toLocaleString()}` : ""}
-            </span>
+          {/* 5-Mode Marketplace Switcher */}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }} role="tablist" aria-label="Marketplace sections">
+            {(
+              [
+                { id: "unions", label: "Live Data Unions" },
+                { id: "passes", label: "USDC Subscription Passes" },
+                { id: "algorithms", label: "C2D Algorithms (85/11.5/3.5)" },
+                { id: "bounties", label: "Escrowed Data Bounties" },
+                { id: "public-goods", label: "Public Goods & EU AI Act Lineage" },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                role="tab"
+                aria-selected={activeSection === m.id}
+                className={`v2-btn v2-btn-sm ${activeSection === m.id ? "v2-btn-gold" : "v2-btn-glass"}`}
+                onClick={() => setActiveSection(m.id)}
+              >
+                {m.label}
+              </button>
+            ))}
           </div>
         </div>
       </section>
 
-      {/* ==================== SEARCH, FILTER & LIVE DATA UNION CARDS ==================== */}
-      <section className="v2-band v2-band-cream">
-        <div className="v2-container">
-          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 14, marginBottom: 20 }}>
-            <div>
-              <span className="v2-eyebrow">Active Marketplace Catalog</span>
-              <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>
-                Browse &amp; Filter Live Data Unions
-              </h2>
-              <p style={{ color: "var(--v2-slate)", marginBottom: 0, maxWidth: 650, fontSize: "0.94rem" }}>
-                Every pool below settles directly in canonical Solana USDC using constant-time{" "}
-                <code>O(1)</code> MultiSplitter payouts. Select any union to inspect its live schema, test a dry-run HTTP 402
-                invoice, or copy query &amp; subscription code.
-              </p>
-            </div>
-            <div style={{ minWidth: 240, flex: "0 1 300px" }}>
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search name, ID, topic, or schema field..."
-                aria-label="Search live Data Unions"
-                style={{
-                  width: "100%",
-                  padding: "10px 14px",
-                  borderRadius: 10,
-                  border: "1px solid var(--v2-border)",
-                  background: "#ffffff",
-                  color: "var(--v2-navy)",
-                  fontSize: "0.9rem",
-                }}
-              />
-            </div>
-          </div>
+      {/* ==================== SECTION 1: LIVE DATA UNIONS ==================== */}
+      {activeSection === "unions" && (
+        <>
+          <section className="v2-band v2-band-cream">
+            <div className="v2-container">
+              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 14, marginBottom: 18 }}>
+                <div>
+                  <span className="v2-eyebrow">Active Marketplace Catalog</span>
+                  <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>Browse &amp; Filter Live Data Unions</h2>
+                  <p style={{ color: "var(--v2-slate)", marginBottom: 0, maxWidth: 650, fontSize: "0.93rem" }}>
+                    Every card surfaces its live <strong>Data Quality &amp; Freshness SLA Score (0–100)</strong>, zero-PII schema, and
+                    direct free <code>k&gt;=10</code> sample preview before you spend a cent.
+                  </p>
+                </div>
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search name, ID, topic, or schema..."
+                  aria-label="Search live Data Unions"
+                  style={{ minWidth: 240, flex: "0 1 300px", padding: "10px 14px", borderRadius: 10, border: "1px solid var(--v2-border)", background: "#ffffff", color: "var(--v2-navy)", fontSize: "0.9rem" }}
+                />
+              </div>
 
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 20 }}>
-            {categories.map((cat) => {
-              const active = categoryFilter === cat;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  className={`v2-btn v2-btn-sm ${active ? "v2-btn-primary" : "v2-btn-outline"}`}
-                  onClick={() => setCategoryFilter(cat)}
-                >
-                  {CATEGORY_LABELS[cat] || cat}
-                </button>
-              );
-            })}
-          </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 20 }}>
+                {categories.map((cat) => (
+                  <button key={cat} type="button" className={`v2-btn v2-btn-sm ${categoryFilter === cat ? "v2-btn-primary" : "v2-btn-outline"}`} onClick={() => setCategoryFilter(cat)}>
+                    {CATEGORY_LABELS[cat] || cat}
+                  </button>
+                ))}
+              </div>
 
-          {filteredUnions.length === 0 ? (
-            <div className="v2-card" style={{ padding: 28, textAlign: "center" }}>
-              <strong style={{ color: "var(--v2-navy)" }}>No Data Unions matched &ldquo;{searchQuery}&rdquo;</strong>
-              <p style={{ color: "var(--v2-slate)", fontSize: "0.9rem", margin: "6px 0 12px" }}>
-                Try clearing your search or switching back to All Unions.
-              </p>
-              <button
-                type="button"
-                className="v2-btn v2-btn-outline v2-btn-sm"
-                onClick={() => {
-                  setSearchQuery("");
-                  setCategoryFilter("all");
-                }}
-              >
-                Reset Filters
-              </button>
-            </div>
-          ) : (
-            <div className="v2-grid-2" style={{ gap: 18 }}>
-              {filteredUnions.map((u) => {
-                const zk = zkMap[u.id];
-                const isSelected = u.id === selectedUnion.id;
-                const signalCount = Math.max(zk?.signalCount || 0, u.stats?.signalCount || 0);
-                const queriesCount = u.stats?.queriesCount || 0;
-                const pubPct = (u.splitBps?.publishers ?? 9650) / 100;
-                const schemaKeys = Object.keys(u.schema || {}).slice(0, 4);
-                const arUrl = isSafeArweaveUrl(zk?.arweaveUrl) ? zk!.arweaveUrl! : "";
-                const solUrl = isSafeSolscanUrl(zk?.solanaExplorerUrl) ? zk!.solanaExplorerUrl! : "";
+              <div className="v2-grid-2" style={{ gap: 18 }}>
+                {filteredUnions.map((u) => {
+                  const zk = zkMap[u.id];
+                  const isSelected = u.id === selectedUnion.id;
+                  const signalCount = Math.max(zk?.signalCount || 0, u.stats?.signalCount || 0);
+                  const queriesCount = u.stats?.queriesCount || 0;
+                  const sla = u.qualitySla;
+                  const arUrl = isSafeArweaveUrl(zk?.arweaveUrl) ? zk!.arweaveUrl! : "";
+                  const solUrl = isSafeSolscanUrl(zk?.solanaExplorerUrl) ? zk!.solanaExplorerUrl! : "";
 
-                return (
-                  <article
-                    key={u.id}
-                    className="v2-card"
-                    style={{
-                      padding: 22,
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 12,
-                      borderColor: isSelected ? "rgba(31, 138, 126, 0.72)" : undefined,
-                      boxShadow: isSelected ? "0 10px 28px rgba(13, 37, 54, 0.1)" : undefined,
-                    }}
-                  >
-                    <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                        <span className="v2-pill aqua">{CATEGORY_LABELS[u.category] || u.category}</span>
-                        <span className="v2-pill live">0 Raw PII</span>
-                        {zk?.zkClaim?.groth16Verified && (
-                          <span className="v2-pill gold">Groth16 ZK Verified</span>
-                        )}
+                  return (
+                    <article
+                      key={u.id}
+                      className="v2-card"
+                      style={{
+                        padding: 22,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 12,
+                        borderColor: isSelected ? "rgba(31,138,126,0.72)" : undefined,
+                      }}
+                    >
+                      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                          <span className="v2-pill aqua">{CATEGORY_LABELS[u.category] || u.category}</span>
+                          <span className="v2-pill live">0 Raw PII</span>
+                          {sla && (
+                            <span
+                              className="v2-pill gold"
+                              title={`Zero-PII ${sla.breakdown.zeroPiiIntegrity}/25 · ZK ${sla.breakdown.zkProofHealth}/25 · Freshness ${sla.breakdown.freshnessSla}/20 · Diversity ${sla.breakdown.contributorDiversity}/15 · Sybil ${sla.breakdown.sybilConsentHygiene}/15`}
+                            >
+                              SLA {sla.score}/100 ({sla.grade})
+                            </span>
+                          )}
+                          {zk?.zkClaim?.groth16Verified && <span className="v2-pill live">Groth16 Verified</span>}
+                        </div>
+                        <span style={{ fontFamily: "var(--v2-mono)", fontSize: "0.72rem", color: "var(--v2-slate)" }}>
+                          {formatRelativeTs(u.freshnessTimestamp || u.stats?.lastSignalAt)}
+                        </span>
                       </div>
-                      <span style={{ fontFamily: "var(--v2-mono)", fontSize: "0.74rem", color: "var(--v2-slate)" }}>
-                        {formatRelativeTs(u.freshnessTimestamp || u.stats?.lastSignalAt)}
-                      </span>
-                    </div>
 
-                    <div>
-                      <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.2rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 4px" }}>
-                        {u.name}
-                      </h3>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                        <code style={{ fontFamily: "var(--v2-mono)", fontSize: "0.74rem", color: "var(--v2-slate)", background: "var(--v2-sand)", padding: "2px 7px", borderRadius: 6 }}>
-                          {u.id}
-                        </code>
-                        <button
-                          type="button"
-                          onClick={() => handleCopy("Union ID", u.id)}
-                          style={{ background: "none", border: "none", padding: 0, cursor: "pointer", fontSize: "0.74rem", fontWeight: 700, color: "#156d65" }}
-                        >
-                          Copy ID
+                      <div>
+                        <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.18rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 4px" }}>{u.name}</h3>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                          <code style={{ fontFamily: "var(--v2-mono)", fontSize: "0.73rem", color: "var(--v2-slate)", background: "var(--v2-sand)", padding: "2px 7px", borderRadius: 6 }}>{u.id}</code>
+                          <button type="button" onClick={() => handleCopy("Union ID", u.id)} style={{ background: "none", border: "none", padding: 0, cursor: "pointer", fontSize: "0.73rem", fontWeight: 700, color: "#156d65" }}>Copy ID</button>
+                        </div>
+                      </div>
+
+                      <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", lineHeight: 1.54, margin: 0 }}>{u.description}</p>
+
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8, padding: "10px 12px", borderRadius: 10, background: "var(--v2-sand)", border: "1px solid var(--v2-border)" }}>
+                        <div>
+                          <div style={{ fontSize: "0.62rem", fontFamily: "var(--v2-mono)", textTransform: "uppercase", color: "var(--v2-slate)" }}>Price / Query</div>
+                          <div style={{ fontSize: "0.93rem", fontWeight: 800, color: "var(--v2-navy)" }}>{formatUsdc(u.pricePerQueryUsdc)}</div>
+                        </div>
+                        <div>
+                          <div style={{ fontSize: "0.62rem", fontFamily: "var(--v2-mono)", textTransform: "uppercase", color: "var(--v2-slate)" }}>Contributors</div>
+                          <div style={{ fontSize: "0.93rem", fontWeight: 800, color: "var(--v2-navy)" }}>{liveSource ? u.contributorCount.toLocaleString() : "—"}</div>
+                        </div>
+                        <div>
+                          <div style={{ fontSize: "0.62rem", fontFamily: "var(--v2-mono)", textTransform: "uppercase", color: "var(--v2-slate)" }}>Signals</div>
+                          <div style={{ fontSize: "0.93rem", fontWeight: 800, color: "var(--v2-navy)" }}>{liveSource ? signalCount.toLocaleString() : "—"}</div>
+                        </div>
+                        <div>
+                          <div style={{ fontSize: "0.62rem", fontFamily: "var(--v2-mono)", textTransform: "uppercase", color: "var(--v2-slate)" }}>Queries</div>
+                          <div style={{ fontSize: "0.93rem", fontWeight: 800, color: "var(--v2-navy)" }}>{liveSource ? queriesCount.toLocaleString() : "—"}</div>
+                        </div>
+                      </div>
+
+                      {(arUrl || solUrl) && (
+                        <div style={{ display: "flex", gap: 12, fontSize: "0.75rem", fontWeight: 600 }}>
+                          {arUrl && <a href={arUrl} target="_blank" rel="noopener noreferrer" style={{ color: "#156d65" }}>Arweave Proof ↗</a>}
+                          {solUrl && <a href={solUrl} target="_blank" rel="noopener noreferrer" style={{ color: "#156d65" }}>Solscan Memo ↗</a>}
+                        </div>
+                      )}
+
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: "auto", paddingTop: 4 }}>
+                        <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" style={{ flex: "1 1 160px" }} onClick={() => selectAndScroll(u.id, "live-sample")}>
+                          Free Sample &amp; Subscribe →
+                        </button>
+                        <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => selectAndScroll(u.id, "chat")}>Live Chat</button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          {/* WORKBENCH */}
+          <section id="union-workbench" className="v2-band v2-band-sand">
+            <div className="v2-container">
+              <div className="v2-card" style={{ padding: 24 }}>
+                <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-start", gap: 14, marginBottom: 14 }}>
+                  <div>
+                    <span className="v2-eyebrow">Query &amp; Subscribe Workbench</span>
+                    <h2 className="v2-section-h2" style={{ fontSize: "clamp(1.35rem, 2.4vw, 1.85rem)", marginBottom: 4 }}>{selectedUnion.name}</h2>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", fontSize: "0.82rem", color: "var(--v2-slate)" }}>
+                      <code style={{ fontFamily: "var(--v2-mono)", background: "var(--v2-sand)", padding: "2px 7px", borderRadius: 6 }}>{selectedUnion.id}</code>
+                      <strong style={{ color: "var(--v2-navy)" }}>{formatUsdc(selectedUnion.pricePerQueryUsdc)} USDC / query</strong>
+                      {selectedUnion.qualitySla && <span className="v2-pill gold">Quality SLA {selectedUnion.qualitySla.score}/100 ({selectedUnion.qualitySla.grade})</span>}
+                    </div>
+                  </div>
+                  <select
+                    aria-label="Active Data Union"
+                    value={selectedUnion.id}
+                    onChange={(e) => setSelectedUnionId(e.target.value)}
+                    style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--v2-border)", background: "#ffffff", color: "var(--v2-navy)", fontSize: "0.84rem" }}
+                  >
+                    {unions.map((u) => <option key={u.id} value={u.id}>{u.name} ({formatUsdc(u.pricePerQueryUsdc)})</option>)}
+                  </select>
+                </div>
+
+                {(selectedZk?.consentRoot || contextPack?.union?.consentRoot || selectedUnion.schemaHash) && (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 14, fontSize: "0.75rem", fontFamily: "var(--v2-mono)", padding: "10px 12px", borderRadius: 9, background: "#f4f8fa", border: "1px solid rgba(13,37,54,0.1)", marginBottom: 16 }}>
+                    {(selectedZk?.consentRoot || contextPack?.union?.consentRoot) && (
+                      <span><strong>Consent Root:</strong> {truncateAddress(selectedZk?.consentRoot || contextPack?.union?.consentRoot || "", 12, 8)}</span>
+                    )}
+                    {(selectedUnion.schemaHash || contextPack?.union?.schemaHash) && (
+                      <span><strong>Schema Hash:</strong> {truncateAddress(selectedUnion.schemaHash || contextPack?.union?.schemaHash || "", 12, 8)}</span>
+                    )}
+                  </div>
+                )}
+
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 20, borderBottom: "1px solid var(--v2-border)", paddingBottom: 12 }} role="tablist">
+                  {(
+                    [
+                      { id: "live-sample", label: "Free k>=10 Sample & Test 402" },
+                      { id: "x402", label: "Pay-Per-Query (x402 USDC)" },
+                      { id: "subscribe", label: "1-Click USDC Passes & Subscribe" },
+                      { id: "compute", label: "Compute-to-Data" },
+                      { id: "chat", label: "Chat With This Union" },
+                    ] as const
+                  ).map((tab) => (
+                    <button key={tab.id} type="button" role="tab" aria-selected={workbenchTab === tab.id} className={`v2-btn v2-btn-sm ${workbenchTab === tab.id ? "v2-btn-primary" : "v2-btn-outline"}`} onClick={() => setWorkbenchTab(tab.id)}>
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                {workbenchTab === "live-sample" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+                    <div className="v2-grid-2" style={{ gap: 18, alignItems: "start" }}>
+                      <div>
+                        <h3 style={{ fontSize: "1rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 10px" }}>Zero-PII Schema ({schemaEntries.length} Fields)</h3>
+                        <div style={{ overflowX: "auto", border: "1px solid var(--v2-border)", borderRadius: 10 }}>
+                          <table className="v2-table" style={{ margin: 0 }}>
+                            <thead><tr><th>Field</th><th>Type &amp; Guarantee</th></tr></thead>
+                            <tbody>
+                              {schemaEntries.map(([field, desc]) => (
+                                <tr key={field}>
+                                  <td className="mono" style={{ fontWeight: 700, fontSize: "0.78rem" }}>{field}</td>
+                                  <td style={{ fontSize: "0.81rem", color: "var(--v2-slate)" }}>{desc}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                          <h3 style={{ fontSize: "1rem", fontWeight: 700, color: "var(--v2-navy)", margin: 0 }}>Live Topic Snapshot</h3>
+                          {loadingPack && <span style={{ fontSize: "0.74rem", color: "var(--v2-slate)" }}>Loading...</span>}
+                        </div>
+                        <div style={{ padding: 16, borderRadius: 10, background: "var(--v2-sand)", border: "1px solid var(--v2-border)", marginBottom: 12 }}>
+                          {contextPack?.union?.topCategories && contextPack.union.topCategories.length > 0 ? (
+                            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                              {contextPack.union.topCategories.slice(0, 5).map((cat) => (
+                                <div key={cat.category}>
+                                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.8rem", marginBottom: 3 }}>
+                                    <strong>{cat.category}</strong>
+                                    <span className="mono">{cat.count} ({cat.pct}%)</span>
+                                  </div>
+                                  <div style={{ height: 7, borderRadius: 999, background: "rgba(13,37,54,0.09)" }}>
+                                    <div style={{ width: `${Math.max(4, Math.round((cat.count / maxCategoryCount) * 100))}%`, height: "100%", background: "linear-gradient(90deg, #156d65, #3db6a9)", borderRadius: 999 }} />
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <span style={{ fontSize: "0.84rem", color: "var(--v2-slate)" }}>
+                              No topic cohorts surfaced yet under strict <code>k&gt;=10</code> anti-reconstruction mode.
+                            </span>
+                          )}
+                        </div>
+
+                        <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={() => void fetchFreeSample()} disabled={sampleLoading}>
+                          {sampleLoading ? "Loading Free Sample..." : "Fetch Free k>=10 Sample ($0.00) →"}
                         </button>
                       </div>
                     </div>
 
-                    <p style={{ fontSize: "0.89rem", color: "var(--v2-slate)", lineHeight: 1.54, margin: 0 }}>
-                      {u.description}
-                    </p>
-
-                    <div
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
-                        gap: 8,
-                        padding: "10px 12px",
-                        borderRadius: 10,
-                        background: "var(--v2-sand)",
-                        border: "1px solid var(--v2-border)",
-                      }}
-                    >
-                      <div>
-                        <div style={{ fontSize: "0.64rem", fontFamily: "var(--v2-mono)", textTransform: "uppercase", color: "var(--v2-slate)", opacity: 0.78 }}>
-                          Price / Query
-                        </div>
-                        <div style={{ fontSize: "0.94rem", fontWeight: 800, color: "var(--v2-navy)" }}>
-                          {formatUsdc(u.pricePerQueryUsdc)}
-                        </div>
-                      </div>
-                      <div>
-                        <div style={{ fontSize: "0.64rem", fontFamily: "var(--v2-mono)", textTransform: "uppercase", color: "var(--v2-slate)", opacity: 0.78 }}>
-                          Contributors
-                        </div>
-                        <div style={{ fontSize: "0.94rem", fontWeight: 800, color: "var(--v2-navy)" }}>
-                          {liveSource ? u.contributorCount.toLocaleString() : "—"}
-                        </div>
-                      </div>
-                      <div>
-                        <div style={{ fontSize: "0.64rem", fontFamily: "var(--v2-mono)", textTransform: "uppercase", color: "var(--v2-slate)", opacity: 0.78 }}>
-                          Signals
-                        </div>
-                        <div style={{ fontSize: "0.94rem", fontWeight: 800, color: "var(--v2-navy)" }}>
-                          {liveSource ? signalCount.toLocaleString() : "—"}
-                        </div>
-                      </div>
-                      <div>
-                        <div style={{ fontSize: "0.64rem", fontFamily: "var(--v2-mono)", textTransform: "uppercase", color: "var(--v2-slate)", opacity: 0.78 }}>
-                          Queries
-                        </div>
-                        <div style={{ fontSize: "0.94rem", fontWeight: 800, color: "var(--v2-navy)" }}>
-                          {liveSource ? queriesCount.toLocaleString() : "—"}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-                      {schemaKeys.map((key) => (
-                        <span
-                          key={key}
-                          style={{
-                            fontFamily: "var(--v2-mono)",
-                            fontSize: "0.69rem",
-                            padding: "2px 7px",
-                            borderRadius: 6,
-                            background: "#f1f6f8",
-                            color: "var(--v2-navy)",
-                            border: "1px solid rgba(13,37,54,0.1)",
-                          }}
-                        >
-                          {key}
-                        </span>
-                      ))}
-                      <span style={{ fontSize: "0.72rem", color: "#15803d", fontWeight: 700, marginLeft: "auto" }}>
-                        {pubPct.toFixed(1)}% to sites
-                      </span>
-                    </div>
-
-                    {(arUrl || solUrl) && (
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 12, fontSize: "0.76rem", fontWeight: 600 }}>
-                        {arUrl && (
-                          <a href={arUrl} target="_blank" rel="noopener noreferrer" style={{ color: "#156d65" }}>
-                            Arweave Proof ↗
-                          </a>
-                        )}
-                        {solUrl && (
-                          <a href={solUrl} target="_blank" rel="noopener noreferrer" style={{ color: "#156d65" }}>
-                            Solscan Memo ↗
-                          </a>
-                        )}
-                      </div>
+                    {sampleResult && (
+                      <CodeCard
+                        title={`Free Sample Response ($0.00 USDC) · GET /v1/x402/unions/${selectedUnion.id}/sample`}
+                        badge="k>=10 zCDP Preview"
+                        code={JSON.stringify(sampleResult, null, 2)}
+                        copyLabel="Free Sample JSON"
+                        onCopy={handleCopy}
+                      />
                     )}
 
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: "auto", paddingTop: 4 }}>
-                      <button
-                        type="button"
-                        className="v2-btn v2-btn-primary v2-btn-sm"
-                        style={{ flex: "1 1 160px" }}
-                        onClick={() => selectAndScroll(u.id, "live-sample")}
-                      >
-                        Query &amp; Subscribe →
-                      </button>
-                      <button
-                        type="button"
-                        className="v2-btn v2-btn-outline v2-btn-sm"
-                        onClick={() => selectAndScroll(u.id, "chat")}
-                      >
-                        Live Chat
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* ==================== INTERACTIVE QUERY & SUBSCRIBE WORKBENCH ==================== */}
-      <section id="union-workbench" className="v2-band v2-band-sand">
-        <div className="v2-container">
-          <div className="v2-card" style={{ padding: 24 }}>
-            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-start", gap: 14, marginBottom: 16 }}>
-              <div>
-                <span className="v2-eyebrow">Query &amp; Subscribe Workbench</span>
-                <h2 className="v2-section-h2" style={{ fontSize: "clamp(1.35rem, 2.4vw, 1.85rem)", marginBottom: 4 }}>
-                  {selectedUnion.name}
-                </h2>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", fontSize: "0.82rem", color: "var(--v2-slate)" }}>
-                  <code style={{ fontFamily: "var(--v2-mono)", background: "var(--v2-sand)", padding: "2px 7px", borderRadius: 6 }}>
-                    {selectedUnion.id}
-                  </code>
-                  <strong style={{ color: "var(--v2-navy)" }}>
-                    {formatUsdc(selectedUnion.pricePerQueryUsdc)} USDC / query
-                  </strong>
-                  <span>
-                    {(selectedUnion.splitBps?.publishers ?? 9650) / 100}% websites / {(selectedUnion.splitBps?.protocol ?? 350) / 100}% FTDF
-                  </span>
-                </div>
-              </div>
-
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-                <label htmlFor="union-workbench-select" style={{ fontSize: "0.78rem", fontWeight: 700, color: "var(--v2-navy)" }}>
-                  Active Pool:
-                </label>
-                <select
-                  id="union-workbench-select"
-                  value={selectedUnion.id}
-                  onChange={(e) => setSelectedUnionId(e.target.value)}
-                  style={{
-                    padding: "7px 10px",
-                    borderRadius: 8,
-                    border: "1px solid var(--v2-border)",
-                    background: "#ffffff",
-                    color: "var(--v2-navy)",
-                    fontSize: "0.84rem",
-                    maxWidth: 280,
-                  }}
-                >
-                  {unions.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name} ({formatUsdc(u.pricePerQueryUsdc)})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {(selectedZk?.consentRoot || contextPack?.union?.consentRoot || selectedUnion.schemaHash) && (
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  gap: 14,
-                  fontSize: "0.76rem",
-                  fontFamily: "var(--v2-mono)",
-                  padding: "10px 12px",
-                  borderRadius: 9,
-                  background: "#f4f8fa",
-                  border: "1px solid rgba(13,37,54,0.1)",
-                  marginBottom: 16,
-                  color: "var(--v2-slate)",
-                }}
-              >
-                {(selectedZk?.consentRoot || contextPack?.union?.consentRoot) && (
-                  <span>
-                    <strong style={{ color: "var(--v2-navy)" }}>Consent Root:</strong>{" "}
-                    {truncateAddress(selectedZk?.consentRoot || contextPack?.union?.consentRoot || "", 12, 8)}
-                  </span>
-                )}
-                {(selectedUnion.schemaHash || contextPack?.union?.schemaHash) && (
-                  <span>
-                    <strong style={{ color: "var(--v2-navy)" }}>Schema Hash:</strong>{" "}
-                    {truncateAddress(selectedUnion.schemaHash || contextPack?.union?.schemaHash || "", 12, 8)}
-                  </span>
-                )}
-                {selectedZk?.zkClaim?.claimDigest && (
-                  <span>
-                    <strong style={{ color: "#15803d" }}>Groth16 Digest:</strong>{" "}
-                    {truncateAddress(selectedZk.zkClaim.claimDigest, 12, 8)}
-                  </span>
-                )}
-              </div>
-            )}
-
-            {/* Workbench Tabs */}
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 20, borderBottom: "1px solid var(--v2-border)", paddingBottom: 12 }} role="tablist" aria-label="Query and subscribe methods">
-              {(
-                [
-                  { id: "live-sample", label: "Live Preview & Test 402" },
-                  { id: "x402", label: "Pay-Per-Query (x402 USDC)" },
-                  { id: "subscribe", label: "How to Subscribe (MCP / RFD / Webhooks)" },
-                  { id: "compute", label: "Compute-to-Data" },
-                  { id: "chat", label: "Chat With This Union" },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={workbenchTab === tab.id}
-                  className={`v2-btn v2-btn-sm ${workbenchTab === tab.id ? "v2-btn-primary" : "v2-btn-outline"}`}
-                  onClick={() => setWorkbenchTab(tab.id)}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            {/* TAB 1: LIVE PREVIEW & DRY-RUN X402 INVOICE */}
-            {workbenchTab === "live-sample" && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-                <div className="v2-grid-2" style={{ gap: 18, alignItems: "start" }}>
-                  <div>
-                    <h3 style={{ fontSize: "1rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 10px" }}>
-                      Zero-PII Schema ({schemaEntries.length} Fields)
-                    </h3>
-                    <div style={{ overflowX: "auto", border: "1px solid var(--v2-border)", borderRadius: 10 }}>
-                      <table className="v2-table" style={{ margin: 0 }}>
-                        <thead>
-                          <tr>
-                            <th>Field</th>
-                            <th>Type &amp; Privacy Guarantee</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {schemaEntries.map(([field, typeDesc]) => (
-                            <tr key={field}>
-                              <td className="mono" style={{ fontWeight: 700, fontSize: "0.8rem" }}>{field}</td>
-                              <td style={{ fontSize: "0.82rem", color: "var(--v2-slate)" }}>{typeDesc}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-
-                  <div>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-                      <h3 style={{ fontSize: "1rem", fontWeight: 700, color: "var(--v2-navy)", margin: 0 }}>
-                        Live Topic Snapshot (from /context-pack)
-                      </h3>
-                      {loadingPack && <span style={{ fontSize: "0.74rem", color: "var(--v2-slate)" }}>Loading...</span>}
-                    </div>
-                    <div style={{ padding: 16, borderRadius: 10, background: "var(--v2-sand)", border: "1px solid var(--v2-border)" }}>
-                      {contextPack?.union?.topCategories && contextPack.union.topCategories.length > 0 ? (
-                        <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
-                          {contextPack.union.topCategories.slice(0, 6).map((cat) => (
-                            <div key={cat.category}>
-                              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.8rem", marginBottom: 3 }}>
-                                <strong style={{ color: "var(--v2-navy)" }}>{cat.category}</strong>
-                                <span style={{ color: "var(--v2-slate)", fontFamily: "var(--v2-mono)" }}>
-                                  {cat.count} ({cat.pct}%)
-                                </span>
-                              </div>
-                              <div style={{ height: 7, borderRadius: 999, background: "rgba(13,37,54,0.09)", overflow: "hidden" }}>
-                                <div
-                                  style={{
-                                    width: `${Math.max(4, Math.round((cat.count / maxCategoryCount) * 100))}%`,
-                                    height: "100%",
-                                    background: "linear-gradient(90deg, #156d65, #3db6a9)",
-                                    borderRadius: 999,
-                                  }}
-                                />
-                              </div>
-                            </div>
-                          ))}
-                          <div style={{ fontSize: "0.75rem", color: "var(--v2-slate)", marginTop: 6 }}>
-                            Total consented signals: <strong>{contextPack.union.totalConsentedSignals}</strong> · Avg active read:{" "}
-                            <strong>{contextPack.union.avgActiveReadSeconds}s</strong> · <code>piiFields: 0</code>
-                          </div>
+                    <div style={{ padding: 18, borderRadius: 12, background: "#0b2232", color: "#e6f2f8", border: "1px solid rgba(104,199,189,0.28)" }}>
+                      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 10, marginBottom: 10 }}>
+                        <div>
+                          <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", textTransform: "uppercase", color: "#8ee0d6" }}>Interactive Dry-Run · Zero Funds Charged</div>
+                          <h3 style={{ margin: "2px 0 0", color: "#ffffff", fontSize: "1.05rem" }}>Test Live HTTP 402 (x402) USDC Invoice</h3>
                         </div>
-                      ) : (
-                        <div style={{ fontSize: "0.85rem", color: "var(--v2-slate)", lineHeight: 1.5 }}>
-                          {liveSource
-                            ? "No topic cohorts surfaced yet in the current frozen snapshot (strict k >= 10 anti-reconstruction hides tiny buckets so no individual can ever be singled out)."
-                            : "Live context snapshot unavailable while ftdp-node is unreachable. Refresh when online to inspect real topic bars."}
-                        </div>
+                        <span className="v2-pill dark-live">GET /v1/x402/unions/{selectedUnion.id}/query</span>
+                      </div>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 10 }}>
+                        <input
+                          type="text"
+                          value={invoiceTopic}
+                          onChange={(e) => setInvoiceTopic(e.target.value)}
+                          placeholder="Optional topic slug (e.g. artificial-intelligence)"
+                          style={{ flex: "1 1 240px", padding: "9px 12px", borderRadius: 8, border: "1px solid rgba(142,224,214,0.3)", background: "rgba(255,255,255,0.08)", color: "#ffffff" }}
+                        />
+                        <button type="button" className="v2-btn v2-btn-gold v2-btn-sm" onClick={() => void runLiveX402InvoiceTest()} disabled={testingInvoice}>
+                          {testingInvoice ? "Requesting..." : "Request Live 402 Invoice →"}
+                        </button>
+                      </div>
+                      {invoiceError && <div style={{ color: "#fecaca", fontSize: "0.82rem" }}>{invoiceError}</div>}
+                      {invoiceResult && (
+                        <CodeCard
+                          title={`Live HTTP ${invoiceResult.status} · ${invoiceResult.memo || "x402"}`}
+                          badge={invoiceResult.network || "solana:mainnet-beta"}
+                          code={JSON.stringify(invoiceResult.rawBody, null, 2)}
+                          copyLabel="Live 402 Invoice JSON"
+                          onCopy={handleCopy}
+                        />
                       )}
                     </div>
                   </div>
-                </div>
+                )}
 
-                {/* Live HTTP 402 Invoice Dry-Run Tester */}
-                <div style={{ padding: 18, borderRadius: 12, background: "#0b2232", color: "#e6f2f8", border: "1px solid rgba(104,199,189,0.28)" }}>
-                  <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 10 }}>
-                    <div>
-                      <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", textTransform: "uppercase", color: "#8ee0d6" }}>
-                        Interactive Dry-Run · Zero Funds Charged
-                      </div>
-                      <h3 style={{ margin: "2px 0 0", color: "#ffffff", fontSize: "1.06rem", fontWeight: 700 }}>
-                        Test Live HTTP 402 (x402) USDC Invoice
-                      </h3>
-                    </div>
-                    <span className="v2-pill dark-live">GET /v1/x402/unions/{selectedUnion.id}/query</span>
+                {workbenchTab === "x402" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                    <CodeCard title="Pay-Per-Query or Prepaid Pass cURL" badge="HTTP 402 / USDC" code={x402CurlSnippet} copyLabel="x402 cURL" onCopy={handleCopy} />
+                    <CodeCard title="TypeScript @ftdp/agent-sdk Auto-Pay" badge="Vercel AI / OpenAI / LangGraph" code={agentSdkSnippet} copyLabel="@ftdp/agent-sdk" onCopy={handleCopy} />
                   </div>
+                )}
 
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", marginBottom: 12 }}>
-                    <input
-                      type="text"
-                      value={invoiceTopic}
-                      onChange={(e) => setInvoiceTopic(e.target.value)}
-                      placeholder="Optional topic slug (e.g. artificial-intelligence)"
-                      aria-label="Optional topic filter slug"
-                      style={{
-                        flex: "1 1 260px",
-                        padding: "9px 12px",
-                        borderRadius: 8,
-                        border: "1px solid rgba(142,224,214,0.3)",
-                        background: "rgba(255,255,255,0.08)",
-                        color: "#ffffff",
-                        fontSize: "0.86rem",
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="v2-btn v2-btn-gold v2-btn-sm"
-                      onClick={() => void runLiveX402InvoiceTest()}
-                      disabled={testingInvoice}
-                    >
-                      {testingInvoice ? "Requesting Invoice..." : "Request Live 402 Invoice →"}
-                    </button>
-                  </div>
-
-                  {invoiceError && (
-                    <div style={{ padding: 10, borderRadius: 8, background: "rgba(220,38,38,0.18)", color: "#fecaca", fontSize: "0.83rem" }}>
-                      {invoiceError}
-                    </div>
-                  )}
-
-                  {invoiceResult && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", fontSize: "0.82rem" }}>
-                        <span className="v2-pill gold">HTTP {invoiceResult.status}</span>
-                        {invoiceResult.paymentRequirements && (
-                          <>
-                            <span>
-                              Amount: <strong>{formatUsdc(invoiceResult.paymentRequirements.amountUsdc)} USDC</strong> (
-                              {invoiceResult.paymentRequirements.amountBaseUnits} base units)
-                            </span>
-                            <span>
-                              Memo: <code>{invoiceResult.paymentRequirements.memo}</code>
-                            </span>
-                          </>
-                        )}
-                      </div>
-                      <CodeCard
-                        title={`Live Response · HTTP ${invoiceResult.status}`}
-                        badge={invoiceResult.paymentRequirements?.network || "x402"}
-                        code={JSON.stringify(invoiceResult.rawBody, null, 2)}
-                        copyLabel="Live x402 Invoice JSON"
-                        onCopy={handleCopy}
-                      />
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* TAB 2: PAY-PER-QUERY X402 */}
-            {workbenchTab === "x402" && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                <div className="v2-grid-3" style={{ gap: 12 }}>
-                  {[
-                    { step: "1. Request", text: "Hit the union query URL without payment. FTDP returns HTTP 402 plus a base64 X-Payment-Requirements Solana USDC invoice (15-min single-use nonce)." },
-                    { step: "2. Pay in USDC", text: "Send the exact USDC base units on Solana Mainnet-Beta to recipient with SPL Memo ftdp:x402:<nonce>. Zero native utility tokens required." },
-                    { step: "3. Receive & Verify", text: "Retry with X-Payment header containing nonce + txSignature. Get zero-PII cohorts plus a signed FTDP_CONSENT_V1 receipt." },
-                  ].map((item) => (
-                    <div key={item.step} style={{ padding: 14, borderRadius: 10, background: "var(--v2-sand)", border: "1px solid var(--v2-border)" }}>
-                      <strong style={{ color: "var(--v2-navy)", display: "block", marginBottom: 4 }}>{item.step}</strong>
-                      <span style={{ fontSize: "0.84rem", color: "var(--v2-slate)", lineHeight: 1.5 }}>{item.text}</span>
-                    </div>
-                  ))}
-                </div>
-
-                <CodeCard
-                  title="Pay-Per-Query via cURL (HTTP 402 / x402)"
-                  badge="Zero Subscriptions Needed"
-                  code={x402CurlSnippet}
-                  copyLabel="x402 cURL Snippet"
-                  onCopy={handleCopy}
-                />
-
-                <CodeCard
-                  title="Auto-Pay via TypeScript @ftdp/agent-sdk"
-                  badge="Vercel AI / OpenAI / LangGraph"
-                  code={agentSdkSnippet}
-                  copyLabel="@ftdp/agent-sdk Snippet"
-                  onCopy={handleCopy}
-                />
-              </div>
-            )}
-
-            {/* TAB 3: HOW TO SUBSCRIBE */}
-            {workbenchTab === "subscribe" && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                <div style={{ padding: 14, borderRadius: 10, background: "#f2fbf5", border: "1px solid rgba(22,163,74,0.28)", fontSize: "0.88rem", color: "var(--v2-navy)" }}>
-                  <strong>4 Ways to Subscribe to &ldquo;{selectedUnion.name}&rdquo;:</strong> Connect an AI agent over hosted
-                  Remote MCP (<code>/mcp</code>), lock a 30-day recurring access pass via the A2A RFD deal room, listen for
-                  real-time signed HMAC webhooks, or drop a live Context Pack straight into Claude, ChatGPT, or Cursor.
-                </div>
-
-                <div className="v2-grid-2" style={{ gap: 14 }}>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                      <strong style={{ color: "var(--v2-navy)" }}>A. Remote MCP Live Agent Subscription</strong>
-                      <button
-                        type="button"
-                        className="v2-btn v2-btn-outline v2-btn-sm"
-                        onClick={isSignedIn ? onOpenDashboard : onSignIn}
-                      >
-                        {isSignedIn ? "Issue ftdp_agt_ Key →" : "Sign In for Key"}
-                      </button>
-                    </div>
-                    <CodeCard
-                      title="MCP Config (Streamable HTTP · 10 Scoped Tools)"
-                      badge="/mcp"
-                      code={mcpConfigSnippet}
-                      copyLabel="MCP Config"
-                      onCopy={handleCopy}
-                    />
-                  </div>
-
-                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                    <strong style={{ color: "var(--v2-navy)" }}>B. 30-Day Recurring Access Pass (A2A RFD Deal Room)</strong>
-                    <CodeCard
-                      title="Open Recurring Subscription RFD"
-                      badge="SLS v2 Grant"
-                      code={rfdSubscribeSnippet}
-                      copyLabel="A2A RFD Subscription Snippet"
-                      onCopy={handleCopy}
-                    />
-                  </div>
-                </div>
-
-                <div className="v2-grid-2" style={{ gap: 14 }}>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                    <strong style={{ color: "var(--v2-navy)" }}>C. Real-Time Push Updates (Signed HMAC Webhooks)</strong>
-                    <CodeCard
-                      title="Register Push Webhook Subscription"
-                      badge="POST /v1/webhooks"
-                      code={webhookSubscribeSnippet}
-                      copyLabel="Webhook Subscription Snippet"
-                      onCopy={handleCopy}
-                    />
-                  </div>
-
-                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                      <strong style={{ color: "var(--v2-navy)" }}>D. Instant Context Pack (Claude / ChatGPT / Cursor)</strong>
-                      <div style={{ display: "flex", gap: 6 }}>
-                        {(["markdown", "compactJson", "mcpConfig"] as const).map((fmt) => (
-                          <button
-                            key={fmt}
-                            type="button"
-                            className={`v2-btn v2-btn-sm ${contextFormat === fmt ? "v2-btn-primary" : "v2-btn-outline"}`}
-                            style={{ padding: "3px 8px", fontSize: "0.7rem" }}
-                            onClick={() => setContextFormat(fmt)}
-                          >
-                            {fmt === "markdown" ? "MD" : fmt === "compactJson" ? "JSON" : "MCP"}
+                {workbenchTab === "subscribe" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                    <div className="v2-grid-3" style={{ gap: 12 }}>
+                      {selectedPlans.map((plan) => (
+                        <div key={plan.tier} style={{ padding: 16, borderRadius: 12, background: "#ffffff", border: "1px solid var(--v2-border)", display: "flex", flexDirection: "column", gap: 8 }}>
+                          <span className="v2-pill aqua" style={{ width: "fit-content" }}>{plan.tier.toUpperCase()} · USDC ONLY</span>
+                          <strong style={{ color: "var(--v2-navy)", fontSize: "1rem" }}>{plan.label}</strong>
+                          <div style={{ fontSize: "1.45rem", fontWeight: 800, color: "var(--v2-navy)" }}>
+                            ${plan.priceUsdc} <span style={{ fontSize: "0.78rem", color: "var(--v2-slate)", fontWeight: 600 }}>USDC</span>
+                          </div>
+                          <div style={{ fontSize: "0.8rem", color: "var(--v2-slate)" }}>
+                            {plan.queryQuota.toLocaleString()} queries · 96.5% sites / 3.5% FTDF · Zero tokens
+                          </div>
+                          <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" disabled={passBusy} onClick={() => void requestSubscriptionPassInvoice(selectedUnion.id, plan.tier)}>
+                            {isSignedIn ? "Generate 1-Click USDC Invoice →" : "Sign In for Pass"}
                           </button>
-                        ))}
-                      </div>
+                        </div>
+                      ))}
                     </div>
-                    <div style={{ padding: 14, borderRadius: 10, background: "var(--v2-sand)", border: "1px solid var(--v2-border)", display: "flex", flexDirection: "column", gap: 10 }}>
-                      <p style={{ fontSize: "0.84rem", color: "var(--v2-slate)", margin: 0, lineHeight: 1.5 }}>
-                        Pull a ready-to-paste zero-PII briefing directly from{" "}
-                        <code>GET /v1/unions/{selectedUnion.id}/context-pack</code>.
-                      </p>
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                        <button
-                          type="button"
-                          className="v2-btn v2-btn-primary v2-btn-sm"
-                          disabled={!contextPack?.formats?.[contextFormat]}
-                          onClick={() => {
-                            const txt = contextPack?.formats?.[contextFormat];
-                            if (txt) handleCopy("Context Pack", txt);
-                          }}
-                        >
-                          Copy Context Pack
-                        </button>
-                        <button
-                          type="button"
-                          className="v2-btn v2-btn-outline v2-btn-sm"
-                          disabled={!contextPack?.formats?.[contextFormat]}
-                          onClick={downloadContextPack}
-                        >
-                          Download .{contextFormat === "markdown" ? "md" : "json"}
-                        </button>
-                        <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onOpenDevelopers}>
-                          Full API Docs
-                        </button>
+                    {passInvoice && (
+                      <CodeCard title="Subscription Pass USDC Invoice (x402)" badge="ftdp:sub:" code={JSON.stringify(passInvoice, null, 2)} copyLabel="Subscription Pass Invoice" onCopy={handleCopy} />
+                    )}
+                    <div className="v2-grid-2" style={{ gap: 14 }}>
+                      <CodeCard title="Remote MCP Config (12 Scoped Tools)" badge="/mcp" code={mcpConfigSnippet} copyLabel="MCP Config" onCopy={handleCopy} />
+                      <CodeCard title="30-Day A2A RFD Recurring Grant" badge="POST /v1/a2a/rfds" code={rfdSubscribeSnippet} copyLabel="A2A RFD Snippet" onCopy={handleCopy} />
+                    </div>
+                    <div className="v2-grid-2" style={{ gap: 14 }}>
+                      <CodeCard title="Signed HMAC Push Webhooks" badge="POST /v1/webhooks" code={webhookSubscribeSnippet} copyLabel="Webhook Snippet" onCopy={handleCopy} />
+                      <div style={{ padding: 14, borderRadius: 10, background: "var(--v2-sand)", border: "1px solid var(--v2-border)", display: "flex", flexDirection: "column", gap: 10 }}>
+                        <strong style={{ color: "var(--v2-navy)" }}>Instant Context Pack (Claude / ChatGPT / Cursor)</strong>
+                        <div style={{ display: "flex", gap: 6 }}>
+                          {(["markdown", "compactJson", "mcpConfig"] as const).map((fmt) => (
+                            <button key={fmt} type="button" className={`v2-btn v2-btn-sm ${contextFormat === fmt ? "v2-btn-primary" : "v2-btn-outline"}`} onClick={() => setContextFormat(fmt)}>{fmt === "markdown" ? "MD" : fmt === "compactJson" ? "JSON" : "MCP"}</button>
+                          ))}
+                        </div>
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                          <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" disabled={!contextPack?.formats?.[contextFormat]} onClick={() => { const t = contextPack?.formats?.[contextFormat]; if (t) handleCopy("Context Pack", t); }}>Copy Pack</button>
+                          <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" disabled={!contextPack?.formats?.[contextFormat]} onClick={downloadContextPack}>Download</button>
+                          <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onOpenDevelopers}>Docs</button>
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
+                )}
+
+                {workbenchTab === "compute" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                    <CodeCard title="Aggregate Compute-to-Data Job" badge="0 Raw Rows" code={computeSnippet} copyLabel="C2D Snippet" onCopy={handleCopy} />
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+                      <button type="button" className="v2-btn v2-btn-gold v2-btn-sm" onClick={() => setActiveSection("algorithms")}>Browse C2D Algorithm Marketplace →</button>
+                      <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onOpenCleanRooms}>Enterprise Clean Rooms</button>
+                      <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onOpenPrivateUnions}>Private Unions</button>
+                    </div>
+                  </div>
+                )}
+
+                {workbenchTab === "chat" && <DataUnionChatHub nodeUrl={baseUrl} initialUnionId={selectedUnion.id} compact copyText={copyText} />}
               </div>
-            )}
+            </div>
+          </section>
+        </>
+      )}
 
-            {/* TAB 4: COMPUTE-TO-DATA */}
-            {workbenchTab === "compute" && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                <p style={{ fontSize: "0.91rem", color: "var(--v2-slate)", margin: 0, lineHeight: 1.56 }}>
-                  Run privacy-safe aggregate queries directly against <strong>{selectedUnion.name}</strong> without raw rows
-                  ever leaving encrypted storage. Every job enforces consent bitmasks, <code>k &gt;= 10</code> cohort
-                  suppression, complementary suppression, and Discrete Gaussian (zCDP) differential privacy.
-                </p>
-                <CodeCard
-                  title="Run Aggregate Compute-to-Data Job"
-                  badge="0 Raw Rows Exported"
-                  code={computeSnippet}
-                  copyLabel="Compute-to-Data Snippet"
-                  onCopy={handleCopy}
-                />
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-                  <button type="button" className="v2-btn v2-btn-gold v2-btn-sm" onClick={onOpenCleanRooms}>
-                    Open Enterprise Data Clean Rooms →
-                  </button>
-                  <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onOpenPrivateUnions}>
-                    Launch Invite-Only Private Union
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* TAB 5: LIVE CHAT */}
-            {workbenchTab === "chat" && (
-              <DataUnionChatHub
-                nodeUrl={baseUrl}
-                initialUnionId={selectedUnion.id}
-                compact
-                copyText={copyText}
-              />
-            )}
-          </div>
-        </div>
-      </section>
-
-      {/* ==================== TWO-SIDED CONTRIBUTE STRIP ==================== */}
-      <section className="v2-band v2-band-cream">
-        <div className="v2-container">
-          <div className="v2-grid-2" style={{ gap: 18, marginBottom: 20 }}>
-            <div className="v2-card" style={{ padding: 22 }}>
-              <span className="v2-pill live" style={{ marginBottom: 10 }}>For Websites &amp; Publishers</span>
-              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.18rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 8px" }}>
-                Stream Into a Union &amp; Earn 96.5% USDC
-              </h3>
-              <p style={{ fontSize: "0.9rem", color: "var(--v2-slate)", lineHeight: 1.55, marginBottom: 14 }}>
-                Drop 1 lightweight <code>ftdp-snippet.js v1.5.0</code> tag into your site and verify 1 DNS TXT record.
-                Every day at <strong>3:00 AM ET</strong>, RISC Zero proves each site&apos;s proportional share of total pool
-                contributions and Solana MultiSplitter adjusts shares automatically.
+      {/* ==================== SECTION 2: USDC SUBSCRIPTION PASSES ==================== */}
+      {activeSection === "passes" && (
+        <section className="v2-band v2-band-cream">
+          <div className="v2-container" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            <div>
+              <span className="v2-eyebrow">Upgrade #1 · Zero Tokens, Zero Staking</span>
+              <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>1-Click USDC Subscription Passes (24h / 30d / Annual)</h2>
+              <p style={{ color: "var(--v2-slate)", maxWidth: 740, margin: 0 }}>
+                Replace manual monthly contract negotiations with prepaid, time-bounded <code>AccessPermissions</code> passes settled
+                directly in canonical Solana USDC (<code>{truncateAddress(SOLANA_MAINNET_USDC_MINT, 6, 4)}</code>). Supports both{" "}
+                <code>x-ftdp-subscription-pass</code> pulls and finite SSE snapshots (<code>?format=sse</code>).
               </p>
-              <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={onOpenOnboard}>
-                Connect Your Website →
-              </button>
             </div>
 
+            <div className="v2-grid-2" style={{ gap: 16 }}>
+              {unions.map((u) => {
+                const plans = u.subscriptionPlans || defaultPlans(u.pricePerQueryUsdc);
+                return (
+                  <div key={u.id} className="v2-card" style={{ padding: 20 }}>
+                    <h3 style={{ margin: "0 0 4px", color: "var(--v2-navy)", fontSize: "1.1rem" }}>{u.name}</h3>
+                    <div style={{ fontSize: "0.75rem", fontFamily: "var(--v2-mono)", color: "var(--v2-slate)", marginBottom: 12 }}>{u.id}</div>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
+                      {plans.map((p) => (
+                        <div key={p.tier} style={{ padding: 10, borderRadius: 9, background: "var(--v2-sand)", border: "1px solid var(--v2-border)", display: "flex", flexDirection: "column", gap: 6 }}>
+                          <span style={{ fontSize: "0.68rem", fontWeight: 700, color: "#156d65", textTransform: "uppercase" }}>{p.tier}</span>
+                          <strong style={{ fontSize: "1.05rem", color: "var(--v2-navy)" }}>${p.priceUsdc}</strong>
+                          <span style={{ fontSize: "0.68rem", color: "var(--v2-slate)" }}>{p.queryQuota.toLocaleString()} queries</span>
+                          <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" style={{ padding: "4px 6px", fontSize: "0.7rem" }} disabled={passBusy} onClick={() => void requestSubscriptionPassInvoice(u.id, p.tier)}>
+                            Get Pass
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {passInvoice && (
+              <CodeCard title="Generated 1-Click USDC Pass Invoice" badge="HTTP 402" code={JSON.stringify(passInvoice, null, 2)} copyLabel="Pass Invoice JSON" onCopy={handleCopy} />
+            )}
+
+            <div className="v2-card" style={{ padding: 20 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 10 }}>
+                <h3 style={{ margin: 0, color: "var(--v2-navy)", fontSize: "1.08rem" }}>My Active Subscription Passes</h3>
+                {!isSignedIn && <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onSignIn}>Sign In to View Passes</button>}
+              </div>
+              {myPasses.length === 0 ? (
+                <p style={{ fontSize: "0.86rem", color: "var(--v2-slate)", margin: 0 }}>No minted passes yet for this account. Select any tier above to generate a live Solana USDC invoice.</p>
+              ) : (
+                <div style={{ overflowX: "auto" }}>
+                  <table className="v2-table" style={{ margin: 0 }}>
+                    <thead><tr><th>Pass ID</th><th>Union</th><th>Tier</th><th>Quota Remaining</th><th>Status</th><th /></tr></thead>
+                    <tbody>
+                      {myPasses.map((p) => (
+                        <tr key={p.passId}>
+                          <td className="mono">{p.passId}</td>
+                          <td className="mono" style={{ fontSize: "0.76rem" }}>{p.unionId}</td>
+                          <td>{p.tier.toUpperCase()}</td>
+                          <td>{p.remainingQueries.toLocaleString()} / {p.queryQuota.toLocaleString()}</td>
+                          <td><span className={`v2-pill ${p.status === "active" ? "live" : ""}`}>{p.status}</span></td>
+                          <td>{p.status === "active" && <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => void revokePass(p.passId)}>Revoke</button>}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* ==================== SECTION 3: COMPUTE-TO-DATA ALGORITHMS ==================== */}
+      {activeSection === "algorithms" && (
+        <section className="v2-band v2-band-cream">
+          <div className="v2-container" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            <div>
+              <span className="v2-eyebrow">Upgrade #2 · Pinned SHA-256 WASM &amp; Docker</span>
+              <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>Compute-to-Data Algorithm Marketplace</h2>
+              <p style={{ color: "var(--v2-slate)", maxWidth: 760, margin: 0 }}>
+                Independent ML &amp; analytics engineers publish deterministic algorithms pinned to an exact SHA-256 digest. Every paid
+                run executes strictly over <code>k&gt;=10</code> zCDP aggregates and splits revenue automatically:{" "}
+                <strong>85% Data Owners / 11.5% Algorithm Author / 3.5% FTDF</strong> in USDC.
+              </p>
+            </div>
+
+            <div className="v2-grid-3" style={{ gap: 16 }}>
+              {algorithms.map((alg) => (
+                <div key={alg.id} className="v2-card" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 10 }}>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    <span className="v2-pill aqua">{alg.runtime.toUpperCase()}</span>
+                    <span className="v2-pill live">k&gt;={alg.minKFloor}</span>
+                    {alg.curated && <span className="v2-pill gold">Curated MIT</span>}
+                  </div>
+                  <h3 style={{ margin: 0, color: "var(--v2-navy)", fontSize: "1.06rem" }}>{alg.name}</h3>
+                  <p style={{ margin: 0, fontSize: "0.85rem", color: "var(--v2-slate)", lineHeight: 1.5 }}>{alg.description}</p>
+                  <code style={{ fontSize: "0.7rem", background: "var(--v2-sand)", padding: "3px 6px", borderRadius: 6, color: "var(--v2-slate)" }}>
+                    sha256: {truncateAddress(alg.artifactSha256, 12, 8)}
+                  </code>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.84rem", fontWeight: 700, color: "var(--v2-navy)" }}>
+                    <span>{alg.pricePerRunUsdc === 0 ? "FREE ($0.00)" : `${formatUsdc(alg.pricePerRunUsdc)} USDC / run`}</span>
+                    <span style={{ color: "var(--v2-slate)", fontWeight: 500 }}>{alg.runCount} runs</span>
+                  </div>
+                  <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" style={{ marginTop: "auto" }} disabled={algBusyId === alg.id} onClick={() => void runAlgorithmDryRun(alg.id)}>
+                    {algBusyId === alg.id ? "Running..." : `Run Free Dry-Run on ${selectedUnion.name.split(" ")[0]} →`}
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {algRunOutput && (
+              <CodeCard title="Compute-to-Data Execution Output (Dry-Run · 0 Raw Rows)" badge="piiFields: 0" code={JSON.stringify(algRunOutput, null, 2)} copyLabel="C2D Run Output" onCopy={handleCopy} />
+            )}
+
+            <form className="v2-card" style={{ padding: 22 }} onSubmit={(e) => void handlePublishAlgorithm(e)}>
+              <h3 style={{ margin: "0 0 12px", color: "var(--v2-navy)" }}>Publish Your Pinned-SHA-256 Algorithm (Earn 11.5% USDC Per Run)</h3>
+              <div className="v2-grid-2" style={{ gap: 12, marginBottom: 12 }}>
+                <input required placeholder="Algorithm Name" value={newAlgName} onChange={(e) => setNewAlgName(e.target.value)} style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }} />
+                <select value={newAlgRuntime} onChange={(e) => setNewAlgRuntime(e.target.value as "wasm" | "docker")} style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }}>
+                  <option value="wasm">WebAssembly (wasm)</option>
+                  <option value="docker">Container (docker / OCI)</option>
+                </select>
+                <input required placeholder="Artifact URI (oci://, https://, ipfs://, ar://)" value={newAlgUri} onChange={(e) => setNewAlgUri(e.target.value)} style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }} />
+                <input required placeholder="Pinned SHA-256 (0x + 64 hex chars)" value={newAlgSha} onChange={(e) => setNewAlgSha(e.target.value)} style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }} />
+                <input required placeholder="Price per run (USDC, e.g. 0.05)" value={newAlgPrice} onChange={(e) => setNewAlgPrice(e.target.value)} style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }} />
+                <input required placeholder="Payout Wallet (Solana base58 or ETH 0x)" value={newAlgWallet} onChange={(e) => setNewAlgWallet(e.target.value)} style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }} />
+              </div>
+              <input required placeholder="Short description (zero raw PII)" value={newAlgDesc} onChange={(e) => setNewAlgDesc(e.target.value)} style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)", marginBottom: 12 }} />
+              <button type="submit" className="v2-btn v2-btn-primary v2-btn-sm" disabled={algBusyId === "publish"}>
+                {isSignedIn ? (algBusyId === "publish" ? "Publishing..." : "Publish Algorithm →") : "Sign In to Publish"}
+              </button>
+            </form>
+          </div>
+        </section>
+      )}
+
+      {/* ==================== SECTION 4: ESCROWED DATA BOUNTIES ==================== */}
+      {activeSection === "bounties" && (
+        <section className="v2-band v2-band-cream">
+          <div className="v2-container" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            <div>
+              <span className="v2-eyebrow">Upgrade #3 · Over A2A Request-for-Data (RFD)</span>
+              <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>Public Escrowed USDC Data Bounties Board</h2>
+              <p style={{ color: "var(--v2-slate)", maxWidth: 740, margin: 0 }}>
+                AI labs and brands post guaranteed USDC demand signals for specific zero-PII verticals — attracting participating sites
+                to stream into that topic pool and clear atomically into an SLS v2 license + <code>FTDP_CONSENT_V1</code> receipt.
+              </p>
+            </div>
+
+            {bounties.length === 0 ? (
+              <div className="v2-card" style={{ padding: 24, color: "var(--v2-slate)" }}>
+                No public bounties posted yet. Post the first USDC demand signal below!
+              </div>
+            ) : (
+              <div className="v2-grid-2" style={{ gap: 16 }}>
+                {bounties.map((b) => (
+                  <div key={b.id} className="v2-card" style={{ padding: 20 }}>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+                      <span className="v2-pill gold">${b.budgetUsdc} USDC</span>
+                      <span className={`v2-pill ${b.status === "open" ? "live" : ""}`}>{b.status}</span>
+                      <span className="v2-pill aqua">escrow: {b.escrowStatus}</span>
+                    </div>
+                    <h3 style={{ margin: "0 0 6px", color: "var(--v2-navy)", fontSize: "1.06rem" }}>{b.title}</h3>
+                    <p style={{ margin: "0 0 8px", fontSize: "0.85rem", color: "var(--v2-slate)" }}>{b.description}</p>
+                    <div style={{ fontSize: "0.75rem", fontFamily: "var(--v2-mono)", color: "var(--v2-slate)" }}>
+                      topic: {b.topic} · min sites: {b.minContributorSites} · claims: {b.claimsCount}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <form className="v2-card" style={{ padding: 22 }} onSubmit={(e) => void handlePostBounty(e)}>
+              <h3 style={{ margin: "0 0 12px", color: "var(--v2-navy)" }}>Post a USDC Data Bounty (Generates Solana Escrow Invoice)</h3>
+              <div className="v2-grid-3" style={{ gap: 12, marginBottom: 12 }}>
+                <input required placeholder="Bounty Title" value={bountyTitle} onChange={(e) => setBountyTitle(e.target.value)} style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }} />
+                <input required placeholder="Topic Slug (e.g. home-solar)" value={bountyTopic} onChange={(e) => setBountyTopic(e.target.value)} style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }} />
+                <input required placeholder="Budget (USDC)" value={bountyBudget} onChange={(e) => setBountyBudget(e.target.value)} style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }} />
+              </div>
+              <input required placeholder="Describe the zero-PII cohort you want sites to contribute" value={bountyDesc} onChange={(e) => setBountyDesc(e.target.value)} style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)", marginBottom: 12 }} />
+              <button type="submit" className="v2-btn v2-btn-gold v2-btn-sm" disabled={bountyBusy}>
+                {isSignedIn ? (bountyBusy ? "Posting..." : "Post Data Bounty & Get Escrow Invoice →") : "Sign In to Post Bounty"}
+              </button>
+            </form>
+
+            {bountyEscrowResult && (
+              <CodeCard title="Created Data Bounty & x402 Escrow Challenge" badge="ftdp:bounty:" code={JSON.stringify(bountyEscrowResult, null, 2)} copyLabel="Bounty Escrow JSON" onCopy={handleCopy} />
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* ==================== SECTION 5: PUBLIC GOODS & EU AI ACT LINEAGE ==================== */}
+      {activeSection === "public-goods" && (
+        <section className="v2-band v2-band-cream">
+          <div className="v2-container" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            <div>
+              <span className="v2-eyebrow">Upgrade #4 · $0.00 Open Tier + EU AI Act Article 53</span>
+              <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>Free Public-Goods Tier &amp; AI Training Lineage Manifests</h2>
+              <p style={{ color: "var(--v2-slate)", maxWidth: 780, margin: 0 }}>
+                Academic labs and safety researchers can query <code>$0.00</code> open datasets under strict <code>k&gt;=10</code> zCDP
+                privacy. AI teams can bind their trained model SHA-256 directly to FTDP Data Union roots,{" "}
+                <code>FTDP_CONSENT_V1</code> receipts, and compliance audit epochs with a BLS12-381 Groth16 proof.
+              </p>
+            </div>
+
+            <div className="v2-grid-2" style={{ gap: 16 }}>
+              {publicGoods.map((pg) => (
+                <div key={pg.id} className="v2-card" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 8 }}>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <span className="v2-pill live">FREE ($0.00)</span>
+                    <span className="v2-pill aqua">{pg.licenseSpdx}</span>
+                    <span className="v2-pill">0 Raw PII</span>
+                  </div>
+                  <h3 style={{ margin: 0, color: "var(--v2-navy)", fontSize: "1.08rem" }}>{pg.name}</h3>
+                  <p style={{ margin: 0, fontSize: "0.85rem", color: "var(--v2-slate)" }}>{pg.description}</p>
+                  <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" style={{ marginTop: "auto", width: "fit-content" }} onClick={() => void queryPublicGood(pg.id)}>
+                    Query Free Public-Goods Dataset →
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {pgResult && (
+              <CodeCard title="Free Public-Goods Query Result + FTDP_CONSENT_V1 Receipt" badge="$0.00" code={JSON.stringify(pgResult, null, 2)} copyLabel="Public-Goods Result" onCopy={handleCopy} />
+            )}
+
+            <div className="v2-grid-2" style={{ gap: 18 }}>
+              <form className="v2-card" style={{ padding: 20 }} onSubmit={(e) => void handleCreateLineage(e)}>
+                <h3 style={{ margin: "0 0 12px", color: "var(--v2-navy)" }}>Sign EU AI Act Art. 53 Lineage Manifest</h3>
+                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  <input required placeholder="Model Name (e.g. Acme-RAG-7B)" value={linModelName} onChange={(e) => setLinModelName(e.target.value)} style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }} />
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                    <input required placeholder="Version (1.0.0)" value={linModelVersion} onChange={(e) => setLinModelVersion(e.target.value)} style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }} />
+                    <select value={linPurpose} onChange={(e) => setLinPurpose(e.target.value as typeof linPurpose)} style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }}>
+                      <option value="rag_grounding">RAG Grounding</option>
+                      <option value="fine_tuning">Fine-Tuning</option>
+                      <option value="pretraining">Pretraining</option>
+                      <option value="rlhf_evaluation">RLHF Evaluation</option>
+                    </select>
+                  </div>
+                  <input required placeholder="Organization Name" value={linOrgName} onChange={(e) => setLinOrgName(e.target.value)} style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }} />
+                  <input required placeholder="Model Weights SHA-256 (0x + 64 hex)" value={linModelSha} onChange={(e) => setLinModelSha(e.target.value)} style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }} />
+                  <button type="submit" className="v2-btn v2-btn-primary v2-btn-sm" disabled={linBusy}>
+                    {isSignedIn ? (linBusy ? "Proving..." : "Sign & Generate 196B Groth16 Manifest →") : "Sign In to Sign Manifest"}
+                  </button>
+                </div>
+              </form>
+
+              <div className="v2-card" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 10 }}>
+                <h3 style={{ margin: 0, color: "var(--v2-navy)" }}>Public Regulator Lineage Verifier (No Login)</h3>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input placeholder="Manifest ID (lin_...)" value={verifyManifestId} onChange={(e) => setVerifyManifestId(e.target.value)} style={{ flex: 1, padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }} />
+                  <button type="button" className="v2-btn v2-btn-gold v2-btn-sm" onClick={() => void handleVerifyLineage()}>Verify</button>
+                </div>
+                {manifests.length > 0 && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 170, overflowY: "auto" }}>
+                    {manifests.slice(0, 6).map((m) => (
+                      <div key={m.manifestId} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.8rem", padding: "6px 10px", borderRadius: 8, background: "var(--v2-sand)" }}>
+                        <span><strong>{m.modelName}</strong> v{m.modelVersion} ({m.manifestId})</span>
+                        <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" style={{ padding: "2px 8px", fontSize: "0.7rem" }} onClick={() => { setVerifyManifestId(m.manifestId); void handleVerifyLineage(m.manifestId); }}>Check</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {verifyResult && (
+                  <CodeCard title="EU AI Act Lineage Verification Result" badge="BLS12-381 Groth16" code={JSON.stringify(verifyResult, null, 2)} copyLabel="Lineage Verification" onCopy={handleCopy} />
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* ==================== BOTTOM CONTRIBUTE & COMPARISON STRIP ==================== */}
+      <section className="v2-band v2-band-sand">
+        <div className="v2-container">
+          <div className="v2-grid-2" style={{ gap: 18, marginBottom: 18 }}>
+            <div className="v2-card" style={{ padding: 22 }}>
+              <span className="v2-pill live" style={{ marginBottom: 10 }}>For Websites &amp; Publishers</span>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.14rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 6px" }}>Stream Into a Union &amp; Earn 96.5% USDC</h3>
+              <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", lineHeight: 1.5, marginBottom: 12 }}>
+                Drop 1 lightweight <code>ftdp-snippet.js v1.5.0</code> tag. Daily at <strong>3:00 AM ET</strong>, RISC Zero proves each
+                site&apos;s proportional share on Solana MultiSplitter.
+              </p>
+              <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={onOpenOnboard}>Connect Your Website →</button>
+            </div>
             <div className="v2-card" style={{ padding: 22 }}>
               <span className="v2-pill aqua" style={{ marginBottom: 10 }}>For Everyday Internet Users</span>
-              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.18rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 8px" }}>
-                Verify Proofs Locally With Living History v3.7.0
-              </h3>
-              <p style={{ fontSize: "0.9rem", color: "var(--v2-slate)", lineHeight: 1.55, marginBottom: 14 }}>
-                Install the Chrome, Brave, or Firefox extension to turn your browser into a local-first AI memory
-                notebook that mathematically verifies BLS12-381 Groth16 zero-PII proofs on-device and lets you opt into
-                or out of all 4 Data Unions anytime.
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.14rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 6px" }}>Verify Proofs Locally With Living History v3.7.0</h3>
+              <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", lineHeight: 1.5, marginBottom: 12 }}>
+                Local-first Chrome, Brave, and Firefox AI memory notebook that verifies BLS12-381 Groth16 zero-PII proofs on your CPU.
               </p>
-              <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onOpenLivingHistory}>
-                Explore Living History App →
-              </button>
+              <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onOpenLivingHistory}>Explore Living History App →</button>
             </div>
           </div>
 
           <div className="v2-grid-4">
             {[
-              { title: "100% Canonical USDC", sub: `No volatile datatokens or AMM pools (${SOLANA_MAINNET_PROGRAMS.adminUnion.programId.slice(0, 6)}...${SOLANA_MAINNET_PROGRAMS.adminUnion.programId.slice(-4)}).` },
-              { title: "HTTP 402 + Remote MCP", sub: "Native pay-per-query USDC & 10 scoped AI agent tools." },
-              { title: "RISC Zero + Arweave Proofs", sub: "Public zero-PII math receipts stamped permanently on-chain." },
-              { title: "Multi-Party Clean Rooms", sub: "PSI overlap, attribution & k>=10 + zCDP privacy floors." },
+              { title: "100% Canonical USDC", sub: `No utility tokens, staking, or AMM pools (${SOLANA_MAINNET_PROGRAMS.adminUnion.programId.slice(0, 6)}...${SOLANA_MAINNET_PROGRAMS.adminUnion.programId.slice(-4)}).` },
+              { title: "HTTP 402 + Remote MCP", sub: "Native pay-per-query USDC & 12 scoped AI agent tools." },
+              { title: "RISC Zero + EU AI Act", sub: "Arweave receipts & signed Art. 53 training lineage." },
+              { title: "C2D + Clean Rooms", sub: "85% data / 11.5% author / 3.5% FTDF USDC splits." },
             ].map((item) => (
               <div key={item.title} className="v2-card" style={{ padding: 14, background: "#ffffff" }}>
-                <div style={{ fontWeight: 700, fontSize: "0.86rem", color: "var(--v2-navy)", marginBottom: 4 }}>
-                  ✓ {item.title}
-                </div>
-                <div style={{ fontSize: "0.79rem", color: "var(--v2-slate)", lineHeight: 1.45 }}>{item.sub}</div>
+                <div style={{ fontWeight: 700, fontSize: "0.85rem", color: "var(--v2-navy)", marginBottom: 4 }}>✓ {item.title}</div>
+                <div style={{ fontSize: "0.78rem", color: "var(--v2-slate)", lineHeight: 1.45 }}>{item.sub}</div>
               </div>
             ))}
           </div>

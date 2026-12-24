@@ -12,6 +12,7 @@ import { MCP_TOOL_NAMES } from "./discovery";
 import { computeSchemaHash, issueConsentReceipt, verifyConsentReceipt } from "./receipts";
 import { readContextWithGrant } from "./contextVault";
 import { verifyComplianceEpochPublic, verifyConsentProofPublic } from "./complianceProofs";
+import { buildFreeUnionSample, verifyModelLineageManifestPublic } from "./marketplace";
 import {
   buildZeroPiiCohortPayload,
   computeUnionConsentRoot,
@@ -143,6 +144,29 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
         consentProofHash: { type: "string", description: "0x-prefixed SHA-256 consent proof hash" },
       },
       required: [],
+    },
+  },
+  {
+    name: "ftdp_get_union_sample",
+    description: "Fetch a free ($0.00) k>=10 zero-PII sample preview, Data Quality/Freshness SLA score (0-100), and USDC subscription plans for a Data Union.",
+    requiredScope: "read:catalog",
+    inputSchema: {
+      type: "object",
+      properties: {
+        unionId: { type: "string" },
+        topic: { type: "string" },
+      },
+      required: ["unionId"],
+    },
+  },
+  {
+    name: "ftdp_verify_model_lineage",
+    description: "Verify an EU AI Act Article 53 Model Training Lineage Manifest and its BLS12-381 Groth16 zero-PII proof by manifestId.",
+    requiredScope: "read:catalog",
+    inputSchema: {
+      type: "object",
+      properties: { manifestId: { type: "string" } },
+      required: ["manifestId"],
     },
   },
 ];
@@ -426,6 +450,21 @@ export async function handleMcpPost(params: {
           return wrapToolResult(check.result);
         }
         return wrapToolResult({ error: "Provide either epochId or consentProofHash" }, true);
+      }
+
+      case "ftdp_get_union_sample": {
+        const unionId = typeof args.unionId === "string" ? args.unionId.trim() : "";
+        const topic = typeof args.topic === "string" ? args.topic.trim() : undefined;
+        const sampleRes = buildFreeUnionSample({ store, unionId, topicFilter: topic, nowSec });
+        if (!sampleRes.ok) return wrapToolResult({ error: sampleRes.error, status: sampleRes.status }, true);
+        return wrapToolResult(sampleRes.sample);
+      }
+
+      case "ftdp_verify_model_lineage": {
+        const manifestId = typeof args.manifestId === "string" ? args.manifestId.trim() : "";
+        const res = verifyModelLineageManifestPublic(store, manifestId);
+        if (!res.ok) return wrapToolResult({ error: res.error, status: res.status }, true);
+        return wrapToolResult(res.result);
       }
     }
   }

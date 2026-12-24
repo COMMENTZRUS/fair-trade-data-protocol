@@ -46,7 +46,9 @@
       "ftdp_list_rfds",
       "ftdp_verify_consent_receipt",
       "ftdp_read_user_context",
-      "ftdp_verify_compliance_epoch"
+      "ftdp_verify_compliance_epoch",
+      "ftdp_get_union_sample",
+      "ftdp_verify_model_lineage"
     ]
   },
   "sdks": {
@@ -92,7 +94,15 @@
     "complianceSmartContacts": "https://ftdp-node-production.up.railway.app/v1/compliance/deployments/{deploymentId}/smart-contacts",
     "complianceProveEpoch": "https://ftdp-node-production.up.railway.app/v1/compliance/deployments/{deploymentId}/epochs/prove",
     "complianceVerifyEpoch": "https://ftdp-node-production.up.railway.app/v1/compliance/epochs/{epochId}/verify",
-    "complianceVerifyProof": "https://ftdp-node-production.up.railway.app/v1/compliance/proofs/{consentProofHash}/verify"
+    "complianceVerifyProof": "https://ftdp-node-production.up.railway.app/v1/compliance/proofs/{consentProofHash}/verify",
+    "unionFreeSample": "https://ftdp-node-production.up.railway.app/v1/x402/unions/{id}/sample",
+    "subscriptionPlans": "https://ftdp-node-production.up.railway.app/v1/subscriptions/plans",
+    "subscriptionPasses": "https://ftdp-node-production.up.railway.app/v1/subscriptions/passes",
+    "computeAlgorithms": "https://ftdp-node-production.up.railway.app/v1/compute/algorithms",
+    "dataBounties": "https://ftdp-node-production.up.railway.app/v1/bounties",
+    "publicGoodDatasets": "https://ftdp-node-production.up.railway.app/v1/public-goods/datasets",
+    "modelLineageManifests": "https://ftdp-node-production.up.railway.app/v1/lineage/manifests",
+    "modelLineageVerify": "https://ftdp-node-production.up.railway.app/v1/lineage/manifests/{id}/verify"
   },
   "capabilities": {
     "x402": {
