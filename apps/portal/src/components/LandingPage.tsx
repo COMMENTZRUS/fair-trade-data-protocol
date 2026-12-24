@@ -328,8 +328,9 @@ export function LandingPage({
               </div>
 
               <h1 className="v2-hero-title">
-                Earn Fair Value From Web Trends —{" "}
-                <span className="v2-gradient-text">Without Selling Personal Data.</span>
+                A Privacy-First{" "}
+                <span className="v2-gradient-text">Behavioral Data Layer</span>{" "}
+                for the Open Web.
               </h1>
 
               <p className="v2-hero-sub">
