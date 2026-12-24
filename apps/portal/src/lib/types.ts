@@ -4,6 +4,7 @@ export type PlatformGuide = "shopify" | "wordpress" | "custom";
 
 export type ViewMode =
   | "home"
+  | "data-unions"
   | "use-cases"
   | "living-history"
   | "private-unions"

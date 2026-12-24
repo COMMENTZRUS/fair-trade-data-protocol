@@ -28,6 +28,7 @@ import { useFtdpAuth } from "./components/PrivyAuthProvider";
 import { Navbar } from "./components/Navbar";
 import { Footer } from "./components/Footer";
 import { LandingPage } from "./components/LandingPage";
+import { DataUnionsPage } from "./components/DataUnionsPage";
 import { UseCasesPage } from "./components/UseCasesPage";
 import { LivingHistoryPage } from "./components/LivingHistoryPage";
 import { PrivateUnionsPage } from "./components/PrivateUnionsPage";
@@ -125,7 +126,16 @@ export default function App() {
     setLearnMenuOpen(false);
     setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
-    pushHash(topic === "roadmap" ? "roadmap" : topic);
+    pushHash(topic === "roadmap" ? "roadmap" : topic === "data-unions" ? "data-unions-guide" : topic);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function openDataUnions() {
+    setView("data-unions");
+    setLearnMenuOpen(false);
+    setEnterpriseMenuOpen(false);
+    setMobileMenuOpen(false);
+    pushHash("data-unions");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -229,6 +239,11 @@ export default function App() {
       const h = (window.location.hash || "").replace(/^#/, "").toLowerCase() || qView;
       if (!h || h === "home") {
         setView("home");
+      } else if (h === "data-unions" || h === "unions" || h === "live-unions" || h === "marketplace") {
+        setView("data-unions");
+      } else if (h === "data-unions-guide") {
+        setLearnTopic("data-unions");
+        setView("learn");
       } else if (h === "living-history" || h === "light-node" || h === "light-node-program") {
         setView("living-history");
       } else if (h === "private-unions" || h === "private-data-unions") {
@@ -271,7 +286,6 @@ export default function App() {
       } else if (
         h === "how-it-works" ||
         h === "user-journey" ||
-        h === "data-unions" ||
         h === "privacy-defradb" ||
         h === "ecosystem"
       ) {
@@ -929,6 +943,7 @@ export default function App() {
         hasBearerJwt={Boolean(authJwt)}
         nodeOnline={nodeOnline}
         onGoHome={goHome}
+        onOpenDataUnions={openDataUnions}
         onOpenUseCases={openUseCases}
         onOpenLivingHistory={openLivingHistory}
         onOpenPrivateUnions={openPrivateUnions}
@@ -953,6 +968,7 @@ export default function App() {
           onSignIn={handlePrimarySignIn}
           onOpenDashboard={() => openDashboard()}
           onOpenOnboard={openOnboard}
+          onOpenDataUnions={openDataUnions}
           onOpenUseCases={openUseCases}
           onOpenLivingHistory={openLivingHistory}
           onOpenPrivateUnions={openPrivateUnions}
@@ -962,6 +978,22 @@ export default function App() {
           onOpenLearn={openLearn}
           onOpenDevelopers={openDevelopers}
           copyText={copyText}
+        />
+      )}
+
+      {view === "data-unions" && (
+        <DataUnionsPage
+          nodeUrl={nodeUrl}
+          isSignedIn={isSignedIn}
+          onSignIn={handlePrimarySignIn}
+          onOpenOnboard={openOnboard}
+          onOpenDashboard={() => openDashboard()}
+          onOpenPrivateUnions={openPrivateUnions}
+          onOpenCleanRooms={openCleanRooms}
+          onOpenLivingHistory={openLivingHistory}
+          onOpenDevelopers={openDevelopers}
+          copyText={copyText}
+          notify={notify}
         />
       )}
 
@@ -1144,6 +1176,7 @@ export default function App() {
       <Footer
         githubUrl={GITHUB_URL}
         onGoHome={goHome}
+        onOpenDataUnions={openDataUnions}
         onOpenUseCases={openUseCases}
         onOpenLivingHistory={openLivingHistory}
         onOpenPrivateUnions={openPrivateUnions}

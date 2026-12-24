@@ -22,6 +22,7 @@ interface LandingPageProps {
   onSignIn: () => void;
   onOpenDashboard: () => void;
   onOpenOnboard: () => void;
+  onOpenDataUnions?: () => void;
   onOpenUseCases: () => void;
   onOpenLivingHistory?: () => void;
   onOpenPrivateUnions?: () => void;
@@ -244,6 +245,7 @@ export function LandingPage({
   onSignIn,
   onOpenDashboard,
   onOpenOnboard,
+  onOpenDataUnions,
   onOpenUseCases,
   onOpenLivingHistory,
   onOpenPrivateUnions,
@@ -353,6 +355,11 @@ export function LandingPage({
                 <button type="button" className="v2-btn v2-btn-gold v2-btn-lg" onClick={onOpenOnboard}>
                   Connect Your Website →
                 </button>
+                {onOpenDataUnions && (
+                  <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenDataUnions}>
+                    Browse Live Data Unions
+                  </button>
+                )}
                 <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenDevelopers}>
                   Read Developer Docs
                 </button>

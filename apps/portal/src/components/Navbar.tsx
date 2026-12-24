@@ -20,6 +20,7 @@ interface NavbarProps {
   hasBearerJwt: boolean;
   nodeOnline?: boolean;
   onGoHome: () => void;
+  onOpenDataUnions: () => void;
   onOpenUseCases: () => void;
   onOpenLivingHistory: () => void;
   onOpenPrivateUnions: () => void;
@@ -84,6 +85,7 @@ export function Navbar({
   hasBearerJwt,
   nodeOnline = true,
   onGoHome,
+  onOpenDataUnions,
   onOpenUseCases,
   onOpenLivingHistory,
   onOpenPrivateUnions,
@@ -193,6 +195,14 @@ export function Navbar({
               onClick={() => { closeAllMenus(); onGoHome(); }}
             >
               Protocol
+            </button>
+
+            <button
+              type="button"
+              className={`v2-nav-item ${view === "data-unions" ? "active" : ""}`}
+              onClick={() => { closeAllMenus(); onOpenDataUnions(); }}
+            >
+              Data Unions
             </button>
 
             <button
@@ -405,6 +415,13 @@ export function Navbar({
             onClick={onGoHome}
           >
             Protocol Home
+          </button>
+          <button
+            type="button"
+            className={`ftd-mobile-link ${view === "data-unions" ? "active" : ""}`}
+            onClick={onOpenDataUnions}
+          >
+            Live Data Unions (Subscribe &amp; Query)
           </button>
           <button
             type="button"

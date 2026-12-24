@@ -7,6 +7,7 @@ import { CHROME_STORE_URL, FIREFOX_STORE_URL } from "./BrowserDownloadButtons";
 interface FooterProps {
   githubUrl: string;
   onGoHome: () => void;
+  onOpenDataUnions?: () => void;
   onOpenUseCases: () => void;
   onOpenLivingHistory: () => void;
   onOpenPrivateUnions: () => void;
@@ -23,6 +24,7 @@ interface FooterProps {
 export function Footer({
   githubUrl,
   onGoHome,
+  onOpenDataUnions,
   onOpenUseCases,
   onOpenLivingHistory,
   onOpenPrivateUnions,
@@ -75,6 +77,11 @@ export function Footer({
           <div>
             <div className="v2-footer-heading">Protocol</div>
             <button type="button" className="v2-footer-link" onClick={onGoHome}>Protocol Overview</button>
+            {onOpenDataUnions && (
+              <button type="button" className="v2-footer-link" onClick={onOpenDataUnions}>
+                Live Data Unions (Subscribe &amp; Query)
+              </button>
+            )}
             <button type="button" className="v2-footer-link" onClick={onOpenUseCases}>Use Cases &amp; Visual Guide</button>
             <button type="button" className="v2-footer-link" onClick={onOpenLivingHistory}>Living History App (Light Node)</button>
             <button type="button" className="v2-footer-link" onClick={onOpenPrivateUnions}>Private Data Unions (Invite-Only)</button>
