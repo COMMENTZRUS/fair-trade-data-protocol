@@ -265,6 +265,57 @@
 
         <!-- Collapsible Activity Log & Data Controls -->
         <div class="setting-card">
+          <div class="setting-row">
+            <div class="setting-title">🧳 Portable AI Context Vault (BYOC)</div>
+            <span class="union-count-pill">v3.7.0</span>
+          </div>
+          <div class="setting-desc">
+            Carry your encrypted taste &amp; research graph to any AI app or device with zero Big Tech lock-in. Prove coarse traits with BLS12-381 Groth16 math and revoke AI app access anytime (including on Solana).
+          </div>
+          <div class="row-gap">
+            <button type="button" id="copyTasteGraphBtn" class="btn-soft" style="flex: 1">Copy Taste Graph (0 URLs)</button>
+          </div>
+          <div style="border-top: 1px solid rgba(148, 163, 184, 0.2); padding-top: 8px; margin-top: 4px; display: flex; flex-direction: column; gap: 6px">
+            <div style="font-size: 11.5px; font-weight: 700; color: #cde6f2">Prove Coarse Trait (ZK Groth16)</div>
+            <div class="row-gap">
+              <select id="traitTopicSelect" class="input-sm" aria-label="Select topic to prove" style="flex: 1"></select>
+              <input type="text" id="traitRegionInput" class="input-sm" placeholder="US" maxlength="2" style="width: 54px; text-transform: uppercase" aria-label="Optional 2-letter region code" />
+              <button type="button" id="generateTraitProofBtn" class="btn-soft">Prove</button>
+            </div>
+            <div id="traitProofList" style="display: flex; flex-direction: column; gap: 5px; font-size: 11px"></div>
+          </div>
+          <div style="border-top: 1px solid rgba(148, 163, 184, 0.2); padding-top: 8px; margin-top: 4px; display: flex; flex-direction: column; gap: 6px">
+            <div style="font-size: 11.5px; font-weight: 700; color: #cde6f2">Encrypted Vault Portability (AES-256-GCM)</div>
+            <input type="password" id="vaultPassphraseInput" class="input-sm" placeholder="Passphrase (8+ chars, stays local)" autocomplete="off" />
+            <div class="row-gap">
+              <button type="button" id="exportEncryptedVaultBtn" class="btn-soft" style="flex: 1">Export .ftdp-vault.json</button>
+              <label class="btn-soft" style="cursor: pointer; text-align: center; flex: 1">
+                Import Vault
+                <input type="file" id="importEncryptedVaultInput" accept=".json,.ftdp-vault.json" hidden />
+              </label>
+            </div>
+          </div>
+          <div id="byocGrantsSection" hidden style="border-top: 1px solid rgba(148, 163, 184, 0.2); padding-top: 8px; margin-top: 4px; display: flex; flex-direction: column; gap: 6px">
+            <div class="setting-row">
+              <div style="font-size: 11.5px; font-weight: 700; color: #cde6f2">Revocable AI App Grants</div>
+              <button type="button" id="refreshGrantsBtn" class="btn-link">↻ Refresh</button>
+            </div>
+            <div class="row-gap">
+              <input type="text" id="grantAppNameInput" class="input-sm" placeholder="AI App (e.g. Claude)" style="flex: 1" />
+              <select id="grantScopeSelect" class="input-sm" style="width: 118px" aria-label="Grant scope">
+                <option value="traits_only">Traits Only</option>
+                <option value="topic_summaries">Summaries</option>
+                <option value="full_clean_sessions">Clean Sessions</option>
+              </select>
+              <button type="button" id="createGrantBtn" class="btn-soft">Grant</button>
+            </div>
+            <div id="mintedGrantTokenBox" hidden style="background: rgba(5, 150, 105, 0.16); border: 1px solid rgba(52, 211, 153, 0.45); border-radius: 8px; padding: 6px 8px; font-size: 10.5px; color: #d1fae5; word-break: break-all"></div>
+            <div id="contextGrantsList" style="display: flex; flex-direction: column; gap: 6px"></div>
+          </div>
+        </div>
+
+        <!-- Collapsible Activity Log & Data Controls -->
+        <div class="setting-card">
           <details class="log-box">
             <summary>📜 Recent Shield &amp; Verification Activity (<span id="blockedCount">0</span> protected)</summary>
             <div class="log-list" id="auditList"></div>

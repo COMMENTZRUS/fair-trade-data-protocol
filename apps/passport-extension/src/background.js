@@ -18,6 +18,15 @@ import {
   EDGE_DP_DEFAULT_EPSILON,
   EPHEMERAL_EPOCH_HOURS,
 } from "./edgePrivacy.js";
+import {
+  buildContextMcpConfig,
+  buildLocalTraitCandidate,
+  buildPortableContextSummary,
+  decryptPortableVaultBundle,
+  encryptPortableVaultBundle,
+} from "./contextVault.js";
+import { verifyGroth16PairingProofBrowser } from "./bls12381Groth16.js";
+import { PINNED_GROTH16_VK } from "./pinnedTrustAnchor.js";
 import { normalizeContentIntentEvent } from "./engagement.js";
 import {
   buildSafeArweaveUrl,
@@ -320,6 +329,7 @@ async function getStateUnlocked() {
     "aiCredentials",
     "cachedOpenRouterModels",
     "lastOAuthStatus",
+    "localTraitProofs",
   ]);
   const storedSettings = data.settings || {};
   const merged = { ...DEFAULT_SETTINGS, ...storedSettings };
@@ -351,6 +361,7 @@ async function getStateUnlocked() {
       data.pendingIntentBatch && typeof data.pendingIntentBatch === "object" ? data.pendingIntentBatch : {},
     cachedNetworkHealth: data.cachedNetworkHealth || null,
     lastLightNodeProof: data.lastLightNodeProof || null,
+    localTraitProofs: Array.isArray(data.localTraitProofs) ? data.localTraitProofs : [],
     availableUnions: mergeAvailableUnions(data.cachedDataUnions),
     aiAuth: buildSafeAiAuthSummary(data.aiCredentials, data.lastOAuthStatus),
     openRouterModels:
@@ -1574,6 +1585,174 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg?.type === "CLEAR_LOG") {
         await api.storage.local.set({ auditLog: [] });
         sendResponse({ ok: true });
+        return;
+      }
+
+      // --- Portable BYOC AI Memory Vault Handlers (v3.7.0) ---
+      if (msg?.type === "COPY_PORTABLE_CONTEXT") {
+        const { localSessions } = await getState();
+        const summary = buildPortableContextSummary(localSessions, {
+          scope: msg.scope || "traits_only",
+          allowedTopics: msg.allowedTopics,
+          lookbackDays: msg.lookbackDays || 90,
+        });
+        sendResponse({ ok: true, summary });
+        return;
+      }
+
+      if (msg?.type === "EXPORT_ENCRYPTED_VAULT") {
+        try {
+          const { localSessions } = await getState();
+          const bundle = await encryptPortableVaultBundle(localSessions, msg.passphrase);
+          sendResponse({ ok: true, bundle });
+        } catch (err) {
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : "Encryption failed" });
+        }
+        return;
+      }
+
+      if (msg?.type === "IMPORT_ENCRYPTED_VAULT") {
+        try {
+          const incoming = await decryptPortableVaultBundle(msg.bundle, msg.passphrase);
+          const mergedSessions = await withStorageLock(async () => {
+            const latest = await getStateUnlocked();
+            const byId = new Map();
+            for (const s of latest.localSessions || []) {
+              if (s?.sessionId) byId.set(s.sessionId, s);
+            }
+            for (const s of incoming) {
+              if (s?.sessionId) byId.set(s.sessionId, s);
+            }
+            const next = Array.from(byId.values())
+              .sort((a, b) => Number(b.startedAt || 0) - Number(a.startedAt || 0))
+              .slice(0, 300);
+            await api.storage.local.set({ localSessions: next });
+            return next;
+          });
+          await appendAuditEntry({
+            kind: "verified",
+            summary: `Imported ${incoming.length} encrypted session(s) into local BYOC vault`,
+          });
+          sendResponse({ ok: true, importedCount: incoming.length, totalSessions: mergedSessions.length });
+        } catch (err) {
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : "Decryption failed — check passphrase" });
+        }
+        return;
+      }
+
+      if (msg?.type === "PROVE_LOCAL_TRAIT") {
+        const { settings, localSessions, localTraitProofs } = await getState();
+        const candidate = buildLocalTraitCandidate(localSessions, {
+          topic: msg.topic,
+          regionCohort: msg.regionCohort,
+        });
+        if (!candidate.ok) {
+          sendResponse({ ok: false, error: candidate.error });
+          return;
+        }
+        const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
+        const syncKey = String(settings.livingHistorySyncKey || "").trim();
+        const headers = { "Content-Type": "application/json" };
+        if (syncKey) headers["x-living-history-key"] = syncKey;
+        try {
+          const res = await fetch(`${nodeBase}/v1/living-history/trait-proofs`, {
+            method: "POST",
+            ...SAFE_FETCH_OPTS,
+            headers,
+            body: JSON.stringify({
+              topic: candidate.localSummary.topic,
+              regionCohort: candidate.localSummary.regionCohort,
+              localSummary: candidate.localSummary,
+            }),
+          });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok || !json?.proof) {
+            sendResponse({ ok: false, error: json?.error || `HTTP ${res.status}` });
+            return;
+          }
+          const pairing = verifyGroth16PairingProofBrowser({
+            vk: PINNED_GROTH16_VK,
+            proof: json.proof.groth16Proof,
+            publicInputs: (json.proof.groth16PublicInputs || []).map((x) => BigInt(x)),
+          });
+          const entry = {
+            proofId: json.proof.proofId,
+            claimText: json.proof.statement?.claimText || candidate.localSummary.topic,
+            topic: json.proof.statement?.topic || candidate.localSummary.topic,
+            verifyUrl: json.verifyUrl || `${nodeBase}/v1/living-history/trait-proofs/${json.proof.proofId}/verify`,
+            localGroth16Verified: Boolean(pairing?.valid),
+            proofByteLength: json.proof.proofByteLength || 196,
+            expiresAt: json.proof.statement?.expiresAt || 0,
+            createdAt: json.proof.createdAt || Math.floor(Date.now() / 1000),
+          };
+          const nextProofs = [entry, ...(localTraitProofs || []).filter((p) => p.proofId !== entry.proofId)].slice(0, 10);
+          await api.storage.local.set({ localTraitProofs: nextProofs });
+          await appendAuditEntry({
+            kind: "verified",
+            summary: `Proved ZK trait "${entry.topic}" (${entry.localGroth16Verified ? "Groth16 OK" : "pairing unverified"})`,
+          });
+          sendResponse({ ok: true, proof: entry, localTraitProofs: nextProofs });
+        } catch (err) {
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : "Trait proof request failed" });
+        }
+        return;
+      }
+
+      if (
+        msg?.type === "LIST_CONTEXT_GRANTS" ||
+        msg?.type === "CREATE_CONTEXT_GRANT" ||
+        msg?.type === "REVOKE_CONTEXT_GRANT" ||
+        msg?.type === "PREPARE_GRANT_KILL_SWITCH"
+      ) {
+        const { settings } = await getState();
+        const syncKey = String(settings.livingHistorySyncKey || "").trim();
+        if (!syncKey) {
+          sendResponse({ ok: false, error: "Link a Living History Sync Key first to manage cloud AI grants." });
+          return;
+        }
+        const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
+        const headers = {
+          "Content-Type": "application/json",
+          "x-living-history-key": syncKey,
+        };
+        try {
+          let targetUrl = `${nodeBase}/v1/living-history/context-grants`;
+          let method = "GET";
+          let body;
+          if (msg.type === "CREATE_CONTEXT_GRANT") {
+            method = "POST";
+            body = JSON.stringify({
+              appName: msg.appName,
+              scope: msg.scope || "traits_only",
+              ttlHours: msg.ttlHours || 168,
+              lookbackDays: msg.lookbackDays || 90,
+            });
+          } else if (msg.type === "REVOKE_CONTEXT_GRANT") {
+            method = "DELETE";
+            targetUrl = `${nodeBase}/v1/living-history/context-grants/${encodeURIComponent(String(msg.grantId || ""))}`;
+          } else if (msg.type === "PREPARE_GRANT_KILL_SWITCH") {
+            method = "POST";
+            targetUrl = `${nodeBase}/v1/living-history/context-grants/${encodeURIComponent(String(msg.grantId || ""))}/kill-switch`;
+            body = JSON.stringify({ solanaPubkey: String(msg.solanaPubkey || "").trim() });
+          }
+          const res = await fetch(targetUrl, {
+            method,
+            ...SAFE_FETCH_OPTS,
+            headers,
+            ...(body ? { body } : {}),
+          });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            sendResponse({ ok: false, error: json?.error || `HTTP ${res.status}` });
+            return;
+          }
+          if (msg.type === "CREATE_CONTEXT_GRANT" && json.contextToken) {
+            json.mcpConfig = json.mcpConfig || buildContextMcpConfig(json.contextToken, nodeBase);
+          }
+          sendResponse({ ok: true, data: json });
+        } catch (err) {
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : "Context grant request failed" });
+        }
         return;
       }
 

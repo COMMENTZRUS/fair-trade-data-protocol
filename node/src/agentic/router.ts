@@ -46,6 +46,16 @@ import {
   prepareForceRevokePayload,
 } from "./forceRevoke";
 import {
+  createContextGrant,
+  createVaultTraitProof,
+  listContextGrants,
+  listVaultTraitProofs,
+  prepareContextGrantKillSwitch,
+  readContextWithGrant,
+  revokeContextGrant,
+  verifyVaultTraitProof,
+} from "./contextVault";
+import {
   authenticateLivingHistorySyncKey,
   deleteLivingHistorySession,
   getLivingHistorySyncKeyStatus,
@@ -102,6 +112,7 @@ import { handleX402UnionQuery, listX402Catalog, X402PaymentVerifier } from "./x4
 export interface AgenticRouterContext {
   store: FtdpStore;
   piiCrypto: PiiEnvelopeCrypto;
+  defraClient?: import("../defraClient").DefraClient;
   signingSecret: string;
   sybilLimiter: PublisherSybilLimiter;
   chatLimiter?: UnionChatRateLimiter;
@@ -955,6 +966,131 @@ export async function tryHandleAgenticRoute(
       });
       if (!chatRes.ok) return jsonReply(chatRes.status, { error: chatRes.error });
       return jsonReply(200, chatRes.data, { "Cache-Control": "no-store" });
+    }
+
+    // --- Portable "Bring Your Own Context" (BYOC) Grants & ZK Trait Proofs ---
+    if (pathname === "/v1/living-history/context-grants/read" && method === "GET") {
+      const authHeader = typeof headers.authorization === "string" ? headers.authorization : "";
+      const bearerToken = authHeader.startsWith("Bearer ftdp_ctx_") ? authHeader.slice(7).trim() : "";
+      const customHeader =
+        typeof headers["x-ftdp-context-token"] === "string" ? headers["x-ftdp-context-token"].trim() : "";
+      const rawToken = customHeader || bearerToken;
+      const fmt = url.searchParams.get("format") === "markdown" ? "markdown" : "json";
+      const readRes = readContextWithGrant({
+        store,
+        piiCrypto,
+        rawToken,
+        format: fmt,
+        nowSec,
+      });
+      if (!readRes.ok) return jsonReply(readRes.status, { error: readRes.error }, { "Cache-Control": "no-store" });
+      if (fmt === "markdown") {
+        return {
+          status: 200,
+          headers: {
+            ...baseHeaders,
+            "Content-Type": "text/markdown; charset=utf-8",
+            "Cache-Control": "no-store",
+          },
+          body: String(readRes.payload.contextMarkdown || ""),
+        };
+      }
+      return jsonReply(200, readRes.payload, { "Cache-Control": "no-store" });
+    }
+
+    if (pathname === "/v1/living-history/context-grants" && method === "GET") {
+      if (!ownerKey) return jsonReply(401, { error: "Sign in to manage AI context grants" });
+      return jsonReply(200, { data: listContextGrants(store, ownerKey, nowSec) }, { "Cache-Control": "no-store" });
+    }
+
+    if (pathname === "/v1/living-history/context-grants" && method === "POST") {
+      if (!ownerKey) return jsonReply(401, { error: "Sign in to create an AI context grant" });
+      const created = await createContextGrant({
+        store,
+        ownerKey,
+        defraClient: ctx.defraClient,
+        rawBody: parseBody(),
+        nowSec,
+        apiBaseUrl,
+      });
+      if (!created.ok) return jsonReply(created.status, { error: created.error });
+      return jsonReply(201, {
+        grant: created.grant,
+        contextToken: created.contextToken,
+        mcpConfig: created.mcpConfig,
+        readEndpoint: created.readEndpoint,
+      }, { "Cache-Control": "no-store" });
+    }
+
+    const grantKillMatch = pathname.match(/^\/v1\/living-history\/context-grants\/([^/]+)\/kill-switch$/);
+    if (grantKillMatch && method === "POST") {
+      if (!ownerKey) return jsonReply(401, { error: "Sign in to prepare a Solana kill switch" });
+      const grantId = safeDecode(grantKillMatch[1]);
+      const body = (parseBody() || {}) as { solanaPubkey?: string };
+      const res = prepareContextGrantKillSwitch({
+        store,
+        ownerKey,
+        grantId,
+        solanaPubkey: typeof body.solanaPubkey === "string" ? body.solanaPubkey : undefined,
+        nowSec,
+      });
+      if (!res.ok) return jsonReply(res.status, { error: res.error });
+      return jsonReply(200, res, { "Cache-Control": "no-store" });
+    }
+
+    const grantDelMatch = pathname.match(/^\/v1\/living-history\/context-grants\/([^/]+)$/);
+    if (grantDelMatch && method === "DELETE") {
+      if (!ownerKey) return jsonReply(401, { error: "Sign in to revoke an AI context grant" });
+      const grantId = safeDecode(grantDelMatch[1]);
+      const revoked = await revokeContextGrant({
+        store,
+        ownerKey,
+        grantId,
+        defraClient: ctx.defraClient,
+        nowSec,
+      });
+      if (!revoked.ok) return jsonReply(revoked.status, { error: revoked.error });
+      return jsonReply(200, { revoked: true, grant: revoked.grant }, { "Cache-Control": "no-store" });
+    }
+
+    const traitVerifyMatch = pathname.match(/^\/v1\/living-history\/trait-proofs\/([^/]+)\/verify$/);
+    if (traitVerifyMatch && method === "GET") {
+      const proofId = safeDecode(traitVerifyMatch[1]);
+      const verified = verifyVaultTraitProof(store, proofId, nowSec);
+      if (!verified.ok) return jsonReply(verified.status, { error: verified.error });
+      return jsonReply(200, verified.result, { "Cache-Control": "public, max-age=60" });
+    }
+
+    if (pathname === "/v1/living-history/trait-proofs" && method === "GET") {
+      if (!ownerKey) return jsonReply(401, { error: "Sign in to view your ZK trait proofs" });
+      return jsonReply(200, { data: listVaultTraitProofs(store, ownerKey) }, { "Cache-Control": "no-store" });
+    }
+
+    if (pathname === "/v1/living-history/trait-proofs" && method === "POST") {
+      const body = (parseBody() || {}) as Record<string, unknown>;
+      const hasLocalSummary = Boolean(body.localSummary && typeof body.localSummary === "object");
+      if (!ownerKey && !hasLocalSummary) {
+        return jsonReply(401, { error: "Sign in or supply a sanitized localSummary to generate a ZK trait proof" });
+      }
+      if (!ownerKey && ctx.chatLimiter) {
+        const cap = ctx.chatLimiter.consume(`lh-trait-ip:${clientIp || "unknown"}`, nowSec * 1000);
+        if (!cap.allowed) {
+          return jsonReply(429, { error: "trait_proof_rate_limit_exceeded" });
+        }
+      }
+      const res = createVaultTraitProof({
+        store,
+        piiCrypto,
+        ownerKey,
+        rawBody: body,
+        nowSec,
+        apiBaseUrl,
+      });
+      if (!res.ok) return jsonReply(res.status, { error: res.error });
+      return jsonReply(201, {
+        proof: res.proof,
+        verifyUrl: res.verifyUrl,
+      }, { "Cache-Control": "no-store" });
     }
   }
 

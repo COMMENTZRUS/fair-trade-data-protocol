@@ -706,6 +706,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
         {
           store,
           piiCrypto,
+          defraClient,
           signingSecret: receiptSigningSecret,
           sybilLimiter,
           chatLimiter,

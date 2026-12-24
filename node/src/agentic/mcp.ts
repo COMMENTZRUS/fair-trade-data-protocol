@@ -10,6 +10,7 @@ import {
 } from "./agenticStore";
 import { MCP_TOOL_NAMES } from "./discovery";
 import { computeSchemaHash, issueConsentReceipt, verifyConsentReceipt } from "./receipts";
+import { readContextWithGrant } from "./contextVault";
 import {
   buildZeroPiiCohortPayload,
   computeUnionConsentRoot,
@@ -115,6 +116,19 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
       type: "object",
       properties: { receiptId: { type: "string" } },
       required: ["receiptId"],
+    },
+  },
+  {
+    name: "ftdp_read_user_context",
+    description: "Read a user's portable, revocable Living History BYOC context grant (requires valid ftdp_ctx_ token).",
+    requiredScope: "read:catalog",
+    inputSchema: {
+      type: "object",
+      properties: {
+        contextToken: { type: "string", description: "User-issued ftdp_ctx_... grant token" },
+        format: { type: "string", enum: ["json", "markdown"] },
+      },
+      required: [],
     },
   },
 ];
@@ -360,6 +374,28 @@ export async function handleMcpPost(params: {
         if (!rec) return wrapToolResult({ verified: false, error: "Receipt not found", receiptId }, true);
         const check = verifyConsentReceipt(rec, signingSecret);
         return wrapToolResult({ verified: check.valid, ...(check.reason ? { reason: check.reason } : {}), receipt: rec });
+      }
+
+      case "ftdp_read_user_context": {
+        if (!piiCrypto) {
+          return wrapToolResult({ error: "Vault decryption unavailable on this node" }, true);
+        }
+        const headerToken =
+          typeof headers["x-ftdp-context-token"] === "string" ? headers["x-ftdp-context-token"].trim() : "";
+        const rawToken =
+          (typeof args.contextToken === "string" && args.contextToken.trim()) || headerToken;
+        const fmt = args.format === "markdown" ? "markdown" : "json";
+        const ctxRes = readContextWithGrant({
+          store,
+          piiCrypto,
+          rawToken,
+          format: fmt,
+          nowSec,
+        });
+        if (!ctxRes.ok) {
+          return wrapToolResult({ error: ctxRes.error, status: ctxRes.status }, true);
+        }
+        return wrapToolResult(ctxRes.payload);
       }
     }
   }

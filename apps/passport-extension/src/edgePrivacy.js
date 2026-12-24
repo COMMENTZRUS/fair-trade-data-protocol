@@ -1,5 +1,5 @@
 /**
- * Living History App — Edge Local Differential Privacy (LDP) & Ephemeral Node Rotation (v3.6.0, MIT)
+ * Living History App — Edge Local Differential Privacy (LDP) & Ephemeral Node Rotation (v3.7.0, MIT)
  *
  * Defends users against linkage and reconstruction attacks BEFORE any anonymous trend
  * leaves the browser:

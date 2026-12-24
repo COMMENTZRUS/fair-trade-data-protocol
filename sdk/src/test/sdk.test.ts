@@ -300,7 +300,9 @@ test("Embeddable <head> snippet classifies PII, hard-blocks secrets/passwords/au
 
   // Granting consent via setConsent() triggers deferred initial page_view and enables track()
   FTDPFull.setConsent("7");
-  await new Promise((r) => setTimeout(r, 20));
+  for (let i = 0; i < 50 && capturedRequests.length === 0; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
   assert.equal(capturedRequests.length, 1);
   assert.equal((capturedRequests[0].body.anon as Record<string, string>).event, "page_view");
   assert.equal((capturedRequests[0].body.anon as Record<string, string>).payoutRail, "solana-usdc");

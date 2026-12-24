@@ -388,6 +388,10 @@ export interface AgenticState {
   keyPrivacyOdometer?: Record<string, IndividualKeyPrivacyEntry>;
   /** Per-deployment hourly zCDP rho budget ledger for /v1/compute/jobs */
   computeEpochBudgets?: Record<string, { rhoSpent: number; maxRho: number; updatedAt: number }>;
+  /** Portable BYOC AI Memory Vault scoped read grants (DefraDB ACP + Solana kill switch) */
+  contextGrants?: Record<string, import("./contextVault").StoredContextGrant>;
+  /** Zero-knowledge coarse trait proofs bound to Living History Memory Vaults */
+  contextTraitProofs?: Record<string, import("./contextVault").StoredTraitProof>;
 }
 
 export interface DatasetPrivacyLedgerEntry {
@@ -540,6 +544,8 @@ export function createEmptyAgenticState(): AgenticState {
     unionEpochSnapshots: {},
     keyPrivacyOdometer: {},
     computeEpochBudgets: {},
+    contextGrants: {},
+    contextTraitProofs: {},
   };
 }
 
@@ -702,6 +708,8 @@ export function ensureAgenticState(store: FtdpStore): AgenticState {
   if (!ag.unionEpochSnapshots) ag.unionEpochSnapshots = {};
   if (!ag.keyPrivacyOdometer) ag.keyPrivacyOdometer = {};
   if (!ag.computeEpochBudgets) ag.computeEpochBudgets = {};
+  if (!ag.contextGrants) ag.contextGrants = {};
+  if (!ag.contextTraitProofs) ag.contextTraitProofs = {};
   return ag;
 }
 

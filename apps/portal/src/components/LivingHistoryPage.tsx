@@ -63,6 +63,170 @@ interface LivingHistoryChatMessage {
   mode?: string;
 }
 
+type ContextGrantScope = "traits_only" | "topic_summaries" | "full_clean_sessions";
+
+interface ContextGrantView {
+  id: string;
+  appName: string;
+  appDid: string;
+  tokenPrefix: string;
+  scope: ContextGrantScope;
+  allowedTopics: string[];
+  lookbackDays: number;
+  maxReads: number;
+  readCount: number;
+  createdAt: number;
+  expiresAt: number;
+  revokedAt?: number;
+  revokedReason?: "user_ui" | "solana_l1_kill_switch";
+  solanaKillSwitchHash: string;
+  defraAcpStatus: "synced" | "local-only";
+  lastReadAt?: number;
+  status: "active" | "expired" | "revoked" | "revoked_on_solana";
+}
+
+interface TraitProofView {
+  proofId: string;
+  attestationSource: "encrypted-vault" | "local-device-self-attested";
+  statement: {
+    schema: "ftdp-trait-proof.v1";
+    topic: string;
+    topicLabel: string;
+    claimText: string;
+    regionCohort?: string;
+    sessionBucket: string;
+    dwellTier: string;
+    piiFields: 0;
+    issuedAt: number;
+    expiresAt: number;
+  };
+  proofByteLength: number;
+  vkDigest: string;
+  imageId: string;
+  claimDigest: string;
+  solanaKillSwitchHash: string;
+  createdAt: number;
+}
+
+interface TraitVerifyResult {
+  proofId: string;
+  valid: boolean;
+  groth16Verified: boolean;
+  claimMatched: boolean;
+  expired: boolean;
+  revoked: boolean;
+  piiFields: 0;
+  proofByteLength: number;
+  reason?: string;
+}
+
+interface PreparedKillSwitch {
+  grantId: string;
+  appName: string;
+  signingMessage: string;
+  memoTemplate: Record<string, unknown>;
+  estimatedSignedBytes: number;
+  maxBytes: number;
+}
+
+const VAULT_BUNDLE_FORMAT = "ftdp-memory-vault.v1";
+const PBKDF2_ITERATIONS = 210_000;
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(String(b64 || "").trim());
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+async function deriveVaultAesKey(passphrase: string, saltBytes: Uint8Array): Promise<CryptoKey> {
+  const enc = new TextEncoder();
+  const baseKey = await window.crypto.subtle.importKey(
+    "raw",
+    enc.encode(passphrase),
+    "PBKDF2",
+    false,
+    ["deriveKey"]
+  );
+  return window.crypto.subtle.deriveKey(
+    {
+      name: "PBKDF2",
+      salt: saltBytes as BufferSource,
+      iterations: PBKDF2_ITERATIONS,
+      hash: "SHA-256",
+    },
+    baseKey,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+
+async function encryptPortalVaultBundle(sessions: LivingHistorySession[], passphrase: string) {
+  if (passphrase.length < 8) {
+    throw new Error("Passphrase must be at least 8 characters");
+  }
+  const salt = window.crypto.getRandomValues(new Uint8Array(16));
+  const iv = window.crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveVaultAesKey(passphrase, salt);
+  const plaintext = new TextEncoder().encode(
+    JSON.stringify({
+      sessions,
+      exportedAt: Math.floor(Date.now() / 1000),
+    })
+  );
+  const ciphertext = new Uint8Array(
+    await window.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plaintext)
+  );
+  return {
+    format: VAULT_BUNDLE_FORMAT,
+    kdf: "PBKDF2-SHA256",
+    iterations: PBKDF2_ITERATIONS,
+    cipher: "AES-256-GCM",
+    saltB64: bytesToBase64(salt),
+    ivB64: bytesToBase64(iv),
+    ciphertextB64: bytesToBase64(ciphertext),
+    sessionCount: sessions.length,
+    exportedAt: Math.floor(Date.now() / 1000),
+  };
+}
+
+async function decryptPortalVaultBundle(
+  bundleObj: Record<string, unknown>,
+  passphrase: string
+): Promise<LivingHistorySession[]> {
+  if (!bundleObj || bundleObj.format !== VAULT_BUNDLE_FORMAT) {
+    throw new Error("Unrecognized vault file format (expected ftdp-memory-vault.v1)");
+  }
+  if (passphrase.length < 8) {
+    throw new Error("Passphrase must be at least 8 characters");
+  }
+  const salt = base64ToBytes(String(bundleObj.saltB64 || ""));
+  const iv = base64ToBytes(String(bundleObj.ivB64 || ""));
+  const ciphertext = base64ToBytes(String(bundleObj.ciphertextB64 || ""));
+  const key = await deriveVaultAesKey(passphrase, salt);
+  const plainBuf = await window.crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: iv as BufferSource },
+    key,
+    ciphertext as BufferSource
+  );
+  const parsed = JSON.parse(new TextDecoder().decode(plainBuf)) as { sessions?: unknown };
+  if (!Array.isArray(parsed?.sessions)) {
+    throw new Error("Decrypted vault bundle is missing sessions array");
+  }
+  return parsed.sessions as LivingHistorySession[];
+}
+
 interface LivingHistoryPageProps {
   nodeUrl?: string;
   isSignedIn: boolean;
@@ -207,6 +371,37 @@ export function LivingHistoryPage({
     },
   ]);
 
+  // Portable BYOC AI Context Vault Studio state
+  const [byocTab, setByocTab] = useState<"grants" | "proofs" | "portability">("grants");
+  const [contextGrants, setContextGrants] = useState<ContextGrantView[]>([]);
+  const [loadingGrants, setLoadingGrants] = useState(false);
+  const [grantAppName, setGrantAppName] = useState("");
+  const [grantScope, setGrantScope] = useState<ContextGrantScope>("traits_only");
+  const [grantTtlHours, setGrantTtlHours] = useState(168);
+  const [grantTopicsInput, setGrantTopicsInput] = useState("");
+  const [grantMaxReads, setGrantMaxReads] = useState(100);
+  const [creatingGrant, setCreatingGrant] = useState(false);
+  const [mintedGrant, setMintedGrant] = useState<{
+    contextToken: string;
+    mcpConfig: string;
+    readEndpoint: string;
+  } | null>(null);
+  const [killSwitchPubkey, setKillSwitchPubkey] = useState("");
+  const [preparedKillSwitch, setPreparedKillSwitch] = useState<PreparedKillSwitch | null>(null);
+
+  const [traitProofs, setTraitProofs] = useState<TraitProofView[]>([]);
+  const [loadingProofs, setLoadingProofs] = useState(false);
+  const [traitTopic, setTraitTopic] = useState("");
+  const [traitRegion, setTraitRegion] = useState("");
+  const [traitTtlDays, setTraitTtlDays] = useState(7);
+  const [generatingProof, setGeneratingProof] = useState(false);
+  const [verifyResults, setVerifyResults] = useState<Record<string, TraitVerifyResult>>({});
+  const [verifyingProofId, setVerifyingProofId] = useState<string | null>(null);
+
+  const [vaultPassphrase, setVaultPassphrase] = useState("");
+  const [exportingVault, setExportingVault] = useState(false);
+  const [importingVault, setImportingVault] = useState(false);
+
   const fetchSessions = useCallback(async () => {
     if (!authJwt) {
       setVaultData(null);
@@ -241,6 +436,302 @@ export function LivingHistoryPage({
   useEffect(() => {
     void fetchSessions();
   }, [fetchSessions]);
+
+  const fetchByocGrants = useCallback(async () => {
+    if (!authJwt) {
+      setContextGrants([]);
+      return;
+    }
+    setLoadingGrants(true);
+    try {
+      const res = await fetch(`${apiBase}/v1/living-history/context-grants`, {
+        headers: { Authorization: `Bearer ${authJwt}` },
+      });
+      const json = (await res.json()) as { data?: ContextGrantView[] };
+      if (res.ok && Array.isArray(json.data)) {
+        setContextGrants(json.data);
+      }
+    } catch {
+      // Keep current list on transient failure
+    } finally {
+      setLoadingGrants(false);
+    }
+  }, [apiBase, authJwt]);
+
+  const fetchTraitProofs = useCallback(async () => {
+    if (!authJwt) {
+      setTraitProofs([]);
+      return;
+    }
+    setLoadingProofs(true);
+    try {
+      const res = await fetch(`${apiBase}/v1/living-history/trait-proofs`, {
+        headers: { Authorization: `Bearer ${authJwt}` },
+      });
+      const json = (await res.json()) as { data?: TraitProofView[] };
+      if (res.ok && Array.isArray(json.data)) {
+        setTraitProofs(json.data);
+      }
+    } catch {
+      // Keep current list on transient failure
+    } finally {
+      setLoadingProofs(false);
+    }
+  }, [apiBase, authJwt]);
+
+  useEffect(() => {
+    if (!isSignedIn || !authJwt) return;
+    void fetchByocGrants();
+    void fetchTraitProofs();
+  }, [isSignedIn, authJwt, fetchByocGrants, fetchTraitProofs]);
+
+  useEffect(() => {
+    if (!traitTopic && vaultData?.timeline.topTopics.length) {
+      setTraitTopic(vaultData.timeline.topTopics[0].topic);
+    }
+  }, [traitTopic, vaultData]);
+
+  async function handleCreateContextGrant(e: React.FormEvent) {
+    e.preventDefault();
+    if (!authJwt || grantAppName.trim().length < 2) {
+      onNotify?.("Enter an AI app name (at least 2 characters)", true);
+      return;
+    }
+    setCreatingGrant(true);
+    try {
+      const allowedTopics = grantTopicsInput
+        .split(",")
+        .map((t) => t.trim().toLowerCase())
+        .filter(Boolean);
+      const res = await fetch(`${apiBase}/v1/living-history/context-grants`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authJwt}`,
+        },
+        body: JSON.stringify({
+          appName: grantAppName.trim(),
+          scope: grantScope,
+          ttlHours: grantTtlHours,
+          maxReads: grantMaxReads,
+          ...(allowedTopics.length > 0 ? { allowedTopics } : {}),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        onNotify?.(json.error || "Could not create context grant", true);
+        return;
+      }
+      setMintedGrant({
+        contextToken: json.contextToken,
+        mcpConfig: json.mcpConfig,
+        readEndpoint: json.readEndpoint,
+      });
+      setGrantAppName("");
+      setGrantTopicsInput("");
+      onNotify?.("Created revocable AI context grant! Copy your token or MCP config once.");
+      void fetchByocGrants();
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : "Could not create context grant", true);
+    } finally {
+      setCreatingGrant(false);
+    }
+  }
+
+  async function handleRevokeGrant(grantId: string, appName: string) {
+    if (!authJwt) return;
+    try {
+      const res = await fetch(`${apiBase}/v1/living-history/context-grants/${encodeURIComponent(grantId)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${authJwt}` },
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        onNotify?.(json.error || "Could not revoke context grant", true);
+        return;
+      }
+      onNotify?.(`Revoked access for ${appName} immediately.`);
+      void fetchByocGrants();
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : "Failed to revoke context grant", true);
+    }
+  }
+
+  async function handlePrepareKillSwitch(grantId: string) {
+    if (!authJwt) return;
+    const pubkey = killSwitchPubkey.trim();
+    if (!pubkey) {
+      onNotify?.("Enter your Base58 Solana wallet address first to prepare an SPL Memo kill switch.", true);
+      return;
+    }
+    try {
+      const res = await fetch(
+        `${apiBase}/v1/living-history/context-grants/${encodeURIComponent(grantId)}/kill-switch`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${authJwt}`,
+          },
+          body: JSON.stringify({ solanaPubkey: pubkey }),
+        }
+      );
+      const json = await res.json();
+      if (!res.ok) {
+        onNotify?.(json.error || "Could not prepare Solana kill switch", true);
+        return;
+      }
+      setPreparedKillSwitch({
+        grantId: json.grantId,
+        appName: json.appName,
+        signingMessage: json.signingMessage,
+        memoTemplate: json.memoTemplate,
+        estimatedSignedBytes: json.estimatedSignedBytes,
+        maxBytes: json.maxBytes,
+      });
+      onNotify?.("Prepared unsigned Solana SPL Memo v2 kill switch!");
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : "Could not prepare kill switch", true);
+    }
+  }
+
+  async function handleGenerateTraitProof(e: React.FormEvent) {
+    e.preventDefault();
+    const cleanTopic = traitTopic.trim().toLowerCase();
+    if (!authJwt || !cleanTopic) {
+      onNotify?.("Choose a topic from your vault to generate a ZK trait proof.", true);
+      return;
+    }
+    setGeneratingProof(true);
+    try {
+      const res = await fetch(`${apiBase}/v1/living-history/trait-proofs`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authJwt}`,
+        },
+        body: JSON.stringify({
+          topic: cleanTopic,
+          ...(traitRegion.trim() ? { regionCohort: traitRegion.trim().toUpperCase() } : {}),
+          ttlDays: traitTtlDays,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        onNotify?.(json.error || "Could not generate ZK trait proof", true);
+        return;
+      }
+      onNotify?.(`Generated ${json.proof?.proofByteLength || 196}-byte BLS12-381 Groth16 trait proof!`);
+      void fetchTraitProofs();
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : "Failed to generate ZK trait proof", true);
+    } finally {
+      setGeneratingProof(false);
+    }
+  }
+
+  async function handleVerifyTraitProofLive(proofId: string) {
+    setVerifyingProofId(proofId);
+    try {
+      const res = await fetch(`${apiBase}/v1/living-history/trait-proofs/${encodeURIComponent(proofId)}/verify`);
+      const json = (await res.json()) as TraitVerifyResult & { error?: string };
+      if (!res.ok) {
+        onNotify?.(json.error || "Verification request failed", true);
+        return;
+      }
+      setVerifyResults((prev) => ({ ...prev, [proofId]: json }));
+      onNotify?.(json.valid ? "Live Groth16 pairing verified valid (0 PII)!" : "Trait proof did not pass verification", !json.valid);
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : "Verification error", true);
+    } finally {
+      setVerifyingProofId(null);
+    }
+  }
+
+  async function handleExportEncryptedVault() {
+    if (!authJwt) return;
+    if (vaultPassphrase.length < 8) {
+      onNotify?.("Enter a passphrase of at least 8 characters before exporting.", true);
+      return;
+    }
+    setExportingVault(true);
+    try {
+      const res = await fetch(`${apiBase}/v1/living-history/sessions?limit=200`, {
+        headers: { Authorization: `Bearer ${authJwt}` },
+      });
+      const json = (await res.json()) as LivingHistoryListResponse & { error?: string };
+      if (!res.ok) {
+        onNotify?.(json.error || "Could not load sessions for export", true);
+        return;
+      }
+      const bundle = await encryptPortalVaultBundle(json.sessions || [], vaultPassphrase);
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `living-history-vault-${new Date().toISOString().slice(0, 10)}.ftdp-vault.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      onNotify?.(`Exported ${bundle.sessionCount} AES-256-GCM encrypted session(s)!`);
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : "Encrypted export failed", true);
+    } finally {
+      setExportingVault(false);
+    }
+  }
+
+  async function handleImportEncryptedVault(file: File | null) {
+    if (!file || !authJwt) return;
+    if (vaultPassphrase.length < 8) {
+      onNotify?.("Enter the vault passphrase (8+ characters) before importing.", true);
+      return;
+    }
+    setImportingVault(true);
+    try {
+      const parsed = JSON.parse(await file.text()) as Record<string, unknown>;
+      const sessions = await decryptPortalVaultBundle(parsed, vaultPassphrase);
+      let imported = 0;
+      for (const s of sessions.slice(0, 50)) {
+        const cleanEntries = Array.isArray(s.entries)
+          ? s.entries
+              .slice(0, 25)
+              .map((entry) => {
+                const candidate = entry.cleanUrl || (entry.host ? `https://${entry.host}${entry.pathClean || ""}` : "");
+                return {
+                  ...(isSafeHttpUrl(candidate) ? { url: candidate } : {}),
+                  titleClean: String(entry.titleClean || entry.host || "Saved page").slice(0, 120),
+                  topic: String(entry.topic || "general-web").toLowerCase(),
+                  dwellSeconds: Math.max(0, Number(entry.dwellSeconds || 0)),
+                  visitedAt: Number(entry.visitedAt || s.startedAt || Math.floor(Date.now() / 1000)),
+                };
+              })
+          : [];
+        const saveRes = await fetch(`${apiBase}/v1/living-history/sessions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${authJwt}`,
+          },
+          body: JSON.stringify({
+            startedAt: Number(s.startedAt || Math.floor(Date.now() / 1000)),
+            endedAt: Number(s.endedAt || s.startedAt || Math.floor(Date.now() / 1000)),
+            topics: Array.isArray(s.topics) && s.topics.length > 0 ? s.topics : ["general-web"],
+            note: s.note ? String(s.note).slice(0, 500) : undefined,
+            entries: cleanEntries,
+            source: "import",
+            lightNodeVerified: Boolean(s.lightNodeVerified),
+          }),
+        });
+        if (saveRes.ok) imported += 1;
+      }
+      onNotify?.(`Decrypted & imported ${imported} session(s) into your encrypted vault!`);
+      void fetchSessions();
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : "Could not decrypt/import vault file", true);
+    } finally {
+      setImportingVault(false);
+    }
+  }
 
   async function handleGenerateSyncKey() {
     if (!authJwt) return;
@@ -420,7 +911,7 @@ export function LivingHistoryPage({
             <div style={{ minWidth: 0 }}>
               <div className="v2-eyebrow dark" style={{ marginBottom: 14 }}>
                 <span className="v2-live-dot" />
-                JOIN THE LIGHT NODE PROGRAM · LIVING HISTORY APP v3.6.0 · INDEPENDENT PRIVACY VERIFIER
+                JOIN THE LIGHT NODE PROGRAM · LIVING HISTORY APP v3.7.0 · INDEPENDENT PRIVACY VERIFIER
               </div>
               <h1
                 style={{
@@ -601,6 +1092,11 @@ export function LivingHistoryPage({
                 title: "Zero Lock-In & 1-Click Solana Escape Hatch",
                 body: "Never stuck with one server. Point your extension at any independent community FTDP server anytime — or click Force-Revoke on Solana to post a tiny signed opt-out note directly on-chain that every participating node automatically honors.",
               },
+              {
+                icon: "🧳",
+                title: 'Portable "Bring Your Own Context" AI Memory Vaults',
+                body: 'Break Big Tech AI lock-in. Keep one encrypted taste & research graph synced with DefraDB + Zanzibar ACP read grants, prove coarse traits with RISC Zero (like "frequent trail runner in the US" with zero history exposed), and use Solana SPL Memo v2 as an instant on-chain kill switch if any AI app violates terms.',
+              },
             ].map((item) => (
               <div
                 key={item.title}
@@ -712,12 +1208,12 @@ export function LivingHistoryPage({
         </div>
       </section>
 
-      {/* ==================== 1C. SEE INSIDE THE EXTENSION (v3.6.0 SCREENSHOTS) ==================== */}
+      {/* ==================== 1C. SEE INSIDE THE EXTENSION (v3.7.0 SCREENSHOTS) ==================== */}
       <section style={{ padding: "48px 0 42px", background: "#061b29", color: "#ffffff" }}>
         <div className="v2-container">
           <div style={{ textAlign: "center", maxWidth: 740, margin: "0 auto 34px" }}>
             <div className="v2-eyebrow dark" style={{ marginBottom: 10 }}>
-              LIVING HISTORY APP v3.6.0 · REAL EXTENSION SCREENSHOTS
+              LIVING HISTORY APP v3.7.0 · REAL EXTENSION SCREENSHOTS
             </div>
             <h2
               style={{
@@ -1446,6 +1942,516 @@ export function LivingHistoryPage({
                     </button>
                   </form>
                 </div>
+              </div>
+
+              {/* Portable AI Context Vault Studio (BYOC) */}
+              <div
+                className="v2-card"
+                style={{
+                  background: "linear-gradient(155deg, #071e2d 0%, #0d3147 100%)",
+                  color: "#ffffff",
+                  border: "1px solid rgba(104, 199, 189, 0.35)",
+                  padding: 24,
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    justifyContent: "space-between",
+                    alignItems: "flex-start",
+                    gap: 14,
+                    marginBottom: 18,
+                  }}
+                >
+                  <div style={{ maxWidth: 680 }}>
+                    <div style={{ fontSize: "0.72rem", fontWeight: 800, color: "#68c7bd", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+                      BYOC · DefraDB + Zanzibar ACP · RISC Zero + BLS12-381 · Solana SPL Memo v2
+                    </div>
+                    <h3 style={{ color: "#ffffff", margin: "4px 0 6px", fontSize: "1.28rem" }}>
+                      🧳 Portable AI Context Vault Studio
+                    </h3>
+                    <p style={{ color: "#b8d5e4", fontSize: "0.86rem", lineHeight: 1.55, margin: 0 }}>
+                      Grant temporary, revocable context access to any AI app or shopping assistant,
+                      prove coarse traits in zero-knowledge without exposing raw browsing history,
+                      or export your entire vault encrypted locally with AES-256-GCM.
+                    </p>
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    {[
+                      { id: "grants" as const, label: "🔑 AI App Access Grants" },
+                      { id: "proofs" as const, label: "🛡️ ZK Trait Proofs" },
+                      { id: "portability" as const, label: "🧳 Encrypted Portability" },
+                    ].map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setByocTab(tab.id)}
+                        style={{
+                          padding: "7px 13px",
+                          borderRadius: 999,
+                          fontSize: "0.78rem",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          border: byocTab === tab.id ? "1px solid #68c7bd" : "1px solid rgba(255,255,255,0.2)",
+                          background: byocTab === tab.id ? "#68c7bd" : "rgba(255,255,255,0.06)",
+                          color: byocTab === tab.id ? "#061b29" : "#dceef7",
+                        }}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {byocTab === "grants" && (
+                  <div style={{ display: "grid", gap: 16 }}>
+                    <form
+                      onSubmit={(e) => void handleCreateContextGrant(e)}
+                      style={{
+                        background: "rgba(3, 15, 24, 0.55)",
+                        border: "1px solid rgba(104, 199, 189, 0.2)",
+                        borderRadius: 14,
+                        padding: 16,
+                        display: "grid",
+                        gap: 10,
+                      }}
+                    >
+                      <div style={{ fontSize: "0.84rem", fontWeight: 700, color: "#fde68a" }}>
+                        Mint a Scoped, Revocable AI Context Token (SHA-256 hashed on server)
+                      </div>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 170px), 1fr))", gap: 10 }}>
+                        <input
+                          className="ftd-input"
+                          placeholder="AI App Name (e.g. Claude Shopping)"
+                          value={grantAppName}
+                          onChange={(e) => setGrantAppName(e.target.value)}
+                        />
+                        <select
+                          className="ftd-input"
+                          value={grantScope}
+                          onChange={(e) => setGrantScope(e.target.value as ContextGrantScope)}
+                        >
+                          <option value="traits_only">Traits Only (0 URLs/Titles)</option>
+                          <option value="topic_summaries">Topic Summaries (0 URLs)</option>
+                          <option value="full_clean_sessions">Full Clean Sessions</option>
+                        </select>
+                        <select
+                          className="ftd-input"
+                          value={grantTtlHours}
+                          onChange={(e) => setGrantTtlHours(Number(e.target.value))}
+                        >
+                          <option value={24}>Expires in 24 hours</option>
+                          <option value={168}>Expires in 7 days</option>
+                          <option value={720}>Expires in 30 days</option>
+                        </select>
+                        <input
+                          className="ftd-input"
+                          placeholder="Topics filter (optional, e.g. running-shoes)"
+                          value={grantTopicsInput}
+                          onChange={(e) => setGrantTopicsInput(e.target.value)}
+                        />
+                        <input
+                          className="ftd-input"
+                          type="number"
+                          min={1}
+                          max={1000}
+                          title="Maximum reads allowed"
+                          value={grantMaxReads}
+                          onChange={(e) => setGrantMaxReads(Math.max(1, Math.min(1000, Number(e.target.value) || 100)))}
+                        />
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+                        <span style={{ fontSize: "0.75rem", color: "#9ec0d4" }}>
+                          Default scope <strong>traits_only</strong> strips every URL, hostname, page title, and raw timestamp.
+                        </span>
+                        <button type="submit" className="v2-btn v2-btn-primary v2-btn-sm" disabled={creatingGrant}>
+                          {creatingGrant ? "Minting..." : "Create Context Grant"}
+                        </button>
+                      </div>
+                    </form>
+
+                    {mintedGrant && (
+                      <div
+                        style={{
+                          padding: 14,
+                          borderRadius: 12,
+                          background: "rgba(5, 150, 105, 0.16)",
+                          border: "1px solid rgba(52, 211, 153, 0.45)",
+                          display: "grid",
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ fontSize: "0.82rem", color: "#d1fae5", fontWeight: 700 }}>
+                          Copy this token once — only its SHA-256 hash is stored on the node:
+                        </div>
+                        <code style={{ color: "#ffffff", background: "rgba(0,0,0,0.4)", padding: "6px 10px", borderRadius: 8, wordBreak: "break-all", fontSize: "0.8rem" }}>
+                          {mintedGrant.contextToken}
+                        </code>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                          <button
+                            type="button"
+                            className="v2-btn v2-btn-primary v2-btn-sm"
+                            onClick={() => void handleCopyText("Context Grant Token", mintedGrant.contextToken)}
+                          >
+                            Copy Token
+                          </button>
+                          <button
+                            type="button"
+                            className="v2-btn v2-btn-glass v2-btn-sm"
+                            onClick={() => void handleCopyText("MCP Config JSON", mintedGrant.mcpConfig)}
+                          >
+                            Copy MCP Config JSON
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 10, alignItems: "center" }}>
+                      <input
+                        className="ftd-input"
+                        placeholder="Optional Base58 Solana wallet pubkey for SPL Memo v2 kill switch"
+                        value={killSwitchPubkey}
+                        onChange={(e) => setKillSwitchPubkey(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="v2-btn v2-btn-glass v2-btn-sm"
+                        onClick={() => void fetchByocGrants()}
+                        disabled={loadingGrants}
+                      >
+                        {loadingGrants ? "Refreshing..." : "Refresh Grants"}
+                      </button>
+                    </div>
+
+                    {preparedKillSwitch && (
+                      <div
+                        style={{
+                          padding: 14,
+                          borderRadius: 12,
+                          background: "rgba(245, 158, 11, 0.14)",
+                          border: "1px solid rgba(246, 185, 76, 0.45)",
+                          display: "grid",
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                          <div style={{ fontSize: "0.82rem", color: "#fde68a", fontWeight: 700 }}>
+                            ⚡ Unsigned Solana SPL Memo v2 Kill Switch ({preparedKillSwitch.appName} · {preparedKillSwitch.estimatedSignedBytes}/{preparedKillSwitch.maxBytes}B)
+                          </div>
+                          <div style={{ display: "flex", gap: 6 }}>
+                            <button
+                              type="button"
+                              className="v2-btn v2-btn-primary v2-btn-sm"
+                              onClick={() => void handleCopyText("Signing Message", preparedKillSwitch.signingMessage)}
+                            >
+                              Copy Signing Message
+                            </button>
+                            <button
+                              type="button"
+                              className="v2-btn v2-btn-glass v2-btn-sm"
+                              onClick={() => void handleCopyText("SPL Memo JSON", JSON.stringify(preparedKillSwitch.memoTemplate, null, 2))}
+                            >
+                              Copy Memo JSON
+                            </button>
+                          </div>
+                        </div>
+                        <pre style={{ margin: 0, padding: 10, borderRadius: 8, background: "rgba(0,0,0,0.45)", color: "#fef3c7", fontSize: "0.74rem", overflowX: "auto" }}>
+                          {JSON.stringify(preparedKillSwitch.memoTemplate, null, 2)}
+                        </pre>
+                      </div>
+                    )}
+
+                    <div style={{ display: "grid", gap: 10 }}>
+                      {contextGrants.length === 0 ? (
+                        <div style={{ fontSize: "0.84rem", color: "#9ec0d4", padding: "14px 16px", borderRadius: 10, border: "1px dashed rgba(158,192,212,0.3)" }}>
+                          No AI app grants yet. Create one above to connect Claude, Cursor, ChatGPT, or a shopping assistant under your strict terms.
+                        </div>
+                      ) : (
+                        contextGrants.map((g) => (
+                          <div
+                            key={g.id}
+                            style={{
+                              background: "rgba(2, 16, 25, 0.62)",
+                              border: "1px solid rgba(104, 199, 189, 0.24)",
+                              borderRadius: 12,
+                              padding: "12px 14px",
+                              display: "flex",
+                              flexWrap: "wrap",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              gap: 12,
+                            }}
+                          >
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginBottom: 4 }}>
+                                <strong style={{ color: "#ffffff", fontSize: "0.92rem" }}>{g.appName}</strong>
+                                <span style={{ fontSize: "0.7rem", fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: "rgba(104,199,189,0.16)", color: "#9ae8df" }}>
+                                  {g.scope}
+                                </span>
+                                <span
+                                  style={{
+                                    fontSize: "0.7rem",
+                                    fontWeight: 700,
+                                    padding: "2px 8px",
+                                    borderRadius: 999,
+                                    background: g.status === "active" ? "rgba(16,185,129,0.2)" : "rgba(239,68,68,0.2)",
+                                    color: g.status === "active" ? "#6ee7b7" : "#fca5a5",
+                                  }}
+                                >
+                                  {g.status}
+                                </span>
+                                <span style={{ fontSize: "0.7rem", color: "#9ec0d4" }}>
+                                  ACP: {g.defraAcpStatus}
+                                </span>
+                              </div>
+                              <div style={{ fontSize: "0.76rem", color: "#b6d4e4" }}>
+                                Prefix <code>{g.tokenPrefix}...</code> · Reads {g.readCount}/{g.maxReads} · Expires {formatDate(g.expiresAt)}
+                                {g.allowedTopics.includes("*") ? "" : ` · Topics: ${g.allowedTopics.join(", ")}`}
+                              </div>
+                            </div>
+                            {g.status === "active" && (
+                              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                                <button
+                                  type="button"
+                                  className="v2-btn v2-btn-glass v2-btn-sm"
+                                  onClick={() => void handlePrepareKillSwitch(g.id)}
+                                >
+                                  ⚡ Prepare Solana Kill Switch
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleRevokeGrant(g.id, g.appName)}
+                                  style={{
+                                    padding: "6px 12px",
+                                    borderRadius: 999,
+                                    border: "1px solid rgba(248,113,113,0.45)",
+                                    background: "rgba(239,68,68,0.16)",
+                                    color: "#fecaca",
+                                    fontSize: "0.76rem",
+                                    fontWeight: 700,
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  Instant Revoke
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {byocTab === "proofs" && (
+                  <div style={{ display: "grid", gap: 16 }}>
+                    <form
+                      onSubmit={(e) => void handleGenerateTraitProof(e)}
+                      style={{
+                        background: "rgba(3, 15, 24, 0.55)",
+                        border: "1px solid rgba(104, 199, 189, 0.2)",
+                        borderRadius: 14,
+                        padding: 16,
+                        display: "grid",
+                        gap: 10,
+                      }}
+                    >
+                      <div style={{ fontSize: "0.84rem", fontWeight: 700, color: "#fde68a" }}>
+                        Prove a Coarse Interest Trait (196-byte BLS12-381 Groth16 + RISC Zero ReceiptClaim)
+                      </div>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 170px), 1fr))", gap: 10 }}>
+                        {vaultData && vaultData.timeline.topTopics.length > 0 ? (
+                          <select
+                            className="ftd-input"
+                            value={traitTopic}
+                            onChange={(e) => setTraitTopic(e.target.value)}
+                          >
+                            {vaultData.timeline.topTopics.map((t) => (
+                              <option key={t.topic} value={t.topic}>
+                                {t.topic} ({t.count} session{t.count === 1 ? "" : "s"})
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            className="ftd-input"
+                            placeholder="Topic slug (e.g. trail-running)"
+                            value={traitTopic}
+                            onChange={(e) => setTraitTopic(e.target.value)}
+                          />
+                        )}
+                        <input
+                          className="ftd-input"
+                          maxLength={2}
+                          placeholder="Optional 2-letter region (e.g. US)"
+                          value={traitRegion}
+                          onChange={(e) => setTraitRegion(e.target.value.toUpperCase())}
+                        />
+                        <select
+                          className="ftd-input"
+                          value={traitTtlDays}
+                          onChange={(e) => setTraitTtlDays(Number(e.target.value))}
+                        >
+                          <option value={1}>Valid for 1 day</option>
+                          <option value={7}>Valid for 7 days</option>
+                          <option value={30}>Valid for 30 days</option>
+                        </select>
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+                        <span style={{ fontSize: "0.75rem", color: "#9ec0d4" }}>
+                          Anyone with the verify URL can mathematically check the pairing proof — zero URLs, hosts, or history revealed.
+                        </span>
+                        <button type="submit" className="v2-btn v2-btn-primary v2-btn-sm" disabled={generatingProof}>
+                          {generatingProof ? "Proving..." : "Generate ZK Trait Proof"}
+                        </button>
+                      </div>
+                    </form>
+
+                    <div style={{ display: "grid", gap: 10 }}>
+                      {loadingProofs && traitProofs.length === 0 ? (
+                        <div style={{ fontSize: "0.84rem", color: "#9ec0d4" }}>Loading trait proofs...</div>
+                      ) : traitProofs.length === 0 ? (
+                        <div style={{ fontSize: "0.84rem", color: "#9ec0d4", padding: "14px 16px", borderRadius: 10, border: "1px dashed rgba(158,192,212,0.3)" }}>
+                          No ZK trait proofs yet. Pick a topic above to prove a coarse interest (like &ldquo;Engaged reader of Trail Running in US&rdquo;) with 0 bytes of personal history.
+                        </div>
+                      ) : (
+                        traitProofs.map((p) => {
+                          const verifyUrl = `${apiBase}/v1/living-history/trait-proofs/${encodeURIComponent(p.proofId)}/verify`;
+                          const vr = verifyResults[p.proofId];
+                          return (
+                            <div
+                              key={p.proofId}
+                              style={{
+                                background: "rgba(2, 16, 25, 0.62)",
+                                border: "1px solid rgba(52, 211, 153, 0.28)",
+                                borderRadius: 12,
+                                padding: "12px 14px",
+                                display: "grid",
+                                gap: 8,
+                              }}
+                            >
+                              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+                                <div>
+                                  <div style={{ fontWeight: 700, color: "#86efac", fontSize: "0.92rem" }}>
+                                    {p.statement.claimText}
+                                  </div>
+                                  <div style={{ fontSize: "0.75rem", color: "#b6d4e4", marginTop: 2 }}>
+                                    {p.proofByteLength} B Groth16 · 0 PII · Source: {p.attestationSource} · Expires {formatDate(p.statement.expiresAt)}
+                                  </div>
+                                </div>
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                                  <button
+                                    type="button"
+                                    className="v2-btn v2-btn-glass v2-btn-sm"
+                                    onClick={() => void handleCopyText("Trait Proof Verify URL", verifyUrl)}
+                                  >
+                                    Copy Verify URL
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="v2-btn v2-btn-primary v2-btn-sm"
+                                    onClick={() => void handleVerifyTraitProofLive(p.proofId)}
+                                    disabled={verifyingProofId === p.proofId}
+                                  >
+                                    {verifyingProofId === p.proofId ? "Checking..." : "Verify Live Pairing"}
+                                  </button>
+                                </div>
+                              </div>
+                              {vr && (
+                                <div
+                                  style={{
+                                    fontSize: "0.76rem",
+                                    padding: "6px 10px",
+                                    borderRadius: 8,
+                                    background: vr.valid ? "rgba(16,185,129,0.16)" : "rgba(239,68,68,0.18)",
+                                    color: vr.valid ? "#6ee7b7" : "#fca5a5",
+                                  }}
+                                >
+                                  {vr.valid ? "✓ Valid Pairing Proof" : "⚠ Verification Failed"} · groth16Verified={String(vr.groth16Verified)} · claimMatched={String(vr.claimMatched)} · piiFields={vr.piiFields} · expired={String(vr.expired)} · revoked={String(vr.revoked)}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {byocTab === "portability" && (
+                  <div
+                    style={{
+                      background: "rgba(3, 15, 24, 0.55)",
+                      border: "1px solid rgba(104, 199, 189, 0.2)",
+                      borderRadius: 14,
+                      padding: 18,
+                      display: "grid",
+                      gap: 12,
+                    }}
+                  >
+                    <div style={{ fontSize: "0.86rem", fontWeight: 700, color: "#fde68a" }}>
+                      Client-Side PBKDF2-SHA256 (210,000 iters) + AES-256-GCM Encrypted Bundle (.ftdp-vault.json)
+                    </div>
+                    <p style={{ fontSize: "0.82rem", color: "#b8d5e4", lineHeight: 1.55, margin: 0 }}>
+                      Your passphrase never leaves this browser tab. Export compatible encrypted
+                      bundles to move your Living History seamlessly between browsers, devices, or
+                      your Living History Chrome/Brave/Firefox extension.
+                    </p>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+                      <input
+                        className="ftd-input"
+                        type="password"
+                        placeholder="Vault passphrase (min 8 chars)"
+                        value={vaultPassphrase}
+                        onChange={(e) => setVaultPassphrase(e.target.value)}
+                        style={{ minWidth: 240, flex: 1 }}
+                      />
+                      <button
+                        type="button"
+                        className="v2-btn v2-btn-primary v2-btn-sm"
+                        onClick={() => void handleExportEncryptedVault()}
+                        disabled={exportingVault}
+                      >
+                        {exportingVault ? "Encrypting..." : "Export Encrypted .ftdp-vault.json"}
+                      </button>
+                      <label
+                        className="v2-btn v2-btn-glass v2-btn-sm"
+                        style={{ cursor: importingVault ? "wait" : "pointer" }}
+                      >
+                        {importingVault ? "Importing..." : "Import .ftdp-vault.json"}
+                        <input
+                          type="file"
+                          accept=".json,application/json"
+                          hidden
+                          disabled={importingVault}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0] || null;
+                            e.target.value = "";
+                            void handleImportEncryptedVault(f);
+                          }}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className="v2-btn v2-btn-glass v2-btn-sm"
+                        onClick={() => {
+                          const topics = vaultData?.timeline.topTopics || [];
+                          const md = [
+                            "# My Portable Living History Context (BYOC · 0 Bytes PII)",
+                            "- **Scope:** `traits_only`",
+                            ...(topics.length > 0
+                              ? topics.slice(0, 15).map((t) => `- **${t.topic}**: ${t.count} session(s)`)
+                              : ["- No topics recorded yet."]),
+                          ].join("\n");
+                          void handleCopyText("Zero-URL Taste Graph", md);
+                        }}
+                      >
+                        Copy Zero-URL Taste Graph
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}

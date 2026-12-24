@@ -70,7 +70,17 @@ export function meterUnionContributions(
 
     for (const rec of recs) {
       if (isConsentRevoked(store, { unionId: union.id, uidHash: rec.meta.uidHash })) continue;
-      if (scanForRawPii(rec.anon, `meter.${union.id}.anon`)) continue;
+      const anonForPiiScan: Record<string, unknown> = { ...rec.anon };
+      if (typeof anonForPiiScan.contributorWallet === "string" && ethers.isAddress(anonForPiiScan.contributorWallet)) {
+        delete anonForPiiScan.contributorWallet;
+      }
+      if (
+        typeof anonForPiiScan.contributorSolanaWallet === "string" &&
+        isValidSolanaPubkey(anonForPiiScan.contributorSolanaWallet)
+      ) {
+        delete anonForPiiScan.contributorSolanaWallet;
+      }
+      if (scanForRawPii(anonForPiiScan, `meter.${union.id}.anon`)) continue;
       const activeFlags = BigInt(flagsByUid[rec.meta.uidHash.toLowerCase()] || rec.flags);
       if ((activeFlags & requiredFlags) !== requiredFlags) continue;
 

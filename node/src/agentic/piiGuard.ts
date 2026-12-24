@@ -22,7 +22,7 @@ const CARD_CANDIDATE_RE = /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g;
 const IBAN_CANDIDATE_RE = /\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g;
 const PHONE_RE = /(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]\d{3}[\s.-]\d{4}\b/;
 const INTL_PHONE_RE = /(?<!\d)\+[1-9]\d{0,2}[\s.-]?\d{2,4}[\s.-]?\d{3,4}[\s.-]?\d{3,4}(?!\d)/;
-const PLAIN_US_PHONE_RE = /(?<!\d)[2-9]\d{2}[2-9]\d{6}(?!\d)/;
+const PLAIN_US_PHONE_RE = /(?<![A-Za-z0-9])[2-9]\d{2}[2-9]\d{6}(?![A-Za-z0-9])/;
 const JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/;
 const SECRET_TOKEN_RE =
   /\b(?:sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|privy_app_secret_[A-Za-z0-9]{16,}|v1-client:[0-9a-f]{24}:)/i;

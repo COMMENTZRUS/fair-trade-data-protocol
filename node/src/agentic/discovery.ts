@@ -11,6 +11,7 @@ export const MCP_TOOL_NAMES = [
   "ftdp_get_kya_reputation",
   "ftdp_list_rfds",
   "ftdp_verify_consent_receipt",
+  "ftdp_read_user_context",
 ] as const;
 
 export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {

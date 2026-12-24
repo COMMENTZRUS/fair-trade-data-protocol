@@ -94,7 +94,7 @@ const BROWSER_TARGETS: BrowserTarget[] = [
     id: "chrome",
     name: "Google Chrome",
     shortName: "Chrome",
-    sub: "Chrome Web Store · v3.6.0",
+    sub: "Chrome Web Store · v3.7.0",
     href: CHROME_STORE_URL,
     external: true,
     accentColor: "#2563eb",
@@ -105,7 +105,7 @@ const BROWSER_TARGETS: BrowserTarget[] = [
     id: "firefox",
     name: "Mozilla Firefox",
     shortName: "Firefox",
-    sub: "Firefox Add-ons Store · v3.6.0",
+    sub: "Firefox Add-ons Store · v3.7.0",
     href: FIREFOX_STORE_URL,
     external: true,
     accentColor: "#ea580c",
@@ -116,7 +116,7 @@ const BROWSER_TARGETS: BrowserTarget[] = [
     id: "brave",
     name: "Brave Browser",
     shortName: "Brave",
-    sub: "Chrome Web Store (Brave) · v3.6.0",
+    sub: "Chrome Web Store (Brave) · v3.7.0",
     href: CHROME_STORE_URL,
     external: true,
     accentColor: "#dc2626",
@@ -315,7 +315,7 @@ export function BrowserDownloadButtons({
           <strong>Chrome / Brave:</strong> Download the{" "}
           <a
             href="/downloads/living-history-app-chrome-brave.zip"
-            download="living-history-app-v3.6.0-chrome-brave.zip"
+            download="living-history-app-v3.7.0-chrome-brave.zip"
             style={{ color: "#9ae8df", textDecoration: "underline" }}
           >
             Chrome/Brave ZIP
@@ -326,7 +326,7 @@ export function BrowserDownloadButtons({
           <strong>Firefox:</strong> Download the{" "}
           <a
             href="/downloads/living-history-app-firefox.zip"
-            download="living-history-app-v3.6.0-firefox.zip"
+            download="living-history-app-v3.7.0-firefox.zip"
             style={{ color: "#9ae8df", textDecoration: "underline" }}
           >
             Firefox ZIP

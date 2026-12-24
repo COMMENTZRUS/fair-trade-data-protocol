@@ -541,7 +541,7 @@ export async function ingestForceRevoke(params: {
   }
 
   const ag = ensureAgenticState(store);
-  if (u !== "*" && !ag.unionCatalog[u] && !store.state.unions[u]) {
+  if (u !== "*" && u !== "living-history-vault" && !ag.unionCatalog[u] && !store.state.unions[u]) {
     return { ok: false, status: 404, code: "union_not_found", error: `Unknown Data Union "${u}"` };
   }
 

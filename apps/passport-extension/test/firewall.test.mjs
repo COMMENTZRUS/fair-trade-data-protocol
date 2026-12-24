@@ -62,7 +62,7 @@ const extRoot = path.resolve(__dirname, "..");
 test("Manifest V3 declares minimal permissions, native sidebar, and Chrome/Firefox compatibility", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, "3.6.0");
+  assert.equal(manifest.version, "3.7.0");
   assert.equal(manifest.name, "Living History App");
   assert.ok(!manifest.permissions.includes("cookies"), "Extension must NEVER request cookies permission");
   assert.ok(!manifest.permissions.includes("history"), "Extension must NEVER request browsing history permission");
@@ -972,7 +972,7 @@ test("OpenRouter OAuth PKCE flow, defense-in-depth context injection & direct ch
   assert.ok(!/\.innerHTML\b/.test(popupSrc), "popup.js must maintain zero innerHTML");
 });
 
-test("Edge LDP (v3.6.0): k-RR randomized response, clamping, 6h rotating node ID, and zero innerHTML", async () => {
+test("Edge LDP (v3.7.0): k-RR randomized response, clamping, 6h rotating node ID, and zero innerHTML", async () => {
   const {
     applyEdgeRandomizedResponse,
     clampEdgeBatchItems,
@@ -982,7 +982,7 @@ test("Edge LDP (v3.6.0): k-RR randomized response, clamping, 6h rotating node ID
   } = await import("../src/edgePrivacy.js");
   const { CANONICAL_EDGE_TOPICS, EXTENSION_VERSION } = await import("../src/firewall.js");
 
-  assert.equal(EXTENSION_VERSION, "3.6.0");
+  assert.equal(EXTENSION_VERSION, "3.7.0");
   assert.ok(CANONICAL_EDGE_TOPICS.length >= 10, "Canonical edge topic universe must be non-trivial");
 
   // 1. Rotating 6-hour ephemeral node ID
@@ -1036,4 +1036,102 @@ test("Edge LDP (v3.6.0): k-RR randomized response, clamping, 6h rotating node ID
   assert.match(bg, /edge-ldp-krr/);
   const edgeSrc = fs.readFileSync(path.join(extRoot, "src", "edgePrivacy.js"), "utf8");
   assert.ok(!/\.innerHTML\b/.test(edgeSrc), "edgePrivacy.js must maintain zero innerHTML");
+});
+
+test("BYOC AI Memory Vault (v3.7.0): traits_only strips URLs, WebCrypto PBKDF2/AES-GCM round-trip, MCP config, zero innerHTML", async () => {
+  const {
+    VAULT_BUNDLE_FORMAT,
+    buildContextMcpConfig,
+    buildLocalTraitCandidate,
+    buildPortableContextSummary,
+    decryptPortableVaultBundle,
+    encryptPortableVaultBundle,
+  } = await import("../src/contextVault.js");
+
+  const nowMs = Date.now();
+  const nowSec = Math.floor(nowMs / 1000);
+  const sampleSessions = [
+    {
+      sessionId: "s1",
+      startedAt: nowSec - 1200,
+      endedAt: nowSec - 600,
+      title: "Trail running shoe reviews",
+      topics: ["trail-running"],
+      totalDwellSeconds: 600,
+      entries: [
+        {
+          cleanUrl: "https://example.org/best-trail-shoes",
+          host: "example.org",
+          titleClean: "Best Trail Shoes 2026",
+          intentChannel: "ecommerce",
+        },
+      ],
+    },
+    {
+      sessionId: "s2",
+      startedAt: nowSec - 2400,
+      endedAt: nowSec - 1800,
+      title: "Ultramarathon gear guide",
+      topics: ["trail-running"],
+      totalDwellSeconds: 1400,
+      entries: [
+        {
+          cleanUrl: "https://ultra.example/gear",
+          host: "ultra.example",
+          titleClean: "Ultramarathon Gear",
+          intentChannel: "web",
+        },
+      ],
+    },
+  ];
+
+  // 1. traits_only strips every URL, hostname, and page title
+  const summary = buildPortableContextSummary(sampleSessions, { scope: "traits_only", nowMs });
+  assert.equal(summary.piiFields, 0);
+  assert.equal(summary.topTopics[0].topic, "trail-running");
+  assert.equal(summary.topTopics[0].sessionCountBucket, "1-2");
+  assert.equal(summary.topTopics[0].dwellTier, "deep-researcher");
+  assert.ok(!summary.markdown.includes("example.org"));
+  assert.ok(!summary.markdown.includes("ultra.example"));
+  assert.ok(!summary.markdown.includes("Best Trail Shoes"));
+
+  // 2. buildLocalTraitCandidate validates slug/region & emits coarse buckets
+  const cand = buildLocalTraitCandidate(sampleSessions, { topic: "trail-running", regionCohort: "us" });
+  assert.equal(cand.ok, true);
+  assert.deepEqual(cand.localSummary, {
+    topic: "trail-running",
+    sessionBucket: "1-2",
+    dwellTier: "deep-researcher",
+    regionCohort: "US",
+  });
+  assert.equal(buildLocalTraitCandidate(sampleSessions, { topic: "trail-running", regionCohort: "USA" }).ok, false);
+  assert.equal(buildLocalTraitCandidate(sampleSessions, { topic: "missing-topic" }).ok, false);
+
+  // 3. WebCrypto PBKDF2-SHA256 + AES-256-GCM round-trip & wrong-passphrase failure
+  const bundle = await encryptPortableVaultBundle(sampleSessions, "super-secret-passphrase");
+  assert.equal(bundle.format, VAULT_BUNDLE_FORMAT);
+  assert.equal(bundle.cipher, "AES-256-GCM");
+  assert.equal(bundle.iterations, 210_000);
+  assert.equal(bundle.sessionCount, 2);
+  assert.ok(!JSON.stringify(bundle).includes("example.org"), "Encrypted vault bundle must not leak plaintext URLs");
+
+  const restored = await decryptPortableVaultBundle(bundle, "super-secret-passphrase");
+  assert.equal(restored.length, 2);
+  assert.equal(restored[0].sessionId, "s1");
+  await assert.rejects(
+    () => decryptPortableVaultBundle(bundle, "wrong-passphrase-123"),
+    /operation|decrypt|Error/i
+  );
+
+  // 4. MCP config helper produces valid JSON targeting ftdp_read_user_context
+  const mcp = JSON.parse(buildContextMcpConfig("ftdp_ctx_abc", "https://node.example/"));
+  assert.equal(mcp.mcpServers["ftdp-living-history-context"].tool, "ftdp_read_user_context");
+  assert.equal(mcp.mcpServers["ftdp-living-history-context"].headers["x-ftdp-context-token"], "ftdp_ctx_abc");
+  assert.equal(mcp.mcpServers["ftdp-living-history-context"].url, "https://node.example/mcp");
+
+  // 5. Static security: zero innerHTML in contextVault.js, popup.js & background.js
+  for (const rel of ["src/contextVault.js", "popup.js", "src/background.js"]) {
+    const src = fs.readFileSync(path.join(extRoot, rel), "utf8");
+    assert.ok(!/\.innerHTML\b/.test(src), `${rel} must maintain zero innerHTML`);
+  }
 });

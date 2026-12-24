@@ -86,6 +86,21 @@ const resetCustomNodeBtn = document.getElementById("resetCustomNodeBtn");
 const forceRevokePubkeyInput = document.getElementById("forceRevokePubkeyInput");
 const forceRevokeBtn = document.getElementById("forceRevokeBtn");
 const forceRevokeOutputEl = document.getElementById("forceRevokeOutput");
+const copyTasteGraphBtn = document.getElementById("copyTasteGraphBtn");
+const traitTopicSelect = document.getElementById("traitTopicSelect");
+const traitRegionInput = document.getElementById("traitRegionInput");
+const generateTraitProofBtn = document.getElementById("generateTraitProofBtn");
+const traitProofListEl = document.getElementById("traitProofList");
+const vaultPassphraseInput = document.getElementById("vaultPassphraseInput");
+const exportEncryptedVaultBtn = document.getElementById("exportEncryptedVaultBtn");
+const importEncryptedVaultInput = document.getElementById("importEncryptedVaultInput");
+const byocGrantsSection = document.getElementById("byocGrantsSection");
+const refreshGrantsBtn = document.getElementById("refreshGrantsBtn");
+const grantAppNameInput = document.getElementById("grantAppNameInput");
+const grantScopeSelect = document.getElementById("grantScopeSelect");
+const createGrantBtn = document.getElementById("createGrantBtn");
+const mintedGrantTokenBox = document.getElementById("mintedGrantTokenBox");
+const contextGrantsListEl = document.getElementById("contextGrantsList");
 
 // Local UI State
 let appState = {
@@ -113,6 +128,8 @@ let appState = {
   localSessions: [],
   auditLog: [],
   localCounts: { blocked: 0, attested: 0, sent: 0 },
+  localTraitProofs: [],
+  contextGrants: [],
   cachedNetworkHealth: null,
 };
 let activePreset = "all";
@@ -744,6 +761,7 @@ function renderSettings() {
   if (document.activeElement !== syncKeyInput) {
     syncKeyInput.value = appState.settings.livingHistorySyncKey || "";
   }
+  renderByocVaultControls();
 
   // Render Data Unions Checkbox List
   const unions = Array.isArray(appState.availableUnions) && appState.availableUnions.length > 0
@@ -1224,6 +1242,7 @@ async function loadAll() {
     renderSessions();
     renderChat();
     renderSettings();
+    void loadContextGrants();
   }
   const netRes = await api.runtime.sendMessage({ type: "REFRESH_NETWORK" });
   if (netRes?.ok) {
@@ -1234,6 +1253,253 @@ async function loadAll() {
     renderSettings();
   }
 }
+
+function renderByocVaultControls() {
+  if (traitTopicSelect) {
+    const counts = new Map();
+    for (const s of appState.localSessions || []) {
+      for (const t of s.topics || []) {
+        const slug = String(t || "").trim().toLowerCase();
+        if (!slug || slug === "general-web") continue;
+        counts.set(slug, (counts.get(slug) || 0) + 1);
+      }
+    }
+    const sortedTopics = Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([slug]) => slug);
+    const prev = traitTopicSelect.value;
+    traitTopicSelect.replaceChildren();
+    if (sortedTopics.length === 0) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "Browse a topic first...";
+      traitTopicSelect.appendChild(opt);
+    } else {
+      for (const slug of sortedTopics) {
+        const opt = document.createElement("option");
+        opt.value = slug;
+        opt.textContent = `${slug} (${counts.get(slug)})`;
+        traitTopicSelect.appendChild(opt);
+      }
+      if (prev && sortedTopics.includes(prev)) traitTopicSelect.value = prev;
+    }
+  }
+
+  if (traitProofListEl) {
+    traitProofListEl.replaceChildren();
+    for (const p of (appState.localTraitProofs || []).slice(0, 4)) {
+      const row = document.createElement("div");
+      row.style.cssText =
+        "background: rgba(5,150,105,0.12); border: 1px solid rgba(52,211,153,0.35); border-radius: 7px; padding: 6px 8px; display: flex; flex-direction: column; gap: 3px";
+      const txt = document.createElement("div");
+      txt.style.color = "#86efac";
+      txt.textContent = `${p.localGroth16Verified ? "✓ Groth16" : "⚠ Unverified"} · ${p.claimText}`;
+      const btnRow = document.createElement("div");
+      btnRow.style.cssText = "display: flex; gap: 6px; align-items: center";
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "btn-link";
+      copyBtn.textContent = "Copy Verify URL";
+      copyBtn.addEventListener("click", () => {
+        void navigator.clipboard?.writeText(p.verifyUrl || "").then(() => showToast("Copied ZK trait verify URL"));
+      });
+      const sizeSpan = document.createElement("span");
+      sizeSpan.style.cssText = "color: #94a3b8; font-size: 10px";
+      sizeSpan.textContent = `${p.proofByteLength || 196} B · 0 PII`;
+      btnRow.appendChild(copyBtn);
+      btnRow.appendChild(sizeSpan);
+      row.appendChild(txt);
+      row.appendChild(btnRow);
+      traitProofListEl.appendChild(row);
+    }
+  }
+
+  const hasSync = Boolean((appState.settings.livingHistorySyncKey || "").trim());
+  if (byocGrantsSection) byocGrantsSection.hidden = !hasSync;
+  if (contextGrantsListEl && hasSync) {
+    contextGrantsListEl.replaceChildren();
+    for (const g of (appState.contextGrants || []).slice(0, 6)) {
+      const card = document.createElement("div");
+      card.style.cssText =
+        "background: rgba(2,16,25,0.55); border: 1px solid rgba(148,163,184,0.22); border-radius: 7px; padding: 6px 8px; font-size: 10.5px; color: #cde6f2; display: flex; flex-direction: column; gap: 4px";
+      const head = document.createElement("div");
+      head.style.cssText = "display: flex; justify-content: space-between; gap: 6px";
+      const title = document.createElement("strong");
+      title.textContent = `${g.appName} (${g.scope})`;
+      const st = document.createElement("span");
+      st.style.color = g.status === "active" ? "#86efac" : "#fca5a5";
+      st.textContent = g.status;
+      head.appendChild(title);
+      head.appendChild(st);
+      card.appendChild(head);
+      if (g.status === "active") {
+        const actions = document.createElement("div");
+        actions.style.cssText = "display: flex; gap: 6px";
+        const revBtn = document.createElement("button");
+        revBtn.type = "button";
+        revBtn.className = "btn-danger-soft";
+        revBtn.style.marginLeft = "0";
+        revBtn.textContent = "Revoke";
+        revBtn.addEventListener("click", async () => {
+          const r = await api.runtime.sendMessage({ type: "REVOKE_CONTEXT_GRANT", grantId: g.id });
+          if (r?.ok) {
+            showToast(`Revoked ${g.appName}`);
+            void loadContextGrants();
+          } else {
+            showToast(r?.error || "Revoke failed", true);
+          }
+        });
+        const ksBtn = document.createElement("button");
+        ksBtn.type = "button";
+        ksBtn.className = "btn-soft";
+        ksBtn.textContent = "⚡ Solana Kill Switch";
+        ksBtn.addEventListener("click", async () => {
+          const pubkey = (forceRevokePubkeyInput?.value || "").trim();
+          if (!pubkey) {
+            showToast("Enter your Solana address in Advanced · Escape Hatch first", true);
+            return;
+          }
+          const r = await api.runtime.sendMessage({
+            type: "PREPARE_GRANT_KILL_SWITCH",
+            grantId: g.id,
+            solanaPubkey: pubkey,
+          });
+          if (r?.ok && r.data?.memoTemplate) {
+            const payloadStr = JSON.stringify(r.data.memoTemplate, null, 2);
+            void navigator.clipboard?.writeText(payloadStr);
+            if (forceRevokeOutputEl) {
+              forceRevokeOutputEl.style.display = "block";
+              forceRevokeOutputEl.textContent = payloadStr;
+            }
+            showToast("Copied unsigned Solana SPL Memo kill switch");
+          } else {
+            showToast(r?.error || "Kill switch prep failed", true);
+          }
+        });
+        actions.appendChild(revBtn);
+        actions.appendChild(ksBtn);
+        card.appendChild(actions);
+      }
+      contextGrantsListEl.appendChild(card);
+    }
+  }
+}
+
+async function loadContextGrants() {
+  if (!(appState.settings.livingHistorySyncKey || "").trim()) return;
+  const res = await api.runtime.sendMessage({ type: "LIST_CONTEXT_GRANTS" });
+  if (res?.ok && Array.isArray(res.data?.data)) {
+    appState.contextGrants = res.data.data;
+    renderByocVaultControls();
+  }
+}
+
+copyTasteGraphBtn?.addEventListener("click", async () => {
+  const res = await api.runtime.sendMessage({ type: "COPY_PORTABLE_CONTEXT", scope: "traits_only" });
+  if (res?.ok && res.summary?.markdown) {
+    await navigator.clipboard?.writeText(res.summary.markdown);
+    showToast("Copied zero-URL taste graph! Paste into any AI app.");
+  } else {
+    showToast("Could not build taste graph", true);
+  }
+});
+
+generateTraitProofBtn?.addEventListener("click", async () => {
+  const topic = traitTopicSelect?.value || "";
+  if (!topic) {
+    showToast("Browse a site first so there is a topic to prove", true);
+    return;
+  }
+  generateTraitProofBtn.disabled = true;
+  try {
+    const res = await api.runtime.sendMessage({
+      type: "PROVE_LOCAL_TRAIT",
+      topic,
+      regionCohort: (traitRegionInput?.value || "").trim().toUpperCase() || undefined,
+    });
+    if (res?.ok) {
+      appState.localTraitProofs = res.localTraitProofs || [];
+      renderByocVaultControls();
+      showToast(res.proof?.localGroth16Verified ? "ZK trait proof verified locally!" : "ZK trait proof generated");
+    } else {
+      showToast(res?.error || "Trait proof failed", true);
+    }
+  } finally {
+    generateTraitProofBtn.disabled = false;
+  }
+});
+
+exportEncryptedVaultBtn?.addEventListener("click", async () => {
+  const passphrase = vaultPassphraseInput?.value || "";
+  if (passphrase.length < 8) {
+    showToast("Enter a passphrase of at least 8 characters", true);
+    return;
+  }
+  const res = await api.runtime.sendMessage({ type: "EXPORT_ENCRYPTED_VAULT", passphrase });
+  if (res?.ok && res.bundle) {
+    const blob = new Blob([JSON.stringify(res.bundle, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `living-history-vault-${new Date().toISOString().slice(0, 10)}.ftdp-vault.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`Exported ${res.bundle.sessionCount} AES-256-GCM encrypted session(s)`);
+  } else {
+    showToast(res?.error || "Export failed", true);
+  }
+});
+
+importEncryptedVaultInput?.addEventListener("change", async () => {
+  const file = importEncryptedVaultInput.files?.[0];
+  importEncryptedVaultInput.value = "";
+  if (!file) return;
+  const passphrase = vaultPassphraseInput?.value || "";
+  if (passphrase.length < 8) {
+    showToast("Enter the vault passphrase (8+ chars) before importing", true);
+    return;
+  }
+  try {
+    const parsed = JSON.parse(await file.text());
+    const res = await api.runtime.sendMessage({ type: "IMPORT_ENCRYPTED_VAULT", bundle: parsed, passphrase });
+    if (res?.ok) {
+      showToast(`Imported ${res.importedCount} encrypted session(s)!`);
+      void loadAll();
+    } else {
+      showToast(res?.error || "Import failed", true);
+    }
+  } catch {
+    showToast("Invalid .ftdp-vault.json file", true);
+  }
+});
+
+refreshGrantsBtn?.addEventListener("click", () => void loadContextGrants());
+
+createGrantBtn?.addEventListener("click", async () => {
+  const appName = (grantAppNameInput?.value || "").trim();
+  if (appName.length < 2) {
+    showToast("Enter an AI app name (e.g. Claude Shopping Bot)", true);
+    return;
+  }
+  const res = await api.runtime.sendMessage({
+    type: "CREATE_CONTEXT_GRANT",
+    appName,
+    scope: grantScopeSelect?.value || "traits_only",
+    ttlHours: 168,
+  });
+  if (res?.ok && res.data?.contextToken) {
+    grantAppNameInput.value = "";
+    if (mintedGrantTokenBox) {
+      mintedGrantTokenBox.hidden = false;
+      mintedGrantTokenBox.textContent = `Copy once: ${res.data.contextToken}`;
+    }
+    void navigator.clipboard?.writeText(res.data.contextToken);
+    showToast("Created AI context grant & copied token");
+    void loadContextGrants();
+  } else {
+    showToast(res?.error || "Could not create grant", true);
+  }
+});
 
 void loadAll();
 
@@ -1265,6 +1531,10 @@ api.storage?.onChanged?.addListener((changes, areaName) => {
   }
   if (changes.lastLightNodeProof?.newValue) {
     appState.lastLightNodeProof = changes.lastLightNodeProof.newValue;
+    settingsDirty = true;
+  }
+  if (Array.isArray(changes.localTraitProofs?.newValue)) {
+    appState.localTraitProofs = changes.localTraitProofs.newValue;
     settingsDirty = true;
   }
   if (changes.cachedNetworkHealth?.newValue) {
