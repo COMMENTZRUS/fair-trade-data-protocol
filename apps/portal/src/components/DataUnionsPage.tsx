@@ -203,7 +203,7 @@ interface LineageManifestSummary {
   createdAt: number;
 }
 
-type MarketplaceSection = "unions" | "passes" | "algorithms" | "bounties" | "public-goods";
+type DataUnionsSection = "unions" | "passes" | "algorithms" | "bounties" | "public-goods";
 type WorkbenchTab = "live-sample" | "x402" | "subscribe" | "compute" | "chat";
 
 const FALLBACK_UNIONS: LiveUnionItem[] = [
@@ -402,7 +402,7 @@ export function DataUnionsPage({
 }: DataUnionsPageProps) {
   const baseUrl = cleanBaseUrl(nodeUrl || DEFAULT_NODE_URL);
 
-  const [activeSection, setActiveSection] = useState<MarketplaceSection>("unions");
+  const [activeSection, setActiveSection] = useState<DataUnionsSection>("unions");
   const [unions, setUnions] = useState<LiveUnionItem[]>(FALLBACK_UNIONS);
   const [liveSource, setLiveSource] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
@@ -789,7 +789,7 @@ export function DataUnionsPage({
       if (!res.ok) {
         notify?.(json.error || "Could not publish algorithm", true);
       } else {
-        notify?.("Published pinned-SHA-256 algorithm to marketplace!");
+        notify?.("Published verified algorithm to Data Unions!");
         setNewAlgName("");
         setNewAlgDesc("");
         setNewAlgSha("");
@@ -985,7 +985,7 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
               {liveSource
                 ? `Live from ftdp-node${lastSyncedAt ? ` · Synced ${lastSyncedAt}` : ""}`
                 : loading
-                ? "Syncing Live Marketplace..."
+                ? "Syncing Live Data Unions..."
                 : "Cached Catalog (node unreachable)"}
             </span>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
@@ -1002,13 +1002,13 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
           </div>
 
           <h1 className="v2-hero-title" style={{ fontSize: "clamp(1.95rem, 3.6vw, 2.85rem)", marginBottom: 12 }}>
-            Live Fair Trade Data Unions Marketplace
+            Live Fair Trade Data Unions
           </h1>
           <p className="v2-hero-sub" style={{ maxWidth: 820, marginBottom: 20 }}>
-            <strong>100% canonical USDC &amp; $0.00 public goods — zero utility tokens, zero staking.</strong> Test free{" "}
-            <code>k&gt;=10</code> samples, buy 1-click <strong>24h / 30d / Annual USDC passes</strong>, run pinned-SHA-256{" "}
-            <strong>Compute-to-Data algorithms</strong>, claim <strong>escrowed USDC data bounties</strong>, and sign{" "}
-            <strong>EU AI Act Article 53 lineage manifests</strong>.
+            Browse live co-ops of anonymous, privacy-safe web trends. Everything settles in{" "}
+            <strong>digital US Dollars (USDC)</strong> or free open access —{" "}
+            <strong>no special tokens or staking</strong>. Preview a free anonymous sample first, grab a 1-click pass,
+            run privacy-safe analytics right where the data lives, post a data bounty, or verify AI training compliance.
           </p>
 
           <div className="v2-grid-4" style={{ marginBottom: 18 }}>
@@ -1028,7 +1028,7 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
               <div style={{ fontSize: "0.74rem", color: "rgba(220,238,248,0.72)" }}>{zkMeta.proofModel || "RISC Zero + BLS12-381 Groth16"}</div>
             </div>
             <div className="v2-card-dark" style={{ padding: 14 }}>
-              <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", textTransform: "uppercase", color: "#8ee0d6" }}>C2D Algos &amp; Bounties</div>
+              <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", textTransform: "uppercase", color: "#8ee0d6" }}>Analytics Algos &amp; Bounties</div>
               <div style={{ fontSize: "1.55rem", fontWeight: 800, color: "#ffffff" }}>
                 {liveSource ? `${algorithms.length} · ${bounties.length}` : "—"}
               </div>
@@ -1036,15 +1036,15 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
             </div>
           </div>
 
-          {/* 5-Mode Marketplace Switcher */}
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }} role="tablist" aria-label="Marketplace sections">
+          {/* 5-Mode Data Unions Switcher */}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }} role="tablist" aria-label="Data Unions sections">
             {(
               [
                 { id: "unions", label: "Live Data Unions" },
-                { id: "passes", label: "USDC Subscription Passes" },
-                { id: "algorithms", label: "C2D Algorithms (85/11.5/3.5)" },
-                { id: "bounties", label: "Escrowed Data Bounties" },
-                { id: "public-goods", label: "Public Goods & EU AI Act Lineage" },
+                { id: "passes", label: "USDC Passes (24h / 30d / Annual)" },
+                { id: "algorithms", label: "Run Algorithms on Data" },
+                { id: "bounties", label: "Data Bounties" },
+                { id: "public-goods", label: "Free Open Data & AI Lineage" },
               ] as const
             ).map((m) => (
               <button
@@ -1069,11 +1069,12 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
             <div className="v2-container">
               <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 14, marginBottom: 18 }}>
                 <div>
-                  <span className="v2-eyebrow">Active Marketplace Catalog</span>
+                  <span className="v2-eyebrow">Live Data Unions Directory</span>
                   <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>Browse &amp; Filter Live Data Unions</h2>
-                  <p style={{ color: "var(--v2-slate)", marginBottom: 0, maxWidth: 650, fontSize: "0.93rem" }}>
-                    Every card surfaces its live <strong>Data Quality &amp; Freshness SLA Score (0–100)</strong>, zero-PII schema, and
-                    direct free <code>k&gt;=10</code> sample preview before you spend a cent.
+                  <p style={{ color: "var(--v2-slate)", marginBottom: 0, maxWidth: 680, fontSize: "0.93rem" }}>
+                    Every card shows a live <strong>Quality &amp; Freshness score (0–100)</strong>, what safe fields are
+                    included, and a <strong>free anonymous sample preview</strong> (grouped at 10+ records so no
+                    individual can ever be singled out) before you spend a cent.
                   </p>
                 </div>
                 <input
@@ -1388,7 +1389,7 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
                   <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                     <CodeCard title="Aggregate Compute-to-Data Job" badge="0 Raw Rows" code={computeSnippet} copyLabel="C2D Snippet" onCopy={handleCopy} />
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-                      <button type="button" className="v2-btn v2-btn-gold v2-btn-sm" onClick={() => setActiveSection("algorithms")}>Browse C2D Algorithm Marketplace →</button>
+                      <button type="button" className="v2-btn v2-btn-gold v2-btn-sm" onClick={() => setActiveSection("algorithms")}>Browse Analytics Algorithms →</button>
                       <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onOpenCleanRooms}>Enterprise Clean Rooms</button>
                       <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onOpenPrivateUnions}>Private Unions</button>
                     </div>
@@ -1407,12 +1408,13 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
         <section className="v2-band v2-band-cream">
           <div className="v2-container" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <div>
-              <span className="v2-eyebrow">Upgrade #1 · Zero Tokens, Zero Staking</span>
-              <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>1-Click USDC Subscription Passes (24h / 30d / Annual)</h2>
+              <span className="v2-eyebrow">Prepaid Access · Digital US Dollars (USDC) Only</span>
+              <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>1-Click USDC Passes (24h, 30d &amp; Annual)</h2>
               <p style={{ color: "var(--v2-slate)", maxWidth: 740, margin: 0 }}>
-                Replace manual monthly contract negotiations with prepaid, time-bounded <code>AccessPermissions</code> passes settled
-                directly in canonical Solana USDC (<code>{truncateAddress(SOLANA_MAINNET_USDC_MINT, 6, 4)}</code>). Supports both{" "}
-                <code>x-ftdp-subscription-pass</code> pulls and finite SSE snapshots (<code>?format=sse</code>).
+                Skip monthly contract back-and-forth with simple prepaid passes paid in US Dollars (USDC) — no special tokens
+                or staking. Pull fresh anonymous trends on demand or stream snapshots automatically (canonical mint{" "}
+                <code>{truncateAddress(SOLANA_MAINNET_USDC_MINT, 6, 4)}</code> · header <code>x-ftdp-subscription-pass</code> ·{" "}
+                <code>?format=sse</code>).
               </p>
             </div>
 
@@ -1480,12 +1482,12 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
         <section className="v2-band v2-band-cream">
           <div className="v2-container" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <div>
-              <span className="v2-eyebrow">Upgrade #2 · Pinned SHA-256 WASM &amp; Docker</span>
-              <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>Compute-to-Data Algorithm Marketplace</h2>
+              <span className="v2-eyebrow">Privacy-Safe Analytics · Verified Code</span>
+              <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>Compute-to-Data Algorithms</h2>
               <p style={{ color: "var(--v2-slate)", maxWidth: 760, margin: 0 }}>
-                Independent ML &amp; analytics engineers publish deterministic algorithms pinned to an exact SHA-256 digest. Every paid
-                run executes strictly over <code>k&gt;=10</code> zCDP aggregates and splits revenue automatically:{" "}
-                <strong>85% Data Owners / 11.5% Algorithm Author / 3.5% FTDF</strong> in USDC.
+                Instead of downloading raw data, bring verified analytics programs directly to the data. Every run stays
+                strictly anonymous (10+ person groups) and automatically splits each US Dollar payment:{" "}
+                <strong>85% to participating websites, 11.5% to the algorithm creator, and 3.5% to the Fair Trade Data Foundation</strong>.
               </p>
             </div>
 
@@ -1544,11 +1546,11 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
         <section className="v2-band v2-band-cream">
           <div className="v2-container" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <div>
-              <span className="v2-eyebrow">Upgrade #3 · Over A2A Request-for-Data (RFD)</span>
-              <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>Public Escrowed USDC Data Bounties Board</h2>
+              <span className="v2-eyebrow">Sponsored Data Requests · Escrowed USDC</span>
+              <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>Public Data Bounties Board</h2>
               <p style={{ color: "var(--v2-slate)", maxWidth: 740, margin: 0 }}>
-                AI labs and brands post guaranteed USDC demand signals for specific zero-PII verticals — attracting participating sites
-                to stream into that topic pool and clear atomically into an SLS v2 license + <code>FTDP_CONSENT_V1</code> receipt.
+                Brands and AI teams can post upfront US Dollar bounties for specific anonymous topic trends — giving
+                websites a clear, guaranteed reason to join and contribute safe signals.
               </p>
             </div>
 
@@ -1600,12 +1602,12 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
         <section className="v2-band v2-band-cream">
           <div className="v2-container" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <div>
-              <span className="v2-eyebrow">Upgrade #4 · $0.00 Open Tier + EU AI Act Article 53</span>
-              <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>Free Public-Goods Tier &amp; AI Training Lineage Manifests</h2>
+              <span className="v2-eyebrow">Free Open Datasets &amp; EU AI Act Proof</span>
+              <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>Free Public-Goods Data &amp; AI Training Lineage</h2>
               <p style={{ color: "var(--v2-slate)", maxWidth: 780, margin: 0 }}>
-                Academic labs and safety researchers can query <code>$0.00</code> open datasets under strict <code>k&gt;=10</code> zCDP
-                privacy. AI teams can bind their trained model SHA-256 directly to FTDP Data Union roots,{" "}
-                <code>FTDP_CONSENT_V1</code> receipts, and compliance audit epochs with a BLS12-381 Groth16 proof.
+                Researchers and public-interest teams can query free (<code>$0.00</code>) anonymous datasets anytime
+                (grouped at 10+ records). AI builders can also create a tamper-proof training receipt linking their model
+                directly to verified consented data for EU AI Act and copyright audits.
               </p>
             </div>
 
@@ -1683,18 +1685,19 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
           <div className="v2-grid-2" style={{ gap: 18, marginBottom: 18 }}>
             <div className="v2-card" style={{ padding: 22 }}>
               <span className="v2-pill live" style={{ marginBottom: 10 }}>For Websites &amp; Publishers</span>
-              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.14rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 6px" }}>Stream Into a Union &amp; Earn 96.5% USDC</h3>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.14rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 6px" }}>Pool Safe Trends &amp; Keep 96.5% in US Dollars</h3>
               <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", lineHeight: 1.5, marginBottom: 12 }}>
-                Drop 1 lightweight <code>ftdp-snippet.js v1.5.0</code> tag. Daily at <strong>3:00 AM ET</strong>, RISC Zero proves each
-                site&apos;s proportional share on Solana MultiSplitter.
+                Add one lightweight tag to your site. Every day at <strong>3:00 AM ET</strong>, shares update automatically
+                to match your contribution — paid directly in digital US Dollars (USDC).
               </p>
               <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={onOpenOnboard}>Connect Your Website →</button>
             </div>
             <div className="v2-card" style={{ padding: 22 }}>
               <span className="v2-pill aqua" style={{ marginBottom: 10 }}>For Everyday Internet Users</span>
-              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.14rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 6px" }}>Verify Proofs Locally With Living History v3.7.0</h3>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.14rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 6px" }}>Own Your History With Living History App</h3>
               <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", lineHeight: 1.5, marginBottom: 12 }}>
-                Local-first Chrome, Brave, and Firefox AI memory notebook that verifies BLS12-381 Groth16 zero-PII proofs on your CPU.
+                Free Chrome, Brave, and Firefox sidebar that organizes your browsing history into private AI-searchable
+                memory and quietly double-checks privacy math on your own computer.
               </p>
               <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onOpenLivingHistory}>Explore Living History App →</button>
             </div>
@@ -1702,10 +1705,10 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
 
           <div className="v2-grid-4">
             {[
-              { title: "100% Canonical USDC", sub: `No utility tokens, staking, or AMM pools (${SOLANA_MAINNET_PROGRAMS.adminUnion.programId.slice(0, 6)}...${SOLANA_MAINNET_PROGRAMS.adminUnion.programId.slice(-4)}).` },
-              { title: "HTTP 402 + Remote MCP", sub: "Native pay-per-query USDC & 12 scoped AI agent tools." },
-              { title: "RISC Zero + EU AI Act", sub: "Arweave receipts & signed Art. 53 training lineage." },
-              { title: "C2D + Clean Rooms", sub: "85% data / 11.5% author / 3.5% FTDF USDC splits." },
+              { title: "100% Digital US Dollars", sub: `No special tokens or staking required (${SOLANA_MAINNET_PROGRAMS.adminUnion.programId.slice(0, 6)}...${SOLANA_MAINNET_PROGRAMS.adminUnion.programId.slice(-4)}).` },
+              { title: "AI-Agent Ready", sub: "Pay-per-query USDC billing plus 12 ready-made MCP tools." },
+              { title: "Verifiable Receipts", sub: "Permanent zero-PII proof receipts & EU AI Act training lineage." },
+              { title: "Bring-Your-Code Analytics", sub: "85% websites / 11.5% algorithm creator / 3.5% Foundation." },
             ].map((item) => (
               <div key={item.title} className="v2-card" style={{ padding: 14, background: "#ffffff" }}>
                 <div style={{ fontWeight: 700, fontSize: "0.85rem", color: "var(--v2-navy)", marginBottom: 4 }}>✓ {item.title}</div>

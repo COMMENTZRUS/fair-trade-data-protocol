@@ -49,8 +49,6 @@ export default function App() {
   const [view, setView] = useState<ViewMode>("home");
   const [learnTopic, setLearnTopic] = useState<LearnTopic>("how-it-works");
   const [legalTopic, setLegalTopic] = useState<LegalTopic>("privacy");
-  const [learnMenuOpen, setLearnMenuOpen] = useState(false);
-  const [enterpriseMenuOpen, setEnterpriseMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ text: string; isError?: boolean } | null>(null);
 
@@ -113,8 +111,6 @@ export default function App() {
 
   function goHome() {
     setView("home");
-    setLearnMenuOpen(false);
-    setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
     pushHash("");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -123,8 +119,6 @@ export default function App() {
   function openLearn(topic: LearnTopic) {
     setLearnTopic(topic);
     setView("learn");
-    setLearnMenuOpen(false);
-    setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
     pushHash(topic === "roadmap" ? "roadmap" : topic === "data-unions" ? "data-unions-guide" : topic);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -132,8 +126,6 @@ export default function App() {
 
   function openDataUnions() {
     setView("data-unions");
-    setLearnMenuOpen(false);
-    setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
     pushHash("data-unions");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -142,8 +134,6 @@ export default function App() {
   function openOnboard() {
     setWizardSessionKey((k) => k + 1);
     setView("onboard");
-    setLearnMenuOpen(false);
-    setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
     pushHash("onboard");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -152,8 +142,6 @@ export default function App() {
   function openDashboard(targetDepId?: string) {
     if (targetDepId) setSelectedDepId(targetDepId);
     setView("dashboard");
-    setLearnMenuOpen(false);
-    setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
     pushHash("dashboard");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -162,8 +150,6 @@ export default function App() {
   function openLegal(topic: LegalTopic) {
     setLegalTopic(topic);
     setView("legal");
-    setLearnMenuOpen(false);
-    setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
     pushHash(topic);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -171,8 +157,6 @@ export default function App() {
 
   function openDevelopers() {
     setView("developers");
-    setLearnMenuOpen(false);
-    setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
     pushHash("developers");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -180,8 +164,6 @@ export default function App() {
 
   function openUseCases() {
     setView("use-cases");
-    setLearnMenuOpen(false);
-    setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
     pushHash("use-cases");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -189,8 +171,6 @@ export default function App() {
 
   function openLivingHistory() {
     setView("living-history");
-    setLearnMenuOpen(false);
-    setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
     pushHash("living-history");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -198,8 +178,6 @@ export default function App() {
 
   function openPrivateUnions() {
     setView("private-unions");
-    setLearnMenuOpen(false);
-    setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
     pushHash("private-unions");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -207,8 +185,6 @@ export default function App() {
 
   function openCleanRooms() {
     setView("clean-rooms");
-    setLearnMenuOpen(false);
-    setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
     pushHash("clean-rooms");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -216,8 +192,6 @@ export default function App() {
 
   function openComplianceProofs() {
     setView("compliance");
-    setLearnMenuOpen(false);
-    setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
     pushHash("compliance");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -225,8 +199,6 @@ export default function App() {
 
   function openAntiReconstruction() {
     setView("anti-reconstruction");
-    setLearnMenuOpen(false);
-    setEnterpriseMenuOpen(false);
     setMobileMenuOpen(false);
     pushHash("data-attacks");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -929,10 +901,6 @@ export default function App() {
       <Navbar
         view={view}
         learnTopic={learnTopic}
-        learnMenuOpen={learnMenuOpen}
-        setLearnMenuOpen={setLearnMenuOpen}
-        enterpriseMenuOpen={enterpriseMenuOpen}
-        setEnterpriseMenuOpen={setEnterpriseMenuOpen}
         mobileMenuOpen={mobileMenuOpen}
         setMobileMenuOpen={setMobileMenuOpen}
         authenticated={privyAuth.authenticated}
