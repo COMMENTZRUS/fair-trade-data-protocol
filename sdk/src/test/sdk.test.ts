@@ -470,7 +470,7 @@ test("ftdp-snippet.js v1.2.0 auto-extracts news topics, scrubs PII, tracks SPA r
     trackStoryAction: (action: string, payload?: Record<string, unknown>) => Promise<unknown>;
   };
 
-  assert.equal(FTDP.version, "1.4.0");
+  assert.equal(FTDP.version, "1.5.0");
 
   // 1b. Zero-PII First-Party Prior-Cookie Importer (v1.3.0)
   const importedCookies = FTDP._importPriorFirstPartyCookies(
@@ -528,7 +528,7 @@ test("ftdp-snippet.js v1.2.0 auto-extracts news topics, scrubs PII, tracks SPA r
   assert.equal(pvAnon.deviceClass, "desktop");
   assert.equal(pvAnon.trafficChannel, "social");
   assert.equal(pvAnon.language, "en-US");
-  assert.equal(pvAnon.snippetVersion, "1.4.0");
+  assert.equal(pvAnon.snippetVersion, "1.5.0");
   assert.equal(pvAnon.cookieBridgeMatched, true);
   assert.equal(pvAnon.cookieBridgeProvider, "ga4");
   const priorAnon = capturedRequests[1].body.anon as Record<string, unknown>;
@@ -850,4 +850,77 @@ test("Sprint 3B hardening: 32B pubkey checks, decodeBase58 caps, RPC https + str
   assert.ok(iface.getFunction("setSharesMultiMetaBytes"));
   assert.ok(iface.getFunction("setBeneficiaryMetaBytes"));
   assert.ok(iface.getFunction("saveRPSForToken"));
+});
+
+test("ftdp-snippet.js v1.5.0 records timestamped compliance opt-in proofs & zero-email revocations", async () => {
+  const snippetPath = path.resolve(__dirname, "..", "ftdp-snippet.js");
+  const source = fs.readFileSync(snippetPath, "utf8");
+  const captured: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const sandbox: Record<string, unknown> = {
+    crypto: globalThis.crypto,
+    TextEncoder,
+    URLSearchParams,
+    fetch: async (url: string, init?: { body?: string }) => {
+      captured.push({ url, body: JSON.parse(init?.body || "{}") });
+      return { ok: true, status: 201, json: async () => ({ saved: true }) };
+    },
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(source, sandbox);
+
+  const FTDP = sandbox.FTDP as {
+    version: string;
+    init: (cfg: Record<string, unknown>) => unknown;
+    recordOptIn: (opts: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    recordRevocation: (opts: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    track: (eventName: string) => Promise<{ skipped?: boolean }>;
+  };
+
+  assert.equal(FTDP.version, "1.5.0");
+  const depId = "0x" + "ef".repeat(32);
+  FTDP.init({
+    endpoint: "https://node.fairtradedata.org/",
+    deploymentId: depId,
+    namespace: "saas.example",
+    consentFlags: "0",
+    compliance: {
+      policyVersion: "2026-04",
+      jurisdiction: "GDPR",
+      defaultListSlug: "newsletter-eu",
+    },
+  });
+
+  const optIn = await FTDP.recordOptIn({
+    email: "  Alice@Example.ORG ",
+    name: "Alice Reader",
+    purposes: ["product_updates", "marketing_email"],
+    evidenceText: "Checked newsletter & product updates consent box",
+  });
+
+  const expectedSubject =
+    "0x" +
+    nodeCrypto.createHash("sha256").update(`${depId}:contact:alice@example.org`).digest("hex");
+  assert.equal(optIn.subjectHash, expectedSubject);
+  assert.match(String(optIn.consentProofHash), /^0x[0-9a-f]{64}$/);
+  assert.match(String(optIn.policyHash), /^0x[0-9a-f]{64}$/);
+  assert.ok(!Number.isNaN(Date.parse(String(optIn.consentTimestampIso))));
+  assert.equal(captured.length, 1);
+  assert.equal(captured[0].url, "https://node.fairtradedata.org/v1/compliance/opt-ins");
+  assert.deepEqual(Array.from(captured[0].body.purposes as string[]), ["marketing_email", "product_updates"]);
+  assert.equal(captured[0].body.jurisdiction, "GDPR");
+  assert.equal(captured[0].body.listSlug, "newsletter-eu");
+
+  // Revocation hashes locally and NEVER transmits raw email over the wire
+  const rev = await FTDP.recordRevocation({
+    email: "Alice@Example.ORG",
+    reason: "gdpr_erasure_request",
+  });
+  assert.equal(rev.subjectHash, expectedSubject);
+  assert.equal(rev.revoked, true);
+  assert.equal(captured.length, 2);
+  assert.equal(captured[1].url, "https://node.fairtradedata.org/v1/compliance/revocations");
+  assert.ok(!JSON.stringify(captured[1].body).toLowerCase().includes("alice@example.org"));
+
+  const blocked = await FTDP.track("page_view");
+  assert.equal(blocked.skipped, true);
 });

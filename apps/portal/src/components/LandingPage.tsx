@@ -26,6 +26,7 @@ interface LandingPageProps {
   onOpenLivingHistory?: () => void;
   onOpenPrivateUnions?: () => void;
   onOpenCleanRooms?: () => void;
+  onOpenComplianceProofs?: () => void;
   onOpenAntiReconstruction?: () => void;
   onOpenLearn: (topic: LearnTopic) => void;
   onOpenDevelopers: () => void;
@@ -246,6 +247,7 @@ export function LandingPage({
   onOpenLivingHistory,
   onOpenPrivateUnions,
   onOpenCleanRooms,
+  onOpenComplianceProofs,
   onOpenAntiReconstruction,
   onOpenLearn,
   onOpenDevelopers,
@@ -943,15 +945,26 @@ export function LandingPage({
               </div>
             ))}
           </div>
-          {onOpenAntiReconstruction && (
-            <div style={{ textAlign: "center", marginTop: 18 }}>
-              <button
-                type="button"
-                className="v2-btn v2-btn-outline v2-btn-sm"
-                onClick={onOpenAntiReconstruction}
-              >
-                🛡️ Data Attacks: See how FTDP prevents reconstruction &amp; re-identification →
-              </button>
+          {(onOpenComplianceProofs || onOpenAntiReconstruction) && (
+            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 10, marginTop: 18 }}>
+              {onOpenComplianceProofs && (
+                <button
+                  type="button"
+                  className="v2-btn v2-btn-primary v2-btn-sm"
+                  onClick={onOpenComplianceProofs}
+                >
+                  ⚖️ Compliance Proof-as-a-Service &amp; Smart Contact Lists (GDPR / CCPA / EU AI Act) →
+                </button>
+              )}
+              {onOpenAntiReconstruction && (
+                <button
+                  type="button"
+                  className="v2-btn v2-btn-outline v2-btn-sm"
+                  onClick={onOpenAntiReconstruction}
+                >
+                  🛡️ Data Attacks: See how FTDP prevents reconstruction &amp; re-identification →
+                </button>
+              )}
             </div>
           )}
         </div>

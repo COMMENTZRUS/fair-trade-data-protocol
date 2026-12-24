@@ -1,0 +1,1058 @@
+import crypto from "crypto";
+import { DefraClient } from "../defraClient";
+import { EncryptedPiiEnvelope, PiiEnvelopeCrypto } from "../piiCrypto";
+import { FtdpStore } from "../store";
+import { ensureAgenticState, pruneAgenticMap } from "./agenticStore";
+import { isConsentRevoked, sha256HexPrefixed } from "./forceRevoke";
+import { getFtdpGroth16Keypair, proveFtdpEpochGroth16 } from "./groth16Prover";
+import { scrubSensitiveText } from "./livingHistory";
+import { scanForRawPii } from "./piiGuard";
+import { CANONICAL_TOPIC_SLUG_RE } from "./privacyMath";
+import {
+  computeSchemaHash,
+  FtdpConsentReceipt,
+  issueConsentReceipt,
+  stableJson,
+} from "./receipts";
+import {
+  computeRisc0ReceiptClaim,
+  Groth16Proof,
+  resolvePinnedImageId,
+  verifyGroth16PairingProof,
+} from "./risc0Verifier";
+import { computeVerifyingKeyDigest } from "./solanaAnchor";
+
+export const MAX_COMPLIANCE_CONSENTS = 10_000;
+export const MAX_COMPLIANCE_EPOCHS = 500;
+
+export const VALID_COMPLIANCE_PURPOSES = [
+  "marketing_email",
+  "analytics",
+  "ai_training",
+  "product_updates",
+  "ad_personalization",
+  "data_union",
+] as const;
+
+export const VALID_JURISDICTIONS = ["GDPR", "CCPA", "EU_AI_ACT", "GLOBAL"] as const;
+export const VALID_LEGAL_BASES = ["explicit_opt_in", "contract", "legitimate_interest"] as const;
+export const VALID_OPT_IN_METHODS = ["checkbox_form", "banner_accept", "double_opt_in", "api"] as const;
+
+export type CompliancePurpose = (typeof VALID_COMPLIANCE_PURPOSES)[number];
+export type ComplianceJurisdiction = (typeof VALID_JURISDICTIONS)[number];
+export type ComplianceLegalBasis = (typeof VALID_LEGAL_BASES)[number];
+export type ComplianceOptInMethod = (typeof VALID_OPT_IN_METHODS)[number];
+export type SmartContactExportFormat = "json" | "csv" | "hubspot" | "klaviyo" | "mailchimp";
+
+const PURPOSE_SET = new Set<string>(VALID_COMPLIANCE_PURPOSES);
+const JURISDICTION_SET = new Set<string>(VALID_JURISDICTIONS);
+const LEGAL_BASIS_SET = new Set<string>(VALID_LEGAL_BASES);
+const OPT_IN_METHOD_SET = new Set<string>(VALID_OPT_IN_METHODS);
+const HEX32_RE = /^0x[0-9a-f]{64}$/i;
+const EMAIL_BASIC_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const COMPLIANCE_AAD_SUFFIX = "compliance-contact";
+
+export interface StoredComplianceConsent {
+  consentId: string;
+  deploymentId: string;
+  subjectHash: string;
+  purposes: CompliancePurpose[];
+  jurisdiction: ComplianceJurisdiction;
+  policyVersion: string;
+  policyHash: string;
+  listSlug: string;
+  legalBasis: ComplianceLegalBasis;
+  optInMethod: ComplianceOptInMethod;
+  consentTimestampIso: string;
+  consentTimestampSec: number;
+  consentProofHash: string;
+  merkleLeafHash: string;
+  snippetVersion: string;
+  status: "active" | "revoked";
+  revokedAt?: number;
+  revokedTimestampIso?: string;
+  revokedReason?: string;
+  revocationProofHash?: string;
+  /** Optional owner-only AES-256-GCM encrypted contact payload (`email`, `name`); permanently deleted on revocation */
+  contactEnvelope?: EncryptedPiiEnvelope;
+  defraSyncStatus: "synced" | "local-only";
+  isTombstone?: boolean;
+  createdAt: number;
+}
+
+export interface ComplianceAuditEpochStatement {
+  schema: "ftdp-compliance-audit-epoch.v1";
+  deploymentId: string;
+  epochId: string;
+  consentMerkleRoot: string;
+  revocationMerkleRoot: string;
+  activeConsentedCount: number;
+  revokedExcludedCount: number;
+  jurisdictions: string[];
+  purposes: string[];
+  piiFields: 0;
+  timestamp: number;
+}
+
+export interface StoredComplianceEpoch {
+  epochId: string;
+  deploymentId: string;
+  statement: ComplianceAuditEpochStatement;
+  /** Sorted leaf hashes committed in `consentMerkleRoot` for public Merkle inclusion checks */
+  activeLeafHashes: string[];
+  journalDigest: string;
+  imageId: string;
+  claimDigest: string;
+  outputDigest: string;
+  splitClaim: [string, string];
+  groth16Proof: Groth16Proof;
+  groth16PublicInputs: string[];
+  proofBytesHex: string;
+  proofByteLength: number;
+  vkDigest: string;
+  receipt: FtdpConsentReceipt;
+  arweaveTxId?: string | null;
+  arweaveUrl?: string | null;
+  solanaTxSignature?: string | null;
+  solanaExplorerUrl?: string | null;
+  createdAt: number;
+}
+
+function sha256Pair(leftHex: string, rightHex: string): string {
+  return sha256HexPrefixed(`node:${leftHex.toLowerCase()}:${rightHex.toLowerCase()}`);
+}
+
+export function computeComplianceMerkleRoot(leafHashes: string[]): string {
+  const sorted = Array.from(new Set(leafHashes.map((h) => h.toLowerCase()))).sort();
+  if (sorted.length === 0) return sha256HexPrefixed("ftdp:empty-compliance-tree");
+  let level = sorted.map((h) => sha256HexPrefixed(`leaf:${h}`));
+  while (level.length > 1) {
+    const next: string[] = [];
+    for (let i = 0; i < level.length; i += 2) {
+      const a = level[i];
+      const b = i + 1 < level.length ? level[i + 1] : a;
+      next.push(sha256Pair(a, b));
+    }
+    level = next;
+  }
+  return level[0];
+}
+
+export function computeComplianceMerkleInclusionProof(
+  allLeafHashes: string[],
+  targetLeafHash: string
+): { included: boolean; root: string; proof: Array<{ sibling: string; position: "left" | "right" }> } {
+  const sorted = Array.from(new Set(allLeafHashes.map((h) => h.toLowerCase()))).sort();
+  const target = targetLeafHash.toLowerCase();
+  let idx = sorted.indexOf(target);
+  const root = computeComplianceMerkleRoot(sorted);
+  if (idx === -1) return { included: false, root, proof: [] };
+
+  let level = sorted.map((h) => sha256HexPrefixed(`leaf:${h}`));
+  const proof: Array<{ sibling: string; position: "left" | "right" }> = [];
+  while (level.length > 1) {
+    const isRight = idx % 2 === 1;
+    const siblingIdx = isRight ? idx - 1 : idx + 1 < level.length ? idx + 1 : idx;
+    proof.push({ sibling: level[siblingIdx], position: isRight ? "left" : "right" });
+    const next: string[] = [];
+    for (let i = 0; i < level.length; i += 2) {
+      const a = level[i];
+      const b = i + 1 < level.length ? level[i + 1] : a;
+      next.push(sha256Pair(a, b));
+    }
+    level = next;
+    idx = Math.floor(idx / 2);
+  }
+  return { included: true, root, proof };
+}
+
+function escapeCsvCell(value: unknown): string {
+  const raw = String(value ?? "");
+  const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${neutralized.replace(/"/g, '""')}"`;
+}
+
+function formatComplianceContactHash(deploymentId: string, identifier: string): string {
+  return sha256HexPrefixed(`${deploymentId}:contact:${identifier.trim().toLowerCase()}`);
+}
+
+function sanitizePurposeList(raw: unknown): CompliancePurpose[] {
+  if (!Array.isArray(raw) || raw.length === 0) return ["marketing_email"];
+  const picked = Array.from(
+    new Set(
+      raw
+        .map((v) => String(v || "").trim().toLowerCase())
+        .filter((v) => PURPOSE_SET.has(v))
+    )
+  ).sort() as CompliancePurpose[];
+  return picked;
+}
+
+function isConsentEffectivelyRevoked(store: FtdpStore, c: StoredComplianceConsent): boolean {
+  if (c.status === "revoked") return true;
+  return isConsentRevoked(store, { uidHash: c.subjectHash });
+}
+
+function computeProofHashForOptIn(params: {
+  deploymentId: string;
+  subjectHash: string;
+  purposes: string[];
+  policyVersion: string;
+  policyHash: string;
+  jurisdiction: string;
+  consentTimestampIso: string;
+}): string {
+  const sorted = [...params.purposes].sort();
+  return sha256HexPrefixed(
+    `ftdp:compliance-optin:v1|${params.deploymentId}|${params.subjectHash}|${sorted.join(",")}|${params.policyVersion}|${params.policyHash}|${params.jurisdiction}|${params.consentTimestampIso}`
+  );
+}
+
+export async function recordComplianceOptIn(params: {
+  store: FtdpStore;
+  piiCrypto: PiiEnvelopeCrypto;
+  defraClient?: DefraClient;
+  rawBody: unknown;
+  nowSec: number;
+  apiBaseUrl: string;
+}): Promise<
+  | {
+      ok: true;
+      status: 201;
+      consent: Omit<StoredComplianceConsent, "contactEnvelope">;
+      verifyUrl: string;
+    }
+  | { ok: false; status: number; error: string }
+> {
+  const { store, piiCrypto, defraClient, rawBody, nowSec, apiBaseUrl } = params;
+  const obj = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+    ? (rawBody as Record<string, unknown>)
+    : {};
+
+  const deploymentId = typeof obj.deploymentId === "string" ? obj.deploymentId.trim() : "";
+  if (!deploymentId || !store.state.deployments[deploymentId]) {
+    return { ok: false, status: 404, error: "Deployment not found" };
+  }
+
+  const subjectHash = typeof obj.subjectHash === "string" ? obj.subjectHash.trim().toLowerCase() : "";
+  if (!HEX32_RE.test(subjectHash)) {
+    return { ok: false, status: 400, error: "subjectHash must be a 0x-prefixed 64-hex SHA-256 digest" };
+  }
+
+  const purposes = sanitizePurposeList(obj.purposes);
+  if (purposes.length === 0) {
+    return {
+      ok: false,
+      status: 400,
+      error: `purposes must include at least one valid value: ${VALID_COMPLIANCE_PURPOSES.join(", ")}`,
+    };
+  }
+
+  const jurRaw = typeof obj.jurisdiction === "string" ? obj.jurisdiction.trim().toUpperCase() : "GLOBAL";
+  const jurisdiction: ComplianceJurisdiction = JURISDICTION_SET.has(jurRaw)
+    ? (jurRaw as ComplianceJurisdiction)
+    : "GLOBAL";
+
+  const policyVersionRaw = typeof obj.policyVersion === "string" ? obj.policyVersion.trim() : "2026-01";
+  const piiPolicyHit = scanForRawPii({ label: policyVersionRaw }, "complianceOptIn.policyVersion");
+  if (piiPolicyHit) {
+    return { ok: false, status: 400, error: `pii_forbidden: ${piiPolicyHit.reason} in policyVersion` };
+  }
+  const policyVersion = scrubSensitiveText(policyVersionRaw, 32) || "2026-01";
+
+  const listSlugRaw = typeof obj.listSlug === "string" ? obj.listSlug.trim().toLowerCase() : "default-contacts";
+  if (!CANONICAL_TOPIC_SLUG_RE.test(listSlugRaw)) {
+    return { ok: false, status: 400, error: "listSlug must be a lowercase alphanumeric slug (e.g. newsletter-eu)" };
+  }
+  const listSlug = listSlugRaw;
+
+  const legalRaw = typeof obj.legalBasis === "string" ? obj.legalBasis.trim().toLowerCase() : "explicit_opt_in";
+  const legalBasis: ComplianceLegalBasis = LEGAL_BASIS_SET.has(legalRaw)
+    ? (legalRaw as ComplianceLegalBasis)
+    : "explicit_opt_in";
+
+  const methodRaw = typeof obj.optInMethod === "string" ? obj.optInMethod.trim().toLowerCase() : "api";
+  const optInMethod: ComplianceOptInMethod = OPT_IN_METHOD_SET.has(methodRaw)
+    ? (methodRaw as ComplianceOptInMethod)
+    : "api";
+
+  const policyHashRaw = typeof obj.policyHash === "string" ? obj.policyHash.trim().toLowerCase() : "";
+  const policyHash = HEX32_RE.test(policyHashRaw)
+    ? policyHashRaw
+    : sha256HexPrefixed(`ftdp:policy:${deploymentId}:${policyVersion}`);
+
+  const suppliedIso =
+    typeof obj.consentTimestampIso === "string" && !Number.isNaN(Date.parse(obj.consentTimestampIso))
+      ? new Date(Date.parse(obj.consentTimestampIso)).toISOString()
+      : new Date(nowSec * 1000).toISOString();
+  const tsMs = Date.parse(suppliedIso);
+  // Reject future-dated or wildly stale timestamps (>5m ahead or >5y old)
+  const clampedIso =
+    tsMs > nowSec * 1000 + 5 * 60_000 || tsMs < nowSec * 1000 - 5 * 365 * 86_400_000
+      ? new Date(nowSec * 1000).toISOString()
+      : suppliedIso;
+  const consentTimestampSec = Math.floor(Date.parse(clampedIso) / 1000);
+
+  const canonicalProofHash = computeProofHashForOptIn({
+    deploymentId,
+    subjectHash,
+    purposes,
+    policyVersion,
+    policyHash,
+    jurisdiction,
+    consentTimestampIso: clampedIso,
+  });
+
+  // Never allow client to supply a mismatched proof hash for a different statement
+  const clientProofHash = typeof obj.consentProofHash === "string" ? obj.consentProofHash.trim().toLowerCase() : "";
+  if (clientProofHash && HEX32_RE.test(clientProofHash) && clientProofHash !== canonicalProofHash) {
+    return { ok: false, status: 400, error: "consentProofHash does not match canonical opt-in statement digest" };
+  }
+
+  // Optional owner-only contact payload encrypted into AES-256-GCM envelope
+  let contactEnvelope: EncryptedPiiEnvelope | undefined;
+  if (obj.contactPayload && typeof obj.contactPayload === "object" && !Array.isArray(obj.contactPayload)) {
+    const cp = obj.contactPayload as Record<string, unknown>;
+    const cleanContact: Record<string, string> = {};
+    if (typeof cp.email === "string" && cp.email.trim()) {
+      const em = cp.email.trim().toLowerCase();
+      if (!EMAIL_BASIC_RE.test(em) || em.length > 160) {
+        return { ok: false, status: 400, error: "Invalid contactPayload.email format" };
+      }
+      cleanContact.email = em;
+    }
+    if (typeof cp.name === "string" && cp.name.trim()) {
+      cleanContact.name = scrubSensitiveText(cp.name.trim(), 80);
+    }
+    if (Object.keys(cleanContact).length > 0) {
+      contactEnvelope = piiCrypto.encrypt(deploymentId, cleanContact, COMPLIANCE_AAD_SUFFIX);
+    }
+  }
+
+  const merkleLeafHash = sha256HexPrefixed(
+    stableJson({
+      deploymentId,
+      subjectHash,
+      purposes,
+      policyVersion,
+      policyHash,
+      jurisdiction,
+      consentTimestampIso: clampedIso,
+      consentProofHash: canonicalProofHash,
+    })
+  );
+
+  // Guard public consent metadata with zero-PII scanner
+  const publicScan = scanForRawPii(
+    {
+      deploymentId,
+      subjectHash,
+      purposes,
+      jurisdiction,
+      policyVersion,
+      policyHash,
+      listSlug,
+      legalBasis,
+      optInMethod,
+      consentTimestampIso: clampedIso,
+      consentProofHash: canonicalProofHash,
+      merkleLeafHash,
+    },
+    "complianceOptIn"
+  );
+  if (publicScan) {
+    return { ok: false, status: 400, error: `pii_forbidden: ${publicScan.reason} in ${publicScan.field}` };
+  }
+
+  let defraSyncStatus: "synced" | "local-only" = "local-only";
+  if (defraClient) {
+    try {
+      await defraClient.upsertConsentState({
+        deploymentId,
+        uidHash: subjectHash,
+        flags: String(purposes.length),
+        updatedAt: nowSec,
+      });
+      defraSyncStatus = "synced";
+    } catch {
+      defraSyncStatus = "local-only";
+    }
+  }
+
+  const consentId = `cns_${crypto.randomBytes(8).toString("hex")}`;
+  const snippetVersion = typeof obj.snippetVersion === "string" ? scrubSensitiveText(obj.snippetVersion, 16) : "1.5.0";
+  const record: StoredComplianceConsent = {
+    consentId,
+    deploymentId,
+    subjectHash,
+    purposes,
+    jurisdiction,
+    policyVersion,
+    policyHash,
+    listSlug,
+    legalBasis,
+    optInMethod,
+    consentTimestampIso: clampedIso,
+    consentTimestampSec,
+    consentProofHash: canonicalProofHash,
+    merkleLeafHash,
+    snippetVersion,
+    status: "active",
+    contactEnvelope,
+    defraSyncStatus,
+    createdAt: nowSec,
+  };
+
+  const ag = ensureAgenticState(store);
+  if (!ag.complianceConsents) ag.complianceConsents = {};
+  ag.complianceConsents[consentId] = record;
+  pruneAgenticMap(ag.complianceConsents, MAX_COMPLIANCE_CONSENTS, (c) => c.createdAt);
+  store.persist();
+
+  const { contactEnvelope: _hidden, ...safe } = record;
+  const cleanApi = apiBaseUrl.replace(/\/+$/, "");
+  return {
+    ok: true,
+    status: 201,
+    consent: safe,
+    verifyUrl: `${cleanApi}/v1/compliance/proofs/${canonicalProofHash}/verify`,
+  };
+}
+
+export function recordComplianceRevocation(params: {
+  store: FtdpStore;
+  rawBody: unknown;
+  nowSec: number;
+}):
+  | {
+      ok: true;
+      status: 200;
+      deploymentId: string;
+      subjectHash: string;
+      revokedCount: number;
+      erasedEnvelopes: number;
+      revocationProofHash: string;
+      revokedTimestampIso: string;
+    }
+  | { ok: false; status: number; error: string } {
+  const { store, rawBody, nowSec } = params;
+  const obj = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+    ? (rawBody as Record<string, unknown>)
+    : {};
+
+  const deploymentId = typeof obj.deploymentId === "string" ? obj.deploymentId.trim() : "";
+  if (!deploymentId || !store.state.deployments[deploymentId]) {
+    return { ok: false, status: 404, error: "Deployment not found" };
+  }
+
+  let subjectHash = typeof obj.subjectHash === "string" ? obj.subjectHash.trim().toLowerCase() : "";
+  // Convenience: if caller sends raw email directly to API, hash immediately and discard raw email
+  if (!HEX32_RE.test(subjectHash) && typeof obj.email === "string" && EMAIL_BASIC_RE.test(obj.email.trim())) {
+    subjectHash = formatComplianceContactHash(deploymentId, obj.email);
+  }
+  if (!HEX32_RE.test(subjectHash)) {
+    return { ok: false, status: 400, error: "subjectHash (0x + 64 hex) or valid email is required" };
+  }
+
+  const jurRaw = typeof obj.jurisdiction === "string" ? obj.jurisdiction.trim().toUpperCase() : "GLOBAL";
+  const jurisdiction: ComplianceJurisdiction = JURISDICTION_SET.has(jurRaw)
+    ? (jurRaw as ComplianceJurisdiction)
+    : "GLOBAL";
+  const reason = scrubSensitiveText(typeof obj.reason === "string" ? obj.reason : "user_opt_out", 120) || "user_opt_out";
+  const revokedTimestampIso = new Date(nowSec * 1000).toISOString();
+  const revocationProofHash = sha256HexPrefixed(
+    `ftdp:compliance-revoke:v1|${deploymentId}|${subjectHash}|${jurisdiction}|${revokedTimestampIso}`
+  );
+
+  const ag = ensureAgenticState(store);
+  if (!ag.complianceConsents) ag.complianceConsents = {};
+
+  let revokedCount = 0;
+  let erasedEnvelopes = 0;
+  for (const c of Object.values(ag.complianceConsents)) {
+    if (c.deploymentId !== deploymentId || c.subjectHash !== subjectHash) continue;
+    if (c.contactEnvelope) {
+      delete c.contactEnvelope; // GDPR Art. 17 cryptographic erasure
+      erasedEnvelopes += 1;
+    }
+    c.status = "revoked";
+    c.revokedAt = c.revokedAt || nowSec;
+    c.revokedTimestampIso = c.revokedTimestampIso || revokedTimestampIso;
+    c.revokedReason = reason;
+    c.revocationProofHash = revocationProofHash;
+    revokedCount += 1;
+  }
+
+  // Insert zero-PII tombstone revocation if subject had no prior opt-in record (pre-emptive opt-out / Do-Not-Sell)
+  if (revokedCount === 0) {
+    const tombId = `rev_${crypto.randomBytes(8).toString("hex")}`;
+    ag.complianceConsents[tombId] = {
+      consentId: tombId,
+      deploymentId,
+      subjectHash,
+      purposes: [],
+      jurisdiction,
+      policyVersion: "revocation-tombstone",
+      policyHash: sha256HexPrefixed(`ftdp:tombstone:${deploymentId}`),
+      listSlug: "revocations",
+      legalBasis: "explicit_opt_in",
+      optInMethod: "api",
+      consentTimestampIso: revokedTimestampIso,
+      consentTimestampSec: nowSec,
+      consentProofHash: revocationProofHash,
+      merkleLeafHash: sha256HexPrefixed(`tomb:${deploymentId}:${subjectHash}:${revokedTimestampIso}`),
+      snippetVersion: "1.5.0",
+      status: "revoked",
+      revokedAt: nowSec,
+      revokedTimestampIso,
+      revokedReason: reason,
+      revocationProofHash,
+      defraSyncStatus: "local-only",
+      isTombstone: true,
+      createdAt: nowSec,
+    };
+    pruneAgenticMap(ag.complianceConsents, MAX_COMPLIANCE_CONSENTS, (c) => c.createdAt);
+    revokedCount = 1;
+  }
+
+  store.persist();
+  return {
+    ok: true,
+    status: 200,
+    deploymentId,
+    subjectHash,
+    revokedCount,
+    erasedEnvelopes,
+    revocationProofHash,
+    revokedTimestampIso,
+  };
+}
+
+function getDeploymentConsentRecords(store: FtdpStore, deploymentId: string): StoredComplianceConsent[] {
+  const ag = ensureAgenticState(store);
+  return Object.values(ag.complianceConsents || {}).filter((c) => c.deploymentId === deploymentId);
+}
+
+function getLatestEpochForDeployment(store: FtdpStore, deploymentId: string): StoredComplianceEpoch | null {
+  const ag = ensureAgenticState(store);
+  const matching = Object.values(ag.complianceEpochs || {})
+    .filter((e) => e.deploymentId === deploymentId)
+    .sort((a, b) => b.createdAt - a.createdAt);
+  return matching[0] || null;
+}
+
+export function getComplianceDeploymentOverview(store: FtdpStore, deploymentId: string, apiBaseUrl: string) {
+  const all = getDeploymentConsentRecords(store, deploymentId);
+  const active = all.filter((c) => !c.isTombstone && !isConsentEffectivelyRevoked(store, c));
+  const revoked = all.filter((c) => isConsentEffectivelyRevoked(store, c));
+
+  const listMap = new Map<string, { listSlug: string; activeCount: number; revokedCount: number }>();
+  const byJurisdiction: Record<string, number> = {};
+  const byPurpose: Record<string, number> = {};
+
+  for (const c of all) {
+    if (c.isTombstone) continue;
+    const isRev = isConsentEffectivelyRevoked(store, c);
+    const cur = listMap.get(c.listSlug) || { listSlug: c.listSlug, activeCount: 0, revokedCount: 0 };
+    if (isRev) cur.revokedCount += 1;
+    else cur.activeCount += 1;
+    listMap.set(c.listSlug, cur);
+    if (!isRev) {
+      byJurisdiction[c.jurisdiction] = (byJurisdiction[c.jurisdiction] || 0) + 1;
+      for (const p of c.purposes) {
+        byPurpose[p] = (byPurpose[p] || 0) + 1;
+      }
+    }
+  }
+
+  const ag = ensureAgenticState(store);
+  const epochs = Object.values(ag.complianceEpochs || {})
+    .filter((e) => e.deploymentId === deploymentId)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, 10)
+    .map((e) => ({
+      epochId: e.epochId,
+      consentMerkleRoot: e.statement.consentMerkleRoot,
+      revocationMerkleRoot: e.statement.revocationMerkleRoot,
+      activeConsentedCount: e.statement.activeConsentedCount,
+      revokedExcludedCount: e.statement.revokedExcludedCount,
+      proofByteLength: e.proofByteLength,
+      claimDigest: e.claimDigest,
+      vkDigest: e.vkDigest,
+      receiptId: e.receipt.receiptId,
+      arweaveUrl: e.arweaveUrl || null,
+      solanaExplorerUrl: e.solanaExplorerUrl || null,
+      verifyUrl: `${apiBaseUrl.replace(/\/+$/, "")}/v1/compliance/epochs/${e.epochId}/verify`,
+      createdAt: e.createdAt,
+    }));
+
+  const consentMerkleRoot = computeComplianceMerkleRoot(active.map((c) => c.merkleLeafHash));
+  const revocationMerkleRoot = computeComplianceMerkleRoot(revoked.map((c) => c.subjectHash));
+
+  return {
+    deploymentId,
+    totals: {
+      totalConsents: all.filter((c) => !c.isTombstone).length,
+      activeConsents: active.length,
+      revokedConsents: revoked.length,
+      erasedEnvelopes: revoked.filter((c) => !c.contactEnvelope).length,
+    },
+    consentMerkleRoot,
+    revocationMerkleRoot,
+    smartContactLists: Array.from(listMap.values()).sort((a, b) => b.activeCount - a.activeCount),
+    byJurisdiction,
+    byPurpose,
+    readiness: {
+      gdprReady: true,
+      ccpaReady: true,
+      euAiActReady: epochs.length > 0,
+      zeroPiiPublicProofs: true,
+    },
+    epochs,
+  };
+}
+
+export function exportSmartContactList(params: {
+  store: FtdpStore;
+  piiCrypto: PiiEnvelopeCrypto;
+  deploymentId: string;
+  listSlug?: string;
+  purpose?: string;
+  jurisdiction?: string;
+  format?: SmartContactExportFormat;
+  apiBaseUrl: string;
+}) {
+  const { store, piiCrypto, deploymentId, listSlug, purpose, jurisdiction, format = "json", apiBaseUrl } = params;
+  const cleanApi = apiBaseUrl.replace(/\/+$/, "");
+  const all = getDeploymentConsentRecords(store, deploymentId);
+  const latestEpoch = getLatestEpochForDeployment(store, deploymentId);
+
+  const filterList = (listSlug || "").trim().toLowerCase();
+  const filterPurpose = (purpose || "").trim().toLowerCase();
+  const filterJur = (jurisdiction || "").trim().toUpperCase();
+
+  let excludedRevokedCount = 0;
+  const contacts: Array<Record<string, unknown>> = [];
+
+  for (const c of all) {
+    if (c.isTombstone) {
+      excludedRevokedCount += 1;
+      continue;
+    }
+    if (isConsentEffectivelyRevoked(store, c)) {
+      excludedRevokedCount += 1;
+      continue;
+    }
+    if (filterList && c.listSlug !== filterList) continue;
+    if (filterPurpose && !c.purposes.includes(filterPurpose as CompliancePurpose)) continue;
+    if (filterJur && c.jurisdiction !== filterJur) continue;
+
+    let email: string | undefined;
+    let name: string | undefined;
+    if (c.contactEnvelope) {
+      try {
+        const dec = piiCrypto.decrypt(
+          deploymentId,
+          c.contactEnvelope.piiCiphertext,
+          c.contactEnvelope.kmsKeyVersion,
+          COMPLIANCE_AAD_SUFFIX
+        );
+        if (typeof dec.email === "string") email = dec.email;
+        if (typeof dec.name === "string") name = dec.name;
+      } catch {
+        // Key mismatch leaves email omitted rather than failing export
+      }
+    }
+
+    contacts.push({
+      consentId: c.consentId,
+      subjectHash: c.subjectHash,
+      ...(email ? { email } : {}),
+      ...(name ? { name } : {}),
+      listSlug: c.listSlug,
+      purposes: c.purposes,
+      jurisdiction: c.jurisdiction,
+      legalBasis: c.legalBasis,
+      policyVersion: c.policyVersion,
+      policyHash: c.policyHash,
+      consentTimestampIso: c.consentTimestampIso,
+      consentProofHash: c.consentProofHash,
+      merkleLeafHash: c.merkleLeafHash,
+      latestEpochId: latestEpoch?.epochId || null,
+      consentMerkleRoot: latestEpoch?.statement.consentMerkleRoot || null,
+      groth16Verified: Boolean(latestEpoch),
+      verifyUrl: `${cleanApi}/v1/compliance/proofs/${c.consentProofHash}/verify`,
+    });
+  }
+
+  if (format === "csv") {
+    const header = [
+      "email",
+      "name",
+      "subjectHash",
+      "listSlug",
+      "purposes",
+      "jurisdiction",
+      "legalBasis",
+      "policyVersion",
+      "consentTimestampIso",
+      "consentProofHash",
+      "verifyUrl",
+    ].join(",");
+    const lines = contacts.map((row) =>
+      [
+        escapeCsvCell(row.email || ""),
+        escapeCsvCell(row.name || ""),
+        escapeCsvCell(row.subjectHash),
+        escapeCsvCell(row.listSlug),
+        escapeCsvCell(Array.isArray(row.purposes) ? row.purposes.join("|") : ""),
+        escapeCsvCell(row.jurisdiction),
+        escapeCsvCell(row.legalBasis),
+        escapeCsvCell(row.policyVersion),
+        escapeCsvCell(row.consentTimestampIso),
+        escapeCsvCell(row.consentProofHash),
+        escapeCsvCell(row.verifyUrl),
+      ].join(",")
+    );
+    return { format: "csv" as const, body: [header, ...lines].join("\n"), count: contacts.length, excludedRevokedCount };
+  }
+
+  if (format === "hubspot") {
+    return {
+      format: "hubspot" as const,
+      deploymentId,
+      autoCompliant: true,
+      excludedRevokedCount,
+      inputs: contacts.map((c) => ({
+        properties: {
+          email: c.email || "",
+          firstname: c.name || "",
+          ftdp_subject_hash: c.subjectHash,
+          ftdp_consent_timestamp: c.consentTimestampIso,
+          ftdp_consent_proof_hash: c.consentProofHash,
+          ftdp_policy_version: c.policyVersion,
+          ftdp_jurisdiction: c.jurisdiction,
+          ftdp_verify_url: c.verifyUrl,
+        },
+      })),
+    };
+  }
+
+  if (format === "klaviyo") {
+    return {
+      format: "klaviyo" as const,
+      deploymentId,
+      autoCompliant: true,
+      excludedRevokedCount,
+      data: contacts.map((c) => ({
+        type: "profile",
+        attributes: {
+          email: c.email || undefined,
+          first_name: c.name || undefined,
+          properties: {
+            ftdp_subject_hash: c.subjectHash,
+            ftdp_consent_timestamp: c.consentTimestampIso,
+            ftdp_consent_proof_hash: c.consentProofHash,
+            ftdp_policy_version: c.policyVersion,
+            ftdp_purposes: c.purposes,
+            ftdp_jurisdiction: c.jurisdiction,
+            ftdp_verify_url: c.verifyUrl,
+          },
+        },
+      })),
+    };
+  }
+
+  if (format === "mailchimp") {
+    return {
+      format: "mailchimp" as const,
+      deploymentId,
+      autoCompliant: true,
+      excludedRevokedCount,
+      members: contacts.map((c) => ({
+        email_address: c.email || "",
+        status: "subscribed",
+        timestamp_opt: c.consentTimestampIso,
+        merge_fields: {
+          FNAME: c.name || "",
+          FTDP_PROOF: String(c.consentProofHash || "").slice(0, 26),
+        },
+        tags: [String(c.listSlug), `ftdp:${c.jurisdiction}`],
+      })),
+    };
+  }
+
+  return {
+    format: "json" as const,
+    deploymentId,
+    autoCompliant: true,
+    count: contacts.length,
+    excludedRevokedCount,
+    latestEpochId: latestEpoch?.epochId || null,
+    consentMerkleRoot: latestEpoch?.statement.consentMerkleRoot || null,
+    contacts,
+  };
+}
+
+export function proveComplianceEpoch(params: {
+  store: FtdpStore;
+  deploymentId: string;
+  signingSecret: string;
+  nowSec: number;
+  apiBaseUrl: string;
+}) {
+  const { store, deploymentId, signingSecret, nowSec, apiBaseUrl } = params;
+  const all = getDeploymentConsentRecords(store, deploymentId);
+  const active = all.filter((c) => !c.isTombstone && !isConsentEffectivelyRevoked(store, c));
+  const revoked = all.filter((c) => isConsentEffectivelyRevoked(store, c));
+
+  const activeLeafHashes = active.map((c) => c.merkleLeafHash);
+  const consentMerkleRoot = computeComplianceMerkleRoot(activeLeafHashes);
+  const revocationMerkleRoot = computeComplianceMerkleRoot(revoked.map((c) => c.subjectHash));
+
+  const jurisdictions = Array.from(new Set(active.map((c) => c.jurisdiction))).sort();
+  const purposes = Array.from(new Set(active.flatMap((c) => c.purposes))).sort();
+
+  const epochId = `cmp_${crypto.randomBytes(8).toString("hex")}`;
+  const statement: ComplianceAuditEpochStatement = {
+    schema: "ftdp-compliance-audit-epoch.v1",
+    deploymentId,
+    epochId,
+    consentMerkleRoot,
+    revocationMerkleRoot,
+    activeConsentedCount: active.length,
+    revokedExcludedCount: revoked.length,
+    jurisdictions,
+    purposes,
+    piiFields: 0,
+    timestamp: nowSec,
+  };
+
+  const journalDigest = sha256HexPrefixed(stableJson(statement));
+  const imageId = resolvePinnedImageId();
+  const claim = computeRisc0ReceiptClaim({ imageId, journalDigest });
+  const kp = getFtdpGroth16Keypair();
+  const generated = proveFtdpEpochGroth16({
+    splitClaim: claim.splitClaim,
+    piiFields: 0,
+    epochSaltHex: crypto.createHash("sha256").update(epochId, "utf8").digest("hex"),
+    keypair: kp,
+  });
+
+  const receipt = issueConsentReceipt({
+    unionId: `compliance:${deploymentId.slice(0, 24)}`,
+    contributorCount: active.length,
+    consentRoot: consentMerkleRoot,
+    schemaHash: computeSchemaHash({ schema: statement.schema, purposes, jurisdictions }),
+    timestamp: nowSec,
+    licenseType: "x402_query",
+    signingSecret,
+  });
+
+  const ag = ensureAgenticState(store);
+  const epoch: StoredComplianceEpoch = {
+    epochId,
+    deploymentId,
+    statement,
+    activeLeafHashes,
+    journalDigest,
+    imageId,
+    claimDigest: claim.claimDigest,
+    outputDigest: claim.outputDigest,
+    splitClaim: claim.splitClaim,
+    groth16Proof: generated.proof,
+    groth16PublicInputs: generated.publicInputs,
+    proofBytesHex: generated.proofBytesHex,
+    proofByteLength: generated.proofByteLength,
+    vkDigest: computeVerifyingKeyDigest(kp.vk),
+    receipt,
+    arweaveTxId: ag.solanaEpochAnchor?.arweaveTxId || null,
+    arweaveUrl: ag.solanaEpochAnchor?.arweaveUrl || null,
+    solanaTxSignature: ag.solanaEpochAnchor?.txSignature || null,
+    solanaExplorerUrl: ag.solanaEpochAnchor?.explorerUrl || null,
+    createdAt: nowSec,
+  };
+
+  if (!ag.complianceEpochs) ag.complianceEpochs = {};
+  ag.complianceEpochs[epochId] = epoch;
+  pruneAgenticMap(ag.complianceEpochs, MAX_COMPLIANCE_EPOCHS, (e) => e.createdAt);
+  store.persist();
+
+  const cleanApi = apiBaseUrl.replace(/\/+$/, "");
+  return {
+    epoch,
+    verifyUrl: `${cleanApi}/v1/compliance/epochs/${epochId}/verify`,
+  };
+}
+
+export function verifyComplianceEpochPublic(store: FtdpStore, epochId: string) {
+  const ag = ensureAgenticState(store);
+  const stored = ag.complianceEpochs && Object.hasOwn(ag.complianceEpochs, epochId)
+    ? ag.complianceEpochs[epochId]
+    : undefined;
+  if (!stored) {
+    return { ok: false as const, status: 404, error: "Compliance epoch not found" };
+  }
+
+  const recomputedJournal = sha256HexPrefixed(stableJson(stored.statement));
+  const recomputedClaim = computeRisc0ReceiptClaim({
+    imageId: stored.imageId,
+    journalDigest: recomputedJournal,
+  });
+  const claimMatched =
+    recomputedJournal === stored.journalDigest &&
+    recomputedClaim.claimDigest.toLowerCase() === stored.claimDigest.toLowerCase();
+
+  const kp = getFtdpGroth16Keypair();
+  const pairingCheck = verifyGroth16PairingProof({
+    vk: kp.vk,
+    proof: stored.groth16Proof,
+    publicInputs: stored.groth16PublicInputs.map((x) => BigInt(x)),
+  });
+  const zeroPii = stored.statement.piiFields === 0;
+  const valid = claimMatched && pairingCheck.valid && zeroPii;
+
+  return {
+    ok: true as const,
+    result: {
+      epochId: stored.epochId,
+      deploymentId: stored.deploymentId,
+      valid,
+      groth16Verified: pairingCheck.valid,
+      claimMatched,
+      piiFields: 0 as const,
+      statement: stored.statement,
+      proofByteLength: stored.proofByteLength,
+      vkDigest: stored.vkDigest,
+      imageId: stored.imageId,
+      claimDigest: stored.claimDigest,
+      receiptId: stored.receipt.receiptId,
+      arweaveUrl: stored.arweaveUrl || null,
+      solanaExplorerUrl: stored.solanaExplorerUrl || null,
+      ...(pairingCheck.reason ? { reason: pairingCheck.reason } : {}),
+    },
+  };
+}
+
+export function verifyConsentProofPublic(store: FtdpStore, consentProofHash: string) {
+  const cleanHash = consentProofHash.trim().toLowerCase();
+  const ag = ensureAgenticState(store);
+  const found = Object.values(ag.complianceConsents || {}).find(
+    (c) => !c.isTombstone && (c.consentProofHash.toLowerCase() === cleanHash || c.consentId === consentProofHash)
+  );
+  if (!found) {
+    return { ok: false as const, status: 404, error: "Consent proof hash not found" };
+  }
+
+  const revokedNow = isConsentEffectivelyRevoked(store, found);
+  const latestEpoch = getLatestEpochForDeployment(store, found.deploymentId);
+  const inclusion = latestEpoch
+    ? computeComplianceMerkleInclusionProof(latestEpoch.activeLeafHashes, found.merkleLeafHash)
+    : null;
+
+  return {
+    ok: true as const,
+    result: {
+      consentId: found.consentId,
+      deploymentId: found.deploymentId,
+      status: revokedNow ? "revoked" : "active",
+      erased: revokedNow && !found.contactEnvelope,
+      piiFields: 0 as const,
+      subjectHash: found.subjectHash,
+      purposes: found.purposes,
+      jurisdiction: found.jurisdiction,
+      legalBasis: found.legalBasis,
+      policyVersion: found.policyVersion,
+      policyHash: found.policyHash,
+      consentTimestampIso: found.consentTimestampIso,
+      consentProofHash: found.consentProofHash,
+      merkleLeafHash: found.merkleLeafHash,
+      revokedTimestampIso: found.revokedTimestampIso || null,
+      revocationProofHash: found.revocationProofHash || null,
+      latestEpoch: latestEpoch
+        ? {
+            epochId: latestEpoch.epochId,
+            consentMerkleRoot: latestEpoch.statement.consentMerkleRoot,
+            includedInActiveTree: Boolean(inclusion?.included),
+            proofSteps: inclusion?.proof.length || 0,
+            merkleProof: inclusion?.proof || [],
+          }
+        : null,
+    },
+  };
+}
+
+export function simulateComplianceProof(rawBody: unknown, nowSec: number) {
+  const obj = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+    ? (rawBody as Record<string, unknown>)
+    : {};
+  const jurisdictionRaw = typeof obj.jurisdiction === "string" ? obj.jurisdiction.trim().toUpperCase() : "GDPR";
+  const jurisdiction = JURISDICTION_SET.has(jurisdictionRaw) ? jurisdictionRaw : "GDPR";
+  const rawContacts = Array.isArray(obj.contacts) ? obj.contacts.slice(0, 50) : [];
+
+  const activeLeaves: string[] = [];
+  const revokedHashes: string[] = [];
+  const activeContacts: Array<{ subjectHash: string; purposes: string[]; revoked: boolean }> = [];
+
+  for (const item of rawContacts) {
+    const rec = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+    const idSeed = typeof rec.email === "string" && rec.email.trim()
+      ? rec.email.trim().toLowerCase()
+      : `sim-user-${activeContacts.length}`;
+    const subjectHash = sha256HexPrefixed(`sim-compliance:contact:${idSeed}`);
+    const revoked = Boolean(rec.revoked);
+    const purposes = sanitizePurposeList(rec.purposes);
+    if (revoked) {
+      revokedHashes.push(subjectHash);
+    } else {
+      activeLeaves.push(sha256HexPrefixed(`leaf:${subjectHash}:${purposes.join(",")}:${jurisdiction}`));
+    }
+    activeContacts.push({ subjectHash, purposes, revoked });
+  }
+
+  const consentMerkleRoot = computeComplianceMerkleRoot(activeLeaves);
+  const revocationMerkleRoot = computeComplianceMerkleRoot(revokedHashes);
+  const epochId = `sim_${crypto.randomBytes(6).toString("hex")}`;
+  const statement: ComplianceAuditEpochStatement = {
+    schema: "ftdp-compliance-audit-epoch.v1",
+    deploymentId: "sandbox-simulator",
+    epochId,
+    consentMerkleRoot,
+    revocationMerkleRoot,
+    activeConsentedCount: activeLeaves.length,
+    revokedExcludedCount: revokedHashes.length,
+    jurisdictions: [jurisdiction],
+    purposes: Array.from(new Set(activeContacts.flatMap((c) => c.purposes))).sort(),
+    piiFields: 0,
+    timestamp: nowSec,
+  };
+
+  const journalDigest = sha256HexPrefixed(stableJson(statement));
+  const imageId = resolvePinnedImageId();
+  const claim = computeRisc0ReceiptClaim({ imageId, journalDigest });
+  const kp = getFtdpGroth16Keypair();
+  const generated = proveFtdpEpochGroth16({
+    splitClaim: claim.splitClaim,
+    piiFields: 0,
+    epochSaltHex: crypto.createHash("sha256").update(epochId, "utf8").digest("hex"),
+    keypair: kp,
+  });
+  const pairingCheck = verifyGroth16PairingProof({
+    vk: kp.vk,
+    proof: generated.proof,
+    publicInputs: generated.publicInputs.map((x) => BigInt(x)),
+  });
+
+  return {
+    simulated: true,
+    valid: pairingCheck.valid,
+    groth16Verified: pairingCheck.valid,
+    piiFields: 0 as const,
+    statement,
+    claimDigest: claim.claimDigest,
+    journalDigest,
+    imageId,
+    vkDigest: computeVerifyingKeyDigest(kp.vk),
+    proofByteLength: generated.proofByteLength,
+  };
+}

@@ -102,7 +102,13 @@ const DOC_NAV_GROUPS: Array<{
 
 const API_ENDPOINTS = [
   { group: "Health & SDK", method: "GET", path: "/health", desc: "Node health, storageDriver ('defradb' | 'local'), settlementRails, and live defradbConnected status" },
-  { group: "Health & SDK", method: "GET", path: "/sdk/ftdp-snippet.js", desc: "Hosted zero-dependency auto-capture <head> browser snippet (v1.4.0 — topics, SPA, read time, Cookie Bridge, outbound clicks, search)" },
+  { group: "Health & SDK", method: "GET", path: "/sdk/ftdp-snippet.js", desc: "Hosted zero-dependency auto-capture & compliance <head> browser snippet (v1.5.0 — topics, SPA, Cookie Bridge, timestamped opt-in proofs & zero-email revocations)" },
+  { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/opt-ins", desc: "Ingest timestamped consent opt-in proof (SHA-256 subjectHash + policyHash; optional email encrypted via AES-256-GCM)" },
+  { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/revocations", desc: "Ingest opt-out / GDPR Art. 17 erasure (permanently deletes encrypted contact envelope & records tombstone)" },
+  { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/deployments/:id/smart-contacts", desc: "Owner/scoped-agent Smart Contact List feed (format=json|csv|hubspot|klaviyo|mailchimp; auto-excludes revoked users)" },
+  { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/deployments/:id/epochs/prove", desc: "Generate 196B BLS12-381 Groth16 + RISC Zero exclusion proof over active & revocation Merkle roots" },
+  { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/epochs/:epochId/verify", desc: "Public zero-PII regulator verification for compliance audit epochs" },
+  { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/proofs/:consentProofHash/verify", desc: "Public zero-PII single opt-in proof verifier with Merkle inclusion path" },
   { group: "Auth", method: "POST", path: "/api/v1/auth/privy/verify", desc: "Verify Email / Google / Embedded Wallet login token and issue 24h Bearer JWT" },
   { group: "Auth", method: "POST", path: "/api/v1/auth/solana/nonce", desc: "Issue one-time 5-minute sign-in challenge for Phantom / Solflare Ed25519 login" },
   { group: "Auth", method: "POST", path: "/api/v1/auth/solana/verify", desc: "Verify Solana Ed25519 signature and issue 24h Bearer JWT" },
@@ -130,7 +136,7 @@ const API_ENDPOINTS = [
   { group: "Discovery", method: "GET", path: "/llms.txt & /openapi.json", desc: "Plaintext LLM guide and OpenAPI 3.1 schema for autonomous agent onboarding" },
   { group: "x402 Licensing", method: "GET", path: "/v1/x402/unions", desc: "Public catalog of active Data Unions with schema, contributor count & USDC price (alias: /v1/x402/data-unions)" },
   { group: "x402 Licensing", method: "GET", path: "/v1/x402/unions/:id/query", desc: "HTTP 402 pay-per-query USDC endpoint returning zero-PII cohorts + signed FTDP_CONSENT_V1 receipt" },
-  { group: "MCP & Keys", method: "POST", path: "/mcp", desc: "Hosted Streamable-HTTP JSON-RPC 2.0 MCP server (8 scoped tools; GET /mcp for capabilities)" },
+  { group: "MCP & Keys", method: "POST", path: "/mcp", desc: "Hosted Streamable-HTTP JSON-RPC 2.0 MCP server (10 scoped tools incl. ftdp_read_user_context & ftdp_verify_compliance_epoch; GET /mcp for capabilities)" },
   { group: "MCP & Keys", method: "POST", path: "/v1/agents/keys", desc: "Issue revocable scoped agent keys (ftdp_agt_..., SHA-256 hashed at rest); GET to list, DELETE /:id to revoke" },
   { group: "Signals & Receipts", method: "POST", path: "/v1/unions/:id/signals", desc: "1-snippet Panorama zero-PII signal bridge (fail-closed 400 pii_forbidden + per-publisher Sybil rate caps)" },
   { group: "Signals & Receipts", method: "GET", path: "/v1/receipts/:id", desc: "Public cryptographic verifier for FTDP_CONSENT_V1 provenance & zero-PII consent receipts" },
@@ -609,7 +615,7 @@ Value: ftdp-site-verification=<your-unique-token>`}
                   onCopy={props.copyText}
                 />
 
-                <h3>Step 3: What <code>ftdp-snippet.js v1.4.0</code> Auto-Captures (Zero PII)</h3>
+                <h3>Step 3: What <code>ftdp-snippet.js v1.5.0</code> Auto-Captures (Zero PII)</h3>
                 <p>
                   Once installed, the snippet automatically streams rich, privacy-safe audience signals
                   to your Data Union and live Dashboard — including full React/Next.js SPA navigation

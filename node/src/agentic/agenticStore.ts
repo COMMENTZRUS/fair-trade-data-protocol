@@ -392,6 +392,10 @@ export interface AgenticState {
   contextGrants?: Record<string, import("./contextVault").StoredContextGrant>;
   /** Zero-knowledge coarse trait proofs bound to Living History Memory Vaults */
   contextTraitProofs?: Record<string, import("./contextVault").StoredTraitProof>;
+  /** Compliance Proof-as-a-Service timestamped opt-ins & revocations (GDPR, CCPA, EU AI Act) */
+  complianceConsents?: Record<string, import("./complianceProofs").StoredComplianceConsent>;
+  /** Verifiable BLS12-381 Groth16 regulatory exclusion audit epochs */
+  complianceEpochs?: Record<string, import("./complianceProofs").StoredComplianceEpoch>;
 }
 
 export interface DatasetPrivacyLedgerEntry {
@@ -546,6 +550,8 @@ export function createEmptyAgenticState(): AgenticState {
     computeEpochBudgets: {},
     contextGrants: {},
     contextTraitProofs: {},
+    complianceConsents: {},
+    complianceEpochs: {},
   };
 }
 
@@ -573,6 +579,8 @@ export function ensureAgenticState(store: FtdpStore): AgenticState {
   if (!ag.kya) ag.kya = {};
   if (!ag.rfds) ag.rfds = {};
   if (!ag.webhooks) ag.webhooks = {};
+  if (!ag.complianceConsents) ag.complianceConsents = {};
+  if (!ag.complianceEpochs) ag.complianceEpochs = {};
 
   for (const def of DEFAULT_UNION_PROFILES) {
     if (!ag.unionCatalog[def.id]) {

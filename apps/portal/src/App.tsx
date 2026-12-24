@@ -31,6 +31,7 @@ import { UseCasesPage } from "./components/UseCasesPage";
 import { LivingHistoryPage } from "./components/LivingHistoryPage";
 import { PrivateUnionsPage } from "./components/PrivateUnionsPage";
 import { CleanRoomsPage } from "./components/CleanRoomsPage";
+import { ComplianceProofsPage } from "./components/ComplianceProofsPage";
 import { AntiReconstructionPage } from "./components/AntiReconstructionPage";
 
 function pushHash(hash: string) {
@@ -202,6 +203,15 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  function openComplianceProofs() {
+    setView("compliance");
+    setLearnMenuOpen(false);
+    setEnterpriseMenuOpen(false);
+    setMobileMenuOpen(false);
+    pushHash("compliance");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   function openAntiReconstruction() {
     setView("anti-reconstruction");
     setLearnMenuOpen(false);
@@ -224,6 +234,15 @@ export default function App() {
         setView("private-unions");
       } else if (h === "clean-rooms" || h === "data-clean-rooms" || h === "cleanroom") {
         setView("clean-rooms");
+      } else if (
+        h === "compliance" ||
+        h === "compliance-proofs" ||
+        h === "gdpr" ||
+        h === "ccpa" ||
+        h === "eu-ai-act" ||
+        h === "smart-contacts"
+      ) {
+        setView("compliance");
       } else if (
         h === "data-attacks" ||
         h === "dataattacks" ||
@@ -913,6 +932,7 @@ export default function App() {
         onOpenLivingHistory={openLivingHistory}
         onOpenPrivateUnions={openPrivateUnions}
         onOpenCleanRooms={openCleanRooms}
+        onOpenComplianceProofs={openComplianceProofs}
         onOpenAntiReconstruction={openAntiReconstruction}
         onOpenLearn={openLearn}
         onOpenOnboard={openOnboard}
@@ -936,6 +956,7 @@ export default function App() {
           onOpenLivingHistory={openLivingHistory}
           onOpenPrivateUnions={openPrivateUnions}
           onOpenCleanRooms={openCleanRooms}
+          onOpenComplianceProofs={openComplianceProofs}
           onOpenAntiReconstruction={openAntiReconstruction}
           onOpenLearn={openLearn}
           onOpenDevelopers={openDevelopers}
@@ -983,6 +1004,19 @@ export default function App() {
           myDeployments={myDeployments}
           onSignIn={handlePrimarySignIn}
           onOpenPrivateUnions={openPrivateUnions}
+          onOpenDevelopers={openDevelopers}
+          copyText={copyText}
+          notify={notify}
+        />
+      )}
+
+      {view === "compliance" && (
+        <ComplianceProofsPage
+          nodeUrl={nodeUrl}
+          isSignedIn={isSignedIn}
+          authJwt={authJwt}
+          myDeployments={myDeployments}
+          onSignIn={handlePrimarySignIn}
           onOpenDevelopers={openDevelopers}
           copyText={copyText}
           notify={notify}
@@ -1111,6 +1145,7 @@ export default function App() {
         onOpenLivingHistory={openLivingHistory}
         onOpenPrivateUnions={openPrivateUnions}
         onOpenCleanRooms={openCleanRooms}
+        onOpenComplianceProofs={openComplianceProofs}
         onOpenAntiReconstruction={openAntiReconstruction}
         onOpenOnboard={openOnboard}
         onOpenDashboard={() => openDashboard()}

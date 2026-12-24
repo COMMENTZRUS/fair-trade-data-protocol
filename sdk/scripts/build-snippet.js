@@ -9,9 +9,9 @@ fs.mkdirSync(outDir, { recursive: true });
 // outbound curated story clicks, returning-reader cohorts, sanitized search,
 // zero-PII first-party prior-cookie importer + salted SHA-256 cookie bridge,
 // automatic PII field classification, and hard secret/password/payment blocklist.
-const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser Snippet v1.4.0 (MIT) */
+const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Compliance Proof Browser Snippet v1.5.0 (MIT) */
 (function (global) {
-  var SNIPPET_VERSION = "1.4.0";
+  var SNIPPET_VERSION = "1.5.0";
   var BLOCKED_FIELD_RE = /pass(word|wd)?|pwd|secret|token|csrf|cvv|cvc|ccnum|card|cc[-_]|pan|exp(ir)?|pin|otp|2fa|mfa|session|api.?key|auth|bearer|user.?id|iban|routing|ssn|social.?sec/i;
   var BLOCKED_AUTOCOMPLETE_RE = /^(?:cc-|current-password|new-password|one-time-code|username)/i;
   var PII_FIELD_RE = /email|e-mail|phone|mobile|tel|first.?name|last.?name|full.?name|^name$|address|street|city|zip|postal|dob|birth/i;
@@ -696,7 +696,13 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser S
     activeReadMs: 0,
     activeStartMs: null,
     readCompleteSent: false,
-    readCheckTimer: null
+    readCheckTimer: null,
+    compliance: {
+      policyVersion: "2026-01",
+      policyHash: "",
+      jurisdiction: "GLOBAL",
+      defaultListSlug: "default-contacts"
+    }
   };
 
   function hasConsent() {
@@ -977,9 +983,50 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser S
 
     if (state.autoCapture.forms) {
       document.addEventListener("submit", function (ev) {
-        if (!hasConsent()) return;
         var form = ev.target;
         if (!form || !form.elements || form.hasAttribute("data-ftdp-ignore")) return;
+
+        // Declarative zero-JS compliance opt-in capture (works even before analytics consent is granted)
+        if (
+          form.getAttribute &&
+          (form.hasAttribute("data-ftdp-compliance-list") || form.hasAttribute("data-ftdp-purposes"))
+        ) {
+          var consentBox = form.querySelector ? form.querySelector("[data-ftdp-consent-checkbox]") : null;
+          if (!consentBox || consentBox.checked) {
+            var optEmail = "";
+            var optName = "";
+            for (var c = 0; c < form.elements.length; c++) {
+              var ce = form.elements[c];
+              if (!ce || (ce.hasAttribute && ce.hasAttribute("data-ftdp-ignore"))) continue;
+              var ct = String(ce.type || "").toLowerCase();
+              var cn = String(ce.name || "").toLowerCase();
+              if (!optEmail && (ct === "email" || /email|e-mail/.test(cn)) && ce.value) {
+                optEmail = String(ce.value).trim();
+              } else if (!optName && /full.?name|first.?name|^name$/.test(cn) && ce.value) {
+                optName = sanitizeText(ce.value, 80);
+              }
+            }
+            if (optEmail || state.userId) {
+              var rawPurposes = form.getAttribute("data-ftdp-purposes") || "marketing_email";
+              var parsedPurposes = rawPurposes
+                .split(",")
+                .map(function (p) { return p.trim().toLowerCase(); })
+                .filter(Boolean);
+              FTDP.recordOptIn({
+                email: optEmail || undefined,
+                name: optName || undefined,
+                listSlug: form.getAttribute("data-ftdp-compliance-list") || state.compliance.defaultListSlug,
+                purposes: parsedPurposes.length > 0 ? parsedPurposes : ["marketing_email"],
+                jurisdiction: form.getAttribute("data-ftdp-jurisdiction") || state.compliance.jurisdiction,
+                policyVersion: form.getAttribute("data-ftdp-policy-version") || state.compliance.policyVersion,
+                optInMethod: "checkbox_form",
+                legalBasis: "explicit_opt_in"
+              }).catch(function () {});
+            }
+          }
+        }
+
+        if (!hasConsent()) return;
         var ctx = extractArticleContext();
         var rawFields = [];
         var searchVal = "";
@@ -1170,6 +1217,20 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser S
       state.apiKey = cfg.apiKey || "";
       state.piiFieldNames = Array.isArray(cfg.piiFieldNames) ? cfg.piiFieldNames : [];
       state.allowedCookies = Array.isArray(cfg.allowedCookies) ? cfg.allowedCookies : [];
+      if (cfg.compliance && typeof cfg.compliance === "object") {
+        if (typeof cfg.compliance.policyVersion === "string" && cfg.compliance.policyVersion.trim()) {
+          state.compliance.policyVersion = sanitizeText(cfg.compliance.policyVersion.trim(), 32);
+        }
+        if (typeof cfg.compliance.policyHash === "string" && cfg.compliance.policyHash.trim()) {
+          state.compliance.policyHash = cfg.compliance.policyHash.trim().toLowerCase();
+        }
+        if (typeof cfg.compliance.jurisdiction === "string" && cfg.compliance.jurisdiction.trim()) {
+          state.compliance.jurisdiction = cfg.compliance.jurisdiction.trim().toUpperCase();
+        }
+        if (typeof cfg.compliance.defaultListSlug === "string" && cfg.compliance.defaultListSlug.trim()) {
+          state.compliance.defaultListSlug = normalizeTopicSlug(cfg.compliance.defaultListSlug) || "default-contacts";
+        }
+      }
       if (cfg.autoCapture === true) {
         state.autoCapture = {
           pageViews: true,
@@ -1241,13 +1302,156 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture Browser S
         enriched.title = sanitizeText(enriched.title, 120);
       }
       return sendRecord(actionName || "story_action", enriched, undefined, dataId);
+    },
+    recordOptIn: async function (opts) {
+      var o = opts && typeof opts === "object" ? opts : {};
+      var rawEmail = typeof o.email === "string" ? o.email.trim().toLowerCase() : "";
+      var rawExtId = typeof o.externalId === "string" ? o.externalId.trim() : "";
+      var normalizedId = rawEmail || rawExtId || String(state.userId || "anonymous");
+      var subjectHash =
+        typeof o.subjectHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(o.subjectHash.trim())
+          ? o.subjectHash.trim().toLowerCase()
+          : await sha256Hex(String(state.deploymentId || "") + ":contact:" + normalizedId);
+      var consentTimestampIso = new Date().toISOString();
+      var consentTimestampSec = Math.floor(Date.now() / 1000);
+      var policyVersion = sanitizeText(o.policyVersion || state.compliance.policyVersion || "2026-01", 32) || "2026-01";
+      var jurisdiction = String(o.jurisdiction || state.compliance.jurisdiction || "GLOBAL").trim().toUpperCase();
+      var listSlug = normalizeTopicSlug(o.listSlug || state.compliance.defaultListSlug || "default-contacts") || "default-contacts";
+      var purposesRaw = Array.isArray(o.purposes) && o.purposes.length > 0 ? o.purposes : ["marketing_email"];
+      var purposeSet = {};
+      purposesRaw.forEach(function (p) {
+        var clean = String(p || "").trim().toLowerCase();
+        if (clean) purposeSet[clean] = true;
+      });
+      var sortedPurposes = Object.keys(purposeSet).sort();
+      var resolvedPolicyHash =
+        typeof o.policyHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(o.policyHash.trim())
+          ? o.policyHash.trim().toLowerCase()
+          : state.compliance.policyHash && /^0x[0-9a-fA-F]{64}$/.test(state.compliance.policyHash)
+          ? state.compliance.policyHash
+          : await sha256Hex(
+              "ftdp:policy:" +
+                String(state.deploymentId || "") +
+                ":" +
+                policyVersion +
+                ":" +
+                sanitizeText(o.evidenceText || "", 200)
+            );
+      var consentProofHash = await sha256Hex(
+        "ftdp:compliance-optin:v1|" +
+          String(state.deploymentId || "") +
+          "|" +
+          subjectHash +
+          "|" +
+          sortedPurposes.join(",") +
+          "|" +
+          policyVersion +
+          "|" +
+          resolvedPolicyHash +
+          "|" +
+          jurisdiction +
+          "|" +
+          consentTimestampIso
+      );
+      var payload = {
+        deploymentId: state.deploymentId,
+        subjectHash: subjectHash,
+        purposes: sortedPurposes,
+        jurisdiction: jurisdiction,
+        policyVersion: policyVersion,
+        policyHash: resolvedPolicyHash,
+        listSlug: listSlug,
+        legalBasis: String(o.legalBasis || "explicit_opt_in"),
+        optInMethod: String(o.optInMethod || "api"),
+        consentTimestampIso: consentTimestampIso,
+        consentTimestampSec: consentTimestampSec,
+        consentProofHash: consentProofHash,
+        snippetVersion: SNIPPET_VERSION
+      };
+      if (rawEmail || (typeof o.name === "string" && o.name.trim())) {
+        payload.contactPayload = {};
+        if (rawEmail) payload.contactPayload.email = rawEmail;
+        if (typeof o.name === "string" && o.name.trim()) {
+          payload.contactPayload.name = sanitizeText(o.name.trim(), 80);
+        }
+      }
+      if (o.consentFlags !== undefined) {
+        state.consentFlags = String(o.consentFlags);
+        emitInitialPageView();
+      }
+      var headers = { "Content-Type": "application/json" };
+      if (state.apiKey) headers["x-ftdp-api-key"] = state.apiKey;
+      var respData = {};
+      if (state.endpoint && state.deploymentId) {
+        var resp = await fetch(state.endpoint + "/v1/compliance/opt-ins", {
+          method: "POST",
+          headers: headers,
+          body: JSON.stringify(payload)
+        });
+        respData = await resp.json().catch(function () { return {}; });
+        if (!resp.ok) {
+          throw new Error(respData.error || ("Compliance opt-in failed (HTTP " + resp.status + ")"));
+        }
+      }
+      return Object.assign({}, respData, {
+        subjectHash: subjectHash,
+        consentProofHash: consentProofHash,
+        consentTimestampIso: consentTimestampIso,
+        policyHash: resolvedPolicyHash
+      });
+    },
+    recordRevocation: async function (opts) {
+      var o = opts && typeof opts === "object" ? opts : {};
+      var rawEmail = typeof o.email === "string" ? o.email.trim().toLowerCase() : "";
+      var rawExtId = typeof o.externalId === "string" ? o.externalId.trim() : "";
+      var subjectHash =
+        typeof o.subjectHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(o.subjectHash.trim())
+          ? o.subjectHash.trim().toLowerCase()
+          : await sha256Hex(
+              String(state.deploymentId || "") + ":contact:" + (rawEmail || rawExtId || String(state.userId || "anonymous"))
+            );
+      var revokePurposes = Array.isArray(o.purposes) ? o.purposes.map(function (p) { return String(p || "").trim().toLowerCase(); }).filter(Boolean) : [];
+      var jurisdiction = String(o.jurisdiction || state.compliance.jurisdiction || "GLOBAL").trim().toUpperCase();
+      var reason = sanitizeText(o.reason || "user_opt_out", 120);
+      // Raw email is NEVER transmitted on revocation — only subjectHash leaves the browser
+      var payload = {
+        deploymentId: state.deploymentId,
+        subjectHash: subjectHash,
+        purposes: revokePurposes,
+        reason: reason,
+        jurisdiction: jurisdiction,
+        revokedTimestampIso: new Date().toISOString()
+      };
+      if (revokePurposes.length === 0 || revokePurposes.indexOf("*") !== -1) {
+        state.consentFlags = "0";
+      }
+      var headers = { "Content-Type": "application/json" };
+      if (state.apiKey) headers["x-ftdp-api-key"] = state.apiKey;
+      var respData = {};
+      if (state.endpoint && state.deploymentId) {
+        var resp = await fetch(state.endpoint + "/v1/compliance/revocations", {
+          method: "POST",
+          headers: headers,
+          body: JSON.stringify(payload)
+        });
+        respData = await resp.json().catch(function () { return {}; });
+        if (!resp.ok) {
+          throw new Error(respData.error || ("Compliance revocation failed (HTTP " + resp.status + ")"));
+        }
+      }
+      return Object.assign({}, respData, {
+        subjectHash: subjectHash,
+        revoked: true
+      });
     }
   };
   FTDP.trackEngagement = FTDP.trackStoryAction;
+  FTDP.captureComplianceConsent = FTDP.recordOptIn;
+  FTDP.revokeComplianceConsent = FTDP.recordRevocation;
 
   global.FTDP = FTDP;
 })(typeof window !== "undefined" ? window : globalThis);
 `;
 
 fs.writeFileSync(path.join(outDir, "ftdp-snippet.js"), snippetSource, "utf8");
-console.log("Built embeddable auto-capture browser snippet v1.4.0:", path.join(outDir, "ftdp-snippet.js"));
+console.log("Built embeddable auto-capture browser snippet v1.5.0:", path.join(outDir, "ftdp-snippet.js"));

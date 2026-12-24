@@ -8,6 +8,7 @@ export type ViewMode =
   | "living-history"
   | "private-unions"
   | "clean-rooms"
+  | "compliance"
   | "onboard"
   | "dashboard"
   | "learn"

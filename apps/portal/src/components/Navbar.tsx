@@ -24,6 +24,7 @@ interface NavbarProps {
   onOpenLivingHistory: () => void;
   onOpenPrivateUnions: () => void;
   onOpenCleanRooms: () => void;
+  onOpenComplianceProofs: () => void;
   onOpenAntiReconstruction: () => void;
   onOpenLearn: (topic: LearnTopic) => void;
   onOpenOnboard: () => void;
@@ -87,6 +88,7 @@ export function Navbar({
   onOpenLivingHistory,
   onOpenPrivateUnions,
   onOpenCleanRooms,
+  onOpenComplianceProofs,
   onOpenAntiReconstruction,
   onOpenLearn,
   onOpenOnboard,
@@ -213,7 +215,7 @@ export function Navbar({
               <button
                 ref={enterpriseTriggerRef}
                 type="button"
-                className={`v2-nav-item ${view === "private-unions" || view === "clean-rooms" ? "active" : ""}`}
+                className={`v2-nav-item ${view === "private-unions" || view === "clean-rooms" || view === "compliance" ? "active" : ""}`}
                 aria-expanded={enterpriseMenuOpen}
                 aria-haspopup="menu"
                 onClick={() => {
@@ -242,6 +244,15 @@ export function Navbar({
                   >
                     <strong>Data Clean Rooms</strong>
                     <span>Zero-row overlap, attribution &amp; k-anon compute</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="ftd-dropdown-item"
+                    onClick={() => { closeAllMenus(); onOpenComplianceProofs(); }}
+                  >
+                    <strong>Compliance Proofs</strong>
+                    <span>GDPR, CCPA, EU AI Act &amp; Smart Contact Lists</span>
                   </button>
                 </div>
               )}
@@ -423,6 +434,13 @@ export function Navbar({
             onClick={onOpenCleanRooms}
           >
             Enterprise Data Clean Rooms
+          </button>
+          <button
+            type="button"
+            className={`ftd-mobile-link sub ${view === "compliance" ? "active" : ""}`}
+            onClick={onOpenComplianceProofs}
+          >
+            Compliance Proofs &amp; Smart Contacts
           </button>
           <button
             type="button"

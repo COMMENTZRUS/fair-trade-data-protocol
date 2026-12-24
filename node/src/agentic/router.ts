@@ -56,6 +56,17 @@ import {
   verifyVaultTraitProof,
 } from "./contextVault";
 import {
+  exportSmartContactList,
+  getComplianceDeploymentOverview,
+  proveComplianceEpoch,
+  recordComplianceOptIn,
+  recordComplianceRevocation,
+  simulateComplianceProof,
+  SmartContactExportFormat,
+  verifyComplianceEpochPublic,
+  verifyConsentProofPublic,
+} from "./complianceProofs";
+import {
   authenticateLivingHistorySyncKey,
   deleteLivingHistorySession,
   getLivingHistorySyncKeyStatus,
@@ -237,6 +248,7 @@ export async function tryHandleAgenticRoute(
     method !== "OPTIONS" &&
     pathname !== "/v1/living-history/local-chat" &&
     pathname !== "/v1/clean-rooms/simulate" &&
+    pathname !== "/v1/compliance/simulate" &&
     !pathname.endsWith("/chat")
   ) {
     return jsonReply(403, {
@@ -1834,6 +1846,156 @@ export async function tryHandleAgenticRoute(
     const res = getCleanRoomForCaller(store, safeDecode(dcrAuditMatch[1]), caller, nowSec);
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, { data: sanitizeCleanRoomAuditForCaller(res.room, caller) });
+  }
+
+  // ==================== 12. COMPLIANCE PROOF-AS-A-SERVICE & SMART CONTACT LISTS ====================
+  if (pathname === "/v1/compliance/simulate" && method === "POST") {
+    if (!consumeIpRouteLimit("compliance-sim", clientIp, 30, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for compliance proof simulator." });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    return jsonReply(200, simulateComplianceProof(parsed.body, nowSec));
+  }
+
+  const cmpEpochVerifyMatch = pathname.match(/^\/v1\/compliance\/epochs\/([^/]+)\/verify$/);
+  if (cmpEpochVerifyMatch && method === "GET") {
+    const res = verifyComplianceEpochPublic(store, safeDecode(cmpEpochVerifyMatch[1]));
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, res.result, { "Cache-Control": "public, max-age=60" });
+  }
+
+  const cmpProofVerifyMatch = pathname.match(/^\/v1\/compliance\/proofs\/([^/]+)\/verify$/);
+  if (cmpProofVerifyMatch && method === "GET") {
+    const res = verifyConsentProofPublic(store, safeDecode(cmpProofVerifyMatch[1]));
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, res.result, { "Cache-Control": "public, max-age=60" });
+  }
+
+  if (pathname === "/v1/compliance/opt-ins" && method === "POST") {
+    if (!consumeIpRouteLimit("compliance-optin", clientIp, 120, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for compliance opt-in ingestion." });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = await recordComplianceOptIn({
+      store,
+      piiCrypto,
+      defraClient: ctx.defraClient,
+      rawBody: parsed.body,
+      nowSec,
+      apiBaseUrl,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(res.status, {
+      saved: true,
+      consent: res.consent,
+      verifyUrl: res.verifyUrl,
+    }, { "Cache-Control": "no-store" });
+  }
+
+  if (pathname === "/v1/compliance/revocations" && method === "POST") {
+    if (!consumeIpRouteLimit("compliance-revoke", clientIp, 120, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for compliance revocation ingestion." });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = recordComplianceRevocation({ store, rawBody: parsed.body, nowSec });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(res.status, res, { "Cache-Control": "no-store" });
+  }
+
+  const canAccessComplianceDeployment = (deploymentId: string, requiredScope: AgentKeyScope) => {
+    const dep = store.state.deployments[deploymentId];
+    if (!dep) return { ok: false as const, status: 404, error: "Deployment not found" };
+    if (isNodeOperator) return { ok: true as const, dep };
+    if (!session && !agentKey) {
+      return { ok: false as const, status: 401, error: "Authentication required" };
+    }
+    if (agentKey) {
+      if (!hasAgentScope(agentKey, requiredScope)) {
+        return { ok: false as const, status: 403, error: `Forbidden: ${requiredScope} scope required` };
+      }
+      const tenant = agentKey.tenantId.trim().toLowerCase();
+      const ownsTenant = [dep.id, dep.ownerPrivyId, dep.ownerEmail, dep.adminAddress]
+        .some((v) => v && v.toLowerCase() === tenant && v !== "0x0000000000000000000000000000000000000000");
+      if (ownsTenant) return { ok: true as const, dep };
+      return { ok: false as const, status: 403, error: "Forbidden: deployment access denied" };
+    }
+    if (session) {
+      const zeroAddr = "0x0000000000000000000000000000000000000000";
+      const sPrivy = (session.privyUserId || "").toLowerCase();
+      const sWallet = (session.verifiedWallet || "").toLowerCase();
+      const sSub = (session.subject || "").toLowerCase();
+      const dPrivy = (dep.ownerPrivyId || "").toLowerCase();
+      const dAdmin = (dep.adminAddress || "").toLowerCase();
+      const dEmail = (dep.ownerEmail || "").toLowerCase();
+      const dVerified = (dep.ownerVerifiedWallet || "").toLowerCase();
+      const matched =
+        (sPrivy && dPrivy && sPrivy === dPrivy) ||
+        (sWallet && sWallet !== zeroAddr && (sWallet === dAdmin || sWallet === dVerified)) ||
+        (sSub && sSub !== zeroAddr && (sSub === dEmail || sSub === dPrivy || sSub === dVerified));
+      if (matched) return { ok: true as const, dep };
+    }
+    return { ok: false as const, status: 403, error: "Forbidden: deployment owner access required" };
+  };
+
+  const cmpOverviewMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/overview$/);
+  if (cmpOverviewMatch && method === "GET") {
+    const depId = safeDecode(cmpOverviewMatch[1]);
+    const authz = canAccessComplianceDeployment(depId, "read:catalog");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    return jsonReply(200, getComplianceDeploymentOverview(store, depId, apiBaseUrl), { "Cache-Control": "no-store" });
+  }
+
+  const cmpContactsMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/smart-contacts$/);
+  if (cmpContactsMatch && method === "GET") {
+    const depId = safeDecode(cmpContactsMatch[1]);
+    const authz = canAccessComplianceDeployment(depId, "read:catalog");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    const rawFmt = (url.searchParams.get("format") || "json").trim().toLowerCase();
+    const fmt: SmartContactExportFormat =
+      rawFmt === "csv" || rawFmt === "hubspot" || rawFmt === "klaviyo" || rawFmt === "mailchimp"
+        ? rawFmt
+        : "json";
+    const exported = exportSmartContactList({
+      store,
+      piiCrypto,
+      deploymentId: depId,
+      listSlug: url.searchParams.get("listSlug") || undefined,
+      purpose: url.searchParams.get("purpose") || undefined,
+      jurisdiction: url.searchParams.get("jurisdiction") || undefined,
+      format: fmt,
+      apiBaseUrl,
+    });
+    if (exported.format === "csv") {
+      return {
+        status: 200,
+        headers: {
+          ...baseHeaders,
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": `attachment; filename="ftdp-smart-contacts-${depId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 24)}.csv"`,
+          "Cache-Control": "no-store",
+        },
+        body: exported.body,
+      };
+    }
+    return jsonReply(200, exported, { "Cache-Control": "no-store" });
+  }
+
+  const cmpProveMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/epochs\/prove$/);
+  if (cmpProveMatch && method === "POST") {
+    const depId = safeDecode(cmpProveMatch[1]);
+    const authz = canAccessComplianceDeployment(depId, "manage:union");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    const proved = proveComplianceEpoch({
+      store,
+      deploymentId: depId,
+      signingSecret,
+      nowSec,
+      apiBaseUrl,
+    });
+    return jsonReply(201, proved, { "Cache-Control": "no-store" });
   }
 
   return null;

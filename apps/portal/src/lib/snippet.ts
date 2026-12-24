@@ -1,7 +1,7 @@
 import { AutoCaptureConfig, PlatformGuide, UsdcPayoutRail } from "./types";
 
-export const SNIPPET_VERSION = "1.4.0";
-export const EXTENSION_VERSION = "3.5.1";
+export const SNIPPET_VERSION = "1.5.0";
+export const EXTENSION_VERSION = "3.7.0";
 
 export const DEFAULT_AUTO_CAPTURE: AutoCaptureConfig = {
   pageViews: true,
@@ -31,6 +31,11 @@ export interface SnippetOptions {
   siteName?: string;
   autoCapture?: AutoCaptureConfig;
   includeAllowedCookies?: boolean;
+  compliance?: {
+    policyVersion?: string;
+    jurisdiction?: string;
+    defaultListSlug?: string;
+  };
 }
 
 export function buildSnippetCode(opts: SnippetOptions): string {
@@ -53,6 +58,10 @@ export function buildSnippetCode(opts: SnippetOptions): string {
     ? `,\n    allowedCookies: ["theme", "locale"] // Passwords, cards & logins shredded locally in browser; zero raw PII`
     : "";
 
+  const complianceLine = opts.compliance
+    ? `,\n    compliance: {\n      policyVersion: ${JSON.stringify(opts.compliance.policyVersion || "2026-01")},\n      jurisdiction: ${JSON.stringify(opts.compliance.jurisdiction || "GLOBAL")},\n      defaultListSlug: ${JSON.stringify(opts.compliance.defaultListSlug || "default-contacts")}\n    }`
+    : "";
+
   return `${headerComment}
 <script src="${snippetHost}/sdk/ftdp-snippet.js"></script>
 <script>
@@ -68,7 +77,7 @@ ${walletLine}
       scrollDepth: ${auto.scrollDepth},
       forms: ${auto.forms},
       cookies: ${auto.cookies}
-    }${allowedCookiesLine}
+    }${allowedCookiesLine}${complianceLine}
   });
 </script>`;
 }

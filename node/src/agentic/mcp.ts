@@ -11,6 +11,7 @@ import {
 import { MCP_TOOL_NAMES } from "./discovery";
 import { computeSchemaHash, issueConsentReceipt, verifyConsentReceipt } from "./receipts";
 import { readContextWithGrant } from "./contextVault";
+import { verifyComplianceEpochPublic, verifyConsentProofPublic } from "./complianceProofs";
 import {
   buildZeroPiiCohortPayload,
   computeUnionConsentRoot,
@@ -127,6 +128,19 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
       properties: {
         contextToken: { type: "string", description: "User-issued ftdp_ctx_... grant token" },
         format: { type: "string", enum: ["json", "markdown"] },
+      },
+      required: [],
+    },
+  },
+  {
+    name: "ftdp_verify_compliance_epoch",
+    description: "Verify a GDPR/CCPA/EU AI Act compliance exclusion audit epoch (by epochId) or single timestamped opt-in proof (by consentProofHash).",
+    requiredScope: "read:catalog",
+    inputSchema: {
+      type: "object",
+      properties: {
+        epochId: { type: "string", description: "Compliance epoch ID (cmp_...)" },
+        consentProofHash: { type: "string", description: "0x-prefixed SHA-256 consent proof hash" },
       },
       required: [],
     },
@@ -396,6 +410,22 @@ export async function handleMcpPost(params: {
           return wrapToolResult({ error: ctxRes.error, status: ctxRes.status }, true);
         }
         return wrapToolResult(ctxRes.payload);
+      }
+
+      case "ftdp_verify_compliance_epoch": {
+        const epochId = typeof args.epochId === "string" ? args.epochId.trim() : "";
+        const consentProofHash = typeof args.consentProofHash === "string" ? args.consentProofHash.trim() : "";
+        if (epochId) {
+          const check = verifyComplianceEpochPublic(store, epochId);
+          if (!check.ok) return wrapToolResult({ error: check.error, status: check.status }, true);
+          return wrapToolResult(check.result);
+        }
+        if (consentProofHash) {
+          const check = verifyConsentProofPublic(store, consentProofHash);
+          if (!check.ok) return wrapToolResult({ error: check.error, status: check.status }, true);
+          return wrapToolResult(check.result);
+        }
+        return wrapToolResult({ error: "Provide either epochId or consentProofHash" }, true);
       }
     }
   }

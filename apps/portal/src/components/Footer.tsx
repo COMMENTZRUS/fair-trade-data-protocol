@@ -11,6 +11,7 @@ interface FooterProps {
   onOpenLivingHistory: () => void;
   onOpenPrivateUnions: () => void;
   onOpenCleanRooms: () => void;
+  onOpenComplianceProofs?: () => void;
   onOpenAntiReconstruction: () => void;
   onOpenOnboard: () => void;
   onOpenDashboard: () => void;
@@ -26,6 +27,7 @@ export function Footer({
   onOpenLivingHistory,
   onOpenPrivateUnions,
   onOpenCleanRooms,
+  onOpenComplianceProofs,
   onOpenAntiReconstruction,
   onOpenOnboard,
   onOpenDashboard,
@@ -77,6 +79,11 @@ export function Footer({
             <button type="button" className="v2-footer-link" onClick={onOpenLivingHistory}>Living History App (Light Node)</button>
             <button type="button" className="v2-footer-link" onClick={onOpenPrivateUnions}>Private Data Unions (Invite-Only)</button>
             <button type="button" className="v2-footer-link" onClick={onOpenCleanRooms}>Enterprise Data Clean Rooms</button>
+            {onOpenComplianceProofs && (
+              <button type="button" className="v2-footer-link" onClick={onOpenComplianceProofs}>
+                Compliance Proofs (GDPR / EU AI Act)
+              </button>
+            )}
             <button type="button" className="v2-footer-link" onClick={onOpenAntiReconstruction}>Data Attacks</button>
             <a className="v2-footer-link" href={CHROME_STORE_URL} target="_blank" rel="noopener noreferrer">
               Chrome / Brave Web Store ↗
