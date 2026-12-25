@@ -685,7 +685,7 @@ export async function tryHandleAgenticRoute(
     return jsonReply(result.status, result.payload);
   }
 
-  if (method === "GET" && pathname === "/v1/passport/network") {
+  if (method === "GET" && (pathname === "/v1/passport/network" || pathname === "/v1/passport/network-health")) {
     return jsonReply(
       200,
       {

@@ -60,8 +60,10 @@ export function base58Decode(input: string): Buffer {
 }
 
 export function base58Encode(buf: Uint8Array): string {
+  if (buf.length === 0) return "";
   let leadingZeros = 0;
   while (leadingZeros < buf.length && buf[leadingZeros] === 0) leadingZeros++;
+  if (leadingZeros === buf.length) return "1".repeat(leadingZeros);
   const digits: number[] = [0];
   for (let i = leadingZeros; i < buf.length; i++) {
     let carry = buf[i];

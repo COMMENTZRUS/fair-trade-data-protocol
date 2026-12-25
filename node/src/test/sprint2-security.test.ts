@@ -407,6 +407,7 @@ test("Sprint 2 P0 Security: operator privilege separation, tenant key/ceiling is
     const prodSrv = createFtdpServer({
       store: new FtdpStore(),
       jwtSecret,
+      corsOrigin: "https://fairtradedata.xyz",
     });
     const prodCall = async (method: string, route: string, body?: unknown) =>
       prodSrv.handleRequest(
@@ -420,6 +421,49 @@ test("Sprint 2 P0 Security: operator privilege separation, tenant key/ceiling is
     assert.equal((await prodCall("POST", "/v1/webhooks", { url: "https://example.com/hook", events: ["rfd.cleared"] })).status, 401);
     assert.equal((await prodCall("POST", "/v1/agents/keys", { label: "anon" })).status, 401);
     assert.equal((await prodCall("POST", "/v1/query/anon", {})).status, 401);
+
+    // P1-12 + P2-19d: /v1/passport/network-health alias, HSTS header, and dynamic Panorama/FTDP CORS
+    const netHealth = await prodSrv.handleRequest(
+      "GET",
+      "/v1/passport/network-health",
+      { host: "ftdp-node-production.up.railway.app", origin: "https://panoramaprotocol.com" },
+      "",
+      "203.0.113.55"
+    );
+    assert.equal(netHealth.status, 200);
+    assert.equal(
+      netHealth.headers["Strict-Transport-Security"],
+      "max-age=31536000; includeSubDomains"
+    );
+    assert.equal(netHealth.headers["Access-Control-Allow-Origin"], "https://panoramaprotocol.com");
+    assert.equal(netHealth.headers["Vary"], "Origin");
+    const nhBody = JSON.parse(netHealth.body) as { activeLightNodes: number; dailySnapshotSchedule: unknown };
+    assert.equal(typeof nhBody.activeLightNodes, "number");
+    assert.ok(nhBody.dailySnapshotSchedule);
+
+    for (const allowedOrigin of [
+      "https://fairtradedata.org",
+      "https://fairtradedata.xyz",
+      "https://panoramaprotocol.com",
+    ]) {
+      const r = await prodSrv.handleRequest(
+        "GET",
+        "/health",
+        { host: "ftdp-node-production.up.railway.app", origin: allowedOrigin },
+        "",
+        "203.0.113.55"
+      );
+      assert.equal(r.headers["Access-Control-Allow-Origin"], allowedOrigin);
+      assert.equal(r.headers["Vary"], "Origin");
+    }
+    const evilCors = await prodSrv.handleRequest(
+      "GET",
+      "/health",
+      { host: "ftdp-node-production.up.railway.app", origin: "https://evil.example" },
+      "",
+      "203.0.113.55"
+    );
+    assert.notEqual(evilCors.headers["Access-Control-Allow-Origin"], "https://evil.example");
   } finally {
     if (prevReqAuth === undefined) delete process.env.FTDP_REQUIRE_AUTH;
     else process.env.FTDP_REQUIRE_AUTH = prevReqAuth;

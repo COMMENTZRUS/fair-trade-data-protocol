@@ -679,6 +679,11 @@ export function createFtdpServer(options: FtdpServerOptions) {
 
     const rawHostHeader = typeof headers.host === "string" && headers.host.trim() ? headers.host.trim() : "localhost";
     const hostHeader = /^[a-z0-9.-]+(?::\d{1,5})?$/i.test(rawHostHeader) ? rawHostHeader : "localhost";
+    const isProductionRuntime =
+      process.env.NODE_ENV === "production" ||
+      Boolean(process.env.RAILWAY_ENVIRONMENT) ||
+      process.env.FTDP_REQUIRE_AUTH === "true";
+
     let url: URL;
     try {
       url = new URL(rawUrl || "/", `http://${hostHeader}`);
@@ -689,16 +694,14 @@ export function createFtdpServer(options: FtdpServerOptions) {
           "Content-Type": "application/json; charset=utf-8",
           "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
           "X-Content-Type-Options": "nosniff",
+          ...(isProductionRuntime
+            ? { "Strict-Transport-Security": "max-age=31536000; includeSubDomains" }
+            : {}),
         },
         body: JSON.stringify({ error: "Invalid request URL" }),
       };
     }
     const pathname = url.pathname;
-
-    const isProductionRuntime =
-      process.env.NODE_ENV === "production" ||
-      Boolean(process.env.RAILWAY_ENVIRONMENT) ||
-      process.env.FTDP_REQUIRE_AUTH === "true";
 
     const reqOrigin = typeof headers.origin === "string" ? headers.origin : undefined;
     const pinnedExtensionOrigins = new Set(
@@ -734,14 +737,21 @@ export function createFtdpServer(options: FtdpServerOptions) {
       .map((s) => s.trim())
       .filter(Boolean);
     const isWildcardCors = allowedOrigins.includes("*");
+    const builtInAllowedOrigins = new Set([
+      "https://fairtradedata.org",
+      "https://www.fairtradedata.org",
+      "https://fairtradedata.xyz",
+      "https://www.fairtradedata.xyz",
+      "https://panoramaprotocol.com",
+      "https://www.panoramaprotocol.com",
+    ]);
     const resolvedCorsOrigin = isWildcardCors
       ? "*"
       : isPassportExtensionOrigin && reqOrigin
       ? reqOrigin
       : reqOrigin &&
         (allowedOrigins.includes(reqOrigin) ||
-          reqOrigin === "https://fairtradedata.org" ||
-          reqOrigin === "https://www.fairtradedata.org" ||
+          builtInAllowedOrigins.has(reqOrigin) ||
           isVerifiedOriginAcrossDeployments(reqOrigin, store.state.domains))
       ? reqOrigin
       : allowedOrigins[0] || "https://fairtradedata.org";
@@ -758,6 +768,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
       "X-Content-Type-Options": "nosniff",
       "X-Frame-Options": "DENY",
       "Referrer-Policy": "no-referrer",
+      ...(isProductionRuntime
+        ? { "Strict-Transport-Security": "max-age=31536000; includeSubDomains" }
+        : {}),
     };
 
     const reply = (status: number, payload: unknown) => ({

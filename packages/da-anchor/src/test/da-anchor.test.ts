@@ -29,6 +29,7 @@ import {
   verifyRfc6962RawLeafProof,
   encodeCompactU16,
   base58Decode,
+  base58Encode,
 } from "../index";
 
 function createTestEd25519Signer() {
@@ -428,4 +429,13 @@ test("Audit fixes: allowInsecureHttp forwarding, memo hex32 & RPC sig validation
   cycle.self = cycle;
   assert.throws(() => rfc6962LeafHashJson(cycle), /circular/i);
   assert.throws(() => rfc6962LeafHashJson(undefined), /non-JSON/i);
+
+  // P3-1: base58Encode handles empty and all-zero buffers without off-by-one extra '1'
+  assert.equal(base58Encode(Buffer.alloc(0)), "");
+  assert.equal(base58Encode(Buffer.alloc(1, 0)), "1");
+  assert.equal(base58Encode(Buffer.alloc(32, 0)), "1".repeat(32));
+  assert.equal(base58Decode(base58Encode(Buffer.alloc(32, 0))).length, 32);
+  assert.equal(base58Encode(Buffer.from([0, 0, 1])), "112");
+  const sample = crypto.randomBytes(32);
+  assert.deepEqual(base58Decode(base58Encode(sample)), sample);
 });
