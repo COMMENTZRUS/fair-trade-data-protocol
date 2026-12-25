@@ -10,6 +10,8 @@ export interface TrackedAcpGrant {
   docIds: string[];
   peerMultiaddr?: string;
   expires: number; // Unix timestamp (seconds)
+  status?: "activating" | "active";
+  version?: number;
 }
 
 export interface ReapSummary {
@@ -22,12 +24,14 @@ export interface ReapSummary {
 /**
  * Local Zanzibar ACP does not auto-expire relationships on Unix timestamps.
  * `GrantExpirationReaper` tracks active `AccessPermissions` grants synced to `defradb.rs`,
- * persists them into `FtdpStore` so restarts never orphan active grants, and automatically
- * revokes `licensed_reader` relations + drops P2P peer replication once `grant.expires <= now`.
+ * persists them into `FtdpStore` with write-ahead `"activating"` records so restarts never
+ * orphan active grants, and automatically revokes `licensed_reader` relations + drops P2P
+ * peer replication once `grant.expires <= now`.
  */
 export class GrantExpirationReaper {
   private readonly grants = new Map<string, TrackedAcpGrant>();
   private readonly runner: IntervalRunner;
+  private reapQueue: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly defra?: DefraClient, private readonly store?: FtdpStore) {
     this.rehydrateFromStore();
@@ -42,6 +46,8 @@ export class GrantExpirationReaper {
         this.grants.set(key, {
           ...grant,
           docIds: Array.isArray(grant.docIds) ? [...grant.docIds] : [],
+          status: grant.status || "active",
+          version: typeof grant.version === "number" ? grant.version : 1,
         });
       }
     }
@@ -59,28 +65,45 @@ export class GrantExpirationReaper {
 
   async activateGrant(grant: Omit<TrackedAcpGrant, "grantKey">): Promise<TrackedAcpGrant> {
     const grantKey = `${grant.grantorDeploymentId.toLowerCase()}:${grant.granteeDeploymentId.toLowerCase()}:${grant.buyerDid}`;
-    const full: TrackedAcpGrant = { ...grant, grantKey };
+    const existing = this.grants.get(grantKey);
+    const version = (existing?.version ?? 0) + 1;
+    const activating: TrackedAcpGrant = {
+      ...grant,
+      docIds: [...grant.docIds],
+      grantKey,
+      status: "activating",
+      version,
+    };
+
+    // Write-ahead persist BEFORE mutating DefraDB so a crash midway cannot orphan ACP relations/replicators
+    this.grants.set(grantKey, activating);
+    this.persistToStore();
 
     if (this.defra) {
-      for (const docId of full.docIds) {
+      for (const docId of activating.docIds) {
         await this.defra.addDocumentRelation({
           collection: "FtdpAnonRecord",
           docId,
           relation: "licensed_reader",
-          actorDid: full.buyerDid,
+          actorDid: activating.buyerDid,
         });
       }
-      if (full.peerMultiaddr) {
+      if (activating.peerMultiaddr) {
         await this.defra.addP2pReplicator({
           collection: "FtdpAnonRecord",
-          peerMultiaddr: full.peerMultiaddr,
+          peerMultiaddr: activating.peerMultiaddr,
         });
       }
     }
 
-    this.grants.set(grantKey, full);
-    this.persistToStore();
-    return full;
+    const current = this.grants.get(grantKey);
+    if (current && current.version === version) {
+      const full: TrackedAcpGrant = { ...activating, status: "active" };
+      this.grants.set(grantKey, full);
+      this.persistToStore();
+      return full;
+    }
+    return current ?? { ...activating, status: "active" };
   }
 
   getActiveGrants(): TrackedAcpGrant[] {
@@ -88,45 +111,62 @@ export class GrantExpirationReaper {
   }
 
   async reapExpiredGrants(nowSec = Math.floor(Date.now() / 1000)): Promise<ReapSummary> {
+    // Serialize overlapping reaper sweeps via promise chain mutex
+    const run = this.reapQueue.then(
+      () => this.runReapSweep(nowSec),
+      () => this.runReapSweep(nowSec)
+    );
+    this.reapQueue = run.catch(() => {});
+    return run;
+  }
+
+  private async runReapSweep(nowSec: number): Promise<ReapSummary> {
     let revokedGrants = 0;
     let revokedRelations = 0;
     let droppedReplicators = 0;
 
-    for (const [key, grant] of Array.from(this.grants.entries())) {
-      if (grant.expires > nowSec) continue;
+    for (const [key, snapshot] of Array.from(this.grants.entries())) {
+      if (snapshot.expires > nowSec) continue;
+      const expectedVersion = snapshot.version ?? 0;
+      const expectedExpires = snapshot.expires;
 
       try {
         if (this.defra) {
-          for (const docId of grant.docIds) {
+          for (const docId of snapshot.docIds) {
             await this.defra.deleteDocumentRelation({
               collection: "FtdpAnonRecord",
               docId,
               relation: "licensed_reader",
-              actorDid: grant.buyerDid,
+              actorDid: snapshot.buyerDid,
             });
             revokedRelations += 1;
           }
-          if (grant.peerMultiaddr) {
+          if (snapshot.peerMultiaddr) {
             await this.defra.removeP2pReplicator({
               collection: "FtdpAnonRecord",
-              peerMultiaddr: grant.peerMultiaddr,
+              peerMultiaddr: snapshot.peerMultiaddr,
             });
             droppedReplicators += 1;
           }
         } else {
-          revokedRelations += grant.docIds.length;
-          if (grant.peerMultiaddr) droppedReplicators += 1;
+          revokedRelations += snapshot.docIds.length;
+          if (snapshot.peerMultiaddr) droppedReplicators += 1;
         }
 
-        this.grants.delete(key);
-        revokedGrants += 1;
+        // Only remove grant if it was not renewed/replaced while awaiting DefraDB deletes
+        const current = this.grants.get(key);
+        if (
+          current &&
+          (current.version ?? 0) === expectedVersion &&
+          current.expires === expectedExpires
+        ) {
+          this.grants.delete(key);
+          this.persistToStore();
+          revokedGrants += 1;
+        }
       } catch (err) {
         console.error(JSON.stringify({ level: "error", msg: "failed to reap grant", grantKey: key, error: String(err) }));
       }
-    }
-
-    if (revokedGrants > 0) {
-      this.persistToStore();
     }
 
     return { checkedAt: nowSec, revokedGrants, revokedRelations, droppedReplicators };

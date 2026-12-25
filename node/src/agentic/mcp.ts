@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { FtdpStore } from "../store";
 import { PiiEnvelopeCrypto } from "../piiCrypto";
 import {
@@ -6,6 +7,7 @@ import {
   ensureAgenticState,
   evaluateKyaReputation,
   hasAgentScope,
+  resolveCanonicalUnionId,
   StoredAgentKey,
 } from "./agenticStore";
 import { MCP_TOOL_NAMES } from "./discovery";
@@ -332,9 +334,10 @@ export async function handleMcpPost(params: {
       }
 
       case "ftdp_inspect_union_schema": {
-        const unionId = typeof args.unionId === "string" ? args.unionId.trim() : "";
-        const u = ag.unionCatalog[unionId];
-        if (!u) return wrapToolResult({ error: "Data Union not found", unionId }, true);
+        const rawUnionId = typeof args.unionId === "string" ? args.unionId.trim() : "";
+        const unionId = resolveCanonicalUnionId(rawUnionId);
+        const u = Object.hasOwn(ag.unionCatalog, unionId) ? ag.unionCatalog[unionId] : undefined;
+        if (!u) return wrapToolResult({ error: "Data Union not found", unionId: rawUnionId }, true);
         return wrapToolResult({
           unionId: u.id,
           name: u.name,
@@ -348,7 +351,7 @@ export async function handleMcpPost(params: {
           schemaHash: computeSchemaHash(u.schema),
           consentRoot: computeUnionConsentRoot(store, unionId),
           contributorCount: getContributorCountForUnion(store, unionId),
-          stewardEnabled: Boolean(ag.stewards[unionId]?.enabled),
+          stewardEnabled: Boolean(Object.hasOwn(ag.stewards, unionId) && ag.stewards[unionId]?.enabled),
         });
       }
 
@@ -384,11 +387,38 @@ export async function handleMcpPost(params: {
       }
 
       case "ftdp_get_contributor_stats": {
-        const unionId = typeof args.unionId === "string" ? args.unionId.trim() : "";
-        const u = ag.unionCatalog[unionId];
-        if (!u) return wrapToolResult({ error: "Data Union not found", unionId }, true);
-        const pubMap = ag.publisherSignalCounts[unionId] || {};
+        const rawUnionId = typeof args.unionId === "string" ? args.unionId.trim() : "";
+        const unionId = resolveCanonicalUnionId(rawUnionId);
+        const u = Object.hasOwn(ag.unionCatalog, unionId) ? ag.unionCatalog[unionId] : undefined;
+        if (!u) return wrapToolResult({ error: "Data Union not found", unionId: rawUnionId }, true);
+        const pubMap = Object.hasOwn(ag.publisherSignalCounts, unionId) ? ag.publisherSignalCounts[unionId] || {} : {};
         const totalPubSignals = Object.values(pubMap).reduce((a, b) => a + b, 0);
+        const canViewBreakdown = hasAgentScope(agentKey, "manage:union");
+        const cohort = buildZeroPiiCohortPayload(store, unionId, undefined, {
+          nowSec,
+          antiReconstructionStrict: params.antiReconstructionStrict,
+        });
+        if (!canViewBreakdown) {
+          const shareValues = Object.values(pubMap).map((c) => (totalPubSignals > 0 ? (c / totalPubSignals) * 100 : 0));
+          const maxSharePct = shareValues.length > 0 ? Number(Math.max(...shareValues).toFixed(1)) : 0;
+          const bucketCounts = { under1Pct: 0, pct1To10: 0, pct10To50: 0, over50Pct: 0 };
+          for (const pct of shareValues) {
+            if (pct < 1) bucketCounts.under1Pct += 1;
+            else if (pct < 10) bucketCounts.pct1To10 += 1;
+            else if (pct <= 50) bucketCounts.pct10To50 += 1;
+            else bucketCounts.over50Pct += 1;
+          }
+          return wrapToolResult({
+            unionId,
+            contributorCount: cohort.contributorCount,
+            totalConsentedSignals: cohort.totalConsentedSignals,
+            splitBps: u.splitBps,
+            revenueStats: u.stats,
+            contributorBreakdownRestricted: true,
+            distributionBuckets: bucketCounts,
+            maxSharePct,
+          });
+        }
         const contributors = Object.entries(pubMap)
           .sort((a, b) => b[1] - a[1])
           .map(([publisherId, signalCount]) => ({
@@ -396,10 +426,7 @@ export async function handleMcpPost(params: {
             signalCount,
             sharePct: totalPubSignals > 0 ? Number(((signalCount / totalPubSignals) * 100).toFixed(2)) : 0,
           }));
-        const cohort = buildZeroPiiCohortPayload(store, unionId, undefined, {
-          nowSec,
-          antiReconstructionStrict: params.antiReconstructionStrict,
-        });
+        const stewardEntry = Object.hasOwn(ag.stewards, unionId) ? ag.stewards[unionId] : undefined;
         return wrapToolResult({
           unionId,
           contributorCount: cohort.contributorCount,
@@ -407,7 +434,7 @@ export async function handleMcpPost(params: {
           splitBps: u.splitBps,
           revenueStats: u.stats,
           contributors,
-          flaggedSybilPublishers: ag.stewards[unionId]?.lastEpochReport?.flaggedSybilPublishers || [],
+          flaggedSybilPublishers: stewardEntry?.lastEpochReport?.flaggedSybilPublishers || [],
         });
       }
 
@@ -418,14 +445,23 @@ export async function handleMcpPost(params: {
 
       case "ftdp_list_rfds": {
         const statusFilter = typeof args.status === "string" ? args.status : "";
+        const pseudoActor = (id: string) =>
+          `actor_${crypto.createHash("sha256").update(String(id || "")).digest("hex").slice(0, 8)}`;
         const all = Object.values(ag.rfds);
-        const filtered = statusFilter ? all.filter((r) => r.status === statusFilter) : all;
+        const filtered = (statusFilter ? all.filter((r) => r.status === statusFilter) : all).map((r) => ({
+          ...r,
+          buyerActorId: pseudoActor(r.buyerActorId),
+          quotes: r.quotes.map((q) => ({
+            ...q,
+            stewardActorId: pseudoActor(q.stewardActorId),
+          })),
+        }));
         return wrapToolResult({ rfds: filtered });
       }
 
       case "ftdp_verify_consent_receipt": {
         const receiptId = typeof args.receiptId === "string" ? args.receiptId.trim() : "";
-        const rec = ag.receipts[receiptId];
+        const rec = Object.hasOwn(ag.receipts, receiptId) ? ag.receipts[receiptId] : undefined;
         if (!rec) return wrapToolResult({ verified: false, error: "Receipt not found", receiptId }, true);
         const check = verifyConsentReceipt(rec, signingSecret);
         return wrapToolResult({ verified: check.valid, ...(check.reason ? { reason: check.reason } : {}), receipt: rec });

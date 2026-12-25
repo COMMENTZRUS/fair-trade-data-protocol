@@ -1,11 +1,15 @@
 # Self-bootstrapping Source Network defradb.rs v0.20.0 container (Apache-2.0 / MIT)
 # Strictly uses sourcenetwork/defradb.rs (NEVER the BSL 1.1 Go binary).
+# Pin base image digest in production builds, e.g. ubuntu:24.04@sha256:<digest>.
+# Set --build-arg REQUIRE_CHECKSUM=true and pass verified SHA-256 digests from the release page:
+#   curl -fsSL https://github.com/sourcenetwork/defradb.rs/releases/download/v0.20.0/defra_v0.20.0_linux_amd64.tar.gz | sha256sum
 FROM ubuntu:24.04
 
 ARG DEFRADB_VERSION=v0.20.0
 ARG TARGETARCH=amd64
 ARG DEFRADB_SHA256_AMD64=""
 ARG DEFRADB_SHA256_ARM64=""
+ARG REQUIRE_CHECKSUM=false
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl jq libssl3t64 libdbus-1-3 \
@@ -14,8 +18,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN ARCH="${TARGETARCH}" && \
     EXPECTED_SHA="${DEFRADB_SHA256_AMD64}" && \
     if [ "${ARCH}" = "arm64" ]; then EXPECTED_SHA="${DEFRADB_SHA256_ARM64}"; else ARCH="amd64"; fi && \
+    if [ "${REQUIRE_CHECKSUM}" = "true" ] && [ -z "${EXPECTED_SHA}" ]; then \
+      echo "ERROR: REQUIRE_CHECKSUM=true requires DEFRADB_SHA256_${ARCH^^} to be set" >&2; \
+      exit 1; \
+    fi && \
     curl -fsSL "https://github.com/sourcenetwork/defradb.rs/releases/download/${DEFRADB_VERSION}/defra_${DEFRADB_VERSION}_linux_${ARCH}.tar.gz" -o /tmp/defradb.tar.gz && \
-    if [ -n "${EXPECTED_SHA}" ]; then echo "${EXPECTED_SHA}  /tmp/defradb.tar.gz" | sha256sum -c -; fi && \
+    if [ -n "${EXPECTED_SHA}" ]; then echo "${EXPECTED_SHA}  /tmp/defradb.tar.gz" | sha256sum -c -; \
+    else echo "WARNING: DEFRADB_SHA256 not provided; skipping checksum verification (set REQUIRE_CHECKSUM=true in production)"; fi && \
     tar -xzf /tmp/defradb.tar.gz -C /usr/local/bin && \
     rm -f /tmp/defradb.tar.gz && \
     chmod +x /usr/local/bin/defradb || chmod +x /usr/local/bin/defra || true && \

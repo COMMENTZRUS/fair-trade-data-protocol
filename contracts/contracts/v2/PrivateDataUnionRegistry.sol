@@ -48,6 +48,7 @@ contract PrivateDataUnionRegistry {
     event PolicyHashUpdated(bytes32 indexed unionId, bytes32 policyHash);
     event UnionPausedUpdated(bytes32 indexed unionId, bool paused);
     event UnionAdminTransferStarted(bytes32 indexed unionId, address indexed currentAdmin, address indexed pendingAdmin);
+    event UnionAdminTransferCancelled(bytes32 indexed unionId, address indexed currentAdmin, address indexed cancelledPendingAdmin);
     event UnionAdminTransferred(bytes32 indexed unionId, address indexed previousAdmin, address indexed newAdmin);
 
     error ZeroAddress();
@@ -223,6 +224,12 @@ contract PrivateDataUnionRegistry {
         if (newAdmin == address(0)) revert ZeroAddress();
         unions[unionId].pendingAdmin = newAdmin;
         emit UnionAdminTransferStarted(unionId, msg.sender, newAdmin);
+    }
+
+    function cancelUnionAdminTransfer(bytes32 unionId) external onlyUnionAdmin(unionId) {
+        address cancelled = unions[unionId].pendingAdmin;
+        unions[unionId].pendingAdmin = address(0);
+        emit UnionAdminTransferCancelled(unionId, msg.sender, cancelled);
     }
 
     function acceptUnionAdmin(bytes32 unionId) external {

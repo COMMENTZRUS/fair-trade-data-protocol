@@ -7,9 +7,12 @@ import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 /// @title FtdAccessStaking
-/// @notice Modular v2 FTD token staking contract gating network read/write access and Mobile Node participation.
+/// @notice Legacy/optional modular v2 FTD token staking contract (core marketplace uses USDC with zero staking).
 contract FtdAccessStaking is Ownable, ReentrancyGuard {
     using SafeERC20 for IERC20;
+
+    /// @notice Upper bound preventing overflow/permanent stake lockout when configuring cooldowns.
+    uint256 public constant MAX_UNSTAKE_COOLDOWN = 30 days;
 
     struct StakePosition {
         uint256 stakedAmount;
@@ -33,6 +36,8 @@ contract FtdAccessStaking is Ownable, ReentrancyGuard {
     error ZeroAmount();
     error InsufficientStake(uint256 requested, uint256 available);
     error CooldownNotElapsed(uint256 nowTs, uint256 availableAt);
+    error CooldownTooLong(uint256 requested, uint256 maxAllowed);
+    error FeeOnTransferNotSupported(uint256 expected, uint256 received);
     error NothingToWithdraw();
     error InvalidAddress();
 
@@ -44,6 +49,7 @@ contract FtdAccessStaking is Ownable, ReentrancyGuard {
         uint256 unstakeCooldown_
     ) Ownable(initialOwner) {
         if (ftdToken_ == address(0)) revert InvalidAddress();
+        if (unstakeCooldown_ > MAX_UNSTAKE_COOLDOWN) revert CooldownTooLong(unstakeCooldown_, MAX_UNSTAKE_COOLDOWN);
         ftdToken = IERC20(ftdToken_);
         minReadWriteStake = minReadWriteStake_;
         minMobileNodeStake = minMobileNodeStake_;
@@ -55,6 +61,7 @@ contract FtdAccessStaking is Ownable, ReentrancyGuard {
         uint256 minMobileNodeStake_,
         uint256 unstakeCooldown_
     ) external onlyOwner {
+        if (unstakeCooldown_ > MAX_UNSTAKE_COOLDOWN) revert CooldownTooLong(unstakeCooldown_, MAX_UNSTAKE_COOLDOWN);
         minReadWriteStake = minReadWriteStake_;
         minMobileNodeStake = minMobileNodeStake_;
         unstakeCooldown = unstakeCooldown_;
@@ -63,13 +70,19 @@ contract FtdAccessStaking is Ownable, ReentrancyGuard {
 
     function stake(uint256 amount) external nonReentrant {
         if (amount == 0) revert ZeroAmount();
+        uint256 balBefore = ftdToken.balanceOf(address(this));
         ftdToken.safeTransferFrom(msg.sender, address(this), amount);
+        uint256 received = ftdToken.balanceOf(address(this)) - balBefore;
+        if (received != amount) revert FeeOnTransferNotSupported(amount, received);
         StakePosition storage pos = positions[msg.sender];
         pos.stakedAmount += amount;
         totalStaked += amount;
         emit Staked(msg.sender, amount, pos.stakedAmount);
     }
 
+    /// @notice Queue `amount` for unstaking after `unstakeCooldown`.
+    /// @dev Calling this again while tokens are already pending resets `unstakeAvailableAt`
+    ///      to `block.timestamp + unstakeCooldown` for the entire cumulative `pendingUnstake` balance.
     function requestUnstake(uint256 amount) external nonReentrant {
         if (amount == 0) revert ZeroAmount();
         StakePosition storage pos = positions[msg.sender];

@@ -10,10 +10,12 @@ import {
   ensureAgenticState,
   evaluateKyaReputation,
   recordKyaEvent,
+  resolveCanonicalUnionId,
   resolvePrimaryTreasuryRecipient,
   RfdQuote,
   StewardAgentConfig,
 } from "./agenticStore";
+import { scanForRawPii } from "./piiGuard";
 import { computeSchemaHash, issueConsentReceipt } from "./receipts";
 import { assertSafeExternalUrl, safeOutboundFetch, SafeFetchOptions } from "./ssrfGuard";
 import { emitSignedWebhookEvent } from "./webhooks";
@@ -69,22 +71,49 @@ export async function upsertStewardAgentConfig(params: {
     return { ok: false, status: 400, error: "apiKey can only be configured when mode is 'byo_llm'" };
   }
 
+  if (input.minPriceUsdc !== undefined) {
+    if (typeof input.minPriceUsdc !== "number" || !Number.isFinite(input.minPriceUsdc) || input.minPriceUsdc < 0.05 || input.minPriceUsdc > 10_000) {
+      return { ok: false, status: 400, error: "minPriceUsdc must be a finite number between 0.05 and 10,000 USDC" };
+    }
+  }
   const minPriceUsdc =
-    typeof input.minPriceUsdc === "number" && Number.isFinite(input.minPriceUsdc) && input.minPriceUsdc >= 0.001
-      ? input.minPriceUsdc
-      : existing?.minPriceUsdc ?? profile.minPriceUsdc;
+    typeof input.minPriceUsdc === "number" ? Number(input.minPriceUsdc.toFixed(6)) : existing?.minPriceUsdc ?? profile.minPriceUsdc;
+
+  if (input.maxPriceUsdc !== undefined) {
+    if (typeof input.maxPriceUsdc !== "number" || !Number.isFinite(input.maxPriceUsdc) || input.maxPriceUsdc < minPriceUsdc || input.maxPriceUsdc > 10_000) {
+      return { ok: false, status: 400, error: "maxPriceUsdc must be a finite number between minPriceUsdc and 10,000 USDC" };
+    }
+  }
   const maxPriceUsdc =
-    typeof input.maxPriceUsdc === "number" && Number.isFinite(input.maxPriceUsdc) && input.maxPriceUsdc >= minPriceUsdc
-      ? input.maxPriceUsdc
-      : existing?.maxPriceUsdc ?? profile.maxPriceUsdc;
+    typeof input.maxPriceUsdc === "number" ? Number(input.maxPriceUsdc.toFixed(6)) : Math.max(minPriceUsdc, existing?.maxPriceUsdc ?? profile.maxPriceUsdc);
+
+  if (input.targetQueriesPerHour !== undefined) {
+    if (
+      typeof input.targetQueriesPerHour !== "number" ||
+      !Number.isFinite(input.targetQueriesPerHour) ||
+      input.targetQueriesPerHour < 1 ||
+      input.targetQueriesPerHour > 100_000
+    ) {
+      return { ok: false, status: 400, error: "targetQueriesPerHour must be a finite number between 1 and 100,000" };
+    }
+  }
   const targetQueriesPerHour =
-    typeof input.targetQueriesPerHour === "number" && input.targetQueriesPerHour >= 1
+    typeof input.targetQueriesPerHour === "number"
       ? Math.floor(input.targetQueriesPerHour)
       : existing?.targetQueriesPerHour ?? 50;
+
+  if (input.sybilShareCapPct !== undefined) {
+    if (
+      typeof input.sybilShareCapPct !== "number" ||
+      !Number.isFinite(input.sybilShareCapPct) ||
+      input.sybilShareCapPct < 10 ||
+      input.sybilShareCapPct > 100
+    ) {
+      return { ok: false, status: 400, error: "sybilShareCapPct must be a finite number between 10 and 100" };
+    }
+  }
   const sybilShareCapPct =
-    typeof input.sybilShareCapPct === "number" && input.sybilShareCapPct >= 10 && input.sybilShareCapPct <= 100
-      ? input.sybilShareCapPct
-      : existing?.sybilShareCapPct ?? 50;
+    typeof input.sybilShareCapPct === "number" ? input.sybilShareCapPct : existing?.sybilShareCapPct ?? 50;
 
   let provider = typeof input.provider === "string" ? input.provider.trim().toLowerCase() : existing?.provider;
   let model = typeof input.model === "string" ? input.model.trim() : existing?.model;
@@ -361,20 +390,24 @@ export function createA2aRfd(params: {
   if (!topic || topic.length > 96) {
     return { ok: false, status: 400, error: "topic (1-96 chars) is required" };
   }
+  const topicPii = scanForRawPii({ label: topic }, "rfd.topic");
+  if (topicPii) {
+    return { ok: false, status: 400, error: `pii_forbidden: topic rejected (${topicPii.reason})` };
+  }
   const minContributorSites =
-    typeof input.minContributorSites === "number" && input.minContributorSites >= 1
-      ? Math.floor(input.minContributorSites)
+    typeof input.minContributorSites === "number" && Number.isFinite(input.minContributorSites) && input.minContributorSites >= 1
+      ? Math.min(10_000, Math.floor(input.minContributorSites))
       : 1;
   const budgetUsdc =
     typeof input.budgetUsdc === "number" && Number.isFinite(input.budgetUsdc) && input.budgetUsdc > 0
       ? Number(input.budgetUsdc.toFixed(6))
       : 0;
-  if (budgetUsdc <= 0) {
-    return { ok: false, status: 400, error: "budgetUsdc must be a positive number" };
+  if (budgetUsdc <= 0 || budgetUsdc > 1_000_000) {
+    return { ok: false, status: 400, error: "budgetUsdc must be a finite number > 0 and <= 1,000,000 USDC" };
   }
   const durationSec =
-    typeof input.durationSec === "number" && input.durationSec >= 3600
-      ? Math.floor(input.durationSec)
+    typeof input.durationSec === "number" && Number.isFinite(input.durationSec) && input.durationSec >= 3600
+      ? Math.min(31_536_000, Math.floor(input.durationSec))
       : 86_400 * 7;
 
   if (input.piiFields !== undefined && input.piiFields !== 0) {
@@ -387,6 +420,14 @@ export function createA2aRfd(params: {
     input.schema && typeof input.schema === "object" && !Array.isArray(input.schema)
       ? (input.schema as Record<string, string>)
       : { topic: "string", engagementBuckets: "map<string, integer>", piiFields: "0" };
+  const schemaEntries = Object.entries(schema);
+  if (schemaEntries.length > 32) {
+    return { ok: false, status: 400, error: "schema must have at most 32 fields" };
+  }
+  const schemaPii = scanForRawPii(schema, "rfd.schema");
+  if (schemaPii) {
+    return { ok: false, status: 400, error: `pii_forbidden: schema rejected (${schemaPii.reason})` };
+  }
 
   const id = `rfd_${crypto.randomBytes(8).toString("hex")}`;
   const rfd: A2aRfdRecord = {
@@ -423,8 +464,8 @@ export function submitA2aRfdQuote(params: {
   if (!rfd) return { ok: false, status: 404, error: "RFD not found" };
   if (rfd.status !== "open") return { ok: false, status: 409, error: `RFD is already ${rfd.status}` };
 
-  const unionId = typeof input.unionId === "string" ? input.unionId.trim() : "";
-  if (!unionId || !ag.unionCatalog[unionId]) {
+  const unionId = resolveCanonicalUnionId(typeof input.unionId === "string" ? input.unionId.trim() : "");
+  if (!unionId || !Object.hasOwn(ag.unionCatalog, unionId)) {
     return { ok: false, status: 400, error: "Valid unionId is required" };
   }
   const priceUsdc =
@@ -438,12 +479,26 @@ export function submitA2aRfdQuote(params: {
       error: `priceUsdc must be > 0 and <= RFD budgetUsdc ($${rfd.budgetUsdc})`,
     };
   }
-  const liveContributors = Math.max(
-    getContributorCountForUnion(store, unionId),
-    typeof input.contributorCount === "number" ? Math.floor(input.contributorCount) : 0
-  );
+  // Compute contributorCount strictly server-side (never trust caller-inflated count) and enforce minContributorSites
+  const liveContributors = getContributorCountForUnion(store, unionId);
+  if (liveContributors < rfd.minContributorSites) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Union "${unionId}" has ${liveContributors} contributor(s), below RFD minContributorSites (${rfd.minContributorSites})`,
+    };
+  }
+  const rawNotes = typeof input.notes === "string" ? input.notes.trim().slice(0, 240) : "";
+  if (rawNotes) {
+    const notesPii = scanForRawPii({ label: rawNotes }, "rfd.quote.notes");
+    if (notesPii) {
+      return { ok: false, status: 400, error: `pii_forbidden: quote notes rejected (${notesPii.reason})` };
+    }
+  }
   const expiresAt =
-    typeof input.expiresAt === "number" && input.expiresAt > nowSec ? input.expiresAt : nowSec + 3600;
+    typeof input.expiresAt === "number" && Number.isFinite(input.expiresAt) && input.expiresAt > nowSec
+      ? Math.min(nowSec + 30 * 86_400, Math.floor(input.expiresAt))
+      : nowSec + 3600;
 
   const quote: RfdQuote = {
     quoteId: `qt_${crypto.randomBytes(6).toString("hex")}`,
@@ -453,7 +508,7 @@ export function submitA2aRfdQuote(params: {
     priceUsdc,
     contributorCount: liveContributors,
     expiresAt,
-    ...(typeof input.notes === "string" ? { notes: input.notes.slice(0, 240) } : {}),
+    ...(rawNotes ? { notes: rawNotes } : {}),
     createdAt: nowSec,
   };
   rfd.quotes.push(quote);
@@ -497,6 +552,20 @@ export async function clearA2aRfd(params: {
   const quote = rfd.quotes.find((q) => q.quoteId === quoteId);
   if (!quote) return { ok: false, status: 404, error: "Quote not found on RFD" };
   if (nowSec > quote.expiresAt) return { ok: false, status: 409, error: "Quote has expired" };
+
+  // Fail closed: NEVER credit stats, receipts, ledger, market offers, or KYA without verified USDC escrow covering quote.priceUsdc!
+  if (
+    rfd.escrowStatus !== "escrowed_usdc" ||
+    typeof rfd.escrowAmountUsdc !== "number" ||
+    !Number.isFinite(rfd.escrowAmountUsdc) ||
+    rfd.escrowAmountUsdc + 1e-9 < quote.priceUsdc
+  ) {
+    return {
+      ok: false,
+      status: 402,
+      error: "payment_required: RFD/bounty must have verified USDC escrow covering quote.priceUsdc before clearing",
+    };
+  }
 
   const kya = evaluateKyaReputation(store, rfd.buyerActorId, nowSec);
   if (kya.tier === "blocked") {

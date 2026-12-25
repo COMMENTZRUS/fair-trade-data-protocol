@@ -84,6 +84,7 @@ export interface CapabilityVerificationOptions {
   requiredAction?: CapabilityAction;
   requestedTopic?: string;
   trustedRootIssuers?: string[];
+  allowAnyRootIssuer?: boolean;
   isRevoked?: (revHash: string, id: string, issuer: string) => boolean;
   maxDepth?: number;
 }
@@ -284,11 +285,14 @@ export function delegateCapabilityToken(
 ): { token: string; payload: CapabilityPayload } {
   const { privateKey, publicKeyBase58 } = secretKeyToKeyObjects(delegatorSecretKeyHex);
   const iat = Math.floor(params.iat ?? Date.now() / 1000);
-  const parentCheck = verifyCapabilityChain(params.parentToken, { nowSec: iat });
+  const parentCheck = verifyCapabilityChain(params.parentToken, { nowSec: iat, allowAnyRootIssuer: true });
   if (!parentCheck.valid || !parentCheck.payload) {
     throw new Error(`Invalid parent capability token: ${parentCheck.reason || "unknown"}`);
   }
   const parent = parentCheck.payload;
+  if (iat < parent.iat) {
+    throw new Error("Delegated capability iat cannot precede parent iat");
+  }
   if (publicKeyBase58 !== parent.aud) {
     throw new Error("Delegator key does not match parent capability audience");
   }
@@ -373,7 +377,7 @@ export function parseCapabilityToken(
   try {
     const rawPayload = Buffer.from(parts[1], "base64url").toString("utf8");
     const sig = Buffer.from(parts[2], "base64url");
-    if (sig.length !== 64) return null;
+    if (sig.length !== 64 || sig.toString("base64url") !== parts[2]) return null;
     const parsed = JSON.parse(rawPayload) as Partial<CapabilityPayload>;
     if (!parsed || typeof parsed !== "object" || parsed.v !== 1) return null;
     if (typeof parsed.id !== "string" || !/^[a-zA-Z0-9_-]{4,64}$/.test(parsed.id)) return null;
@@ -482,6 +486,9 @@ export function verifyCapabilityChain(
     if (child.exp > parent.exp) {
       return { valid: false, reason: "Delegated child extends expiry beyond parent" };
     }
+    if (child.iat < parent.iat) {
+      return { valid: false, reason: "Delegated child issued before parent capability" };
+    }
     for (const a of child.act) {
       if (!parent.act.includes(a)) {
         return { valid: false, reason: `Delegated child widens action '${a}'` };
@@ -499,7 +506,17 @@ export function verifyCapabilityChain(
     }
   }
 
-  if (opts.trustedRootIssuers && opts.trustedRootIssuers.length > 0) {
+  if (!opts.allowAnyRootIssuer) {
+    if (!opts.trustedRootIssuers || opts.trustedRootIssuers.length === 0) {
+      return {
+        valid: false,
+        reason: "Capability trustedRootIssuers allowlist is required (pass allowAnyRootIssuer: true to opt out)",
+      };
+    }
+    if (!opts.trustedRootIssuers.includes(root.iss)) {
+      return { valid: false, reason: "Capability root issuer is not trusted" };
+    }
+  } else if (opts.trustedRootIssuers && opts.trustedRootIssuers.length > 0) {
     if (!opts.trustedRootIssuers.includes(root.iss)) {
       return { valid: false, reason: "Capability root issuer is not trusted" };
     }

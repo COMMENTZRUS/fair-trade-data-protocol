@@ -38,15 +38,9 @@
 
       <!-- TAB 1: BUILT-IN GEMINI AI CHAT (All History OR Any Single Session) -->
       <section class="tab-panel chat-panel active" id="panel-chat">
-        <div class="chat-scope-bar">
+        <div class="chat-scope-bar" id="chatScopeBar" hidden>
           <span id="chatScopeLabel">✨ Chatting with: <strong>All Your History</strong></span>
           <button type="button" id="resetScopeBtn" class="btn-soft" hidden>All History</button>
-        </div>
-
-        <div class="chat-model-bar">
-          <span id="chatModelContextBadge" class="chat-model-badge">✨ Google Gemini (Default)</span>
-          <select id="chatModelQuickSelect" class="chat-model-select" hidden aria-label="Switch AI model"></select>
-          <button type="button" id="openModelSettingsBtn" class="btn-link">Use My Model (OAuth) →</button>
         </div>
 
         <div class="chat-messages" id="chatMessages"></div>
@@ -100,6 +94,11 @@
           </div>
           <div class="setting-desc">
             Uses Living History&apos;s Google Gemini model by default (free, zero setup). Optionally sign in via OpenRouter OAuth to chat with your own ChatGPT, Claude, Gemini, Grok, or DeepSeek model — your browsing session is added to its context window directly from your browser.
+          </div>
+
+          <div class="chat-model-bar">
+            <span id="chatModelContextBadge" class="chat-model-badge">✨ Google Gemini (Default)</span>
+            <select id="chatModelQuickSelect" class="chat-model-select" hidden aria-label="Switch AI model"></select>
           </div>
 
           <div id="aiOAuthDisconnectedBox" style="display: flex; flex-direction: column; gap: 6px">

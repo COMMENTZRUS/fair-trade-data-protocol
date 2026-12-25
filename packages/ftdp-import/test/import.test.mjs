@@ -66,4 +66,23 @@ test("@ftdp/import parses Nginx, Cloudflare JSONL, and Vercel JSONL while shredd
   assert.equal(vcRes.rows[0].region, "US");
   assert.ok(!JSON.stringify(vcRes.rows).includes("192.0.2.55"));
   assert.ok(!JSON.stringify(vcRes.rows).includes("bob@test.com"));
+
+  // 4. M8: secret HMAC key produces different hash than public deploymentId SHA-256, and sensitive path segments are redacted
+  const logWithSecrets = [
+    `203.0.113.42 - - [19/Dec/2026:08:15:42 +0000] "GET /reset-password/superSecretResetToken12345/550e8400-e29b-41d4-a716-446655440000/deadbeefcafebabe12345678/sk-proj-1234567890abcdef HTTP/2.0" 200 100 "-" "Mozilla/5.0"`,
+  ].join("\n");
+  const noSalt = parseServerLogsToZeroPiiRows(logWithSecrets, { deploymentId, format: "nginx", quiet: true });
+  const withSalt = parseServerLogsToZeroPiiRows(logWithSecrets, {
+    deploymentId,
+    format: "nginx",
+    hmacKey: "top-secret-hmac-salt-value",
+  });
+  assert.equal(noSalt.stats.usedSecretHmac, false);
+  assert.equal(withSalt.stats.usedSecretHmac, true);
+  assert.notEqual(noSalt.rows[0].uidHash, withSalt.rows[0].uidHash);
+  const cleanedPath = withSalt.rows[0].path;
+  assert.ok(!cleanedPath.includes("superSecretResetToken12345"), "Reset token segment must be redacted");
+  assert.ok(!cleanedPath.includes("550e8400-e29b-41d4-a716-446655440000"), "UUID segment must be redacted");
+  assert.ok(!cleanedPath.includes("deadbeefcafebabe12345678"), "Long hex segment must be redacted");
+  assert.ok(!cleanedPath.includes("sk-proj-"), "API key segment must be redacted");
 });

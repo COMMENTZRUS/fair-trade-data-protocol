@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import crypto from "crypto";
 import {
   ARWEAVE_FREE_MAX_BYTES,
+  broadcastSolanaRawTransaction,
   buildAns104SigningPayload,
   buildRfc6962MerkleTree,
   buildSignedSolanaMemoTx,
@@ -322,4 +323,109 @@ test("Sprint 4 hardening: Ed25519 sig verify, tag/size caps, memo injection, pro
     })
   );
   assert.equal(signCalled, false);
+});
+
+test("Audit fixes: allowInsecureHttp forwarding, memo hex32 & RPC sig validation, canonical JSON leaf hash", async () => {
+  const kp = createTestEd25519Signer();
+  const parsed = parseSolanaEd25519Keypair(JSON.stringify(Array.from(kp.solSecret64)));
+
+  // L3: uploadAns104ToTurbo & fetchJsonFromArweave forward allowInsecureHttp into arweaveTxUrl
+  const uploadedHttp = await uploadAns104ToTurbo({
+    dataBytes: Buffer.from(JSON.stringify({ ok: true }), "utf8"),
+    tags: [{ name: "Content-Type", value: "application/json" }],
+    signer: { mode: "local-keypair", ownerPubkeyBytes: kp.ownerPubkeyBytes, privateKey: kp.privateKey },
+    endpoints: ["http://127.0.0.1:8080/v1/tx/solana"],
+    gatewayBase: "http://127.0.0.1:1984/",
+    allowInsecureHttp: true,
+    onWarn: () => {},
+    fetchImpl: async (_url, init) => {
+      const bodyBuf = Buffer.from(init?.body as Uint8Array);
+      const itemSig = bodyBuf.subarray(2, 66);
+      const computedId = crypto.createHash("sha256").update(itemSig).digest("base64url");
+      return new Response(JSON.stringify({ id: computedId }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    },
+  });
+  assert.ok(uploadedHttp);
+  assert.equal(uploadedHttp.arweaveUrl, `http://127.0.0.1:1984/${uploadedHttp.txId}`);
+
+  const fetchedHttp = await fetchJsonFromArweave<{ local: boolean }>(uploadedHttp.txId, {
+    gatewayBase: "http://127.0.0.1:1984",
+    allowInsecureHttp: true,
+    fetchImpl: async (url) => {
+      assert.equal(String(url), `http://127.0.0.1:1984/${uploadedHttp.txId}`);
+      return new Response(JSON.stringify({ local: true }), { status: 200 });
+    },
+  });
+  assert.deepEqual(fetchedHttp, { local: true });
+
+  // Without allowInsecureHttp, http:// gateway remains rejected
+  await assert.rejects(() =>
+    fetchJsonFromArweave(uploadedHttp.txId, { gatewayBase: "http://127.0.0.1:1984" })
+  );
+
+  // INFO: formatEpochMemo rejects non-hex32 imageId / vkDigest / revocationRoot and lowercases valid uppercase hex
+  const digest = "0x" + "ab".repeat(32);
+  const validUpper = "0x" + "CD".repeat(32);
+  assert.throws(() => formatEpochMemo({ prefix: "ftdp:zk-epoch:v1", epochDigest: digest, imageId: "deadbeef" }));
+  assert.throws(() => formatEpochMemo({ prefix: "ftdp:zk-epoch:v1", epochDigest: digest, vkDigest: "ab".repeat(32) }));
+  assert.throws(() =>
+    formatEpochMemo({ prefix: "ftdp:zk-epoch:v1", epochDigest: digest, revocationRoot: "0x" + "zz".repeat(32) })
+  );
+  const normalizedMemo = formatEpochMemo({
+    prefix: "ftdp:zk-epoch:v1",
+    epochDigest: digest,
+    imageId: validUpper,
+    vkDigest: validUpper,
+    revocationRoot: validUpper,
+  });
+  assert.ok(normalizedMemo.includes(`|img=${validUpper.toLowerCase()}|vk=${validUpper.toLowerCase()}|rev=${validUpper.toLowerCase()}`));
+
+  // INFO: broadcastSolanaRawTransaction validates isValidSolanaSignature(json.result)
+  const { rawTx, txSignature } = buildSignedSolanaMemoTx({
+    signer: parsed,
+    memo: normalizedMemo,
+    recentBlockhash: parsed.address,
+  });
+  await assert.rejects(
+    () =>
+      broadcastSolanaRawTransaction({
+        rpcUrl: "https://rpc.example.invalid",
+        rawTx,
+        fetchImpl: async () => new Response(JSON.stringify({ result: "not-a-valid-signature" }), { status: 200 }),
+      }),
+    /invalid transaction signature/i
+  );
+  await assert.rejects(
+    () =>
+      broadcastSolanaRawTransaction({
+        rpcUrl: "https://rpc.example.invalid",
+        rawTx,
+        fetchImpl: async () => new Response(JSON.stringify({ result: "1111" }), { status: 200 }),
+      }),
+    /invalid transaction signature/i
+  );
+  const acceptedSig = await broadcastSolanaRawTransaction({
+    rpcUrl: "https://rpc.example.invalid",
+    rawTx,
+    fetchImpl: async () => new Response(JSON.stringify({ result: txSignature }), { status: 200 }),
+  });
+  assert.equal(acceptedSig, txSignature);
+
+  // INFO: rfc6962LeafHashJson uses deterministic sorted-key canonical JSON
+  const h1 = rfc6962LeafHashJson({ z: 1, a: { d: 4, b: 2 }, arr: [{ y: true, x: false }], u: undefined });
+  const h2 = rfc6962LeafHashJson({ arr: [{ x: false, y: true }], a: { b: 2, d: 4 }, z: 1 });
+  assert.equal(h1.toString("hex"), h2.toString("hex"));
+  assert.equal(h1.toString("hex"), rfc6962LeafHash('{"a":{"b":2,"d":4},"arr":[{"x":false,"y":true}],"z":1}').toString("hex"));
+  const shared = { k: 1 };
+  assert.equal(
+    rfc6962LeafHashJson([shared, shared]).toString("hex"),
+    rfc6962LeafHash('[{"k":1},{"k":1}]').toString("hex")
+  );
+  const cycle: Record<string, unknown> = {};
+  cycle.self = cycle;
+  assert.throws(() => rfc6962LeafHashJson(cycle), /circular/i);
+  assert.throws(() => rfc6962LeafHashJson(undefined), /non-JSON/i);
 });

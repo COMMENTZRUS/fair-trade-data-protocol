@@ -243,7 +243,7 @@ const USE_CASES: UseCaseProfile[] = [
       paymentRequirements: {
         scheme: "exact-solana-spl",
         network: "solana:mainnet-beta",
-        amountUsdc: 0.05,
+        amountUsdc: 0.50,
         memo: "ftdp:x402:du_ai_8f2a...",
         revenueSplit: { publishersPct: 96.5, protocolPct: 3.5 },
       },

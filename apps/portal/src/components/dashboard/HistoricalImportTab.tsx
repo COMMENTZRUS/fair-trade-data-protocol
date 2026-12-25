@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from "react";
 import { FtdpApiClient } from "../../lib/api";
+import { sha256RawBrowserHex } from "../../lib/csvHash";
 import { BrowserDownloadButtons } from "../BrowserDownloadButtons";
 import { AutoBackfillConnectorsCard } from "./AutoBackfillConnectorsCard";
 
@@ -131,25 +132,9 @@ function parseCsvText(csvText: string): { headers: string[]; rows: Record<string
 }
 
 async function sha256HexBrowser(input: string): Promise<string> {
-  if (typeof crypto !== "undefined" && crypto.subtle) {
-    const bytes = new TextEncoder().encode(input);
-    const digest = await crypto.subtle.digest("SHA-256", bytes);
-    const hex = Array.from(new Uint8Array(digest))
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("");
-    return `0x${hex}`;
-  }
-  // Fallback deterministic 64-hex hash if crypto.subtle unavailable (e.g. non-secure localhost)
-  let h1 = 0x811c9dc5;
-  let h2 = 0x1000193;
-  for (let i = 0; i < input.length; i++) {
-    h1 ^= input.charCodeAt(i);
-    h1 = Math.imul(h1, 0x01000193) >>> 0;
-    h2 ^= input.charCodeAt(i) + i;
-    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
-  }
-  const part = `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
-  return `0x${part.repeat(4)}`;
+  // Reuse csvHash.ts (fails closed when Web Crypto crypto.subtle is unavailable — no weak FNV-1a fallback)
+  const hex = await sha256RawBrowserHex(input);
+  return `0x${hex}`;
 }
 
 function scrubInlinePii(raw: string): { clean: string; redactedCount: number } {

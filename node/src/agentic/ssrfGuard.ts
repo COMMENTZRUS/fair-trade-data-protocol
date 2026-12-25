@@ -7,6 +7,8 @@ export interface SafeFetchOptions {
   headers?: Record<string, string>;
   body?: string;
   timeoutMs?: number;
+  /** Optional explicit allowlist of non-443 HTTPS destination ports */
+  allowedPorts?: number[];
   /** Optional DNS lookup override for deterministic unit testing */
   lookupAll?: (hostname: string) => Promise<Array<{ address: string; family: number }>>;
   /** Optional fetch implementation override for unit testing */
@@ -140,7 +142,8 @@ export function isPrivateOrReservedIp(rawIp: string): boolean {
 
 async function resolveAndValidateExternalUrl(
   rawUrl: string,
-  lookupAll?: (hostname: string) => Promise<Array<{ address: string; family: number }>>
+  lookupAll?: (hostname: string) => Promise<Array<{ address: string; family: number }>>,
+  allowedPorts?: number[]
 ): Promise<{ parsed: URL; pinnedIp: string; pinnedFamily: 4 | 6 }> {
   let parsed: URL;
   try {
@@ -151,6 +154,15 @@ async function resolveAndValidateExternalUrl(
 
   if (parsed.protocol !== "https:") {
     throw new Error("SSRF guard: outbound URLs must use https://");
+  }
+  const destPort = parsed.port ? Number(parsed.port) : 443;
+  const envPorts = (process.env.FTDP_SSRF_ALLOWED_PORTS || "")
+    .split(",")
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isInteger(n) && n > 0 && n <= 65535);
+  const permittedPorts = new Set<number>([443, ...(allowedPorts || []), ...envPorts]);
+  if (!Number.isInteger(destPort) || !permittedPorts.has(destPort)) {
+    throw new Error(`SSRF guard: outbound port ${parsed.port || destPort} is not permitted (only 443 allowed)`);
   }
   if (parsed.username || parsed.password) {
     throw new Error("SSRF guard: embedded URL credentials are forbidden");
@@ -226,7 +238,11 @@ export async function assertSafeExternalUrl(
  * (closing DNS rebinding TOCTOU) and strict redirect rejection.
  */
 export async function safeOutboundFetch(rawUrl: string, opts: SafeFetchOptions = {}): Promise<Response> {
-  const { parsed: safeUrl, pinnedIp, pinnedFamily } = await resolveAndValidateExternalUrl(rawUrl, opts.lookupAll);
+  const { parsed: safeUrl, pinnedIp, pinnedFamily } = await resolveAndValidateExternalUrl(
+    rawUrl,
+    opts.lookupAll,
+    opts.allowedPorts
+  );
   const timeoutMs = opts.timeoutMs ?? 8000;
 
   if (opts.fetchImpl) {
@@ -247,6 +263,27 @@ export async function safeOutboundFetch(rawUrl: string, opts: SafeFetchOptions =
 
   // Native HTTPS request pinned to the already-validated IP with SNI/TLS hostname verification
   return await new Promise<Response>((resolve, reject) => {
+    let settled = false;
+    let deadlineTimer: NodeJS.Timeout | undefined;
+    const clearDeadline = () => {
+      if (deadlineTimer) {
+        clearTimeout(deadlineTimer);
+        deadlineTimer = undefined;
+      }
+    };
+    const safeResolve = (res: Response) => {
+      if (settled) return;
+      settled = true;
+      clearDeadline();
+      resolve(res);
+    };
+    const safeReject = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearDeadline();
+      reject(err);
+    };
+
     const req = https.request(
       {
         protocol: "https:",
@@ -272,7 +309,7 @@ export async function safeOutboundFetch(rawUrl: string, opts: SafeFetchOptions =
         const status = res.statusCode ?? 0;
         if (status >= 300 && status < 400) {
           res.resume();
-          reject(new Error(`SSRF guard: redirects are forbidden (HTTP ${status})`));
+          safeReject(new Error(`SSRF guard: redirects are forbidden (HTTP ${status})`));
           return;
         }
         const chunks: Buffer[] = [];
@@ -297,15 +334,20 @@ export async function safeOutboundFetch(rawUrl: string, opts: SafeFetchOptions =
           }
           const bodyBuf = Buffer.concat(chunks);
           const nullBodyStatus = status === 204 || status === 205 || status === 304;
-          resolve(new Response(nullBodyStatus ? null : bodyBuf, { status: status || 200, headers: respHeaders }));
+          safeResolve(new Response(nullBodyStatus ? null : bodyBuf, { status: status || 200, headers: respHeaders }));
         });
-        res.on("error", reject);
+        res.on("error", safeReject);
       }
     );
+    // Wall-clock deadline guards against slow-drip responses that bypass socket idle timeout
+    deadlineTimer = setTimeout(() => {
+      req.destroy(new Error(`SSRF guard: outbound request exceeded ${timeoutMs}ms wall-clock deadline`));
+    }, timeoutMs);
+    deadlineTimer.unref?.();
     req.setTimeout(timeoutMs, () => {
       req.destroy(new Error(`SSRF guard: outbound request timed out after ${timeoutMs}ms`));
     });
-    req.on("error", reject);
+    req.on("error", safeReject);
     if (opts.body !== undefined) {
       req.write(opts.body);
     }

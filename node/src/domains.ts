@@ -14,18 +14,53 @@ export interface DomainVerificationRecord {
 
 export type TxtResolver = (hostname: string) => Promise<string[][]>;
 
+export const SHARED_PUBLIC_SUFFIXES = new Set([
+  "github.io",
+  "vercel.app",
+  "netlify.app",
+  "pages.dev",
+  "onrender.com",
+  "up.railway.app",
+  "railway.app",
+  "cloudfront.net",
+  "amazonaws.com",
+  "azurewebsites.net",
+  "web.app",
+  "firebaseapp.com",
+  "fly.dev",
+  "workers.dev",
+  "herokuapp.com",
+  "surge.sh",
+  "glitch.me",
+  "replit.app",
+  "blogspot.com",
+  "wordpress.com",
+  "substack.com",
+  "notion.site",
+  "myshopify.com",
+]);
+
+export function isSharedPublicSuffix(domain: string): boolean {
+  const norm = domain.trim().toLowerCase().replace(/\.$/, "");
+  return SHARED_PUBLIC_SUFFIXES.has(norm);
+}
+
 export function normalizeDomain(input: string): string {
   return normalizeDomainInput(input);
 }
 
 export function matchesDomain(hostname: string, verifiedDomain: string): boolean {
-  const host = hostname.toLowerCase();
-  const domain = verifiedDomain.toLowerCase();
+  const host = hostname.toLowerCase().replace(/\.$/, "");
+  const domain = verifiedDomain.toLowerCase().replace(/\.$/, "");
+  if (!domain || isSharedPublicSuffix(domain)) return false;
   return host === domain || host.endsWith(`.${domain}`);
 }
 
 export function createDomainChallenge(deploymentId: string, rawDomain: string): DomainVerificationRecord {
   const domain = normalizeDomain(rawDomain);
+  if (isSharedPublicSuffix(domain)) {
+    throw new Error(`Invalid domain name: shared public hosting suffix "${domain}" cannot be verified`);
+  }
   const token = crypto.randomBytes(16).toString("hex");
   return {
     domain,
@@ -69,17 +104,31 @@ export async function verifyDomainTxtRecord(
  */
 export function isOriginAllowedForDeployment(
   originHeader: string | undefined,
-  domains: DomainVerificationRecord[]
+  domains: DomainVerificationRecord[],
+  opts?: { excludeLocalhost?: boolean; requireOrigin?: boolean; requireVerifiedDomain?: boolean }
 ): boolean {
-  const verifiedDomains = domains.filter((d) => d.verified);
-  if (verifiedDomains.length === 0) return true; // No verified domain lock configured yet
-  if (!originHeader) return true; // Non-browser server-to-server call
+  const verifiedDomains = domains.filter((d) => d.verified && !isSharedPublicSuffix(d.domain));
+  if (verifiedDomains.length === 0) {
+    if (opts?.requireVerifiedDomain) return false;
+    return true; // No verified domain lock configured yet (legacy non-prod mode)
+  }
+  if (!originHeader) {
+    if (opts?.requireOrigin) return false;
+    return true; // Non-browser server-to-server call
+  }
 
   try {
-    const host = new URL(originHeader).hostname.toLowerCase();
+    const parsed = new URL(originHeader);
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+    const isProd = process.env.NODE_ENV === "production" || Boolean(process.env.RAILWAY_ENVIRONMENT);
     const allowLocalhost =
-      process.env.NODE_ENV !== "production" || process.env.FTDP_ALLOW_LOCALHOST_ORIGINS === "true";
-    if (allowLocalhost && (host === "localhost" || host === "127.0.0.1")) return true;
+      !opts?.excludeLocalhost &&
+      !isProd &&
+      (process.env.NODE_ENV !== "production" || process.env.FTDP_ALLOW_LOCALHOST_ORIGINS === "true");
+    if (allowLocalhost && parsed.protocol === "http:" && (host === "localhost" || host === "127.0.0.1")) {
+      return true;
+    }
+    if (isProd && parsed.protocol !== "https:") return false;
     return verifiedDomains.some((d) => matchesDomain(host, d.domain));
   } catch {
     return false;

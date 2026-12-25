@@ -138,13 +138,36 @@ test("Sprint 2 P0 Security: operator privilege separation, tenant key/ceiling is
     ).status,
     403
   );
+  // Non-operator may NOT raise daily spend ceiling above default (C6), but MAY lower it
   assert.equal(
     (
       await call(
         "PUT",
         "/v1/agents/ceilings",
         { Authorization: `Bearer ${aliceJwt}` },
-        { dailySpendCeilingUsdc: 50, dailyQueryCeiling: 1000 }
+        { dailySpendCeilingUsdc: 500, dailyQueryCeiling: 1000 }
+      )
+    ).status,
+    403
+  );
+  assert.equal(
+    (
+      await call(
+        "PUT",
+        "/v1/agents/ceilings",
+        { Authorization: `Bearer ${aliceJwt}` },
+        { dailySpendCeilingUsdc: 20, dailyQueryCeiling: 1000 }
+      )
+    ).status,
+    200
+  );
+  assert.equal(
+    (
+      await call(
+        "PUT",
+        "/v1/agents/ceilings",
+        { "x-ftdp-api-key": "super-operator-key-999" },
+        { tenantId: "did:privy:alice", dailySpendCeilingUsdc: 100, dailyQueryCeiling: 2000 }
       )
     ).status,
     200
@@ -280,13 +303,31 @@ test("Sprint 2 P0 Security: operator privilege separation, tenant key/ceiling is
   assert.equal(sensitiveChat.status, 200);
   assert.equal((sensitiveChat.json().matchedSessions as unknown[]).length, 0);
 
-  // 9. CamelCase PII keys, nested metadata, and batch-signals unknown keys rejected (400 pii_forbidden)
+  // 9. Unauthenticated signals rejected (401), then CamelCase PII keys, nested metadata, and batch-signals unknown keys rejected (400 pii_forbidden)
   assert.equal(
     (
       await call(
         "POST",
         "/v1/unions/du_topnews_crypto_pulse/signals",
         {},
+        {
+          unionId: "du_topnews_crypto_pulse",
+          publisherId: "good.site",
+          category: "crypto",
+          engagementBucket: "click",
+          consentGranted: true,
+          piiFields: 0,
+        }
+      )
+    ).status,
+    401
+  );
+  assert.equal(
+    (
+      await call(
+        "POST",
+        "/v1/unions/du_topnews_crypto_pulse/signals",
+        { "x-ftdp-api-key": "super-operator-key-999" },
         {
           unionId: "du_topnews_crypto_pulse",
           publisherId: "good.site",
@@ -305,7 +346,7 @@ test("Sprint 2 P0 Security: operator privilege separation, tenant key/ceiling is
       await call(
         "POST",
         "/v1/unions/du_topnews_crypto_pulse/signals",
-        {},
+        { "x-ftdp-api-key": "super-operator-key-999" },
         {
           unionId: "du_topnews_crypto_pulse",
           publisherId: "good.site",

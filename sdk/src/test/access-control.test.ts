@@ -75,8 +75,51 @@ test("Ed25519 capability / UCAN delegation chain enforces attenuation, maxDepth 
     verifyCapabilityChain(child.token, {
       nowSec: nowSec + 100,
       requestedTopic: "clean-energy",
+      trustedRootIssuers: [root.publicKeyBase58],
     }).valid,
     false
+  );
+
+  // H16: fail closed when trustedRootIssuers is omitted or empty unless allowAnyRootIssuer: true
+  assert.equal(
+    verifyCapabilityChain(child.token, { nowSec: nowSec + 100 }).valid,
+    false
+  );
+  assert.equal(
+    verifyCapabilityChain(child.token, { nowSec: nowSec + 100, trustedRootIssuers: [] }).valid,
+    false
+  );
+  assert.equal(
+    verifyCapabilityChain(child.token, { nowSec: nowSec + 100, allowAnyRootIssuer: true }).valid,
+    true
+  );
+
+  // L1: non-canonical trailing base64url signature bits rejected
+  const parts = child.token.split(".");
+  const sigChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const lastIdx = sigChars.indexOf(parts[2][parts[2].length - 1]);
+  const mutatedSig = parts[2].slice(0, -1) + sigChars[lastIdx ^ 1];
+  assert.equal(
+    verifyCapabilityChain(`${parts[0]}.${parts[1]}.${mutatedSig}`, {
+      nowSec: nowSec + 100,
+      trustedRootIssuers: [root.publicKeyBase58],
+    }).valid,
+    false
+  );
+
+  // L1: child.iat < parent.iat rejected
+  assert.throws(() =>
+    delegateCapabilityToken(
+      {
+        parentToken: parent.token,
+        aud: agent.publicKeyBase58,
+        act: ["query"],
+        topics: ["ai"],
+        iat: nowSec - 10,
+        exp: nowSec + 600,
+      },
+      enterprise.secretKeyHex
+    )
   );
 
   // Untrusted root denied
@@ -92,6 +135,7 @@ test("Ed25519 capability / UCAN delegation chain enforces attenuation, maxDepth 
   assert.equal(
     verifyCapabilityChain(child.token, {
       nowSec: nowSec + 100,
+      trustedRootIssuers: [root.publicKeyBase58],
       isRevoked: (revHash) => revHash.toLowerCase() === parent.payload.revHash.toLowerCase(),
     }).valid,
     false
@@ -136,7 +180,14 @@ test("Ed25519 capability / UCAN delegation chain enforces attenuation, maxDepth 
       rogue.secretKeyHex
     )
   );
-  assert.equal(verifyCapabilityChain(child.token, { nowSec, maxDepth: 1 }).valid, false);
+  assert.equal(
+    verifyCapabilityChain(child.token, {
+      nowSec,
+      maxDepth: 1,
+      trustedRootIssuers: [root.publicKeyBase58],
+    }).valid,
+    false
+  );
 });
 
 test("X25519 sealed-envelope zero-operator sharing supports multi-recipient wrap without re-encrypting", () => {
@@ -172,9 +223,17 @@ test("X25519 sealed-envelope zero-operator sharing supports multi-recipient wrap
     { cohort: "trail-runners", score: 94.2, piiFields: 0 }
   );
 
-  // Wrong key or tampered context fails closed
+  // Wrong key or tampered context or bad envelope version fails closed
   assert.throws(() => openZeroOperatorEnvelope(expanded, "buyer2", intruder.privateKeyHex, context));
   assert.throws(() => openZeroOperatorEnvelope(expanded, "buyer1", buyer1.privateKeyHex, "tampered-ctx"));
+  assert.throws(() =>
+    addRecipientToSealedEnvelope(
+      { ...envelope, version: "ftdp-sealed-v0" as never },
+      dekHex,
+      "buyer3",
+      buyer2.publicKeyHex
+    )
+  );
 });
 
 test("Solana AccessGrant companion PDA derivation, instruction builders, Borsh decoder & RPC verifier", async () => {
@@ -313,4 +372,28 @@ test("Solana AccessGrant companion PDA derivation, instruction builders, Borsh d
   });
   assert.equal(notFoundRes.active, false);
   assert.equal(notFoundRes.status, "not_found");
+
+  // sol-zk L4: reject missing account.owner and invalid Borsh revoked byte (not 0 or 1)
+  const missingOwnerRes = await verifySolanaAccessGrantOnChain({
+    rpcUrl: "https://api.mainnet-beta.solana.com",
+    splitterInfo: splitter,
+    buyer,
+    programId,
+    nowSec,
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { value: { data: [buildEncoded(false, nowSec + 3600, scopeMask).toString("base64"), "base64"] } },
+        }),
+        { status: 200 }
+      ),
+  });
+  assert.equal(missingOwnerRes.active, false);
+  assert.equal(missingOwnerRes.status, "invalid_account");
+
+  const badBool = buildEncoded(false, nowSec + 3600, scopeMask);
+  badBool.writeUInt8(2, 8 + 32 + 32 + 8 + 8 + 8 + 8);
+  assert.throws(() => decodeAccessGrantAccountData(badBool), /Borsh boolean/);
 });

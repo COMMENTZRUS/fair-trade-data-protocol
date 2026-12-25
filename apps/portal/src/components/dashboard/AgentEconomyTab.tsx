@@ -51,10 +51,13 @@ interface X402UnionSummary {
 }
 
 const ALL_SCOPES = ["read:catalog", "query:union", "write:pricing", "write:signals", "manage:union"] as const;
+const OPERATOR_SCOPES = new Set<string>(["write:pricing", "manage:union"]);
 
 export function AgentEconomyTab({ api, nodeUrl, defaultUnionId, copyText, notify }: AgentEconomyTabProps) {
   const base = cleanBaseUrl(nodeUrl);
   const [busy, setBusy] = useState(false);
+  const [loadErrors, setLoadErrors] = useState<string[]>([]);
+  const [isOperatorForbidden, setIsOperatorForbidden] = useState(false);
 
   // Kill Switch + Live Ledger
   const [killSwitch, setKillSwitch] = useState<{ active: boolean; reason?: string; activatedAt?: number }>({
@@ -80,7 +83,7 @@ export function AgentEconomyTab({ api, nodeUrl, defaultUnionId, copyText, notify
   const [selectedUnion, setSelectedUnion] = useState(defaultUnionId || "du_topnews_crypto_pulse");
   const [stewardEnabled, setStewardEnabled] = useState(true);
   const [stewardMode, setStewardMode] = useState<"quant_rules" | "byo_llm">("quant_rules");
-  const [minPriceUsdc, setMinPriceUsdc] = useState("0.005");
+  const [minPriceUsdc, setMinPriceUsdc] = useState("0.05");
   const [maxPriceUsdc, setMaxPriceUsdc] = useState("0.50");
   const [sybilCapPct, setSybilCapPct] = useState("50");
   const [llmProvider, setLlmProvider] = useState("openai");
@@ -96,39 +99,64 @@ export function AgentEconomyTab({ api, nodeUrl, defaultUnionId, copyText, notify
   const [dailyQueryCap, setDailyQueryCap] = useState("5000");
 
   const loadState = useCallback(async () => {
-    try {
-      const [lj, uj, kj, sj] = await Promise.all([
-        api.agenticRequest<{
-          killSwitch?: { active: boolean; reason?: string; activatedAt?: number };
-          totals?: typeof ledgerTotals;
-          entries?: LedgerEntry[];
-        }>("/v1/agents/ledger?limit=25").catch(() => null),
-        api.agenticRequest<{ data?: X402UnionSummary[] }>("/v1/x402/unions").catch(() => null),
-        api.agenticRequest<{ data?: AgentKeyMeta[] }>("/v1/agents/keys").catch(() => null),
-        api
-          .agenticRequest<{
-            data?: {
-              enabled: boolean;
-              mode: "quant_rules" | "byo_llm";
-              minPriceUsdc: number;
-              maxPriceUsdc: number;
-              sybilShareCapPct: number;
-              provider?: string;
-              model?: string;
-              baseUrl?: string;
-              hasApiKey?: boolean;
-              lastEpochReport?: { epochId: string; newPriceUsdc: number; reason: string };
-            };
-          }>(`/v1/agents/stewards/${encodeURIComponent(selectedUnion)}`)
-          .catch(() => null),
-      ]);
-      if (lj) {
-        if (lj.killSwitch) setKillSwitch(lj.killSwitch);
-        if (lj.totals) setLedgerTotals(lj.totals);
-        if (Array.isArray(lj.entries)) setLedger(lj.entries);
+    const errors: string[] = [];
+    let sawForbidden = false;
+
+    const recordErr = (label: string, err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/\b(401|403|forbidden|operator)\b/i.test(msg)) {
+        sawForbidden = true;
       }
-      if (uj && Array.isArray(uj.data)) setX402Unions(uj.data);
-      if (kj && Array.isArray(kj.data)) setAgentKeys(kj.data);
+      errors.push(`${label}: ${msg}`);
+    };
+
+    const [ljRes, ujRes, kjRes, sjRes] = await Promise.allSettled([
+      api.agenticRequest<{
+        killSwitch?: { active: boolean; reason?: string; activatedAt?: number };
+        totals?: typeof ledgerTotals;
+        entries?: LedgerEntry[];
+      }>("/v1/agents/ledger?limit=25"),
+      api.agenticRequest<{ data?: X402UnionSummary[] }>("/v1/x402/unions"),
+      api.agenticRequest<{ data?: AgentKeyMeta[] }>("/v1/agents/keys"),
+      api.agenticRequest<{
+        data?: {
+          enabled: boolean;
+          mode: "quant_rules" | "byo_llm";
+          minPriceUsdc: number;
+          maxPriceUsdc: number;
+          sybilShareCapPct: number;
+          provider?: string;
+          model?: string;
+          baseUrl?: string;
+          hasApiKey?: boolean;
+          lastEpochReport?: { epochId: string; newPriceUsdc: number; reason: string };
+        };
+      }>(`/v1/agents/stewards/${encodeURIComponent(selectedUnion)}`),
+    ]);
+
+    if (ljRes.status === "fulfilled") {
+      const lj = ljRes.value;
+      if (lj.killSwitch) setKillSwitch(lj.killSwitch);
+      if (lj.totals) setLedgerTotals(lj.totals);
+      if (Array.isArray(lj.entries)) setLedger(lj.entries);
+    } else {
+      recordErr("Ledger (operator-only)", ljRes.reason);
+    }
+
+    if (ujRes.status === "fulfilled") {
+      if (Array.isArray(ujRes.value.data)) setX402Unions(ujRes.value.data);
+    } else {
+      recordErr("x402 Unions", ujRes.reason);
+    }
+
+    if (kjRes.status === "fulfilled") {
+      if (Array.isArray(kjRes.value.data)) setAgentKeys(kjRes.value.data);
+    } else {
+      recordErr("Agent Keys", kjRes.reason);
+    }
+
+    if (sjRes.status === "fulfilled") {
+      const sj = sjRes.value;
       if (sj?.data) {
         setStewardEnabled(sj.data.enabled);
         setStewardMode(sj.data.mode);
@@ -147,9 +175,12 @@ export function AgentEconomyTab({ api, nodeUrl, defaultUnionId, copyText, notify
           setLastEpochSummary(null);
         }
       }
-    } catch {
-      // Node might still be deploying new agentic routes
+    } else {
+      recordErr("Steward Config (operator-only)", sjRes.reason);
     }
+
+    setLoadErrors(errors);
+    setIsOperatorForbidden(sawForbidden);
   }, [api, selectedUnion]);
 
   useEffect(() => {
@@ -293,6 +324,23 @@ export function AgentEconomyTab({ api, nodeUrl, defaultUnionId, copyText, notify
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "1.25em" }}>
+      {loadErrors.length > 0 && (
+        <div
+          className="ftd-alert-error"
+          role="alert"
+          style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: "0.82rem" }}
+        >
+          <strong>
+            {isOperatorForbidden
+              ? "Operator Access Required for Some Controls:"
+              : "Some Agent Economy Endpoints Returned Errors:"}
+          </strong>
+          {loadErrors.map((msg) => (
+            <div key={msg}>{msg}</div>
+          ))}
+        </div>
+      )}
+
       {/* ==================== 1-CLICK EMERGENCY KILL SWITCH ==================== */}
       <section
         className="ftd-viz-card"
@@ -307,7 +355,10 @@ export function AgentEconomyTab({ api, nodeUrl, defaultUnionId, copyText, notify
               {killSwitch.active ? "● EMERGENCY FREEZE ACTIVE" : "● AUTONOMOUS AGENT OPERATIONS LIVE"}
             </div>
             <h3 className="ftd-viz-title" style={{ marginTop: 2 }}>
-              1-Click Agentic Emergency Kill Switch
+              1-Click Agentic Emergency Kill Switch{" "}
+              <span className="ftd-badge" style={{ fontSize: "0.66rem", verticalAlign: "middle" }}>
+                Operator Only
+              </span>
             </h3>
             <div className="ftd-viz-sub">
               {killSwitch.active
@@ -327,7 +378,8 @@ export function AgentEconomyTab({ api, nodeUrl, defaultUnionId, copyText, notify
             />
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || isOperatorForbidden}
+              title={isOperatorForbidden ? "Requires node operator API key or operator role" : undefined}
               className="ftd-btn ftd-btn-sm"
               style={{
                 background: killSwitch.active ? "#16A34A" : "#DC2626",
@@ -409,9 +461,12 @@ export function AgentEconomyTab({ api, nodeUrl, defaultUnionId, copyText, notify
             <div style={{ display: "flex", flexWrap: "wrap", gap: "0.45em" }}>
               {ALL_SCOPES.map((sc) => {
                 const checked = newKeyScopes.includes(sc);
+                const operatorScope = OPERATOR_SCOPES.has(sc);
+                const disabled = operatorScope && isOperatorForbidden;
                 return (
                   <label
                     key={sc}
+                    title={operatorScope ? "Operator-only scope (requires operator auth)" : undefined}
                     style={{
                       display: "inline-flex",
                       alignItems: "center",
@@ -421,17 +476,22 @@ export function AgentEconomyTab({ api, nodeUrl, defaultUnionId, copyText, notify
                       borderRadius: 999,
                       border: `1px solid ${checked ? "#124E73" : "#D9D4C9"}`,
                       background: checked ? "#EEF6FB" : "#FAF7F0",
-                      cursor: "pointer",
+                      opacity: disabled ? 0.55 : 1,
+                      cursor: disabled ? "not-allowed" : "pointer",
                     }}
                   >
                     <input
                       type="checkbox"
                       checked={checked}
+                      disabled={disabled}
                       onChange={() =>
                         setNewKeyScopes((prev) => (prev.includes(sc) ? prev.filter((x) => x !== sc) : [...prev, sc]))
                       }
                     />
                     <code>{sc}</code>
+                    {operatorScope && (
+                      <span style={{ fontSize: "0.62rem", color: "#92400E", fontWeight: 700 }}>OP</span>
+                    )}
                   </label>
                 );
               })}
@@ -499,10 +559,21 @@ export function AgentEconomyTab({ api, nodeUrl, defaultUnionId, copyText, notify
         <div className="ftd-viz-card">
           <div className="ftd-row ftd-between" style={{ marginBottom: "0.6em" }}>
             <div>
-              <h3 className="ftd-viz-title">Data Union Steward Agent</h3>
+              <h3 className="ftd-viz-title">
+                Data Union Steward Agent{" "}
+                <span className="ftd-badge" style={{ fontSize: "0.66rem", verticalAlign: "middle" }}>
+                  Operator / write:pricing
+                </span>
+              </h3>
               <div className="ftd-viz-sub">Dynamic USDC pricing, Sybil anomaly flagging &amp; epoch reports</div>
             </div>
-            <button type="button" disabled={busy} className="ftd-btn ftd-btn-outline ftd-btn-sm" onClick={() => void handleRunStewardEpoch()}>
+            <button
+              type="button"
+              disabled={busy || isOperatorForbidden}
+              title={isOperatorForbidden ? "Requires operator or write:pricing authorization" : undefined}
+              className="ftd-btn ftd-btn-outline ftd-btn-sm"
+              onClick={() => void handleRunStewardEpoch()}
+            >
               ▶ Run Epoch Now
             </button>
           </div>
@@ -516,7 +587,7 @@ export function AgentEconomyTab({ api, nodeUrl, defaultUnionId, copyText, notify
             >
               {(x402Unions.length > 0
                 ? x402Unions
-                : [{ id: "du_topnews_crypto_pulse", name: "TopNews Verified Crypto & Web3 Pulse", pricePerQueryUsdc: 0.01 }]
+                : [{ id: "du_topnews_crypto_pulse", name: "News, Media & Crypto Pulse", pricePerQueryUsdc: 0.15 }]
               ).map((u) => (
                 <option key={u.id} value={u.id}>
                   {u.id} (${u.pricePerQueryUsdc} USDC/q)
@@ -580,7 +651,12 @@ export function AgentEconomyTab({ api, nodeUrl, defaultUnionId, copyText, notify
               </div>
             )}
 
-            <button type="submit" disabled={busy} className="ftd-btn ftd-btn-primary ftd-btn-sm">
+            <button
+              type="submit"
+              disabled={busy || isOperatorForbidden}
+              title={isOperatorForbidden ? "Requires operator or write:pricing authorization" : undefined}
+              className="ftd-btn ftd-btn-primary ftd-btn-sm"
+            >
               Save Steward Configuration
             </button>
           </form>
@@ -594,14 +670,17 @@ export function AgentEconomyTab({ api, nodeUrl, defaultUnionId, copyText, notify
           {/* Per-Tenant Daily Safety Ceilings */}
           <form onSubmit={(e) => void handleSaveCeilings(e)} style={{ borderTop: "1px solid #EAE4D8", marginTop: "0.9em", paddingTop: "0.8em" }}>
             <div style={{ fontSize: "0.76rem", fontWeight: 700, color: "var(--ftd-heading-light)", marginBottom: "0.45em" }}>
-              Per-Tenant Daily Spend &amp; Query Ceilings
+              Per-Tenant Daily Spend &amp; Query Ceilings{" "}
+              <span className="ftd-badge" style={{ fontSize: "0.62rem", verticalAlign: "middle" }}>
+                Operator Only to Increase
+              </span>
             </div>
             <div className="ftd-grid-3" style={{ gap: "0.5em", marginBottom: "0.55em" }}>
-              <input className="ftd-input" value={ceilingTenant} onChange={(e) => setCeilingTenant(e.target.value)} placeholder="Tenant ID" style={{ marginBottom: 0 }} />
+              <input className="ftd-input" value={ceilingTenant} onChange={(e) => setCeilingTenant(e.target.value)} disabled={isOperatorForbidden} placeholder="Tenant ID" style={{ marginBottom: 0 }} />
               <input type="number" className="ftd-input" value={dailySpendCap} onChange={(e) => setDailySpendCap(e.target.value)} placeholder="Max USDC/day" style={{ marginBottom: 0 }} />
               <input type="number" className="ftd-input" value={dailyQueryCap} onChange={(e) => setDailyQueryCap(e.target.value)} placeholder="Max queries/day" style={{ marginBottom: 0 }} />
             </div>
-            <button type="submit" disabled={busy} className="ftd-btn ftd-btn-outline ftd-btn-sm">
+            <button type="submit" disabled={busy || isOperatorForbidden} className="ftd-btn ftd-btn-outline ftd-btn-sm">
               Update Daily Ceiling
             </button>
           </form>
@@ -612,7 +691,12 @@ export function AgentEconomyTab({ api, nodeUrl, defaultUnionId, copyText, notify
       <section className="ftd-viz-card">
         <div className="ftd-row ftd-between" style={{ marginBottom: "0.75em" }}>
           <div>
-            <h3 className="ftd-viz-title">Unified Live Licensing &amp; Payout Ledger</h3>
+            <h3 className="ftd-viz-title">
+              Unified Live Licensing &amp; Payout Ledger{" "}
+              <span className="ftd-badge" style={{ fontSize: "0.66rem", verticalAlign: "middle" }}>
+                Operator Only
+              </span>
+            </h3>
             <div className="ftd-viz-sub">
               Real-time x402 query settlements, A2A RFD deal clearances, Steward repricing, and Kill Switch audit trail
             </div>

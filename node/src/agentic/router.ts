@@ -64,6 +64,7 @@ import {
   simulateComplianceProof,
   SmartContactExportFormat,
   verifyComplianceEpochPublic,
+  verifyComplianceWriteAuth,
   verifyConsentProofPublic,
 } from "./complianceProofs";
 import {
@@ -208,26 +209,43 @@ function safeDecode(segment: string): string {
   }
 }
 
-const ipRouteWindows = new Map<string, { count: number; resetAtMs: number }>();
+const MAX_IPS_PER_ROUTE = 2000;
+const ROUTE_PRUNE_INTERVAL_MS = 60_000;
+const ipRouteWindows = new Map<string, Map<string, { count: number; resetAtMs: number }>>();
+const ipRouteLastPrunedMs = new Map<string, number>();
 
 function consumeIpRouteLimit(routeKey: string, clientIp: string, maxPerWindow: number, windowMs: number, nowSec: number): boolean {
   const nowMs = nowSec * 1000;
-  const bucketPrefix = `${routeKey}:`;
-  if (ipRouteWindows.size > 5000) {
-    // Evict ONLY expired entries first so rotating IPs cannot reset unexpired rate-limit windows
-    for (const [k, v] of ipRouteWindows.entries()) {
-      if (nowMs >= v.resetAtMs) ipRouteWindows.delete(k);
+  let routeMap = ipRouteWindows.get(routeKey);
+  if (!routeMap) {
+    routeMap = new Map();
+    ipRouteWindows.set(routeKey, routeMap);
+  }
+  const lastPruned = ipRouteLastPrunedMs.get(routeKey) || 0;
+  if (nowMs - lastPruned >= ROUTE_PRUNE_INTERVAL_MS && routeMap.size > 0) {
+    ipRouteLastPrunedMs.set(routeKey, nowMs);
+    for (const [k, v] of routeMap.entries()) {
+      if (nowMs >= v.resetAtMs) routeMap.delete(k);
     }
   }
-  const key = `${bucketPrefix}${clientIp || "unknown"}`;
-  let entry = ipRouteWindows.get(key);
+  const ipKey = clientIp || "unknown";
+  let entry = routeMap.get(ipKey);
   if (!entry || nowMs >= entry.resetAtMs) {
-    if (!entry && ipRouteWindows.size >= 10000) {
-      // Hard memory cap: fail closed rather than dropping active attackers' windows
-      return false;
+    if (!entry && routeMap.size >= MAX_IPS_PER_ROUTE) {
+      // Evict oldest expired entries if prune interval hasn't elapsed yet; otherwise fail closed for this route only
+      for (const [k, v] of routeMap.entries()) {
+        if (nowMs >= v.resetAtMs) routeMap.delete(k);
+      }
+      if (routeMap.size >= MAX_IPS_PER_ROUTE) {
+        return false;
+      }
     }
     entry = { count: 0, resetAtMs: nowMs + windowMs };
-    ipRouteWindows.set(key, entry);
+    routeMap.set(ipKey, entry);
+  } else {
+    // Refresh LRU order on active hit
+    routeMap.delete(ipKey);
+    routeMap.set(ipKey, entry);
   }
   if (entry.count >= maxPerWindow) return false;
   entry.count += 1;
@@ -292,16 +310,20 @@ export async function tryHandleAgenticRoute(
       return false;
     }
   })();
+  const isAllowedReplicaPost =
+    method === "POST" &&
+    (pathname === "/v1/living-history/local-chat" ||
+      pathname === "/v1/living-history/chat" ||
+      pathname === "/v1/clean-rooms/simulate" ||
+      pathname === "/v1/compliance/simulate" ||
+      /^\/v1\/unions\/[^/]+\/chat$/.test(pathname) ||
+      allowReplicaDryRun);
   if (
     isReplicaMode &&
     method !== "GET" &&
     method !== "HEAD" &&
     method !== "OPTIONS" &&
-    pathname !== "/v1/living-history/local-chat" &&
-    pathname !== "/v1/clean-rooms/simulate" &&
-    pathname !== "/v1/compliance/simulate" &&
-    !allowReplicaDryRun &&
-    !pathname.endsWith("/chat")
+    !isAllowedReplicaPost
   ) {
     return jsonReply(403, {
       error: "replica_read_only",
@@ -521,13 +543,33 @@ export async function tryHandleAgenticRoute(
   if (signalMatch && method === "POST") {
     const unionId = resolveCanonicalUnionId(safeDecode(signalMatch[1]));
     const ag = ensureAgenticState(store);
-    const profile = ag.unionCatalog[unionId];
+    const profile = Object.hasOwn(ag.unionCatalog, unionId) ? ag.unionCatalog[unionId] : undefined;
     if (!profile) return jsonReply(404, { error: "Data Union not found", unionId });
+
+    const parsedBody = parsePlainObjectBody(parseBody);
+    if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
+    const rawWriteToken =
+      typeof headers["x-ftdp-write-token"] === "string" ? headers["x-ftdp-write-token"].trim() : "";
+    const claimedDepId =
+      typeof parsedBody.body.deploymentId === "string" ? parsedBody.body.deploymentId.trim() : "";
+    const verifiedWriteDepId =
+      claimedDepId && rawWriteToken && store.verifyDeploymentWriteToken(claimedDepId, rawWriteToken)
+        ? claimedDepId
+        : "";
+
     if (agentKey && !hasAgentScope(agentKey, "write:signals")) {
       return jsonReply(403, { error: "Forbidden: agent key lacks write:signals scope" });
     }
+    const isAuthenticatedSignalCaller = Boolean(
+      isNodeOperator || agentKey || session || verifiedWriteDepId || allowUnauthDev
+    );
+    if (!isAuthenticatedSignalCaller) {
+      return jsonReply(401, {
+        error: "Unauthorized: operator key, write:signals agent key, Bearer JWT, or valid x-ftdp-write-token required",
+      });
+    }
 
-    const validation = validateZeroPiiSignalPayload(parseBody(), unionId);
+    const validation = validateZeroPiiSignalPayload(parsedBody.body, unionId);
     if (!validation.ok) {
       if (validation.code === "pii_forbidden") {
         recordKyaEvent(store, actorId, { policyViolations: 1 }, nowSec);
@@ -541,27 +583,38 @@ export async function tryHandleAgenticRoute(
     }
 
     const sig = validation.signal;
-    const cap = sybilLimiter.consume(unionId, sig.publisherId, nowSec * 1000);
+    // Derive publisherId strictly from authenticated identity (never untrusted body) so attackers cannot spoof or poison victims' KYA
+    const trustedPublisherId = verifiedWriteDepId
+      ? verifiedWriteDepId
+      : isNodeOperator || allowUnauthDev
+      ? sig.publisherId
+      : agentKey
+      ? agentKey.tenantId
+      : session!.subject;
+    sig.publisherId = trustedPublisherId;
+
+    const cap = sybilLimiter.consume(unionId, trustedPublisherId, nowSec * 1000);
     if (!cap.allowed) {
-      recordKyaEvent(store, sig.publisherId, { rateLimitHits: 1 }, nowSec);
+      recordKyaEvent(store, trustedPublisherId, { rateLimitHits: 1 }, nowSec);
       store.persist();
       return jsonReply(429, {
         error: "sybil_rate_cap_exceeded",
-        message: `Publisher "${sig.publisherId}" exceeded Sybil signal rate cap for union "${unionId}"`,
+        message: `Publisher "${trustedPublisherId}" exceeded Sybil signal rate cap for union "${unionId}"`,
         resetAt: new Date(cap.resetAtMs).toISOString(),
       });
     }
 
     const signalId = `sig_${crypto.randomBytes(8).toString("hex")}`;
-    if (!ag.signals[unionId]) ag.signals[unionId] = [];
+    if (!Object.hasOwn(ag.signals, unionId)) ag.signals[unionId] = [];
     ag.signals[unionId].push({ ...sig, signalId, receivedAt: nowSec });
     if (ag.signals[unionId].length > 5000) {
       ag.signals[unionId] = ag.signals[unionId].slice(-5000);
     }
 
-    if (!ag.publisherSignalCounts[unionId]) ag.publisherSignalCounts[unionId] = {};
-    ag.publisherSignalCounts[unionId][sig.publisherId] =
-      (ag.publisherSignalCounts[unionId][sig.publisherId] || 0) + (sig.weight || 1);
+    if (!Object.hasOwn(ag.publisherSignalCounts, unionId)) ag.publisherSignalCounts[unionId] = {};
+    const pubCounts = ag.publisherSignalCounts[unionId];
+    pubCounts[trustedPublisherId] =
+      (Object.hasOwn(pubCounts, trustedPublisherId) ? pubCounts[trustedPublisherId] : 0) + (sig.weight || 1);
 
     profile.stats.signalCount += sig.weight || 1;
     profile.stats.lastSignalAt = nowSec;
@@ -571,7 +624,7 @@ export async function tryHandleAgenticRoute(
       accepted: true,
       signalId,
       unionId,
-      publisherId: sig.publisherId,
+      publisherId: trustedPublisherId,
       piiFields: 0,
       remainingInWindow: cap.remaining,
     });
@@ -685,6 +738,7 @@ export async function tryHandleAgenticRoute(
         zkEngine: "RISC Zero zkVM + Railway BLS12-381 Groth16 (Hybrid)",
         proverMode: "railway-hybrid-self-hosted",
         srsMode: kp.srsMode,
+        soundness: kp.soundness,
         boundlessRequired: false,
         claimSpec: RISC0_CLAIM_SPEC,
         groth16Selector: RISC0_GROTH16_SELECTOR,
@@ -738,6 +792,7 @@ export async function tryHandleAgenticRoute(
         bundleVersion: bundle.bundleVersion,
         proverMode: bundle.proverMode,
         srsMode: bundle.srsMode,
+        soundness: bundle.soundness,
         proofModel: bundle.proofModel,
         pinnedImageId: bundle.pinnedImageId,
         groth16VkDigest: bundle.groth16VkDigest,
@@ -758,6 +813,7 @@ export async function tryHandleAgenticRoute(
           schemaHash: u.schemaHash,
           signalCount: u.signalCount,
           piiFields: 0,
+          epochUpToDate: u.epochUpToDate,
           zkClaim: u.zkClaim,
           arweaveTxId: latestAnchor?.arweaveTxId || null,
           arweaveUrl: latestAnchor?.arweaveUrl || null,
@@ -799,7 +855,8 @@ export async function tryHandleAgenticRoute(
     const match = bundle.unions.find((u) => u.unionId === unionId);
     if (!match) return jsonReply(404, { error: "Data Union not found", unionId });
     const ag = ensureAgenticState(store);
-    const stored = ag.zkReceipts?.[unionId];
+    const stored =
+      ag.zkReceipts && Object.hasOwn(ag.zkReceipts, unionId) ? ag.zkReceipts[unionId] : undefined;
     const kp = getFtdpGroth16Keypair();
     return jsonReply(200, {
       unionId: match.unionId,
@@ -808,6 +865,7 @@ export async function tryHandleAgenticRoute(
       schemaHash: match.schemaHash,
       piiFields: 0,
       proverMode: "railway-hybrid-self-hosted",
+      soundness: kp.soundness,
       boundlessRequired: false,
       arweaveTxId: bundle.arweaveTxId,
       arweaveUrl: bundle.arweaveUrl,
@@ -1224,6 +1282,7 @@ export async function tryHandleAgenticRoute(
       env: ctx.chatEnv,
       outboundFetchOpts: ctx.outboundFetchOpts,
       antiReconstructionStrict: ctx.antiReconstructionStrict,
+      includeDebugFallbackReason: isNodeOperator,
     });
     if (!result.ok) {
       return jsonReply(result.status, { error: result.error });
@@ -1288,9 +1347,9 @@ export async function tryHandleAgenticRoute(
   if (stewardMatch && method === "GET") {
     const unionId = safeDecode(stewardMatch[1]);
     const ag = ensureAgenticState(store);
-    const profile = ag.unionCatalog[unionId];
+    const profile = Object.hasOwn(ag.unionCatalog, unionId) ? ag.unionCatalog[unionId] : undefined;
     if (!profile) return jsonReply(404, { error: "Data Union not found" });
-    const existing = ag.stewards[unionId];
+    const existing = Object.hasOwn(ag.stewards, unionId) ? ag.stewards[unionId] : undefined;
     return jsonReply(200, {
       data: existing
         ? sanitizeStewardForResponse(existing)
@@ -1331,7 +1390,9 @@ export async function tryHandleAgenticRoute(
       return jsonReply(200, { data: Object.values(ag.tenantCeilings) });
     }
     if (session) {
-      const own = ag.tenantCeilings[session.subject];
+      const own = Object.hasOwn(ag.tenantCeilings, session.subject)
+        ? ag.tenantCeilings[session.subject]
+        : undefined;
       return jsonReply(200, { data: own ? [own] : [] });
     }
     return jsonReply(401, { error: "Unauthorized" });
@@ -1364,12 +1425,19 @@ export async function tryHandleAgenticRoute(
     ) {
       return jsonReply(400, { error: "dailyQueryCeiling must be a finite number between 0 and 1,000,000." });
     }
-    const dailySpendCeilingUsdc =
-      typeof body.dailySpendCeilingUsdc === "number" ? body.dailySpendCeilingUsdc : 25;
-    const dailyQueryCeiling =
-      typeof body.dailyQueryCeiling === "number" ? Math.floor(body.dailyQueryCeiling) : 5000;
     const ag = ensureAgenticState(store);
-    const existing = ag.tenantCeilings[tenantId];
+    const existing = Object.hasOwn(ag.tenantCeilings, tenantId) ? ag.tenantCeilings[tenantId] : undefined;
+    const maxSpendAllowed = operatorCanEditAny ? 1_000_000 : existing?.dailySpendCeilingUsdc ?? 25;
+    const maxQueriesAllowed = operatorCanEditAny ? 1_000_000 : existing?.dailyQueryCeiling ?? 5000;
+    const dailySpendCeilingUsdc =
+      typeof body.dailySpendCeilingUsdc === "number" ? body.dailySpendCeilingUsdc : existing?.dailySpendCeilingUsdc ?? 25;
+    const dailyQueryCeiling =
+      typeof body.dailyQueryCeiling === "number" ? Math.floor(body.dailyQueryCeiling) : existing?.dailyQueryCeiling ?? 5000;
+    if (!operatorCanEditAny && (dailySpendCeilingUsdc > maxSpendAllowed || dailyQueryCeiling > maxQueriesAllowed)) {
+      return jsonReply(403, {
+        error: "Forbidden: non-operators may only lower their own daily ceiling or stay within the default cap",
+      });
+    }
     ag.tenantCeilings[tenantId] = {
       tenantId,
       dailySpendCeilingUsdc,
@@ -1439,12 +1507,26 @@ export async function tryHandleAgenticRoute(
     return jsonReply(200, { data: evaluateKyaReputation(store, targetActor, nowSec) });
   }
 
+  const pseudoPublicActor = (raw: string) =>
+    `actor_${crypto.createHash("sha256").update(String(raw || "")).digest("hex").slice(0, 8)}`;
+
   // ==================== 8. A2A REQUEST FOR DATA (RFD) DEAL ROOM ====================
   if (pathname === "/v1/a2a/rfds" && method === "GET") {
     const ag = ensureAgenticState(store);
     const statusFilter = url.searchParams.get("status");
     const all = Object.values(ag.rfds).sort((a, b) => b.createdAt - a.createdAt);
-    const filtered = statusFilter ? all.filter((r) => r.status === statusFilter) : all;
+    const filtered = (statusFilter ? all.filter((r) => r.status === statusFilter) : all).map((r) =>
+      isNodeOperator || (r.buyerActorId && r.buyerActorId === actorId)
+        ? r
+        : {
+            ...r,
+            buyerActorId: pseudoPublicActor(r.buyerActorId),
+            quotes: r.quotes.map((q) => ({
+              ...q,
+              stewardActorId: q.stewardActorId === actorId ? q.stewardActorId : pseudoPublicActor(q.stewardActorId),
+            })),
+          }
+    );
     return jsonReply(200, { data: filtered });
   }
 
@@ -1496,9 +1578,12 @@ export async function tryHandleAgenticRoute(
     if (!agentKey && !session && !isNodeOperator) {
       return jsonReply(401, { error: "Unauthorized: RFD buyer or operator auth required to clear deal" });
     }
+    if (agentKey && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks manage:union scope" });
+    }
     const rfdId = safeDecode(rfdClearMatch[1]);
     const ag = ensureAgenticState(store);
-    const existingRfd = ag.rfds[rfdId];
+    const existingRfd = Object.hasOwn(ag.rfds, rfdId) ? ag.rfds[rfdId] : undefined;
     if (!existingRfd) return jsonReply(404, { error: "RFD not found" });
     if (!isNodeOperator && existingRfd.buyerActorId !== actorId) {
       return jsonReply(403, { error: "Forbidden: only the RFD buyer or node operator can clear this RFD" });
@@ -1589,7 +1674,7 @@ export async function tryHandleAgenticRoute(
     if (!requireNodeOperator()) return operatorDenied();
     const id = safeDecode(webhookDelMatch[1]);
     const ag = ensureAgenticState(store);
-    if (!ag.webhooks[id]) return jsonReply(404, { error: "Webhook not found" });
+    if (!Object.hasOwn(ag.webhooks, id)) return jsonReply(404, { error: "Webhook not found" });
     delete ag.webhooks[id];
     store.persist();
     return jsonReply(200, { deleted: true, id });
@@ -1937,12 +2022,79 @@ export async function tryHandleAgenticRoute(
     return jsonReply(200, res.result, { "Cache-Control": "public, max-age=60" });
   }
 
+  const canAccessComplianceDeployment = (deploymentId: string, requiredScope: AgentKeyScope) => {
+    const dep = Object.hasOwn(store.state.deployments, deploymentId)
+      ? store.state.deployments[deploymentId]
+      : undefined;
+    if (!dep) return { ok: false as const, status: 404, error: "Deployment not found" };
+    if (isNodeOperator) return { ok: true as const, dep };
+    if (!session && !agentKey) {
+      return { ok: false as const, status: 401, error: "Authentication required" };
+    }
+    const zeroAddr = "0x0000000000000000000000000000000000000000";
+    const hasVerifiedOwner = Boolean(
+      (dep.ownerPrivyId && dep.ownerPrivyId.trim()) ||
+      (dep.ownerVerifiedWallet && dep.ownerVerifiedWallet.trim() && dep.ownerVerifiedWallet.toLowerCase() !== zeroAddr)
+    );
+    if (agentKey) {
+      if (!hasAgentScope(agentKey, requiredScope)) {
+        return { ok: false as const, status: 403, error: `Forbidden: ${requiredScope} scope required` };
+      }
+      const tenant = agentKey.tenantId.trim().toLowerCase();
+      const candidateFields = hasVerifiedOwner
+        ? [dep.id, dep.ownerPrivyId, dep.ownerVerifiedWallet]
+        : [dep.id, dep.adminAddress, dep.ownerEmail];
+      const ownsTenant = candidateFields.some(
+        (v) => v && v.toLowerCase() === tenant && v.toLowerCase() !== zeroAddr
+      );
+      if (ownsTenant) return { ok: true as const, dep };
+      return { ok: false as const, status: 403, error: "Forbidden: deployment access denied" };
+    }
+    if (session) {
+      const sPrivy = (session.privyUserId || "").toLowerCase();
+      const sWallet = (session.verifiedWallet || "").toLowerCase();
+      const sSub = (session.subject || "").toLowerCase();
+      const dPrivy = (dep.ownerPrivyId || "").toLowerCase();
+      const dVerified = (dep.ownerVerifiedWallet || "").toLowerCase();
+      if (hasVerifiedOwner) {
+        const matchedVerified =
+          (sPrivy && dPrivy && sPrivy === dPrivy) ||
+          (sWallet && sWallet !== zeroAddr && dVerified && dVerified !== zeroAddr && sWallet === dVerified) ||
+          (sSub && sSub !== zeroAddr && ((dPrivy && sSub === dPrivy) || (dVerified && dVerified !== zeroAddr && sSub === dVerified)));
+        if (matchedVerified) return { ok: true as const, dep };
+        return { ok: false as const, status: 403, error: "Forbidden: deployment owner access required" };
+      }
+      const dAdmin = (dep.adminAddress || "").toLowerCase();
+      const dEmail = (dep.ownerEmail || "").toLowerCase();
+      const matchedLegacy =
+        (sWallet && sWallet !== zeroAddr && dAdmin && dAdmin !== zeroAddr && sWallet === dAdmin) ||
+        (sSub && sSub !== zeroAddr && dEmail && sSub === dEmail);
+      if (matchedLegacy) return { ok: true as const, dep };
+    }
+    return { ok: false as const, status: 403, error: "Forbidden: deployment owner access required" };
+  };
+
   if (pathname === "/v1/compliance/opt-ins" && method === "POST") {
     if (!consumeIpRouteLimit("compliance-optin", clientIp, 120, 15 * 60 * 1000, nowSec)) {
       return jsonReply(429, { error: "Rate limit exceeded for compliance opt-in ingestion." });
     }
     const parsed = parsePlainObjectBody(parseBody);
     if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const depId = typeof parsed.body.deploymentId === "string" ? parsed.body.deploymentId.trim() : "";
+    const isOwnerOrOperator = Boolean(
+      isNodeOperator ||
+      (depId && (session || (agentKey && hasAgentScope(agentKey, "write:signals"))) && canAccessComplianceDeployment(depId, "write:signals").ok)
+    );
+    const writeAuth = verifyComplianceWriteAuth({
+      store,
+      deploymentId: depId,
+      headers,
+      hasValidApiKey,
+      isOwnerOrOperator,
+    });
+    if (!writeAuth.ok) {
+      return jsonReply(writeAuth.status, { error: writeAuth.error });
+    }
     const res = await recordComplianceOptIn({
       store,
       piiCrypto,
@@ -1965,45 +2117,25 @@ export async function tryHandleAgenticRoute(
     }
     const parsed = parsePlainObjectBody(parseBody);
     if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const depId = typeof parsed.body.deploymentId === "string" ? parsed.body.deploymentId.trim() : "";
+    const isOwnerOrOperator = Boolean(
+      isNodeOperator ||
+      (depId && (session || (agentKey && hasAgentScope(agentKey, "write:signals"))) && canAccessComplianceDeployment(depId, "write:signals").ok)
+    );
+    const writeAuth = verifyComplianceWriteAuth({
+      store,
+      deploymentId: depId,
+      headers,
+      hasValidApiKey,
+      isOwnerOrOperator,
+    });
+    if (!writeAuth.ok) {
+      return jsonReply(writeAuth.status, { error: writeAuth.error });
+    }
     const res = recordComplianceRevocation({ store, rawBody: parsed.body, nowSec });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(res.status, res, { "Cache-Control": "no-store" });
   }
-
-  const canAccessComplianceDeployment = (deploymentId: string, requiredScope: AgentKeyScope) => {
-    const dep = store.state.deployments[deploymentId];
-    if (!dep) return { ok: false as const, status: 404, error: "Deployment not found" };
-    if (isNodeOperator) return { ok: true as const, dep };
-    if (!session && !agentKey) {
-      return { ok: false as const, status: 401, error: "Authentication required" };
-    }
-    if (agentKey) {
-      if (!hasAgentScope(agentKey, requiredScope)) {
-        return { ok: false as const, status: 403, error: `Forbidden: ${requiredScope} scope required` };
-      }
-      const tenant = agentKey.tenantId.trim().toLowerCase();
-      const ownsTenant = [dep.id, dep.ownerPrivyId, dep.ownerEmail, dep.adminAddress]
-        .some((v) => v && v.toLowerCase() === tenant && v !== "0x0000000000000000000000000000000000000000");
-      if (ownsTenant) return { ok: true as const, dep };
-      return { ok: false as const, status: 403, error: "Forbidden: deployment access denied" };
-    }
-    if (session) {
-      const zeroAddr = "0x0000000000000000000000000000000000000000";
-      const sPrivy = (session.privyUserId || "").toLowerCase();
-      const sWallet = (session.verifiedWallet || "").toLowerCase();
-      const sSub = (session.subject || "").toLowerCase();
-      const dPrivy = (dep.ownerPrivyId || "").toLowerCase();
-      const dAdmin = (dep.adminAddress || "").toLowerCase();
-      const dEmail = (dep.ownerEmail || "").toLowerCase();
-      const dVerified = (dep.ownerVerifiedWallet || "").toLowerCase();
-      const matched =
-        (sPrivy && dPrivy && sPrivy === dPrivy) ||
-        (sWallet && sWallet !== zeroAddr && (sWallet === dAdmin || sWallet === dVerified)) ||
-        (sSub && sSub !== zeroAddr && (sSub === dEmail || sSub === dPrivy || sSub === dVerified));
-      if (matched) return { ok: true as const, dep };
-    }
-    return { ok: false as const, status: 403, error: "Forbidden: deployment owner access required" };
-  };
 
   const cmpOverviewMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/overview$/);
   if (cmpOverviewMatch && method === "GET") {
@@ -2081,6 +2213,9 @@ export async function tryHandleAgenticRoute(
     if (!agentKey && !session && !isNodeOperator) {
       return jsonReply(401, { error: "Unauthorized: sign in or provide an agent key to list subscription passes" });
     }
+    if (agentKey && !hasAgentScope(agentKey, "query:union") && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks query:union scope" });
+    }
     return jsonReply(200, { data: listSubscriptionPassesForCaller(store, actorId, isNodeOperator) }, { "Cache-Control": "no-store" });
   }
 
@@ -2110,8 +2245,11 @@ export async function tryHandleAgenticRoute(
   const subRevokeMatch = pathname.match(/^\/v1\/subscriptions\/passes\/([^/]+)$/);
   if (subRevokeMatch && method === "DELETE") {
     if (!agentKey && !session && !isNodeOperator) return jsonReply(401, { error: "Unauthorized" });
+    if (agentKey && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks manage:union scope" });
+    }
     const passId = safeDecode(subRevokeMatch[1]);
-    const res = revokeSubscriptionPass({ store, passId, actorId, isOperator: isNodeOperator });
+    const res = revokeSubscriptionPass({ store, passId, actorId, isOperator: isNodeOperator, nowSec });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, { revoked: true, pass: res.pass });
   }
@@ -2133,7 +2271,13 @@ export async function tryHandleAgenticRoute(
       if (!agentKey && !session && !isNodeOperator) {
         return jsonReply(401, { error: "Unauthorized: supply x-ftdp-subscription-pass header or owner Bearer JWT" });
       }
-      const candidate = ag.subscriptionPasses?.[passId];
+      if (agentKey && !hasAgentScope(agentKey, "query:union") && !hasAgentScope(agentKey, "manage:union")) {
+        return jsonReply(403, { error: "Forbidden: agent key lacks query:union scope" });
+      }
+      const candidate =
+        ag.subscriptionPasses && Object.hasOwn(ag.subscriptionPasses, passId)
+          ? ag.subscriptionPasses[passId]
+          : undefined;
       if (!candidate) return jsonReply(404, { error: "Subscription pass not found" });
       if (!isNodeOperator && candidate.buyerActorId !== actorId) {
         return jsonReply(403, { error: "Forbidden: caller does not own this subscription pass" });
@@ -2177,6 +2321,9 @@ export async function tryHandleAgenticRoute(
     if (!agentKey && !session && !isNodeOperator) {
       return jsonReply(401, { error: "Unauthorized: sign in or provide an agent key to publish an algorithm" });
     }
+    if (agentKey && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks manage:union scope" });
+    }
     const parsedBody = parsePlainObjectBody(parseBody);
     if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
     const res = await publishComputeAlgorithm({
@@ -2205,6 +2352,7 @@ export async function tryHandleAgenticRoute(
       input: parsedBody.body,
       headers,
       actorId,
+      tenantId: agentKey?.tenantId || actorId,
       nowSec,
       signingSecret,
       paymentVerifier: ctx.paymentVerifier,
@@ -2215,6 +2363,9 @@ export async function tryHandleAgenticRoute(
   const algDelMatch = pathname.match(/^\/v1\/compute\/algorithms\/([^/]+)$/);
   if (algDelMatch && method === "DELETE") {
     if (!agentKey && !session && !isNodeOperator) return jsonReply(401, { error: "Unauthorized" });
+    if (agentKey && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks manage:union scope" });
+    }
     const algorithmId = safeDecode(algDelMatch[1]);
     const res = removeComputeAlgorithm({ store, algorithmId, actorId, isOperator: isNodeOperator });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
@@ -2224,12 +2375,27 @@ export async function tryHandleAgenticRoute(
   // 13C. Public Escrowed Data Bounties Board (over A2A RFDs)
   if (pathname === "/v1/bounties" && method === "GET") {
     const statusFilter = url.searchParams.get("status") || undefined;
-    return jsonReply(200, { data: listPublicBounties(store, statusFilter) });
+    const bounties = listPublicBounties(store, statusFilter).map((b) =>
+      isNodeOperator || b.buyerActorId === actorId
+        ? b
+        : {
+            ...b,
+            buyerActorId: pseudoPublicActor(b.buyerActorId),
+            quotes: b.quotes.map((q) => ({
+              ...q,
+              stewardActorId: q.stewardActorId === actorId ? q.stewardActorId : pseudoPublicActor(q.stewardActorId),
+            })),
+          }
+    );
+    return jsonReply(200, { data: bounties });
   }
 
   if (pathname === "/v1/bounties" && method === "POST") {
     if (!agentKey && !session && !isNodeOperator) {
       return jsonReply(401, { error: "Unauthorized: sign in or provide an agent key to post a USDC data bounty" });
+    }
+    if (agentKey && !hasAgentScope(agentKey, "query:union") && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks query:union scope" });
     }
     const parsedBody = parsePlainObjectBody(parseBody);
     if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
@@ -2251,8 +2417,11 @@ export async function tryHandleAgenticRoute(
 
   const bountyClaimMatch = pathname.match(/^\/v1\/bounties\/([^/]+)\/claim$/);
   if (bountyClaimMatch && method === "POST") {
-    if (!agentKey && !session && !isNodeOperator) {
-      return jsonReply(401, { error: "Unauthorized: sign in or provide a Steward key to claim a bounty" });
+    const canClaim = Boolean(
+      isNodeOperator || (agentKey && hasAgentScope(agentKey, "write:pricing"))
+    );
+    if (!canClaim) {
+      return operatorDenied("Forbidden: Steward pricing authority (write:pricing or operator auth) required to claim a bounty");
     }
     const bountyId = safeDecode(bountyClaimMatch[1]);
     const parsedBody = parsePlainObjectBody(parseBody);
@@ -2273,9 +2442,12 @@ export async function tryHandleAgenticRoute(
     if (!agentKey && !session && !isNodeOperator) {
       return jsonReply(401, { error: "Unauthorized: bounty creator or operator auth required" });
     }
+    if (agentKey && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks manage:union scope" });
+    }
     const bountyId = safeDecode(bountyAwardMatch[1]);
     const ag = ensureAgenticState(store);
-    const existing = ag.rfds[bountyId];
+    const existing = Object.hasOwn(ag.rfds, bountyId) ? ag.rfds[bountyId] : undefined;
     if (!existing) return jsonReply(404, { error: "Bounty not found" });
     if (!isNodeOperator && existing.buyerActorId !== actorId) {
       return jsonReply(403, { error: "Forbidden: only the bounty creator or operator can award this bounty" });
@@ -2307,6 +2479,9 @@ export async function tryHandleAgenticRoute(
   if (pathname === "/v1/public-goods/datasets" && method === "POST") {
     if (!agentKey && !session && !isNodeOperator) {
       return jsonReply(401, { error: "Unauthorized: sign in to publish a free public-goods dataset" });
+    }
+    if (agentKey && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks manage:union scope" });
     }
     const parsedBody = parsePlainObjectBody(parseBody);
     if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
@@ -2340,11 +2515,16 @@ export async function tryHandleAgenticRoute(
     if (!agentKey && !session && !isNodeOperator) {
       return jsonReply(401, { error: "Unauthorized: sign in to register an EU AI Act training lineage manifest" });
     }
+    if (agentKey && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks manage:union scope" });
+    }
     const parsedBody = parsePlainObjectBody(parseBody);
     if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
     const res = createModelLineageManifest({
       store,
       ownerActorId: actorId,
+      isOperator: isNodeOperator,
+      signingSecret,
       input: parsedBody.body,
       nowSec,
     });
@@ -2381,12 +2561,18 @@ export async function tryHandleAgenticRoute(
     if (!agentKey && !session && !isNodeOperator) {
       return jsonReply(401, { error: "Unauthorized: sign in to list capability keycards" });
     }
+    if (agentKey && !hasAgentScope(agentKey, "query:union") && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks query:union scope" });
+    }
     return jsonReply(200, { data: listCapabilitiesForCaller(store, actorId, isNodeOperator) });
   }
 
   if (pathname === "/v1/access/capabilities/issue" && method === "POST") {
     if (!agentKey && !session && !isNodeOperator) {
       return jsonReply(401, { error: "Unauthorized: sign in to issue a portable capability keycard" });
+    }
+    if (agentKey && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks manage:union scope" });
     }
     const parsedBody = parsePlainObjectBody(parseBody);
     if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
@@ -2417,6 +2603,9 @@ export async function tryHandleAgenticRoute(
   if (pathname === "/v1/access/capabilities/delegate" && method === "POST") {
     if (!agentKey && !session && !isNodeOperator) {
       return jsonReply(401, { error: "Unauthorized: sign in to register a delegated capability" });
+    }
+    if (agentKey && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks manage:union scope" });
     }
     const parsedBody = parsePlainObjectBody(parseBody);
     if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
@@ -2468,6 +2657,9 @@ export async function tryHandleAgenticRoute(
     if (!agentKey && !session && !isNodeOperator) {
       return jsonReply(401, { error: "Unauthorized: sign in to revoke a capability" });
     }
+    if (agentKey && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks manage:union scope" });
+    }
     const capId = safeDecode(capRevokeMatch[1]);
     const parsedBody = parsePlainObjectBody(parseBody);
     const solPub = parsedBody.ok && typeof parsedBody.body.userSolanaPubkey === "string"
@@ -2490,6 +2682,9 @@ export async function tryHandleAgenticRoute(
     if (!agentKey && !session && !isNodeOperator) {
       return jsonReply(401, { error: "Unauthorized: sign in to list sealed envelopes" });
     }
+    if (agentKey && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks manage:union scope" });
+    }
     return jsonReply(200, { data: listSealedEnvelopesForCaller(store, actorId, isNodeOperator) });
   }
 
@@ -2497,11 +2692,18 @@ export async function tryHandleAgenticRoute(
     if (!agentKey && !session && !isNodeOperator) {
       return jsonReply(401, { error: "Unauthorized: sign in to store a sealed envelope" });
     }
+    if (agentKey && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks manage:union scope" });
+    }
     const parsedBody = parsePlainObjectBody(parseBody);
     if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
+    const callerIds = new Set(enterpriseCaller.ids);
+    if (actorId) callerIds.add(actorId.toLowerCase());
     const res = storeSealedEnvelopeFromApi({
       store,
       actorId,
+      callerIdentities: callerIds,
+      isOperator: isNodeOperator,
       input: parsedBody.body,
       nowSec,
     });
@@ -2513,6 +2715,9 @@ export async function tryHandleAgenticRoute(
   if (envGrantMatch && method === "POST") {
     if (!agentKey && !session && !isNodeOperator) {
       return jsonReply(401, { error: "Unauthorized: owner auth required to grant recipient access" });
+    }
+    if (agentKey && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks manage:union scope" });
     }
     const envelopeId = safeDecode(envGrantMatch[1]);
     const parsedBody = parsePlainObjectBody(parseBody);
@@ -2536,6 +2741,9 @@ export async function tryHandleAgenticRoute(
     if (!agentKey && !session && !isNodeOperator) {
       return jsonReply(401, { error: "Unauthorized: owner auth required to revoke recipient access" });
     }
+    if (agentKey && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks manage:union scope" });
+    }
     const envelopeId = safeDecode(envRevokeMatch[1]);
     const recipientId = safeDecode(envRevokeMatch[2]);
     const res = revokeEnvelopeRecipientFromApi({
@@ -2556,6 +2764,9 @@ export async function tryHandleAgenticRoute(
     const capHeader = typeof headers["x-ftdp-capability"] === "string" ? headers["x-ftdp-capability"].trim() : undefined;
     if (!agentKey && !session && !isNodeOperator && !capHeader) {
       return jsonReply(401, { error: "Unauthorized: sign in or provide x-ftdp-capability" });
+    }
+    if (!capHeader && agentKey && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks manage:union scope" });
     }
     const recipientId = url.searchParams.get("recipientId") || undefined;
     const res = getSealedEnvelopeForCaller({

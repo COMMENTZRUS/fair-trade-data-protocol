@@ -151,10 +151,10 @@ async function exchangeGoogleServiceAccountToken(
       : saRaw;
   const clientEmail = typeof sa.client_email === "string" ? sa.client_email.trim() : "";
   const privateKey = typeof sa.private_key === "string" ? sa.private_key : "";
-  const tokenUri =
-    typeof sa.token_uri === "string" && sa.token_uri.startsWith("https://oauth2.googleapis.com/")
-      ? sa.token_uri
-      : "https://oauth2.googleapis.com/token";
+  const tokenUri = "https://oauth2.googleapis.com/token";
+  if (typeof sa.token_uri === "string" && sa.token_uri.trim() && sa.token_uri.trim() !== tokenUri) {
+    throw new Error("SSRF guard: Google Service Account token_uri must strictly equal https://oauth2.googleapis.com/token");
+  }
 
   if (!clientEmail || !privateKey) {
     throw new Error("Google Service Account JSON must contain client_email and private_key");
@@ -187,8 +187,7 @@ async function exchangeGoogleServiceAccountToken(
   });
 
   if (!tokenRes.ok) {
-    const errText = await tokenRes.text().catch(() => "");
-    throw new Error(`Google OAuth token exchange failed (HTTP ${tokenRes.status}): ${errText.slice(0, 140)}`);
+    throw new Error(`Google OAuth token exchange failed (HTTP ${tokenRes.status})`);
   }
   const tokenJson = (await tokenRes.json()) as { access_token?: string };
   if (!tokenJson.access_token) {
@@ -239,8 +238,7 @@ async function pullPlausibleRows(
       fetchImpl: fetchOpts?.fetchImpl,
     });
     if (!res.ok) {
-      const txt = await res.text().catch(() => "");
-      throw new Error(`Plausible API (${property}) returned HTTP ${res.status}: ${txt.slice(0, 140)}`);
+      throw new Error(`Plausible API (${property}) returned HTTP ${res.status}`);
     }
     const json = (await res.json()) as { results?: Array<Record<string, unknown>> };
     return Array.isArray(json.results) ? json.results : [];
@@ -355,8 +353,7 @@ async function pullGa4Rows(
   });
 
   if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    throw new Error(`GA4 Data API returned HTTP ${res.status}: ${errText.slice(0, 160)}`);
+    throw new Error(`GA4 Data API returned HTTP ${res.status}`);
   }
 
   const data = (await res.json()) as {
@@ -428,10 +425,10 @@ async function pullShopifyRows(
   const accessToken = typeof req.accessToken === "string" ? req.accessToken.trim() : "";
   if (
     !storeHost ||
-    !/^[a-z0-9][a-z0-9-]{0,62}(?:\.[a-z0-9][a-z0-9-]{0,62})+$/.test(storeHost) ||
+    !/^[a-z0-9][a-z0-9-]{0,61}\.myshopify\.com$/.test(storeHost) ||
     !accessToken
   ) {
-    throw new Error("Shopify storeDomain (e.g. your-store.myshopify.com) and read-only accessToken are required");
+    throw new Error("Shopify storeDomain must be a valid *.myshopify.com subdomain and read-only accessToken is required");
   }
 
   const days = clampDays(req.dateRangeDays, 90);
@@ -451,8 +448,7 @@ async function pullShopifyRows(
   });
 
   if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    throw new Error(`Shopify Admin API returned HTTP ${res.status}: ${errText.slice(0, 160)}`);
+    throw new Error(`Shopify Admin API returned HTTP ${res.status}`);
   }
 
   const json = (await res.json()) as {

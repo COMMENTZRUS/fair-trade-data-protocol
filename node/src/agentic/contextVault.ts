@@ -24,7 +24,11 @@ import {
   verifyGroth16PairingProof,
 } from "./risc0Verifier";
 import { computeVerifyingKeyDigest } from "./solanaAnchor";
-import { mintNodeCapabilityForGrant, ownerScopedVaultResource } from "./accessControl";
+import {
+  mintNodeCapabilityForGrant,
+  ownerScopedVaultResource,
+  revokeCapabilityById,
+} from "./accessControl";
 
 export const LIVING_HISTORY_VAULT_UNION_ID = "living-history-vault";
 export const MAX_CONTEXT_GRANTS = 2_000;
@@ -60,6 +64,9 @@ export interface StoredContextGrant {
   revokedAt?: number;
   revokedReason?: "user_ui" | "solana_l1_kill_switch";
   solanaKillSwitchHash: string;
+  /** Companion Ed25519 capability metadata so revocation cascades to portable tokens */
+  capabilityId?: string;
+  capabilityRevHash?: string;
   defraAcpStatus: "synced" | "local-only";
   lastReadAt?: number;
   accessLog: ContextGrantAccessEntry[];
@@ -318,6 +325,8 @@ export async function createContextGrant(params: {
       nowSec,
     });
     capabilityToken = cap.token;
+    grant.capabilityId = cap.payload.id;
+    grant.capabilityRevHash = cap.payload.revHash.toLowerCase();
   }
 
   store.persist();
@@ -362,6 +371,16 @@ export async function revokeContextGrant(params: {
   }
   grant.revokedAt = grant.revokedAt || nowSec;
   grant.revokedReason = grant.revokedReason || "user_ui";
+
+  // Cascade revocation to the companion Ed25519 capability token (and any delegated children)
+  if (grant.capabilityId || grant.capabilityRevHash) {
+    revokeCapabilityById(store, {
+      capId: grant.capabilityId,
+      revHash: grant.capabilityRevHash,
+      exp: grant.expiresAt,
+      nowSec,
+    });
+  }
 
   if (defraClient) {
     try {

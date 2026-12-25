@@ -10,7 +10,7 @@ This document prepares the **Fair Trade Data Protocol (`fair-trade-data-protocol
 2. **Storage Layer Security & Marketplace (`sls/` & Root)**:
    - `ClientConfigManager.sol`, `AccessPermissions.sol`, `Market.sol`, `DataUnionFactory.sol`
 3. **Modular v2 Ecosystem Contracts (`v2/`)**:
-   - `FtdToken.sol`, `FtdAccessStaking.sol`, `DataUnionGovernor.sol`, `ComputeToDataEscrow.sol`
+   - `FtdToken.sol`, `FtdAccessStaking.sol`, `DataUnionGovernor.sol`, `ComputeToDataEscrow.sol`, `DataCleanRoomEscrow.sol`, `PrivateDataUnionRegistry.sol`
 
 ### Standalone Solana Anchor Programs (`contracts-solana/`)
 1. `contracts-solana/admin-union/` — Admin-controlled O(1) native **USDC / SPL Token** (and legacy SOL) splitter (`sBPFv3`), upgraded with checked **`u128` ceiling-accounted RPS**, `unallocated` parking + `release_unallocated` (FTDP-M1), self-signed withdraw guard (FTDP-L2), `shares > 0` guard, non-zero owner guard, SPL token account verification, and rent-exempt reserve guard.

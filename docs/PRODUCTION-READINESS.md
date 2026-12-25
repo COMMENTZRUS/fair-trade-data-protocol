@@ -26,8 +26,8 @@ All 5 findings from the upstream `multisplitter-eth` review have been patched an
 - [ ] External smart-contract security audit completed (covering `Market`, `AccessPermissions`, `ClientConfigManager`, `DataUnionFactory`, `splitter/*`, and `v2/*`).
 
 ### Solana Programs (`contracts-solana/`)
-- [ ] Fresh mainnet program keypairs generated (`anchor keys sync`) — zero devnet demo IDs remaining.
-- [ ] Upgrade authority transferred to FTDF Squads multisig (or `--final` after external audit).
+- [x] Mainnet-Beta program IDs deployed via pinned `sBPFv3` CI build (`admin-union`: `5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK`, `spl-union`: `7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw`).
+- [ ] Upgrade authority transferred to FTDF Squads v4 multisig (or `--final` after external audit).
 
 ### Off-Chain Node (`node/`)
 - [x] Strict physical separation of `anonRecords` (`ftdp-state.json`) and `piiVault` (`ftdp-pii-vault.json`).
@@ -42,7 +42,8 @@ All 5 findings from the upstream `multisplitter-eth` review have been patched an
 export DEPLOYER_PRIVATE_KEY="0x..."
 export FTDF_MULTISIG_ADDRESS="0x..." # Gnosis Safe on Base / Gnosis / Mainnet
 export USDC_ADDRESS="0x..."
-export FTD_TOKEN_ADDRESS="0x..."
+# Optional legacy EVM reference only — canonical FTDP settles 100% in USDC (zero utility tokens required):
+# export FTD_TOKEN_ADDRESS="0x..."
 
 cd contracts
 npm run compile:solc
@@ -55,7 +56,7 @@ Verify the generated manifest in `contracts/deployments/<network>.json`, confirm
 
 1. Register `deployment:panorama-v1` and `deployment:top-news-v1` in `ClientConfigManager`.
 2. Deploy **Tier-1 Root Union** (`News & Curation Data Union`) and **Tier-2 AutoPull Sub-Splitters** (`Panorama Contributor Pool`, `Top News Contributor Pool`) via `DataUnionFactory`.
-3. Configure Tier-1 shares (e.g., 5% FTDF Treasury, 55% Panorama Sub-Splitter, 40% Top News Sub-Splitter).
+3. Configure Tier-1 shares (e.g., 3.5% FTDF Treasury, 56.5% Panorama Sub-Splitter, 40% Top News Sub-Splitter).
 4. Embed `@ftdp/sdk` or `ftdp-snippet.js` into Panorama and Top News to stream consented records to `ftdp-node`.
 5. Schedule periodic jobs to:
    - Commit `GET /api/v1/deployments/:id/merkle/root` to `AccessPermissions.setOptInMerkleRoot()`.

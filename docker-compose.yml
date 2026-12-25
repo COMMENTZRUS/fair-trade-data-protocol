@@ -8,6 +8,9 @@ services:
     profiles: ["defradb"]
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    networks: ["ftdp_backend"]
     deploy:
       resources:
         limits:
@@ -18,6 +21,7 @@ services:
       - "9171:9171"
     environment:
       PORT: "9181"
+      NODE_ENV: "${NODE_ENV:-production}"
       DEFRADB_API_ADDR: "0.0.0.0:9181"
       DEFRADB_REQUIRE_ACP: "${DEFRADB_REQUIRE_ACP:-true}"
       DEFRA_KEYRING_SECRET: "${DEFRA_KEYRING_SECRET:?DEFRA_KEYRING_SECRET must be set}"
@@ -35,6 +39,9 @@ services:
     profiles: ["federated-replica"]
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    networks: ["ftdp_backend"]
     deploy:
       resources:
         limits:
@@ -44,6 +51,7 @@ services:
       - "9271:9171"
     environment:
       PORT: "9181"
+      NODE_ENV: "${NODE_ENV:-production}"
       DEFRADB_API_ADDR: "0.0.0.0:9181"
       DEFRADB_REQUIRE_ACP: "${DEFRADB_REQUIRE_ACP:-true}"
       DEFRA_KEYRING_SECRET: "${FTDP_REPLICA_DEFRA_KEYRING_SECRET:?FTDP_REPLICA_DEFRA_KEYRING_SECRET must be set}"
@@ -59,6 +67,9 @@ services:
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    networks: ["ftdp_frontend", "ftdp_backend"]
     deploy:
       resources:
         limits:
@@ -68,14 +79,21 @@ services:
     environment:
       PORT: "4000"
       HOST: "0.0.0.0"
+      NODE_ENV: "${NODE_ENV:-production}"
       FTDP_STRICT_PROD_SECRETS: "true"
       FTDP_STORAGE_DRIVER: "${FTDP_STORAGE_DRIVER:-file}"
       DEFRADB_URL: "${DEFRADB_URL:-}"
+      DEFRADB_IDENTITY_TOKEN: "${DEFRADB_IDENTITY_TOKEN:-}"
       FTDP_DATA_DIR: "/data"
       FTDP_SEED_DEMO: "${FTDP_SEED_DEMO:-false}"
       FTDP_PII_MASTER_KEY: "${FTDP_PII_MASTER_KEY:?FTDP_PII_MASTER_KEY must be set}"
       FTDP_API_KEY: "${FTDP_API_KEY:?FTDP_API_KEY must be set}"
       FTDP_JWT_SECRET: "${FTDP_JWT_SECRET:?FTDP_JWT_SECRET must be set}"
+      FTDP_RECEIPT_SIGNING_SECRET: "${FTDP_RECEIPT_SIGNING_SECRET:-}"
+      FTDP_CAPABILITY_SIGNING_SEED: "${FTDP_CAPABILITY_SIGNING_SEED:-}"
+      FTDP_CSV_EXPORT_PEPPER: "${FTDP_CSV_EXPORT_PEPPER:-}"
+      FTDP_PUBLIC_API_URL: "${FTDP_PUBLIC_API_URL:-}"
+      FTDP_ALLOWED_EXTENSION_ORIGINS: "${FTDP_ALLOWED_EXTENSION_ORIGINS:-}"
       FTDP_ZK_WORKER_SECRET: "${FTDP_ZK_WORKER_SECRET:-}"
       FTDP_ZK_CEREMONY_KEY_PATH: "${FTDP_ZK_CEREMONY_KEY_PATH:-}"
       FTDP_CORS_ORIGIN: "${FTDP_CORS_ORIGIN:-https://fairtradedata.org}"
@@ -99,6 +117,9 @@ services:
     profiles: ["federated-replica"]
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    networks: ["ftdp_frontend", "ftdp_backend"]
     deploy:
       resources:
         limits:
@@ -110,15 +131,18 @@ services:
     environment:
       PORT: "4000"
       HOST: "0.0.0.0"
+      NODE_ENV: "${NODE_ENV:-production}"
       FTDP_STRICT_PROD_SECRETS: "true"
       FTDP_FEDERATED_MODE: "replica"
       FTDP_STORAGE_DRIVER: "defradb"
       DEFRADB_URL: "http://defradb-replica:9181"
+      DEFRADB_IDENTITY_TOKEN: "${FTDP_REPLICA_DEFRADB_IDENTITY_TOKEN:-}"
       FTDP_DATA_DIR: "/data"
       FTDP_SEED_DEMO: "false"
       FTDP_PII_MASTER_KEY: "${FTDP_REPLICA_PII_MASTER_KEY:?FTDP_REPLICA_PII_MASTER_KEY must be set}"
       FTDP_API_KEY: "${FTDP_REPLICA_API_KEY:?FTDP_REPLICA_API_KEY must be set}"
       FTDP_JWT_SECRET: "${FTDP_REPLICA_JWT_SECRET:?FTDP_REPLICA_JWT_SECRET must be set}"
+      FTDP_ALLOWED_EXTENSION_ORIGINS: "${FTDP_ALLOWED_EXTENSION_ORIGINS:-}"
       FTDP_CORS_ORIGIN: "${FTDP_CORS_ORIGIN:-https://fairtradedata.org}"
       FTDP_SOLANA_REVOKE_INBOX_ADDRESS: "${FTDP_SOLANA_REVOKE_INBOX_ADDRESS:-}"
     volumes:
@@ -131,11 +155,24 @@ services:
     container_name: ftdp-portal
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    networks: ["ftdp_frontend"]
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     depends_on:
       ftdp-node:
         condition: service_healthy
     ports:
       - "3000:80"
+
+# Network segmentation: DefraDB API sits strictly on isolated internal ftdp_backend network
+# (accessible only to ftdp-node/ftdp-replica-node + host loopback port mapping).
+networks:
+  ftdp_frontend:
+  ftdp_backend:
+    internal: true
 
 volumes:
   defra_data:

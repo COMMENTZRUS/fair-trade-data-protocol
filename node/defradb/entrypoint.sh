@@ -42,6 +42,12 @@ if [[ "${READY}" -ne 1 ]]; then
   exit 1
 fi
 
+# Fail closed in production if Zanzibar ACP + @encrypted FtdpPiiVault mode is disabled
+if [[ "${DEFRADB_REQUIRE_ACP:-false}" != "true" ]] && [[ "${NODE_ENV:-}" == "production" || -n "${RAILWAY_ENVIRONMENT:-}" ]]; then
+  echo "[ftdp-defradb] ERROR: DEFRADB_REQUIRE_ACP=true is mandatory in production (FtdpPiiVault must stay encrypted and ACP-protected)." >&2
+  exit 1
+fi
+
 # Apply Zanzibar ACP policies & encrypted schema when available (fail closed when DEFRADB_REQUIRE_ACP=true)
 if [[ "${DEFRADB_REQUIRE_ACP:-false}" == "true" ]]; then
   echo "[ftdp-defradb] Applying required ACP policies & encrypted FTDP schema..."

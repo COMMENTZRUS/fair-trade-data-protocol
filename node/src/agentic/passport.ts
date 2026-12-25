@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { ethers } from "ethers";
 import { bls12_381 } from "@noble/curves/bls12-381";
 import { isClaimableSolanaWallet, isValidPayoutWallet, UsdcPayoutRail } from "@ftdp/sdk";
 import { FtdpStore } from "../store";
@@ -21,6 +22,7 @@ import {
   computeCanonicalShareWeightsRoot,
   getConsentRevocationSummary,
   isConsentRevoked,
+  verifySolanaEd25519Signature,
 } from "./forceRevoke";
 import {
   computeRisc0ReceiptClaim,
@@ -139,6 +141,7 @@ export interface LightNodeWitnessBundle {
   zkEngine: string;
   proverMode: "railway-hybrid-self-hosted";
   srsMode: "ceremony" | "operator-seeded" | "deterministic-dev-default";
+  soundness?: "ceremony-groth16" | "dev-attestation-only";
   proofModel: "risc0-stark-plus-bls12-381" | "bls12-381-epoch-attestation";
   boundlessRequired: false;
   pinnedImageId: string;
@@ -539,8 +542,18 @@ export function ingestPassportSignal(params: {
   }
 
   if (!ag.publisherSignalCounts[targetUnionId]) ag.publisherSignalCounts[targetUnionId] = {};
-  ag.publisherSignalCounts[targetUnionId][anonymousPublisherSlug] =
-    (ag.publisherSignalCounts[targetUnionId][anonymousPublisherSlug] || 0) + 1;
+  const pubMap = ag.publisherSignalCounts[targetUnionId];
+  if (!Object.hasOwn(pubMap, anonymousPublisherSlug) && Object.keys(pubMap).length >= 5_000) {
+    return {
+      ok: false,
+      status: 429,
+      payload: {
+        error: "publisher_capacity_reached",
+        message: "Union contributor index is temporarily at capacity",
+      },
+    };
+  }
+  pubMap[anonymousPublisherSlug] = (pubMap[anonymousPublisherSlug] || 0) + 1;
 
   profile.stats.signalCount += 1;
   profile.stats.lastSignalAt = nowSec;
@@ -569,6 +582,7 @@ export function ingestPassportSignal(params: {
   }
   existing.lastSignalAt = nowSec;
   ag.passportContributors[actorKey] = existing;
+  pruneAgenticMap(ag.passportContributors, 10_000, (c) => c.lastSignalAt || c.firstSeenAt);
 
   store.persist();
 
@@ -819,6 +833,7 @@ export function buildLightNodeWitnessBundle(store: FtdpStore, nowSec: number): L
     zkEngine: "RISC Zero zkVM + Railway BLS12-381 Groth16 (Hybrid)",
     proverMode: "railway-hybrid-self-hosted",
     srsMode: kp.srsMode,
+    soundness: kp.soundness,
     proofModel: hasAnyStark ? "risc0-stark-plus-bls12-381" : "bls12-381-epoch-attestation",
     boundlessRequired: false,
     pinnedImageId,
@@ -851,6 +866,7 @@ export function buildPublicEpochReceiptPayload(
     version: "1.0.0",
     proverMode: bundle.proverMode,
     srsMode: bundle.srsMode,
+    ...(bundle.soundness ? { soundness: bundle.soundness } : {}),
     proofModel: bundle.proofModel,
     zkEngine: bundle.zkEngine,
     boundlessRequired: false,
@@ -995,21 +1011,63 @@ export function submitVerifiedRisc0Receipt(params: {
   }
 
   let journalBytes: Buffer;
+  let boundJournal: StoredRisc0Receipt["journal"];
   if (typeof body.journalHex === "string" && body.journalHex.trim()) {
     const cleanHex = body.journalHex.trim();
     if (!/^0x(?:[0-9a-fA-F]{2})+$/.test(cleanHex)) {
       return { ok: false, status: 400, code: "invalid_journal_hex", error: "journalHex must be valid even-length 0x hex" };
     }
     journalBytes = Buffer.from(cleanHex.slice(2), "hex");
-    // Verify decoded JSON journal matches body.journal invariants (prevent journalHex/body.journal spoofing)
+    // Strictly bind decoded journalHex contents to unionId, piiFields === 0, AND stored.journal (prevent metadata spoofing)
     try {
       const decoded = JSON.parse(journalBytes.toString("utf8")) as Record<string, unknown>;
       if (decoded.piiFields !== 0) {
         return { ok: false, status: 400, code: "pii_forbidden", error: "Decoded journalHex violates piiFields === 0" };
       }
-      if (typeof decoded.unionId === "string" && decoded.unionId !== unionId) {
-        return { ok: false, status: 400, code: "journal_mismatch", error: "Decoded journalHex unionId mismatch" };
+      if (typeof decoded.unionId !== "string" || decoded.unionId !== unionId) {
+        return {
+          ok: false,
+          status: 400,
+          code: "journal_mismatch",
+          error: "Decoded journalHex must include unionId matching request unionId",
+        };
       }
+      for (const field of ["consentRoot", "schemaHash", "shareWeightsRoot", "consentRevocationRoot"] as const) {
+        const bodyVal = (body.journal as Record<string, unknown>)[field];
+        const decVal = decoded[field];
+        if (bodyVal !== undefined && decVal !== undefined && String(bodyVal) !== String(decVal)) {
+          return {
+            ok: false,
+            status: 400,
+            code: "journal_mismatch",
+            error: `body.journal.${field} does not match decoded journalHex`,
+          };
+        }
+      }
+      boundJournal = {
+        version: "FTDP_RISC0_V1",
+        unionId,
+        epochId: typeof decoded.epochId === "number" ? decoded.epochId : body.journal.epochId || 1,
+        consentRoot: typeof decoded.consentRoot === "string" ? decoded.consentRoot : body.journal.consentRoot,
+        schemaHash: typeof decoded.schemaHash === "string" ? decoded.schemaHash : body.journal.schemaHash,
+        shareWeightsRoot:
+          typeof decoded.shareWeightsRoot === "string" ? decoded.shareWeightsRoot : body.journal.shareWeightsRoot,
+        ...(typeof decoded.consentRevocationRoot === "string"
+          ? { consentRevocationRoot: decoded.consentRevocationRoot }
+          : {}),
+        ...(typeof decoded.revokedExcludedCount === "number"
+          ? { revokedExcludedCount: decoded.revokedExcludedCount }
+          : {}),
+        totalRecords:
+          typeof decoded.totalRecords === "number"
+            ? decoded.totalRecords
+            : typeof decoded.signalCount === "number"
+              ? decoded.signalCount
+              : body.journal.totalRecords,
+        contributorCount:
+          typeof decoded.contributorCount === "number" ? decoded.contributorCount : body.journal.contributorCount,
+        piiFields: 0,
+      };
     } catch {
       return {
         ok: false,
@@ -1020,6 +1078,12 @@ export function submitVerifiedRisc0Receipt(params: {
     }
   } else {
     journalBytes = Buffer.from(JSON.stringify(body.journal), "utf8");
+    boundJournal = {
+      ...body.journal,
+      version: "FTDP_RISC0_V1",
+      unionId,
+      piiFields: 0,
+    };
   }
   const journalDigest = `0x${crypto.createHash("sha256").update(journalBytes).digest("hex")}`;
   const claim = computeRisc0ReceiptClaim({ imageId, journalDigest });
@@ -1161,6 +1225,8 @@ export function submitVerifiedRisc0Receipt(params: {
     claimDigest: claim.claimDigest,
     splitClaim: claim.splitClaim,
     proofMode,
+    srsMode: trustedKp.srsMode,
+    soundness: trustedKp.soundness,
     groth16Verified: mergedGroth16,
     ...(groth16Verified
       ? { groth16Proof: body.groth16Proof, groth16PublicInputs }
@@ -1182,18 +1248,8 @@ export function submitVerifiedRisc0Receipt(params: {
               : existing?.starkProverHost || "railway-risc0-stark-worker",
         }
       : {}),
-    sealPrefix:
-      typeof body.sealPrefix === "string"
-        ? body.sealPrefix.slice(0, 18)
-        : mergedGroth16
-          ? RISC0_GROTH16_SELECTOR
-          : undefined,
-    journal: {
-      ...body.journal,
-      version: "FTDP_RISC0_V1",
-      unionId,
-      piiFields: 0,
-    },
+    sealPrefix: mergedGroth16 ? RISC0_GROTH16_SELECTOR : undefined,
+    journal: boundJournal,
     verifiedAt: nowSec,
   };
 
@@ -1218,6 +1274,8 @@ const ALLOWED_ATTEST_KEYS = new Set([
   "pairingLatencyMs",
   "latencyMs",
   "extensionVersion",
+  "signature",
+  "attestationSignature",
 ]);
 
 /**
@@ -1362,7 +1420,34 @@ export function recordLightNodeAttestation(params: {
     };
   }
 
-  const awardedShares = isPureB2bNode ? 0 : LIGHT_NODE_BONUS_SHARES;
+  // Require cryptographic Ed25519 (Solana) or EIP-191 (EVM) wallet signature to earn +25 attestation bonus shares
+  let walletSigVerified = false;
+  if (!isPureB2bNode) {
+    const rawSig =
+      typeof obj.attestationSignature === "string"
+        ? obj.attestationSignature.trim()
+        : typeof obj.signature === "string"
+          ? obj.signature.trim()
+          : "";
+    if (rawSig) {
+      const attestMsg = `ftdp:attest:v1|wallet=${payoutWallet}|digest=${providedDigest}`;
+      if (payoutRail === "solana-usdc") {
+        walletSigVerified = verifySolanaEd25519Signature({
+          pubkeyBase58: payoutWallet,
+          message: attestMsg,
+          signatureBase58: rawSig,
+        });
+      } else {
+        try {
+          const recovered = ethers.verifyMessage(attestMsg, rawSig);
+          walletSigVerified = recovered.toLowerCase() === payoutWallet.toLowerCase();
+        } catch {
+          walletSigVerified = false;
+        }
+      }
+    }
+  }
+  const awardedShares = !isPureB2bNode && walletSigVerified ? LIGHT_NODE_BONUS_SHARES : 0;
   existing.payoutWallet = payoutWallet || nodeIdRaw;
   existing.payoutRail = payoutRail;
   existing.witnessAttestations = (existing.witnessAttestations || 0) + 1;

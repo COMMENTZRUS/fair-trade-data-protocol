@@ -46,6 +46,7 @@ permissions:
 jobs:
   deploy-solana-mainnet:
     runs-on: ubuntu-latest
+    environment: mainnet-operations
     steps:
       - name: Safety Gate — Verify Confirmation & Squads Multisig
         env:
@@ -67,14 +68,21 @@ jobs:
           fi
           echo "Validated deploy_mode=$DEPLOY_MODE target_authority=$SQUADS_INPUT"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
 
       - name: Install Pinned Agave / Solana CLI & sBPFv3 Platform Tools (x86_64 Linux)
+        env:
+          AGAVE_VERSION: v2.1.21
+          AGAVE_INSTALLER_SHA256: 67b3527884e617fe5dfb20d8fd2eb2269d236e84ab2ba2c563dc13b9bc2c2134
         run: |
+          # Note: verifies the pinned v2.1.21 installer script SHA-256 (fail closed on mismatch).
+          # Future hardening option: download and verify the GitHub Release tarball SHA-256 directly.
           INSTALLER=$(mktemp)
-          curl -sSfL "https://release.anza.xyz/v2.1.21/install" -o "$INSTALLER"
+          trap 'rm -f "$INSTALLER"' EXIT
+          curl -sSfL "https://release.anza.xyz/${AGAVE_VERSION}/install" -o "$INSTALLER"
+          printf '%s  %s\n' "$AGAVE_INSTALLER_SHA256" "$INSTALLER" | sha256sum -c -
           sh "$INSTALLER"
           rm -f "$INSTALLER"
           echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"

@@ -48,7 +48,17 @@
     maxScrollPct = 0;
   }
 
+  function syncRouteIfChanged() {
+    if (location.href !== lastUrl) {
+      lastUrl = location.href;
+      recheckCurrentRoute();
+      return true;
+    }
+    return false;
+  }
+
   function emitIntent(intentStage, extra = {}) {
+    if (syncRouteIfChanged()) return;
     if (!pageAllowed || emittedStages.has(intentStage)) return;
     emittedStages.add(intentStage);
     void sendRuntimeMessage({
@@ -120,12 +130,34 @@
     if (listenersAttached) return;
     listenersAttached = true;
 
+    ["pushState", "replaceState"].forEach((fnName) => {
+      const orig = history?.[fnName];
+      if (typeof orig !== "function") return;
+      try {
+        history[fnName] = function () {
+          const ret = orig.apply(this, arguments);
+          syncRouteIfChanged();
+          return ret;
+        };
+      } catch {
+        // ignore if host forbids patching
+      }
+    });
+
+    if (typeof window.navigation?.addEventListener === "function") {
+      window.navigation.addEventListener("navigate", () => {
+        setTimeout(() => syncRouteIfChanged(), 0);
+      });
+    }
+
     window.addEventListener(
       "scroll",
       () => {
+        if (syncRouteIfChanged()) return;
         if (!pageAllowed || scrollTimer) return;
         scrollTimer = setTimeout(() => {
           scrollTimer = null;
+          if (syncRouteIfChanged()) return;
           checkScrollMilestones();
         }, 500);
       },
@@ -135,6 +167,7 @@
     document.addEventListener(
       "click",
       (ev) => {
+        if (syncRouteIfChanged()) return;
         if (!pageAllowed) return;
         const el = findStaticClickable(ev.target);
         if (!el) return;

@@ -60,6 +60,12 @@ export function verifyJwt(
   if (typeof decoded.exp !== "number" || !Number.isFinite(decoded.exp) || nowSec >= decoded.exp) {
     return null;
   }
+  if (
+    decoded.iat !== undefined &&
+    (typeof decoded.iat !== "number" || !Number.isFinite(decoded.iat) || nowSec + 60 < decoded.iat)
+  ) {
+    return null;
+  }
   return decoded;
 }
 
@@ -100,6 +106,8 @@ export function getAuthSession(
   return null;
 }
 
+const ZERO_ADDRESS_LC = "0x0000000000000000000000000000000000000000";
+
 export function isDeploymentOwned(dep: DeploymentConfig): boolean {
   return Boolean(dep.ownerPrivyId || dep.ownerVerifiedWallet);
 }
@@ -107,10 +115,11 @@ export function isDeploymentOwned(dep: DeploymentConfig): boolean {
 /**
  * Checks whether a caller is authorized to read/mutate a deployment.
  * - Valid `x-ftdp-api-key` (when configured) is always authorized (server-to-server / operator).
- * - If the deployment has an owner (`ownerPrivyId` or `ownerVerifiedWallet`), the caller MUST present
- *   a matching verified Bearer session (or valid `x-ftdp-api-key`).
- * - If the deployment is unowned (legacy / test mode without auth), access is permitted only when
- *   `apiKeyConfigured` is false; otherwise an explicit API key or verified session is required.
+ * - If the deployment has a verified owner (`ownerPrivyId` or `ownerVerifiedWallet`), the caller MUST
+ *   present a matching verified Bearer session (or valid `x-ftdp-api-key`); unverified `adminAddress`
+ *   and `payoutWallet` are never consulted on owned deployments.
+ * - If the deployment is unowned (legacy / test mode without Privy/wallet binding), only a non-zero
+ *   `adminAddress` match (or false `apiKeyConfigured` in non-auth mode) grants access.
  */
 export function canManageDeployment(
   dep: DeploymentConfig,
@@ -130,6 +139,7 @@ export function canManageDeployment(
     if (
       dep.ownerVerifiedWallet &&
       session.verifiedWallet &&
+      dep.ownerVerifiedWallet.toLowerCase() !== ZERO_ADDRESS_LC &&
       dep.ownerVerifiedWallet.toLowerCase() === session.verifiedWallet.toLowerCase()
     ) {
       return { allowed: true };
@@ -138,11 +148,9 @@ export function canManageDeployment(
   }
 
   if (apiKeyConfigured) {
-    if (
-      session?.verifiedWallet &&
-      (dep.adminAddress.toLowerCase() === session.verifiedWallet.toLowerCase() ||
-        (dep.payoutWallet && dep.payoutWallet.toLowerCase() === session.verifiedWallet.toLowerCase()))
-    ) {
+    const adminLc = (dep.adminAddress || "").toLowerCase();
+    const walletLc = (session?.verifiedWallet || "").toLowerCase();
+    if (walletLc && walletLc !== ZERO_ADDRESS_LC && adminLc && adminLc !== ZERO_ADDRESS_LC && adminLc === walletLc) {
       return { allowed: true };
     }
     return { allowed: false, status: 401, error: "Unauthorized" };

@@ -8,7 +8,6 @@ import {
   evaluateKyaReputation,
   FrozenUnionEpochSnapshot,
   getOrInitEpochNoiseSecret,
-  pruneAgenticMap,
   recordKyaEvent,
   resolveCanonicalUnionId,
   resolvePrimaryTreasuryRecipient,
@@ -21,6 +20,7 @@ import { computeSchemaHash, FtdpConsentReceipt, issueConsentReceipt, sha256Prefi
 import { emitSignedWebhookEvent } from "./webhooks";
 import { SafeFetchOptions } from "./ssrfGuard";
 import { isConsentRevoked } from "./forceRevoke";
+import { base58Decode, DEFAULT_SOLANA_MAINNET_RPC, fetchJsonWithCap, SOLANA_MEMO_PROGRAM_ID } from "./solanaAnchor";
 import {
   authenticateSubscriptionPass,
   buildSubscriptionFeedPayload,
@@ -43,7 +43,25 @@ const X402_EPOCH_DURATION_SEC = 3600;
 const X402_K_THRESHOLD = 10;
 const MAX_USER_EVENTS_PER_UNION_EPOCH = 3;
 const X402_EPOCH_EPSILON = 1.0;
+const MAX_TOPICS_PER_UNION_EPOCH = 20;
 const MAX_CACHED_EPOCH_SNAPSHOTS = 500;
+const BASE58_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{64,96}$/;
+const MAX_X402_RPC_BYTES = 512_000;
+
+export function deriveX402AttestationKey(signingSecret: string): Buffer {
+  return Buffer.from(
+    crypto.hkdfSync("sha256", Buffer.from(signingSecret, "utf8"), "ftdp-x402-v1-salt", "ftdp:x402:attest-v1", 32)
+  );
+}
+
+function isValidBase58SolanaSignature(sig: string): boolean {
+  if (!BASE58_SIG_RE.test(sig)) return false;
+  try {
+    return base58Decode(sig).length === 64;
+  } catch {
+    return false;
+  }
+}
 
 export interface X402PaymentRequirements {
   scheme: "exact-solana-spl";
@@ -58,6 +76,7 @@ export interface X402PaymentRequirements {
   expiresAt: string;
   revenueSplit: {
     publishersPct: number;
+    algorithmAuthorPct?: number;
     protocolPct: number;
   };
   kyaDiscountPct?: number;
@@ -130,9 +149,57 @@ export function parseX402PaymentHeader(
 
 /**
  * Default Solana Mainnet-Beta SPL USDC payment verifier using JSON-RPC `getTransaction`.
- * Verifies: tx succeeded (`meta.err === null`), tx includes memo `ftdp:x402:<nonce>`,
- * and SPL USDC balance increase for `challenge.recipient` >= `challenge.amountBaseUnits`.
+ * Verifies:
+ * - `proof.network` matches `solana:mainnet-beta` (when provided)
+ * - canonical 64-byte base58 `txSignature`
+ * - `commitment: "finalized"` and `meta.err === null`
+ * - authentic SPL Memo program instruction (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) with EXACT memo match
+ * - SPL USDC balance increase for `challenge.recipient` >= `challenge.amountBaseUnits`
  */
+function hasExactSplMemoInstruction(
+  tx: {
+    meta?: { innerInstructions?: unknown[] };
+    transaction?: { message?: { instructions?: unknown[] } };
+  },
+  expectedMemo: string
+): boolean {
+  const matchesIx = (rawIx: unknown): boolean => {
+    if (!rawIx || typeof rawIx !== "object") return false;
+    const ix = rawIx as { program?: string; programId?: string; parsed?: unknown; data?: unknown };
+    const isMemoProg =
+      ix.programId === SOLANA_MEMO_PROGRAM_ID || (ix.program === "spl-memo" && !ix.programId);
+    if (!isMemoProg) return false;
+    if (typeof ix.parsed === "string") {
+      return ix.parsed.trim() === expectedMemo;
+    }
+    if (typeof ix.data === "string" && ix.data.trim()) {
+      try {
+        const decoded = base58Decode(ix.data.trim()).toString("utf8");
+        return decoded.trim() === expectedMemo;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  };
+  if (Array.isArray(tx.transaction?.message?.instructions)) {
+    for (const ix of tx.transaction.message.instructions) {
+      if (matchesIx(ix)) return true;
+    }
+  }
+  if (Array.isArray(tx.meta?.innerInstructions)) {
+    for (const group of tx.meta.innerInstructions) {
+      const inner = (group as { instructions?: unknown[] })?.instructions;
+      if (Array.isArray(inner)) {
+        for (const ix of inner) {
+          if (matchesIx(ix)) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 export async function verifySolanaSplX402Payment(params: {
   challenge: X402ChallengeRecord;
   proof: X402PaymentProof;
@@ -140,10 +207,15 @@ export async function verifySolanaSplX402Payment(params: {
 }): Promise<{ verified: boolean; reason?: string; payer?: string }> {
   const { challenge, proof, signingSecret } = params;
 
-  // Optional signed HMAC gateway attestation (e.g. Panorama facilitator or verified pre-funded escrow)
+  if (proof.network && proof.network.trim() !== "solana:mainnet-beta") {
+    return { verified: false, reason: `Unsupported payment network "${proof.network}" (expected solana:mainnet-beta)` };
+  }
+
+  // Optional signed HMAC gateway attestation (HKDF-derived domain-separated subkey; never raw jwtSecret)
   if (proof.attestation && signingSecret) {
+    const attestKey = deriveX402AttestationKey(signingSecret);
     const expected = crypto
-      .createHmac("sha256", signingSecret)
+      .createHmac("sha256", attestKey)
       .update(`${challenge.nonce}:${proof.txSignature}:${challenge.amountBaseUnits}`, "utf8")
       .digest("hex");
     const a = Buffer.from(proof.attestation, "utf8");
@@ -154,51 +226,61 @@ export async function verifySolanaSplX402Payment(params: {
     return { verified: false, reason: "Invalid x402 payment attestation signature" };
   }
 
-  const rpcUrl = process.env.FTDP_SOLANA_RPC_URL || "https://api.mainnet-beta.solana.com";
+  if (!isValidBase58SolanaSignature(proof.txSignature)) {
+    return { verified: false, reason: "Invalid Solana transaction signature (expected 64-byte base58)" };
+  }
+
+  const rpcUrl = (process.env.FTDP_SOLANA_RPC_URL || DEFAULT_SOLANA_MAINNET_RPC).trim();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8_000);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const res = await fetch(rpcUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: controller.signal,
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "getTransaction",
-        params: [proof.txSignature, { encoding: "jsonParsed", maxSupportedTransactionVersion: 0, commitment: "confirmed" }],
-      }),
-    });
-    clearTimeout(timer);
-    if (!res.ok) return { verified: false, reason: `Solana RPC error HTTP ${res.status}` };
-    const json = (await res.json()) as {
+    const { res, json } = await fetchJsonWithCap<{
       result?: {
         blockTime?: number | null;
+        transaction?: { message?: { instructions?: unknown[] } };
         meta?: {
           err: unknown;
-          logMessages?: string[];
+          innerInstructions?: unknown[];
           preTokenBalances?: Array<{ owner?: string; mint?: string; uiTokenAmount?: { amount?: string } }>;
           postTokenBalances?: Array<{ owner?: string; mint?: string; uiTokenAmount?: { amount?: string } }>;
         };
       };
-    };
+    }>(
+      fetch,
+      rpcUrl,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "getTransaction",
+          params: [
+            proof.txSignature,
+            { encoding: "jsonParsed", maxSupportedTransactionVersion: 0, commitment: "finalized" },
+          ],
+        }),
+      },
+      MAX_X402_RPC_BYTES,
+      "Solana x402 RPC"
+    );
+    if (!res.ok) return { verified: false, reason: `Solana RPC error HTTP ${res.status}` };
     const tx = json?.result;
-    if (!tx || !tx.meta) return { verified: false, reason: "Transaction not found or not confirmed on Solana" };
+    if (!tx || !tx.meta) return { verified: false, reason: "Transaction not found or not finalized on Solana" };
     if (tx.meta.err !== null) return { verified: false, reason: "On-chain transaction failed" };
 
     // Fail-closed timestamp freshness: blockTime MUST be present and not predate challenge creation by > 5 minutes
     if (typeof tx.blockTime !== "number" || !Number.isFinite(tx.blockTime)) {
-      return { verified: false, reason: "On-chain transaction missing confirmed blockTime" };
+      return { verified: false, reason: "On-chain transaction missing finalized blockTime" };
     }
     if (tx.blockTime * 1000 < challenge.createdAtMs - 5 * 60_000) {
       return { verified: false, reason: "Stale on-chain transaction predates payment challenge" };
     }
 
-    // Verify memo contains ftdp:x402:<nonce>
-    const logs = tx.meta.logMessages || [];
-    const hasMemo = logs.some((l) => l.includes(challenge.memo));
-    if (!hasMemo) {
-      return { verified: false, reason: `Missing required x402 memo (${challenge.memo})` };
+    // Verify authentic SPL Memo program instruction with exact memo match (NEVER spoofable logMessages substring)
+    if (!hasExactSplMemoInstruction(tx, challenge.memo)) {
+      return { verified: false, reason: `Missing required SPL Memo instruction matching exact memo (${challenge.memo})` };
     }
 
     // Verify recipient SPL USDC credit >= amountBaseUnits
@@ -227,6 +309,8 @@ export async function verifySolanaSplX402Payment(params: {
       verified: false,
       reason: `Solana x402 verification failed: ${err instanceof Error ? err.message : String(err)}`,
     };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -362,10 +446,54 @@ export function buildZeroPiiCohortPayload(
     };
   }
 
-  const snapshotKey = `${unionId}:${epochId}:${filterNorm || "*"}`;
+  const topicKey = filterNorm || "*";
+  const snapshotKey = `${unionId}:${epochId}:${topicKey}`;
   if (strict && ag.unionEpochSnapshots && Object.hasOwn(ag.unionEpochSnapshots, snapshotKey)) {
     const cached = ag.unionEpochSnapshots[snapshotKey];
     return JSON.parse(JSON.stringify(cached.payload)) as FrozenUnionEpochSnapshot["payload"];
+  }
+
+  // Enforce cumulative per-(unionId, epochId) topic budget so flooding ?topic= cannot cancel DP noise or evict active snapshots
+  if (strict) {
+    if (!ag.unionEpochTopicBudgets) ag.unionEpochTopicBudgets = {};
+    const budgetKey = `${unionId}:${epochId}`;
+    const perTopicRho = epsilonDeltaToRho(X402_EPOCH_EPSILON, DEFAULT_DP_DELTA);
+    let budget = Object.hasOwn(ag.unionEpochTopicBudgets, budgetKey)
+      ? ag.unionEpochTopicBudgets[budgetKey]
+      : undefined;
+    if (!budget) {
+      budget = {
+        unionId,
+        epochId,
+        topics: [],
+        rhoSpent: 0,
+        maxRho: perTopicRho * MAX_TOPICS_PER_UNION_EPOCH,
+      };
+      ag.unionEpochTopicBudgets[budgetKey] = budget;
+    }
+    if (!budget.topics.includes(topicKey)) {
+      if (budget.topics.length >= MAX_TOPICS_PER_UNION_EPOCH) {
+        return {
+          unionId,
+          piiFields: 0,
+          contributorCount: getContributorCountForUnion(store, unionId),
+          totalConsentedSignals: 0,
+          freshnessTimestamp: epochId * X402_EPOCH_DURATION_SEC,
+          topCategories: [],
+          engagementBuckets: {},
+          trafficChannels: {},
+          deviceClasses: {},
+          regionCohorts: {},
+          avgActiveReadSeconds: 0,
+          privacyGuarantees: {
+            ...emptyGuarantees,
+            rhoSpent: budget.rhoSpent,
+          },
+        };
+      }
+      budget.topics.push(topicKey);
+      budget.rhoSpent += perTopicRho;
+    }
   }
 
   const catCounts = new Map<string, number>();
@@ -394,6 +522,7 @@ export function buildZeroPiiCohortPayload(
   let freshness = 0;
   let readSecSum = 0;
   let readSecCount = 0;
+  const readSecActors = new Set<string>();
 
   // 1. Include consented anonRecords from enrolled deployments (clamped per uidHash)
   const union = store.state.unions[unionId];
@@ -435,16 +564,24 @@ export function buildZeroPiiCohortPayload(
         const clampedSec = Math.max(0, Math.min(300, rec.anon.activeReadSeconds));
         readSecSum += clampedSec;
         readSecCount += 1;
+        readSecActors.add(actorKey);
       }
     }
   }
 
   // 2. Include zero-PII aggregate signals from the 1-snippet Panorama bridge / Edge LDP nodes
+  // Clamp per actor consistently with MAX_USER_EVENTS_PER_UNION_EPOCH and weight ALL maps uniformly (H8 / L2 sensitivity).
   for (const sig of ag.signals[unionId] || []) {
     const cat = String(sig.category || "").trim().toLowerCase();
     if (filterNorm && cat !== filterNorm) continue;
-    const weight = sig.weight || 1;
     const actorKey = sig.publisherId ? `p:${sig.publisherId}` : `s:${sig.signalId}`;
+    const prior = userEventCounts.get(actorKey) || 0;
+    const remaining = MAX_USER_EVENTS_PER_UNION_EPOCH - prior;
+    if (remaining <= 0) continue;
+    const rawWeight = Math.max(1, Math.floor(Number.isFinite(sig.weight) ? (sig.weight as number) : 1));
+    const weight = Math.min(remaining, rawWeight);
+    userEventCounts.set(actorKey, prior + weight);
+
     totalSignals += weight;
     if (sig.receivedAt > freshness) freshness = sig.receivedAt;
     catCounts.set(cat, (catCounts.get(cat) || 0) + weight);
@@ -452,15 +589,15 @@ export function buildZeroPiiCohortPayload(
     engCounts.set(sig.engagementBucket, (engCounts.get(sig.engagementBucket) || 0) + weight);
     addActor(engActors, sig.engagementBucket, actorKey);
     if (sig.trafficChannel) {
-      chCounts.set(sig.trafficChannel, (chCounts.get(sig.trafficChannel) || 0) + 1);
+      chCounts.set(sig.trafficChannel, (chCounts.get(sig.trafficChannel) || 0) + weight);
       addActor(chActors, sig.trafficChannel, actorKey);
     }
     if (sig.deviceClass) {
-      devCounts.set(sig.deviceClass, (devCounts.get(sig.deviceClass) || 0) + 1);
+      devCounts.set(sig.deviceClass, (devCounts.get(sig.deviceClass) || 0) + weight);
       addActor(devActors, sig.deviceClass, actorKey);
     }
     if (sig.region) {
-      regCounts.set(sig.region, (regCounts.get(sig.region) || 0) + 1);
+      regCounts.set(sig.region, (regCounts.get(sig.region) || 0) + weight);
       addActor(regActors, sig.region, actorKey);
     }
   }
@@ -522,10 +659,10 @@ export function buildZeroPiiCohortPayload(
       pct: noisyTotal > 0 ? Math.round((count / noisyTotal) * 100) : 0,
     }));
 
-  const noisyReadCount = readSecCount >= X402_K_THRESHOLD
+  const noisyReadCount = readSecActors.size >= X402_K_THRESHOLD
     ? Math.max(0, readSecCount + sampleDiscreteGaussian(sigmaSq, stream))
     : 0;
-  const noisyReadSum = noisyReadCount >= X402_K_THRESHOLD
+  const noisyReadSum = readSecActors.size >= X402_K_THRESHOLD && noisyReadCount >= X402_K_THRESHOLD
     ? Math.max(0, readSecSum + sampleDiscreteGaussian(readSumSigmaSq, stream))
     : 0;
 
@@ -557,7 +694,27 @@ export function buildZeroPiiCohortPayload(
     createdAt: nowSec,
     payload: JSON.parse(JSON.stringify(payload)) as FrozenUnionEpochSnapshot["payload"],
   };
-  pruneAgenticMap(ag.unionEpochSnapshots, MAX_CACHED_EPOCH_SNAPSHOTS, (s) => s.createdAt);
+  // NEVER evict active current-epoch snapshots (prevents DP noise cancellation across cache evictions).
+  // Prune strictly expired past-epoch snapshots and past-epoch topic budgets.
+  const snapKeys = Object.keys(ag.unionEpochSnapshots);
+  if (snapKeys.length > MAX_CACHED_EPOCH_SNAPSHOTS) {
+    const expiredSnapKeys = snapKeys
+      .filter((k) => ag.unionEpochSnapshots![k] && ag.unionEpochSnapshots![k].epochId < epochId)
+      .sort((a, b) => (ag.unionEpochSnapshots![a]?.createdAt || 0) - (ag.unionEpochSnapshots![b]?.createdAt || 0));
+    let excess = snapKeys.length - MAX_CACHED_EPOCH_SNAPSHOTS;
+    for (const k of expiredSnapKeys) {
+      if (excess <= 0) break;
+      delete ag.unionEpochSnapshots[k];
+      excess -= 1;
+    }
+  }
+  if (ag.unionEpochTopicBudgets) {
+    for (const bk of Object.keys(ag.unionEpochTopicBudgets)) {
+      if (ag.unionEpochTopicBudgets[bk].epochId < epochId - 2) {
+        delete ag.unionEpochTopicBudgets[bk];
+      }
+    }
+  }
   store.persist();
 
   return payload;
@@ -671,6 +828,26 @@ export async function handleX402UnionQuery(params: {
         body: { error: "capability_invalid", message: authCap.error },
       };
     }
+    const capCeiling = checkAndConsumeTenantCeiling(store, {
+      tenantId,
+      spendUsdc: 0,
+      queriesDelta: 1,
+      fallbackSpendCeiling: agentKey?.dailySpendCeilingUsdc,
+      fallbackQueryCeiling: agentKey?.dailyQueryCeiling,
+      nowSec,
+      dryRun: false,
+    });
+    if (!capCeiling.allowed) {
+      return {
+        status: 429,
+        body: {
+          error: "daily_ceiling_exceeded",
+          message: capCeiling.reason,
+          remainingSpendUsdc: capCeiling.remainingSpendUsdc,
+          remainingQueries: capCeiling.remainingQueries,
+        },
+      };
+    }
     const cohortData = buildZeroPiiCohortPayload(store, unionId, topicFilter, {
       nowSec,
       antiReconstructionStrict: params.antiReconstructionStrict,
@@ -717,6 +894,26 @@ export async function handleX402UnionQuery(params: {
       return {
         status: authPass.status,
         body: { error: "subscription_pass_invalid", message: authPass.error },
+      };
+    }
+    const passCeiling = checkAndConsumeTenantCeiling(store, {
+      tenantId,
+      spendUsdc: 0,
+      queriesDelta: 1,
+      fallbackSpendCeiling: agentKey?.dailySpendCeilingUsdc,
+      fallbackQueryCeiling: agentKey?.dailyQueryCeiling,
+      nowSec,
+      dryRun: false,
+    });
+    if (!passCeiling.allowed) {
+      return {
+        status: 429,
+        body: {
+          error: "daily_ceiling_exceeded",
+          message: passCeiling.reason,
+          remainingSpendUsdc: passCeiling.remainingSpendUsdc,
+          remainingQueries: passCeiling.remainingQueries,
+        },
       };
     }
     const feed = buildSubscriptionFeedPayload({
@@ -781,6 +978,8 @@ export async function handleX402UnionQuery(params: {
       expiresAtMs,
       createdAtMs: nowMs,
       buyerActorId: actorId,
+      resourceKind: "x402_query",
+      resourceId: unionId,
     };
     store.persist();
 
@@ -816,9 +1015,13 @@ export async function handleX402UnionQuery(params: {
     };
   }
 
-  // Validate payment proof against issued challenge (atomic single-use nonce + replay protection)
-  const challenge = ag.x402Challenges[proof.nonce];
-  if (!challenge || challenge.unionId !== unionId) {
+  // Validate payment proof against issued challenge (atomic single-use nonce + replay protection + Object.hasOwn)
+  const challenge = Object.hasOwn(ag.x402Challenges, proof.nonce) ? ag.x402Challenges[proof.nonce] : undefined;
+  if (
+    !challenge ||
+    challenge.unionId !== unionId ||
+    (challenge.resourceKind && challenge.resourceKind !== "x402_query")
+  ) {
     recordKyaEvent(store, actorId, { policyViolations: 1 }, nowSec);
     store.persist();
     return { status: 402, body: { error: "invalid_payment_nonce", message: "Unknown or mismatched x402 nonce" } };
@@ -842,13 +1045,13 @@ export async function handleX402UnionQuery(params: {
   if (nowMs > challenge.expiresAtMs) {
     return { status: 402, body: { error: "nonce_expired", message: "x402 payment challenge expired (15-min TTL)" } };
   }
-  if (ag.x402ConsumedTxs[proof.txSignature]) {
+  if (Object.hasOwn(ag.x402ConsumedTxs, proof.txSignature)) {
     recordKyaEvent(store, actorId, { policyViolations: 1 }, nowSec);
     store.persist();
     return { status: 409, body: { error: "tx_already_consumed", message: "Payment transaction signature replay rejected" } };
   }
 
-  // Enforce per-tenant daily spend & query ceilings before settling
+  // Atomically RESERVE per-tenant daily spend & query ceiling BEFORE await (refund synchronously on failure)
   const ceiling = checkAndConsumeTenantCeiling(store, {
     tenantId,
     spendUsdc: challenge.amountUsdc,
@@ -856,7 +1059,7 @@ export async function handleX402UnionQuery(params: {
     fallbackSpendCeiling: agentKey?.dailySpendCeilingUsdc,
     fallbackQueryCeiling: agentKey?.dailyQueryCeiling,
     nowSec,
-    dryRun: true,
+    dryRun: false,
   });
   if (!ceiling.allowed) {
     return {
@@ -869,6 +1072,15 @@ export async function handleX402UnionQuery(params: {
       },
     };
   }
+  const refundReservedCeiling = () => {
+    const rec = ag.tenantCeilings[tenantId];
+    const dayKey = new Date(nowSec * 1000).toISOString().slice(0, 10);
+    const usage = rec?.dailyUsage?.[dayKey];
+    if (usage) {
+      usage.spendUsdc = Math.max(0, Number((usage.spendUsdc - challenge.amountUsdc).toFixed(6)));
+      usage.queries = Math.max(0, usage.queries - 1);
+    }
+  };
 
   // Verify settlement proof
   const verifyResult = params.paymentVerifier
@@ -876,6 +1088,7 @@ export async function handleX402UnionQuery(params: {
     : await verifySolanaSplX402Payment({ challenge, proof, signingSecret });
 
   if (!verifyResult.verified) {
+    refundReservedCeiling();
     recordKyaEvent(store, actorId, { policyViolations: 1 }, nowSec);
     store.persist();
     return {
@@ -888,23 +1101,13 @@ export async function handleX402UnionQuery(params: {
   }
 
   // ATOMIC single-use consumption (re-check synchronously right after await!)
-  if (challenge.consumedAtMs || ag.x402ConsumedTxs[proof.txSignature]) {
+  if (challenge.consumedAtMs || Object.hasOwn(ag.x402ConsumedTxs, proof.txSignature)) {
+    refundReservedCeiling();
     return { status: 409, body: { error: "replay_detected", message: "Concurrent x402 payment replay blocked" } };
   }
   challenge.consumedAtMs = nowMs;
   challenge.txSignature = proof.txSignature;
   ag.x402ConsumedTxs[proof.txSignature] = nowSec;
-
-  // Consume daily tenant ceiling
-  checkAndConsumeTenantCeiling(store, {
-    tenantId,
-    spendUsdc: challenge.amountUsdc,
-    queriesDelta: 1,
-    fallbackSpendCeiling: agentKey?.dailySpendCeilingUsdc,
-    fallbackQueryCeiling: agentKey?.dailyQueryCeiling,
-    nowSec,
-    dryRun: false,
-  });
 
   // Credit 96.5% contributors / 3.5% protocol fair-trade split
   const publisherShareUsdc = Number(((challenge.amountUsdc * profile.splitBps.publishers) / 10_000).toFixed(6));

@@ -20,7 +20,7 @@ const SCENARIOS: ChatScenario[] = [
       { bold: "Top Topics:", text: "AI News (38%), Finance (29%), Clean Tech (21%)" },
       { bold: "Engagement:", text: "64s Avg Read Time · 78% Returning Readers" },
       { bold: "Use Cases:", text: "Ethical Panorama Ads & AI Agent Queries" },
-      { bold: "Fair Split:", text: "$0.01 USDC/query · 96.5% Paid to Websites" },
+      { bold: "Fair Split:", text: "$0.15 USDC/query · 96.5% Paid to Websites" },
     ],
     ctaLabel: "Copy to Your AI Agent",
     exportedBadge: "Markdown · JSON · MCP",
@@ -31,7 +31,7 @@ const SCENARIOS: ChatScenario[] = [
     userPrompt: "Can my AI agent query this automatically & prove zero PII?",
     aiHeader: "Yes — ready for autonomous AI agents out of the box:",
     bullets: [
-      { bold: "HTTP 402 (x402):", text: "Pay $0.01 USDC per cohort query on Solana" },
+      { bold: "HTTP 402 (x402):", text: "Pay $0.25 USDC per cohort query on Solana" },
       { bold: "Remote MCP:", text: "Connect Claude, Cursor, or LangGraph at /mcp" },
       { bold: "Compliance Proof:", text: "Signed FTDP_CONSENT_V1 receipt (piiFields: 0)" },
       { bold: "Operator Safety:", text: "Steward pricing bounds + 1-click Kill Switch" },

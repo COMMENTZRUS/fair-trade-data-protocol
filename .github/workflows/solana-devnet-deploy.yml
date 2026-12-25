@@ -18,18 +18,31 @@ on:
         default: ""
         type: string
 
+permissions:
+  contents: read
+
 jobs:
   deploy-solana-devnet:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
 
-      - name: Install Agave / Solana CLI & sBPFv3 Platform Tools (x86_64 Linux)
+      - name: Install Pinned Agave / Solana CLI & sBPFv3 Platform Tools (x86_64 Linux)
+        env:
+          AGAVE_VERSION: v2.1.21
+          AGAVE_INSTALLER_SHA256: 67b3527884e617fe5dfb20d8fd2eb2269d236e84ab2ba2c563dc13b9bc2c2134
         run: |
-          sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"
-          echo "$HOME/.local/share/solana/install/active_release/bin" >> $GITHUB_PATH
+          # Note: verifies the pinned v2.1.21 installer script SHA-256 (fail closed on mismatch).
+          # Future hardening option: download and verify the GitHub Release tarball SHA-256 directly.
+          INSTALLER=$(mktemp)
+          trap 'rm -f "$INSTALLER"' EXIT
+          curl -sSfL "https://release.anza.xyz/${AGAVE_VERSION}/install" -o "$INSTALLER"
+          printf '%s  %s\n' "$AGAVE_INSTALLER_SHA256" "$INSTALLER" | sha256sum -c -
+          sh "$INSTALLER"
+          rm -f "$INSTALLER"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
           solana --version
           cargo build-sbf --tools-version v1.58 --install-only
@@ -49,10 +62,20 @@ jobs:
           solana config set --url devnet
           solana program close --buffers || true
           if [ -n "$RECLAIM_IDS" ]; then
-            for pid in $RECLAIM_IDS; do
+            set -f
+            IFS=$' \t\r\n' read -r -a RECLAIM_ARR <<< "$RECLAIM_IDS"
+            for pid in "${RECLAIM_ARR[@]}"; do
+              if [ -z "$pid" ]; then
+                continue
+              fi
+              if ! printf '%s' "$pid" | grep -Eq '^[1-9A-HJ-NP-Za-km-z]{32,44}$'; then
+                echo "Aborted: invalid base58 program ID in reclaim_program_ids: $pid"
+                exit 1
+              fi
               echo "Reclaiming Devnet rent from old program $pid..."
-              solana program close "$pid" --bypass-warning || true
+              solana program close -- "$pid" --bypass-warning || true
             done
+            set +f
           fi
           solana address
           solana balance

@@ -250,7 +250,7 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
             <p style={{ marginBottom: 0 }}>
               Questions or privacy requests regarding <strong>fairtradedata.org</strong> can be
               submitted through the Fair Trade Data Protocol repository at{" "}
-              <a href={githubUrl} target="_blank" rel="noreferrer" style={{ color: "var(--ftd-accent)" }}>
+              <a href={githubUrl} target="_blank" rel="noopener noreferrer" style={{ color: "var(--ftd-accent)" }}>
                 {githubUrl}
               </a>
               .
@@ -390,13 +390,13 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
             <div className="ftd-sub-box mono" style={{ fontSize: "0.82rem", marginBottom: "0.8em", wordBreak: "break-all" }}>
               <div>
                 <strong>Admin USDC MultiSplitter Union (Anchor 0.30.1):</strong>{" "}
-                <a href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl} target="_blank" rel="noreferrer" style={{ color: "var(--ftd-accent)" }}>
+                <a href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl} target="_blank" rel="noopener noreferrer" style={{ color: "var(--ftd-accent)" }}>
                   {SOLANA_MAINNET_PROGRAMS.adminUnion.programId}
                 </a>
               </div>
               <div style={{ marginTop: "0.4em" }}>
                 <strong>Solana USDC Transfer-Hook Union (Anchor 0.32.1 + IDL):</strong>{" "}
-                <a href={SOLANA_MAINNET_PROGRAMS.splUnion.solscanUrl} target="_blank" rel="noreferrer" style={{ color: "var(--ftd-accent)" }}>
+                <a href={SOLANA_MAINNET_PROGRAMS.splUnion.solscanUrl} target="_blank" rel="noopener noreferrer" style={{ color: "var(--ftd-accent)" }}>
                   {SOLANA_MAINNET_PROGRAMS.splUnion.programId}
                 </a>
               </div>
@@ -421,7 +421,7 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
               <a
                 href={`${githubUrl}/security/advisories/new`}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 style={{ color: "var(--ftd-accent)", fontWeight: 600 }}
               >
                 GitHub Private Security Advisories

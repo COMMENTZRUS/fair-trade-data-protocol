@@ -114,16 +114,16 @@ export function Footer({
           <div>
             <div className="v2-footer-heading">Developers &amp; Legal</div>
             <button type="button" className="v2-footer-link" onClick={onOpenDevelopers}>Developer Docs &amp; Sandbox</button>
-            <a className="v2-footer-link" href="/.well-known/agent.json" target="_blank" rel="noreferrer">
+            <a className="v2-footer-link" href="/.well-known/agent.json" target="_blank" rel="noopener noreferrer">
               /.well-known/agent.json ↗
             </a>
-            <a className="v2-footer-link" href="/llms.txt" target="_blank" rel="noreferrer">
+            <a className="v2-footer-link" href="/llms.txt" target="_blank" rel="noopener noreferrer">
               /llms.txt ↗
             </a>
-            <a className="v2-footer-link" href={githubUrl} target="_blank" rel="noreferrer">
+            <a className="v2-footer-link" href={githubUrl} target="_blank" rel="noopener noreferrer">
               GitHub Open Source (MIT) ↗
             </a>
-            <a className="v2-footer-link" href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl} target="_blank" rel="noreferrer">
+            <a className="v2-footer-link" href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl} target="_blank" rel="noopener noreferrer">
               Solscan Mainnet ↗
             </a>
             <button type="button" className="v2-footer-link" onClick={() => onOpenLegal("privacy")}>

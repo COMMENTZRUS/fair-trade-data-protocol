@@ -11,6 +11,8 @@ import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 ///         approved algorithm allowlists, minimum k-anonymity cohort thresholds, and
 ///         automatic settlement into an FTDP `FtdpAdminSplitter` beneficiary.
 ///         Zero raw rows or PII are ever stored on-chain.
+/// @dev Trust boundary: settlement relies on `authorizedWorkers[msg.sender]` to attest cohort sizes,
+///      epsilon usage, and result hashes honestly. Negative-rebasing ERC-20 tokens are unsupported.
 contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
@@ -63,6 +65,7 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
     mapping(bytes32 => mapping(address => uint8)) public participantRoles;
     mapping(bytes32 => mapping(bytes32 => bool)) public approvedAlgorithms;
     mapping(uint256 => RoomJob) public jobs;
+    mapping(address => uint256) public pendingNativeRefunds;
 
     event WorkerAuthorized(address indexed worker, bool authorized);
     event CleanRoomCreated(
@@ -79,6 +82,7 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
     event RoomActiveUpdated(bytes32 indexed roomId, bool active);
     event MinCohortSizeUpdated(bytes32 indexed roomId, uint32 minCohortSize);
     event RoomAdminTransferStarted(bytes32 indexed roomId, address indexed currentAdmin, address indexed pendingAdmin);
+    event RoomAdminTransferCancelled(bytes32 indexed roomId, address indexed currentAdmin, address indexed cancelledPendingAdmin);
     event RoomAdminTransferred(bytes32 indexed roomId, address indexed previousAdmin, address indexed newAdmin);
     event RoomJobSubmitted(
         uint256 indexed jobId,
@@ -103,6 +107,8 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
         uint256 paidAmount
     );
     event RoomJobRefunded(uint256 indexed jobId, bytes32 indexed roomId, address indexed analyst, uint256 refundedAmount);
+    event NativeRefundCredited(address indexed recipient, uint256 amount);
+    event NativeRefundClaimed(address indexed recipient, address indexed to, uint256 amount);
 
     error ZeroAddress();
     error InvalidParams();
@@ -122,6 +128,7 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
     error JobNotOpen(uint256 jobId);
     error JobExpired(uint256 jobId, uint256 deadline, uint256 nowTs);
     error DeadlineNotReached(uint256 nowTs, uint256 deadline);
+    error NothingToClaim();
     error TransferFailed();
 
     modifier onlyRoomAdmin(bytes32 roomId) {
@@ -143,6 +150,21 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
         return keccak256(abi.encodePacked(creator, salt));
     }
 
+    /// @notice Create a clean room with on-chain differential privacy strictly required (`maxEpsilonBps > 0`).
+    function createCleanRoomWithDP(
+        bytes32 salt,
+        address splitterBeneficiary,
+        address paymentToken,
+        uint32 minCohortSize,
+        uint32 maxEpsilonBps,
+        bytes32 policyHash
+    ) external returns (bytes32 roomId) {
+        if (maxEpsilonBps == 0 || maxEpsilonBps > MAX_ALLOWED_EPSILON_BPS) revert InvalidParams();
+        return _createCleanRoom(salt, splitterBeneficiary, paymentToken, minCohortSize, maxEpsilonBps, policyHash);
+    }
+
+    /// @notice Create a clean room. Setting `maxEpsilonBps = 0` explicitly disables on-chain DP budget checks;
+    ///         use `createCleanRoomWithDP` to enforce a positive DP ceiling.
     function createCleanRoom(
         bytes32 salt,
         address splitterBeneficiary,
@@ -151,6 +173,17 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
         uint32 maxEpsilonBps,
         bytes32 policyHash
     ) external returns (bytes32 roomId) {
+        return _createCleanRoom(salt, splitterBeneficiary, paymentToken, minCohortSize, maxEpsilonBps, policyHash);
+    }
+
+    function _createCleanRoom(
+        bytes32 salt,
+        address splitterBeneficiary,
+        address paymentToken,
+        uint32 minCohortSize,
+        uint32 maxEpsilonBps,
+        bytes32 policyHash
+    ) internal returns (bytes32 roomId) {
         if (salt == bytes32(0)) revert InvalidParams();
         if (splitterBeneficiary == address(0)) revert ZeroAddress();
         if (splitterBeneficiary.code.length == 0) revert InvalidSplitter();
@@ -219,6 +252,12 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
         if (newAdmin == address(0)) revert ZeroAddress();
         rooms[roomId].pendingAdmin = newAdmin;
         emit RoomAdminTransferStarted(roomId, msg.sender, newAdmin);
+    }
+
+    function cancelRoomAdminTransfer(bytes32 roomId) external onlyRoomAdmin(roomId) {
+        address cancelled = rooms[roomId].pendingAdmin;
+        rooms[roomId].pendingAdmin = address(0);
+        emit RoomAdminTransferCancelled(roomId, msg.sender, cancelled);
     }
 
     function acceptRoomAdmin(bytes32 roomId) external {
@@ -333,6 +372,7 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
         }
 
         CleanRoom storage room = rooms[job.roomId];
+        if (!room.active) revert RoomInactive(job.roomId);
         if (room.maxEpsilonBps > 0) {
             if (epsilonUsedBps == 0) revert InvalidParams();
             uint64 nextSpent = room.epsilonSpentBps + uint64(epsilonUsedBps);
@@ -369,9 +409,38 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
         if (block.timestamp < job.deadline) revert DeadlineNotReached(block.timestamp, job.deadline);
 
         job.status = RoomJobStatus.REFUNDED;
-        _payout(job.paymentToken, job.analyst, job.paymentAmount);
+        if (job.paymentToken == address(0)) {
+            (bool ok, ) = payable(job.analyst).call{value: job.paymentAmount}("");
+            if (!ok) {
+                pendingNativeRefunds[job.analyst] += job.paymentAmount;
+                emit NativeRefundCredited(job.analyst, job.paymentAmount);
+            }
+        } else {
+            IERC20(job.paymentToken).safeTransfer(job.analyst, job.paymentAmount);
+        }
 
         emit RoomJobRefunded(jobId, job.roomId, job.analyst, job.paymentAmount);
+    }
+
+    /// @notice Claim a pending native ETH refund credited when a push refund reverted.
+    function claimRefund() external nonReentrant {
+        _claimRefundTo(payable(msg.sender));
+    }
+
+    /// @notice Claim a pending native ETH refund to a specified payable recipient
+    ///         (for contract analysts that revert on `receive()`).
+    function claimRefundTo(address payable recipient) external nonReentrant {
+        if (recipient == address(0)) revert ZeroAddress();
+        _claimRefundTo(recipient);
+    }
+
+    function _claimRefundTo(address payable recipient) internal {
+        uint256 amount = pendingNativeRefunds[msg.sender];
+        if (amount == 0) revert NothingToClaim();
+        pendingNativeRefunds[msg.sender] = 0;
+        (bool ok, ) = recipient.call{value: amount}("");
+        if (!ok) revert TransferFailed();
+        emit NativeRefundClaimed(msg.sender, recipient, amount);
     }
 
     function _lockPayment(address paymentToken, uint256 paymentAmount) internal {

@@ -29,19 +29,23 @@ const HEADER_COL_RE =
   /^(?:email|e[-_]?mail|email[-_]?address|user[-_]?id|customer[-_]?email|customer[-_]?id|client[-_]?id|account[-_]?id|member[-_]?id|subscriber[-_]?id|id|phone|phone[-_]?number|mobile|sha256|key[-_]?hash|uid[-_]?hash|hashed[-_]?id|identifier)$/i;
 const UTF8_ENCODER = new TextEncoder();
 
-export async function sha256BrowserHex(input: string, salt?: string): Promise<string> {
+export async function sha256RawBrowserHex(input: string): Promise<string> {
   if (typeof globalThis.crypto === "undefined" || !globalThis.crypto.subtle?.digest) {
     throw new Error(
       "Web Crypto (crypto.subtle) is unavailable. Open this page over HTTPS (or localhost) to hash identifiers locally in your browser."
     );
   }
-  const normalized = input.trim().toLowerCase();
-  const payload = salt && salt.trim() ? `${salt.trim()}:${normalized}` : normalized;
-  const bytes = UTF8_ENCODER.encode(payload);
+  const bytes = UTF8_ENCODER.encode(input);
   const hashBuf = await globalThis.crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(hashBuf))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
+}
+
+export async function sha256BrowserHex(input: string, salt?: string): Promise<string> {
+  const normalized = input.trim().toLowerCase();
+  const payload = salt && salt.trim() ? `${salt.trim()}:${normalized}` : normalized;
+  return sha256RawBrowserHex(payload);
 }
 
 /**

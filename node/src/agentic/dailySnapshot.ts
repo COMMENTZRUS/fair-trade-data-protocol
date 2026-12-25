@@ -32,8 +32,10 @@ export interface DailyScheduleConfig {
 
 export function resolveDailyScheduleConfig(env: NodeJS.ProcessEnv = process.env): DailyScheduleConfig {
   const tz = (env.FTDP_DAILY_SNAPSHOT_TZ || DEFAULT_DAILY_SNAPSHOT_TZ).trim() || DEFAULT_DAILY_SNAPSHOT_TZ;
-  const rawHour = Number(env.FTDP_DAILY_SNAPSHOT_HOUR);
-  const rawMin = Number(env.FTDP_DAILY_SNAPSHOT_MINUTE);
+  const rawHourStr = (env.FTDP_DAILY_SNAPSHOT_HOUR ?? "").trim();
+  const rawMinStr = (env.FTDP_DAILY_SNAPSHOT_MINUTE ?? "").trim();
+  const rawHour = rawHourStr !== "" ? Number(rawHourStr) : NaN;
+  const rawMin = rawMinStr !== "" ? Number(rawMinStr) : NaN;
   const hour = Number.isInteger(rawHour) && rawHour >= 0 && rawHour <= 23 ? rawHour : DEFAULT_DAILY_SNAPSHOT_HOUR;
   const minute = Number.isInteger(rawMin) && rawMin >= 0 && rawMin <= 59 ? rawMin : DEFAULT_DAILY_SNAPSHOT_MINUTE;
   // Validate timezone string safely
@@ -142,8 +144,9 @@ export function buildDailySnapshotScheduleSummary(store: FtdpStore, nowSec: numb
   const mm = String(cfg.minute).padStart(2, "0");
   const ampm = cfg.hour < 12 ? "AM" : "PM";
   const hr12 = cfg.hour % 12 === 0 ? 12 : cfg.hour % 12;
+  const tzLabel = cfg.timeZone === "America/New_York" ? "ET" : cfg.timeZone;
   return {
-    label: `Daily at ${String(hr12).padStart(2, "0")}:${mm} ${ampm} ET (${cfg.timeZone})`,
+    label: `Daily at ${String(hr12).padStart(2, "0")}:${mm} ${ampm} ${tzLabel} (${cfg.timeZone})`,
     timeZone: cfg.timeZone,
     hour: cfg.hour,
     minute: cfg.minute,
@@ -275,17 +278,18 @@ export async function runDailyEpochSnapshotAndSettle(params: {
     };
   }
 
-  // 3. Anchor daily public zero-PII receipt (including proportional share table) to Arweave + Solana Memo
+  // 3. Anchor daily public zero-PII receipt (scalar share commitments ONLY — never raw shareholder wallets on public Arweave)
   let anchorTx: string | null = ag.solanaEpochAnchor?.txSignature || null;
   let anchorExplorerUrl: string | null = ag.solanaEpochAnchor?.explorerUrl || null;
   let arweaveTxId: string | null = ag.solanaEpochAnchor?.arweaveTxId || null;
   let arweaveUrl: string | null = ag.solanaEpochAnchor?.arweaveUrl || null;
+  let anchorStatus: DailyEpochSnapshotRecord["anchorStatus"] = "unconfigured";
 
   if (isSolanaAnchorConfigured(env)) {
     const baseReceipt = buildPublicEpochReceiptPayload(bundle, revSummary);
     const enrichedReceipt: Record<string, unknown> = {
       ...baseReceipt,
-      schedule: `daily-03:00-${cfg.timeZone}`,
+      schedule: `daily-${String(cfg.hour).padStart(2, "0")}:${String(cfg.minute).padStart(2, "0")}-${cfg.timeZone}`,
       dayKey: wc.dayKey,
       unions: (Array.isArray(baseReceipt.unions) ? baseReceipt.unions : []).map((u) => {
         const rec = u as Record<string, unknown>;
@@ -296,7 +300,6 @@ export async function runDailyEpochSnapshotAndSettle(params: {
               shareWeightsRoot: extra.shareWeightsRoot,
               totalShares: extra.totalShares,
               contributorShareCount: extra.shareTable.length,
-              shareTable: extra.shareTable.slice(0, 120),
             }
           : rec;
       }),
@@ -313,6 +316,7 @@ export async function runDailyEpochSnapshotAndSettle(params: {
       revocationRootPayload,
       consentRevocationRoot: revSummary.consentRevocationRoot,
       revokedCount: revSummary.revokedCount,
+      idempotencyDayKey: wc.dayKey,
       force: true,
       fetchImpl,
     }).catch(() => null);
@@ -321,6 +325,9 @@ export async function runDailyEpochSnapshotAndSettle(params: {
       anchorExplorerUrl = anchorRes.anchor.explorerUrl;
       arweaveTxId = anchorRes.anchor.arweaveTxId || null;
       arweaveUrl = anchorRes.anchor.arweaveUrl || null;
+      anchorStatus = "anchored";
+    } else {
+      anchorStatus = "failed";
     }
   }
 
@@ -339,6 +346,7 @@ export async function runDailyEpochSnapshotAndSettle(params: {
     solanaExplorerUrl: anchorExplorerUrl,
     arweaveTxId,
     arweaveUrl,
+    anchorStatus,
     unions: unionSnapshots,
   };
 
@@ -347,11 +355,16 @@ export async function runDailyEpochSnapshotAndSettle(params: {
   if (ag.dailyEpochSnapshots.length > 60) {
     ag.dailyEpochSnapshots = ag.dailyEpochSnapshots.slice(0, 60);
   }
+  // Do NOT advance lastCompletedDayKey when configured anchoring failed, so the worker retries cleanly
   ag.dailySnapshotSchedule = {
     timeZone: cfg.timeZone,
     hour: cfg.hour,
     minute: cfg.minute,
-    lastCompletedDayKey: wc.dayKey,
+    ...(anchorStatus !== "failed"
+      ? { lastCompletedDayKey: wc.dayKey }
+      : ag.dailySnapshotSchedule?.lastCompletedDayKey
+        ? { lastCompletedDayKey: ag.dailySnapshotSchedule.lastCompletedDayKey }
+        : {}),
     lastRunAt: nowSec,
   };
   store.persist();

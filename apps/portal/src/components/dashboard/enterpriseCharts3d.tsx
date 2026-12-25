@@ -905,7 +905,7 @@ export function CohortSuppression3DChart({
           </div>
         </div>
         <span className="ftd-dash-pill-dark gold" style={{ fontSize: "0.72rem" }}>
-          {dpEnabled ? `Laplace DP ε=${epsilonSpent}` : "k-Anonymity Shield"}
+          {dpEnabled ? `Discrete Gaussian (zCDP) ε=${epsilonSpent}` : "k-Anonymity Shield"}
         </span>
       </div>
 

@@ -1,12 +1,25 @@
 import crypto from "crypto";
 import { FtdpStore } from "../store";
 import { ensureAgenticState } from "./agenticStore";
-import { base58Decode, DEFAULT_SOLANA_MAINNET_RPC, SOLANA_MEMO_PROGRAM_ID } from "./solanaAnchor";
+import {
+  base58Decode,
+  DEFAULT_SOLANA_MAINNET_RPC,
+  fetchJsonWithCap,
+  SOLANA_MEMO_PROGRAM_ID,
+} from "./solanaAnchor";
 
 export const FORCE_REVOKE_MEMO_MAX_BYTES = 566;
 export const MAX_STORED_FORCE_REVOCATIONS = 5_000;
 const MAX_REVOCATION_ARTIFACT_BYTES = 90_000;
 const MAX_SEEN_NON_REVOKE_TXS = 2_000;
+const MAX_SOLANA_RPC_BYTES = 512_000;
+
+function resolveConfiguredSolanaCluster(): "mainnet-beta" | "devnet" | "testnet" {
+  const raw = (process.env.FTDP_SOLANA_CLUSTER || "mainnet-beta").trim().toLowerCase();
+  if (raw === "devnet") return "devnet";
+  if (raw === "testnet") return "testnet";
+  return "mainnet-beta";
+}
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 const HEX32_RE = /^0x[0-9a-f]{64}$/i;
 const UNION_ID_RE = /^(\*|[a-zA-Z0-9._-]{1,64})$/;
@@ -422,20 +435,28 @@ export async function ingestForceRevoke(params: {
   if (!rawMemo && verifiedTxSig) {
     const rpcUrl = (params.rpcUrl || process.env.FTDP_SOLANA_RPC_URL || DEFAULT_SOLANA_MAINNET_RPC).trim();
     try {
-      const res = await doFetch(rpcUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(10_000),
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "getTransaction",
-          params: [
-            verifiedTxSig,
-            { encoding: "jsonParsed", commitment: "finalized", maxSupportedTransactionVersion: 0 },
-          ],
-        }),
-      });
+      const { res, json } = await fetchJsonWithCap<{
+        result?: Record<string, unknown> | null;
+      }>(
+        doFetch,
+        rpcUrl,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(10_000),
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "getTransaction",
+            params: [
+              verifiedTxSig,
+              { encoding: "jsonParsed", commitment: "finalized", maxSupportedTransactionVersion: 0 },
+            ],
+          }),
+        },
+        MAX_SOLANA_RPC_BYTES,
+        "Solana Force-Revoke RPC"
+      );
       if (!res.ok) {
         return {
           ok: false,
@@ -444,9 +465,6 @@ export async function ingestForceRevoke(params: {
           error: "Solana RPC is temporarily unavailable",
         };
       }
-      const json = (await res.json().catch(() => null)) as {
-        result?: Record<string, unknown> | null;
-      } | null;
       const txResult = json?.result;
       if (!txResult) {
         return {
@@ -536,8 +554,19 @@ export async function ingestForceRevoke(params: {
   if (Number.isNaN(tsMs) || tsMs > nowMs + 5 * 60_000 || tsMs < nowMs - 365 * 86_400_000) {
     return { ok: false, status: 400, code: "invalid_timestamp", error: "ts is out of allowed time bounds" };
   }
-  if (c && c !== "mainnet-beta" && c !== "devnet" && c !== "testnet") {
-    return { ok: false, status: 400, code: "invalid_cluster", error: "c must be mainnet-beta, devnet, or testnet" };
+  if (c) {
+    if (c !== "mainnet-beta" && c !== "devnet" && c !== "testnet") {
+      return { ok: false, status: 400, code: "invalid_cluster", error: "c must be mainnet-beta, devnet, or testnet" };
+    }
+    const configuredCluster = resolveConfiguredSolanaCluster();
+    if (c !== configuredCluster) {
+      return {
+        ok: false,
+        status: 400,
+        code: "cluster_mismatch",
+        error: `Force-revoke memo cluster "${c}" does not match configured cluster "${configuredCluster}"`,
+      };
+    }
   }
 
   const ag = ensureAgenticState(store);
@@ -585,20 +614,17 @@ export async function ingestForceRevoke(params: {
     };
   }
 
-  // Enforce bounded state: if at cap, evict oldest non-L1 API entry first; refuse API flood if full of L1 proofs
-  if (ag.forcedRevocations.length >= MAX_STORED_FORCE_REVOCATIONS) {
-    const oldestApiIdx = ag.forcedRevocations.findIndex((r) => r.source === "api");
-    if (oldestApiIdx >= 0) {
-      ag.forcedRevocations.splice(oldestApiIdx, 1);
-    } else if (!isScanner) {
+  // Never silently evict finalized Solana L1 revocations or prior (userPubkeyHash, nonce) entries!
+  // Cap ONLY API-ingested revocations and fail closed with 429 so L1 escape hatch always remains durable.
+  if (!isScanner) {
+    const apiCount = ag.forcedRevocations.reduce((acc, r) => acc + (r.source === "api" ? 1 : 0), 0);
+    if (apiCount >= MAX_STORED_FORCE_REVOCATIONS) {
       return {
         ok: false,
         status: 429,
         code: "revocation_capacity_reached",
         error: "API revocation buffer full; broadcast directly on Solana L1",
       };
-    } else {
-      ag.forcedRevocations.shift();
     }
   }
 
@@ -643,8 +669,8 @@ export async function scanSolanaForceRevokeInbox(params: {
   if (!inbox) return { scanned: 0, ingested: 0, skipped: 0 };
   const rpcUrl = (params.rpcUrl || process.env.FTDP_SOLANA_RPC_URL || DEFAULT_SOLANA_MAINNET_RPC).trim();
   const doFetch = params.fetchImpl || fetch;
-  const pageSize = Math.min(50, Math.max(1, params.limit || 20));
-  const maxPages = Math.min(5, Math.max(1, params.maxPages || 2));
+  const pageSize = Math.min(100, Math.max(1, params.limit || 50));
+  const maxPages = Math.min(200, Math.max(1, params.maxPages || 100));
 
   const ag = ensureAgenticState(params.store);
   // Only count txs genuinely verified by the L1 scanner — never allow API payloads to censor pending L1 txs
@@ -653,37 +679,75 @@ export async function scanSolanaForceRevokeInbox(params: {
       .filter((r) => r.source === "solana_l1_scanner" && r.txSignature)
       .map((r) => r.txSignature as string)
   );
+  const priorCursor =
+    ag.forceRevokeInboxCursor?.inboxAddress === inbox
+      ? ag.forceRevokeInboxCursor.lastProcessedSignature
+      : "";
 
   let scanned = 0;
   let ingested = 0;
   let skipped = 0;
   let before: string | undefined;
+  let newestSeenSig = "";
+  let reachedDurableBoundary = false;
+  let hadRpcFailure = false;
 
   for (let page = 0; page < maxPages; page++) {
     const queryOpts: Record<string, unknown> = { limit: pageSize, commitment: "finalized" };
     if (before) queryOpts.before = before;
 
-    const sigRes = await doFetch(rpcUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(10_000),
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "getSignaturesForAddress",
-        params: [inbox, queryOpts],
-      }),
-    });
-    if (!sigRes.ok) break;
-    const sigJson = (await sigRes.json().catch(() => null)) as {
-      result?: Array<{ signature?: string; err?: unknown }>;
-    } | null;
+    let sigRes: Response;
+    let sigJson: { result?: Array<{ signature?: string; err?: unknown }> } | null;
+    try {
+      const fetched = await fetchJsonWithCap<{
+        result?: Array<{ signature?: string; err?: unknown }>;
+      }>(
+        doFetch,
+        rpcUrl,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(10_000),
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "getSignaturesForAddress",
+            params: [inbox, queryOpts],
+          }),
+        },
+        MAX_SOLANA_RPC_BYTES,
+        "Solana Force-Revoke inbox scan"
+      );
+      sigRes = fetched.res;
+      sigJson = fetched.json;
+    } catch {
+      hadRpcFailure = true;
+      break;
+    }
+    if (!sigRes.ok) {
+      hadRpcFailure = true;
+      break;
+    }
     const sigs = Array.isArray(sigJson?.result) ? sigJson.result : [];
-    if (sigs.length === 0) break;
+    if (sigs.length === 0) {
+      reachedDurableBoundary = true;
+      break;
+    }
+    if (!newestSeenSig && typeof sigs[0]?.signature === "string" && sigs[0].signature.trim()) {
+      newestSeenSig = sigs[0].signature.trim();
+    }
 
     for (const item of sigs) {
       const sig = typeof item?.signature === "string" ? item.signature.trim() : "";
-      if (!sig || item.err !== null || knownTxs.has(sig) || seenNonRevokeTxs.has(sig)) {
+      if (!sig) {
+        skipped += 1;
+        continue;
+      }
+      if (priorCursor && sig === priorCursor) {
+        reachedDurableBoundary = true;
+        break;
+      }
+      if (item.err !== null || knownTxs.has(sig) || seenNonRevokeTxs.has(sig)) {
         skipped += 1;
         continue;
       }
@@ -700,6 +764,10 @@ export async function scanSolanaForceRevokeInbox(params: {
         ingested += 1;
         knownTxs.add(sig);
       } else {
+        if (!res.ok && res.code === "solana_rpc_unavailable") {
+          hadRpcFailure = true;
+          break;
+        }
         if (!res.ok && res.code === "missing_revoke_memo") {
           rememberNonRevokeTx(sig);
         }
@@ -707,10 +775,27 @@ export async function scanSolanaForceRevokeInbox(params: {
       }
     }
 
-    if (sigs.length < pageSize) break;
+    if (reachedDurableBoundary || hadRpcFailure) break;
+    if (sigs.length < pageSize) {
+      reachedDurableBoundary = true;
+      break;
+    }
     const lastSig = sigs[sigs.length - 1]?.signature;
-    if (!lastSig || knownTxs.has(lastSig)) break;
+    if (!lastSig || (priorCursor && lastSig === priorCursor)) {
+      reachedDurableBoundary = true;
+      break;
+    }
     before = lastSig;
+  }
+
+  // Advance durable inbox cursor ONLY when every transaction down to the previous cursor/end was scanned without RPC gaps
+  if (reachedDurableBoundary && !hadRpcFailure && newestSeenSig) {
+    ag.forceRevokeInboxCursor = {
+      inboxAddress: inbox,
+      lastProcessedSignature: newestSeenSig,
+      lastScannedAt: params.nowSec,
+    };
+    params.store.persist();
   }
 
   return { scanned, ingested, skipped };

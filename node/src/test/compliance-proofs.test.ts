@@ -65,7 +65,14 @@ test("Compliance PaaS: opt-in encryption, Smart Contact Lists, IDOR, GDPR erasur
   });
 
   const ownerJwt = signJwt(
-    { sub: "owner@saas.example", privyUserId: "did:privy:owner_cmp", wallet: ownerWallet, exp: nowSec + 86_400 },
+    {
+      sub: "did:privy:owner_cmp",
+      privyUserId: "did:privy:owner_cmp",
+      authProvider: "privy",
+      wallet: ownerWallet,
+      iat: nowSec,
+      exp: nowSec + 86_400,
+    },
     jwtSecret
   );
   const strangerJwt = signJwt(
@@ -80,9 +87,21 @@ test("Compliance PaaS: opt-in encryption, Smart Contact Lists, IDOR, GDPR erasur
   const bobSub = mkSubject("bob@example.org");
   const carlaSub = mkSubject("carla@example.org");
 
-  const r1 = await srv.fetchImpl("http://ftdp.local/v1/compliance/opt-ins", {
+  // 1. Unauthenticated opt-in is blocked (C4), then owner-authenticated opt-ins succeed
+  const unauthOptIn = await srv.fetchImpl("http://ftdp.local/v1/compliance/opt-ins", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      deploymentId: depId,
+      subjectHash: aliceSub,
+      purposes: ["marketing_email"],
+    }),
+  });
+  assert.equal(unauthOptIn.status, 401);
+
+  const r1 = await srv.fetchImpl("http://ftdp.local/v1/compliance/opt-ins", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${ownerJwt}` },
     body: JSON.stringify({
       deploymentId: depId,
       subjectHash: aliceSub,
@@ -98,7 +117,7 @@ test("Compliance PaaS: opt-in encryption, Smart Contact Lists, IDOR, GDPR erasur
 
   const r2 = await srv.fetchImpl("http://ftdp.local/v1/compliance/opt-ins", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${ownerJwt}` },
     body: JSON.stringify({
       deploymentId: depId,
       subjectHash: bobSub,
@@ -113,7 +132,7 @@ test("Compliance PaaS: opt-in encryption, Smart Contact Lists, IDOR, GDPR erasur
 
   const r3 = await srv.fetchImpl("http://ftdp.local/v1/compliance/opt-ins", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${ownerJwt}` },
     body: JSON.stringify({
       deploymentId: depId,
       subjectHash: carlaSub,
@@ -135,7 +154,7 @@ test("Compliance PaaS: opt-in encryption, Smart Contact Lists, IDOR, GDPR erasur
   // Reject raw email/PII leaked inside public policyVersion
   const badPii = await srv.fetchImpl("http://ftdp.local/v1/compliance/opt-ins", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${ownerJwt}` },
     body: JSON.stringify({
       deploymentId: depId,
       subjectHash: aliceSub,
@@ -182,14 +201,28 @@ test("Compliance PaaS: opt-in encryption, Smart Contact Lists, IDOR, GDPR erasur
   assert.equal(klRes.status, 200);
   assert.equal(((await klRes.json()) as { data: unknown[] }).data.length, 2);
 
-  // 3. GDPR revocation permanently deletes encrypted contactEnvelope & excludes Bob
-  const revRes = await srv.fetchImpl("http://ftdp.local/v1/compliance/revocations", {
+  // 3. Authenticated GDPR revocation deletes encrypted contactEnvelope & omits oracle count (C4)
+  const unauthRev = await srv.fetchImpl("http://ftdp.local/v1/compliance/revocations", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ deploymentId: depId, subjectHash: bobSub, reason: "gdpr_erasure", jurisdiction: "GDPR" }),
   });
+  assert.equal(unauthRev.status, 401);
+
+  const revRes = await srv.fetchImpl("http://ftdp.local/v1/compliance/revocations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${ownerJwt}` },
+    body: JSON.stringify({ deploymentId: depId, subjectHash: bobSub, reason: "gdpr_erasure", jurisdiction: "GDPR" }),
+  });
   assert.equal(revRes.status, 200);
-  assert.equal(((await revRes.json()) as { erasedEnvelopes: number }).erasedEnvelopes, 1);
+  const revJson = (await revRes.json()) as Record<string, unknown>;
+  assert.equal("erasedEnvelopes" in revJson, false, "Revocation response must not leak membership oracle count");
+  assert.equal(revJson.revocationRecorded, true);
+  assert.equal(
+    Object.values(ensureAgenticState(store).complianceConsents || {}).some((c) => c.subjectHash === bobSub && c.contactEnvelope),
+    false,
+    "Bob's encrypted contactEnvelope must be erased on revocation"
+  );
 
   // 4. Solana L1 Force-Revoke matching Carla's subjectHash excludes Carla automatically
   const sol = makeSolanaEd25519Keypair();

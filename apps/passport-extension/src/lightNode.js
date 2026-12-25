@@ -25,14 +25,45 @@ const BASE58_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{64,96}$/;
 const MAX_SPLIT_CLAIM_128 = 1n << 128n;
 const ZERO32 = new Uint8Array(32);
 const EPOCH_MEMO_STRICT_RE =
-  /^ftdp:zk-epoch:v1\|(0x[0-9a-f]{64})\|img=(0x[0-9a-f]{16,64})\|vk=(0x[0-9a-f]{16,64})(?:\|rev=(0x[0-9a-f]{16,64}))?\|u=([0-9]+)\|pii=0(?:\|ar=([A-Za-z0-9_-]{43}))?$/i;
+  /^ftdp:zk-epoch:v1\|(0x[0-9a-f]{64})\|img=(0x[0-9a-f]{32,64})\|vk=(0x[0-9a-f]{32,64})(?:\|rev=(0x[0-9a-f]{32,64}))?\|u=([0-9]+)\|pii=0(?:\|ar=([A-Za-z0-9_-]{43}))?$/i;
 
 const PRIVATE_OR_METADATA_HOST_RE =
-  /^(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|0\.0\.0\.0|metadata\.google\.internal|metadata|.*\.local|.*\.internal)$/i;
+  /^(?:localhost|.*\.localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}|0\.\d{1,3}\.\d{1,3}\.\d{1,3}|metadata\.google\.internal|metadata|.*\.local|.*\.internal|.*\.lan)$/i;
+
+function isPrivateOrMappedIpv6(rawHost) {
+  const bare = String(rawHost || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  if (!bare.includes(":")) return false;
+  if (bare === "::" || bare === "::1") return true;
+  if (/^fe[89ab][0-9a-f]*:/i.test(bare) || /^f[cd][0-9a-f]*:/i.test(bare) || /^64:ff9b:/i.test(bare)) {
+    return true;
+  }
+  let addr = bare;
+  const v4Match = addr.match(/(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4Match) {
+    const octs = v4Match.slice(1).map((x) => Number(x));
+    if (octs.some((o) => o < 0 || o > 255)) return true;
+    const hi = ((octs[0] << 8) | octs[1]).toString(16);
+    const lo = ((octs[2] << 8) | octs[3]).toString(16);
+    addr = addr.slice(0, -v4Match[0].length) + `${hi}:${lo}`;
+  }
+  const halves = addr.split("::");
+  if (halves.length > 2) return true;
+  const left = halves[0] ? halves[0].split(":").filter(Boolean) : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":").filter(Boolean) : [];
+  const fillCount = 8 - (left.length + right.length);
+  if (halves.length === 1 && left.length !== 8) return false;
+  if (fillCount < 0) return true;
+  const groups = (halves.length === 2 ? [...left, ...Array(fillCount).fill("0"), ...right] : left).map((g) =>
+    parseInt(g, 16)
+  );
+  if (groups.length !== 8 || groups.some((g) => Number.isNaN(g))) return false;
+  const isAllZeroPrefix = groups.slice(0, 5).every((g) => g === 0);
+  return isAllZeroPrefix && (groups[5] === 0xffff || groups[5] === 0);
+}
 
 /**
  * Validates a custom federated `ftdp-node` URL against SSRF, embedded credentials,
- * cleartext HTTP, and private/link-local/metadata addresses.
+ * cleartext HTTP, and private/link-local/metadata/CGNAT/IPv4-mapped IPv6 addresses.
  */
 export function validateCustomNodeUrl(rawUrl, allowLocalDev = false) {
   const candidate = String(rawUrl || "").trim().replace(/\/+$/, "");
@@ -46,14 +77,9 @@ export function validateCustomNodeUrl(rawUrl, allowLocalDev = false) {
   if (parsed.username || parsed.password) {
     return { ok: false, error: "Embedded credentials in custom node URL are prohibited." };
   }
-  const host = parsed.hostname.toLowerCase();
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
   const bareIpv6 = host.replace(/^\[|\]$/g, "");
-  const isIpv6Private =
-    bareIpv6 === "::1" ||
-    bareIpv6 === "::" ||
-    bareIpv6.startsWith("fe80:") ||
-    bareIpv6.startsWith("fc") ||
-    bareIpv6.startsWith("fd");
+  const isIpv6Private = isPrivateOrMappedIpv6(host);
   const isLocalHost = host === "localhost" || host === "127.0.0.1" || bareIpv6 === "::1";
 
   if (parsed.protocol === "http:") {
@@ -325,6 +351,19 @@ export async function verifyWitnessBundle(bundle, options = {}) {
     };
   }
 
+  const srsMode = typeof bundle.srsMode === "string" && bundle.srsMode.trim()
+    ? bundle.srsMode.trim()
+    : "deterministic-dev-default";
+  const ceremonyVerified = srsMode === "ceremony";
+  if (options.requireCeremony && !ceremonyVerified) {
+    return {
+      valid: false,
+      ceremonyVerified: false,
+      srsMode,
+      reason: `Untrusted Groth16 SRS mode "${srsMode}" — ceremony-verified SRS is required`,
+    };
+  }
+
   const latestAnchor = bundle.solanaAnchor?.latestEpochAnchor || null;
   const safeArweaveId = ARWEAVE_TX_ID_RE.test(String(bundle.arweaveTxId || latestAnchor?.arweaveTxId || ""))
     ? String(bundle.arweaveTxId || latestAnchor?.arweaveTxId)
@@ -340,7 +379,8 @@ export async function verifyWitnessBundle(bundle, options = {}) {
     zeroPiiVerified: true,
     schemaIntegrityVerified: true,
     risc0ClaimsVerified: true,
-    srsMode: bundle.srsMode || "deterministic-dev-default",
+    srsMode,
+    ceremonyVerified,
     arweaveTxId: safeArweaveId,
     arweaveUrl: buildSafeArweaveUrl(safeArweaveId),
     solanaExplorerUrl: buildSafeSolscanTxUrl(latestAnchor?.txSignature),
@@ -358,6 +398,8 @@ async function solanaRpcCall(rpcUrl, method, params, fetchImpl, timeoutMs = 6000
   try {
     const res = await fetchImpl(rpcUrl, {
       method: "POST",
+      credentials: "omit",
+      redirect: "error",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
       ...(controller ? { signal: controller.signal } : {}),
@@ -431,6 +473,14 @@ export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
       ? options.authorizedAnchorSigners
       : PINNED_SOLANA_MAINNET.authorizedAnchorSigners || []
   );
+  if (authorizedSigners.size === 0) {
+    return {
+      valid: false,
+      hardFailure: true,
+      verified: false,
+      reason: "authorizedAnchorSigners allowlist cannot be empty (fail closed)",
+    };
+  }
   const nowSec = Math.floor((options.nowMs ?? Date.now()) / 1000);
   const maxAnchorAgeSec = options.maxAnchorAgeSec ?? 7 * 86400;
 
@@ -621,7 +671,7 @@ export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
           reason: `Anchored Solana Memo tx ${txSig.slice(0, 12)}... not finalized on-chain`,
         };
       }
-      if (authorizedSigners.size > 0 && !authorizedSigners.has(mc.signerPubkey)) {
+      if (authorizedSigners.size === 0 || !authorizedSigners.has(mc.signerPubkey)) {
         return {
           valid: false,
           hardFailure: true,

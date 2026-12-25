@@ -72,7 +72,13 @@ export function aes256GcmDecrypt(
   if (key.length !== 32) {
     throw new Error("AES-256-GCM key must be 32 bytes (64 hex chars)");
   }
-  const decipher = crypto.createDecipheriv("aes-256-gcm", key, parts.iv);
+  if (parts.iv.length !== 12) {
+    throw new Error("AES-256-GCM IV must be exactly 12 bytes");
+  }
+  if (parts.authTag.length !== 16) {
+    throw new Error("AES-256-GCM authTag must be exactly 16 bytes");
+  }
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, parts.iv, { authTagLength: 16 });
   decipher.setAAD(Buffer.from(aad, "utf8"));
   decipher.setAuthTag(parts.authTag);
   return Buffer.concat([decipher.update(parts.ciphertext), decipher.final()]);
@@ -138,13 +144,19 @@ export function decryptDatasetPayload<T = unknown>(
   if (envelope.context !== expectedContext) {
     throw new Error("Context mismatch on encrypted FTDP envelope");
   }
-  const key = Buffer.from(keyHex, "hex");
+  const key = parseHexBytes(keyHex, 32, "AES-256-GCM keyHex");
+  const iv = parseHexBytes(envelope.ivHex, 12, "Encrypted envelope ivHex");
+  const authTag = parseHexBytes(envelope.authTagHex, 16, "Encrypted envelope authTagHex");
+  const cleanCipherHex = String(envelope.ciphertextHex || "").trim().replace(/^0x/i, "");
+  if (cleanCipherHex.length % 2 !== 0 || !/^[0-9a-f]*$/i.test(cleanCipherHex)) {
+    throw new Error("Encrypted envelope ciphertextHex must be valid even-length hex");
+  }
   const decrypted = aes256GcmDecrypt(
     key,
     {
-      iv: Buffer.from(envelope.ivHex, "hex"),
-      authTag: Buffer.from(envelope.authTagHex, "hex"),
-      ciphertext: Buffer.from(envelope.ciphertextHex, "hex"),
+      iv,
+      authTag,
+      ciphertext: Buffer.from(cleanCipherHex, "hex"),
     },
     expectedContext
   );
@@ -342,6 +354,9 @@ export function addRecipientToSealedEnvelope(
   recipientId: string,
   recipientPublicKeyHex: string
 ): SealedMultiRecipientEnvelope {
+  if (!envelope || envelope.version !== "ftdp-sealed-v1") {
+    throw new Error("Unsupported FTDP sealed envelope version");
+  }
   const rid = recipientId.trim();
   if (!rid) throw new Error("Recipient ID must be non-empty");
   return {

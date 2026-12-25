@@ -189,15 +189,27 @@ export function formatEpochMemo(params: {
   const parts: string[] = [`${basePrefix}|${digest}`];
   if (params.imageId !== undefined) {
     assertMemoTokenSafe(params.imageId, "imageId", true);
-    parts.push(`img=${params.imageId}`);
+    const img = params.imageId.trim().toLowerCase();
+    if (!isHex32(img, true)) {
+      throw new Error("imageId must be a 32-byte 0x-prefixed hex digest");
+    }
+    parts.push(`img=${img}`);
   }
   if (params.vkDigest !== undefined) {
     assertMemoTokenSafe(params.vkDigest, "vkDigest", true);
-    parts.push(`vk=${params.vkDigest}`);
+    const vk = params.vkDigest.trim().toLowerCase();
+    if (!isHex32(vk, true)) {
+      throw new Error("vkDigest must be a 32-byte 0x-prefixed hex digest");
+    }
+    parts.push(`vk=${vk}`);
   }
   if (params.revocationRoot !== undefined) {
     assertMemoTokenSafe(params.revocationRoot, "revocationRoot", true);
-    parts.push(`rev=${params.revocationRoot}`);
+    const rev = params.revocationRoot.trim().toLowerCase();
+    if (!isHex32(rev, true)) {
+      throw new Error("revocationRoot must be a 32-byte 0x-prefixed hex digest");
+    }
+    parts.push(`rev=${rev}`);
   }
   if (params.unionCount !== undefined) {
     if (!Number.isInteger(params.unionCount) || params.unionCount < 0) {
@@ -392,6 +404,9 @@ export async function broadcastSolanaRawTransaction(params: {
   } | null;
   if (!res.ok || typeof json?.result !== "string" || !json.result) {
     throw new Error(json?.error?.message || `Solana sendTransaction failed (HTTP ${res.status})`);
+  }
+  if (!isValidSolanaSignature(json.result)) {
+    throw new Error("Solana sendTransaction returned an invalid transaction signature");
   }
   return json.result;
 }

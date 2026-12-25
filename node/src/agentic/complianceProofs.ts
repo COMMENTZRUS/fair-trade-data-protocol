@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { bls12_381 } from "@noble/curves/bls12-381";
 import { DefraClient } from "../defraClient";
 import { EncryptedPiiEnvelope, PiiEnvelopeCrypto } from "../piiCrypto";
 import { FtdpStore } from "../store";
@@ -49,8 +50,60 @@ const JURISDICTION_SET = new Set<string>(VALID_JURISDICTIONS);
 const LEGAL_BASIS_SET = new Set<string>(VALID_LEGAL_BASES);
 const OPT_IN_METHOD_SET = new Set<string>(VALID_OPT_IN_METHODS);
 const HEX32_RE = /^0x[0-9a-f]{64}$/i;
+const HEX32_OPT_PREFIX_RE = /^(?:0x)?[0-9a-f]{64}$/i;
 const EMAIL_BASIC_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const COMPLIANCE_AAD_SUFFIX = "compliance-contact";
+const BLS_FR_ORDER = bls12_381.fields.Fr.ORDER;
+
+function modBlsFr(n: bigint): bigint {
+  return ((n % BLS_FR_ORDER) + BLS_FR_ORDER) % BLS_FR_ORDER;
+}
+
+/**
+ * Shared write-auth gate for compliance opt-in / revocation endpoints (`C4`).
+ * Accepts node operator API key, authorized deployment owner/session, or matching
+ * per-deployment `x-ftdp-write-token`.
+ */
+export function verifyComplianceWriteAuth(params: {
+  store: FtdpStore;
+  deploymentId: string;
+  headers: Record<string, string | string[] | undefined>;
+  hasValidApiKey: boolean;
+  isOwnerOrOperator: boolean;
+}): { ok: true } | { ok: false; status: 401 | 403; error: string } {
+  if (params.hasValidApiKey || params.isOwnerOrOperator) return { ok: true };
+  const rawToken = params.headers["x-ftdp-write-token"];
+  const writeToken = typeof rawToken === "string" ? rawToken.trim() : "";
+  if (writeToken && params.store.verifyDeploymentWriteToken(params.deploymentId, writeToken)) {
+    return { ok: true };
+  }
+  return {
+    ok: false,
+    status: writeToken ? 403 : 401,
+    error: writeToken
+      ? "Invalid x-ftdp-write-token for this deployment"
+      : "Authentication required: provide deployment x-ftdp-write-token, owner Bearer JWT, or operator API key",
+  };
+}
+
+/**
+ * Prunes ONLY non-tombstone revoked compliance records when hitting capacity so active
+ * compliance records and pre-emptive opt-out tombstones are never silently evicted.
+ */
+function pruneRevokedComplianceConsents(
+  map: Record<string, StoredComplianceConsent>,
+  maxEntries: number
+): boolean {
+  if (Object.keys(map).length < maxEntries) return true;
+  const evictable = Object.entries(map)
+    .filter(([, rec]) => rec.status === "revoked" && !rec.isTombstone)
+    .sort((a, b) => (a[1].revokedAt || a[1].createdAt) - (b[1].revokedAt || b[1].createdAt));
+  for (const [k] of evictable) {
+    delete map[k];
+    if (Object.keys(map).length < maxEntries) return true;
+  }
+  return false;
+}
 
 export interface StoredComplianceConsent {
   consentId: string;
@@ -310,6 +363,8 @@ export async function recordComplianceOptIn(params: {
   }
 
   // Optional owner-only contact payload encrypted into AES-256-GCM envelope
+  // Note: encrypted contactEnvelope stays inline for schema compatibility; bound by deploymentId + uidHash AAD.
+  // Production operators migrating to isolated vault storage should back up ftdp-state.json with 0o600 permissions.
   let contactEnvelope: EncryptedPiiEnvelope | undefined;
   if (obj.contactPayload && typeof obj.contactPayload === "object" && !Array.isArray(obj.contactPayload)) {
     const cp = obj.contactPayload as Record<string, unknown>;
@@ -319,13 +374,23 @@ export async function recordComplianceOptIn(params: {
       if (!EMAIL_BASIC_RE.test(em) || em.length > 160) {
         return { ok: false, status: 400, error: "Invalid contactPayload.email format" };
       }
+      const expectedSubjectHash = formatComplianceContactHash(deploymentId, em);
+      if (expectedSubjectHash.toLowerCase() !== subjectHash) {
+        return {
+          ok: false,
+          status: 400,
+          error: "contactPayload.email does not hash to subjectHash for this deployment",
+        };
+      }
       cleanContact.email = em;
     }
     if (typeof cp.name === "string" && cp.name.trim()) {
       cleanContact.name = scrubSensitiveText(cp.name.trim(), 80);
     }
     if (Object.keys(cleanContact).length > 0) {
-      contactEnvelope = piiCrypto.encrypt(deploymentId, cleanContact, COMPLIANCE_AAD_SUFFIX);
+      contactEnvelope = piiCrypto.encrypt(deploymentId, cleanContact, COMPLIANCE_AAD_SUFFIX, {
+        uidHash: subjectHash,
+      });
     }
   }
 
@@ -405,8 +470,14 @@ export async function recordComplianceOptIn(params: {
 
   const ag = ensureAgenticState(store);
   if (!ag.complianceConsents) ag.complianceConsents = {};
+  if (!pruneRevokedComplianceConsents(ag.complianceConsents, MAX_COMPLIANCE_CONSENTS)) {
+    return {
+      ok: false,
+      status: 429,
+      error: "Compliance consent registry capacity reached; archive old revoked records before adding new consents",
+    };
+  }
   ag.complianceConsents[consentId] = record;
-  pruneAgenticMap(ag.complianceConsents, MAX_COMPLIANCE_CONSENTS, (c) => c.createdAt);
   store.persist();
 
   const { contactEnvelope: _hidden, ...safe } = record;
@@ -429,8 +500,7 @@ export function recordComplianceRevocation(params: {
       status: 200;
       deploymentId: string;
       subjectHash: string;
-      revokedCount: number;
-      erasedEnvelopes: number;
+      revocationRecorded: true;
       revocationProofHash: string;
       revokedTimestampIso: string;
     }
@@ -467,24 +537,29 @@ export function recordComplianceRevocation(params: {
   const ag = ensureAgenticState(store);
   if (!ag.complianceConsents) ag.complianceConsents = {};
 
-  let revokedCount = 0;
-  let erasedEnvelopes = 0;
+  let matchedCount = 0;
   for (const c of Object.values(ag.complianceConsents)) {
     if (c.deploymentId !== deploymentId || c.subjectHash !== subjectHash) continue;
     if (c.contactEnvelope) {
       delete c.contactEnvelope; // GDPR Art. 17 cryptographic erasure
-      erasedEnvelopes += 1;
     }
     c.status = "revoked";
     c.revokedAt = c.revokedAt || nowSec;
     c.revokedTimestampIso = c.revokedTimestampIso || revokedTimestampIso;
     c.revokedReason = reason;
     c.revocationProofHash = revocationProofHash;
-    revokedCount += 1;
+    matchedCount += 1;
   }
 
   // Insert zero-PII tombstone revocation if subject had no prior opt-in record (pre-emptive opt-out / Do-Not-Sell)
-  if (revokedCount === 0) {
+  if (matchedCount === 0) {
+    if (!pruneRevokedComplianceConsents(ag.complianceConsents, MAX_COMPLIANCE_CONSENTS)) {
+      return {
+        ok: false,
+        status: 429,
+        error: "Compliance consent registry capacity reached",
+      };
+    }
     const tombId = `rev_${crypto.randomBytes(8).toString("hex")}`;
     ag.complianceConsents[tombId] = {
       consentId: tombId,
@@ -511,18 +586,16 @@ export function recordComplianceRevocation(params: {
       isTombstone: true,
       createdAt: nowSec,
     };
-    pruneAgenticMap(ag.complianceConsents, MAX_COMPLIANCE_CONSENTS, (c) => c.createdAt);
-    revokedCount = 1;
   }
 
   store.persist();
+  // Return uniform response (no erasedEnvelopes / revokedCount membership oracle!)
   return {
     ok: true,
     status: 200,
     deploymentId,
     subjectHash,
-    revokedCount,
-    erasedEnvelopes,
+    revocationRecorded: true,
     revocationProofHash,
     revokedTimestampIso,
   };
@@ -655,7 +728,8 @@ export function exportSmartContactList(params: {
           deploymentId,
           c.contactEnvelope.piiCiphertext,
           c.contactEnvelope.kmsKeyVersion,
-          COMPLIANCE_AAD_SUFFIX
+          COMPLIANCE_AAD_SUFFIX,
+          { uidHash: c.subjectHash }
         );
         if (typeof dec.email === "string") email = dec.email;
         if (typeof dec.name === "string") name = dec.name;
@@ -894,21 +968,42 @@ export function verifyComplianceEpochPublic(store: FtdpStore, epochId: string) {
     return { ok: false as const, status: 404, error: "Compliance epoch not found" };
   }
 
+  const pinnedImageId = resolvePinnedImageId();
   const recomputedJournal = sha256HexPrefixed(stableJson(stored.statement));
   const recomputedClaim = computeRisc0ReceiptClaim({
-    imageId: stored.imageId,
+    imageId: pinnedImageId,
     journalDigest: recomputedJournal,
   });
+  let publicInputsMatched = false;
+  let parsedPublicInputs: bigint[] = [];
+  try {
+    if (Array.isArray(stored.groth16PublicInputs) && stored.groth16PublicInputs.length === 3) {
+      parsedPublicInputs = stored.groth16PublicInputs.map((x) => BigInt(x));
+      const expectedC0 = modBlsFr(BigInt(recomputedClaim.splitClaim[0]));
+      const expectedC1 = modBlsFr(BigInt(recomputedClaim.splitClaim[1]));
+      const expectedProd = modBlsFr(expectedC0 * expectedC1);
+      publicInputsMatched =
+        parsedPublicInputs[0] === expectedC0 &&
+        parsedPublicInputs[1] === expectedC1 &&
+        parsedPublicInputs[2] === expectedProd;
+    }
+  } catch {
+    publicInputsMatched = false;
+  }
   const claimMatched =
+    stored.imageId.toLowerCase() === pinnedImageId.toLowerCase() &&
     recomputedJournal === stored.journalDigest &&
-    recomputedClaim.claimDigest.toLowerCase() === stored.claimDigest.toLowerCase();
+    recomputedClaim.claimDigest.toLowerCase() === stored.claimDigest.toLowerCase() &&
+    publicInputsMatched;
 
   const kp = getFtdpGroth16Keypair();
-  const pairingCheck = verifyGroth16PairingProof({
-    vk: kp.vk,
-    proof: stored.groth16Proof,
-    publicInputs: stored.groth16PublicInputs.map((x) => BigInt(x)),
-  });
+  const pairingCheck = publicInputsMatched
+    ? verifyGroth16PairingProof({
+        vk: kp.vk,
+        proof: stored.groth16Proof,
+        publicInputs: parsedPublicInputs,
+      })
+    : { valid: false, reason: "groth16PublicInputs do not match recomputed claim.splitClaim" };
   const zeroPii = stored.statement.piiFields === 0;
   const valid = claimMatched && pairingCheck.valid && zeroPii;
 
@@ -996,10 +1091,16 @@ export function simulateComplianceProof(rawBody: unknown, nowSec: number) {
 
   for (const item of rawContacts) {
     const rec = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
-    const idSeed = typeof rec.email === "string" && rec.email.trim()
-      ? rec.email.trim().toLowerCase()
-      : `sim-user-${activeContacts.length}`;
-    const subjectHash = sha256HexPrefixed(`sim-compliance:contact:${idSeed}`);
+    let subjectHash = "";
+    if (typeof rec.subjectHash === "string" && HEX32_OPT_PREFIX_RE.test(rec.subjectHash.trim())) {
+      const norm = rec.subjectHash.trim().toLowerCase();
+      subjectHash = norm.startsWith("0x") ? norm : `0x${norm}`;
+    } else {
+      const idSeed = typeof rec.email === "string" && rec.email.trim()
+        ? rec.email.trim().toLowerCase()
+        : `sim-user-${activeContacts.length}`;
+      subjectHash = sha256HexPrefixed(`sim-compliance:contact:${idSeed}`);
+    }
     const revoked = Boolean(rec.revoked);
     const purposes = sanitizePurposeList(rec.purposes);
     if (revoked) {

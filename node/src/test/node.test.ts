@@ -91,7 +91,11 @@ test("ftdp-node + @ftdp/sdk end-to-end: ingest, PII segregation, Merkle proofs, 
   };
   assert.ok(storedPii.piiCiphertext.startsWith("v1:"));
   assert.equal(JSON.stringify(storedPii).includes("alice-secret@example.com"), false);
-  const decryptedPii = piiCrypto.decrypt(panoramaDepId, storedPii.piiCiphertext, storedPii.kmsKeyVersion);
+  const piiEntry = store.piiVault.piiRecords[panoramaDepId][0];
+  const decryptedPii = piiCrypto.decrypt(panoramaDepId, storedPii.piiCiphertext, storedPii.kmsKeyVersion, undefined, {
+    recordId: piiEntry.recordId,
+    uidHash: piiEntry.uidHash,
+  });
   assert.equal(decryptedPii.email, "alice-secret@example.com");
 
   // 5. Verify Merkle proof endpoint

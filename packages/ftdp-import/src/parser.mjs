@@ -8,14 +8,15 @@ const NGINX_COMBINED_RE =
   /^(\S+)\s+\S+\s+\S+\s+\[([^\]]+)\]\s+"([A-Z]+)\s+([^\s"]+)\s+[^"]+"\s+(\d{3})\s+\S+(?:\s+"([^"]*)"\s+"([^"]*)")?/;
 const GENERIC_SEG_RE = /^(en|us|uk|www|blog|posts|articles|pages?|index|home|api|v1|v2|_next|static|\d{4})$/i;
 
-function saltedVisitorHash(deploymentId, rawIpOrClientId) {
-  return (
-    "0x" +
-    crypto
-      .createHash("sha256")
-      .update(`${deploymentId}:visitor:${String(rawIpOrClientId).trim()}`, "utf8")
-      .digest("hex")
-  );
+function saltedVisitorHash(deploymentId, rawIpOrClientId, hmacKey) {
+  const input = `${deploymentId}:visitor:${String(rawIpOrClientId).trim()}`;
+  if (typeof hmacKey === "string" && hmacKey.trim().length > 0) {
+    return (
+      "0x" +
+      crypto.createHmac("sha256", hmacKey.trim()).update(input, "utf8").digest("hex")
+    );
+  }
+  return "0x" + crypto.createHash("sha256").update(input, "utf8").digest("hex");
 }
 
 function cleanPathNoQuery(rawUrlOrPath) {
@@ -31,6 +32,7 @@ function cleanPathNoQuery(rawUrlOrPath) {
     // Keep original path if percent-encoding is malformed
   }
   stripped = stripped
+    .replace(/\b(?:sk-proj-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|xoxb-[0-9A-Za-z-]{16,})/g, "[redacted]")
     .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, "")
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{8,})?/g, "")
     .replace(/\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g, "")
@@ -38,6 +40,11 @@ function cleanPathNoQuery(rawUrlOrPath) {
     .replace(/\b\d{3}[-\s]?\d{2}[-\s]?\d{4}\b/g, "")
     .replace(/(?:\d[ -]*?){13,19}/g, "")
     .replace(/(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]\d{3}[\s.-]\d{4}\b/g, "")
+    .replace(/\b(?:\+?1)?\d{10}\b/g, "")
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "[redacted]")
+    .replace(/(?<=\/(?:reset-password|reset|verify|confirm|activate|invite|magic-link|token|unsubscribe)\/)[^/]+/gi, "[redacted]")
+    .replace(/(?<=\/)[0-9a-f]{16,}(?=\/|$)/gi, "[redacted]")
+    .replace(/(?<=\/)(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{24,}(?=\/|$)/g, "[redacted]")
     .replace(/\/{2,}/g, "/")
     .trim();
   if (!stripped) return "/";
@@ -48,7 +55,7 @@ function inferTopicFromPath(cleanPath) {
   const seg = cleanPath
     .split("/")
     .map((s) => s.trim())
-    .find((s) => s && !GENERIC_SEG_RE.test(s));
+    .find((s) => s && s !== "[redacted]" && !GENERIC_SEG_RE.test(s));
   if (!seg) return "general";
   return (
     seg
@@ -168,8 +175,14 @@ function parseLineToCandidate(line, format) {
  * Raw IPs, emails, JWTs, cards, SSNs, auth headers, and query strings are shredded locally — NEVER emitted.
  */
 export async function parseServerLogStreamToZeroPiiRows(lineIterable, options) {
-  const { deploymentId, format = "auto", maxRows = 5000 } = options;
+  const { deploymentId, format = "auto", maxRows = 5000, hmacKey = process.env.FTDP_IMPORT_SALT } = options;
   if (!deploymentId) throw new Error("deploymentId is required to salt visitor SHA-256 hashes");
+  const cleanHmacKey = typeof hmacKey === "string" && hmacKey.trim().length > 0 ? hmacKey.trim() : "";
+  if (!cleanHmacKey && !options.quiet) {
+    console.warn(
+      "[ftdp-import] WARNING: FTDP_IMPORT_SALT is not set; falling back to SHA-256 with public deploymentId only, which is reversible for low-entropy IPv4 addresses. Set FTDP_IMPORT_SALT for keyed HMAC pseudonymization."
+    );
+  }
 
   const rows = [];
   let totalLinesRead = 0;
@@ -196,7 +209,7 @@ export async function parseServerLogStreamToZeroPiiRows(lineIterable, options) {
       continue;
     }
 
-    const uidHash = saltedVisitorHash(deploymentId, cand.rawVisitorId || `line:${lineIdx}`);
+    const uidHash = saltedVisitorHash(deploymentId, cand.rawVisitorId || `line:${lineIdx}`, cleanHmacKey);
     if (cand.rawVisitorId) ipsShreddedAndHashed += 1;
 
     const topic = inferTopicFromPath(cleanPath);
@@ -230,6 +243,7 @@ export async function parseServerLogStreamToZeroPiiRows(lineIterable, options) {
       skippedStaticOrBot,
       queryStringsStripped,
       ipsShreddedAndHashed,
+      usedSecretHmac: Boolean(cleanHmacKey),
       rawPiiTransmittedBytes: 0,
     },
   };
@@ -240,8 +254,14 @@ export async function parseServerLogStreamToZeroPiiRows(lineIterable, options) {
  * Raw IPs, emails, auth headers, and query strings are shredded locally — NEVER emitted.
  */
 export function parseServerLogsToZeroPiiRows(logText, options) {
-  const { deploymentId, format = "auto", maxRows = 5000 } = options;
+  const { deploymentId, format = "auto", maxRows = 5000, hmacKey = process.env.FTDP_IMPORT_SALT } = options;
   if (!deploymentId) throw new Error("deploymentId is required to salt visitor SHA-256 hashes");
+  const cleanHmacKey = typeof hmacKey === "string" && hmacKey.trim().length > 0 ? hmacKey.trim() : "";
+  if (!cleanHmacKey && !options.quiet) {
+    console.warn(
+      "[ftdp-import] WARNING: FTDP_IMPORT_SALT is not set; falling back to SHA-256 with public deploymentId only, which is reversible for low-entropy IPv4 addresses. Set FTDP_IMPORT_SALT for keyed HMAC pseudonymization."
+    );
+  }
 
   const lines = String(logText || "").split(/\r?\n/);
   const rows = [];
@@ -266,7 +286,7 @@ export function parseServerLogsToZeroPiiRows(logText, options) {
       continue;
     }
 
-    const uidHash = saltedVisitorHash(deploymentId, cand.rawVisitorId || `line:${i}`);
+    const uidHash = saltedVisitorHash(deploymentId, cand.rawVisitorId || `line:${i}`, cleanHmacKey);
     if (cand.rawVisitorId) ipsShreddedAndHashed += 1;
 
     const topic = inferTopicFromPath(cleanPath);
@@ -300,6 +320,7 @@ export function parseServerLogsToZeroPiiRows(logText, options) {
       skippedStaticOrBot,
       queryStringsStripped,
       ipsShreddedAndHashed,
+      usedSecretHmac: Boolean(cleanHmacKey),
       rawPiiTransmittedBytes: 0,
     },
   };

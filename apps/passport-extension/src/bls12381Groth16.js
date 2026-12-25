@@ -5,7 +5,6 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
-// node/node_modules/@noble/hashes/esm/_assert.js
 function bytes(b, ...lengths) {
   if (!(b instanceof Uint8Array))
     throw new Error("Expected Uint8Array");
@@ -26,10 +25,8 @@ function output(out, instance) {
   }
 }
 
-// node/node_modules/@noble/hashes/esm/crypto.js
 var crypto = typeof globalThis === "object" && "crypto" in globalThis ? globalThis.crypto : void 0;
 
-// node/node_modules/@noble/hashes/esm/utils.js
 var u8a = (a) => a instanceof Uint8Array;
 var createView = (arr) => new DataView(arr.buffer, arr.byteOffset, arr.byteLength);
 var rotr = (word, shift) => word << 32 - shift | word >>> shift;
@@ -70,7 +67,6 @@ function randomBytes(bytesLength = 32) {
   throw new Error("crypto.getRandomValues must be defined");
 }
 
-// node/node_modules/@noble/hashes/esm/_sha2.js
 function setBigUint64(view, byteOffset, value, isLE2) {
   if (typeof view.setBigUint64 === "function")
     return view.setBigUint64(byteOffset, value, isLE2);
@@ -170,7 +166,6 @@ var SHA2 = class extends Hash {
   }
 };
 
-// node/node_modules/@noble/hashes/esm/sha256.js
 var Chi = (a, b, c) => a & b ^ ~a & c;
 var Maj = (a, b, c) => a & b ^ a & c ^ b & c;
 var SHA256_K = /* @__PURE__ */ new Uint32Array([
@@ -322,7 +317,6 @@ var SHA256 = class extends SHA2 {
 };
 var sha256 = /* @__PURE__ */ wrapConstructor(() => new SHA256());
 
-// node/node_modules/@noble/curves/esm/abstract/utils.js
 var utils_exports = {};
 __export(utils_exports, {
   bitGet: () => bitGet,
@@ -537,7 +531,6 @@ function validateObject(object, validators, optValidators = {}) {
   return object;
 }
 
-// node/node_modules/@noble/curves/esm/abstract/modular.js
 var _0n2 = BigInt(0);
 var _1n2 = BigInt(1);
 var _2n2 = BigInt(2);
@@ -795,7 +788,6 @@ function mapHashToField(key, fieldOrder, isLE2 = false) {
   return isLE2 ? numberToBytesLE(reduced, fieldLen) : numberToBytesBE(reduced, fieldLen);
 }
 
-// node/node_modules/@noble/curves/esm/abstract/hash-to-curve.js
 function validateDST(dst) {
   if (dst instanceof Uint8Array)
     return dst;
@@ -936,7 +928,6 @@ function createHasher(Point, mapToCurve, def) {
   };
 }
 
-// node/node_modules/@noble/curves/esm/abstract/curve.js
 var _0n3 = BigInt(0);
 var _1n3 = BigInt(1);
 function wNAF(c, bits) {
@@ -1054,7 +1045,6 @@ function validateBasic(curve) {
   });
 }
 
-// node/node_modules/@noble/curves/esm/abstract/weierstrass.js
 function validatePointOpts(curve) {
   const opts = validateBasic(curve);
   validateObject(opts, {
@@ -1575,7 +1565,6 @@ function mapToCurveSimpleSWU(Fp3, opts) {
   };
 }
 
-// node/node_modules/@noble/curves/esm/abstract/bls.js
 var _2n4 = BigInt(2);
 var _3n3 = BigInt(3);
 function bls(CURVE) {
@@ -1777,7 +1766,6 @@ function bls(CURVE) {
   };
 }
 
-// node/node_modules/@noble/curves/esm/bls12-381.js
 var _0n5 = BigInt(0);
 var _1n5 = BigInt(1);
 var _2n5 = BigInt(2);
@@ -2802,7 +2790,6 @@ var bls12_381 = bls({
   randomBytes
 });
 
-// node/bls12381Groth16-entry.js
 var BLS12_381_FR_ORDER = bls12_381.fields.Fr.ORDER;
 function parseG1(coords) {
   if (!coords || typeof coords.x !== "string" || typeof coords.y !== "string") {
@@ -2813,6 +2800,9 @@ function parseG1(coords) {
     y: BigInt(coords.y)
   });
   pt.assertValidity();
+  if (pt.equals(bls12_381.G1.ProjectivePoint.ZERO)) {
+    throw new Error("G1 point at infinity (ZERO) is rejected");
+  }
   return pt;
 }
 function parseG2(coords) {
@@ -2824,6 +2814,9 @@ function parseG2(coords) {
     y: { c0: BigInt(coords.y[0]), c1: BigInt(coords.y[1]) }
   });
   pt.assertValidity();
+  if (pt.equals(bls12_381.G2.ProjectivePoint.ZERO)) {
+    throw new Error("G2 point at infinity (ZERO) is rejected");
+  }
   return pt;
 }
 function verifyGroth16PairingProofBrowser({ vk, proof, publicInputs }) {

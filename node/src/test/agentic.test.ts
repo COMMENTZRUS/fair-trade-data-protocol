@@ -135,10 +135,32 @@ test("2, 4, 5 & 7. x402 HTTP 402 pay-per-query, atomic single-use nonce/tx repla
   });
   assert.equal(whRes.status, 201);
 
-  // 4a. Zero-PII Signal Bridge accepts valid aggregate signal
-  const sigOk = await callApi("/v1/unions/du_topnews_crypto_pulse/signals", {
+  // 4a. Unauthenticated signal rejected (H8); authenticated zero-PII Signal Bridge accepts valid aggregate signal
+  const unauthSig = await callApi("/v1/unions/du_topnews_crypto_pulse/signals", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      unionId: "du_topnews_crypto_pulse",
+      publisherId: "topnews.network",
+      category: "crypto",
+      engagementBucket: "read_complete",
+      consentGranted: true,
+      piiFields: 0,
+    }),
+  });
+  assert.equal(unauthSig.status, 401);
+
+  const pubMintRes = await callApi("/v1/agents/keys", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-api-key": "admin-key-123" },
+    body: JSON.stringify({ name: "topnews.network", tenantId: "topnews.network", scopes: ["write:signals"] }),
+  });
+  assert.equal(pubMintRes.status, 201);
+  const topnewsSignalKey = ((await pubMintRes.json()) as { key: string }).key;
+
+  const sigOk = await callApi("/v1/unions/du_topnews_crypto_pulse/signals", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": topnewsSignalKey },
     body: JSON.stringify({
       unionId: "du_topnews_crypto_pulse",
       publisherId: "topnews.network",
@@ -190,7 +212,7 @@ test("2, 4, 5 & 7. x402 HTTP 402 pay-per-query, atomic single-use nonce/tx repla
   // 4c. Per-publisher Sybil rate cap (sybilMax = 2 -> 3rd signal gets 429)
   const sig2 = await callApi("/v1/unions/du_topnews_crypto_pulse/signals", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": topnewsSignalKey },
     body: JSON.stringify({
       unionId: "du_topnews_crypto_pulse",
       publisherId: "topnews.network",
@@ -203,7 +225,7 @@ test("2, 4, 5 & 7. x402 HTTP 402 pay-per-query, atomic single-use nonce/tx repla
   assert.equal(sig2.status, 201);
   const sig3 = await callApi("/v1/unions/du_topnews_crypto_pulse/signals", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": topnewsSignalKey },
     body: JSON.stringify({
       unionId: "du_topnews_crypto_pulse",
       publisherId: "topnews.network",
@@ -428,8 +450,8 @@ test("6 & 8. Steward Agent AES-256-GCM BYO LLM key clearing, SSRF guard, Kill Sw
       model: "gpt-4o-mini",
       baseUrl: "https://api.openai.com/v1",
       apiKey: "sk-super-secret-byo-key-9999",
-      minPriceUsdc: 0.005,
-      maxPriceUsdc: 0.05,
+      minPriceUsdc: 0.05,
+      maxPriceUsdc: 0.5,
     }),
   });
   assert.equal(put1.status, 200);
@@ -444,7 +466,7 @@ test("6 & 8. Steward Agent AES-256-GCM BYO LLM key clearing, SSRF guard, Kill Sw
   assert.equal(runRes.status, 200);
   assert.equal(getLlmCallCount(), 1);
   const runJson = (await runRes.json()) as { report: { newPriceUsdc: number } };
-  assert.equal(runJson.report.newPriceUsdc, 0.04);
+  assert.equal(runJson.report.newPriceUsdc, 0.05);
 
   // SECURITY: Changing baseUrl MUST clear the stored encrypted API key so it can never be exfiltrated!
   const put2 = await callApi("/v1/agents/stewards/du_topnews_crypto_pulse", {
@@ -496,6 +518,12 @@ test("6 & 8. Steward Agent AES-256-GCM BYO LLM key clearing, SSRF guard, Kill Sw
     body: JSON.stringify({ name: "AI Hedge Fund Buyer", tenantId: "ai-hedge-fund", scopes: ["query:union"] }),
   });
   const buyerKey = ((await buyerMint.json()) as { key: string }).key;
+  const buyerClearMint = await callApi("/v1/agents/keys", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-api-key": "admin-key-123" },
+    body: JSON.stringify({ name: "AI Hedge Fund Buyer Clear", tenantId: "ai-hedge-fund", scopes: ["manage:union"] }),
+  });
+  const buyerClearKey = ((await buyerClearMint.json()) as { key: string }).key;
 
   const rfdCreate = await callApi("/v1/a2a/rfds", {
     method: "POST",
@@ -519,6 +547,23 @@ test("6 & 8. Steward Agent AES-256-GCM BYO LLM key clearing, SSRF guard, Kill Sw
   });
   assert.equal(selfQuote.status, 403);
 
+  // Seed 3 distinct verified publisher sites so server-side contributorCount satisfies minContributorSites = 3
+  for (const pub of ["site-a.example", "site-b.example", "site-c.example"]) {
+    const sRes = await callApi("/v1/unions/du_topnews_crypto_pulse/signals", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-ftdp-api-key": "admin-key-123" },
+      body: JSON.stringify({
+        unionId: "du_topnews_crypto_pulse",
+        publisherId: pub,
+        category: "crypto",
+        engagementBucket: "read_deep",
+        consentGranted: true,
+        piiFields: 0,
+      }),
+    });
+    assert.equal(sRes.status, 201);
+  }
+
   const quoteRes = await callApi(`/v1/a2a/rfds/${rfd.id}/quotes`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-ftdp-api-key": "admin-key-123" },
@@ -531,9 +576,22 @@ test("6 & 8. Steward Agent AES-256-GCM BYO LLM key clearing, SSRF guard, Kill Sw
   assert.equal(quoteRes.status, 201);
   const quote = ((await quoteRes.json()) as { data: { quoteId: string } }).data;
 
+  // Unfunded RFD clear MUST fail closed (C6: 402 payment_required)
+  const unfundedClear = await callApi(`/v1/a2a/rfds/${rfd.id}/clear`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": buyerClearKey },
+    body: JSON.stringify({ quoteId: quote.quoteId }),
+  });
+  assert.equal(unfundedClear.status, 402);
+
+  // Mark RFD escrow verified (covered by x402 bounty escrow tests in marketplace.test.ts)
+  ag.rfds[rfd.id].escrowStatus = "escrowed_usdc";
+  ag.rfds[rfd.id].escrowAmountUsdc = 10;
+  store.persist();
+
   const clearRes = await callApi(`/v1/a2a/rfds/${rfd.id}/clear`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": buyerKey },
+    headers: { "Content-Type": "application/json", "x-ftdp-agent-key": buyerClearKey },
     body: JSON.stringify({ quoteId: quote.quoteId }),
   });
   assert.equal(clearRes.status, 200);
@@ -631,10 +689,10 @@ test("Agentic: Data Union Context Pack (zero-PII) + Direct Union Chat (hosted LL
     };
   const callApi = wrapCaller(srv.handleRequest);
 
-  // Ingest a clean zero-PII signal into du_topnews_crypto_pulse
+  // Ingest a clean zero-PII signal into du_topnews_crypto_pulse (authenticated per H8)
   const sigRes = await callApi("/v1/unions/du_topnews_crypto_pulse/signals", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "x-ftdp-api-key": "admin-key-123" },
     body: JSON.stringify({
       unionId: "du_topnews_crypto_pulse",
       publisherId: "topnews.org",
@@ -765,6 +823,7 @@ test("Agentic: Authenticated 'Talk to Your Data' enforces owner auth/IDOR, strip
     organizationId: "topnews",
     name: "Top News Finance",
     adminAddress: ownerWallet,
+    ownerVerifiedWallet: ownerWallet,
     payoutRail: "solana-usdc",
     payoutWallet: ownerWallet,
     flags: [{ bit: 0, mask: "1", name: "Analytics", description: "Anonymous analytics" }],
@@ -1495,7 +1554,7 @@ test("Browser Light Verification Node witness bundle, cryptographic attestation,
   assert.equal(badAttest.status, 400);
   assert.equal(badAttest.json().error, "digest_mismatch");
 
-  // 3. Valid attestation succeeds (201) and awards +25 bonus share units
+  // 3. Valid attestation succeeds (201); unsigned attestation earns 0 bonus shares (anti-farming M4)
   const okAttest = await callApi("POST", "/v1/passport/attest", {
     payoutWallet: userWallet,
     payoutRail: "solana-usdc",
@@ -1510,10 +1569,10 @@ test("Browser Light Verification Node witness bundle, cryptographic attestation,
   assert.equal(okAttest.headers["Access-Control-Allow-Origin"], "chrome-extension://ftdp-light-node");
   const okJson = okAttest.json();
   assert.equal(okJson.accepted, true);
-  assert.equal(okJson.bonusShareUnits, 25);
+  assert.equal(okJson.bonusShareUnits, 0);
   assert.equal(okJson.stats.witnessAttestations, 1);
-  assert.equal(okJson.stats.witnessBonusShares, 25);
-  assert.equal(okJson.stats.shareUnits, 25);
+  assert.equal(okJson.stats.witnessBonusShares, 0);
+  assert.equal(okJson.stats.shareUnits, 0);
   assert.equal(okJson.networkHealth.activeLightNodes, 1);
   assert.equal(okJson.networkHealth.totalWitnessAttestations, 1);
 
@@ -1541,7 +1600,7 @@ test("Browser Light Verification Node witness bundle, cryptographic attestation,
   });
   assert.equal(secondAttest.status, 201);
   assert.equal(secondAttest.json().stats.witnessAttestations, 2);
-  assert.equal(secondAttest.json().stats.shareUnits, 50);
+  assert.equal(secondAttest.json().stats.shareUnits, 0);
 
   // 6. Public network health endpoint reflects active witness nodes
   const netRes = await callApi("GET", "/v1/passport/network");

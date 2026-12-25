@@ -54,8 +54,8 @@ export async function emitSignedWebhookEvent(
   const results: WebhookDispatchResult[] = [];
 
   for (const sub of subs) {
-    let secret = sub.secret || "";
-    if (!secret && sub.encryptedSecret && piiCrypto) {
+    let secret = "";
+    if (sub.encryptedSecret && piiCrypto) {
       try {
         const dec = piiCrypto.decrypt(`webhook:${sub.id}`, sub.encryptedSecret, sub.kmsKeyVersion);
         if (typeof dec.secret === "string") secret = dec.secret;
@@ -68,6 +68,15 @@ export async function emitSignedWebhookEvent(
         });
         continue;
       }
+    } else if (sub.secret) {
+      // Legacy plaintext webhook secrets are rejected; rotate subscription to encrypt at rest via AES-256-GCM
+      results.push({
+        webhookId: sub.id,
+        url: sub.url,
+        delivered: false,
+        error: "Legacy unencrypted webhook secret rejected; rotate webhook to store AES-256-GCM encrypted secret",
+      });
+      continue;
     }
     if (!secret) {
       results.push({

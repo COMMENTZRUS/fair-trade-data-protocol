@@ -292,8 +292,11 @@ export function CleanRoomsDashboardTab({
       .then((res) => {
         if (!cancelled) setAuditEntries(Array.isArray(res.data) ? res.data : []);
       })
-      .catch(() => {
-        if (!cancelled) setAuditEntries([]);
+      .catch((err) => {
+        if (!cancelled) {
+          setAuditEntries([]);
+          notify(err instanceof Error ? err.message : "Could not load clean-room audit log", true);
+        }
       });
     return () => {
       cancelled = true;
@@ -669,7 +672,7 @@ export function CleanRoomsDashboardTab({
                       void runSim(simAlgo, simK, next, simEps);
                     }}
                   />
-                  Laplace ε-DP Noise (ε={simEps})
+                  Discrete Gaussian (zCDP) Noise (ε={simEps})
                 </label>
                 <input
                   aria-label="Differential privacy epsilon"

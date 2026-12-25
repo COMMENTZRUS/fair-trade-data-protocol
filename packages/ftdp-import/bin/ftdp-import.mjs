@@ -13,6 +13,7 @@ function parseArgs(argv) {
     deployment: process.env.FTDP_DEPLOYMENT_ID || "",
     node: process.env.FTDP_NODE_URL || DEFAULT_NODE,
     token: process.env.FTDP_TOKEN || process.env.FTDP_API_KEY || "",
+    usedArgvToken: false,
     dryRun: false,
     help: false,
   };
@@ -22,7 +23,10 @@ function parseArgs(argv) {
     else if (a === "--format") out.format = argv[++i] || "auto";
     else if (a === "--deployment" || a === "-d") out.deployment = argv[++i] || "";
     else if (a === "--node" || a === "-n") out.node = argv[++i] || DEFAULT_NODE;
-    else if (a === "--token" || a === "-t") out.token = argv[++i] || "";
+    else if (a === "--token" || a === "-t") {
+      out.token = argv[++i] || "";
+      out.usedArgvToken = true;
+    }
     else if (a === "--dry-run") out.dryRun = true;
     else if (a === "--help" || a === "-h") out.help = true;
   }
@@ -60,6 +64,12 @@ async function main() {
     process.exit(1);
   }
 
+  if (args.usedArgvToken) {
+    console.warn(
+      "Warning: passing --token on the command line may expose it in shell history and process listings; prefer the FTDP_TOKEN environment variable."
+    );
+  }
+
   const rl = readline.createInterface({
     input: fs.createReadStream(absPath, { encoding: "utf8" }),
     crlfDelay: Infinity,
@@ -67,6 +77,7 @@ async function main() {
   const { rows, stats } = await parseServerLogStreamToZeroPiiRows(rl, {
     deploymentId: args.deployment,
     format: args.format,
+    hmacKey: process.env.FTDP_IMPORT_SALT,
   });
 
   console.log("Local Privacy Firewall Summary (0 bytes raw PII leave this server):");

@@ -1,4 +1,6 @@
-import { BYTES32_RE, FtdpRecord } from "@ftdp/sdk";
+import { ethers } from "ethers";
+import { BYTES32_RE, FtdpRecord, isValidSolanaPubkey } from "@ftdp/sdk";
+import { scanForRawPii } from "./agentic/piiGuard";
 
 const UINT_RE = /^(0x[0-9a-fA-F]+|[0-9]+)$/;
 const ALLOWED_SOURCES = new Set(["webSdk", "mobileNode", "serverApi", "csvImport", "webhook"]);
@@ -41,6 +43,23 @@ export function validateFtdpRecord(input: unknown, expectedDeploymentId: string)
   if (!obj.anon || typeof obj.anon !== "object" || Array.isArray(obj.anon)) {
     return { ok: false, error: "anon must be a JSON object" };
   }
+  const anonObj = obj.anon as Record<string, unknown>;
+  // Fail-closed zero-PII firewall scan on `anon` (allow valid public payout wallet addresses used by Data Union metering)
+  const anonForScan: Record<string, unknown> = { ...anonObj };
+  if (typeof anonForScan.contributorWallet === "string" && ethers.isAddress(anonForScan.contributorWallet)) {
+    delete anonForScan.contributorWallet;
+  }
+  if (
+    typeof anonForScan.contributorSolanaWallet === "string" &&
+    isValidSolanaPubkey(anonForScan.contributorSolanaWallet)
+  ) {
+    delete anonForScan.contributorSolanaWallet;
+  }
+  const piiHit = scanForRawPii(anonForScan, "anon", 0, undefined, { allowPlainUrls: true });
+  if (piiHit) {
+    return { ok: false, error: `pii_forbidden: ${piiHit.reason} in ${piiHit.field}` };
+  }
+
   if (obj.pii !== undefined && (typeof obj.pii !== "object" || obj.pii === null || Array.isArray(obj.pii))) {
     return { ok: false, error: "pii must be a JSON object when provided" };
   }

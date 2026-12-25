@@ -3,7 +3,7 @@ pragma solidity ^0.8.24;
 
 import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
-import "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+import "@openzeppelin/contracts/utils/cryptography/SignatureChecker.sol";
 import "@openzeppelin/contracts/utils/Nonces.sol";
 import "../interfaces/IClientConfigManager.sol";
 
@@ -38,19 +38,47 @@ contract ClientConfigManager is Ownable, EIP712, Nonces, IClientConfigManager {
     error Unauthorized();
     error InvalidAddress();
     error InvalidDeploymentId();
+    error InvalidExpiry(uint256 expires, uint256 currentTime);
     error SignatureExpired();
     error InvalidSignature();
 
     constructor(address initialOwner) Ownable(initialOwner) EIP712("FTDPClientConfig", "1") {}
 
-    /// @notice Register a new app/org Deployment (e.g. Panorama, Top News, or a Data Union) with its initial admin key.
+    /// @notice Predict the sender-bound `deploymentId` used by `registerDeploymentWithSalt`.
+    function predictDeploymentId(address creator, bytes32 salt) external pure returns (bytes32) {
+        return keccak256(abi.encodePacked(creator, salt));
+    }
+
+    /// @notice Register a new app/org Deployment whose `deploymentId` is derived from `(msg.sender, salt)`
+    ///         to prevent front-running / squatting of canonical deployment IDs.
+    function registerDeploymentWithSalt(
+        bytes32 salt,
+        address adminKey,
+        uint256 expires
+    ) external returns (bytes32 deploymentId) {
+        if (salt == bytes32(0)) revert InvalidDeploymentId();
+        deploymentId = keccak256(abi.encodePacked(msg.sender, salt));
+        _registerDeployment(deploymentId, adminKey, expires);
+    }
+
+    /// @notice Register a new app/org Deployment with an explicit `deploymentId` (backwards-compatible).
+    /// @dev Prefer `registerDeploymentWithSalt` for permissionless callers to prevent ID squatting.
     function registerDeployment(
         bytes32 deploymentId,
         address adminKey,
         uint256 expires
     ) external {
+        _registerDeployment(deploymentId, adminKey, expires);
+    }
+
+    function _registerDeployment(
+        bytes32 deploymentId,
+        address adminKey,
+        uint256 expires
+    ) internal {
         if (deploymentId == bytes32(0)) revert InvalidDeploymentId();
         if (adminKey == address(0)) revert InvalidAddress();
+        if (expires != 0 && expires <= block.timestamp) revert InvalidExpiry(expires, block.timestamp);
         if (deploymentExists[deploymentId]) revert DeploymentAlreadyExists(deploymentId);
         bytes32 existingDep = keyConfigs[adminKey].deploymentId;
         if (existingDep != bytes32(0)) revert KeyAlreadyBound(adminKey, existingDep);
@@ -81,7 +109,7 @@ contract ClientConfigManager is Ownable, EIP712, Nonces, IClientConfigManager {
         _setKey(deploymentId, msg.sender, key, roles, expires);
     }
 
-    /// @notice Gasless EIP-712 key role update signed by a deployment admin.
+    /// @notice Gasless EIP-712 key role update signed by a deployment admin (EOA or ERC-1271 wallet).
     function setKeyMeta(
         bytes32 deploymentId,
         address signer,
@@ -93,6 +121,31 @@ contract ClientConfigManager is Ownable, EIP712, Nonces, IClientConfigManager {
         bytes32 r,
         bytes32 s
     ) external {
+        _setKeyMeta(deploymentId, signer, key, roles, expires, deadline, abi.encodePacked(r, s, v));
+    }
+
+    /// @notice Bytes-signature overload supporting arbitrary-length ERC-1271 smart-wallet signatures.
+    function setKeyMetaBytes(
+        bytes32 deploymentId,
+        address signer,
+        address key,
+        uint256 roles,
+        uint256 expires,
+        uint256 deadline,
+        bytes calldata signature
+    ) external {
+        _setKeyMeta(deploymentId, signer, key, roles, expires, deadline, signature);
+    }
+
+    function _setKeyMeta(
+        bytes32 deploymentId,
+        address signer,
+        address key,
+        uint256 roles,
+        uint256 expires,
+        uint256 deadline,
+        bytes memory signature
+    ) internal {
         if (!deploymentExists[deploymentId]) revert DeploymentNotFound(deploymentId);
         if (key == address(0)) revert InvalidAddress();
         if (block.timestamp >= deadline) revert SignatureExpired();
@@ -102,7 +155,7 @@ contract ClientConfigManager is Ownable, EIP712, Nonces, IClientConfigManager {
         bytes32 structHash = keccak256(
             abi.encode(SET_KEY_TYPEHASH, deploymentId, key, roles, expires, nonce, deadline)
         );
-        if (ECDSA.recover(_hashTypedDataV4(structHash), v, r, s) != signer) {
+        if (!SignatureChecker.isValidSignatureNow(signer, _hashTypedDataV4(structHash), signature)) {
             revert InvalidSignature();
         }
 

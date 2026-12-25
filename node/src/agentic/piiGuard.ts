@@ -4,7 +4,7 @@
  */
 
 const FORBIDDEN_KEY_RE =
-  /(^|_|-)(email|e-mail|ip|ipaddress|clientip|remoteaddr|userid|user_id|uid|cookie|cookies|phone|mobile|tel|ssn|password|passwd|pwd|secret|token|jwt|auth|csrf|card|cvv|cvc|iban|address|street|firstname|lastname|fullname|name|fingerprint|deviceid|device_id|sessionid|session_id)($|_|-)/i;
+  /(^|_|-)(email|e-mail|ip|ipaddress|clientip|remoteaddr|userid|user_id|uid|cookie|cookies|phone|mobile|tel|ssn|password|passwd|pwd|secret|token|jwt|auth|csrf|card|cvv|cvc|iban|address|street|firstname|lastname|fullname|name|fingerprint|deviceid|device_id|sessionid|session_id|dob|birthdate|birth_date|api_key|apikey|pubkey|lat|lng|latitude|longitude|zip|zipcode|postal|postalcode|privatekey|private_key|mnemonic|seedphrase)($|_|-)/i;
 
 function isForbiddenPiiKey(key: string): boolean {
   if (FORBIDDEN_KEY_RE.test(key)) return true;
@@ -25,8 +25,8 @@ const INTL_PHONE_RE = /(?<!\d)\+[1-9]\d{0,2}[\s.-]?\d{2,4}[\s.-]?\d{3,4}[\s.-]?\
 const PLAIN_US_PHONE_RE = /(?<![A-Za-z0-9])[2-9]\d{2}[2-9]\d{6}(?![A-Za-z0-9])/;
 const JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/;
 const SECRET_TOKEN_RE =
-  /\b(?:sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|privy_app_secret_[A-Za-z0-9]{16,}|v1-client:[0-9a-f]{24}:)/i;
-const QUERY_URL_RE = /https?:\/\/[^\s]+\?[^\s]+/i;
+  /\b(?:sk-[A-Za-z0-9_-]{20,}|sk_(?:live|test)_[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|ya29\.[0-9A-Za-z._-]+|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|privy_app_secret_[A-Za-z0-9]{16,}|ftdp_(?:agt|lh|ctx|sub)_[A-Za-z0-9_-]{12,}|ftdp_cap_v1\.[A-Za-z0-9_-]+|whsec_[A-Za-z0-9_-]{12,}|v1(?:-client)?:[0-9a-f]{24}:)|-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/i;
+const QUERY_URL_RE = /https?:\/\/[^\s?]+\?[^\s]+/i;
 const PLAIN_URL_RE = /https?:\/\/[^\s]+/i;
 const PII_QUERY_PARAM_RE = /[?&/](?:email|e-mail|token|password|passwd|ssn|secret|api_?key|authorization)=/i;
 const COOKIE_PAIR_RE = /\b(session_?id|auth_?token|connect\.sid|_ga|_fbp|csrf_?token)\s*=/i;
@@ -106,6 +106,33 @@ export type ZeroPiiValidationResult =
   | { ok: true; signal: ZeroPiiSignalInput }
   | { ok: false; code: "pii_forbidden" | "invalid_signal"; error: string; field?: string };
 
+function scanStringForPii(
+  val: string,
+  path: string,
+  opts?: { allowPlainUrls?: boolean }
+): { field: string; reason: string } | null {
+  const trimmed = val.trim();
+  if (/^(?:0x)?[0-9a-fA-F]{64}$/.test(trimmed)) return null;
+  if (/^node_[0-9a-fA-F]{12,48}$/.test(trimmed)) return null;
+  if (EMAIL_RE.test(val)) return { field: path, reason: "Raw email address detected" };
+  if (IPV4_RE.test(val) || IPV6_RE.test(val)) return { field: path, reason: "Raw IP address detected" };
+  if (QUERY_URL_RE.test(val)) return { field: path, reason: "Full URL with query string is forbidden" };
+  if (!opts?.allowPlainUrls && PLAIN_URL_RE.test(val)) {
+    return { field: path, reason: "Raw URL is forbidden in zero-PII payload" };
+  }
+  if (PII_QUERY_PARAM_RE.test(val)) return { field: path, reason: "Sensitive query/path parameter detected" };
+  if (JWT_RE.test(val)) return { field: path, reason: "Authentication JWT/token detected" };
+  if (SECRET_TOKEN_RE.test(val)) return { field: path, reason: "API secret/token/ciphertext prefix detected" };
+  if (COOKIE_PAIR_RE.test(val)) return { field: path, reason: "Tracking or auth cookie string detected" };
+  if (SSN_RE.test(val)) return { field: path, reason: "SSN-like identifier detected" };
+  if (hasIban(val)) return { field: path, reason: "IBAN bank account identifier detected" };
+  if (hasCardSequence(val)) return { field: path, reason: "Payment card digit sequence detected" };
+  if (PHONE_RE.test(val) || INTL_PHONE_RE.test(val) || PLAIN_US_PHONE_RE.test(val)) {
+    return { field: path, reason: "Phone number detected" };
+  }
+  return null;
+}
+
 export function scanForRawPii(
   val: unknown,
   path = "",
@@ -119,25 +146,18 @@ export function scanForRawPii(
   if (val === null || val === undefined) return null;
 
   if (typeof val === "string") {
-    // Valid 32-byte cryptographic hashes and anonymous B2B Light Node IDs are never raw PII/card numbers
-    const trimmed = val.trim();
-    if (/^(?:0x)?[0-9a-fA-F]{64}$/.test(trimmed)) return null;
-    if (/^node_[0-9a-fA-F]{12,48}$/.test(trimmed)) return null;
-    if (EMAIL_RE.test(val)) return { field: path, reason: "Raw email address detected" };
-    if (IPV4_RE.test(val) || IPV6_RE.test(val)) return { field: path, reason: "Raw IP address detected" };
-    if (QUERY_URL_RE.test(val)) return { field: path, reason: "Full URL with query string is forbidden" };
-    if (!opts?.allowPlainUrls && PLAIN_URL_RE.test(val)) {
-      return { field: path, reason: "Raw URL is forbidden in zero-PII payload" };
-    }
-    if (PII_QUERY_PARAM_RE.test(val)) return { field: path, reason: "Sensitive query/path parameter detected" };
-    if (JWT_RE.test(val)) return { field: path, reason: "Authentication JWT/token detected" };
-    if (SECRET_TOKEN_RE.test(val)) return { field: path, reason: "API secret/token/ciphertext prefix detected" };
-    if (COOKIE_PAIR_RE.test(val)) return { field: path, reason: "Tracking or auth cookie string detected" };
-    if (SSN_RE.test(val)) return { field: path, reason: "SSN-like identifier detected" };
-    if (hasIban(val)) return { field: path, reason: "IBAN bank account identifier detected" };
-    if (hasCardSequence(val)) return { field: path, reason: "Payment card digit sequence detected" };
-    if (PHONE_RE.test(val) || INTL_PHONE_RE.test(val) || PLAIN_US_PHONE_RE.test(val)) {
-      return { field: path, reason: "Phone number detected" };
+    const directHit = scanStringForPii(val, path, opts);
+    if (directHit) return directHit;
+    if (val.includes("%")) {
+      try {
+        const decoded = decodeURIComponent(val);
+        if (decoded !== val) {
+          const decodedHit = scanStringForPii(decoded, path, opts);
+          if (decodedHit) return decodedHit;
+        }
+      } catch {
+        // Malformed percent sequence — ignore decode failure
+      }
     }
     return null;
   }
@@ -155,6 +175,11 @@ export function scanForRawPii(
       const childPath = path ? `${path}.${k}` : k;
       if (!allowedKeys?.has(k) && isForbiddenPiiKey(k)) {
         return { field: childPath, reason: `Forbidden PII/identity field "${k}"` };
+      }
+      // Also scan object keys against value regexes (prevents {"alice@example.com": 1} bypass)
+      if (!allowedKeys?.has(k)) {
+        const keyValHit = scanStringForPii(k, childPath, opts);
+        if (keyValHit) return { field: childPath, reason: `Sensitive value in key name: ${keyValHit.reason}` };
       }
       const hit = scanForRawPii(v, childPath, depth + 1, allowedKeys, opts);
       if (hit) return hit;

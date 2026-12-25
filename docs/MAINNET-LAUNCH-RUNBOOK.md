@@ -30,31 +30,32 @@ DEFRADB_URL=http://127.0.0.1:9181 ./node/defradb/bootstrap-defradb.sh
 
 ---
 
-## 2. Activate GitHub Actions CI (Milestone 1)
+## 2. GitHub Actions CI (Milestone 1 — Active)
 
-`docs/ci.workflow.yml` runs Solidity (`solc-js` + Hardhat), 60-step EVM fuzz invariants, `@ftdp/sdk`, `@ftdp/node`, cross-stack E2E, ecosystem examples, live smoke test, Portal build, and Rust LensVM WASM compilation (`wasm32-unknown-unknown`).
+`.github/workflows/ci.yml` is already active and runs Solidity (`solc-js` + Hardhat), 60-step EVM fuzz invariants, `@ftdp/da-anchor`, `@ftdp/agent-sdk`, `@ftdp/sdk`, `@ftdp/node`, cross-stack E2E, ecosystem examples, live smoke test, Portal build, Solana unit tests, Docker smoke test, and Rust LensVM WASM compilation (`wasm32-unknown-unknown`).
 
-```bash
-gh auth refresh -s workflow
-git mv docs/ci.workflow.yml .github/workflows/ci.yml
-git commit -m "ci: activate GitHub Actions workflow"
-git push origin main
-```
+All GitHub Actions workflows pin third-party actions to immutable 40-char commit SHAs and enforce least-privilege `permissions: contents: read`.
 
 ---
 
 ## 3. Canonical Solana Devnet Deployment (Milestone 3)
 
-FTDP's canonical live deployment chain is **Solana** (`Devnet` → `Mainnet-Beta`), using FTDP's standalone Anchor MultiSplitter Data Union programs (`contracts-solana/`, strictly independent from Panorama):
+FTDP's canonical live deployment chain is **Solana** (`Devnet` → `Mainnet-Beta`), using FTDP's standalone Anchor MultiSplitter Data Union programs (`contracts-solana/`, strictly independent from Panorama). Both `.github/workflows/solana-devnet-deploy.yml` and `.github/workflows/solana-mainnet-deploy.yml` build with pinned Agave `v2.1.21` (SHA-256 verified) and `cargo build-sbf --tools-version v1.58 --arch v3`:
 
 ```bash
-# Admin-Controlled MultiSplitter Data Union (u128 fixed-point RPS)
+# Admin-Controlled MultiSplitter Data Union (u128 fixed-point RPS, sBPFv3)
 cd contracts-solana/admin-union
-anchor build && anchor keys sync && anchor deploy --provider.cluster devnet
+cargo build-sbf --tools-version v1.58 --arch v3 \
+  --manifest-path programs/multi-splitter-solana/Cargo.toml \
+  --sbf-out-dir target/deploy
+solana program write-buffer target/deploy/multi_splitter_solana.so --url devnet
 
-# Token-2022 Transfer-Hook SPL Data Union (u128 fixed-point RPS)
+# Token-2022 Transfer-Hook SPL Data Union (u128 fixed-point RPS, sBPFv3)
 cd ../spl-union
-anchor build && anchor keys sync && anchor deploy --provider.cluster devnet
+cargo build-sbf --tools-version v1.58 --arch v3 \
+  --manifest-path programs/multi-splitter-solana/Cargo.toml \
+  --sbf-out-dir target/deploy
+solana program write-buffer target/deploy/multi_splitter_solana.so --url devnet
 ```
 
 ### Optional EVM Reference Deployment (Gnosis Chiado / Ethereum Sepolia)
@@ -92,11 +93,12 @@ Hand off [`docs/SECURITY-AUDIT-BRIEF.md`](./SECURITY-AUDIT-BRIEF.md) covering:
 
 1. Complete external security audit sign-off using [`docs/SECURITY-AUDIT-BRIEF.md`](./SECURITY-AUDIT-BRIEF.md).
 2. Provision production **Squads v4 Multisig** on Solana `mainnet-beta` and fund the Mainnet deployer keypair (stored as GitHub Actions secret `SOLANA_MAINNET_KEYPAIR_JSON`).
-3. Run the automated GitHub Actions workflow **`.github/workflows/solana-mainnet-deploy.yml`** with:
+3. Run the automated GitHub Actions workflow **`.github/workflows/solana-mainnet-deploy.yml`** (protected by the `mainnet-operations` environment gate) with:
    - `confirm`: `DEPLOY-MAINNET-BETA`
    - `squads_multisig_authority`: `<FTDF Squads v4 Vault / Authority Pubkey>`
    - `program`: `both`
-   The workflow automatically runs `anchor build && anchor keys sync && anchor build && anchor deploy --provider.cluster mainnet` and transfers program upgrade authority to the Squads v4 Multisig via `solana program set-upgrade-authority`.
+   - `deploy_mode`: `write-buffer` (default, Squads v4 multisig safe)
+   The workflow verifies the pinned Agave `v2.1.21` installer SHA-256, checks `declare_id!` against the live Mainnet program IDs, builds with `cargo build-sbf --tools-version v1.58 --arch v3`, runs `solana program write-buffer`, and hands buffer authority to the Squads v4 Multisig via `solana program set-buffer-authority` (or uses `solana program set-upgrade-authority` when `deploy_mode` is `upgrade` or `fresh-deploy`).
 4. *(Optional EVM)* If deploying the optional EVM suite on Gnosis Chain or Ethereum, deploy behind a Gnosis Safe (`FTDF_MULTISIG_ADDRESS`):
    ```bash
    FTDF_MULTISIG_ADDRESS=0x... USDC_ADDRESS=0x... \

@@ -356,8 +356,11 @@ export function CleanRoomsPage({
       .then((res) => {
         if (!cancelled) setAuditEntries(Array.isArray(res.data) ? res.data : []);
       })
-      .catch(() => {
-        if (!cancelled) setAuditEntries([]);
+      .catch((err) => {
+        if (!cancelled) {
+          setAuditEntries([]);
+          notify?.(err instanceof Error ? err.message : "Could not load clean-room audit log", true);
+        }
       });
     return () => {
       cancelled = true;

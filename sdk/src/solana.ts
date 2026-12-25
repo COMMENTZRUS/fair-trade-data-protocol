@@ -523,6 +523,12 @@ export function buildAdminReleaseUnallocatedInstruction(params: {
   return { programId, keys, data: anchorInstructionDiscriminator("release_unallocated") };
 }
 
+/**
+ * Builds a `withdraw` instruction for `admin-union`.
+ * NOTE: `admin-union` payout vaults target classic SPL Token (`SPL_TOKEN_PROGRAM_ID` /
+ * `TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`) only; Token-2022 transfer-hook/fee
+ * extension mints are not supported as admin-union payout vaults.
+ */
 export function buildAdminWithdrawInstruction(params: {
   programId?: string;
   user: string;
@@ -1076,7 +1082,11 @@ export function decodeAccessGrantAccountData(rawData: Buffer | Uint8Array): Deco
   offset += 8;
   const paidUsdcBaseUnits = buf.readBigUInt64LE(offset);
   offset += 8;
-  const revoked = buf.readUInt8(offset) !== 0;
+  const revokedByte = buf.readUInt8(offset);
+  if (revokedByte !== 0 && revokedByte !== 1) {
+    throw new Error(`Invalid AccessGrant Borsh boolean for revoked: ${revokedByte}`);
+  }
+  const revoked = revokedByte === 1;
   offset += 1;
   const nonce = buf.readBigUInt64LE(offset);
   offset += 8;
@@ -1141,7 +1151,7 @@ export async function verifySolanaAccessGrantOnChain(params: {
   if (!account) {
     return { active: false, status: "not_found", pda };
   }
-  if (account.owner && account.owner !== programId) {
+  if (account.owner !== programId) {
     return { active: false, status: "invalid_account", pda };
   }
   const b64 = Array.isArray(account.data) ? account.data[0] : account.data;

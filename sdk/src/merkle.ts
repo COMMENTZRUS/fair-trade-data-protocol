@@ -40,6 +40,13 @@ export class ConsentMerkleTree {
     this.entries = entries
       .map((e) => ({ uidHash: e.uidHash.toLowerCase(), flags: e.flags }))
       .sort((a, b) => (a.uidHash < b.uidHash ? -1 : a.uidHash > b.uidHash ? 1 : 0));
+    const seenUidHashes = new Set<string>();
+    for (const entry of this.entries) {
+      if (seenUidHashes.has(entry.uidHash)) {
+        throw new Error(`Duplicate uidHash in ConsentMerkleTree: ${entry.uidHash}`);
+      }
+      seenUidHashes.add(entry.uidHash);
+    }
     this.leaves = this.entries.map((e) => computeConsentLeaf(e.uidHash, e.flags));
 
     if (this.leaves.length === 0) {

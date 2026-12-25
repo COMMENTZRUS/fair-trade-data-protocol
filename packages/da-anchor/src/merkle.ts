@@ -13,8 +13,52 @@ export function rfc6962LeafHash(payload: Buffer | Uint8Array | string): Buffer {
   return crypto.createHash("sha256").update(LEAF_DOMAIN_PREFIX).update(bytes).digest();
 }
 
+function canonicalJsonStringify(value: unknown, seen = new WeakSet<object>()): string | undefined {
+  if (value === null || typeof value === "boolean" || typeof value === "string") {
+    return JSON.stringify(value);
+  }
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? JSON.stringify(value) : "null";
+  }
+  if (typeof value === "bigint") {
+    throw new TypeError("Do not know how to serialize a BigInt");
+  }
+  if (typeof value !== "object") {
+    return undefined;
+  }
+  const obj = value as Record<string, unknown>;
+  if (typeof obj.toJSON === "function") {
+    return canonicalJsonStringify((obj.toJSON as () => unknown)(), seen);
+  }
+  if (seen.has(obj)) {
+    throw new TypeError("Converting circular structure to JSON");
+  }
+  seen.add(obj);
+  try {
+    if (Array.isArray(obj)) {
+      const items = obj.map((item) => canonicalJsonStringify(item, seen) ?? "null");
+      return `[${items.join(",")}]`;
+    }
+    const keys = Object.keys(obj).sort();
+    const pairs: string[] = [];
+    for (const key of keys) {
+      const serialized = canonicalJsonStringify(obj[key], seen);
+      if (serialized !== undefined) {
+        pairs.push(`${JSON.stringify(key)}:${serialized}`);
+      }
+    }
+    return `{${pairs.join(",")}}`;
+  } finally {
+    seen.delete(obj);
+  }
+}
+
 export function rfc6962LeafHashJson(value: unknown): Buffer {
-  return rfc6962LeafHash(JSON.stringify(value));
+  const canonical = canonicalJsonStringify(value);
+  if (canonical === undefined) {
+    throw new TypeError("Cannot compute RFC-6962 leaf hash for non-JSON value");
+  }
+  return rfc6962LeafHash(canonical);
 }
 
 /**

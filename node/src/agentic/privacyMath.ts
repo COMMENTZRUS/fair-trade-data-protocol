@@ -15,7 +15,6 @@ export const CANONICAL_TOPIC_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 export interface DeterministicByteStream {
   nextBytes(count: number): Uint8Array;
   nextUInt32(): number;
-  nextUniform01(): number;
   nextBit(): 0 | 1;
 }
 
@@ -65,16 +64,6 @@ export function createDeterministicByteStream(
     return (((b[0] << 24) >>> 0) + (b[1] << 16) + (b[2] << 8) + b[3]) >>> 0;
   }
 
-  function nextUniform01(): number {
-    // 53-bit uniform float in [0, 1)
-    const b = nextBytes(7);
-    const hi = ((b[0] & 0x1f) * 0x100000000) + (b[1] * 0x1000000) + (b[2] * 0x10000) + (b[3] * 0x100) + b[4];
-    const lo = (b[5] << 8) | b[6];
-    const combined = hi * 0x10000 + lo;
-    // Use top 53 bits out of 53-bit range (5+8+8+8+8+16 = 53)
-    return combined / 9007199254740992; // 2^53
-  }
-
   function nextBit(): 0 | 1 {
     if (bitsRemaining === 0) {
       bitBuffer = nextBytes(1)[0];
@@ -86,7 +75,7 @@ export function createDeterministicByteStream(
     return bit;
   }
 
-  return { nextBytes, nextUInt32, nextUniform01, nextBit };
+  return { nextBytes, nextUInt32, nextBit };
 }
 
 function createCryptoRandomStream(): DeterministicByteStream {
@@ -97,12 +86,6 @@ function createCryptoRandomStream(): DeterministicByteStream {
     return crypto.randomBytes(count);
   };
   const nextUInt32 = (): number => crypto.randomBytes(4).readUInt32BE(0);
-  const nextUniform01 = (): number => {
-    const b = crypto.randomBytes(7);
-    const hi = ((b[0] & 0x1f) * 0x100000000) + (b[1] * 0x1000000) + (b[2] * 0x10000) + (b[3] * 0x100) + b[4];
-    const lo = (b[5] << 8) | b[6];
-    return (hi * 0x10000 + lo) / 9007199254740992;
-  };
   const nextBit = (): 0 | 1 => {
     if (bitsRemaining === 0) {
       bitBuffer = crypto.randomBytes(1)[0];
@@ -113,7 +96,7 @@ function createCryptoRandomStream(): DeterministicByteStream {
     bitsRemaining -= 1;
     return bit;
   };
-  return { nextBytes, nextUInt32, nextUniform01, nextBit };
+  return { nextBytes, nextUInt32, nextBit };
 }
 
 function bitLength(n: bigint): number {
@@ -226,10 +209,16 @@ export function sampleDiscreteGaussian(
   sigmaSquared: number,
   stream?: DeterministicByteStream
 ): number {
+  if (!Number.isFinite(sigmaSquared) || sigmaSquared < 0) {
+    throw new Error(`Invalid Discrete Gaussian variance sigmaSquared=${sigmaSquared}`);
+  }
+  if (sigmaSquared > 1e12) {
+    throw new Error(
+      `Discrete Gaussian variance sigmaSquared=${sigmaSquared} exceeds safe sampling bound (1e12); refusing to under-noise`
+    );
+  }
   const rng = stream ?? createCryptoRandomStream();
-  const clamped = Number.isFinite(sigmaSquared)
-    ? Math.min(1e12, Math.max(0.01, sigmaSquared))
-    : 1.0;
+  const clamped = Math.max(0.01, sigmaSquared);
 
   const t = Math.max(1, Math.floor(Math.sqrt(clamped)));
   const tBig = BigInt(t);
@@ -340,13 +329,37 @@ export function computeKeySetJaccard(a: Set<string>, b: Set<string>): number {
  * k >= 10 suppression, deterministic Discrete Gaussian zCDP noise) is active.
  * Auto-enabled in production / Railway deployments or when FTDP_ANTI_RECONSTRUCTION_MODE=strict.
  */
+let warnedProdAntiReconstructionOverride = false;
+
 export function isAntiReconstructionStrict(override?: boolean): boolean {
-  if (typeof override === "boolean") return override;
+  const isProd =
+    process.env.NODE_ENV === "production" ||
+    Boolean(process.env.RAILWAY_ENVIRONMENT);
+  if (typeof override === "boolean") {
+    if (isProd && override === false) {
+      if (!warnedProdAntiReconstructionOverride) {
+        warnedProdAntiReconstructionOverride = true;
+        console.warn(
+          "[FTDP Privacy] Refusing to disable antiReconstructionStrict in production/Railway environment."
+        );
+      }
+      return true;
+    }
+    return override;
+  }
   const mode = (process.env.FTDP_ANTI_RECONSTRUCTION_MODE || "").trim().toLowerCase();
   if (mode === "strict") return true;
-  if (mode === "standard" || mode === "off" || mode === "dev") return false;
-  return (
-    process.env.NODE_ENV === "production" ||
-    Boolean(process.env.RAILWAY_ENVIRONMENT)
-  );
+  if (mode === "standard" || mode === "off" || mode === "dev") {
+    if (isProd) {
+      if (!warnedProdAntiReconstructionOverride) {
+        warnedProdAntiReconstructionOverride = true;
+        console.warn(
+          `[FTDP Privacy] Ignoring FTDP_ANTI_RECONSTRUCTION_MODE=${mode} in production/Railway; keeping strict mode enabled.`
+        );
+      }
+      return true;
+    }
+    return false;
+  }
+  return isProd;
 }

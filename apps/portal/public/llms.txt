@@ -9,6 +9,10 @@
 - OpenAPI 3.1 Spec: https://ftdp-node-production.up.railway.app/openapi.json
 - Hosted Remote MCP Server (Streamable HTTP JSON-RPC 2.0): https://ftdp-node-production.up.railway.app/mcp
 
+## Authentication (Scoped Agent Keys)
+- Key prefix: ftdp_agt_... (SHA-256 hashed at rest; pass via `Authorization: Bearer ftdp_agt_...` or `x-ftdp-agent-key`)
+- Scopes: `read:catalog`, `query:union`, `write:pricing`, `write:signals`, `manage:union`
+
 ## HTTP 402 (x402) Pay-Per-Query Data Unions (Solana USDC)
 - Catalog: GET https://ftdp-node-production.up.railway.app/v1/x402/unions
 - Panorama-compatible Alias: GET https://ftdp-node-production.up.railway.app/v1/x402/data-unions
@@ -16,6 +20,12 @@
 - Unpaid requests return HTTP 402 Payment Required with base64 JSON in `X-Payment-Requirements`, 15-minute expiry, atomic single-use nonce, and `ftdp:x402:<nonce>` memo.
 - Network: solana:mainnet-beta | Asset: USDC (EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v)
 - Revenue Split: 96.5% participating websites / 3.5% Fair Trade Data Foundation
+
+## Active Data Unions
+- ftdp-panorama-behavioral-ad-union (behavioral-ads): $0.25 USDC/query | 96.5% publishers / 3.5% protocol | zero PII (piiFields: 0) | GET https://ftdp-node-production.up.railway.app/v1/x402/unions/ftdp-panorama-behavioral-ad-union/query
+- du_ai_training_verified (ai-training-rag): $0.5 USDC/query | 96.5% publishers / 3.5% protocol | zero PII (piiFields: 0) | GET https://ftdp-node-production.up.railway.app/v1/x402/unions/du_ai_training_verified/query
+- du_topnews_crypto_pulse (crypto-news): $0.15 USDC/query | 96.5% publishers / 3.5% protocol | zero PII (piiFields: 0) | GET https://ftdp-node-production.up.railway.app/v1/x402/unions/du_topnews_crypto_pulse/query
+- du_ugc_creator_trends (ugc-creator): $0.2 USDC/query | 96.5% publishers / 3.5% protocol | zero PII (piiFields: 0) | GET https://ftdp-node-production.up.railway.app/v1/x402/unions/du_ugc_creator_trends/query
 
 ## Hosted MCP Tools (Scoped `ftdp_agt_...` Keys)
 - ftdp_whoami
@@ -30,6 +40,7 @@
 - ftdp_verify_compliance_epoch
 - ftdp_get_union_sample
 - ftdp_verify_model_lineage
+- ftdp_verify_capability
 
 ## Zero-PII Signal Bridge (1-Snippet Panorama Integration)
 - POST https://ftdp-node-production.up.railway.app/v1/unions/:id/signals
@@ -52,7 +63,12 @@
   - GET https://ftdp-node-production.up.railway.app/v1/consent/revocations
 - Optional Client-Wrapped Zero-Knowledge PII Vault: Pass `x-ftdp-user-vault-key` (single token, 32+ chars, 256-bit recommended) on POST /v1/records for `v1-client:` AES-256-GCM encryption the node operator cannot decrypt.
 - Living History App Browser Extension (v3.7.0): POST https://ftdp-node-production.up.railway.app/v1/passport/batch-signals (zero-PII edge rollups, portable BYOC AI Memory Vaults & OpenRouter OAuth)
-- Steward Agents, Ceilings, Ledger (operator auth required) & Kill Switch: /v1/agents/stewards/:unionId, /v1/agents/ceilings, /v1/agents/ledger, /v1/agents/kill-switch
+- Steward Agents, Ceilings, Live Ledger (operator auth required) & Emergency Kill Switch:
+  - GET/PUT https://ftdp-node-production.up.railway.app/v1/agents/stewards/:unionId
+  - POST https://ftdp-node-production.up.railway.app/v1/agents/stewards/:unionId/run
+  - GET/PUT https://ftdp-node-production.up.railway.app/v1/agents/ceilings
+  - GET https://ftdp-node-production.up.railway.app/v1/agents/ledger
+  - POST https://ftdp-node-production.up.railway.app/v1/agents/kill-switch
 
 ## Private Data Unions (Permissioned / Invite-Only)
 - Create / List / Delete: POST/GET https://ftdp-node-production.up.railway.app/v1/private-unions | DELETE https://ftdp-node-production.up.railway.app/v1/private-unions/:id
@@ -64,7 +80,11 @@
 - Public Blueprints: GET https://ftdp-node-production.up.railway.app/v1/clean-rooms/templates
 - Live Synthetic Simulator: POST https://ftdp-node-production.up.railway.app/v1/clean-rooms/simulate
 - Create / List / Delete Rooms: POST/GET https://ftdp-node-production.up.railway.app/v1/clean-rooms | DELETE https://ftdp-node-production.up.railway.app/v1/clean-rooms/:id
-- Jobs & Audit Log: POST https://ftdp-node-production.up.railway.app/v1/clean-rooms/:id/jobs | GET https://ftdp-node-production.up.railway.app/v1/clean-rooms/:id/audit
+- Pause / Resume: POST https://ftdp-node-production.up.railway.app/v1/clean-rooms/:id/status
+- Invite / Join / Remove Partner: POST https://ftdp-node-production.up.railway.app/v1/clean-rooms/:id/invites -> POST https://ftdp-node-production.up.railway.app/v1/clean-rooms/:id/join | DELETE https://ftdp-node-production.up.railway.app/v1/clean-rooms/:id/participants/:participantId
+- Attach / Delete Client-Hashed Dataset: POST https://ftdp-node-production.up.railway.app/v1/clean-rooms/:id/datasets | DELETE https://ftdp-node-production.up.railway.app/v1/clean-rooms/:id/datasets/:datasetId (SHA-256 hashed identifiers only; raw PII rejected)
+- Execute Approved Compute Job: POST https://ftdp-node-production.up.railway.app/v1/clean-rooms/:id/jobs (zero raw rows exported; enforces k-anonymity & ε-DP budget)
+- Audit Log: GET https://ftdp-node-production.up.railway.app/v1/clean-rooms/:id/audit
 
 ## Compliance Proof-as-a-Service & Auto-Compliant Smart Contact Lists (GDPR, CCPA & EU AI Act)
 - Browser Snippet (v1.5.0): Declarative `<form data-ftdp-compliance-list="..." data-ftdp-purposes="...">` + `[data-ftdp-consent-checkbox]`, `FTDP.recordOptIn()`, and zero-email local-hash `FTDP.recordRevocation()`

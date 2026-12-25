@@ -11,8 +11,26 @@
  *   4. `buildContextMcpConfig` produces ready-to-paste MCP config JSON for Claude / Cursor / agents.
  */
 
+import { scrubPiiPreservePunctuation } from "./firewall.js";
+
 export const VAULT_BUNDLE_FORMAT = "ftdp-memory-vault.v1";
-const PBKDF2_ITERATIONS = 210_000;
+export const MIN_PBKDF2_ITERATIONS = 210_000;
+export const MAX_PBKDF2_ITERATIONS = 2_000_000;
+export const DEFAULT_PBKDF2_ITERATIONS = 600_000;
+
+function buildVaultAadBytes(meta) {
+  return new TextEncoder().encode(
+    JSON.stringify({
+      format: meta.format,
+      kdf: meta.kdf,
+      iterations: meta.iterations,
+      cipher: meta.cipher,
+      saltB64: meta.saltB64,
+      sessionCount: meta.sessionCount,
+      exportedAt: meta.exportedAt,
+    })
+  );
+}
 
 function bytesToBase64(bytes) {
   let bin = "";
@@ -118,12 +136,15 @@ export function buildPortableContextSummary(localSessions, opts = {}) {
   if (scope === "topic_summaries" && sessions.length > 0) {
     mdLines.push("- **Recent Scrubbed Summaries (zero URLs):**");
     for (const s of sessions.slice(0, 15)) {
-      mdLines.push(`  - ${String(s.title || "Research session")} (${(s.topics || []).join(", ")})`);
+      const safeTitle = scrubPiiPreservePunctuation(String(s.title || "Research session"), 120, "[redacted]");
+      mdLines.push(`  - ${safeTitle} (${(s.topics || []).join(", ")})`);
     }
   } else if (scope === "full_clean_sessions" && sessions.length > 0) {
     mdLines.push("- **Recent Clean Sessions:**");
     for (const s of sessions.slice(0, 15)) {
-      mdLines.push(`  - ${String(s.title || "Session")}: ${String(s.summary || "")}`);
+      const safeTitle = scrubPiiPreservePunctuation(String(s.title || "Session"), 120, "[redacted]");
+      const safeSummary = scrubPiiPreservePunctuation(String(s.summary || ""), 220, "[redacted]");
+      mdLines.push(`  - ${safeTitle}: ${safeSummary}`);
     }
   }
 
@@ -168,7 +189,11 @@ export function buildLocalTraitCandidate(localSessions, { topic, regionCohort } 
   };
 }
 
-async function deriveAesKeyFromPassphrase(passphrase, saltBytes) {
+async function deriveAesKeyFromPassphrase(passphrase, saltBytes, iterations = DEFAULT_PBKDF2_ITERATIONS) {
+  const iter = Number(iterations);
+  if (!Number.isInteger(iter) || iter < MIN_PBKDF2_ITERATIONS || iter > MAX_PBKDF2_ITERATIONS) {
+    throw new Error(`Invalid PBKDF2 iteration count (must be integer between ${MIN_PBKDF2_ITERATIONS} and ${MAX_PBKDF2_ITERATIONS})`);
+  }
   const enc = new TextEncoder();
   const baseKey = await globalThis.crypto.subtle.importKey(
     "raw",
@@ -181,7 +206,7 @@ async function deriveAesKeyFromPassphrase(passphrase, saltBytes) {
     {
       name: "PBKDF2",
       salt: saltBytes,
-      iterations: PBKDF2_ITERATIONS,
+      iterations: iter,
       hash: "SHA-256",
     },
     baseKey,
@@ -193,35 +218,43 @@ async function deriveAesKeyFromPassphrase(passphrase, saltBytes) {
 
 /**
  * Encrypts local Living History sessions into a portable `.ftdp-vault.json` envelope
- * using PBKDF2-SHA256 + AES-256-GCM directly in the browser.
+ * using PBKDF2-SHA256 (600,000 iterations) + AES-256-GCM with metadata AAD directly in the browser.
  */
 export async function encryptPortableVaultBundle(localSessions, passphrase) {
   const pw = String(passphrase || "");
   if (pw.length < 8) {
     throw new Error("Passphrase must be at least 8 characters");
   }
+  const safeSessions = Array.isArray(localSessions) ? localSessions : [];
+  const exportedAt = Math.floor(Date.now() / 1000);
   const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
   const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
-  const key = await deriveAesKeyFromPassphrase(pw, salt);
-  const plaintext = new TextEncoder().encode(
-    JSON.stringify({
-      sessions: Array.isArray(localSessions) ? localSessions : [],
-      exportedAt: Math.floor(Date.now() / 1000),
-    })
-  );
-  const ciphertext = new Uint8Array(
-    await globalThis.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plaintext)
-  );
-  return {
+  const saltB64 = bytesToBase64(salt);
+  const iterations = DEFAULT_PBKDF2_ITERATIONS;
+  const meta = {
     format: VAULT_BUNDLE_FORMAT,
     kdf: "PBKDF2-SHA256",
-    iterations: PBKDF2_ITERATIONS,
+    iterations,
     cipher: "AES-256-GCM",
-    saltB64: bytesToBase64(salt),
+    saltB64,
+    sessionCount: safeSessions.length,
+    exportedAt,
+  };
+  const key = await deriveAesKeyFromPassphrase(pw, salt, iterations);
+  const plaintext = new TextEncoder().encode(
+    JSON.stringify({
+      sessions: safeSessions,
+      exportedAt,
+    })
+  );
+  const additionalData = buildVaultAadBytes(meta);
+  const ciphertext = new Uint8Array(
+    await globalThis.crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData }, key, plaintext)
+  );
+  return {
+    ...meta,
     ivB64: bytesToBase64(iv),
     ciphertextB64: bytesToBase64(ciphertext),
-    sessionCount: Array.isArray(localSessions) ? localSessions.length : 0,
-    exportedAt: Math.floor(Date.now() / 1000),
   };
 }
 
@@ -232,15 +265,40 @@ export async function decryptPortableVaultBundle(bundleObj, passphrase) {
   if (!bundleObj || bundleObj.format !== VAULT_BUNDLE_FORMAT) {
     throw new Error("Unrecognized vault file format (expected ftdp-memory-vault.v1)");
   }
+  if (bundleObj.kdf !== "PBKDF2-SHA256" || bundleObj.cipher !== "AES-256-GCM") {
+    throw new Error("Unsupported vault KDF or cipher");
+  }
+  const iterations = Number(bundleObj.iterations);
+  if (!Number.isInteger(iterations) || iterations < MIN_PBKDF2_ITERATIONS || iterations > MAX_PBKDF2_ITERATIONS) {
+    throw new Error(
+      `Invalid vault PBKDF2 iteration count (expected integer between ${MIN_PBKDF2_ITERATIONS} and ${MAX_PBKDF2_ITERATIONS})`
+    );
+  }
   const pw = String(passphrase || "");
   if (pw.length < 8) {
     throw new Error("Passphrase must be at least 8 characters");
   }
   const salt = base64ToBytes(bundleObj.saltB64);
   const iv = base64ToBytes(bundleObj.ivB64);
+  if (salt.length !== 16 || iv.length !== 12) {
+    throw new Error("Invalid vault salt or IV length");
+  }
   const ciphertext = base64ToBytes(bundleObj.ciphertextB64);
-  const key = await deriveAesKeyFromPassphrase(pw, salt);
-  const plainBuf = await globalThis.crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
+  const key = await deriveAesKeyFromPassphrase(pw, salt, iterations);
+  const additionalData = buildVaultAadBytes({
+    format: bundleObj.format,
+    kdf: bundleObj.kdf,
+    iterations,
+    cipher: bundleObj.cipher,
+    saltB64: bundleObj.saltB64,
+    sessionCount: bundleObj.sessionCount,
+    exportedAt: bundleObj.exportedAt,
+  });
+  const plainBuf = await globalThis.crypto.subtle.decrypt(
+    { name: "AES-GCM", iv, additionalData },
+    key,
+    ciphertext
+  );
   const parsed = JSON.parse(new TextDecoder().decode(plainBuf));
   if (!Array.isArray(parsed?.sessions)) {
     throw new Error("Decrypted vault bundle is missing sessions array");

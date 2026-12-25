@@ -298,16 +298,37 @@ function parseIntervalEnv(name: string, defaultMs: number, minMs = 5_000): numbe
 
 const WEAK_PLACEHOLDER_RE = /(?:^change-me|change-me|dev-keyring|replica-.*change-me)/i;
 function assertProductionSecretSafety() {
-  const isProd = process.env.NODE_ENV === "production";
+  const isProd = process.env.NODE_ENV === "production" || Boolean(process.env.RAILWAY_ENVIRONMENT);
   if (!isProd) return;
-  const strict = process.env.FTDP_STRICT_PROD_SECRETS === "true";
+  const requiredMinLen: Record<string, number> = {
+    FTDP_JWT_SECRET: 32,
+    FTDP_PII_MASTER_KEY: 32,
+    FTDP_API_KEY: 16,
+  };
   for (const key of ["FTDP_JWT_SECRET", "FTDP_PII_MASTER_KEY", "FTDP_API_KEY"] as const) {
     const val = (process.env[key] || "").trim();
-    if (strict && key !== "FTDP_API_KEY" && !val) {
-      throw new Error(`${key} must be set when FTDP_STRICT_PROD_SECRETS=true`);
+    if (!val) {
+      throw new Error(`${key} must be set in production (NODE_ENV=production or RAILWAY_ENVIRONMENT set)`);
     }
-    if (val && (WEAK_PLACEHOLDER_RE.test(val) || (key !== "FTDP_API_KEY" && val.length < 16))) {
-      throw new Error(`${key} is set to a weak or placeholder value in NODE_ENV=production`);
+    if (WEAK_PLACEHOLDER_RE.test(val) || val.length < requiredMinLen[key]) {
+      throw new Error(`${key} is set to a weak, placeholder, or too-short value in production (min ${requiredMinLen[key]} chars)`);
+    }
+  }
+  const strict = process.env.FTDP_STRICT_PROD_SECRETS === "true";
+  for (const key of ["FTDP_RECEIPT_SIGNING_SECRET", "FTDP_CAPABILITY_SIGNING_SEED"] as const) {
+    const val = (process.env[key] || "").trim();
+    if (!val) {
+      if (strict) {
+        throw new Error(`${key} must be set when FTDP_STRICT_PROD_SECRETS=true`);
+      }
+      console.warn(
+        JSON.stringify({
+          level: "warn",
+          msg: `${key} is unset in production; deriving isolated key via HKDF from FTDP_JWT_SECRET (set explicitly for independent key rotation).`,
+        })
+      );
+    } else if (WEAK_PLACEHOLDER_RE.test(val) || val.length < 32) {
+      throw new Error(`${key} is set to a weak, placeholder, or too-short value in production (min 32 chars)`);
     }
   }
 }
@@ -432,11 +453,12 @@ const forceRevokeWorker =
     ? new SolanaForceRevokeWorker(store, revokeInboxAddress)
     : null;
 
+const isProdRuntime = process.env.NODE_ENV === "production" || Boolean(process.env.RAILWAY_ENVIRONMENT);
 const { server } = createFtdpServer({
   store,
   apiKey: process.env.FTDP_API_KEY || undefined,
   jwtSecret: process.env.FTDP_JWT_SECRET || undefined,
-  corsOrigin: process.env.FTDP_CORS_ORIGIN || "*",
+  corsOrigin: process.env.FTDP_CORS_ORIGIN || (isProdRuntime ? "https://fairtradedata.org" : "*"),
   rpcUrl: process.env.FTDP_RPC_URL || undefined,
   accessPermissionsAddress: process.env.FTDP_ACCESS_PERMISSIONS_ADDRESS || undefined,
   defraClient,

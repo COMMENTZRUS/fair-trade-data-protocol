@@ -50,6 +50,8 @@ export interface X402ChallengeRecord {
   expiresAtMs: number;
   createdAtMs: number;
   buyerActorId?: string;
+  resourceKind?: "x402_query" | "subscription_pass" | "compute_algorithm" | "bounty";
+  resourceId?: string;
   consumedAtMs?: number;
   txSignature?: string;
 }
@@ -70,6 +72,7 @@ export interface UnionCatalogProfile {
     totalUsdc: number;
     publisherShareUsdc: number;
     protocolFeeUsdc: number;
+    algorithmAuthorShareUsdc?: number;
     signalCount: number;
     lastSignalAt: number;
   };
@@ -344,6 +347,7 @@ export interface DailyEpochSnapshotRecord {
   solanaExplorerUrl?: string | null;
   arweaveTxId?: string | null;
   arweaveUrl?: string | null;
+  anchorStatus?: "anchored" | "failed" | "unconfigured";
   unions: DailyEpochUnionSnapshot[];
 }
 
@@ -379,7 +383,9 @@ export interface AgenticState {
   lightNodeNetwork?: LightNodeNetworkState;
   zkReceipts?: Record<string, StoredRisc0Receipt>;
   solanaEpochAnchor?: import("./solanaAnchor").SolanaEpochAnchorRecord;
+  solanaAnchorBudget?: { dayKey: string; count: number; lastBroadcastMs: number };
   forcedRevocations?: import("./forceRevoke").StoredForceRevocation[];
+  forceRevokeInboxCursor?: { inboxAddress: string; lastProcessedSignature: string; lastScannedAt: number };
   /** ownerKey => AES-256-GCM encrypted Living History session envelopes */
   livingHistorySessions?: Record<string, StoredLivingHistorySessionEnvelope[]>;
   /** keyHash => owner-scoped revocable extension sync keys */
@@ -391,6 +397,16 @@ export interface AgenticState {
   lastAppliedSolanaShares?: Record<string, Record<string, string>>;
   /** Unbilled private_union_query receipts kept separate from paid x402 receipts */
   privateUnionReceipts?: Record<string, FtdpConsentReceipt>;
+  /** Frozen hourly Private Data Union epoch snapshots (prevents DP noise cancellation) */
+  privateUnionEpochSnapshots?: Record<
+    string,
+    { key: string; unionId: string; epochId: number; createdAt: number; payload: Record<string, unknown> }
+  >;
+  /** Per-(unionId, epochId) cumulative zCDP budget tracker across distinct ?topic= filters */
+  unionEpochTopicBudgets?: Record<
+    string,
+    { unionId: string; epochId: number; topics: string[]; rhoSpent: number; maxRho: number }
+  >;
   /** Permissioned / invite-only Private Data Unions */
   privateUnions?: Record<string, import("./enterpriseRooms").PrivateDataUnionRecord>;
   /** Enterprise Data Clean Rooms (multi-party PSI + k-anonymity + DP compute) */
@@ -458,7 +474,7 @@ export const HIDDEN_INTERNAL_UNION_IDS = new Set<string>([
 export function resolveCanonicalUnionId(rawId: string): string {
   const trimmed = String(rawId || "").trim();
   if (!trimmed) return trimmed;
-  return LEGACY_UNION_ALIASES[trimmed] || trimmed;
+  return Object.hasOwn(LEGACY_UNION_ALIASES, trimmed) ? LEGACY_UNION_ALIASES[trimmed] : trimmed;
 }
 
 const DEFAULT_UNION_PROFILES: UnionCatalogProfile[] = [
@@ -739,7 +755,7 @@ export function ensureAgenticState(store: FtdpStore): AgenticState {
   }
 
   for (const union of Object.values(store.state.unions)) {
-    if (LEGACY_UNION_ALIASES[union.id]) continue;
+    if (Object.hasOwn(LEGACY_UNION_ALIASES, union.id)) continue;
     if (HIDDEN_INTERNAL_UNION_IDS.has(union.id) && process.env.FTDP_ENABLE_SPL_HOOK_UNION !== "true") continue;
     if (!ag.unionCatalog[union.id]) {
       ag.unionCatalog[union.id] = {
@@ -838,7 +854,7 @@ export function issueScopedAgentKey(
     dailySpendCeilingUsdc:
       typeof spendRaw === "number" && Number.isFinite(spendRaw) && spendRaw > 0
         ? Math.min(MAX_DAILY_SPEND_CEILING_USDC, spendRaw)
-        : 25,
+        : 50,
     dailyQueryCeiling:
       typeof queryRaw === "number" && Number.isFinite(queryRaw) && queryRaw > 0
         ? Math.min(MAX_DAILY_QUERY_CEILING, Math.floor(queryRaw))
@@ -907,7 +923,7 @@ export function checkAndConsumeTenantCeiling(
   if (!ag.tenantCeilings[tid]) {
     ag.tenantCeilings[tid] = {
       tenantId: tid,
-      dailySpendCeilingUsdc: params.fallbackSpendCeiling ?? 25,
+      dailySpendCeilingUsdc: params.fallbackSpendCeiling ?? 50,
       dailyQueryCeiling: params.fallbackQueryCeiling ?? 5000,
       dailyUsage: {},
       updatedAt: params.nowSec,

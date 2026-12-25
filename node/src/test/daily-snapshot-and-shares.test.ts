@@ -293,15 +293,25 @@ test("1,000-website scale: chunked Solana modify_shares txs fit <1232B MTU & del
   assert.equal(dryRun.status, "planned");
   assert.equal(dryRun.chunkCount, 2);
 
-  // Mock live broadcast with matching SplitterInfo.owner pubkey at bytes [8..40]
+  // Mock live broadcast with matching owner, SplitterInfo discriminator, and confirmed getSignatureStatuses
   const ownerPubBytes = Buffer.from(ownerKp.secretHex, "hex").subarray(32, 64);
-  const mockAccountData = Buffer.concat([Buffer.alloc(8, 7), ownerPubBytes, Buffer.alloc(32, 0)]);
+  const splitterDisc = crypto.createHash("sha256").update("account:SplitterInfo", "utf8").digest().subarray(0, 8);
+  const mockAccountData = Buffer.concat([splitterDisc, ownerPubBytes, Buffer.alloc(32, 0)]);
   let sendCount = 0;
   const mockFetch = (async (_url: string, init?: RequestInit) => {
     const req = JSON.parse(String(init?.body || "{}"));
     if (req.method === "getAccountInfo") {
       return new Response(
-        JSON.stringify({ jsonrpc: "2.0", id: 1, result: { value: { data: [mockAccountData.toString("base64"), "base64"] } } }),
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: {
+            value: {
+              owner: union.solana!.programId,
+              data: [mockAccountData.toString("base64"), "base64"],
+            },
+          },
+        }),
         { status: 200 }
       );
     }
@@ -315,6 +325,17 @@ test("1,000-website scale: chunked Solana modify_shares txs fit <1232B MTU & del
       sendCount += 1;
       const fakeSig = base58Encode(Buffer.alloc(64, sendCount));
       return new Response(JSON.stringify({ jsonrpc: "2.0", id: 2, result: fakeSig }), { status: 200 });
+    }
+    if (req.method === "getSignatureStatuses") {
+      const sigs = (req.params?.[0] || []) as string[];
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          result: { value: sigs.map(() => ({ confirmationStatus: "confirmed", err: null })) },
+        }),
+        { status: 200 }
+      );
     }
     return new Response("{}", { status: 400 });
   }) as typeof fetch;

@@ -12,10 +12,11 @@ fs.mkdirSync(outDir, { recursive: true });
 const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Compliance Proof Browser Snippet v1.5.0 (MIT) */
 (function (global) {
   var SNIPPET_VERSION = "1.5.0";
-  var BLOCKED_FIELD_RE = /pass(word|wd)?|pwd|secret|token|csrf|cvv|cvc|ccnum|card|cc[-_]|pan|exp(ir)?|pin|otp|2fa|mfa|session|api.?key|auth|bearer|user.?id|iban|routing|ssn|social.?sec/i;
+  var BLOCKED_FIELD_RE = /pass(word|wd)?|pwd|secret|token|csrf|cvv|cvc|ccnum|card|cc[-_]|pan|exp(ir)?|pin|otp|2fa|mfa|session|api.?key|auth|bearer|user.?id|iban|routing|ssn|social.?sec|private.?key|mnemonic|seed.?phrase|recovery|bank.?account/i;
   var BLOCKED_AUTOCOMPLETE_RE = /^(?:cc-|current-password|new-password|one-time-code|username)/i;
   var PII_FIELD_RE = /email|e-mail|phone|mobile|tel|first.?name|last.?name|full.?name|^name$|address|street|city|zip|postal|dob|birth/i;
-  var BLOCKED_COOKIE_RE = /sess|token|jwt|auth|csrf|xsrf|sid|passwd|pass|pwd|secret|key|oauth|login|sso|privy|email|phone|ssn|card|cvv|stripe|paypal|checkout|cart|user.?id|account|uid/i;
+  var BLOCKED_COOKIE_RE = /sess|token|jwt|auth|csrf|xsrf|sid|passwd|pass|pwd|secret|key|oauth|login|sso|privy|email|phone|ssn|card|cvv|stripe|paypal|checkout|cart|user.?id|account|uid|access|refresh|remember|admin|role|wallet/i;
+  var API_KEY_VALUE_RE = /\\b(?:sk-proj-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|xoxb-[0-9A-Za-z-]{16,})/g;
   var JWT_VALUE_RE = /\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}(?:\\.[A-Za-z0-9_-]{8,})?/g;
   var IPV4_VALUE_RE = /\\b(?:(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)\\b/g;
   var IPV6_VALUE_RE = /\\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\\b/g;
@@ -27,6 +28,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
   var CARD_VALUE_RE = /(?:\\d[ -]*?){13,19}/g;
   var SSN_VALUE_RE = /\\b\\d{3}[-\\s]?\\d{2}[-\\s]?\\d{4}\\b/g;
   var PHONE_VALUE_RE = /(?:\\+?\\d{1,3}[\\s.-]?)?(?:\\(\\d{3}\\)|\\d{3})[\\s.-]\\d{3}[\\s.-]\\d{4}\\b/g;
+  var UNFORMATTED_PHONE_RE = /\\b(?:\\+?1)?\\d{10}\\b/g;
 
   function randomHex(byteCount) {
     var n = byteCount || 8;
@@ -70,6 +72,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
     if (input === undefined || input === null) return "";
     var limit = typeof maxLen === "number" && maxLen > 0 ? maxLen : 120;
     var s = String(input)
+      .replace(API_KEY_VALUE_RE, "[redacted-secret]")
       .replace(EMAIL_VALUE_RE, "[redacted-email]")
       .replace(JWT_VALUE_RE, "[redacted-token]")
       .replace(IPV4_VALUE_RE, "[redacted-ip]")
@@ -77,6 +80,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       .replace(SSN_VALUE_RE, "[redacted-ssn]")
       .replace(CARD_VALUE_RE, "[redacted-card]")
       .replace(PHONE_VALUE_RE, "[redacted-phone]")
+      .replace(UNFORMATTED_PHONE_RE, "[redacted-phone]")
       .replace(/\\s+/g, " ")
       .trim();
     return s.length > limit ? s.slice(0, limit) : s;
@@ -339,13 +343,15 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       if (val === undefined || val === null || val === "") continue;
       var valStr = String(val);
 
-      // Value-level hard block for payment cards, SSNs, JWTs, or IPs regardless of input name
+      // Value-level hard block for payment cards, SSNs, JWTs, API keys, or IPs regardless of input name
+      API_KEY_VALUE_RE.lastIndex = 0;
       CARD_VALUE_RE.lastIndex = 0;
       SSN_VALUE_RE.lastIndex = 0;
       JWT_VALUE_RE.lastIndex = 0;
       IPV4_VALUE_RE.lastIndex = 0;
       IPV6_VALUE_RE.lastIndex = 0;
       if (
+        API_KEY_VALUE_RE.test(valStr) ||
         CARD_VALUE_RE.test(valStr) ||
         SSN_VALUE_RE.test(valStr) ||
         JWT_VALUE_RE.test(valStr) ||
@@ -357,13 +363,15 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
 
       EMAIL_VALUE_RE.lastIndex = 0;
       PHONE_VALUE_RE.lastIndex = 0;
+      UNFORMATTED_PHONE_RE.lastIndex = 0;
       if (
         type === "email" ||
         type === "tel" ||
         PII_FIELD_RE.test(nameLower) ||
         customPii[nameLower] ||
         EMAIL_VALUE_RE.test(valStr) ||
-        PHONE_VALUE_RE.test(valStr)
+        PHONE_VALUE_RE.test(valStr) ||
+        UNFORMATTED_PHONE_RE.test(valStr)
       ) {
         pii[name] = val;
       } else {
@@ -377,18 +385,22 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
     if (!raw) return false;
     var s = String(raw);
     if (s.length > 160) return true;
+    API_KEY_VALUE_RE.lastIndex = 0;
     EMAIL_VALUE_RE.lastIndex = 0;
     CARD_VALUE_RE.lastIndex = 0;
     SSN_VALUE_RE.lastIndex = 0;
     PHONE_VALUE_RE.lastIndex = 0;
+    UNFORMATTED_PHONE_RE.lastIndex = 0;
     JWT_VALUE_RE.lastIndex = 0;
     IPV4_VALUE_RE.lastIndex = 0;
     IPV6_VALUE_RE.lastIndex = 0;
     return (
+      API_KEY_VALUE_RE.test(s) ||
       EMAIL_VALUE_RE.test(s) ||
       SSN_VALUE_RE.test(s) ||
       CARD_VALUE_RE.test(s) ||
       PHONE_VALUE_RE.test(s) ||
+      UNFORMATTED_PHONE_RE.test(s) ||
       JWT_VALUE_RE.test(s) ||
       IPV4_VALUE_RE.test(s) ||
       IPV6_VALUE_RE.test(s)
@@ -408,13 +420,12 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       var key = pairs[i].slice(0, idx).trim();
       var val = pairs[i].slice(idx + 1).trim();
       if (!key || BLOCKED_COOKIE_RE.test(key)) continue;
+      if (!allowSet[key]) continue;
       result.presentKeys.push(key);
-      if (allowSet[key]) {
-        var decoded = val;
-        try { decoded = decodeURIComponent(val); } catch (_) {}
-        if (!hasSensitiveValue(decoded)) {
-          result.values[key] = sanitizeText(decoded, 64);
-        }
+      var decoded = val;
+      try { decoded = decodeURIComponent(val); } catch (_) {}
+      if (!hasSensitiveValue(decoded)) {
+        result.values[key] = sanitizeText(decoded, 64);
       }
     }
     return result;
@@ -671,6 +682,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
     contributorSolanaWallet: "",
     consentFlags: "0",
     apiKey: "",
+    writeToken: "",
     autoCapture: {
       pageViews: false,
       forms: false,
@@ -786,10 +798,11 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
 
     var headers = { "Content-Type": "application/json" };
     if (state.apiKey) headers["x-ftdp-api-key"] = state.apiKey;
+    if (state.writeToken) headers["x-ftdp-write-token"] = state.writeToken;
 
     var res = await global.fetch(
       state.endpoint + "/v1/records",
-      { method: "POST", headers: headers, body: JSON.stringify(body), keepalive: true }
+      { method: "POST", headers: headers, body: JSON.stringify(body), keepalive: true, redirect: "error" }
     );
     if (!res.ok) throw new Error("FTDP ingest failed: HTTP " + res.status);
     return res.json();
@@ -992,7 +1005,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
           (form.hasAttribute("data-ftdp-compliance-list") || form.hasAttribute("data-ftdp-purposes"))
         ) {
           var consentBox = form.querySelector ? form.querySelector("[data-ftdp-consent-checkbox]") : null;
-          if (!consentBox || consentBox.checked) {
+          if (consentBox && consentBox.checked) {
             var optEmail = "";
             var optName = "";
             for (var c = 0; c < form.elements.length; c++) {
@@ -1188,7 +1201,27 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       return imported;
     },
     init: function (cfg) {
-      state.endpoint = (cfg.endpoint || "").replace(/\\/+$/, "");
+      var rawEndpoint = String(cfg.endpoint || "").trim().replace(/\\/+$/, "");
+      if (rawEndpoint) {
+        var parsedEp = null;
+        try {
+          if (typeof URL !== "undefined") {
+            parsedEp = new URL(rawEndpoint);
+          }
+        } catch (_) {
+          throw new Error("FTDP.init: invalid endpoint URL");
+        }
+        if (parsedEp) {
+          var epHost = String(parsedEp.hostname || "").toLowerCase().replace(/\\.+$/, "");
+          var isLocalEp = epHost === "localhost" || epHost === "127.0.0.1" || epHost === "[::1]" || epHost === "::1";
+          if (parsedEp.protocol !== "https:" && !(parsedEp.protocol === "http:" && isLocalEp)) {
+            throw new Error("FTDP.init: endpoint must use https:// (except localhost)");
+          }
+        } else if (!/^https:\\/\\//i.test(rawEndpoint) && !/^http:\\/\\/(localhost|127\\.0\\.0\\.1|\\[::1\\])(:\\d+)?(\\/|$)/i.test(rawEndpoint)) {
+          throw new Error("FTDP.init: endpoint must use https:// (except localhost)");
+        }
+      }
+      state.endpoint = rawEndpoint;
       if (state.deploymentId !== (cfg.deploymentId || "")) {
         state.pageViewSent = false;
         state.bridgedUidHash = "";
@@ -1215,6 +1248,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       state.contributorSolanaWallet = cfg.contributorSolanaWallet || "";
       state.consentFlags = String(cfg.consentFlags || "0");
       state.apiKey = cfg.apiKey || "";
+      state.writeToken = typeof cfg.writeToken === "string" ? cfg.writeToken : "";
       state.piiFieldNames = Array.isArray(cfg.piiFieldNames) ? cfg.piiFieldNames : [];
       state.allowedCookies = Array.isArray(cfg.allowedCookies) ? cfg.allowedCookies : [];
       if (cfg.compliance && typeof cfg.compliance === "object") {
@@ -1312,6 +1346,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
         typeof o.subjectHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(o.subjectHash.trim())
           ? o.subjectHash.trim().toLowerCase()
           : await sha256Hex(String(state.deploymentId || "") + ":contact:" + normalizedId);
+      // Note: client-clock timestamp for UX/proof binding; server must record authoritative receipt time.
       var consentTimestampIso = new Date().toISOString();
       var consentTimestampSec = Math.floor(Date.now() / 1000);
       var policyVersion = sanitizeText(o.policyVersion || state.compliance.policyVersion || "2026-01", 32) || "2026-01";
@@ -1381,12 +1416,14 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       }
       var headers = { "Content-Type": "application/json" };
       if (state.apiKey) headers["x-ftdp-api-key"] = state.apiKey;
+      if (state.writeToken) headers["x-ftdp-write-token"] = state.writeToken;
       var respData = {};
       if (state.endpoint && state.deploymentId) {
-        var resp = await fetch(state.endpoint + "/v1/compliance/opt-ins", {
+        var resp = await global.fetch(state.endpoint + "/v1/compliance/opt-ins", {
           method: "POST",
           headers: headers,
-          body: JSON.stringify(payload)
+          body: JSON.stringify(payload),
+          redirect: "error"
         });
         respData = await resp.json().catch(function () { return {}; });
         if (!resp.ok) {
@@ -1427,12 +1464,14 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       }
       var headers = { "Content-Type": "application/json" };
       if (state.apiKey) headers["x-ftdp-api-key"] = state.apiKey;
+      if (state.writeToken) headers["x-ftdp-write-token"] = state.writeToken;
       var respData = {};
       if (state.endpoint && state.deploymentId) {
-        var resp = await fetch(state.endpoint + "/v1/compliance/revocations", {
+        var resp = await global.fetch(state.endpoint + "/v1/compliance/revocations", {
           method: "POST",
           headers: headers,
-          body: JSON.stringify(payload)
+          body: JSON.stringify(payload),
+          redirect: "error"
         });
         respData = await resp.json().catch(function () { return {}; });
         if (!resp.ok) {

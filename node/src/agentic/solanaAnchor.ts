@@ -131,18 +131,20 @@ export function computeVerifyingKeyDigest(vk: Groth16VerifyingKey): string {
   return `0x${crypto.createHash("sha256").update(canonical, "utf8").digest("hex")}`;
 }
 
-function assertSafeExternalUrl(rawUrl: string, label: string): string {
+export function assertSafeExternalUrl(rawUrl: string, label: string): string {
   const trimmed = String(rawUrl || "").trim();
   const parsed = new URL(trimmed);
   const isLocal =
     parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]";
-  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLocal)) {
-    throw new Error(`Unsafe ${label} protocol "${parsed.protocol}" (https required except localhost)`);
+  const allowLocalHttp =
+    process.env.NODE_ENV !== "production" && !process.env.RAILWAY_ENVIRONMENT;
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLocal && allowLocalHttp)) {
+    throw new Error(`Unsafe ${label} protocol "${parsed.protocol}" (https required)`);
   }
   return trimmed;
 }
 
-async function fetchJsonWithCap<T = unknown>(
+export async function fetchJsonWithCap<T = unknown>(
   doFetch: typeof fetch,
   url: string,
   init: RequestInit,
@@ -412,6 +414,7 @@ export async function publishSolanaEpochAnchor(params: {
   consentRevocationRoot?: string;
   revokedCount?: number;
   upgradeMissingArweave?: boolean;
+  idempotencyDayKey?: string;
   force?: boolean;
   fetchImpl?: typeof fetch;
 }): Promise<
@@ -463,12 +466,16 @@ export async function publishSolanaEpochAnchor(params: {
       return { ok: true, skipped: true, anchor: existingAnchor! };
     }
 
-    // Cooldown & daily budget guard (protects Privy wallet SOL from signal spam)
+    // Cooldown & daily budget guard persisted in store (survives restarts; protects Privy wallet SOL)
     const minIntervalMs = Number(process.env.FTDP_SOLANA_ANCHOR_MIN_INTERVAL_MS || "60000");
     const dailyCap = Number(process.env.FTDP_SOLANA_ANCHOR_DAILY_CAP || "200");
     const nowMs = Date.now();
     const dayKey = new Date(params.nowSec * 1000).toISOString().slice(0, 10);
-    if (anchorDailyCounter.dayKey !== dayKey) {
+    const persistedBudget = ag.solanaAnchorBudget;
+    if (persistedBudget && persistedBudget.dayKey === dayKey) {
+      anchorDailyCounter = { dayKey, count: Math.max(anchorDailyCounter.dayKey === dayKey ? anchorDailyCounter.count : 0, persistedBudget.count) };
+      lastAnchorBroadcastMs = Math.max(lastAnchorBroadcastMs, persistedBudget.lastBroadcastMs || 0);
+    } else if (anchorDailyCounter.dayKey !== dayKey) {
       anchorDailyCounter = { dayKey, count: 0 };
     }
     if (!params.force && existingAnchor && minIntervalMs > 0 && nowMs - lastAnchorBroadcastMs < minIntervalMs) {
@@ -728,7 +735,13 @@ export async function publishSolanaEpochAnchor(params: {
         };
         if (sponsorGas) rpcBody.sponsor = true;
 
-        const idempotencyKey = `ftdp-anchor-${params.networkDigest.slice(2, 18)}-${(params.consentRevocationRoot || "000000000000").slice(2, 14)}`;
+        const arTag = arweaveTxId ? arweaveTxId.slice(0, 16) : "noar";
+        const forceDayTag = params.idempotencyDayKey
+          ? `-d${params.idempotencyDayKey.replace(/[^0-9-]/g, "")}`
+          : params.force
+            ? `-f${dayKey}`
+            : "";
+        const idempotencyKey = `ftdp-anchor-${params.networkDigest.slice(2, 18)}-${(params.consentRevocationRoot || "000000000000").slice(2, 14)}-${arTag}${forceDayTag}`;
         const { res: privyRes, json: privyJson } = await fetchJsonWithCap<{
           data?: { hash?: string; signature?: string; transaction_id?: string };
           error?: string;
@@ -834,6 +847,11 @@ export async function publishSolanaEpochAnchor(params: {
 
       lastAnchorBroadcastMs = Date.now();
       anchorDailyCounter.count += 1;
+      ag.solanaAnchorBudget = {
+        dayKey,
+        count: anchorDailyCounter.count,
+        lastBroadcastMs: lastAnchorBroadcastMs,
+      };
       pendingArweaveUploads.delete(cacheKey);
 
       const anchor: SolanaEpochAnchorRecord = {
@@ -1029,15 +1047,22 @@ export function buildSignedSolanaTxFromInstructions(params: {
   };
 }
 
+const SPLITTER_INFO_DISCRIMINATOR = crypto
+  .createHash("sha256")
+  .update("account:SplitterInfo", "utf8")
+  .digest()
+  .subarray(0, 8);
+
 export async function fetchSolanaSplitterOwner(params: {
   rpcUrl: string;
   splitterPda: string;
+  expectedProgramId?: string;
   fetchImpl?: typeof fetch;
 }): Promise<string | null> {
   const doFetch = params.fetchImpl || fetch;
   try {
     const { res, json } = await fetchJsonWithCap<{
-      result?: { value?: { data?: [string, string] | string } | null };
+      result?: { value?: { owner?: string; data?: [string, string] | string } | null };
     }>(
       doFetch,
       params.rpcUrl,
@@ -1056,11 +1081,19 @@ export async function fetchSolanaSplitterOwner(params: {
       "Solana getAccountInfo"
     );
     if (!res.ok) return null;
-    const rawData = json?.result?.value?.data;
+    const value = json?.result?.value;
+    if (!value) return null;
+    if (params.expectedProgramId && value.owner !== params.expectedProgramId) {
+      return null;
+    }
+    const rawData = value.data;
     const b64 = Array.isArray(rawData) ? rawData[0] : typeof rawData === "string" ? rawData : "";
     if (!b64) return null;
     const buf = Buffer.from(b64, "base64");
     if (buf.length < 40) return null;
+    if (!buf.subarray(0, 8).equals(SPLITTER_INFO_DISCRIMINATOR)) {
+      return null;
+    }
     // Anchor SplitterInfo layout: 8-byte discriminator + 32-byte owner Pubkey
     return base58Encode(buf.subarray(8, 40));
   } catch {
@@ -1162,10 +1195,11 @@ export async function broadcastSolanaModifySharesChunks(params: {
     signerAddress = await resolvePrivyAnchorWalletAddress({ appId, appSecret, walletId, doFetch });
   }
 
-  // Preflight check: verify signer matches live SplitterInfo.owner so we never burn SOL on rejected txs
+  // Preflight check: verify signer matches live SplitterInfo.owner AND program owner/discriminator
   const onChainOwner = await fetchSolanaSplitterOwner({
     rpcUrl,
     splitterPda: union.solana.splitterPda,
+    expectedProgramId: union.solana.programId,
     fetchImpl: doFetch,
   });
   if (!onChainOwner || onChainOwner !== signerAddress) {
@@ -1257,6 +1291,14 @@ export async function broadcastSolanaModifySharesChunks(params: {
       if (unsigned.byteLength > 1232) {
         throw new Error(`Solana modify_shares tx chunk exceeded 1232B MTU (${unsigned.byteLength}B)`);
       }
+      const chunkDigest = crypto
+        .createHash("sha256")
+        .update(
+          `${union.id}:${Math.floor(Date.now() / 3600_000)}:${updateChunk.map((u) => `${u.shareholder}=${u.shares}`).join(",")}`,
+          "utf8"
+        )
+        .digest("hex")
+        .slice(0, 24);
       const { res: privyRes, json: privyJson } = await fetchJsonWithCap<{
         data?: { hash?: string; signature?: string };
         error?: string;
@@ -1266,7 +1308,10 @@ export async function broadcastSolanaModifySharesChunks(params: {
         `${PRIVY_API_BASE_URL}/wallets/${encodeURIComponent(walletId)}/rpc`,
         {
           method: "POST",
-          headers: buildPrivyHeaders(appId, appSecret),
+          headers: {
+            ...buildPrivyHeaders(appId, appSecret),
+            "privy-idempotency-key": `ftdp-modshares-${union.id.slice(0, 16)}-${chunkDigest}`,
+          },
           signal: AbortSignal.timeout(15_000),
           body: JSON.stringify({
             method: "signAndSendTransaction",
@@ -1287,6 +1332,52 @@ export async function broadcastSolanaModifySharesChunks(params: {
     }
     if (!isValidSolanaSignature(txSig)) {
       throw new Error("Solana modify_shares returned invalid transaction signature");
+    }
+
+    // Confirm on-chain status before updating ag.lastAppliedSolanaShares (prevents permanent drift on dropped/failed txs)
+    let confirmed = false;
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const { res: stRes, json: stJson } = await fetchJsonWithCap<{
+        result?: {
+          value?: Array<{ err?: unknown; confirmationStatus?: string | null } | null>;
+        };
+      }>(
+        doFetch,
+        rpcUrl,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(8_000),
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 3,
+            method: "getSignatureStatuses",
+            params: [[txSig], { searchTransactionHistory: true }],
+          }),
+        },
+        65_536,
+        "Solana getSignatureStatuses"
+      );
+      if (stRes.ok) {
+        const st = stJson?.result?.value?.[0];
+        if (st && st.err !== null && st.err !== undefined) {
+          throw new Error(`Solana modify_shares transaction failed on-chain: ${txSig}`);
+        }
+        if (
+          st &&
+          st.err === null &&
+          (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")
+        ) {
+          confirmed = true;
+          break;
+        }
+      }
+      if (attempt < 5) {
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
+    if (!confirmed) {
+      throw new Error(`Solana modify_shares transaction not yet confirmed: ${txSig}; local share state left unchanged for safe retry`);
     }
 
     txSignatures.push(txSig);

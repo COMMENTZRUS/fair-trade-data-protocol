@@ -36,11 +36,11 @@ const sessionListEl = document.getElementById("sessionList");
 const footerStats = document.getElementById("footerStats");
 
 // Chat Tab
+const chatScopeBar = document.getElementById("chatScopeBar");
 const chatScopeLabel = document.getElementById("chatScopeLabel");
 const resetScopeBtn = document.getElementById("resetScopeBtn");
 const chatModelContextBadge = document.getElementById("chatModelContextBadge");
 const chatModelQuickSelect = document.getElementById("chatModelQuickSelect");
-const openModelSettingsBtn = document.getElementById("openModelSettingsBtn");
 const chatMessagesEl = document.getElementById("chatMessages");
 const promptChipsEl = document.getElementById("promptChips");
 const chatForm = document.getElementById("chatForm");
@@ -49,7 +49,6 @@ const chatSendBtn = document.getElementById("chatSendBtn");
 
 // Settings Tab
 const settingsToast = document.getElementById("settingsToast");
-const aiModelCard = document.getElementById("aiModelCard");
 const aiModelStatusPill = document.getElementById("aiModelStatusPill");
 const aiOAuthDisconnectedBox = document.getElementById("aiOAuthDisconnectedBox");
 const connectOpenRouterBtn = document.getElementById("connectOpenRouterBtn");
@@ -110,6 +109,8 @@ let appState = {
     edgeDpEnabled: true,
     ephemeralNodeRotation: true,
     livingHistorySyncKey: "",
+    livingHistorySyncKeyLinked: false,
+    livingHistorySyncKeyPreview: "",
     aiProvider: "ftdp-default",
     openRouterModel: DEFAULT_OPENROUTER_MODEL,
     unionId: "ftdp-panorama-behavioral-ad-union",
@@ -564,9 +565,6 @@ function renderModelControls() {
     chatModelQuickSelect.hidden = !connected;
     if (connected) populateModelSelectElement(chatModelQuickSelect);
   }
-  if (openModelSettingsBtn) {
-    openModelSettingsBtn.hidden = connected;
-  }
 
   // Settings tab AI Model card
   if (aiModelStatusPill) {
@@ -627,10 +625,12 @@ function renderChat() {
   if (focused) {
     strongScope.textContent = focused.title || "Session";
     chatScopeLabel.append(document.createTextNode("📌 Session: "), strongScope);
+    if (chatScopeBar) chatScopeBar.hidden = false;
     resetScopeBtn.hidden = false;
   } else {
     strongScope.textContent = "All Your History";
     chatScopeLabel.append(document.createTextNode("✨ Chatting with: "), strongScope);
+    if (chatScopeBar) chatScopeBar.hidden = true;
     resetScopeBtn.hidden = true;
   }
 
@@ -759,7 +759,10 @@ function renderSettings() {
     edgeDpToggle.checked = appState.settings.edgeDpEnabled !== false;
   }
   if (document.activeElement !== syncKeyInput) {
-    syncKeyInput.value = appState.settings.livingHistorySyncKey || "";
+    syncKeyInput.value = "";
+    syncKeyInput.placeholder = appState.settings.livingHistorySyncKeyLinked
+      ? `Linked (${appState.settings.livingHistorySyncKeyPreview || "ftdp_lh_…"}) — enter new key or clear & Save to unlink`
+      : "ftdp_lh_... (optional backup)";
   }
   renderByocVaultControls();
 
@@ -945,11 +948,6 @@ chatForm.addEventListener("submit", (e) => {
   void sendChatMessage();
 });
 
-openModelSettingsBtn?.addEventListener("click", () => {
-  switchTab("settings");
-  aiModelCard?.scrollIntoView({ behavior: "smooth", block: "start" });
-});
-
 chatModelQuickSelect?.addEventListener("change", () => {
   void applyModelSelection(chatModelQuickSelect.value);
 });
@@ -1104,16 +1102,22 @@ clearUnionsBtn?.addEventListener("click", () => {
 });
 
 saveSyncKeyBtn.addEventListener("click", async () => {
-  const res = await api.runtime.sendMessage({
-    type: "SAVE_SETTINGS",
-    livingHistorySyncKey: syncKeyInput.value.trim(),
-  });
+  const nextVal = syncKeyInput.value.trim();
+  const payload = nextVal
+    ? { type: "SAVE_SETTINGS", livingHistorySyncKey: nextVal }
+    : { type: "SAVE_SETTINGS", unlinkSyncKey: true };
+  const res = await api.runtime.sendMessage(payload);
   if (!res?.ok) {
     showToast(res?.error || "Invalid Sync Key", true);
     return;
   }
+  syncKeyInput.value = "";
   appState.settings = res.settings;
-  showToast(appState.settings.livingHistorySyncKey ? "Cloud backup linked!" : "Cloud backup unlinked");
+  renderSettings();
+  if (appState.settings.livingHistorySyncKeyLinked) {
+    void loadContextGrants();
+  }
+  showToast(appState.settings.livingHistorySyncKeyLinked ? "Cloud backup linked!" : "Cloud backup unlinked");
 });
 
 saveCustomNodeBtn?.addEventListener("click", async () => {
@@ -1314,7 +1318,7 @@ function renderByocVaultControls() {
     }
   }
 
-  const hasSync = Boolean((appState.settings.livingHistorySyncKey || "").trim());
+  const hasSync = Boolean(appState.settings.livingHistorySyncKeyLinked);
   if (byocGrantsSection) byocGrantsSection.hidden = !hasSync;
   if (contextGrantsListEl && hasSync) {
     contextGrantsListEl.replaceChildren();
@@ -1386,7 +1390,7 @@ function renderByocVaultControls() {
 }
 
 async function loadContextGrants() {
-  if (!(appState.settings.livingHistorySyncKey || "").trim()) return;
+  if (!appState.settings.livingHistorySyncKeyLinked) return;
   const res = await api.runtime.sendMessage({ type: "LIST_CONTEXT_GRANTS" });
   if (res?.ok && Array.isArray(res.data?.data)) {
     appState.contextGrants = res.data.data;
@@ -1511,9 +1515,15 @@ api.storage?.onChanged?.addListener((changes, areaName) => {
   let settingsDirty = false;
 
   if (changes.settings?.newValue) {
-    appState.settings = { ...appState.settings, ...changes.settings.newValue };
-    headerDirty = true;
-    settingsDirty = true;
+    // Re-read sanitized settings from background so raw livingHistorySyncKey never enters popup state
+    void api.runtime.sendMessage({ type: "GET_FULL_STATE" }).then((res) => {
+      if (res?.ok) {
+        appState = { ...appState, ...res };
+        renderHeader();
+        renderChat();
+        renderSettings();
+      }
+    });
   }
   if (Array.isArray(changes.localSessions?.newValue)) {
     appState.localSessions = changes.localSessions.newValue;

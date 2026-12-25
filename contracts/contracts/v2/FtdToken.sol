@@ -6,7 +6,8 @@ import "@openzeppelin/contracts/token/ERC20/extensions/ERC20Permit.sol";
 import "@openzeppelin/contracts/access/Ownable.sol";
 
 /// @title FtdToken
-/// @notice Fair Trade Data (FTD) ecosystem utility, staking, and governance token with a hard supply cap.
+/// @notice Legacy/optional Fair Trade Data (FTD) ERC-20 governance token with a rolling supply cap.
+///         Note: FTDP's core marketplace uses USDC with zero utility-token staking requirements.
 contract FtdToken is ERC20, ERC20Permit, ERC20Votes, Ownable {
     uint256 public immutable maxSupply;
 
@@ -34,6 +35,8 @@ contract FtdToken is ERC20, ERC20Permit, ERC20Votes, Ownable {
         _mint(to, amount);
     }
 
+    /// @notice Burns `amount` tokens from the caller.
+    /// @dev Burning reduces `totalSupply()`, which allows `owner()` to re-mint up to `maxSupply`.
     function burn(uint256 amount) external {
         _burn(msg.sender, amount);
     }

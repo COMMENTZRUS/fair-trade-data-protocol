@@ -241,7 +241,7 @@ export function AnalyticsTab({
             <a
               href={`https://solscan.io/account/${primaryUnion.programId}`}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               style={{ fontSize: "0.82rem", color: "var(--ftd-accent)", fontWeight: 700 }}
             >
               Verify on Solscan ↗

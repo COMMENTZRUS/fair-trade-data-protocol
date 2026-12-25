@@ -126,6 +126,81 @@ test("@ftdp/agent-sdk decodes x402 headers, handles automatic 402->pay->retry, a
   assert.equal(JSON.parse(kyaJson).data.tier, "trusted");
 });
 
+test("H14: FtdpAgentClient.queryUnion rejects tampered amountBaseUnits/amountRaw, program recipients, and expired quotes before calling x402Pay", async () => {
+  const makeClient = (req: X402PaymentRequirements) => {
+    let payCalled = false;
+    const client = new FtdpAgentClient({
+      baseUrl: "https://ftdp-node-production.up.railway.app",
+      maxPriceUsdc: 1.0,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ error: "payment_required", paymentRequirements: req }), {
+          status: 402,
+          headers: { "Content-Type": "application/json" },
+        }),
+      x402Pay: async () => {
+        payCalled = true;
+        return { nonce: req.nonce, txSignature: "sig" };
+      },
+    });
+    return { client, wasPayCalled: () => payCalled };
+  };
+
+  const validBase: X402PaymentRequirements = {
+    scheme: "exact-solana-spl",
+    network: "solana:mainnet-beta",
+    mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    recipient: "CRQJwDUwACWJLPNTn6aP14RyprA69jiEXUJuGxuUDQdH",
+    amountUsdc: 0.29, // classic IEEE-754 drift case: 0.29 * 1e6 === 289999.99999999994
+    amountRaw: "290000",
+    amountBaseUnits: "290000",
+    nonce: "du_h14_test",
+    memo: "ftdp:x402:du_h14_test",
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    revenueSplit: { publishersPct: 96.5, protocolPct: 3.5 },
+  };
+
+  // Inflated amountBaseUnits ($100 while amountUsdc says $0.29)
+  const inflatedBase = makeClient({ ...validBase, amountBaseUnits: "100000000" });
+  await assert.rejects(() => inflatedBase.client.queryUnion("du_test"), /amountBaseUnits/i);
+  assert.equal(inflatedBase.wasPayCalled(), false);
+
+  // Mismatched amountRaw
+  const inflatedRaw = makeClient({ ...validBase, amountRaw: "290001" });
+  await assert.rejects(() => inflatedRaw.client.queryUnion("du_test"), /amountRaw/i);
+  assert.equal(inflatedRaw.wasPayCalled(), false);
+
+  // Executable program ID as recipient
+  const progRecipient = makeClient({ ...validBase, recipient: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" });
+  await assert.rejects(() => progRecipient.client.queryUnion("du_test"), /recipient/i);
+  assert.equal(progRecipient.wasPayCalled(), false);
+
+  // Expired quote
+  const expired = makeClient({ ...validBase, expiresAt: new Date(Date.now() - 10_000).toISOString() });
+  await assert.rejects(() => expired.client.queryUnion("du_test"), /expired/i);
+  assert.equal(expired.wasPayCalled(), false);
+
+  // Valid 0.29 USDC with exact integer base units succeeds without float drift
+  let paid = false;
+  const okClient = new FtdpAgentClient({
+    baseUrl: "https://ftdp-node-production.up.railway.app",
+    maxPriceUsdc: 1.0,
+    fetchImpl: async (_url, init) => {
+      const hdrs = (init?.headers || {}) as Record<string, string>;
+      if (!hdrs["X-Payment"]) {
+        return new Response(JSON.stringify({ paymentRequirements: validBase }), { status: 402 });
+      }
+      return new Response(JSON.stringify({ settled: true }), { status: 200 });
+    },
+    x402Pay: async () => {
+      paid = true;
+      return { nonce: validBase.nonce, txSignature: "sig" };
+    },
+  });
+  const res = await okClient.queryUnion("du_test");
+  assert.equal(paid, true);
+  assert.equal(res.settled, true);
+});
+
 test("@ftdp/agent-sdk dual ESM + CJS build loads cleanly via native import()", async () => {
   const esmEntry = path.resolve(__dirname, "../esm/index.js");
   assert.ok(fs.existsSync(esmEntry), `Missing ESM entry at ${esmEntry}`);

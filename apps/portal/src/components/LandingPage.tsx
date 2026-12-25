@@ -635,7 +635,7 @@ export function LandingPage({
                 <a
                   href={`${GITHUB_URL}/tree/main/apps/passport-extension`}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="v2-btn v2-btn-glass v2-btn-sm"
                   style={{ textDecoration: "none" }}
                 >
@@ -889,21 +889,21 @@ export function LandingPage({
                 </div>
                 <p style={{ fontSize: "0.91rem", color: "var(--v2-slate)", lineHeight: 1.56, margin: "0 0 14px", maxWidth: 820 }}>
                   AI assistants and apps can automatically find your Data Union, pay per query in digital US Dollars
-                  (using HTTP 402 / <code>x402</code>), and connect through 12 ready-made MCP tools — while site owners
+                  (using HTTP 402 / <code>x402</code>), and connect through 13 ready-made MCP tools — while site owners
                   set pricing limits, daily spend caps, and a 1-click Emergency Pause Switch.
                 </p>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", fontSize: "0.8rem" }}>
                   <strong style={{ color: "var(--v2-navy)" }}>Machine-readable guides:</strong>
-                  <a className="v2-pill" style={{ textDecoration: "none" }} href="/.well-known/agent.json" target="_blank" rel="noreferrer">
+                  <a className="v2-pill" style={{ textDecoration: "none" }} href="/.well-known/agent.json" target="_blank" rel="noopener noreferrer">
                     /.well-known/agent.json ↗
                   </a>
-                  <a className="v2-pill" style={{ textDecoration: "none" }} href="/llms.txt" target="_blank" rel="noreferrer">
+                  <a className="v2-pill" style={{ textDecoration: "none" }} href="/llms.txt" target="_blank" rel="noopener noreferrer">
                     /llms.txt ↗
                   </a>
-                  <a className="v2-pill" style={{ textDecoration: "none" }} href={`${DEFAULT_NODE_URL}/openapi.json`} target="_blank" rel="noreferrer">
+                  <a className="v2-pill" style={{ textDecoration: "none" }} href={`${DEFAULT_NODE_URL}/openapi.json`} target="_blank" rel="noopener noreferrer">
                     /openapi.json ↗
                   </a>
-                  <a className="v2-pill" style={{ textDecoration: "none" }} href={`${DEFAULT_NODE_URL}/mcp`} target="_blank" rel="noreferrer">
+                  <a className="v2-pill" style={{ textDecoration: "none" }} href={`${DEFAULT_NODE_URL}/mcp`} target="_blank" rel="noopener noreferrer">
                     /mcp ↗
                   </a>
                 </div>
@@ -1227,7 +1227,7 @@ export function LandingPage({
                 The browser shield, server node, and payout contracts are public open source — so any security team can
                 read and verify every rule.
               </p>
-              <a className="v2-btn v2-btn-outline v2-btn-sm" href={GITHUB_URL} target="_blank" rel="noreferrer">
+              <a className="v2-btn v2-btn-outline v2-btn-sm" href={GITHUB_URL} target="_blank" rel="noopener noreferrer">
                 View Code on GitHub ↗
               </a>
             </div>
@@ -1276,7 +1276,7 @@ export function LandingPage({
                 className="v2-btn v2-btn-primary v2-btn-sm"
                 href={liveProofLinks.arweaveUrl}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
               >
                 Permanent Receipt on Arweave ↗
               </a>
@@ -1284,7 +1284,7 @@ export function LandingPage({
                 className="v2-btn v2-btn-outline v2-btn-sm"
                 href={liveProofLinks.solanaUrl}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
               >
                 Solana Timestamp on Solscan ↗
               </a>

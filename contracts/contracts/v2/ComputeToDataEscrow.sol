@@ -12,6 +12,8 @@ import "../interfaces/IAccessPermissions.sol";
 /// @notice Modular v2 Compute-to-Data job escrow: AI labs & buyers lock payment against an active
 ///         FTDP AccessPermissions grant; authorized compute workers/TEEs execute over consented records
 ///         without exposing raw data, releasing payment directly to the Data Union MultiSplitter beneficiary.
+/// @dev Trust boundary: settlement relies on `authorizedWorkers[msg.sender]` to attest `resultCidHash`
+///      and `attestationHash` honestly. Negative-rebasing ERC-20 tokens are unsupported in escrow.
 contract ComputeToDataEscrow is Ownable, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
@@ -28,7 +30,7 @@ contract ComputeToDataEscrow is Ownable, ReentrancyGuard {
         bytes32 grantorDeploymentId;
         bytes32 dataId;
         bytes32 algorithmHash;
-        address paymentToken; // address(0) for native ETH, or ERC-20 (USDC / FTD)
+        address paymentToken; // address(0) for native ETH, or ERC-20 (e.g. USDC)
         uint256 paymentAmount;
         address beneficiary; // Data Union MultiSplitter contract
         uint256 deadline;
@@ -44,6 +46,7 @@ contract ComputeToDataEscrow is Ownable, ReentrancyGuard {
     mapping(address => bool) public authorizedWorkers;
     mapping(bytes32 => address) public deploymentBeneficiaries;
     mapping(uint256 => ComputeJob) public jobs;
+    mapping(address => uint256) public pendingNativeRefunds;
 
     event WorkerAuthorized(address indexed worker, bool authorized);
     event DeploymentBeneficiarySet(bytes32 indexed deploymentId, address indexed beneficiary);
@@ -67,6 +70,8 @@ contract ComputeToDataEscrow is Ownable, ReentrancyGuard {
         uint256 paidAmount
     );
     event JobRefunded(uint256 indexed jobId, address indexed buyer, uint256 refundedAmount);
+    event NativeRefundCredited(address indexed recipient, uint256 amount);
+    event NativeRefundClaimed(address indexed recipient, address indexed to, uint256 amount);
 
     error InvalidAddress();
     error InvalidParams();
@@ -79,6 +84,7 @@ contract ComputeToDataEscrow is Ownable, ReentrancyGuard {
     error JobNotOpen(uint256 jobId);
     error DeadlineNotReached(uint256 nowTs, uint256 deadline);
     error InsufficientNativePayment(uint256 required, uint256 provided);
+    error NothingToClaim();
     error TransferFailed();
 
     constructor(address clientConfig_, address accessPermissions_, address initialOwner) Ownable(initialOwner) {
@@ -124,19 +130,7 @@ contract ComputeToDataEscrow is Ownable, ReentrancyGuard {
             revert BeneficiaryMismatch(resolvedBeneficiary, registeredBeneficiary);
         }
 
-        bytes32 buyerDepId = clientConfig.getDeploymentId(msg.sender);
-        if (buyerDepId == bytes32(0)) revert Unauthorized();
-
-        // Verify buyer holds an active AccessPermissions grant for this dataset (or wildcard)
-        IAccessPermissions.PermissionGrant memory grant = accessPermissions.getPermissions(
-            grantorDeploymentId,
-            buyerDepId,
-            dataId
-        );
-        if (grant.expires == 0 && dataId != bytes32(0)) {
-            grant = accessPermissions.getPermissions(grantorDeploymentId, buyerDepId, bytes32(0));
-        }
-        if (grant.expires <= block.timestamp) revert NoActiveAccessGrant();
+        bytes32 buyerDepId = _verifyBuyerGrant(grantorDeploymentId, dataId);
 
         // Lock payment in escrow (rejecting fee-on-transfer ERC-20 tokens via balance-delta check)
         if (paymentToken == address(0)) {
@@ -210,9 +204,60 @@ contract ComputeToDataEscrow is Ownable, ReentrancyGuard {
         if (block.timestamp < job.deadline) revert DeadlineNotReached(block.timestamp, job.deadline);
 
         job.status = JobStatus.REFUNDED;
-        _payout(job.paymentToken, job.buyer, job.paymentAmount);
+        if (job.paymentToken == address(0)) {
+            (bool ok, ) = payable(job.buyer).call{value: job.paymentAmount}("");
+            if (!ok) {
+                pendingNativeRefunds[job.buyer] += job.paymentAmount;
+                emit NativeRefundCredited(job.buyer, job.paymentAmount);
+            }
+        } else {
+            IERC20(job.paymentToken).safeTransfer(job.buyer, job.paymentAmount);
+        }
 
         emit JobRefunded(jobId, job.buyer, job.paymentAmount);
+    }
+
+    /// @notice Claim a pending native ETH refund credited when a push refund reverted.
+    function claimRefund() external nonReentrant {
+        _claimRefundTo(payable(msg.sender));
+    }
+
+    /// @notice Claim a pending native ETH refund to a specified payable recipient
+    ///         (for contract buyers that revert on `receive()`).
+    function claimRefundTo(address payable recipient) external nonReentrant {
+        if (recipient == address(0)) revert InvalidAddress();
+        _claimRefundTo(recipient);
+    }
+
+    function _claimRefundTo(address payable recipient) internal {
+        uint256 amount = pendingNativeRefunds[msg.sender];
+        if (amount == 0) revert NothingToClaim();
+        pendingNativeRefunds[msg.sender] = 0;
+        (bool ok, ) = recipient.call{value: amount}("");
+        if (!ok) revert TransferFailed();
+        emit NativeRefundClaimed(msg.sender, recipient, amount);
+    }
+
+    function _verifyBuyerGrant(
+        bytes32 grantorDeploymentId,
+        bytes32 dataId
+    ) internal view returns (bytes32 buyerDepId) {
+        buyerDepId = clientConfig.getDeploymentId(msg.sender);
+        if (buyerDepId == bytes32(0)) revert Unauthorized();
+
+        // Verify buyer holds an active AccessPermissions grant for this dataset (or wildcard)
+        IAccessPermissions.PermissionGrant memory grant = accessPermissions.getPermissions(
+            grantorDeploymentId,
+            buyerDepId,
+            dataId
+        );
+        if (grant.expires == 0 && dataId != bytes32(0)) {
+            grant = accessPermissions.getPermissions(grantorDeploymentId, buyerDepId, bytes32(0));
+        }
+        if (grant.expires <= block.timestamp) revert NoActiveAccessGrant();
+
+        uint256 neededRoles = grant.readRoles == 0 ? clientConfig.ROLE_READ() : grant.readRoles;
+        if (!clientConfig.hasRole(buyerDepId, msg.sender, neededRoles)) revert Unauthorized();
     }
 
     function _payout(address token, address to, uint256 amount) internal {

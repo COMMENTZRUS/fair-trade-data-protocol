@@ -1,12 +1,18 @@
-use ftdp_risc0_core::{ConsentedZeroPiiRecord, UnionEpochJournal, UnionEpochWitness};
+use ftdp_risc0_core::{
+    format_revocation_tuple, ConsentedZeroPiiRecord, UnionEpochJournal, UnionEpochWitness,
+};
 use ftdp_risc0_methods::{FTDP_UNION_GUEST_ELF, FTDP_UNION_GUEST_ID};
 use risc0_zkvm::{default_prover, ExecutorEnv, ProverOpts};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const REVOCATION_PAGE_LIMIT: usize = 500;
+const MAX_REVOCATION_PAGES: usize = 100;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,16 +42,9 @@ struct WitnessBundleUnion {
     union_id: String,
     schema_hash: String,
     consent_root: String,
+    #[allow(dead_code)]
     signal_count: u64,
     pii_fields: u8,
-    #[serde(default)]
-    zk_claim: Option<WitnessBundleClaim>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct WitnessBundleClaim {
-    claim_digest: String,
 }
 
 #[derive(Deserialize)]
@@ -53,6 +52,8 @@ struct WitnessBundleClaim {
 struct RevocationsResponse {
     #[serde(default)]
     revocations: Vec<RevocationEntry>,
+    #[serde(default)]
+    revoked_count: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +62,13 @@ struct RevocationEntry {
     union_id: String,
     user_pubkey_hash: String,
     consent_hash: String,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RecordsInput {
+    ByUnion(BTreeMap<String, Vec<ConsentedZeroPiiRecord>>),
+    Flat(Vec<ConsentedZeroPiiRecord>),
 }
 
 /// Pure-Rust RFC 2104 HMAC-SHA256 matching `computeStarkWorkerAttestation` on `ftdp-node`.
@@ -90,12 +98,51 @@ fn hmac_sha256_hex(secret: &[u8], message: &[u8]) -> String {
     hex::encode(outer.finalize())
 }
 
-fn image_id_to_hex(words: [u32; 8]) -> String {
-    let mut bytes = Vec::with_capacity(32);
-    for w in words {
-        bytes.extend_from_slice(&w.to_le_bytes());
+fn image_id_to_bytes(words: [u32; 8]) -> [u8; 32] {
+    let mut bytes = [0u8; 32];
+    for (i, w) in words.iter().enumerate() {
+        bytes[i * 4..(i + 1) * 4].copy_from_slice(&w.to_le_bytes());
     }
-    format!("0x{}", hex::encode(bytes))
+    bytes
+}
+
+fn image_id_to_hex(words: [u32; 8]) -> String {
+    format!("0x{}", hex::encode(image_id_to_bytes(words)))
+}
+
+/// Official RISC Zero `tagged_struct(tag, down, data)` matching `node/src/agentic/risc0Verifier.ts`.
+fn risc0_tagged_struct(tag: &str, down: &[[u8; 32]], data: &[u8]) -> [u8; 32] {
+    let tag_digest = Sha256::digest(tag.as_bytes());
+    let mut hasher = Sha256::new();
+    hasher.update(tag_digest);
+    for child in down {
+        hasher.update(child);
+    }
+    hasher.update(data);
+    hasher.update((down.len() as u16).to_le_bytes());
+    let out = hasher.finalize();
+    let mut bytes = [0u8; 32];
+    bytes.copy_from_slice(&out);
+    bytes
+}
+
+/// Computes the exact RISC Zero v1.2 `ReceiptClaim` digest from `(image_id, canonical_journal_json)`,
+/// matching `submitVerifiedRisc0Receipt` (`node/src/agentic/passport.ts` + `risc0Verifier.ts`).
+fn compute_risc0_claim_digest_hex(image_id_words: [u32; 8], canonical_journal_json: &[u8]) -> String {
+    let zero32 = [0u8; 32];
+    let image_id_bytes = image_id_to_bytes(image_id_words);
+    let journal_digest_raw = Sha256::digest(canonical_journal_json);
+    let mut journal_digest = [0u8; 32];
+    journal_digest.copy_from_slice(&journal_digest_raw);
+
+    let post_state = risc0_tagged_struct("risc0.SystemState", &[zero32], &[0u8; 4]);
+    let output_digest = risc0_tagged_struct("risc0.Output", &[journal_digest, zero32], &[]);
+    let claim_digest = risc0_tagged_struct(
+        "risc0.ReceiptClaim",
+        &[zero32, image_id_bytes, post_state, output_digest],
+        &[0u8; 8],
+    );
+    format!("0x{}", hex::encode(claim_digest))
 }
 
 fn normalize_hex32(hex_str: &str) -> String {
@@ -115,11 +162,149 @@ fn is_allowed_node_url(url: &str) -> bool {
     url.starts_with("http://127.0.0.1") || url.starts_with("http://localhost")
 }
 
+fn is_production_env() -> bool {
+    let is_prod = |key: &str| {
+        env::var(key)
+            .ok()
+            .map(|v| v.trim().eq_ignore_ascii_case("production"))
+            .unwrap_or(false)
+    };
+    let has_railway = env::var("RAILWAY_ENVIRONMENT")
+        .ok()
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false);
+    is_prod("NODE_ENV") || is_prod("FTDP_ENV") || has_railway
+}
+
+fn extract_flag_value(args: &[String], flag: &str) -> Option<String> {
+    let prefix = format!("{}=", flag);
+    let mut i = 1;
+    while i < args.len() {
+        if args[i] == flag && i + 1 < args.len() {
+            return Some(args[i + 1].clone());
+        }
+        if let Some(rest) = args[i].strip_prefix(&prefix) {
+            return Some(rest.to_string());
+        }
+        i += 1;
+    }
+    None
+}
+
+fn load_records_input(
+    records_file: Option<&str>,
+    allow_dev_synthetic_demo: bool,
+) -> Result<Option<RecordsInput>, String> {
+    let raw_json = if let Some(path) = records_file {
+        Some(
+            fs::read_to_string(path)
+                .map_err(|e| format!("Failed to read --records-file {}: {}", path, e))?,
+        )
+    } else {
+        match env::var("FTDP_ZK_RECORDS_JSON") {
+            Ok(val) if !val.trim().is_empty() => Some(val),
+            _ => None,
+        }
+    };
+
+    match raw_json {
+        Some(json) => {
+            let parsed: RecordsInput = serde_json::from_str(&json)
+                .map_err(|e| format!("Invalid records JSON input: {}", e))?;
+            Ok(Some(parsed))
+        }
+        None if allow_dev_synthetic_demo => {
+            if is_production_env() {
+                return Err(
+                    "--allow-dev-synthetic-demo is forbidden in production / Railway environments"
+                        .to_string(),
+                );
+            }
+            eprintln!(
+                "WARNING: --allow-dev-synthetic-demo active; proving synthetic smoke record only (NOT valid for production attestation)."
+            );
+            Ok(None)
+        }
+        None => Err(
+            "Real records input is required in --daemon mode: pass --records-file <path> or set FTDP_ZK_RECORDS_JSON (synthetic smoke requires explicit --allow-dev-synthetic-demo outside production)."
+                .to_string(),
+        ),
+    }
+}
+
+/// Fetches ALL revocation pages from `/v1/consent/revocations`, failing closed on any HTTP, JSON,
+/// or pagination error (never silently defaulting to empty revocations).
+fn fetch_all_revocations(agent: &ureq::Agent, api_base: &str) -> Result<Vec<RevocationEntry>, String> {
+    let mut all: Vec<RevocationEntry> = Vec::new();
+    let mut offset: usize = 0;
+    let mut expected_total: Option<u64> = None;
+
+    for _page in 0..MAX_REVOCATION_PAGES {
+        let rev_url = format!(
+            "{}/v1/consent/revocations?limit={}&offset={}",
+            api_base, REVOCATION_PAGE_LIMIT, offset
+        );
+        let resp = agent
+            .get(&rev_url)
+            .call()
+            .map_err(|e| format!("Failed fetching revocations page at offset {}: {}", offset, e))?;
+        if resp.status() < 200 || resp.status() >= 300 {
+            return Err(format!(
+                "Revocations endpoint returned HTTP {} at offset {}",
+                resp.status(),
+                offset
+            ));
+        }
+        let body: RevocationsResponse = resp
+            .into_json()
+            .map_err(|e| format!("Failed parsing revocations JSON at offset {}: {}", offset, e))?;
+
+        if expected_total.is_none() {
+            expected_total = body.revoked_count;
+        }
+        let page_len = body.revocations.len();
+        all.extend(body.revocations);
+        offset += page_len;
+
+        if page_len == 0 {
+            if let Some(total) = expected_total {
+                if (all.len() as u64) < total {
+                    return Err(format!(
+                        "Incomplete revocations pagination: received {} of {} entries",
+                        all.len(),
+                        total
+                    ));
+                }
+            }
+            return Ok(all);
+        }
+
+        if let Some(total) = expected_total {
+            if (offset as u64) >= total {
+                return Ok(all);
+            }
+        } else if page_len < REVOCATION_PAGE_LIMIT {
+            return Ok(all);
+        }
+    }
+
+    if let Some(total) = expected_total {
+        if (all.len() as u64) < total {
+            return Err(format!(
+                "Revocations exceeded pagination cap ({} pages); received {} of {}",
+                MAX_REVOCATION_PAGES,
+                all.len(),
+                total
+            ));
+        }
+    }
+    Ok(all)
+}
+
 fn prove_witness(
     witness: &UnionEpochWitness,
     use_groth16: bool,
     worker_secret: Option<&str>,
-    claim_digest_hint: Option<&str>,
 ) -> Result<ExportedRisc0Receipt, String> {
     let exec_env = ExecutorEnv::builder()
         .write(witness)
@@ -158,8 +343,11 @@ fn prove_witness(
         .map(|g| g.seal.clone())
         .unwrap_or_default();
 
-    let stark_attestation = match (worker_secret, claim_digest_hint) {
-        (Some(secret), Some(claim_digest)) if !secret.is_empty() => {
+    // Sign the exact ReceiptClaim derived from (FTDP_UNION_GUEST_ID, canonical_journal_json),
+    // matching `submitVerifiedRisc0Receipt` in `node/src/agentic/passport.ts`.
+    let claim_digest = compute_risc0_claim_digest_hex(FTDP_UNION_GUEST_ID, &canonical_journal_json);
+    let stark_attestation = match worker_secret {
+        Some(secret) if !secret.is_empty() => {
             let msg = format!(
                 "ftdp:stark-attest:v1:{}:{}:{}",
                 journal.union_id,
@@ -194,7 +382,7 @@ fn prove_witness(
     })
 }
 
-fn run_railway_daemon() -> Result<(), String> {
+fn run_railway_daemon(args: &[String]) -> Result<(), String> {
     let api_base = env::var("FTDP_NODE_URL")
         .unwrap_or_else(|_| "https://ftdp-node-production.up.railway.app".to_string())
         .trim_end_matches('/')
@@ -202,7 +390,12 @@ fn run_railway_daemon() -> Result<(), String> {
     if !is_allowed_node_url(&api_base) {
         return Err(format!("FTDP_NODE_URL must use https:// (got {})", api_base));
     }
-    let api_key = env::var("FTDP_API_KEY").map_err(|_| "FTDP_API_KEY env var is required in --daemon mode".to_string())?;
+    let api_key = env::var("FTDP_API_KEY")
+        .map_err(|_| "FTDP_API_KEY env var is required in --daemon mode".to_string())?;
+    let records_file = extract_flag_value(args, "--records-file");
+    let allow_dev_synthetic_demo = args.iter().any(|a| a == "--allow-dev-synthetic-demo");
+    let records_input = load_records_input(records_file.as_deref(), allow_dev_synthetic_demo)?;
+
     let worker_secret = env::var("FTDP_ZK_WORKER_SECRET").ok();
     let interval_sec: u64 = env::var("FTDP_PROVE_INTERVAL_SEC")
         .ok()
@@ -216,8 +409,11 @@ fn run_railway_daemon() -> Result<(), String> {
 
     let image_id_hex = image_id_to_hex(FTDP_UNION_GUEST_ID);
     println!(
-        "FTDP Railway RISC Zero STARK Daemon started | api={} | interval={}s | imageId={}",
-        api_base, interval_sec, image_id_hex
+        "FTDP Railway RISC Zero STARK Daemon started | api={} | interval={}s | imageId={} | devSynthetic={}",
+        api_base,
+        interval_sec,
+        image_id_hex,
+        records_input.is_none()
     );
 
     let mut epoch_counter: u64 = SystemTime::now()
@@ -226,61 +422,130 @@ fn run_railway_daemon() -> Result<(), String> {
         .unwrap_or(1);
 
     loop {
-        let rev_url = format!("{}/v1/consent/revocations?limit=500", api_base);
-        let live_revocations: Vec<RevocationEntry> = agent
-            .get(&rev_url)
-            .call()
-            .ok()
-            .and_then(|r| r.into_json::<RevocationsResponse>().ok())
-            .map(|p| p.revocations)
-            .unwrap_or_default();
+        // Reload records file on each cycle when supplied so updated epoch exports are picked up
+        let cycle_records = match records_file.as_deref() {
+            Some(path) => match load_records_input(Some(path), false) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("FAIL-CLOSED: {} — skipping proving cycle", e);
+                    thread::sleep(Duration::from_secs(interval_sec));
+                    continue;
+                }
+            },
+            None => match (&records_input, allow_dev_synthetic_demo) {
+                (Some(_), _) => match load_records_input(None, false) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        eprintln!("FAIL-CLOSED: {} — skipping proving cycle", e);
+                        thread::sleep(Duration::from_secs(interval_sec));
+                        continue;
+                    }
+                },
+                (None, true) => None,
+                (None, false) => {
+                    return Err("Missing records input in --daemon mode".to_string());
+                }
+            },
+        };
+
+        // Fail closed if revocations cannot be fetched cleanly (never silently prove with empty set)
+        let live_revocations = match fetch_all_revocations(&agent, &api_base) {
+            Ok(revs) => revs,
+            Err(e) => {
+                eprintln!("FAIL-CLOSED: {} — refusing to prove with stale/empty revocations", e);
+                thread::sleep(Duration::from_secs(interval_sec));
+                continue;
+            }
+        };
+
+        // Preserve global revocation root parity with node/src/agentic/forceRevoke.ts:
+        // include every canonical lowercase tuple `<union_id>:<user_pubkey_hash>:<consent_hash>`;
+        // the zkVM guest excludes records only where rev_union == "*" or rev_union == witness.union_id.
+        let forced_revocations: Vec<String> = live_revocations
+            .iter()
+            .map(|r| format_revocation_tuple(&r.union_id, &r.user_pubkey_hash, &r.consent_hash))
+            .collect();
 
         let bundle_url = format!("{}/v1/passport/witness-bundle", api_base);
         match agent.get(&bundle_url).call() {
             Ok(resp) => match resp.into_json::<WitnessBundleResponse>() {
                 Ok(bundle) => {
+                    let union_count = bundle.unions.len();
                     for u in bundle.unions {
                         if u.pii_fields != 0 {
                             eprintln!("SKIP {} — non-zero pii_fields detected!", u.union_id);
                             continue;
                         }
+                        let records = match &cycle_records {
+                            Some(RecordsInput::ByUnion(map)) => match map.get(&u.union_id) {
+                                Some(recs) if !recs.is_empty() => recs.clone(),
+                                _ => {
+                                    eprintln!(
+                                        "SKIP {} — no real records supplied for union_id in records input",
+                                        u.union_id
+                                    );
+                                    continue;
+                                }
+                            },
+                            Some(RecordsInput::Flat(recs)) => {
+                                if union_count != 1 {
+                                    eprintln!(
+                                        "SKIP {} — flat records array only allowed for single-union bundles (got {} unions); use a JSON object keyed by union_id",
+                                        u.union_id, union_count
+                                    );
+                                    continue;
+                                }
+                                if recs.is_empty() {
+                                    eprintln!("SKIP {} — records array is empty", u.union_id);
+                                    continue;
+                                }
+                                recs.clone()
+                            }
+                            None => {
+                                // Only reachable when explicit --allow-dev-synthetic-demo is passed outside production
+                                let uid_hash = normalize_hex32(&format!(
+                                    "dev-synthetic-demo:{}:{}",
+                                    u.union_id, epoch_counter
+                                ));
+                                vec![ConsentedZeroPiiRecord {
+                                    record_id: format!("dev-demo-{}-{}", u.union_id, epoch_counter),
+                                    uid_hash,
+                                    contributor_id: format!("dev-demo:{}", u.union_id),
+                                    topic: "dev-synthetic-smoke-cohort".to_string(),
+                                    flags: "11".to_string(),
+                                    consent_granted: true,
+                                    pii_fields: 0,
+                                    weight: u.signal_count.clamp(1, 1_000_000),
+                                }]
+                            }
+                        };
+
                         let consent_root = normalize_hex32(&u.consent_root);
                         let schema_hash = normalize_hex32(&u.schema_hash);
-                        let mut forced_revocations: Vec<String> = Vec::new();
-                        for r in &live_revocations {
-                            if r.union_id == "*" || r.union_id == u.union_id {
-                                forced_revocations.push(r.user_pubkey_hash.clone());
-                                forced_revocations.push(r.consent_hash.clone());
-                            }
-                        }
-                        let uid_hash = normalize_hex32(&format!("union-epoch:{}:{}", u.union_id, epoch_counter));
                         let witness = UnionEpochWitness {
                             union_id: u.union_id.clone(),
                             epoch_id: epoch_counter,
                             consent_root,
                             schema_hash,
-                            records: vec![ConsentedZeroPiiRecord {
-                                record_id: format!("epoch-{}-{}", u.union_id, epoch_counter),
-                                uid_hash,
-                                contributor_id: format!("union-epoch:{}", u.union_id),
-                                topic: "aggregated-zero-pii-cohort".to_string(),
-                                flags: "11".to_string(),
-                                consent_granted: true,
-                                pii_fields: 0,
-                                weight: u.signal_count.clamp(1, 1_000_000),
-                            }],
-                            forced_revocations,
+                            records,
+                            forced_revocations: forced_revocations.clone(),
                         };
 
-                        let claim_hint = u.zk_claim.as_ref().map(|c| c.claim_digest.as_str());
-                        println!("Proving RISC Zero STARK for {} (epoch {})...", u.union_id, epoch_counter);
-                        let exported = match prove_witness(&witness, false, worker_secret.as_deref(), claim_hint) {
-                            Ok(exp) => exp,
-                            Err(e) => {
-                                eprintln!("Proving failed for {}: {}", u.union_id, e);
-                                continue;
-                            }
-                        };
+                        println!(
+                            "Proving RISC Zero STARK for {} (epoch {}, {} records, {} revocations)...",
+                            u.union_id,
+                            epoch_counter,
+                            witness.records.len(),
+                            witness.forced_revocations.len()
+                        );
+                        let exported =
+                            match prove_witness(&witness, false, worker_secret.as_deref()) {
+                                Ok(exp) => exp,
+                                Err(e) => {
+                                    eprintln!("Proving failed for {}: {}", u.union_id, e);
+                                    continue;
+                                }
+                            };
 
                         let payload = match serde_json::to_value(&exported) {
                             Ok(v) => v,
@@ -296,13 +561,22 @@ fn run_railway_daemon() -> Result<(), String> {
                             .set("x-ftdp-api-key", &api_key)
                             .send_json(payload)
                         {
-                            Ok(r) => println!(
-                                "Published RISC Zero STARK receipt for {} -> HTTP {} (starkHash={})",
-                                u.union_id,
-                                r.status(),
-                                &exported.stark_receipt_hash[..18]
-                            ),
-                            Err(e) => eprintln!("Failed publishing STARK receipt for {}: {}", u.union_id, e),
+                            Ok(r) => {
+                                let preview = if exported.stark_receipt_hash.len() >= 18 {
+                                    &exported.stark_receipt_hash[..18]
+                                } else {
+                                    &exported.stark_receipt_hash
+                                };
+                                println!(
+                                    "Published RISC Zero STARK receipt for {} -> HTTP {} (starkHash={})",
+                                    u.union_id,
+                                    r.status(),
+                                    preview
+                                );
+                            }
+                            Err(e) => {
+                                eprintln!("Failed publishing STARK receipt for {}: {}", u.union_id, e)
+                            }
                         }
                     }
                     epoch_counter += 1;
@@ -319,21 +593,29 @@ fn run_railway_daemon() -> Result<(), String> {
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.iter().any(|a| a == "--daemon") {
-        if let Err(e) = run_railway_daemon() {
+        if let Err(e) = run_railway_daemon(&args) {
             eprintln!("Daemon error: {}", e);
             std::process::exit(1);
         }
         return;
     }
 
-    if args.len() < 3 {
+    let use_groth16 = args.iter().any(|a| a == "--groth16");
+    let positional: Vec<&str> = args[1..]
+        .iter()
+        .filter(|a| !a.starts_with("--"))
+        .map(|s| s.as_str())
+        .collect();
+
+    if positional.len() < 2 {
         eprintln!("Usage:");
-        eprintln!("  ftdp-risc0-prover --daemon                                (Railway self-hosted STARK worker)");
-        eprintln!("  ftdp-risc0-prover <witness.json> <receipt.json> [--groth16] (Single-shot CLI prover)");
+        eprintln!("  ftdp-risc0-prover --daemon --records-file <records.json>     (Railway STARK worker; or FTDP_ZK_RECORDS_JSON)");
+        eprintln!("  ftdp-risc0-prover --daemon --allow-dev-synthetic-demo        (Non-production smoke demo only)");
+        eprintln!("  ftdp-risc0-prover <witness.json> <receipt.json> [--groth16]  (Single-shot CLI prover)");
         std::process::exit(1);
     }
 
-    let witness_json = match fs::read_to_string(&args[1]) {
+    let witness_json = match fs::read_to_string(positional[0]) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("Failed to read witness JSON: {}", e);
@@ -347,10 +629,9 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let use_groth16 = args.iter().any(|a| a == "--groth16");
     let worker_secret = env::var("FTDP_ZK_WORKER_SECRET").ok();
 
-    let exported = match prove_witness(&witness, use_groth16, worker_secret.as_deref(), None) {
+    let exported = match prove_witness(&witness, use_groth16, worker_secret.as_deref()) {
         Ok(e) => e,
         Err(e) => {
             eprintln!("{}", e);
@@ -364,12 +645,12 @@ fn main() {
             std::process::exit(1);
         }
     };
-    if let Err(e) = fs::write(&args[2], serialized) {
+    if let Err(e) = fs::write(positional[1], serialized) {
         eprintln!("Failed to write exported receipt: {}", e);
         std::process::exit(1);
     }
     println!(
         "Proved & verified FTDP RISC Zero epoch receipt -> {} (mode: {}, imageId: {})",
-        args[2], exported.proof_mode, exported.image_id
+        positional[1], exported.proof_mode, exported.image_id
     );
 }

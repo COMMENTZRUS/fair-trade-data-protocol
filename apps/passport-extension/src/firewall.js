@@ -106,7 +106,53 @@ const SENSITIVE_PATH_RE =
   /\/(login|signin|sign-in|signup|sign-up|register|forgot-password|auth|oauth|sso|checkout|cart|billing|payment|payments|orders|invoice|invoices|wallet|api-keys|account|settings|profile|password|reset-password|verify|2fa|mfa|admin|wp-admin|patient|medical|messages|inbox|dm|direct)\b/i;
 
 const PRIVATE_OR_LOCAL_HOST_RE =
-  /^(localhost|.*\.localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|0\.0\.0\.0|\[::1\]|\[f[cd][0-9a-f:]*\]|\[fe[89ab][0-9a-f:]*\]|.*\.local|.*\.internal|.*\.lan)$/i;
+  /^(localhost|.*\.localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|0\.\d+\.\d+\.\d+|\[::1?\]|\[f[cd][0-9a-f:]*\]|\[fe[89ab][0-9a-f:]*\]|.*\.local|.*\.internal|.*\.lan)$/i;
+
+const API_KEY_VALUE_RE =
+  /\b(?:sk-proj-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|xoxb-[0-9A-Za-z-]{16,})/g;
+const EMAIL_VALUE_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+const JWT_VALUE_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{8,})?/g;
+const IPV4_VALUE_RE = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g;
+const IPV6_VALUE_RE = /\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\b/g;
+const SSN_VALUE_RE = /\b\d{3}[-\s]?\d{2}[-\s]?\d{4}\b/g;
+const CARD_VALUE_RE = /(?:\d[ -]*?){13,19}/g;
+const PHONE_VALUE_RE = /(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]\d{3}[\s.-]\d{4}\b/g;
+const UNFORMATTED_PHONE_RE = /\b(?:\+?1)?\d{10}\b/g;
+const UUID_VALUE_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+
+function isPrivateOrMappedIpv6Host(hostname) {
+  const bare = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  if (!bare.includes(":")) return false;
+  if (bare === "::" || bare === "::1") return true;
+  if (/^fe[89ab][0-9a-f]*:/i.test(bare) || /^f[cd][0-9a-f]*:/i.test(bare) || /^64:ff9b:/i.test(bare)) {
+    return true;
+  }
+  // Expand compressed IPv6 (supporting trailing dotted IPv4 like ::ffff:127.0.0.1) to 8 16-bit groups
+  let addr = bare;
+  const v4Match = addr.match(/(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4Match) {
+    const octs = v4Match.slice(1).map((x) => Number(x));
+    if (octs.some((o) => o < 0 || o > 255)) return true;
+    const hi = ((octs[0] << 8) | octs[1]).toString(16);
+    const lo = ((octs[2] << 8) | octs[3]).toString(16);
+    addr = addr.slice(0, -v4Match[0].length) + `${hi}:${lo}`;
+  }
+  const halves = addr.split("::");
+  if (halves.length > 2) return true;
+  const left = halves[0] ? halves[0].split(":").filter(Boolean) : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":").filter(Boolean) : [];
+  const fillCount = 8 - (left.length + right.length);
+  if (halves.length === 1 && left.length !== 8) return false;
+  if (fillCount < 0) return true;
+  const groups = (halves.length === 2 ? [...left, ...Array(fillCount).fill("0"), ...right] : left).map((g) =>
+    parseInt(g, 16)
+  );
+  if (groups.length !== 8 || groups.some((g) => Number.isNaN(g))) return false;
+  const isAllZeroPrefix = groups.slice(0, 5).every((g) => g === 0);
+  // ::ffff:0:0/96 (IPv4-mapped IPv6) and ::/96 (IPv4-compatible IPv6)
+  if (isAllZeroPrefix && (groups[5] === 0xffff || groups[5] === 0)) return true;
+  return false;
+}
 
 /**
  * Deterministic coarse open-web topic taxonomy (30+ high-value B2B / AI / ad cohorts).
@@ -214,14 +260,65 @@ export const COARSE_TOPIC_RULES = [
 export const CANONICAL_EDGE_TOPICS = COARSE_TOPIC_RULES.map((r) => r.topic);
 
 /**
- * Strips any query strings, fragments, emails, IPs, SSNs, cards, or long hex/UUID tokens
- * from a local string before local topic classification.
+ * Redacts PII and secrets (emails, JWTs, API keys, IPs, SSNs, cards, formatted/unformatted phones)
+ * while preserving normal punctuation such as `/`, `-`, and `_`.
+ */
+export function scrubPiiPreservePunctuation(raw, maxLen = 300, replacement = "[redacted]") {
+  if (typeof raw !== "string" || !raw) return "";
+  return raw
+    .replace(API_KEY_VALUE_RE, replacement)
+    .replace(JWT_VALUE_RE, replacement)
+    .replace(EMAIL_VALUE_RE, replacement)
+    .replace(IPV4_VALUE_RE, replacement)
+    .replace(IPV6_VALUE_RE, replacement)
+    .replace(SSN_VALUE_RE, replacement)
+    .replace(CARD_VALUE_RE, replacement)
+    .replace(PHONE_VALUE_RE, replacement)
+    .replace(UNFORMATTED_PHONE_RE, replacement)
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLen);
+}
+
+/**
+ * Slash-preserving URL path scrubber: strips query/hash, runs PII & secret regexes
+ * before any normalization, preserves `/`, `-`, and `_`, and guarantees a leading `/`.
+ */
+export function scrubLocalPath(rawPath, maxLen = 140) {
+  if (typeof rawPath !== "string" || !rawPath.trim()) return "/";
+  let stripped = rawPath.trim().split("?")[0].split("#")[0];
+  try {
+    stripped = decodeURIComponent(stripped);
+  } catch {
+    // Keep original if malformed percent-encoding
+  }
+  stripped = stripped
+    .replace(API_KEY_VALUE_RE, "[redacted]")
+    .replace(JWT_VALUE_RE, "[redacted]")
+    .replace(EMAIL_VALUE_RE, "[redacted]")
+    .replace(IPV4_VALUE_RE, "[redacted]")
+    .replace(IPV6_VALUE_RE, "[redacted]")
+    .replace(SSN_VALUE_RE, "[redacted]")
+    .replace(CARD_VALUE_RE, "[redacted]")
+    .replace(PHONE_VALUE_RE, "[redacted]")
+    .replace(UNFORMATTED_PHONE_RE, "[redacted]")
+    .replace(UUID_VALUE_RE, "[redacted]")
+    .replace(/(?<=\/)[0-9a-f]{16,}(?=\/|$)/gi, "[redacted]")
+    .replace(/\/{2,}/g, "/")
+    .replace(/\s+/g, "")
+    .trim();
+  if (!stripped) return "/";
+  return (stripped.startsWith("/") ? stripped : `/${stripped}`).slice(0, maxLen);
+}
+
+/**
+ * Strips any query strings, fragments, emails, IPs, SSNs, cards, JWTs, API keys, phones,
+ * or long hex/UUID tokens from a local string before local topic classification.
  */
 export function scrubLocalString(raw) {
   if (typeof raw !== "string" || !raw) return "";
-  return raw
-    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, " ")
-    .replace(/\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g, " ")
+  return scrubPiiPreservePunctuation(raw, 600, " ")
+    .replace(UUID_VALUE_RE, " ")
     .replace(/\b[0-9a-f]{16,}\b/gi, " ")
     .replace(/\b\d{5,}\b/g, " ")
     .replace(/[-_/]+/g, " ")
@@ -260,8 +357,8 @@ export function evaluateUrlFirewall(rawUrl, options = {}) {
     };
   }
 
-  const host = parsed.hostname.toLowerCase();
-  if (!host || !host.includes(".") || PRIVATE_OR_LOCAL_HOST_RE.test(host)) {
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  if (!host || !host.includes(".") && !host.includes(":") || PRIVATE_OR_LOCAL_HOST_RE.test(host) || isPrivateOrMappedIpv6Host(host)) {
     return {
       allowed: false,
       category: "Local / Intranet",
@@ -277,7 +374,8 @@ export function evaluateUrlFirewall(rawUrl, options = {}) {
         .toLowerCase()
         .replace(/^https?:\/\//, "")
         .replace(/\/.*$/, "")
-        .replace(/:\d+$/, "");
+        .replace(/:\d+$/, "")
+        .replace(/\.+$/, "");
       if (!clean) continue;
       if (host === clean || host.endsWith(`.${clean}`)) {
         return {
@@ -301,13 +399,21 @@ export function evaluateUrlFirewall(rawUrl, options = {}) {
   }
 
   // Sensitive auth/checkout/account/inbox routes on both pathname and SPA hash fragment
-  const cleanPathname = (parsed.pathname || "/").toLowerCase();
-  let decodedHash = "";
-  try {
-    decodedHash = decodeURIComponent(parsed.hash || "").toLowerCase();
-  } catch {
-    decodedHash = String(parsed.hash || "").toLowerCase();
-  }
+  const decodeAndCollapse = (rawPart) => {
+    let dec = String(rawPart || "");
+    for (let i = 0; i < 2; i++) {
+      try {
+        const next = decodeURIComponent(dec);
+        if (next === dec) break;
+        dec = next;
+      } catch {
+        break;
+      }
+    }
+    return dec.toLowerCase().replace(/\/{2,}/g, "/");
+  };
+  const cleanPathname = decodeAndCollapse(parsed.pathname || "/");
+  const decodedHash = decodeAndCollapse(parsed.hash || "");
   if (SENSITIVE_PATH_RE.test(cleanPathname) || SENSITIVE_PATH_RE.test(decodedHash)) {
     return {
       allowed: false,
@@ -384,7 +490,7 @@ const NEWS_HOST_RE =
  */
 export function sanitizeLocalVisitMeta(rawTitle, host, pathClean = "/", topic = "general-web") {
   const cleanHost = String(host || "").toLowerCase();
-  const safePath = scrubLocalString(String(pathClean || "/")).slice(0, 140) || "/";
+  const safePath = scrubLocalPath(String(pathClean || "/"), 140);
   if (SEARCH_HOST_RE.test(cleanHost)) {
     const pretty = String(topic || "web-search")
       .split("-")
@@ -392,10 +498,11 @@ export function sanitizeLocalVisitMeta(rawTitle, host, pathClean = "/", topic = 
       .join(" ");
     return { titleClean: `Search: ${pretty}`, pathClean: "/search" };
   }
-  const scrubbedTitle = scrubLocalString(String(rawTitle || cleanHost))
-    .replace(/\b\d{3}[-\s]?\d{2}[-\s]?\d{4}\b/g, "[redacted]")
-    .replace(/(?:\d[ -]*?){13,19}/g, "[redacted]")
-    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "[redacted]")
+  // Run PII & secret regexes (JWT, SSN, card, formatted/unformatted phone, API keys, email) BEFORE punctuation normalization
+  const preScrubbed = scrubPiiPreservePunctuation(String(rawTitle || cleanHost), 300, "[redacted]");
+  const scrubbedTitle = preScrubbed
+    .replace(UUID_VALUE_RE, "[redacted]")
+    .replace(/\b[0-9a-f]{16,}\b/gi, "[redacted]")
     .replace(/\s+/g, " ")
     .trim();
   return {

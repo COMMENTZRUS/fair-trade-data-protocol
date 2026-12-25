@@ -373,7 +373,7 @@ export async function uploadAns104ToTurbo(params: {
       }
       return {
         txId,
-        arweaveUrl: arweaveTxUrl(txId, gatewayBase),
+        arweaveUrl: arweaveTxUrl(txId, gatewayBase, params.allowInsecureHttp),
         endpoint,
         byteLength: rawDataItem.length,
         dataByteLength: params.dataBytes.length,
@@ -463,7 +463,7 @@ export async function fetchJsonFromArweave<T = unknown>(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 12_000);
   try {
-    const res = await doFetch(arweaveTxUrl(txId, safeBase), {
+    const res = await doFetch(arweaveTxUrl(txId, safeBase, options.allowInsecureHttp), {
       headers: { Accept: "application/json" },
       redirect: "error",
       signal: controller.signal,

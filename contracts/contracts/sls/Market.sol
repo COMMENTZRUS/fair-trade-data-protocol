@@ -17,7 +17,7 @@ contract Market is ReentrancyGuard {
         uint256 id;
         bytes32 deploymentId;
         bytes32 dataId;
-        address paymentToken; // address(0) for native token, or ERC-20 address (USDC / FTD)
+        address paymentToken; // address(0) for native token, or ERC-20 address (e.g. USDC)
         uint256 pricePerSecond;
         uint256 minDuration;
         uint256 maxDuration;
@@ -60,6 +60,7 @@ contract Market is ReentrancyGuard {
     error ConflictingActiveGrant(uint256 offerId);
     error InvalidDuration(uint256 duration, uint256 minDuration, uint256 maxDuration);
     error InsufficientNativePayment(uint256 required, uint256 provided);
+    error FeeOnTransferNotSupported(uint256 expected, uint256 received);
     error TransferFailed();
     error EmptyOfferList();
 
@@ -141,7 +142,6 @@ contract Market is ReentrancyGuard {
 
     function _verifyPurchaseCaller(bytes32 recipientDeploymentId) internal view {
         if (
-            clientConfig.getDeploymentId(msg.sender) != recipientDeploymentId &&
             !clientConfig.hasRole(recipientDeploymentId, msg.sender, clientConfig.ROLE_ADMIN()) &&
             !clientConfig.hasRole(recipientDeploymentId, msg.sender, clientConfig.ROLE_GRANT())
         ) {
@@ -188,11 +188,17 @@ contract Market is ReentrancyGuard {
                     if (!ok) revert TransferFailed();
                 }
             } else if (cost > 0) {
+                uint256 balBefore = IERC20(paymentToken).balanceOf(offer.beneficiary);
                 IERC20(paymentToken).safeTransferFrom(msg.sender, offer.beneficiary, cost);
+                uint256 received = IERC20(paymentToken).balanceOf(offer.beneficiary) - balBefore;
+                if (received != cost) revert FeeOnTransferNotSupported(cost, received);
             }
 
-            // Extend existing compatible grant expiration if the buyer already holds an active grant
+            // Extend existing compatible grant expiration while capping total remaining duration at offer.maxDuration
             uint256 newExpires = existing.expires > block.timestamp ? existing.expires + duration : expires;
+            if (offer.maxDuration != 0 && newExpires - block.timestamp > offer.maxDuration) {
+                revert InvalidDuration(newExpires - block.timestamp, offer.minDuration, offer.maxDuration);
+            }
 
             accessPermissions.setPermissionsAdmin(
                 offer.deploymentId,

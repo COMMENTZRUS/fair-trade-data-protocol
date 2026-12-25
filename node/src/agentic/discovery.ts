@@ -269,8 +269,8 @@ ${MCP_TOOL_NAMES.map((t) => `- ${t}`).join("\n")}
 ## Compliance Proof-as-a-Service & Auto-Compliant Smart Contact Lists (GDPR, CCPA & EU AI Act)
 - Browser Snippet (v1.5.0): Declarative \`<form data-ftdp-compliance-list="..." data-ftdp-purposes="...">\` + \`[data-ftdp-consent-checkbox]\`, \`FTDP.recordOptIn()\`, and zero-email local-hash \`FTDP.recordRevocation()\`
 - Public Groth16 Exclusion Simulator (no auth): POST ${cleanApi}/v1/compliance/simulate
-- Record Timestamped Opt-In Proof: POST ${cleanApi}/v1/compliance/opt-ins (SHA-256 subjectHash + policyHash; optional contact encrypted owner-only via AES-256-GCM)
-- Zero-Email Opt-Out / GDPR Art. 17 Erasure: POST ${cleanApi}/v1/compliance/revocations (permanently deletes encrypted contact envelope & writes zero-PII tombstone)
+- Record Timestamped Opt-In Proof: POST ${cleanApi}/v1/compliance/opt-ins (owner/operator/write-token auth required unless FTDP_ALLOW_PUBLIC_COMPLIANCE_FORMS=true; SHA-256 subjectHash + policyHash; optional contact encrypted owner-only via AES-256-GCM)
+- Zero-Email Opt-Out / GDPR Art. 17 Erasure: POST ${cleanApi}/v1/compliance/revocations (accepts subjectHash [recommended, zero-email] or raw email [hashed and discarded immediately]; permanently deletes encrypted contact envelope & writes zero-PII tombstone; owner/operator/write-token auth required unless FTDP_ALLOW_PUBLIC_COMPLIANCE_FORMS=true)
 - Compliance Overview (owner / scoped key): GET ${cleanApi}/v1/compliance/deployments/:id/overview
 - Smart Contact Lists Export (owner / scoped key): GET ${cleanApi}/v1/compliance/deployments/:id/smart-contacts?format=json|csv|hubspot|klaviyo|mailchimp (auto-excludes off-chain & Solana L1 Force-Revoke withdrawals; CSV formula-injection neutralized)
 - Prove Audit Epoch (owner / scoped key): POST ${cleanApi}/v1/compliance/deployments/:id/epochs/prove (196B BLS12-381 Groth16 + RISC Zero ReceiptClaim, piiFields: 0)
@@ -368,11 +368,14 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       },
       "/v1/unions/{id}/signals": {
         post: {
-          summary: "Fail-closed zero-PII aggregate signal ingestion bridge (Panorama 1-snippet compatible)",
+          summary: "Authenticated fail-closed zero-PII aggregate signal ingestion bridge (operator, write:signals key, Bearer JWT, or x-ftdp-write-token)",
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
           parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
           responses: {
             "201": { description: "Signal accepted" },
             "400": { description: "pii_forbidden or invalid payload" },
+            "401": { description: "Unauthorized" },
+            "403": { description: "Forbidden" },
             "429": { description: "Per-publisher Sybil rate cap exceeded" },
           },
         },
@@ -450,10 +453,37 @@ export function buildOpenApiJson(apiBaseUrl: string) {
           responses: { "200": { description: "Union ZK receipt" }, "404": { description: "Not found" } },
         },
       },
+      "/v1/passport/signals": {
+        post: {
+          summary: "Ingest single zero-PII Passport extension signal (IP-rate-limited)",
+          responses: { "201": { description: "Signal accepted" }, "400": { description: "pii_forbidden or invalid payload" }, "429": { description: "Rate or capacity limit exceeded" } },
+        },
+      },
+      "/v1/passport/stats": {
+        get: {
+          summary: "Inspect Passport contributor stats by wallet (?wallet=...)",
+          parameters: [{ name: "wallet", in: "query", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "Passport contributor stats" }, "400": { description: "Invalid wallet" } },
+        },
+      },
       "/v1/passport/batch-signals": {
         post: {
           summary: "Ingest edge-aggregated anonymous topic intent batches from Living History App (v3.3.1+)",
           responses: { "201": { description: "Batch accepted" }, "400": { description: "pii_forbidden or invalid batch" }, "429": { description: "Rate cap exceeded" } },
+        },
+      },
+      "/v1/epochs/daily": {
+        get: {
+          summary: "List daily scheduled zero-PII epoch snapshots and share schedules",
+          parameters: [{ name: "limit", in: "query", required: false, schema: { type: "integer" } }],
+          responses: { "200": { description: "Daily epoch snapshot schedule and history" } },
+        },
+      },
+      "/v1/epochs/daily/run": {
+        post: {
+          summary: "Trigger daily zero-PII epoch snapshot & settlement manually (operator auth required)",
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }],
+          responses: { "200": { description: "Snapshot completed" }, "401": { description: "Unauthorized" } },
         },
       },
       "/v1/consent/force-revoke/prepare": {
@@ -497,6 +527,48 @@ export function buildOpenApiJson(apiBaseUrl: string) {
           summary: "Stateless IP-rate-limited AI chat over local Living History browser sessions (Privacy Shield scrubbed)",
           responses: { "200": { description: "AI response" }, "429": { description: "IP rate limit exceeded" } },
         },
+      },
+      "/v1/living-history/sync-key": {
+        get: { summary: "Inspect Living History extension sync key status (owner auth)", security: [{ AgentKeyBearer: [] }], responses: { "200": { description: "OK" } } },
+        post: { summary: "Issue/rotate Living History extension sync key (owner auth)", security: [{ AgentKeyBearer: [] }], responses: { "201": { description: "Issued" } } },
+        delete: { summary: "Revoke Living History extension sync key (owner auth)", security: [{ AgentKeyBearer: [] }], responses: { "200": { description: "Revoked" } } },
+      },
+      "/v1/living-history/sessions": {
+        get: { summary: "List encrypted Living History sessions (owner or sync key)", security: [{ AgentKeyBearer: [] }], responses: { "200": { description: "OK" } } },
+        post: { summary: "Save encrypted Living History session envelope", security: [{ AgentKeyBearer: [] }], responses: { "201": { description: "Saved" } } },
+        delete: { summary: "Clear all Living History sessions (owner JWT)", security: [{ AgentKeyBearer: [] }], responses: { "200": { description: "Cleared" } } },
+      },
+      "/v1/living-history/sessions/{id}": {
+        delete: { summary: "Delete a single Living History session (owner JWT)", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }], responses: { "200": { description: "Deleted" } } },
+      },
+      "/v1/living-history/chat": {
+        post: { summary: "Owner-authenticated chat over encrypted Living History Vault", security: [{ AgentKeyBearer: [] }], responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" } } },
+      },
+      "/v1/living-history/context-grants": {
+        get: { summary: "List portable BYOC AI context grants (owner auth)", security: [{ AgentKeyBearer: [] }], responses: { "200": { description: "OK" } } },
+        post: { summary: "Create portable BYOC AI context grant (owner auth)", security: [{ AgentKeyBearer: [] }], responses: { "201": { description: "Created" } } },
+      },
+      "/v1/living-history/context-grants/read": {
+        get: { summary: "Read user context using ftdp_ctx_ token", responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" } } },
+      },
+      "/v1/living-history/context-grants/{id}/kill-switch": {
+        post: { summary: "Prepare Solana kill-switch payload for a context grant (owner auth)", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }], responses: { "200": { description: "OK" } } },
+      },
+      "/v1/living-history/context-grants/{id}": {
+        delete: { summary: "Revoke a BYOC AI context grant (owner auth)", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }], responses: { "200": { description: "Revoked" } } },
+      },
+      "/v1/living-history/trait-proofs": {
+        get: { summary: "List ZK trait proofs (owner auth)", security: [{ AgentKeyBearer: [] }], responses: { "200": { description: "OK" } } },
+        post: { summary: "Generate a coarse ZK trait proof (owner auth or sanitized localSummary)", responses: { "201": { description: "Created" } } },
+      },
+      "/v1/living-history/trait-proofs/{id}/verify": {
+        get: { summary: "Public verifier for a Living History ZK trait proof", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Verified" } } },
+      },
+      "/v1/agents/key/whoami": {
+        get: { summary: "Inspect authenticated scoped agent key metadata & ceilings", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }], responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" } } },
+      },
+      "/v1/agents/keys/{id}": {
+        delete: { summary: "Revoke a scoped agent API key (owner or operator)", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }], responses: { "200": { description: "Revoked" } } },
       },
       "/v1/agents/keys": {
         post: {
@@ -592,6 +664,14 @@ export function buildOpenApiJson(apiBaseUrl: string) {
           summary: "Register an SSRF-verified HMAC webhook endpoint (secrets AES-256-GCM encrypted at rest; operator auth)",
           security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
           responses: { "201": { description: "Created" }, "401": { description: "Unauthorized" } },
+        },
+      },
+      "/v1/webhooks/{id}": {
+        delete: {
+          summary: "Delete a registered webhook subscription (operator auth required)",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }],
+          responses: { "200": { description: "Deleted" }, "404": { description: "Not found" } },
         },
       },
       "/v1/private-unions": {
@@ -768,14 +848,16 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       },
       "/v1/compliance/opt-ins": {
         post: {
-          summary: "Ingest timestamped consent opt-in proof from ftdp-snippet.js v1.5.0 (SHA-256 subjectHash + policyHash; optional owner-only AES-256-GCM contactEnvelope)",
-          responses: { "201": { description: "Consent proof recorded" }, "400": { description: "Invalid payload or raw PII rejected" } },
+          summary: "Ingest timestamped consent opt-in proof (owner/operator/write-token auth required unless FTDP_ALLOW_PUBLIC_COMPLIANCE_FORMS=true; SHA-256 subjectHash + policyHash)",
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
+          responses: { "201": { description: "Consent proof recorded" }, "400": { description: "Invalid payload or raw PII rejected" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
         },
       },
       "/v1/compliance/revocations": {
         post: {
-          summary: "Ingest zero-email opt-out / GDPR Art. 17 erasure (deletes encrypted contactEnvelope & writes zero-PII revocation tombstone)",
-          responses: { "200": { description: "Revoked & erased" }, "400": { description: "Invalid payload or raw PII rejected" } },
+          summary: "Ingest opt-out / GDPR Art. 17 erasure (accepts subjectHash [recommended, zero-email] or raw email [hashed and discarded immediately]; deletes encrypted contactEnvelope & writes zero-PII revocation tombstone; owner/operator/write-token auth required unless FTDP_ALLOW_PUBLIC_COMPLIANCE_FORMS=true)",
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
+          responses: { "200": { description: "Revocation recorded (uniform response)" }, "400": { description: "Invalid payload or raw PII rejected" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
         },
       },
       "/v1/compliance/deployments/{deploymentId}/overview": {
@@ -834,30 +916,42 @@ export function buildOpenApiJson(apiBaseUrl: string) {
         get: { summary: "List caller's USDC subscription passes", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "OK" } } },
         post: { summary: "Mint a 1-click USDC subscription pass (returns 402 invoice or 201 passToken)", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Minted" }, "402": { description: "Payment required" } } },
       },
+      "/v1/subscriptions/passes/{passId}": {
+        delete: { summary: "Revoke a USDC subscription pass and linked capabilities (owner/operator; manage:union)", parameters: [{ name: "passId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Revoked" }, "403": { description: "Forbidden" } } },
+      },
       "/v1/subscriptions/passes/{passId}/feed": {
-        get: { summary: "Fetch subscription JSON or finite SSE feed snapshot", parameters: [{ name: "passId", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" } } },
+        get: { summary: "Fetch subscription JSON or finite SSE feed snapshot (pass token or query:union owner)", parameters: [{ name: "passId", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" } } },
       },
       "/v1/compute/algorithms": {
         get: { summary: "List pinned-SHA-256 WASM/Docker C2D algorithms (85/11.5/3.5 USDC split)", responses: { "200": { description: "OK" } } },
-        post: { summary: "Publish a pinned-SHA-256 C2D algorithm", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Published" } } },
+        post: { summary: "Publish a pinned-SHA-256 C2D algorithm (manage:union)", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Published" } } },
+      },
+      "/v1/compute/algorithms/{id}": {
+        delete: { summary: "Pause/remove a C2D algorithm (author/operator; manage:union)", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Paused" } } },
       },
       "/v1/compute/algorithms/{id}/run": {
         post: { summary: "Run C2D algorithm (dryRun: true free, or paid x402 USDC)", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" }, "402": { description: "Payment required" } } },
       },
       "/v1/bounties": {
         get: { summary: "List public escrowed USDC Data Bounties over A2A RFDs", responses: { "200": { description: "OK" } } },
-        post: { summary: "Post a USDC Data Bounty with optional x402 escrow challenge", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Created" } } },
+        post: { summary: "Post a USDC Data Bounty with optional x402 escrow challenge (query:union)", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Created" } } },
+      },
+      "/v1/bounties/{id}/claim": {
+        post: { summary: "Submit a Steward quote on a public Data Bounty (write:pricing or operator)", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Quote submitted" }, "403": { description: "Forbidden" } } },
+      },
+      "/v1/bounties/{id}/award": {
+        post: { summary: "Award an escrowed USDC Data Bounty to a winning quote (bounty owner/operator; manage:union)", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Awarded" }, "402": { description: "Escrow required" } } },
       },
       "/v1/public-goods/datasets": {
         get: { summary: "List free ($0.00) public-goods open datasets", responses: { "200": { description: "OK" } } },
-        post: { summary: "Publish a free ($0.00) public-goods dataset", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Published" } } },
+        post: { summary: "Publish a free ($0.00) public-goods dataset (manage:union)", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Published" } } },
       },
       "/v1/public-goods/datasets/{id}/query": {
-        get: { summary: "Query free ($0.00) public-goods dataset with k>=10 zCDP privacy", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" } } },
+        get: { summary: "Query free ($0.00) public-goods dataset with k>=10 zCDP privacy (unpersisted ephemeral receipt)", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" } } },
       },
       "/v1/lineage/manifests": {
         get: { summary: "List EU AI Act Article 53 training lineage manifests", responses: { "200": { description: "OK" } } },
-        post: { summary: "Register and Groth16-sign an EU AI Act training lineage manifest", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Created" } } },
+        post: { summary: "Register and Groth16-sign an EU AI Act training lineage manifest (manage:union)", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Created" } } },
       },
       "/v1/lineage/manifests/{id}/verify": {
         get: { summary: "Public zero-PII regulator verification for a model lineage manifest", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Verified" }, "404": { description: "Not found" } } },
@@ -865,18 +959,33 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       "/v1/access/issuer": {
         get: { summary: "Return this node's deterministic Ed25519 capability issuer pubkey and trusted federation roots", responses: { "200": { description: "OK" } } },
       },
+      "/v1/access/capabilities": {
+        get: { summary: "List caller's issued capability keycards (query:union or owner)", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "OK" } } },
+      },
       "/v1/access/capabilities/issue": {
-        post: { summary: "Issue a portable Ed25519 capability keycard (ftdp_cap_v1) for an owned resource or active USDC pass", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Issued" } } },
+        post: { summary: "Issue a portable Ed25519 capability keycard (ftdp_cap_v1) for an owned resource or active USDC pass (manage:union)", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Issued" } } },
       },
       "/v1/access/capabilities/delegate": {
-        post: { summary: "Register a client-signed or server-assisted attenuated sub-capability delegation chain", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Delegated" } } },
+        post: { summary: "Register a client-signed or server-assisted attenuated sub-capability delegation chain (manage:union)", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Delegated" } } },
       },
       "/v1/access/capabilities/verify": {
         post: { summary: "Verify a portable Ed25519 capability chain against trusted issuers, quotas & Solana Force-Revoke", responses: { "200": { description: "Verification result" } } },
       },
+      "/v1/access/capabilities/{id}/revoke": {
+        post: { summary: "Revoke a capability keycard by ID (owner/operator; manage:union)", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Revoked" } } },
+      },
       "/v1/access/envelopes": {
-        get: { summary: "List caller's zero-operator X25519 sealed envelope metadata", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "OK" } } },
-        post: { summary: "Store a client-encrypted X25519 multi-recipient sealed envelope (rejects plaintext/DEK)", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Stored" } } },
+        get: { summary: "List caller's zero-operator X25519 sealed envelope metadata (manage:union)", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "OK" } } },
+        post: { summary: "Store a client-encrypted X25519 multi-recipient sealed envelope (rejects plaintext/DEK; manage:union)", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Stored" } } },
+      },
+      "/v1/access/envelopes/{id}": {
+        get: { summary: "Fetch a sealed envelope ciphertext and caller wrapped DEK (owner/manage:union or x-ftdp-capability)", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" } } },
+      },
+      "/v1/access/envelopes/{id}/grant": {
+        post: { summary: "Grant a recipient wrapped DEK access to a sealed envelope (owner/operator; manage:union)", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Granted" } } },
+      },
+      "/v1/access/envelopes/{id}/recipients/{recipientId}": {
+        delete: { summary: "Revoke a recipient from a sealed envelope (owner/operator; manage:union)", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }, { name: "recipientId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Revoked" } } },
       },
       "/v1/access/solana-grant/{unionId}/{buyerPubkey}": {
         get: { summary: "Derive companion Solana AccessGrant PDA, build grant/revoke ix plans, and optionally verify on-chain", parameters: [{ name: "unionId", in: "path", required: true, schema: { type: "string" } }, { name: "buyerPubkey", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" } } },

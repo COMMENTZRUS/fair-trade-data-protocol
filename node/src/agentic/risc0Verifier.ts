@@ -90,7 +90,7 @@ export function computeRisc0ReceiptClaim(params: {
   const claimBuf = risc0TaggedStruct("risc0.ReceiptClaim", [ZERO32, imageIdBuf, postStateBuf, outputBuf], exitCodes);
   const claimDigest = bufToHex(claimBuf);
 
-  // Split 256-bit claimDigest into two 128-bit BN254 scalar field elements (matching RISC Zero Groth16 circuit)
+  // Split 256-bit claimDigest into two 128-bit BLS12-381 scalar field elements (Fr.ORDER)
   const c0 = `0x${claimBuf.subarray(0, 16).toString("hex")}`;
   const c1 = `0x${claimBuf.subarray(16, 32).toString("hex")}`;
 
@@ -225,6 +225,7 @@ export interface StoredRisc0Receipt {
     | "risc0-stark-verified"
     | "risc0-claim-digest-witness";
   srsMode?: "ceremony" | "operator-seeded" | "deterministic-dev-default";
+  soundness?: "ceremony-groth16" | "dev-attestation-only";
   groth16Verified: boolean;
   groth16Proof?: Groth16Proof;
   groth16PublicInputs?: string[];

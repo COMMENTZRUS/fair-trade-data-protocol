@@ -1021,7 +1021,15 @@ test("Audit Remediation (FTDP-M2 & FTDP-L1): blocks unauthorized/conflicting Mar
     "Unauthorized",
     market.iface
   );
+  // M5: ROLE_READ-only key MUST revert Unauthorized on Market.purchase; ROLE_GRANT key succeeds.
   await clientConfig.tx(buyerAdmin, "setKey", [buyerDep, buyerReader.address, roleRead, 0n]);
+  await expectRevert(
+    market.tx(buyerReader, "purchase", [[1n], buyerDep, 50n]),
+    "Unauthorized",
+    market.iface
+  );
+  const roleGrant = await clientConfig.call("ROLE_GRANT");
+  await clientConfig.tx(buyerAdmin, "setKey", [buyerDep, buyerReader.address, roleGrant, 0n]);
   await market.tx(buyerReader, "purchase", [[1n], buyerDep, 50n]);
   const grantAfterRenew = await accessPermissions.call("getPermissions", grantorDep, buyerDep, dataId);
   assert.strictEqual(grantAfterRenew.expires, grantBeforeRenew.expires + 50n);
@@ -1440,6 +1448,198 @@ test("Sprint 1B regressions: ComputeToDataEscrow worker-only/deadline/zero-attes
   await usdc.tx(buyerAdmin, "approve", [escrow.address, 0n]);
   await usdc.tx(buyerAdmin, "approve", [escrow.address, 0n]);
   await expectRevert(escrow.tx(worker, "completeJob", [2n, cid, att]), "JobExpired", escrow.iface);
+});
+
+test("Audit Dec-24 (M1/M2/M5/M6/L4/L5/L6/L7/L8): salt-bound registration, role checks, FoT, pull-refunds, revocation, ERC-1271, cooldown & governor bounds", async () => {
+  const env = await createTestEnv(10);
+  const [owner, grantorAdmin, buyerAdmin, worker, writerKey, expiredKey, otherUser, analyst] = env.wallets;
+
+  const usdc = await env.deploy(owner, "MockERC20", ["USD Coin", "USDC", 6]);
+  const fot = await env.deploy(owner, "MockFeeOnTransferERC20", ["Tax Token", "TAX", 6]);
+  const ftd = await env.deploy(owner, "FtdToken", [owner.address, buyerAdmin.address, ethers.parseEther("10000"), ethers.parseEther("100000")]);
+  await usdc.tx(owner, "mint", [buyerAdmin.address, ethers.parseUnits("10000", 6)]);
+  await usdc.tx(owner, "mint", [otherUser.address, ethers.parseUnits("10000", 6)]);
+  await fot.tx(owner, "mint", [buyerAdmin.address, ethers.parseUnits("10000", 6)]);
+
+  const clientConfig = await env.deploy(owner, "ClientConfigManager", [owner.address]);
+  const accessPermissions = await env.deploy(owner, "AccessPermissions", [clientConfig.address, owner.address]);
+  const market = await env.deploy(owner, "Market", [clientConfig.address, accessPermissions.address]);
+  await accessPermissions.tx(owner, "setAuthorizedMarket", [market.address, true]);
+  const c2d = await env.deploy(owner, "ComputeToDataEscrow", [clientConfig.address, accessPermissions.address, owner.address]);
+  await c2d.tx(owner, "setAuthorizedWorker", [worker.address, true]);
+  const dcr = await env.deploy(owner, "DataCleanRoomEscrow", [owner.address]);
+  await dcr.tx(owner, "setAuthorizedWorker", [worker.address, true]);
+  const registry = await env.deploy(owner, "PrivateDataUnionRegistry", []);
+
+  // M1: Expired registerDeployment reverts InvalidExpiry; registerDeploymentWithSalt binds msg.sender
+  const salt = ethers.keccak256(ethers.toUtf8Bytes("org:salt-1"));
+  const badDep = ethers.keccak256(ethers.toUtf8Bytes("dep:expired"));
+  await expectRevert(
+    clientConfig.tx(buyerAdmin, "registerDeployment", [badDep, buyerAdmin.address, env.getTimestamp() - 1n]),
+    "InvalidExpiry",
+    clientConfig.iface
+  );
+  const predictedGrantorDep = await clientConfig.call("predictDeploymentId", grantorAdmin.address, salt);
+  const predictedBuyerDep = await clientConfig.call("predictDeploymentId", buyerAdmin.address, salt);
+  assert.notStrictEqual(predictedGrantorDep, predictedBuyerDep);
+  await clientConfig.tx(grantorAdmin, "registerDeploymentWithSalt", [salt, grantorAdmin.address, 0n]);
+  await clientConfig.tx(buyerAdmin, "registerDeploymentWithSalt", [salt, buyerAdmin.address, 0n]);
+  assert.strictEqual(await clientConfig.call("deploymentExists", predictedGrantorDep), true);
+  assert.strictEqual(await clientConfig.call("deploymentExists", predictedBuyerDep), true);
+
+  // L7: ClientConfigManager.setKeyMetaBytes supports ERC-1271 smart-contract wallet admins
+  const smartWallet = await env.deploy(owner, "MockERC1271Wallet", [otherUser.address]);
+  const swSalt = ethers.keccak256(ethers.toUtf8Bytes("org:sw"));
+  const swDep = await clientConfig.call("predictDeploymentId", owner.address, swSalt);
+  await clientConfig.tx(owner, "registerDeploymentWithSalt", [swSalt, smartWallet.address, 0n]);
+  const roleRead = await clientConfig.call("ROLE_READ");
+  const roleWrite = await clientConfig.call("ROLE_WRITE");
+  const swSig = ethers.AbiCoder.defaultAbiCoder().encode(["address"], [otherUser.address]);
+  await clientConfig.tx(otherUser, "setKeyMetaBytes", [
+    swDep,
+    smartWallet.address,
+    writerKey.address,
+    roleWrite,
+    0n,
+    env.getTimestamp() + 3600n,
+    swSig,
+  ]);
+  assert.strictEqual(await clientConfig.call("hasRole", swDep, writerKey.address, roleWrite), true);
+
+  // M2: ComputeToDataEscrow.submitJob enforces key expiry & grant.readRoles
+  const dataId = ethers.keccak256(ethers.toUtf8Bytes("dataset:m2-check"));
+  const algoHash = ethers.keccak256(ethers.toUtf8Bytes("algo:m2-check"));
+  const tokens = [ethers.ZeroAddress, usdc.address];
+  const factory = await env.deployDataUnionFactory(owner, tokens, owner.address);
+  await factory.tx(grantorAdmin, "createAdminDataUnion", ["dec24-u", "Dec24 Union", grantorAdmin.address, tokens, ethers.ZeroAddress, 0n]);
+  const unionAddr = await factory.call("allUnions", 0);
+  await c2d.tx(grantorAdmin, "setDeploymentBeneficiary", [predictedGrantorDep, unionAddr]);
+  await accessPermissions.tx(grantorAdmin, "setPermissions", [predictedGrantorDep, predictedBuyerDep, dataId, 0n, roleRead, env.getTimestamp() + 7200n]);
+
+  // Write-only key (lacks ROLE_READ) and expired key MUST revert Unauthorized
+  await clientConfig.tx(buyerAdmin, "setKey", [predictedBuyerDep, expiredKey.address, roleRead, env.getTimestamp() + 1n]);
+  await clientConfig.tx(buyerAdmin, "setKey", [predictedBuyerDep, otherUser.address, roleWrite, 0n]);
+  await usdc.tx(otherUser, "approve", [c2d.address, ethers.parseUnits("100", 6)]);
+  await expectRevert(
+    c2d.tx(otherUser, "submitJob", [predictedGrantorDep, dataId, algoHash, usdc.address, ethers.parseUnits("100", 6), unionAddr, env.getTimestamp() + 3600n]),
+    "Unauthorized",
+    c2d.iface
+  );
+  await expectRevert(
+    c2d.tx(expiredKey, "submitJob", [predictedGrantorDep, dataId, algoHash, usdc.address, ethers.parseUnits("100", 6), unionAddr, env.getTimestamp() + 3600n]),
+    "Unauthorized",
+    c2d.iface
+  );
+
+  // L6: AccessPermissions explicit revocation (expires = 0) blocks wildcard fallback
+  await accessPermissions.tx(grantorAdmin, "setPermissions", [predictedGrantorDep, predictedBuyerDep, ethers.ZeroHash, 0n, roleRead, env.getTimestamp() + 7200n]);
+  assert.strictEqual(await accessPermissions.call("canRead", buyerAdmin.address, predictedGrantorDep, ethers.ZeroHash, dataId, 0n, []), true);
+  await accessPermissions.tx(grantorAdmin, "setPermissions", [predictedGrantorDep, predictedBuyerDep, dataId, 0n, roleRead, 0n]);
+  assert.strictEqual(await accessPermissions.call("canRead", buyerAdmin.address, predictedGrantorDep, ethers.ZeroHash, dataId, 0n, []), false);
+
+  // M5 + L4: Market maxDuration cap on extension and FoT ERC-20 rejection
+  await market.tx(grantorAdmin, "addOffer", [predictedGrantorDep, dataId, usdc.address, 1n, 10n, 100n, unionAddr, 0n, roleRead]);
+  await market.tx(grantorAdmin, "addOffer", [predictedGrantorDep, dataId, fot.address, 1n, 10n, 100n, unionAddr, 0n, roleRead]);
+  await usdc.tx(buyerAdmin, "approve", [market.address, ethers.parseUnits("1000", 6)]);
+  await fot.tx(buyerAdmin, "approve", [market.address, ethers.parseUnits("1000", 6)]);
+  await expectRevert(
+    market.tx(buyerAdmin, "purchase", [[2n], predictedBuyerDep, 50n]),
+    "FeeOnTransferNotSupported",
+    market.iface
+  );
+  await accessPermissions.tx(grantorAdmin, "setPermissions", [predictedGrantorDep, predictedBuyerDep, dataId, 0n, roleRead, 1n]);
+  await expectRevert(
+    market.tx(buyerAdmin, "purchase", [[1n, 1n], predictedBuyerDep, 60n]),
+    "InvalidDuration",
+    market.iface
+  );
+
+  // L5: Pull-refund fallback for reverting ETH contract buyer in ComputeToDataEscrow
+  const revBuyer = await env.deploy(owner, "RevertingEthBuyer", []);
+  const revSalt = ethers.keccak256(ethers.toUtf8Bytes("org:rev-buyer"));
+  const revDep = await clientConfig.call("predictDeploymentId", owner.address, revSalt);
+  await clientConfig.tx(owner, "registerDeploymentWithSalt", [revSalt, revBuyer.address, 0n]);
+  await accessPermissions.tx(grantorAdmin, "setPermissions", [predictedGrantorDep, revDep, dataId, 0n, roleRead, env.getTimestamp() + 7200n]);
+  const ethAmt = ethers.parseEther("0.5");
+  const submitData = c2d.iface.encodeFunctionData("submitJob", [
+    predictedGrantorDep, dataId, algoHash, ethers.ZeroAddress, ethAmt, unionAddr, env.getTimestamp() + 15n,
+  ]);
+  await revBuyer.tx(owner, "callTarget", [c2d.address, submitData], ethAmt);
+  await usdc.tx(owner, "approve", [c2d.address, 0n]); // advance block timestamp past +15s deadline
+  await usdc.tx(owner, "approve", [c2d.address, 0n]);
+  await c2d.tx(owner, "refundExpiredJob", [1n]);
+  assert.strictEqual(await c2d.call("pendingNativeRefunds", revBuyer.address), ethAmt);
+  const claimBalBefore = await env.getBalance(analyst.address);
+  const claimData = c2d.iface.encodeFunctionData("claimRefundTo", [analyst.address]);
+  await revBuyer.tx(owner, "callTarget", [c2d.address, claimData]);
+  assert.strictEqual(await env.getBalance(analyst.address), claimBalBefore + ethAmt);
+  assert.strictEqual(await c2d.call("pendingNativeRefunds", revBuyer.address), 0n);
+
+  // L5 + L7 on DataCleanRoomEscrow: createCleanRoomWithDP rejects 0, room.active re-checked on completion, cancelRoomAdminTransfer, pull-refund
+  const dcrSalt = ethers.keccak256(ethers.toUtf8Bytes("dcr:dec24"));
+  await expectRevert(
+    dcr.tx(grantorAdmin, "createCleanRoomWithDP", [dcrSalt, unionAddr, ethers.ZeroAddress, 10n, 0n, ethers.keccak256(ethers.toUtf8Bytes("p"))]),
+    "InvalidParams",
+    dcr.iface
+  );
+  const roomId = await dcr.call("predictRoomId", grantorAdmin.address, dcrSalt);
+  await dcr.tx(grantorAdmin, "createCleanRoomWithDP", [dcrSalt, unionAddr, ethers.ZeroAddress, 10n, 50000n, ethers.keccak256(ethers.toUtf8Bytes("p"))]);
+  await dcr.tx(grantorAdmin, "setApprovedAlgorithm", [roomId, algoHash, true]);
+  await dcr.tx(grantorAdmin, "setParticipant", [roomId, revBuyer.address, 2n]);
+  const dcrSubmitData = dcr.iface.encodeFunctionData("submitRoomJob", [roomId, algoHash, algoHash, ethAmt, env.getTimestamp() + 3600n]);
+  await revBuyer.tx(owner, "callTarget", [dcr.address, dcrSubmitData], ethAmt);
+  await dcr.tx(grantorAdmin, "setRoomActive", [roomId, false]);
+  await expectRevert(
+    dcr.tx(worker, "completeRoomJob", [1n, algoHash, algoHash, 20n, 1000n]),
+    "RoomInactive",
+    dcr.iface
+  );
+  await dcr.tx(grantorAdmin, "setRoomActive", [roomId, true]);
+  const dcrShortData = dcr.iface.encodeFunctionData("submitRoomJob", [roomId, algoHash, algoHash, ethAmt, env.getTimestamp() + 15n]);
+  await revBuyer.tx(owner, "callTarget", [dcr.address, dcrShortData], ethAmt);
+  await usdc.tx(owner, "approve", [dcr.address, 0n]);
+  await usdc.tx(owner, "approve", [dcr.address, 0n]);
+  await dcr.tx(owner, "refundExpiredRoomJob", [2n]);
+  assert.strictEqual(await dcr.call("pendingNativeRefunds", revBuyer.address), ethAmt);
+  const dcrClaimData = dcr.iface.encodeFunctionData("claimRefundTo", [analyst.address]);
+  await revBuyer.tx(owner, "callTarget", [dcr.address, dcrClaimData]);
+  assert.strictEqual(await dcr.call("pendingNativeRefunds", revBuyer.address), 0n);
+
+  await dcr.tx(grantorAdmin, "transferRoomAdmin", [roomId, otherUser.address]);
+  await dcr.tx(grantorAdmin, "cancelRoomAdminTransfer", [roomId]);
+  await expectRevert(dcr.tx(otherUser, "acceptRoomAdmin", [roomId]), "NotPendingRoomAdmin", dcr.iface);
+
+  // L7 on PrivateDataUnionRegistry: cancelUnionAdminTransfer
+  const privSalt = ethers.keccak256(ethers.toUtf8Bytes("priv:dec24"));
+  const privId = await registry.call("predictUnionId", grantorAdmin.address, privSalt);
+  await registry.tx(grantorAdmin, "registerPrivateUnion", [privSalt, unionAddr, algoHash, true, true]);
+  await registry.tx(grantorAdmin, "transferUnionAdmin", [privId, otherUser.address]);
+  await registry.tx(grantorAdmin, "cancelUnionAdminTransfer", [privId]);
+  await expectRevert(registry.tx(otherUser, "acceptUnionAdmin", [privId]), "NotPendingUnionAdmin", registry.iface);
+
+  // M6: FtdAccessStaking MAX_UNSTAKE_COOLDOWN & FoT check
+  await expectRevert(
+    env.deploy(owner, "FtdAccessStaking", [ftd.address, owner.address, 1n, 2n, 31n * 86400n]),
+    "CooldownTooLong"
+  );
+  const fotStaking = await env.deploy(owner, "FtdAccessStaking", [fot.address, owner.address, 1n, 2n, 86400n]);
+  await expectRevert(
+    fotStaking.tx(owner, "setThresholds", [1n, 2n, 31n * 86400n]),
+    "CooldownTooLong",
+    fotStaking.iface
+  );
+  await fot.tx(buyerAdmin, "approve", [fotStaking.address, ethers.parseUnits("100", 6)]);
+  await expectRevert(
+    fotStaking.tx(buyerAdmin, "stake", [ethers.parseUnits("100", 6)]),
+    "FeeOnTransferNotSupported",
+    fotStaking.iface
+  );
+
+  // L8: DataUnionGovernor constructor bounds
+  await expectRevert(env.deploy(owner, "DataUnionGovernor", ["Bad", ftd.address, 0n, 5n, 0n, 10n]), "InvalidGovernanceParam");
+  await expectRevert(env.deploy(owner, "DataUnionGovernor", ["Bad", ftd.address, 1n, 0n, 0n, 10n]), "InvalidGovernanceParam");
+  await expectRevert(env.deploy(owner, "DataUnionGovernor", ["Bad", ftd.address, 1n, 5n, 0n, 0n]), "InvalidGovernanceParam");
+  await expectRevert(env.deploy(owner, "DataUnionGovernor", ["Bad", ftd.address, 1n, 5n, 0n, 101n]), "InvalidGovernanceParam");
 });
 
 (async () => {

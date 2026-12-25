@@ -88,6 +88,9 @@ function parseG1(coords) {
     y: BigInt(coords.y),
   });
   pt.assertValidity();
+  if (pt.equals(bls12_381.G1.ProjectivePoint.ZERO)) {
+    throw new Error("G1 point at infinity (ZERO) is rejected");
+  }
   return pt;
 }
 
@@ -106,6 +109,9 @@ function parseG2(coords) {
     y: { c0: BigInt(coords.y[0]), c1: BigInt(coords.y[1]) },
   });
   pt.assertValidity();
+  if (pt.equals(bls12_381.G2.ProjectivePoint.ZERO)) {
+    throw new Error("G2 point at infinity (ZERO) is rejected");
+  }
   return pt;
 }
 

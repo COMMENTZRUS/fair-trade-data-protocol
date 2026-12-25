@@ -5,6 +5,8 @@
  * ("6 months ago"), and session browsing cost ZERO server database/RAM load.
  */
 
+import { scrubLocalPath } from "./firewall.js";
+
 const MAX_LOCAL_SESSIONS = 300;
 const MAX_ENTRIES_PER_SESSION = 40;
 
@@ -67,10 +69,11 @@ export function upsertLocalSessionEntry(existingSessions, visit) {
   const sessionBucket = Math.floor(nowSec / 7200);
   const sessionId = `lh_${sessionBucket}`;
 
+  const safePathClean = scrubLocalPath(visit.pathClean || "/", 140);
   const entry = {
     host: visit.host,
-    pathClean: visit.pathClean || "/",
-    cleanUrl: `https://${visit.host}${visit.pathClean || "/"}`,
+    pathClean: safePathClean,
+    cleanUrl: `https://${visit.host}${safePathClean}`,
     titleClean: (visit.titleClean || visit.host).slice(0, 120),
     topic: visit.topic || "general-web",
     intentChannel: visit.intentChannel || "web",

@@ -104,11 +104,13 @@ function mulG2(s: bigint): InstanceType<typeof G2> {
  *   2 (x = 2): w0 * w4 = 0                    (strictly enforces piiFields == 0 with no witness bypass)
  */
 export type Groth16SrsMode = "ceremony" | "operator-seeded" | "deterministic-dev-default";
+export type Groth16SoundnessLevel = "ceremony-groth16" | "dev-attestation-only";
 
 export interface FtdpGroth16Keypair {
   circuitId: string;
   curve: "bls12-381";
   srsMode: Groth16SrsMode;
+  soundness: Groth16SoundnessLevel;
   vk: Groth16VerifyingKey;
   pk: {
     alphaG1: InstanceType<typeof G1>;
@@ -163,10 +165,21 @@ function loadCeremonyKeypairFromFile(filePath: string): FtdpGroth16Keypair {
   if (!raw?.vk || !raw?.pk || !Array.isArray(raw.vk.ic) || raw.vk.ic.length !== 4) {
     throw new Error("Invalid ceremony keypair file: expected vk.ic length 4 and pk group elements");
   }
+  if (
+    !Array.isArray(raw.pk.uG1) || raw.pk.uG1.length !== 5 ||
+    !Array.isArray(raw.pk.vG1) || raw.pk.vG1.length !== 5 ||
+    !Array.isArray(raw.pk.vG2) || raw.pk.vG2.length !== 5 ||
+    !Array.isArray(raw.pk.lG1) || raw.pk.lG1.length !== 1
+  ) {
+    throw new Error(
+      "Invalid ceremony keypair file: expected pk vector lengths uG1=5, vG1=5, vG2=5, lG1=1"
+    );
+  }
   return {
     circuitId: raw.circuitId || "ftdp-risc0-claim-zero-pii-v2",
     curve: "bls12-381",
     srsMode: "ceremony",
+    soundness: "ceremony-groth16",
     vk: raw.vk,
     pk: {
       alphaG1: coordsToG1(raw.pk.alphaG1),
@@ -196,18 +209,26 @@ export function getFtdpGroth16Keypair(seedOverride?: string): FtdpGroth16Keypair
 
   const envSeed = (process.env.FTDP_ZK_SRS_SEED || process.env.FTDP_GROTH16_SEED || "").trim();
   const srsMode: Groth16SrsMode = seedOverride || envSeed ? "operator-seeded" : "deterministic-dev-default";
+  const soundness: Groth16SoundnessLevel = "dev-attestation-only";
 
-  // Fail closed ONLY when operator explicitly opts into strict ceremony enforcement
+  // Fail closed when operator enforces strict ceremony keypair or disallows dev default seed
   if (!seedOverride && process.env.FTDP_ZK_STRICT_CEREMONY === "true") {
     throw new Error(
       "FTDP_ZK_STRICT_CEREMONY=true requires FTDP_ZK_CEREMONY_KEY_PATH pointing to a trapdoor-free ceremony keypair"
     );
   }
+  if (!seedOverride && !envSeed && process.env.FTDP_ZK_DISALLOW_DEV_DEFAULT === "true") {
+    throw new Error(
+      "FTDP_ZK_DISALLOW_DEV_DEFAULT=true forbids the public deterministic dev default SRS seed; configure FTDP_ZK_CEREMONY_KEY_PATH"
+    );
+  }
 
-  if (!seedOverride && !envSeed && process.env.NODE_ENV === "production" && !warnedDefaultSeed) {
+  const isProduction =
+    process.env.NODE_ENV === "production" || Boolean(process.env.RAILWAY_ENVIRONMENT);
+  if (!seedOverride && isProduction && !warnedDefaultSeed) {
     warnedDefaultSeed = true;
-    console.warn(
-      "[FTDP ZK] WARNING: FTDP_ZK_CEREMONY_KEY_PATH / FTDP_ZK_SRS_SEED not set in production; using deterministic dev default SRS seed (srsMode=deterministic-dev-default)."
+    console.error(
+      `[FTDP ZK] CRITICAL: FTDP_ZK_CEREMONY_KEY_PATH is not set in production! Running with srsMode=${srsMode} (soundness=dev-attestation-only). Single-party/public SRS seeds carry toxic-waste trapdoors and are NOT cryptographically sound for adversarial proving.`
     );
   }
   const seed = (seedOverride || envSeed || "ftdp:bls12-381:groth16:epoch-v2:fairtradedata.org").trim();
@@ -254,6 +275,7 @@ export function getFtdpGroth16Keypair(seedOverride?: string): FtdpGroth16Keypair
     circuitId: "ftdp-risc0-claim-zero-pii-v2",
     curve: "bls12-381",
     srsMode,
+    soundness,
     vk: {
       curve: "bls12-381",
       alpha: g1ToCoords(mulG1(alpha)),
@@ -287,6 +309,7 @@ export interface GeneratedGroth16Proof {
   proofBytesHex: string; // 4-byte selector + 192-byte compressed BLS12-381 Groth16 proof (196 bytes)
   proofByteLength: number;
   provingTimeMs: number;
+  soundness: Groth16SoundnessLevel;
 }
 
 /**
@@ -296,7 +319,8 @@ export interface GeneratedGroth16Proof {
 export function proveFtdpEpochGroth16(params: {
   splitClaim: [string, string];
   piiFields: number;
-  epochSaltHex: string;
+  /** @deprecated Unused; retained temporarily for caller backwards compatibility. */
+  epochSaltHex?: string;
   keypair?: FtdpGroth16Keypair;
 }): GeneratedGroth16Proof {
   const started = Date.now();
@@ -375,6 +399,7 @@ export function proveFtdpEpochGroth16(params: {
     proofBytesHex: `0x${compressed.toString("hex")}`,
     proofByteLength: compressed.length,
     provingTimeMs: Math.max(1, Date.now() - started),
+    soundness: kp.soundness,
   };
 }
 
@@ -476,15 +501,9 @@ export function proveAllUnionsEpochGroth16(params: {
       continue;
     }
 
-    const epochSaltHex = crypto
-      .createHash("sha256")
-      .update(`${live.consentRoot}:${live.schemaHash}:${live.shareWeightsRoot}:${live.consentRevocationRoot}`, "utf8")
-      .digest("hex");
-
     const generated = proveFtdpEpochGroth16({
       splitClaim: currentClaim.splitClaim,
       piiFields: 0,
-      epochSaltHex,
       keypair: kp,
     });
 
@@ -516,6 +535,7 @@ export function proveAllUnionsEpochGroth16(params: {
       splitClaim: currentClaim.splitClaim,
       proofMode: hasStark ? "hybrid-risc0-stark+groth16" : "risc0-groth16-verified",
       srsMode: kp.srsMode,
+      soundness: kp.soundness,
       groth16Verified: true,
       groth16Proof: generated.proof,
       groth16PublicInputs: generated.publicInputs,

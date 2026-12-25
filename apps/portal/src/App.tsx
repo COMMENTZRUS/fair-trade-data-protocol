@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ethers } from "ethers";
 import { DEMO_DEPLOYMENTS, DEMO_UNIONS } from "./demoData";
-import { createFtdpApi } from "./lib/api";
+import { createFtdpApi, isDefaultNodeOrigin, isSafeNodeBaseUrl } from "./lib/api";
 import {
   computeFlagMask,
   DEFAULT_NODE_URL,
@@ -54,7 +54,8 @@ export default function App() {
 
   // Live node, Privy & dual-USDC wallet state
   const privyAuth = useFtdpAuth();
-  const [nodeUrl, setNodeUrl] = useState(DEFAULT_NODE_URL);
+  const [nodeUrl, setNodeUrlState] = useState(DEFAULT_NODE_URL);
+  const [allowCustomOriginJwt, setAllowCustomOriginJwt] = useState(false);
   const [nodeOnline, setNodeOnline] = useState(false);
   const [defradbConnected, setDefradbConnected] = useState(false);
   const [solanaWallet, setSolanaWallet] = useState("");
@@ -86,13 +87,32 @@ export default function App() {
   const [meterResult, setMeterResult] = useState<Record<string, unknown> | null>(null);
 
   const api = useMemo(
-    () => createFtdpApi(nodeUrl, () => authJwtRef.current),
-    [nodeUrl]
+    () => createFtdpApi(nodeUrl, () => authJwtRef.current, { allowCustomOriginJwt }),
+    [nodeUrl, allowCustomOriginJwt]
   );
 
   const notify = useCallback((text: string, isError = false) => {
     setStatusMsg({ text, isError });
   }, []);
+
+  const setNodeUrl = useCallback(
+    (next: string) => {
+      setNodeUrlState(next);
+      setAllowCustomOriginJwt(false);
+      if (next.trim() && !isSafeNodeBaseUrl(next)) {
+        notify(
+          "Custom node URL must use https:// (http:// is allowed only for localhost/127.0.0.1). Requests are blocked until valid.",
+          true
+        );
+      } else if (next.trim() && !isDefaultNodeOrigin(next) && authJwtRef.current) {
+        notify(
+          "Custom node origin detected — Bearer JWT is withheld by default for security.",
+          false
+        );
+      }
+    },
+    [notify]
+  );
 
   // Auto-dismiss status toasts
   useEffect(() => {
@@ -430,16 +450,25 @@ export default function App() {
             method: "personal_sign",
             params: [nonce, addr],
           })) as string;
-          if (signature) {
-            const verified = await api.verifyEvmAuth(addr, signature);
-            if (verified.token) {
-              setAuthJwt(verified.token);
-              notify(`Verified Ethereum EIP-191 sign-in for ${truncateAddress(addr)}!`);
-              return;
-            }
+          if (!signature) {
+            setAuthJwt("");
+            notify(`Connected Ethereum wallet ${truncateAddress(addr)} (sign-in skipped — no JWT session issued).`, true);
+            return;
           }
-        } catch {
-          // User declined optional sign-in message — keep wallet connected
+          const verified = await api.verifyEvmAuth(addr, signature);
+          if (verified.token) {
+            setAuthJwt(verified.token);
+            notify(`Verified Ethereum EIP-191 sign-in for ${truncateAddress(addr)}!`);
+            return;
+          }
+          setAuthJwt("");
+          notify(`Connected Ethereum wallet ${truncateAddress(addr)}, but server did not issue a session JWT.`, true);
+          return;
+        } catch (signErr) {
+          setAuthJwt("");
+          const detail = signErr instanceof Error ? signErr.message : "signature declined";
+          notify(`Connected Ethereum wallet ${truncateAddress(addr)}, but sign-in was not completed (${detail}).`, true);
+          return;
         }
       }
       notify(`Connected Ethereum USDC wallet ${truncateAddress(addr)}`);
@@ -483,8 +512,14 @@ export default function App() {
             notify(`Verified Solana Ed25519 sign-in for ${truncateAddress(pubkey)}!`);
             return;
           }
-        } catch {
-          // User declined optional signMessage — keep wallet connected
+          setAuthJwt("");
+          notify(`Connected Solana wallet ${truncateAddress(pubkey)}, but server did not issue a session JWT.`, true);
+          return;
+        } catch (signErr) {
+          setAuthJwt("");
+          const detail = signErr instanceof Error ? signErr.message : "signature declined";
+          notify(`Connected Solana wallet ${truncateAddress(pubkey)}, but sign-in was not completed (${detail}).`, true);
+          return;
         }
       }
       notify(`Connected Solana wallet ${truncateAddress(pubkey)}`);
@@ -894,7 +929,9 @@ export default function App() {
     );
   });
 
-  const isSignedIn = Boolean(privyAuth.authenticated || solanaWallet || evmWallet);
+  const isSignedIn = Boolean(
+    privyAuth.authenticated || ((solanaWallet || evmWallet) && (!nodeOnline || Boolean(authJwt)))
+  );
 
   return (
     <>
@@ -1085,7 +1122,7 @@ export default function App() {
         <LearnPages
           topic={learnTopic}
           onSelectTopic={openLearn}
-          onOpenDevelopers={openOnboard}
+          onOpenOnboard={openOnboard}
         />
       )}
 
@@ -1103,6 +1140,9 @@ export default function App() {
         <DeveloperHub
           nodeUrl={nodeUrl}
           setNodeUrl={setNodeUrl}
+          hasBearerJwt={Boolean(authJwt)}
+          allowCustomOriginJwt={allowCustomOriginJwt}
+          setAllowCustomOriginJwt={setAllowCustomOriginJwt}
           nodeOnline={nodeOnline}
           defradbConnected={defradbConnected}
           refreshFromNode={() => void refreshFromNode()}

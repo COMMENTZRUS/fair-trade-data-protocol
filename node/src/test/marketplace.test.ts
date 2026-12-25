@@ -72,7 +72,7 @@ function createTestMarketplaceServer() {
 }
 
 test("Ocean-Inspired USDC Marketplace: free k>=10 sample, SLA score, 1-click USDC passes, C2D algos, bounties, public goods, EU AI Act lineage & MCP", async () => {
-  const { call, buyerJwt, stewardToken } = createTestMarketplaceServer();
+  const { call, apiKey, buyerJwt, stewardToken } = createTestMarketplaceServer();
   const unionId = "du_ai_training_verified";
 
   // 1. Catalog includes Quality SLA (0-100), sampleUrl & USDC subscription plans (zero utility tokens)
@@ -219,7 +219,8 @@ test("Ocean-Inspired USDC Marketplace: free k>=10 sample, SLA score, 1-click USD
   assert.equal(split.algorithmAuthorUsdc, 0.115);
   assert.equal(split.protocolFeeUsdc, 0.035);
 
-  // 5. Public Escrowed Data Bounties Board (post -> claim -> award)
+  // 5. Public Escrowed Data Bounties Board (unfunded award rejected C6 -> escrow -> claim -> award)
+  // Stay within the default $50/day tenant ceiling ($40 pass + $1 C2D algo + $5 bounty = $46)
   const postBounty = await call(
     "POST",
     "/v1/bounties",
@@ -227,28 +228,90 @@ test("Ocean-Inspired USDC Marketplace: free k>=10 sample, SLA score, 1-click USD
       title: "Q1 Independent Climate Readers",
       topic: "clean-energy",
       description: "Looking for consented editorial topic intent cohorts.",
-      budgetUsdc: 50,
+      budgetUsdc: 8,
       minContributorSites: 1,
     },
     { Authorization: `Bearer ${buyerJwt}` }
   );
   assert.equal(postBounty.status, 201);
   const bountyId = (postBounty.json.data as { id: string }).id;
-  assert.ok(postBounty.json.escrowChallenge);
+  const escrowReq = postBounty.json.escrowChallenge as { nonce: string };
+  assert.ok(escrowReq);
+
+  // Claiming before any live contributor site exists MUST fail closed (server-side contributorCount)
+  const claimNoContrib = await call(
+    "POST",
+    `/v1/bounties/${bountyId}/claim`,
+    { unionId, priceUsdc: 5, notes: "Should fail with 0 contributors." },
+    { "x-ftdp-agent-key": stewardToken }
+  );
+  assert.equal(claimNoContrib.status, 400);
+
+  // Seed one verified publisher signal so union meets minContributorSites = 1
+  const seedSig = await call(
+    "POST",
+    `/v1/unions/${unionId}/signals`,
+    {
+      unionId,
+      publisherId: "climate-news.example",
+      category: "clean-energy",
+      engagementBucket: "read_deep",
+      consentGranted: true,
+      piiFields: 0,
+    },
+    { "x-ftdp-api-key": apiKey }
+  );
+  assert.equal(seedSig.status, 201);
 
   const claimRes = await call(
     "POST",
     `/v1/bounties/${bountyId}/claim`,
-    { unionId, priceUsdc: 25, notes: "Ready with verified zero-PII cohorts." },
+    { unionId, priceUsdc: 5, notes: "Ready with verified zero-PII cohorts." },
     { "x-ftdp-agent-key": stewardToken }
   );
   assert.equal(claimRes.status, 201);
   const quoteId = (claimRes.json.data as { quoteId: string }).quoteId;
 
-  const awardRes = await call(
+  // Awarding an unfunded bounty MUST fail closed (C6)
+  const unfundedAward = await call(
     "POST",
     `/v1/bounties/${bountyId}/award`,
     { quoteId },
+    { Authorization: `Bearer ${buyerJwt}` }
+  );
+  assert.equal(unfundedAward.status >= 400, true);
+
+  // Create & fund an escrowed bounty with verified x402 payment proof
+  const fundedBounty = await call(
+    "POST",
+    "/v1/bounties",
+    {
+      title: "Q1 Verified Climate Readers",
+      topic: "clean-energy",
+      description: "Escrowed USDC bounty for consented editorial cohorts.",
+      budgetUsdc: 8,
+      minContributorSites: 1,
+      paymentProof: { nonce: escrowReq.nonce, txSignature: "valid-sig-bounty-001" },
+    },
+    { Authorization: `Bearer ${buyerJwt}` }
+  );
+  assert.equal(fundedBounty.status, 201);
+  const fundedBountyId = (fundedBounty.json.data as { id: string }).id;
+  assert.equal((fundedBounty.json.data as { escrowStatus: string }).escrowStatus, "escrowed_usdc");
+
+  const fundedClaim = await call(
+    "POST",
+    `/v1/bounties/${fundedBountyId}/claim`,
+    { unionId, priceUsdc: 5, notes: "Verified cohort quote." },
+    { "x-ftdp-agent-key": stewardToken }
+  );
+  assert.equal(fundedClaim.status, 201);
+  const fundedQuoteId = (fundedClaim.json.data as { quoteId: string }).quoteId;
+
+  const awardRes = await call(
+    "POST",
+    `/v1/bounties/${fundedBountyId}/award`,
+    { quoteId: fundedQuoteId },
     { Authorization: `Bearer ${buyerJwt}` }
   );
   assert.equal(awardRes.status, 200);
@@ -263,7 +326,8 @@ test("Ocean-Inspired USDC Marketplace: free k>=10 sample, SLA score, 1-click USD
   assert.equal(pgQuery.status, 200);
   assert.equal(pgQuery.json.priceUsdc, 0);
   assert.equal(pgQuery.json.piiFields, 0);
-  const pgReceiptId = (pgQuery.json.receipt as { receiptId: string }).receiptId;
+  // Lineage manifest uses a settled, owned FTDP_CONSENT_V1 receipt (from the paid C2D run above)
+  const settledReceiptId = (algPaid.json.receipt as { receiptId: string }).receiptId;
 
   const linCreate = await call(
     "POST",
@@ -276,7 +340,7 @@ test("Ocean-Inspired USDC Marketplace: free k>=10 sample, SLA score, 1-click USD
       trainingPurpose: "rag_grounding",
       unionIds: [unionId],
       publicGoodIds: [firstPg.id],
-      receiptIds: [pgReceiptId],
+      receiptIds: [settledReceiptId],
     },
     { Authorization: `Bearer ${buyerJwt}` }
   );

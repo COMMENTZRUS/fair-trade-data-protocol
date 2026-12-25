@@ -678,6 +678,7 @@ export function DataUnionsPage({
       const json = (await res.json()) as Record<string, unknown>;
       setSampleResult(json);
       if (res.ok) notify?.("Loaded free k>=10 zero-PII sample preview!");
+      else notify?.(String(json.error || `Could not load sample (HTTP ${res.status})`), true);
     } catch {
       notify?.("Could not fetch free sample from ftdp-node", true);
     } finally {
@@ -744,6 +745,9 @@ export function DataUnionsPage({
       if (res.ok) {
         notify?.("Subscription pass revoked.");
         void loadMyPasses();
+      } else {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        notify?.(body.error || `Failed to revoke pass (HTTP ${res.status})`, true);
       }
     } catch {
       notify?.("Failed to revoke pass", true);
@@ -762,6 +766,7 @@ export function DataUnionsPage({
       const json = (await res.json()) as Record<string, unknown>;
       setAlgRunOutput(json);
       if (res.ok) notify?.("Dry-run Compute-to-Data algorithm executed (0 raw rows exposed)!");
+      else notify?.(String(json.error || `Algorithm dry-run failed (HTTP ${res.status})`), true);
     } catch {
       notify?.("Algorithm dry-run failed", true);
     } finally {
@@ -852,6 +857,7 @@ export function DataUnionsPage({
       const json = (await res.json()) as Record<string, unknown>;
       setPgResult(json);
       if (res.ok) notify?.("Queried $0.00 public-goods dataset with k>=10 privacy receipt!");
+      else notify?.(String(json.error || `Public-goods query failed (HTTP ${res.status})`), true);
     } catch {
       notify?.("Could not query public-goods dataset", true);
     }
@@ -958,7 +964,7 @@ const tools = createVercelAiTools(client);`;
     }
   }
 }
-// 12 Scoped Tools incl. ftdp_get_union_sample & ftdp_verify_model_lineage`;
+// 13 Scoped Tools incl. ftdp_get_union_sample, ftdp_verify_model_lineage & ftdp_verify_capability`;
 
   const rfdSubscribeSnippet = `curl -s -X POST "${baseUrl}/v1/a2a/rfds" \\
   -H "Authorization: Bearer <FTDP_JWT_OR_AGENT_KEY>" \\
@@ -1369,7 +1375,7 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
                       <CodeCard title="Subscription Pass USDC Invoice (x402)" badge="ftdp:sub:" code={JSON.stringify(passInvoice, null, 2)} copyLabel="Subscription Pass Invoice" onCopy={handleCopy} />
                     )}
                     <div className="v2-grid-2" style={{ gap: 14 }}>
-                      <CodeCard title="Remote MCP Config (12 Scoped Tools)" badge="/mcp" code={mcpConfigSnippet} copyLabel="MCP Config" onCopy={handleCopy} />
+                      <CodeCard title="Remote MCP Config (13 Scoped Tools)" badge="/mcp" code={mcpConfigSnippet} copyLabel="MCP Config" onCopy={handleCopy} />
                       <CodeCard title="30-Day A2A RFD Recurring Grant" badge="POST /v1/a2a/rfds" code={rfdSubscribeSnippet} copyLabel="A2A RFD Snippet" onCopy={handleCopy} />
                     </div>
                     <div className="v2-grid-2" style={{ gap: 14 }}>
@@ -1716,7 +1722,7 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
           <div className="v2-grid-4">
             {[
               { title: "100% Digital US Dollars", sub: `No special tokens or staking required (${SOLANA_MAINNET_PROGRAMS.adminUnion.programId.slice(0, 6)}...${SOLANA_MAINNET_PROGRAMS.adminUnion.programId.slice(-4)}).` },
-              { title: "AI-Agent Ready", sub: "Pay-per-query USDC billing plus 12 ready-made MCP tools." },
+              { title: "AI-Agent Ready", sub: "Pay-per-query USDC billing plus 13 ready-made MCP tools." },
               { title: "Verifiable Receipts", sub: "Permanent zero-PII proof receipts & EU AI Act training lineage." },
               { title: "Bring-Your-Code Analytics", sub: "85% websites / 11.5% algorithm creator / 3.5% Foundation." },
             ].map((item) => (

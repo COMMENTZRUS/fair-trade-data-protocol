@@ -480,6 +480,12 @@ body.full-view .app {
   flex-shrink: 0;
 }
 
+.chat-scope-bar[hidden],
+.chat-model-bar[hidden],
+.chat-model-select[hidden] {
+  display: none;
+}
+
 .chat-model-badge {
   min-width: 0;
   overflow: hidden;

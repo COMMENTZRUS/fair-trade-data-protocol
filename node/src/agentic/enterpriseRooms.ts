@@ -210,6 +210,8 @@ export interface CleanRoomAuditEntry {
   resultCidHash: string;
   attestationHash: string;
   attestationSignature?: string;
+  billed?: false;
+  quotedPriceUsdc?: number;
   priceUsdc: number;
 }
 
@@ -631,6 +633,7 @@ export function sanitizePrivateUnionForCaller(
   const isMember = isOwner || callerInList(caller, union.approvedMembers);
   const isBuyer = isOwner || callerInList(caller, union.approvedBuyers);
 
+  const { salt: _unionSalt, ...publicOnChainPlan } = union.onChainPlan;
   return {
     id: union.id,
     name: union.name,
@@ -651,7 +654,7 @@ export function sanitizePrivateUnionForCaller(
     buyerCount: union.approvedBuyers.length,
     deploymentCount: union.deploymentIds.length,
     myRole: isOwner ? "owner" : isMember && isBuyer ? "both" : isMember ? "member" : isBuyer ? "buyer" : "none",
-    onChainPlan: union.onChainPlan,
+    onChainPlan: isOwner ? union.onChainPlan : publicOnChainPlan,
     stats: union.stats,
     createdAt: union.createdAt,
     updatedAt: union.updatedAt,
@@ -716,7 +719,14 @@ export function createPrivateUnion(
   const rawSplit = Number(body.publisherSplitBps ?? 9650);
   const publisherSplitBps = Number.isFinite(rawSplit) ? Math.min(9900, Math.max(5000, Math.round(rawSplit))) : 9650;
   const protocolFeeBps = 10000 - publisherSplitBps;
-  const dpEnabled = body.differentialPrivacyEnabled !== false;
+  if (complianceProfile === "HIPAA-DeID" && body.differentialPrivacyEnabled === false) {
+    return {
+      ok: false,
+      status: 400,
+      error: "HIPAA-DeID Private Data Unions require differentialPrivacyEnabled=true.",
+    };
+  }
+  const dpEnabled = complianceProfile === "HIPAA-DeID" ? true : body.differentialPrivacyEnabled !== false;
   const epsRaw = Number(body.epsilonPerQuery ?? 0.5);
   const epsilonPerQuery = Number.isFinite(epsRaw)
     ? Math.min(3.0, Math.max(0.1, Number(epsRaw.toFixed(2))))
@@ -947,21 +957,22 @@ export function joinPrivateUnionWithInvite(
     return { ok: false as const, status: 409, error: "Already holds requested role(s). Invite was NOT consumed." };
   }
 
+  const needsMemberAdd =
+    (match.role === "member" || match.role === "both") && !union.approvedMembers.includes(caller.primaryId);
+  const needsBuyerAdd =
+    (match.role === "buyer" || match.role === "both") && !union.approvedBuyers.includes(caller.primaryId);
+  if (needsMemberAdd && union.approvedMembers.length >= MAX_ALLOWLIST_ENTRIES) {
+    return { ok: false as const, status: 400, error: `Maximum ${MAX_ALLOWLIST_ENTRIES} approved members reached.` };
+  }
+  if (needsBuyerAdd && union.approvedBuyers.length >= MAX_ALLOWLIST_ENTRIES) {
+    return { ok: false as const, status: 400, error: `Maximum ${MAX_ALLOWLIST_ENTRIES} approved buyers reached.` };
+  }
+
   match.usedAt = nowSec;
   match.usedBy = caller.primaryId;
 
-  if ((match.role === "member" || match.role === "both") && !union.approvedMembers.includes(caller.primaryId)) {
-    if (union.approvedMembers.length >= MAX_ALLOWLIST_ENTRIES) {
-      return { ok: false as const, status: 400, error: `Maximum ${MAX_ALLOWLIST_ENTRIES} approved members reached.` };
-    }
-    union.approvedMembers.push(caller.primaryId);
-  }
-  if ((match.role === "buyer" || match.role === "both") && !union.approvedBuyers.includes(caller.primaryId)) {
-    if (union.approvedBuyers.length >= MAX_ALLOWLIST_ENTRIES) {
-      return { ok: false as const, status: 400, error: `Maximum ${MAX_ALLOWLIST_ENTRIES} approved buyers reached.` };
-    }
-    union.approvedBuyers.push(caller.primaryId);
-  }
+  if (needsMemberAdd) union.approvedMembers.push(caller.primaryId);
+  if (needsBuyerAdd) union.approvedBuyers.push(caller.primaryId);
   union.updatedAt = nowSec;
   store.persist();
 
@@ -1091,125 +1102,25 @@ export function queryPrivateUnion(
     return { ok: false, status: 403, error: "Forbidden: caller is not on this Private Data Union's buyer allowlist." };
   }
 
-  const revokedHashes = new Set<string>(
-    (ag.forcedRevocations || []).map((r) => String(r.consentHash || "").toLowerCase()).filter(Boolean)
-  );
-
-  const topicCounts: Record<string, number> = Object.create(null);
-  const topicUsers = new Map<string, Set<string>>();
-  const userTopicCounts = new Map<string, number>();
-  const allUsers = new Set<string>();
-  const depRoots: string[] = [];
-  let totalEvents = 0;
-
-  for (const depId of union.deploymentIds) {
-    const dep = safeGet(store.state.deployments, depId);
-    if (!dep) continue;
-    depRoots.push(store.buildConsentTree(depId).root);
-    const depUserFlags = store.state.userFlags[depId];
-    const recs = store.state.anonRecords[depId] || [];
-    for (const r of recs) {
-      const uidHashLower = String(r.meta.uidHash || "").toLowerCase();
-      if (revokedHashes.has(uidHashLower)) continue;
-      if (isRevokedConsentFlags(r.flags)) continue;
-      if (depUserFlags && Object.hasOwn(depUserFlags, uidHashLower) && isRevokedConsentFlags(depUserFlags[uidHashLower])) {
-        continue;
-      }
-      const topic = typeof r.anon.topic === "string" && r.anon.topic.trim() ? r.anon.topic.trim() : "general";
-      const actorKey = uidHashLower || r.meta.recordId;
-      const utKey = `${actorKey}:${topic}`;
-      const priorUt = userTopicCounts.get(utKey) || 0;
-      if (priorUt >= MAX_PRIVATE_UNION_EVENTS_PER_USER_TOPIC) continue;
-      userTopicCounts.set(utKey, priorUt + 1);
-
-      totalEvents += 1;
-      allUsers.add(actorKey);
-      topicCounts[topic] = (topicCounts[topic] || 0) + 1;
-      let uSet = topicUsers.get(topic);
-      if (!uSet) {
-        uSet = new Set<string>();
-        topicUsers.set(topic, uSet);
-      }
-      uSet.add(actorKey);
-    }
-  }
-
-  // Enforce k-anonymity minimum on BOTH events AND distinct users per topic bucket
-  let otherCount = 0;
-  const otherUsers = new Set<string>();
-  const safeEntries: Array<{ topic: string; events: number }> = [];
-  for (const [topic, events] of Object.entries(topicCounts)) {
-    const users = topicUsers.get(topic) || new Set<string>();
-    if (events < MIN_PRIVATE_UNION_TOPIC_K || users.size < MIN_PRIVATE_UNION_TOPIC_K) {
-      otherCount += events;
-      for (const u of users) otherUsers.add(u);
-    } else {
-      safeEntries.push({ topic, events });
-    }
-  }
-  safeEntries.sort((a, b) => b.events - a.events);
-  if (safeEntries.length > 12) {
-    for (const extra of safeEntries.splice(12)) {
-      otherCount += extra.events;
-      const users = topicUsers.get(extra.topic);
-      if (users) for (const u of users) otherUsers.add(u);
-    }
-  }
-  // Complementary suppression so totalEvents - sum(topTopics) never reveals a small otherCount < k
-  while (
-    otherCount > 0 &&
-    (otherCount < MIN_PRIVATE_UNION_TOPIC_K || otherUsers.size < MIN_PRIVATE_UNION_TOPIC_K) &&
-    safeEntries.length > 0
-  ) {
-    const smallest = safeEntries.pop()!;
-    otherCount += smallest.events;
-    const users = topicUsers.get(smallest.topic);
-    if (users) for (const u of users) otherUsers.add(u);
-  }
-  let topTopics = [...safeEntries];
-  if (otherCount >= MIN_PRIVATE_UNION_TOPIC_K && otherUsers.size >= MIN_PRIVATE_UNION_TOPIC_K) {
-    topTopics.push({ topic: "other_aggregated", events: otherCount });
-  }
   const epochId = Math.floor(nowSec / 3600);
-  const dpEnabled = union.differentialPrivacyEnabled !== false;
+  const effectiveK =
+    union.complianceProfile === "HIPAA-DeID" ? Math.max(10, MIN_PRIVATE_UNION_TOPIC_K) : MIN_PRIVATE_UNION_TOPIC_K;
+  const dpEnabled = union.complianceProfile === "HIPAA-DeID" ? true : union.differentialPrivacyEnabled !== false;
   const epsilon = typeof union.epsilonPerQuery === "number" && Number.isFinite(union.epsilonPerQuery)
     ? Math.min(3.0, Math.max(0.1, union.epsilonPerQuery))
     : 0.5;
   const rhoSpent = dpEnabled ? epsilonDeltaToRho(epsilon, DEFAULT_DP_DELTA) : 0;
 
-  if (dpEnabled && topTopics.length > 0) {
-    const stream = createDeterministicByteStream(getOrInitEpochNoiseSecret(store), `pdu:${union.id}:${epochId}`);
-    const sigmaSq = rhoToSigmaSquared(rhoSpent / Math.max(1, topTopics.length), MAX_PRIVATE_UNION_EVENTS_PER_USER_TOPIC);
-    topTopics = topTopics
-      .map((entry) => ({
-        topic: entry.topic,
-        events: Math.max(0, entry.events + sampleDiscreteGaussian(sigmaSq, stream)),
-      }))
-      .filter((entry) => entry.events > 0)
-      .sort((a, b) => b.events - a.events || a.topic.localeCompare(b.topic));
-    totalEvents = topTopics.reduce((acc, entry) => acc + entry.events, 0);
-  } else if (
-    topTopics.length === 0 &&
-    (allUsers.size < MIN_PRIVATE_UNION_TOPIC_K || otherCount < MIN_PRIVATE_UNION_TOPIC_K)
-  ) {
-    totalEvents = 0;
-  } else {
-    totalEvents = topTopics.reduce((acc, entry) => acc + entry.events, 0);
-  }
+  if (!ag.privateUnionEpochSnapshots) ag.privateUnionEpochSnapshots = {};
+  const snapshotKey = `${union.id}:${epochId}`;
+  const cachedSnapshot = Object.hasOwn(ag.privateUnionEpochSnapshots, snapshotKey)
+    ? ag.privateUnionEpochSnapshots[snapshotKey]
+    : undefined;
 
-  const revRoot = computeCanonicalRevocationSetRoot(Array.from(revokedHashes));
-  const topicsDigest = ethers.keccak256(ethers.toUtf8Bytes(stableJson(topTopics)));
-  const consentRoot = ethers.keccak256(
-    ethers.toUtf8Bytes(
-      stableJson({
-        unionId: union.id,
-        deploymentRoots: depRoots.sort(),
-        revocationRoot: revRoot,
-        topicsDigest,
-        totalEvents,
-      })
-    )
-  );
+  let totalEvents = 0;
+  let topTopics: Array<{ topic: string; events: number }> = [];
+  let revRoot = "";
+  let consentRoot = "";
   const schema = {
     unionId: union.id,
     complianceProfile: union.complianceProfile,
@@ -1218,6 +1129,150 @@ export function queryPrivateUnion(
     topTopics: "array<{topic, events}>",
   };
   const schemaHash = computeSchemaHash(schema);
+
+  if (cachedSnapshot) {
+    const cached = JSON.parse(JSON.stringify(cachedSnapshot.payload)) as Record<string, unknown>;
+    totalEvents = typeof cached.totalEvents === "number" ? cached.totalEvents : 0;
+    topTopics = Array.isArray(cached.topTopics) ? (cached.topTopics as Array<{ topic: string; events: number }>) : [];
+    consentRoot = typeof cached.consentRoot === "string" ? cached.consentRoot : ALL_ZERO_HASH;
+    revRoot = typeof cached.revocationRoot === "string" ? cached.revocationRoot : ALL_ZERO_HASH;
+  } else {
+    const revokedHashes = new Set<string>();
+    for (const r of ag.forcedRevocations || []) {
+      const rUnion = String(r.unionId || "").trim();
+      if (rUnion && rUnion !== "*" && rUnion !== union.id) continue;
+      if (r.consentHash) revokedHashes.add(String(r.consentHash).toLowerCase());
+      if (r.userPubkeyHash) revokedHashes.add(String(r.userPubkeyHash).toLowerCase());
+    }
+
+    const topicCounts: Record<string, number> = Object.create(null);
+    const topicUsers = new Map<string, Set<string>>();
+    const userTopicCounts = new Map<string, number>();
+    const allUsers = new Set<string>();
+    const depRoots: string[] = [];
+
+    for (const depId of union.deploymentIds) {
+      const dep = safeGet(store.state.deployments, depId);
+      if (!dep) continue;
+      depRoots.push(store.buildConsentTree(depId).root);
+      const depUserFlags = store.state.userFlags[depId];
+      const recs = store.state.anonRecords[depId] || [];
+      for (const r of recs) {
+        const uidHashLower = String(r.meta.uidHash || "").toLowerCase();
+        if (revokedHashes.has(uidHashLower)) continue;
+        if (isRevokedConsentFlags(r.flags)) continue;
+        if (depUserFlags && Object.hasOwn(depUserFlags, uidHashLower) && isRevokedConsentFlags(depUserFlags[uidHashLower])) {
+          continue;
+        }
+        const topic = typeof r.anon.topic === "string" && r.anon.topic.trim() ? r.anon.topic.trim() : "general";
+        const actorKey = uidHashLower || r.meta.recordId;
+        const utKey = `${actorKey}:${topic}`;
+        const priorUt = userTopicCounts.get(utKey) || 0;
+        if (priorUt >= MAX_PRIVATE_UNION_EVENTS_PER_USER_TOPIC) continue;
+        userTopicCounts.set(utKey, priorUt + 1);
+
+        totalEvents += 1;
+        allUsers.add(actorKey);
+        topicCounts[topic] = (topicCounts[topic] || 0) + 1;
+        let uSet = topicUsers.get(topic);
+        if (!uSet) {
+          uSet = new Set<string>();
+          topicUsers.set(topic, uSet);
+        }
+        uSet.add(actorKey);
+      }
+    }
+
+    // Enforce k-anonymity minimum on BOTH events AND distinct users per topic bucket
+    let otherCount = 0;
+    const otherUsers = new Set<string>();
+    const safeEntries: Array<{ topic: string; events: number }> = [];
+    for (const [topic, events] of Object.entries(topicCounts)) {
+      const users = topicUsers.get(topic) || new Set<string>();
+      if (events < effectiveK || users.size < effectiveK) {
+        otherCount += events;
+        for (const u of users) otherUsers.add(u);
+      } else {
+        safeEntries.push({ topic, events });
+      }
+    }
+    safeEntries.sort((a, b) => b.events - a.events);
+    if (safeEntries.length > 12) {
+      for (const extra of safeEntries.splice(12)) {
+        otherCount += extra.events;
+        const users = topicUsers.get(extra.topic);
+        if (users) for (const u of users) otherUsers.add(u);
+      }
+    }
+    // Complementary suppression so totalEvents - sum(topTopics) never reveals a small otherCount < k
+    while (
+      otherCount > 0 &&
+      (otherCount < effectiveK || otherUsers.size < effectiveK) &&
+      safeEntries.length > 0
+    ) {
+      const smallest = safeEntries.pop()!;
+      otherCount += smallest.events;
+      const users = topicUsers.get(smallest.topic);
+      if (users) for (const u of users) otherUsers.add(u);
+    }
+    topTopics = [...safeEntries];
+    if (otherCount >= effectiveK && otherUsers.size >= effectiveK) {
+      topTopics.push({ topic: "other_aggregated", events: otherCount });
+    }
+
+    if (dpEnabled && topTopics.length > 0) {
+      const stream = createDeterministicByteStream(getOrInitEpochNoiseSecret(store), `pdu:${union.id}:${epochId}`);
+      const sigmaSq = rhoToSigmaSquared(rhoSpent / Math.max(1, topTopics.length), MAX_PRIVATE_UNION_EVENTS_PER_USER_TOPIC);
+      topTopics = topTopics
+        .map((entry) => ({
+          topic: entry.topic,
+          events: Math.max(0, entry.events + sampleDiscreteGaussian(sigmaSq, stream)),
+        }))
+        .filter((entry) => entry.events > 0)
+        .sort((a, b) => b.events - a.events || a.topic.localeCompare(b.topic));
+      totalEvents = topTopics.reduce((acc, entry) => acc + entry.events, 0);
+    } else if (
+      topTopics.length === 0 &&
+      (allUsers.size < effectiveK || otherCount < effectiveK)
+    ) {
+      totalEvents = 0;
+    } else {
+      totalEvents = topTopics.reduce((acc, entry) => acc + entry.events, 0);
+    }
+
+    revRoot = computeCanonicalRevocationSetRoot(Array.from(revokedHashes));
+    const topicsDigest = ethers.keccak256(ethers.toUtf8Bytes(stableJson(topTopics)));
+    consentRoot = ethers.keccak256(
+      ethers.toUtf8Bytes(
+        stableJson({
+          unionId: union.id,
+          deploymentRoots: depRoots.sort(),
+          revocationRoot: revRoot,
+          topicsDigest,
+          totalEvents,
+        })
+      )
+    );
+
+    // Prune ONLY strictly older epochs; never evict active current-epoch frozen snapshots
+    for (const [k, snap] of Object.entries(ag.privateUnionEpochSnapshots)) {
+      if (snap.epochId < epochId) {
+        delete ag.privateUnionEpochSnapshots[k];
+      }
+    }
+    ag.privateUnionEpochSnapshots[snapshotKey] = {
+      key: snapshotKey,
+      unionId: union.id,
+      epochId,
+      createdAt: nowSec,
+      payload: {
+        totalEvents,
+        topTopics: JSON.parse(JSON.stringify(topTopics)),
+        consentRoot,
+        revocationRoot: revRoot,
+      },
+    };
+  }
   // Plain POST /v1/private-unions/:id/query does not collect an x402 payment proof;
   // issue a clearly typed unbilled private_union_query receipt (amountUsdc: 0) in a separate bounded map.
   const receipt = issueConsentReceipt({
@@ -1274,7 +1329,7 @@ export function queryPrivateUnion(
       privacyGuarantees: {
         mechanism: dpEnabled ? "discrete-gaussian-zcdp" : "none",
         epochId,
-        kThreshold: MIN_PRIVATE_UNION_TOPIC_K,
+        kThreshold: effectiveK,
         maxEventsPerUserTopic: MAX_PRIVATE_UNION_EVENTS_PER_USER_TOPIC,
         epsilon: dpEnabled ? epsilon : 0,
         delta: DEFAULT_DP_DELTA,
@@ -1390,9 +1445,11 @@ function materializeDeploymentDataset(store: FtdpStore, ds: CleanRoomDataset): H
   if (Array.isArray(ds.hashedRows) && ds.hashedRows.length > 0) return ds.hashedRows;
   if (ds.kind === "deployment" && ds.deploymentId) {
     const ag = ensureAgenticState(store);
-    const revokedHashes = new Set<string>(
-      (ag.forcedRevocations || []).map((r) => String(r.consentHash || "").toLowerCase()).filter(Boolean)
-    );
+    const revokedHashes = new Set<string>();
+    for (const r of ag.forcedRevocations || []) {
+      if (r.consentHash) revokedHashes.add(String(r.consentHash).toLowerCase());
+      if (r.userPubkeyHash) revokedHashes.add(String(r.userPubkeyHash).toLowerCase());
+    }
     const depUserFlags = store.state.userFlags[ds.deploymentId];
     const recs = store.state.anonRecords[ds.deploymentId] || [];
     const out: HashedCleanRoomRow[] = [];
@@ -1467,6 +1524,7 @@ export interface CleanRoomComputeOutput {
     distinctRecords: number;
     sharePct: number;
     payoutUsdc: number;
+    quotedPayoutUsdc?: number;
   }>;
   summary: {
     totalUniquePartnerA: number;
@@ -1498,9 +1556,13 @@ export interface CleanRoomComputeOutput {
     suppressionReason?: "below_k_anonymity_threshold" | "complementary_suppression";
   }>;
   settlement: {
+    billed?: false;
     priceUsdc: number;
     publisherPoolUsdc: number;
     foundationFeeUsdc: number;
+    quotedPriceUsdc?: number;
+    quotedPublisherPoolUsdc?: number;
+    quotedFoundationFeeUsdc?: number;
     splitRatio: "96.5% Partners / 3.5% Foundation";
   };
   attestation: {
@@ -1575,10 +1637,10 @@ export function executeCleanRoomAlgorithm(params: {
   const mapB = aggregateRowsByKey(dsB.rows);
 
   const datasetsRoot = buildDatasetRowsMerkleRoot(datasets);
-  // Zero-concentrated differential privacy (zCDP) budget split across up to 16 released stats
-  // using exact integer Discrete Gaussian noise (Canonne–Kamath–Steinke 2020)
+  // Zero-concentrated differential privacy (zCDP) budget split across 18 released stats
+  // (replace/swap adjacency safe) using exact integer Discrete Gaussian noise (Canonne–Kamath–Steinke 2020)
   const jobRho = differentialPrivacyEnabled ? epsilonDeltaToRho(epsilon, DEFAULT_DP_DELTA) : 0;
-  const rhoPerStat = jobRho / 16;
+  const rhoPerStat = jobRho / 18;
   const dpStream = differentialPrivacyEnabled && noiseSecret
     ? createDeterministicByteStream(
         noiseSecret,
@@ -1748,14 +1810,20 @@ export function executeCleanRoomAlgorithm(params: {
     const noisyDwellSum = addFloatNoise(s.dwellSum, 600);
     const noisyDwellN = addNoise(s.dwellCount);
     const segOverlapRate = noisyMatched / Math.max(1, noisyA);
+    // In non-DP mode, suppress exact partner residuals (aCount-matched, bCount-matched, matchedConverted)
+    const suppressNonDpResiduals = !differentialPrivacyEnabled;
     unsuppressedSegments.push({
       segment: s.segment,
       topic: s.topic,
       matchedCount: noisyMatched,
-      partnerACount: noisyA,
-      partnerBCount: noisyB,
-      conversionRatePct: Number(((noisyMatchedConv / Math.max(1, noisyMatched)) * 100).toFixed(1)),
-      affinityIndex: Math.round((segOverlapRate / Math.max(0.01, noisyBaseOverlapRate)) * 100),
+      partnerACount: suppressNonDpResiduals ? null : noisyA,
+      partnerBCount: suppressNonDpResiduals ? null : noisyB,
+      conversionRatePct: suppressNonDpResiduals
+        ? null
+        : Number(((noisyMatchedConv / Math.max(1, noisyMatched)) * 100).toFixed(1)),
+      affinityIndex: suppressNonDpResiduals
+        ? null
+        : Math.round((segOverlapRate / Math.max(0.01, noisyBaseOverlapRate)) * 100),
       avgDwellSeconds:
         s.dwellCount >= minCohortSize && noisyDwellN > 0
           ? Math.min(600, Math.round(noisyDwellSum / noisyDwellN))
@@ -1806,6 +1874,7 @@ export function executeCleanRoomAlgorithm(params: {
       distinctRecords: noisyTotalA,
       sharePct: Number((shareA * 100).toFixed(1)),
       payoutUsdc: payoutA,
+      quotedPayoutUsdc: payoutA,
     },
     {
       partnerId: dsB.dataset.partnerId,
@@ -1813,6 +1882,7 @@ export function executeCleanRoomAlgorithm(params: {
       distinctRecords: noisyTotalB,
       sharePct: Number(((1 - shareA) * 100).toFixed(1)),
       payoutUsdc: Number((publisherPoolUsdc - payoutA).toFixed(4)),
+      quotedPayoutUsdc: Number((publisherPoolUsdc - payoutA).toFixed(4)),
     },
   ];
 
@@ -1823,12 +1893,13 @@ export function executeCleanRoomAlgorithm(params: {
     overlapPctOfA: overlapSuppressed ? 0 : Number(((displayedOverlap / Math.max(1, noisyTotalA)) * 100).toFixed(1)),
     overlapPctOfB: overlapSuppressed ? 0 : Number(((displayedOverlap / Math.max(1, noisyTotalB)) * 100).toFixed(1)),
     jaccardIndexPct: overlapSuppressed ? 0 : Number(((displayedOverlap / noisyUnion) * 100).toFixed(1)),
-    incrementalReach: overlapSuppressed ? 0 : Math.max(0, noisyTotalB - displayedOverlap),
+    incrementalReach:
+      overlapSuppressed || !differentialPrivacyEnabled ? 0 : Math.max(0, noisyTotalB - displayedOverlap),
     suppressedSegmentsCount,
     ...(algorithm === "conversion_attribution" || algorithm === "audience_overlap"
       ? {
           attributedRevenueUsdc: noisyRevenue,
-          conversionLiftPct: liftPct,
+          conversionLiftPct: differentialPrivacyEnabled ? liftPct : 0,
           estimatedRoas: overlapSuppressed ? 0 : Number((noisyRevenue / Math.max(1, priceUsdc * 40)).toFixed(2)),
         }
       : {}),
@@ -1879,9 +1950,13 @@ export function executeCleanRoomAlgorithm(params: {
     summary,
     segments,
     settlement: {
+      billed: false,
       priceUsdc,
       publisherPoolUsdc,
       foundationFeeUsdc,
+      quotedPriceUsdc: priceUsdc,
+      quotedPublisherPoolUsdc: publisherPoolUsdc,
+      quotedFoundationFeeUsdc: foundationFeeUsdc,
       splitRatio: "96.5% Partners / 3.5% Foundation",
     },
     attestation: {
@@ -1932,6 +2007,8 @@ export function sanitizeCleanRoomForCaller(
   const myParticipant = room.participants.find((p) => caller.ids.has(normalizeId(p.id)));
   const myRole = isOwner ? "admin" : myParticipant?.role || "none";
   const showIdentities = isOwner || myRole === "auditor";
+  const showHashingSalt = isOwner || myRole === "contributor";
+  const { salt: _roomSalt, ...publicRoomOnChainPlan } = room.onChainPlan;
 
   return {
     id: room.id,
@@ -1951,7 +2028,7 @@ export function sanitizeCleanRoomForCaller(
     retentionHours: room.retentionHours,
     zeroRowExport: true,
     active: room.active,
-    ...(room.hashingSalt ? { hashingSalt: room.hashingSalt } : {}),
+    ...(showHashingSalt && room.hashingSalt ? { hashingSalt: room.hashingSalt } : {}),
     ownerLabel: isOwner ? room.ownerLabel : pseudonymizeId(room.ownerId),
     myRole,
     participantCount: room.participants.length,
@@ -1966,7 +2043,7 @@ export function sanitizeCleanRoomForCaller(
     })),
     // NEVER return raw hashedRows in GET room views!
     datasets: room.datasets.map(({ hashedRows: _rows, ...meta }) => meta),
-    onChainPlan: room.onChainPlan,
+    onChainPlan: isOwner ? room.onChainPlan : publicRoomOnChainPlan,
     createdAt: room.createdAt,
     updatedAt: room.updatedAt,
     ...(isOwner ? { invites: room.invites.map(sanitizeInviteForView) } : {}),
@@ -2436,6 +2513,8 @@ export function removeCleanRoomParticipant(
   if (room.participants.length === before) {
     return { ok: false as const, status: 404, error: "Participant not found" };
   }
+  // Remove datasets uploaded by the removed participant so revoked members' cohorts cannot be queried further
+  room.datasets = room.datasets.filter((d) => normalizeId(d.partnerId) !== targetNorm);
   normalizeParticipantShares(room);
   room.updatedAt = nowSec;
   store.persist();
@@ -2728,6 +2807,32 @@ export function runCleanRoomJob(
     }
   }
 
+  // Fail closed instead of evicting active DP/budget ledger entries (prevents DP downgrade & odometer reset)
+  let newDatasetEntries = 0;
+  if (room.differentialPrivacyEnabled) {
+    for (const key of datasetLedgerKeys) {
+      if (!Object.hasOwn(usage, key)) newDatasetEntries += 1;
+    }
+    if (Object.keys(usage).length + newDatasetEntries > MAX_DATASET_EPSILON_ENTRIES) {
+      return {
+        ok: false,
+        status: 429,
+        error: "privacy_ledger_capacity_reached: dataset epsilon ledger is full; refusing to evict active DP records.",
+      };
+    }
+    let newKeyEntries = 0;
+    for (const sKey of saltedKeySet) {
+      if (!Object.hasOwn(keyOdometer, sKey)) newKeyEntries += 1;
+    }
+    if (Object.keys(keyOdometer).length + newKeyEntries > MAX_KEY_PRIVACY_ODOMETER_ENTRIES) {
+      return {
+        ok: false,
+        status: 429,
+        error: "privacy_ledger_capacity_reached: individual key privacy odometer is full; refusing to evict active DP records.",
+      };
+    }
+  }
+
   const result = executeCleanRoomAlgorithm({
     roomId: room.id,
     datasets: materialized,
@@ -2753,9 +2858,6 @@ export function runCleanRoomJob(
         updatedAt: nowSec,
       };
     }
-    pruneAgenticMap(usage, MAX_DATASET_EPSILON_ENTRIES, (entry) =>
-      typeof entry === "number" ? 0 : entry.updatedAt || 0
-    );
     for (const sKey of saltedKeySet) {
       const existingKeyEntry = Object.hasOwn(keyOdometer, sKey) ? keyOdometer[sKey] : undefined;
       keyOdometer[sKey] = {
@@ -2768,7 +2870,6 @@ export function runCleanRoomJob(
         updatedAt: nowSec,
       };
     }
-    pruneAgenticMap(keyOdometer, MAX_KEY_PRIVACY_ODOMETER_ENTRIES, (entry) => entry.updatedAt || 0);
   }
 
   const seq = room.nextJobSeq || room.auditLog.length + 1;
@@ -2792,6 +2893,8 @@ export function runCleanRoomJob(
     resultCidHash: result.attestation.resultCidHash,
     attestationHash: result.attestation.attestationHash,
     ...(result.attestation.attestationSignature ? { attestationSignature: result.attestation.attestationSignature } : {}),
+    billed: false,
+    quotedPriceUsdc: room.pricePerQueryUsdc,
     priceUsdc: room.pricePerQueryUsdc,
   };
   room.auditLog.unshift(auditEntry);

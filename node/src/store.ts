@@ -37,6 +37,8 @@ export interface NodeSnapshot {
   marketOffers: Record<string, MarketOfferSummary[]>;
   /** deploymentId => DNS TXT verified domain records */
   domains?: Record<string, DomainVerificationRecord[]>;
+  /** deploymentId => SHA-256 hex digest of per-deployment ingestion write token (`x-ftdp-write-token`) */
+  deploymentWriteTokens?: Record<string, string>;
   /** Persisted DefraDB Zanzibar ACP grants tracked by GrantExpirationReaper */
   acpGrants?: Record<string, import("./reaper").TrackedAcpGrant>;
   /** Agentic Data Economy state (x402, MCP keys, receipts, stewards, KYA, A2A RFDs, webhooks) */
@@ -90,6 +92,7 @@ export class FtdpStore {
         anonRecords: loaded.anonRecords || {},
         marketOffers: loaded.marketOffers || {},
         domains: loaded.domains || {},
+        ...(loaded.deploymentWriteTokens ? { deploymentWriteTokens: loaded.deploymentWriteTokens } : {}),
         ...(loaded.acpGrants ? { acpGrants: loaded.acpGrants } : {}),
         ...(loaded.agentic ? { agentic: loaded.agentic } : {}),
       };
@@ -100,18 +103,82 @@ export class FtdpStore {
     }
   }
 
+  private writeAtomicPrivateFile(targetPath: string, content: string, tmpSuffix: string) {
+    const tmpPath = `${targetPath}.${tmpSuffix}`;
+    let fd: number | undefined;
+    try {
+      fd = fs.openSync(tmpPath, "w", 0o600);
+      fs.writeFileSync(fd, content, "utf8");
+      fs.fsyncSync(fd);
+      fs.closeSync(fd);
+      fd = undefined;
+      fs.renameSync(tmpPath, targetPath);
+      try {
+        fs.chmodSync(targetPath, 0o600);
+      } catch {
+        // Best effort on platforms that ignore POSIX chmod
+      }
+    } catch (err) {
+      if (fd !== undefined) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  }
+
   persist() {
     if (!this.dataDir) return;
-    fs.mkdirSync(this.dataDir, { recursive: true });
-    // Atomic write via unique temp file + rename (compact JSON to minimize event-loop stalls & disk footprint)
+    fs.mkdirSync(this.dataDir, { recursive: true, mode: 0o700 });
+    // Atomic write via unique 0o600 temp file + fsync + rename (compact JSON to minimize event-loop stalls & disk footprint)
     const tmpSuffix = `${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-    const tmpState = `${this.statePath}.${tmpSuffix}`;
-    fs.writeFileSync(tmpState, JSON.stringify(this.state), "utf8");
-    fs.renameSync(tmpState, this.statePath);
+    this.writeAtomicPrivateFile(this.statePath, JSON.stringify(this.state), tmpSuffix);
+    this.writeAtomicPrivateFile(this.piiPath, JSON.stringify(this.piiVault), tmpSuffix);
+    // Best-effort directory fsync for crash durability (not supported on Windows/some filesystems)
+    try {
+      const dirFd = fs.openSync(this.dataDir, "r");
+      try {
+        fs.fsyncSync(dirFd);
+      } finally {
+        fs.closeSync(dirFd);
+      }
+    } catch {
+      // Ignore EINVAL/EPERM on platforms that disallow fsync on directory descriptors
+    }
+  }
 
-    const tmpPii = `${this.piiPath}.${tmpSuffix}`;
-    fs.writeFileSync(tmpPii, JSON.stringify(this.piiVault), "utf8");
-    fs.renameSync(tmpPii, this.piiPath);
+  setDeploymentWriteToken(deploymentId: string, writeTokenHash: string): void {
+    if (!this.state.deploymentWriteTokens) this.state.deploymentWriteTokens = {};
+    this.state.deploymentWriteTokens[deploymentId] = writeTokenHash.trim().toLowerCase();
+  }
+
+  getDeploymentWriteTokenHash(deploymentId: string): string | undefined {
+    const stored = this.state.deploymentWriteTokens?.[deploymentId];
+    if (stored && typeof stored === "string") return stored;
+    const dep = this.state.deployments[deploymentId] as (DeploymentConfig & { writeTokenHash?: string }) | undefined;
+    return typeof dep?.writeTokenHash === "string" && dep.writeTokenHash.trim()
+      ? dep.writeTokenHash.trim().toLowerCase()
+      : undefined;
+  }
+
+  verifyDeploymentWriteToken(deploymentId: string, candidateToken: string | undefined): boolean {
+    if (!candidateToken || typeof candidateToken !== "string") return false;
+    const trimmed = candidateToken.trim();
+    if (!trimmed) return false;
+    const expectedHash = this.getDeploymentWriteTokenHash(deploymentId);
+    if (!expectedHash) return false;
+    const candidateHash = crypto.createHash("sha256").update(trimmed, "utf8").digest("hex");
+    const a = crypto.createHash("sha256").update(candidateHash, "utf8").digest();
+    const b = crypto.createHash("sha256").update(expectedHash, "utf8").digest();
+    return crypto.timingSafeEqual(a, b);
   }
 
   hasRecordId(deploymentId: string, recordId: string): boolean {
@@ -160,6 +227,7 @@ export class FtdpStore {
 
   deleteDeploymentData(deploymentId: string) {
     delete this.state.deployments[deploymentId];
+    if (this.state.deploymentWriteTokens) delete this.state.deploymentWriteTokens[deploymentId];
     if (this.state.domains) delete this.state.domains[deploymentId];
     delete this.state.anonRecords[deploymentId];
     delete this.state.userFlags[deploymentId];
@@ -167,14 +235,91 @@ export class FtdpStore {
     for (const union of Object.values(this.state.unions)) {
       union.deploymentIds = union.deploymentIds.filter((id) => id !== deploymentId);
     }
-    if (this.state.agentic?.privateUnions) {
-      for (const pu of Object.values(this.state.agentic.privateUnions)) {
-        pu.deploymentIds = pu.deploymentIds.filter((id: string) => id !== deploymentId);
+    const depLower = deploymentId.toLowerCase();
+    if (this.state.acpGrants) {
+      for (const [k, grant] of Object.entries(this.state.acpGrants)) {
+        if (
+          grant.grantorDeploymentId?.toLowerCase() === depLower ||
+          grant.granteeDeploymentId?.toLowerCase() === depLower
+        ) {
+          delete this.state.acpGrants[k];
+        }
       }
     }
-    if (this.state.agentic?.cleanRooms) {
-      for (const cr of Object.values(this.state.agentic.cleanRooms)) {
-        cr.datasets = cr.datasets.filter((ds: { deploymentId?: string }) => ds.deploymentId !== deploymentId);
+    const ag = this.state.agentic as Record<string, unknown> | undefined;
+    if (ag) {
+      const privateUnions = ag.privateUnions as Record<string, { deploymentIds?: string[] }> | undefined;
+      if (privateUnions) {
+        for (const pu of Object.values(privateUnions)) {
+          if (Array.isArray(pu.deploymentIds)) {
+            pu.deploymentIds = pu.deploymentIds.filter((id: string) => id !== deploymentId);
+          }
+        }
+      }
+      const cleanRooms = ag.cleanRooms as Record<string, { datasets?: Array<{ deploymentId?: string }> }> | undefined;
+      if (cleanRooms) {
+        for (const cr of Object.values(cleanRooms)) {
+          if (Array.isArray(cr.datasets)) {
+            cr.datasets = cr.datasets.filter((ds) => ds.deploymentId !== deploymentId);
+          }
+        }
+      }
+      const complianceConsents = ag.complianceConsents as Record<string, { deploymentId?: string }> | undefined;
+      if (complianceConsents) {
+        for (const [k, rec] of Object.entries(complianceConsents)) {
+          if (rec?.deploymentId === deploymentId) delete complianceConsents[k];
+        }
+      }
+      const complianceEpochs = ag.complianceEpochs as Record<string, { deploymentId?: string }> | undefined;
+      if (complianceEpochs) {
+        for (const [k, rec] of Object.entries(complianceEpochs)) {
+          if (rec?.deploymentId === deploymentId) delete complianceEpochs[k];
+        }
+      }
+      const sealedEnvelopes = ag.sealedEnvelopes as
+        | Record<string, { resourceId?: string; ownerActorId?: string; deploymentId?: string }>
+        | undefined;
+      if (sealedEnvelopes) {
+        for (const [k, rec] of Object.entries(sealedEnvelopes)) {
+          if (
+            rec?.deploymentId === deploymentId ||
+            rec?.ownerActorId === deploymentId ||
+            rec?.resourceId === `deployment:${deploymentId}`
+          ) {
+            delete sealedEnvelopes[k];
+          }
+        }
+      }
+      const capabilityRecords = ag.capabilityRecords as
+        | Record<string, { res?: string; ownerActorId?: string; deploymentId?: string }>
+        | undefined;
+      if (capabilityRecords) {
+        for (const [k, rec] of Object.entries(capabilityRecords)) {
+          if (
+            rec?.deploymentId === deploymentId ||
+            rec?.ownerActorId === deploymentId ||
+            rec?.res === `deployment:${deploymentId}`
+          ) {
+            delete capabilityRecords[k];
+          }
+        }
+      }
+      const contextTraitProofs = ag.contextTraitProofs as
+        | Record<string, { ownerKey?: string; deploymentId?: string }>
+        | undefined;
+      if (contextTraitProofs) {
+        for (const [k, rec] of Object.entries(contextTraitProofs)) {
+          if (rec?.deploymentId === deploymentId || rec?.ownerKey === deploymentId) {
+            delete contextTraitProofs[k];
+          }
+        }
+      }
+      const computeEpochBudgets = ag.computeEpochBudgets as Record<string, unknown> | undefined;
+      if (computeEpochBudgets) {
+        const prefix = `${deploymentId}:`;
+        for (const k of Object.keys(computeEpochBudgets)) {
+          if (k.startsWith(prefix)) delete computeEpochBudgets[k];
+        }
       }
     }
     this.persist();

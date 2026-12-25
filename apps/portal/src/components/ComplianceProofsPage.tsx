@@ -182,7 +182,12 @@ export function ComplianceProofsPage({
     if (copyText) {
       copyText(label, text);
     } else if (navigator.clipboard) {
-      void navigator.clipboard.writeText(text).then(() => notify?.(`Copied ${label}!`));
+      void navigator.clipboard
+        .writeText(text)
+        .then(() => notify?.(`Copied ${label}!`))
+        .catch(() => notify?.(`Could not copy ${label} — please select and copy manually.`, true));
+    } else {
+      notify?.(`Clipboard unavailable — please select and copy ${label} manually.`, true);
     }
   };
 
@@ -201,12 +206,24 @@ export function ComplianceProofsPage({
           headers: { Authorization: `Bearer ${authJwt}` },
         }),
       ]);
+      const errors: string[] = [];
       if (ovRes.ok) {
         setOverview((await ovRes.json()) as ComplianceOverview);
+      } else {
+        setOverview(null);
+        const body = (await ovRes.json().catch(() => ({}))) as { error?: string };
+        errors.push(`Overview (HTTP ${ovRes.status}): ${body.error || ovRes.statusText || "request failed"}`);
       }
       if (scRes.ok) {
         const scJson = (await scRes.json()) as { contacts?: SmartContactRow[] };
         setContacts(Array.isArray(scJson.contacts) ? scJson.contacts : []);
+      } else {
+        setContacts([]);
+        const body = (await scRes.json().catch(() => ({}))) as { error?: string };
+        errors.push(`Smart contacts (HTTP ${scRes.status}): ${body.error || scRes.statusText || "request failed"}`);
+      }
+      if (errors.length > 0) {
+        notify?.(errors.join(" · "), true);
       }
     } catch {
       notify?.("Could not load compliance studio data right now.", true);
@@ -258,7 +275,7 @@ export function ComplianceProofsPage({
         body: JSON.stringify({
           jurisdiction: simJurisdiction,
           contacts: simContacts.map((c) => ({
-            email: c.email,
+            subjectHash: c.subjectHash,
             purposes: c.purposes,
             revoked: c.revoked,
           })),
@@ -552,10 +569,10 @@ curl "${apiBase}/v1/compliance/deployments/${selectedDepId || "YOUR_DEPLOYMENT_I
                     </select>
                   </div>
 
-                  <form onSubmit={(e) => void handleAddSimOptIn(e)} style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+                  <form onSubmit={(e) => void handleAddSimOptIn(e)} style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 6 }}>
                     <input
                       className="ftd-input"
-                      placeholder="sample@domain.org"
+                      placeholder="synthetic-user@example.org"
                       value={newEmail}
                       onChange={(e) => setNewEmail(e.target.value)}
                       style={{ flex: 2, minWidth: 180 }}
@@ -571,6 +588,9 @@ curl "${apiBase}/v1/compliance/deployments/${selectedDepId || "YOUR_DEPLOYMENT_I
                       + Add Opt-In
                     </button>
                   </form>
+                  <div style={{ fontSize: "0.72rem", color: "#9ec0d4", marginBottom: 12 }}>
+                    Use synthetic values — hashed locally via SHA-256 in your browser; only pre-hashed <code>subjectHash</code> values are sent to <code>/v1/compliance/simulate</code>.
+                  </div>
 
                   <div style={{ display: "grid", gap: 8 }}>
                     {simContacts.map((c) => (
@@ -848,12 +868,12 @@ curl "${apiBase}/v1/compliance/deployments/${selectedDepId || "YOUR_DEPLOYMENT_I
                               Copy Verify URL
                             </button>
                             {isSafeArweaveUrl(ep.arweaveUrl) && (
-                              <a href={ep.arweaveUrl} target="_blank" rel="noreferrer" className="v2-btn v2-btn-glass v2-btn-sm" style={{ textDecoration: "none" }}>
+                              <a href={ep.arweaveUrl} target="_blank" rel="noopener noreferrer" className="v2-btn v2-btn-glass v2-btn-sm" style={{ textDecoration: "none" }}>
                                 Arweave ↗
                               </a>
                             )}
                             {isSafeSolscanUrl(ep.solanaExplorerUrl) && (
-                              <a href={ep.solanaExplorerUrl} target="_blank" rel="noreferrer" className="v2-btn v2-btn-glass v2-btn-sm" style={{ textDecoration: "none" }}>
+                              <a href={ep.solanaExplorerUrl} target="_blank" rel="noopener noreferrer" className="v2-btn v2-btn-glass v2-btn-sm" style={{ textDecoration: "none" }}>
                                 Solscan ↗
                               </a>
                             )}

@@ -58,6 +58,68 @@ export interface FtdpAgentClientOptions {
 }
 
 const DEFAULT_SOLANA_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const BASE58_MAP = new Map<string, bigint>(
+  Array.from(BASE58_ALPHABET).map((ch, idx) => [ch, BigInt(idx)])
+);
+const BASE58_PUBKEY_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const POSITIVE_INT_STR_RE = /^[1-9]\d*$/;
+const KNOWN_SOLANA_PROGRAM_IDS: ReadonlySet<string> = new Set([
+  "11111111111111111111111111111111",
+  "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+  "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+  "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+  "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr",
+  "BPFLoader2111111111111111111111111111111111",
+  "BPFLoaderUpgradeab1e11111111111111111111111",
+  "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK",
+  "7SnCic1zDU5M7a4GvYTNHjZH7y4ykbrRknLC5nRmyFsw",
+  "22fCzmUfZDyEK8rYvAUsvAwdxgbreooZsnUfYLBU4hfh",
+  "9xy7QDAj6mb7HNJScUhuFFGiiy5sEkiLXapXsX4bn3ue",
+]);
+
+function isValidNonProgramSolanaRecipient(addr: unknown): boolean {
+  if (typeof addr !== "string" || !BASE58_PUBKEY_RE.test(addr)) return false;
+  if (KNOWN_SOLANA_PROGRAM_IDS.has(addr)) return false;
+  let num = 0n;
+  for (const ch of addr) {
+    const digit = BASE58_MAP.get(ch);
+    if (digit === undefined) return false;
+    num = num * 58n + digit;
+  }
+  let leadingZeros = 0;
+  for (const ch of addr) {
+    if (ch === "1") leadingZeros += 1;
+    else break;
+  }
+  const hex = num === 0n ? "" : num.toString(16);
+  const bodyBytes = hex ? Math.ceil(hex.length / 2) : 0;
+  return leadingZeros + bodyBytes === 32;
+}
+
+function decimalUsdcToBaseUnits(amountUsdc: number): bigint {
+  if (typeof amountUsdc !== "number" || !Number.isFinite(amountUsdc) || amountUsdc <= 0) {
+    throw new Error(`Invalid x402 amountUsdc: "${String(amountUsdc)}"`);
+  }
+  const s = amountUsdc.toString().toLowerCase();
+  const match = s.match(/^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/);
+  if (!match) {
+    throw new Error(`Unsupported x402 amountUsdc format: "${s}"`);
+  }
+  const intPart = match[1];
+  const fracPart = match[2] || "";
+  const exp = match[3] ? Number.parseInt(match[3], 10) : 0;
+  const digits = BigInt(intPart + fracPart);
+  const shift = 6 - fracPart.length + exp;
+  if (shift >= 0) {
+    return digits * 10n ** BigInt(shift);
+  }
+  const denom = 10n ** BigInt(-shift);
+  if (digits % denom !== 0n) {
+    throw new Error(`x402 amountUsdc exceeds 6-decimal USDC precision: "${s}"`);
+  }
+  return digits / denom;
+}
 
 export function decodeX402Header(headerValue: string): X402PaymentRequirements {
   const trimmed = headerValue.trim();
@@ -212,6 +274,35 @@ export class FtdpAgentClient {
         throw new Error(
           `x402 quoted price ($${requirements.amountUsdc} USDC) exceeds maxPriceUsdc safety cap ($${priceCap} USDC)`
         );
+      }
+      const expectedBaseUnits = decimalUsdcToBaseUnits(requirements.amountUsdc);
+      if (
+        typeof requirements.amountBaseUnits !== "string" ||
+        !POSITIVE_INT_STR_RE.test(requirements.amountBaseUnits) ||
+        BigInt(requirements.amountBaseUnits) !== expectedBaseUnits
+      ) {
+        throw new Error(
+          `x402 amountBaseUnits ("${String(requirements.amountBaseUnits)}") does not match amountUsdc (${requirements.amountUsdc} => ${expectedBaseUnits.toString()})`
+        );
+      }
+      if (
+        typeof requirements.amountRaw !== "string" ||
+        !POSITIVE_INT_STR_RE.test(requirements.amountRaw) ||
+        BigInt(requirements.amountRaw) !== expectedBaseUnits
+      ) {
+        throw new Error(
+          `x402 amountRaw ("${String(requirements.amountRaw)}") does not match amountUsdc (${requirements.amountUsdc} => ${expectedBaseUnits.toString()})`
+        );
+      }
+      if (!isValidNonProgramSolanaRecipient(requirements.recipient)) {
+        throw new Error(`Invalid or executable program x402 recipient address: "${String(requirements.recipient)}"`);
+      }
+      if (typeof requirements.expiresAt !== "string" || !requirements.expiresAt.trim()) {
+        throw new Error("x402 payment requirements missing expiresAt timestamp");
+      }
+      const expiresAtMs = Date.parse(requirements.expiresAt);
+      if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) {
+        throw new Error(`x402 payment requirements expired or invalid expiresAt: "${requirements.expiresAt}"`);
       }
 
       const proof = await payHandler(requirements);

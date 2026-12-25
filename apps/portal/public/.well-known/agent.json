@@ -48,7 +48,8 @@
       "ftdp_read_user_context",
       "ftdp_verify_compliance_epoch",
       "ftdp_get_union_sample",
-      "ftdp_verify_model_lineage"
+      "ftdp_verify_model_lineage",
+      "ftdp_verify_capability"
     ]
   },
   "sdks": {
@@ -58,7 +59,7 @@
   },
   "endpoints": {
     "agentJson": "https://ftdp-node-production.up.railway.app/.well-known/agent.json",
-    "llmsTxt": "https://fairtradedata.org/llms.txt",
+    "llmsTxt": "https://ftdp-node-production.up.railway.app/llms.txt",
     "openapi": "https://ftdp-node-production.up.railway.app/openapi.json",
     "remoteMcp": "https://ftdp-node-production.up.railway.app/mcp",
     "x402Unions": "https://ftdp-node-production.up.railway.app/v1/x402/unions",
@@ -102,13 +103,7 @@
     "dataBounties": "https://ftdp-node-production.up.railway.app/v1/bounties",
     "publicGoodDatasets": "https://ftdp-node-production.up.railway.app/v1/public-goods/datasets",
     "modelLineageManifests": "https://ftdp-node-production.up.railway.app/v1/lineage/manifests",
-    "modelLineageVerify": "https://ftdp-node-production.up.railway.app/v1/lineage/manifests/{id}/verify",
-    "accessIssuer": "https://ftdp-node-production.up.railway.app/v1/access/issuer",
-    "accessCapabilitiesIssue": "https://ftdp-node-production.up.railway.app/v1/access/capabilities/issue",
-    "accessCapabilitiesDelegate": "https://ftdp-node-production.up.railway.app/v1/access/capabilities/delegate",
-    "accessCapabilitiesVerify": "https://ftdp-node-production.up.railway.app/v1/access/capabilities/verify",
-    "accessEnvelopes": "https://ftdp-node-production.up.railway.app/v1/access/envelopes",
-    "solanaAccessGrantLookup": "https://ftdp-node-production.up.railway.app/v1/access/solana-grant/{unionId}/{buyerPubkey}"
+    "modelLineageVerify": "https://ftdp-node-production.up.railway.app/v1/lineage/manifests/{id}/verify"
   },
   "capabilities": {
     "x402": {
@@ -124,11 +119,16 @@
       "revenueSplit": {
         "publishersPct": 96.5,
         "protocolPct": 3.5
-      }
+      },
+      "unionsEndpoint": "https://ftdp-node-production.up.railway.app/v1/x402/unions",
+      "queryTemplate": "https://ftdp-node-production.up.railway.app/v1/x402/unions/{id}/query"
     },
     "slsV2Contracts": {
       "standard": "FTDP SLS v2",
-      "contracts": ["AccessPermissions", "ClientConfigManager", "Market"]
+      "contracts": ["AccessPermissions", "ClientConfigManager", "Market"],
+      "clientConfigAddress": "configurable-per-chain",
+      "accessPermissionsAddress": "configurable-per-chain",
+      "marketAddress": "configurable-per-chain"
     },
     "solanaPrograms": {
       "adminUnionMainnet": "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK",
@@ -144,10 +144,64 @@
     "decentralizedAccessControl": {
       "replaces": ["Lit Protocol", "SourceHub x/acp"],
       "utilityTokensRequired": false,
-      "capabilityFormat": "ftdp_cap_v1 (Ed25519 UCAN delegation chains via x-ftdp-capability)",
-      "sealedEnvelopeCipher": "X25519 + HKDF-SHA256 + AES-256-GCM (zero-operator custody)",
-      "solanaAccessGrantSeed": "access_grant",
+      "portableCapabilities": {
+        "format": "ftdp_cap_v1 (Ed25519 UCAN-style delegation chains)",
+        "header": "x-ftdp-capability",
+        "issuerEndpoint": "https://ftdp-node-production.up.railway.app/v1/access/issuer",
+        "listEndpoint": "https://ftdp-node-production.up.railway.app/v1/access/capabilities",
+        "issueEndpoint": "https://ftdp-node-production.up.railway.app/v1/access/capabilities/issue",
+        "delegateEndpoint": "https://ftdp-node-production.up.railway.app/v1/access/capabilities/delegate",
+        "verifyEndpoint": "https://ftdp-node-production.up.railway.app/v1/access/capabilities/verify",
+        "revokeEndpoint": "https://ftdp-node-production.up.railway.app/v1/access/capabilities/{id}/revoke"
+      },
+      "sealedEnvelopes": {
+        "cipher": "X25519 + HKDF-SHA256 + AES-256-GCM (zero-operator custody)",
+        "endpoint": "https://ftdp-node-production.up.railway.app/v1/access/envelopes"
+      },
+      "solanaAccessGrantPda": {
+        "seed": "access_grant",
+        "programId": "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK",
+        "lookupTemplate": "https://ftdp-node-production.up.railway.app/v1/access/solana-grant/{unionId}/{buyerPubkey}"
+      },
       "mcpToolsCount": 13
     }
-  }
+  },
+  "dataUnions": [
+    {
+      "id": "ftdp-panorama-behavioral-ad-union",
+      "name": "Panorama Behavioral & Shopping Intent",
+      "category": "behavioral-ads",
+      "pricePerQueryUsdc": 0.25,
+      "splitBps": { "publishers": 9650, "protocol": 350 },
+      "zeroPiiGuaranteed": true,
+      "queryUrl": "https://ftdp-node-production.up.railway.app/v1/x402/unions/ftdp-panorama-behavioral-ad-union/query"
+    },
+    {
+      "id": "du_ai_training_verified",
+      "name": "Verified AI Training & RAG",
+      "category": "ai-training-rag",
+      "pricePerQueryUsdc": 0.5,
+      "splitBps": { "publishers": 9650, "protocol": 350 },
+      "zeroPiiGuaranteed": true,
+      "queryUrl": "https://ftdp-node-production.up.railway.app/v1/x402/unions/du_ai_training_verified/query"
+    },
+    {
+      "id": "du_topnews_crypto_pulse",
+      "name": "News, Media & Crypto Pulse",
+      "category": "crypto-news",
+      "pricePerQueryUsdc": 0.15,
+      "splitBps": { "publishers": 9650, "protocol": 350 },
+      "zeroPiiGuaranteed": true,
+      "queryUrl": "https://ftdp-node-production.up.railway.app/v1/x402/unions/du_topnews_crypto_pulse/query"
+    },
+    {
+      "id": "du_ugc_creator_trends",
+      "name": "Creator & Community Trends",
+      "category": "ugc-creator",
+      "pricePerQueryUsdc": 0.2,
+      "splitBps": { "publishers": 9650, "protocol": 350 },
+      "zeroPiiGuaranteed": true,
+      "queryUrl": "https://ftdp-node-production.up.railway.app/v1/x402/unions/du_ugc_creator_trends/query"
+    }
+  ]
 }

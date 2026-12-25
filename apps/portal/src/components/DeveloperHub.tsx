@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { cleanBaseUrl } from "../lib/api";
+import { cleanBaseUrl, isDefaultNodeOrigin, isSafeNodeBaseUrl } from "../lib/api";
 import {
   computeFlagMask,
   DEVNET_E2E_PAYOUT_TX_URL,
@@ -20,6 +20,9 @@ export type { DomainRecord };
 interface DeveloperHubProps {
   nodeUrl: string;
   setNodeUrl: (u: string) => void;
+  hasBearerJwt?: boolean;
+  allowCustomOriginJwt?: boolean;
+  setAllowCustomOriginJwt?: (allow: boolean) => void;
   nodeOnline: boolean;
   defradbConnected: boolean;
   refreshFromNode: () => void;
@@ -149,7 +152,7 @@ const API_ENDPOINTS = [
   { group: "Marketplace (USDC)", method: "GET/POST", path: "/v1/bounties", desc: "Public escrowed USDC Data Bounties board over A2A RFDs (POST /:id/claim & /:id/award)" },
   { group: "Marketplace (USDC)", method: "GET/POST", path: "/v1/public-goods/datasets", desc: "Free ($0.00) public-goods open datasets (GET /:id/query returns k>=10 snapshot + receipt)" },
   { group: "Marketplace (USDC)", method: "GET/POST", path: "/v1/lineage/manifests", desc: "EU AI Act Art. 53 model training lineage manifests (GET /:id/verify public Groth16 check)" },
-  { group: "MCP & Keys", method: "POST", path: "/mcp", desc: "Hosted Streamable-HTTP JSON-RPC 2.0 MCP server (12 scoped tools incl. ftdp_get_union_sample & ftdp_verify_model_lineage; GET /mcp for capabilities)" },
+  { group: "MCP & Keys", method: "POST", path: "/mcp", desc: "Hosted Streamable-HTTP JSON-RPC 2.0 MCP server (13 scoped tools incl. ftdp_get_union_sample, ftdp_verify_model_lineage & ftdp_verify_capability; GET /mcp for capabilities)" },
   { group: "MCP & Keys", method: "POST", path: "/v1/agents/keys", desc: "Issue revocable scoped agent keys (ftdp_agt_..., SHA-256 hashed at rest); GET to list, DELETE /:id to revoke" },
   { group: "Signals & Receipts", method: "POST", path: "/v1/unions/:id/signals", desc: "1-snippet Panorama zero-PII signal bridge (fail-closed 400 pii_forbidden + per-publisher Sybil rate caps)" },
   { group: "Signals & Receipts", method: "GET", path: "/v1/receipts/:id", desc: "Public cryptographic verifier for FTDP_CONSENT_V1 provenance & zero-PII consent receipts" },
@@ -188,11 +191,22 @@ const API_ENDPOINTS = [
   { group: "Clean Rooms", method: "POST", path: "/v1/clean-rooms/:id/status", desc: "Pause or resume a Data Clean Room (room admin / manage:union)" },
   { group: "Clean Rooms", method: "POST", path: "/v1/clean-rooms/:id/invites", desc: "Mint single-use partner invite code with optional restrictedTo identity lock (admin / manage:union)" },
   { group: "Clean Rooms", method: "POST", path: "/v1/clean-rooms/:id/join", desc: "Redeem a single-use ftdp_dcr_... invite code (upgrades role cleanly without burning on downgrade)" },
-  { group: "Clean Rooms", method: "POST", path: "/v1/clean-rooms/:id/datasets", desc: "Attach owned FTDP deployment or client-hashed SHA-256 cohort (<=3,000 rows; strict zero-PII allowlist)" },
+  { group: "Clean Rooms", method: "POST", path: "/v1/clean-rooms/:id/datasets", desc: "Attach owned FTDP deployment or client-hashed SHA-256 cohort (<=2,000 rows; strict zero-PII allowlist)" },
   { group: "Clean Rooms", method: "DELETE", path: "/v1/clean-rooms/:id/datasets/:datasetId", desc: "Delete an attached dataset from a Clean Room (dataset owner or room admin)" },
   { group: "Clean Rooms", method: "DELETE", path: "/v1/clean-rooms/:id/participants/:participantId", desc: "Remove a non-owner participant from a Clean Room (room admin / manage:union)" },
   { group: "Clean Rooms", method: "POST", path: "/v1/clean-rooms/:id/jobs", desc: "Execute approved PSI/attribution job (admin/analyst only; 2 distinct partners; signed attestation)" },
   { group: "Clean Rooms", method: "GET", path: "/v1/clean-rooms/:id/audit", desc: "Immutable clean-room execution audit log (actorIds pseudonymized for non-owners/non-auditors)" },
+  { group: "Access Control", method: "GET", path: "/v1/access/issuer", desc: "Inspect node Ed25519 capability issuer public key & trusted federation roots" },
+  { group: "Access Control", method: "GET", path: "/v1/access/capabilities", desc: "List issued portable Ed25519 capability keycard metadata (never returns raw token)" },
+  { group: "Access Control", method: "POST", path: "/v1/access/capabilities/issue", desc: "Issue root portable ftdp_cap_v1 capability token (header x-ftdp-capability)" },
+  { group: "Access Control", method: "POST", path: "/v1/access/capabilities/delegate", desc: "Register/delegate a monotonically attenuated child capability token" },
+  { group: "Access Control", method: "POST", path: "/v1/access/capabilities/verify", desc: "Verify capability chain signature, resource scope, expiry, quota & revocation status" },
+  { group: "Access Control", method: "POST", path: "/v1/access/capabilities/:id/revoke", desc: "Revoke a capability keycard and cascade invalidation to all delegated child tokens" },
+  { group: "Access Control", method: "GET/POST", path: "/v1/access/envelopes", desc: "List or upload zero-operator X25519 + AES-256-GCM sealed envelopes (rejects plaintext/dekHex)" },
+  { group: "Access Control", method: "GET", path: "/v1/access/envelopes/:id", desc: "Fetch a sealed ciphertext envelope (requires ownership, recipient entry, or decrypt_envelope capability)" },
+  { group: "Access Control", method: "POST", path: "/v1/access/envelopes/:id/grant", desc: "Add a recipient wrapped DEK entry to an existing sealed envelope (envelope owner)" },
+  { group: "Access Control", method: "DELETE", path: "/v1/access/envelopes/:id/recipients/:recipientId", desc: "Remove a recipient's wrapped DEK from a sealed envelope (envelope owner)" },
+  { group: "Access Control", method: "GET", path: "/v1/access/solana-grant/:unionId/:buyerPubkey", desc: "Derive companion Solana AccessGrant PDA ([access_grant, splitter, buyer]) & optional RPC verify" },
   { group: "Agent Safety", method: "GET", path: "/v1/agents/key/whoami", desc: "Inspect scopes, tenantId, and ceilings for the active scoped ftdp_agt_ key" },
   { group: "Agent Safety", method: "GET", path: "/v1/agents/kill-switch", desc: "Inspect current emergency kill-switch state across autonomous & enterprise routes" },
   { group: "Epochs & Sync", method: "GET/POST", path: "/v1/epochs/daily", desc: "View daily 3:00 AM ET snapshot schedule; POST /v1/epochs/daily/run triggers manual settlement" },
@@ -493,14 +507,14 @@ curl -s -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
               <button type="button" className="v2-btn v2-btn-gold v2-btn-sm" onClick={() => setSection("sandbox")}>
                 Open Live Sandbox →
               </button>
-              <a className="v2-btn v2-btn-glass v2-btn-sm" href={props.githubUrl} target="_blank" rel="noreferrer">
+              <a className="v2-btn v2-btn-glass v2-btn-sm" href={props.githubUrl} target="_blank" rel="noopener noreferrer">
                 GitHub Monorepo ↗
               </a>
               <a
                 className="v2-btn v2-btn-glass v2-btn-sm"
                 href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
               >
                 Solscan Mainnet ↗
               </a>
@@ -845,19 +859,19 @@ window.FTDP?.trackStoryAction("story_upvote", { storyId: "tn-2026-412", section:
 
                 <div className="v2-callout green">
                   <strong>Live Machine-Readable Discovery:</strong>{" "}
-                  <a href="/.well-known/agent.json" target="_blank" rel="noreferrer" style={{ color: "var(--v2-navy)", fontWeight: 600 }}>
+                  <a href="/.well-known/agent.json" target="_blank" rel="noopener noreferrer" style={{ color: "var(--v2-navy)", fontWeight: 600 }}>
                     fairtradedata.org/.well-known/agent.json ↗
                   </a>{" "}
                   ·{" "}
-                  <a href="/llms.txt" target="_blank" rel="noreferrer" style={{ color: "var(--v2-navy)", fontWeight: 600 }}>
+                  <a href="/llms.txt" target="_blank" rel="noopener noreferrer" style={{ color: "var(--v2-navy)", fontWeight: 600 }}>
                     /llms.txt ↗
                   </a>{" "}
                   ·{" "}
-                  <a href={`${cleanNodeUrl}/openapi.json`} target="_blank" rel="noreferrer" style={{ color: "var(--v2-navy)", fontWeight: 600 }}>
+                  <a href={`${cleanNodeUrl}/openapi.json`} target="_blank" rel="noopener noreferrer" style={{ color: "var(--v2-navy)", fontWeight: 600 }}>
                     /openapi.json ↗
                   </a>{" "}
                   ·{" "}
-                  <a href={`${cleanNodeUrl}/mcp`} target="_blank" rel="noreferrer" style={{ color: "var(--v2-navy)", fontWeight: 600 }}>
+                  <a href={`${cleanNodeUrl}/mcp`} target="_blank" rel="noopener noreferrer" style={{ color: "var(--v2-navy)", fontWeight: 600 }}>
                     /mcp ↗
                   </a>
                 </div>
@@ -1565,7 +1579,7 @@ curl -s ${cleanNodeUrl}/v1/consent/revocations`}
                   All production Data Unions settle in canonical Solana USDC using constant-time{" "}
                   <code>O(1)</code> MultiSplitter programs with checked <code>u128</code> fixed-point
                   precision (maintained in standalone MIT repo{" "}
-                  <a href="https://github.com/COMMENTZRUS/ftdp-sol-splitter" target="_blank" rel="noreferrer" style={{ color: "var(--v2-navy)", fontWeight: 600 }}>
+                  <a href="https://github.com/COMMENTZRUS/ftdp-sol-splitter" target="_blank" rel="noopener noreferrer" style={{ color: "var(--v2-navy)", fontWeight: 600 }}>
                     COMMENTZRUS/ftdp-sol-splitter ↗
                   </a>
                   ).
@@ -1587,7 +1601,7 @@ curl -s ${cleanNodeUrl}/v1/consent/revocations`}
                         <td><span className="v2-pill live">Mainnet-Beta</span></td>
                         <td className="mono">0.30.1</td>
                         <td className="mono" style={{ fontSize: "0.75rem" }}>
-                          <a href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl} target="_blank" rel="noreferrer" style={{ color: "var(--v2-navy)" }}>
+                          <a href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl} target="_blank" rel="noopener noreferrer" style={{ color: "var(--v2-navy)" }}>
                             {SOLANA_MAINNET_PROGRAMS.adminUnion.programId} ↗
                           </a>
                         </td>
@@ -1597,7 +1611,7 @@ curl -s ${cleanNodeUrl}/v1/consent/revocations`}
                         <td><span className="v2-pill live">Mainnet-Beta</span></td>
                         <td className="mono">0.32.1</td>
                         <td className="mono" style={{ fontSize: "0.75rem" }}>
-                          <a href={SOLANA_MAINNET_PROGRAMS.splUnion.solscanUrl} target="_blank" rel="noreferrer" style={{ color: "var(--v2-navy)" }}>
+                          <a href={SOLANA_MAINNET_PROGRAMS.splUnion.solscanUrl} target="_blank" rel="noopener noreferrer" style={{ color: "var(--v2-navy)" }}>
                             {SOLANA_MAINNET_PROGRAMS.splUnion.programId} ↗
                           </a>
                         </td>
@@ -1633,7 +1647,7 @@ curl -s ${cleanNodeUrl}/v1/consent/revocations`}
                 </ul>
 
                 <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 14 }}>
-                  <a className="v2-btn v2-btn-outline v2-btn-sm" href={DEVNET_E2E_PAYOUT_TX_URL} target="_blank" rel="noreferrer">
+                  <a className="v2-btn v2-btn-outline v2-btn-sm" href={DEVNET_E2E_PAYOUT_TX_URL} target="_blank" rel="noopener noreferrer">
                     View Verified E2E Payout Tx on Solscan ↗
                   </a>
                   <button
@@ -1655,7 +1669,7 @@ curl -s ${cleanNodeUrl}/v1/consent/revocations`}
                 <p>
                   For Ethereum / L2 settlements and multi-tier federation hierarchies (Tier-1 Root →
                   Tier-2 AutoPull), FTDP maintains a standalone clean-room MIT Solidity repository at{" "}
-                  <a href="https://github.com/COMMENTZRUS/ftdp-eth-splitter" target="_blank" rel="noreferrer" style={{ color: "var(--v2-navy)", fontWeight: 600 }}>
+                  <a href="https://github.com/COMMENTZRUS/ftdp-eth-splitter" target="_blank" rel="noopener noreferrer" style={{ color: "var(--v2-navy)", fontWeight: 600 }}>
                     COMMENTZRUS/ftdp-eth-splitter ↗
                   </a>
                   .
@@ -1850,6 +1864,26 @@ curl -s http://localhost:4100/health`}
                           Reconnect
                         </button>
                       </div>
+                      {props.nodeUrl.trim() && !isSafeNodeBaseUrl(props.nodeUrl) && (
+                        <div style={{ marginTop: 6, fontSize: "0.74rem", color: "#B91C1C", fontWeight: 600 }}>
+                          Blocked: custom node URL must use <code>https://</code> (or <code>http://localhost</code> for local dev). No requests or tokens will be sent.
+                        </div>
+                      )}
+                      {props.nodeUrl.trim() && isSafeNodeBaseUrl(props.nodeUrl) && !isDefaultNodeOrigin(props.nodeUrl) && (
+                        <div style={{ marginTop: 6, fontSize: "0.74rem", color: "#92400E" }}>
+                          Custom node origin detected: Bearer JWTs are withheld by default so session tokens cannot leak to untrusted servers.
+                          {props.hasBearerJwt && props.setAllowCustomOriginJwt && (
+                            <label style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4, cursor: "pointer", fontWeight: 600 }}>
+                              <input
+                                type="checkbox"
+                                checked={Boolean(props.allowCustomOriginJwt)}
+                                onChange={(e) => props.setAllowCustomOriginJwt?.(e.target.checked)}
+                              />
+                              I trust this origin — attach my Bearer JWT
+                            </label>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <form onSubmit={props.registerDomainChallenge} className="ftd-row" style={{ marginBottom: "0.8em" }}>

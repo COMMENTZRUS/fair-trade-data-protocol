@@ -29,6 +29,24 @@ export interface DefraPiiVaultInput {
   timestamp: number;
 }
 
+const REPLICABLE_COLLECTIONS = new Set([
+  "FtdpAnonRecord",
+  "FtdpConsentState",
+  "CommentRecord",
+  "RatingRecord",
+  "VoteRecord",
+]);
+
+const MUTABLE_COLLECTIONS = new Set([
+  "FtdpAnonRecord",
+  "FtdpPiiVault",
+  "FtdpConsentState",
+  "CommentRecord",
+  "RatingRecord",
+  "VoteRecord",
+  "FtdpContextVault",
+]);
+
 export class DefraClient {
   private readonly baseUrl: string;
   private readonly identityToken?: string;
@@ -197,6 +215,9 @@ export class DefraClient {
     relation: string;
     actorDid: string;
   }): Promise<void> {
+    if (!MUTABLE_COLLECTIONS.has(params.collection)) {
+      throw new Error(`SECURITY VIOLATION: disallowed DefraDB collection "${params.collection}"`);
+    }
     const res = await this.fetchImpl(`${this.baseUrl}/api/v0/acp/document/relationship`, {
       method: "POST",
       headers: this.headers(),
@@ -211,17 +232,26 @@ export class DefraClient {
     relation: string;
     actorDid: string;
   }): Promise<void> {
+    if (!MUTABLE_COLLECTIONS.has(params.collection)) {
+      throw new Error(`SECURITY VIOLATION: disallowed DefraDB collection "${params.collection}"`);
+    }
     const res = await this.fetchImpl(`${this.baseUrl}/api/v0/acp/document/relationship`, {
       method: "DELETE",
       headers: this.headers(),
       body: JSON.stringify(params),
     });
-    if (!res.ok) throw new Error(`DefraDB ACP deleteDocumentRelation failed (HTTP ${res.status})`);
+    // Treat HTTP 404 as idempotent success so retries after partial reaper sweeps complete cleanly
+    if (!res.ok && res.status !== 404) {
+      throw new Error(`DefraDB ACP deleteDocumentRelation failed (HTTP ${res.status})`);
+    }
   }
 
   async addP2pReplicator(params: { collection: string; peerMultiaddr: string }): Promise<void> {
     if (params.collection === "FtdpPiiVault") {
       throw new Error("SECURITY VIOLATION: FtdpPiiVault MUST NEVER be replicated to external P2P peers");
+    }
+    if (!REPLICABLE_COLLECTIONS.has(params.collection)) {
+      throw new Error(`SECURITY VIOLATION: collection "${params.collection}" is not in the P2P replication allowlist`);
     }
     const res = await this.fetchImpl(`${this.baseUrl}/api/v0/p2p/replicators`, {
       method: "POST",
@@ -232,15 +262,24 @@ export class DefraClient {
   }
 
   async removeP2pReplicator(params: { collection: string; peerMultiaddr: string }): Promise<void> {
+    if (!REPLICABLE_COLLECTIONS.has(params.collection)) {
+      throw new Error(`SECURITY VIOLATION: collection "${params.collection}" is not in the P2P replication allowlist`);
+    }
     const res = await this.fetchImpl(`${this.baseUrl}/api/v0/p2p/replicators`, {
       method: "DELETE",
       headers: this.headers(),
       body: JSON.stringify(params),
     });
-    if (!res.ok) throw new Error(`DefraDB removeP2pReplicator failed (HTTP ${res.status})`);
+    // Treat HTTP 404 as idempotent success so retries after partial reaper sweeps complete cleanly
+    if (!res.ok && res.status !== 404) {
+      throw new Error(`DefraDB removeP2pReplicator failed (HTTP ${res.status})`);
+    }
   }
 
   async deleteDocument(collection: string, docId: string): Promise<void> {
+    if (!MUTABLE_COLLECTIONS.has(collection)) {
+      throw new Error(`SECURITY VIOLATION: disallowed DefraDB delete collection "${collection}"`);
+    }
     const mutation = `
       mutation DeleteDoc($docID: String!) {
         delete_${collection}(docID: $docID) {
@@ -248,12 +287,21 @@ export class DefraClient {
         }
       }
     `;
-    await this.graphql(mutation, { docID: docId });
+    try {
+      await this.graphql(mutation, { docID: docId });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/HTTP 404|not found/i.test(msg)) return;
+      throw err;
+    }
   }
 
-  async deleteDeploymentDocuments(deploymentId: string): Promise<{ anonDeleted: number; piiDeleted: number }> {
+  async deleteDeploymentDocuments(
+    deploymentId: string
+  ): Promise<{ anonDeleted: number; piiDeleted: number; errors?: string[] }> {
     let anonDeleted = 0;
     let piiDeleted = 0;
+    const errors: string[] = [];
     try {
       const anonRows = await this.queryAnonRecords({ deploymentId });
       for (const row of anonRows) {
@@ -261,8 +309,8 @@ export class DefraClient {
         await this.deleteDocument("FtdpAnonRecord", row._docID);
         anonDeleted += 1;
       }
-    } catch {
-      // Best-effort purge; caller logs failure
+    } catch (err) {
+      errors.push(`anon: ${err instanceof Error ? err.message : String(err)}`);
     }
     try {
       const piiRows = await this.queryPiiVault(deploymentId);
@@ -271,9 +319,9 @@ export class DefraClient {
         await this.deleteDocument("FtdpPiiVault", row._docID);
         piiDeleted += 1;
       }
-    } catch {
-      // Best-effort purge; caller logs failure
+    } catch (err) {
+      errors.push(`pii: ${err instanceof Error ? err.message : String(err)}`);
     }
-    return { anonDeleted, piiDeleted };
+    return errors.length > 0 ? { anonDeleted, piiDeleted, errors } : { anonDeleted, piiDeleted };
   }
 }

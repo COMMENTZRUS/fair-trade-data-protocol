@@ -942,7 +942,7 @@ export function LivingHistoryPage({
                 <a
                   href={`${GITHUB_URL}/tree/main/apps/passport-extension`}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="v2-btn v2-btn-glass"
                   style={{ textDecoration: "none" }}
                 >
@@ -1188,7 +1188,7 @@ export function LivingHistoryPage({
               <a
                 href={liveZkProof.arweaveUrl}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="v2-btn v2-btn-primary v2-btn-sm"
                 style={{ textDecoration: "none" }}
               >
@@ -1197,7 +1197,7 @@ export function LivingHistoryPage({
               <a
                 href={liveZkProof.solanaUrl}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="v2-btn v2-btn-outline v2-btn-sm"
                 style={{ textDecoration: "none" }}
               >

@@ -10,6 +10,8 @@ import {
   HIDDEN_LEGACY_UNION_IDS,
   LEGACY_UNION_ID_ALIASES,
   sanitizeLocalVisitMeta,
+  scrubLocalPath,
+  scrubPiiPreservePunctuation,
 } from "./firewall.js";
 import {
   applyEdgeRandomizedResponse,
@@ -26,11 +28,12 @@ import {
   encryptPortableVaultBundle,
 } from "./contextVault.js";
 import { verifyGroth16PairingProofBrowser } from "./bls12381Groth16.js";
-import { PINNED_GROTH16_VK } from "./pinnedTrustAnchor.js";
+import { PINNED_GROTH16_VK, PINNED_RISC0_IMAGE_ID } from "./pinnedTrustAnchor.js";
 import { normalizeContentIntentEvent } from "./engagement.js";
 import {
   buildSafeArweaveUrl,
   buildSafeSolscanTxUrl,
+  computeRisc0ReceiptClaimWebCrypto,
   sha256HexWebCrypto,
   validateCustomNodeUrl,
   verifySolanaMainnetCrossCheck,
@@ -61,6 +64,143 @@ import {
 const CDN_WITNESS_BUNDLE_URL = "https://fairtradedata.org/api/witness-bundle";
 const BASE58_PUBKEY_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const SAFE_FETCH_OPTS = { credentials: "omit", redirect: "error" };
+const MAX_CUSTOM_BLOCKED_DOMAINS = 200;
+const MAX_IMPORTED_SESSIONS = 300;
+const MAX_IMPORTED_ENTRIES_PER_SESSION = 40;
+const SESSION_ID_RE = /^[a-zA-Z0-9_-]{2,64}$/;
+const TRAIT_PROOF_ID_RE = /^zkp_[a-f0-9]{8,64}$/i;
+const GRANT_ID_RE = /^[a-zA-Z0-9_-]{4,80}$/;
+
+function stableJson(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  const entries = Object.entries(value)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`).join(",")}}`;
+}
+
+function maskSyncKey(rawKey) {
+  const clean = String(rawKey || "").trim();
+  if (!clean) return "";
+  if (clean.length <= 12) return "ftdp_lh_…";
+  return `ftdp_lh_…${clean.slice(-4)}`;
+}
+
+function sanitizeSettingsForUi(settings) {
+  const rawSync = typeof settings?.livingHistorySyncKey === "string" ? settings.livingHistorySyncKey.trim() : "";
+  return {
+    ...settings,
+    livingHistorySyncKey: "",
+    livingHistorySyncKeyLinked: Boolean(rawSync),
+    livingHistorySyncKeyPreview: maskSyncKey(rawSync),
+  };
+}
+
+function sanitizeCustomBlockedDomains(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of rawList) {
+    if (out.length >= MAX_CUSTOM_BLOCKED_DOMAINS) break;
+    const clean = String(item || "")
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//, "")
+      .replace(/\/.*$/, "")
+      .replace(/:\d+$/, "")
+      .replace(/\.+$/, "");
+    if (!clean || clean.length > 253 || !clean.includes(".") || /\s/.test(clean)) continue;
+    if (!/^[a-z0-9.-]+$/.test(clean)) continue;
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+function sanitizeImportedSessions(rawSessions) {
+  if (!Array.isArray(rawSessions)) return [];
+  const sanitized = [];
+  for (const s of rawSessions.slice(0, MAX_IMPORTED_SESSIONS)) {
+    if (!s || typeof s !== "object") continue;
+    const sessionId = typeof s.sessionId === "string" ? s.sessionId.trim() : "";
+    if (!SESSION_ID_RE.test(sessionId)) continue;
+    const startedAt = Number(s.startedAt);
+    const endedAt = Number(s.endedAt ?? s.startedAt);
+    if (!Number.isFinite(startedAt) || startedAt <= 0 || !Number.isFinite(endedAt) || endedAt <= 0) continue;
+
+    const rawEntries = Array.isArray(s.entries) ? s.entries.slice(0, MAX_IMPORTED_ENTRIES_PER_SESSION) : [];
+    const cleanEntries = [];
+    for (const e of rawEntries) {
+      if (!e || typeof e !== "object") continue;
+      const hostRaw = String(e.host || "").trim().toLowerCase().replace(/^www\./, "").replace(/\.+$/, "");
+      const candidatePath = scrubLocalPath(typeof e.pathClean === "string" ? e.pathClean : "/", 140);
+      const candidateUrl =
+        typeof e.cleanUrl === "string" && /^https?:\/\//i.test(e.cleanUrl)
+          ? e.cleanUrl
+          : hostRaw
+            ? `https://${hostRaw}${candidatePath}`
+            : "";
+      if (!candidateUrl) continue;
+      const verdict = evaluateUrlFirewall(candidateUrl);
+      if (!verdict.allowed) continue;
+      const host = verdict.cleanHost.replace(/^www\./, "");
+      const topic = scrubPiiPreservePunctuation(String(e.topic || "general-web"), 64, "").toLowerCase() || "general-web";
+      const meta = sanitizeLocalVisitMeta(
+        typeof e.titleClean === "string" ? e.titleClean : host,
+        host,
+        verdict.cleanPathname || "/",
+        topic
+      );
+      const dwellSeconds = Math.max(1, Math.min(86_400, Math.floor(Number(e.dwellSeconds || 15))));
+      const visitedAt = Number.isFinite(Number(e.visitedAt)) && Number(e.visitedAt) > 0 ? Math.floor(Number(e.visitedAt)) : Math.floor(startedAt);
+      cleanEntries.push({
+        host,
+        pathClean: meta.pathClean,
+        cleanUrl: `https://${host}${meta.pathClean}`,
+        titleClean: meta.titleClean,
+        topic,
+        intentChannel: typeof e.intentChannel === "string" ? e.intentChannel.trim().slice(0, 24) : "web",
+        intentStage: typeof e.intentStage === "string" ? e.intentStage.trim().slice(0, 32) : "open-web",
+        dwellSeconds,
+        visitedAt,
+      });
+    }
+    if (rawEntries.length > 0 && cleanEntries.length === 0) continue;
+
+    const topics = Array.isArray(s.topics)
+      ? Array.from(
+          new Set(
+            s.topics
+              .map((t) => scrubPiiPreservePunctuation(String(t || ""), 48, "").toLowerCase().trim())
+              .filter(Boolean)
+          )
+        ).slice(0, 8)
+      : Array.from(new Set(cleanEntries.map((e) => e.topic))).slice(0, 8);
+    const totalDwellSeconds = cleanEntries.reduce((sum, e) => sum + e.dwellSeconds, 0) || Math.max(1, Math.min(86_400, Math.floor(Number(s.totalDwellSeconds || 60))));
+    const title = scrubPiiPreservePunctuation(String(s.title || "Browsing Session"), 120, "[redacted]") || "Browsing Session";
+    const summary = scrubPiiPreservePunctuation(String(s.summary || title), 220, "[redacted]") || title;
+    const highlights = Array.isArray(s.highlights)
+      ? s.highlights.map((h) => scrubPiiPreservePunctuation(String(h || ""), 48, "[redacted]")).filter(Boolean).slice(0, 4)
+      : undefined;
+
+    sanitized.push({
+      sessionId,
+      startedAt: Math.floor(startedAt),
+      endedAt: Math.floor(Math.max(startedAt, endedAt)),
+      topics,
+      primaryChannel: typeof s.primaryChannel === "string" ? s.primaryChannel.trim().slice(0, 24) : cleanEntries[0]?.intentChannel || "web",
+      entries: cleanEntries,
+      totalDwellSeconds,
+      title,
+      summary,
+      ...(highlights && highlights.length > 0 ? { highlights } : {}),
+    });
+  }
+  return sanitized;
+}
 
 const DEFAULT_SETTINGS = {
   enabled: true, // Auto-saves non-sensitive sessions locally on-device; sensitive domains always blocked
@@ -237,14 +377,10 @@ async function handleOpenRouterOAuthCallback(tabId, parsed) {
     });
     return;
   }
-  if (parsed.state) {
-    if (parsed.state !== pending.state) {
-      await api.storage.local.set({
-        lastOAuthStatus: { error: "OAuth state mismatch. Please try signing in again.", connectedAt: 0, ts: Date.now() },
-      });
-      return;
-    }
-  } else if (pending.tabId !== null && pending.tabId !== undefined && pending.tabId !== tabId) {
+  if (!parsed.state || parsed.state !== pending.state) {
+    await api.storage.local.set({
+      lastOAuthStatus: { error: "OAuth state missing or mismatch. Please try signing in again.", connectedAt: 0, ts: Date.now() },
+    });
     return;
   }
 
@@ -629,6 +765,7 @@ async function runLightNodeWitnessCycle(manual = false) {
       consentRevocationRoot: fetched.verified.consentRevocationRoot || null,
       revokedCount: fetched.verified.revokedCount || 0,
       srsMode: fetched.verified.srsMode || "deterministic-dev-default",
+      ceremonyVerified: Boolean(fetched.verified.ceremonyVerified),
     };
 
     // Only cache verified Data Union list & proof telemetry AFTER cryptographic verification succeeds
@@ -696,6 +833,8 @@ async function runLightNodeWitnessCycle(manual = false) {
               buildSafeSolscanTxUrl(fresh.bundle?.solanaAnchor?.latestEpochAnchor?.txSignature) || null,
             arweaveTxId: fresh.verified.arweaveTxId || null,
             arweaveUrl: buildSafeArweaveUrl(fresh.verified.arweaveTxId) || null,
+            srsMode: fresh.verified.srsMode || "deterministic-dev-default",
+            ceremonyVerified: Boolean(fresh.verified.ceremonyVerified),
           },
           ...(Array.isArray(fresh.bundle?.unions) && fresh.bundle.unions.length > 0
             ? { cachedDataUnions: fresh.bundle.unions }
@@ -707,7 +846,7 @@ async function runLightNodeWitnessCycle(manual = false) {
 
     if (attestRes.status === 429) {
       try {
-        const netRes = await fetch(`${nodeBase}/v1/passport/network`);
+        const netRes = await fetch(`${nodeBase}/v1/passport/network`, SAFE_FETCH_OPTS);
         if (netRes.ok) {
           await api.storage.local.set({ cachedNetworkHealth: await netRes.json() });
         }
@@ -730,10 +869,13 @@ async function runLightNodeWitnessCycle(manual = false) {
     const solanaNote = lastLightNodeProof.solanaRpcVerified
       ? ` · Solana Mainnet (${lastLightNodeProof.solanaRpcsReached}/${lastLightNodeProof.solanaRpcsQueried} RPCs)`
       : "";
+    const srsNote = lastLightNodeProof.ceremonyVerified
+      ? " · SRS: ceremony"
+      : ` · SRS: ${lastLightNodeProof.srsMode}`;
     await appendAuditEntry(
       {
         kind: "witness",
-        summary: `Verified ${attestJson.unionsVerified} unions locally (${pairingNote}${solanaNote})`,
+        summary: `Verified ${attestJson.unionsVerified} unions locally (${pairingNote}${solanaNote}${srsNote})`,
       },
       "attested"
     );
@@ -1140,7 +1282,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
       if (msg?.type === "GET_FULL_STATE") {
         const state = await getState();
-        sendResponse({ ok: true, ...state });
+        sendResponse({ ok: true, ...state, settings: sanitizeSettingsForUi(state.settings) });
         return;
       }
 
@@ -1158,7 +1300,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         } else {
           await setActiveSession(null);
         }
-        sendResponse({ ok: true, settings: next });
+        sendResponse({ ok: true, settings: sanitizeSettingsForUi(next) });
         return;
       }
 
@@ -1173,7 +1315,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (next.lightNodeEnabled) {
           void runLightNodeWitnessCycle(false);
         }
-        sendResponse({ ok: true, settings: next });
+        sendResponse({ ok: true, settings: sanitizeSettingsForUi(next) });
         return;
       }
 
@@ -1189,7 +1331,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           await api.storage.local.set({ settings: updated });
           return updated;
         });
-        sendResponse({ ok: true, settings: next });
+        sendResponse({ ok: true, settings: sanitizeSettingsForUi(next) });
         return;
       }
 
@@ -1248,7 +1390,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           summary: "Disconnected OpenRouter OAuth (using Google Gemini Default)",
         });
         const nextState = await getState();
-        sendResponse({ ok: true, settings: nextState.settings, aiAuth: nextState.aiAuth });
+        sendResponse({ ok: true, settings: sanitizeSettingsForUi(nextState.settings), aiAuth: nextState.aiAuth });
         return;
       }
 
@@ -1265,12 +1407,14 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg?.type === "SAVE_SETTINGS") {
         const result = await withStorageLock(async () => {
           const { settings } = await getStateUnlocked();
-          const syncKey =
-            typeof msg.livingHistorySyncKey === "string"
-              ? msg.livingHistorySyncKey.trim()
-              : settings.livingHistorySyncKey || "";
-          if (syncKey && !syncKey.startsWith("ftdp_lh_")) {
-            return { ok: false, error: 'Sync Key must start with "ftdp_lh_".' };
+          let syncKey = settings.livingHistorySyncKey || "";
+          if (msg.unlinkSyncKey === true) {
+            syncKey = "";
+          } else if (typeof msg.livingHistorySyncKey === "string" && msg.livingHistorySyncKey.trim().length > 0) {
+            syncKey = msg.livingHistorySyncKey.trim();
+            if (!syncKey.startsWith("ftdp_lh_")) {
+              return { ok: false, error: 'Sync Key must start with "ftdp_lh_".' };
+            }
           }
           let nextAiProvider = settings.aiProvider || "ftdp-default";
           if (typeof msg.aiProvider === "string") {
@@ -1305,7 +1449,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             if (!candidate) {
               nextNodeUrl = DEFAULT_NODE_URL;
             } else {
-              const check = validateCustomNodeUrl(candidate, Boolean(msg.allowLocalDev));
+              const check = validateCustomNodeUrl(candidate, false);
               if (!check.ok) {
                 return { ok: false, error: check.error };
               }
@@ -1338,7 +1482,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 ? msg.unionId.trim()
                 : nextSelectedUnionIds[0] || settings.unionId,
             customBlockedDomains: Array.isArray(msg.customBlockedDomains)
-              ? msg.customBlockedDomains
+              ? sanitizeCustomBlockedDomains(msg.customBlockedDomains)
               : settings.customBlockedDomains,
           };
           const patch = { settings: next };
@@ -1346,7 +1490,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             patch.pendingIntentBatch = {};
           }
           await api.storage.local.set(patch);
-          return { ok: true, settings: next };
+          return { ok: true, settings: sanitizeSettingsForUi(next) };
         });
         sendResponse(result);
         return;
@@ -1613,7 +1757,8 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
       if (msg?.type === "IMPORT_ENCRYPTED_VAULT") {
         try {
-          const incoming = await decryptPortableVaultBundle(msg.bundle, msg.passphrase);
+          const decrypted = await decryptPortableVaultBundle(msg.bundle, msg.passphrase);
+          const incoming = sanitizeImportedSessions(decrypted);
           const mergedSessions = await withStorageLock(async () => {
             const latest = await getStateUnlocked();
             const byId = new Map();
@@ -1625,13 +1770,16 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             }
             const next = Array.from(byId.values())
               .sort((a, b) => Number(b.startedAt || 0) - Number(a.startedAt || 0))
-              .slice(0, 300);
-            await api.storage.local.set({ localSessions: next });
+              .slice(0, MAX_IMPORTED_SESSIONS);
+            await api.storage.local.set({
+              localSessions: next,
+              localCounts: { ...latest.localCounts, sessionsSaved: next.length },
+            });
             return next;
           });
           await appendAuditEntry({
             kind: "verified",
-            summary: `Imported ${incoming.length} encrypted session(s) into local BYOC vault`,
+            summary: `Imported ${incoming.length} validated encrypted session(s) into local BYOC vault`,
           });
           sendResponse({ ok: true, importedCount: incoming.length, totalSessions: mergedSessions.length });
         } catch (err) {
@@ -1670,26 +1818,92 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             sendResponse({ ok: false, error: json?.error || `HTTP ${res.status}` });
             return;
           }
+          const proofObj = json.proof;
+          const proofId = typeof proofObj.proofId === "string" ? proofObj.proofId.trim() : "";
+          if (!TRAIT_PROOF_ID_RE.test(proofId)) {
+            sendResponse({ ok: false, error: "Server returned invalid trait proofId format." });
+            return;
+          }
+          const stmt = proofObj.statement;
+          if (
+            !stmt ||
+            typeof stmt !== "object" ||
+            stmt.schema !== "ftdp-trait-proof.v1" ||
+            stmt.piiFields !== 0 ||
+            stmt.topic !== candidate.localSummary.topic ||
+            stmt.sessionBucket !== candidate.localSummary.sessionBucket ||
+            stmt.dwellTier !== candidate.localSummary.dwellTier ||
+            (candidate.localSummary.regionCohort && stmt.regionCohort !== candidate.localSummary.regionCohort)
+          ) {
+            sendResponse({ ok: false, error: "Trait proof statement did not match requested local trait summary." });
+            return;
+          }
+          const recomputedJournal = await sha256HexWebCrypto(stableJson(stmt));
+          if (
+            typeof proofObj.journalDigest !== "string" ||
+            proofObj.journalDigest.toLowerCase() !== recomputedJournal.toLowerCase()
+          ) {
+            sendResponse({ ok: false, error: "Trait proof journalDigest mismatch — rejected untrusted proof." });
+            return;
+          }
+          if (
+            proofObj.imageId !== undefined &&
+            String(proofObj.imageId).toLowerCase() !== PINNED_RISC0_IMAGE_ID.toLowerCase()
+          ) {
+            sendResponse({ ok: false, error: "Trait proof RISC Zero imageId does not match pinned trust anchor." });
+            return;
+          }
+          const recomputedClaim = await computeRisc0ReceiptClaimWebCrypto(PINNED_RISC0_IMAGE_ID, recomputedJournal);
+          if (
+            typeof proofObj.claimDigest === "string" &&
+            proofObj.claimDigest.toLowerCase() !== recomputedClaim.claimDigest.toLowerCase()
+          ) {
+            sendResponse({ ok: false, error: "Trait proof claimDigest mismatch — rejected untrusted proof." });
+            return;
+          }
+          if (!Array.isArray(proofObj.groth16PublicInputs) || proofObj.groth16PublicInputs.length !== 3) {
+            sendResponse({ ok: false, error: "Trait proof missing canonical 3-element groth16PublicInputs." });
+            return;
+          }
+          let providedInputs;
+          try {
+            providedInputs = proofObj.groth16PublicInputs.map((x) => BigInt(x));
+          } catch {
+            sendResponse({ ok: false, error: "Trait proof contains malformed groth16PublicInputs scalar." });
+            return;
+          }
+          const [c0, c1, claimProd] = recomputedClaim.publicInputs;
+          if (providedInputs[0] !== c0 || providedInputs[1] !== c1 || providedInputs[2] !== claimProd) {
+            sendResponse({ ok: false, error: "Trait proof public inputs do not match recomputed claim digest." });
+            return;
+          }
           const pairing = verifyGroth16PairingProofBrowser({
             vk: PINNED_GROTH16_VK,
-            proof: json.proof.groth16Proof,
-            publicInputs: (json.proof.groth16PublicInputs || []).map((x) => BigInt(x)),
+            proof: proofObj.groth16Proof,
+            publicInputs: recomputedClaim.publicInputs,
           });
+          if (!pairing?.valid) {
+            sendResponse({
+              ok: false,
+              error: `Local BLS12-381 Groth16 pairing verification failed: ${pairing?.reason || "invalid proof"}`,
+            });
+            return;
+          }
           const entry = {
-            proofId: json.proof.proofId,
-            claimText: json.proof.statement?.claimText || candidate.localSummary.topic,
-            topic: json.proof.statement?.topic || candidate.localSummary.topic,
-            verifyUrl: json.verifyUrl || `${nodeBase}/v1/living-history/trait-proofs/${json.proof.proofId}/verify`,
-            localGroth16Verified: Boolean(pairing?.valid),
-            proofByteLength: json.proof.proofByteLength || 196,
-            expiresAt: json.proof.statement?.expiresAt || 0,
-            createdAt: json.proof.createdAt || Math.floor(Date.now() / 1000),
+            proofId,
+            claimText: typeof stmt.claimText === "string" ? stmt.claimText : candidate.localSummary.topic,
+            topic: stmt.topic,
+            verifyUrl: `${nodeBase}/v1/living-history/trait-proofs/${encodeURIComponent(proofId)}/verify`,
+            localGroth16Verified: true,
+            proofByteLength: proofObj.proofByteLength || 196,
+            expiresAt: Number(stmt.expiresAt || 0),
+            createdAt: Number(proofObj.createdAt || Math.floor(Date.now() / 1000)),
           };
           const nextProofs = [entry, ...(localTraitProofs || []).filter((p) => p.proofId !== entry.proofId)].slice(0, 10);
           await api.storage.local.set({ localTraitProofs: nextProofs });
           await appendAuditEntry({
             kind: "verified",
-            summary: `Proved ZK trait "${entry.topic}" (${entry.localGroth16Verified ? "Groth16 OK" : "pairing unverified"})`,
+            summary: `Proved ZK trait "${entry.topic}" (Groth16 OK)`,
           });
           sendResponse({ ok: true, proof: entry, localTraitProofs: nextProofs });
         } catch (err) {
@@ -1719,6 +1933,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           let targetUrl = `${nodeBase}/v1/living-history/context-grants`;
           let method = "GET";
           let body;
+          let killSwitchPubkey = "";
           if (msg.type === "CREATE_CONTEXT_GRANT") {
             method = "POST";
             body = JSON.stringify({
@@ -1728,12 +1943,27 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               lookbackDays: msg.lookbackDays || 90,
             });
           } else if (msg.type === "REVOKE_CONTEXT_GRANT") {
+            const grantId = String(msg.grantId || "").trim();
+            if (!GRANT_ID_RE.test(grantId)) {
+              sendResponse({ ok: false, error: "Invalid context grant ID." });
+              return;
+            }
             method = "DELETE";
-            targetUrl = `${nodeBase}/v1/living-history/context-grants/${encodeURIComponent(String(msg.grantId || ""))}`;
+            targetUrl = `${nodeBase}/v1/living-history/context-grants/${encodeURIComponent(grantId)}`;
           } else if (msg.type === "PREPARE_GRANT_KILL_SWITCH") {
+            const grantId = String(msg.grantId || "").trim();
+            killSwitchPubkey = String(msg.solanaPubkey || "").trim();
+            if (!GRANT_ID_RE.test(grantId)) {
+              sendResponse({ ok: false, error: "Invalid context grant ID." });
+              return;
+            }
+            if (!BASE58_PUBKEY_RE.test(killSwitchPubkey)) {
+              sendResponse({ ok: false, error: "Enter a valid Base58 Solana address to prepare the kill-switch memo." });
+              return;
+            }
             method = "POST";
-            targetUrl = `${nodeBase}/v1/living-history/context-grants/${encodeURIComponent(String(msg.grantId || ""))}/kill-switch`;
-            body = JSON.stringify({ solanaPubkey: String(msg.solanaPubkey || "").trim() });
+            targetUrl = `${nodeBase}/v1/living-history/context-grants/${encodeURIComponent(grantId)}/kill-switch`;
+            body = JSON.stringify({ solanaPubkey: killSwitchPubkey });
           }
           const res = await fetch(targetUrl, {
             method,
@@ -1745,6 +1975,28 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           if (!res.ok) {
             sendResponse({ ok: false, error: json?.error || `HTTP ${res.status}` });
             return;
+          }
+          if (msg.type === "PREPARE_GRANT_KILL_SWITCH") {
+            const tmpl = json.memoTemplate;
+            const expectedMsg =
+              tmpl &&
+              tmpl.p === "ftdp" &&
+              tmpl.v === 1 &&
+              tmpl.t === "revoke" &&
+              tmpl.u === "living-history-vault" &&
+              tmpl.w === killSwitchPubkey &&
+              typeof tmpl.ch === "string" &&
+              /^0x[0-9a-f]{64}$/i.test(tmpl.ch) &&
+              typeof tmpl.ts === "number" &&
+              Number.isFinite(tmpl.ts) &&
+              typeof tmpl.n === "string" &&
+              /^[0-9a-f]{8,64}$/i.test(tmpl.n)
+                ? `ftdp:revoke:v1|u=${tmpl.u}|w=${tmpl.w}|ch=${tmpl.ch}|ts=${tmpl.ts}|n=${tmpl.n}`
+                : "";
+            if (!expectedMsg || json.signingMessage !== expectedMsg) {
+              sendResponse({ ok: false, error: "Server returned invalid kill-switch memo format." });
+              return;
+            }
           }
           if (msg.type === "CREATE_CONTEXT_GRANT" && json.contextToken) {
             json.mcpConfig = json.mcpConfig || buildContextMcpConfig(json.contextToken, nodeBase);

@@ -1,15 +1,21 @@
+# Pin base image digest in production releases, e.g. node:22-alpine@sha256:<digest>
 FROM node:22-alpine AS builder
 WORKDIR /workspace
-COPY package.json ./package.json
+COPY package.json package-lock.json* ./
 COPY sdk/ ./sdk/
 COPY packages/da-anchor/ ./packages/da-anchor/
 COPY packages/agent-sdk/ ./packages/agent-sdk/
 COPY node/ ./node/
-RUN npm install --workspace=sdk --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=node --no-audit --no-fund
+RUN if [ -f package-lock.json ]; then \
+      npm ci --workspace=sdk --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=node --no-audit --no-fund; \
+    else \
+      npm install --workspace=sdk --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=node --no-audit --no-fund; \
+    fi
 RUN npm run build --workspace=sdk && npm run build --workspace=packages/da-anchor && npm run build --workspace=packages/agent-sdk && npm run build --workspace=node
 RUN rm -rf /workspace/sdk/dist/test /workspace/packages/da-anchor/dist/test /workspace/packages/da-anchor/dist/esm/test /workspace/packages/agent-sdk/dist/test /workspace/node/dist/test
 RUN npm prune --omit=dev --workspace=sdk --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=node
 
+# Pin base image digest in production releases, e.g. node:22-alpine@sha256:<digest>
 FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production

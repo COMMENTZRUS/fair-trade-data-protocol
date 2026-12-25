@@ -20,6 +20,9 @@ contract AccessPermissions is Ownable, IAccessPermissions {
     // grantorDeploymentId => granteeDeploymentId => dataId => PermissionGrant
     mapping(bytes32 => mapping(bytes32 => mapping(bytes32 => PermissionGrant))) private _grants;
 
+    // Explicit revocation flags so setting a specific dataId's expires = 0 never falls back to wildcard.
+    mapping(bytes32 => mapping(bytes32 => mapping(bytes32 => bool))) private _revoked;
+
     event MarketAuthorized(address indexed market, bool authorized);
     event OptInMerkleRootUpdated(bytes32 indexed deploymentId, bytes32 indexed merkleRoot);
     event AccessSet(
@@ -56,6 +59,8 @@ contract AccessPermissions is Ownable, IAccessPermissions {
     }
 
     /// @notice Direct permission grant by a deployment's ROLE_GRANT or ROLE_ADMIN key.
+    /// @dev Setting `expires = 0` explicitly revokes `dataId` (blocking fallback to the wildcard
+    ///      `bytes32(0)` grant); passing `expires = 1` also revokes unambiguously.
     function setPermissions(
         bytes32 grantorDeploymentId,
         bytes32 granteeDeploymentId,
@@ -97,6 +102,7 @@ contract AccessPermissions is Ownable, IAccessPermissions {
             readRoles: readRoles,
             expires: expires
         });
+        _revoked[grantorDeploymentId][granteeDeploymentId][dataId] = (expires == 0);
         emit AccessSet(grantorDeploymentId, granteeDeploymentId, dataId, requiredFlags, readRoles, expires);
     }
 
@@ -121,6 +127,9 @@ contract AccessPermissions is Ownable, IAccessPermissions {
         bytes32 granteeDeploymentId = clientConfig.getDeploymentId(grantee);
         if (granteeDeploymentId == bytes32(0)) return false;
 
+        if (dataId != bytes32(0) && _revoked[grantorDeploymentId][granteeDeploymentId][dataId]) {
+            return false;
+        }
         PermissionGrant memory grant = _grants[grantorDeploymentId][granteeDeploymentId][dataId];
         // Fall back to wildcard dataset grant (dataId == bytes32(0))
         if (grant.expires == 0 && dataId != bytes32(0)) {

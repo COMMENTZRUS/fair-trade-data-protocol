@@ -176,9 +176,22 @@ test("ConsentMerkleTree normalizes uidHash casing deterministically and decryptD
   ]);
   assert.equal(tLower.root, tMixed.root);
 
+  // Duplicate uidHash entries rejected (L7)
+  assert.throws(
+    () =>
+      new ConsentMerkleTree([
+        { uidHash: u1.toLowerCase(), flags: 2n },
+        { uidHash: u1.toUpperCase().replace("0X", "0x"), flags: 4n },
+      ]),
+    /Duplicate uidHash/
+  );
+
   const key = deriveScopedDatasetKeyHex("sdk-master-secret", "0xdep1", "0xdata1");
   const env = encryptDatasetPayload({ ok: true }, key, "0xdep1:0xdata1");
   assert.throws(() => decryptDatasetPayload(env, "abcd", "0xdep1:0xdata1"), /32 bytes/);
+  // M1: reject truncated authTag or wrong IV length
+  assert.throws(() => decryptDatasetPayload({ ...env, authTagHex: "00".repeat(4) }, key, "0xdep1:0xdata1"), /16 bytes/);
+  assert.throws(() => decryptDatasetPayload({ ...env, ivHex: "00".repeat(16) }, key, "0xdep1:0xdata1"), /12 bytes/);
 });
 
 test("Client-side AES-256-GCM dataset encryption enforces context AAD and detects tampering", () => {
@@ -267,12 +280,12 @@ test("Embeddable <head> snippet classifies PII, hard-blocks secrets/passwords/au
     assert.equal(Object.prototype.hasOwnProperty.call(classified.pii, forbidden), false);
   }
 
-  // 2. Cookie sanitization: hard-block auth/session/jwt/csrf cookies; allowlist values only
+  // 2. Cookie sanitization: hard-block auth/session/jwt/csrf/refresh/admin/wallet cookies; presentKeys restricted to allowedCookies (M4)
   const cookies = FTDP._extractSafeCookies(
-    "session_id=abc; jwt=eyJ123; auth_token=secret; csrf_token=xyz; theme=dark; locale=en-US; ab_bucket=B",
+    "session_id=abc; jwt=eyJ123; auth_token=secret; csrf_token=xyz; refresh=tok; wallet=sol; theme=dark; locale=en-US; ab_bucket=B",
     ["theme", "locale"]
   );
-  assert.deepEqual([...cookies.presentKeys], ["theme", "locale", "ab_bucket"]);
+  assert.deepEqual([...cookies.presentKeys], ["theme", "locale"]);
   assert.deepEqual({ ...cookies.values }, { theme: "dark", locale: "en-US" });
 
   // 3. UTM parameter extraction
@@ -493,11 +506,17 @@ test("ftdp-snippet.js v1.2.0 auto-extracts news topics, scrubs PII, tracks SPA r
   assert.ok(!serializedImport.includes("999999"));
   assert.ok(!serializedImport.includes("shop-secret-id"));
 
-  // 1. PII scrubber strips emails, phones, SSNs, and card numbers from search/labels
+  // 1. PII scrubber strips emails, formatted/unformatted phones, SSNs, API keys, and card numbers
   assert.equal(
     FTDP._sanitizeText("Contact alice@example.com or 555-123-4567 SSN 123-45-6789 card 4111-1111-1111-1111"),
     "Contact [redacted-email] or [redacted-phone] SSN [redacted-ssn] card [redacted-card]"
   );
+  assert.equal(
+    FTDP._sanitizeText("Call 4155551234 key sk-proj-1234567890abcdef tok ghp_1234567890abcdefghij"),
+    "Call [redacted-phone] key [redacted-secret] tok [redacted-secret]"
+  );
+  // M5: reject non-HTTPS endpoint outside localhost
+  assert.throws(() => FTDP.init({ endpoint: "http://evil.example.com", deploymentId: "0x" + "cd".repeat(32) }), /https:\/\//i);
 
   // 2. Traffic channel classification
   assert.equal(FTDP._classifyTrafficChannel("https://www.google.com/search?q=ai", {}, "topnews.example"), "search");

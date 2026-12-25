@@ -3,6 +3,7 @@
  */
 export class IntervalRunner {
   private timer?: NodeJS.Timeout;
+  private inFlight = false;
 
   constructor(
     private readonly name: string,
@@ -12,9 +13,15 @@ export class IntervalRunner {
   start(intervalMs: number) {
     if (this.timer) return;
     this.timer = setInterval(() => {
-      this.task().catch((err) => {
-        console.error(JSON.stringify({ level: "error", msg: `${this.name} failed`, error: String(err) }));
-      });
+      if (this.inFlight) return;
+      this.inFlight = true;
+      this.task()
+        .catch((err) => {
+          console.error(JSON.stringify({ level: "error", msg: `${this.name} failed`, error: String(err) }));
+        })
+        .finally(() => {
+          this.inFlight = false;
+        });
     }, intervalMs);
     this.timer.unref();
   }

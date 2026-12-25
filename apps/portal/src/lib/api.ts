@@ -1,3 +1,4 @@
+import { DEFAULT_NODE_URL } from "./constants";
 import {
   AnalyticsPayload,
   ConsentFlag,
@@ -10,6 +11,44 @@ import {
 
 export function cleanBaseUrl(url: string): string {
   return url.trim().replace(/\/+$/, "");
+}
+
+export function isLocalhostOrigin(url: string): boolean {
+  try {
+    const parsed = new URL(cleanBaseUrl(url));
+    return (
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "::1" ||
+      parsed.hostname === "[::1]"
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isSafeNodeBaseUrl(url: string): boolean {
+  const cleaned = cleanBaseUrl(url);
+  if (!cleaned) return false;
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.username || parsed.password) return false;
+    if (parsed.protocol === "https:") return Boolean(parsed.hostname);
+    if (parsed.protocol === "http:") {
+      return isLocalhostOrigin(cleaned);
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function isDefaultNodeOrigin(url: string): boolean {
+  try {
+    return new URL(cleanBaseUrl(url)).origin === new URL(cleanBaseUrl(DEFAULT_NODE_URL)).origin;
+  } catch {
+    return false;
+  }
 }
 
 export interface FtdpApiClient {
@@ -84,9 +123,13 @@ export interface FtdpApiClient {
 
 export function createFtdpApi(
   nodeUrl: string,
-  getBearerToken: () => string | null | undefined
+  getBearerToken: () => string | null | undefined,
+  options?: { allowCustomOriginJwt?: boolean }
 ): FtdpApiClient {
   const baseUrl = cleanBaseUrl(nodeUrl);
+  const safeBaseUrl = isSafeNodeBaseUrl(baseUrl);
+  const canAttachBearer =
+    safeBaseUrl && (isDefaultNodeOrigin(baseUrl) || Boolean(options?.allowCustomOriginJwt));
 
   function buildHeaders(hasJsonBody = false): Record<string, string> {
     const headers: Record<string, string> = {};
@@ -94,7 +137,7 @@ export function createFtdpApi(
       headers["Content-Type"] = "application/json";
     }
     const token = getBearerToken();
-    if (token) {
+    if (token && canAttachBearer) {
       headers.Authorization = `Bearer ${token}`;
     }
     return headers;
@@ -104,6 +147,11 @@ export function createFtdpApi(
     path: string,
     init?: { method?: string; body?: unknown }
   ): Promise<T> {
+    if (!safeBaseUrl) {
+      throw new Error(
+        "Refusing request to invalid or insecure FTDP node URL. Use https:// (or http://localhost for local dev)."
+      );
+    }
     const hasBody = init?.body !== undefined;
     const res = await fetch(`${baseUrl}${path}`, {
       method: init?.method || "GET",
@@ -179,6 +227,11 @@ export function createFtdpApi(
       );
     },
     async exportCsv(deploymentId) {
+      if (!safeBaseUrl) {
+        throw new Error(
+          "Refusing request to invalid or insecure FTDP node URL. Use https:// (or http://localhost for local dev)."
+        );
+      }
       const res = await fetch(
         `${baseUrl}/api/v1/deployments/${encodeURIComponent(deploymentId)}/export/csv`,
         { headers: buildHeaders(false) }

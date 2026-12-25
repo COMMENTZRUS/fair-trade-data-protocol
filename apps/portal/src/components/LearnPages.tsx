@@ -23,7 +23,7 @@ export type LearnTopic =
 interface LearnProps {
   topic: LearnTopic;
   onSelectTopic: (t: LearnTopic) => void;
-  onOpenDevelopers: () => void;
+  onOpenOnboard: () => void;
 }
 
 const LEARN_TABS: Array<{ id: LearnTopic; label: string }> = [
@@ -142,9 +142,9 @@ const JOURNEY_STEPS = [
 
 /** Interactive 6-Step B2B Example User Journey Component */
 function UserJourneyWalkthrough({
-  onOpenDevelopers,
+  onOpenOnboard,
 }: {
-  onOpenDevelopers: () => void;
+  onOpenOnboard: () => void;
 }) {
   const [stepIdx, setStepIdx] = useState(0);
   const current = JOURNEY_STEPS[stepIdx];
@@ -163,7 +163,7 @@ function UserJourneyWalkthrough({
         <a
           href="https://panoramaprotocol.com"
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
           style={{ color: "var(--ftd-accent)", fontWeight: 600 }}
         >
           Panorama Protocol
@@ -332,7 +332,7 @@ function UserJourneyWalkthrough({
             <a
               href="https://panoramaprotocol.com"
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               style={{ color: "var(--ftd-accent)", fontWeight: 600 }}
             >
               Panorama Protocol
@@ -355,14 +355,14 @@ function UserJourneyWalkthrough({
       </div>
 
       <div className="ftd-btn-group" style={{ marginTop: "1.8em" }}>
-        <button type="button" className="ftd-btn ftd-btn-primary" onClick={onOpenDevelopers}>
+        <button type="button" className="ftd-btn ftd-btn-primary" onClick={onOpenOnboard}>
           Onboard Your Website Now (DNS + Snippet)
         </button>
         <a
           className="ftd-btn ftd-btn-outline"
           href="https://panoramaprotocol.com"
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
         >
           Explore Panorama Protocol
         </a>
@@ -370,7 +370,7 @@ function UserJourneyWalkthrough({
           className="ftd-btn ftd-btn-outline"
           href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl}
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
         >
           Inspect Live Solana Mainnet Program
         </a>
@@ -544,7 +544,7 @@ function MultiSplitterSimulator() {
   );
 }
 
-export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProps) {
+export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) {
   return (
     <main className="ftd-section ftd-section-light ftd-portal-panel">
       <div className="ftd-container">
@@ -565,7 +565,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
         {/* ==================== 1B. EXAMPLE USER JOURNEY ==================== */}
         {topic === "user-journey" && (
           <UserJourneyWalkthrough
-            onOpenDevelopers={onOpenDevelopers}
+            onOpenOnboard={onOpenOnboard}
           />
         )}
 
@@ -633,7 +633,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
             </div>
 
             <div className="ftd-btn-group" style={{ marginTop: "1.8em" }}>
-              <button type="button" className="ftd-btn ftd-btn-primary" onClick={onOpenDevelopers}>
+              <button type="button" className="ftd-btn ftd-btn-primary" onClick={onOpenOnboard}>
                 Add FTDP to Your Website (3 Steps)
               </button>
               <button type="button" className="ftd-btn ftd-btn-outline" onClick={() => onSelectTopic("data-unions")}>
@@ -685,14 +685,14 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                 <div className="ftd-sub-box mono" style={{ fontSize: "0.78rem", wordBreak: "break-all", marginBottom: "0.75em" }}>
                   <strong>Admin MultiSplitter Union (Anchor 0.30.1):</strong>
                   <div>{SOLANA_MAINNET_PROGRAMS.adminUnion.programId}</div>
-                  <a href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl} target="_blank" rel="noreferrer" style={{ color: "var(--ftd-accent)" }}>
+                  <a href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl} target="_blank" rel="noopener noreferrer" style={{ color: "var(--ftd-accent)" }}>
                     Inspect on Solscan Mainnet →
                   </a>
                 </div>
                 <div className="ftd-sub-box mono" style={{ fontSize: "0.78rem", wordBreak: "break-all" }}>
                   <strong>Solana USDC Transfer-Hook Union (Anchor 0.32.1 + IDL):</strong>
                   <div>{SOLANA_MAINNET_PROGRAMS.splUnion.programId}</div>
-                  <a href={SOLANA_MAINNET_PROGRAMS.splUnion.solscanUrl} target="_blank" rel="noreferrer" style={{ color: "var(--ftd-accent)" }}>
+                  <a href={SOLANA_MAINNET_PROGRAMS.splUnion.solscanUrl} target="_blank" rel="noopener noreferrer" style={{ color: "var(--ftd-accent)" }}>
                     Inspect on Solscan Mainnet →
                   </a>
                 </div>
@@ -884,14 +884,14 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
             </div>
 
             <div className="ftd-btn-group" style={{ marginTop: "1.8em" }}>
-              <button type="button" className="ftd-btn ftd-btn-primary" onClick={onOpenDevelopers}>
+              <button type="button" className="ftd-btn ftd-btn-primary" onClick={onOpenOnboard}>
                 Onboard Your Website (DNS + Snippet)
               </button>
               <a
                 className="ftd-btn ftd-btn-outline"
                 href="https://panoramaprotocol.com"
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
               >
                 Explore Panorama Protocol Ads →
               </a>
@@ -964,7 +964,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                   live: true,
                   title: "M4.5: Agentic Data Economy (x402, Remote MCP, Receipts & Kill Switch)",
                   items: [
-                    "Machine-readable /.well-known/agent.json, /llms.txt, /openapi.json, HTTP 402 (x402) pay-per-query USDC licensing, and hosted Streamable-HTTP Remote MCP (/mcp) with 12 scoped tools & @ftdp/agent-sdk.",
+                    "Machine-readable /.well-known/agent.json, /llms.txt, /openapi.json, HTTP 402 (x402) pay-per-query USDC licensing, and hosted Streamable-HTTP Remote MCP (/mcp) with 13 scoped tools & @ftdp/agent-sdk.",
                     "Cryptographic FTDP_CONSENT_V1 provenance receipts (GET /v1/receipts/:id), fail-closed zero-PII Panorama signal bridge (400 pii_forbidden + Sybil caps), and signed HMAC webhooks.",
                     "Autonomous Steward Agents (quant + AES-256-GCM BYO LLM), KYA (0–100) buyer trust scores, A2A Request-for-Data (RFD) deal rooms, daily spend ceilings, and 1-click Emergency Kill Switch in the Publisher Dashboard.",
                   ],
@@ -1029,7 +1029,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                   className="ftd-btn ftd-btn-primary ftd-btn-sm"
                   href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                 >
                   Mainnet Admin Union
                 </a>
@@ -1037,7 +1037,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                   className="ftd-btn ftd-btn-primary ftd-btn-sm"
                   href={SOLANA_MAINNET_PROGRAMS.splUnion.solscanUrl}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                 >
                   Mainnet Transfer-Hook USDC Union
                 </a>
@@ -1045,7 +1045,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                   className="ftd-btn ftd-btn-primary ftd-btn-sm"
                   href={LIVE_ZK_VALIDIUM_PROOFS.arweaveReceiptUrl}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                 >
                   Live Arweave Receipt ↗
                 </a>
@@ -1053,7 +1053,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                   className="ftd-btn ftd-btn-outline ftd-btn-sm"
                   href={LIVE_ZK_VALIDIUM_PROOFS.solanaDualAnchorUrl}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                 >
                   Solana Dual-Anchor Memo ↗
                 </a>
@@ -1061,7 +1061,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
                   className="ftd-btn ftd-btn-outline ftd-btn-sm"
                   href={DEVNET_E2E_PAYOUT_TX_URL}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                 >
                   Verified Devnet USDC E2E Payout Tx
                 </a>
@@ -1122,14 +1122,14 @@ export function LearnPages({ topic, onSelectTopic, onOpenDevelopers }: LearnProp
             </div>
 
             <div className="ftd-btn-group" style={{ marginTop: "1.8em" }}>
-              <button type="button" className="ftd-btn ftd-btn-primary" onClick={onOpenDevelopers}>
+              <button type="button" className="ftd-btn ftd-btn-primary" onClick={onOpenOnboard}>
                 Onboard Your Website &amp; Live API
               </button>
               <a
                 className="ftd-btn ftd-btn-outline"
                 href="https://panoramaprotocol.com"
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
               >
                 Explore Panorama Protocol Ads →
               </a>

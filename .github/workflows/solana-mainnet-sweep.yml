@@ -12,25 +12,32 @@ on:
         required: true
         type: string
 
+permissions:
+  contents: read
+
 jobs:
   sweep-sol:
     runs-on: ubuntu-latest
+    environment: mainnet-operations
     steps:
       - name: Safety Gate
+        env:
+          CONFIRM_INPUT: ${{ inputs.confirm }}
+          RECIPIENT_INPUT: ${{ inputs.recipient }}
         run: |
-          if [ "${{ inputs.confirm }}" != "SWEEP-MAINNET-SOL" ]; then
+          if [ "$CONFIRM_INPUT" != "SWEEP-MAINNET-SOL" ]; then
             echo "Aborted: confirmation did not match SWEEP-MAINNET-SOL"
             exit 1
           fi
-          if ! printf '%s' "${{ inputs.recipient }}" | grep -Eq '^[1-9A-HJ-NP-Za-km-z]{32,44}$'; then
+          if ! printf '%s' "$RECIPIENT_INPUT" | grep -Eq '^[1-9A-HJ-NP-Za-km-z]{32,44}$'; then
             echo "Aborted: invalid Solana pubkey"
             exit 1
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
       - name: Install @solana/web3.js (v1)
