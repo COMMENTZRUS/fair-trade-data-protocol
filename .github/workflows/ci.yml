@@ -153,6 +153,9 @@ jobs:
           docker run -d --name ftdp-ci -p 4000:4000 \
             -e FTDP_SOLANA_CLUSTER=devnet \
             -e FTDP_DATA_DIR=/data \
+            -e FTDP_JWT_SECRET="$(openssl rand -hex 24)" \
+            -e FTDP_PII_MASTER_KEY="$(openssl rand -hex 24)" \
+            -e FTDP_API_KEY="$(openssl rand -hex 16)" \
             ftdp-node:ci
           trap 'docker logs ftdp-ci || true; docker rm -f ftdp-ci || true' EXIT
           for i in $(seq 1 20); do
