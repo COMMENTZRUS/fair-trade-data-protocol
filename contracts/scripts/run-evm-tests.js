@@ -1642,6 +1642,120 @@ test("Audit Dec-24 (M1/M2/M5/M6/L4/L5/L6/L7/L8): salt-bound registration, role c
   await expectRevert(env.deploy(owner, "DataUnionGovernor", ["Bad", ftd.address, 1n, 5n, 0n, 101n]), "InvalidGovernanceParam");
 });
 
+test("RiscZeroUnionSettlement: zero-PII proof verification, chunked Merkle share updates, replay guard & irreversible ZK lock", async () => {
+  const env = await createTestEnv();
+  const [owner, admin, anyone, pub1, pub2, pub3] = env.wallets;
+  const usdc = await env.deploy(owner, "MockERC20", ["USD Coin", "USDC", 6]);
+  await usdc.tx(owner, "mint", [owner.address, ethers.parseUnits("10000", 6)]);
+
+  const factory = await env.deployDataUnionFactory(owner, [usdc.address], owner.address);
+  await factory.tx(owner, "createAdminDataUnion", ["zk-news", "ZK News Union", admin.address, [usdc.address], ethers.ZeroAddress, 0n]);
+  const splitterAddr = await factory.call("allUnions", 0);
+  const splitter = env.bind(splitterAddr, "FtdpAdminSplitter");
+
+  const validSeal = ethers.toUtf8Bytes("valid-risc0-groth16-seal-v1");
+  const badSeal = ethers.toUtf8Bytes("tampered-seal");
+  const mockVerifier = await env.deploy(owner, "MockRiscZeroVerifier", [ethers.keccak256(validSeal)]);
+  const imageId = ethers.keccak256(ethers.toUtf8Bytes("ftdp-union-guest-image-v1"));
+
+  const settlement = await env.deploy(owner, "RiscZeroUnionSettlement", [
+    "du_topnews_crypto_pulse",
+    splitterAddr,
+    mockVerifier.address,
+    imageId,
+    owner.address,
+  ]);
+
+  const abiCoder = ethers.AbiCoder.defaultAbiCoder();
+  const journalType = "tuple(string unionId, uint64 epochId, bytes32 consentRoot, bytes32 shareWeightsRoot, bytes32 revocationRoot, uint64 totalShareUnits, uint64 contributorCount, uint32 piiFields, bytes32 chunksRoot)";
+  const encodeJournal = (obj) => {
+    const bytes = abiCoder.encode([journalType], [obj]);
+    return { bytes, digest: ethers.sha256(bytes) };
+  };
+  const sortPairHash = (a, b) =>
+    BigInt(a) <= BigInt(b)
+      ? ethers.solidityPackedKeccak256(["bytes32", "bytes32"], [a, b])
+      : ethers.solidityPackedKeccak256(["bytes32", "bytes32"], [b, a]);
+
+  const chunk0 = [
+    { shareholder: pub1.address, shares: 500n },
+    { shareholder: pub2.address, shares: 300n },
+  ];
+  const chunk1 = [{ shareholder: pub3.address, shares: 200n }];
+  const leafTag = ethers.encodeBytes32String("FTDP_SETTLEMENT_CHUNK_V1");
+  const leafType = "tuple(address shareholder, uint256 shares)[]";
+  const leaf0 = ethers.keccak256(abiCoder.encode(["bytes32", "uint64", "uint256", leafType], [leafTag, 20261224n, 0n, chunk0]));
+  const leaf1 = ethers.keccak256(abiCoder.encode(["bytes32", "uint64", "uint256", leafType], [leafTag, 20261224n, 1n, chunk1]));
+  const chunksRoot = sortPairHash(leaf0, leaf1);
+
+  const baseJournal = {
+    unionId: "du_topnews_crypto_pulse",
+    epochId: 20261224n,
+    consentRoot: ethers.keccak256(ethers.toUtf8Bytes("consent-root-1")),
+    shareWeightsRoot: ethers.keccak256(ethers.toUtf8Bytes("shares-root-1")),
+    revocationRoot: ethers.keccak256(ethers.toUtf8Bytes("rev-root-1")),
+    totalShareUnits: 1000n,
+    contributorCount: 3n,
+    piiFields: 0,
+    chunksRoot,
+  };
+
+  // Transfer splitter ownership to the ZK settlement adapter (2-step)
+  await splitter.tx(admin, "transferOwnership", [settlement.address]);
+  await expectRevert(settlement.tx(owner, "setZkEnforced", [true]), "SplitterNotOwnedByAdapter", settlement.iface);
+  await settlement.tx(owner, "acceptSplitterOwnership", []);
+  assert.strictEqual(await splitter.call("owner"), settlement.address);
+
+  // Reject bad digest, invalid seal, wrong unionId, and piiFields != 0
+  const jValid = encodeJournal(baseJournal);
+  await expectRevert(settlement.tx(anyone, "submitProvenEpoch", [validSeal, ethers.ZeroHash, jValid.bytes]), "InvalidJournalDigest", settlement.iface);
+  await expectRevert(settlement.tx(anyone, "submitProvenEpoch", [badSeal, jValid.digest, jValid.bytes]), "InvalidProof", mockVerifier.iface);
+
+  const jWrongUnion = encodeJournal({ ...baseJournal, unionId: "wrong-union" });
+  await expectRevert(settlement.tx(anyone, "submitProvenEpoch", [validSeal, jWrongUnion.digest, jWrongUnion.bytes]), "UnionIdMismatch", settlement.iface);
+
+  const jPii = encodeJournal({ ...baseJournal, piiFields: 1 });
+  await expectRevert(settlement.tx(anyone, "submitProvenEpoch", [validSeal, jPii.digest, jPii.bytes]), "PiiForbidden", settlement.iface);
+
+  // Permissionlessly submit valid epoch proof
+  await settlement.tx(anyone, "submitProvenEpoch", [validSeal, jValid.digest, jValid.bytes]);
+  assert.strictEqual(await settlement.call("lastProvenEpoch"), 20261224n);
+
+  // Stale/equal epoch rejected
+  await expectRevert(settlement.tx(anyone, "submitProvenEpoch", [validSeal, jValid.digest, jValid.bytes]), "StaleEpoch", settlement.iface);
+
+  // Tampered chunk update fails Merkle verification
+  const tamperedChunk0 = [
+    { shareholder: pub1.address, shares: 999n },
+    { shareholder: pub2.address, shares: 1n },
+  ];
+  await expectRevert(settlement.tx(anyone, "applyProvenSharesChunk", [20261224n, 0n, tamperedChunk0, [leaf1]]), "InvalidChunkProof", settlement.iface);
+
+  // Apply both proven chunks permissionlessly + enforce replay guard
+  await settlement.tx(anyone, "applyProvenSharesChunk", [20261224n, 0n, chunk0, [leaf1]]);
+  await settlement.tx(anyone, "applyProvenSharesChunk", [20261224n, 1n, chunk1, [leaf0]]);
+  await expectRevert(settlement.tx(anyone, "applyProvenSharesChunk", [20261224n, 0n, chunk0, [leaf1]]), "ChunkAlreadyApplied", settlement.iface);
+
+  assert.strictEqual(await splitter.call("totalShares"), 1000n);
+  assert.strictEqual(await splitter.call("shares", pub1.address), 500n);
+  assert.strictEqual(await splitter.call("shares", pub2.address), 300n);
+  assert.strictEqual(await splitter.call("shares", pub3.address), 200n);
+
+  // Fund splitter with 1000 USDC and confirm proportional payouts (500 / 300 / 200)
+  await usdc.tx(owner, "transfer", [splitterAddr, ethers.parseUnits("1000", 6)]);
+  assert.strictEqual(await splitter.call("availableAllotment", pub1.address, usdc.address), ethers.parseUnits("500", 6));
+  assert.strictEqual(await splitter.call("availableAllotment", pub2.address, usdc.address), ethers.parseUnits("300", 6));
+  assert.strictEqual(await splitter.call("availableAllotment", pub3.address, usdc.address), ethers.parseUnits("200", 6));
+
+  // Irreversibly lock ZK-only settlement
+  await expectRevert(settlement.tx(owner, "setZkEnforced", [false]), "CannotDisableZkEnforcement", settlement.iface);
+  await settlement.tx(owner, "setZkEnforced", [true]);
+  await expectRevert(settlement.tx(owner, "setImageId", [ethers.keccak256(ethers.toUtf8Bytes("other"))]), "ZkEnforcementLocked", settlement.iface);
+  await expectRevert(settlement.tx(owner, "setVerifier", [anyone.address]), "ZkEnforcementLocked", settlement.iface);
+  await expectRevert(settlement.tx(owner, "transferSplitterOwnership", [admin.address]), "ZkEnforcementLocked", settlement.iface);
+  await expectRevert(splitter.tx(admin, "setSharesMulti", [chunk0]), "NotOwner", splitter.iface);
+});
+
 (async () => {
   let passed = 0;
   let failed = 0;

@@ -14,6 +14,7 @@ const CONTRACTS = [
   ["ERC20_SPLITTER_COMPILED_ABI", "FtdpERC20Splitter"],
   ["PRIVATE_UNION_REGISTRY_COMPILED_ABI", "PrivateDataUnionRegistry"],
   ["DATA_CLEAN_ROOM_ESCROW_COMPILED_ABI", "DataCleanRoomEscrow"],
+  ["RISC_ZERO_UNION_SETTLEMENT_COMPILED_ABI", "RiscZeroUnionSettlement"],
 ];
 
 if (!fs.existsSync(buildDir)) {

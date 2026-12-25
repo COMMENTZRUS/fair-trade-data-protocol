@@ -42,3 +42,22 @@ contract MockERC1271Wallet is IERC1271 {
         return bytes4(0xffffffff);
     }
 }
+
+/// @notice Minimal mock RISC Zero verifier for EVM unit tests.
+contract MockRiscZeroVerifier {
+    error InvalidProof();
+
+    bytes32 public expectedSealHash;
+    bytes32 public lastImageId;
+    bytes32 public lastJournalDigest;
+
+    constructor(bytes32 expectedSealHash_) {
+        expectedSealHash = expectedSealHash_;
+    }
+
+    function verify(bytes calldata seal, bytes32 imageId, bytes32 journalDigest) external view {
+        if (keccak256(seal) != expectedSealHash || imageId == bytes32(0) || journalDigest == bytes32(0)) {
+            revert InvalidProof();
+        }
+    }
+}

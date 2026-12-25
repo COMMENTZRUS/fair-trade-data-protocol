@@ -707,9 +707,17 @@ export function createFtdpServer(options: FtdpServerOptions) {
         .map((s) => s.trim())
         .filter(Boolean)
     );
-    // In production, require explicit FTDP_ALLOWED_EXTENSION_ORIGINS (never wildcard-reflect arbitrary extensions)
+    // In production, require explicit FTDP_ALLOWED_EXTENSION_ORIGINS for chrome-extension:// and all
+    // user/private extension routes. Allow moz-extension:// (random per-install UUID in Firefox) ONLY
+    // on strictly public, unauthenticated read-only union catalog GET routes.
+    const isPublicReadOnlyUnionCatalog =
+      method === "GET" && (pathname === "/v1/x402/unions" || pathname === "/v1/x402/data-unions");
+    const isFirefoxPublicCatalogOrigin = Boolean(
+      reqOrigin && reqOrigin.startsWith("moz-extension://") && isPublicReadOnlyUnionCatalog
+    );
     const extensionOriginAllowed = isProductionRuntime
-      ? pinnedExtensionOrigins.size > 0 && Boolean(reqOrigin && pinnedExtensionOrigins.has(reqOrigin))
+      ? isFirefoxPublicCatalogOrigin ||
+        (pinnedExtensionOrigins.size > 0 && Boolean(reqOrigin && pinnedExtensionOrigins.has(reqOrigin)))
       : pinnedExtensionOrigins.size === 0 || Boolean(reqOrigin && pinnedExtensionOrigins.has(reqOrigin));
     const isPassportExtensionOrigin = Boolean(
       reqOrigin &&

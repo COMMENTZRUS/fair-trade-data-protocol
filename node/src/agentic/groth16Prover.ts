@@ -130,16 +130,30 @@ let cachedKeypair: FtdpGroth16Keypair | null = null;
 let cachedCacheKey = "";
 let warnedDefaultSeed = false;
 
-function coordsToG1(c: Groth16G1Coords): InstanceType<typeof G1> {
-  const pt = G1.fromAffine({ x: BigInt(c.x), y: BigInt(c.y) });
+function coordsToG1(c: Groth16G1Coords, allowZero = false): InstanceType<typeof G1> {
+  const x = BigInt(c.x);
+  const y = BigInt(c.y);
+  if (x === 0n && y === 0n) {
+    if (!allowZero) throw new Error("Unexpected point at infinity in G1 ceremony element");
+    return G1.ZERO;
+  }
+  const pt = G1.fromAffine({ x, y });
   pt.assertValidity();
   return pt;
 }
 
-function coordsToG2(c: Groth16G2Coords): InstanceType<typeof G2> {
+function coordsToG2(c: Groth16G2Coords, allowZero = false): InstanceType<typeof G2> {
+  const x0 = BigInt(c.x[0]);
+  const x1 = BigInt(c.x[1]);
+  const y0 = BigInt(c.y[0]);
+  const y1 = BigInt(c.y[1]);
+  if (x0 === 0n && x1 === 0n && y0 === 0n && y1 === 0n) {
+    if (!allowZero) throw new Error("Unexpected point at infinity in G2 ceremony element");
+    return G2.ZERO;
+  }
   const pt = G2.fromAffine({
-    x: { c0: BigInt(c.x[0]), c1: BigInt(c.x[1]) },
-    y: { c0: BigInt(c.y[0]), c1: BigInt(c.y[1]) },
+    x: { c0: x0, c1: x1 },
+    y: { c0: y0, c1: y1 },
   });
   pt.assertValidity();
   return pt;
@@ -187,11 +201,11 @@ function loadCeremonyKeypairFromFile(filePath: string): FtdpGroth16Keypair {
       betaG2: coordsToG2(raw.pk.betaG2),
       deltaG1: coordsToG1(raw.pk.deltaG1),
       deltaG2: coordsToG2(raw.pk.deltaG2),
-      uG1: raw.pk.uG1.map(coordsToG1),
-      vG1: raw.pk.vG1.map(coordsToG1),
-      vG2: raw.pk.vG2.map(coordsToG2),
-      lG1: raw.pk.lG1.map(coordsToG1),
-      hG1: coordsToG1(raw.pk.hG1),
+      uG1: raw.pk.uG1.map((pt) => coordsToG1(pt, true)),
+      vG1: raw.pk.vG1.map((pt) => coordsToG1(pt, true)),
+      vG2: raw.pk.vG2.map((pt) => coordsToG2(pt, true)),
+      lG1: raw.pk.lG1.map((pt) => coordsToG1(pt, false)),
+      hG1: coordsToG1(raw.pk.hG1, false),
     },
   };
 }
