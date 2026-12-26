@@ -1,68 +1,42 @@
 import React from "react";
 
-/** Crisp inline SVG logo for Google Chrome */
+/** Official self-hosted full-color browser logo SVGs (zero gradient-ID collisions) */
 function ChromeLogo({ size = 22 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true" style={{ flexShrink: 0 }}>
-      <circle cx="24" cy="24" r="22" fill="#FFFFFF" />
-      <path fill="#EA4335" d="M24 2C15.7 2 8.5 6.6 4.8 13.4l8.8 15.2A10.5 10.5 0 0 1 24 13.5h20.4C41.2 6.6 33.3 2 24 2z" />
-      <path fill="#FBBC05" d="M44.4 13.5H24a10.5 10.5 0 0 1 9.1 15.7L24 46c12.1 0 22-9.8 22-22 0-3.8-.9-7.3-1.6-10.5z" />
-      <path fill="#34A853" d="M24 46l9.1-15.8A10.5 10.5 0 0 1 13.6 28.6L4.8 13.4A21.9 21.9 0 0 0 2 24c0 12.2 9.8 22 22 22z" />
-      <circle cx="24" cy="24" r="10.2" fill="#FFFFFF" />
-      <circle cx="24" cy="24" r="7.8" fill="#4285F4" />
-    </svg>
+    <img
+      src="/images/browsers/chrome.svg"
+      alt=""
+      aria-hidden="true"
+      width={size}
+      height={size}
+      style={{ width: size, height: size, display: "block", flexShrink: 0 }}
+    />
   );
 }
 
-/** Crisp inline SVG logo for Mozilla Firefox */
 function FirefoxLogo({ size = 22 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true" style={{ flexShrink: 0 }}>
-      <defs>
-        <linearGradient id="ffOuter" x1="10%" y1="15%" x2="90%" y2="85%">
-          <stop offset="0%" stopColor="#FFBD4F" />
-          <stop offset="48%" stopColor="#FF7139" />
-          <stop offset="100%" stopColor="#E62157" />
-        </linearGradient>
-        <radialGradient id="ffGlobe" cx="45%" cy="40%" r="55%">
-          <stop offset="0%" stopColor="#7C5CFF" />
-          <stop offset="65%" stopColor="#3B42D6" />
-          <stop offset="100%" stopColor="#20166B" />
-        </radialGradient>
-      </defs>
-      <circle cx="24" cy="24" r="22" fill="url(#ffOuter)" />
-      <circle cx="24.5" cy="25.5" r="12.5" fill="url(#ffGlobe)" />
-      <path
-        fill="#FF980E"
-        d="M35.5 12.2c-2.6-3-6.6-5.2-11.5-5.2-3.4 0-6.2 1.2-8.2 3.1 2.7-.6 5.6.3 7.5 2.4-2.8-.5-5.6.8-7.1 3.2-1.8 2.9-1.4 7 .8 9.8 2.1 2.7 5.7 4 9.1 3.3 4.3-.9 7.3-4.6 7.5-9.1.1-2.8-.8-5.3-2.5-7.2 1.6.1 3.1.9 4.4 1.9v-2.2z"
-      />
-      <path
-        fill="#FFE26A"
-        d="M12.2 15.8C9.8 19.6 9.6 25 12 29.8c3.1 6.2 10.6 9.3 17.5 7.4 4.1-1.1 7.4-3.9 9.2-7.6-2.5 2.4-5.9 3.7-9.6 3.4-6.2-.5-11.1-5.4-11.5-11.5-.2-2.2.3-4.3 1.2-6-2.5-.6-4.9-.5-6.6.3z"
-      />
-    </svg>
+    <img
+      src="/images/browsers/firefox.svg"
+      alt=""
+      aria-hidden="true"
+      width={size}
+      height={size}
+      style={{ width: size, height: size, display: "block", flexShrink: 0 }}
+    />
   );
 }
 
-/** Crisp inline SVG logo for Brave Browser */
 function BraveLogo({ size = 22 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true" style={{ flexShrink: 0 }}>
-      <defs>
-        <linearGradient id="braveGrad" x1="50%" y1="0%" x2="50%" y2="100%">
-          <stop offset="0%" stopColor="#FB542B" />
-          <stop offset="100%" stopColor="#D92D1A" />
-        </linearGradient>
-      </defs>
-      <path
-        fill="url(#braveGrad)"
-        d="M24 3L9 8.5 6 19.5l4.2 14.2L24 45l13.8-11.3L42 19.5 39 8.5 24 3z"
-      />
-      <path
-        fill="#FFFFFF"
-        d="M24 10.2l-8.6 4.2 2.4 6.2 4 1.4-2.6 4.2 4.8 4.4 4.8-4.4-2.6-4.2 4-1.4 2.4-6.2L24 10.2zm-4.5 7.5l2.7 1.1-1.6 1.5-1.1-2.6zm9 0l-1.1 2.6-1.6-1.5 2.7-1.1zM24 34.4l-5.5-4.8 2.2-1.2 3.3 2.7 3.3-2.7 2.2 1.2L24 34.4z"
-      />
-    </svg>
+    <img
+      src="/images/browsers/brave.svg"
+      alt=""
+      aria-hidden="true"
+      width={size}
+      height={size}
+      style={{ width: size, height: size, display: "block", flexShrink: 0 }}
+    />
   );
 }
 
@@ -94,7 +68,7 @@ const BROWSER_TARGETS: BrowserTarget[] = [
     id: "chrome",
     name: "Google Chrome",
     shortName: "Chrome",
-    sub: "Chrome Web Store · v3.7.0",
+    sub: "Chrome Web Store · v3.7.1",
     href: CHROME_STORE_URL,
     external: true,
     accentColor: "#2563eb",
@@ -105,7 +79,7 @@ const BROWSER_TARGETS: BrowserTarget[] = [
     id: "firefox",
     name: "Mozilla Firefox",
     shortName: "Firefox",
-    sub: "Firefox Add-ons Store · v3.7.0",
+    sub: "Firefox Add-ons Store · v3.7.1",
     href: FIREFOX_STORE_URL,
     external: true,
     accentColor: "#ea580c",
@@ -116,7 +90,7 @@ const BROWSER_TARGETS: BrowserTarget[] = [
     id: "brave",
     name: "Brave Browser",
     shortName: "Brave",
-    sub: "Chrome Web Store (Brave) · v3.7.0",
+    sub: "Chrome Web Store (Brave) · v3.7.1",
     href: CHROME_STORE_URL,
     external: true,
     accentColor: "#dc2626",
@@ -315,7 +289,7 @@ export function BrowserDownloadButtons({
           <strong>Chrome / Brave:</strong> Download the{" "}
           <a
             href="/downloads/living-history-app-chrome-brave.zip"
-            download="living-history-app-v3.7.0-chrome-brave.zip"
+            download="living-history-app-v3.7.1-chrome-brave.zip"
             style={{ color: "#9ae8df", textDecoration: "underline" }}
           >
             Chrome/Brave ZIP
@@ -326,7 +300,7 @@ export function BrowserDownloadButtons({
           <strong>Firefox:</strong> Download the{" "}
           <a
             href="/downloads/living-history-app-firefox.zip"
-            download="living-history-app-v3.7.0-firefox.zip"
+            download="living-history-app-v3.7.1-firefox.zip"
             style={{ color: "#9ae8df", textDecoration: "underline" }}
           >
             Firefox ZIP
