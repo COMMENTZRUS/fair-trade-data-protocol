@@ -118,7 +118,7 @@ add_action('wp_enqueue_scripts', function () {
     ]);
 
     if (get_option('ftdp_enqueue_snippet', '0') === '1') {
-        wp_enqueue_script('ftdp-hosted-snippet', 'https://fairtradedata.org/sdk/ftdp-snippet.js', [], '1.6.0', true);
+        wp_enqueue_script('ftdp-hosted-snippet', 'https://fairtradedata.org/sdk/ftdp-snippet.js', [], '1.7.0', true);
     }
 });
 

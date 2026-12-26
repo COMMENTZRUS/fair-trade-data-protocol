@@ -36,7 +36,7 @@ await comments.postRating({
 });
 ```
 
-## Drop-In Website Auto-Capture (`<head>`, `v1.5.0`)
+## Drop-In Website Auto-Capture (`<head>`, `v1.7.0`)
 
 ```html
 <script src="https://fairtradedata.org/sdk/ftdp-snippet.js"></script>
@@ -57,7 +57,7 @@ await comments.postRating({
 
 Passwords, credit card / CVV inputs, SSNs, file inputs, and auth/session cookies are hard-blocked inside the browser before any request is sent.
 
-## Compliance Proof-as-a-Service & Smart Contact Lists (`v1.5.0`)
+## Compliance Proof-as-a-Service & Smart Contact Lists (`v1.7.0`)
 
 Capture timestamped GDPR, CCPA/CPRA, and EU AI Act opt-in proofs with zero extra backend code:
 
