@@ -230,8 +230,8 @@ function renderHeader() {
   masterToggle.checked = on;
   headerDot.className = on ? "live-dot on" : "live-dot";
   headerStatusText.textContent = on
-    ? "Auto-saving privately on your device"
-    : "Paused · Nothing is being saved";
+    ? "Auto-saving locally"
+    : "Paused · Not saving";
   const count = appState.localSessions.length;
   footerStats.textContent = `${count} session${count === 1 ? "" : "s"} saved`;
 }
@@ -684,12 +684,16 @@ function renderChat() {
   chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
 
   const prompts = focused
-    ? ["Summarize this session", "What were the main ideas here?", "What should I explore next?"]
+    ? [
+        { label: "Summarize", prompt: "Summarize this session" },
+        { label: "Main ideas", prompt: "What were the main ideas here?" },
+        { label: "Explore next", prompt: "What should I explore next?" },
+      ]
     : [
-        "What does my browser history say about me?",
-        "What rabbit holes have I gone down lately?",
-        "How has my research evolved over time?",
-        "What was I doing 6 months ago?",
+        { label: "About me?", prompt: "What does my browser history say about me?" },
+        { label: "Rabbit holes", prompt: "What rabbit holes have I gone down lately?" },
+        { label: "How I evolved", prompt: "How has my research evolved over time?" },
+        { label: "6 mo ago", prompt: "What was I doing 6 months ago?" },
       ];
 
   promptChipsEl.replaceChildren();
@@ -697,8 +701,9 @@ function renderChat() {
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "prompt-chip";
-    chip.textContent = p;
-    chip.addEventListener("click", () => void sendChatMessage(p));
+    chip.textContent = p.label;
+    chip.title = p.prompt;
+    chip.addEventListener("click", () => void sendChatMessage(p.prompt));
     promptChipsEl.appendChild(chip);
   }
 }
@@ -1347,7 +1352,7 @@ function renderByocVaultControls() {
       txt.style.color = "#86efac";
       txt.textContent = `${p.localGroth16Verified ? "✓ Groth16" : "⚠ Unverified"} · ${p.claimText}`;
       const btnRow = document.createElement("div");
-      btnRow.style.cssText = "display: flex; gap: 6px; align-items: center";
+      btnRow.style.cssText = "display: flex; flex-wrap: wrap; gap: 6px; align-items: center";
       const copyBtn = document.createElement("button");
       copyBtn.type = "button";
       copyBtn.className = "btn-link";
@@ -1375,7 +1380,7 @@ function renderByocVaultControls() {
       card.style.cssText =
         "background: rgba(2,16,25,0.55); border: 1px solid rgba(148,163,184,0.22); border-radius: 7px; padding: 6px 8px; font-size: 10.5px; color: #cde6f2; display: flex; flex-direction: column; gap: 4px";
       const head = document.createElement("div");
-      head.style.cssText = "display: flex; justify-content: space-between; gap: 6px";
+      head.style.cssText = "display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px";
       const title = document.createElement("strong");
       title.textContent = `${g.appName} (${g.scope})`;
       const st = document.createElement("span");
@@ -1386,7 +1391,7 @@ function renderByocVaultControls() {
       card.appendChild(head);
       if (g.status === "active") {
         const actions = document.createElement("div");
-        actions.style.cssText = "display: flex; gap: 6px";
+        actions.style.cssText = "display: flex; flex-wrap: wrap; gap: 6px";
         const revBtn = document.createElement("button");
         revBtn.type = "button";
         revBtn.className = "btn-danger-soft";

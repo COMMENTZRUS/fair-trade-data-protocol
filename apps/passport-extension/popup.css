@@ -9,7 +9,7 @@ body {
   width: 100%;
   height: 100%;
   max-height: 100%;
-  min-width: 280px;
+  min-width: 0;
   overflow: hidden;
 }
 
@@ -101,38 +101,58 @@ body.full-view .app {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 13px 15px 10px;
+  gap: 8px;
+  padding: 10px 10px 8px;
   border-bottom: 1px solid rgba(104, 199, 189, 0.14);
   background: linear-gradient(180deg, #0b2232 0%, #081a27 100%);
   flex-shrink: 0;
+  min-width: 0;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.brand > div {
+  min-width: 0;
 }
 
 .brand-logo {
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   border: 1px solid rgba(104, 199, 189, 0.35);
+  flex-shrink: 0;
 }
 
 .brand-title {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 800;
   color: #ffffff;
   letter-spacing: -0.01em;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .brand-sub {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: 10.5px;
+  line-height: 1.25;
   color: #8cc4d2;
+  min-width: 0;
+}
+
+#headerStatusText {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .live-dot {
@@ -141,6 +161,7 @@ body.full-view .app {
   border-radius: 50%;
   background: #64748b;
   display: inline-block;
+  flex-shrink: 0;
 }
 .live-dot.on {
   background: #34d399;
@@ -150,7 +171,8 @@ body.full-view .app {
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .icon-btn {
@@ -225,40 +247,58 @@ body.full-view .app {
 .nav-tabs {
   display: flex;
   align-items: stretch;
-  gap: 5px;
-  padding: 8px 10px;
+  gap: 4px;
+  padding: 6px 6px;
   background: #081a27;
   border-bottom: 1px solid rgba(104, 199, 189, 0.12);
   flex-shrink: 0;
+  min-width: 0;
 }
 
 .tab-btn {
   border: 1px solid transparent;
   background: transparent;
   color: #8cb2c6;
-  font-size: 11.5px;
+  font-size: 10.5px;
   font-weight: 700;
-  padding: 7px 7px;
-  border-radius: 10px;
+  line-height: 1.15;
+  padding: 6px 4px;
+  border-radius: 9px;
   cursor: pointer;
   transition: 0.15s;
-  white-space: nowrap;
+  white-space: normal;
+  text-align: center;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-width: 0;
 }
 .tab-btn[data-tab="chat"] {
-  flex: 1.7;
+  flex: 1.4;
 }
-.tab-btn[data-tab="history"],
+.tab-btn[data-tab="history"] {
+  flex: 0.9;
+}
 .tab-btn[data-tab="settings"] {
-  flex: 1;
+  flex: 0.95;
 }
-@media (max-width: 340px) {
+@media (min-width: 380px) {
+  .nav-tabs {
+    gap: 5px;
+    padding: 8px 10px;
+  }
   .tab-btn {
-    font-size: 10.5px;
-    padding: 6px 5px;
+    font-size: 11.5px;
+    padding: 7px 8px;
+    white-space: nowrap;
+  }
+  .tab-btn[data-tab="chat"] {
+    flex: 1.6;
+  }
+  .tab-btn[data-tab="history"],
+  .tab-btn[data-tab="settings"] {
+    flex: 1;
   }
 }
 .tab-btn:hover {
@@ -275,19 +315,30 @@ body.full-view .app {
 .tab-panel {
   flex: 1 1 0;
   min-height: 0;
+  min-width: 0;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  padding: 13px 14px;
+  padding: 11px 12px;
   display: none;
   flex-direction: column;
-  gap: 11px;
+  gap: 10px;
+}
+@media (max-width: 300px) {
+  .header {
+    padding: 9px;
+  }
+  .tab-panel {
+    padding: 9px;
+    gap: 8px;
+  }
 }
 .tab-panel.active {
   display: flex;
 }
 .tab-panel > * {
   flex-shrink: 0;
+  min-width: 0;
 }
 .tab-panel.chat-panel > .chat-messages {
   flex-shrink: 1;
@@ -296,6 +347,8 @@ body.full-view .app {
 /* Search & Time Pills */
 .search-input {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   background: #0d2536;
   border: 1px solid rgba(104, 199, 189, 0.28);
   border-radius: 10px;
@@ -384,6 +437,10 @@ body.full-view .app {
   justify-content: space-between;
   align-items: flex-start;
   gap: 8px;
+  min-width: 0;
+}
+.session-top > div {
+  min-width: 0;
 }
 
 .session-title {
@@ -391,6 +448,7 @@ body.full-view .app {
   font-weight: 700;
   color: #ffffff;
   line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
 .session-meta {
@@ -446,6 +504,8 @@ body.full-view .app {
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .btn-soft:hover {
   background: rgba(104, 199, 189, 0.18);
@@ -461,6 +521,8 @@ body.full-view .app {
   font-size: 11px;
   cursor: pointer;
   margin-left: auto;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .session-pages {
@@ -475,12 +537,17 @@ body.full-view .app {
   display: flex;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
   text-decoration: none;
   color: #cde6f2;
   font-size: 11.5px;
   padding: 4px 6px;
   border-radius: 7px;
   background: rgba(6, 20, 30, 0.55);
+  overflow-wrap: anywhere;
+}
+.page-link > span {
+  min-width: 0;
 }
 .page-link:hover {
   background: rgba(104, 199, 189, 0.14);
@@ -511,33 +578,37 @@ body.full-view .app {
 .chat-panel {
   min-height: 0;
   overflow: hidden;
-  padding-bottom: 11px;
+  padding-bottom: 10px;
 }
 
 .chat-scope-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 8px 11px;
+  gap: 6px;
+  min-width: 0;
+  padding: 7px 9px;
   border-radius: 10px;
   background: rgba(104, 199, 189, 0.1);
   border: 1px solid rgba(104, 199, 189, 0.28);
-  font-size: 11.5px;
+  font-size: 11px;
   color: #d8f4f1;
   flex-shrink: 0;
 }
 
 .chat-model-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 5px 10px;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px 8px;
   border-radius: 9px;
   background: rgba(13, 36, 53, 0.85);
   border: 1px solid rgba(104, 199, 189, 0.18);
-  font-size: 11px;
+  font-size: 10.5px;
   color: #a7d4e2;
   flex-shrink: 0;
 }
@@ -558,7 +629,8 @@ body.full-view .app {
 }
 
 .chat-model-select {
-  max-width: 170px;
+  max-width: 100%;
+  min-width: 0;
   background: #071722;
   border: 1px solid rgba(104, 199, 189, 0.34);
   border-radius: 7px;
@@ -614,12 +686,13 @@ select.input-sm optgroup {
 }
 
 .bubble {
-  max-width: 90%;
-  padding: 9px 12px;
+  max-width: 94%;
+  padding: 8px 10px;
   border-radius: 13px;
-  font-size: 12.5px;
-  line-height: 1.5;
+  font-size: 12px;
+  line-height: 1.45;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .bubble.ai {
   align-self: flex-start;
@@ -644,18 +717,24 @@ select.input-sm optgroup {
 
 .prompt-chips {
   display: flex;
-  gap: 6px;
+  gap: 4px;
   flex-wrap: wrap;
   flex-shrink: 0;
+  min-width: 0;
 }
 .prompt-chip {
   background: #0c2232;
   border: 1px solid rgba(104, 199, 189, 0.25);
   color: #bce4e0;
-  font-size: 11px;
-  padding: 5px 9px;
+  font-size: 10px;
+  line-height: 1.2;
+  padding: 3px 7px;
   border-radius: 999px;
   cursor: pointer;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .prompt-chip:hover {
   background: #14364c;
@@ -664,18 +743,26 @@ select.input-sm optgroup {
 
 .chat-composer {
   display: flex;
-  gap: 7px;
+  gap: 6px;
   flex-shrink: 0;
+  min-width: 0;
+}
+.chat-composer .search-input {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 8px 9px;
+  font-size: 12px;
 }
 .btn-send {
   background: #f6b94c;
   color: #071925;
   border: none;
   border-radius: 10px;
-  padding: 0 14px;
-  font-size: 12.5px;
+  padding: 0 11px;
+  font-size: 12px;
   font-weight: 800;
   cursor: pointer;
+  flex-shrink: 0;
 }
 .btn-send:disabled {
   opacity: 0.5;
@@ -685,47 +772,67 @@ select.input-sm optgroup {
 /* Settings Tab */
 .setting-card {
   flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
   background: #0d2435;
   border: 1px solid rgba(104, 199, 189, 0.18);
   border-radius: 13px;
-  padding: 12px;
+  padding: 10px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .setting-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 6px;
+  min-width: 0;
+}
+.setting-row > div,
+.setting-row > span {
+  min-width: 0;
+}
+.setting-row > div:first-child:not(.union-controls) {
+  flex: 1 1 120px;
 }
 
 .setting-title {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
   color: #ffffff;
+  overflow-wrap: anywhere;
 }
 
 .setting-desc {
-  font-size: 11.5px;
+  font-size: 11px;
   color: #93b7ca;
-  line-height: 1.45;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .row-gap {
   display: flex;
-  gap: 7px;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  align-items: center;
 }
 
 .input-sm {
-  flex: 1;
+  flex: 1 1 120px;
+  min-width: 0;
+  max-width: 100%;
   background: #071722;
   border: 1px solid rgba(104, 199, 189, 0.24);
   border-radius: 9px;
   color: #ffffff;
   font-size: 12px;
-  padding: 7px 10px;
+  padding: 7px 9px;
   outline: none;
 }
 
@@ -756,8 +863,10 @@ select.input-sm optgroup {
 /* Data Union Multi-Select Checklist */
 .union-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  flex-shrink: 0;
 }
 
 .union-count-pill {
@@ -768,6 +877,8 @@ select.input-sm optgroup {
   border: 1px solid rgba(104, 199, 189, 0.3);
   padding: 2px 7px;
   border-radius: 999px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .btn-link {
@@ -797,6 +908,7 @@ select.input-sm optgroup {
   display: flex;
   align-items: flex-start;
   gap: 9px;
+  min-width: 0;
   padding: 8px 9px;
   border-radius: 10px;
   background: #071722;
@@ -824,6 +936,7 @@ select.input-sm optgroup {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .union-check-name {
   font-size: 12px;
@@ -856,6 +969,7 @@ details.log-box summary {
   font-size: 12px;
   font-weight: 700;
   color: #a4cbd9;
+  overflow-wrap: anywhere;
 }
 .log-list {
   margin-top: 8px;
@@ -873,8 +987,10 @@ details.log-box summary {
   border-radius: 7px;
   border-left: 3px solid #68c7bd;
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 6px;
+  overflow-wrap: anywhere;
 }
 .log-item.blocked {
   border-left-color: #38bdf8;
@@ -888,9 +1004,10 @@ details.log-box summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px 6px 13px;
-  font-size: 11px;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 8px;
+  font-size: 10px;
   color: #7ea3b8;
   background: #06141e;
   border-top: 1px solid rgba(104, 199, 189, 0.12);
@@ -899,16 +1016,26 @@ details.log-box summary {
 .footer-badge {
   color: #34d399;
   font-weight: 700;
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+#sitePadlockBadge {
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 1;
+}
 .footer-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
+  white-space: nowrap;
 }
 
 /* Bottom-Right Gift Box Icon & Quiet OfferBox Drawer */
@@ -967,10 +1094,12 @@ details.log-box summary {
 
 .offerbox-drawer {
   position: absolute;
-  right: 10px;
-  bottom: 46px;
-  width: calc(100% - 20px);
+  left: 8px;
+  right: 8px;
+  bottom: 44px;
+  width: auto;
   max-width: 340px;
+  margin-left: auto;
   max-height: min(390px, calc(100% - 96px));
   display: flex;
   flex-direction: column;
