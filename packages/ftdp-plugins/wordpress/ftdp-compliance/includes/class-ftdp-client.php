@@ -84,6 +84,72 @@ class FTDP_Compliance_Client {
         return $headers;
     }
 
+    /**
+     * Auto-detect visitor jurisdiction (GDPR, CCPA, TCPA, GLOBAL) from explicit override,
+     * CDN country/region headers, optional billing location, or Accept-Language.
+     */
+    public static function detect_jurisdiction($explicit = '', $channel = 'email', $country_override = '', $region_override = '') {
+        $valid = ['GDPR', 'CCPA', 'TCPA', 'EU_AI_ACT', 'GLOBAL'];
+        $clean_explicit = strtoupper(trim((string) $explicit));
+        if ($clean_explicit !== '' && $clean_explicit !== 'AUTO' && in_array($clean_explicit, $valid, true)) {
+            return $clean_explicit;
+        }
+
+        $country = strtoupper(trim((string) $country_override));
+        if ($country === '') {
+            foreach (['HTTP_CF_IPCOUNTRY', 'HTTP_X_VERCEL_IP_COUNTRY', 'HTTP_CLOUDFRONT_VIEWER_COUNTRY', 'HTTP_X_COUNTRY_CODE'] as $hdr) {
+                if (!empty($_SERVER[$hdr]) && strtoupper((string) $_SERVER[$hdr]) !== 'XX') {
+                    $country = strtoupper(substr(trim((string) $_SERVER[$hdr]), 0, 2));
+                    break;
+                }
+            }
+        }
+        $region = strtoupper(trim((string) $region_override));
+        if ($region === '') {
+            foreach (['HTTP_X_VERCEL_IP_COUNTRY_REGION', 'HTTP_CF_REGION_CODE', 'HTTP_CLOUDFRONT_VIEWER_COUNTRY_REGION'] as $hdr) {
+                if (!empty($_SERVER[$hdr])) {
+                    $region = strtoupper(substr(trim((string) $_SERVER[$hdr]), 0, 4));
+                    break;
+                }
+            }
+        }
+
+        $eu_eea_uk = [
+            'AT','BE','BG','HR','CY','CZ','DK','EE','FI','FR','DE','GR','HU','IE','IT',
+            'LV','LT','LU','MT','NL','PL','PT','RO','SK','SI','ES','SE','IS','LI','NO','GB','UK','CH',
+        ];
+        $us_privacy_states = ['CA','CO','CT','VA','UT','TX','OR','FL','MT','NJ','NH'];
+        $ch = strtolower(trim((string) $channel));
+
+        if ($country !== '') {
+            if (in_array($country, $eu_eea_uk, true)) {
+                return 'GDPR';
+            }
+            if ($country === 'US') {
+                if ($ch === 'sms' || $ch === 'voice') {
+                    return 'TCPA';
+                }
+                if ($region !== '' && in_array($region, $us_privacy_states, true)) {
+                    return 'CCPA';
+                }
+                return 'GLOBAL';
+            }
+        }
+
+        $lang = strtolower(trim((string) ($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? '')));
+        if ($lang !== '') {
+            $primary = trim(explode(',', $lang)[0]);
+            if (preg_match('/^(de|fr|es|it|nl|pl|sv|da|fi|pt|cs|hu|ro|bg|el|hr|sk|sl|et|lv|lt|ga|mt|en-gb)\b/', $primary)) {
+                return 'GDPR';
+            }
+            if (preg_match('/^en-us\b/', $primary) && ($ch === 'sms' || $ch === 'voice')) {
+                return 'TCPA';
+            }
+        }
+
+        return ($ch === 'sms' || $ch === 'voice') ? 'TCPA' : 'GLOBAL';
+    }
+
     public function record_opt_in(array $args) {
         if (!$this->is_configured()) {
             return new WP_Error('ftdp_unconfigured', 'FTDP Deployment ID and Write Token/Agent Key are required.');
@@ -111,10 +177,13 @@ class FTDP_Compliance_Client {
             : $this->hash_email($email);
 
         $policy_version = sanitize_text_field((string) ($args['policyVersion'] ?? get_option('ftdp_policy_version', '2026-04')));
-        $jurisdiction = strtoupper(sanitize_text_field((string) ($args['jurisdiction'] ?? get_option('ftdp_default_jurisdiction', 'GDPR'))));
-        if (!in_array($jurisdiction, ['GDPR', 'CCPA', 'TCPA', 'EU_AI_ACT', 'GLOBAL'], true)) {
-            $jurisdiction = 'GLOBAL';
-        }
+        $raw_jur = (string) ($args['jurisdiction'] ?? get_option('ftdp_default_jurisdiction', 'AUTO'));
+        $jurisdiction = self::detect_jurisdiction(
+            $raw_jur,
+            $channel,
+            (string) ($args['country'] ?? ''),
+            (string) ($args['region'] ?? '')
+        );
         $list_slug = sanitize_title((string) ($args['listSlug'] ?? get_option('ftdp_default_list_slug', 'wp-newsletter')));
         $policy_hash_opt = trim((string) get_option('ftdp_policy_hash', ''));
         $policy_hash = preg_match('/^0x[0-9a-fA-F]{64}$/', $policy_hash_opt)
@@ -142,7 +211,7 @@ class FTDP_Compliance_Client {
             'consentTimestampIso' => $iso,
             'consentTimestampSec' => time(),
             'consentProofHash' => $proof_hash,
-            'snippetVersion' => '1.6.0',
+            'snippetVersion' => '1.7.0',
         ];
         if (!empty($args['quietHoursTimezone'])) {
             $payload['quietHoursTimezone'] = sanitize_text_field((string) $args['quietHoursTimezone']);
@@ -189,6 +258,8 @@ class FTDP_Compliance_Client {
         return [
             'saved' => true,
             'subjectHash' => $subject_hash,
+            'jurisdiction' => (string) ($data['consent']['jurisdiction'] ?? $jurisdiction),
+            'consentTextVersion' => (string) ($data['consent']['consentTextVersion'] ?? ''),
             'consentProofHash' => $canonical_proof,
             'verifyUrl' => (string) ($data['verifyUrl'] ?? ($this->endpoint . '/v1/compliance/proofs/' . $canonical_proof . '/verify')),
             'consentTimestampIso' => $iso,
@@ -216,10 +287,16 @@ class FTDP_Compliance_Client {
             return new WP_Error('ftdp_invalid_subject', 'Email, phone, or 0x SHA-256 subjectHash is required.');
         }
 
+        $rev_jur = self::detect_jurisdiction(
+            (string) ($args['jurisdiction'] ?? get_option('ftdp_default_jurisdiction', 'AUTO')),
+            !empty($args['phone']) && empty($args['email']) ? 'sms' : 'email',
+            (string) ($args['country'] ?? ''),
+            (string) ($args['region'] ?? '')
+        );
         $payload = [
             'deploymentId' => $this->deployment_id,
             'subjectHash' => $subject_hash,
-            'jurisdiction' => strtoupper(sanitize_text_field((string) ($args['jurisdiction'] ?? 'GLOBAL'))),
+            'jurisdiction' => $rev_jur,
             'reason' => sanitize_text_field((string) ($args['reason'] ?? 'user_opt_out')),
             'revokedTimestampIso' => gmdate('Y-m-d\TH:i:s.000\Z'),
         ];

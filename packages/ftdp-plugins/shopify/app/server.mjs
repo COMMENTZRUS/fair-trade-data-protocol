@@ -55,9 +55,86 @@ export function verifyShopifyAppProxySignature(queryParams, secret) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-async function ftdpPost(config, path, payload) {
+const VALID_JURISDICTIONS = new Set(["GDPR", "CCPA", "TCPA", "EU_AI_ACT", "GLOBAL"]);
+const EU_EEA_UK_COUNTRIES = new Set([
+  "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT",
+  "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE", "IS", "LI", "NO", "GB", "UK", "CH",
+]);
+const US_PRIVACY_STATES = new Set(["CA", "CO", "CT", "VA", "UT", "TX", "OR", "FL", "MT", "NJ", "NH"]);
+
+export function detectJurisdictionFromRequest({ headers = {}, channel = "email", customer = null, explicit = "" } = {}) {
+  const cleanExplicit = String(explicit || "").trim().toUpperCase();
+  if (cleanExplicit && cleanExplicit !== "AUTO" && VALID_JURISDICTIONS.has(cleanExplicit)) {
+    return { jurisdiction: cleanExplicit, country: "", region: "", source: "explicit" };
+  }
+  const getHeader = (name) => {
+    const raw = headers[name.toLowerCase()] ?? headers[name];
+    return typeof raw === "string" ? raw.trim() : Array.isArray(raw) && raw[0] ? String(raw[0]).trim() : "";
+  };
+
+  let country = "";
+  let region = "";
+  let source = "default";
+
+  for (const h of ["cf-ipcountry", "x-vercel-ip-country", "cloudfront-viewer-country", "x-shopify-country"]) {
+    const val = getHeader(h).toUpperCase();
+    if (val && val !== "XX" && /^[A-Z]{2}$/.test(val)) {
+      country = val;
+      source = "cdn_header";
+      break;
+    }
+  }
+  for (const h of ["x-vercel-ip-country-region", "cf-region-code", "cloudfront-viewer-country-region"]) {
+    const val = getHeader(h).toUpperCase();
+    if (val && /^[A-Z0-9-]{1,6}$/.test(val)) {
+      region = val;
+      break;
+    }
+  }
+  if (!country && customer?.default_address?.country_code) {
+    country = String(customer.default_address.country_code).trim().toUpperCase().slice(0, 2);
+    region = String(customer.default_address.province_code || "").trim().toUpperCase().slice(0, 6);
+    source = "shopify_customer_address";
+  }
+
+  const ch = String(channel || "email").trim().toLowerCase();
+  if (country) {
+    if (EU_EEA_UK_COUNTRIES.has(country)) {
+      return { jurisdiction: "GDPR", country, region, source };
+    }
+    if (country === "US") {
+      if (ch === "sms" || ch === "voice") {
+        return { jurisdiction: "TCPA", country, region, source };
+      }
+      if (region && US_PRIVACY_STATES.has(region)) {
+        return { jurisdiction: "CCPA", country, region, source };
+      }
+      return { jurisdiction: "GLOBAL", country, region, source };
+    }
+  }
+
+  const acceptLang = getHeader("accept-language").toLowerCase();
+  if (acceptLang) {
+    const primary = acceptLang.split(",")[0].trim();
+    if (/^(de|fr|es|it|nl|pl|sv|da|fi|pt|cs|hu|ro|bg|el|hr|sk|sl|et|lv|lt|ga|mt|en-gb)\b/.test(primary)) {
+      return { jurisdiction: "GDPR", country: "", region: "", source: "accept_language" };
+    }
+    if (/^en-us\b/.test(primary) && (ch === "sms" || ch === "voice")) {
+      return { jurisdiction: "TCPA", country: "", region: "", source: "accept_language" };
+    }
+  }
+
+  return {
+    jurisdiction: ch === "sms" || ch === "voice" ? "TCPA" : "GLOBAL",
+    country,
+    region,
+    source: "default",
+  };
+}
+
+async function ftdpPost(config, path, payload, extraHeaders = {}) {
   const fetchImpl = config.fetchImpl || globalThis.fetch;
-  const headers = { "Content-Type": "application/json" };
+  const headers = { "Content-Type": "application/json", ...extraHeaders };
   if (config.writeToken) headers["x-ftdp-write-token"] = config.writeToken;
   if (config.agentKey) headers["x-ftdp-agent-key"] = config.agentKey;
   const res = await fetchImpl(`${config.endpoint.replace(/\/+$/, "")}${path}`, {
@@ -69,13 +146,15 @@ async function ftdpPost(config, path, payload) {
   return { ok: res.ok, status: res.status, data };
 }
 
-export async function handleCustomerConsentSync(customer, config) {
+export async function handleCustomerConsentSync(customer, config, headers = {}) {
   const actions = [];
   const email = typeof customer?.email === "string" ? customer.email.trim().toLowerCase() : "";
   const phone = normalizeE164Phone(customer?.phone || customer?.sms_marketing_consent?.phone || "");
   const name = [customer?.first_name, customer?.last_name].filter(Boolean).join(" ").trim();
   const listSlug = config.defaultListSlug || "shopify-buyers";
   const policyVersion = config.policyVersion || "2026-04";
+  const emailGeo = detectJurisdictionFromRequest({ headers, channel: "email", customer, explicit: config.defaultJurisdiction || "AUTO" });
+  const smsGeo = detectJurisdictionFromRequest({ headers, channel: "sms", customer, explicit: config.defaultJurisdiction || "AUTO" });
 
   const emailState = customer?.email_marketing_consent?.state;
   if (email && emailState === "subscribed") {
@@ -84,24 +163,24 @@ export async function handleCustomerConsentSync(customer, config) {
       deploymentId: config.deploymentId,
       subjectHash,
       purposes: ["marketing_email"],
-      jurisdiction: "GDPR",
+      jurisdiction: emailGeo.jurisdiction,
       channel: "email",
       policyVersion,
       listSlug,
       optInMethod: "checkbox_form",
-      snippetVersion: "1.6.0",
+      snippetVersion: "1.7.0",
       contactPayload: { email, ...(name ? { name } : {}) },
     });
-    actions.push({ channel: "email", action: "opt_in", ok: out.ok, subjectHash, consentProofHash: out.data?.consent?.consentProofHash });
+    actions.push({ channel: "email", action: "opt_in", jurisdiction: emailGeo.jurisdiction, ok: out.ok, subjectHash, consentProofHash: out.data?.consent?.consentProofHash });
   } else if (email && (emailState === "unsubscribed" || emailState === "redacted")) {
     const subjectHash = hashEmail(config.deploymentId, email);
     const out = await ftdpPost(config, "/v1/compliance/revocations", {
       deploymentId: config.deploymentId,
       subjectHash,
-      jurisdiction: "GDPR",
+      jurisdiction: emailGeo.jurisdiction,
       reason: `shopify_email_${emailState}`,
     });
-    actions.push({ channel: "email", action: "revoke", ok: out.ok, subjectHash, revocationProofHash: out.data?.revocationProofHash });
+    actions.push({ channel: "email", action: "revoke", jurisdiction: emailGeo.jurisdiction, ok: out.ok, subjectHash, revocationProofHash: out.data?.revocationProofHash });
   }
 
   const smsState = customer?.sms_marketing_consent?.state;
@@ -111,42 +190,44 @@ export async function handleCustomerConsentSync(customer, config) {
       deploymentId: config.deploymentId,
       subjectHash,
       purposes: ["marketing_sms"],
-      jurisdiction: "TCPA",
+      jurisdiction: smsGeo.jurisdiction,
       channel: "sms",
       policyVersion,
       listSlug: `${listSlug}-sms`,
       optInMethod: "checkbox_form",
-      snippetVersion: "1.6.0",
+      snippetVersion: "1.7.0",
       phone,
     });
-    actions.push({ channel: "sms", action: "opt_in", ok: out.ok, subjectHash, consentProofHash: out.data?.consent?.consentProofHash });
+    actions.push({ channel: "sms", action: "opt_in", jurisdiction: smsGeo.jurisdiction, ok: out.ok, subjectHash, consentProofHash: out.data?.consent?.consentProofHash });
   } else if (phone && (smsState === "unsubscribed" || smsState === "redacted")) {
     const subjectHash = hashPhone(config.deploymentId, phone);
     const out = await ftdpPost(config, "/v1/compliance/revocations", {
       deploymentId: config.deploymentId,
       subjectHash,
-      jurisdiction: "TCPA",
+      jurisdiction: smsGeo.jurisdiction,
       reason: `shopify_sms_${smsState}`,
     });
-    actions.push({ channel: "sms", action: "revoke", ok: out.ok, subjectHash, revocationProofHash: out.data?.revocationProofHash });
+    actions.push({ channel: "sms", action: "revoke", jurisdiction: smsGeo.jurisdiction, ok: out.ok, subjectHash, revocationProofHash: out.data?.revocationProofHash });
   }
 
   return actions;
 }
 
-export async function handleCustomerRedact(payload, config) {
+export async function handleCustomerRedact(payload, config, headers = {}) {
   const actions = [];
   const email = payload?.customer?.email;
   const phone = payload?.customer?.phone;
+  const emailGeo = detectJurisdictionFromRequest({ headers, channel: "email", customer: payload?.customer, explicit: config.defaultJurisdiction || "AUTO" });
+  const smsGeo = detectJurisdictionFromRequest({ headers, channel: "sms", customer: payload?.customer, explicit: config.defaultJurisdiction || "AUTO" });
   if (email) {
     const subjectHash = hashEmail(config.deploymentId, email);
     const out = await ftdpPost(config, "/v1/compliance/revocations", {
       deploymentId: config.deploymentId,
       subjectHash,
-      jurisdiction: "GDPR",
+      jurisdiction: emailGeo.jurisdiction,
       reason: "shopify_customers_redact",
     });
-    actions.push({ channel: "email", action: "redact", ok: out.ok, subjectHash });
+    actions.push({ channel: "email", action: "redact", jurisdiction: emailGeo.jurisdiction, ok: out.ok, subjectHash });
   }
   if (phone) {
     const subjectHash = hashPhone(config.deploymentId, phone);
@@ -154,10 +235,10 @@ export async function handleCustomerRedact(payload, config) {
       const out = await ftdpPost(config, "/v1/compliance/revocations", {
         deploymentId: config.deploymentId,
         subjectHash,
-        jurisdiction: "TCPA",
+        jurisdiction: smsGeo.jurisdiction,
         reason: "shopify_customers_redact",
       });
-      actions.push({ channel: "sms", action: "redact", ok: out.ok, subjectHash });
+      actions.push({ channel: "sms", action: "redact", jurisdiction: smsGeo.jurisdiction, ok: out.ok, subjectHash });
     }
   }
   return actions;
@@ -181,9 +262,9 @@ function readRawBody(req, maxBytes = 1_048_576) {
   });
 }
 
-function sendJson(res, status, obj) {
+function sendJson(res, status, obj, extraHeaders = {}) {
   const body = JSON.stringify(obj);
-  res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+  res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store", ...extraHeaders });
   res.end(body);
 }
 
@@ -193,6 +274,25 @@ export function createShopifyComplianceServer(config) {
       const url = new URL(req.url || "/", "http://shopify.local");
       if (url.pathname === "/health" && req.method === "GET") {
         return sendJson(res, 200, { ok: true, service: "ftdp-shopify-compliance", version: "2.0.0" });
+      }
+
+      if (url.pathname === "/proxy/legal-text" && req.method === "GET") {
+        const cleanEp = config.endpoint.replace(/\/+$/, "");
+        const channel = url.searchParams.get("channel") || "email";
+        const detected = detectJurisdictionFromRequest({
+          headers: req.headers,
+          channel,
+          explicit: url.searchParams.get("jurisdiction") || config.defaultJurisdiction || "AUTO",
+        });
+        return sendJson(
+          res,
+          200,
+          {
+            detected,
+            legalTextUrl: `${cleanEp}/v1/compliance/legal-text?jurisdiction=${encodeURIComponent(detected.jurisdiction)}&channel=${encodeURIComponent(channel)}`,
+          },
+          { "X-FTDP-Detected-Region": detected.jurisdiction }
+        );
       }
 
       if ((url.pathname === "/.well-known/ftdp-consent.json" || url.pathname === "/proxy/manifest") && req.method === "GET") {
@@ -207,7 +307,7 @@ export function createShopifyComplianceServer(config) {
           policyVersion,
           policyHash,
           allowedPurposes: ["marketing_email", "marketing_sms", "analytics"],
-          jurisdictions: ["GDPR", "CCPA", "TCPA"],
+          jurisdictions: ["GDPR", "CCPA", "TCPA", "EU_AI_ACT", "GLOBAL"],
           subProcessors: [{ id: "shopify", name: "Shopify", role: "commerce", supportsSignedAck: true }],
           revocationSlaSeconds: 60,
           headers: ["X-FTDP-Consent-Proof", "X-FTDP-Receipt", "X-FTDP-Manifest"],
@@ -217,6 +317,7 @@ export function createShopifyComplianceServer(config) {
             verifyProof: `${cleanEp}/v1/compliance/proofs/{consentProofHash}/verify`,
             verifyRevocationCert: `${cleanEp}/v1/compliance/revocations/{revocationProofHash}/certificate`,
             forceRevokePrepare: `${cleanEp}/v1/consent/force-revoke/prepare`,
+            legalText: `${cleanEp}/v1/compliance/legal-text`,
           },
           updatedAtIso: new Date().toISOString(),
         });
@@ -232,11 +333,11 @@ export function createShopifyComplianceServer(config) {
         const payload = JSON.parse(raw.toString("utf8") || "{}");
 
         if (topic === "customers/create" || topic === "customers/update") {
-          const actions = await handleCustomerConsentSync(payload, config);
+          const actions = await handleCustomerConsentSync(payload, config, req.headers);
           return sendJson(res, 200, { ok: true, topic, actions });
         }
         if (topic === "customers/redact") {
-          const actions = await handleCustomerRedact(payload, config);
+          const actions = await handleCustomerRedact(payload, config, req.headers);
           return sendJson(res, 200, { ok: true, topic, actions });
         }
         return sendJson(res, 200, { ok: true, topic, handled: true });
@@ -251,17 +352,27 @@ export function createShopifyComplianceServer(config) {
 
         if (url.pathname === "/proxy/opt-in") {
           const results = {};
+          const emailGeo = detectJurisdictionFromRequest({
+            headers: req.headers,
+            channel: "email",
+            explicit: body.jurisdiction || config.defaultJurisdiction || "AUTO",
+          });
+          const smsGeo = detectJurisdictionFromRequest({
+            headers: req.headers,
+            channel: "sms",
+            explicit: body.jurisdiction || config.defaultJurisdiction || "AUTO",
+          });
           if (body.email) {
             const out = await ftdpPost(config, "/v1/compliance/opt-ins", {
               deploymentId: config.deploymentId,
               subjectHash: hashEmail(config.deploymentId, body.email),
               purposes: ["marketing_email"],
-              jurisdiction: "GDPR",
+              jurisdiction: emailGeo.jurisdiction,
               channel: "email",
               policyVersion: body.policyVersion || config.policyVersion || "2026-04",
               listSlug: body.listSlug || config.defaultListSlug || "shopify-buyers",
               optInMethod: "checkbox_form",
-              snippetVersion: "1.6.0",
+              snippetVersion: "1.7.0",
               contactPayload: { email: String(body.email).trim().toLowerCase() },
             });
             if (!out.ok) return sendJson(res, out.status || 502, out.data);
@@ -274,13 +385,13 @@ export function createShopifyComplianceServer(config) {
                 deploymentId: config.deploymentId,
                 subjectHash: pHash,
                 purposes: ["marketing_sms"],
-                jurisdiction: "TCPA",
+                jurisdiction: smsGeo.jurisdiction,
                 channel: "sms",
                 quietHoursTimezone: body.quietHoursTimezone || undefined,
                 policyVersion: body.policyVersion || config.policyVersion || "2026-04",
                 listSlug: `${body.listSlug || config.defaultListSlug || "shopify-buyers"}-sms`,
                 optInMethod: "checkbox_form",
-                snippetVersion: "1.6.0",
+                snippetVersion: "1.7.0",
                 phone: normalizeE164Phone(body.phone),
               });
               if (!out.ok) return sendJson(res, out.status || 502, out.data);
@@ -288,8 +399,14 @@ export function createShopifyComplianceServer(config) {
             }
           }
           const primaryProof = results.email?.consent?.consentProofHash || results.sms?.consent?.consentProofHash;
+          const primaryJur = results.email ? emailGeo.jurisdiction : smsGeo.jurisdiction;
           if (!primaryProof) return sendJson(res, 400, { error: "Provide an email or opted-in phone number" });
-          return sendJson(res, 201, { ok: true, consentProofHash: primaryProof });
+          return sendJson(
+            res,
+            201,
+            { ok: true, consentProofHash: primaryProof, jurisdiction: primaryJur },
+            { "X-FTDP-Detected-Region": primaryJur, "X-FTDP-Consent-Proof": primaryProof }
+          );
         }
 
         if (url.pathname === "/proxy/revoke") {
@@ -299,14 +416,24 @@ export function createShopifyComplianceServer(config) {
             ? hashPhone(config.deploymentId, body.phone)
             : "";
           if (!subjectHash) return sendJson(res, 400, { error: "Provide email or phone to revoke" });
+          const revGeo = detectJurisdictionFromRequest({
+            headers: req.headers,
+            channel: body.phone && !body.email ? "sms" : "email",
+            explicit: body.jurisdiction || config.defaultJurisdiction || "AUTO",
+          });
           const out = await ftdpPost(config, "/v1/compliance/revocations", {
             deploymentId: config.deploymentId,
             subjectHash,
-            jurisdiction: body.phone && !body.email ? "TCPA" : "GDPR",
+            jurisdiction: revGeo.jurisdiction,
             reason: "shopify_app_proxy_opt_out",
           });
           if (!out.ok) return sendJson(res, out.status || 502, out.data);
-          return sendJson(res, 200, { ok: true, revoked: true, revocationProofHash: out.data?.revocationProofHash });
+          return sendJson(
+            res,
+            200,
+            { ok: true, revoked: true, jurisdiction: revGeo.jurisdiction, revocationProofHash: out.data?.revocationProofHash },
+            { "X-FTDP-Detected-Region": revGeo.jurisdiction }
+          );
         }
       }
 
@@ -327,6 +454,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
     agentKey: process.env.FTDP_AGENT_KEY || "",
     policyVersion: process.env.FTDP_POLICY_VERSION || "2026-04",
     defaultListSlug: process.env.FTDP_DEFAULT_LIST_SLUG || "shopify-buyers",
+    defaultJurisdiction: process.env.FTDP_DEFAULT_JURISDICTION || "AUTO",
   });
   srv.listen(port, () => console.log(`FTDP Shopify Compliance server listening on :${port}`));
 }

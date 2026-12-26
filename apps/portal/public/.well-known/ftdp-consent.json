@@ -37,6 +37,7 @@
     "verifyProof": "https://ftdp-node-production.up.railway.app/v1/compliance/proofs/{consentProofHash}/verify",
     "verifyRevocationCert": "https://ftdp-node-production.up.railway.app/v1/compliance/revocations/{revocationProofHash}/certificate",
     "forceRevokePrepare": "https://ftdp-node-production.up.railway.app/v1/consent/force-revoke/prepare",
+    "legalText": "https://ftdp-node-production.up.railway.app/v1/compliance/legal-text",
     "tiers": "https://ftdp-node-production.up.railway.app/v1/compliance/tiers"
   },
   "updatedAtIso": "2026-12-26T00:00:00.000Z"

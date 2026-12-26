@@ -197,6 +197,8 @@ export interface StoredComplianceEpoch {
   receipt: FtdpConsentReceipt;
   arweaveTxId?: string | null;
   arweaveUrl?: string | null;
+  revocationArweaveTxId?: string | null;
+  revocationArweaveUrl?: string | null;
   solanaTxSignature?: string | null;
   solanaExplorerUrl?: string | null;
   anchorStatus?: "anchored" | "cached" | "unconfigured" | "skipped";
@@ -772,7 +774,10 @@ export function getComplianceDeploymentOverview(store: FtdpStore, deploymentId: 
       vkDigest: e.vkDigest,
       receiptId: e.receipt.receiptId,
       arweaveUrl: e.arweaveUrl || null,
+      revocationArweaveUrl: e.revocationArweaveUrl || null,
       solanaExplorerUrl: e.solanaExplorerUrl || null,
+      anchorStatus: e.anchorStatus || "unconfigured",
+      defraSyncStatus: e.defraSyncStatus || "local-only",
       verifyUrl: `${apiBaseUrl.replace(/\/+$/, "")}/v1/compliance/epochs/${e.epochId}/verify`,
       createdAt: e.createdAt,
     }));
@@ -1097,13 +1102,15 @@ export async function proveComplianceEpoch(params: {
 
   const ag = ensureAgenticState(store);
   const vkDigest = computeVerifyingKeyDigest(kp.vk);
-  let arweaveTxId: string | null = ag.solanaEpochAnchor?.arweaveTxId || null;
-  let arweaveUrl: string | null = ag.solanaEpochAnchor?.arweaveUrl || null;
-  let solanaTxSignature: string | null = ag.solanaEpochAnchor?.txSignature || null;
-  let solanaExplorerUrl: string | null = ag.solanaEpochAnchor?.explorerUrl || null;
-  let anchorStatus: StoredComplianceEpoch["anchorStatus"] = ag.solanaEpochAnchor ? "cached" : "unconfigured";
+  let arweaveTxId: string | null = null;
+  let arweaveUrl: string | null = null;
+  let revocationArweaveTxId: string | null = null;
+  let revocationArweaveUrl: string | null = null;
+  let solanaTxSignature: string | null = null;
+  let solanaExplorerUrl: string | null = null;
+  let anchorStatus: StoredComplianceEpoch["anchorStatus"] = "unconfigured";
 
-  // Dedicated per-compliance-epoch Solana SPL Memo v2 + Arweave Turbo anchor (zero PII; graceful fallback)
+  // Dedicated per-compliance-epoch Solana SPL Memo v2 + Arweave Turbo anchor (zero PII; never clobbers union anchor)
   if (isSolanaAnchorConfigured(process.env)) {
     try {
       const anchored = await publishSolanaEpochAnchor({
@@ -1115,15 +1122,60 @@ export async function proveComplianceEpoch(params: {
         nowSec,
         consentRevocationRoot: revocationMerkleRoot,
         revokedCount: revoked.length,
+        epochReceiptPayload: {
+          schema: "ftdp-union-epoch-receipt.v1",
+          version: 1,
+          networkDigest: journalDigest,
+          pinnedImageId: imageId,
+          groth16VkDigest: vkDigest,
+          consentRevocationRoot: revocationMerkleRoot,
+          revokedCount: revoked.length,
+          unionCount: 1,
+          piiFields: 0,
+          zeroPiiGuaranteed: true,
+          timestamp: nowSec,
+          unions: [
+            {
+              unionId: `compliance:${deploymentId.slice(0, 24)}`,
+              consentRoot: consentMerkleRoot,
+              schemaHash: receipt.schemaHash,
+              consentRevocationRoot: revocationMerkleRoot,
+              revokedExcludedCount: revoked.length,
+              signalCount: active.length,
+              piiFields: 0,
+              claimDigest: claim.claimDigest,
+              journalDigest,
+              outputDigest: claim.outputDigest,
+              imageId,
+              proofMode: "risc0-groth16-verified",
+              groth16Verified: true,
+            },
+          ],
+        },
+        revocationRootPayload: {
+          schema: "ftdp-consent-revocation-root.v1",
+          version: 1,
+          piiFields: 0,
+          networkDigest: journalDigest,
+          consentRevocationRoot: revocationMerkleRoot,
+          revokedCount: revoked.length,
+          timestamp: nowSec,
+        },
         upgradeMissingArweave: true,
+        persistGlobalAnchor: false,
+        force: true,
         fetchImpl,
       });
       if (anchored.ok) {
-        arweaveTxId = anchored.anchor.arweaveTxId || arweaveTxId;
-        arweaveUrl = anchored.anchor.arweaveUrl || arweaveUrl;
-        solanaTxSignature = anchored.anchor.txSignature || solanaTxSignature;
-        solanaExplorerUrl = anchored.anchor.explorerUrl || solanaExplorerUrl;
+        arweaveTxId = anchored.anchor.arweaveTxId || null;
+        arweaveUrl = anchored.anchor.arweaveUrl || null;
+        revocationArweaveTxId = anchored.anchor.revocationArweaveTxId || null;
+        revocationArweaveUrl = anchored.anchor.revocationArweaveUrl || null;
+        solanaTxSignature = anchored.anchor.txSignature || null;
+        solanaExplorerUrl = anchored.anchor.explorerUrl || null;
         anchorStatus = anchored.skipped ? "cached" : "anchored";
+      } else {
+        anchorStatus = "skipped";
       }
     } catch {
       anchorStatus = "skipped";
@@ -1181,6 +1233,8 @@ export async function proveComplianceEpoch(params: {
     receipt,
     arweaveTxId,
     arweaveUrl,
+    revocationArweaveTxId,
+    revocationArweaveUrl,
     solanaTxSignature,
     solanaExplorerUrl,
     anchorStatus,
@@ -1265,7 +1319,10 @@ export function verifyComplianceEpochPublic(store: FtdpStore, epochId: string) {
       claimDigest: stored.claimDigest,
       receiptId: stored.receipt.receiptId,
       arweaveUrl: stored.arweaveUrl || null,
+      revocationArweaveUrl: stored.revocationArweaveUrl || null,
       solanaExplorerUrl: stored.solanaExplorerUrl || null,
+      anchorStatus: stored.anchorStatus || "unconfigured",
+      defraSyncStatus: stored.defraSyncStatus || "local-only",
       ...(pairingCheck.reason ? { reason: pairingCheck.reason } : {}),
     },
   };

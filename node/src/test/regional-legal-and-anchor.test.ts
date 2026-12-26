@@ -186,17 +186,125 @@ test("Regional legal wording snapshots, edge geo auto-tagging & DefraDB zero-PII
   assert.match(ver.consentTextHash, /^0x[0-9a-f]{64}$/);
   assert.match(ver.revocationTextHash, /^0x[0-9a-f]{64}$/);
 
-  // 4. Prove epoch replicates zero-PII record to federated DefraDB & sets anchorStatus
-  const proveRes = await srv.fetchImpl(
-    `http://ftdp.local/v1/compliance/deployments/${depId}/epochs/prove`,
-    { method: "POST", headers: { Authorization: `Bearer ${ownerJwt}` } }
-  );
-  assert.equal(proveRes.status, 201);
-  const proved = (await proveRes.json()) as {
-    epoch: { defraSyncStatus: string; anchorStatus: string };
+  // 4. Prove epoch replicates zero-PII record to federated DefraDB & does NOT inherit union anchor when unconfigured
+  const ag = ensureAgenticState(store);
+  const unionAnchorSig = "5UnionAnchorSig111111111111111111111111111111111111111111111111111111111111111111111111";
+  ag.solanaEpochAnchor = {
+    txSignature: unionAnchorSig,
+    cluster: "mainnet-beta",
+    signerMode: "local-keypair",
+    signerAddress: "11111111111111111111111111111111",
+    memoProgramId: "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr",
+    memo: "ftdp:zk-epoch:v1|union",
+    networkDigest: "0x" + "11".repeat(32),
+    pinnedImageId: "0x" + "22".repeat(32),
+    groth16VkDigest: "0x" + "33".repeat(32),
+    unionCount: 4,
+    piiFields: 0,
+    arweaveTxId: "UnionArweaveTxId123456789012345678901234567",
+    arweaveUrl: "https://arweave.net/UnionArweaveTxId123456789012345678901234567",
+    anchoredAt: nowSec - 60,
+    explorerUrl: `https://solscan.io/tx/${unionAnchorSig}`,
   };
-  assert.equal(proved.epoch.defraSyncStatus, "synced");
-  assert.equal(replicatedAnon.length, 1);
-  assert.ok(!JSON.stringify(replicatedAnon[0]).includes("alice@eu.example"));
-  assert.equal((replicatedAnon[0].anon as { piiFields: number }).piiFields, 0);
+
+  const prevSolKey = process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY;
+  const prevPrivyId = process.env.FTDP_PRIVY_ANCHOR_WALLET_ID;
+  delete process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY;
+  delete process.env.FTDP_PRIVY_ANCHOR_WALLET_ID;
+  try {
+    const proveRes = await srv.fetchImpl(
+      `http://ftdp.local/v1/compliance/deployments/${depId}/epochs/prove`,
+      { method: "POST", headers: { Authorization: `Bearer ${ownerJwt}` } }
+    );
+    assert.equal(proveRes.status, 201);
+    const proved = (await proveRes.json()) as {
+      epoch: { defraSyncStatus: string; anchorStatus: string; arweaveUrl: string | null; solanaTxSignature: string | null };
+    };
+    assert.equal(proved.epoch.defraSyncStatus, "synced");
+    assert.equal(proved.epoch.anchorStatus, "unconfigured");
+    assert.equal(proved.epoch.arweaveUrl, null);
+    assert.equal(proved.epoch.solanaTxSignature, null);
+    assert.equal(ag.solanaEpochAnchor.txSignature, unionAnchorSig);
+    assert.equal(replicatedAnon.length, 1);
+    assert.ok(!JSON.stringify(replicatedAnon[0]).includes("alice@eu.example"));
+    assert.equal((replicatedAnon[0].anon as { piiFields: number }).piiFields, 0);
+  } finally {
+    if (prevSolKey !== undefined) process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY = prevSolKey;
+    if (prevPrivyId !== undefined) process.env.FTDP_PRIVY_ANCHOR_WALLET_ID = prevPrivyId;
+  }
+
+  // 5. Dedicated compliance epoch Arweave Turbo + Solana Memo anchor validates strict zero-PII schema & preserves union anchor
+  const { assertPublicZeroPiiArweavePayload } = await import("../agentic/arweaveAnchor");
+  const { proveComplianceEpoch } = await import("../agentic/complianceProofs");
+  const kpPair = crypto.generateKeyPairSync("ed25519");
+  const jwk = kpPair.privateKey.export({ format: "jwk" }) as { d: string; x: string };
+  const secret64 = Buffer.concat([Buffer.from(jwk.d, "base64url"), Buffer.from(jwk.x, "base64url")]);
+  const prevArEnabled = process.env.FTDP_ARWEAVE_DA_ENABLED;
+  process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY = JSON.stringify(Array.from(secret64));
+  process.env.FTDP_ARWEAVE_DA_ENABLED = "true";
+
+  const uploadedArtifacts: Array<{ schema: string; txId: string; body: Record<string, unknown> }> = [];
+  const validMockSolSig = "5".repeat(87);
+  const fakeAnchorFetch: typeof fetch = async (input, init) => {
+    const u = String(input);
+    if (u.includes("ardrive.io")) {
+      const buf = Buffer.from(init?.body as Uint8Array);
+      // ANS-104 Solana DataItem: [u16 sigType LE=2][64-byte Ed25519 signature][...]
+      const expectedTxId = crypto.createHash("sha256").update(buf.subarray(2, 66)).digest("base64url");
+      const rawJson = buf.toString("utf8");
+      const start = rawJson.indexOf('{"schema":"ftdp-');
+      if (start >= 0) {
+        const parsed = JSON.parse(rawJson.slice(start)) as Record<string, unknown>;
+        assertPublicZeroPiiArweavePayload(parsed, parsed.schema as "ftdp-union-epoch-receipt.v1" | "ftdp-consent-revocation-root.v1");
+        uploadedArtifacts.push({ schema: String(parsed.schema), txId: expectedTxId, body: parsed });
+      }
+      return new Response(JSON.stringify({ id: expectedTxId }), { status: 200 });
+    }
+    const rpc = JSON.parse(String(init?.body || "{}"));
+    if (rpc.method === "getLatestBlockhash") {
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { context: { slot: 123456 }, value: { blockhash: "11111111111111111111111111111111" } },
+        }),
+        { status: 200 }
+      );
+    }
+    if (rpc.method === "sendTransaction") {
+      return new Response(
+        JSON.stringify({ jsonrpc: "2.0", id: 2, result: validMockSolSig }),
+        { status: 200 }
+      );
+    }
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 3, result: { value: [null] } }), { status: 200 });
+  };
+
+  try {
+    const anchoredRes = await proveComplianceEpoch({
+      store,
+      deploymentId: depId,
+      signingSecret: jwtSecret,
+      nowSec: nowSec + 5,
+      apiBaseUrl: "http://ftdp.local",
+      defraClient: mockDefraClient,
+      fetchImpl: fakeAnchorFetch,
+    });
+    assert.equal(anchoredRes.epoch.anchorStatus, "anchored");
+    assert.equal(uploadedArtifacts.length, 2);
+    assert.equal(anchoredRes.epoch.arweaveUrl, `https://arweave.net/${uploadedArtifacts[0].txId}`);
+    assert.equal(anchoredRes.epoch.revocationArweaveUrl, `https://arweave.net/${uploadedArtifacts[1].txId}`);
+    assert.equal(anchoredRes.epoch.solanaTxSignature, validMockSolSig);
+    // Data Union global anchor MUST remain untouched!
+    assert.equal(ag.solanaEpochAnchor.txSignature, unionAnchorSig);
+    assert.deepEqual(
+      uploadedArtifacts.map((a) => a.schema),
+      ["ftdp-union-epoch-receipt.v1", "ftdp-consent-revocation-root.v1"]
+    );
+  } finally {
+    if (prevSolKey === undefined) delete process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY;
+    else process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY = prevSolKey;
+    if (prevArEnabled === undefined) delete process.env.FTDP_ARWEAVE_DA_ENABLED;
+    else process.env.FTDP_ARWEAVE_DA_ENABLED = prevArEnabled;
+  }
 });

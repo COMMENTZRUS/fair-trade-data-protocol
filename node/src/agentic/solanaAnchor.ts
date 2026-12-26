@@ -416,6 +416,8 @@ export async function publishSolanaEpochAnchor(params: {
   upgradeMissingArweave?: boolean;
   idempotencyDayKey?: string;
   force?: boolean;
+  /** Set false for scoped compliance epochs so they never clobber the Data Union network anchor. */
+  persistGlobalAnchor?: boolean;
   fetchImpl?: typeof fetch;
 }): Promise<
   | { ok: true; skipped?: boolean; reason?: string; anchor: SolanaEpochAnchorRecord }
@@ -449,7 +451,8 @@ export async function publishSolanaEpochAnchor(params: {
     }
 
     const ag = ensureAgenticState(params.store);
-    const existingAnchor = ag.solanaEpochAnchor;
+    const persistGlobal = params.persistGlobalAnchor !== false;
+    const existingAnchor = persistGlobal ? ag.solanaEpochAnchor : undefined;
     const sameDigest =
       Boolean(existingAnchor) &&
       existingAnchor!.networkDigest.toLowerCase() === params.networkDigest.toLowerCase();
@@ -875,7 +878,9 @@ export async function publishSolanaEpochAnchor(params: {
         explorerUrl: buildSolscanTxUrl(txSignature, cluster),
       };
 
-      ag.solanaEpochAnchor = anchor;
+      if (persistGlobal) {
+        ag.solanaEpochAnchor = anchor;
+      }
       params.store.persist();
       return { ok: true, anchor };
     } catch (err) {

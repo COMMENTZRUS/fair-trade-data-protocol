@@ -130,8 +130,8 @@ class FTDP_Compliance_Admin {
                                 <input type="text" name="ftdp_policy_version" value="<?php echo esc_attr(get_option('ftdp_policy_version', '2026-04')); ?>" style="width: 120px;" />
                                 <input type="text" name="ftdp_default_list_slug" value="<?php echo esc_attr(get_option('ftdp_default_list_slug', 'wp-newsletter')); ?>" style="width: 180px;" />
                                 <select name="ftdp_default_jurisdiction">
-                                    <?php foreach (['GDPR', 'CCPA', 'TCPA', 'EU_AI_ACT', 'GLOBAL'] as $j) : ?>
-                                        <option value="<?php echo esc_attr($j); ?>" <?php selected(get_option('ftdp_default_jurisdiction', 'GDPR'), $j); ?>><?php echo esc_html($j); ?></option>
+                                    <?php foreach (['AUTO', 'GDPR', 'CCPA', 'TCPA', 'EU_AI_ACT', 'GLOBAL'] as $j) : ?>
+                                        <option value="<?php echo esc_attr($j); ?>" <?php selected(get_option('ftdp_default_jurisdiction', 'AUTO'), $j); ?>><?php echo esc_html($j === 'AUTO' ? 'AUTO (CDN / Locale Auto-Detect)' : $j); ?></option>
                                     <?php endforeach; ?>
                                 </select>
                             </td>
@@ -139,7 +139,7 @@ class FTDP_Compliance_Admin {
                         <tr>
                             <th>Global Snippet &amp; Sync</th>
                             <td>
-                                <label><input type="checkbox" name="ftdp_enqueue_snippet" value="1" <?php checked(get_option('ftdp_enqueue_snippet', '0'), '1'); ?> /> Auto-load hosted <code>ftdp-snippet.js v1.6.0</code> on public pages</label><br/>
+                                <label><input type="checkbox" name="ftdp_enqueue_snippet" value="1" <?php checked(get_option('ftdp_enqueue_snippet', '0'), '1'); ?> /> Auto-load hosted <code>ftdp-snippet.js v1.7.0</code> on public pages</label><br/>
                                 <label><input type="checkbox" name="ftdp_enable_cron_sync" value="1" <?php checked(get_option('ftdp_enable_cron_sync', '0'), '1'); ?> /> Hourly WP-Cron Open-Loop Suppression sync</label><br/>
                                 <label><input type="checkbox" name="ftdp_purge_on_uninstall" value="1" <?php checked(get_option('ftdp_purge_on_uninstall', '0'), '1'); ?> /> Purge local zero-PII proof table if plugin is uninstalled</label>
                             </td>

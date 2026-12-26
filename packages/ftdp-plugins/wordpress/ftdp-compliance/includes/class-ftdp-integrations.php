@@ -77,7 +77,7 @@ class FTDP_Compliance_Integrations {
                         'name' => $name,
                         'channel' => 'email',
                         'purposes' => ['marketing_email'],
-                        'jurisdiction' => (string) get_option('ftdp_default_jurisdiction', 'GDPR'),
+                        'jurisdiction' => (string) get_option('ftdp_default_jurisdiction', 'AUTO'),
                         'listSlug' => $list,
                         'sourceHook' => 'shortcode',
                     ]);
@@ -91,7 +91,7 @@ class FTDP_Compliance_Integrations {
                         'phone' => $phone,
                         'channel' => 'sms',
                         'purposes' => ['marketing_sms'],
-                        'jurisdiction' => 'TCPA',
+                        'jurisdiction' => (string) get_option('ftdp_default_jurisdiction', 'AUTO'),
                         'quietHoursTimezone' => $tz,
                         'listSlug' => $list . '-sms',
                         'sourceHook' => 'shortcode',
@@ -173,7 +173,7 @@ class FTDP_Compliance_Integrations {
                     'policyVersion' => $policy_version,
                     'policyHash' => $policy_hash,
                     'allowedPurposes' => ['marketing_email', 'marketing_sms', 'analytics'],
-                    'jurisdictions' => ['GDPR', 'CCPA', 'TCPA'],
+                    'jurisdictions' => ['GDPR', 'CCPA', 'TCPA', 'EU_AI_ACT', 'GLOBAL'],
                     'subProcessors' => [
                         ['id' => 'wordpress', 'name' => 'WordPress', 'role' => 'cms', 'supportsSignedAck' => true],
                     ],
@@ -185,6 +185,7 @@ class FTDP_Compliance_Integrations {
                         'verifyProof' => $ep . '/v1/compliance/proofs/{consentProofHash}/verify',
                         'verifyRevocationCert' => $ep . '/v1/compliance/revocations/{revocationProofHash}/certificate',
                         'forceRevokePrepare' => $ep . '/v1/consent/force-revoke/prepare',
+                        'legalText' => $ep . '/v1/compliance/legal-text',
                     ],
                     'updatedAtIso' => gmdate('Y-m-d\TH:i:s.000\Z'),
                 ], 200);
@@ -308,12 +309,16 @@ class FTDP_Compliance_Integrations {
         $email = $order->get_billing_email();
         $phone = $order->get_billing_phone();
         $name = $order->get_billing_first_name();
+        $billing_country = method_exists($order, 'get_billing_country') ? (string) $order->get_billing_country() : '';
+        $billing_state = method_exists($order, 'get_billing_state') ? (string) $order->get_billing_state() : '';
         if ($email_opt && $email) {
             $res = $client->record_opt_in([
                 'email' => $email,
                 'name' => $name,
                 'channel' => 'email',
                 'purposes' => ['marketing_email'],
+                'country' => $billing_country,
+                'region' => $billing_state,
                 'listSlug' => 'woocommerce-buyers',
                 'sourceHook' => 'woocommerce',
             ]);
@@ -327,7 +332,8 @@ class FTDP_Compliance_Integrations {
                 'phone' => $phone,
                 'channel' => 'sms',
                 'purposes' => ['marketing_sms'],
-                'jurisdiction' => 'TCPA',
+                'country' => $billing_country,
+                'region' => $billing_state,
                 'listSlug' => 'woocommerce-sms',
                 'sourceHook' => 'woocommerce',
             ]);
