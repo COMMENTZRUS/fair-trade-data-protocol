@@ -147,15 +147,19 @@ export function ComplianceProofsPage({
   notify,
 }: ComplianceProofsPageProps) {
   const apiBase = (nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
-  const [activeTab, setActiveTab] = useState<"simulator" | "studio" | "verifier">("simulator");
+  const [activeTab, setActiveTab] = useState<"simulator" | "studio" | "blind" | "verifier">("simulator");
+  const [activePlugin, setActivePlugin] = useState<"hubspot" | "klaviyo" | "mailchimp" | "zapier">("hubspot");
 
   // Tab 1: Interactive Simulator (no login)
   const [simContacts, setSimContacts] = useState<SimContact[]>(INITIAL_SIM_CONTACTS);
-  const [simJurisdiction, setSimJurisdiction] = useState<"GDPR" | "CCPA" | "EU_AI_ACT" | "GLOBAL">("GDPR");
+  const [simJurisdiction, setSimJurisdiction] = useState<"GDPR" | "CCPA" | "TCPA" | "EU_AI_ACT" | "GLOBAL">("GDPR");
   const [newEmail, setNewEmail] = useState("");
   const [newName, setNewName] = useState("");
   const [simProving, setSimProving] = useState(false);
   const [simProof, setSimProof] = useState<SimProofResult | null>(null);
+  const [gateMode, setGateMode] = useState<"whitelist" | "blacklist">("whitelist");
+  const [gatePurpose, setGatePurpose] = useState<"marketing_email" | "marketing_sms" | "voice_call">("marketing_email");
+  const [gateHour, setGateHour] = useState<number>(14);
 
   // Tab 2: Live Deployment Studio (signed in)
   const [selectedDepId, setSelectedDepId] = useState(myDeployments[0]?.id || "");
@@ -166,7 +170,22 @@ export function ComplianceProofsPage({
   const [listFilter, setListFilter] = useState("");
   const [purposeFilter, setPurposeFilter] = useState("");
 
-  // Tab 3: Public Verifier
+  // Tab 3: Blind Email Relay & Quiet OfferBox
+  const [blindSponsor, setBlindSponsor] = useState("");
+  const [blindSubject, setBlindSubject] = useState("");
+  const [blindBody, setBlindBody] = useState("");
+  const [blindListSlug, setBlindListSlug] = useState("");
+  const [blindPurpose, setBlindPurpose] = useState("marketing_email");
+  const [blindKind, setBlindKind] = useState<"blind_email" | "offerbox" | "survey">("blind_email");
+  const [blindSending, setBlindSending] = useState(false);
+  const [blindResult, setBlindResult] = useState<{
+    campaignId: string;
+    recipientCount: number;
+    deliveredViaRelay: number;
+    emailsExposedToSender: number;
+  } | null>(null);
+
+  // Tab 4: Public Verifier
   const [verifyQuery, setVerifyQuery] = useState("");
   const [verifyLoading, setVerifyLoading] = useState(false);
   const [verifyResult, setVerifyResult] = useState<Record<string, unknown> | null>(null);
@@ -317,7 +336,7 @@ export function ComplianceProofsPage({
     }
   }
 
-  async function handleExportContacts(format: "csv" | "hubspot" | "klaviyo" | "mailchimp") {
+  async function handleExportContacts(format: "csv" | "hubspot" | "klaviyo" | "mailchimp" | "zapier" | "suppression") {
     if (!authJwt || !selectedDepId) return;
     const qs = new URLSearchParams({ format });
     if (listFilter.trim()) qs.set("listSlug", listFilter.trim().toLowerCase());
@@ -344,6 +363,51 @@ export function ComplianceProofsPage({
       notify?.(`Downloaded auto-compliant ${format.toUpperCase()} Smart Contact List!`);
     } catch {
       notify?.("Could not export Smart Contact List", true);
+    }
+  }
+
+  async function handleSendBlindCampaign(e: React.FormEvent) {
+    e.preventDefault();
+    if (!authJwt || !selectedDepId) return;
+    if (!blindSponsor.trim() || !blindSubject.trim() || !blindBody.trim()) {
+      notify?.("Fill in sender name, subject, and message first.", true);
+      return;
+    }
+    setBlindSending(true);
+    setBlindResult(null);
+    try {
+      const res = await fetch(`${apiBase}/v1/compliance/blind-campaigns`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${authJwt}` },
+        body: JSON.stringify({
+          deploymentId: selectedDepId,
+          ...(blindListSlug.trim() ? { listSlug: blindListSlug.trim().toLowerCase() } : {}),
+          purpose: blindPurpose,
+          kind: blindKind,
+          sponsorName: blindSponsor.trim(),
+          subject: blindSubject.trim(),
+          bodyText: blindBody.trim(),
+        }),
+      });
+      const json = (await res.json()) as {
+        campaign?: {
+          campaignId: string;
+          recipientCount: number;
+          deliveredViaRelay: number;
+          emailsExposedToSender: number;
+        };
+        error?: string;
+      };
+      if (!res.ok || !json.campaign) {
+        notify?.(json.error || `Blind campaign failed (HTTP ${res.status})`, true);
+        return;
+      }
+      setBlindResult(json.campaign);
+      notify?.(`Sent to ${json.campaign.recipientCount} opted-in recipients with 0 emails exposed!`);
+    } catch (err) {
+      notify?.(err instanceof Error ? err.message : "Could not send blind campaign", true);
+    } finally {
+      setBlindSending(false);
     }
   }
 
@@ -386,7 +450,7 @@ export function ComplianceProofsPage({
   <button type="submit">Subscribe</button>
 </form>`;
 
-  const jsApiSnippet = `// 1. Initialize snippet v1.5.0 with compliance defaults
+  const jsApiSnippet = `// 1. Initialize snippet v1.6.0 (Email + SMS/Voice TCPA defaults)
 FTDP.init({
   endpoint: "${apiBase}",
   deploymentId: "${selectedDepId || "YOUR_DEPLOYMENT_ID"}",
@@ -398,27 +462,154 @@ FTDP.init({
   }
 });
 
-// 2. Timestamped opt-in proof (hashed locally in-browser)
+// 2. Timestamped opt-in proof (email or E.164 phone hashed locally)
 const proof = await FTDP.recordOptIn({
   email: "alice@example.com",
   name: "Alice",
   purposes: ["marketing_email", "ai_training"],
   evidenceText: "Checked newsletter & AI opt-in box"
 });
-// -> returns { subjectHash, consentProofHash, consentTimestampIso, policyHash }
 
-// 3. Zero-email revocation / GDPR Art. 17 erasure (never sends raw email)
+// 3. SMS / TCPA opt-in with quiet-hours timezone
+await FTDP.recordOptIn({
+  phone: "(415) 555-0199",
+  jurisdiction: "TCPA",
+  quietHoursTimezone: "America/New_York",
+  purposes: ["marketing_sms"]
+});
+
+// 4. Zero-PII revocation (never sends raw email or phone)
 await FTDP.recordRevocation({
   email: "alice@example.com",
   reason: "gdpr_erasure_request"
+});
+
+// 5. Real-time ESP / dialer Send-Gate check
+const gate = await FTDP.checkSendGate({
+  mode: "whitelist", // or "blacklist" (Open-Loop Suppression)
+  purpose: "marketing_sms",
+  phone: "(415) 555-0199"
 });`;
 
-  const saasPullSnippet = `# Pull auto-compliant Smart Contact Lists into HubSpot, Klaviyo, Mailchimp, or CI
+  const saasPullSnippet = `# Pull auto-compliant Smart Contact Lists into HubSpot, Klaviyo, Mailchimp, or Zapier
 curl "${apiBase}/v1/compliance/deployments/${selectedDepId || "YOUR_DEPLOYMENT_ID"}/smart-contacts?format=hubspot&purpose=marketing_email" \\
+  -H "x-ftdp-agent-key: ftdp_agt_YOUR_SCOPED_KEY"
+
+# Open-Loop Blacklist / Suppression List (only revoked & Solana Force-Revoked hashes, 0 PII)
+curl "${apiBase}/v1/compliance/deployments/${selectedDepId || "YOUR_DEPLOYMENT_ID"}/smart-contacts?format=suppression" \\
   -H "x-ftdp-agent-key: ftdp_agt_YOUR_SCOPED_KEY"`;
+
+  const depPlaceholder = selectedDepId || "YOUR_DEPLOYMENT_ID";
+  const pluginConfigs: Record<
+    "hubspot" | "klaviyo" | "mailchimp" | "zapier",
+    {
+      name: string;
+      badge: string;
+      tagline: string;
+      modeLabel: string;
+      steps: string[];
+      pullUrl: string;
+      sampleCommand: string;
+      webhookNote: string;
+    }
+  > = {
+    hubspot: {
+      name: "HubSpot",
+      badge: "CRM & Marketing Hub",
+      tagline: "Keep HubSpot lists 100% opt-in verified automatically — unsubscribes and Solana Force-Revokes sync in seconds.",
+      modeLabel: "Closed-Loop Whitelist + Instant Suppression",
+      steps: [
+        "Add ftdp_consent_proof_hash, ftdp_consent_timestamp, and ftdp_verify_url as custom contact properties in HubSpot.",
+        "Pull the HubSpot-formatted JSON feed directly from FTDP (or connect via Zapier hourly) into Contacts Batch Upsert.",
+        "Subscribe a signed webhook for compliance.revoked so opted-out contacts are flagged and suppressed immediately.",
+      ],
+      pullUrl: `${apiBase}/v1/compliance/deployments/${depPlaceholder}/smart-contacts?format=hubspot`,
+      sampleCommand: `curl "${apiBase}/v1/compliance/deployments/${depPlaceholder}/smart-contacts?format=hubspot" \\
+  -H "x-ftdp-agent-key: ftdp_agt_YOUR_SCOPED_KEY" \\
+  | curl -X POST "https://api.hubapi.com/crm/v3/objects/contacts/batch/upsert" \\
+    -H "Authorization: Bearer YOUR_HUBSPOT_TOKEN" \\
+    -H "Content-Type: application/json" -d @-`,
+      webhookNote: "Webhook events: compliance.opt_in_recorded, compliance.revoked (HMAC-SHA256 signed, zero emails in webhook body).",
+    },
+    klaviyo: {
+      name: "Klaviyo",
+      badge: "Email & SMS Flows",
+      tagline: "Feed Klaviyo with proof-backed email & TCPA SMS profiles while blocking quiet-hour texts automatically.",
+      modeLabel: "Closed-Loop Whitelist + TCPA Quiet Hours",
+      steps: [
+        "Capture email or phone opt-ins with FTDP.recordOptIn() (phone numbers normalize to E.164 and hash locally on revoke).",
+        "Sync the Klaviyo profile JSON straight into Klaviyo's profile-bulk-import-jobs API.",
+        "Check POST /v1/compliance/check before SMS flows to honor 8 AM–9 PM local quiet hours and reassigned-number opt-outs.",
+      ],
+      pullUrl: `${apiBase}/v1/compliance/deployments/${depPlaceholder}/smart-contacts?format=klaviyo`,
+      sampleCommand: `curl "${apiBase}/v1/compliance/deployments/${depPlaceholder}/smart-contacts?format=klaviyo&purpose=marketing_email" \\
+  -H "x-ftdp-agent-key: ftdp_agt_YOUR_SCOPED_KEY"
+
+# Pre-send SMS Send-Gate (blocks 9 PM - 8 AM recipient time)
+curl -X POST "${apiBase}/v1/compliance/check" \\
+  -H "Content-Type: application/json" -H "x-ftdp-write-token: YOUR_WRITE_TOKEN" \\
+  -d '{"deploymentId":"${depPlaceholder}","mode":"whitelist","purpose":"marketing_sms","quietHoursTimezone":"America/New_York","subjectHashes":["0x..."]}'`,
+      webhookNote: "Every profile carries ftdp_consent_proof_hash & ftdp_verify_url so your legal team can audit any campaign send in 1 click.",
+    },
+    mailchimp: {
+      name: "Mailchimp",
+      badge: "Newsletters & Audiences",
+      tagline: "Only email subscribers who actually checked the box — with a permanent timestamped receipt attached to every member.",
+      modeLabel: "Closed-Loop Whitelist + Suppression Sync",
+      steps: [
+        "Create FTDP_PROOF and FTDP_TS merge fields in your Mailchimp Audience settings.",
+        "Fetch format=mailchimp to pull ready-to-import members with merge fields and ftdp:<jurisdiction> tags.",
+        "Listen for compliance.revoked webhooks to archive or unsubscribe anyone who opts out or triggers Solana Force-Revoke.",
+      ],
+      pullUrl: `${apiBase}/v1/compliance/deployments/${depPlaceholder}/smart-contacts?format=mailchimp`,
+      sampleCommand: `curl "${apiBase}/v1/compliance/deployments/${depPlaceholder}/smart-contacts?format=mailchimp&listSlug=newsletter-eu" \\
+  -H "x-ftdp-agent-key: ftdp_agt_YOUR_SCOPED_KEY"
+
+# Also available as Open-Loop Suppression (only blocked hashes, zero emails)
+curl "${apiBase}/v1/compliance/deployments/${depPlaceholder}/smart-contacts?format=suppression" \\
+  -H "x-ftdp-agent-key: ftdp_agt_YOUR_SCOPED_KEY"`,
+      webhookNote: "Tags auto-populate with your list slug and jurisdiction (e.g. ftdp:GDPR, ftdp:CCPA, ftdp:TCPA).",
+    },
+    zapier: {
+      name: "Zapier",
+      badge: "No-Code · 7,000+ Apps",
+      tagline: "Zero engineering needed. Connect FTDP Smart Contact Lists and instant revocations to any CRM, spreadsheet, or Slack alert in 5 minutes.",
+      modeLabel: "Catch Hook + Hourly Sync + Pre-Send Gate",
+      steps: [
+        "Create a Zap with Webhooks by Zapier -> Catch Hook and paste the hook URL into POST /v1/webhooks.",
+        "Filter event == compliance.revoked to unsubscribe contacts in HubSpot, Klaviyo, Mailchimp, SendGrid, and Twilio automatically.",
+        "Or run an hourly Schedule -> GET ?format=zapier -> Looping by Zapier to push freshly verified opt-ins anywhere.",
+      ],
+      pullUrl: `${apiBase}/v1/compliance/deployments/${depPlaceholder}/smart-contacts?format=zapier`,
+      sampleCommand: `# Register your Zapier Catch Hook for instant zero-PII compliance events
+curl -X POST "${apiBase}/v1/webhooks" \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer YOUR_OWNER_JWT" \\
+  -d '{
+    "url": "https://hooks.zapier.com/hooks/catch/123456/abcdef/",
+    "events": ["compliance.opt_in_recorded", "compliance.revoked", "compliance.blind_campaign_sent"]
+  }'`,
+      webhookNote: "Download the ready-to-use blueprint: packages/ftdp-plugins/zapier/zapier-smart-list-recipe.json.",
+    },
+  };
+
+  const activePluginInfo = pluginConfigs[activePlugin];
 
   const activeSimContacts = simContacts.filter((c) => !c.revoked);
   const revokedSimContacts = simContacts.filter((c) => c.revoked);
+  const isQuietHour = (gatePurpose === "marketing_sms" || gatePurpose === "voice_call") && (gateHour < 8 || gateHour >= 21);
+  const simGateResults = simContacts.map((c) => {
+    if (c.revoked) return { contact: c, decision: "block" as const, reason: "revoked_opt_out" };
+    if (isQuietHour) return { contact: c, decision: "block" as const, reason: "tcpa_quiet_hours" };
+    if (gateMode === "whitelist" && gatePurpose === "marketing_email" && !c.purposes.includes("marketing_email")) {
+      return { contact: c, decision: "block" as const, reason: "purpose_not_consented" };
+    }
+    return {
+      contact: c,
+      decision: "allow" as const,
+      reason: gateMode === "whitelist" ? "verified_opt_in" : "no_suppression_found",
+    };
+  });
 
   return (
     <main style={{ background: "#f7f3ea", minHeight: "85vh" }}>
@@ -432,76 +623,221 @@ curl "${apiBase}/v1/compliance/deployments/${selectedDepId || "YOUR_DEPLOYMENT_I
         }}
       >
         <div className="v2-container">
-          <div style={{ maxWidth: 820 }}>
+          <div style={{ maxWidth: 840 }}>
             <div className="v2-eyebrow dark" style={{ marginBottom: 14 }}>
               <span className="v2-live-dot" />
-              COMPLIANCE PROOF-AS-A-SERVICE · SNIPPET v1.5.0 · SMART CONTACT LISTS
+              COMPLIANCE · POST-SSL DATA TRANSPORT LAYER · SNIPPET v1.6.0
             </div>
-            <h1 style={{ fontSize: "clamp(1.9rem, 3.6vw, 2.85rem)", lineHeight: 1.12, color: "#ffffff", margin: "0 0 14px" }}>
-              Turn Privacy Policies Into Court-Verifiable Math
+            <h1 style={{ fontSize: "clamp(1.95rem, 3.8vw, 2.95rem)", lineHeight: 1.12, color: "#ffffff", margin: "0 0 14px" }}>
+              Compliance — SSL for <span style={{ color: "#fde68a" }}>After</span> the Form
             </h1>
-            <p style={{ color: "#c8e0ed", fontSize: "1.02rem", lineHeight: 1.65, margin: "0 0 22px" }}>
-              Even companies that never sell data on a marketplace face massive GDPR, CCPA, and EU AI Act
-              risk proving their analytics and AI models respected every opt-out. FTDP v1.5.0 timestamps
-              every opt-in right in your browser, feeds SaaS apps with{" "}
-              <strong style={{ color: "#fde68a" }}>auto-compliant Smart Contact Lists</strong>, and uses
-              DefraDB + RISC Zero + Solana &amp; Arweave to prove revoked users were excluded from every epoch.
+            <p style={{ color: "#c8e0ed", fontSize: "1.03rem", lineHeight: 1.65, margin: "0 0 22px" }}>
+              HTTPS (SSL) keeps data safe while it travels from a form to a server — and then stops.
+              <strong style={{ color: "#ffffff" }}> FTDP Compliance protects what happens next.</strong>{" "}
+              Every email or phone opt-in gets a tamper-proof receipt, automatically keeps{" "}
+              <strong style={{ color: "#fde68a" }}>HubSpot, Klaviyo, Mailchimp &amp; Zapier</strong> synced
+              with only allowed contacts, blocks illegal texts after 9 PM, and lets companies send blind
+              offers without ever seeing raw email addresses.
             </p>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
               <button
                 type="button"
                 className="v2-btn v2-btn-gold"
+                onClick={() => document.getElementById("plugin-hub")?.scrollIntoView({ behavior: "smooth" })}
+              >
+                Connect HubSpot / Klaviyo / Mailchimp / Zapier →
+              </button>
+              <button
+                type="button"
+                className="v2-btn v2-btn-glass"
                 onClick={() => {
                   setActiveTab("simulator");
                   document.getElementById("compliance-studio")?.scrollIntoView({ behavior: "smooth" });
                 }}
               >
-                Try Live Exclusion Proof Simulator →
+                Try Live Send-Gate &amp; Proof Simulator
               </button>
               <button type="button" className="v2-btn v2-btn-glass" onClick={onOpenDevelopers}>
-                View API &amp; Snippet Docs
+                Developer Docs
               </button>
             </div>
           </div>
         </div>
       </section>
 
-      {/* ==================== 3 REGULATORY FRAMEWORKS ==================== */}
+      {/* ==================== POST-SSL DATA TRANSPORT DIAGRAM ==================== */}
       <section className="v2-band v2-band-cream">
         <div className="v2-container">
-          <div className="v2-grid-3">
-            <div className="v2-card" style={{ padding: 22 }}>
-              <span className="v2-pill aqua" style={{ marginBottom: 10 }}>GDPR · Art. 7 &amp; Art. 17</span>
-              <h3 style={{ margin: "0 0 8px", color: "var(--v2-navy)", fontSize: "1.14rem" }}>
-                Timestamped Consent &amp; Cryptographic Erasure
-              </h3>
-              <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", lineHeight: 1.6, margin: 0 }}>
-                Every opt-in captures an immutable ISO timestamp, policy version, policy hash, legal basis,
-                and purpose list hashed via SHA-256. On revocation, the encrypted contact envelope is
-                permanently deleted — keeping only a zero-PII revocation tombstone proof.
+          <div style={{ maxWidth: 740, marginBottom: 20 }}>
+            <span className="v2-eyebrow">Why This Is Like SSL for the Rest of the Web</span>
+            <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>
+              SSL Locks the Pipe. FTDP Locks the Permission.
+            </h2>
+            <p className="v2-section-lead" style={{ margin: 0 }}>
+              In plain English: the little padlock in your browser stops hackers from eavesdropping while
+              you click <strong>Submit</strong>. Once your email lands in a company&apos;s database, SSL&apos;s
+              job is over. FTDP picks up where SSL ends — carrying your permission rules everywhere that
+              contact goes.
+            </p>
+          </div>
+          <div className="v2-grid-4" style={{ gap: 14 }}>
+            <div className="v2-card" style={{ padding: 18, borderTop: "4px solid #64748b" }}>
+              <span className="v2-pill" style={{ marginBottom: 8 }}>Step 1 · HTTPS / SSL (Today)</span>
+              <h3 style={{ margin: "0 0 6px", color: "var(--v2-navy)", fontSize: "1rem" }}>Encrypts in Transit</h3>
+              <p style={{ fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.55, margin: 0 }}>
+                Protects your form submission on its way to the server. Stops there once saved.
               </p>
             </div>
-            <div className="v2-card" style={{ padding: 22 }}>
-              <span className="v2-pill gold" style={{ marginBottom: 10 }}>CCPA / CPRA</span>
-              <h3 style={{ margin: "0 0 8px", color: "var(--v2-navy)", fontSize: "1.14rem" }}>
-                Instant Opt-Out &amp; L1 Escape Hatch
-              </h3>
-              <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", lineHeight: 1.6, margin: 0 }}>
-                Calling <code>FTDP.recordRevocation()</code> hashes the identifier locally so raw emails
-                never even touch the wire. Any user who signs a Solana SPL Memo v2 Force-Revoke is
-                automatically excluded from Smart Contact Lists and every future audit epoch.
+            <div className="v2-card" style={{ padding: 18, borderTop: "4px solid #0ea5e9" }}>
+              <span className="v2-pill aqua" style={{ marginBottom: 8 }}>Step 2 · FTDP Receipt</span>
+              <h3 style={{ margin: "0 0 6px", color: "var(--v2-navy)", fontSize: "1rem" }}>Stamps Permission</h3>
+              <p style={{ fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.55, margin: 0 }}>
+                Saves a timestamped SHA-256 proof of <em>what</em> you agreed to (email, SMS, AI, GDPR, TCPA).
               </p>
             </div>
-            <div className="v2-card" style={{ padding: 22 }}>
-              <span className="v2-pill live" style={{ marginBottom: 10 }}>EU AI Act · Audit Trail</span>
-              <h3 style={{ margin: "0 0 8px", color: "var(--v2-navy)", fontSize: "1.14rem" }}>
-                Mathematically Proven Training Exclusions
-              </h3>
-              <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", lineHeight: 1.6, margin: 0 }}>
-                DefraDB maintains verifiable consent trees and revocation logs; RISC Zero + BLS12-381
-                Groth16 proofs verify revoked users were excluded from every epoch (<code>piiFields: 0</code>);
-                Arweave Turbo + Solana Memo v2 anchor permanent, tamper-proof audit receipts.
+            <div className="v2-card" style={{ padding: 18, borderTop: "4px solid #10b981" }}>
+              <span className="v2-pill live" style={{ marginBottom: 8 }}>Step 3 · Smart Lists &amp; Gate</span>
+              <h3 style={{ margin: "0 0 6px", color: "var(--v2-navy)", fontSize: "1rem" }}>Governs Every Send</h3>
+              <p style={{ fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.55, margin: 0 }}>
+                HubSpot, Klaviyo, Mailchimp, Zapier &amp; Twilio check the list automatically before emailing or texting.
               </p>
+            </div>
+            <div className="v2-card" style={{ padding: 18, borderTop: "4px solid #f59e0b" }}>
+              <span className="v2-pill gold" style={{ marginBottom: 8 }}>Step 4 · 1-Click Revoke</span>
+              <h3 style={{ margin: "0 0 6px", color: "var(--v2-navy)", fontSize: "1rem" }}>Erases &amp; Proves It</h3>
+              <p style={{ fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.55, margin: 0 }}>
+                Opt-outs erase stored emails, sync instantly via webhooks &amp; Solana L1, and generate Groth16 proofs.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ==================== SMART CONTACT LIST PLUGINS HUB ==================== */}
+      <section id="plugin-hub" className="v2-band" style={{ background: "#eef4f5", borderTop: "1px solid rgba(13,50,71,0.08)", borderBottom: "1px solid rgba(13,50,71,0.08)" }}>
+        <div className="v2-container">
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 16, marginBottom: 20 }}>
+            <div>
+              <span className="v2-eyebrow">Smart Contact List Plugins · Drop-In Integrations</span>
+              <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>
+                Connect the Marketing Tools You Already Use
+              </h2>
+              <p className="v2-section-lead" style={{ margin: 0, maxWidth: 680 }}>
+                No migrations or rip-and-replace. Plug FTDP directly into <strong>HubSpot</strong>,{" "}
+                <strong>Klaviyo</strong>, <strong>Mailchimp</strong>, and <strong>Zapier</strong> so every
+                list stays automatically compliant with GDPR, CCPA, TCPA, and the EU AI Act.
+              </p>
+            </div>
+          </div>
+
+          {/* 4 Featured Plugin Tabs */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10, marginBottom: 18 }}>
+            {(["hubspot", "klaviyo", "mailchimp", "zapier"] as const).map((id) => {
+              const p = pluginConfigs[id];
+              const isSelected = activePlugin === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setActivePlugin(id)}
+                  style={{
+                    textAlign: "left",
+                    padding: "14px 16px",
+                    borderRadius: 14,
+                    cursor: "pointer",
+                    border: isSelected ? "2px solid #0d3247" : "1px solid rgba(13,50,71,0.16)",
+                    background: isSelected ? "#0d3247" : "#ffffff",
+                    color: isSelected ? "#ffffff" : "#0d3247",
+                    boxShadow: isSelected ? "0 10px 24px rgba(13,50,71,0.18)" : "none",
+                  }}
+                >
+                  <div style={{ fontSize: "1.02rem", fontWeight: 800, marginBottom: 2 }}>{p.name}</div>
+                  <div style={{ fontSize: "0.74rem", opacity: isSelected ? 0.85 : 0.7 }}>{p.badge}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Active Plugin Detail Panel */}
+          <div className="v2-card" style={{ padding: 24, marginBottom: 18 }}>
+            <div className="v2-grid-2" style={{ gap: 22, alignItems: "start" }}>
+              <div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+                  <h3 style={{ margin: 0, color: "var(--v2-navy)", fontSize: "1.35rem" }}>{activePluginInfo.name} Smart Contact List</h3>
+                  <span className="v2-pill aqua">{activePluginInfo.modeLabel}</span>
+                </div>
+                <p style={{ fontSize: "0.92rem", color: "var(--v2-slate)", lineHeight: 1.6, margin: "0 0 14px" }}>
+                  {activePluginInfo.tagline}
+                </p>
+                <ol style={{ margin: "0 0 14px", paddingLeft: 20, display: "grid", gap: 8, fontSize: "0.87rem", color: "var(--v2-navy)", lineHeight: 1.55 }}>
+                  {activePluginInfo.steps.map((s, idx) => (
+                    <li key={idx}>{s}</li>
+                  ))}
+                </ol>
+                <div style={{ fontSize: "0.78rem", color: "var(--v2-slate)", background: "#f2f7f8", padding: "10px 12px", borderRadius: 10 }}>
+                  {activePluginInfo.webhookNote}
+                </div>
+              </div>
+              <div style={{ display: "grid", gap: 12 }}>
+                <div className="v2-code-card" style={{ margin: 0 }}>
+                  <div className="v2-code-header">
+                    <span>{activePluginInfo.name} Feed Endpoint</span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(`${activePluginInfo.name} URL`, activePluginInfo.pullUrl)}
+                      style={{ background: "none", border: "none", color: "#8ee0d6", fontWeight: 700, cursor: "pointer", fontSize: "0.74rem" }}
+                    >
+                      Copy URL
+                    </button>
+                  </div>
+                  <pre className="v2-code-pre" style={{ fontSize: "0.72rem" }}>{activePluginInfo.pullUrl}</pre>
+                </div>
+                <div className="v2-code-card" style={{ margin: 0 }}>
+                  <div className="v2-code-header">
+                    <span>Ready-to-Run Sync Example</span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(`${activePluginInfo.name} Sync Example`, activePluginInfo.sampleCommand)}
+                      style={{ background: "none", border: "none", color: "#8ee0d6", fontWeight: 700, cursor: "pointer", fontSize: "0.74rem" }}
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <pre className="v2-code-pre" style={{ fontSize: "0.72rem" }}>{activePluginInfo.sampleCommand}</pre>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 4 Companion Plugins */}
+          <div className="v2-grid-4" style={{ gap: 12 }}>
+            <div className="v2-card" style={{ padding: 16 }}>
+              <strong style={{ color: "var(--v2-navy)", display: "block", marginBottom: 4 }}>Shopify</strong>
+              <span style={{ fontSize: "0.8rem", color: "var(--v2-slate)", lineHeight: 1.5, display: "block" }}>
+                Drop-in Liquid checkout block with email + TCPA SMS checkboxes.
+              </span>
+              <code style={{ fontSize: "0.68rem", display: "block", marginTop: 8 }}>ftdp-consent-checkout.liquid</code>
+            </div>
+            <div className="v2-card" style={{ padding: 16 }}>
+              <strong style={{ color: "var(--v2-navy)", display: "block", marginBottom: 4 }}>WordPress</strong>
+              <span style={{ fontSize: "0.8rem", color: "var(--v2-slate)", lineHeight: 1.5, display: "block" }}>
+                Server-side proxy keeps tokens hidden; embed with <code>[ftdp_consent_form]</code>.
+              </span>
+              <code style={{ fontSize: "0.68rem", display: "block", marginTop: 8 }}>ftdp-compliance-plugin.php</code>
+            </div>
+            <div className="v2-card" style={{ padding: 16 }}>
+              <strong style={{ color: "var(--v2-navy)", display: "block", marginBottom: 4 }}>SendGrid</strong>
+              <span style={{ fontSize: "0.8rem", color: "var(--v2-slate)", lineHeight: 1.5, display: "block" }}>
+                Open-Loop Blacklist mode suppresses revoked emails without replacing your list.
+              </span>
+              <code style={{ fontSize: "0.68rem", display: "block", marginTop: 8 }}>?format=suppression</code>
+            </div>
+            <div className="v2-card" style={{ padding: 16 }}>
+              <strong style={{ color: "var(--v2-navy)", display: "block", marginBottom: 4 }}>Twilio SMS / Voice</strong>
+              <span style={{ fontSize: "0.8rem", color: "var(--v2-slate)", lineHeight: 1.5, display: "block" }}>
+                TCPA Send-Gate blocks 9 PM–8 AM texts &amp; reassigned phone numbers.
+              </span>
+              <code style={{ fontSize: "0.68rem", display: "block", marginTop: 8 }}>POST /v1/compliance/check</code>
             </div>
           </div>
         </div>
@@ -523,8 +859,9 @@ curl "${apiBase}/v1/compliance/deployments/${selectedDepId || "YOUR_DEPLOYMENT_I
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
               {[
-                { id: "simulator" as const, label: "Live Simulator" },
+                { id: "simulator" as const, label: "Live Simulator & Send-Gate" },
                 { id: "studio" as const, label: "My Smart Contact Lists" },
+                { id: "blind" as const, label: "Blind Email & OfferBox" },
                 { id: "verifier" as const, label: "Public Auditor Verifier" },
               ].map((t) => (
                 <button
@@ -559,11 +896,12 @@ curl "${apiBase}/v1/compliance/deployments/${selectedDepId || "YOUR_DEPLOYMENT_I
                     <select
                       className="ftd-input"
                       value={simJurisdiction}
-                      onChange={(e) => setSimJurisdiction(e.target.value as "GDPR" | "CCPA" | "EU_AI_ACT" | "GLOBAL")}
+                      onChange={(e) => setSimJurisdiction(e.target.value as "GDPR" | "CCPA" | "TCPA" | "EU_AI_ACT" | "GLOBAL")}
                       style={{ width: "auto" }}
                     >
                       <option value="GDPR">GDPR</option>
                       <option value="CCPA">CCPA</option>
+                      <option value="TCPA">TCPA (SMS/Voice)</option>
                       <option value="EU_AI_ACT">EU AI Act</option>
                       <option value="GLOBAL">Global</option>
                     </select>
@@ -694,6 +1032,71 @@ curl "${apiBase}/v1/compliance/deployments/${selectedDepId || "YOUR_DEPLOYMENT_I
                   )}
                 </div>
               </div>
+
+              <div className="v2-card-dark" style={{ padding: 20 }}>
+                <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 12 }}>
+                  <div>
+                    <h3 style={{ color: "#ffffff", margin: "0 0 4px", fontSize: "1.05rem" }}>
+                      3. Whitelist vs Blacklist Send-Gate &amp; TCPA Quiet-Hours Preview
+                    </h3>
+                    <p style={{ margin: 0, fontSize: "0.8rem", color: "#9ec0d4" }}>
+                      <strong>Closed-Loop Whitelist</strong> only allows people with proof.{" "}
+                      <strong>Open-Loop Blacklist</strong> sends to anyone except revoked or Solana Force-Revoked contacts.
+                    </p>
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                    <select
+                      className="ftd-input"
+                      value={gateMode}
+                      onChange={(e) => setGateMode(e.target.value as "whitelist" | "blacklist")}
+                      style={{ width: "auto" }}
+                    >
+                      <option value="whitelist">Closed-Loop Whitelist</option>
+                      <option value="blacklist">Open-Loop Blacklist</option>
+                    </select>
+                    <select
+                      className="ftd-input"
+                      value={gatePurpose}
+                      onChange={(e) => setGatePurpose(e.target.value as "marketing_email" | "marketing_sms" | "voice_call")}
+                      style={{ width: "auto" }}
+                    >
+                      <option value="marketing_email">Email</option>
+                      <option value="marketing_sms">Marketing SMS (TCPA)</option>
+                      <option value="voice_call">Voice Call (TCPA)</option>
+                    </select>
+                    {(gatePurpose === "marketing_sms" || gatePurpose === "voice_call") && (
+                      <select
+                        className="ftd-input"
+                        value={gateHour}
+                        onChange={(e) => setGateHour(Number(e.target.value))}
+                        style={{ width: "auto" }}
+                      >
+                        <option value={14}>2:00 PM local (Allowed)</option>
+                        <option value={22}>10:00 PM local (Quiet Hours)</option>
+                        <option value={6}>6:00 AM local (Quiet Hours)</option>
+                      </select>
+                    )}
+                  </div>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 8 }}>
+                  {simGateResults.map(({ contact, decision, reason }) => (
+                    <div
+                      key={contact.id}
+                      style={{
+                        padding: "9px 12px",
+                        borderRadius: 10,
+                        background: decision === "allow" ? "rgba(16,185,129,0.12)" : "rgba(239,68,68,0.14)",
+                        border: decision === "allow" ? "1px solid rgba(52,211,153,0.35)" : "1px solid rgba(248,113,113,0.35)",
+                        fontSize: "0.78rem",
+                        color: decision === "allow" ? "#86efac" : "#fca5a5",
+                      }}
+                    >
+                      <strong>{decision === "allow" ? "ALLOW" : "BLOCK"}</strong> · {contact.name}
+                      <div style={{ fontSize: "0.7rem", opacity: 0.85, fontFamily: "var(--v2-mono)" }}>{reason}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
 
@@ -742,6 +1145,10 @@ curl "${apiBase}/v1/compliance/deployments/${selectedDepId || "YOUR_DEPLOYMENT_I
                       >
                         <option value="">All purposes</option>
                         <option value="marketing_email">marketing_email</option>
+                        <option value="transactional_sms">transactional_sms</option>
+                        <option value="marketing_sms">marketing_sms</option>
+                        <option value="voice_call">voice_call</option>
+                        <option value="surveys">surveys</option>
                         <option value="analytics">analytics</option>
                         <option value="ai_training">ai_training</option>
                         <option value="product_updates">product_updates</option>
@@ -794,6 +1201,12 @@ curl "${apiBase}/v1/compliance/deployments/${selectedDepId || "YOUR_DEPLOYMENT_I
                     </button>
                     <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={() => void handleExportContacts("mailchimp")}>
                       Export Mailchimp JSON
+                    </button>
+                    <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={() => void handleExportContacts("zapier")}>
+                      Export Zapier JSON
+                    </button>
+                    <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" style={{ color: "#fca5a5", borderColor: "rgba(248,113,113,0.45)" }} onClick={() => void handleExportContacts("suppression")}>
+                      Export Suppression (Blacklist)
                     </button>
                   </div>
 
@@ -887,6 +1300,91 @@ curl "${apiBase}/v1/compliance/deployments/${selectedDepId || "YOUR_DEPLOYMENT_I
             </div>
           )}
 
+          {activeTab === "blind" && (
+            <div className="v2-card-dark" style={{ padding: 22, display: "grid", gap: 16 }}>
+              <div>
+                <h3 style={{ color: "#ffffff", margin: "0 0 6px", fontSize: "1.15rem" }}>
+                  Blind Email Relay &amp; Quiet OfferBox
+                </h3>
+                <p style={{ margin: 0, color: "#b8d5e4", fontSize: "0.9rem", lineHeight: 1.55, maxWidth: 740 }}>
+                  Reach up to 1,000 opted-in people with a campaign, survey, or offer{" "}
+                  <strong style={{ color: "#fde68a" }}>without ever seeing their email address or phone number</strong>.
+                  Emails decrypt only in server memory for optional SMTP relay delivery — or drop quietly
+                  inside each user&apos;s Living History OfferBox where they can read or dismiss anytime.
+                </p>
+              </div>
+              {!isSignedIn || !authJwt || myDeployments.length === 0 ? (
+                <div style={{ padding: "18px 14px", borderRadius: 12, background: "rgba(2,16,25,0.55)", border: "1px dashed rgba(104,199,189,0.35)" }}>
+                  <p style={{ color: "#c8e0ed", fontSize: "0.88rem", margin: "0 0 12px" }}>
+                    Sign in with a connected website deployment to dispatch a live zero-exposure Blind Email or OfferBox campaign.
+                  </p>
+                  {!isSignedIn && (
+                    <button type="button" className="v2-btn v2-btn-gold v2-btn-sm" onClick={onSignIn}>
+                      Sign In to Launch Blind Campaign →
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <form onSubmit={(e) => void handleSendBlindCampaign(e)} style={{ display: "grid", gap: 12 }}>
+                  <div className="v2-grid-3" style={{ gap: 10 }}>
+                    <select className="ftd-input" value={selectedDepId} onChange={(e) => setSelectedDepId(e.target.value)}>
+                      {myDeployments.map((d) => (
+                        <option key={d.id} value={d.id}>{d.name}</option>
+                      ))}
+                    </select>
+                    <select className="ftd-input" value={blindKind} onChange={(e) => setBlindKind(e.target.value as "blind_email" | "offerbox" | "survey")}>
+                      <option value="blind_email">Blind Email Relay</option>
+                      <option value="offerbox">Quiet OfferBox Item</option>
+                      <option value="survey">Opted-In Survey</option>
+                    </select>
+                    <select className="ftd-input" value={blindPurpose} onChange={(e) => setBlindPurpose(e.target.value)}>
+                      <option value="marketing_email">marketing_email</option>
+                      <option value="surveys">surveys</option>
+                      <option value="product_updates">product_updates</option>
+                    </select>
+                  </div>
+                  <div className="v2-grid-2" style={{ gap: 10 }}>
+                    <input
+                      className="ftd-input"
+                      placeholder="Sender / Brand name (e.g. Acme Outdoor)"
+                      value={blindSponsor}
+                      onChange={(e) => setBlindSponsor(e.target.value)}
+                    />
+                    <input
+                      className="ftd-input"
+                      placeholder="Optional list slug (leave blank for all active)"
+                      value={blindListSlug}
+                      onChange={(e) => setBlindListSlug(e.target.value)}
+                    />
+                  </div>
+                  <input
+                    className="ftd-input"
+                    placeholder="Subject line (no personal info allowed)"
+                    value={blindSubject}
+                    onChange={(e) => setBlindSubject(e.target.value)}
+                  />
+                  <textarea
+                    className="ftd-input"
+                    rows={3}
+                    placeholder="Message body (zero raw PII — automatically firewall checked)"
+                    value={blindBody}
+                    onChange={(e) => setBlindBody(e.target.value)}
+                  />
+                  <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                    <button type="submit" className="v2-btn v2-btn-gold" disabled={blindSending}>
+                      {blindSending ? "Dispatching..." : "Send Blind Campaign (0 Emails Exposed)"}
+                    </button>
+                    {blindResult && (
+                      <span style={{ fontSize: "0.82rem", color: "#86efac", fontFamily: "var(--v2-mono)" }}>
+                        ✓ {blindResult.campaignId} · {blindResult.recipientCount} matched · {blindResult.deliveredViaRelay} relayed · emailsExposed={blindResult.emailsExposedToSender}
+                      </span>
+                    )}
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
+
           {activeTab === "verifier" && (
             <div className="v2-card-dark" style={{ padding: 22, display: "grid", gap: 14 }}>
               <h3 style={{ color: "#ffffff", margin: 0, fontSize: "1.1rem" }}>
@@ -929,17 +1427,17 @@ curl "${apiBase}/v1/compliance/deployments/${selectedDepId || "YOUR_DEPLOYMENT_I
         </div>
       </section>
 
-      {/* ==================== SNIPPET v1.5.0 INTEGRATION ==================== */}
+      {/* ==================== SNIPPET v1.6.0 INTEGRATION ==================== */}
       <section className="v2-band v2-band-cream">
         <div className="v2-container">
-          <span className="v2-eyebrow">Snippet v1.5.0 · Drop-In Compliance</span>
+          <span className="v2-eyebrow">Snippet v1.6.0 · Drop-In Compliance</span>
           <h2 className="v2-section-h2" style={{ marginBottom: 8 }}>
             Auto-Compliant Smart Contact Lists in 3 Lines of HTML
           </h2>
           <p className="v2-section-lead">
-            Add <code>data-ftdp-compliance-list</code> to any newsletter, waitlist, or signup form —
-            or call <code>FTDP.recordOptIn()</code> directly — and feed HubSpot, Klaviyo, Mailchimp,
-            or internal AI pipelines strictly verified, opt-in-proven users.
+            Add <code>data-ftdp-compliance-list</code> to any newsletter, waitlist, or checkout form —
+            or call <code>FTDP.recordOptIn()</code> &amp; <code>FTDP.checkSendGate()</code> directly — and feed
+            HubSpot, Klaviyo, Mailchimp, Zapier, SendGrid, or Twilio strictly allowed contacts.
           </p>
 
           <div className="v2-grid-2" style={{ marginBottom: 16 }}>
@@ -959,10 +1457,10 @@ curl "${apiBase}/v1/compliance/deployments/${selectedDepId || "YOUR_DEPLOYMENT_I
 
             <div className="v2-code-card" style={{ margin: 0 }}>
               <div className="v2-code-header">
-                <span>2. Programmatic JS API (v1.5.0)</span>
+                <span>2. Programmatic JS API (v1.6.0)</span>
                 <button
                   type="button"
-                  onClick={() => handleCopy("FTDP v1.5.0 JS API", jsApiSnippet)}
+                  onClick={() => handleCopy("FTDP v1.6.0 JS API", jsApiSnippet)}
                   style={{ background: "none", border: "none", color: "#8ee0d6", fontWeight: 700, cursor: "pointer", fontSize: "0.74rem" }}
                 >
                   Copy

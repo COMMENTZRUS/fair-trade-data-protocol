@@ -1,0 +1,286 @@
+import crypto from "crypto";
+import { PiiEnvelopeCrypto } from "../piiCrypto";
+import { FtdpStore } from "../store";
+import { ensureAgenticState, pruneAgenticMap } from "./agenticStore";
+import {
+  CompliancePurpose,
+  getActiveConsentsForBlindRelay,
+  VALID_COMPLIANCE_PURPOSES,
+} from "./complianceProofs";
+import { scrubSensitiveText } from "./livingHistory";
+import { scanForRawPii } from "./piiGuard";
+import { CANONICAL_TOPIC_SLUG_RE } from "./privacyMath";
+import { assertSafeExternalUrl, safeOutboundFetch, SafeFetchOptions } from "./ssrfGuard";
+
+export const MAX_BLIND_CAMPAIGNS = 500;
+const HEX32_RE = /^0x[0-9a-f]{64}$/i;
+const PURPOSE_SET = new Set<string>(VALID_COMPLIANCE_PURPOSES);
+
+export interface StoredBlindCampaign {
+  campaignId: string;
+  deploymentId: string;
+  listSlug?: string;
+  purpose: CompliancePurpose;
+  sponsorName: string;
+  subject: string;
+  bodyText: string;
+  ctaUrl?: string;
+  offerUsdc?: number;
+  kind: "blind_email" | "offerbox" | "survey";
+  /** Strictly SHA-256 subject hashes — zero emails/phones ever stored on the campaign */
+  recipientSubjectHashes: string[];
+  recipientCount: number;
+  deliveredViaRelay: number;
+  emailsExposedToSender: 0;
+  createdAt: number;
+  createdAtIso: string;
+}
+
+export async function createBlindCampaign(params: {
+  store: FtdpStore;
+  piiCrypto: PiiEnvelopeCrypto;
+  deploymentId: string;
+  rawBody: unknown;
+  nowSec: number;
+  outboundFetchOpts?: Pick<SafeFetchOptions, "lookupAll" | "fetchImpl" | "timeoutMs">;
+}): Promise<
+  | {
+      ok: true;
+      status: 201;
+      campaign: Omit<StoredBlindCampaign, "recipientSubjectHashes">;
+    }
+  | { ok: false; status: number; error: string }
+> {
+  const { store, piiCrypto, deploymentId, rawBody, nowSec, outboundFetchOpts } = params;
+  if (!deploymentId || !store.state.deployments[deploymentId]) {
+    return { ok: false, status: 404, error: "Deployment not found" };
+  }
+  const obj =
+    rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+      ? (rawBody as Record<string, unknown>)
+      : {};
+
+  const rawPurpose = typeof obj.purpose === "string" ? obj.purpose.trim().toLowerCase() : "marketing_email";
+  if (!PURPOSE_SET.has(rawPurpose)) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Invalid purpose. Expected one of: ${VALID_COMPLIANCE_PURPOSES.join(", ")}`,
+    };
+  }
+  const purpose = rawPurpose as CompliancePurpose;
+
+  const listSlugRaw = typeof obj.listSlug === "string" ? obj.listSlug.trim().toLowerCase() : "";
+  if (listSlugRaw && !CANONICAL_TOPIC_SLUG_RE.test(listSlugRaw)) {
+    return { ok: false, status: 400, error: "listSlug must be a lowercase alphanumeric slug" };
+  }
+
+  const sponsorRaw = typeof obj.sponsorName === "string" ? obj.sponsorName.trim() : "";
+  const subjectRaw = typeof obj.subject === "string" ? obj.subject.trim() : "";
+  const bodyRaw = typeof obj.bodyText === "string" ? obj.bodyText.trim() : "";
+  if (!sponsorRaw || !subjectRaw || !bodyRaw) {
+    return { ok: false, status: 400, error: "sponsorName, subject, and bodyText are required" };
+  }
+
+  const piiHit = scanForRawPii(
+    { label: `${sponsorRaw} ${subjectRaw} ${bodyRaw}` },
+    "blindCampaign.content"
+  );
+  if (piiHit) {
+    return {
+      ok: false,
+      status: 400,
+      error: `pii_forbidden: ${piiHit.reason} in campaign copy (blind campaigns cannot include personal contact data)`,
+    };
+  }
+
+  const sponsorName = scrubSensitiveText(sponsorRaw, 80);
+  const subject = scrubSensitiveText(subjectRaw, 120);
+  const bodyText = scrubSensitiveText(bodyRaw, 1000);
+  if (!sponsorName || !subject || !bodyText) {
+    return { ok: false, status: 400, error: "Campaign content must remain non-empty after safety scrubbing" };
+  }
+
+  let ctaUrl: string | undefined;
+  if (typeof obj.ctaUrl === "string" && obj.ctaUrl.trim()) {
+    try {
+      const checked = await assertSafeExternalUrl(obj.ctaUrl.trim(), outboundFetchOpts?.lookupAll);
+      ctaUrl = checked.toString();
+    } catch (err) {
+      return {
+        ok: false,
+        status: 400,
+        error: `Invalid ctaUrl: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+  }
+
+  const kindRaw = typeof obj.kind === "string" ? obj.kind.trim().toLowerCase() : "blind_email";
+  const kind: StoredBlindCampaign["kind"] =
+    kindRaw === "offerbox" || kindRaw === "survey" ? kindRaw : "blind_email";
+
+  let offerUsdc: number | undefined;
+  if (obj.offerUsdc !== undefined) {
+    const n = Number(obj.offerUsdc);
+    if (!Number.isFinite(n) || n < 0 || n > 10_000) {
+      return { ok: false, status: 400, error: "offerUsdc must be between 0 and 10,000" };
+    }
+    offerUsdc = Number(n.toFixed(6));
+  }
+
+  const maxRecipients =
+    typeof obj.maxRecipients === "number" && Number.isFinite(obj.maxRecipients) && obj.maxRecipients >= 1
+      ? Math.min(1000, Math.floor(obj.maxRecipients))
+      : 1000;
+
+  const matched = getActiveConsentsForBlindRelay({
+    store,
+    piiCrypto,
+    deploymentId,
+    listSlug: listSlugRaw || undefined,
+    purpose,
+    maxRecipients,
+  });
+
+  if (matched.length === 0) {
+    return {
+      ok: false,
+      status: 400,
+      error: "No active non-revoked opted-in recipients match this list/purpose",
+    };
+  }
+
+  // Optional operator-configured SMTP/ESP blind relay webhook (decrypted email lives strictly in memory; never returned to sender)
+  let deliveredViaRelay = 0;
+  const relayUrlRaw = (process.env.FTDP_BLIND_EMAIL_WEBHOOK_URL || "").trim();
+  const relayEmails = matched.filter((m) => Boolean(m.email));
+  if (relayUrlRaw && relayEmails.length > 0 && kind === "blind_email") {
+    try {
+      await assertSafeExternalUrl(relayUrlRaw, outboundFetchOpts?.lookupAll);
+      const res = await safeOutboundFetch(relayUrlRaw, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-FTDP-Blind-Relay": "v1",
+        },
+        body: JSON.stringify({
+          deploymentId,
+          sponsorName,
+          subject,
+          bodyText,
+          ctaUrl,
+          messages: relayEmails.map((m) => ({
+            to: m.email,
+            subjectHash: m.subjectHash,
+            consentProofHash: m.consentProofHash,
+          })),
+        }),
+        lookupAll: outboundFetchOpts?.lookupAll,
+        fetchImpl: outboundFetchOpts?.fetchImpl,
+        timeoutMs: outboundFetchOpts?.timeoutMs ?? 6_000,
+      });
+      if (res.ok) deliveredViaRelay = relayEmails.length;
+    } catch {
+      // Relay failures leave offers queued cleanly in the quiet OfferBox with zero email exposure
+    }
+  }
+
+  const campaignId = `bcmp_${crypto.randomBytes(8).toString("hex")}`;
+  const stored: StoredBlindCampaign = {
+    campaignId,
+    deploymentId,
+    ...(listSlugRaw ? { listSlug: listSlugRaw } : {}),
+    purpose,
+    sponsorName,
+    subject,
+    bodyText,
+    ...(ctaUrl ? { ctaUrl } : {}),
+    ...(offerUsdc !== undefined ? { offerUsdc } : {}),
+    kind,
+    recipientSubjectHashes: matched.map((m) => m.subjectHash),
+    recipientCount: matched.length,
+    deliveredViaRelay,
+    emailsExposedToSender: 0,
+    createdAt: nowSec,
+    createdAtIso: new Date(nowSec * 1000).toISOString(),
+  };
+
+  const ag = ensureAgenticState(store);
+  if (!ag.blindCampaigns) ag.blindCampaigns = {};
+  ag.blindCampaigns[campaignId] = stored;
+  pruneAgenticMap(ag.blindCampaigns, MAX_BLIND_CAMPAIGNS, (c) => c.createdAt);
+  store.persist();
+
+  const { recipientSubjectHashes: _hiddenHashes, ...publicSummary } = stored;
+  return { ok: true, status: 201, campaign: publicSummary };
+}
+
+export function listBlindCampaignsForDeployment(store: FtdpStore, deploymentId: string) {
+  const ag = ensureAgenticState(store);
+  return Object.values(ag.blindCampaigns || {})
+    .filter((c) => c.deploymentId === deploymentId)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, 50)
+    .map(({ recipientSubjectHashes: _h, ...pub }) => pub);
+}
+
+export function listOfferBoxForSubjectHashes(store: FtdpStore, subjectHashes: string[]) {
+  const cleanHashes = new Set(
+    subjectHashes
+      .map((h) => String(h || "").trim().toLowerCase())
+      .filter((h) => HEX32_RE.test(h))
+  );
+  if (cleanHashes.size === 0) return [];
+  const ag = ensureAgenticState(store);
+  const dismissed = new Set<string>();
+  for (const h of cleanHashes) {
+    for (const cid of ag.offerBoxDismissals?.[h] || []) dismissed.add(`${h}:${cid}`);
+  }
+
+  const offers: Array<Record<string, unknown>> = [];
+  for (const c of Object.values(ag.blindCampaigns || {}).sort((a, b) => b.createdAt - a.createdAt)) {
+    const matchedHash = c.recipientSubjectHashes.find(
+      (h) => cleanHashes.has(h) && !dismissed.has(`${h}:${c.campaignId}`)
+    );
+    if (!matchedHash) continue;
+    offers.push({
+      campaignId: c.campaignId,
+      deploymentId: c.deploymentId,
+      subjectHash: matchedHash,
+      kind: c.kind,
+      purpose: c.purpose,
+      sponsorName: c.sponsorName,
+      subject: c.subject,
+      bodyText: c.bodyText,
+      ctaUrl: c.ctaUrl || null,
+      offerUsdc: c.offerUsdc ?? 0,
+      createdAtIso: c.createdAtIso,
+      senderSawYourEmail: false,
+    });
+  }
+  return offers.slice(0, 50);
+}
+
+export function dismissOfferBoxItem(params: {
+  store: FtdpStore;
+  campaignId: string;
+  subjectHash: string;
+}): { ok: true; dismissed: true } | { ok: false; status: number; error: string } {
+  const hash = params.subjectHash.trim().toLowerCase();
+  if (!HEX32_RE.test(hash)) {
+    return { ok: false, status: 400, error: "Valid 0x-prefixed SHA-256 subjectHash is required" };
+  }
+  const ag = ensureAgenticState(params.store);
+  const campaign = ag.blindCampaigns?.[params.campaignId];
+  if (!campaign || !campaign.recipientSubjectHashes.includes(hash)) {
+    return { ok: false, status: 404, error: "OfferBox item not found for this subjectHash" };
+  }
+  if (!ag.offerBoxDismissals) ag.offerBoxDismissals = {};
+  const list = ag.offerBoxDismissals[hash] || [];
+  if (!list.includes(params.campaignId)) {
+    list.push(params.campaignId);
+    ag.offerBoxDismissals[hash] = list.slice(-200);
+    params.store.persist();
+  }
+  return { ok: true, dismissed: true };
+}

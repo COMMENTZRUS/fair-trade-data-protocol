@@ -2008,6 +2008,72 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
 
+      if (msg?.type === "CHECK_COMPLIANCE_OPTINS") {
+        const stored = await api.storage.local.get(["settings"]);
+        const syncKey = String(stored?.settings?.livingHistorySyncKey || "").trim();
+        if (!syncKey) {
+          sendResponse({ ok: false, error: "Link your FTDP Sync Key in Settings first to check opt-in history & OfferBox." });
+          return;
+        }
+        const hashes = Array.isArray(msg.subjectHashes)
+          ? msg.subjectHashes
+              .map((h) => String(h || "").trim().toLowerCase())
+              .filter((h) => /^0x[0-9a-f]{64}$/.test(h))
+              .slice(0, 20)
+          : [];
+        if (hashes.length === 0) {
+          sendResponse({ ok: false, error: "No valid local SHA-256 subjectHash generated." });
+          return;
+        }
+        const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
+        const qs = encodeURIComponent(hashes.join(","));
+        const headers = { "x-living-history-key": syncKey };
+        try {
+          const [optRes, offerRes] = await Promise.all([
+            fetch(`${nodeBase}/v1/compliance/my-opt-ins?subjectHashes=${qs}`, { headers }),
+            fetch(`${nodeBase}/v1/compliance/offerbox?subjectHashes=${qs}`, { headers }),
+          ]);
+          const optJson = await optRes.json().catch(() => ({}));
+          const offerJson = await offerRes.json().catch(() => ({}));
+          if (!optRes.ok) {
+            sendResponse({ ok: false, error: optJson.error || `Opt-in check failed (HTTP ${optRes.status})` });
+            return;
+          }
+          sendResponse({
+            ok: true,
+            items: Array.isArray(optJson.items) ? optJson.items : [],
+            offers: offerRes.ok && Array.isArray(offerJson.offers) ? offerJson.offers : [],
+          });
+        } catch (err) {
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : "Could not reach FTDP node." });
+        }
+        return;
+      }
+
+      if (msg?.type === "DISMISS_OFFERBOX_ITEM") {
+        const stored = await api.storage.local.get(["settings"]);
+        const syncKey = String(stored?.settings?.livingHistorySyncKey || "").trim();
+        const campaignId = String(msg.campaignId || "").trim();
+        const subjectHash = String(msg.subjectHash || "").trim().toLowerCase();
+        if (!syncKey || !campaignId || !/^0x[0-9a-f]{64}$/.test(subjectHash)) {
+          sendResponse({ ok: false, error: "Missing Sync Key, campaignId, or valid subjectHash." });
+          return;
+        }
+        const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
+        try {
+          const res = await fetch(`${nodeBase}/v1/compliance/offerbox/${encodeURIComponent(campaignId)}/dismiss`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-living-history-key": syncKey },
+            body: JSON.stringify({ subjectHash }),
+          });
+          const json = await res.json().catch(() => ({}));
+          sendResponse(res.ok ? { ok: true } : { ok: false, error: json.error || `HTTP ${res.status}` });
+        } catch (err) {
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : "Dismiss failed" });
+        }
+        return;
+      }
+
       sendResponse({ ok: false, error: "Unknown message type" });
     } catch (err) {
       sendResponse({ ok: false, error: err instanceof Error ? err.message : "Internal extension error" });

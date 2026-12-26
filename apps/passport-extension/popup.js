@@ -100,6 +100,11 @@ const grantScopeSelect = document.getElementById("grantScopeSelect");
 const createGrantBtn = document.getElementById("createGrantBtn");
 const mintedGrantTokenBox = document.getElementById("mintedGrantTokenBox");
 const contextGrantsListEl = document.getElementById("contextGrantsList");
+const optInDepIdInput = document.getElementById("optInDepIdInput");
+const optInIdentifierInput = document.getElementById("optInIdentifierInput");
+const checkOptInsBtn = document.getElementById("checkOptInsBtn");
+const optInResultsListEl = document.getElementById("optInResultsList");
+const offerBoxResultsListEl = document.getElementById("offerBoxResultsList");
 
 // Local UI State
 let appState = {
@@ -1478,6 +1483,129 @@ importEncryptedVaultInput?.addEventListener("change", async () => {
 });
 
 refreshGrantsBtn?.addEventListener("click", () => void loadContextGrants());
+
+async function sha256PrefixedLocal(str) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+  return "0x" + Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function normalizeE164Local(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const hasPlus = s.startsWith("+");
+  let digits = s.replace(/\D/g, "");
+  if (!digits) return "";
+  if (!hasPlus && digits.length === 10) digits = "1" + digits;
+  const out = "+" + digits;
+  return /^\+[1-9]\d{6,14}$/.test(out) ? out : "";
+}
+
+checkOptInsBtn?.addEventListener("click", async () => {
+  const rawId = (optInIdentifierInput?.value || "").trim();
+  const depId = (optInDepIdInput?.value || "").trim();
+  if (!rawId) {
+    showToast("Enter an email, +1 phone, or 0x subjectHash", true);
+    return;
+  }
+  const hashes = [];
+  if (/^0x[0-9a-f]{64}$/i.test(rawId)) {
+    hashes.push(rawId.toLowerCase());
+  } else if (!depId) {
+    showToast("Enter the site Deployment ID to hash email/phone locally, or paste a 0x subjectHash.", true);
+    return;
+  } else if (rawId.includes("@")) {
+    hashes.push(await sha256PrefixedLocal(`${depId}:contact:${rawId.toLowerCase()}`));
+  } else {
+    const e164 = normalizeE164Local(rawId);
+    if (!e164) {
+      showToast("Enter a valid email, phone number, or 0x SHA-256 hash", true);
+      return;
+    }
+    hashes.push(await sha256PrefixedLocal(`${depId}:phone:${e164}`));
+  }
+
+  optInResultsListEl?.replaceChildren();
+  offerBoxResultsListEl?.replaceChildren();
+  checkOptInsBtn.disabled = true;
+  try {
+    const res = await api.runtime.sendMessage({ type: "CHECK_COMPLIANCE_OPTINS", subjectHashes: hashes });
+    if (!res?.ok) {
+      showToast(res?.error || "Could not check opt-ins", true);
+      return;
+    }
+    const items = Array.isArray(res.items) ? res.items : [];
+    const offers = Array.isArray(res.offers) ? res.offers : [];
+
+    if (optInResultsListEl) {
+      const hdr = document.createElement("div");
+      hdr.style.fontWeight = "700";
+      hdr.style.color = "#cde6f2";
+      hdr.textContent = `Opt-In Receipts (${items.length})`;
+      optInResultsListEl.appendChild(hdr);
+      if (items.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "setting-desc";
+        empty.textContent = "No matching opt-in proofs found for this hash.";
+        optInResultsListEl.appendChild(empty);
+      } else {
+        for (const item of items) {
+          const row = document.createElement("div");
+          row.style.cssText = "padding:6px 8px;border-radius:8px;background:rgba(2,16,25,0.6);border:1px solid rgba(104,199,189,0.25);display:flex;flex-direction:column;gap:3px";
+          const title = document.createElement("div");
+          title.style.fontWeight = "700";
+          title.style.color = item.status === "revoked" ? "#fca5a5" : "#86efac";
+          title.textContent = `${item.siteName || item.deploymentId} · ${item.status.toUpperCase()} (${item.channel || "web"})`;
+          const meta = document.createElement("div");
+          meta.style.color = "#9ec0d4";
+          meta.textContent = `${Array.isArray(item.purposes) ? item.purposes.join(", ") : ""} · ${item.jurisdiction || ""}`;
+          row.append(title, meta);
+          optInResultsListEl.appendChild(row);
+        }
+      }
+    }
+
+    if (offerBoxResultsListEl) {
+      const hdr = document.createElement("div");
+      hdr.style.fontWeight = "700";
+      hdr.style.color = "#fde68a";
+      hdr.textContent = `Quiet OfferBox (${offers.length}) · 0 Emails Seen by Senders`;
+      offerBoxResultsListEl.appendChild(hdr);
+      for (const offer of offers) {
+        const card = document.createElement("div");
+        card.style.cssText = "padding:6px 8px;border-radius:8px;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.3);display:flex;flex-direction:column;gap:3px";
+        const top = document.createElement("div");
+        top.style.fontWeight = "700";
+        top.style.color = "#fef3c7";
+        top.textContent = `${offer.sponsorName}: ${offer.subject}`;
+        const body = document.createElement("div");
+        body.style.color = "#dceef7";
+        body.textContent = offer.bodyText || "";
+        const dismissBtn = document.createElement("button");
+        dismissBtn.type = "button";
+        dismissBtn.className = "btn-link";
+        dismissBtn.style.alignSelf = "flex-start";
+        dismissBtn.textContent = "Dismiss";
+        dismissBtn.addEventListener("click", async () => {
+          const dRes = await api.runtime.sendMessage({
+            type: "DISMISS_OFFERBOX_ITEM",
+            campaignId: offer.campaignId,
+            subjectHash: offer.subjectHash,
+          });
+          if (dRes?.ok) {
+            card.remove();
+            showToast("Offer dismissed");
+          } else {
+            showToast(dRes?.error || "Could not dismiss offer", true);
+          }
+        });
+        card.append(top, body, dismissBtn);
+        offerBoxResultsListEl.appendChild(card);
+      }
+    }
+  } finally {
+    checkOptInsBtn.disabled = false;
+  }
+});
 
 createGrantBtn?.addEventListener("click", async () => {
   const appName = (grantAppNameInput?.value || "").trim();

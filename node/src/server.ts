@@ -729,6 +729,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
         (pathname.startsWith("/v1/passport/") ||
           pathname.startsWith("/v1/living-history/") ||
           pathname.startsWith("/v1/consent/") ||
+          pathname === "/v1/compliance/my-opt-ins" ||
+          pathname === "/v1/compliance/offerbox" ||
+          pathname.startsWith("/v1/compliance/offerbox/") ||
           pathname === "/v1/x402/unions" ||
           pathname === "/v1/x402/data-unions")
     );

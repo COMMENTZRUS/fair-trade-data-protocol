@@ -1,0 +1,77 @@
+{
+  "name": "FTDP Auto-Compliant Smart Contact List & Send-Gate Sync (Zapier Blueprint)",
+  "version": "1.6.0",
+  "license": "MIT",
+  "description": "Import this blueprint pattern into Zapier Webhooks + Filter to auto-sync opted-in contacts, enforce Open-Loop Blacklist suppression, and trigger instant removals in HubSpot, Klaviyo, Mailchimp, SendGrid, and Twilio.",
+  "webhookSubscriptions": {
+    "endpoint": "POST https://ftdp-node-production.up.railway.app/v1/webhooks",
+    "headers": {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer <YOUR_OWNER_JWT_OR_OPERATOR_API_KEY>"
+    },
+    "body": {
+      "url": "https://hooks.zapier.com/hooks/catch/<YOUR_ACCOUNT>/<YOUR_HOOK>/",
+      "events": [
+        "compliance.opt_in_recorded",
+        "compliance.revoked",
+        "compliance.blind_campaign_sent"
+      ]
+    },
+    "signatureHeader": "x-ftdp-signature",
+    "timestampHeader": "x-ftdp-timestamp"
+  },
+  "zaps": [
+    {
+      "id": "zap-1-closed-loop-sync",
+      "title": "Pull Smart Contact List (Closed-Loop Whitelist) -> HubSpot / Klaviyo / Mailchimp",
+      "trigger": "Schedule by Zapier (Hourly) or Webhooks Catch Hook (`compliance.opt_in_recorded`)",
+      "action1_http": {
+        "method": "GET",
+        "url": "https://ftdp-node-production.up.railway.app/v1/compliance/deployments/{{deploymentId}}/smart-contacts?format=zapier",
+        "headers": {
+          "Authorization": "Bearer {{ftdpAgentKey}}"
+        }
+      },
+      "action2_loop": "Looping by Zapier over `items[]`",
+      "action3_destinations": [
+        "HubSpot: Create or Update Contact (map `ftdp_consent_proof_hash`, `ftdp_verify_url`, `ftdp_consent_timestamp`)",
+        "Klaviyo: Subscribe Profile to List",
+        "Mailchimp: Add/Update Subscriber"
+      ]
+    },
+    {
+      "id": "zap-2-instant-suppression",
+      "title": "Instant Revocation / Erasure -> Unsubscribe Everywhere",
+      "trigger": "Webhooks by Zapier Catch Hook (`event == compliance.revoked`)",
+      "filter": "`event` exactly matches `compliance.revoked`",
+      "actions": [
+        "HubSpot: Update Contact property `ftdp_opted_out = true` / add to Suppression List by `data.subjectHash`",
+        "Klaviyo: Suppress Profile matching `data.subjectHash`",
+        "Mailchimp: Archive / Unsubscribe member",
+        "SendGrid / Twilio: Add to Global Suppression / DNC list"
+      ]
+    },
+    {
+      "id": "zap-3-realtime-send-gate",
+      "title": "Pre-Send Compliance Gate (SMS / Voice TCPA + Whitelist/Blacklist)",
+      "trigger": "Before any campaign send or Twilio SMS/Voice flow",
+      "action1_send_gate": {
+        "method": "POST",
+        "url": "https://ftdp-node-production.up.railway.app/v1/compliance/check",
+        "headers": {
+          "Content-Type": "application/json",
+          "x-ftdp-write-token": "{{deploymentWriteToken}}"
+        },
+        "body": {
+          "deploymentId": "{{deploymentId}}",
+          "mode": "whitelist",
+          "purpose": "marketing_sms",
+          "quietHoursTimezone": "America/New_York",
+          "subjectHashes": ["{{subjectHash}}"]
+        }
+      },
+      "action2_filter": "Continue ONLY if `results[0].decision == 'allow'`",
+      "action3_send": "Send via Twilio / SendGrid / Mailchimp / Klaviyo"
+    }
+  ]
+}

@@ -313,6 +313,36 @@
           </div>
         </div>
 
+        <!-- Collapsible Cross-Site Opt-In History & Quiet OfferBox (zero raw PII over wire) -->
+        <div class="setting-card">
+          <details class="log-box" id="complianceOptInsDetails">
+            <summary>🧾 Opt-In History &amp; Quiet OfferBox</summary>
+            <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 8px">
+              <div class="setting-desc">
+                Check which sites hold your consent proof and read quiet, spam-free offers. Your email or phone is hashed locally on your device — never sent raw.
+              </div>
+              <input
+                type="text"
+                id="optInDepIdInput"
+                class="input-sm"
+                placeholder="Deployment ID (optional if pasting 0x hash)"
+                spellcheck="false"
+              />
+              <input
+                type="text"
+                id="optInIdentifierInput"
+                class="input-sm"
+                placeholder="Email, +1 phone, or 0x subjectHash"
+                spellcheck="false"
+                autocomplete="off"
+              />
+              <button type="button" id="checkOptInsBtn" class="btn-soft">Check My Opt-Ins &amp; OfferBox</button>
+              <div id="optInResultsList" style="display: flex; flex-direction: column; gap: 6px; font-size: 11px"></div>
+              <div id="offerBoxResultsList" style="display: flex; flex-direction: column; gap: 6px; font-size: 11px"></div>
+            </div>
+          </details>
+        </div>
+
         <!-- Collapsible Activity Log & Data Controls -->
         <div class="setting-card">
           <details class="log-box">

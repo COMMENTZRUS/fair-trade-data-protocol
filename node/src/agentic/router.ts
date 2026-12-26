@@ -56,8 +56,11 @@ import {
   verifyVaultTraitProof,
 } from "./contextVault";
 import {
+  buildCompliancePluginTemplates,
+  checkSendGate,
   exportSmartContactList,
   getComplianceDeploymentOverview,
+  lookupCrossSiteOptIns,
   proveComplianceEpoch,
   recordComplianceOptIn,
   recordComplianceRevocation,
@@ -67,6 +70,13 @@ import {
   verifyComplianceWriteAuth,
   verifyConsentProofPublic,
 } from "./complianceProofs";
+import {
+  createBlindCampaign,
+  dismissOfferBoxItem,
+  listBlindCampaignsForDeployment,
+  listOfferBoxForSubjectHashes,
+} from "./blindRelay";
+import { emitSignedWebhookEvent } from "./webhooks";
 import {
   authenticateLivingHistorySyncKey,
   deleteLivingHistorySession,
@@ -199,6 +209,9 @@ const VALID_WEBHOOK_EVENTS = new Set<WebhookEventName>([
   "union.query_settled",
   "union.epoch_distributed",
   "rfd.cleared",
+  "compliance.opt_in_recorded",
+  "compliance.revoked",
+  "compliance.blind_campaign_sent",
 ]);
 
 function safeDecode(segment: string): string {
@@ -2104,6 +2117,26 @@ export async function tryHandleAgenticRoute(
       apiBaseUrl,
     });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
+    await emitSignedWebhookEvent(
+      store,
+      "compliance.opt_in_recorded",
+      {
+        deploymentId: res.consent.deploymentId,
+        consentId: res.consent.consentId,
+        subjectHash: res.consent.subjectHash,
+        listSlug: res.consent.listSlug,
+        purposes: res.consent.purposes,
+        jurisdiction: res.consent.jurisdiction,
+        channel: res.consent.channel || "web",
+        consentProofHash: res.consent.consentProofHash,
+        consentTimestampIso: res.consent.consentTimestampIso,
+        verifyUrl: res.verifyUrl,
+        piiFields: 0,
+      },
+      nowSec,
+      ctx.outboundFetchOpts,
+      piiCrypto
+    );
     return jsonReply(res.status, {
       saved: true,
       consent: res.consent,
@@ -2134,6 +2167,49 @@ export async function tryHandleAgenticRoute(
     }
     const res = recordComplianceRevocation({ store, rawBody: parsed.body, nowSec });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
+    await emitSignedWebhookEvent(
+      store,
+      "compliance.revoked",
+      {
+        deploymentId: res.deploymentId,
+        subjectHash: res.subjectHash,
+        revocationProofHash: res.revocationProofHash,
+        revokedTimestampIso: res.revokedTimestampIso,
+        action: "suppress_and_erase",
+        piiFields: 0,
+      },
+      nowSec,
+      ctx.outboundFetchOpts,
+      piiCrypto
+    );
+    return jsonReply(res.status, res, { "Cache-Control": "no-store" });
+  }
+
+  if (pathname === "/v1/compliance/check" && method === "POST") {
+    if (!consumeIpRouteLimit("compliance-check", clientIp, 300, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for compliance send-gate checks." });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const depId = typeof parsed.body.deploymentId === "string" ? parsed.body.deploymentId.trim() : "";
+    const isOwnerOrOperator = Boolean(
+      isNodeOperator ||
+      (depId &&
+        (session || (agentKey && (hasAgentScope(agentKey, "read:catalog") || hasAgentScope(agentKey, "write:signals")))) &&
+        (canAccessComplianceDeployment(depId, "read:catalog").ok || canAccessComplianceDeployment(depId, "write:signals").ok))
+    );
+    const writeAuth = verifyComplianceWriteAuth({
+      store,
+      deploymentId: depId,
+      headers,
+      hasValidApiKey,
+      isOwnerOrOperator,
+    });
+    if (!writeAuth.ok) {
+      return jsonReply(writeAuth.status, { error: writeAuth.error });
+    }
+    const res = checkSendGate({ store, rawBody: parsed.body, nowSec, apiBaseUrl });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(res.status, res, { "Cache-Control": "no-store" });
   }
 
@@ -2145,6 +2221,14 @@ export async function tryHandleAgenticRoute(
     return jsonReply(200, getComplianceDeploymentOverview(store, depId, apiBaseUrl), { "Cache-Control": "no-store" });
   }
 
+  const cmpPluginsMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/plugins$/);
+  if (cmpPluginsMatch && method === "GET") {
+    const depId = safeDecode(cmpPluginsMatch[1]);
+    const authz = canAccessComplianceDeployment(depId, "read:catalog");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    return jsonReply(200, buildCompliancePluginTemplates(depId, apiBaseUrl), { "Cache-Control": "no-store" });
+  }
+
   const cmpContactsMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/smart-contacts$/);
   if (cmpContactsMatch && method === "GET") {
     const depId = safeDecode(cmpContactsMatch[1]);
@@ -2152,7 +2236,12 @@ export async function tryHandleAgenticRoute(
     if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
     const rawFmt = (url.searchParams.get("format") || "json").trim().toLowerCase();
     const fmt: SmartContactExportFormat =
-      rawFmt === "csv" || rawFmt === "hubspot" || rawFmt === "klaviyo" || rawFmt === "mailchimp"
+      rawFmt === "csv" ||
+      rawFmt === "hubspot" ||
+      rawFmt === "klaviyo" ||
+      rawFmt === "mailchimp" ||
+      rawFmt === "zapier" ||
+      rawFmt === "suppression"
         ? rawFmt
         : "json";
     const exported = exportSmartContactList({
@@ -2178,6 +2267,122 @@ export async function tryHandleAgenticRoute(
       };
     }
     return jsonReply(200, exported, { "Cache-Control": "no-store" });
+  }
+
+  if (pathname === "/v1/compliance/blind-campaigns" && method === "POST") {
+    if (!consumeIpRouteLimit("compliance-blind-campaign", clientIp, 30, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for blind email/OfferBox campaigns." });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const depId = typeof parsed.body.deploymentId === "string" ? parsed.body.deploymentId.trim() : "";
+    const authz = canAccessComplianceDeployment(depId, "manage:union");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    const res = await createBlindCampaign({
+      store,
+      piiCrypto,
+      deploymentId: depId,
+      rawBody: parsed.body,
+      nowSec,
+      outboundFetchOpts: ctx.outboundFetchOpts,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    await emitSignedWebhookEvent(
+      store,
+      "compliance.blind_campaign_sent",
+      {
+        deploymentId: res.campaign.deploymentId,
+        campaignId: res.campaign.campaignId,
+        listSlug: res.campaign.listSlug || null,
+        purpose: res.campaign.purpose,
+        kind: res.campaign.kind,
+        recipientCount: res.campaign.recipientCount,
+        deliveredViaRelay: res.campaign.deliveredViaRelay,
+        emailsExposedToSender: 0,
+      },
+      nowSec,
+      ctx.outboundFetchOpts,
+      piiCrypto
+    );
+    return jsonReply(res.status, { created: true, campaign: res.campaign }, { "Cache-Control": "no-store" });
+  }
+
+  const cmpBlindListMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/blind-campaigns$/);
+  if (cmpBlindListMatch && method === "GET") {
+    const depId = safeDecode(cmpBlindListMatch[1]);
+    const authz = canAccessComplianceDeployment(depId, "read:catalog");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    return jsonReply(
+      200,
+      { deploymentId: depId, emailsExposedToSender: 0, campaigns: listBlindCampaignsForDeployment(store, depId) },
+      { "Cache-Control": "no-store" }
+    );
+  }
+
+  if (pathname === "/v1/compliance/my-opt-ins" && method === "GET") {
+    const syncKeyHeader =
+      typeof headers["x-living-history-key"] === "string" ? headers["x-living-history-key"].trim() : undefined;
+    const syncOwner = syncKeyHeader ? authenticateLivingHistorySyncKey(store, syncKeyHeader, nowSec) : null;
+    const allowedCaller = Boolean(
+      isNodeOperator ||
+      session ||
+      syncOwner ||
+      (agentKey && hasAgentScope(agentKey, "read:catalog"))
+    );
+    if (!allowedCaller) {
+      return jsonReply(401, {
+        error: "Unauthorized: sign in or provide x-living-history-key / API key to view opt-in history",
+      });
+    }
+    const rawHashes = (url.searchParams.get("subjectHashes") || "").split(",").slice(0, 50);
+    const items = lookupCrossSiteOptIns({ store, subjectHashes: rawHashes, apiBaseUrl });
+    return jsonReply(200, { count: items.length, piiFields: 0, items }, { "Cache-Control": "no-store" });
+  }
+
+  if (pathname === "/v1/compliance/offerbox" && method === "GET") {
+    const syncKeyHeader =
+      typeof headers["x-living-history-key"] === "string" ? headers["x-living-history-key"].trim() : undefined;
+    const syncOwner = syncKeyHeader ? authenticateLivingHistorySyncKey(store, syncKeyHeader, nowSec) : null;
+    const allowedCaller = Boolean(
+      isNodeOperator ||
+      session ||
+      syncOwner ||
+      (agentKey && hasAgentScope(agentKey, "read:catalog"))
+    );
+    if (!allowedCaller) {
+      return jsonReply(401, {
+        error: "Unauthorized: sign in or provide x-living-history-key / API key to view OfferBox",
+      });
+    }
+    const rawHashes = (url.searchParams.get("subjectHashes") || "").split(",").slice(0, 50);
+    const offers = listOfferBoxForSubjectHashes(store, rawHashes);
+    return jsonReply(200, { count: offers.length, senderSawYourEmail: false, offers }, { "Cache-Control": "no-store" });
+  }
+
+  const offerDismissMatch = pathname.match(/^\/v1\/compliance\/offerbox\/([^/]+)\/dismiss$/);
+  if (offerDismissMatch && method === "POST") {
+    const syncKeyHeader =
+      typeof headers["x-living-history-key"] === "string" ? headers["x-living-history-key"].trim() : undefined;
+    const syncOwner = syncKeyHeader ? authenticateLivingHistorySyncKey(store, syncKeyHeader, nowSec) : null;
+    const allowedCaller = Boolean(
+      isNodeOperator ||
+      session ||
+      syncOwner ||
+      (agentKey && hasAgentScope(agentKey, "read:catalog"))
+    );
+    if (!allowedCaller) {
+      return jsonReply(401, { error: "Unauthorized: sign in or provide x-living-history-key / API key" });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const subjectHash = typeof parsed.body.subjectHash === "string" ? parsed.body.subjectHash : "";
+    const res = dismissOfferBoxItem({
+      store,
+      campaignId: safeDecode(offerDismissMatch[1]),
+      subjectHash,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, res, { "Cache-Control": "no-store" });
   }
 
   const cmpProveMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/epochs\/prove$/);

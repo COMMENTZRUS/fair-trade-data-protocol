@@ -1,6 +1,6 @@
-/* Fair Trade Data Protocol (FTDP) Auto-Capture & Compliance Proof Browser Snippet v1.5.0 (MIT) */
+/* Fair Trade Data Protocol (FTDP) Auto-Capture & Compliance Proof Browser Snippet v1.6.0 (MIT) */
 (function (global) {
-  var SNIPPET_VERSION = "1.5.0";
+  var SNIPPET_VERSION = "1.6.0";
   var BLOCKED_FIELD_RE = /pass(word|wd)?|pwd|secret|token|csrf|cvv|cvc|ccnum|card|cc[-_]|pan|exp(ir)?|pin|otp|2fa|mfa|session|api.?key|auth|bearer|user.?id|iban|routing|ssn|social.?sec|private.?key|mnemonic|seed.?phrase|recovery|bank.?account/i;
   var BLOCKED_AUTOCOMPLETE_RE = /^(?:cc-|current-password|new-password|one-time-code|username)/i;
   var PII_FIELD_RE = /email|e-mail|phone|mobile|tel|first.?name|last.?name|full.?name|^name$|address|street|city|zip|postal|dob|birth/i;
@@ -1171,8 +1171,21 @@
     }
   }
 
+  function normalizeE164Phone(raw) {
+    if (!raw) return "";
+    var s = String(raw).trim();
+    if (!s) return "";
+    var hasPlus = s.charAt(0) === "+";
+    var digits = s.replace(/\D/g, "");
+    if (!digits) return "";
+    if (!hasPlus && digits.length === 10) digits = "1" + digits;
+    var out = "+" + digits;
+    return /^\+[1-9]\d{6,14}$/.test(out) ? out : "";
+  }
+
   var FTDP = {
     version: SNIPPET_VERSION,
+    _normalizeE164Phone: normalizeE164Phone,
     _classifyFormFields: classifyFormFields,
     _extractSafeCookies: extractSafeCookies,
     _importPriorFirstPartyCookies: importPriorFirstPartyCookies,
@@ -1329,25 +1342,31 @@
     recordOptIn: async function (opts) {
       var o = opts && typeof opts === "object" ? opts : {};
       var rawEmail = typeof o.email === "string" ? o.email.trim().toLowerCase() : "";
+      var e164Phone = typeof o.phone === "string" ? normalizeE164Phone(o.phone) : "";
       var rawExtId = typeof o.externalId === "string" ? o.externalId.trim() : "";
-      var normalizedId = rawEmail || rawExtId || String(state.userId || "anonymous");
       var subjectHash =
         typeof o.subjectHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(o.subjectHash.trim())
           ? o.subjectHash.trim().toLowerCase()
-          : await sha256Hex(String(state.deploymentId || "") + ":contact:" + normalizedId);
+          : e164Phone && !rawEmail
+          ? await sha256Hex(String(state.deploymentId || "") + ":phone:" + e164Phone)
+          : await sha256Hex(String(state.deploymentId || "") + ":contact:" + (rawEmail || rawExtId || String(state.userId || "anonymous")));
       // Note: client-clock timestamp for UX/proof binding; server must record authoritative receipt time.
       var consentTimestampIso = new Date().toISOString();
       var consentTimestampSec = Math.floor(Date.now() / 1000);
       var policyVersion = sanitizeText(o.policyVersion || state.compliance.policyVersion || "2026-01", 32) || "2026-01";
       var jurisdiction = String(o.jurisdiction || state.compliance.jurisdiction || "GLOBAL").trim().toUpperCase();
       var listSlug = normalizeTopicSlug(o.listSlug || state.compliance.defaultListSlug || "default-contacts") || "default-contacts";
-      var purposesRaw = Array.isArray(o.purposes) && o.purposes.length > 0 ? o.purposes : ["marketing_email"];
+      var purposesRaw = Array.isArray(o.purposes) && o.purposes.length > 0 ? o.purposes : [e164Phone && !rawEmail ? "marketing_sms" : "marketing_email"];
       var purposeSet = {};
       purposesRaw.forEach(function (p) {
         var clean = String(p || "").trim().toLowerCase();
         if (clean) purposeSet[clean] = true;
       });
       var sortedPurposes = Object.keys(purposeSet).sort();
+      var rawChannel = typeof o.channel === "string" ? o.channel.trim().toLowerCase() : "";
+      var channel = rawChannel === "email" || rawChannel === "sms" || rawChannel === "voice" || rawChannel === "web"
+        ? rawChannel
+        : (e164Phone && !rawEmail ? "sms" : (rawEmail ? "email" : "web"));
       var resolvedPolicyHash =
         typeof o.policyHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(o.policyHash.trim())
           ? o.policyHash.trim().toLowerCase()
@@ -1382,6 +1401,7 @@
         subjectHash: subjectHash,
         purposes: sortedPurposes,
         jurisdiction: jurisdiction,
+        channel: channel,
         policyVersion: policyVersion,
         policyHash: resolvedPolicyHash,
         listSlug: listSlug,
@@ -1392,6 +1412,12 @@
         consentProofHash: consentProofHash,
         snippetVersion: SNIPPET_VERSION
       };
+      if (typeof o.quietHoursTimezone === "string" && o.quietHoursTimezone.trim()) {
+        payload.quietHoursTimezone = o.quietHoursTimezone.trim().slice(0, 48);
+      }
+      if (typeof o.reassignedNumberCheckedAt === "string" && o.reassignedNumberCheckedAt.trim()) {
+        payload.reassignedNumberCheckedAt = o.reassignedNumberCheckedAt.trim();
+      }
       if (rawEmail || (typeof o.name === "string" && o.name.trim())) {
         payload.contactPayload = {};
         if (rawEmail) payload.contactPayload.email = rawEmail;
@@ -1421,6 +1447,7 @@
       }
       return Object.assign({}, respData, {
         subjectHash: subjectHash,
+        channel: channel,
         consentProofHash: consentProofHash,
         consentTimestampIso: consentTimestampIso,
         policyHash: resolvedPolicyHash
@@ -1429,17 +1456,20 @@
     recordRevocation: async function (opts) {
       var o = opts && typeof opts === "object" ? opts : {};
       var rawEmail = typeof o.email === "string" ? o.email.trim().toLowerCase() : "";
+      var e164Phone = typeof o.phone === "string" ? normalizeE164Phone(o.phone) : "";
       var rawExtId = typeof o.externalId === "string" ? o.externalId.trim() : "";
       var subjectHash =
         typeof o.subjectHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(o.subjectHash.trim())
           ? o.subjectHash.trim().toLowerCase()
+          : e164Phone && !rawEmail
+          ? await sha256Hex(String(state.deploymentId || "") + ":phone:" + e164Phone)
           : await sha256Hex(
               String(state.deploymentId || "") + ":contact:" + (rawEmail || rawExtId || String(state.userId || "anonymous"))
             );
       var revokePurposes = Array.isArray(o.purposes) ? o.purposes.map(function (p) { return String(p || "").trim().toLowerCase(); }).filter(Boolean) : [];
       var jurisdiction = String(o.jurisdiction || state.compliance.jurisdiction || "GLOBAL").trim().toUpperCase();
       var reason = sanitizeText(o.reason || "user_opt_out", 120);
-      // Raw email is NEVER transmitted on revocation — only subjectHash leaves the browser
+      // Raw email & phone are NEVER transmitted on revocation — only subjectHash leaves the browser
       var payload = {
         deploymentId: state.deploymentId,
         subjectHash: subjectHash,
@@ -1471,6 +1501,46 @@
         subjectHash: subjectHash,
         revoked: true
       });
+    },
+    checkSendGate: async function (opts) {
+      var o = opts && typeof opts === "object" ? opts : {};
+      var mode = o.mode === "blacklist" ? "blacklist" : "whitelist";
+      var purpose = String(o.purpose || "marketing_email").trim().toLowerCase();
+      var list = Array.isArray(o.subjectHashes) ? o.subjectHashes.slice() : [];
+      if (typeof o.email === "string" && o.email.trim()) {
+        list.push(await sha256Hex(String(state.deploymentId || "") + ":contact:" + o.email.trim().toLowerCase()));
+      }
+      if (typeof o.phone === "string" && o.phone.trim()) {
+        var p = normalizeE164Phone(o.phone);
+        if (p) list.push(await sha256Hex(String(state.deploymentId || "") + ":phone:" + p));
+      }
+      if (!state.endpoint || !state.deploymentId) {
+        throw new Error("FTDP.checkSendGate: call FTDP.init({ endpoint, deploymentId }) first");
+      }
+      var body = {
+        deploymentId: state.deploymentId,
+        mode: mode,
+        purpose: purpose,
+        subjectHashes: list
+      };
+      if (typeof o.recipientHour === "number") body.recipientHour = o.recipientHour;
+      if (typeof o.quietHoursTimezone === "string" && o.quietHoursTimezone.trim()) {
+        body.quietHoursTimezone = o.quietHoursTimezone.trim();
+      }
+      var headers = { "Content-Type": "application/json" };
+      if (state.apiKey) headers["x-ftdp-api-key"] = state.apiKey;
+      if (state.writeToken) headers["x-ftdp-write-token"] = state.writeToken;
+      var resp = await global.fetch(state.endpoint + "/v1/compliance/check", {
+        method: "POST",
+        headers: headers,
+        body: JSON.stringify(body),
+        redirect: "error"
+      });
+      var respData = await resp.json().catch(function () { return {}; });
+      if (!resp.ok) {
+        throw new Error(respData.error || ("Send-Gate check failed (HTTP " + resp.status + ")"));
+      }
+      return respData;
     }
   };
   FTDP.trackEngagement = FTDP.trackStoryAction;

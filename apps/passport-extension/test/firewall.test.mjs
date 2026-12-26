@@ -1295,3 +1295,23 @@ test("Whole-stack security regressions: C1, H15, H17, M3, M6, M10, L2, L3, L5, L
   const readme = fs.readFileSync(path.join(extRoot, "README.md"), "utf8");
   assert.match(readme, /v3\.7\.0/, "INFO: README version updated to v3.7.0");
 });
+
+test("Cross-Site Opt-In History & Quiet OfferBox card hashes locally, pins default node, and avoids innerHTML", () => {
+  const popupHtml = fs.readFileSync(path.join(extRoot, "popup.html"), "utf8");
+  const popupJs = fs.readFileSync(path.join(extRoot, "popup.js"), "utf8");
+  const bgJs = fs.readFileSync(path.join(extRoot, "src", "background.js"), "utf8");
+
+  assert.ok(popupHtml.includes('id="complianceOptInsDetails"'), "Opt-In History details card must exist in Settings");
+  assert.ok(popupHtml.includes('id="checkOptInsBtn"'), "Check My Opt-Ins button must exist");
+  assert.ok(popupJs.includes("CHECK_COMPLIANCE_OPTINS"), "popup.js must route opt-in lookup via background worker");
+  assert.ok(popupJs.includes("DISMISS_OFFERBOX_ITEM"), "popup.js must route offer dismiss via background worker");
+  assert.ok(popupJs.includes("sha256PrefixedLocal"), "popup.js must hash email/phone strictly locally");
+  assert.ok(!popupJs.includes("innerHTML"), "popup.js must avoid innerHTML");
+  assert.match(
+    bgJs,
+    /CHECK_COMPLIANCE_OPTINS[\s\S]*const nodeBase = DEFAULT_NODE_URL\.replace/,
+    "Background must send x-living-history-key only to DEFAULT_NODE_URL"
+  );
+  assert.ok(bgJs.includes("/v1/compliance/my-opt-ins"), "Background must call /v1/compliance/my-opt-ins");
+  assert.ok(bgJs.includes("/v1/compliance/offerbox"), "Background must call /v1/compliance/offerbox");
+});

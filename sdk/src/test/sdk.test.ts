@@ -483,7 +483,7 @@ test("ftdp-snippet.js v1.2.0 auto-extracts news topics, scrubs PII, tracks SPA r
     trackStoryAction: (action: string, payload?: Record<string, unknown>) => Promise<unknown>;
   };
 
-  assert.equal(FTDP.version, "1.5.0");
+  assert.equal(FTDP.version, "1.6.0");
 
   // 1b. Zero-PII First-Party Prior-Cookie Importer (v1.3.0)
   const importedCookies = FTDP._importPriorFirstPartyCookies(
@@ -547,7 +547,7 @@ test("ftdp-snippet.js v1.2.0 auto-extracts news topics, scrubs PII, tracks SPA r
   assert.equal(pvAnon.deviceClass, "desktop");
   assert.equal(pvAnon.trafficChannel, "social");
   assert.equal(pvAnon.language, "en-US");
-  assert.equal(pvAnon.snippetVersion, "1.5.0");
+  assert.equal(pvAnon.snippetVersion, "1.6.0");
   assert.equal(pvAnon.cookieBridgeMatched, true);
   assert.equal(pvAnon.cookieBridgeProvider, "ga4");
   const priorAnon = capturedRequests[1].body.anon as Record<string, unknown>;
@@ -871,7 +871,7 @@ test("Sprint 3B hardening: 32B pubkey checks, decodeBase58 caps, RPC https + str
   assert.ok(iface.getFunction("saveRPSForToken"));
 });
 
-test("ftdp-snippet.js v1.5.0 records timestamped compliance opt-in proofs & zero-email revocations", async () => {
+test("ftdp-snippet.js v1.6.0 records timestamped compliance opt-in proofs, TCPA E.164 phone hashes, zero-PII revocations & Send-Gate", async () => {
   const snippetPath = path.resolve(__dirname, "..", "ftdp-snippet.js");
   const source = fs.readFileSync(snippetPath, "utf8");
   const captured: Array<{ url: string; body: Record<string, unknown> }> = [];
@@ -892,10 +892,11 @@ test("ftdp-snippet.js v1.5.0 records timestamped compliance opt-in proofs & zero
     init: (cfg: Record<string, unknown>) => unknown;
     recordOptIn: (opts: Record<string, unknown>) => Promise<Record<string, unknown>>;
     recordRevocation: (opts: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    checkSendGate: (opts: Record<string, unknown>) => Promise<Record<string, unknown>>;
     track: (eventName: string) => Promise<{ skipped?: boolean }>;
   };
 
-  assert.equal(FTDP.version, "1.5.0");
+  assert.equal(FTDP.version, "1.6.0");
   const depId = "0x" + "ef".repeat(32);
   FTDP.init({
     endpoint: "https://node.fairtradedata.org/",
@@ -920,6 +921,7 @@ test("ftdp-snippet.js v1.5.0 records timestamped compliance opt-in proofs & zero
     "0x" +
     nodeCrypto.createHash("sha256").update(`${depId}:contact:alice@example.org`).digest("hex");
   assert.equal(optIn.subjectHash, expectedSubject);
+  assert.equal(optIn.channel, "email");
   assert.match(String(optIn.consentProofHash), /^0x[0-9a-f]{64}$/);
   assert.match(String(optIn.policyHash), /^0x[0-9a-f]{64}$/);
   assert.ok(!Number.isNaN(Date.parse(String(optIn.consentTimestampIso))));
@@ -929,16 +931,48 @@ test("ftdp-snippet.js v1.5.0 records timestamped compliance opt-in proofs & zero
   assert.equal(captured[0].body.jurisdiction, "GDPR");
   assert.equal(captured[0].body.listSlug, "newsletter-eu");
 
-  // Revocation hashes locally and NEVER transmits raw email over the wire
+  // SMS / TCPA E.164 phone hashing
+  const smsOptIn = await FTDP.recordOptIn({
+    phone: "(415) 555-0199",
+    jurisdiction: "TCPA",
+    quietHoursTimezone: "America/Los_Angeles",
+  });
+  const expectedPhoneHash =
+    "0x" +
+    nodeCrypto.createHash("sha256").update(`${depId}:phone:+14155550199`).digest("hex");
+  assert.equal(smsOptIn.subjectHash, expectedPhoneHash);
+  assert.equal(smsOptIn.channel, "sms");
+  assert.equal(captured[1].body.channel, "sms");
+  assert.equal(captured[1].body.quietHoursTimezone, "America/Los_Angeles");
+
+  // Revocation hashes locally and NEVER transmits raw email/phone over the wire
   const rev = await FTDP.recordRevocation({
     email: "Alice@Example.ORG",
     reason: "gdpr_erasure_request",
   });
   assert.equal(rev.subjectHash, expectedSubject);
   assert.equal(rev.revoked, true);
-  assert.equal(captured.length, 2);
-  assert.equal(captured[1].url, "https://node.fairtradedata.org/v1/compliance/revocations");
-  assert.ok(!JSON.stringify(captured[1].body).toLowerCase().includes("alice@example.org"));
+  assert.equal(captured.length, 3);
+  assert.equal(captured[2].url, "https://node.fairtradedata.org/v1/compliance/revocations");
+  assert.ok(!JSON.stringify(captured[2].body).toLowerCase().includes("alice@example.org"));
+
+  // Phone revocation hashes locally with E.164 normalization and never leaks phone digits
+  const phoneRev = await FTDP.recordRevocation({ phone: "415-555-0199", jurisdiction: "TCPA", reason: "reassigned_number" });
+  assert.equal(phoneRev.subjectHash, expectedPhoneHash);
+  assert.ok(!JSON.stringify(captured[3].body).includes("4155550199"));
+
+  // Send-Gate helper posts hashed identifiers only
+  await FTDP.checkSendGate({
+    mode: "blacklist",
+    purpose: "marketing_sms",
+    phone: "+1 415 555 0199",
+    recipientHour: 14,
+  });
+  assert.equal(captured[4].url, "https://node.fairtradedata.org/v1/compliance/check");
+  assert.equal(captured[4].body.mode, "blacklist");
+  assert.equal(captured[4].body.recipientHour, 14);
+  assert.deepEqual(Array.from(captured[4].body.subjectHashes as string[]), [expectedPhoneHash]);
+  assert.ok(!JSON.stringify(captured[4].body).includes("4155550199"));
 
   const blocked = await FTDP.track("page_view");
   assert.equal(blocked.skipped, true);

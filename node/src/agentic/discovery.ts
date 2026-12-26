@@ -114,6 +114,11 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       complianceSimulate: `${cleanApi}/v1/compliance/simulate`,
       complianceOptIns: `${cleanApi}/v1/compliance/opt-ins`,
       complianceRevocations: `${cleanApi}/v1/compliance/revocations`,
+      complianceSendGate: `${cleanApi}/v1/compliance/check`,
+      compliancePlugins: `${cleanApi}/v1/compliance/deployments/{deploymentId}/plugins`,
+      complianceBlindCampaigns: `${cleanApi}/v1/compliance/blind-campaigns`,
+      complianceMyOptIns: `${cleanApi}/v1/compliance/my-opt-ins`,
+      complianceOfferBox: `${cleanApi}/v1/compliance/offerbox`,
       complianceOverview: `${cleanApi}/v1/compliance/deployments/{deploymentId}/overview`,
       complianceSmartContacts: `${cleanApi}/v1/compliance/deployments/{deploymentId}/smart-contacts`,
       complianceProveEpoch: `${cleanApi}/v1/compliance/deployments/{deploymentId}/epochs/prove`,
@@ -154,7 +159,14 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       interoperability: {
         sisterProtocol: "Panorama Protocol",
         panoramaCatalogUrl: "https://panorama-market-api-production.up.railway.app/v1/x402/data-unions",
-        webhooks: ["union.query_settled", "union.epoch_distributed", "rfd.cleared"],
+        webhooks: [
+          "union.query_settled",
+          "union.epoch_distributed",
+          "rfd.cleared",
+          "compliance.opt_in_recorded",
+          "compliance.revoked",
+          "compliance.blind_campaign_sent",
+        ],
       },
       decentralizedAccessControl: {
         replaces: ["Lit Protocol", "SourceHub x/acp"],
@@ -266,13 +278,17 @@ ${MCP_TOOL_NAMES.map((t) => `- ${t}`).join("\n")}
 - Execute Approved Compute Job: POST ${cleanApi}/v1/clean-rooms/:id/jobs (zero raw rows exported; enforces k-anonymity & ε-DP budget)
 - Audit Log: GET ${cleanApi}/v1/clean-rooms/:id/audit
 
-## Compliance Proof-as-a-Service & Auto-Compliant Smart Contact Lists (GDPR, CCPA & EU AI Act)
-- Browser Snippet (v1.5.0): Declarative \`<form data-ftdp-compliance-list="..." data-ftdp-purposes="...">\` + \`[data-ftdp-consent-checkbox]\`, \`FTDP.recordOptIn()\`, and zero-email local-hash \`FTDP.recordRevocation()\`
+## Compliance Proof-as-a-Service & Auto-Compliant Smart Contact Lists (GDPR, CCPA, TCPA & EU AI Act)
+- Browser Snippet (v1.6.0): Declarative \`<form data-ftdp-compliance-list="..." data-ftdp-purposes="...">\` + \`[data-ftdp-consent-checkbox]\`, E.164 SMS/Voice TCPA support, \`FTDP.recordOptIn()\`, zero-email local-hash \`FTDP.recordRevocation()\`, and \`FTDP.checkSendGate()\`
 - Public Groth16 Exclusion Simulator (no auth): POST ${cleanApi}/v1/compliance/simulate
-- Record Timestamped Opt-In Proof: POST ${cleanApi}/v1/compliance/opt-ins (owner/operator/write-token auth required unless FTDP_ALLOW_PUBLIC_COMPLIANCE_FORMS=true; SHA-256 subjectHash + policyHash; optional contact encrypted owner-only via AES-256-GCM)
-- Zero-Email Opt-Out / GDPR Art. 17 Erasure: POST ${cleanApi}/v1/compliance/revocations (accepts subjectHash [recommended, zero-email] or raw email [hashed and discarded immediately]; permanently deletes encrypted contact envelope & writes zero-PII tombstone; owner/operator/write-token auth required unless FTDP_ALLOW_PUBLIC_COMPLIANCE_FORMS=true)
+- Record Timestamped Opt-In Proof: POST ${cleanApi}/v1/compliance/opt-ins (supports email, E.164 phone, channel=email|sms|voice|web, TCPA quietHoursTimezone; emits signed webhook \`compliance.opt_in_recorded\`)
+- Zero-Email Opt-Out / GDPR Art. 17 Erasure: POST ${cleanApi}/v1/compliance/revocations (accepts subjectHash [recommended], email, or E.164 phone; deletes encrypted contactEnvelope & writes zero-PII tombstone; emits signed webhook \`compliance.revoked\`)
+- Real-Time ESP / Dialer Send-Gate: POST ${cleanApi}/v1/compliance/check (Closed-Loop Whitelist or Open-Loop Blacklist + Solana Force-Revoke + TCPA 8 AM-9 PM quiet hours)
+- Turnkey Plugin Blueprints: GET ${cleanApi}/v1/compliance/deployments/:id/plugins (HubSpot, Klaviyo, Mailchimp, Zapier, SendGrid, Twilio, Shopify, WordPress)
+- Smart Contact Lists Export (owner / scoped key): GET ${cleanApi}/v1/compliance/deployments/:id/smart-contacts?format=json|csv|hubspot|klaviyo|mailchimp|zapier|suppression (auto-excludes off-chain & Solana L1 Force-Revoke withdrawals)
+- Blind Email Relay & Quiet OfferBox: POST ${cleanApi}/v1/compliance/blind-campaigns | GET ${cleanApi}/v1/compliance/deployments/:id/blind-campaigns (zero emails exposed to sender)
+- Cross-Site Opt-In History & Quiet OfferBox (auth required): GET ${cleanApi}/v1/compliance/my-opt-ins | GET ${cleanApi}/v1/compliance/offerbox | POST ${cleanApi}/v1/compliance/offerbox/:campaignId/dismiss
 - Compliance Overview (owner / scoped key): GET ${cleanApi}/v1/compliance/deployments/:id/overview
-- Smart Contact Lists Export (owner / scoped key): GET ${cleanApi}/v1/compliance/deployments/:id/smart-contacts?format=json|csv|hubspot|klaviyo|mailchimp (auto-excludes off-chain & Solana L1 Force-Revoke withdrawals; CSV formula-injection neutralized)
 - Prove Audit Epoch (owner / scoped key): POST ${cleanApi}/v1/compliance/deployments/:id/epochs/prove (196B BLS12-381 Groth16 + RISC Zero ReceiptClaim, piiFields: 0)
 - Public Regulator Verification (no auth, 0 PII): GET ${cleanApi}/v1/compliance/epochs/:epochId/verify | GET ${cleanApi}/v1/compliance/proofs/:consentProofHash/verify
 - MCP Tools: \`ftdp_verify_compliance_epoch\` & \`ftdp_read_user_context\` (BYOC AI Memory Vaults, Living History v3.7.0)
@@ -868,13 +884,65 @@ export function buildOpenApiJson(apiBaseUrl: string) {
           responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
         },
       },
+      "/v1/compliance/check": {
+        post: {
+          summary: "Real-time ESP/dialer Send-Gate (Closed-Loop Whitelist or Open-Loop Blacklist + Solana Force-Revoke + TCPA 8 AM-9 PM quiet hours)",
+          security: [{ ApiKeyAuth: [] }, { AgentKeyBearer: [] }, { AgentKeyHeader: [] }],
+          responses: { "200": { description: "Per-subjectHash allow/block decisions" }, "401": { description: "Unauthorized" } },
+        },
+      },
+      "/v1/compliance/deployments/{deploymentId}/plugins": {
+        get: {
+          summary: "Get turnkey Smart Contact List & Send-Gate plugin blueprints (HubSpot, Klaviyo, Mailchimp, Zapier, SendGrid, Twilio, Shopify, WordPress)",
+          parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }],
+          security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "Plugin blueprints" }, "401": { description: "Unauthorized" } },
+        },
+      },
+      "/v1/compliance/blind-campaigns": {
+        post: {
+          summary: "Send a blind email campaign or quiet OfferBox item to active opted-in subjectHashes with zero email exposure to sender",
+          security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
+          responses: { "201": { description: "Blind campaign created (emailsExposedToSender: 0)" }, "401": { description: "Unauthorized" } },
+        },
+      },
+      "/v1/compliance/deployments/{deploymentId}/blind-campaigns": {
+        get: {
+          summary: "List blind campaigns for a deployment (zero emails or subjectHashes exposed)",
+          parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }],
+          security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" } },
+        },
+      },
+      "/v1/compliance/my-opt-ins": {
+        get: {
+          summary: "Cross-site Opt-In History lookup by client-computed subjectHashes (auth required)",
+          security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "Opt-in records (piiFields: 0)" }, "401": { description: "Unauthorized" } },
+        },
+      },
+      "/v1/compliance/offerbox": {
+        get: {
+          summary: "List quiet OfferBox items for client-computed subjectHashes (auth required)",
+          security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "OfferBox items" }, "401": { description: "Unauthorized" } },
+        },
+      },
+      "/v1/compliance/offerbox/{campaignId}/dismiss": {
+        post: {
+          summary: "Dismiss an OfferBox item for a given subjectHash (auth required)",
+          parameters: [{ name: "campaignId", in: "path", required: true, schema: { type: "string" } }],
+          security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }],
+          responses: { "200": { description: "Dismissed" }, "401": { description: "Unauthorized" } },
+        },
+      },
       "/v1/compliance/deployments/{deploymentId}/smart-contacts": {
         get: {
-          summary: "Export auto-compliant Smart Contact List (format=json|csv|hubspot|klaviyo|mailchimp; excludes off-chain & Solana L1 Force-Revoke withdrawals)",
+          summary: "Export auto-compliant Smart Contact List (format=json|csv|hubspot|klaviyo|mailchimp|zapier|suppression; excludes off-chain & Solana L1 Force-Revoke withdrawals)",
           parameters: [
             { name: "deploymentId", in: "path", required: true, schema: { type: "string" } },
             { name: "listSlug", in: "query", required: false, schema: { type: "string" } },
-            { name: "format", in: "query", required: false, schema: { type: "string", enum: ["json", "csv", "hubspot", "klaviyo", "mailchimp"] } },
+            { name: "format", in: "query", required: false, schema: { type: "string", enum: ["json", "csv", "hubspot", "klaviyo", "mailchimp", "zapier", "suppression"] } },
           ],
           security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
           responses: { "200": { description: "Auto-compliant Smart Contact List" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },

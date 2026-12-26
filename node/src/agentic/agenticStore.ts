@@ -212,7 +212,13 @@ export interface A2aRfdRecord {
   createdAt: number;
 }
 
-export type WebhookEventName = "union.query_settled" | "union.epoch_distributed" | "rfd.cleared";
+export type WebhookEventName =
+  | "union.query_settled"
+  | "union.epoch_distributed"
+  | "rfd.cleared"
+  | "compliance.opt_in_recorded"
+  | "compliance.revoked"
+  | "compliance.blind_campaign_sent";
 
 export interface WebhookSubscription {
   id: string;
@@ -429,6 +435,10 @@ export interface AgenticState {
   complianceConsents?: Record<string, import("./complianceProofs").StoredComplianceConsent>;
   /** Verifiable BLS12-381 Groth16 regulatory exclusion audit epochs */
   complianceEpochs?: Record<string, import("./complianceProofs").StoredComplianceEpoch>;
+  /** Zero-PII Blind Email Relay campaigns & quiet OfferBox entries */
+  blindCampaigns?: Record<string, import("./blindRelay").StoredBlindCampaign>;
+  /** subjectHash => dismissed blind campaign IDs */
+  offerBoxDismissals?: Record<string, string[]>;
   /** 1-click prepaid USDC subscription passes (24h / 30d / annual, zero utility tokens) */
   subscriptionPasses?: Record<string, import("./marketplace").SubscriptionPassRecord>;
   /** Compute-to-Data pinned-SHA-256 WASM/Docker algorithm marketplace */

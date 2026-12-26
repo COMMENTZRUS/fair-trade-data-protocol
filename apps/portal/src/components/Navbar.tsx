@@ -173,7 +173,7 @@ export function Navbar({
     : `ETH ${truncateAddress(evmWallet, 5, 3)}${hasBearerJwt ? " ✓" : ""}`;
 
   const dataUnionsActive = view === "data-unions" || view === "private-unions" || view === "clean-rooms";
-  const productsActive = view === "living-history" || view === "compliance" || view === "dashboard";
+  const productsActive = view === "living-history" || view === "dashboard";
   const docsActive = view === "developers" || view === "learn";
 
   return (
@@ -267,15 +267,6 @@ export function Navbar({
                     type="button"
                     role="menuitem"
                     className="ftd-dropdown-item"
-                    onClick={() => { closeAllMenus(); onOpenComplianceProofs(); }}
-                  >
-                    <strong>Compliance Proofs &amp; Smart Lists</strong>
-                    <span>Automatic GDPR, CCPA &amp; EU AI Act consent proofs + clean contact lists</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="ftd-dropdown-item"
                     onClick={() => { closeAllMenus(); onOpenDashboard(); }}
                   >
                     <strong>Publisher Dashboard</strong>
@@ -284,6 +275,14 @@ export function Navbar({
                 </div>
               )}
             </div>
+
+            <button
+              type="button"
+              className={`v2-nav-item ${view === "compliance" ? "active" : ""}`}
+              onClick={() => { closeAllMenus(); onOpenComplianceProofs(); }}
+            >
+              Compliance
+            </button>
 
             <button
               type="button"
@@ -465,19 +464,19 @@ export function Navbar({
           </button>
           <button
             type="button"
-            className={`ftd-mobile-link sub ${view === "compliance" ? "active" : ""}`}
-            onClick={() => { closeAllMenus(); onOpenComplianceProofs(); }}
-          >
-            Compliance Proofs &amp; Smart Lists
-          </button>
-          <button
-            type="button"
             className={`ftd-mobile-link sub ${view === "dashboard" ? "active" : ""}`}
             onClick={() => { closeAllMenus(); onOpenDashboard(); }}
           >
             Publisher Dashboard
           </button>
 
+          <button
+            type="button"
+            className={`ftd-mobile-link ${view === "compliance" ? "active" : ""}`}
+            onClick={() => { closeAllMenus(); onOpenComplianceProofs(); }}
+          >
+            Compliance
+          </button>
           <button
             type="button"
             className={`ftd-mobile-link ${view === "anti-reconstruction" ? "active" : ""}`}

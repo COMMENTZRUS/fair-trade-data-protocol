@@ -28,6 +28,10 @@ export const MAX_COMPLIANCE_EPOCHS = 500;
 
 export const VALID_COMPLIANCE_PURPOSES = [
   "marketing_email",
+  "transactional_sms",
+  "marketing_sms",
+  "voice_call",
+  "surveys",
   "analytics",
   "ai_training",
   "product_updates",
@@ -35,23 +39,34 @@ export const VALID_COMPLIANCE_PURPOSES = [
   "data_union",
 ] as const;
 
-export const VALID_JURISDICTIONS = ["GDPR", "CCPA", "EU_AI_ACT", "GLOBAL"] as const;
+export const VALID_JURISDICTIONS = ["GDPR", "CCPA", "TCPA", "EU_AI_ACT", "GLOBAL"] as const;
 export const VALID_LEGAL_BASES = ["explicit_opt_in", "contract", "legitimate_interest"] as const;
 export const VALID_OPT_IN_METHODS = ["checkbox_form", "banner_accept", "double_opt_in", "api"] as const;
+export const VALID_CHANNELS = ["email", "sms", "voice", "web"] as const;
 
 export type CompliancePurpose = (typeof VALID_COMPLIANCE_PURPOSES)[number];
 export type ComplianceJurisdiction = (typeof VALID_JURISDICTIONS)[number];
 export type ComplianceLegalBasis = (typeof VALID_LEGAL_BASES)[number];
 export type ComplianceOptInMethod = (typeof VALID_OPT_IN_METHODS)[number];
-export type SmartContactExportFormat = "json" | "csv" | "hubspot" | "klaviyo" | "mailchimp";
+export type ComplianceChannel = (typeof VALID_CHANNELS)[number];
+export type SmartContactExportFormat =
+  | "json"
+  | "csv"
+  | "hubspot"
+  | "klaviyo"
+  | "mailchimp"
+  | "zapier"
+  | "suppression";
 
 const PURPOSE_SET = new Set<string>(VALID_COMPLIANCE_PURPOSES);
 const JURISDICTION_SET = new Set<string>(VALID_JURISDICTIONS);
 const LEGAL_BASIS_SET = new Set<string>(VALID_LEGAL_BASES);
 const OPT_IN_METHOD_SET = new Set<string>(VALID_OPT_IN_METHODS);
+const CHANNEL_SET = new Set<string>(VALID_CHANNELS);
 const HEX32_RE = /^0x[0-9a-f]{64}$/i;
 const HEX32_OPT_PREFIX_RE = /^(?:0x)?[0-9a-f]{64}$/i;
 const EMAIL_BASIC_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const E164_PHONE_RE = /^\+[1-9]\d{6,14}$/;
 const COMPLIANCE_AAD_SUFFIX = "compliance-contact";
 const BLS_FR_ORDER = bls12_381.fields.Fr.ORDER;
 
@@ -122,6 +137,9 @@ export interface StoredComplianceConsent {
   merkleLeafHash: string;
   snippetVersion: string;
   status: "active" | "revoked";
+  channel?: ComplianceChannel;
+  quietHoursTimezone?: string;
+  reassignedNumberCheckedAt?: string;
   revokedAt?: number;
   revokedTimestampIso?: string;
   revokedReason?: string;
@@ -223,6 +241,17 @@ function escapeCsvCell(value: unknown): string {
   const raw = String(value ?? "");
   const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   return `"${neutralized.replace(/"/g, '""')}"`;
+}
+
+export function normalizeE164Phone(raw: string): string | null {
+  const cleaned = raw.trim().replace(/[\s().-]+/g, "");
+  if (!cleaned) return null;
+  const candidate = cleaned.startsWith("+") ? cleaned : /^\d{10}$/.test(cleaned) ? `+1${cleaned}` : `+${cleaned}`;
+  return E164_PHONE_RE.test(candidate) ? candidate : null;
+}
+
+export function formatCompliancePhoneHash(deploymentId: string, e164Phone: string): string {
+  return sha256HexPrefixed(`${deploymentId}:phone:${e164Phone.trim()}`);
 }
 
 function formatComplianceContactHash(deploymentId: string, identifier: string): string {
@@ -387,6 +416,23 @@ export async function recordComplianceOptIn(params: {
     if (typeof cp.name === "string" && cp.name.trim()) {
       cleanContact.name = scrubSensitiveText(cp.name.trim(), 80);
     }
+    if (typeof cp.phone === "string" && cp.phone.trim()) {
+      const e164 = normalizeE164Phone(cp.phone);
+      if (!e164) {
+        return { ok: false, status: 400, error: "Invalid contactPayload.phone format (expected E.164 e.g. +14155550199)" };
+      }
+      if (!cleanContact.email) {
+        const expectedPhoneHash = formatCompliancePhoneHash(deploymentId, e164);
+        if (expectedPhoneHash.toLowerCase() !== subjectHash) {
+          return {
+            ok: false,
+            status: 400,
+            error: "contactPayload.phone does not hash to subjectHash for this deployment",
+          };
+        }
+      }
+      cleanContact.phone = e164;
+    }
     if (Object.keys(cleanContact).length > 0) {
       contactEnvelope = piiCrypto.encrypt(deploymentId, cleanContact, COMPLIANCE_AAD_SUFFIX, {
         uidHash: subjectHash,
@@ -445,7 +491,17 @@ export async function recordComplianceOptIn(params: {
   }
 
   const consentId = `cns_${crypto.randomBytes(8).toString("hex")}`;
-  const snippetVersion = typeof obj.snippetVersion === "string" ? scrubSensitiveText(obj.snippetVersion, 16) : "1.5.0";
+  const snippetVersion = typeof obj.snippetVersion === "string" ? scrubSensitiveText(obj.snippetVersion, 16) : "1.6.0";
+  const rawChannel = typeof obj.channel === "string" ? obj.channel.trim().toLowerCase() : "";
+  const channel: ComplianceChannel | undefined = CHANNEL_SET.has(rawChannel)
+    ? (rawChannel as ComplianceChannel)
+    : undefined;
+  const rawTz = typeof obj.quietHoursTimezone === "string" ? obj.quietHoursTimezone.trim() : "";
+  const quietHoursTimezone = rawTz && /^[A-Za-z0-9_+\-/]{1,48}$/.test(rawTz) ? rawTz : undefined;
+  const reassignedNumberCheckedAt =
+    typeof obj.reassignedNumberCheckedAt === "string" && !Number.isNaN(Date.parse(obj.reassignedNumberCheckedAt))
+      ? new Date(Date.parse(obj.reassignedNumberCheckedAt)).toISOString()
+      : undefined;
   const record: StoredComplianceConsent = {
     consentId,
     deploymentId,
@@ -463,6 +519,9 @@ export async function recordComplianceOptIn(params: {
     merkleLeafHash,
     snippetVersion,
     status: "active",
+    ...(channel ? { channel } : {}),
+    ...(quietHoursTimezone ? { quietHoursTimezone } : {}),
+    ...(reassignedNumberCheckedAt ? { reassignedNumberCheckedAt } : {}),
     contactEnvelope,
     defraSyncStatus,
     createdAt: nowSec,
@@ -516,12 +575,16 @@ export function recordComplianceRevocation(params: {
   }
 
   let subjectHash = typeof obj.subjectHash === "string" ? obj.subjectHash.trim().toLowerCase() : "";
-  // Convenience: if caller sends raw email directly to API, hash immediately and discard raw email
+  // Convenience: if caller sends raw email or phone directly to API, hash immediately and discard raw value
   if (!HEX32_RE.test(subjectHash) && typeof obj.email === "string" && EMAIL_BASIC_RE.test(obj.email.trim())) {
     subjectHash = formatComplianceContactHash(deploymentId, obj.email);
   }
+  if (!HEX32_RE.test(subjectHash) && typeof obj.phone === "string" && obj.phone.trim()) {
+    const e164 = normalizeE164Phone(obj.phone);
+    if (e164) subjectHash = formatCompliancePhoneHash(deploymentId, e164);
+  }
   if (!HEX32_RE.test(subjectHash)) {
-    return { ok: false, status: 400, error: "subjectHash (0x + 64 hex) or valid email is required" };
+    return { ok: false, status: 400, error: "subjectHash (0x + 64 hex), valid email, or E.164 phone is required" };
   }
 
   const jurRaw = typeof obj.jurisdiction === "string" ? obj.jurisdiction.trim().toUpperCase() : "GLOBAL";
@@ -856,6 +919,58 @@ export function exportSmartContactList(params: {
     };
   }
 
+  if (format === "suppression") {
+    const suppressed: Array<Record<string, unknown>> = [];
+    for (const c of all) {
+      if (!isConsentEffectivelyRevoked(store, c)) continue;
+      if (filterList && c.listSlug !== filterList && !c.isTombstone) continue;
+      if (filterJur && c.jurisdiction !== filterJur) continue;
+      suppressed.push({
+        subjectHash: c.subjectHash,
+        decision: "block",
+        revokedReason: c.revokedReason || "user_opt_out",
+        jurisdiction: c.jurisdiction,
+        revokedTimestampIso: c.revokedTimestampIso || c.consentTimestampIso,
+        revocationProofHash: c.revocationProofHash || c.consentProofHash,
+        isTombstone: Boolean(c.isTombstone),
+      });
+    }
+    return {
+      format: "suppression" as const,
+      mode: "open_loop_blacklist" as const,
+      deploymentId,
+      autoCompliant: true,
+      count: suppressed.length,
+      piiFields: 0 as const,
+      suppressed,
+    };
+  }
+
+  if (format === "zapier") {
+    return {
+      format: "zapier" as const,
+      mode: "closed_loop_whitelist" as const,
+      deploymentId,
+      autoCompliant: true,
+      excludedRevokedCount,
+      items: contacts.map((c) => ({
+        id: c.consentId,
+        email: c.email || "",
+        name: c.name || "",
+        subject_hash: c.subjectHash,
+        list_slug: c.listSlug,
+        purposes: Array.isArray(c.purposes) ? c.purposes.join(",") : "",
+        jurisdiction: c.jurisdiction,
+        legal_basis: c.legalBasis,
+        policy_version: c.policyVersion,
+        consent_timestamp_iso: c.consentTimestampIso,
+        consent_proof_hash: c.consentProofHash,
+        groth16_verified: c.groth16Verified,
+        verify_url: c.verifyUrl,
+      })),
+    };
+  }
+
   return {
     format: "json" as const,
     deploymentId,
@@ -1156,4 +1271,340 @@ export function simulateComplianceProof(rawBody: unknown, nowSec: number) {
     vkDigest: computeVerifyingKeyDigest(kp.vk),
     proofByteLength: generated.proofByteLength,
   };
+}
+
+export function getActiveConsentsForBlindRelay(params: {
+  store: FtdpStore;
+  piiCrypto: PiiEnvelopeCrypto;
+  deploymentId: string;
+  listSlug?: string;
+  purpose: CompliancePurpose;
+  maxRecipients?: number;
+}): Array<{ subjectHash: string; consentProofHash: string; email?: string }> {
+  const { store, piiCrypto, deploymentId, listSlug, purpose, maxRecipients = 1000 } = params;
+  const all = getDeploymentConsentRecords(store, deploymentId);
+  const filterList = (listSlug || "").trim().toLowerCase();
+  const seen = new Set<string>();
+  const out: Array<{ subjectHash: string; consentProofHash: string; email?: string }> = [];
+
+  for (const c of all) {
+    if (out.length >= maxRecipients) break;
+    if (c.isTombstone || isConsentEffectivelyRevoked(store, c)) continue;
+    if (filterList && c.listSlug !== filterList) continue;
+    if (!c.purposes.includes(purpose)) continue;
+    if (seen.has(c.subjectHash)) continue;
+    seen.add(c.subjectHash);
+
+    let email: string | undefined;
+    if (c.contactEnvelope) {
+      try {
+        const dec = piiCrypto.decrypt(
+          deploymentId,
+          c.contactEnvelope.piiCiphertext,
+          c.contactEnvelope.kmsKeyVersion,
+          COMPLIANCE_AAD_SUFFIX,
+          { uidHash: c.subjectHash }
+        );
+        if (typeof dec.email === "string" && EMAIL_BASIC_RE.test(dec.email)) {
+          email = dec.email;
+        }
+      } catch {
+        // Leave email omitted; offer still queues cleanly by subjectHash
+      }
+    }
+    out.push({ subjectHash: c.subjectHash, consentProofHash: c.consentProofHash, email });
+  }
+  return out;
+}
+
+function getLocalHourForTimezone(nowSec: number, timezone: string): number | null {
+  try {
+    const formatted = new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone,
+      hour: "numeric",
+      hour12: false,
+    }).format(new Date(nowSec * 1000));
+    const hr = Number(formatted);
+    return Number.isInteger(hr) && hr >= 0 && hr <= 24 ? hr % 24 : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Real-time ESP/dialer Send-Gate (`POST /v1/compliance/check`).
+ * Supports Closed-Loop Whitelist (allow ONLY active opted-in hashes) and
+ * Open-Loop Blacklist (allow unless revoked/tombstoned/Solana Force-Revoked),
+ * plus TCPA 8 AM - 9 PM local quiet-hours enforcement for `marketing_sms` and `voice_call`.
+ */
+export function checkSendGate(params: {
+  store: FtdpStore;
+  rawBody: unknown;
+  nowSec: number;
+  apiBaseUrl: string;
+}):
+  | {
+      ok: true;
+      status: 200;
+      deploymentId: string;
+      mode: "whitelist" | "blacklist";
+      purpose: CompliancePurpose;
+      checkedCount: number;
+      allowedCount: number;
+      blockedCount: number;
+      results: Array<{
+        subjectHash: string;
+        decision: "allow" | "block";
+        reason: string;
+        consentProofHash?: string;
+        verifyUrl?: string;
+      }>;
+    }
+  | { ok: false; status: number; error: string } {
+  const { store, rawBody, nowSec, apiBaseUrl } = params;
+  const cleanApi = apiBaseUrl.replace(/\/+$/, "");
+  const obj =
+    rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+      ? (rawBody as Record<string, unknown>)
+      : {};
+
+  const deploymentId = typeof obj.deploymentId === "string" ? obj.deploymentId.trim() : "";
+  if (!deploymentId || !store.state.deployments[deploymentId]) {
+    return { ok: false, status: 404, error: "Deployment not found" };
+  }
+
+  const modeRaw = typeof obj.mode === "string" ? obj.mode.trim().toLowerCase() : "whitelist";
+  const mode: "whitelist" | "blacklist" = modeRaw === "blacklist" ? "blacklist" : "whitelist";
+
+  const purposeRaw = typeof obj.purpose === "string" ? obj.purpose.trim().toLowerCase() : "marketing_email";
+  if (!PURPOSE_SET.has(purposeRaw)) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Invalid purpose. Expected one of: ${VALID_COMPLIANCE_PURPOSES.join(", ")}`,
+    };
+  }
+  const purpose = purposeRaw as CompliancePurpose;
+
+  const rawList: unknown[] = Array.isArray(obj.subjectHashes)
+    ? obj.subjectHashes
+    : typeof obj.subjectHash === "string"
+    ? [obj.subjectHash]
+    : [];
+  const hashes = rawList
+    .map((h) => String(h || "").trim().toLowerCase())
+    .filter((h) => HEX32_RE.test(h))
+    .slice(0, 500);
+  if (hashes.length === 0) {
+    return { ok: false, status: 400, error: "Provide at least one valid 0x-prefixed SHA-256 subjectHash" };
+  }
+
+  const isTcpaTimedPurpose = purpose === "marketing_sms" || purpose === "voice_call";
+  let overrideHour: number | null = null;
+  if (typeof obj.recipientHour === "number" && Number.isFinite(obj.recipientHour)) {
+    overrideHour = Math.floor(obj.recipientHour);
+    if (overrideHour < 0 || overrideHour > 23) {
+      return { ok: false, status: 400, error: "recipientHour must be between 0 and 23" };
+    }
+  } else if (typeof obj.quietHoursTimezone === "string" && obj.quietHoursTimezone.trim()) {
+    overrideHour = getLocalHourForTimezone(nowSec, obj.quietHoursTimezone.trim());
+  }
+
+  const records = getDeploymentConsentRecords(store, deploymentId);
+  const byHash = new Map<string, StoredComplianceConsent[]>();
+  for (const c of records) {
+    const bucket = byHash.get(c.subjectHash) || [];
+    bucket.push(c);
+    byHash.set(c.subjectHash, bucket);
+  }
+
+  let allowedCount = 0;
+  let blockedCount = 0;
+  const results = hashes.map((h) => {
+    const matches = byHash.get(h) || [];
+    const globalForceRevoked = isConsentRevoked(store, { uidHash: h });
+    const anyRevoked = globalForceRevoked || matches.some((c) => isConsentEffectivelyRevoked(store, c));
+
+    if (anyRevoked) {
+      blockedCount += 1;
+      const revRec = matches.find((c) => c.status === "revoked");
+      return {
+        subjectHash: h,
+        decision: "block" as const,
+        reason: globalForceRevoked
+          ? "solana_force_revoked"
+          : revRec?.revokedReason || "revoked_opt_out",
+      };
+    }
+
+    const activeForPurpose = matches.find((c) => !c.isTombstone && c.purposes.includes(purpose));
+    if (mode === "whitelist" && !activeForPurpose) {
+      blockedCount += 1;
+      return {
+        subjectHash: h,
+        decision: "block" as const,
+        reason: matches.length > 0 ? "purpose_not_consented" : "no_opt_in_proof",
+      };
+    }
+
+    // TCPA quiet hours (8 AM - 9 PM local time for marketing SMS / voice calls)
+    if (isTcpaTimedPurpose) {
+      const hr =
+        overrideHour !== null
+          ? overrideHour
+          : activeForPurpose?.quietHoursTimezone
+          ? getLocalHourForTimezone(nowSec, activeForPurpose.quietHoursTimezone)
+          : null;
+      if (hr !== null && (hr < 8 || hr >= 21)) {
+        blockedCount += 1;
+        return {
+          subjectHash: h,
+          decision: "block" as const,
+          reason: "tcpa_quiet_hours",
+        };
+      }
+    }
+
+    allowedCount += 1;
+    return {
+      subjectHash: h,
+      decision: "allow" as const,
+      reason: mode === "whitelist" ? "verified_opt_in" : "no_suppression_found",
+      ...(activeForPurpose
+        ? {
+            consentProofHash: activeForPurpose.consentProofHash,
+            verifyUrl: `${cleanApi}/v1/compliance/proofs/${activeForPurpose.consentProofHash}/verify`,
+          }
+        : {}),
+    };
+  });
+
+  return {
+    ok: true,
+    status: 200,
+    deploymentId,
+    mode,
+    purpose,
+    checkedCount: results.length,
+    allowedCount,
+    blockedCount,
+    results,
+  };
+}
+
+export function buildCompliancePluginTemplates(deploymentId: string, apiBaseUrl: string) {
+  const cleanApi = apiBaseUrl.replace(/\/+$/, "");
+  return {
+    deploymentId,
+    postSslConcept: "HTTPS encrypts form submission in transit; FTDP governs what happens after the form.",
+    plugins: [
+      {
+        id: "hubspot",
+        name: "HubSpot",
+        category: "CRM & Marketing Lists",
+        mode: "closed_loop_whitelist",
+        pullUrl: `${cleanApi}/v1/compliance/deployments/${deploymentId}/smart-contacts?format=hubspot`,
+        suppressionUrl: `${cleanApi}/v1/compliance/deployments/${deploymentId}/smart-contacts?format=suppression`,
+        endpointTarget: "POST https://api.hubapi.com/crm/v3/objects/contacts/batch/upsert",
+        webhookEvents: ["compliance.opt_in_recorded", "compliance.revoked"],
+      },
+      {
+        id: "klaviyo",
+        name: "Klaviyo",
+        category: "Email & SMS Flows",
+        mode: "closed_loop_whitelist",
+        pullUrl: `${cleanApi}/v1/compliance/deployments/${deploymentId}/smart-contacts?format=klaviyo`,
+        suppressionUrl: `${cleanApi}/v1/compliance/deployments/${deploymentId}/smart-contacts?format=suppression`,
+        endpointTarget: "POST https://a.klaviyo.com/api/profile-bulk-import-jobs/",
+        webhookEvents: ["compliance.opt_in_recorded", "compliance.revoked"],
+      },
+      {
+        id: "mailchimp",
+        name: "Mailchimp",
+        category: "Newsletters & Audiences",
+        mode: "closed_loop_whitelist",
+        pullUrl: `${cleanApi}/v1/compliance/deployments/${deploymentId}/smart-contacts?format=mailchimp`,
+        suppressionUrl: `${cleanApi}/v1/compliance/deployments/${deploymentId}/smart-contacts?format=suppression`,
+        endpointTarget: "POST https://<dc>.api.mailchimp.com/3.0/lists/<list_id>",
+        webhookEvents: ["compliance.opt_in_recorded", "compliance.revoked"],
+      },
+      {
+        id: "zapier",
+        name: "Zapier",
+        category: "No-Code Automation (7,000+ Apps)",
+        mode: "both",
+        pullUrl: `${cleanApi}/v1/compliance/deployments/${deploymentId}/smart-contacts?format=zapier`,
+        sendGateUrl: `${cleanApi}/v1/compliance/check`,
+        webhookEvents: ["compliance.opt_in_recorded", "compliance.revoked", "compliance.blind_campaign_sent"],
+      },
+      {
+        id: "sendgrid",
+        name: "SendGrid",
+        category: "Transactional & Batch Email",
+        mode: "open_loop_blacklist",
+        sendGateUrl: `${cleanApi}/v1/compliance/check`,
+        suppressionUrl: `${cleanApi}/v1/compliance/deployments/${deploymentId}/smart-contacts?format=suppression`,
+        webhookEvents: ["compliance.revoked"],
+      },
+      {
+        id: "twilio",
+        name: "Twilio",
+        category: "TCPA SMS & Voice Send-Gate",
+        mode: "closed_loop_whitelist",
+        sendGateUrl: `${cleanApi}/v1/compliance/check`,
+        supportsQuietHours: true,
+        supportsReassignedNumberRevoke: true,
+        webhookEvents: ["compliance.opt_in_recorded", "compliance.revoked"],
+      },
+      {
+        id: "shopify",
+        name: "Shopify",
+        category: "Checkout Consent Widget",
+        templatePath: "packages/ftdp-plugins/shopify/ftdp-consent-checkout.liquid",
+      },
+      {
+        id: "wordpress",
+        name: "WordPress",
+        category: "1-Click Site Plugin",
+        templatePath: "packages/ftdp-plugins/wordpress/ftdp-compliance-plugin.php",
+      },
+    ],
+  };
+}
+
+export function lookupCrossSiteOptIns(params: {
+  store: FtdpStore;
+  subjectHashes: string[];
+  apiBaseUrl: string;
+}) {
+  const cleanApi = params.apiBaseUrl.replace(/\/+$/, "");
+  const cleanHashes = new Set(
+    params.subjectHashes
+      .map((h) => String(h || "").trim().toLowerCase())
+      .filter((h) => HEX32_RE.test(h))
+  );
+  if (cleanHashes.size === 0) return [];
+  const ag = ensureAgenticState(params.store);
+  const items: Array<Record<string, unknown>> = [];
+  for (const c of Object.values(ag.complianceConsents || {})) {
+    if (c.isTombstone || !cleanHashes.has(c.subjectHash)) continue;
+    const dep = params.store.state.deployments[c.deploymentId];
+    items.push({
+      consentId: c.consentId,
+      deploymentId: c.deploymentId,
+      siteName: dep?.name || c.deploymentId,
+      listSlug: c.listSlug,
+      purposes: c.purposes,
+      jurisdiction: c.jurisdiction,
+      channel: c.channel || "web",
+      status: isConsentEffectivelyRevoked(params.store, c) ? "revoked" : "active",
+      consentTimestampIso: c.consentTimestampIso,
+      revokedTimestampIso: c.revokedTimestampIso || null,
+      consentProofHash: c.consentProofHash,
+      verifyUrl: `${cleanApi}/v1/compliance/proofs/${c.consentProofHash}/verify`,
+    });
+  }
+  return items.sort((a, b) =>
+    String(b.consentTimestampIso || "").localeCompare(String(a.consentTimestampIso || ""))
+  );
 }
