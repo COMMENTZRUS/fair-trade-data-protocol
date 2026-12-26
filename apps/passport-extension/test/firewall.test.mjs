@@ -16,6 +16,7 @@ import { createRequire } from "node:module";
 import {
   computeRisc0ReceiptClaimWebCrypto,
   computeWitnessBundleDigest,
+  validateConsentManifest,
   validateCustomNodeUrl,
   verifySolanaMainnetCrossCheck,
   verifyWitnessBundle,
@@ -1314,4 +1315,38 @@ test("Cross-Site Opt-In History & Quiet OfferBox card hashes locally, pins defau
   );
   assert.ok(bgJs.includes("/v1/compliance/my-opt-ins"), "Background must call /v1/compliance/my-opt-ins");
   assert.ok(bgJs.includes("/v1/compliance/offerbox"), "Background must call /v1/compliance/offerbox");
+});
+
+test("Second Padlock validates /.well-known/ftdp-consent.json manifests and stays ambient with zero innerHTML", () => {
+  const valid = validateConsentManifest(
+    {
+      schema: "ftdp-consent-manifest.v1",
+      domain: "fairtradedata.org",
+      policyVersion: "2026-04",
+      policyHash: "0x" + "ab".repeat(32),
+      subProcessors: [{ id: "hubspot", name: "HubSpot" }],
+      endpoints: { ftdpNode: "https://ftdp-node-production.up.railway.app" },
+    },
+    "www.fairtradedata.org"
+  );
+  assert.equal(valid.valid, true);
+  assert.equal(valid.subProcessorCount, 1);
+
+  const mismatch = validateConsentManifest(
+    {
+      schema: "ftdp-consent-manifest.v1",
+      domain: "evil.example",
+      policyHash: "0x" + "ab".repeat(32),
+      endpoints: { ftdpNode: "https://ftdp-node-production.up.railway.app" },
+    },
+    "fairtradedata.org"
+  );
+  assert.equal(mismatch.valid, false);
+  assert.equal(mismatch.reason, "domain_mismatch");
+
+  const popupHtml = fs.readFileSync(path.join(extRoot, "popup.html"), "utf8");
+  const bgJs = fs.readFileSync(path.join(extRoot, "src", "background.js"), "utf8");
+  assert.ok(popupHtml.includes('id="sitePadlockBadge"'), "Footer padlock badge must exist");
+  assert.ok(bgJs.includes("CHECK_SITE_CONSENT_PADLOCK"), "Background must handle padlock check");
+  assert.ok(bgJs.includes("/v1/compliance/manifest/verify"), "Background must verify manifest via FTDP node");
 });

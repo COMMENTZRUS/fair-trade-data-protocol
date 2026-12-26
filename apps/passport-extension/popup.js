@@ -105,6 +105,9 @@ const optInIdentifierInput = document.getElementById("optInIdentifierInput");
 const checkOptInsBtn = document.getElementById("checkOptInsBtn");
 const optInResultsListEl = document.getElementById("optInResultsList");
 const offerBoxResultsListEl = document.getElementById("offerBoxResultsList");
+const sitePadlockBadge = document.getElementById("sitePadlockBadge");
+const defaultFooterBadge = document.getElementById("defaultFooterBadge");
+const complianceOptInsDetails = document.getElementById("complianceOptInsDetails");
 
 // Local UI State
 let appState = {
@@ -1632,6 +1635,32 @@ createGrantBtn?.addEventListener("click", async () => {
     showToast(res?.error || "Could not create grant", true);
   }
 });
+
+sitePadlockBadge?.addEventListener("click", () => {
+  switchTab("settings");
+  if (complianceOptInsDetails) complianceOptInsDetails.open = true;
+  complianceOptInsDetails?.scrollIntoView({ behavior: "smooth" });
+});
+
+async function refreshSitePadlock() {
+  if (!sitePadlockBadge) return;
+  try {
+    const res = await api.runtime.sendMessage({ type: "CHECK_SITE_CONSENT_PADLOCK" });
+    if (res?.ok && res.verified) {
+      sitePadlockBadge.hidden = false;
+      sitePadlockBadge.textContent = `🔒 Verified Permission · ${res.domain}`;
+      if (defaultFooterBadge) defaultFooterBadge.hidden = true;
+    } else {
+      sitePadlockBadge.hidden = true;
+      if (defaultFooterBadge) defaultFooterBadge.hidden = false;
+    }
+  } catch {
+    sitePadlockBadge.hidden = true;
+  }
+}
+
+void refreshSitePadlock();
+api.tabs?.onActivated?.addListener?.(() => void refreshSitePadlock());
 
 void loadAll();
 

@@ -439,6 +439,10 @@ export interface AgenticState {
   blindCampaigns?: Record<string, import("./blindRelay").StoredBlindCampaign>;
   /** subjectHash => dismissed blind campaign IDs */
   offerBoxDismissals?: Record<string, string[]>;
+  /** deploymentId => Post-SSL /.well-known/ftdp-consent.json manifest config */
+  complianceManifests?: Record<string, import("./postSsl").StoredManifestConfig>;
+  /** revocationProofHash => Cascading sub-processor deletion certificate */
+  revocationChains?: Record<string, import("./postSsl").StoredRevocationChain>;
   /** 1-click prepaid USDC subscription passes (24h / 30d / annual, zero utility tokens) */
   subscriptionPasses?: Record<string, import("./marketplace").SubscriptionPassRecord>;
   /** Compute-to-Data pinned-SHA-256 WASM/Docker algorithm marketplace */

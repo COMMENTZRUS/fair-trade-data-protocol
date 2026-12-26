@@ -195,6 +195,33 @@ export function createShopifyComplianceServer(config) {
         return sendJson(res, 200, { ok: true, service: "ftdp-shopify-compliance", version: "2.0.0" });
       }
 
+      if ((url.pathname === "/.well-known/ftdp-consent.json" || url.pathname === "/proxy/manifest") && req.method === "GET") {
+        const cleanEp = config.endpoint.replace(/\/+$/, "");
+        const policyVersion = config.policyVersion || "2026-04";
+        const policyHash = "0x" + crypto.createHash("sha256").update(`ftdp:policy:${config.deploymentId}:${policyVersion}`).digest("hex");
+        return sendJson(res, 200, {
+          schema: "ftdp-consent-manifest.v1",
+          domain: config.shopDomain || String(url.searchParams.get("shop") || "store.myshopify.com"),
+          deploymentId: config.deploymentId,
+          tier: "free-community",
+          policyVersion,
+          policyHash,
+          allowedPurposes: ["marketing_email", "marketing_sms", "analytics"],
+          jurisdictions: ["GDPR", "CCPA", "TCPA"],
+          subProcessors: [{ id: "shopify", name: "Shopify", role: "commerce", supportsSignedAck: true }],
+          revocationSlaSeconds: 60,
+          headers: ["X-FTDP-Consent-Proof", "X-FTDP-Receipt", "X-FTDP-Manifest"],
+          zeroPiiPublicProofs: true,
+          endpoints: {
+            ftdpNode: cleanEp,
+            verifyProof: `${cleanEp}/v1/compliance/proofs/{consentProofHash}/verify`,
+            verifyRevocationCert: `${cleanEp}/v1/compliance/revocations/{revocationProofHash}/certificate`,
+            forceRevokePrepare: `${cleanEp}/v1/consent/force-revoke/prepare`,
+          },
+          updatedAtIso: new Date().toISOString(),
+        });
+      }
+
       if (req.method === "POST" && (url.pathname === "/webhooks/shopify" || url.pathname === "/webhooks/shopify/compliance")) {
         const raw = await readRawBody(req);
         const hmac = req.headers["x-shopify-hmac-sha256"];

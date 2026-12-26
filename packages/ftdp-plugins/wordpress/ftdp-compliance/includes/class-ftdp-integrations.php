@@ -152,6 +152,45 @@ class FTDP_Compliance_Integrations {
             },
         ]);
 
+        register_rest_route('ftdp/v1', '/consent-manifest', [
+            'methods' => 'GET',
+            'permission_callback' => '__return_true',
+            'callback' => function () {
+                $client = new FTDP_Compliance_Client();
+                $policy_version = sanitize_text_field((string) get_option('ftdp_policy_version', '2026-04'));
+                $host = wp_parse_url(home_url(), PHP_URL_HOST) ?: 'example.com';
+                $dep_id = $client->get_deployment_id();
+                $ep = $client->get_endpoint();
+                $policy_hash_opt = trim((string) get_option('ftdp_policy_hash', ''));
+                $policy_hash = preg_match('/^0x[0-9a-fA-F]{64}$/', $policy_hash_opt)
+                    ? strtolower($policy_hash_opt)
+                    : '0x' . hash('sha256', 'ftdp:policy:' . $dep_id . ':' . $policy_version);
+                return new WP_REST_Response([
+                    'schema' => 'ftdp-consent-manifest.v1',
+                    'domain' => $host,
+                    'deploymentId' => $dep_id,
+                    'tier' => 'free-community',
+                    'policyVersion' => $policy_version,
+                    'policyHash' => $policy_hash,
+                    'allowedPurposes' => ['marketing_email', 'marketing_sms', 'analytics'],
+                    'jurisdictions' => ['GDPR', 'CCPA', 'TCPA'],
+                    'subProcessors' => [
+                        ['id' => 'wordpress', 'name' => 'WordPress', 'role' => 'cms', 'supportsSignedAck' => true],
+                    ],
+                    'revocationSlaSeconds' => 60,
+                    'headers' => ['X-FTDP-Consent-Proof', 'X-FTDP-Receipt', 'X-FTDP-Manifest'],
+                    'zeroPiiPublicProofs' => true,
+                    'endpoints' => [
+                        'ftdpNode' => $ep,
+                        'verifyProof' => $ep . '/v1/compliance/proofs/{consentProofHash}/verify',
+                        'verifyRevocationCert' => $ep . '/v1/compliance/revocations/{revocationProofHash}/certificate',
+                        'forceRevokePrepare' => $ep . '/v1/consent/force-revoke/prepare',
+                    ],
+                    'updatedAtIso' => gmdate('Y-m-d\TH:i:s.000\Z'),
+                ], 200);
+            },
+        ]);
+
         register_rest_route('ftdp/v1', '/status', [
             'methods' => 'GET',
             'permission_callback' => function () { return current_user_can('manage_options'); },

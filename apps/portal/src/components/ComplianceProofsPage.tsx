@@ -186,11 +186,15 @@ export function ComplianceProofsPage({
     emailsExposedToSender: number;
   } | null>(null);
 
-  // Tab 4: Public Verifier
+  // Tab 4: Public Verifier + Deletion Certificates + Post-SSL Manifest Checker
   const [verifyQuery, setVerifyQuery] = useState("");
+  const [verifyMode, setVerifyMode] = useState<"proof" | "certificate">("proof");
   const [verifyLoading, setVerifyLoading] = useState(false);
   const [verifyResult, setVerifyResult] = useState<Record<string, unknown> | null>(null);
   const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [manifestDomain, setManifestDomain] = useState("fairtradedata.org");
+  const [manifestChecking, setManifestChecking] = useState(false);
+  const [manifestResult, setManifestResult] = useState<Record<string, unknown> | null>(null);
 
   useEffect(() => {
     if (!selectedDepId && myDeployments.length > 0) {
@@ -421,9 +425,12 @@ export function ComplianceProofsPage({
     setVerifyResult(null);
     try {
       const isEpoch = q.startsWith("cmp_");
-      const url = isEpoch
-        ? `${apiBase}/v1/compliance/epochs/${encodeURIComponent(q)}/verify`
-        : `${apiBase}/v1/compliance/proofs/${encodeURIComponent(q)}/verify`;
+      const url =
+        verifyMode === "certificate"
+          ? `${apiBase}/v1/compliance/revocations/${encodeURIComponent(q)}/certificate`
+          : isEpoch
+          ? `${apiBase}/v1/compliance/epochs/${encodeURIComponent(q)}/verify`
+          : `${apiBase}/v1/compliance/proofs/${encodeURIComponent(q)}/verify`;
       const res = await fetch(url);
       const json = (await res.json()) as Record<string, unknown>;
       if (!res.ok) {
@@ -435,6 +442,27 @@ export function ComplianceProofsPage({
       setVerifyError(err instanceof Error ? err.message : "Verification request failed");
     } finally {
       setVerifyLoading(false);
+    }
+  }
+
+  async function handleVerifyManifest(e: React.FormEvent) {
+    e.preventDefault();
+    const dom = manifestDomain.trim();
+    if (!dom) return;
+    setManifestChecking(true);
+    setManifestResult(null);
+    try {
+      const res = await fetch(`${apiBase}/v1/compliance/manifest/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ domain: dom }),
+      });
+      const json = (await res.json()) as Record<string, unknown>;
+      setManifestResult(json);
+    } catch (err) {
+      setManifestResult({ valid: false, reason: err instanceof Error ? err.message : "Check failed" });
+    } finally {
+      setManifestChecking(false);
     }
   }
 
@@ -1584,15 +1612,24 @@ const res = await sendSmsWithFtdpGate({
                 Public Regulator &amp; Auditor Verification Portal (0 Bytes PII)
               </h3>
               <form onSubmit={(e) => void handlePublicVerify(e)} style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                <select
+                  className="ftd-input"
+                  value={verifyMode}
+                  onChange={(e) => setVerifyMode(e.target.value as "proof" | "certificate")}
+                  style={{ width: "auto" }}
+                >
+                  <option value="proof">Consent Proof / Epoch</option>
+                  <option value="certificate">Deletion Certificate</option>
+                </select>
                 <input
                   className="ftd-input"
-                  placeholder="Enter epochId (cmp_...) or consentProofHash (0x...)"
+                  placeholder={verifyMode === "certificate" ? "Enter revocationProofHash (0x...)" : "Enter epochId (cmp_...) or consentProofHash (0x...)"}
                   value={verifyQuery}
                   onChange={(e) => setVerifyQuery(e.target.value)}
                   style={{ flex: 1, minWidth: 260 }}
                 />
                 <button type="submit" className="v2-btn v2-btn-gold v2-btn-sm" disabled={verifyLoading}>
-                  {verifyLoading ? "Verifying..." : "Verify Proof Live"}
+                  {verifyLoading ? "Verifying..." : "Verify Live"}
                 </button>
               </form>
               {verifyError && (
@@ -1617,6 +1654,133 @@ const res = await sendSmsWithFtdpGate({
               )}
             </div>
           )}
+        </div>
+      </section>
+
+      {/* ==================== POST-SSL STANDARDS & FREE "LET'S ENCRYPT" TIER ==================== */}
+      <section className="v2-band" style={{ background: "#f2f7f8", borderTop: "1px solid rgba(13,50,71,0.08)" }}>
+        <div className="v2-container">
+          <div className="v2-grid-2" style={{ gap: 20, marginBottom: 28, alignItems: "start" }}>
+            <div className="v2-card" style={{ padding: 22 }}>
+              <span className="v2-pill aqua" style={{ marginBottom: 8 }}>Second Padlock Standard</span>
+              <h3 style={{ margin: "0 0 8px", color: "var(--v2-navy)", fontSize: "1.2rem" }}>
+                Domain Consent Manifest (<code>/.well-known/ftdp-consent.json</code>)
+              </h3>
+              <p style={{ fontSize: "0.86rem", color: "var(--v2-slate)", lineHeight: 1.55, margin: "0 0 12px" }}>
+                Just like TLS certificates bind a domain to a key, publishing this JSON lets Living History
+                light up the calm <strong>🔒 Verified Permission</strong> padlock before a visitor submits a form.
+              </p>
+              <form onSubmit={(e) => void handleVerifyManifest(e)} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+                <input
+                  className="ftd-input"
+                  value={manifestDomain}
+                  onChange={(e) => setManifestDomain(e.target.value)}
+                  placeholder="fairtradedata.org"
+                  style={{ flex: 1, minWidth: 180, background: "#f8fafc", color: "#0d3247", borderColor: "#cbd5e1" }}
+                />
+                <button type="submit" className="v2-btn v2-btn-primary v2-btn-sm" disabled={manifestChecking}>
+                  {manifestChecking ? "Checking..." : "Check Domain Padlock"}
+                </button>
+              </form>
+              {manifestResult && (
+                <div
+                  style={{
+                    padding: 10,
+                    borderRadius: 10,
+                    fontSize: "0.78rem",
+                    background: manifestResult.valid ? "#ecfdf5" : "#fef2f2",
+                    border: manifestResult.valid ? "1px solid #6ee7b7" : "1px solid #fca5a5",
+                    color: manifestResult.valid ? "#065f46" : "#991b1b",
+                  }}
+                >
+                  {manifestResult.valid ? (
+                    <>
+                      <strong>🔒 Verified Permission</strong> · {String(manifestResult.domain)} · policy{" "}
+                      <code>{String(manifestResult.policyVersion)}</code> · {String(manifestResult.subProcessorCount)} sub-processors declared
+                    </>
+                  ) : (
+                    <>Not verified: {String(manifestResult.reason || "Manifest missing")}</>
+                  )}
+                </div>
+              )}
+              <div style={{ marginTop: 10, fontSize: "0.76rem" }}>
+                <a
+                  href="/.well-known/ftdp-consent.json"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ color: "#0d7377", fontWeight: 700 }}
+                >
+                  View live fairtradedata.org/.well-known/ftdp-consent.json ↗
+                </a>
+              </div>
+            </div>
+
+            <div className="v2-card" style={{ padding: 22 }}>
+              <span className="v2-pill gold" style={{ marginBottom: 8 }}>HTTP / SMTP Headers &amp; Deletion Certs</span>
+              <h3 style={{ margin: "0 0 8px", color: "var(--v2-navy)", fontSize: "1.2rem" }}>
+                Verify Permission in One Header Check
+              </h3>
+              <p style={{ fontSize: "0.86rem", color: "var(--v2-slate)", lineHeight: 1.55, margin: "0 0 12px" }}>
+                Every FTDP webhook, SendGrid email, and outbound API reply attaches machine-readable headers
+                so receivers never have to trust PDF policies. And every opt-out produces a signed
+                <strong> Chain-of-Custody Deletion Certificate</strong> tracking sub-processor ack times.
+              </p>
+              <pre className="v2-code-pre" style={{ background: "#061b29", color: "#9ae8df", borderRadius: 10, padding: 12, margin: 0, fontSize: "0.74rem" }}>{`X-FTDP-Consent-Proof: 0x4f90c2a8...
+X-FTDP-Receipt: cns_9a81bc20...
+X-FTDP-Manifest: 0x8a3f9d2c...
+
+// Deletion Certificate timeline:
+// HubSpot acked at T+2s
+// Klaviyo acked at T+3s
+// Groth16 excluded in epoch cmp_...`}</pre>
+            </div>
+          </div>
+
+          <div style={{ marginBottom: 14 }}>
+            <span className="v2-eyebrow">Simple Pricing · Free Forever to Start · Zero Utility Tokens</span>
+            <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>
+              Free &ldquo;Let&rsquo;s Encrypt&rdquo; Tier for Every Website
+            </h2>
+            <p className="v2-section-lead" style={{ margin: 0 }}>
+              Basic consent receipts, domain manifests, and suppression lists are free forever so privacy
+              becomes the web default. Paid tiers settle strictly in US Dollars (USDC).
+            </p>
+          </div>
+          <div className="v2-grid-3" style={{ gap: 14 }}>
+            <div className="v2-card" style={{ padding: 20, borderTop: "4px solid #10b981" }}>
+              <span className="v2-pill live" style={{ marginBottom: 8 }}>Forever Free</span>
+              <h3 style={{ margin: "0 0 4px", color: "var(--v2-navy)" }}>Community Free</h3>
+              <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "#059669", marginBottom: 10 }}>$0 <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>/ month</span></div>
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.65 }}>
+                <li>50,000 timestamped receipts / mo</li>
+                <li><code>/.well-known/ftdp-consent.json</code> manifest</li>
+                <li>Open-Loop Suppression blacklist feed</li>
+                <li>All 8 merchant plugins &amp; snippet v1.6.0</li>
+              </ul>
+            </div>
+            <div className="v2-card" style={{ padding: 20, borderTop: "4px solid #0ea5e9" }}>
+              <span className="v2-pill aqua" style={{ marginBottom: 8 }}>USDC</span>
+              <h3 style={{ margin: "0 0 4px", color: "var(--v2-navy)" }}>Growth Compliance</h3>
+              <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "var(--v2-navy)", marginBottom: 10 }}>$49 <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>USDC / mo</span></div>
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.65 }}>
+                <li>High-volume real-time Send-Gate API</li>
+                <li>TCPA quiet-hours &amp; reassigned-number checks</li>
+                <li>Deletion Certificates (up to 10 processors)</li>
+                <li>Signed HMAC CRM/ESP sync webhooks</li>
+              </ul>
+            </div>
+            <div className="v2-card" style={{ padding: 20, borderTop: "4px solid #f59e0b" }}>
+              <span className="v2-pill gold" style={{ marginBottom: 8 }}>USDC · Custom SLA</span>
+              <h3 style={{ margin: "0 0 4px", color: "var(--v2-navy)" }}>Enterprise &amp; Regulatory</h3>
+              <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "var(--v2-navy)", marginBottom: 10 }}>$299 <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>USDC / mo</span></div>
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.65 }}>
+                <li>Managed Blind Email Relay (100k sends/mo)</li>
+                <li>Dedicated Groth16 + Arweave + Solana audits</li>
+                <li>EU AI Act Art. 53 training lineage certs</li>
+                <li>Federated DefraDB read/verify replica</li>
+              </ul>
+            </div>
+          </div>
         </div>
       </section>
 

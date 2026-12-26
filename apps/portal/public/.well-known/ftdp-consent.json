@@ -1,0 +1,43 @@
+{
+  "schema": "ftdp-consent-manifest.v1",
+  "domain": "fairtradedata.org",
+  "deploymentId": "ftdp-portal",
+  "tier": "free-community",
+  "policyVersion": "2026-04",
+  "policyHash": "0x8a3f9d2c7e1b4a6f5d0c8e2b9a4f7c1d6e3b8a0f2c5d7e9a1b3c4d5e6f7a8b9c",
+  "allowedPurposes": [
+    "marketing_email",
+    "product_updates",
+    "analytics",
+    "data_union"
+  ],
+  "jurisdictions": [
+    "GDPR",
+    "CCPA",
+    "TCPA",
+    "EU_AI_ACT",
+    "GLOBAL"
+  ],
+  "subProcessors": [
+    { "id": "hubspot", "name": "HubSpot", "role": "crm", "supportsSignedAck": true },
+    { "id": "klaviyo", "name": "Klaviyo", "role": "esp", "supportsSignedAck": true },
+    { "id": "mailchimp", "name": "Mailchimp", "role": "esp", "supportsSignedAck": true },
+    { "id": "sendgrid", "name": "SendGrid", "role": "esp", "supportsSignedAck": true },
+    { "id": "twilio", "name": "Twilio", "role": "sms", "supportsSignedAck": true }
+  ],
+  "revocationSlaSeconds": 60,
+  "headers": [
+    "X-FTDP-Consent-Proof",
+    "X-FTDP-Receipt",
+    "X-FTDP-Manifest"
+  ],
+  "zeroPiiPublicProofs": true,
+  "endpoints": {
+    "ftdpNode": "https://ftdp-node-production.up.railway.app",
+    "verifyProof": "https://ftdp-node-production.up.railway.app/v1/compliance/proofs/{consentProofHash}/verify",
+    "verifyRevocationCert": "https://ftdp-node-production.up.railway.app/v1/compliance/revocations/{revocationProofHash}/certificate",
+    "forceRevokePrepare": "https://ftdp-node-production.up.railway.app/v1/consent/force-revoke/prepare",
+    "tiers": "https://ftdp-node-production.up.railway.app/v1/compliance/tiers"
+  },
+  "updatedAtIso": "2026-12-26T00:00:00.000Z"
+}

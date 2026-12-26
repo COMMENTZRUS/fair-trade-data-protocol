@@ -22,6 +22,7 @@ import {
   verifyGroth16PairingProof,
 } from "./risc0Verifier";
 import { computeVerifyingKeyDigest } from "./solanaAnchor";
+import { attachGroth16EpochToRevocationChains } from "./postSsl";
 
 export const MAX_COMPLIANCE_CONSENTS = 10_000;
 export const MAX_COMPLIANCE_EPOCHS = 500;
@@ -1065,6 +1066,7 @@ export function proveComplianceEpoch(params: {
   if (!ag.complianceEpochs) ag.complianceEpochs = {};
   ag.complianceEpochs[epochId] = epoch;
   pruneAgenticMap(ag.complianceEpochs, MAX_COMPLIANCE_EPOCHS, (e) => e.createdAt);
+  attachGroth16EpochToRevocationChains(store, deploymentId, epochId);
   store.persist();
 
   const cleanApi = apiBaseUrl.replace(/\/+$/, "");

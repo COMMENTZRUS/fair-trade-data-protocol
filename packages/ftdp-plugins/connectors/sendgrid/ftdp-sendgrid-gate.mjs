@@ -34,7 +34,12 @@ export async function sendWithFtdpGate({
       personalizations: [{ to: [{ email: to }] }],
       from: { email: from },
       subject,
-      headers: entry.consentProofHash ? { "X-FTDP-Consent-Proof": entry.consentProofHash } : undefined,
+      headers: entry.consentProofHash
+        ? {
+            "X-FTDP-Consent-Proof": entry.consentProofHash,
+            "X-FTDP-Receipt": entry.verifyUrl || entry.consentProofHash,
+          }
+        : undefined,
       content: [{ type: "text/plain", value: text }],
     }),
   });

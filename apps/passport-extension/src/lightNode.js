@@ -752,3 +752,31 @@ export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
     status: healthy.length >= 2 ? "multi-rpc-consensus" : "single-rpc-verified",
   };
 }
+
+/**
+ * Validates a domain's `/.well-known/ftdp-consent.json` Post-SSL manifest locally
+ * so the Living History sidebar can display the calm "Verified Permission" Second Padlock.
+ */
+export function validateConsentManifest(raw, expectedHostname) {
+  if (!raw || typeof raw !== "object") return { valid: false, reason: "invalid_manifest" };
+  if (raw.schema && raw.schema !== "ftdp-consent-manifest.v1") return { valid: false, reason: "bad_schema" };
+  const domain = String(raw.domain || "").trim().toLowerCase().replace(/\.+$/, "");
+  const expected = String(expectedHostname || "").trim().toLowerCase().replace(/\.+$/, "");
+  if (!domain || !expected) return { valid: false, reason: "missing_domain" };
+  if (domain !== expected && domain !== expected.replace(/^www\./, "") && expected !== `www.${domain}`) {
+    return { valid: false, reason: "domain_mismatch" };
+  }
+  const policyHash = String(raw.policyHash || "").trim().toLowerCase();
+  if (!HEX32_RE.test(policyHash)) return { valid: false, reason: "invalid_policy_hash" };
+  const nodeUrl = String(raw.ftdpNode || raw.endpoints?.ftdpNode || "").trim();
+  if (!nodeUrl.startsWith("https://")) return { valid: false, reason: "insecure_node_url" };
+  return {
+    valid: true,
+    domain,
+    policyVersion: String(raw.policyVersion || ""),
+    policyHash,
+    tier: String(raw.tier || "free-community"),
+    subProcessorCount: Array.isArray(raw.subProcessors) ? raw.subProcessors.length : Number(raw.subProcessorCount || 0),
+    padlockLabel: "Verified Permission · 1-Click Revoke",
+  };
+}

@@ -29,6 +29,7 @@ export interface WebhookDispatchResult {
   url: string;
   delivered: boolean;
   statusCode?: number;
+  responseAckHash?: string;
   error?: string;
 }
 
@@ -88,15 +89,37 @@ export async function emitSignedWebhookEvent(
       continue;
     }
     const signature = signWebhookPayload(secret, nowSec, bodyJson);
+    const outHeaders: Record<string, string> = {
+      "Content-Type": "application/json",
+      "X-FTDP-Event": event,
+      "X-FTDP-Timestamp": String(nowSec),
+      "X-FTDP-Signature": signature,
+    };
+    const proofHeaderVal =
+      typeof data.consentProofHash === "string"
+        ? data.consentProofHash
+        : typeof data.revocationProofHash === "string"
+        ? data.revocationProofHash
+        : "";
+    if (/^0x[0-9a-f]{64}$/i.test(proofHeaderVal)) {
+      outHeaders["X-FTDP-Consent-Proof"] = proofHeaderVal.toLowerCase();
+    }
+    const receiptHeaderVal =
+      typeof data.receiptId === "string"
+        ? data.receiptId
+        : typeof data.consentId === "string"
+        ? data.consentId
+        : "";
+    if (/^[a-zA-Z0-9_.:-]{4,120}$/.test(receiptHeaderVal)) {
+      outHeaders["X-FTDP-Receipt"] = receiptHeaderVal;
+    }
+    if (typeof data.manifestHash === "string" && /^0x[0-9a-f]{64}$/i.test(data.manifestHash)) {
+      outHeaders["X-FTDP-Manifest"] = data.manifestHash.toLowerCase();
+    }
     try {
       const res = await safeOutboundFetch(sub.url, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-FTDP-Event": event,
-          "X-FTDP-Timestamp": String(nowSec),
-          "X-FTDP-Signature": signature,
-        },
+        headers: outHeaders,
         body: bodyJson,
         timeoutMs: fetchOpts?.timeoutMs ?? 5000,
         lookupAll: fetchOpts?.lookupAll,
@@ -104,11 +127,26 @@ export async function emitSignedWebhookEvent(
       });
       sub.lastDeliveryAt = nowSec;
       sub.lastStatusCode = res.status;
+      let responseAckHash: string | undefined;
+      if (res.ok) {
+        try {
+          const text = await res.text();
+          if (text && text.length < 16_384) {
+            const parsed = JSON.parse(text) as { ackHash?: unknown };
+            if (typeof parsed.ackHash === "string" && /^0x[0-9a-f]{64}$/i.test(parsed.ackHash.trim())) {
+              responseAckHash = parsed.ackHash.trim().toLowerCase();
+            }
+          }
+        } catch {
+          // Non-JSON 2xx webhook response still counts as delivered
+        }
+      }
       results.push({
         webhookId: sub.id,
         url: sub.url,
         delivered: res.ok,
         statusCode: res.status,
+        ...(responseAckHash ? { responseAckHash } : {}),
       });
     } catch (err) {
       sub.lastDeliveryAt = nowSec;

@@ -2074,6 +2074,54 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
 
+      if (msg?.type === "CHECK_SITE_CONSENT_PADLOCK") {
+        try {
+          const tabs = await api.tabs.query({ active: true, currentWindow: true });
+          const activeUrl = tabs?.[0]?.url || "";
+          let parsed;
+          try {
+            parsed = new URL(activeUrl);
+          } catch {
+            sendResponse({ ok: true, verified: false });
+            return;
+          }
+          if (parsed.protocol !== "https:" || !parsed.hostname) {
+            sendResponse({ ok: true, verified: false });
+            return;
+          }
+          const host = parsed.hostname.toLowerCase();
+          const cacheKey = `padlock_${host}`;
+          const cached = await api.storage.local.get([cacheKey]);
+          const entry = cached?.[cacheKey];
+          if (entry && typeof entry.checkedAt === "number" && Date.now() - entry.checkedAt < 10 * 60 * 1000) {
+            sendResponse({ ok: true, ...entry.result });
+            return;
+          }
+          const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
+          const res = await fetch(`${nodeBase}/v1/compliance/manifest/verify`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ domain: host }),
+          });
+          const data = await res.json().catch(() => ({}));
+          const verified = Boolean(res.ok && data?.valid === true && data?.padlockStatus === "verified_permission");
+          const result = verified
+            ? {
+                verified: true,
+                domain: host,
+                policyVersion: String(data.policyVersion || ""),
+                subProcessorCount: Number(data.subProcessorCount || 0),
+                tier: String(data.tier || "free-community"),
+              }
+            : { verified: false, domain: host };
+          await api.storage.local.set({ [cacheKey]: { checkedAt: Date.now(), result } });
+          sendResponse({ ok: true, ...result });
+        } catch {
+          sendResponse({ ok: true, verified: false });
+        }
+        return;
+      }
+
       sendResponse({ ok: false, error: "Unknown message type" });
     } catch (err) {
       sendResponse({ ok: false, error: err instanceof Error ? err.message : "Internal extension error" });

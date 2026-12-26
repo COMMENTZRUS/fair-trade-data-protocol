@@ -78,6 +78,16 @@ import {
 } from "./blindRelay";
 import { emitSignedWebhookEvent } from "./webhooks";
 import {
+  buildDeletionCertificate,
+  buildDomainConsentManifest,
+  buildPostSslHeaders,
+  getComplianceTiers,
+  initRevocationChain,
+  recordProcessorRevocationAck,
+  upsertDomainConsentManifest,
+  verifyRemoteOrInlineManifest,
+} from "./postSsl";
+import {
   authenticateLivingHistorySyncKey,
   deleteLivingHistorySession,
   getLivingHistorySyncKeyStatus,
@@ -2117,6 +2127,11 @@ export async function tryHandleAgenticRoute(
       apiBaseUrl,
     });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
+    const { manifestHash } = buildDomainConsentManifest({
+      store,
+      deploymentId: res.consent.deploymentId,
+      apiBaseUrl,
+    });
     await emitSignedWebhookEvent(
       store,
       "compliance.opt_in_recorded",
@@ -2129,6 +2144,7 @@ export async function tryHandleAgenticRoute(
         jurisdiction: res.consent.jurisdiction,
         channel: res.consent.channel || "web",
         consentProofHash: res.consent.consentProofHash,
+        manifestHash,
         consentTimestampIso: res.consent.consentTimestampIso,
         verifyUrl: res.verifyUrl,
         piiFields: 0,
@@ -2137,11 +2153,17 @@ export async function tryHandleAgenticRoute(
       ctx.outboundFetchOpts,
       piiCrypto
     );
+    const postSslHeaders = buildPostSslHeaders({
+      consentProofHash: res.consent.consentProofHash,
+      receiptId: res.consent.consentId,
+      manifestHash,
+    });
     return jsonReply(res.status, {
       saved: true,
       consent: res.consent,
       verifyUrl: res.verifyUrl,
-    }, { "Cache-Control": "no-store" });
+      outboundHeaders: postSslHeaders,
+    }, { "Cache-Control": "no-store", ...postSslHeaders });
   }
 
   if (pathname === "/v1/compliance/revocations" && method === "POST") {
@@ -2167,13 +2189,27 @@ export async function tryHandleAgenticRoute(
     }
     const res = recordComplianceRevocation({ store, rawBody: parsed.body, nowSec });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
-    await emitSignedWebhookEvent(
+    initRevocationChain({
+      store,
+      deploymentId: res.deploymentId,
+      subjectHash: res.subjectHash,
+      revocationProofHash: res.revocationProofHash,
+      revokedTimestampIso: res.revokedTimestampIso,
+      nowSec,
+    });
+    const { manifestHash } = buildDomainConsentManifest({
+      store,
+      deploymentId: res.deploymentId,
+      apiBaseUrl,
+    });
+    const deliveries = await emitSignedWebhookEvent(
       store,
       "compliance.revoked",
       {
         deploymentId: res.deploymentId,
         subjectHash: res.subjectHash,
         revocationProofHash: res.revocationProofHash,
+        manifestHash,
         revokedTimestampIso: res.revokedTimestampIso,
         action: "suppress_and_erase",
         piiFields: 0,
@@ -2182,7 +2218,139 @@ export async function tryHandleAgenticRoute(
       ctx.outboundFetchOpts,
       piiCrypto
     );
-    return jsonReply(res.status, res, { "Cache-Control": "no-store" });
+    for (const del of deliveries) {
+      if (del.delivered) {
+        recordProcessorRevocationAck({
+          store,
+          revocationProofHash: res.revocationProofHash,
+          processorId: del.webhookId.toLowerCase().replace(/[^a-z0-9_-]/g, "_").slice(0, 32),
+          processorName: (() => {
+            try {
+              return new URL(del.url).hostname;
+            } catch {
+              return del.webhookId;
+            }
+          })(),
+          status: "acked",
+          ackHash: del.responseAckHash,
+          nowSec,
+          verifiedBy: "webhook_response",
+        });
+      }
+    }
+    const postSslHeaders = buildPostSslHeaders({
+      consentProofHash: res.revocationProofHash,
+      manifestHash,
+    });
+    const cleanApi = apiBaseUrl.replace(/\/+$/, "");
+    return jsonReply(res.status, {
+      ...res,
+      deletionCertificateUrl: `${cleanApi}/v1/compliance/revocations/${res.revocationProofHash}/certificate`,
+      outboundHeaders: postSslHeaders,
+    }, { "Cache-Control": "no-store", ...postSslHeaders });
+  }
+
+  // ==================== 12B. POST-SSL PROTOCOL (MANIFEST, TIERS, HEADERS & DELETION CERTS) ====================
+  if (pathname === "/v1/compliance/tiers" && method === "GET") {
+    return jsonReply(200, getComplianceTiers(), { "Cache-Control": "public, max-age=300" });
+  }
+
+  if (pathname === "/v1/compliance/manifest/verify" && method === "POST") {
+    if (!consumeIpRouteLimit("compliance-manifest-verify", clientIp, 120, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for manifest verification." });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const result = await verifyRemoteOrInlineManifest(parsed.body, ctx.outboundFetchOpts);
+    return jsonReply(200, result, { "Cache-Control": "no-store" });
+  }
+
+  if (pathname === "/v1/compliance/headers/verify" && method === "GET") {
+    const proofHeader =
+      (typeof headers["x-ftdp-consent-proof"] === "string" ? headers["x-ftdp-consent-proof"].trim() : "") ||
+      (url.searchParams.get("consentProofHash") || "").trim();
+    if (!proofHeader) {
+      return jsonReply(400, { error: "Provide X-FTDP-Consent-Proof header or ?consentProofHash=0x..." });
+    }
+    const checked = verifyConsentProofPublic(store, proofHeader);
+    if (!checked.ok) return jsonReply(checked.status, { error: checked.error });
+    return jsonReply(200, { headerVerified: true, ...checked.result }, {
+      "Cache-Control": "public, max-age=30",
+      ...buildPostSslHeaders({ consentProofHash: checked.result.consentProofHash, receiptId: checked.result.consentId }),
+    });
+  }
+
+  const cmpManifestMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/manifest$/);
+  if (cmpManifestMatch && method === "GET") {
+    const depId = safeDecode(cmpManifestMatch[1]);
+    if (!store.state.deployments[depId]) {
+      return jsonReply(404, { error: "Deployment not found" });
+    }
+    const built = buildDomainConsentManifest({ store, deploymentId: depId, apiBaseUrl });
+    return jsonReply(200, built, {
+      "Cache-Control": "public, max-age=60",
+      ...buildPostSslHeaders({ manifestHash: built.manifestHash }),
+    });
+  }
+  if (cmpManifestMatch && method === "PUT") {
+    const depId = safeDecode(cmpManifestMatch[1]);
+    const authz = canAccessComplianceDeployment(depId, "manage:union");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = upsertDomainConsentManifest({
+      store,
+      deploymentId: depId,
+      rawBody: parsed.body,
+      nowSec,
+      apiBaseUrl,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, res, { "Cache-Control": "no-store" });
+  }
+
+  const cmpRevAckMatch = pathname.match(/^\/v1\/compliance\/revocations\/([^/]+)\/ack$/);
+  if (cmpRevAckMatch && method === "POST") {
+    const revHash = safeDecode(cmpRevAckMatch[1]).toLowerCase();
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const ag = ensureAgenticState(store);
+    const chain = ag.revocationChains?.[revHash];
+    if (!chain) return jsonReply(404, { error: "Revocation proof hash not found" });
+    const isOwnerOrOperator = Boolean(
+      isNodeOperator ||
+      ((session || (agentKey && hasAgentScope(agentKey, "write:signals"))) &&
+        canAccessComplianceDeployment(chain.deploymentId, "write:signals").ok)
+    );
+    const writeAuth = verifyComplianceWriteAuth({
+      store,
+      deploymentId: chain.deploymentId,
+      headers,
+      hasValidApiKey,
+      isOwnerOrOperator,
+    });
+    if (!writeAuth.ok) return jsonReply(writeAuth.status, { error: writeAuth.error });
+    const processorId = typeof parsed.body.processorId === "string" ? parsed.body.processorId : "";
+    const res = recordProcessorRevocationAck({
+      store,
+      revocationProofHash: revHash,
+      processorId,
+      processorName: typeof parsed.body.processorName === "string" ? parsed.body.processorName : undefined,
+      status: parsed.body.status === "failed" ? "failed" : "acked",
+      ackHash: typeof parsed.body.ackHash === "string" ? parsed.body.ackHash : undefined,
+      nowSec,
+      verifiedBy: isNodeOperator ? "operator" : "write_token",
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { ok: true, ack: res.ack, certificateStatus: res.chain.certificateStatus }, { "Cache-Control": "no-store" });
+  }
+
+  const cmpRevCertMatch = pathname.match(/^\/v1\/compliance\/revocations\/([^/]+)\/certificate$/);
+  if (cmpRevCertMatch && method === "GET") {
+    const revHash = safeDecode(cmpRevCertMatch[1]);
+    const res = buildDeletionCertificate(store, revHash);
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, res.certificate, { "Cache-Control": "public, max-age=30" });
   }
 
   if (pathname === "/v1/compliance/check" && method === "POST") {
