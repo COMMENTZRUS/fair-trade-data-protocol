@@ -2397,7 +2397,8 @@ export function addCleanRoomDataset(
     });
   }
 
-  // Reject near-duplicate delta-probe re-uploads from the same partner (0.90 < Jaccard < 1.0)
+  // Secondary fast-reject upload filter (Primary hard lock: cross-room salted per-key privacy odometer runs before every job).
+  // Rejects both near-duplicate delta probes (0.90 < Jaccard < 1.0) AND padded re-uploads that drop 1+ rows and add dummy rows to duck under 0.90 Jaccard.
   const deltaSizeCap = Math.max(5, Math.floor(room.minCohortSize / 2));
   for (const existingDs of room.datasets) {
     if (existingDs.kind !== "hashed_cohort" || !Array.isArray(existingDs.hashedRows)) continue;
@@ -2411,6 +2412,20 @@ export function addCleanRoomDataset(
         status: 409,
         error: `delta_probe_rejected: uploaded cohort overlaps ${(jaccard * 100).toFixed(1)}% with an existing dataset from the same partner (Δ=${sizeDiff} keys). Near-duplicate perturbation probes are blocked.`,
       };
+    }
+    if (existingKeys.size >= Math.max(20, room.minCohortSize) && distinctKeys.size > existingKeys.size * 1.5) {
+      let retainedCount = 0;
+      for (const k of existingKeys) {
+        if (distinctKeys.has(k)) retainedCount += 1;
+      }
+      const retentionRatio = retainedCount / existingKeys.size;
+      if (retentionRatio >= 0.85 && retainedCount < existingKeys.size) {
+        return {
+          ok: false,
+          status: 409,
+          error: `padded_reupload_rejected: uploaded cohort retains ${(retentionRatio * 100).toFixed(1)}% of an existing dataset while inflating batch size from ${existingKeys.size} to ${distinctKeys.size} keys.`,
+        };
+      }
     }
   }
 

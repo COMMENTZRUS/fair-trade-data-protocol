@@ -39,14 +39,14 @@ const ATTACK_SCENARIOS: AttackScenario[] = [
       "Averaging all 50 responses shrinks the error by √50 (over 85%).",
     ],
     naiveOutcome: "True underlying count reconstructed within ±1 person.",
-    ftdpTitle: "FTDP Defense (Frozen Hourly Epoch)",
+    ftdpTitle: "FTDP Defense (Frozen Hourly Epoch + Cross-Epoch Cap)",
     ftdpSteps: [
       "Each UTC hour creates one cached snapshot keyed by (unionId, epochId, exactTopic).",
-      "Noise is seeded deterministically via HMAC-SHA256(epochNoiseSecret, context).",
-      "Queries #2 through #50 return the exact same noisy integer and quantized timestamp.",
+      "Noise is seeded deterministically via HMAC-SHA256(epochNoiseSecret, context), so repeat hits inside the hour return the exact same integer.",
+      "Cross-epoch rolling 7-day budget per (unionId, topic, buyerKey) stops patient hour-over-hour averaging (HTTP 429; optional 24h coarse snapshots for slow-moving topics).",
     ],
-    ftdpOutcome: "0% variance reduction across unlimited repeated queries in an hour.",
-    enforcement: "Frozen 3600s epoch cache + HMAC-SHA256 DRBG",
+    ftdpOutcome: "0% variance reduction within an hour and capped noise-averaging across days.",
+    enforcement: "Frozen 3600s epoch cache + 7-day rolling cross-epoch ρ cap (HTTP 429)",
     sourceFiles: "x402.ts · privacyMath.ts",
   },
   {
@@ -63,14 +63,14 @@ const ATTACK_SCENARIOS: AttackScenario[] = [
       "Because the file hash changed, per-file budgets reset to zero.",
     ],
     naiveOutcome: "Individual's conversion/topic isolated by subtracting 100 − 99.",
-    ftdpTitle: "FTDP Defense (Delta-Probe Block + Per-Key Odometer)",
+    ftdpTitle: "FTDP Defense (Per-Key Odometer + Delta/Padding Filter)",
     ftdpSteps: [
-      "Same-partner uploads with 0.90 < Jaccard < 1.0 and tiny size delta are rejected immediately.",
-      "A server-salted per-key privacy odometer tracks cumulative ε across EVERY Clean Room.",
-      "Re-uploading overlapping keys under DP=false or past max ε is hard-blocked.",
+      "Primary lock: a server-salted per-key privacy odometer runs before every Clean Room job and tracks cumulative ε across EVERY room — even if rows are padded with dummy entries.",
+      "Re-uploading overlapping keys under DP=false or past max ε is hard-blocked before execution.",
+      "Secondary upload speed bump: same-partner uploads with 0.90 < Jaccard < 1.0 or padded re-uploads (≥85% retained + >1.5× size inflation) are rejected immediately.",
     ],
-    ftdpOutcome: "Near-duplicate probes and cross-room budget resets fail closed.",
-    enforcement: "HTTP 409 delta_probe_rejected · 429 individual_privacy_budget_exhausted · 403 dp_downgrade_forbidden",
+    ftdpOutcome: "Padded re-uploads, near-duplicate probes, and cross-room budget resets all fail closed.",
+    enforcement: "429 individual_privacy_budget_exhausted · 403 dp_downgrade_forbidden · 409 delta_probe_rejected / padded_reupload_rejected",
     sourceFiles: "enterpriseRooms.ts · agenticStore.ts",
   },
   {
@@ -107,18 +107,18 @@ const ATTACK_SCENARIOS: AttackScenario[] = [
     naiveTitle: "Naive System (Substring Filters + Raw Totals)",
     naiveSteps: [
       "Attacker passes ?topic=onco or regex metacharacters to match rare cohorts.",
-      "System hides 1 group with < 10 people, yet prints the exact global total.",
+      "System hides 1 group with < 20 people, yet prints the exact global total.",
       "Subtracting the visible rows from the total reveals the hidden group's exact count.",
     ],
     naiveOutcome: "Rare cohort exposed via arithmetic subtraction or prefix fishing.",
     ftdpTitle: "FTDP Defense (Canonical Slugs + Complementary Suppression)",
     ftdpSteps: [
       "Topic filters must match ^[a-z0-9][a-z0-9_-]{0,63}$ exactly — zero substring matching.",
-      "Buckets with < 10 distinct users (k ≥ 10; up to k ≥ 100 HIPAA-DeID) are suppressed.",
+      "Buckets with < 20 distinct users on public pools (up to k ≥ 100 HIPAA-DeID) are suppressed.",
       "If exactly 1 bucket is hidden, the next-smallest bucket is also hidden; totals sum post-noise outputs.",
     ],
     ftdpOutcome: "Neither rare buckets nor prefix probes can be subtracted out.",
-    enforcement: "HTTP 400 invalid_topic_filter · k ≥ 10 + complementary suppression",
+    enforcement: "HTTP 400 invalid_topic_filter · k ≥ 20 + complementary suppression",
     sourceFiles: "x402.ts · server.ts · enterpriseRooms.ts",
   },
   {
@@ -163,7 +163,7 @@ const ATTACK_SCENARIOS: AttackScenario[] = [
     ftdpSteps: [
       "Exact k-ary Randomized Response (k-RR, default ε = 3.0) flips topics locally before upload.",
       "Outbound nodeId rotates every 6 hours via SHA-256(localSeed + epochBucket).",
-      "Local seed never leaves your device; toggleable in Settings (on by default in v3.7.0).",
+      "Local seed never leaves your device; toggleable in Settings (on by default in v3.7.1).",
     ],
     ftdpOutcome: "Plausible deniability on every topic and unlinkable 6-hour windows.",
     enforcement: "privacyMode: \"edge-ldp-krr\" · 6h ephemeral node_<24 hex>",
@@ -175,14 +175,14 @@ const DEFENSE_MATRIX = [
   {
     vector: "Repeated-query averaging",
     naive: "Fresh random noise cancels out as N grows",
-    control: "Frozen 1-hour epoch cache + HMAC-SHA256 deterministic DRBG",
-    enforcement: "x402.ts · privacyMath.ts",
+    control: "Frozen 1-hour epoch cache + HMAC-SHA256 DRBG + 7-day rolling cross-epoch ρ cap per (unionId, topic, buyerKey)",
+    enforcement: "x402.ts · privacyMath.ts · 429 cross_epoch_privacy_budget_exhausted",
   },
   {
     vector: "1-row differencing & re-upload",
-    naive: "Deleting 1 row resets per-file privacy budget",
-    control: "Same-partner Jaccard delta blocker + cross-room salted per-key odometer",
-    enforcement: "409 delta_probe_rejected · 429 individual_privacy_budget_exhausted",
+    naive: "Deleting 1 row (or padding dummy rows) resets per-file privacy budget",
+    control: "Primary: Cross-room salted per-key privacy odometer (catches padded re-uploads). Secondary: Same-partner Jaccard delta blocker (0.90 < J < 1.0) & batch-inflation filter.",
+    enforcement: "429 individual_privacy_budget_exhausted · 409 delta_probe_rejected / padded_reupload_rejected",
   },
   {
     vector: "DP → non-DP downgrade",
@@ -199,7 +199,7 @@ const DEFENSE_MATRIX = [
   {
     vector: "Rare bucket subtraction",
     naive: "Exact global total minus visible buckets reveals hidden row",
-    control: "k ≥ 10 (up to 100 HIPAA-DeID) + complementary suppression + noisy totals",
+    control: "k ≥ 20 public pools (up to 100 HIPAA-DeID) + complementary suppression + noisy totals",
     enforcement: "x402.ts · server.ts · enterpriseRooms.ts",
   },
   {
@@ -218,7 +218,7 @@ const DEFENSE_MATRIX = [
     vector: "Cross-batch browser linkage",
     naive: "Permanent node ID + exact topics form long-term profile",
     control: "Edge LDP k-RR randomized response + 6h rotating SHA-256 node ID",
-    enforcement: "edgePrivacy.js · Living History v3.7.0",
+    enforcement: "edgePrivacy.js · Living History v3.7.1",
   },
 ];
 
@@ -280,8 +280,8 @@ export function AntiReconstructionPage({
   githubUrl,
 }: AntiReconstructionPageProps) {
   const [selectedAttackId, setSelectedAttackId] = useState<string>(ATTACK_SCENARIOS[0].id);
-  const [demoEpsilon, setDemoEpsilon] = useState<number>(1.0);
-  const [demoRun, setDemoRun] = useState<AveragingDemoResult>(() => runAveragingSimulation(1.0));
+  const [demoEpsilon, setDemoEpsilon] = useState<number>(3.0);
+  const [demoRun, setDemoRun] = useState<AveragingDemoResult>(() => runAveragingSimulation(3.0));
   const [runCount, setRunCount] = useState<number>(1);
 
   const activeScenario =
@@ -338,7 +338,7 @@ export function AntiReconstructionPage({
         <div className="v2-container">
           <div style={{ maxWidth: 820, marginBottom: 28 }}>
             <span className="v2-eyebrow gold">
-              DATA ATTACKS &amp; PRIVACY DEFENSE · FTDP v3.7.0
+              DATA ATTACKS &amp; PRIVACY DEFENSE · FTDP v3.7.1
             </span>
             <h1
               style={{
@@ -366,7 +366,7 @@ export function AntiReconstructionPage({
                 Open Data Clean Rooms →
               </button>
               <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenLivingHistory}>
-                Living History v3.7.0 →
+                Living History v3.7.1 →
               </button>
             </div>
           </div>
@@ -629,7 +629,8 @@ export function AntiReconstructionPage({
                   <text x={padX - 6} y={svgH - padY} textAnchor="end" fill="#94a3b8" fontSize="9">{Math.round(minVal)}</text>
                 </svg>
                 <div style={{ fontSize: "0.72rem", color: "#94a3b8", marginTop: 6 }}>
-                  Browser simulation using Gaussian approximation (σ ≈ {demoRun.sigma.toFixed(1)}, sensitivity = {DEMO_SENSITIVITY}). Production server uses exact BigInt CKS20 Discrete Gaussian.
+                  Browser simulation using Gaussian approximation (σ ≈ {demoRun.sigma.toFixed(1)}, sensitivity = {DEMO_SENSITIVITY}).
+                  Defaults to <strong>ε = 3.0</strong> to match Living History v3.7.1 Edge LDP (~46.6% true / ~53.4% randomized at K=24); slide lower to preview stronger server-side DP budgets.
                 </div>
               </div>
 
@@ -682,7 +683,7 @@ export function AntiReconstructionPage({
           <div className="v2-grid-2" style={{ gap: 18 }}>
             <div className="v2-card" style={{ padding: 22 }}>
               <span className="v2-pill aqua" style={{ marginBottom: 10 }}>Surface 1 · Browser Edge</span>
-              <h3 style={{ margin: "4px 0 8px", color: "var(--v2-navy)" }}>Living History v3.7.0 Extension</h3>
+              <h3 style={{ margin: "4px 0 8px", color: "var(--v2-navy)" }}>Living History v3.7.1 Extension</h3>
               <ul style={{ margin: 0, paddingLeft: 18, color: "var(--v2-slate)", fontSize: "0.88rem", lineHeight: 1.65 }}>
                 <li>Local-only Privacy Firewall strips URLs, queries, banking, medical, and login pages.</li>
                 <li>Clamps outbound rollup batches to <strong>≤ 3 per topic</strong> and <strong>≤ 12 total</strong>.</li>
@@ -698,7 +699,8 @@ export function AntiReconstructionPage({
                 <li>Strict canonical slug filter rejects regex/substring probes (<code>400 invalid_topic_filter</code>).</li>
                 <li>Contribution cap of <strong>≤ 3 events per uidHash per epoch</strong> limits outlier spikes.</li>
                 <li>Hourly frozen snapshot cache with deterministic HMAC-seeded <strong>Discrete Gaussian (zCDP)</strong> noise.</li>
-                <li><strong>k ≥ 10</strong> bucket suppression with complementary suppression &amp; quantized hourly timestamps.</li>
+                <li><strong>k ≥ 20</strong> bucket suppression with complementary suppression &amp; quantized hourly timestamps.</li>
+                <li>Rolling <strong>7-day cross-epoch ρ cap</strong> per (union, topic, buyer) returns <code>429</code> after 6 distinct hours.</li>
               </ul>
             </div>
 
@@ -707,7 +709,7 @@ export function AntiReconstructionPage({
               <h3 style={{ margin: "4px 0 8px", color: "var(--v2-navy)" }}>Private Unions &amp; Compute-to-Data</h3>
               <ul style={{ margin: 0, paddingLeft: 18, color: "var(--v2-slate)", fontSize: "0.88rem", lineHeight: 1.65 }}>
                 <li>Private Unions clamp <strong>≤ 3 events per (uidHash, topic)</strong> and apply deterministic zCDP noise.</li>
-                <li><code>/v1/compute/jobs</code> enforces <strong>k ≥ 10</strong>, 1 record per (uidHash, topic), and clipped scores [0, 5].</li>
+                <li><code>/v1/compute/jobs</code> enforces <strong>k ≥ 20</strong>, 1 record per (uidHash, topic), and clipped scores [0, 5].</li>
                 <li>Hourly per-deployment <strong>ρ privacy budget</strong> returns <code>429 compute_privacy_budget_exhausted</code>.</li>
                 <li>Strict anti-reconstruction is auto-enabled in production &amp; for external EIP-191 buyers.</li>
               </ul>
@@ -718,8 +720,8 @@ export function AntiReconstructionPage({
               <h3 style={{ margin: "4px 0 8px", color: "var(--v2-navy)" }}>Enterprise Data Clean Rooms</h3>
               <ul style={{ margin: 0, paddingLeft: 18, color: "var(--v2-slate)", fontSize: "0.88rem", lineHeight: 1.65 }}>
                 <li>Auto-generates a shared <strong>256-bit room hashing salt</strong> (<code>ftdp_salt_...</code>) for partners.</li>
-                <li>Rejects near-duplicate same-partner uploads (<code>0.90 &lt; Jaccard &lt; 1.0</code>, <code>409 delta_probe_rejected</code>).</li>
-                <li>Cross-room <strong>salted per-key privacy odometer</strong> blocks budget resets &amp; DP downgrades.</li>
+                <li><strong>Primary:</strong> Cross-room <strong>salted per-key privacy odometer</strong> blocks padded re-uploads, budget resets &amp; DP downgrades before any job runs.</li>
+                <li><strong>Secondary:</strong> Same-partner upload filter rejects near-duplicates (<code>0.90 &lt; Jaccard &lt; 1.0</code>, <code>409 delta_probe_rejected</code>) and padded inflations (<code>409 padded_reupload_rejected</code>).</li>
                 <li>Audit logs record exact mechanism (<code>discrete-gaussian-zcdp</code>), <code>δ</code>, and <code>ρ</code> spent.</li>
               </ul>
             </div>
@@ -761,6 +763,28 @@ export function AntiReconstructionPage({
 
       {/* ==================== 6. OPEN-SOURCE VERIFICATION CTA ==================== */}
       <section className="v2-band v2-band-dark" style={{ paddingTop: 50, paddingBottom: 56 }}>
+        <div
+          style={{
+            maxWidth: 760,
+            margin: "0 auto 24px",
+            padding: "14px 18px",
+            borderRadius: 12,
+            background: "rgba(15, 23, 42, 0.72)",
+            border: "1px solid rgba(142, 224, 214, 0.28)",
+            fontSize: "0.86rem",
+            lineHeight: 1.55,
+            color: "rgba(226, 238, 245, 0.88)",
+          }}
+        >
+          <strong style={{ color: "#8ee0d6" }}>Enforcement Model:</strong>{" "}
+          Today, CKS20 noise, epoch caching, 7-day cross-epoch caps, <code>k ≥ 20</code> suppression,
+          and salted per-key odometers are enforced server-side in open-source MIT code (
+          <code>privacyMath.ts</code>, <code>x402.ts</code>, <code>enterpriseRooms.ts</code>) and
+          tested on every commit. Cryptographic attestation of these privacy guardrails inside the
+          RISC Zero zkVM (proving noise, suppression, and ρ ledger updates alongside payout splits)
+          is on the next-milestone roadmap.
+        </div>
+
         <div className="v2-container" style={{ textAlign: "center", maxWidth: 760 }}>
           <span className="v2-eyebrow gold">MIT Open Source · Independently Auditable</span>
           <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 10 }}>
@@ -776,7 +800,7 @@ export function AntiReconstructionPage({
               Open Data Clean Rooms
             </button>
             <button type="button" className="v2-btn v2-btn-primary" onClick={onOpenLivingHistory}>
-              Living History v3.7.0
+              Living History v3.7.1
             </button>
             <button type="button" className="v2-btn v2-btn-glass" onClick={onOpenDevelopers}>
               Developer Docs

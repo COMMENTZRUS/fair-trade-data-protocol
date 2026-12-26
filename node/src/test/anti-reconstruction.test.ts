@@ -123,8 +123,8 @@ test("x402 strict anti-reconstruction: frozen hourly epoch, 50-query determinism
 
   const baseSec = 1735000000;
   const recs: any[] = [];
-  // 12 distinct users on running-shoes (survives k=10), 1 prolific user with 10 events clamped to 3
-  for (let u = 0; u < 12; u++) {
+  // 24 distinct users on running-shoes (survives k=20), 1 prolific user with 10 events clamped to 3
+  for (let u = 0; u < 24; u++) {
     const eventsForUser = u === 0 ? 10 : 1;
     for (let e = 0; e < eventsForUser; e++) {
       recs.push({
@@ -146,6 +146,19 @@ test("x402 strict anti-reconstruction: frozen hourly epoch, 50-query determinism
       });
     }
   }
+  // 15 users on mid-cohort (must be suppressed under new k=20 floor!)
+  for (let u = 50; u < 65; u++) {
+    recs.push({
+      meta: {
+        recordId: `mid_${u}`,
+        uidHash: `0x${sha256Hex(`user:${u}`)}`,
+        timestamp: baseSec,
+        deploymentId: depId,
+      },
+      flags: "1",
+      anon: { topic: "small-cohort", event: "mid_event" },
+    });
+  }
   // 2 users on rare-topic (must be suppressed in strict mode)
   for (let u = 100; u < 102; u++) {
     recs.push({
@@ -161,7 +174,7 @@ test("x402 strict anti-reconstruction: frozen hourly epoch, 50-query determinism
   }
   store.state.anonRecords[depId] = recs;
 
-  // Standard mode: exact topic match (no substring "running" -> "running-shoes") + cap 10 -> 3 (11*1 + 3 = 14)
+  // Standard mode: exact topic match (no substring "running" -> "running-shoes") + cap 10 -> 3 (23*1 + 3 = 26)
   const stdSub = buildZeroPiiCohortPayload(store, unionId, "running", {
     nowSec: baseSec,
     antiReconstructionStrict: false,
@@ -172,7 +185,7 @@ test("x402 strict anti-reconstruction: frozen hourly epoch, 50-query determinism
     nowSec: baseSec,
     antiReconstructionStrict: false,
   });
-  assert.equal(stdExact.totalConsentedSignals, 14, "User contribution clamp must cap user 0 from 10 down to 3");
+  assert.equal(stdExact.totalConsentedSignals, 26, "User contribution clamp must cap user 0 from 10 down to 3");
   assert.equal(stdExact.privacyGuarantees.antiReconstructionMode, "standard");
 
   // Strict mode: 50 repeated queries return byte-identical frozen epoch snapshot with quantized freshness
@@ -182,9 +195,52 @@ test("x402 strict anti-reconstruction: frozen hourly epoch, 50-query determinism
   });
   assert.equal(first.privacyGuarantees.antiReconstructionMode, "strict");
   assert.equal(first.privacyGuarantees.mechanism, "discrete-gaussian-zcdp");
+  assert.equal(first.privacyGuarantees.kThreshold, 20);
   assert.equal(first.freshnessTimestamp, Math.floor(baseSec / 3600) * 3600);
-  assert.ok(first.privacyGuarantees.suppressedBuckets >= 1, "Rare buckets must be suppressed");
+  assert.ok(first.privacyGuarantees.suppressedBuckets >= 2, "Small (<20) and rare buckets must be suppressed");
   assert.ok(!first.topCategories.some((c) => c.category === "rare-topic"), "rare-topic must never appear");
+  assert.ok(!first.topCategories.some((c) => c.category === "small-cohort"), "small-cohort (15 < 20) must be suppressed");
+
+  // Cross-epoch rolling 7-day budget blocks patient hour-over-hour averaging after 6 distinct epochs
+  const { checkAndConsumeCrossEpochBudget } = await import("../agentic/x402");
+  for (let h = 0; h < 6; h++) {
+    const draw = checkAndConsumeCrossEpochBudget(store, {
+      unionId,
+      topicFilter: "running-shoes",
+      buyerKey: "patient-attacker",
+      nowSec: baseSec + h * 3600,
+      strict: true,
+    });
+    assert.equal(draw.allowed, true);
+    // Repeat query inside the same hour costs zero extra budget
+    const repeat = checkAndConsumeCrossEpochBudget(store, {
+      unionId,
+      topicFilter: "running-shoes",
+      buyerKey: "patient-attacker",
+      nowSec: baseSec + h * 3600 + 120,
+      strict: true,
+    });
+    assert.equal(repeat.allowed, true);
+    assert.equal(repeat.distinctEpochsUsed, h + 1);
+  }
+  const blockedHour7 = checkAndConsumeCrossEpochBudget(store, {
+    unionId,
+    topicFilter: "running-shoes",
+    buyerKey: "patient-attacker",
+    nowSec: baseSec + 6 * 3600,
+    strict: true,
+  });
+  assert.equal(blockedHour7.allowed, false);
+  assert.equal(blockedHour7.error, "cross_epoch_privacy_budget_exhausted");
+  // After 7-day rolling window expires, budget resets cleanly
+  const afterWindow = checkAndConsumeCrossEpochBudget(store, {
+    unionId,
+    topicFilter: "running-shoes",
+    buyerKey: "patient-attacker",
+    nowSec: baseSec + 7 * 86_400 + 60,
+    strict: true,
+  });
+  assert.equal(afterWindow.allowed, true);
 
   for (let i = 0; i < 49; i++) {
     const again = buildZeroPiiCohortPayload(store, unionId, undefined, {
@@ -250,13 +306,13 @@ test("/v1/compute/jobs strict mode enforces k>=10, Discrete Gaussian DP, and hou
     anon: { topic: "finance", score: 5 },
   })) as any;
 
-  store.state.anonRecords[largeDep] = Array.from({ length: 15 }, (_, i) => ({
+  store.state.anonRecords[largeDep] = Array.from({ length: 25 }, (_, i) => ({
     meta: { recordId: `l_${i}`, uidHash: `0x${sha256Hex(`lu:${i}`)}`, timestamp: nowSec, deploymentId: largeDep },
     flags: "1",
     anon: { topic: "finance", score: 4 },
   })) as any;
 
-  // Small cohort (<10 users) suppressed
+  // Small cohort (<20 users) suppressed
   const smallRes = await srv.fetchImpl("http://ftdp.local/v1/compute/jobs", {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-ftdp-api-key": apiKey },
@@ -384,6 +440,17 @@ test("Clean Rooms: auto hashingSalt, Discrete Gaussian zCDP, delta-probe 409, pe
   assert.equal(probeRes.status, 409);
   const probeJson = (await probeRes.json()) as any;
   assert.match(probeJson.error || "", /delta_probe_rejected/i);
+
+  // Padded re-upload (drop 1 target row + add 150 dummy rows to evade Jaccard < 0.90) -> 409 padded_reupload_rejected
+  const paddedRows = [...rowsA99, ...makeRows("dummy-pad", 150)];
+  const padRes = await fetchImpl(`http://ftdp.local/v1/clean-rooms/${room1.id}/datasets`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${keyA}` },
+    body: JSON.stringify({ name: "Padded Probe 249", hashedRows: paddedRows }),
+  });
+  assert.equal(padRes.status, 409);
+  const padJson = (await padRes.json()) as any;
+  assert.match(padJson.error || "", /padded_reupload_rejected/i);
 
   for (let i = 0; i < 2; i++) {
     const runRes = await fetchImpl(`http://ftdp.local/v1/clean-rooms/${room1.id}/jobs`, {

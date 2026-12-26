@@ -2942,7 +2942,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
                   topicCounts,
                 };
         } else {
-          const COMPUTE_K_THRESHOLD = 10;
+          const COMPUTE_K_THRESHOLD = 20;
           const COMPUTE_JOB_EPSILON = 0.5;
           const COMPUTE_EPOCH_MAX_EPSILON = 3.0;
           const nowEpochSec = currentNowSec();

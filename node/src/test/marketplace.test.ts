@@ -86,13 +86,13 @@ test("Ocean-Inspired USDC Marketplace: free k>=10 sample, SLA score, 1-click USD
   assert.equal(sla.breakdown.zeroPiiIntegrity, 25);
   assert.ok(Array.isArray(target.subscriptionPlans) && (target.subscriptionPlans as unknown[]).length === 3);
 
-  // 2. Free k>=10 sample endpoint ($0.00, zero PII, strict anti-reconstruction)
+  // 2. Free k>=20 sample endpoint ($0.00, zero PII, strict anti-reconstruction)
   const sampleRes = await call("GET", `/v1/x402/unions/${unionId}/sample`);
   assert.equal(sampleRes.status, 200);
   assert.equal(sampleRes.json.priceUsdc, 0);
   assert.equal(sampleRes.json.piiFields, 0);
   assert.equal(sampleRes.json.sampleMode, "k_anon_preview");
-  assert.equal((sampleRes.json.privacyGuarantees as Record<string, unknown>).kThreshold, 10);
+  assert.equal((sampleRes.json.privacyGuarantees as Record<string, unknown>).kThreshold, 20);
 
   // 3. 1-Click USDC Subscription Pass lifecycle (402 -> 201 -> query -> SSE feed -> revoke -> 403)
   const plansRes = await call("GET", "/v1/subscriptions/plans");
