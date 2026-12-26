@@ -1,0 +1,19 @@
+{{ 'ftdp-shopify.css' | asset_url | stylesheet_tag }}
+<div class="ftdp-shop-badge">
+  <span aria-hidden="true">🔒</span>
+  <strong>{{ block.settings.label | default: 'Post-SSL Verified · 1-Click Revoke' | escape }}</strong>
+  {% if block.settings.opt_out_url != blank %}
+    <a href="{{ block.settings.opt_out_url | escape }}">Manage / Revoke</a>
+  {% endif %}
+</div>
+
+{% schema %}
+{
+  "name": "FTDP Privacy Badge",
+  "target": "section",
+  "settings": [
+    { "type": "text", "id": "label", "label": "Badge Label", "default": "Post-SSL Verified · 1-Click Revoke" },
+    { "type": "url", "id": "opt_out_url", "label": "Opt-Out Portal Page URL" }
+  ]
+}
+{% endschema %}

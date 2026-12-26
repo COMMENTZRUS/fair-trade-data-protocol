@@ -1,0 +1,20 @@
+api_version = "2025-01"
+
+[[extensions]]
+name = "FTDP Zero-PII Web Pixel"
+handle = "ftdp-web-pixel"
+type = "web_pixel_extension"
+runtime_context = "strict"
+
+[settings]
+type = "object"
+
+[settings.fields.endpoint]
+name = "FTDP Node Endpoint"
+description = "HTTPS FTDP node endpoint (e.g. https://ftdp-node-production.up.railway.app)"
+type = "single_line_text_field"
+
+[settings.fields.unionId]
+name = "FTDP Data Union ID"
+description = "Target Data Union slug for strictly zero-PII aggregate signals"
+type = "single_line_text_field"

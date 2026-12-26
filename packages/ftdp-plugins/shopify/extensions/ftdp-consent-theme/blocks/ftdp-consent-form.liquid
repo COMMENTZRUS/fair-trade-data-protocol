@@ -1,0 +1,50 @@
+{{ 'ftdp-shopify.css' | asset_url | stylesheet_tag }}
+<script src="{{ 'ftdp-shopify.js' | asset_url }}" defer></script>
+
+<section
+  class="ftdp-shop-card"
+  data-ftdp-proxy="{{ block.settings.proxy_base | default: '/apps/ftdp-compliance' | escape }}"
+  data-ftdp-list="{{ block.settings.list_slug | default: 'shopify-buyers' | escape }}"
+  data-ftdp-policy="{{ block.settings.policy_version | default: '2026-04' | escape }}"
+>
+  <h3 class="ftdp-shop-heading">{{ block.settings.heading | default: 'Stay Updated — With Verifiable Consent' | escape }}</h3>
+  <form class="ftdp-shop-form">
+    <label class="ftdp-shop-label">
+      Email
+      <input type="email" name="email" autocomplete="email" required placeholder="you@example.com" />
+    </label>
+    {% if block.settings.show_sms %}
+    <label class="ftdp-shop-label">
+      SMS Updates (Optional, E.164 or US 10-digit)
+      <input type="tel" name="phone" autocomplete="tel" placeholder="+1 415 555 0199" />
+    </label>
+    {% endif %}
+    <label class="ftdp-shop-check">
+      <input type="checkbox" name="emailConsent" required />
+      <span>I consent to email updates (timestamped proof receipt, instant 1-click opt-out).</span>
+    </label>
+    {% if block.settings.show_sms %}
+    <label class="ftdp-shop-check">
+      <input type="checkbox" name="smsConsent" />
+      <span>I consent to SMS offers (TCPA 8 AM–9 PM local quiet hours enforced).</span>
+    </label>
+    {% endif %}
+    <button type="submit" class="ftdp-shop-btn">{{ block.settings.button_text | default: 'Join Verified List' | escape }}</button>
+    <p class="ftdp-shop-status" role="status" aria-live="polite"></p>
+  </form>
+</section>
+
+{% schema %}
+{
+  "name": "FTDP Consent Form",
+  "target": "section",
+  "settings": [
+    { "type": "text", "id": "heading", "label": "Heading", "default": "Stay Updated — With Verifiable Consent" },
+    { "type": "text", "id": "list_slug", "label": "Smart Contact List Slug", "default": "shopify-buyers" },
+    { "type": "text", "id": "policy_version", "label": "Privacy Policy Version", "default": "2026-04" },
+    { "type": "text", "id": "proxy_base", "label": "Shopify App Proxy Path", "default": "/apps/ftdp-compliance" },
+    { "type": "checkbox", "id": "show_sms", "label": "Include TCPA SMS Opt-In", "default": true },
+    { "type": "text", "id": "button_text", "label": "Button Label", "default": "Join Verified List" }
+  ]
+}
+{% endschema %}

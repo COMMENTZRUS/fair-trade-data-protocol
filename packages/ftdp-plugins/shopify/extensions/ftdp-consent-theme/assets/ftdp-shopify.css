@@ -1,0 +1,46 @@
+.ftdp-shop-card {
+  background: #ffffff;
+  border: 1px solid #d5e2e6;
+  border-radius: 12px;
+  padding: 20px;
+  max-width: 480px;
+  color: #0d3247;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+.ftdp-shop-heading { margin: 0 0 8px; font-size: 18px; }
+.ftdp-shop-note { margin: 0 0 12px; font-size: 13px; color: #475569; line-height: 1.45; }
+.ftdp-shop-form, .ftdp-shop-revoke-form { display: grid; gap: 12px; }
+.ftdp-shop-label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+.ftdp-shop-label input {
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 14px;
+}
+.ftdp-shop-check { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; color: #334155; }
+.ftdp-shop-btn {
+  background: #008060;
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  padding: 11px 16px;
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+}
+.ftdp-shop-btn-danger { background: #b91c1c; }
+.ftdp-shop-status { margin: 0; font-size: 12.5px; min-height: 18px; }
+.ftdp-shop-ok { color: #047857; font-weight: 600; }
+.ftdp-shop-err { color: #b91c1c; font-weight: 600; }
+.ftdp-shop-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: #ecfdf5;
+  border: 1px solid #6ee7b7;
+  color: #065f46;
+  font-size: 12.5px;
+}
+.ftdp-shop-badge a { color: #0d3247; font-weight: 700; text-decoration: underline; }

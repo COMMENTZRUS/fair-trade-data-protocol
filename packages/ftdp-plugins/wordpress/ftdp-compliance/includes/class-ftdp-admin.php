@@ -1,0 +1,243 @@
+<?php
+/**
+ * Tabbed WordPress Admin UI for FTDP Compliance.
+ */
+
+defined('ABSPATH') || exit;
+
+class FTDP_Compliance_Admin {
+    public static function init() {
+        add_action('admin_menu', [__CLASS__, 'add_menu']);
+        add_action('admin_init', [__CLASS__, 'register_settings']);
+        add_action('admin_post_ftdp_export_list', [__CLASS__, 'handle_export']);
+    }
+
+    public static function add_menu() {
+        add_options_page(
+            'FTDP Compliance',
+            'FTDP Compliance',
+            'manage_options',
+            'ftdp-compliance',
+            [__CLASS__, 'render_page']
+        );
+    }
+
+    public static function register_settings() {
+        $text_opts = [
+            'ftdp_deployment_id', 'ftdp_write_token', 'ftdp_agent_key',
+            'ftdp_webhook_secret', 'ftdp_policy_version', 'ftdp_policy_hash',
+            'ftdp_default_jurisdiction',
+        ];
+        foreach ($text_opts as $opt) {
+            register_setting('ftdp_compliance', $opt, ['sanitize_callback' => 'sanitize_text_field']);
+        }
+        register_setting('ftdp_compliance', 'ftdp_endpoint', ['sanitize_callback' => 'esc_url_raw']);
+        register_setting('ftdp_compliance', 'ftdp_default_list_slug', ['sanitize_callback' => 'sanitize_title']);
+
+        $bool_opts = [
+            'ftdp_enqueue_snippet', 'ftdp_enable_woocommerce', 'ftdp_enable_cf7',
+            'ftdp_enable_wpforms', 'ftdp_enable_cron_sync', 'ftdp_purge_on_uninstall',
+        ];
+        foreach ($bool_opts as $opt) {
+            register_setting('ftdp_compliance', $opt, [
+                'sanitize_callback' => function ($v) { return $v === '1' ? '1' : '0'; },
+            ]);
+        }
+    }
+
+    public static function handle_export() {
+        if (!current_user_can('manage_options')) {
+            wp_die('Forbidden', 403);
+        }
+        check_admin_referer('ftdp_export_list');
+        $format = isset($_POST['format']) ? sanitize_key((string) $_POST['format']) : 'csv';
+        $allowed = ['csv', 'json', 'hubspot', 'klaviyo', 'mailchimp', 'zapier', 'suppression'];
+        if (!in_array($format, $allowed, true)) {
+            $format = 'csv';
+        }
+        $client = new FTDP_Compliance_Client();
+        $res = $client->pull_smart_contacts($format);
+        if (is_wp_error($res)) {
+            wp_die(esc_html($res->get_error_message()), 502);
+        }
+        $ext = $format === 'csv' ? 'csv' : 'json';
+        $mime = $format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8';
+        header('Content-Type: ' . $mime);
+        header('Content-Disposition: attachment; filename="ftdp-smart-contacts-' . $format . '-' . gmdate('Y-m-d') . '.' . $ext . '"');
+        echo $format === 'csv' ? $res : wp_json_encode($res, JSON_PRETTY_PRINT);
+        exit;
+    }
+
+    public static function render_page() {
+        if (!current_user_can('manage_options')) {
+            return;
+        }
+        $tab = isset($_GET['tab']) ? sanitize_key((string) $_GET['tab']) : 'connection';
+        $webhook_url = rest_url('ftdp/v1/webhook');
+        $verify_result = null;
+        if ($tab === 'verifier' && isset($_POST['ftdp_verify_query']) && check_admin_referer('ftdp_verify_proof')) {
+            $client = new FTDP_Compliance_Client();
+            $verify_result = $client->verify_public_proof(sanitize_text_field((string) $_POST['ftdp_verify_query']));
+        }
+        ?>
+        <div class="wrap">
+            <h1>FTDP Compliance — Smart Contact Lists &amp; Consent Proofs (v<?php echo esc_html(FTDP_COMPLIANCE_VERSION); ?>)</h1>
+            <p><strong>SSL for After the Form:</strong> Capture timestamped GDPR, CCPA, TCPA &amp; EU AI Act consent receipts on WordPress and WooCommerce with zero raw emails exposed in webhooks or browser code.</p>
+
+            <nav class="nav-tab-wrapper" style="margin-bottom: 18px;">
+                <a href="<?php echo esc_url(admin_url('options-general.php?page=ftdp-compliance&tab=connection')); ?>" class="nav-tab <?php echo $tab === 'connection' ? 'nav-tab-active' : ''; ?>">Connection &amp; Defaults</a>
+                <a href="<?php echo esc_url(admin_url('options-general.php?page=ftdp-compliance&tab=lists')); ?>" class="nav-tab <?php echo $tab === 'lists' ? 'nav-tab-active' : ''; ?>">Smart Contact Lists</a>
+                <a href="<?php echo esc_url(admin_url('options-general.php?page=ftdp-compliance&tab=integrations')); ?>" class="nav-tab <?php echo $tab === 'integrations' ? 'nav-tab-active' : ''; ?>">WooCommerce &amp; Forms</a>
+                <a href="<?php echo esc_url(admin_url('options-general.php?page=ftdp-compliance&tab=verifier')); ?>" class="nav-tab <?php echo $tab === 'verifier' ? 'nav-tab-active' : ''; ?>">Proof Verifier</a>
+            </nav>
+
+            <?php if ($tab === 'connection') : ?>
+                <form method="post" action="options.php">
+                    <?php settings_fields('ftdp_compliance'); ?>
+                    <table class="form-table">
+                        <tr>
+                            <th>FTDP Node Endpoint</th>
+                            <td><input type="url" name="ftdp_endpoint" class="regular-text" value="<?php echo esc_attr(get_option('ftdp_endpoint', 'https://ftdp-node-production.up.railway.app')); ?>" /></td>
+                        </tr>
+                        <tr>
+                            <th>Deployment ID</th>
+                            <td><input type="text" name="ftdp_deployment_id" class="regular-text" value="<?php echo esc_attr(get_option('ftdp_deployment_id', '')); ?>" /></td>
+                        </tr>
+                        <tr>
+                            <th>Deployment Write Token</th>
+                            <td>
+                                <input type="password" name="ftdp_write_token" class="regular-text" value="<?php echo esc_attr(get_option('ftdp_write_token', '')); ?>" autocomplete="new-password" />
+                                <p class="description">Stored strictly server-side in WordPress options (never printed in frontend HTML).</p>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th>Scoped Agent Key (<code>ftdp_agt_...</code>)</th>
+                            <td>
+                                <input type="password" name="ftdp_agent_key" class="regular-text" value="<?php echo esc_attr(get_option('ftdp_agent_key', '')); ?>" autocomplete="new-password" />
+                                <p class="description">Used for exporting HubSpot, Klaviyo, Mailchimp, Zapier &amp; Suppression Smart Contact Lists.</p>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th>Webhook Signing Secret</th>
+                            <td>
+                                <input type="password" name="ftdp_webhook_secret" class="regular-text" value="<?php echo esc_attr(get_option('ftdp_webhook_secret', '')); ?>" autocomplete="new-password" />
+                                <p class="description">Register this webhook URL in FTDP: <code><?php echo esc_html($webhook_url); ?></code></p>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th>Default Policy Version &amp; List</th>
+                            <td>
+                                <input type="text" name="ftdp_policy_version" value="<?php echo esc_attr(get_option('ftdp_policy_version', '2026-04')); ?>" style="width: 120px;" />
+                                <input type="text" name="ftdp_default_list_slug" value="<?php echo esc_attr(get_option('ftdp_default_list_slug', 'wp-newsletter')); ?>" style="width: 180px;" />
+                                <select name="ftdp_default_jurisdiction">
+                                    <?php foreach (['GDPR', 'CCPA', 'TCPA', 'EU_AI_ACT', 'GLOBAL'] as $j) : ?>
+                                        <option value="<?php echo esc_attr($j); ?>" <?php selected(get_option('ftdp_default_jurisdiction', 'GDPR'), $j); ?>><?php echo esc_html($j); ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th>Global Snippet &amp; Sync</th>
+                            <td>
+                                <label><input type="checkbox" name="ftdp_enqueue_snippet" value="1" <?php checked(get_option('ftdp_enqueue_snippet', '0'), '1'); ?> /> Auto-load hosted <code>ftdp-snippet.js v1.6.0</code> on public pages</label><br/>
+                                <label><input type="checkbox" name="ftdp_enable_cron_sync" value="1" <?php checked(get_option('ftdp_enable_cron_sync', '0'), '1'); ?> /> Hourly WP-Cron Open-Loop Suppression sync</label><br/>
+                                <label><input type="checkbox" name="ftdp_purge_on_uninstall" value="1" <?php checked(get_option('ftdp_purge_on_uninstall', '0'), '1'); ?> /> Purge local zero-PII proof table if plugin is uninstalled</label>
+                            </td>
+                        </tr>
+                    </table>
+                    <?php submit_button('Save FTDP Settings'); ?>
+                </form>
+
+            <?php elseif ($tab === 'lists') :
+                global $wpdb;
+                $table = $wpdb->prefix . FTDP_COMPLIANCE_TABLE;
+                $rows = $wpdb->get_results("SELECT * FROM {$table} ORDER BY id DESC LIMIT 50");
+                $active = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$table} WHERE status = 'active'");
+                $revoked = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$table} WHERE status = 'revoked'");
+            ?>
+                <h2>Export Auto-Compliant Smart Contact Lists</h2>
+                <p>Local zero-PII proof log: <strong><?php echo esc_html((string) $active); ?> active</strong> · <strong><?php echo esc_html((string) $revoked); ?> revoked/erased</strong>. Downloads pull fresh filtered feeds directly from FTDP (auto-excluding Solana Force-Revokes).</p>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px;">
+                    <?php foreach (['hubspot' => 'HubSpot JSON', 'klaviyo' => 'Klaviyo JSON', 'mailchimp' => 'Mailchimp JSON', 'zapier' => 'Zapier JSON', 'csv' => 'CSV Download', 'suppression' => 'Suppression (Blacklist)'] as $fmt => $label) : ?>
+                        <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" style="display:inline;">
+                            <input type="hidden" name="action" value="ftdp_export_list" />
+                            <input type="hidden" name="format" value="<?php echo esc_attr($fmt); ?>" />
+                            <?php wp_nonce_field('ftdp_export_list'); ?>
+                            <button type="submit" class="button <?php echo $fmt === 'suppression' ? '' : 'button-primary'; ?>"><?php echo esc_html($label); ?></button>
+                        </form>
+                    <?php endforeach; ?>
+                </div>
+
+                <h3>Recent Local Proof Receipts (0 Bytes Raw PII)</h3>
+                <table class="widefat striped">
+                    <thead>
+                        <tr><th>Status</th><th>Channel</th><th>List</th><th>Jurisdiction</th><th>Source</th><th>Subject Hash</th><th>Proof Hash</th><th>Created</th></tr>
+                    </thead>
+                    <tbody>
+                        <?php if (empty($rows)) : ?>
+                            <tr><td colspan="8">No receipts recorded yet. Embed <code>[ftdp_consent_form]</code> or enable WooCommerce checkout opt-in.</td></tr>
+                        <?php else : foreach ($rows as $r) : ?>
+                            <tr>
+                                <td><strong><?php echo esc_html(strtoupper($r->status)); ?></strong></td>
+                                <td><?php echo esc_html($r->channel); ?></td>
+                                <td><?php echo esc_html($r->list_slug); ?></td>
+                                <td><?php echo esc_html($r->jurisdiction); ?></td>
+                                <td><?php echo esc_html($r->source_hook); ?></td>
+                                <td><code><?php echo esc_html(substr($r->subject_hash, 0, 16)); ?>...</code></td>
+                                <td><code><?php echo esc_html(substr($r->consent_proof_hash, 0, 16)); ?>...</code></td>
+                                <td><?php echo esc_html($r->created_at); ?></td>
+                            </tr>
+                        <?php endforeach; endif; ?>
+                    </tbody>
+                </table>
+
+            <?php elseif ($tab === 'integrations') : ?>
+                <form method="post" action="options.php">
+                    <?php settings_fields('ftdp_compliance'); ?>
+                    <table class="form-table">
+                        <tr>
+                            <th>WooCommerce Checkout</th>
+                            <td>
+                                <label><input type="checkbox" name="ftdp_enable_woocommerce" value="1" <?php checked(get_option('ftdp_enable_woocommerce', '1'), '1'); ?> /> Add Email &amp; TCPA SMS consent checkboxes to WooCommerce checkout &amp; attach proof hash to order meta</label>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th>Contact Form 7</th>
+                            <td>
+                                <label><input type="checkbox" name="ftdp_enable_cf7" value="1" <?php checked(get_option('ftdp_enable_cf7', '1'), '1'); ?> /> Capture consent receipts automatically on <code>wpcf7_mail_sent</code> when <code>ftdp-consent</code> field is checked</label>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th>WPForms</th>
+                            <td>
+                                <label><input type="checkbox" name="ftdp_enable_wpforms" value="1" <?php checked(get_option('ftdp_enable_wpforms', '1'), '1'); ?> /> Capture consent receipts automatically on <code>wpforms_process_complete</code></label>
+                            </td>
+                        </tr>
+                    </table>
+                    <?php submit_button('Save Integration Hooks'); ?>
+                </form>
+                <hr/>
+                <h3>Available Shortcodes &amp; Gutenberg Block</h3>
+                <ul>
+                    <li><code>[ftdp_consent_form list="wp-newsletter" show_sms="yes"]</code> — Email + TCPA SMS opt-in form with instant verifiable receipt</li>
+                    <li><code>[ftdp_opt_out_form]</code> — Self-service zero-PII GDPR/CCPA/TCPA opt-out &amp; erasure form</li>
+                    <li><code>[ftdp_privacy_badge]</code> — Post-SSL “Verified Permission · 1-Click Revoke” trust badge</li>
+                    <li>Gutenberg Block: Search <strong>“FTDP Consent Form”</strong> in the block editor</li>
+                </ul>
+
+            <?php elseif ($tab === 'verifier') : ?>
+                <form method="post">
+                    <?php wp_nonce_field('ftdp_verify_proof'); ?>
+                    <p>
+                        <input type="text" name="ftdp_verify_query" class="large-text" placeholder="Enter consentProofHash (0x...) or audit epochId (cmp_...)" />
+                    </p>
+                    <?php submit_button('Verify Proof Live (0 PII)'); ?>
+                </form>
+                <?php if ($verify_result !== null) : ?>
+                    <pre style="background:#061b29;color:#86efac;padding:14px;border-radius:8px;overflow:auto;"><?php echo esc_html(is_wp_error($verify_result) ? $verify_result->get_error_message() : wp_json_encode($verify_result, JSON_PRETTY_PRINT)); ?></pre>
+                <?php endif; ?>
+            <?php endif; ?>
+        </div>
+        <?php
+    }
+}

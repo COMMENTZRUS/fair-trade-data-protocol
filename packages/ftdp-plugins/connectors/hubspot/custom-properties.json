@@ -1,0 +1,13 @@
+{
+  "object": "contacts",
+  "groupName": "ftdp_compliance",
+  "properties": [
+    { "name": "ftdp_subject_hash", "label": "FTDP Subject Hash", "type": "string", "fieldType": "text" },
+    { "name": "ftdp_consent_timestamp", "label": "FTDP Consent Timestamp", "type": "string", "fieldType": "text" },
+    { "name": "ftdp_consent_proof_hash", "label": "FTDP Consent Proof Hash", "type": "string", "fieldType": "text" },
+    { "name": "ftdp_policy_version", "label": "FTDP Policy Version", "type": "string", "fieldType": "text" },
+    { "name": "ftdp_jurisdiction", "label": "FTDP Jurisdiction", "type": "string", "fieldType": "text" },
+    { "name": "ftdp_verify_url", "label": "FTDP Proof Verify URL", "type": "string", "fieldType": "text" },
+    { "name": "ftdp_opted_out", "label": "FTDP Opted Out", "type": "enumeration", "fieldType": "booleancheckbox" }
+  ]
+}

@@ -1,0 +1,30 @@
+{{ 'ftdp-shopify.css' | asset_url | stylesheet_tag }}
+<script src="{{ 'ftdp-shopify.js' | asset_url }}" defer></script>
+
+<section
+  class="ftdp-shop-card"
+  data-ftdp-proxy="{{ block.settings.proxy_base | default: '/apps/ftdp-compliance' | escape }}"
+>
+  <h3 class="ftdp-shop-heading">{{ block.settings.heading | default: 'Revoke Consent & Erase Data' | escape }}</h3>
+  <p class="ftdp-shop-note">Your email or phone is hashed immediately inside our App Proxy — raw contact details are erased and never sent out.</p>
+  <form class="ftdp-shop-revoke-form">
+    <label class="ftdp-shop-label">
+      Email or Phone Number
+      <input type="text" name="identifier" required placeholder="you@example.com or +14155550199" />
+    </label>
+    <button type="submit" class="ftdp-shop-btn ftdp-shop-btn-danger">{{ block.settings.button_text | default: 'Revoke & Erase' | escape }}</button>
+    <p class="ftdp-shop-status" role="status" aria-live="polite"></p>
+  </form>
+</section>
+
+{% schema %}
+{
+  "name": "FTDP Opt-Out Portal",
+  "target": "section",
+  "settings": [
+    { "type": "text", "id": "heading", "label": "Heading", "default": "Revoke Consent & Erase Data" },
+    { "type": "text", "id": "proxy_base", "label": "Shopify App Proxy Path", "default": "/apps/ftdp-compliance" },
+    { "type": "text", "id": "button_text", "label": "Button Label", "default": "Revoke & Erase" }
+  ]
+}
+{% endschema %}

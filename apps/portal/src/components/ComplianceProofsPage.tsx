@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { DEFAULT_NODE_URL } from "../lib/constants";
 import { isSafeArweaveUrl, isSafeSolscanUrl } from "../lib/safeUrls";
 import { Deployment } from "../lib/types";
+import { CompliancePluginId, PluginLogo } from "./PluginLogos";
 
 interface ComplianceProofsPageProps {
   nodeUrl?: string;
@@ -148,7 +149,7 @@ export function ComplianceProofsPage({
 }: ComplianceProofsPageProps) {
   const apiBase = (nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
   const [activeTab, setActiveTab] = useState<"simulator" | "studio" | "blind" | "verifier">("simulator");
-  const [activePlugin, setActivePlugin] = useState<"hubspot" | "klaviyo" | "mailchimp" | "zapier">("hubspot");
+  const [activePlugin, setActivePlugin] = useState<CompliancePluginId>("shopify");
 
   // Tab 1: Interactive Simulator (no login)
   const [simContacts, setSimContacts] = useState<SimContact[]>(INITIAL_SIM_CONTACTS);
@@ -500,96 +501,248 @@ curl "${apiBase}/v1/compliance/deployments/${selectedDepId || "YOUR_DEPLOYMENT_I
   -H "x-ftdp-agent-key: ftdp_agt_YOUR_SCOPED_KEY"`;
 
   const depPlaceholder = selectedDepId || "YOUR_DEPLOYMENT_ID";
+  const GH_PLUGINS = "https://github.com/COMMENTZRUS/fair-trade-data-protocol/tree/main/packages/ftdp-plugins";
+  const pluginOrder: CompliancePluginId[] = [
+    "shopify",
+    "wordpress",
+    "hubspot",
+    "klaviyo",
+    "mailchimp",
+    "zapier",
+    "sendgrid",
+    "twilio",
+  ];
   const pluginConfigs: Record<
-    "hubspot" | "klaviyo" | "mailchimp" | "zapier",
+    CompliancePluginId,
     {
       name: string;
       badge: string;
+      ctaLabel: string;
+      downloadUrl: string;
+      downloadFilename: string;
+      sourceUrl: string;
       tagline: string;
       modeLabel: string;
       steps: string[];
+      endpointLabel: string;
       pullUrl: string;
+      sampleTitle: string;
       sampleCommand: string;
       webhookNote: string;
     }
   > = {
+    shopify: {
+      name: "Shopify",
+      badge: "App + Theme + Web Pixel",
+      ctaLabel: "Download App .zip",
+      downloadUrl: "/downloads/ftdp-shopify-app.zip",
+      downloadFilename: "ftdp-shopify-app.zip",
+      sourceUrl: `${GH_PLUGINS}/shopify`,
+      tagline: "Full-featured Shopify Theme App Extension, privacy-gated Web Pixel, App Proxy & HMAC-verified GDPR/CCPA/TCPA webhook server.",
+      modeLabel: "Storefront + Webhooks + App Proxy",
+      steps: [
+        "Download ftdp-shopify-app.zip, copy .env.example to .env with your Shopify API secret and FTDP deployment token (kept strictly server-side).",
+        "Run npm test && npm start (or deploy extensions via shopify app deploy) to handle customers/create, customers/update, and customers/redact automatically.",
+        "Add the FTDP Consent Form, Opt-Out Portal, and Privacy Badge blocks in your Shopify Theme Editor — zero write tokens ever appear in HTML.",
+      ],
+      endpointLabel: "Shopify App Proxy & Webhook Routes",
+      pullUrl: `POST /webhooks/shopify   |   POST /webhooks/shopify/compliance   |   POST /apps/ftdp-compliance/opt-in`,
+      sampleTitle: "Quick Launch (Zero Dependencies)",
+      sampleCommand: `unzip ftdp-shopify-app.zip && cd ftdp-shopify-compliance
+cp .env.example .env
+npm test && npm start
+
+# Includes:
+# - Theme blocks: ftdp-consent-form, ftdp-opt-out-portal, ftdp-privacy-badge
+# - Web Pixel: strictly gated by customerPrivacy.analyticsProcessingAllowed
+# - GDPR customers/redact -> zero-PII FTDP revocation`,
+      webhookNote: "Verifies X-Shopify-Hmac-Sha256 & App Proxy HMAC timing-safely. Raw emails/phones never leave on revocation.",
+    },
+    wordpress: {
+      name: "WordPress",
+      badge: "WooCommerce + Forms",
+      ctaLabel: "Download Plugin .zip",
+      downloadUrl: "/downloads/ftdp-wordpress-plugin.zip",
+      downloadFilename: "ftdp-wordpress-plugin.zip",
+      sourceUrl: `${GH_PLUGINS}/wordpress/ftdp-compliance`,
+      tagline: "Upload-and-activate WordPress plugin with WooCommerce checkout checkboxes, CF7 & WPForms hooks, Gutenberg block, WP Eraser, webhooks & cron sync.",
+      modeLabel: "Installable WP Plugin v2.0.0",
+      steps: [
+        "Download ftdp-wordpress-plugin.zip and upload via WP Admin -> Plugins -> Add New -> Upload Plugin, then click Activate.",
+        "Open Settings -> FTDP Compliance and enter your Deployment ID, Write Token, and optional Scoped Agent Key (stored strictly inside PHP/wp_options).",
+        "Embed [ftdp_consent_form], [ftdp_opt_out_form], [ftdp_privacy_badge], or turn on WooCommerce checkout, CF7, WPForms & hourly suppression sync.",
+      ],
+      endpointLabel: "WordPress REST Proxy & Webhook Endpoint",
+      pullUrl: `POST /wp-json/ftdp/v1/opt-in   |   POST /wp-json/ftdp/v1/revoke   |   POST /wp-json/ftdp/v1/webhook`,
+      sampleTitle: "Shortcodes & WooCommerce Features",
+      sampleCommand: `[ftdp_consent_form list="wp-newsletter" show_sms="yes"]
+[ftdp_opt_out_form]
+[ftdp_privacy_badge]
+
+// Also active automatically:
+// - WooCommerce checkout Email + TCPA SMS checkboxes & order proof hash meta
+// - Native WP Tools -> Erase Personal Data hook
+// - 1-click HubSpot / Klaviyo / Mailchimp / Zapier / Suppression exports in WP Admin`,
+      webhookNote: "Creates a zero-PII local receipt table (wp_ftdp_consent_log) holding only SHA-256 hashes & proof IDs — never raw emails or phone numbers.",
+    },
     hubspot: {
       name: "HubSpot",
       badge: "CRM & Marketing Hub",
-      tagline: "Keep HubSpot lists 100% opt-in verified automatically — unsubscribes and Solana Force-Revokes sync in seconds.",
-      modeLabel: "Closed-Loop Whitelist + Instant Suppression",
+      ctaLabel: "Get Connector .zip",
+      downloadUrl: "/downloads/ftdp-marketing-connectors.zip",
+      downloadFilename: "ftdp-marketing-connectors.zip",
+      sourceUrl: `${GH_PLUGINS}/connectors/hubspot`,
+      tagline: "Keep HubSpot lists 100% opt-in verified automatically — unsubscribes and Solana Force-Revokes sync in seconds with batch upsert.",
+      modeLabel: "Closed-Loop Whitelist + Suppression",
       steps: [
-        "Add ftdp_consent_proof_hash, ftdp_consent_timestamp, and ftdp_verify_url as custom contact properties in HubSpot.",
-        "Pull the HubSpot-formatted JSON feed directly from FTDP (or connect via Zapier hourly) into Contacts Batch Upsert.",
+        "Import custom-properties.json (inside the connector ZIP) into HubSpot Contact Properties.",
+        "Run ftdp-hubspot-sync.mjs on a schedule (or call the URL below) to upsert only active proof-backed contacts.",
         "Subscribe a signed webhook for compliance.revoked so opted-out contacts are flagged and suppressed immediately.",
       ],
+      endpointLabel: "HubSpot Feed Endpoint",
       pullUrl: `${apiBase}/v1/compliance/deployments/${depPlaceholder}/smart-contacts?format=hubspot`,
-      sampleCommand: `curl "${apiBase}/v1/compliance/deployments/${depPlaceholder}/smart-contacts?format=hubspot" \\
-  -H "x-ftdp-agent-key: ftdp_agt_YOUR_SCOPED_KEY" \\
-  | curl -X POST "https://api.hubapi.com/crm/v3/objects/contacts/batch/upsert" \\
-    -H "Authorization: Bearer YOUR_HUBSPOT_TOKEN" \\
-    -H "Content-Type: application/json" -d @-`,
+      sampleTitle: "Run Zero-Dependency Sync Script",
+      sampleCommand: `FTDP_DEPLOYMENT_ID="${depPlaceholder}" \\
+FTDP_AGENT_KEY="ftdp_agt_YOUR_SCOPED_KEY" \\
+HUBSPOT_PRIVATE_APP_TOKEN="pat-na1-YOUR_TOKEN" \\
+node connectors/hubspot/ftdp-hubspot-sync.mjs`,
       webhookNote: "Webhook events: compliance.opt_in_recorded, compliance.revoked (HMAC-SHA256 signed, zero emails in webhook body).",
     },
     klaviyo: {
       name: "Klaviyo",
       badge: "Email & SMS Flows",
+      ctaLabel: "Get Connector .zip",
+      downloadUrl: "/downloads/ftdp-marketing-connectors.zip",
+      downloadFilename: "ftdp-marketing-connectors.zip",
+      sourceUrl: `${GH_PLUGINS}/connectors/klaviyo`,
       tagline: "Feed Klaviyo with proof-backed email & TCPA SMS profiles while blocking quiet-hour texts automatically.",
-      modeLabel: "Closed-Loop Whitelist + TCPA Quiet Hours",
+      modeLabel: "Closed-Loop Whitelist + TCPA",
       steps: [
         "Capture email or phone opt-ins with FTDP.recordOptIn() (phone numbers normalize to E.164 and hash locally on revoke).",
-        "Sync the Klaviyo profile JSON straight into Klaviyo's profile-bulk-import-jobs API.",
+        "Run ftdp-klaviyo-sync.mjs to submit a profile-bulk-import-job directly into your Klaviyo List.",
         "Check POST /v1/compliance/check before SMS flows to honor 8 AM–9 PM local quiet hours and reassigned-number opt-outs.",
       ],
+      endpointLabel: "Klaviyo Feed Endpoint",
       pullUrl: `${apiBase}/v1/compliance/deployments/${depPlaceholder}/smart-contacts?format=klaviyo`,
-      sampleCommand: `curl "${apiBase}/v1/compliance/deployments/${depPlaceholder}/smart-contacts?format=klaviyo&purpose=marketing_email" \\
-  -H "x-ftdp-agent-key: ftdp_agt_YOUR_SCOPED_KEY"
-
-# Pre-send SMS Send-Gate (blocks 9 PM - 8 AM recipient time)
-curl -X POST "${apiBase}/v1/compliance/check" \\
-  -H "Content-Type: application/json" -H "x-ftdp-write-token: YOUR_WRITE_TOKEN" \\
-  -d '{"deploymentId":"${depPlaceholder}","mode":"whitelist","purpose":"marketing_sms","quietHoursTimezone":"America/New_York","subjectHashes":["0x..."]}'`,
+      sampleTitle: "Run Bulk Profile Import Sync",
+      sampleCommand: `FTDP_DEPLOYMENT_ID="${depPlaceholder}" \\
+FTDP_AGENT_KEY="ftdp_agt_YOUR_SCOPED_KEY" \\
+KLAVIYO_PRIVATE_API_KEY="pk_YOUR_KEY" \\
+KLAVIYO_LIST_ID="YOUR_LIST_ID" \\
+node connectors/klaviyo/ftdp-klaviyo-sync.mjs`,
       webhookNote: "Every profile carries ftdp_consent_proof_hash & ftdp_verify_url so your legal team can audit any campaign send in 1 click.",
     },
     mailchimp: {
       name: "Mailchimp",
       badge: "Newsletters & Audiences",
+      ctaLabel: "Get Connector .zip",
+      downloadUrl: "/downloads/ftdp-marketing-connectors.zip",
+      downloadFilename: "ftdp-marketing-connectors.zip",
+      sourceUrl: `${GH_PLUGINS}/connectors/mailchimp`,
       tagline: "Only email subscribers who actually checked the box — with a permanent timestamped receipt attached to every member.",
-      modeLabel: "Closed-Loop Whitelist + Suppression Sync",
+      modeLabel: "Closed-Loop Whitelist + Tags",
       steps: [
         "Create FTDP_PROOF and FTDP_TS merge fields in your Mailchimp Audience settings.",
-        "Fetch format=mailchimp to pull ready-to-import members with merge fields and ftdp:<jurisdiction> tags.",
+        "Run ftdp-mailchimp-sync.mjs to upsert verified members with merge fields and ftdp:<jurisdiction> tags.",
         "Listen for compliance.revoked webhooks to archive or unsubscribe anyone who opts out or triggers Solana Force-Revoke.",
       ],
+      endpointLabel: "Mailchimp Feed Endpoint",
       pullUrl: `${apiBase}/v1/compliance/deployments/${depPlaceholder}/smart-contacts?format=mailchimp`,
-      sampleCommand: `curl "${apiBase}/v1/compliance/deployments/${depPlaceholder}/smart-contacts?format=mailchimp&listSlug=newsletter-eu" \\
-  -H "x-ftdp-agent-key: ftdp_agt_YOUR_SCOPED_KEY"
-
-# Also available as Open-Loop Suppression (only blocked hashes, zero emails)
-curl "${apiBase}/v1/compliance/deployments/${depPlaceholder}/smart-contacts?format=suppression" \\
-  -H "x-ftdp-agent-key: ftdp_agt_YOUR_SCOPED_KEY"`,
+      sampleTitle: "Run Audience Upsert Sync",
+      sampleCommand: `FTDP_DEPLOYMENT_ID="${depPlaceholder}" \\
+FTDP_AGENT_KEY="ftdp_agt_YOUR_SCOPED_KEY" \\
+MAILCHIMP_API_KEY="YOUR_KEY-us21" \\
+MAILCHIMP_LIST_ID="YOUR_AUDIENCE_ID" \\
+node connectors/mailchimp/ftdp-mailchimp-sync.mjs`,
       webhookNote: "Tags auto-populate with your list slug and jurisdiction (e.g. ftdp:GDPR, ftdp:CCPA, ftdp:TCPA).",
     },
     zapier: {
       name: "Zapier",
       badge: "No-Code · 7,000+ Apps",
-      tagline: "Zero engineering needed. Connect FTDP Smart Contact Lists and instant revocations to any CRM, spreadsheet, or Slack alert in 5 minutes.",
-      modeLabel: "Catch Hook + Hourly Sync + Pre-Send Gate",
+      ctaLabel: "Get Blueprint .zip",
+      downloadUrl: "/downloads/ftdp-marketing-connectors.zip",
+      downloadFilename: "ftdp-marketing-connectors.zip",
+      sourceUrl: `${GH_PLUGINS}/zapier`,
+      tagline: "Zero engineering needed. Connect FTDP Smart Contact Lists, instant revocations, and pre-send gates to 7,000+ apps in 5 minutes.",
+      modeLabel: "Catch Hook + Hourly Sync + Gate",
       steps: [
-        "Create a Zap with Webhooks by Zapier -> Catch Hook and paste the hook URL into POST /v1/webhooks.",
+        "Import zapier/zapier-smart-list-recipe.json patterns using Webhooks by Zapier -> Catch Hook.",
         "Filter event == compliance.revoked to unsubscribe contacts in HubSpot, Klaviyo, Mailchimp, SendGrid, and Twilio automatically.",
         "Or run an hourly Schedule -> GET ?format=zapier -> Looping by Zapier to push freshly verified opt-ins anywhere.",
       ],
+      endpointLabel: "Zapier Feed Endpoint",
       pullUrl: `${apiBase}/v1/compliance/deployments/${depPlaceholder}/smart-contacts?format=zapier`,
-      sampleCommand: `# Register your Zapier Catch Hook for instant zero-PII compliance events
-curl -X POST "${apiBase}/v1/webhooks" \\
+      sampleTitle: "Register Zapier Catch Hook",
+      sampleCommand: `curl -X POST "${apiBase}/v1/webhooks" \\
   -H "Content-Type: application/json" \\
   -H "Authorization: Bearer YOUR_OWNER_JWT" \\
   -d '{
     "url": "https://hooks.zapier.com/hooks/catch/123456/abcdef/",
     "events": ["compliance.opt_in_recorded", "compliance.revoked", "compliance.blind_campaign_sent"]
   }'`,
-      webhookNote: "Download the ready-to-use blueprint: packages/ftdp-plugins/zapier/zapier-smart-list-recipe.json.",
+      webhookNote: "Includes all 3 ready-to-import Zap patterns inside ftdp-marketing-connectors.zip.",
+    },
+    sendgrid: {
+      name: "SendGrid",
+      badge: "Open-Loop Suppression",
+      ctaLabel: "Get Gate Helper .zip",
+      downloadUrl: "/downloads/ftdp-marketing-connectors.zip",
+      downloadFilename: "ftdp-marketing-connectors.zip",
+      sourceUrl: `${GH_PLUGINS}/connectors/sendgrid`,
+      tagline: "Keep sending with SendGrid without replacing your database — block revoked & Solana Force-Revoked contacts and attach X-FTDP-Consent-Proof headers.",
+      modeLabel: "Open-Loop Blacklist + Header Proof",
+      steps: [
+        "Import sendWithFtdpGate() from connectors/sendgrid/ftdp-sendgrid-gate.mjs into your email worker.",
+        "FTDP checks POST /v1/compliance/check in blacklist or whitelist mode before SendGrid sends a single message.",
+        "Every allowed email automatically carries the X-FTDP-Consent-Proof header for cryptographic recipient/audit verification.",
+      ],
+      endpointLabel: "Open-Loop Suppression Endpoint",
+      pullUrl: `${apiBase}/v1/compliance/deployments/${depPlaceholder}/smart-contacts?format=suppression`,
+      sampleTitle: "Use SendGrid Pre-Send Gate",
+      sampleCommand: `import { sendWithFtdpGate } from "./connectors/sendgrid/ftdp-sendgrid-gate.mjs";
+
+const res = await sendWithFtdpGate({
+  deploymentId: "${depPlaceholder}",
+  writeToken: process.env.FTDP_WRITE_TOKEN,
+  sendGridApiKey: process.env.SENDGRID_API_KEY,
+  from: "hello@yourdomain.com",
+  to: "subscriber@example.com",
+  subject: "Monthly Digest",
+  text: "Sent only after live FTDP suppression check.",
+  mode: "blacklist" // or "whitelist"
+});`,
+      webhookNote: "Returns 0 bytes of raw PII on suppression feed — only revoked SHA-256 subjectHashes.",
+    },
+    twilio: {
+      name: "Twilio",
+      badge: "TCPA SMS & Voice Gate",
+      ctaLabel: "Get SMS Gate .zip",
+      downloadUrl: "/downloads/ftdp-marketing-connectors.zip",
+      downloadFilename: "ftdp-marketing-connectors.zip",
+      sourceUrl: `${GH_PLUGINS}/connectors/twilio`,
+      tagline: "Protect every text and phone call against $500–$1,500 TCPA penalties: blocks quiet hours (9 PM–8 AM local) and reassigned numbers automatically.",
+      modeLabel: "Closed-Loop TCPA Send-Gate",
+      steps: [
+        "Collect phone consent with FTDP.recordOptIn({ phone, jurisdiction: 'TCPA', quietHoursTimezone }) on Shopify, WordPress, or web.",
+        "Call sendSmsWithFtdpGate() from connectors/twilio/ftdp-twilio-gate.mjs right before hitting Twilio Messages API.",
+        "Reassigned-number revocations and Solana Force-Revokes block outbound SMS/voice immediately.",
+      ],
+      endpointLabel: "TCPA Real-Time Send-Gate",
+      pullUrl: `${apiBase}/v1/compliance/check`,
+      sampleTitle: "Send TCPA-Gated SMS via Twilio",
+      sampleCommand: `import { sendSmsWithFtdpGate } from "./connectors/twilio/ftdp-twilio-gate.mjs";
+
+const res = await sendSmsWithFtdpGate({
+  deploymentId: "${depPlaceholder}",
+  writeToken: process.env.FTDP_WRITE_TOKEN,
+  twilioAccountSid: process.env.TWILIO_ACCOUNT_SID,
+  twilioAuthToken: process.env.TWILIO_AUTH_TOKEN,
+  fromNumber: "+14155550100",
+  toNumber: "(415) 555-0199",
+  quietHoursTimezone: "America/New_York",
+  body: "Order ready! Reply STOP anytime."
+});`,
+      webhookNote: "Enforces local 8 AM–9 PM recipient quiet hours for marketing_sms and voice_call automatically.",
     },
   };
 
@@ -645,7 +798,7 @@ curl -X POST "${apiBase}/v1/webhooks" \\
                 className="v2-btn v2-btn-gold"
                 onClick={() => document.getElementById("plugin-hub")?.scrollIntoView({ behavior: "smooth" })}
               >
-                Connect HubSpot / Klaviyo / Mailchimp / Zapier →
+                Get Shopify, WordPress &amp; CRM Plugins →
               </button>
               <button
                 type="button"
@@ -713,26 +866,53 @@ curl -X POST "${apiBase}/v1/webhooks" \\
         </div>
       </section>
 
-      {/* ==================== SMART CONTACT LIST PLUGINS HUB ==================== */}
+      {/* ==================== ALL 8 MERCHANT PLUGINS & CONNECTORS HUB ==================== */}
       <section id="plugin-hub" className="v2-band" style={{ background: "#eef4f5", borderTop: "1px solid rgba(13,50,71,0.08)", borderBottom: "1px solid rgba(13,50,71,0.08)" }}>
         <div className="v2-container">
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 16, marginBottom: 20 }}>
             <div>
-              <span className="v2-eyebrow">Smart Contact List Plugins · Drop-In Integrations</span>
+              <span className="v2-eyebrow">Merchant Plugins &amp; Smart Contact List Connectors · Free &amp; Open Source</span>
               <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>
-                Connect the Marketing Tools You Already Use
+                Install on Your Store, CMS &amp; Marketing Stack
               </h2>
-              <p className="v2-section-lead" style={{ margin: 0, maxWidth: 680 }}>
-                No migrations or rip-and-replace. Plug FTDP directly into <strong>HubSpot</strong>,{" "}
-                <strong>Klaviyo</strong>, <strong>Mailchimp</strong>, and <strong>Zapier</strong> so every
-                list stays automatically compliant with GDPR, CCPA, TCPA, and the EU AI Act.
+              <p className="v2-section-lead" style={{ margin: 0, maxWidth: 720 }}>
+                Full-featured plugins for <strong>Shopify</strong> and <strong>WordPress / WooCommerce</strong>,
+                plus zero-dependency connectors for <strong>HubSpot</strong>, <strong>Klaviyo</strong>,{" "}
+                <strong>Mailchimp</strong>, <strong>Zapier</strong>, <strong>SendGrid</strong>, and{" "}
+                <strong>Twilio</strong>. Click any platform to inspect setup or download directly.
               </p>
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <a
+                href="/downloads/ftdp-wordpress-plugin.zip"
+                download="ftdp-wordpress-plugin.zip"
+                className="v2-btn v2-btn-primary v2-btn-sm"
+                style={{ textDecoration: "none" }}
+              >
+                ↓ WordPress .zip
+              </a>
+              <a
+                href="/downloads/ftdp-shopify-app.zip"
+                download="ftdp-shopify-app.zip"
+                className="v2-btn v2-btn-primary v2-btn-sm"
+                style={{ textDecoration: "none" }}
+              >
+                ↓ Shopify .zip
+              </a>
+              <a
+                href="/downloads/ftdp-marketing-connectors.zip"
+                download="ftdp-marketing-connectors.zip"
+                className="v2-btn v2-btn-outline v2-btn-sm"
+                style={{ textDecoration: "none" }}
+              >
+                ↓ All 6 Connectors .zip
+              </a>
             </div>
           </div>
 
-          {/* 4 Featured Plugin Tabs */}
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10, marginBottom: 18 }}>
-            {(["hubspot", "klaviyo", "mailchimp", "zapier"] as const).map((id) => {
+          {/* 8 Visual Plugin Cards with Brand Logos & Direct CTAs */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 12, marginBottom: 20 }}>
+            {pluginOrder.map((id) => {
               const p = pluginConfigs[id];
               const isSelected = activePlugin === id;
               return (
@@ -742,38 +922,83 @@ curl -X POST "${apiBase}/v1/webhooks" \\
                   onClick={() => setActivePlugin(id)}
                   style={{
                     textAlign: "left",
-                    padding: "14px 16px",
+                    padding: "16px",
                     borderRadius: 14,
                     cursor: "pointer",
-                    border: isSelected ? "2px solid #0d3247" : "1px solid rgba(13,50,71,0.16)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 10,
+                    border: isSelected ? "2px solid #0d3247" : "1px solid rgba(13,50,71,0.15)",
                     background: isSelected ? "#0d3247" : "#ffffff",
                     color: isSelected ? "#ffffff" : "#0d3247",
-                    boxShadow: isSelected ? "0 10px 24px rgba(13,50,71,0.18)" : "none",
+                    boxShadow: isSelected ? "0 12px 28px rgba(13,50,71,0.22)" : "0 2px 6px rgba(13,50,71,0.04)",
+                    transition: "transform 0.12s ease, box-shadow 0.12s ease",
                   }}
                 >
-                  <div style={{ fontSize: "1.02rem", fontWeight: 800, marginBottom: 2 }}>{p.name}</div>
-                  <div style={{ fontSize: "0.74rem", opacity: isSelected ? 0.85 : 0.7 }}>{p.badge}</div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <PluginLogo id={id} size={36} />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: "1.02rem", fontWeight: 800, lineHeight: 1.15 }}>{p.name}</div>
+                      <div style={{ fontSize: "0.72rem", opacity: isSelected ? 0.85 : 0.68 }}>{p.badge}</div>
+                    </div>
+                  </div>
+                  <div
+                    style={{
+                      marginTop: "auto",
+                      fontSize: "0.74rem",
+                      fontWeight: 700,
+                      color: isSelected ? "#fde68a" : "#0d7377",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                    }}
+                  >
+                    <span>{p.ctaLabel}</span>
+                    <span aria-hidden="true">{isSelected ? "Active ↓" : "→"}</span>
+                  </div>
                 </button>
               );
             })}
           </div>
 
           {/* Active Plugin Detail Panel */}
-          <div className="v2-card" style={{ padding: 24, marginBottom: 18 }}>
-            <div className="v2-grid-2" style={{ gap: 22, alignItems: "start" }}>
+          <div className="v2-card" style={{ padding: 26 }}>
+            <div className="v2-grid-2" style={{ gap: 24, alignItems: "start" }}>
               <div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
-                  <h3 style={{ margin: 0, color: "var(--v2-navy)", fontSize: "1.35rem" }}>{activePluginInfo.name} Smart Contact List</h3>
-                  <span className="v2-pill aqua">{activePluginInfo.modeLabel}</span>
+                <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 10 }}>
+                  <PluginLogo id={activePlugin} size={44} />
+                  <div>
+                    <h3 style={{ margin: 0, color: "var(--v2-navy)", fontSize: "1.35rem" }}>{activePluginInfo.name} Integration</h3>
+                    <span className="v2-pill aqua" style={{ marginTop: 4 }}>{activePluginInfo.modeLabel}</span>
+                  </div>
                 </div>
-                <p style={{ fontSize: "0.92rem", color: "var(--v2-slate)", lineHeight: 1.6, margin: "0 0 14px" }}>
+                <p style={{ fontSize: "0.93rem", color: "var(--v2-slate)", lineHeight: 1.6, margin: "0 0 14px" }}>
                   {activePluginInfo.tagline}
                 </p>
-                <ol style={{ margin: "0 0 14px", paddingLeft: 20, display: "grid", gap: 8, fontSize: "0.87rem", color: "var(--v2-navy)", lineHeight: 1.55 }}>
+                <ol style={{ margin: "0 0 16px", paddingLeft: 20, display: "grid", gap: 8, fontSize: "0.87rem", color: "var(--v2-navy)", lineHeight: 1.55 }}>
                   {activePluginInfo.steps.map((s, idx) => (
                     <li key={idx}>{s}</li>
                   ))}
                 </ol>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 14 }}>
+                  <a
+                    href={activePluginInfo.downloadUrl}
+                    download={activePluginInfo.downloadFilename}
+                    className="v2-btn v2-btn-gold v2-btn-sm"
+                    style={{ textDecoration: "none" }}
+                  >
+                    ↓ {activePluginInfo.ctaLabel}
+                  </a>
+                  <a
+                    href={activePluginInfo.sourceUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="v2-btn v2-btn-outline v2-btn-sm"
+                    style={{ textDecoration: "none" }}
+                  >
+                    View Source on GitHub ↗
+                  </a>
+                </div>
                 <div style={{ fontSize: "0.78rem", color: "var(--v2-slate)", background: "#f2f7f8", padding: "10px 12px", borderRadius: 10 }}>
                   {activePluginInfo.webhookNote}
                 </div>
@@ -781,23 +1006,23 @@ curl -X POST "${apiBase}/v1/webhooks" \\
               <div style={{ display: "grid", gap: 12 }}>
                 <div className="v2-code-card" style={{ margin: 0 }}>
                   <div className="v2-code-header">
-                    <span>{activePluginInfo.name} Feed Endpoint</span>
+                    <span>{activePluginInfo.endpointLabel}</span>
                     <button
                       type="button"
-                      onClick={() => handleCopy(`${activePluginInfo.name} URL`, activePluginInfo.pullUrl)}
+                      onClick={() => handleCopy(`${activePluginInfo.name} Endpoint`, activePluginInfo.pullUrl)}
                       style={{ background: "none", border: "none", color: "#8ee0d6", fontWeight: 700, cursor: "pointer", fontSize: "0.74rem" }}
                     >
-                      Copy URL
+                      Copy
                     </button>
                   </div>
                   <pre className="v2-code-pre" style={{ fontSize: "0.72rem" }}>{activePluginInfo.pullUrl}</pre>
                 </div>
                 <div className="v2-code-card" style={{ margin: 0 }}>
                   <div className="v2-code-header">
-                    <span>Ready-to-Run Sync Example</span>
+                    <span>{activePluginInfo.sampleTitle}</span>
                     <button
                       type="button"
-                      onClick={() => handleCopy(`${activePluginInfo.name} Sync Example`, activePluginInfo.sampleCommand)}
+                      onClick={() => handleCopy(`${activePluginInfo.name} Setup`, activePluginInfo.sampleCommand)}
                       style={{ background: "none", border: "none", color: "#8ee0d6", fontWeight: 700, cursor: "pointer", fontSize: "0.74rem" }}
                     >
                       Copy
@@ -806,38 +1031,6 @@ curl -X POST "${apiBase}/v1/webhooks" \\
                   <pre className="v2-code-pre" style={{ fontSize: "0.72rem" }}>{activePluginInfo.sampleCommand}</pre>
                 </div>
               </div>
-            </div>
-          </div>
-
-          {/* 4 Companion Plugins */}
-          <div className="v2-grid-4" style={{ gap: 12 }}>
-            <div className="v2-card" style={{ padding: 16 }}>
-              <strong style={{ color: "var(--v2-navy)", display: "block", marginBottom: 4 }}>Shopify</strong>
-              <span style={{ fontSize: "0.8rem", color: "var(--v2-slate)", lineHeight: 1.5, display: "block" }}>
-                Drop-in Liquid checkout block with email + TCPA SMS checkboxes.
-              </span>
-              <code style={{ fontSize: "0.68rem", display: "block", marginTop: 8 }}>ftdp-consent-checkout.liquid</code>
-            </div>
-            <div className="v2-card" style={{ padding: 16 }}>
-              <strong style={{ color: "var(--v2-navy)", display: "block", marginBottom: 4 }}>WordPress</strong>
-              <span style={{ fontSize: "0.8rem", color: "var(--v2-slate)", lineHeight: 1.5, display: "block" }}>
-                Server-side proxy keeps tokens hidden; embed with <code>[ftdp_consent_form]</code>.
-              </span>
-              <code style={{ fontSize: "0.68rem", display: "block", marginTop: 8 }}>ftdp-compliance-plugin.php</code>
-            </div>
-            <div className="v2-card" style={{ padding: 16 }}>
-              <strong style={{ color: "var(--v2-navy)", display: "block", marginBottom: 4 }}>SendGrid</strong>
-              <span style={{ fontSize: "0.8rem", color: "var(--v2-slate)", lineHeight: 1.5, display: "block" }}>
-                Open-Loop Blacklist mode suppresses revoked emails without replacing your list.
-              </span>
-              <code style={{ fontSize: "0.68rem", display: "block", marginTop: 8 }}>?format=suppression</code>
-            </div>
-            <div className="v2-card" style={{ padding: 16 }}>
-              <strong style={{ color: "var(--v2-navy)", display: "block", marginBottom: 4 }}>Twilio SMS / Voice</strong>
-              <span style={{ fontSize: "0.8rem", color: "var(--v2-slate)", lineHeight: 1.5, display: "block" }}>
-                TCPA Send-Gate blocks 9 PM–8 AM texts &amp; reassigned phone numbers.
-              </span>
-              <code style={{ fontSize: "0.68rem", display: "block", marginTop: 8 }}>POST /v1/compliance/check</code>
             </div>
           </div>
         </div>

@@ -1,0 +1,7 @@
+{
+  "ftdp": {
+    "join_button": "Join Verified List",
+    "revoke_button": "Revoke Consent & Erase",
+    "badge_label": "Post-SSL Verified · 1-Click Revoke"
+  }
+}

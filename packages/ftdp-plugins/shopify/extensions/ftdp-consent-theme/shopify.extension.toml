@@ -1,0 +1,6 @@
+api_version = "2025-01"
+
+[[extensions]]
+name = "FTDP Consent & Privacy Blocks"
+handle = "ftdp-consent-theme"
+type = "theme"

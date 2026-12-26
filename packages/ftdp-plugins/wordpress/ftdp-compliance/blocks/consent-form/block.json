@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schemas.wp.org/trunk/block.json",
+  "apiVersion": 3,
+  "name": "ftdp/consent-form",
+  "title": "FTDP Consent Form",
+  "category": "widgets",
+  "icon": "shield",
+  "description": "Drop-in GDPR, CCPA & TCPA consent form with verifiable timestamped receipts and 1-click opt-out.",
+  "attributes": {
+    "list": { "type": "string", "default": "wp-newsletter" },
+    "show_sms": { "type": "string", "default": "yes" },
+    "button_text": { "type": "string", "default": "Join Verified List" }
+  },
+  "supports": { "html": false }
+}

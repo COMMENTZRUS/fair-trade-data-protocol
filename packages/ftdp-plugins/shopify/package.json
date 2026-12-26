@@ -1,0 +1,16 @@
+{
+  "name": "@ftdp/shopify-compliance-app",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Full-featured Shopify Theme App Extension, Web Pixel Extension, App Proxy & GDPR/CCPA/TCPA Webhook Server for Fair Trade Data Protocol.",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node app/server.mjs",
+    "test": "node --test test/shopify-webhooks.test.mjs",
+    "check": "node --check app/server.mjs && node --check extensions/ftdp-web-pixel/src/index.js"
+  }
+}
