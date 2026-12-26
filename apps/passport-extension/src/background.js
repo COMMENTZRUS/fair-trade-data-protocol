@@ -466,6 +466,7 @@ async function getStateUnlocked() {
     "cachedOpenRouterModels",
     "lastOAuthStatus",
     "localTraitProofs",
+    "savedOptInSubjectHashes",
   ]);
   const storedSettings = data.settings || {};
   const merged = { ...DEFAULT_SETTINGS, ...storedSettings };
@@ -498,6 +499,12 @@ async function getStateUnlocked() {
     cachedNetworkHealth: data.cachedNetworkHealth || null,
     lastLightNodeProof: data.lastLightNodeProof || null,
     localTraitProofs: Array.isArray(data.localTraitProofs) ? data.localTraitProofs : [],
+    savedOptInSubjectHashes: Array.isArray(data.savedOptInSubjectHashes)
+      ? data.savedOptInSubjectHashes
+          .map((h) => String(h || "").trim().toLowerCase())
+          .filter((h) => /^0x[0-9a-f]{64}$/.test(h))
+          .slice(0, 20)
+      : [],
     availableUnions: mergeAvailableUnions(data.cachedDataUnions),
     aiAuth: buildSafeAiAuthSummary(data.aiCredentials, data.lastOAuthStatus),
     openRouterModels:
@@ -2039,14 +2046,32 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             sendResponse({ ok: false, error: optJson.error || `Opt-in check failed (HTTP ${optRes.status})` });
             return;
           }
+          let savedOptInSubjectHashes = [];
+          if (msg.persistHashes !== false) {
+            const prevStored = await api.storage.local.get(["savedOptInSubjectHashes"]);
+            const prev = Array.isArray(prevStored?.savedOptInSubjectHashes)
+              ? prevStored.savedOptInSubjectHashes
+                  .map((h) => String(h || "").trim().toLowerCase())
+                  .filter((h) => /^0x[0-9a-f]{64}$/.test(h))
+              : [];
+            savedOptInSubjectHashes = Array.from(new Set([...hashes, ...prev])).slice(0, 20);
+            await api.storage.local.set({ savedOptInSubjectHashes });
+          }
           sendResponse({
             ok: true,
             items: Array.isArray(optJson.items) ? optJson.items : [],
             offers: offerRes.ok && Array.isArray(offerJson.offers) ? offerJson.offers : [],
+            ...(msg.persistHashes !== false ? { savedOptInSubjectHashes } : {}),
           });
         } catch (err) {
           sendResponse({ ok: false, error: err instanceof Error ? err.message : "Could not reach FTDP node." });
         }
+        return;
+      }
+
+      if (msg?.type === "FORGET_OPTIN_HASHES") {
+        await api.storage.local.set({ savedOptInSubjectHashes: [] });
+        sendResponse({ ok: true, savedOptInSubjectHashes: [] });
         return;
       }
 

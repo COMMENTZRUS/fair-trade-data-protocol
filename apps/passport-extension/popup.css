@@ -29,6 +29,7 @@ body.full-view {
 }
 
 .app {
+  position: relative;
   width: 100%;
   height: 100%;
   display: flex;
@@ -822,7 +823,8 @@ details.log-box summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 14px;
+  gap: 8px;
+  padding: 6px 10px 6px 13px;
   font-size: 11px;
   color: #7ea3b8;
   background: #06141e;
@@ -832,4 +834,197 @@ details.log-box summary {
 .footer-badge {
   color: #34d399;
   font-weight: 700;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.footer-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Bottom-Right Gift Box Icon & Quiet OfferBox Drawer */
+.offerbox-icon-btn {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 1px solid rgba(104, 199, 189, 0.24);
+  background: rgba(15, 41, 58, 0.85);
+  color: #fde68a;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s, border-color 0.15s, transform 0.12s;
+  flex-shrink: 0;
+}
+.offerbox-icon-btn:hover {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fef3c7;
+}
+.offerbox-icon-btn.has-offers {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.65);
+  color: #fef3c7;
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.28);
+}
+.offerbox-icon-btn[aria-expanded="true"] {
+  background: rgba(245, 158, 11, 0.28);
+  border-color: #fbbf24;
+  color: #fffbeb;
+}
+.offerbox-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #061824;
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 15px;
+  text-align: center;
+  border: 1.5px solid #06141e;
+}
+.offerbox-badge[hidden],
+.offerbox-drawer[hidden],
+.offerbox-hint[hidden] {
+  display: none;
+}
+
+.offerbox-drawer {
+  position: absolute;
+  right: 10px;
+  bottom: 46px;
+  width: calc(100% - 20px);
+  max-width: 340px;
+  max-height: min(390px, calc(100% - 96px));
+  display: flex;
+  flex-direction: column;
+  background: #0a2030;
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  border-radius: 14px;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.58);
+  z-index: 40;
+  overflow: hidden;
+}
+.offerbox-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.14), rgba(10, 32, 48, 0.96));
+  border-bottom: 1px solid rgba(251, 191, 36, 0.22);
+  flex-shrink: 0;
+}
+.offerbox-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #fef3c7;
+}
+.offerbox-sub {
+  font-size: 10.5px;
+  color: #d6c89d;
+}
+.offerbox-close {
+  width: 24px;
+  height: 24px;
+  font-size: 16px;
+  line-height: 1;
+}
+.offerbox-body {
+  padding: 10px 12px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.offerbox-hint {
+  font-size: 11px;
+  color: #cfe3ee;
+  background: rgba(15, 41, 58, 0.7);
+  border: 1px solid rgba(104, 199, 189, 0.22);
+  border-radius: 9px;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.offerbox-hint.error {
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(239, 68, 68, 0.12);
+  color: #fecaca;
+}
+.offerbox-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 11px;
+}
+.offerbox-card {
+  padding: 8px 9px;
+  border-radius: 9px;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.offerbox-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+.offerbox-card-title {
+  font-weight: 700;
+  color: #fef3c7;
+  line-height: 1.3;
+}
+.offerbox-usdc-pill {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #061824;
+  background: #34d399;
+  border-radius: 999px;
+  padding: 1px 6px;
+  flex-shrink: 0;
+}
+.offerbox-card-body {
+  color: #dceef7;
+  line-height: 1.4;
+}
+.offerbox-empty {
+  text-align: center;
+  padding: 14px 8px;
+  font-size: 11.5px;
+  color: #93b7ca;
+  border: 1px dashed rgba(104, 199, 189, 0.24);
+  border-radius: 9px;
+}
+.offerbox-lookup summary {
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+  color: #a4cbd9;
+}
+.offerbox-lookup-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 7px;
+}
+.offerbox-settings-link {
+  align-self: flex-start;
+  color: #68c7bd;
+  font-size: 11px;
 }

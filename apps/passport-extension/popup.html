@@ -313,13 +313,13 @@
           </div>
         </div>
 
-        <!-- Collapsible Cross-Site Opt-In History & Quiet OfferBox (zero raw PII over wire) -->
+        <!-- Collapsible Cross-Site Opt-In Consent History (zero raw PII over wire) -->
         <div class="setting-card">
           <details class="log-box" id="complianceOptInsDetails">
-            <summary>🧾 Opt-In History &amp; Quiet OfferBox</summary>
+            <summary>🧾 Opt-In Consent</summary>
             <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 8px">
               <div class="setting-desc">
-                Check which sites hold your consent proof and read quiet, spam-free offers. Your email or phone is hashed locally on your device — never sent raw.
+                Inspect timestamped opt-in &amp; opt-out consent receipts, active regional legal wording (GDPR, CCPA, TCPA, EU AI Act), and which sites hold your proof. Your email or phone is hashed locally on your device — never sent raw.
               </div>
               <input
                 type="text"
@@ -336,9 +336,12 @@
                 spellcheck="false"
                 autocomplete="off"
               />
-              <button type="button" id="checkOptInsBtn" class="btn-soft">Check My Opt-Ins &amp; OfferBox</button>
+              <button type="button" id="checkOptInsBtn" class="btn-soft">Check My Opt-In Consent</button>
+              <div id="savedOptInHashesRow" hidden class="setting-row" style="font-size: 10.5px; color: #8cb2c6">
+                <span id="savedOptInHashesText">0 saved hashes</span>
+                <button type="button" id="forgetOptInHashesBtn" class="btn-link">Forget</button>
+              </div>
               <div id="optInResultsList" style="display: flex; flex-direction: column; gap: 6px; font-size: 11px"></div>
-              <div id="offerBoxResultsList" style="display: flex; flex-direction: column; gap: 6px; font-size: 11px"></div>
             </div>
           </details>
         </div>
@@ -356,6 +359,54 @@
         </div>
       </section>
 
+      <!-- Quiet OfferBox Drawer (opened from bottom-right gift box icon) -->
+      <aside
+        id="offerBoxDrawer"
+        class="offerbox-drawer"
+        role="dialog"
+        aria-label="Quiet OfferBox"
+        hidden
+      >
+        <div class="offerbox-header">
+          <div>
+            <div class="offerbox-title">🎁 Quiet OfferBox</div>
+            <div class="offerbox-sub">0 emails seen by senders · opted-in only</div>
+          </div>
+          <button type="button" id="closeOfferBoxBtn" class="icon-btn offerbox-close" aria-label="Close Quiet OfferBox">×</button>
+        </div>
+        <div class="offerbox-body">
+          <div id="offerBoxStatusHint" class="offerbox-hint" hidden></div>
+          <div id="offerBoxResultsList" class="offerbox-list"></div>
+          <details class="offerbox-lookup" id="offerBoxLookupDetails">
+            <summary>Check offers with a site ID &amp; email/phone</summary>
+            <div class="offerbox-lookup-form">
+              <div class="setting-desc" style="font-size: 10.5px">
+                Hashed locally on your device — never sent raw.
+              </div>
+              <input
+                type="text"
+                id="offerBoxDepIdInput"
+                class="input-sm"
+                placeholder="Deployment ID (optional if 0x hash)"
+                spellcheck="false"
+              />
+              <input
+                type="text"
+                id="offerBoxIdentifierInput"
+                class="input-sm"
+                placeholder="Email, +1 phone, or 0x subjectHash"
+                spellcheck="false"
+                autocomplete="off"
+              />
+              <button type="button" id="offerBoxCheckBtn" class="btn-soft">Check Offers</button>
+            </div>
+          </details>
+          <button type="button" id="openOptInSettingsBtn" class="btn-link offerbox-settings-link">
+            Manage Opt-In Consent in Settings →
+          </button>
+        </div>
+      </aside>
+
       <!-- Calm Footer -->
       <footer class="footer-bar">
         <button
@@ -366,7 +417,26 @@
           style="background:rgba(16,185,129,0.16);border:1px solid rgba(52,211,153,0.45);color:#6ee7b7;border-radius:999px;padding:2px 8px;font-size:10.5px;font-weight:700;cursor:pointer"
         >🔒 Verified Permission</button>
         <span class="footer-badge" id="defaultFooterBadge">✓ Private · 0 Personal Data Shared</span>
-        <span id="footerStats">0 sessions saved</span>
+        <div class="footer-right">
+          <span id="footerStats">0 sessions saved</span>
+          <button
+            type="button"
+            id="offerBoxBtn"
+            class="offerbox-icon-btn"
+            title="Quiet OfferBox (0 emails seen by senders)"
+            aria-label="Open Quiet OfferBox"
+            aria-expanded="false"
+            aria-controls="offerBoxDrawer"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="8" width="18" height="4" rx="1"></rect>
+              <path d="M12 8v13"></path>
+              <path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"></path>
+              <path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5"></path>
+            </svg>
+            <span id="offerBoxBadge" class="offerbox-badge" hidden>0</span>
+          </button>
+        </div>
       </footer>
     </div>
 
