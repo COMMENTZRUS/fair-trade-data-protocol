@@ -63,7 +63,7 @@ const extRoot = path.resolve(__dirname, "..");
 test("Manifest V3 declares minimal permissions, native sidebar, and Chrome/Firefox compatibility", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, "3.7.2");
+  assert.equal(manifest.version, "3.7.3");
   assert.equal(manifest.name, "Living History App");
   assert.ok(!manifest.permissions.includes("cookies"), "Extension must NEVER request cookies permission");
   assert.ok(!manifest.permissions.includes("history"), "Extension must NEVER request browsing history permission");
@@ -1020,7 +1020,7 @@ test("Edge LDP (v3.7.0): k-RR randomized response, clamping, 6h rotating node ID
   } = await import("../src/edgePrivacy.js");
   const { CANONICAL_EDGE_TOPICS, EXTENSION_VERSION } = await import("../src/firewall.js");
 
-  assert.equal(EXTENSION_VERSION, "3.7.2");
+  assert.equal(EXTENSION_VERSION, "3.7.3");
   assert.ok(CANONICAL_EDGE_TOPICS.length >= 10, "Canonical edge topic universe must be non-trivial");
 
   // 1. Rotating 6-hour ephemeral node ID
@@ -1298,7 +1298,7 @@ test("Whole-stack security regressions: C1, H15, H17, M3, M6, M10, L2, L3, L5, L
   assert.match(byoSrc, /AbortSignal\.timeout\(30_000\)/, "L7: timeout on OpenRouter fetch");
 
   const readme = fs.readFileSync(path.join(extRoot, "README.md"), "utf8");
-  assert.match(readme, /v3\.7\.2/, "INFO: README version updated to v3.7.2");
+  assert.match(readme, /v3\.7\.3/, "INFO: README version updated to v3.7.3");
 });
 
 test("Cross-Site Opt-In Consent lives in Settings while Quiet OfferBox lives in bottom-right gift box icon", () => {
@@ -1378,7 +1378,10 @@ test("Narrow Firefox sidebar layout avoids horizontal clipping and shrinks promp
 
   assert.match(popupCss, /html,\s*body\s*\{[\s\S]*?min-width:\s*0;/, "html/body must allow narrow sidebars below 280px");
   assert.match(popupCss, /\.tab-btn\s*\{[\s\S]*?white-space:\s*normal;[\s\S]*?overflow:\s*hidden;/, "tab buttons must wrap cleanly without overflowing pill edges");
-  assert.match(popupCss, /\.prompt-chip\s*\{[\s\S]*?font-size:\s*10px;[\s\S]*?padding:\s*3px 7px;/, "prompt chips must use compact sizing");
+  assert.match(popupCss, /body\s*\{[\s\S]*?font-size:\s*11px;/, "base body font must use compact 11px scale");
+  assert.match(popupCss, /\.header\s*\{[\s\S]*?padding:\s*4px 8px;/, "header must stay compact single-row height");
+  assert.match(popupCss, /\.brand-logo\s*\{[\s\S]*?width:\s*18px;[\s\S]*?height:\s*18px;/, "header logo must be compact 18px");
+  assert.match(popupCss, /\.prompt-chip\s*\{[\s\S]*?font-size:\s*9px;[\s\S]*?padding:\s*3px 7px;/, "prompt chips must use compact sizing");
   assert.match(popupCss, /\.setting-row\s*\{[\s\S]*?flex-wrap:\s*wrap;/, "Settings rows must wrap cleanly on narrow sidebars");
   assert.match(popupCss, /\.row-gap\s*\{[\s\S]*?flex-wrap:\s*wrap;/, "Settings input/action rows must wrap cleanly on narrow sidebars");
   assert.match(popupCss, /\.offerbox-drawer\s*\{[\s\S]*?left:\s*8px;[\s\S]*?right:\s*8px;/, "OfferBox drawer must stay bounded on narrow sidebars");

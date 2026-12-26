@@ -229,9 +229,7 @@ function renderHeader() {
   const on = Boolean(appState.settings.enabled);
   masterToggle.checked = on;
   headerDot.className = on ? "live-dot on" : "live-dot";
-  headerStatusText.textContent = on
-    ? "Auto-saving locally"
-    : "Paused · Not saving";
+  headerStatusText.textContent = on ? "Auto-saving" : "Paused";
   const count = appState.localSessions.length;
   footerStats.textContent = `${count} session${count === 1 ? "" : "s"} saved`;
 }
@@ -1361,7 +1359,7 @@ function renderByocVaultControls() {
         void navigator.clipboard?.writeText(p.verifyUrl || "").then(() => showToast("Copied ZK trait verify URL"));
       });
       const sizeSpan = document.createElement("span");
-      sizeSpan.style.cssText = "color: #94a3b8; font-size: 10px";
+      sizeSpan.style.cssText = "color: #94a3b8; font-size: 8.5px";
       sizeSpan.textContent = `${p.proofByteLength || 196} B · 0 PII`;
       btnRow.appendChild(copyBtn);
       btnRow.appendChild(sizeSpan);
@@ -1378,7 +1376,7 @@ function renderByocVaultControls() {
     for (const g of (appState.contextGrants || []).slice(0, 6)) {
       const card = document.createElement("div");
       card.style.cssText =
-        "background: rgba(2,16,25,0.55); border: 1px solid rgba(148,163,184,0.22); border-radius: 7px; padding: 6px 8px; font-size: 10.5px; color: #cde6f2; display: flex; flex-direction: column; gap: 4px";
+        "background: rgba(2,16,25,0.55); border: 1px solid rgba(148,163,184,0.22); border-radius: 7px; padding: 5px 7px; font-size: 9px; color: #cde6f2; display: flex; flex-direction: column; gap: 4px";
       const head = document.createElement("div");
       head.style.cssText = "display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px";
       const title = document.createElement("strong");

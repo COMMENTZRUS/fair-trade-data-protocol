@@ -16,7 +16,7 @@
             <div class="brand-title">Living History</div>
             <div class="brand-sub">
               <span class="live-dot on" id="headerDot"></span>
-              <span id="headerStatusText">Auto-saving locally</span>
+              <span id="headerStatusText">Auto-saving</span>
             </div>
           </div>
         </div>
@@ -105,7 +105,7 @@
             <button type="button" id="connectOpenRouterBtn" class="btn-oauth-primary">
               🔐 Sign in with OpenRouter (OAuth)
             </button>
-            <div class="setting-desc" style="font-size: 10.5px">
+            <div class="setting-desc" style="font-size: 9px">
               Unlocks OpenAI, Claude, Gemini, Grok, DeepSeek &amp; Llama. Your OAuth token stays strictly on this device.
             </div>
           </div>
@@ -126,7 +126,7 @@
               <button type="button" id="saveCustomModelBtn" class="btn-soft">Use</button>
             </div>
             <div class="setting-row" style="gap: 6px; flex-wrap: wrap">
-              <span id="openRouterKeyStatus" class="setting-desc" style="font-size: 11px"></span>
+              <span id="openRouterKeyStatus" class="setting-desc" style="font-size: 9.5px"></span>
               <div style="display: flex; align-items: center; gap: 6px">
                 <button type="button" id="refreshModelsBtn" class="btn-link">↻ Refresh</button>
                 <button type="button" id="disconnectOpenRouterBtn" class="btn-danger-soft" style="margin-left: 0">Disconnect</button>
@@ -167,18 +167,18 @@
               <span class="slider"></span>
             </label>
           </div>
-          <div class="setting-row" style="font-size: 11.5px; color: #a7d4e2">
+          <div class="setting-row" style="font-size: 10px; color: #a7d4e2">
             <span>Verified Unions: <strong id="verifiedUnionsText">—</strong> · Active Nodes: <strong id="networkNodesText">—</strong></span>
             <button type="button" id="verifyNowBtn" class="btn-soft">Check Now</button>
           </div>
-          <div id="zkLocalProofStatus" style="font-size: 11px; color: #86efac; margin-top: 6px; line-height: 1.45">
+          <div id="zkLocalProofStatus" style="font-size: 9.5px; color: #86efac; margin-top: 6px; line-height: 1.4">
             Local BLS12-381 Pairings: Ready · Pinned VK &amp; Solana Mainnet Cross-Check
           </div>
-          <div id="zkAnchorLinks" style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; font-size: 11px"></div>
-          <div class="setting-row" style="margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.2)">
+          <div id="zkAnchorLinks" style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; font-size: 9.5px"></div>
+          <div class="setting-row" style="margin-top: 8px; padding-top: 7px; border-top: 1px solid rgba(148, 163, 184, 0.2)">
             <div>
-              <div style="font-size: 12px; font-weight: 600; color: #f1f5f9">🛡️ Anti-Reconstruction Edge DP (k-RR + 6h Rotating ID)</div>
-              <div class="setting-desc" style="font-size: 11px">
+              <div style="font-size: 10.5px; font-weight: 600; color: #f1f5f9">🛡️ Anti-Reconstruction Edge DP (k-RR + 6h Rotating ID)</div>
+              <div class="setting-desc" style="font-size: 9.5px">
                 Applies local randomized response, per-topic clamping, and rotates your anonymous node ID every 6 hours before syncing trends.
               </div>
             </div>
@@ -256,7 +256,7 @@
                   />
                   <button type="button" id="forceRevokeBtn" class="btn-danger-soft" style="margin-left: 0">Pause &amp; Prep Memo</button>
                 </div>
-                <pre id="forceRevokeOutput" style="display: none; white-space: pre-wrap; word-break: break-all; font-size: 10px; background: rgba(2, 16, 25, 0.7); color: #cde6f2; padding: 8px; border-radius: 8px; margin: 6px 0 0; max-height: 120px; overflow: auto"></pre>
+                <pre id="forceRevokeOutput" style="display: none; white-space: pre-wrap; word-break: break-all; font-size: 9px; background: rgba(2, 16, 25, 0.7); color: #cde6f2; padding: 7px; border-radius: 7px; margin: 5px 0 0; max-height: 120px; overflow: auto"></pre>
               </div>
             </div>
           </details>
@@ -266,7 +266,7 @@
         <div class="setting-card">
           <div class="setting-row">
             <div class="setting-title">🧳 Portable AI Context Vault (BYOC)</div>
-            <span class="union-count-pill">v3.7.2</span>
+            <span class="union-count-pill">v3.7.3</span>
           </div>
           <div class="setting-desc">
             Carry your encrypted taste &amp; research graph to any AI app or device with zero Big Tech lock-in. Prove coarse traits with BLS12-381 Groth16 math and revoke AI app access anytime (including on Solana).
@@ -275,16 +275,16 @@
             <button type="button" id="copyTasteGraphBtn" class="btn-soft" style="flex: 1">Copy Taste Graph (0 URLs)</button>
           </div>
           <div style="border-top: 1px solid rgba(148, 163, 184, 0.2); padding-top: 8px; margin-top: 4px; display: flex; flex-direction: column; gap: 6px">
-            <div style="font-size: 11.5px; font-weight: 700; color: #cde6f2">Prove Coarse Trait (ZK Groth16)</div>
+            <div style="font-size: 10px; font-weight: 700; color: #cde6f2">Prove Coarse Trait (ZK Groth16)</div>
             <div class="row-gap">
               <select id="traitTopicSelect" class="input-sm" aria-label="Select topic to prove" style="flex: 1 1 120px"></select>
               <input type="text" id="traitRegionInput" class="input-sm" placeholder="US" maxlength="2" style="flex: 0 0 54px; text-transform: uppercase" aria-label="Optional 2-letter region code" />
               <button type="button" id="generateTraitProofBtn" class="btn-soft">Prove</button>
             </div>
-            <div id="traitProofList" style="display: flex; flex-direction: column; gap: 5px; font-size: 11px"></div>
+            <div id="traitProofList" style="display: flex; flex-direction: column; gap: 5px; font-size: 9.5px"></div>
           </div>
           <div style="border-top: 1px solid rgba(148, 163, 184, 0.2); padding-top: 8px; margin-top: 4px; display: flex; flex-direction: column; gap: 6px">
-            <div style="font-size: 11.5px; font-weight: 700; color: #cde6f2">Encrypted Vault Portability (AES-256-GCM)</div>
+            <div style="font-size: 10px; font-weight: 700; color: #cde6f2">Encrypted Vault Portability (AES-256-GCM)</div>
             <input type="password" id="vaultPassphraseInput" class="input-sm" placeholder="Passphrase (8+ chars, stays local)" autocomplete="off" />
             <div class="row-gap">
               <button type="button" id="exportEncryptedVaultBtn" class="btn-soft" style="flex: 1">Export .ftdp-vault.json</button>
@@ -296,7 +296,7 @@
           </div>
           <div id="byocGrantsSection" hidden style="border-top: 1px solid rgba(148, 163, 184, 0.2); padding-top: 8px; margin-top: 4px; display: flex; flex-direction: column; gap: 6px">
             <div class="setting-row">
-              <div style="font-size: 11.5px; font-weight: 700; color: #cde6f2">Revocable AI App Grants</div>
+              <div style="font-size: 10px; font-weight: 700; color: #cde6f2">Revocable AI App Grants</div>
               <button type="button" id="refreshGrantsBtn" class="btn-link">↻ Refresh</button>
             </div>
             <div class="row-gap">
@@ -308,7 +308,7 @@
               </select>
               <button type="button" id="createGrantBtn" class="btn-soft">Grant</button>
             </div>
-            <div id="mintedGrantTokenBox" hidden style="background: rgba(5, 150, 105, 0.16); border: 1px solid rgba(52, 211, 153, 0.45); border-radius: 8px; padding: 6px 8px; font-size: 10.5px; color: #d1fae5; word-break: break-all"></div>
+            <div id="mintedGrantTokenBox" hidden style="background: rgba(5, 150, 105, 0.16); border: 1px solid rgba(52, 211, 153, 0.45); border-radius: 7px; padding: 5px 7px; font-size: 9px; color: #d1fae5; word-break: break-all"></div>
             <div id="contextGrantsList" style="display: flex; flex-direction: column; gap: 6px"></div>
           </div>
         </div>
@@ -337,11 +337,11 @@
                 autocomplete="off"
               />
               <button type="button" id="checkOptInsBtn" class="btn-soft">Check My Opt-In Consent</button>
-              <div id="savedOptInHashesRow" hidden class="setting-row" style="font-size: 10.5px; color: #8cb2c6">
+              <div id="savedOptInHashesRow" hidden class="setting-row" style="font-size: 9px; color: #8cb2c6">
                 <span id="savedOptInHashesText">0 saved hashes</span>
                 <button type="button" id="forgetOptInHashesBtn" class="btn-link">Forget</button>
               </div>
-              <div id="optInResultsList" style="display: flex; flex-direction: column; gap: 6px; font-size: 11px"></div>
+              <div id="optInResultsList" style="display: flex; flex-direction: column; gap: 5px; font-size: 9.5px"></div>
             </div>
           </details>
         </div>
@@ -380,7 +380,7 @@
           <details class="offerbox-lookup" id="offerBoxLookupDetails">
             <summary>Check offers with a site ID &amp; email/phone</summary>
             <div class="offerbox-lookup-form">
-              <div class="setting-desc" style="font-size: 10.5px">
+              <div class="setting-desc" style="font-size: 9px">
                 Hashed locally on your device — never sent raw.
               </div>
               <input
@@ -414,7 +414,7 @@
           id="sitePadlockBadge"
           hidden
           title="This website publishes a verified /.well-known/ftdp-consent.json manifest — click to manage or revoke"
-          style="background:rgba(16,185,129,0.16);border:1px solid rgba(52,211,153,0.45);color:#6ee7b7;border-radius:999px;padding:2px 8px;font-size:10.5px;font-weight:700;cursor:pointer"
+          style="background:rgba(16,185,129,0.16);border:1px solid rgba(52,211,153,0.45);color:#6ee7b7;border-radius:999px;padding:2px 7px;font-size:9px;font-weight:700;cursor:pointer"
         >🔒 Verified Permission</button>
         <span class="footer-badge" id="defaultFooterBadge">✓ Private · 0 Personal Data Shared</span>
         <div class="footer-right">
