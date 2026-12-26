@@ -63,7 +63,7 @@ const extRoot = path.resolve(__dirname, "..");
 test("Manifest V3 declares minimal permissions, native sidebar, and Chrome/Firefox compatibility", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, "3.7.3");
+  assert.equal(manifest.version, "3.7.4");
   assert.equal(manifest.name, "Living History App");
   assert.ok(!manifest.permissions.includes("cookies"), "Extension must NEVER request cookies permission");
   assert.ok(!manifest.permissions.includes("history"), "Extension must NEVER request browsing history permission");
@@ -1020,7 +1020,7 @@ test("Edge LDP (v3.7.0): k-RR randomized response, clamping, 6h rotating node ID
   } = await import("../src/edgePrivacy.js");
   const { CANONICAL_EDGE_TOPICS, EXTENSION_VERSION } = await import("../src/firewall.js");
 
-  assert.equal(EXTENSION_VERSION, "3.7.3");
+  assert.equal(EXTENSION_VERSION, "3.7.4");
   assert.ok(CANONICAL_EDGE_TOPICS.length >= 10, "Canonical edge topic universe must be non-trivial");
 
   // 1. Rotating 6-hour ephemeral node ID
@@ -1298,7 +1298,7 @@ test("Whole-stack security regressions: C1, H15, H17, M3, M6, M10, L2, L3, L5, L
   assert.match(byoSrc, /AbortSignal\.timeout\(30_000\)/, "L7: timeout on OpenRouter fetch");
 
   const readme = fs.readFileSync(path.join(extRoot, "README.md"), "utf8");
-  assert.match(readme, /v3\.7\.3/, "INFO: README version updated to v3.7.3");
+  assert.match(readme, /v3\.7\.4/, "INFO: README version updated to v3.7.4");
 });
 
 test("Cross-Site Opt-In Consent lives in Settings while Quiet OfferBox lives in bottom-right gift box icon", () => {
@@ -1388,4 +1388,64 @@ test("Narrow Firefox sidebar layout avoids horizontal clipping and shrinks promp
   assert.ok(popupHtml.includes('placeholder="Ask about your history..."'), "Chat input placeholder must fit narrow sidebar");
   assert.ok(popupJs.includes('label: "About me?"') && popupJs.includes('label: "Rabbit holes"'), "Prompt chips must use short labels");
   assert.ok(popupJs.includes("What does my browser history say about me?"), "Short chips must still send full rich prompts");
+});
+
+test("AI chat system prompts know FTDP, the 4 core Data Unions, and live Settings status", () => {
+  const sampleSession = [
+    {
+      sessionId: "s_ftdp",
+      startedAt: Math.floor(Date.now() / 1000) - 300,
+      title: "Web Browsing",
+      topics: ["ai-ml"],
+      summary: "Researching zero-PII data unions",
+      entries: [
+        { host: "fairtradedata.org", pathClean: "/docs", titleClean: "FTDP Docs", topic: "ai-ml", dwellSeconds: 180 },
+      ],
+    },
+  ];
+  const activeBuilt = buildLivingHistoryContextMessages({
+    question: "Are we streaming into 4 data unions via FTDP?",
+    selectedSessions: sampleSession,
+    allSessions: sampleSession,
+    protocolStatus: {
+      recordingEnabled: true,
+      lightNodeEnabled: true,
+      edgeDpEnabled: true,
+      edgeEpsilon: 3.0,
+      ephemeralNodeRotation: true,
+      extensionVersion: "3.7.4",
+      selectedUnionIds: [
+        "ftdp-panorama-behavioral-ad-union",
+        "du_ai_training_verified",
+        "du_topnews_crypto_pulse",
+        "du_ugc_creator_trends",
+      ],
+    },
+  });
+  const activeSys = activeBuilt.messages[0].content;
+  assert.ok(activeSys.includes("ABOUT LIVING HISTORY & FAIR TRADE DATA PROTOCOL"));
+  assert.ok(activeSys.includes("Currently joined in this user's Settings (4 active)"));
+  assert.ok(activeSys.includes("POST /v1/passport/batch-signals"));
+  assert.ok(activeSys.includes("piiFields: 0"));
+
+  const localOnlyBuilt = buildLivingHistoryContextMessages({
+    question: "Am I sharing trends?",
+    selectedSessions: sampleSession,
+    allSessions: sampleSession,
+    protocolStatus: {
+      recordingEnabled: true,
+      lightNodeEnabled: false,
+      edgeDpEnabled: true,
+      edgeEpsilon: 3.0,
+      ephemeralNodeRotation: true,
+      extensionVersion: "3.7.4",
+      selectedUnionIds: [],
+    },
+  });
+  const localOnlySys = localOnlyBuilt.messages[0].content;
+  assert.ok(localOnlySys.includes("0 of 4 core Data Unions (local-only mode"));
+  assert.ok(localOnlySys.includes("ZK Light Node=OFF"));
+
+  const bgSrc = fs.readFileSync(path.join(extRoot, "src", "background.js"), "utf8");
+  assert.ok(bgSrc.includes("protocolStatus,"), "background.js must forward live protocolStatus to both Gemini and OpenRouter");
 });

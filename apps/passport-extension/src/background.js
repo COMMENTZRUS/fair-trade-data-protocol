@@ -1554,6 +1554,18 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           question,
           msg.focusedSessionId || ""
         );
+        const edgeEpsNum = Number(settings.edgeDpEpsilon ?? EDGE_DP_DEFAULT_EPSILON);
+        const protocolStatus = {
+          recordingEnabled: Boolean(settings.enabled),
+          lightNodeEnabled: Boolean(settings.lightNodeEnabled),
+          edgeDpEnabled: settings.edgeDpEnabled !== false,
+          edgeEpsilon: Number.isFinite(edgeEpsNum)
+            ? Math.min(10, Math.max(0.5, Math.round(edgeEpsNum * 10) / 10))
+            : EDGE_DP_DEFAULT_EPSILON,
+          ephemeralNodeRotation: settings.ephemeralNodeRotation !== false,
+          selectedUnionIds: normalizeUnionIdList(settings.selectedUnionIds),
+          extensionVersion: EXTENSION_VERSION,
+        };
         const useOpenRouter = settings.aiProvider === "openrouter";
         const openRouterKey = useOpenRouter ? await getRawOpenRouterKey() : "";
         if (useOpenRouter && openRouterKey) {
@@ -1584,6 +1596,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             focusedSessionId: msg.focusedSessionId || "",
             history: Array.isArray(msg.history) ? msg.history.slice(-6) : [],
             tzOffsetMinutes: new Date().getTimezoneOffset(),
+            protocolStatus,
           });
           const chatRes = await callOpenRouterChat({
             apiKey: openRouterKey,
@@ -1621,6 +1634,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               scopeLabel,
               tzOffsetMinutes: new Date().getTimezoneOffset(),
               historyProfile: msg.focusedSessionId ? undefined : buildLocalHistoryProfile(localSessions),
+              protocolStatus,
               history: Array.isArray(msg.history) ? msg.history.slice(-6) : [],
               sessions: selected,
             }),
