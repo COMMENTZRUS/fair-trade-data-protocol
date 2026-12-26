@@ -105,6 +105,10 @@ test("Manifest V3 declares minimal permissions, native sidebar, and Chrome/Firef
   assert.ok(!popupHtml.includes('id="openModelSettingsBtn"'), "Redundant jump-to-settings button must be removed");
   const popupCss = fs.readFileSync(path.join(extRoot, "popup.css"), "utf8");
   assert.match(popupCss, /\.chat-scope-bar\[hidden\][\s\S]*display:\s*none/, "CSS must honor [hidden] on flex chat banners");
+  assert.match(popupCss, /\.tab-panel\s*\{[\s\S]*?min-height:\s*0[\s\S]*?overflow-y:\s*auto/, "tab-panel must set min-height: 0 so Firefox sidebar scrolls");
+  assert.match(popupCss, /\.chat-messages\s*\{[\s\S]*?min-height:\s*0[\s\S]*?overflow-y:\s*auto/, "chat-messages must set min-height: 0 so Firefox chat scrolls");
+  assert.match(popupCss, /\.offerbox-body\s*\{[\s\S]*?min-height:\s*0[\s\S]*?overflow-y:\s*auto/, "offerbox-body must set min-height: 0 so drawer scrolls");
+  assert.match(popupCss, /scrollbar-width:\s*thin/, "Firefox thin scrollbar styling must be declared");
 });
 
 test("Local PII Firewall auto-blocks banking, medical, webmail, auth, gov, crypto, private IPs, and incognito", () => {
