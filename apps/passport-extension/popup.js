@@ -42,7 +42,7 @@ const resetScopeBtn = document.getElementById("resetScopeBtn");
 const chatModelContextBadge = document.getElementById("chatModelContextBadge");
 const chatModelQuickSelect = document.getElementById("chatModelQuickSelect");
 const chatMessagesEl = document.getElementById("chatMessages");
-const promptChipsEl = document.getElementById("promptChips");
+const promptSelectEl = document.getElementById("promptSelect");
 const chatForm = document.getElementById("chatForm");
 const chatInput = document.getElementById("chatInput");
 const chatSendBtn = document.getElementById("chatSendBtn");
@@ -683,27 +683,42 @@ function renderChat() {
 
   const prompts = focused
     ? [
-        { label: "Summarize", prompt: "Summarize this session" },
-        { label: "Main ideas", prompt: "What were the main ideas here?" },
-        { label: "Explore next", prompt: "What should I explore next?" },
+        "Summarize this session",
+        "What were the main ideas here?",
+        "What should I explore next?",
       ]
     : [
-        { label: "About me?", prompt: "What does my browser history say about me?" },
-        { label: "Rabbit holes", prompt: "What rabbit holes have I gone down lately?" },
-        { label: "How I evolved", prompt: "How has my research evolved over time?" },
-        { label: "6 mo ago", prompt: "What was I doing 6 months ago?" },
+        "What does my browser history say about me?",
+        "What rabbit holes have I gone down lately?",
+        "How has my research evolved over time?",
+        "What was I doing 6 months ago?",
       ];
 
-  promptChipsEl.replaceChildren();
-  for (const p of prompts) {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "prompt-chip";
-    chip.textContent = p.label;
-    chip.title = p.prompt;
-    chip.addEventListener("click", () => void sendChatMessage(p.prompt));
-    promptChipsEl.appendChild(chip);
+  if (promptSelectEl) {
+    promptSelectEl.replaceChildren();
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = "💬 Quick prompts…";
+    promptSelectEl.appendChild(placeholder);
+    for (const p of prompts) {
+      const opt = document.createElement("option");
+      opt.value = p;
+      opt.textContent = p;
+      promptSelectEl.appendChild(opt);
+    }
+    promptSelectEl.value = "";
+    promptSelectEl.disabled = chatSending;
   }
+}
+
+if (promptSelectEl) {
+  promptSelectEl.addEventListener("change", () => {
+    const selectedPrompt = String(promptSelectEl.value || "").trim();
+    promptSelectEl.value = "";
+    if (selectedPrompt) {
+      void sendChatMessage(selectedPrompt);
+    }
+  });
 }
 
 async function sendChatMessage(overrideText) {
