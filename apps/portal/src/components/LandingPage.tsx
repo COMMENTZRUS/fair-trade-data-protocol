@@ -76,7 +76,7 @@ const PROTOCOL_LAYERS = [
       "Swaps visitor IDs for a one-way scrambled code so trends can never be traced back to an individual person",
       "Follows each visitor's exact consent switches and works only on your verified website domain",
     ],
-    codeTitle: "ftdp-snippet.js v1.5.0 · Safe Browser Output",
+    codeTitle: "ftdp-snippet.js v1.7.0 · Safe Browser Output",
     code: `// Only safe anonymous trends leave the browser (0 personal info)
 {
   "deploymentId": "0x8a4f...92c1",
@@ -162,7 +162,7 @@ const HERO_TABS = [
   {
     id: "snippet",
     label: "1. Website Tag",
-    code: `<!-- Drop 1 lightweight tag into your website <head> (v1.5.0) -->
+    code: `<!-- Drop 1 lightweight tag into your website <head> (v1.7.0) -->
 <script src="https://fairtradedata.org/sdk/ftdp-snippet.js"></script>
 <script>
   FTDP.init({
@@ -846,7 +846,7 @@ export function LandingPage({
               <div style={{ flex: "1 1 520px", minWidth: 260 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
                   <span className="v2-pill live">GDPR · CCPA / CPRA · EU AI Act</span>
-                  <span className="v2-pill aqua">ftdp-snippet.js v1.5.0</span>
+                  <span className="v2-pill aqua">ftdp-snippet.js v1.7.0</span>
                 </div>
                 <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.24rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 8px" }}>
                   Compliance Proof-as-a-Service &amp; Auto-Compliant Smart Contact Lists

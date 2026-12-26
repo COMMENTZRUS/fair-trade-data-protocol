@@ -1256,10 +1256,10 @@ export function LivingHistoryPage({
               },
               {
                 tab: "Tab 3 · ⚙️ Settings",
-                title: "Data Union Checkboxes, Proof Links & Escape Hatch",
-                desc: "Ignore extra domains, check live Solana & Arweave proof links, point verification at a custom community node URL, pause sharing & prepare an unsigned Solana Memo opt-out payload, or pick which zero-PII Data Unions to support.",
+                title: "Opt-In Consent, Padlock, OfferBox & Escape Hatch",
+                desc: "Inspect timestamped Opt-In Consent proofs & regional legal wording (hashed locally, zero raw email sent), see the ambient Verified Permission padlock for sites with /.well-known/ftdp-consent.json, open the Quiet OfferBox from the bottom-right Gift Box icon, point verification at a custom node URL, or pause sharing & prep a Solana Memo opt-out payload.",
                 img: "/images/living-history-v3-settings.png",
-                alt: "Living History App Settings Tab showing Data Unions to Join checkbox list, Privacy Shield blocked sites, and Light Node status",
+                alt: "Living History App Settings Tab showing Data Unions to Join checkbox list, Privacy Shield blocked sites, Opt-In Consent, and Light Node status",
               },
             ].map((shot) => (
               <div

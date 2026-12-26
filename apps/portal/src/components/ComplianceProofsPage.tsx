@@ -514,19 +514,19 @@ export function ComplianceProofsPage({
   <button type="submit">Subscribe</button>
 </form>`;
 
-  const jsApiSnippet = `// 1. Initialize snippet v1.6.0 (Email + SMS/Voice TCPA defaults)
+  const jsApiSnippet = `// 1. Initialize snippet v1.7.0 (AUTO region detection + versioned legal wording 2026-04-v1)
 FTDP.init({
   endpoint: "${apiBase}",
   deploymentId: "${selectedDepId || "YOUR_DEPLOYMENT_ID"}",
   consentFlags: "11",
   compliance: {
     policyVersion: "2026-04",
-    jurisdiction: "GDPR",
-    defaultListSlug: "newsletter-eu"
+    jurisdiction: "AUTO", // Auto-detects GDPR, CCPA, TCPA, EU_AI_ACT, or GLOBAL
+    defaultListSlug: "newsletter"
   }
 });
 
-// 2. Timestamped opt-in proof (email or E.164 phone hashed locally)
+// 2. Timestamped opt-in proof (embeds regional legal text snapshot + SHA-256 hash)
 const proof = await FTDP.recordOptIn({
   email: "alice@example.com",
   name: "Alice",
@@ -542,7 +542,7 @@ await FTDP.recordOptIn({
   purposes: ["marketing_sms"]
 });
 
-// 4. Zero-PII revocation (never sends raw email or phone)
+// 4. Zero-PII revocation (hashes locally + snapshots regional opt-out wording)
 await FTDP.recordRevocation({
   email: "alice@example.com",
   reason: "gdpr_erasure_request"
@@ -1566,7 +1566,7 @@ const res = await sendSmsWithFtdpGate({
                   Reach up to 1,000 opted-in people with a campaign, survey, or offer{" "}
                   <strong style={{ color: "#fde68a" }}>without ever seeing their email address or phone number</strong>.
                   Emails decrypt only in server memory for optional SMTP relay delivery — or drop quietly
-                  inside each user&apos;s Living History OfferBox where they can read or dismiss anytime.
+                  inside the bottom-right <strong>Gift Box icon</strong> (Quiet OfferBox) in each user&apos;s Living History extension where they can read or dismiss anytime — while Opt-In Consent receipts live cleanly in <strong>Settings → Opt-In Consent</strong>.
                 </p>
               </div>
               {!isSignedIn || !authJwt || myDeployments.length === 0 ? (
@@ -1738,7 +1738,7 @@ const res = await sendSmsWithFtdpGate({
                   )}
                 </div>
               )}
-              <div style={{ marginTop: 10, fontSize: "0.76rem" }}>
+              <div style={{ marginTop: 10, fontSize: "0.76rem", display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
                 <a
                   href="/.well-known/ftdp-consent.json"
                   target="_blank"
@@ -1747,6 +1747,25 @@ const res = await sendSmsWithFtdpGate({
                 >
                   View live fairtradedata.org/.well-known/ftdp-consent.json ↗
                 </a>
+                <span style={{ color: "var(--v2-slate)" }}>
+                  Declares all 5 regions (GDPR, CCPA, TCPA, EU AI Act, Global) + <code>legalText</code> endpoint
+                </span>
+              </div>
+              <div
+                style={{
+                  marginTop: 12,
+                  paddingTop: 10,
+                  borderTop: "1px solid rgba(13,50,71,0.08)",
+                  fontSize: "0.76rem",
+                  color: "var(--v2-slate)",
+                  lineHeight: 1.5,
+                }}
+              >
+                <strong style={{ color: "var(--v2-navy)" }}>Isolated Epoch Anchoring &amp; Auto-Region Plugins:</strong>{" "}
+                Every compliance audit epoch publishes its own dedicated zero-PII Arweave Turbo receipt, revocation root,
+                and Solana Memo v2 anchor (never overwriting Data Union anchors) and replicates across federated DefraDB
+                peers. WordPress &amp; Shopify plugins auto-tag visitor jurisdiction (<code>AUTO</code>) from CDN headers,
+                billing/customer address, and browser locale out of the box.
               </div>
             </div>
 
@@ -1911,10 +1930,10 @@ X-FTDP-Manifest: 0x8a3f9d2c...
 
             <div className="v2-code-card" style={{ margin: 0 }}>
               <div className="v2-code-header">
-                <span>2. Programmatic JS API (v1.6.0)</span>
+                <span>2. Programmatic JS API (v1.7.0)</span>
                 <button
                   type="button"
-                  onClick={() => handleCopy("FTDP v1.6.0 JS API", jsApiSnippet)}
+                  onClick={() => handleCopy("FTDP v1.7.0 JS API", jsApiSnippet)}
                   style={{ background: "none", border: "none", color: "#8ee0d6", fontWeight: 700, cursor: "pointer", fontSize: "0.74rem" }}
                 >
                   Copy
