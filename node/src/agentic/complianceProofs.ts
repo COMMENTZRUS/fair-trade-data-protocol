@@ -21,8 +21,9 @@ import {
   resolvePinnedImageId,
   verifyGroth16PairingProof,
 } from "./risc0Verifier";
-import { computeVerifyingKeyDigest } from "./solanaAnchor";
+import { computeVerifyingKeyDigest, isSolanaAnchorConfigured, publishSolanaEpochAnchor } from "./solanaAnchor";
 import { attachGroth16EpochToRevocationChains } from "./postSsl";
+import { resolveConsentDisclosure } from "./regionalConsentText";
 
 export const MAX_COMPLIANCE_CONSENTS = 10_000;
 export const MAX_COMPLIANCE_EPOCHS = 500;
@@ -141,10 +142,21 @@ export interface StoredComplianceConsent {
   channel?: ComplianceChannel;
   quietHoursTimezone?: string;
   reassignedNumberCheckedAt?: string;
+  detectedCountry?: string;
+  detectedRegion?: string;
+  regionSource?: "explicit" | "cdn_header" | "channel_default" | "default";
+  consentTextVersion?: string;
+  consentTextLanguage?: string;
+  consentTextSnapshot?: string;
+  consentTextHash?: string;
+  statutoryReferences?: string[];
   revokedAt?: number;
   revokedTimestampIso?: string;
   revokedReason?: string;
   revocationProofHash?: string;
+  revocationTextVersion?: string;
+  revocationTextSnapshot?: string;
+  revocationTextHash?: string;
   /** Optional owner-only AES-256-GCM encrypted contact payload (`email`, `name`); permanently deleted on revocation */
   contactEnvelope?: EncryptedPiiEnvelope;
   defraSyncStatus: "synced" | "local-only";
@@ -187,6 +199,8 @@ export interface StoredComplianceEpoch {
   arweaveUrl?: string | null;
   solanaTxSignature?: string | null;
   solanaExplorerUrl?: string | null;
+  anchorStatus?: "anchored" | "cached" | "unconfigured" | "skipped";
+  defraSyncStatus?: "synced" | "local-only";
   createdAt: number;
 }
 
@@ -296,6 +310,7 @@ export async function recordComplianceOptIn(params: {
   piiCrypto: PiiEnvelopeCrypto;
   defraClient?: DefraClient;
   rawBody: unknown;
+  headers?: Record<string, string | string[] | undefined>;
   nowSec: number;
   apiBaseUrl: string;
 }): Promise<
@@ -331,10 +346,17 @@ export async function recordComplianceOptIn(params: {
     };
   }
 
-  const jurRaw = typeof obj.jurisdiction === "string" ? obj.jurisdiction.trim().toUpperCase() : "GLOBAL";
-  const jurisdiction: ComplianceJurisdiction = JURISDICTION_SET.has(jurRaw)
-    ? (jurRaw as ComplianceJurisdiction)
-    : "GLOBAL";
+  const rawChannelPre = typeof obj.channel === "string" ? obj.channel.trim().toLowerCase() : "";
+  const disclosure = resolveConsentDisclosure({
+    explicitJurisdiction: typeof obj.jurisdiction === "string" ? obj.jurisdiction : undefined,
+    headers: params.headers,
+    channel: rawChannelPre,
+    purposes,
+    customOptInText: typeof obj.consentTextSnapshot === "string" ? obj.consentTextSnapshot : undefined,
+    customTextVersion: typeof obj.consentTextVersion === "string" ? obj.consentTextVersion : undefined,
+  });
+  if (!disclosure.ok) return disclosure;
+  const jurisdiction: ComplianceJurisdiction = disclosure.jurisdiction;
 
   const policyVersionRaw = typeof obj.policyVersion === "string" ? obj.policyVersion.trim() : "2026-01";
   const piiPolicyHit = scanForRawPii({ label: policyVersionRaw }, "complianceOptIn.policyVersion");
@@ -492,7 +514,7 @@ export async function recordComplianceOptIn(params: {
   }
 
   const consentId = `cns_${crypto.randomBytes(8).toString("hex")}`;
-  const snippetVersion = typeof obj.snippetVersion === "string" ? scrubSensitiveText(obj.snippetVersion, 16) : "1.6.0";
+  const snippetVersion = typeof obj.snippetVersion === "string" ? scrubSensitiveText(obj.snippetVersion, 16) : "1.7.0";
   const rawChannel = typeof obj.channel === "string" ? obj.channel.trim().toLowerCase() : "";
   const channel: ComplianceChannel | undefined = CHANNEL_SET.has(rawChannel)
     ? (rawChannel as ComplianceChannel)
@@ -523,6 +545,14 @@ export async function recordComplianceOptIn(params: {
     ...(channel ? { channel } : {}),
     ...(quietHoursTimezone ? { quietHoursTimezone } : {}),
     ...(reassignedNumberCheckedAt ? { reassignedNumberCheckedAt } : {}),
+    ...(disclosure.detectedCountry ? { detectedCountry: disclosure.detectedCountry } : {}),
+    ...(disclosure.detectedRegion ? { detectedRegion: disclosure.detectedRegion } : {}),
+    regionSource: disclosure.regionSource,
+    consentTextVersion: disclosure.version,
+    consentTextLanguage: disclosure.language,
+    consentTextSnapshot: disclosure.optInText,
+    consentTextHash: disclosure.optInTextHash,
+    statutoryReferences: disclosure.statutoryReferences,
     contactEnvelope,
     defraSyncStatus,
     createdAt: nowSec,
@@ -553,6 +583,7 @@ export async function recordComplianceOptIn(params: {
 export function recordComplianceRevocation(params: {
   store: FtdpStore;
   rawBody: unknown;
+  headers?: Record<string, string | string[] | undefined>;
   nowSec: number;
 }):
   | {
@@ -560,9 +591,14 @@ export function recordComplianceRevocation(params: {
       status: 200;
       deploymentId: string;
       subjectHash: string;
+      jurisdiction: ComplianceJurisdiction;
       revocationRecorded: true;
       revocationProofHash: string;
       revokedTimestampIso: string;
+      revocationTextVersion: string;
+      revocationTextSnapshot: string;
+      revocationTextHash: string;
+      statutoryReferences: string[];
     }
   | { ok: false; status: number; error: string } {
   const { store, rawBody, nowSec } = params;
@@ -588,14 +624,20 @@ export function recordComplianceRevocation(params: {
     return { ok: false, status: 400, error: "subjectHash (0x + 64 hex), valid email, or E.164 phone is required" };
   }
 
-  const jurRaw = typeof obj.jurisdiction === "string" ? obj.jurisdiction.trim().toUpperCase() : "GLOBAL";
-  const jurisdiction: ComplianceJurisdiction = JURISDICTION_SET.has(jurRaw)
-    ? (jurRaw as ComplianceJurisdiction)
-    : "GLOBAL";
+  const rawChannelPre = typeof obj.channel === "string" ? obj.channel.trim().toLowerCase() : "";
+  const revDisclosure = resolveConsentDisclosure({
+    explicitJurisdiction: typeof obj.jurisdiction === "string" ? obj.jurisdiction : undefined,
+    headers: params.headers,
+    channel: rawChannelPre,
+    customOptOutText: typeof obj.revocationTextSnapshot === "string" ? obj.revocationTextSnapshot : undefined,
+    customTextVersion: typeof obj.revocationTextVersion === "string" ? obj.revocationTextVersion : undefined,
+  });
+  if (!revDisclosure.ok) return revDisclosure;
+  const jurisdiction: ComplianceJurisdiction = revDisclosure.jurisdiction;
   const reason = scrubSensitiveText(typeof obj.reason === "string" ? obj.reason : "user_opt_out", 120) || "user_opt_out";
   const revokedTimestampIso = new Date(nowSec * 1000).toISOString();
   const revocationProofHash = sha256HexPrefixed(
-    `ftdp:compliance-revoke:v1|${deploymentId}|${subjectHash}|${jurisdiction}|${revokedTimestampIso}`
+    `ftdp:compliance-revoke:v1|${deploymentId}|${subjectHash}|${jurisdiction}|${revokedTimestampIso}|${revDisclosure.optOutTextHash}`
   );
 
   const ag = ensureAgenticState(store);
@@ -612,6 +654,9 @@ export function recordComplianceRevocation(params: {
     c.revokedTimestampIso = c.revokedTimestampIso || revokedTimestampIso;
     c.revokedReason = reason;
     c.revocationProofHash = revocationProofHash;
+    c.revocationTextVersion = revDisclosure.version;
+    c.revocationTextSnapshot = revDisclosure.optOutText;
+    c.revocationTextHash = revDisclosure.optOutTextHash;
     matchedCount += 1;
   }
 
@@ -640,12 +685,16 @@ export function recordComplianceRevocation(params: {
       consentTimestampSec: nowSec,
       consentProofHash: revocationProofHash,
       merkleLeafHash: sha256HexPrefixed(`tomb:${deploymentId}:${subjectHash}:${revokedTimestampIso}`),
-      snippetVersion: "1.5.0",
+      snippetVersion: "1.7.0",
       status: "revoked",
       revokedAt: nowSec,
       revokedTimestampIso,
       revokedReason: reason,
       revocationProofHash,
+      revocationTextVersion: revDisclosure.version,
+      revocationTextSnapshot: revDisclosure.optOutText,
+      revocationTextHash: revDisclosure.optOutTextHash,
+      statutoryReferences: revDisclosure.statutoryReferences,
       defraSyncStatus: "local-only",
       isTombstone: true,
       createdAt: nowSec,
@@ -659,9 +708,14 @@ export function recordComplianceRevocation(params: {
     status: 200,
     deploymentId,
     subjectHash,
+    jurisdiction,
     revocationRecorded: true,
     revocationProofHash,
     revokedTimestampIso,
+    revocationTextVersion: revDisclosure.version,
+    revocationTextSnapshot: revDisclosure.optOutText,
+    revocationTextHash: revDisclosure.optOutTextHash,
+    statutoryReferences: revDisclosure.statutoryReferences,
   };
 }
 
@@ -984,14 +1038,16 @@ export function exportSmartContactList(params: {
   };
 }
 
-export function proveComplianceEpoch(params: {
+export async function proveComplianceEpoch(params: {
   store: FtdpStore;
   deploymentId: string;
   signingSecret: string;
   nowSec: number;
   apiBaseUrl: string;
+  defraClient?: DefraClient;
+  fetchImpl?: typeof fetch;
 }) {
-  const { store, deploymentId, signingSecret, nowSec, apiBaseUrl } = params;
+  const { store, deploymentId, signingSecret, nowSec, apiBaseUrl, defraClient, fetchImpl } = params;
   const all = getDeploymentConsentRecords(store, deploymentId);
   const active = all.filter((c) => !c.isTombstone && !isConsentEffectivelyRevoked(store, c));
   const revoked = all.filter((c) => isConsentEffectivelyRevoked(store, c));
@@ -1040,6 +1096,73 @@ export function proveComplianceEpoch(params: {
   });
 
   const ag = ensureAgenticState(store);
+  const vkDigest = computeVerifyingKeyDigest(kp.vk);
+  let arweaveTxId: string | null = ag.solanaEpochAnchor?.arweaveTxId || null;
+  let arweaveUrl: string | null = ag.solanaEpochAnchor?.arweaveUrl || null;
+  let solanaTxSignature: string | null = ag.solanaEpochAnchor?.txSignature || null;
+  let solanaExplorerUrl: string | null = ag.solanaEpochAnchor?.explorerUrl || null;
+  let anchorStatus: StoredComplianceEpoch["anchorStatus"] = ag.solanaEpochAnchor ? "cached" : "unconfigured";
+
+  // Dedicated per-compliance-epoch Solana SPL Memo v2 + Arweave Turbo anchor (zero PII; graceful fallback)
+  if (isSolanaAnchorConfigured(process.env)) {
+    try {
+      const anchored = await publishSolanaEpochAnchor({
+        store,
+        networkDigest: journalDigest,
+        pinnedImageId: imageId,
+        groth16VkDigest: vkDigest,
+        unionCount: 1,
+        nowSec,
+        consentRevocationRoot: revocationMerkleRoot,
+        revokedCount: revoked.length,
+        upgradeMissingArweave: true,
+        fetchImpl,
+      });
+      if (anchored.ok) {
+        arweaveTxId = anchored.anchor.arweaveTxId || arweaveTxId;
+        arweaveUrl = anchored.anchor.arweaveUrl || arweaveUrl;
+        solanaTxSignature = anchored.anchor.txSignature || solanaTxSignature;
+        solanaExplorerUrl = anchored.anchor.explorerUrl || solanaExplorerUrl;
+        anchorStatus = anchored.skipped ? "cached" : "anchored";
+      }
+    } catch {
+      anchorStatus = "skipped";
+    }
+  }
+
+  // Replicate ONLY zero-PII compliance epoch summary to federated DefraDB peers (never contact envelopes!)
+  let defraSyncStatus: StoredComplianceEpoch["defraSyncStatus"] = "local-only";
+  if (defraClient) {
+    try {
+      await defraClient.createAnonRecord({
+        meta: {
+          recordId: epochId,
+          deploymentId,
+          uidHash: consentMerkleRoot,
+          dataId: "compliance-epoch",
+          schemaVersion: "1.0.0",
+          timestamp: nowSec,
+          source: "serverApi",
+        },
+        flags: String(active.length),
+        anon: {
+          event: "compliance_epoch_proved",
+          epochId,
+          consentMerkleRoot,
+          revocationMerkleRoot,
+          activeConsentedCount: active.length,
+          revokedExcludedCount: revoked.length,
+          jurisdictions,
+          purposes,
+          piiFields: 0,
+        },
+      });
+      defraSyncStatus = "synced";
+    } catch {
+      defraSyncStatus = "local-only";
+    }
+  }
+
   const epoch: StoredComplianceEpoch = {
     epochId,
     deploymentId,
@@ -1054,12 +1177,14 @@ export function proveComplianceEpoch(params: {
     groth16PublicInputs: generated.publicInputs,
     proofBytesHex: generated.proofBytesHex,
     proofByteLength: generated.proofByteLength,
-    vkDigest: computeVerifyingKeyDigest(kp.vk),
+    vkDigest,
     receipt,
-    arweaveTxId: ag.solanaEpochAnchor?.arweaveTxId || null,
-    arweaveUrl: ag.solanaEpochAnchor?.arweaveUrl || null,
-    solanaTxSignature: ag.solanaEpochAnchor?.txSignature || null,
-    solanaExplorerUrl: ag.solanaEpochAnchor?.explorerUrl || null,
+    arweaveTxId,
+    arweaveUrl,
+    solanaTxSignature,
+    solanaExplorerUrl,
+    anchorStatus,
+    defraSyncStatus,
     createdAt: nowSec,
   };
 
@@ -1179,8 +1304,17 @@ export function verifyConsentProofPublic(store: FtdpStore, consentProofHash: str
       consentTimestampIso: found.consentTimestampIso,
       consentProofHash: found.consentProofHash,
       merkleLeafHash: found.merkleLeafHash,
+      regionSource: found.regionSource || "explicit",
+      consentTextVersion: found.consentTextVersion || null,
+      consentTextLanguage: found.consentTextLanguage || "en",
+      consentTextSnapshot: found.consentTextSnapshot || null,
+      consentTextHash: found.consentTextHash || null,
+      statutoryReferences: found.statutoryReferences || [],
       revokedTimestampIso: found.revokedTimestampIso || null,
       revocationProofHash: found.revocationProofHash || null,
+      revocationTextVersion: found.revocationTextVersion || null,
+      revocationTextSnapshot: found.revocationTextSnapshot || null,
+      revocationTextHash: found.revocationTextHash || null,
       latestEpoch: latestEpoch
         ? {
             epochId: latestEpoch.epochId,

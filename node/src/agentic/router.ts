@@ -88,6 +88,11 @@ import {
   verifyRemoteOrInlineManifest,
 } from "./postSsl";
 import {
+  detectJurisdictionFromHeaders,
+  getRegionalLegalTemplate,
+  listAllRegionalLegalTemplates,
+} from "./regionalConsentText";
+import {
   authenticateLivingHistorySyncKey,
   deleteLivingHistorySession,
   getLivingHistorySyncKeyStatus,
@@ -2123,6 +2128,7 @@ export async function tryHandleAgenticRoute(
       piiCrypto,
       defraClient: ctx.defraClient,
       rawBody: parsed.body,
+      headers,
       nowSec,
       apiBaseUrl,
     });
@@ -2187,7 +2193,7 @@ export async function tryHandleAgenticRoute(
     if (!writeAuth.ok) {
       return jsonReply(writeAuth.status, { error: writeAuth.error });
     }
-    const res = recordComplianceRevocation({ store, rawBody: parsed.body, nowSec });
+    const res = recordComplianceRevocation({ store, rawBody: parsed.body, headers, nowSec });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     initRevocationChain({
       store,
@@ -2251,6 +2257,25 @@ export async function tryHandleAgenticRoute(
   }
 
   // ==================== 12B. POST-SSL PROTOCOL (MANIFEST, TIERS, HEADERS & DELETION CERTS) ====================
+  if (pathname === "/v1/compliance/legal-text" && method === "GET") {
+    const rawJur = (url.searchParams.get("jurisdiction") || "AUTO").trim().toUpperCase();
+    const channel = (url.searchParams.get("channel") || "").trim().toLowerCase();
+    const purposes = (url.searchParams.get("purposes") || "")
+      .split(",")
+      .map((p) => p.trim().toLowerCase())
+      .filter(Boolean);
+    const detected = detectJurisdictionFromHeaders({ headers, channel, purposes });
+    const activeJur =
+      rawJur === "GDPR" || rawJur === "CCPA" || rawJur === "TCPA" || rawJur === "EU_AI_ACT" || rawJur === "GLOBAL"
+        ? rawJur
+        : detected.jurisdiction;
+    return jsonReply(200, {
+      detected,
+      active: getRegionalLegalTemplate(activeJur),
+      all: listAllRegionalLegalTemplates(),
+    }, { "Cache-Control": "public, max-age=60" });
+  }
+
   if (pathname === "/v1/compliance/tiers" && method === "GET") {
     return jsonReply(200, getComplianceTiers(), { "Cache-Control": "public, max-age=300" });
   }
@@ -2558,12 +2583,14 @@ export async function tryHandleAgenticRoute(
     const depId = safeDecode(cmpProveMatch[1]);
     const authz = canAccessComplianceDeployment(depId, "manage:union");
     if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
-    const proved = proveComplianceEpoch({
+    const proved = await proveComplianceEpoch({
       store,
       deploymentId: depId,
       signingSecret,
       nowSec,
       apiBaseUrl,
+      defraClient: ctx.defraClient,
+      fetchImpl: ctx.outboundFetchOpts?.fetchImpl,
     });
     return jsonReply(201, proved, { "Cache-Control": "no-store" });
   }

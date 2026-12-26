@@ -483,7 +483,7 @@ test("ftdp-snippet.js v1.2.0 auto-extracts news topics, scrubs PII, tracks SPA r
     trackStoryAction: (action: string, payload?: Record<string, unknown>) => Promise<unknown>;
   };
 
-  assert.equal(FTDP.version, "1.6.0");
+  assert.equal(FTDP.version, "1.7.0");
 
   // 1b. Zero-PII First-Party Prior-Cookie Importer (v1.3.0)
   const importedCookies = FTDP._importPriorFirstPartyCookies(
@@ -547,7 +547,7 @@ test("ftdp-snippet.js v1.2.0 auto-extracts news topics, scrubs PII, tracks SPA r
   assert.equal(pvAnon.deviceClass, "desktop");
   assert.equal(pvAnon.trafficChannel, "social");
   assert.equal(pvAnon.language, "en-US");
-  assert.equal(pvAnon.snippetVersion, "1.6.0");
+  assert.equal(pvAnon.snippetVersion, "1.7.0");
   assert.equal(pvAnon.cookieBridgeMatched, true);
   assert.equal(pvAnon.cookieBridgeProvider, "ga4");
   const priorAnon = capturedRequests[1].body.anon as Record<string, unknown>;
@@ -896,7 +896,7 @@ test("ftdp-snippet.js v1.6.0 records timestamped compliance opt-in proofs, TCPA 
     track: (eventName: string) => Promise<{ skipped?: boolean }>;
   };
 
-  assert.equal(FTDP.version, "1.6.0");
+  assert.equal(FTDP.version, "1.7.0");
   const depId = "0x" + "ef".repeat(32);
   FTDP.init({
     endpoint: "https://node.fairtradedata.org/",

@@ -9,9 +9,9 @@ fs.mkdirSync(outDir, { recursive: true });
 // outbound curated story clicks, returning-reader cohorts, sanitized search,
 // zero-PII first-party prior-cookie importer + salted SHA-256 cookie bridge,
 // automatic PII field classification, and hard secret/password/payment blocklist.
-const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Compliance Proof Browser Snippet v1.6.0 (MIT) */
+const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Compliance Proof Browser Snippet v1.7.0 (MIT) */
 (function (global) {
-  var SNIPPET_VERSION = "1.6.0";
+  var SNIPPET_VERSION = "1.7.0";
   var BLOCKED_FIELD_RE = /pass(word|wd)?|pwd|secret|token|csrf|cvv|cvc|ccnum|card|cc[-_]|pan|exp(ir)?|pin|otp|2fa|mfa|session|api.?key|auth|bearer|user.?id|iban|routing|ssn|social.?sec|private.?key|mnemonic|seed.?phrase|recovery|bank.?account/i;
   var BLOCKED_AUTOCOMPLETE_RE = /^(?:cc-|current-password|new-password|one-time-code|username)/i;
   var PII_FIELD_RE = /email|e-mail|phone|mobile|tel|first.?name|last.?name|full.?name|^name$|address|street|city|zip|postal|dob|birth/i;
@@ -1194,9 +1194,62 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
     return /^\\+[1-9]\\d{6,14}$/.test(out) ? out : "";
   }
 
+  var LEGAL_TEXT_VERSION = "2026-04-v1";
+  var REGIONAL_LEGAL_TEXTS = {
+    GDPR: {
+      optIn: "I freely give specific, informed, and unambiguous consent to process my contact and/or preference data solely for the selected purpose(s) listed on this form under the active privacy policy. I understand I may withdraw consent at any time without detriment via 1-click opt-out or Solana L1 Force-Revoke.",
+      optOut: "Your GDPR consent has been withdrawn effective immediately. Any encrypted contact record is scheduled for permanent cryptographic erasure (Art. 17), downstream sub-processors have been notified to suppress this hashed identifier, and only a zero-PII revocation proof tombstone is retained."
+    },
+    CCPA: {
+      optIn: "By checking this box, I affirmatively opt in to the collection and use of my information for the stated purpose(s). I acknowledge my CPRA rights to know, delete, correct, limit sensitive data use, and opt out of sale or sharing at any time without discrimination.",
+      optOut: "Your CCPA/CPRA opt-out and deletion request is recorded effective immediately. Encrypted contact details have been erased, your hashed identifier is placed on the Open-Loop Suppression list across connected tools, and a zero-PII timestamped proof receipt has been issued."
+    },
+    TCPA: {
+      optIn: "By checking this box, I provide prior express written consent to receive automated marketing or transactional SMS/text messages or calls at the phone number provided. Consent is not a condition of purchase. Message and data rates may apply. Reply STOP to revoke or HELP for help. Marketing sends are restricted to 8:00 AM–9:00 PM recipient local time.",
+      optOut: "Your TCPA SMS/voice revocation (STOP / reassigned-number opt-out) is effective immediately. All automated marketing texts and calls to this hashed number are blocked across connected dialers and Twilio Send-Gates, and a zero-PII timestamped proof receipt has been recorded."
+    },
+    EU_AI_ACT: {
+      optIn: "I explicitly authorize zero-PII, de-identified signals derived from my opted-in activity to be included in aggregated analytics or AI training lineage cohorts linked to a verifiable FTDP receipt root. No raw personal identifiers are disclosed to models or buyers, and I may exclude myself from all future training epochs at any time.",
+      optOut: "Your EU AI Act / automated-processing opt-out is effective immediately. Your hashed identifier is excluded from all future verifiable training lineage epochs and Groth16 zero-PII audit proofs, with a permanent revocation root recorded for regulatory inspection."
+    },
+    GLOBAL: {
+      optIn: "I clearly opt in to the processing described on this form for the selected purpose(s) only, backed by a timestamped cryptographic consent receipt. I can view, verify, or revoke this permission at any time with zero personal data shared publicly.",
+      optOut: "Your opt-out and erasure request is recorded effective immediately. Connected platforms are instructed to suppress this hashed identifier, encrypted contact details are erased, and a zero-PII timestamped revocation receipt has been issued."
+    }
+  };
+
+  function detectRegionJurisdiction(channel, purposes) {
+    var ch = String(channel || "").toLowerCase();
+    var pList = Array.isArray(purposes) ? purposes : [];
+    var isSms = ch === "sms" || ch === "voice" || pList.indexOf("marketing_sms") !== -1 || pList.indexOf("voice_call") !== -1;
+    var tz = "";
+    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (_) {}
+    if (tz.indexOf("Europe/") === 0 || tz === "Atlantic/Reykjavik") {
+      return pList.indexOf("ai_training") !== -1 ? "EU_AI_ACT" : "GDPR";
+    }
+    if (isSms) return "TCPA";
+    if (tz === "America/Los_Angeles") return "CCPA";
+    return "GLOBAL";
+  }
+
+  function getLegalConsentText(jurisdiction, channel, purposes) {
+    var raw = String(jurisdiction || "").trim().toUpperCase();
+    var jur = (raw && raw !== "AUTO" && REGIONAL_LEGAL_TEXTS[raw])
+      ? raw
+      : detectRegionJurisdiction(channel, purposes);
+    var entry = REGIONAL_LEGAL_TEXTS[jur] || REGIONAL_LEGAL_TEXTS.GLOBAL;
+    return {
+      jurisdiction: jur,
+      version: LEGAL_TEXT_VERSION,
+      optInText: entry.optIn,
+      optOutText: entry.optOut
+    };
+  }
+
   var FTDP = {
     version: SNIPPET_VERSION,
     _normalizeE164Phone: normalizeE164Phone,
+    getLegalConsentText: getLegalConsentText,
     _classifyFormFields: classifyFormFields,
     _extractSafeCookies: extractSafeCookies,
     _importPriorFirstPartyCookies: importPriorFirstPartyCookies,
@@ -1365,7 +1418,9 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       var consentTimestampIso = new Date().toISOString();
       var consentTimestampSec = Math.floor(Date.now() / 1000);
       var policyVersion = sanitizeText(o.policyVersion || state.compliance.policyVersion || "2026-01", 32) || "2026-01";
-      var jurisdiction = String(o.jurisdiction || state.compliance.jurisdiction || "GLOBAL").trim().toUpperCase();
+      var rawJurOpt = String(o.jurisdiction || state.compliance.jurisdiction || "AUTO").trim().toUpperCase();
+      var legalDisclosure = getLegalConsentText(rawJurOpt, o.channel || (e164Phone && !rawEmail ? "sms" : "email"), purposesRaw);
+      var jurisdiction = legalDisclosure.jurisdiction;
       var listSlug = normalizeTopicSlug(o.listSlug || state.compliance.defaultListSlug || "default-contacts") || "default-contacts";
       var purposesRaw = Array.isArray(o.purposes) && o.purposes.length > 0 ? o.purposes : [e164Phone && !rawEmail ? "marketing_sms" : "marketing_email"];
       var purposeSet = {};
@@ -1421,6 +1476,8 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
         consentTimestampIso: consentTimestampIso,
         consentTimestampSec: consentTimestampSec,
         consentProofHash: consentProofHash,
+        consentTextVersion: legalDisclosure.version,
+        consentTextSnapshot: typeof o.consentTextSnapshot === "string" && o.consentTextSnapshot.trim() ? sanitizeText(o.consentTextSnapshot, 800) : legalDisclosure.optInText,
         snippetVersion: SNIPPET_VERSION
       };
       if (typeof o.quietHoursTimezone === "string" && o.quietHoursTimezone.trim()) {
@@ -1478,7 +1535,9 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
               String(state.deploymentId || "") + ":contact:" + (rawEmail || rawExtId || String(state.userId || "anonymous"))
             );
       var revokePurposes = Array.isArray(o.purposes) ? o.purposes.map(function (p) { return String(p || "").trim().toLowerCase(); }).filter(Boolean) : [];
-      var jurisdiction = String(o.jurisdiction || state.compliance.jurisdiction || "GLOBAL").trim().toUpperCase();
+      var rawJurOpt = String(o.jurisdiction || state.compliance.jurisdiction || "AUTO").trim().toUpperCase();
+      var revLegal = getLegalConsentText(rawJurOpt, o.channel || (e164Phone && !rawEmail ? "sms" : "email"), revokePurposes);
+      var jurisdiction = revLegal.jurisdiction;
       var reason = sanitizeText(o.reason || "user_opt_out", 120);
       // Raw email & phone are NEVER transmitted on revocation — only subjectHash leaves the browser
       var payload = {
@@ -1487,6 +1546,8 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
         purposes: revokePurposes,
         reason: reason,
         jurisdiction: jurisdiction,
+        revocationTextVersion: revLegal.version,
+        revocationTextSnapshot: typeof o.revocationTextSnapshot === "string" && o.revocationTextSnapshot.trim() ? sanitizeText(o.revocationTextSnapshot, 800) : revLegal.optOutText,
         revokedTimestampIso: new Date().toISOString()
       };
       if (revokePurposes.length === 0 || revokePurposes.indexOf("*") !== -1) {
@@ -1563,4 +1624,4 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
 `;
 
 fs.writeFileSync(path.join(outDir, "ftdp-snippet.js"), snippetSource, "utf8");
-console.log("Built embeddable auto-capture browser snippet v1.6.0:", path.join(outDir, "ftdp-snippet.js"));
+console.log("Built embeddable auto-capture browser snippet v1.7.0:", path.join(outDir, "ftdp-snippet.js"));

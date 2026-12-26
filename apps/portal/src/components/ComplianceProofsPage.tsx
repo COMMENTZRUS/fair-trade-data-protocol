@@ -195,6 +195,41 @@ export function ComplianceProofsPage({
   const [manifestDomain, setManifestDomain] = useState("fairtradedata.org");
   const [manifestChecking, setManifestChecking] = useState(false);
   const [manifestResult, setManifestResult] = useState<Record<string, unknown> | null>(null);
+  const [selectedLegalJur, setSelectedLegalJur] = useState<"GDPR" | "CCPA" | "TCPA" | "EU_AI_ACT" | "GLOBAL">("GDPR");
+  const [detectedJurLabel, setDetectedJurLabel] = useState("");
+  const [legalTemplates, setLegalTemplates] = useState<
+    Array<{
+      jurisdiction: string;
+      version: string;
+      regionLabel: string;
+      statutoryReferences: string[];
+      optInText: string;
+      optOutText: string;
+      optInTextHash: string;
+      optOutTextHash: string;
+    }>
+  >([]);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${apiBase}/v1/compliance/legal-text?jurisdiction=AUTO`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json: { detected?: { jurisdiction?: string; country?: string }; all?: typeof legalTemplates } | null) => {
+        if (!active || !json) return;
+        if (Array.isArray(json.all)) setLegalTemplates(json.all);
+        if (json.detected?.jurisdiction) {
+          const j = json.detected.jurisdiction;
+          if (j === "GDPR" || j === "CCPA" || j === "TCPA" || j === "EU_AI_ACT" || j === "GLOBAL") {
+            setSelectedLegalJur(j);
+            setDetectedJurLabel(json.detected.country ? `${j} (auto-detected from ${json.detected.country})` : j);
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [apiBase]);
 
   useEffect(() => {
     if (!selectedDepId && myDeployments.length > 0) {
@@ -807,7 +842,7 @@ const res = await sendSmsWithFtdpGate({
           <div style={{ maxWidth: 840 }}>
             <div className="v2-eyebrow dark" style={{ marginBottom: 14 }}>
               <span className="v2-live-dot" />
-              COMPLIANCE · POST-SSL DATA TRANSPORT LAYER · SNIPPET v1.6.0
+              COMPLIANCE · POST-SSL DATA TRANSPORT LAYER · SNIPPET v1.7.0
             </div>
             <h1 style={{ fontSize: "clamp(1.95rem, 3.8vw, 2.95rem)", lineHeight: 1.12, color: "#ffffff", margin: "0 0 14px" }}>
               Compliance — SSL for <span style={{ color: "#fde68a" }}>After</span> the Form
@@ -1746,7 +1781,7 @@ X-FTDP-Manifest: 0x8a3f9d2c...
               becomes the web default. Paid tiers settle strictly in US Dollars (USDC).
             </p>
           </div>
-          <div className="v2-grid-3" style={{ gap: 14 }}>
+          <div className="v2-grid-3" style={{ gap: 14, marginBottom: 28 }}>
             <div className="v2-card" style={{ padding: 20, borderTop: "4px solid #10b981" }}>
               <span className="v2-pill live" style={{ marginBottom: 8 }}>Forever Free</span>
               <h3 style={{ margin: "0 0 4px", color: "var(--v2-navy)" }}>Community Free</h3>
@@ -1755,7 +1790,7 @@ X-FTDP-Manifest: 0x8a3f9d2c...
                 <li>50,000 timestamped receipts / mo</li>
                 <li><code>/.well-known/ftdp-consent.json</code> manifest</li>
                 <li>Open-Loop Suppression blacklist feed</li>
-                <li>All 8 merchant plugins &amp; snippet v1.6.0</li>
+                <li>All 8 merchant plugins &amp; snippet v1.7.0</li>
               </ul>
             </div>
             <div className="v2-card" style={{ padding: 20, borderTop: "4px solid #0ea5e9" }}>
@@ -1781,13 +1816,75 @@ X-FTDP-Manifest: 0x8a3f9d2c...
               </ul>
             </div>
           </div>
+
+          {/* Regional Legal Consent Wording Snapshot Viewer */}
+          <div className="v2-card" style={{ padding: 22 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 14 }}>
+              <div>
+                <span className="v2-pill aqua" style={{ marginBottom: 6 }}>Versioned Legal Wording · v2026-04-v1</span>
+                <h3 style={{ margin: 0, color: "var(--v2-navy)", fontSize: "1.2rem" }}>
+                  Exact Regional Consent Language Saved With Every Timestamp
+                </h3>
+                <p style={{ margin: "4px 0 0", fontSize: "0.85rem", color: "var(--v2-slate)" }}>
+                  Auto-tagged by visitor region (CDN edge headers + browser locale). Both the exact{" "}
+                  <strong>opt-in</strong> and <strong>opt-out</strong> words — and their SHA-256 hashes — are
+                  bound to the receipt, replicated zero-PII across federated DefraDB nodes, and anchored on Arweave/Solana per audit epoch.
+                  {detectedJurLabel ? ` Active detection: ${detectedJurLabel}.` : ""}
+                </p>
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {(["GDPR", "CCPA", "TCPA", "EU_AI_ACT", "GLOBAL"] as const).map((j) => (
+                  <button
+                    key={j}
+                    type="button"
+                    onClick={() => setSelectedLegalJur(j)}
+                    className={selectedLegalJur === j ? "v2-btn v2-btn-primary v2-btn-sm" : "v2-btn v2-btn-outline v2-btn-sm"}
+                  >
+                    {j.replace("_", " ")}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {(() => {
+              const tpl = legalTemplates.find((t) => t.jurisdiction === selectedLegalJur);
+              if (!tpl) {
+                return (
+                  <div style={{ fontSize: "0.82rem", color: "var(--v2-slate)" }}>
+                    Loading live regional disclosure templates from <code>/v1/compliance/legal-text</code>...
+                  </div>
+                );
+              }
+              return (
+                <div className="v2-grid-2" style={{ gap: 14 }}>
+                  <div style={{ background: "#f0fdf4", border: "1px solid #86efac", borderRadius: 12, padding: 14 }}>
+                    <div style={{ fontSize: "0.74rem", fontWeight: 800, color: "#065f46", marginBottom: 6 }}>
+                      OPT-IN DISCLOSURE · {tpl.regionLabel}
+                    </div>
+                    <p style={{ margin: "0 0 8px", fontSize: "0.83rem", color: "#064e3b", lineHeight: 1.55 }}>{tpl.optInText}</p>
+                    <div style={{ fontSize: "0.7rem", color: "#047857", fontFamily: "var(--v2-mono)" }}>
+                      sha256: {tpl.optInTextHash.slice(0, 28)}...
+                    </div>
+                  </div>
+                  <div style={{ background: "#fef2f2", border: "1px solid #fca5a5", borderRadius: 12, padding: 14 }}>
+                    <div style={{ fontSize: "0.74rem", fontWeight: 800, color: "#991b1b", marginBottom: 6 }}>
+                      OPT-OUT / ERASURE CONFIRMATION · {tpl.version}
+                    </div>
+                    <p style={{ margin: "0 0 8px", fontSize: "0.83rem", color: "#7f1d1d", lineHeight: 1.55 }}>{tpl.optOutText}</p>
+                    <div style={{ fontSize: "0.7rem", color: "#b91c1c", fontFamily: "var(--v2-mono)" }}>
+                      sha256: {tpl.optOutTextHash.slice(0, 28)}...
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
         </div>
       </section>
 
-      {/* ==================== SNIPPET v1.6.0 INTEGRATION ==================== */}
+      {/* ==================== SNIPPET v1.7.0 INTEGRATION ==================== */}
       <section className="v2-band v2-band-cream">
         <div className="v2-container">
-          <span className="v2-eyebrow">Snippet v1.6.0 · Drop-In Compliance</span>
+          <span className="v2-eyebrow">Snippet v1.7.0 · Drop-In Compliance</span>
           <h2 className="v2-section-h2" style={{ marginBottom: 8 }}>
             Auto-Compliant Smart Contact Lists in 3 Lines of HTML
           </h2>

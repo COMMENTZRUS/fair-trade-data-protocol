@@ -120,6 +120,7 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       complianceMyOptIns: `${cleanApi}/v1/compliance/my-opt-ins`,
       complianceOfferBox: `${cleanApi}/v1/compliance/offerbox`,
       complianceTiers: `${cleanApi}/v1/compliance/tiers`,
+      complianceLegalText: `${cleanApi}/v1/compliance/legal-text`,
       complianceManifest: `${cleanApi}/v1/compliance/deployments/{deploymentId}/manifest`,
       complianceManifestVerify: `${cleanApi}/v1/compliance/manifest/verify`,
       complianceHeaderVerify: `${cleanApi}/v1/compliance/headers/verify`,
