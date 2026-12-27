@@ -3,6 +3,11 @@ import { PiiEnvelopeCrypto } from "../piiCrypto";
 import { FtdpStore } from "../store";
 import { ensureAgenticState, pruneAgenticMap } from "./agenticStore";
 import {
+  checkAndReserveBlindEmailQuota,
+  detectConfiguredRelayProvider,
+  refundBlindEmailQuota,
+} from "./complianceBilling";
+import {
   CompliancePurpose,
   getActiveConsentsForBlindRelay,
   VALID_COMPLIANCE_PURPOSES,
@@ -31,6 +36,7 @@ export interface StoredBlindCampaign {
   recipientSubjectHashes: string[];
   recipientCount: number;
   deliveredViaRelay: number;
+  relayProvider?: "resend" | "sendgrid" | "webhook" | "offerbox-only";
   emailsExposedToSender: 0;
   createdAt: number;
   createdAtIso: string;
@@ -150,38 +156,110 @@ export async function createBlindCampaign(params: {
     };
   }
 
-  // Optional operator-configured SMTP/ESP blind relay webhook (decrypted email lives strictly in memory; never returned to sender)
+  // Dispatch zero-exposure emails via Resend, SendGrid, or optional operator webhook (decrypted email lives strictly in memory; never returned to sender)
   let deliveredViaRelay = 0;
+  const relayProvider = detectConfiguredRelayProvider();
+  const relayFrom = (process.env.FTDP_BLIND_RELAY_FROM || "").trim();
+  const resendKey = (process.env.RESEND_API_KEY || "").trim();
+  const sendgridKey = (process.env.SENDGRID_API_KEY || "").trim();
   const relayUrlRaw = (process.env.FTDP_BLIND_EMAIL_WEBHOOK_URL || "").trim();
   const relayEmails = matched.filter((m) => Boolean(m.email));
-  if (relayUrlRaw && relayEmails.length > 0 && kind === "blind_email") {
-    try {
-      await assertSafeExternalUrl(relayUrlRaw, outboundFetchOpts?.lookupAll);
-      const res = await safeOutboundFetch(relayUrlRaw, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-FTDP-Blind-Relay": "v1",
-        },
-        body: JSON.stringify({
-          deploymentId,
-          sponsorName,
-          subject,
-          bodyText,
-          ctaUrl,
-          messages: relayEmails.map((m) => ({
-            to: m.email,
-            subjectHash: m.subjectHash,
-            consentProofHash: m.consentProofHash,
-          })),
-        }),
-        lookupAll: outboundFetchOpts?.lookupAll,
-        fetchImpl: outboundFetchOpts?.fetchImpl,
-        timeoutMs: outboundFetchOpts?.timeoutMs ?? 6_000,
-      });
-      if (res.ok) deliveredViaRelay = relayEmails.length;
-    } catch {
-      // Relay failures leave offers queued cleanly in the quiet OfferBox with zero email exposure
+
+  if (relayEmails.length > 0 && kind === "blind_email") {
+    if (relayProvider === "resend" || relayProvider === "sendgrid") {
+      const quota = checkAndReserveBlindEmailQuota(store, deploymentId, relayEmails.length, nowSec);
+      if (!quota.ok) {
+        return { ok: false, status: quota.status, error: quota.message };
+      }
+      try {
+        if (relayProvider === "resend") {
+          for (let i = 0; i < relayEmails.length; i += 100) {
+            const batch = relayEmails.slice(i, i + 100);
+            const res = await safeOutboundFetch("https://api.resend.com/emails/batch", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${resendKey}`,
+              },
+              body: JSON.stringify(
+                batch.map((m) => ({
+                  from: relayFrom,
+                  to: [m.email],
+                  subject,
+                  text: `${bodyText}${ctaUrl ? `\n\n${ctaUrl}` : ""}`,
+                  headers: {
+                    "X-FTDP-Consent-Proof": m.consentProofHash,
+                    "X-FTDP-Relay": "v1",
+                  },
+                }))
+              ),
+              lookupAll: outboundFetchOpts?.lookupAll,
+              fetchImpl: outboundFetchOpts?.fetchImpl,
+              timeoutMs: outboundFetchOpts?.timeoutMs ?? 8_000,
+            });
+            if (res.ok) deliveredViaRelay += batch.length;
+          }
+        } else {
+          // SendGrid v3: separate personalization per recipient so addresses are never exposed to peers
+          const res = await safeOutboundFetch("https://api.sendgrid.com/v3/mail/send", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${sendgridKey}`,
+            },
+            body: JSON.stringify({
+              from: { email: relayFrom, name: sponsorName },
+              subject,
+              content: [{ type: "text/plain", value: `${bodyText}${ctaUrl ? `\n\n${ctaUrl}` : ""}` }],
+              personalizations: relayEmails.map((m) => ({
+                to: [{ email: m.email }],
+                headers: {
+                  "X-FTDP-Consent-Proof": m.consentProofHash,
+                  "X-FTDP-Relay": "v1",
+                },
+              })),
+            }),
+            lookupAll: outboundFetchOpts?.lookupAll,
+            fetchImpl: outboundFetchOpts?.fetchImpl,
+            timeoutMs: outboundFetchOpts?.timeoutMs ?? 8_000,
+          });
+          if (res.ok) deliveredViaRelay = relayEmails.length;
+        }
+      } catch {
+        // refund unsent quota cleanly below
+      }
+      if (deliveredViaRelay < quota.reserved) {
+        refundBlindEmailQuota(store, deploymentId, quota.month, quota.reserved - deliveredViaRelay);
+      }
+    } else if (relayUrlRaw) {
+      try {
+        await assertSafeExternalUrl(relayUrlRaw, outboundFetchOpts?.lookupAll);
+        const res = await safeOutboundFetch(relayUrlRaw, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-FTDP-Blind-Relay": "v1",
+          },
+          body: JSON.stringify({
+            deploymentId,
+            sponsorName,
+            subject,
+            bodyText,
+            ctaUrl,
+            messages: relayEmails.map((m) => ({
+              to: m.email,
+              subjectHash: m.subjectHash,
+              consentProofHash: m.consentProofHash,
+            })),
+          }),
+          lookupAll: outboundFetchOpts?.lookupAll,
+          fetchImpl: outboundFetchOpts?.fetchImpl,
+          timeoutMs: outboundFetchOpts?.timeoutMs ?? 6_000,
+        });
+        if (res.ok) deliveredViaRelay = relayEmails.length;
+      } catch {
+        // Relay failures leave offers queued cleanly in the quiet OfferBox with zero email exposure
+      }
     }
   }
 
@@ -200,6 +278,7 @@ export async function createBlindCampaign(params: {
     recipientSubjectHashes: matched.map((m) => m.subjectHash),
     recipientCount: matched.length,
     deliveredViaRelay,
+    relayProvider,
     emailsExposedToSender: 0,
     createdAt: nowSec,
     createdAtIso: new Date(nowSec * 1000).toISOString(),

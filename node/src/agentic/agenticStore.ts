@@ -50,7 +50,7 @@ export interface X402ChallengeRecord {
   expiresAtMs: number;
   createdAtMs: number;
   buyerActorId?: string;
-  resourceKind?: "x402_query" | "subscription_pass" | "compute_algorithm" | "bounty";
+  resourceKind?: "x402_query" | "subscription_pass" | "compute_algorithm" | "bounty" | "compliance_plan";
   resourceId?: string;
   consumedAtMs?: number;
   txSignature?: string;
@@ -133,7 +133,8 @@ export interface AgentLedgerEntry {
     | "kill_switch_toggled"
     | "subscription_pass_minted"
     | "compute_algorithm_run"
-    | "bounty_escrowed";
+    | "bounty_escrowed"
+    | "compliance_plan_activated";
   unionId?: string;
   actorId?: string;
   amountUsdc?: number;
@@ -487,6 +488,10 @@ export interface AgenticState {
   warmCategoryPools?: Record<string, import("./retargeting").StoredWarmCategoryPool>;
   /** Aggregate lookalike cohort receipt logs (never stores raw seed buyer hashes) */
   retargetingLookalikes?: Array<import("./retargeting").StoredLookalikeReceipt>;
+  /** Paid Compliance SaaS USDC subscriptions (growth-usdc / enterprise-usdc) */
+  complianceSubscriptions?: Record<string, import("./complianceBilling").ComplianceSubscriptionRecord>;
+  /** Per-deployment monthly (YYYY-MM) compliance receipt & managed blind email usage counters */
+  complianceUsage?: Record<string, import("./complianceBilling").ComplianceUsageBucket>;
 }
 
 export interface DatasetPrivacyLedgerEntry {

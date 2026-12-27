@@ -105,8 +105,9 @@ export function getComplianceTiers() {
         features: [
           "Everything in Community Free",
           "High-volume real-time Send-Gate (POST /v1/compliance/check)",
-          "TCPA quiet-hours & reassigned-number SMS/Voice gating",
+          "TCPA quiet-hours & BYO reassigned-number timestamp gating",
           "Cascading Deletion Certificates across up to 10 sub-processors",
+          "5,000 managed Blind Email Relay sends/mo (Resend/SendGrid/webhook)",
           "Signed HMAC compliance webhooks & automated SLA alerts",
         ],
       },

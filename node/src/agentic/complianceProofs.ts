@@ -23,6 +23,7 @@ import {
 } from "./risc0Verifier";
 import { computeVerifyingKeyDigest, isSolanaAnchorConfigured, publishSolanaEpochAnchor } from "./solanaAnchor";
 import { attachGroth16EpochToRevocationChains } from "./postSsl";
+import { consumeComplianceReceiptQuota } from "./complianceBilling";
 import { resolveConsentDisclosure } from "./regionalConsentText";
 
 export const MAX_COMPLIANCE_CONSENTS = 10_000;
@@ -568,6 +569,10 @@ export async function recordComplianceOptIn(params: {
       status: 429,
       error: "Compliance consent registry capacity reached; archive old revoked records before adding new consents",
     };
+  }
+  const quota = consumeComplianceReceiptQuota(store, deploymentId, nowSec);
+  if (!quota.ok) {
+    return { ok: false, status: quota.status, error: quota.message };
   }
   ag.complianceConsents[consentId] = record;
   store.persist();

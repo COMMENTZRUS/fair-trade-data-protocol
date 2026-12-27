@@ -88,6 +88,13 @@ import {
   verifyRemoteOrInlineManifest,
 } from "./postSsl";
 import {
+  COMPLIANCE_SAAS_PLANS,
+  detectConfiguredRelayProvider,
+  getCompliancePlanStatus,
+  mintOrChallengeCompliancePlan,
+  resolveComplianceTreasuryRecipient,
+} from "./complianceBilling";
+import {
   detectJurisdictionFromHeaders,
   getRegionalLegalTemplate,
   listAllRegionalLegalTemplates,
@@ -2300,7 +2307,64 @@ export async function tryHandleAgenticRoute(
   }
 
   if (pathname === "/v1/compliance/tiers" && method === "GET") {
-    return jsonReply(200, getComplianceTiers(), { "Cache-Control": "public, max-age=300" });
+    return jsonReply(
+      200,
+      {
+        ...getComplianceTiers(),
+        checkoutEnabled: true,
+        paymentProtocol: "x402",
+        network: "solana:mainnet-beta",
+        treasuryRecipient: resolveComplianceTreasuryRecipient(store),
+        relayProvider: detectConfiguredRelayProvider(),
+        plans: Object.values(COMPLIANCE_SAAS_PLANS),
+      },
+      { "Cache-Control": "public, max-age=60" }
+    );
+  }
+
+  const cmpPlanStatusMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/plan$/);
+  if (cmpPlanStatusMatch && method === "GET") {
+    const depId = safeDecode(cmpPlanStatusMatch[1]);
+    const authz = canAccessComplianceDeployment(depId, "read:catalog");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    return jsonReply(200, getCompliancePlanStatus(store, depId, nowSec), { "Cache-Control": "no-store" });
+  }
+
+  const cmpSubscribeMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/subscribe$/);
+  if (cmpSubscribeMatch && method === "POST") {
+    const depId = safeDecode(cmpSubscribeMatch[1]);
+    const authz = canAccessComplianceDeployment(depId, "manage:union");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const subActorId = isNodeOperator ? "operator" : session ? session.subject : actorId;
+    const subTenantId = agentKey?.tenantId || subActorId;
+    const res = await mintOrChallengeCompliancePlan({
+      store,
+      deploymentId: depId,
+      input: parsed.body,
+      headers,
+      actorId: subActorId,
+      tenantId: subTenantId,
+      nowSec,
+      signingSecret,
+      paymentVerifier: ctx.paymentVerifier,
+      enforceAgentCeiling: Boolean(agentKey && !isNodeOperator && !session),
+    });
+    return jsonReply(res.status, res.body, res.extraHeaders);
+  }
+
+  if (pathname === "/v1/compliance/subscriptions" && method === "GET") {
+    if (!isNodeOperator && !session && !agentKey) {
+      return jsonReply(401, { error: "Unauthorized" });
+    }
+    const ag = ensureAgenticState(store);
+    const callerActor = isNodeOperator ? "operator" : session ? session.subject : actorId;
+    const subs = Object.values(ag.complianceSubscriptions || {})
+      .filter((s) => isNodeOperator || s.buyerActorId === callerActor)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 50);
+    return jsonReply(200, { subscriptions: subs }, { "Cache-Control": "no-store" });
   }
 
   if (pathname === "/v1/compliance/manifest/verify" && method === "POST") {

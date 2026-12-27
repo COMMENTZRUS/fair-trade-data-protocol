@@ -210,6 +210,186 @@ export function ComplianceProofsPage({
     }>
   >([]);
 
+  // Live Compliance SaaS USDC Checkout State
+  const [checkoutPlanId, setCheckoutPlanId] = useState<"growth-usdc" | "enterprise-usdc" | null>(null);
+  const [checkoutBusy, setCheckoutBusy] = useState(false);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [checkoutInvoice, setCheckoutInvoice] = useState<{
+    deploymentId: string;
+    planId: "growth-usdc" | "enterprise-usdc";
+    amountUsdc: number;
+    amountBaseUnits: string;
+    recipient: string;
+    mint: string;
+    nonce: string;
+    memo: string;
+    expiresAt: string;
+    network: string;
+  } | null>(null);
+  const [checkoutTxSig, setCheckoutTxSig] = useState("");
+  const [checkoutActivated, setCheckoutActivated] = useState<{
+    subscriptionId: string;
+    planId: string;
+    expiresAtIso: string;
+    txSignature: string;
+  } | null>(null);
+  const [relayProvider, setRelayProvider] = useState<string>("");
+  const [planStatus, setPlanStatus] = useState<{
+    activePlan: { id: string; name: string; priceMonthlyUsdc: number };
+    subscription: { expiresAtIso: string; txSignature: string } | null;
+    usage: {
+      receiptsIssued: number;
+      receiptsLimit: number;
+      blindEmailsSent: number;
+      blindEmailsLimit: number;
+    };
+  } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${apiBase}/v1/compliance/tiers`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json: { relayProvider?: string } | null) => {
+        if (!active || !json?.relayProvider) return;
+        setRelayProvider(json.relayProvider);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [apiBase]);
+
+  const fetchPlanStatus = useCallback(async () => {
+    if (!authJwt || !selectedDepId) {
+      setPlanStatus(null);
+      return;
+    }
+    try {
+      const r = await fetch(
+        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/plan`,
+        { headers: { Authorization: `Bearer ${authJwt}` } }
+      );
+      if (r.ok) {
+        setPlanStatus(await r.json());
+      }
+    } catch {
+      // ignore transient errors
+    }
+  }, [apiBase, authJwt, selectedDepId]);
+
+  useEffect(() => {
+    if (isSignedIn && authJwt && selectedDepId) {
+      void fetchPlanStatus();
+    } else {
+      setPlanStatus(null);
+    }
+  }, [isSignedIn, authJwt, selectedDepId, fetchPlanStatus]);
+
+  const requestComplianceInvoice = async (planId: "growth-usdc" | "enterprise-usdc") => {
+    if (!isSignedIn || !authJwt) {
+      onSignIn();
+      return;
+    }
+    if (!selectedDepId) {
+      setCheckoutError("Register or select a website deployment first in your Dashboard.");
+      return;
+    }
+    setCheckoutPlanId(planId);
+    setCheckoutBusy(true);
+    setCheckoutError(null);
+    setCheckoutActivated(null);
+    setCheckoutTxSig("");
+    try {
+      const res = await fetch(
+        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/subscribe`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${authJwt}`,
+          },
+          body: JSON.stringify({ planId }),
+        }
+      );
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        message?: string;
+        paymentRequirements?: {
+          amountUsdc: number;
+          amountBaseUnits: string;
+          recipient: string;
+          mint: string;
+          nonce: string;
+          memo: string;
+          expiresAt: string;
+          network: string;
+        };
+      };
+      if (res.status === 402 && json.paymentRequirements) {
+        setCheckoutInvoice({
+          deploymentId: selectedDepId,
+          planId,
+          ...json.paymentRequirements,
+        });
+      } else {
+        setCheckoutError(json.message || json.error || `Could not create invoice (HTTP ${res.status}).`);
+      }
+    } catch {
+      setCheckoutError("Network error requesting Solana USDC invoice.");
+    } finally {
+      setCheckoutBusy(false);
+    }
+  };
+
+  const confirmCompliancePayment = async () => {
+    if (!checkoutInvoice || !authJwt) return;
+    const txSignature = checkoutTxSig.trim();
+    if (txSignature.length < 64) {
+      setCheckoutError("Paste a valid finalized Solana transaction signature.");
+      return;
+    }
+    setCheckoutBusy(true);
+    setCheckoutError(null);
+    try {
+      const res = await fetch(
+        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(checkoutInvoice.deploymentId)}/subscribe`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${authJwt}`,
+          },
+          body: JSON.stringify({
+            planId: checkoutInvoice.planId,
+            paymentProof: {
+              nonce: checkoutInvoice.nonce,
+              txSignature,
+            },
+          }),
+        }
+      );
+      const json = (await res.json().catch(() => ({}))) as {
+        activated?: boolean;
+        error?: string;
+        message?: string;
+        subscription?: { subscriptionId: string; planId: string; expiresAtIso: string; txSignature: string };
+      };
+      if (res.ok && json.activated && json.subscription) {
+        setCheckoutActivated(json.subscription);
+        setCheckoutInvoice(null);
+        setCheckoutTxSig("");
+        notify?.(`Activated ${json.subscription.planId} for 30 days!`);
+        await fetchPlanStatus();
+      } else {
+        setCheckoutError(json.message || json.error || `Payment verification failed (HTTP ${res.status}).`);
+      }
+    } catch {
+      setCheckoutError("Network error verifying Solana USDC payment.");
+    } finally {
+      setCheckoutBusy(false);
+    }
+  };
+
   useEffect(() => {
     let active = true;
     fetch(`${apiBase}/v1/compliance/legal-text?jurisdiction=AUTO`)
@@ -1800,41 +1980,222 @@ X-FTDP-Manifest: 0x8a3f9d2c...
               becomes the web default. Paid tiers settle strictly in US Dollars (USDC).
             </p>
           </div>
-          <div className="v2-grid-3" style={{ gap: 14, marginBottom: 28 }}>
-            <div className="v2-card" style={{ padding: 20, borderTop: "4px solid #10b981" }}>
-              <span className="v2-pill live" style={{ marginBottom: 8 }}>Forever Free</span>
-              <h3 style={{ margin: "0 0 4px", color: "var(--v2-navy)" }}>Community Free</h3>
-              <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "#059669", marginBottom: 10 }}>$0 <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>/ month</span></div>
-              <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.65 }}>
-                <li>50,000 timestamped receipts / mo</li>
-                <li><code>/.well-known/ftdp-consent.json</code> manifest</li>
-                <li>Open-Loop Suppression blacklist feed</li>
-                <li>All 8 merchant plugins &amp; snippet v1.7.0</li>
-              </ul>
+          <div id="pricing" className="v2-grid-3" style={{ gap: 14, marginBottom: 18 }}>
+            <div className="v2-card" style={{ padding: 20, borderTop: "4px solid #10b981", display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 14 }}>
+              <div>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
+                  <span className="v2-pill live">Forever Free</span>
+                  {planStatus?.activePlan?.id === "free-community" && (
+                    <span className="v2-pill aqua">Active Plan</span>
+                  )}
+                </div>
+                <h3 style={{ margin: "0 0 4px", color: "var(--v2-navy)" }}>Community Free</h3>
+                <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "#059669", marginBottom: 10 }}>$0 <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>/ month</span></div>
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.65 }}>
+                  <li>50,000 timestamped receipts / mo (enforced)</li>
+                  <li><code>/.well-known/ftdp-consent.json</code> manifest</li>
+                  <li>Open-Loop Suppression blacklist feed</li>
+                  <li>All 8 merchant plugins &amp; snippet v1.7.0</li>
+                  <li>Zero-email Quiet OfferBox campaigns</li>
+                </ul>
+              </div>
+              <button
+                type="button"
+                className="v2-btn v2-btn-outline v2-btn-sm"
+                style={{ width: "100%" }}
+                onClick={() => {
+                  if (!isSignedIn) onSignIn();
+                  else setActiveTab("studio");
+                }}
+              >
+                {isSignedIn ? "Open Studio (Free Tier) →" : "Start Free Today →"}
+              </button>
             </div>
-            <div className="v2-card" style={{ padding: 20, borderTop: "4px solid #0ea5e9" }}>
-              <span className="v2-pill aqua" style={{ marginBottom: 8 }}>USDC</span>
-              <h3 style={{ margin: "0 0 4px", color: "var(--v2-navy)" }}>Growth Compliance</h3>
-              <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "var(--v2-navy)", marginBottom: 10 }}>$49 <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>USDC / mo</span></div>
-              <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.65 }}>
-                <li>High-volume real-time Send-Gate API</li>
-                <li>TCPA quiet-hours &amp; reassigned-number checks</li>
-                <li>Deletion Certificates (up to 10 processors)</li>
-                <li>Signed HMAC CRM/ESP sync webhooks</li>
-              </ul>
+
+            <div className="v2-card" style={{ padding: 20, borderTop: "4px solid #0ea5e9", display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 14 }}>
+              <div>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
+                  <span className="v2-pill aqua">Solana USDC · x402</span>
+                  {planStatus?.activePlan?.id === "growth-usdc" && (
+                    <span className="v2-pill live">Active Plan</span>
+                  )}
+                </div>
+                <h3 style={{ margin: "0 0 4px", color: "var(--v2-navy)" }}>Growth Compliance</h3>
+                <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "var(--v2-navy)", marginBottom: 10 }}>$49 <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>USDC / 30d</span></div>
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.65 }}>
+                  <li>500,000 timestamped receipts / mo</li>
+                  <li>Real-time Send-Gate &amp; quiet-hours API</li>
+                  <li>BYO carrier / FCC RND timestamp gating</li>
+                  <li>Deletion Certificates (up to 10 processors)</li>
+                  <li>5,000 Blind Email Relay sends / mo</li>
+                </ul>
+              </div>
+              <button
+                type="button"
+                className="v2-btn v2-btn-primary v2-btn-sm"
+                style={{ width: "100%" }}
+                disabled={checkoutBusy && checkoutPlanId === "growth-usdc"}
+                onClick={() => void requestComplianceInvoice("growth-usdc")}
+              >
+                {checkoutBusy && checkoutPlanId === "growth-usdc"
+                  ? "Creating Invoice..."
+                  : planStatus?.activePlan?.id === "growth-usdc"
+                  ? "Renew +30 Days ($49 USDC) →"
+                  : isSignedIn
+                  ? "Buy Growth — $49 USDC →"
+                  : "Sign In to Buy ($49 USDC) →"}
+              </button>
             </div>
-            <div className="v2-card" style={{ padding: 20, borderTop: "4px solid #f59e0b" }}>
-              <span className="v2-pill gold" style={{ marginBottom: 8 }}>USDC · Custom SLA</span>
-              <h3 style={{ margin: "0 0 4px", color: "var(--v2-navy)" }}>Enterprise &amp; Regulatory</h3>
-              <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "var(--v2-navy)", marginBottom: 10 }}>$299 <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>USDC / mo</span></div>
-              <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.65 }}>
-                <li>Managed Blind Email Relay (100k sends/mo)</li>
-                <li>Dedicated Groth16 + Arweave + Solana audits</li>
-                <li>EU AI Act Art. 53 training lineage certs</li>
-                <li>Federated DefraDB read/verify replica</li>
-              </ul>
+
+            <div className="v2-card" style={{ padding: 20, borderTop: "4px solid #f59e0b", display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 14 }}>
+              <div>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
+                  <span className="v2-pill gold">Solana USDC · x402</span>
+                  {planStatus?.activePlan?.id === "enterprise-usdc" && (
+                    <span className="v2-pill live">Active Plan</span>
+                  )}
+                </div>
+                <h3 style={{ margin: "0 0 4px", color: "var(--v2-navy)" }}>Enterprise &amp; Regulatory</h3>
+                <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "var(--v2-navy)", marginBottom: 10 }}>$299 <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>USDC / 30d</span></div>
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.65 }}>
+                  <li>5,000,000 timestamped receipts / mo</li>
+                  <li>100,000 Blind Email Relay sends / mo</li>
+                  <li>Deletion Certificates (up to 50 processors)</li>
+                  <li>Groth16 + Arweave + Solana audits</li>
+                  <li>EU AI Act Art. 53 training lineage certs</li>
+                </ul>
+              </div>
+              <button
+                type="button"
+                className="v2-btn v2-btn-gold v2-btn-sm"
+                style={{ width: "100%" }}
+                disabled={checkoutBusy && checkoutPlanId === "enterprise-usdc"}
+                onClick={() => void requestComplianceInvoice("enterprise-usdc")}
+              >
+                {checkoutBusy && checkoutPlanId === "enterprise-usdc"
+                  ? "Creating Invoice..."
+                  : planStatus?.activePlan?.id === "enterprise-usdc"
+                  ? "Renew +30 Days ($299 USDC) →"
+                  : isSignedIn
+                  ? "Buy Enterprise — $299 USDC →"
+                  : "Sign In to Buy ($299 USDC) →"}
+              </button>
             </div>
           </div>
+
+          {/* Live Plan Status & Relay Indicator */}
+          {(planStatus || relayProvider || checkoutError || checkoutInvoice || checkoutActivated) && (
+            <div className="v2-card" style={{ padding: 18, marginBottom: 24, border: "1px solid rgba(14, 165, 233, 0.35)", background: "#f8fcff" }}>
+              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: checkoutInvoice || checkoutError || checkoutActivated ? 12 : 0 }}>
+                <div style={{ fontSize: "0.85rem", color: "var(--v2-navy)" }}>
+                  {planStatus ? (
+                    <>
+                      <strong>Active Plan:</strong> {planStatus.activePlan.name} ·{" "}
+                      <span>
+                        {planStatus.usage.receiptsIssued.toLocaleString()} / {planStatus.usage.receiptsLimit.toLocaleString()} receipts
+                      </span>
+                      {planStatus.usage.blindEmailsLimit > 0 && (
+                        <> · <span>{planStatus.usage.blindEmailsSent.toLocaleString()} / {planStatus.usage.blindEmailsLimit.toLocaleString()} relay sends</span></>
+                      )}
+                      {planStatus.subscription?.expiresAtIso && (
+                        <> · expires {new Date(planStatus.subscription.expiresAtIso).toLocaleDateString()}</>
+                      )}
+                    </>
+                  ) : (
+                    <span>Live Solana Mainnet-Beta SPL USDC checkout via <code>x402</code> (zero utility tokens).</span>
+                  )}
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  {isSignedIn && myDeployments.length > 0 && (
+                    <select
+                      aria-label="Deployment for compliance plan"
+                      value={selectedDepId}
+                      onChange={(e) => setSelectedDepId(e.target.value)}
+                      style={{ padding: "5px 8px", borderRadius: 8, border: "1px solid var(--v2-border)", fontSize: "0.8rem" }}
+                    >
+                      {myDeployments.map((d) => (
+                        <option key={d.id} value={d.id}>{d.name || d.id}</option>
+                      ))}
+                    </select>
+                  )}
+                  {relayProvider && (
+                    <span className={`v2-pill ${relayProvider === "offerbox-only" ? "aqua" : "live"}`}>
+                      Relay: {relayProvider === "offerbox-only" ? "OfferBox (BYO SMTP/Resend ready)" : relayProvider.toUpperCase()}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {checkoutError && (
+                <div style={{ padding: 10, borderRadius: 8, background: "#fef2f2", border: "1px solid #fecaca", color: "#991b1b", fontSize: "0.82rem", marginBottom: 10 }}>
+                  {checkoutError}
+                </div>
+              )}
+
+              {checkoutActivated && (
+                <div style={{ padding: 12, borderRadius: 8, background: "#ecfdf5", border: "1px solid #a7f3d0", color: "#065f46", fontSize: "0.84rem", marginBottom: 10 }}>
+                  <strong>Plan Activated!</strong> Subscription <code>{checkoutActivated.subscriptionId}</code> ({checkoutActivated.planId}) is active through{" "}
+                  <strong>{new Date(checkoutActivated.expiresAtIso).toLocaleDateString()}</strong>.{" "}
+                  <a href={`https://solscan.io/tx/${encodeURIComponent(checkoutActivated.txSignature)}`} target="_blank" rel="noopener noreferrer" style={{ color: "#047857", textDecoration: "underline" }}>
+                    View on Solscan ↗
+                  </a>
+                </div>
+              )}
+
+              {checkoutInvoice && (
+                <div style={{ padding: 14, borderRadius: 10, background: "#0b2232", color: "#e6f2f8", display: "flex", flexDirection: "column", gap: 10 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <strong style={{ color: "#fde09b" }}>
+                      Step 1: Send exactly ${checkoutInvoice.amountUsdc} USDC on Solana Mainnet-Beta
+                    </strong>
+                    <span style={{ fontSize: "0.75rem", color: "#93c5fd" }}>
+                      Expires {new Date(checkoutInvoice.expiresAt).toLocaleTimeString()}
+                    </span>
+                  </div>
+                  <div style={{ display: "grid", gap: 6, fontSize: "0.78rem", fontFamily: "var(--v2-mono)" }}>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                      <span style={{ color: "#8ee0d6" }}>Recipient:</span>
+                      <code style={{ wordBreak: "break-all" }}>{checkoutInvoice.recipient}</code>
+                      <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={() => handleCopy("USDC Recipient", checkoutInvoice.recipient)}>Copy</button>
+                    </div>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                      <span style={{ color: "#8ee0d6" }}>SPL Memo (exact):</span>
+                      <code style={{ wordBreak: "break-all" }}>{checkoutInvoice.memo}</code>
+                      <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={() => handleCopy("SPL Memo", checkoutInvoice.memo)}>Copy</button>
+                    </div>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                      <span style={{ color: "#8ee0d6" }}>USDC Mint:</span>
+                      <code style={{ wordBreak: "break-all" }}>{checkoutInvoice.mint}</code>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                    <input
+                      type="text"
+                      value={checkoutTxSig}
+                      onChange={(e) => setCheckoutTxSig(e.target.value)}
+                      placeholder="Step 2: Paste finalized Solana tx signature..."
+                      style={{ flex: "1 1 280px", padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(142,224,214,0.4)", background: "#071722", color: "#fff", fontSize: "0.82rem" }}
+                    />
+                    <button
+                      type="button"
+                      className="v2-btn v2-btn-gold v2-btn-sm"
+                      disabled={checkoutBusy}
+                      onClick={() => void confirmCompliancePayment()}
+                    >
+                      {checkoutBusy ? "Verifying On-Chain..." : "Verify & Activate 30 Days →"}
+                    </button>
+                    <button
+                      type="button"
+                      className="v2-btn v2-btn-glass v2-btn-sm"
+                      onClick={() => { setCheckoutInvoice(null); setCheckoutError(null); }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Regional Legal Consent Wording Snapshot Viewer */}
           <div className="v2-card" style={{ padding: 22 }}>
