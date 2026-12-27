@@ -223,6 +223,8 @@ export type WebhookEventName =
 
 export interface WebhookSubscription {
   id: string;
+  /** Optional deployment scope for site-owner Compliance Suite webhooks */
+  deploymentId?: string;
   url: string;
   events: WebhookEventName[];
   /** Legacy plaintext secret (migrated/avoided for new registrations) */

@@ -4,6 +4,8 @@ import { isSafeArweaveUrl, isSafeSolscanUrl } from "../lib/safeUrls";
 import { Deployment } from "../lib/types";
 import { CompliancePluginId, PluginLogo } from "./PluginLogos";
 import { CompliancePricingSection } from "./CompliancePricingSection";
+import { ComplianceManifestPanel } from "./ComplianceManifestPanel";
+import { ComplianceWebhooksPanel } from "./ComplianceWebhooksPanel";
 
 interface ComplianceProofsPageProps {
   nodeUrl?: string;
@@ -15,7 +17,7 @@ interface ComplianceProofsPageProps {
   copyText?: (label: string, text: string) => void;
   notify?: (text: string, isError?: boolean) => void;
   embedded?: boolean;
-  defaultTab?: "simulator" | "studio" | "blind" | "verifier";
+  defaultTab?: "simulator" | "studio" | "blind" | "manifest" | "webhooks" | "billing" | "verifier";
 }
 
 interface SimContact {
@@ -153,7 +155,7 @@ export function ComplianceProofsPage({
   defaultTab = "simulator",
 }: ComplianceProofsPageProps) {
   const apiBase = (nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
-  const [activeTab, setActiveTab] = useState<"simulator" | "studio" | "blind" | "verifier">(defaultTab);
+  const [activeTab, setActiveTab] = useState<"simulator" | "studio" | "blind" | "manifest" | "webhooks" | "billing" | "verifier">(defaultTab);
   const [activePlugin, setActivePlugin] = useState<CompliancePluginId>("shopify");
 
   // Tab 1: Interactive Simulator (no login)
@@ -175,6 +177,16 @@ export function ComplianceProofsPage({
   const [provingEpoch, setProvingEpoch] = useState(false);
   const [listFilter, setListFilter] = useState("");
   const [purposeFilter, setPurposeFilter] = useState("");
+  const [contactSearch, setContactSearch] = useState("");
+  const [contactPage, setContactPage] = useState(1);
+  const [revokingHash, setRevokingHash] = useState<string | null>(null);
+  const [certRefreshToken, setCertRefreshToken] = useState(0);
+  const [latestRevCert, setLatestRevCert] = useState<{
+    revocationProofHash: string;
+    certificateStatus: string;
+    timeline: string[];
+    url: string;
+  } | null>(null);
 
   // Tab 3: Blind Email Relay & Quiet OfferBox
   const [blindSponsor, setBlindSponsor] = useState("");
@@ -190,6 +202,21 @@ export function ComplianceProofsPage({
     deliveredViaRelay: number;
     emailsExposedToSender: number;
   } | null>(null);
+  const [blindHistory, setBlindHistory] = useState<
+    Array<{
+      campaignId: string;
+      kind: string;
+      purpose: string;
+      sponsorName: string;
+      subject: string;
+      recipientCount: number;
+      deliveredViaRelay: number;
+      emailsExposedToSender: number;
+      createdAt?: number;
+      createdAtIso?: string;
+    }>
+  >([]);
+  const [loadingBlindHistory, setLoadingBlindHistory] = useState(false);
 
   // Tab 4: Public Verifier + Deletion Certificates + Post-SSL Manifest Checker
   const [verifyQuery, setVerifyQuery] = useState("");
@@ -757,6 +784,88 @@ export function ComplianceProofsPage({
     }
   }
 
+  const fetchBlindHistory = useCallback(async () => {
+    if (!authJwt || !selectedDepId) return;
+    setLoadingBlindHistory(true);
+    try {
+      const res = await fetch(
+        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/blind-campaigns`,
+        { headers: { Authorization: `Bearer ${authJwt}` } }
+      );
+      if (res.ok) {
+        const json = (await res.json()) as { campaigns?: typeof blindHistory };
+        setBlindHistory(Array.isArray(json.campaigns) ? json.campaigns : []);
+      }
+    } catch {
+      // ignore transient errors
+    } finally {
+      setLoadingBlindHistory(false);
+    }
+  }, [apiBase, authJwt, selectedDepId]);
+
+  useEffect(() => {
+    if (activeTab === "blind" && isSignedIn && authJwt && selectedDepId) {
+      void fetchBlindHistory();
+    }
+  }, [activeTab, isSignedIn, authJwt, selectedDepId, fetchBlindHistory]);
+
+  async function handleRevokeContact(subjectHash: string, label: string) {
+    if (!authJwt || !selectedDepId) return;
+    const confirmed = window.confirm(
+      `Revoke and erase consent for ${label}? This adds them to the Open-Loop Suppression list and generates a Chain-of-Custody Deletion Certificate.`
+    );
+    if (!confirmed) return;
+    setRevokingHash(subjectHash);
+    try {
+      const res = await fetch(`${apiBase}/v1/compliance/revocations`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authJwt}`,
+        },
+        body: JSON.stringify({
+          deploymentId: selectedDepId,
+          subjectHash,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        revocationProofHash?: string;
+        deletionCertificateUrl?: string;
+        error?: string;
+      };
+      if (!res.ok || !json.revocationProofHash) {
+        notify?.(json.error || `Revocation failed (HTTP ${res.status})`, true);
+        return;
+      }
+      const certUrl = json.deletionCertificateUrl || `${apiBase}/v1/compliance/revocations/${json.revocationProofHash}/certificate`;
+      let timeline: string[] = [];
+      let status = "pending";
+      try {
+        const cRes = await fetch(certUrl);
+        if (cRes.ok) {
+          const cJson = (await cRes.json()) as { timeline?: string[]; certificateStatus?: string };
+          if (Array.isArray(cJson.timeline)) timeline = cJson.timeline;
+          if (cJson.certificateStatus) status = cJson.certificateStatus;
+        }
+      } catch {
+        // certificate still accessible at URL
+      }
+      setLatestRevCert({
+        revocationProofHash: json.revocationProofHash,
+        certificateStatus: status,
+        timeline,
+        url: certUrl,
+      });
+      setCertRefreshToken((n) => n + 1);
+      notify?.(`Revoked ${label} & generated Deletion Certificate!`);
+      await fetchStudioData();
+    } catch {
+      notify?.("Network error revoking contact.", true);
+    } finally {
+      setRevokingHash(null);
+    }
+  }
+
   async function handleExportContacts(format: "csv" | "hubspot" | "klaviyo" | "mailchimp" | "zapier" | "suppression") {
     if (!authJwt || !selectedDepId) return;
     const qs = new URLSearchParams({ format });
@@ -819,12 +928,14 @@ export function ComplianceProofsPage({
         };
         error?: string;
       };
-      if (!res.ok || !json.campaign) {
+      if (res.ok && json.campaign) {
+        setBlindResult(json.campaign);
+        notify?.(`Sent to ${json.campaign.recipientCount} opted-in recipients with 0 emails exposed!`);
+        void fetchBlindHistory();
+      } else {
         notify?.(json.error || `Blind campaign failed (HTTP ${res.status})`, true);
         return;
       }
-      setBlindResult(json.campaign);
-      notify?.(`Sent to ${json.campaign.recipientCount} opted-in recipients with 0 emails exposed!`);
     } catch (err) {
       notify?.(err instanceof Error ? err.message : "Could not send blind campaign", true);
     } finally {
@@ -1208,9 +1319,192 @@ const res = await sendSmsWithFtdpGate({
     };
   });
 
+  const PAGE_SIZE = 25;
+  const searchTerm = contactSearch.trim().toLowerCase();
+  const filteredContacts = searchTerm
+    ? contacts.filter((c) =>
+        [c.email, c.name, c.subjectHash, c.listSlug, c.jurisdiction, ...(c.purposes || [])]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase()
+          .includes(searchTerm)
+      )
+    : contacts;
+  const totalContactPages = Math.max(1, Math.ceil(filteredContacts.length / PAGE_SIZE));
+  const safeContactPage = Math.min(contactPage, totalContactPages);
+  const pagedContacts = filteredContacts.slice(
+    (safeContactPage - 1) * PAGE_SIZE,
+    safeContactPage * PAGE_SIZE
+  );
+
+  const billingPanel = (
+    <>
+      <CompliancePricingSection
+        mode="checkout"
+        gridId={embedded ? "dashboard-pricing" : "pricing"}
+        activePlanId={planStatus?.activePlan?.id}
+        stripeEnabled={stripeEnabled}
+        isSignedIn={isSignedIn}
+        checkoutBusy={checkoutBusy}
+        checkoutPlanId={checkoutPlanId}
+        checkoutRail={checkoutRail}
+        marginBottom={18}
+        onSelectFree={() => {
+          if (!isSignedIn) onSignIn();
+          else setActiveTab("studio");
+        }}
+        onSelectCard={(planId, billingInterval) => void startStripeCheckout(planId, billingInterval)}
+        onSelectPaid={(planId, billingInterval) => void requestComplianceInvoice(planId, billingInterval)}
+      />
+
+      {(planStatus || relayProvider || stripeCanceledNotice || checkoutError || checkoutInvoice || checkoutActivated) && (
+        <div className="v2-card" style={{ padding: 18, marginBottom: embedded ? 0 : 24, border: "1px solid rgba(14, 165, 233, 0.35)", background: "#f8fcff" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: checkoutInvoice || checkoutError || checkoutActivated || stripeCanceledNotice ? 12 : 0 }}>
+            <div style={{ fontSize: "0.85rem", color: "var(--v2-navy)" }}>
+              {planStatus ? (
+                <>
+                  <strong>Active Plan:</strong> {planStatus.activePlan.name} ·{" "}
+                  <span>
+                    {planStatus.usage.receiptsIssued.toLocaleString()} / {planStatus.usage.receiptsLimit.toLocaleString()} records / {planStatus.usage.receiptPeriod === "year" || planStatus.quotaPeriod === "year" ? "yr" : "mo"}
+                  </span>
+                  {planStatus.usage.blindEmailsLimit > 0 && (
+                    <> · <span>{planStatus.usage.blindEmailsSent.toLocaleString()} / {planStatus.usage.blindEmailsLimit.toLocaleString()} relay sends</span></>
+                  )}
+                  {planStatus.subscription?.expiresAtIso && (
+                    <> · expires {new Date(planStatus.subscription.expiresAtIso).toLocaleDateString()}</>
+                  )}
+                </>
+              ) : (
+                <span>
+                  {stripeEnabled
+                    ? "Live Card (Stripe) & Solana Mainnet-Beta SPL USDC checkout (zero utility tokens)."
+                    : <>Live Solana Mainnet-Beta SPL USDC checkout via <code>x402</code> (zero utility tokens).</>}
+                </span>
+              )}
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              {planStatus?.subscription?.stripeManaged && stripeEnabled && (
+                <button
+                  type="button"
+                  className="v2-btn v2-btn-outline v2-btn-sm"
+                  disabled={stripePortalBusy}
+                  onClick={() => void openStripePortal()}
+                >
+                  {stripePortalBusy ? "Opening Portal..." : "Manage Billing / Cancel →"}
+                </button>
+              )}
+              {isSignedIn && myDeployments.length > 0 && (
+                <select
+                  aria-label="Deployment for compliance plan"
+                  value={selectedDepId}
+                  onChange={(e) => setSelectedDepId(e.target.value)}
+                  style={{ padding: "5px 8px", borderRadius: 8, border: "1px solid var(--v2-border)", fontSize: "0.8rem" }}
+                >
+                  {myDeployments.map((d) => (
+                    <option key={d.id} value={d.id}>{d.name || d.id}</option>
+                  ))}
+                </select>
+              )}
+              {relayProvider && (
+                <span className={`v2-pill ${relayProvider === "offerbox-only" ? "aqua" : "live"}`}>
+                  Relay: {relayProvider === "offerbox-only" ? "OfferBox (BYO SMTP/Resend ready)" : relayProvider.toUpperCase()}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {stripeCanceledNotice && (
+            <div style={{ padding: 10, borderRadius: 8, background: "#fefce8", border: "1px solid #fde68a", color: "#854d0e", fontSize: "0.82rem", marginBottom: 10 }}>
+              Stripe checkout was canceled — no charge was made.
+            </div>
+          )}
+
+          {checkoutError && (
+            <div style={{ padding: 10, borderRadius: 8, background: "#fef2f2", border: "1px solid #fecaca", color: "#991b1b", fontSize: "0.82rem", marginBottom: 10 }}>
+              {checkoutError}
+            </div>
+          )}
+
+          {checkoutActivated && (
+            <div style={{ padding: 12, borderRadius: 8, background: "#ecfdf5", border: "1px solid #a7f3d0", color: "#065f46", fontSize: "0.84rem", marginBottom: 10 }}>
+              <strong>Plan Activated!</strong> Subscription <code>{checkoutActivated.subscriptionId}</code> ({checkoutActivated.planId}) is active through{" "}
+              <strong>{new Date(checkoutActivated.expiresAtIso).toLocaleDateString()}</strong>.{" "}
+              {checkoutActivated.paymentRail === "stripe" || checkoutActivated.txSignature.startsWith("stripe:") ? (
+                <span>Managed via Stripe Billing.</span>
+              ) : (
+                <a href={`https://solscan.io/tx/${encodeURIComponent(checkoutActivated.txSignature)}`} target="_blank" rel="noopener noreferrer" style={{ color: "#047857", textDecoration: "underline" }}>
+                  View on Solscan ↗
+                </a>
+              )}
+            </div>
+          )}
+
+          {checkoutInvoice && (
+            <div style={{ padding: 14, borderRadius: 10, background: "#0b2232", color: "#e2f1f8", fontSize: "0.82rem", display: "grid", gap: 8 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+                <strong style={{ color: "#fde68a" }}>
+                  Step 1: Send exactly ${checkoutInvoice.amountUsdc} USDC on Solana Mainnet-Beta ({checkoutInvoice.billingInterval === "year" ? "Annual · 15% off" : "30 days"})
+                </strong>
+                <span style={{ color: "#94b8cc", fontSize: "0.75rem" }}>
+                  Expires {new Date(checkoutInvoice.expiresAt).toLocaleTimeString()}
+                </span>
+              </div>
+              <div style={{ display: "grid", gap: 6, fontFamily: "var(--v2-mono)", fontSize: "0.76rem" }}>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                  <span style={{ color: "#8ee0d6" }}>Recipient:</span>
+                  <code style={{ wordBreak: "break-all" }}>{checkoutInvoice.recipient}</code>
+                  <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={() => handleCopy("USDC Recipient", checkoutInvoice.recipient)}>Copy</button>
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                  <span style={{ color: "#8ee0d6" }}>Required Memo:</span>
+                  <code style={{ wordBreak: "break-all" }}>{checkoutInvoice.memo}</code>
+                  <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={() => handleCopy("SPL Memo", checkoutInvoice.memo)}>Copy</button>
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                  <span style={{ color: "#8ee0d6" }}>USDC Mint:</span>
+                  <code style={{ wordBreak: "break-all" }}>{checkoutInvoice.mint}</code>
+                </div>
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
+                <input
+                  type="text"
+                  value={checkoutTxSig}
+                  onChange={(e) => setCheckoutTxSig(e.target.value)}
+                  placeholder="Step 2: Paste finalized Solana tx signature..."
+                  style={{ flex: "1 1 280px", padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(142,224,214,0.4)", background: "#071722", color: "#fff", fontSize: "0.82rem" }}
+                />
+                <button
+                  type="button"
+                  className="v2-btn v2-btn-gold v2-btn-sm"
+                  disabled={checkoutBusy}
+                  onClick={() => void confirmCompliancePayment()}
+                >
+                  {checkoutBusy
+                    ? "Verifying On-Chain..."
+                    : checkoutInvoice.billingInterval === "year"
+                    ? "Verify & Activate 365 Days →"
+                    : "Verify & Activate 30 Days →"}
+                </button>
+                <button
+                  type="button"
+                  className="v2-btn v2-btn-glass v2-btn-sm"
+                  onClick={() => { setCheckoutInvoice(null); setCheckoutError(null); }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+
   const Wrapper = embedded ? "div" : "main";
   return (
     <Wrapper style={{ background: "#f7f3ea", minHeight: embedded ? undefined : "85vh" }}>
+      {!embedded && (
+        <>
       {/* ==================== HERO ==================== */}
       <section
         style={{
@@ -1480,9 +1774,15 @@ const res = await sendSmsWithFtdpGate({
           </div>
         </div>
       </section>
+        </>
+      )}
 
       {/* ==================== INTERACTIVE STUDIO ==================== */}
-      <section id="compliance-studio" className="v2-band v2-band-dark">
+      <section
+        id="compliance-studio"
+        className="v2-band v2-band-dark"
+        style={embedded ? { borderRadius: 16, padding: "24px 0" } : undefined}
+      >
         <div className="v2-container">
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 16, marginBottom: 20 }}>
             <div>
@@ -1497,10 +1797,13 @@ const res = await sendSmsWithFtdpGate({
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
               {[
-                { id: "simulator" as const, label: "Live Simulator & Send-Gate" },
-                { id: "studio" as const, label: "My Smart Contact Lists" },
-                { id: "blind" as const, label: "Blind Email & OfferBox" },
-                { id: "verifier" as const, label: "Public Auditor Verifier" },
+                { id: "simulator" as const, label: "Live Simulator" },
+                { id: "studio" as const, label: "Contacts & Lists" },
+                { id: "blind" as const, label: "Blind Campaigns" },
+                { id: "manifest" as const, label: "Manifest & Deletion Certs" },
+                { id: "webhooks" as const, label: "Webhooks" },
+                ...(embedded ? [{ id: "billing" as const, label: "Billing & Plans" }] : []),
+                { id: "verifier" as const, label: "Verifier" },
               ].map((t) => (
                 <button
                   key={t.id}
@@ -1848,45 +2151,176 @@ const res = await sendSmsWithFtdpGate({
                     </button>
                   </div>
 
-                  <div style={{ display: "grid", gap: 8 }}>
-                    {contacts.length === 0 ? (
-                      <div style={{ fontSize: "0.84rem", color: "#9ec0d4", padding: 14, borderRadius: 10, border: "1px dashed rgba(158,192,212,0.3)" }}>
-                        No active opt-in contacts yet for this deployment. Add <code>data-ftdp-compliance-list</code> to any form or call <code>FTDP.recordOptIn()</code>.
+                  {/* 3-Step First-Run Setup Checklist */}
+                  {contacts.length === 0 && (
+                    <div
+                      style={{
+                        background: "rgba(15, 118, 110, 0.14)",
+                        border: "1px solid rgba(104, 199, 189, 0.35)",
+                        borderRadius: 12,
+                        padding: 16,
+                        display: "grid",
+                        gap: 10,
+                      }}
+                    >
+                      <div style={{ fontSize: "0.86rem", fontWeight: 700, color: "#9ae8df" }}>
+                        Quick Setup Checklist (3 Steps to Live Smart Contacts)
                       </div>
-                    ) : (
-                      contacts.slice(0, 25).map((c) => (
-                        <div
-                          key={c.consentId}
-                          style={{
-                            background: "rgba(2,16,25,0.6)",
-                            border: "1px solid rgba(104,199,189,0.22)",
-                            borderRadius: 10,
-                            padding: "10px 12px",
-                            display: "flex",
-                            justifyContent: "space-between",
-                            flexWrap: "wrap",
-                            gap: 8,
-                            fontSize: "0.8rem",
-                          }}
-                        >
-                          <div>
-                            <strong style={{ color: "#ffffff" }}>{c.email || c.subjectHash.slice(0, 18) + "..."}</strong>
-                            {c.name ? ` · ${c.name}` : ""} · <span style={{ color: "#9ae8df" }}>{c.listSlug}</span> · {c.jurisdiction}
-                            <div style={{ fontSize: "0.72rem", color: "#9ec0d4" }}>
-                              {c.consentTimestampIso} · {c.purposes.join(", ")} · policy {c.policyVersion}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            className="v2-btn v2-btn-glass v2-btn-sm"
-                            onClick={() => handleCopy("Consent Proof Verify URL", c.verifyUrl)}
-                          >
-                            Copy Proof URL
+                      <div style={{ display: "grid", gap: 8, fontSize: "0.82rem", color: "#dceef7" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                          <span><strong style={{ color: "#6ee7b7" }}>✓ 1.</strong> Website deployment connected ({myDeployments.find((d) => d.id === selectedDepId)?.name || selectedDepId})</span>
+                        </div>
+                        <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                          <span><strong style={{ color: "#fde68a" }}>○ 2.</strong> Configure &amp; publish <code>/.well-known/ftdp-consent.json</code> + add snippet or plugin</span>
+                          <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={() => setActiveTab("manifest")}>
+                            Open Manifest Editor →
                           </button>
                         </div>
-                      ))
+                        <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                          <span><strong style={{ color: "#fde68a" }}>○ 3.</strong> Connect Zapier / HubSpot / Klaviyo webhook &amp; send a test ping</span>
+                          <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={() => setActiveTab("webhooks")}>
+                            Connect Webhook →
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {latestRevCert && (
+                    <div
+                      style={{
+                        background: "rgba(5, 150, 105, 0.16)",
+                        border: "1px solid #34d399",
+                        borderRadius: 12,
+                        padding: 14,
+                        display: "grid",
+                        gap: 6,
+                        fontSize: "0.8rem",
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                        <strong style={{ color: "#86efac" }}>
+                          Live Deletion Certificate Created ({latestRevCert.certificateStatus.toUpperCase()})
+                        </strong>
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                          <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={() => handleCopy("Deletion Certificate URL", latestRevCert.url)}>
+                            Copy URL
+                          </button>
+                          <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={() => setActiveTab("manifest")}>
+                            View All Certificates →
+                          </button>
+                          <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={() => setLatestRevCert(null)}>
+                            Dismiss
+                          </button>
+                        </div>
+                      </div>
+                      <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.73rem", color: "#d1fae5" }}>
+                        <div>Proof: {latestRevCert.revocationProofHash.slice(0, 26)}...</div>
+                        {latestRevCert.timeline.map((line, i) => (
+                          <div key={i}>• {line}</div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
+                    <input
+                      className="ftd-input"
+                      placeholder="Search email, name, hash, list, region..."
+                      value={contactSearch}
+                      onChange={(e) => {
+                        setContactSearch(e.target.value);
+                        setContactPage(1);
+                      }}
+                      style={{ flex: "1 1 240px", maxWidth: 380 }}
+                    />
+                    <span style={{ fontSize: "0.78rem", color: "#9ec0d4" }}>
+                      {filteredContacts.length === 0
+                        ? "0 contacts"
+                        : `Showing ${(safeContactPage - 1) * PAGE_SIZE + 1}–${Math.min(safeContactPage * PAGE_SIZE, filteredContacts.length)} of ${filteredContacts.length}`}
+                    </span>
+                  </div>
+
+                  <div style={{ display: "grid", gap: 8 }}>
+                    {pagedContacts.length === 0 ? (
+                      <div style={{ fontSize: "0.84rem", color: "#9ec0d4", padding: 14, borderRadius: 10, border: "1px dashed rgba(158,192,212,0.3)" }}>
+                        {contacts.length === 0
+                          ? <>No active opt-in contacts yet for this deployment. Add <code>data-ftdp-compliance-list</code> to any form or call <code>FTDP.recordOptIn()</code>.</>
+                          : "No contacts match your search filter."}
+                      </div>
+                    ) : (
+                      pagedContacts.map((c) => {
+                        const rowLabel = c.email || c.subjectHash.slice(0, 18) + "...";
+                        return (
+                          <div
+                            key={c.consentId}
+                            style={{
+                              background: "rgba(2,16,25,0.6)",
+                              border: "1px solid rgba(104,199,189,0.22)",
+                              borderRadius: 10,
+                              padding: "10px 12px",
+                              display: "flex",
+                              justifyContent: "space-between",
+                              flexWrap: "wrap",
+                              alignItems: "center",
+                              gap: 8,
+                              fontSize: "0.8rem",
+                            }}
+                          >
+                            <div>
+                              <strong style={{ color: "#ffffff" }}>{rowLabel}</strong>
+                              {c.name ? ` · ${c.name}` : ""} · <span style={{ color: "#9ae8df" }}>{c.listSlug}</span> · {c.jurisdiction}
+                              <div style={{ fontSize: "0.72rem", color: "#9ec0d4" }}>
+                                {c.consentTimestampIso} · {c.purposes.join(", ")} · policy {c.policyVersion}
+                              </div>
+                            </div>
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                              <button
+                                type="button"
+                                className="v2-btn v2-btn-glass v2-btn-sm"
+                                onClick={() => handleCopy("Consent Proof Verify URL", c.verifyUrl)}
+                              >
+                                Copy Proof URL
+                              </button>
+                              <button
+                                type="button"
+                                className="v2-btn v2-btn-outline v2-btn-sm"
+                                style={{ color: "#fca5a5", borderColor: "rgba(248,113,113,0.45)" }}
+                                disabled={revokingHash === c.subjectHash}
+                                onClick={() => void handleRevokeContact(c.subjectHash, rowLabel)}
+                              >
+                                {revokingHash === c.subjectHash ? "Revoking..." : "Revoke & Erase"}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
                     )}
                   </div>
+
+                  {totalContactPages > 1 && (
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="v2-btn v2-btn-glass v2-btn-sm"
+                        disabled={safeContactPage <= 1}
+                        onClick={() => setContactPage((p) => Math.max(1, p - 1))}
+                      >
+                        ← Previous
+                      </button>
+                      <span style={{ fontSize: "0.78rem", color: "#b8d5e4" }}>
+                        Page {safeContactPage} of {totalContactPages}
+                      </span>
+                      <button
+                        type="button"
+                        className="v2-btn v2-btn-glass v2-btn-sm"
+                        disabled={safeContactPage >= totalContactPages}
+                        onClick={() => setContactPage((p) => Math.min(totalContactPages, p + 1))}
+                      >
+                        Next →
+                      </button>
+                    </div>
+                  )}
 
                   {overview && overview.epochs.length > 0 && (
                     <div style={{ display: "grid", gap: 8 }}>
@@ -1951,6 +2385,23 @@ const res = await sendSmsWithFtdpGate({
                   inside the bottom-right <strong>Gift Box icon</strong> (Quiet OfferBox) in each user&apos;s Living History extension where they can read or dismiss anytime — while Opt-In Consent receipts live cleanly in <strong>Settings → Opt-In Consent</strong>.
                 </p>
               </div>
+              {relayProvider === "offerbox-only" && (
+                <div
+                  style={{
+                    padding: "10px 14px",
+                    borderRadius: 10,
+                    background: "rgba(245, 158, 11, 0.14)",
+                    border: "1px solid rgba(251, 191, 36, 0.45)",
+                    color: "#fde68a",
+                    fontSize: "0.82rem",
+                    lineHeight: 1.5,
+                  }}
+                >
+                  <strong>Email Relay Notice:</strong> Managed SMTP email sending is not configured on this node yet (set{" "}
+                  <code>FTDP_BLIND_RELAY_FROM</code> + <code>RESEND_API_KEY</code> or <code>SENDGRID_API_KEY</code> in Railway).{" "}
+                  <strong>Quiet OfferBox</strong> campaigns work live right now with zero email exposure.
+                </div>
+              )}
               {!isSignedIn || !authJwt || myDeployments.length === 0 ? (
                 <div style={{ padding: "18px 14px", borderRadius: 12, background: "rgba(2,16,25,0.55)", border: "1px dashed rgba(104,199,189,0.35)" }}>
                   <p style={{ color: "#c8e0ed", fontSize: "0.88rem", margin: "0 0 12px" }}>
@@ -2020,6 +2471,88 @@ const res = await sendSmsWithFtdpGate({
                   </div>
                 </form>
               )}
+
+              {isSignedIn && authJwt && myDeployments.length > 0 && (
+                <div style={{ display: "grid", gap: 8, paddingTop: 10, borderTop: "1px solid rgba(104,199,189,0.2)" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                    <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "#fde68a" }}>
+                      Sent Blind Campaigns History ({blindHistory.length})
+                    </div>
+                    <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={() => void fetchBlindHistory()} disabled={loadingBlindHistory}>
+                      {loadingBlindHistory ? "Refreshing..." : "Refresh"}
+                    </button>
+                  </div>
+                  {blindHistory.length === 0 ? (
+                    <div style={{ fontSize: "0.8rem", color: "#9ec0d4" }}>
+                      No campaigns sent yet for this site.
+                    </div>
+                  ) : (
+                    blindHistory.slice(0, 20).map((camp) => (
+                      <div
+                        key={camp.campaignId}
+                        style={{
+                          background: "rgba(2,16,25,0.6)",
+                          border: "1px solid rgba(104,199,189,0.2)",
+                          borderRadius: 10,
+                          padding: "10px 12px",
+                          display: "flex",
+                          justifyContent: "space-between",
+                          flexWrap: "wrap",
+                          gap: 8,
+                          fontSize: "0.78rem",
+                        }}
+                      >
+                        <div>
+                          <strong style={{ color: "#ffffff" }}>{camp.subject}</strong>{" "}
+                          <span style={{ color: "#8ee0d6" }}>({camp.kind})</span> · {camp.sponsorName}
+                          <div style={{ fontSize: "0.71rem", color: "#9ec0d4" }}>
+                            <code>{camp.campaignId}</code> · {camp.purpose}
+                            {camp.createdAtIso ? ` · ${new Date(camp.createdAtIso).toLocaleString()}` : ""}
+                          </div>
+                        </div>
+                        <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.73rem", color: "#86efac" }}>
+                          {camp.recipientCount} matched · {camp.deliveredViaRelay} relayed · 0 exposed
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === "manifest" && (
+            <ComplianceManifestPanel
+              apiBase={apiBase}
+              isSignedIn={isSignedIn}
+              authJwt={authJwt}
+              selectedDepId={selectedDepId}
+              deployments={myDeployments.map((d) => ({ id: d.id, name: d.name }))}
+              onSelectDeployment={setSelectedDepId}
+              onSignIn={onSignIn}
+              onCopy={handleCopy}
+              notify={notify}
+              refreshToken={certRefreshToken}
+            />
+          )}
+
+          {activeTab === "webhooks" && (
+            <ComplianceWebhooksPanel
+              apiBase={apiBase}
+              isSignedIn={isSignedIn}
+              authJwt={authJwt}
+              selectedDepId={selectedDepId}
+              deployments={myDeployments.map((d) => ({ id: d.id, name: d.name }))}
+              onSelectDeployment={setSelectedDepId}
+              onSignIn={onSignIn}
+              onCopy={handleCopy}
+              notify={notify}
+            />
+          )}
+
+          {activeTab === "billing" && (
+            <div className="v2-card" style={{ padding: 22, background: "#f8fafc" }}>
+              {billingPanel}
             </div>
           )}
 
@@ -2074,6 +2607,8 @@ const res = await sendSmsWithFtdpGate({
         </div>
       </section>
 
+      {!embedded && (
+        <>
       {/* ==================== POST-SSL STANDARDS & FREE "LET'S ENCRYPT" TIER ==================== */}
       <section className="v2-band" style={{ background: "#f2f7f8", borderTop: "1px solid rgba(13,50,71,0.08)" }}>
         <div className="v2-container">
@@ -2172,161 +2707,7 @@ X-FTDP-Manifest: 0x8a3f9d2c...
             </div>
           </div>
 
-          <CompliancePricingSection
-            mode="checkout"
-            gridId="pricing"
-            activePlanId={planStatus?.activePlan?.id}
-            stripeEnabled={stripeEnabled}
-            isSignedIn={isSignedIn}
-            checkoutBusy={checkoutBusy}
-            checkoutPlanId={checkoutPlanId}
-            checkoutRail={checkoutRail}
-            marginBottom={18}
-            onSelectFree={() => {
-              if (!isSignedIn) onSignIn();
-              else setActiveTab("studio");
-            }}
-            onSelectCard={(planId, billingInterval) => void startStripeCheckout(planId, billingInterval)}
-            onSelectPaid={(planId, billingInterval) => void requestComplianceInvoice(planId, billingInterval)}
-          />
-
-          {/* Live Plan Status & Relay Indicator */}
-          {(planStatus || relayProvider || stripeCanceledNotice || checkoutError || checkoutInvoice || checkoutActivated) && (
-            <div className="v2-card" style={{ padding: 18, marginBottom: 24, border: "1px solid rgba(14, 165, 233, 0.35)", background: "#f8fcff" }}>
-              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: checkoutInvoice || checkoutError || checkoutActivated || stripeCanceledNotice ? 12 : 0 }}>
-                <div style={{ fontSize: "0.85rem", color: "var(--v2-navy)" }}>
-                  {planStatus ? (
-                    <>
-                      <strong>Active Plan:</strong> {planStatus.activePlan.name} ·{" "}
-                      <span>
-                        {planStatus.usage.receiptsIssued.toLocaleString()} / {planStatus.usage.receiptsLimit.toLocaleString()} records / {planStatus.usage.receiptPeriod === "year" || planStatus.quotaPeriod === "year" ? "yr" : "mo"}
-                      </span>
-                      {planStatus.usage.blindEmailsLimit > 0 && (
-                        <> · <span>{planStatus.usage.blindEmailsSent.toLocaleString()} / {planStatus.usage.blindEmailsLimit.toLocaleString()} relay sends</span></>
-                      )}
-                      {planStatus.subscription?.expiresAtIso && (
-                        <> · expires {new Date(planStatus.subscription.expiresAtIso).toLocaleDateString()}</>
-                      )}
-                    </>
-                  ) : (
-                    <span>
-                      {stripeEnabled
-                        ? "Live Card (Stripe) & Solana Mainnet-Beta SPL USDC checkout (zero utility tokens)."
-                        : <>Live Solana Mainnet-Beta SPL USDC checkout via <code>x402</code> (zero utility tokens).</>}
-                    </span>
-                  )}
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  {planStatus?.subscription?.stripeManaged && stripeEnabled && (
-                    <button
-                      type="button"
-                      className="v2-btn v2-btn-outline v2-btn-sm"
-                      disabled={stripePortalBusy}
-                      onClick={() => void openStripePortal()}
-                    >
-                      {stripePortalBusy ? "Opening Portal..." : "Manage Billing / Cancel →"}
-                    </button>
-                  )}
-                  {isSignedIn && myDeployments.length > 0 && (
-                    <select
-                      aria-label="Deployment for compliance plan"
-                      value={selectedDepId}
-                      onChange={(e) => setSelectedDepId(e.target.value)}
-                      style={{ padding: "5px 8px", borderRadius: 8, border: "1px solid var(--v2-border)", fontSize: "0.8rem" }}
-                    >
-                      {myDeployments.map((d) => (
-                        <option key={d.id} value={d.id}>{d.name || d.id}</option>
-                      ))}
-                    </select>
-                  )}
-                  {relayProvider && (
-                    <span className={`v2-pill ${relayProvider === "offerbox-only" ? "aqua" : "live"}`}>
-                      Relay: {relayProvider === "offerbox-only" ? "OfferBox (BYO SMTP/Resend ready)" : relayProvider.toUpperCase()}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {stripeCanceledNotice && (
-                <div style={{ padding: 10, borderRadius: 8, background: "#fefce8", border: "1px solid #fde68a", color: "#854d0e", fontSize: "0.82rem", marginBottom: 10 }}>
-                  Stripe checkout was canceled — no charge was made.
-                </div>
-              )}
-
-              {checkoutError && (
-                <div style={{ padding: 10, borderRadius: 8, background: "#fef2f2", border: "1px solid #fecaca", color: "#991b1b", fontSize: "0.82rem", marginBottom: 10 }}>
-                  {checkoutError}
-                </div>
-              )}
-
-              {checkoutActivated && (
-                <div style={{ padding: 12, borderRadius: 8, background: "#ecfdf5", border: "1px solid #a7f3d0", color: "#065f46", fontSize: "0.84rem", marginBottom: 10 }}>
-                  <strong>Plan Activated!</strong> Subscription <code>{checkoutActivated.subscriptionId}</code> ({checkoutActivated.planId}) is active through{" "}
-                  <strong>{new Date(checkoutActivated.expiresAtIso).toLocaleDateString()}</strong>.{" "}
-                  {checkoutActivated.paymentRail === "stripe" || checkoutActivated.txSignature.startsWith("stripe:") ? (
-                    <span>Managed via Stripe Billing.</span>
-                  ) : (
-                    <a href={`https://solscan.io/tx/${encodeURIComponent(checkoutActivated.txSignature)}`} target="_blank" rel="noopener noreferrer" style={{ color: "#047857", textDecoration: "underline" }}>
-                      View on Solscan ↗
-                    </a>
-                  )}
-                </div>
-              )}
-
-              {checkoutInvoice && (
-                <div style={{ padding: 14, borderRadius: 10, background: "#0b2232", color: "#e6f2f8", display: "flex", flexDirection: "column", gap: 10 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <strong style={{ color: "#fde09b" }}>
-                      Step 1: Send exactly ${checkoutInvoice.amountUsdc} USDC on Solana Mainnet-Beta
-                    </strong>
-                    <span style={{ fontSize: "0.75rem", color: "#93c5fd" }}>
-                      Expires {new Date(checkoutInvoice.expiresAt).toLocaleTimeString()}
-                    </span>
-                  </div>
-                  <div style={{ display: "grid", gap: 6, fontSize: "0.78rem", fontFamily: "var(--v2-mono)" }}>
-                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                      <span style={{ color: "#8ee0d6" }}>Recipient:</span>
-                      <code style={{ wordBreak: "break-all" }}>{checkoutInvoice.recipient}</code>
-                      <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={() => handleCopy("USDC Recipient", checkoutInvoice.recipient)}>Copy</button>
-                    </div>
-                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                      <span style={{ color: "#8ee0d6" }}>SPL Memo (exact):</span>
-                      <code style={{ wordBreak: "break-all" }}>{checkoutInvoice.memo}</code>
-                      <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={() => handleCopy("SPL Memo", checkoutInvoice.memo)}>Copy</button>
-                    </div>
-                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                      <span style={{ color: "#8ee0d6" }}>USDC Mint:</span>
-                      <code style={{ wordBreak: "break-all" }}>{checkoutInvoice.mint}</code>
-                    </div>
-                  </div>
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                    <input
-                      type="text"
-                      value={checkoutTxSig}
-                      onChange={(e) => setCheckoutTxSig(e.target.value)}
-                      placeholder="Step 2: Paste finalized Solana tx signature..."
-                      style={{ flex: "1 1 280px", padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(142,224,214,0.4)", background: "#071722", color: "#fff", fontSize: "0.82rem" }}
-                    />
-                    <button
-                      type="button"
-                      className="v2-btn v2-btn-gold v2-btn-sm"
-                      disabled={checkoutBusy}
-                      onClick={() => void confirmCompliancePayment()}
-                    >
-                      {checkoutBusy ? "Verifying On-Chain..." : "Verify & Activate 30 Days →"}
-                    </button>
-                    <button
-                      type="button"
-                      className="v2-btn v2-btn-glass v2-btn-sm"
-                      onClick={() => { setCheckoutInvoice(null); setCheckoutError(null); }}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+          {billingPanel}
 
           {/* Regional Legal Consent Wording Snapshot Viewer */}
           <div className="v2-card" style={{ padding: 22 }}>
@@ -2450,6 +2831,8 @@ X-FTDP-Manifest: 0x8a3f9d2c...
           </div>
         </div>
       </section>
+        </>
+      )}
     </Wrapper>
   );
 }

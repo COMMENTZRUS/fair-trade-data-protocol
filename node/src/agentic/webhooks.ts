@@ -39,10 +39,18 @@ export async function emitSignedWebhookEvent(
   data: Record<string, unknown>,
   nowSec: number,
   fetchOpts?: Pick<SafeFetchOptions, "lookupAll" | "fetchImpl" | "timeoutMs">,
-  piiCrypto?: PiiEnvelopeCrypto
+  piiCrypto?: PiiEnvelopeCrypto,
+  options?: { onlyWebhookId?: string }
 ): Promise<WebhookDispatchResult[]> {
   const ag = ensureAgenticState(store);
-  const subs = Object.values(ag.webhooks).filter((w) => w.active && w.events.includes(event));
+  const eventDepId = typeof data.deploymentId === "string" ? data.deploymentId.trim() : "";
+  const subs = Object.values(ag.webhooks).filter((w) => {
+    if (options?.onlyWebhookId && w.id !== options.onlyWebhookId) return false;
+    if (!w.active) return false;
+    if (!options?.onlyWebhookId && !w.events.includes(event)) return false;
+    if (w.deploymentId && (!eventDepId || w.deploymentId !== eventDepId)) return false;
+    return true;
+  });
   if (subs.length === 0) return [];
 
   const envelope = {

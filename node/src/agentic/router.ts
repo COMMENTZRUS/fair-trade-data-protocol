@@ -2553,6 +2553,142 @@ export async function tryHandleAgenticRoute(
     return jsonReply(200, res.certificate, { "Cache-Control": "public, max-age=30" });
   }
 
+  const cmpRevListMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/revocations$/);
+  if (cmpRevListMatch && method === "GET") {
+    const depId = safeDecode(cmpRevListMatch[1]);
+    const authz = canAccessComplianceDeployment(depId, "read:catalog");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    const ag = ensureAgenticState(store);
+    const chains = Object.values(ag.revocationChains || {})
+      .filter((c) => c.deploymentId === depId)
+      .sort((a, b) => b.revokedAtSec - a.revokedAtSec)
+      .slice(0, 50)
+      .map((c) => {
+        const built = buildDeletionCertificate(store, c.revocationProofHash);
+        return built.ok ? built.certificate : null;
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+    return jsonReply(200, { deploymentId: depId, certificates: chains }, { "Cache-Control": "no-store" });
+  }
+
+  const cmpWebhooksMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/webhooks$/);
+  if (cmpWebhooksMatch && method === "GET") {
+    const depId = safeDecode(cmpWebhooksMatch[1]);
+    const authz = canAccessComplianceDeployment(depId, "read:catalog");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    const ag = ensureAgenticState(store);
+    const list = Object.values(ag.webhooks)
+      .filter((w) => w.deploymentId === depId)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map(({ secret: _s, encryptedSecret: _enc, kmsKeyVersion: _kv, secretPrefix, ...pub }) => ({
+        ...pub,
+        secretPrefix: secretPrefix || (_s ? `${_s.slice(0, 8)}...` : "whsec_***"),
+      }));
+    return jsonReply(200, { deploymentId: depId, data: list }, { "Cache-Control": "no-store" });
+  }
+  if (cmpWebhooksMatch && method === "POST") {
+    const depId = safeDecode(cmpWebhooksMatch[1]);
+    const authz = canAccessComplianceDeployment(depId, "manage:union");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const targetUrl = typeof parsed.body.url === "string" ? parsed.body.url.trim() : "";
+    if (!targetUrl) return jsonReply(400, { error: "url is required" });
+    try {
+      await assertSafeExternalUrl(targetUrl, ctx.outboundFetchOpts?.lookupAll);
+    } catch (err) {
+      return jsonReply(400, { error: err instanceof Error ? err.message : "Unsafe webhook URL" });
+    }
+    const allowedCmpEvents = new Set<WebhookEventName>([
+      "compliance.opt_in_recorded",
+      "compliance.revoked",
+      "compliance.blind_campaign_sent",
+    ]);
+    const rawEvents = Array.isArray(parsed.body.events)
+      ? parsed.body.events
+      : ["compliance.opt_in_recorded", "compliance.revoked"];
+    const events = Array.from(
+      new Set(
+        rawEvents.filter((e): e is WebhookEventName => typeof e === "string" && allowedCmpEvents.has(e as WebhookEventName))
+      )
+    );
+    if (events.length === 0) {
+      return jsonReply(400, { error: "Select at least one compliance webhook event" });
+    }
+    const ag = ensureAgenticState(store);
+    const existingCount = Object.values(ag.webhooks).filter((w) => w.deploymentId === depId).length;
+    if (existingCount >= 20) {
+      return jsonReply(400, { error: "Maximum 20 webhooks per site deployment" });
+    }
+    const id = `wh_${crypto.randomBytes(8).toString("hex")}`;
+    const secret =
+      typeof parsed.body.secret === "string" && parsed.body.secret.trim().length >= 16
+        ? parsed.body.secret.trim()
+        : `whsec_${crypto.randomBytes(24).toString("hex")}`;
+    const enc = piiCrypto.encrypt(`webhook:${id}`, { secret });
+    ag.webhooks[id] = {
+      id,
+      deploymentId: depId,
+      url: targetUrl,
+      events,
+      encryptedSecret: enc.piiCiphertext,
+      kmsKeyVersion: enc.kmsKeyVersion,
+      secretPrefix: `${secret.slice(0, 8)}...`,
+      active: true,
+      createdAt: nowSec,
+    };
+    store.persist();
+    return jsonReply(201, {
+      data: {
+        id,
+        deploymentId: depId,
+        url: targetUrl,
+        events,
+        secret,
+        secretPrefix: `${secret.slice(0, 8)}...`,
+        active: true,
+        createdAt: nowSec,
+      },
+    });
+  }
+
+  const cmpWebhookItemMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/webhooks\/([^/]+)(\/test)?$/);
+  if (cmpWebhookItemMatch) {
+    const depId = safeDecode(cmpWebhookItemMatch[1]);
+    const whId = safeDecode(cmpWebhookItemMatch[2]);
+    const isTest = Boolean(cmpWebhookItemMatch[3]);
+    const authz = canAccessComplianceDeployment(depId, "manage:union");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    const ag = ensureAgenticState(store);
+    const wh = Object.hasOwn(ag.webhooks, whId) ? ag.webhooks[whId] : undefined;
+    if (!wh || wh.deploymentId !== depId) {
+      return jsonReply(404, { error: "Webhook not found for this deployment" });
+    }
+    if (!isTest && method === "DELETE") {
+      delete ag.webhooks[whId];
+      store.persist();
+      return jsonReply(200, { deleted: true, id: whId });
+    }
+    if (isTest && method === "POST") {
+      const deliveries = await emitSignedWebhookEvent(
+        store,
+        wh.events[0] || "compliance.opt_in_recorded",
+        {
+          test: true,
+          deploymentId: depId,
+          message: "FTDP Compliance Suite webhook verification ping",
+          piiFields: 0,
+        },
+        nowSec,
+        ctx.outboundFetchOpts,
+        piiCrypto,
+        { onlyWebhookId: whId }
+      );
+      const delivery = deliveries[0] || { webhookId: whId, url: wh.url, delivered: false, error: "Not dispatched" };
+      return jsonReply(200, { ok: delivery.delivered, delivery }, { "Cache-Control": "no-store" });
+    }
+  }
+
   if (pathname === "/v1/compliance/check" && method === "POST") {
     if (!consumeIpRouteLimit("compliance-check", clientIp, 300, 15 * 60 * 1000, nowSec)) {
       return jsonReply(429, { error: "Rate limit exceeded for compliance send-gate checks." });
