@@ -59,6 +59,8 @@ import {
 import { pruneAllExpiredCleanRoomDatasets } from "./agentic/enterpriseRooms";
 import { PublisherSybilLimiter } from "./agentic/piiGuard";
 import { tryHandleAgenticRoute } from "./agentic/router";
+import { extractHeliusWebhookSignatures, ingestForceRevoke } from "./agentic/forceRevoke";
+import { redactUrlsInText } from "./agentic/solanaAnchor";
 import { SafeFetchOptions } from "./agentic/ssrfGuard";
 import {
   buildDeploymentOwnerContextPack,
@@ -451,6 +453,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
     }
     const rpcUrl =
       process.env.FTDP_SOLANA_RPC_URL ||
+      process.env.SOLANA_RPC_URL ||
       (cluster === "devnet" ? "https://api.devnet.solana.com" : "https://api.mainnet-beta.solana.com");
     try {
       const controller = new AbortController();
@@ -1013,6 +1016,59 @@ export function createFtdpServer(options: FtdpServerOptions) {
     };
 
     try {
+      // Instant Helius Enhanced/Raw webhook for L1 consent force-revocations (fail-closed if unconfigured)
+      if (method === "POST" && pathname === "/api/webhooks/helius/force-revoke") {
+        const expectedSecret = (process.env.HELIUS_WEBHOOK_SECRET || "").trim();
+        if (!expectedSecret) {
+          return reply(503, { error: "helius_webhook_not_configured" });
+        }
+        const rawAuth = typeof headers["authorization"] === "string" ? headers["authorization"].trim() : "";
+        const providedToken = rawAuth.startsWith("Bearer ") ? rawAuth.slice(7).trim() : "";
+        const expectedDigest = crypto.createHash("sha256").update(expectedSecret, "utf8").digest();
+        const providedDigest = crypto.createHash("sha256").update(providedToken, "utf8").digest();
+        if (!providedToken || !crypto.timingSafeEqual(expectedDigest, providedDigest)) {
+          return reply(401, { error: "unauthorized" });
+        }
+        let payload: unknown;
+        try {
+          payload = parseBody();
+        } catch {
+          return reply(400, { error: "invalid_json" });
+        }
+        const signatures = extractHeliusWebhookSignatures(payload, 100);
+        let ingested = 0;
+        let duplicates = 0;
+        let skipped = 0;
+        const errors: string[] = [];
+        const now = currentNowSec();
+        for (const txSignature of signatures) {
+          const res = await ingestForceRevoke({
+            store,
+            txSignature,
+            source: "solana_l1_scanner",
+            nowSec: now,
+            fetchImpl: options.outboundFetchOpts?.fetchImpl,
+          });
+          if (res.ok) {
+            if (res.duplicate) duplicates += 1;
+            else ingested += 1;
+          } else {
+            skipped += 1;
+            if (res.code === "solana_rpc_unavailable") {
+              errors.push(redactUrlsInText(res.error));
+            }
+          }
+        }
+        return reply(200, {
+          received: true,
+          signatures: signatures.length,
+          ingested,
+          duplicates,
+          skipped,
+          ...(errors.length > 0 ? { errors } : {}),
+        });
+      }
+
       // Agentic Data Economy routes (Discovery, x402, MCP, Zero-PII Signal Bridge, Receipts, Steward Agents, KYA, A2A RFDs, Webhooks)
       const rawFwdProto =
         typeof headers["x-forwarded-proto"] === "string"

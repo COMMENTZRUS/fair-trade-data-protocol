@@ -24,7 +24,7 @@ import { FtdpStore } from "../store";
 import { ensureAgenticState, pruneAgenticMap, resolveCanonicalUnionId } from "./agenticStore";
 import { isConsentRevoked, prepareForceRevokePayload } from "./forceRevoke";
 import { scanForRawPii } from "./piiGuard";
-import { DEFAULT_SOLANA_MAINNET_RPC } from "./solanaAnchor";
+import { resolveSolanaRpcUrl } from "./solanaAnchor";
 
 export const MAX_CAPABILITY_RECORDS = 5_000;
 export const MAX_REVOKED_CAPABILITY_HASHES = 10_000;
@@ -1381,7 +1381,7 @@ export async function lookupSolanaAccessGrant(params: {
 
   let onChain: Record<string, unknown> | undefined;
   if (params.verifyOnChain) {
-    const rpcUrl = (process.env.FTDP_SOLANA_RPC_URL || DEFAULT_SOLANA_MAINNET_RPC).trim();
+    const rpcUrl = resolveSolanaRpcUrl(process.env);
     try {
       const checked = await verifySolanaAccessGrantOnChain({
         rpcUrl,

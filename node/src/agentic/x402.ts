@@ -20,7 +20,7 @@ import { computeSchemaHash, FtdpConsentReceipt, issueConsentReceipt, sha256Prefi
 import { emitSignedWebhookEvent } from "./webhooks";
 import { SafeFetchOptions } from "./ssrfGuard";
 import { isConsentRevoked } from "./forceRevoke";
-import { base58Decode, DEFAULT_SOLANA_MAINNET_RPC, fetchJsonWithCap, SOLANA_MEMO_PROGRAM_ID } from "./solanaAnchor";
+import { base58Decode, fetchJsonWithCap, resolveSolanaRpcUrl, SOLANA_MEMO_PROGRAM_ID } from "./solanaAnchor";
 import {
   authenticateSubscriptionPass,
   buildSubscriptionFeedPayload,
@@ -237,7 +237,7 @@ export async function verifySolanaSplX402Payment(params: {
     return { verified: false, reason: "Invalid Solana transaction signature (expected 64-byte base58)" };
   }
 
-  const rpcUrl = (process.env.FTDP_SOLANA_RPC_URL || DEFAULT_SOLANA_MAINNET_RPC).trim();
+  const rpcUrl = resolveSolanaRpcUrl(process.env);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8_000);
   try {

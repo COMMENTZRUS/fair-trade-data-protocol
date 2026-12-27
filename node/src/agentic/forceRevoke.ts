@@ -3,8 +3,8 @@ import { FtdpStore } from "../store";
 import { ensureAgenticState } from "./agenticStore";
 import {
   base58Decode,
-  DEFAULT_SOLANA_MAINNET_RPC,
   fetchJsonWithCap,
+  resolveSolanaRpcUrl,
   SOLANA_MEMO_PROGRAM_ID,
 } from "./solanaAnchor";
 
@@ -433,7 +433,7 @@ export async function ingestForceRevoke(params: {
 
   let rawMemo: unknown = params.memoPayload;
   if (!rawMemo && verifiedTxSig) {
-    const rpcUrl = (params.rpcUrl || process.env.FTDP_SOLANA_RPC_URL || DEFAULT_SOLANA_MAINNET_RPC).trim();
+    const rpcUrl = resolveSolanaRpcUrl(process.env, params.rpcUrl);
     try {
       const { res, json } = await fetchJsonWithCap<{
         result?: Record<string, unknown> | null;
@@ -667,7 +667,7 @@ export async function scanSolanaForceRevokeInbox(params: {
 }): Promise<{ scanned: number; ingested: number; skipped: number }> {
   const inbox = params.inboxAddress.trim();
   if (!inbox) return { scanned: 0, ingested: 0, skipped: 0 };
-  const rpcUrl = (params.rpcUrl || process.env.FTDP_SOLANA_RPC_URL || DEFAULT_SOLANA_MAINNET_RPC).trim();
+  const rpcUrl = resolveSolanaRpcUrl(process.env, params.rpcUrl);
   const doFetch = params.fetchImpl || fetch;
   const pageSize = Math.min(100, Math.max(1, params.limit || 50));
   const maxPages = Math.min(200, Math.max(1, params.maxPages || 100));
@@ -799,6 +799,44 @@ export async function scanSolanaForceRevokeInbox(params: {
   }
 
   return { scanned, ingested, skipped };
+}
+
+export function extractHeliusWebhookSignatures(payload: unknown, maxSignatures = 100): string[] {
+  const items = Array.isArray(payload)
+    ? payload
+    : payload && typeof payload === "object"
+    ? [payload]
+    : [];
+  const unique = new Set<string>();
+  const addIfValid = (raw: unknown) => {
+    if (unique.size >= maxSignatures) return;
+    if (typeof raw !== "string") return;
+    const sig = raw.trim();
+    if (isValidBase58TxSignature(sig)) unique.add(sig);
+  };
+
+  for (const item of items) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    // Skip failed transactions from Enhanced or Raw Helius payloads
+    if (rec.transactionError !== undefined && rec.transactionError !== null) continue;
+    const meta = rec.meta && typeof rec.meta === "object" ? (rec.meta as Record<string, unknown>) : null;
+    if (meta && meta.err !== undefined && meta.err !== null) continue;
+
+    // Enhanced webhook shape: { signature: "..." }
+    addIfValid(rec.signature);
+
+    // Raw webhook shape: { transaction: { signatures: ["..."] } }
+    const txObj = rec.transaction && typeof rec.transaction === "object" ? (rec.transaction as Record<string, unknown>) : null;
+    if (Array.isArray(txObj?.signatures) && txObj.signatures.length > 0) {
+      addIfValid(txObj.signatures[0]);
+    }
+    if (Array.isArray(rec.signatures)) {
+      for (const s of rec.signatures) addIfValid(s);
+    }
+  }
+
+  return Array.from(unique);
 }
 
 export class SolanaForceRevokeWorker {

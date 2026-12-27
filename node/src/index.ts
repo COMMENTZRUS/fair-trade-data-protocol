@@ -485,7 +485,11 @@ server.listen(port, host, () => {
       dailySnapshotWorker.start();
     }
     if (forceRevokeWorker) {
-      forceRevokeWorker.start(parseIntervalEnv("FTDP_SOLANA_REVOKE_INTERVAL_MS", 300_000));
+      const revokePollMs = parseIntervalEnv(
+        "FTDP_FORCE_REVOKE_POLL_MS",
+        parseIntervalEnv("FTDP_SOLANA_REVOKE_INTERVAL_MS", 300_000)
+      );
+      forceRevokeWorker.start(revokePollMs);
     }
   });
 });

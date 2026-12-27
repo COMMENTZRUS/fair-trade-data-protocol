@@ -34,6 +34,123 @@ export {
 
 export const SOLANA_EPOCH_MEMO_PREFIX = "ftdp:zk-epoch:v1|";
 export const PRIVY_API_BASE_URL = "https://api.privy.io/v1";
+export const SOLANA_COMPUTE_BUDGET_PROGRAM_ID = "ComputeBudget111111111111111111111111111111";
+export const SOLANA_LEGACY_TX_MAX_BYTES = 1232;
+export const DEFAULT_MAX_PRIORITY_FEE_MICRO_LAMPORTS = 1_000_000;
+
+export type HeliusPriorityLevel = "Min" | "Low" | "Medium" | "High" | "VeryHigh" | "UnsafeMax";
+
+export function redactRpcUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return trimmed.split("?")[0].split("#")[0];
+  }
+}
+
+export function redactUrlsInText(text: string): string {
+  return String(text || "").replace(/https?:\/\/[^\s"'<>]+/gi, (match) => redactRpcUrl(match));
+}
+
+export function resolveSolanaRpcUrl(
+  env: NodeJS.ProcessEnv = process.env,
+  explicitUrl?: string
+): string {
+  return (explicitUrl || env.FTDP_SOLANA_RPC_URL || env.SOLANA_RPC_URL || DEFAULT_SOLANA_MAINNET_RPC).trim();
+}
+
+export function buildSetComputeUnitLimitInstruction(units: number): SolanaTransactionInstruction {
+  const clamped = Math.max(1, Math.min(1_400_000, Math.floor(units)));
+  const data = Buffer.alloc(5);
+  data.writeUInt8(2, 0);
+  data.writeUInt32LE(clamped, 1);
+  return {
+    programId: SOLANA_COMPUTE_BUDGET_PROGRAM_ID,
+    keys: [],
+    data,
+  };
+}
+
+export function buildSetComputeUnitPriceInstruction(microLamports: number | bigint): SolanaTransactionInstruction {
+  const val = typeof microLamports === "bigint" ? microLamports : BigInt(Math.max(0, Math.floor(microLamports)));
+  const clamped = val < 0n ? 0n : val > 0xffffffffffffffffn ? 0xffffffffffffffffn : val;
+  const data = Buffer.alloc(9);
+  data.writeUInt8(3, 0);
+  data.writeBigUInt64LE(clamped, 1);
+  return {
+    programId: SOLANA_COMPUTE_BUDGET_PROGRAM_ID,
+    keys: [],
+    data,
+  };
+}
+
+export function buildSolanaMemoInstruction(
+  memo: string,
+  signerPubkeyBase58: string
+): SolanaTransactionInstruction {
+  assertValidSolanaMemo(memo);
+  return {
+    programId: SOLANA_MEMO_PROGRAM_ID,
+    keys: [{ pubkey: signerPubkeyBase58, isSigner: true, isWritable: true }],
+    data: Buffer.from(memo, "utf8"),
+  };
+}
+
+export async function fetchHeliusPriorityFeeMicroLamports(params: {
+  rpcUrl: string;
+  accountKeys: string[];
+  priorityLevel?: HeliusPriorityLevel;
+  maxMicroLamports?: number;
+  fetchImpl?: typeof fetch;
+}): Promise<number> {
+  const doFetch = params.fetchImpl || fetch;
+  const maxCap = Math.max(
+    1,
+    Math.floor(params.maxMicroLamports ?? DEFAULT_MAX_PRIORITY_FEE_MICRO_LAMPORTS)
+  );
+  const priorityLevel = params.priorityLevel || "Medium";
+  const accountKeys = Array.from(new Set(params.accountKeys.map((k) => k.trim()).filter(Boolean)));
+  if (accountKeys.length === 0) return 0;
+
+  try {
+    const { res, json } = await fetchJsonWithCap<{
+      result?: { priorityFeeEstimate?: unknown };
+      error?: unknown;
+    }>(
+      doFetch,
+      params.rpcUrl,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(6_000),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "getPriorityFeeEstimate",
+          params: [
+            {
+              accountKeys,
+              options: { priorityLevel },
+            },
+          ],
+        }),
+      },
+      65_536,
+      "Helius getPriorityFeeEstimate"
+    );
+    if (!res.ok || json?.error) return 0;
+    const rawEstimate = json?.result?.priorityFeeEstimate;
+    if (typeof rawEstimate !== "number" || !Number.isFinite(rawEstimate) || rawEstimate <= 0) {
+      return 0;
+    }
+    return Math.min(maxCap, Math.max(1, Math.ceil(rawEstimate)));
+  } catch {
+    return 0;
+  }
+}
 
 export type SolanaAnchorSignerMode = "privy-server-wallet" | "local-keypair" | "unconfigured";
 
@@ -133,13 +250,18 @@ export function computeVerifyingKeyDigest(vk: Groth16VerifyingKey): string {
 
 export function assertSafeExternalUrl(rawUrl: string, label: string): string {
   const trimmed = String(rawUrl || "").trim();
-  const parsed = new URL(trimmed);
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid ${label}: ${redactRpcUrl(trimmed)}`);
+  }
   const isLocal =
     parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]";
   const allowLocalHttp =
     process.env.NODE_ENV !== "production" && !process.env.RAILWAY_ENVIRONMENT;
   if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLocal && allowLocalHttp)) {
-    throw new Error(`Unsafe ${label} protocol "${parsed.protocol}" (https required)`);
+    throw new Error(`Unsafe ${label} protocol "${parsed.protocol}" for ${redactRpcUrl(trimmed)} (https required)`);
   }
   return trimmed;
 }
@@ -152,7 +274,13 @@ export async function fetchJsonWithCap<T = unknown>(
   label = "External URL"
 ): Promise<{ res: Response; json: T | null }> {
   const safeUrl = assertSafeExternalUrl(url, label);
-  const res = await doFetch(safeUrl, { ...init, redirect: "error" });
+  let res: Response;
+  try {
+    res = await doFetch(safeUrl, { ...init, redirect: "error" });
+  } catch (err) {
+    const msg = err instanceof Error ? redactUrlsInText(err.message) : String(err);
+    throw new Error(`${label} request failed (${redactRpcUrl(safeUrl)}): ${msg}`);
+  }
   const declaredLen = Number(res.headers.get("content-length") || "0");
   if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
     await res.body?.cancel().catch(() => {});
@@ -489,7 +617,7 @@ export async function publishSolanaEpochAnchor(params: {
     }
 
     const rpcUrl = assertSafeExternalUrl(
-      (process.env.FTDP_SOLANA_RPC_URL || DEFAULT_SOLANA_MAINNET_RPC).trim(),
+      resolveSolanaRpcUrl(process.env),
       "Solana RPC URL"
     );
     const doFetch = params.fetchImpl || fetch;
@@ -717,22 +845,46 @@ export async function publishSolanaEpochAnchor(params: {
         };
       }
 
+      const priorityFeeMicroLamports = await fetchHeliusPriorityFeeMicroLamports({
+        rpcUrl,
+        accountKeys: [signerAddress, SOLANA_MEMO_PROGRAM_ID],
+        priorityLevel: "Medium",
+        fetchImpl: doFetch,
+      });
+
       let txSignature = "";
       if (mode === "privy-server-wallet") {
         const appId = (process.env.PRIVY_APP_ID || "").trim();
         const appSecret = (process.env.PRIVY_APP_SECRET || "").trim();
         const walletId = (process.env.FTDP_PRIVY_ANCHOR_WALLET_ID || "").trim();
-        const unsigned = buildUnsignedSolanaMemoTx({
-          payerPubkeyBase58: signerAddress,
-          recentBlockhash,
-          memo,
-        });
+        let serializedBase64 = "";
+        if (priorityFeeMicroLamports > 0) {
+          const withBudget = buildUnsignedSolanaTxFromInstructions({
+            payerPubkeyBase58: signerAddress,
+            recentBlockhash,
+            instructions: [
+              buildSetComputeUnitLimitInstruction(100_000),
+              buildSetComputeUnitPriceInstruction(priorityFeeMicroLamports),
+              buildSolanaMemoInstruction(memo, signerAddress),
+            ],
+          });
+          serializedBase64 =
+            withBudget.byteLength <= SOLANA_LEGACY_TX_MAX_BYTES
+              ? withBudget.serializedBase64
+              : buildUnsignedSolanaMemoTx({ payerPubkeyBase58: signerAddress, recentBlockhash, memo }).serializedBase64;
+        } else {
+          serializedBase64 = buildUnsignedSolanaMemoTx({
+            payerPubkeyBase58: signerAddress,
+            recentBlockhash,
+            memo,
+          }).serializedBase64;
+        }
 
         const rpcBody: Record<string, unknown> = {
           method: "signAndSendTransaction",
           caip2,
           params: {
-            transaction: unsigned.serializedBase64,
+            transaction: serializedBase64,
             encoding: "base64",
           },
         };
@@ -774,12 +926,31 @@ export async function publishSolanaEpochAnchor(params: {
           };
         }
       } else {
-        const signed = buildSignedSolanaMemoTx({
-          secretKeyRaw: localKeypairRaw,
-          recentBlockhash,
-          memo,
-        });
-        signerAddress = signed.signerPubkeyBase58;
+        let serializedBase64 = "";
+        if (priorityFeeMicroLamports > 0) {
+          const withBudget = buildSignedSolanaTxFromInstructions({
+            secretKeyRaw: localKeypairRaw,
+            recentBlockhash,
+            instructions: [
+              buildSetComputeUnitLimitInstruction(100_000),
+              buildSetComputeUnitPriceInstruction(priorityFeeMicroLamports),
+              buildSolanaMemoInstruction(memo, signerAddress),
+            ],
+          });
+          if (withBudget.byteLength <= SOLANA_LEGACY_TX_MAX_BYTES) {
+            serializedBase64 = withBudget.serializedBase64;
+            signerAddress = withBudget.signerPubkeyBase58;
+          }
+        }
+        if (!serializedBase64) {
+          const signed = buildSignedSolanaMemoTx({
+            secretKeyRaw: localKeypairRaw,
+            recentBlockhash,
+            memo,
+          });
+          serializedBase64 = signed.serializedBase64;
+          signerAddress = signed.signerPubkeyBase58;
+        }
 
         const { res: sendRes, json: sendJson } = await fetchJsonWithCap<{
           result?: string;
@@ -795,7 +966,7 @@ export async function publishSolanaEpochAnchor(params: {
               jsonrpc: "2.0",
               id: 2,
               method: "sendTransaction",
-              params: [signed.serializedBase64, { encoding: "base64", preflightCommitment: "confirmed" }],
+              params: [serializedBase64, { encoding: "base64", preflightCommitment: "confirmed" }],
             }),
           },
           65_536,
@@ -887,7 +1058,7 @@ export async function publishSolanaEpochAnchor(params: {
       return {
         ok: false,
         status: 502,
-        error: err instanceof Error ? err.message : "Solana epoch anchor failed",
+        error: err instanceof Error ? redactUrlsInText(err.message) : "Solana epoch anchor failed",
       };
     }
   };
@@ -1183,7 +1354,7 @@ export async function broadcastSolanaModifySharesChunks(params: {
   }
 
   const rpcUrl = assertSafeExternalUrl(
-    (env.FTDP_SOLANA_RPC_URL || DEFAULT_SOLANA_MAINNET_RPC).trim(),
+    resolveSolanaRpcUrl(env),
     "Solana RPC URL"
   );
   let cluster = (env.FTDP_SOLANA_CLUSTER || union.solana.cluster || "mainnet-beta").trim().toLowerCase();
@@ -1224,8 +1395,56 @@ export async function broadcastSolanaModifySharesChunks(params: {
   const txSignatures: string[] = [];
   if (!ag.lastAppliedSolanaShares[union.id]) ag.lastAppliedSolanaShares[union.id] = {};
 
-  for (const updateChunk of chunksOfUpdates) {
-    const ixs = solClient.buildAdminModifySharesInstructions(signerAddress, updateChunk);
+  const priorityFeeMicroLamports = await fetchHeliusPriorityFeeMicroLamports({
+    rpcUrl,
+    accountKeys: [signerAddress, union.solana.splitterPda, union.solana.programId],
+    priorityLevel: "Medium",
+    fetchImpl: doFetch,
+  });
+
+  const pendingChunks: SolanaShareUpdate[][] = [...chunksOfUpdates];
+  const sizeProbeBlockhash = base58Encode(Buffer.alloc(32, 1));
+  while (pendingChunks.length > 0) {
+    const updateChunk = pendingChunks.shift()!;
+    const baseIxs = solClient.buildAdminModifySharesInstructions(signerAddress, updateChunk);
+    const ixsWithBudget =
+      priorityFeeMicroLamports > 0
+        ? [
+            buildSetComputeUnitLimitInstruction(Math.min(1_400_000, 50_000 + baseIxs.length * 45_000)),
+            buildSetComputeUnitPriceInstruction(priorityFeeMicroLamports),
+            ...baseIxs,
+          ]
+        : baseIxs;
+
+    const probeTx = buildUnsignedSolanaTxFromInstructions({
+      payerPubkeyBase58: signerAddress,
+      recentBlockhash: sizeProbeBlockhash,
+      instructions: ixsWithBudget,
+    });
+    let ixs = ixsWithBudget;
+    if (probeTx.byteLength > SOLANA_LEGACY_TX_MAX_BYTES) {
+      if (updateChunk.length > 1) {
+        const mid = Math.ceil(updateChunk.length / 2);
+        pendingChunks.unshift(updateChunk.slice(mid));
+        pendingChunks.unshift(updateChunk.slice(0, mid));
+        continue;
+      }
+      if (priorityFeeMicroLamports > 0) {
+        const bareProbe = buildUnsignedSolanaTxFromInstructions({
+          payerPubkeyBase58: signerAddress,
+          recentBlockhash: sizeProbeBlockhash,
+          instructions: baseIxs,
+        });
+        if (bareProbe.byteLength <= SOLANA_LEGACY_TX_MAX_BYTES) {
+          ixs = baseIxs;
+        } else {
+          throw new Error(`Solana modify_shares tx chunk exceeded 1232B MTU (${bareProbe.byteLength}B)`);
+        }
+      } else {
+        throw new Error(`Solana modify_shares tx chunk exceeded 1232B MTU (${probeTx.byteLength}B)`);
+      }
+    }
+
     const { res: bhRes, json: bhJson } = await fetchJsonWithCap<{
       result?: { value?: { blockhash?: string } };
     }>(
@@ -1396,7 +1615,7 @@ export async function broadcastSolanaModifySharesChunks(params: {
     status: "broadcasted",
     changedCount: changedUpdates.length,
     totalContributors: solanaUpdates.length,
-    chunkCount: chunksOfUpdates.length,
+    chunkCount: txSignatures.length,
     txSignatures,
   };
 }
