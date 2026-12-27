@@ -474,6 +474,12 @@ export interface AgenticState {
   blindFollows?: Record<string, import("./retargeting").StoredBlindFollow>;
   /** Merchant restock / price-drop / offer alerts delivered to blind followers */
   blindDrops?: Record<string, import("./retargeting").StoredBlindMerchantDrop>;
+  /** Suppression-only "Already Bought" blind hash lists (zero emails/identities) */
+  retargetingSuppressions?: Record<string, import("./retargeting").StoredSuppressionEntry>;
+  /** Cross-merchant warm category abandonment pools (`category:stage:YYYY-MM-DD`) */
+  warmCategoryPools?: Record<string, import("./retargeting").StoredWarmCategoryPool>;
+  /** Aggregate lookalike cohort receipt logs (never stores raw seed buyer hashes) */
+  retargetingLookalikes?: Array<import("./retargeting").StoredLookalikeReceipt>;
 }
 
 export interface DatasetPrivacyLedgerEntry {
@@ -649,6 +655,9 @@ export function createEmptyAgenticState(): AgenticState {
     retargetingNullifiers: {},
     blindFollows: {},
     blindDrops: {},
+    retargetingSuppressions: {},
+    warmCategoryPools: {},
+    retargetingLookalikes: [],
   };
 }
 
@@ -689,6 +698,9 @@ export function ensureAgenticState(store: FtdpStore): AgenticState {
   if (!ag.retargetingNullifiers) ag.retargetingNullifiers = {};
   if (!ag.blindFollows) ag.blindFollows = {};
   if (!ag.blindDrops) ag.blindDrops = {};
+  if (!ag.retargetingSuppressions) ag.retargetingSuppressions = {};
+  if (!ag.warmCategoryPools) ag.warmCategoryPools = {};
+  if (!ag.retargetingLookalikes) ag.retargetingLookalikes = [];
 
   for (const def of DEFAULT_UNION_PROFILES) {
     if (!ag.unionCatalog[def.id]) {

@@ -2209,6 +2209,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           "cachedRetargetingOffers",
           "cachedRetargetingSyncedAt",
           "dismissedRetargetingOfferIds",
+          "convertedRetargetingOfferIds",
           "retargetingFreqLedger",
           "blindDomainFollows",
           "settings",
@@ -2224,15 +2225,42 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const dismissedOfferIds = Array.isArray(stored?.dismissedRetargetingOfferIds)
           ? stored.dismissedRetargetingOfferIds
           : [];
+        const suppressedOfferIds = Array.isArray(stored?.convertedRetargetingOfferIds)
+          ? stored.convertedRetargetingOfferIds
+          : [];
         const freqLedger = stored?.retargetingFreqLedger && typeof stored.retargetingFreqLedger === "object"
           ? stored.retargetingFreqLedger
           : {};
         const blindFollows = Array.isArray(stored?.blindDomainFollows) ? stored.blindDomainFollows : [];
+        const localSeed = stored?.settings?.nodeId || "";
+        const epochWeek = getIsoWeekBucket();
+        const offerNullifiersById = {};
+        let suppressedNullifiers = [];
+        if (offers.length > 0 && localSeed) {
+          for (const o of offers.slice(0, 30)) {
+            if (o?.offerId) {
+              offerNullifiersById[o.offerId] = await computeCampaignNullifier(localSeed, o.offerId, epochWeek);
+            }
+          }
+          try {
+            const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
+            const supRes = await fetch(`${nodeBase}/v1/retargeting/suppressions`, { ...SAFE_FETCH_OPTS });
+            if (supRes.ok) {
+              const supJson = await supRes.json().catch(() => ({}));
+              suppressedNullifiers = Array.isArray(supJson?.suppressedHashes) ? supJson.suppressedHashes : [];
+            }
+          } catch {
+            suppressedNullifiers = [];
+          }
+        }
 
         const matchedOffers = matchOffersLocally({
           offers,
           localSessions,
           dismissedOfferIds,
+          suppressedOfferIds,
+          suppressedNullifiers,
+          offerNullifiersById,
           freqLedger,
         });
         const cohortPasses = deriveRotatingCohortPasses(localSessions);
@@ -2309,6 +2337,14 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const key = `${offerId}:${epochWeek}`;
             ledger[key] = (Number(ledger[key]) || 0) + 1;
             await api.storage.local.set({ retargetingFreqLedger: ledger });
+          });
+        } else if (eventType === "conversion") {
+          await withStorageLock(async () => {
+            const st = await api.storage.local.get(["convertedRetargetingOfferIds"]);
+            const prev = Array.isArray(st?.convertedRetargetingOfferIds) ? st.convertedRetargetingOfferIds : [];
+            await api.storage.local.set({
+              convertedRetargetingOfferIds: Array.from(new Set([offerId, ...prev])).slice(0, 200),
+            });
           });
         }
         const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");

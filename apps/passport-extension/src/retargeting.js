@@ -217,14 +217,31 @@ export function deriveRotatingCohortPasses(localSessions, nowMs = Date.now()) {
     }));
 }
 
+export function computeAttentionTier({ avgDwellSeconds = 0, maxScrollPct = 0, interactionSignals = 0 } = {}) {
+  const dwell = Math.max(0, Number(avgDwellSeconds || 0));
+  const scroll = Math.max(0, Math.min(100, Number(maxScrollPct || 0)));
+  const interactions = Math.max(0, Math.floor(Number(interactionSignals || 0)));
+  if (dwell >= 180 || (scroll >= 75 && dwell >= 30)) {
+    return { attentionTier: "deep", attentionMultiplier: 1.85 };
+  }
+  if (dwell >= 45 || scroll >= 40 || interactions >= 2) {
+    return { attentionTier: "engaged", attentionMultiplier: 1.35 };
+  }
+  return { attentionTier: "casual", attentionMultiplier: 1.0 };
+}
+
 /**
  * Matches signed Offer Catalog entries 100% locally against on-device browsing sessions.
- * Enforces weekly frequency caps & dismissed offer list strictly inside the browser.
+ * Enforces weekly frequency caps, dismissed offers, blind "already bought" suppressions,
+ * and Verified Human Attention Tiers strictly inside the browser.
  */
 export function matchOffersLocally({
   offers = [],
   localSessions = [],
   dismissedOfferIds = [],
+  suppressedOfferIds = [],
+  suppressedNullifiers = [],
+  offerNullifiersById = {},
   freqLedger = {},
   nowMs = Date.now(),
   lookbackDays = 14,
@@ -232,16 +249,27 @@ export function matchOffersLocally({
   const nowSec = Math.floor(nowMs / 1000);
   const cutoffSec = nowSec - Math.max(1, Math.min(90, lookbackDays)) * 86_400;
   const epochWeek = getIsoWeekBucket(nowMs);
-  const dismissed = new Set(Array.isArray(dismissedOfferIds) ? dismissedOfferIds : []);
+  const dismissed = new Set([
+    ...(Array.isArray(dismissedOfferIds) ? dismissedOfferIds : []),
+    ...(Array.isArray(suppressedOfferIds) ? suppressedOfferIds : []),
+  ]);
+  const suppressedHashSet = new Set(
+    (Array.isArray(suppressedNullifiers) ? suppressedNullifiers : []).map((h) => String(h || "").trim().toLowerCase())
+  );
 
   const topicStages = new Map();
   const topicDwell = new Map();
+  const topicMaxScroll = new Map();
+  const topicVisits = new Map();
+  const topicInteractions = new Map();
 
   for (const s of Array.isArray(localSessions) ? localSessions : []) {
     if (!s || typeof s !== "object") continue;
     const rawTs = Number(s.startedAt || 0);
     const tsSec = rawTs > 1e12 ? Math.floor(rawTs / 1000) : Math.floor(rawTs);
     if (tsSec > 0 && tsSec < cutoffSec) continue;
+    const scrollPct = Number(s.maxScrollPct || 0);
+    const highlightCount = Array.isArray(s.highlights) ? s.highlights.length : 0;
     for (const e of Array.isArray(s.entries) ? s.entries : []) {
       const topic = String(e?.topic || "").trim().toLowerCase();
       if (!TOPIC_SLUG_RE.test(topic)) continue;
@@ -254,6 +282,9 @@ export function matchOffersLocally({
       stages.add(stage);
       stages.add("open-web");
       topicDwell.set(topic, (topicDwell.get(topic) || 0) + Math.max(1, Number(e?.dwellSeconds || 20)));
+      topicVisits.set(topic, (topicVisits.get(topic) || 0) + 1);
+      topicMaxScroll.set(topic, Math.max(topicMaxScroll.get(topic) || 0, scrollPct));
+      topicInteractions.set(topic, (topicInteractions.get(topic) || 0) + highlightCount);
     }
   }
 
@@ -263,6 +294,8 @@ export function matchOffersLocally({
     if (typeof o.expiresAt === "number" && o.expiresAt <= nowSec) continue;
     const offerId = String(o.offerId || "").trim();
     if (!offerId || dismissed.has(offerId)) continue;
+    const localNullifier = String(offerNullifiersById?.[offerId] || "").trim().toLowerCase();
+    if (localNullifier && suppressedHashSet.has(localNullifier)) continue;
     const ctaUrl = validateSafeHttpsOfferUrl(o.ctaUrl);
     if (!ctaUrl) continue;
 
@@ -277,6 +310,14 @@ export function matchOffersLocally({
     const usedCount = Number(freqLedger?.[`${offerId}:${epochWeek}`] || 0);
     if (usedCount >= maxCap) continue;
 
+    const totalDwell = topicDwell.get(topic) || 0;
+    const visits = Math.max(1, topicVisits.get(topic) || 1);
+    const attention = computeAttentionTier({
+      avgDwellSeconds: totalDwell / visits,
+      maxScrollPct: topicMaxScroll.get(topic) || 0,
+      interactionSignals: topicInteractions.get(topic) || 0,
+    });
+
     matched.push({
       offerId,
       sponsorName: String(o.sponsorName || ""),
@@ -290,9 +331,11 @@ export function matchOffersLocally({
       ctaUrl,
       maxImpressionsPerWeek: maxCap,
       remainingImpressionsThisWeek: maxCap - usedCount,
+      attentionTier: attention.attentionTier,
+      attentionMultiplier: attention.attentionMultiplier,
       epochWeek,
       expiresAt: Number(o.expiresAt || 0),
-      dwellScore: topicDwell.get(topic) || 0,
+      dwellScore: totalDwell,
       source: "local-match",
       zeroPiiSent: true,
     });

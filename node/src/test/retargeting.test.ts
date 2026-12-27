@@ -221,4 +221,83 @@ test("Web3 Retargeting Suite: signed Ed25519 offers, k>=20 cohorts, ZK nullifier
   const pollAfterRevoke = await call("GET", `/v1/retargeting/drops?followHashes=${followHash}`);
   assert.equal(pollAfterRevoke.status, 200);
   assert.equal(JSON.parse(pollAfterRevoke.body).count, 0);
+
+  // 6. Cross-Merchant "Warm Category" Abandonment Pools (rejects SKU/PII; k>=20 DP pool)
+  const badAbandon = await call("POST", "/v1/retargeting/abandonments", {}, {
+    merchantId: "trailco.example",
+    category: "trail-running",
+    stage: "cart",
+    sku: "SHOE-123",
+  });
+  assert.equal(badAbandon.status, 400);
+
+  for (let i = 0; i < 22; i++) {
+    const abRes = await call("POST", "/v1/retargeting/abandonments", {}, {
+      merchantId: `merchant-${i}.example`,
+      category: "trail-running",
+      stage: "cart",
+      count: 1,
+    });
+    assert.equal(abRes.status, 201);
+  }
+  const poolsRes = await call("GET", "/v1/retargeting/abandonments?category=trail-running");
+  assert.equal(poolsRes.status, 200);
+  const poolsJson = JSON.parse(poolsRes.body);
+  assert.equal(poolsJson.kThreshold, 20);
+  assert.equal(poolsJson.pools.length, 1);
+  assert.equal(poolsJson.pools[0].kSatisfied, true);
+  assert.equal(poolsJson.pools[0].merchantCount, 22);
+
+  // 7. Lookalike Cohort Seed Exchange (DP-noised k>=20 cohorts, zero raw seed storage)
+  const lookalikeRes = await call(
+    "POST",
+    "/v1/retargeting/lookalikes",
+    { "x-ftdp-api-key": "retarget-op-key" },
+    {
+      unionId: "ftdp-panorama-behavioral-ad-union",
+      seedCohorts: [{ topic: "trail-running", intentStage: "cart", weight: 2 }],
+      seedKeyHashes: ["0x" + "11".repeat(32), "0x" + "22".repeat(32)],
+      topK: 5,
+    }
+  );
+  assert.equal(lookalikeRes.status, 200);
+  const lk = JSON.parse(lookalikeRes.body);
+  assert.equal(lk.zeroPii, true);
+  assert.equal(lk.rawSeedsStored, false);
+  assert.equal(lk.seedKeyHashesConsumed, 2);
+  assert.match(lk.receiptHash, /^0x[0-9a-f]{64}$/);
+  assert.ok(lk.cohorts.length >= 1 && lk.cohorts[0].topic === "trail-running");
+
+  // 8. Suppression-Only "Already Bought" Blind Filter
+  const supHash = "0x" + "ef".repeat(32);
+  const supPost = await call(
+    "POST",
+    "/v1/retargeting/suppressions",
+    { "x-ftdp-api-key": "retarget-op-key" },
+    {
+      offerId: offer.offerId,
+      suppressedHashes: [supHash],
+      ttlHours: 168,
+    }
+  );
+  assert.equal(supPost.status, 201);
+  const supGet = await call("GET", `/v1/retargeting/suppressions?offerId=${offer.offerId}`);
+  assert.equal(supGet.status, 200);
+  assert.ok(JSON.parse(supGet.body).suppressedHashes.includes(supHash));
+
+  // 9. Panorama First-Party Context-Slot Auction + Verified Human Attention Tiers
+  const slotRes = await call(
+    "GET",
+    `/v1/retargeting/context-slot?topic=trail-running&cohortPass=trail-running:comparison:${week}&dwellSeconds=220&scrollPct=85&interactions=3`
+  );
+  assert.equal(slotRes.status, 200);
+  const slot = JSON.parse(slotRes.body);
+  assert.equal(slot.cookieUsed, false);
+  assert.equal(slot.zeroPii, true);
+  assert.equal(slot.cohortPassAccepted, true);
+  assert.equal(slot.attentionTier, "deep");
+  assert.equal(slot.attentionMultiplier, 1.85);
+  assert.equal(slot.publisherSplitBps, 9650);
+  assert.ok(slot.suggestedCpmFloorUsdc > 1.5);
+  assert.equal(slot.topOfferPreview.offerId, offer.offerId);
 });

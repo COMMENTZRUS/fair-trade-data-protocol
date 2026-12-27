@@ -1876,7 +1876,8 @@ function renderOfferBox() {
       }
       const tag = document.createElement("div");
       tag.className = "offerbox-local-tag";
-      tag.textContent = `Local Match (${offer.topic}) · 0 PII sent · ${offer.remainingImpressionsThisWeek}/${offer.maxImpressionsPerWeek} left this wk`;
+      const tierLabel = offer.attentionTier ? ` · ${offer.attentionTier} (${offer.attentionMultiplier}×)` : "";
+      tag.textContent = `Local Match (${offer.topic})${tierLabel} · 0 PII sent · ${offer.remainingImpressionsThisWeek}/${offer.maxImpressionsPerWeek} left`;
       const body = document.createElement("div");
       body.className = "offerbox-card-body";
       body.textContent = offer.bodyText || "";
@@ -1898,6 +1899,21 @@ function renderOfferBox() {
         });
         actions.appendChild(cta);
       }
+      const boughtBtn = document.createElement("button");
+      boughtBtn.type = "button";
+      boughtBtn.className = "btn-link";
+      boughtBtn.textContent = "Already bought";
+      boughtBtn.title = "Suppress this offer permanently via blinded nullifier (0 email)";
+      boughtBtn.addEventListener("click", async () => {
+        await api.runtime.sendMessage({
+          type: "RECORD_OFFER_NULLIFIER",
+          offerId: offer.offerId,
+          eventType: "conversion",
+        });
+        currentLocalMatchedOffers = currentLocalMatchedOffers.filter((i) => i.offerId !== offer.offerId);
+        renderOfferBox();
+      });
+      actions.appendChild(boughtBtn);
       const dismissBtn = document.createElement("button");
       dismissBtn.type = "button";
       dismissBtn.className = "btn-link";

@@ -106,13 +106,19 @@ import {
 import {
   listActiveRetargetingOffers,
   listBlindDropsForFollowHashes,
+  listBlindSuppressions,
   listKAnonymousRetargetingCohorts,
+  listWarmCategoryPools,
   publishBlindMerchantDrop,
+  publishBlindSuppressions,
   recordRetargetingNullifier,
+  recordWarmCategoryAbandonment,
   revokeBlindDomainFollow,
   revokeRetargetingOffer,
   createBlindDomainFollow,
   createSignedRetargetingOffer,
+  evaluateContextSlotAuction,
+  generateLookalikeCohorts,
   getRetargetingCatalogPublicKey,
   getRetargetingOfferMetrics,
   RETARGETING_COHORT_K_THRESHOLD,
@@ -3369,6 +3375,92 @@ export async function tryHandleAgenticRoute(
     const followHashes = (url.searchParams.get("followHashes") || "").split(",").slice(0, 30);
     const drops = listBlindDropsForFollowHashes({ store, followHashes, nowSec });
     return jsonReply(200, { count: drops.length, emailsExposed: 0, drops }, { "Cache-Control": "no-store" });
+  }
+
+  // 15B. Lookalike Cohort Seed Exchange (Clean Room -> Panorama, zero raw buyer emails)
+  if (pathname === "/v1/retargeting/lookalikes" && method === "POST") {
+    const jwtOwner = resolveLivingHistoryOwnerKey(session);
+    const callerKey = isNodeOperator
+      ? "operator"
+      : jwtOwner
+        ? jwtOwner
+        : agentKey && hasAgentScope(agentKey, "manage:union")
+          ? `tenant:${agentKey.tenantId.trim().toLowerCase()}`
+          : "";
+    if (!callerKey) {
+      return jsonReply(401, { error: "Unauthorized: sign in or provide operator/agent key with manage:union" });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = generateLookalikeCohorts({ store, ownerKey: callerKey, rawBody: parsed.body, nowSec });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, res.data, { "Cache-Control": "no-store" });
+  }
+
+  // 15C. Suppression-Only "Already Bought" Blind Filter
+  if (pathname === "/v1/retargeting/suppressions" && method === "POST") {
+    const jwtOwner = resolveLivingHistoryOwnerKey(session);
+    const callerKey = isNodeOperator
+      ? "operator"
+      : jwtOwner
+        ? jwtOwner
+        : agentKey && hasAgentScope(agentKey, "manage:union")
+          ? `tenant:${agentKey.tenantId.trim().toLowerCase()}`
+          : "";
+    if (!callerKey) {
+      return jsonReply(401, { error: "Unauthorized: sign in or provide operator/agent key with manage:union" });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = publishBlindSuppressions({ store, ownerKey: callerKey, rawBody: parsed.body, nowSec });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(201, res, { "Cache-Control": "no-store" });
+  }
+
+  if (pathname === "/v1/retargeting/suppressions" && method === "GET") {
+    const offerId = url.searchParams.get("offerId") || undefined;
+    const domain = url.searchParams.get("domain") || undefined;
+    const res = listBlindSuppressions({ store, nowSec, offerId, domain });
+    return jsonReply(200, res, { "Cache-Control": "public, max-age=60" });
+  }
+
+  // 15D. Cross-Merchant "Warm Category" Abandonment Pools (`category:cart:YYYY-MM-DD`)
+  if (pathname === "/v1/retargeting/abandonments" && method === "POST") {
+    if (!consumeIpRouteLimit("retargeting_abandonment", clientIp, 60, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited" });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = recordWarmCategoryAbandonment({ store, rawBody: parsed.body, nowSec });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(201, res, { "Cache-Control": "no-store" });
+  }
+
+  if (pathname === "/v1/retargeting/abandonments" && method === "GET") {
+    const category = url.searchParams.get("category") || undefined;
+    const res = listWarmCategoryPools({ store, nowSec, category });
+    return jsonReply(200, res, { "Cache-Control": "public, max-age=60" });
+  }
+
+  // 15E. Panorama First-Party Context-Slot Auctions + Verified Human Attention Tiers
+  if (pathname === "/v1/retargeting/context-slot" && method === "GET") {
+    const topic = url.searchParams.get("topic") || "general-web";
+    const unionId = url.searchParams.get("unionId") || undefined;
+    const cohortPass = url.searchParams.get("cohortPass") || undefined;
+    const avgDwellSeconds = Number(url.searchParams.get("dwellSeconds") || "0");
+    const maxScrollPct = Number(url.searchParams.get("scrollPct") || "0");
+    const interactionSignals = Number(url.searchParams.get("interactions") || "0");
+    const res = evaluateContextSlotAuction({
+      store,
+      topic,
+      unionId,
+      cohortPass,
+      avgDwellSeconds: Number.isFinite(avgDwellSeconds) ? avgDwellSeconds : 0,
+      maxScrollPct: Number.isFinite(maxScrollPct) ? maxScrollPct : 0,
+      interactionSignals: Number.isFinite(interactionSignals) ? interactionSignals : 0,
+      nowSec,
+    });
+    return jsonReply(200, res, { "Cache-Control": "public, max-age=30" });
   }
 
   return null;
