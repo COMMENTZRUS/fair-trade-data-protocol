@@ -1597,17 +1597,49 @@ test("Browser Light Verification Node witness bundle, cryptographic attestation,
     unionsVerified: bundle.unionCount,
     zeroPiiVerified: true,
     schemaIntegrityVerified: true,
+    extensionVersion: "3.7.5",
   });
   assert.equal(secondAttest.status, 201);
   assert.equal(secondAttest.json().stats.witnessAttestations, 2);
   assert.equal(secondAttest.json().stats.shareUnits, 0);
 
-  // 6. Public network health endpoint reflects active witness nodes
+  // 5b. Invalid non-semver extensionVersion must be ignored in aggregate version map
+  mockNowSec += 600;
+  const thirdAttest = await callApi("POST", "/v1/passport/attest", {
+    payoutWallet: userWallet,
+    payoutRail: "solana-usdc",
+    verifiedNetworkDigest: bundle.networkDigest,
+    unionsVerified: bundle.unionCount,
+    zeroPiiVerified: true,
+    schemaIntegrityVerified: true,
+    extensionVersion: "evil-proto-pollute",
+  });
+  assert.equal(thirdAttest.status, 201);
+
+  // 5c. Batch signal upload increments totalBatchUploads & version bucket without creating a new witness node
+  const batchRes = await callApi("POST", "/v1/passport/batch-signals", {
+    nodeId: "node_0123456789abcdef0123",
+    unionId: "ftdp-panorama-behavioral-ad-union",
+    consentGranted: true,
+    piiFields: 0,
+    privacyMode: "standard",
+    extensionVersion: "3.7.5",
+    items: [{ topic: "clean-energy", intentChannel: "news", intentStage: "open-web", count: 2 }],
+  });
+  assert.equal(batchRes.status, 201);
+
+  // 6. Public network health endpoint reflects active witness nodes & aggregate retention counters
   const netRes = await callApi("GET", "/v1/passport/network");
   assert.equal(netRes.status, 200);
   const net = netRes.json();
   assert.equal(net.activeLightNodes, 1);
-  assert.equal(net.totalWitnessAttestations, 2);
+  assert.equal(net.activeLightNodes7d, 1);
+  assert.equal(net.activeLightNodes30d, 1);
+  assert.equal(net.totalUniqueLightNodesEver, 1);
+  assert.equal(net.totalBatchUploads, 1);
+  assert.equal(net.extensionVersions["3.7.5"], 2);
+  assert.equal(net.extensionVersions["evil-proto-pollute"], undefined);
+  assert.equal(net.totalWitnessAttestations, 3);
   assert.equal(net.zeroPiiIntegrityPct, 100);
   assert.match(net.zkEngine, /RISC Zero/i);
 

@@ -256,6 +256,10 @@ export interface LightNodeNetworkState {
   groth16PairingVerifiedAttestations?: number;
   solanaRpcVerifiedAttestations?: number;
   edgeDpProtectedBatches?: number;
+  totalBatchUploads?: number;
+  totalUniqueLightNodesEver?: number;
+  /** Aggregate ping/batch count by validated extension semver (zero PII) */
+  extensionVersions?: Record<string, number>;
   /** contributorIdHash => lastAttestedAt unix seconds */
   witnessLastSeen: Record<string, number>;
   latestNetworkDigest?: string;

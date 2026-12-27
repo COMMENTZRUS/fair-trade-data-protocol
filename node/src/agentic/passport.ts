@@ -161,6 +161,11 @@ export interface LightNodeWitnessBundle {
 
 export interface LightNodeNetworkHealthView {
   activeLightNodes: number;
+  activeLightNodes7d: number;
+  activeLightNodes30d: number;
+  totalUniqueLightNodesEver: number;
+  totalBatchUploads: number;
+  extensionVersions: Record<string, number>;
   totalWitnessAttestations: number;
   groth16PairingVerifiedAttestations: number;
   solanaRpcVerifiedAttestations: number;
@@ -185,6 +190,24 @@ export interface LightNodeNetworkHealthView {
 export const LIGHT_NODE_BONUS_SHARES = 25;
 export const LIGHT_NODE_COOLDOWN_SEC = 540; // 9 minutes (matches 10-minute chrome.alarms schedule)
 const LIGHT_NODE_ACTIVE_WINDOW_SEC = 24 * 60 * 60; // Active if witnessed within last 24 hours
+const LIGHT_NODE_7D_WINDOW_SEC = 7 * 24 * 60 * 60;
+const LIGHT_NODE_30D_WINDOW_SEC = 30 * 24 * 60 * 60;
+const EXT_VERSION_BUCKET_RE = /^\d{1,2}\.\d{1,2}\.\d{1,3}$/;
+const MAX_EXT_VERSION_BUCKETS = 40;
+
+function recordExtensionVersionCount(
+  net: { extensionVersions?: Record<string, number> },
+  rawVersion: unknown
+): void {
+  if (typeof rawVersion !== "string") return;
+  const ver = rawVersion.trim();
+  if (!EXT_VERSION_BUCKET_RE.test(ver)) return;
+  if (!net.extensionVersions) net.extensionVersions = {};
+  if (!(ver in net.extensionVersions) && Object.keys(net.extensionVersions).length >= MAX_EXT_VERSION_BUCKETS) {
+    return;
+  }
+  net.extensionVersions[ver] = (net.extensionVersions[ver] || 0) + 1;
+}
 
 export function validatePassportSignalPayload(raw: unknown): PassportValidationResult {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -903,8 +926,15 @@ export function buildPublicEpochReceiptPayload(
 export function buildLightNodeNetworkHealth(store: FtdpStore, nowSec: number): LightNodeNetworkHealthView {
   const ag = ensureAgenticState(store);
   const net = ag.lightNodeNetwork || { totalAttestations: 0, witnessLastSeen: {} };
-  const cutoff = nowSec - LIGHT_NODE_ACTIVE_WINDOW_SEC;
-  const activeLightNodes = Object.values(net.witnessLastSeen || {}).filter((ts) => ts >= cutoff).length;
+  const lastSeenMap = net.witnessLastSeen || {};
+  const lastSeenValues = Object.values(lastSeenMap);
+  const cutoff24h = nowSec - LIGHT_NODE_ACTIVE_WINDOW_SEC;
+  const cutoff7d = nowSec - LIGHT_NODE_7D_WINDOW_SEC;
+  const cutoff30d = nowSec - LIGHT_NODE_30D_WINDOW_SEC;
+  const activeLightNodes = lastSeenValues.filter((ts) => ts >= cutoff24h).length;
+  const activeLightNodes7d = lastSeenValues.filter((ts) => ts >= cutoff7d).length;
+  const activeLightNodes30d = lastSeenValues.filter((ts) => ts >= cutoff30d).length;
+  const totalUniqueLightNodesEver = Math.max(net.totalUniqueLightNodesEver || 0, lastSeenValues.length);
   const bundle = buildLightNodeWitnessBundle(store, nowSec);
   const groth16VerifiedUnions = bundle.unions.filter((u) => u.zkClaim.groth16Verified).length;
   const starkVerifiedUnions = bundle.unions.filter((u) => u.zkClaim.starkVerified).length;
@@ -914,6 +944,11 @@ export function buildLightNodeNetworkHealth(store: FtdpStore, nowSec: number): L
 
   return {
     activeLightNodes,
+    activeLightNodes7d,
+    activeLightNodes30d,
+    totalUniqueLightNodesEver,
+    totalBatchUploads: net.totalBatchUploads || 0,
+    extensionVersions: { ...(net.extensionVersions || {}) },
     totalWitnessAttestations: net.totalAttestations || 0,
     groth16PairingVerifiedAttestations: net.groth16PairingVerifiedAttestations || 0,
     solanaRpcVerifiedAttestations: net.solanaRpcVerifiedAttestations || 0,
@@ -1478,7 +1513,16 @@ export function recordLightNodeAttestation(params: {
     ag.lightNodeNetwork.solanaRpcVerifiedAttestations =
       (ag.lightNodeNetwork.solanaRpcVerifiedAttestations || 0) + 1;
   }
+  const isNewWitness = !(contributorIdHash in ag.lightNodeNetwork.witnessLastSeen);
+  ag.lightNodeNetwork.totalUniqueLightNodesEver = Math.max(
+    ag.lightNodeNetwork.totalUniqueLightNodesEver || 0,
+    Object.keys(ag.lightNodeNetwork.witnessLastSeen).length
+  );
   ag.lightNodeNetwork.witnessLastSeen[contributorIdHash] = nowSec;
+  if (isNewWitness) {
+    ag.lightNodeNetwork.totalUniqueLightNodesEver += 1;
+  }
+  recordExtensionVersionCount(ag.lightNodeNetwork, obj.extensionVersion);
   const witnessKeys = Object.keys(ag.lightNodeNetwork.witnessLastSeen);
   if (witnessKeys.length > 10_000) {
     const sortedW = witnessKeys.sort(
@@ -1769,10 +1813,12 @@ export function ingestPassportBatchSignals(params: {
   existing.lastSignalAt = nowSec;
   ag.passportContributors[nodeId] = existing;
   pruneAgenticMap(ag.passportContributors, 5000, (c) => c.lastSignalAt || c.firstSeenAt);
+  if (!ag.lightNodeNetwork) {
+    ag.lightNodeNetwork = { totalAttestations: 0, witnessLastSeen: {} };
+  }
+  ag.lightNodeNetwork.totalBatchUploads = (ag.lightNodeNetwork.totalBatchUploads || 0) + 1;
+  recordExtensionVersionCount(ag.lightNodeNetwork, obj.extensionVersion);
   if (privacyModeRaw === "edge-ldp-krr") {
-    if (!ag.lightNodeNetwork) {
-      ag.lightNodeNetwork = { totalAttestations: 0, witnessLastSeen: {} };
-    }
     ag.lightNodeNetwork.edgeDpProtectedBatches = (ag.lightNodeNetwork.edgeDpProtectedBatches || 0) + 1;
   }
   store.persist();
