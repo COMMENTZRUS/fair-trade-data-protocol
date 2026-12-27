@@ -975,7 +975,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                   title: "M4.6: ZK-Validium Decentralization Suite & Living History Light Node",
                   items: [
                     "Permanent $0 Arweave receipts dual-anchored inside Solana Mainnet-Beta Memos (zero raw user data or PII ever uploaded to Arweave or Solana).",
-                    "Living History v3.10.0 Chrome/Brave/Firefox extension verifies BLS12-381 Groth16 proofs fail-closed right in your browser against pinned VK, imageId, and anchor signer(s).",
+                    "Living History v3.11.0 Chrome/Brave/Firefox (Desktop & Android 142+) extension verifies BLS12-381 Groth16 proofs fail-closed right in your browser against pinned VK, imageId, and anchor signer(s).",
                     "Permissionless Solana L1 Force-Revoke Escape Hatch, 1-command read-only federated zero-PII DefraDB replicas (FtdpPiiVault never synced), and optional client-wrapped v1-client: PII vaults.",
                   ],
                 },

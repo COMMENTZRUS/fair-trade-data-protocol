@@ -20,8 +20,20 @@ body {
   font-size: 11px;
   line-height: 1.4;
   height: 100vh;
+  height: 100dvh;
   max-height: 100vh;
+  max-height: 100dvh;
   overflow: hidden;
+  -webkit-text-size-adjust: 100%;
+}
+
+button,
+a,
+input,
+select,
+label.switch,
+.union-check-item {
+  touch-action: manipulation;
 }
 
 /* Visible themed scrollbars for Firefox Gecko & Chromium */
@@ -67,7 +79,9 @@ body {
 body.full-view {
   width: 100%;
   height: 100vh;
+  height: 100dvh;
   max-height: 100vh;
+  max-height: 100dvh;
   display: flex;
   justify-content: center;
   background: radial-gradient(circle at top, #0d2b3e 0%, #06141e 70%);
@@ -78,6 +92,7 @@ body.full-view {
   width: 100%;
   height: 100%;
   max-height: 100vh;
+  max-height: 100dvh;
   min-height: 0;
   overflow: hidden;
   display: flex;
@@ -88,12 +103,18 @@ body.full-view {
 body.full-view .app {
   max-width: 780px;
   height: 100vh;
+  height: 100dvh;
   max-height: 100vh;
+  max-height: 100dvh;
   min-height: 0;
   overflow: hidden;
   border-left: 1px solid rgba(104, 199, 189, 0.16);
   border-right: 1px solid rgba(104, 199, 189, 0.16);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+}
+
+body.full-view #expandBtn {
+  display: none;
 }
 
 /* Header (compact single-row ~29px, ~60% shorter than original) */
@@ -1366,4 +1387,209 @@ details.log-box summary {
   font-size: 8.5px;
   color: #86efac;
   font-weight: 700;
+}
+
+/* ==================== FIREFOX FOR ANDROID / MOBILE TOUCH RESPONSIVENESS ==================== */
+@media (max-width: 780px) {
+  body.full-view .app {
+    border-left: none;
+    border-right: none;
+    box-shadow: none;
+  }
+}
+
+@media (pointer: coarse) {
+  body {
+    font-size: 13.5px;
+    line-height: 1.45;
+  }
+  .header {
+    padding: calc(8px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) 8px calc(12px + env(safe-area-inset-left, 0px));
+    gap: 10px;
+  }
+  .brand-logo {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+  }
+  .brand-title {
+    font-size: 14px;
+  }
+  .brand-sub {
+    font-size: 11px;
+  }
+  .header .icon-btn {
+    width: 36px;
+    height: 36px;
+    font-size: 14px;
+    border-radius: 9px;
+  }
+  .switch {
+    width: 40px;
+    height: 24px;
+  }
+  .slider::before {
+    width: 18px;
+    height: 18px;
+    left: 3px;
+    bottom: 3px;
+  }
+  .switch input:checked + .slider::before {
+    transform: translateX(16px);
+  }
+  .nav-tabs {
+    padding: 8px calc(10px + env(safe-area-inset-right, 0px)) 8px calc(10px + env(safe-area-inset-left, 0px));
+    gap: 6px;
+  }
+  .tab-btn {
+    min-height: 40px;
+    padding: 8px 6px;
+    font-size: 12px;
+    border-radius: 10px;
+    white-space: normal;
+  }
+  .tab-panel {
+    padding: 12px calc(12px + env(safe-area-inset-right, 0px)) 12px calc(12px + env(safe-area-inset-left, 0px));
+    gap: 12px;
+    -webkit-overflow-scrolling: touch;
+  }
+  /* 16px prevents unwanted mobile browser zoom on input focus */
+  .search-input,
+  .input-sm,
+  .chat-composer .search-input,
+  .chat-model-select {
+    font-size: 16px;
+    min-height: 42px;
+    padding: 9px 12px;
+  }
+  .chat-composer {
+    gap: 8px;
+    align-items: center;
+  }
+  .chat-composer .search-input {
+    padding: 9px 44px 9px 12px;
+  }
+  .prompt-help-btn {
+    right: 6px;
+    width: 30px;
+    height: 30px;
+    font-size: 14px;
+  }
+  .prompt-item,
+  .prompt-popover button {
+    min-height: 40px;
+    padding: 9px 11px;
+    font-size: 13px;
+  }
+  .btn-send {
+    min-height: 42px;
+    padding: 0 16px;
+    font-size: 13.5px;
+    border-radius: 10px;
+  }
+  .bubble {
+    font-size: 13.5px;
+    line-height: 1.48;
+    padding: 10px 12px;
+    max-width: 92%;
+  }
+  .bubble-meta {
+    font-size: 11px;
+  }
+  .time-pill {
+    min-height: 34px;
+    padding: 6px 12px;
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .session-title {
+    font-size: 14px;
+  }
+  .session-meta,
+  .intent-badge,
+  .looking-back-sub {
+    font-size: 11.5px;
+  }
+  .setting-title {
+    font-size: 13.5px;
+  }
+  .setting-desc,
+  .union-check-desc,
+  .toast,
+  .log-item,
+  .offerbox-card,
+  .offerbox-list,
+  .offerbox-hint,
+  .offerbox-cta-link,
+  .offerbox-local-tag,
+  .cohort-pass-pill {
+    font-size: 12px;
+  }
+  .union-check-name {
+    font-size: 13px;
+  }
+  .union-check-item {
+    padding: 11px 12px;
+    gap: 11px;
+  }
+  .union-check-item input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+  }
+  .btn-oauth-primary,
+  .btn-soft,
+  .btn-chat-session {
+    min-height: 40px;
+    font-size: 13px;
+    padding: 9px 12px;
+  }
+  .btn-link {
+    min-height: 32px;
+    font-size: 12px;
+    padding: 4px 6px;
+  }
+  .union-count-pill {
+    font-size: 11px;
+    padding: 3px 8px;
+  }
+  .footer-bar {
+    padding: 8px calc(12px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px));
+    font-size: 11.5px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .offerbox-icon-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+  }
+  .offerbox-drawer {
+    left: calc(8px + env(safe-area-inset-left, 0px));
+    right: calc(8px + env(safe-area-inset-right, 0px));
+    max-width: none;
+    bottom: calc(60px + env(safe-area-inset-bottom, 0px));
+    max-height: calc(100dvh - 120px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  }
+  .offerbox-title {
+    font-size: 13.5px;
+  }
+  .offerbox-sub {
+    font-size: 11.5px;
+  }
+  .offerbox-close {
+    width: 34px;
+    height: 34px;
+    font-size: 18px;
+  }
+}
+
+@media (max-width: 380px) and (pointer: coarse) {
+  .tab-btn {
+    font-size: 11px;
+    padding: 6px 4px;
+  }
+  .brand-sub {
+    display: none;
+  }
 }

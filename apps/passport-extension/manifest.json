@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Living History App",
   "short_name": "Living History",
-  "version": "3.10.0",
+  "version": "3.11.0",
   "description": "Private, searchable Living History: auto-save clean sessions, chat with past research, and verify zero-PII Data Unions.",
   "permissions": [
     "storage",
@@ -83,6 +83,9 @@
           "websiteActivity"
         ]
       }
+    },
+    "gecko_android": {
+      "strict_min_version": "142.0"
     }
   }
 }

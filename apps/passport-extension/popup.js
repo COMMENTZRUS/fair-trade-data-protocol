@@ -190,7 +190,10 @@ function switchTab(name) {
   }
   if (name === "chat") {
     renderChat();
-    setTimeout(() => chatInput?.focus(), 40);
+    const isTouch = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+    if (!isTouch) {
+      setTimeout(() => chatInput?.focus(), 40);
+    }
   }
 }
 

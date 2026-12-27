@@ -1111,7 +1111,7 @@ function configureSidePanelBehavior() {
 
 configureSidePanelBehavior();
 
-browserApi.action?.onClicked?.addListener((tab) => {
+browserApi.action?.onClicked?.addListener(async (tab) => {
   try {
     if (browserApi.sidebarAction?.toggle) {
       void browserApi.sidebarAction.toggle();
@@ -1119,7 +1119,16 @@ browserApi.action?.onClicked?.addListener((tab) => {
     }
     if (browserApi.sidePanel?.open && tab?.windowId != null) {
       void browserApi.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+      return;
     }
+    // Firefox for Android fallback (no sidebarAction or sidePanel API): open/focus full-screen tab
+    const fullUrl = browserApi.runtime.getURL("popup.html?full=1");
+    const existing = await browserApi.tabs?.query?.({ url: `${browserApi.runtime.getURL("popup.html")}*` }).catch(() => []);
+    if (existing?.[0]?.id != null && browserApi.tabs?.update) {
+      await browserApi.tabs.update(existing[0].id, { active: true });
+      return;
+    }
+    await browserApi.tabs?.create?.({ url: fullUrl });
   } catch {
     // ignore
   }
@@ -1210,8 +1219,9 @@ browserApi.tabs.onRemoved.addListener(async (tabId) => {
   }
 });
 
-browserApi.windows.onFocusChanged.addListener(async (windowId) => {
-  if (windowId === browserApi.windows.WINDOW_ID_NONE) {
+// Guarded because browser.windows is unavailable on Firefox for Android (GeckoView)
+browserApi.windows?.onFocusChanged?.addListener(async (windowId) => {
+  if (windowId === browserApi.windows?.WINDOW_ID_NONE) {
     await flushCurrentTabSession();
     return;
   }

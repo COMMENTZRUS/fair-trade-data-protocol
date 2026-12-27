@@ -163,7 +163,7 @@ const ATTACK_SCENARIOS: AttackScenario[] = [
     ftdpSteps: [
       "Exact k-ary Randomized Response (k-RR, default ε = 3.0) flips topics locally before upload.",
       "Outbound nodeId rotates every 6 hours via SHA-256(localSeed + epochBucket).",
-      "Local seed never leaves your device; toggleable in Settings (on by default in v3.10.0).",
+      "Local seed never leaves your device; toggleable in Settings (on by default in v3.11.0).",
     ],
     ftdpOutcome: "Plausible deniability on every topic and unlinkable 6-hour windows.",
     enforcement: "privacyMode: \"edge-ldp-krr\" · 6h ephemeral node_<24 hex>",
@@ -224,7 +224,7 @@ const DEFENSE_MATRIX = [
     vector: "Cross-batch browser linkage",
     naive: "Permanent node ID + exact topics form long-term profile",
     control: "Edge LDP k-RR randomized response + 6h rotating SHA-256 node ID",
-    enforcement: "edgePrivacy.js · Living History v3.10.0",
+    enforcement: "edgePrivacy.js · Living History v3.11.0",
   },
 ];
 
@@ -344,7 +344,7 @@ export function AntiReconstructionPage({
         <div className="v2-container">
           <div style={{ maxWidth: 820, marginBottom: 28 }}>
             <span className="v2-eyebrow gold">
-              DATA ATTACKS &amp; PRIVACY DEFENSE · FTDP v3.10.0
+              DATA ATTACKS &amp; PRIVACY DEFENSE · FTDP v3.11.0
             </span>
             <h1
               style={{
@@ -372,7 +372,7 @@ export function AntiReconstructionPage({
                 Open Data Clean Rooms →
               </button>
               <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenLivingHistory}>
-                Living History v3.10.0 →
+                Living History v3.11.0 →
               </button>
             </div>
           </div>
@@ -636,7 +636,7 @@ export function AntiReconstructionPage({
                 </svg>
                 <div style={{ fontSize: "0.72rem", color: "#94a3b8", marginTop: 6 }}>
                   Browser simulation using Gaussian approximation (σ ≈ {demoRun.sigma.toFixed(1)}, sensitivity = {DEMO_SENSITIVITY}).
-                  Defaults to <strong>ε = 3.0</strong> to match Living History v3.10.0 Edge LDP (~46.6% true / ~53.4% randomized at K=24); slide lower to preview stronger server-side DP budgets.
+                  Defaults to <strong>ε = 3.0</strong> to match Living History v3.11.0 Edge LDP (~46.6% true / ~53.4% randomized at K=24); slide lower to preview stronger server-side DP budgets.
                 </div>
               </div>
 
@@ -689,7 +689,7 @@ export function AntiReconstructionPage({
           <div className="v2-grid-2" style={{ gap: 18 }}>
             <div className="v2-card" style={{ padding: 22 }}>
               <span className="v2-pill aqua" style={{ marginBottom: 10 }}>Surface 1 · Browser Edge</span>
-              <h3 style={{ margin: "4px 0 8px", color: "var(--v2-navy)" }}>Living History v3.10.0 Extension</h3>
+              <h3 style={{ margin: "4px 0 8px", color: "var(--v2-navy)" }}>Living History v3.11.0 Extension</h3>
               <ul style={{ margin: 0, paddingLeft: 18, color: "var(--v2-slate)", fontSize: "0.88rem", lineHeight: 1.65 }}>
                 <li>Local-only Privacy Firewall strips URLs, queries, banking, medical, and login pages.</li>
                 <li>Clamps outbound rollup batches to <strong>≤ 3 per topic</strong> and <strong>≤ 12 total</strong>.</li>
@@ -806,7 +806,7 @@ export function AntiReconstructionPage({
               Open Data Clean Rooms
             </button>
             <button type="button" className="v2-btn v2-btn-primary" onClick={onOpenLivingHistory}>
-              Living History v3.10.0
+              Living History v3.11.0
             </button>
             <button type="button" className="v2-btn v2-btn-glass" onClick={onOpenDevelopers}>
               Developer Docs

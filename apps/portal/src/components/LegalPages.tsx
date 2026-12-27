@@ -142,7 +142,7 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
 
             <h3>5. Living History App Browser Extension (Chrome, Brave &amp; Firefox)</h3>
             <p>
-              The optional open-source <strong>Living History App</strong> browser extension (v3.10.0)
+              The optional open-source <strong>Living History App</strong> browser extension (v3.11.0, Desktop &amp; Firefox for Android 142+)
               uses a local-first, zero-PII design with zero wallet or account setup required, zero
               cross-site cookies or retargeting pixels (matching Ed25519-signed Quiet OfferBox items
               and coarse locale/timezone <code>regionCohorts</code> strictly on-device with no IP or

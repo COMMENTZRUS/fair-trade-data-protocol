@@ -63,7 +63,7 @@ const extRoot = path.resolve(__dirname, "..");
 test("Manifest V3 declares minimal permissions, native sidebar, and Chrome/Firefox compatibility", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, "3.10.0");
+  assert.equal(manifest.version, "3.11.0");
   assert.equal(manifest.name, "Living History App");
   assert.ok(!manifest.permissions.includes("cookies"), "Extension must NEVER request cookies permission");
   assert.ok(!manifest.permissions.includes("history"), "Extension must NEVER request browsing history permission");
@@ -73,6 +73,7 @@ test("Manifest V3 declares minimal permissions, native sidebar, and Chrome/Firef
   assert.equal(manifest.side_panel?.default_path, "popup.html", "Chrome/Brave side_panel must point to popup.html");
   assert.equal(manifest.sidebar_action?.default_panel, "popup.html", "Firefox sidebar_action must point to popup.html");
   assert.ok(manifest.browser_specific_settings?.gecko?.id, "Firefox Gecko manifest ID must be present");
+  assert.equal(manifest.browser_specific_settings?.gecko_android?.strict_min_version, "142.0", "Firefox for Android 142+ must be declared for data_collection_permissions");
   assert.equal(manifest.commands?._execute_action?.suggested_key?.default, "Alt+X");
   assert.equal(manifest.commands?._execute_action?.suggested_key?.mac, "Alt+X");
   for (const size of ["16", "48", "128"]) {
@@ -1020,7 +1021,7 @@ test("Edge LDP (v3.7.0): k-RR randomized response, clamping, 6h rotating node ID
   } = await import("../src/edgePrivacy.js");
   const { CANONICAL_EDGE_TOPICS, EXTENSION_VERSION } = await import("../src/firewall.js");
 
-  assert.equal(EXTENSION_VERSION, "3.10.0");
+  assert.equal(EXTENSION_VERSION, "3.11.0");
   assert.ok(CANONICAL_EDGE_TOPICS.length >= 10, "Canonical edge topic universe must be non-trivial");
 
   // 1. Rotating 6-hour ephemeral node ID
@@ -1298,7 +1299,7 @@ test("Whole-stack security regressions: C1, H15, H17, M3, M6, M10, L2, L3, L5, L
   assert.match(byoSrc, /AbortSignal\.timeout\(30_000\)/, "L7: timeout on OpenRouter fetch");
 
   const readme = fs.readFileSync(path.join(extRoot, "README.md"), "utf8");
-  assert.match(readme, /v3\.10\.0/, "INFO: README version updated to v3.10.0");
+  assert.match(readme, /v3\.11\.0/, "INFO: README version updated to v3.11.0");
 });
 
 test("Cross-Site Opt-In Consent lives in Settings while Quiet OfferBox lives in bottom-right gift box icon", () => {
@@ -1651,4 +1652,27 @@ test("Relative regionCohorts auto-bucketing & local Quiet OfferBox matching (zer
   // Cohort pass carries optional regionCohort
   const passes = deriveRotatingCohortPasses(sessions, nowMs, { region: "US-ET" });
   assert.equal(passes[0].regionCohort, "US-ET");
+});
+
+test("Firefox for Android compatibility & responsive mobile UI (v3.11.0)", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8"));
+  assert.equal(manifest.browser_specific_settings?.gecko?.strict_min_version, "140.0");
+  assert.equal(manifest.browser_specific_settings?.gecko_android?.strict_min_version, "142.0");
+
+  const bgSrc = fs.readFileSync(path.join(extRoot, "src", "background.js"), "utf8");
+  assert.match(bgSrc, /browserApi\.windows\?\.onFocusChanged\?\.addListener/, "Must guard browser.windows for GeckoView");
+  assert.match(bgSrc, /popup\.html\?full=1/, "action.onClicked must fall back to opening full-screen popup.html on Android");
+
+  const popupHtml = fs.readFileSync(path.join(extRoot, "popup.html"), "utf8");
+  assert.match(popupHtml, /viewport-fit=cover/, "Viewport meta must opt into safe-area insets");
+
+  const popupCss = fs.readFileSync(path.join(extRoot, "popup.css"), "utf8");
+  assert.match(popupCss, /100dvh/, "Must use dynamic viewport height for Android address bar/keyboard");
+  assert.match(popupCss, /env\(safe-area-inset-bottom/, "Footer/drawer must respect Android gesture bar insets");
+  assert.match(popupCss, /@media\s*\(pointer:\s*coarse\)/, "Must adapt layout and tap targets for touch screens");
+  assert.match(popupCss, /touch-action:\s*manipulation/, "Controls must disable double-tap delay");
+  assert.match(popupCss, /font-size:\s*16px/, "Inputs must use 16px font on touch screens to prevent auto-zoom");
+
+  const popupJs = fs.readFileSync(path.join(extRoot, "popup.js"), "utf8");
+  assert.match(popupJs, /pointer:\s*coarse/, "Must skip auto-focusing chatInput on touch screens");
 });
