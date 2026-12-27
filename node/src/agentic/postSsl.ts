@@ -87,9 +87,11 @@ export function getComplianceTiers() {
         name: "Community Free (Let's Encrypt Tier)",
         priceMonthlyUsdc: 0,
         foreverFree: true,
-        monthlyReceiptsIncluded: 50_000,
+        annualReceiptsIncluded: 10_000,
+        monthlyReceiptsIncluded: 10_000,
+        quotaPeriod: "year",
         features: [
-          "Timestamped GDPR / CCPA / TCPA opt-in receipts",
+          "Up to 10,000 timestamped GDPR / CCPA / TCPA records / year",
           "/.well-known/ftdp-consent.json manifest generator & verifier",
           "Open-Loop Suppression feed (?format=suppression)",
           "Public single-proof verification & X-FTDP-Consent-Proof headers",
@@ -99,9 +101,10 @@ export function getComplianceTiers() {
       {
         id: "growth-usdc",
         name: "Growth Compliance",
-        priceMonthlyUsdc: 49,
+        priceMonthlyUsdc: 99,
         foreverFree: false,
         monthlyReceiptsIncluded: 500_000,
+        quotaPeriod: "month",
         features: [
           "Everything in Community Free",
           "High-volume real-time Send-Gate (POST /v1/compliance/check)",
@@ -114,9 +117,10 @@ export function getComplianceTiers() {
       {
         id: "enterprise-usdc",
         name: "Enterprise & Regulatory",
-        priceMonthlyUsdc: 299,
+        priceMonthlyUsdc: 599,
         foreverFree: false,
         monthlyReceiptsIncluded: 5_000_000,
+        quotaPeriod: "month",
         features: [
           "Everything in Growth Compliance",
           "Managed Blind Email Relay (up to 100k zero-exposure sends/mo)",

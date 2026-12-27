@@ -92,7 +92,7 @@ export function Footer({
               </button>
             )}
             <button type="button" className="v2-footer-link" onClick={onOpenOnboard}>Connect Your Website</button>
-            <button type="button" className="v2-footer-link" onClick={onOpenDashboard}>Publisher Dashboard</button>
+            <button type="button" className="v2-footer-link" onClick={onOpenDashboard}>Site Owner Dashboard</button>
           </div>
 
           <div>

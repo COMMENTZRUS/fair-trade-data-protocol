@@ -13,6 +13,8 @@ interface ComplianceProofsPageProps {
   onOpenDevelopers: () => void;
   copyText?: (label: string, text: string) => void;
   notify?: (text: string, isError?: boolean) => void;
+  embedded?: boolean;
+  defaultTab?: "simulator" | "studio" | "blind" | "verifier";
 }
 
 interface SimContact {
@@ -146,9 +148,11 @@ export function ComplianceProofsPage({
   onOpenDevelopers,
   copyText,
   notify,
+  embedded = false,
+  defaultTab = "simulator",
 }: ComplianceProofsPageProps) {
   const apiBase = (nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
-  const [activeTab, setActiveTab] = useState<"simulator" | "studio" | "blind" | "verifier">("simulator");
+  const [activeTab, setActiveTab] = useState<"simulator" | "studio" | "blind" | "verifier">(defaultTab);
   const [activePlugin, setActivePlugin] = useState<CompliancePluginId>("shopify");
 
   // Tab 1: Interactive Simulator (no login)
@@ -235,11 +239,13 @@ export function ComplianceProofsPage({
   } | null>(null);
   const [relayProvider, setRelayProvider] = useState<string>("");
   const [planStatus, setPlanStatus] = useState<{
+    quotaPeriod?: "year" | "month";
     activePlan: { id: string; name: string; priceMonthlyUsdc: number };
     subscription: { expiresAtIso: string; txSignature: string } | null;
     usage: {
       receiptsIssued: number;
       receiptsLimit: number;
+      receiptPeriod?: "year" | "month";
       blindEmailsSent: number;
       blindEmailsLimit: number;
     };
@@ -1007,14 +1013,15 @@ const res = await sendSmsWithFtdpGate({
     };
   });
 
+  const Wrapper = embedded ? "div" : "main";
   return (
-    <main style={{ background: "#f7f3ea", minHeight: "85vh" }}>
+    <Wrapper style={{ background: "#f7f3ea", minHeight: embedded ? undefined : "85vh" }}>
       {/* ==================== HERO ==================== */}
       <section
         style={{
           background: "linear-gradient(155deg, #061b29 0%, #0d3247 55%, #114358 100%)",
           color: "#ffffff",
-          padding: "56px 0 46px",
+          padding: embedded ? "28px 0 24px" : "56px 0 46px",
           borderBottom: "1px solid rgba(104, 199, 189, 0.25)",
         }}
       >
@@ -1990,9 +1997,9 @@ X-FTDP-Manifest: 0x8a3f9d2c...
                   )}
                 </div>
                 <h3 style={{ margin: "0 0 4px", color: "var(--v2-navy)" }}>Community Free</h3>
-                <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "#059669", marginBottom: 10 }}>$0 <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>/ month</span></div>
+                <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "#059669", marginBottom: 10 }}>$0 <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>/ year</span></div>
                 <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.65 }}>
-                  <li>50,000 timestamped receipts / mo (enforced)</li>
+                  <li>Up to 10,000 consent records / year (enforced)</li>
                   <li><code>/.well-known/ftdp-consent.json</code> manifest</li>
                   <li>Open-Loop Suppression blacklist feed</li>
                   <li>All 8 merchant plugins &amp; snippet v1.7.0</li>
@@ -2021,9 +2028,9 @@ X-FTDP-Manifest: 0x8a3f9d2c...
                   )}
                 </div>
                 <h3 style={{ margin: "0 0 4px", color: "var(--v2-navy)" }}>Growth Compliance</h3>
-                <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "var(--v2-navy)", marginBottom: 10 }}>$49 <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>USDC / 30d</span></div>
+                <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "var(--v2-navy)", marginBottom: 10 }}>$99 <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>USDC / 30d</span></div>
                 <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.65 }}>
-                  <li>500,000 timestamped receipts / mo</li>
+                  <li>500,000 timestamped records / mo</li>
                   <li>Real-time Send-Gate &amp; quiet-hours API</li>
                   <li>BYO carrier / FCC RND timestamp gating</li>
                   <li>Deletion Certificates (up to 10 processors)</li>
@@ -2040,10 +2047,10 @@ X-FTDP-Manifest: 0x8a3f9d2c...
                 {checkoutBusy && checkoutPlanId === "growth-usdc"
                   ? "Creating Invoice..."
                   : planStatus?.activePlan?.id === "growth-usdc"
-                  ? "Renew +30 Days ($49 USDC) →"
+                  ? "Renew +30 Days ($99 USDC) →"
                   : isSignedIn
-                  ? "Buy Growth — $49 USDC →"
-                  : "Sign In to Buy ($49 USDC) →"}
+                  ? "Buy Growth — $99 USDC →"
+                  : "Sign In to Buy ($99 USDC) →"}
               </button>
             </div>
 
@@ -2056,9 +2063,9 @@ X-FTDP-Manifest: 0x8a3f9d2c...
                   )}
                 </div>
                 <h3 style={{ margin: "0 0 4px", color: "var(--v2-navy)" }}>Enterprise &amp; Regulatory</h3>
-                <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "var(--v2-navy)", marginBottom: 10 }}>$299 <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>USDC / 30d</span></div>
+                <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "var(--v2-navy)", marginBottom: 10 }}>$599 <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>USDC / 30d</span></div>
                 <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.65 }}>
-                  <li>5,000,000 timestamped receipts / mo</li>
+                  <li>5,000,000 timestamped records / mo</li>
                   <li>100,000 Blind Email Relay sends / mo</li>
                   <li>Deletion Certificates (up to 50 processors)</li>
                   <li>Groth16 + Arweave + Solana audits</li>
@@ -2075,10 +2082,10 @@ X-FTDP-Manifest: 0x8a3f9d2c...
                 {checkoutBusy && checkoutPlanId === "enterprise-usdc"
                   ? "Creating Invoice..."
                   : planStatus?.activePlan?.id === "enterprise-usdc"
-                  ? "Renew +30 Days ($299 USDC) →"
+                  ? "Renew +30 Days ($599 USDC) →"
                   : isSignedIn
-                  ? "Buy Enterprise — $299 USDC →"
-                  : "Sign In to Buy ($299 USDC) →"}
+                  ? "Buy Enterprise — $599 USDC →"
+                  : "Sign In to Buy ($599 USDC) →"}
               </button>
             </div>
           </div>
@@ -2092,7 +2099,7 @@ X-FTDP-Manifest: 0x8a3f9d2c...
                     <>
                       <strong>Active Plan:</strong> {planStatus.activePlan.name} ·{" "}
                       <span>
-                        {planStatus.usage.receiptsIssued.toLocaleString()} / {planStatus.usage.receiptsLimit.toLocaleString()} receipts
+                        {planStatus.usage.receiptsIssued.toLocaleString()} / {planStatus.usage.receiptsLimit.toLocaleString()} records / {planStatus.usage.receiptPeriod === "year" || planStatus.quotaPeriod === "year" ? "yr" : "mo"}
                       </span>
                       {planStatus.usage.blindEmailsLimit > 0 && (
                         <> · <span>{planStatus.usage.blindEmailsSent.toLocaleString()} / {planStatus.usage.blindEmailsLimit.toLocaleString()} relay sends</span></>
@@ -2319,6 +2326,6 @@ X-FTDP-Manifest: 0x8a3f9d2c...
           </div>
         </div>
       </section>
-    </main>
+    </Wrapper>
   );
 }

@@ -25,6 +25,7 @@ import { TalkToYourDataTab } from "./dashboard/TalkToYourDataTab";
 import { HistoricalImportTab } from "./dashboard/HistoricalImportTab";
 import { PrivateUnionsDashboardTab } from "./dashboard/PrivateUnionsDashboardTab";
 import { CleanRoomsDashboardTab } from "./dashboard/CleanRoomsDashboardTab";
+import { ComplianceProofsPage } from "./ComplianceProofsPage";
 import { DataUnionChatHub } from "./DataUnionChatHub";
 
 interface PublisherDashboardProps {
@@ -34,6 +35,7 @@ interface PublisherDashboardProps {
   defradbConnected: boolean;
   authenticated: boolean;
   hasBearerJwt?: boolean;
+  authJwt?: string;
   userEmail: string;
   solanaWallet: string;
   evmWallet: string;
@@ -46,6 +48,7 @@ interface PublisherDashboardProps {
   onOpenPrivateUnions?: () => void;
   onOpenCleanRooms?: () => void;
   onOpenComplianceProofs?: () => void;
+  onOpenDevelopers?: () => void;
   onAddDomain: (deploymentId: string, domain: string) => Promise<DomainRecord | null>;
   onVerifyDomain: (deploymentId: string, domain: string) => Promise<DomainRecord | null>;
   onUpdateFlags: (deploymentId: string, flags: ConsentFlagDefinition[]) => Promise<boolean>;
@@ -75,11 +78,12 @@ type DashTab =
   | "agents"
   | "private-unions"
   | "clean-rooms"
+  | "compliance"
   | "dns-snippet"
   | "privacy"
   | "payouts";
 
-type Gate2Tab = "setup" | "private-unions" | "clean-rooms" | "chat";
+type Gate2Tab = "setup" | "private-unions" | "clean-rooms" | "compliance" | "chat";
 
 const SAMPLE_STREAMS: Array<{ event: string; topic: string; extra: Record<string, unknown> }> = [
   {
@@ -377,10 +381,10 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
         <div className="ftd-container" style={{ maxWidth: 820 }}>
           <section className="ftd-dash-hero" style={{ textAlign: "center", padding: "2.6em 2em" }}>
             <span className="ftd-dash-pill-dark gold" style={{ marginBottom: "0.9em" }}>
-              PUBLISHER LOGIN · LIVE ACCOUNT DATA
+              SITE OWNER LOGIN · LIVE ACCOUNT DATA
             </span>
             <h1 className="ftd-dash-hero-title" style={{ fontSize: "2.1rem" }}>
-              Log In to Your Fair Trade Data Dashboard
+              Log In to Your Site Owner Dashboard
             </h1>
             <p className="ftd-dash-hero-sub" style={{ margin: "0.6em auto 1.6em", maxWidth: 580 }}>
               Sign in with Email, Google, or a wallet to manage your websites, verify DNS
@@ -415,6 +419,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
   // so async deployment hydration never unmounts them or discards one-time invite codes.
   const showPrivateUnions = !currentDep ? gate2Tab === "private-unions" : activeTab === "private-unions";
   const showCleanRooms = !currentDep ? gate2Tab === "clean-rooms" : activeTab === "clean-rooms";
+  const showComplianceSuite = !currentDep ? gate2Tab === "compliance" : activeTab === "compliance";
 
   const payoutRail: UsdcPayoutRail =
     analytics?.deployment.payoutRail || currentDep?.payoutRail || "solana-usdc";
@@ -513,6 +518,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                       { id: "setup", label: "Connect Website" },
                       { id: "private-unions", label: "Private Unions" },
                       { id: "clean-rooms", label: "Data Clean Rooms" },
+                      { id: "compliance", label: "Compliance Suite" },
                       { id: "chat", label: "Talk to Data Unions" },
                     ] as const
                   ).map((tab) => (
@@ -565,9 +571,9 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                       <button
                         type="button"
                         className="ftd-btn ftd-btn-outline"
-                        onClick={props.onOpenComplianceProofs}
+                        onClick={() => setGate2Tab("compliance")}
                       >
-                        Smart Contact Lists &amp; Compliance
+                        Open Compliance Suite
                       </button>
                     )}
                   </div>
@@ -745,6 +751,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                   { id: "agents", label: "Agent Economy" },
                   { id: "private-unions", label: "Private Unions" },
                   { id: "clean-rooms", label: "Data Clean Rooms" },
+                  { id: "compliance", label: "Compliance Suite" },
                   { id: "dns-snippet", label: "DNS & Snippet" },
                   { id: "privacy", label: "Consent & Privacy" },
                   { id: "payouts", label: "USDC Payout Settings" },
@@ -959,6 +966,23 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
             notify={props.notify}
             onOpenPublicPage={props.onOpenCleanRooms}
           />
+        )}
+
+        {showComplianceSuite && (
+          <div style={{ borderRadius: 16, overflow: "hidden", border: "1px solid var(--v2-border, rgba(13,37,54,0.12))" }}>
+            <ComplianceProofsPage
+              nodeUrl={props.nodeUrl}
+              isSignedIn={isSignedIn}
+              authJwt={props.authJwt || ""}
+              myDeployments={props.myDeployments}
+              onSignIn={props.onSignIn}
+              onOpenDevelopers={props.onOpenDevelopers || (() => {})}
+              copyText={props.copyText}
+              notify={props.notify}
+              embedded
+              defaultTab={props.myDeployments.length > 0 ? "studio" : "simulator"}
+            />
+          </div>
         )}
       </div>
     </main>

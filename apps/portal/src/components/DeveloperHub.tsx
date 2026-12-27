@@ -726,7 +726,7 @@ window.FTDP?.trackStoryAction("story_upvote", { storyId: "tn-2026-412", section:
 
                 <h3>Step 4: Stream Live &amp; Verify in Dashboard</h3>
                 <p>
-                  Within seconds of installation, open your <strong>Publisher Dashboard</strong> to
+                  Within seconds of installation, open your <strong>Site Owner Dashboard</strong> to
                   inspect real-time topic cohorts &amp; event charts, verify <code>rawPiiShared: 0</code>, add
                   additional websites under the same account, or download a deterministic{" "}
                   <strong>Hashed-PII CSV</strong> dataset.

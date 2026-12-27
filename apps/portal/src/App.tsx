@@ -1093,6 +1093,7 @@ export default function App() {
           defradbConnected={defradbConnected}
           authenticated={privyAuth.authenticated}
           hasBearerJwt={Boolean(authJwt)}
+          authJwt={authJwt}
           userEmail={privyAuth.email}
           solanaWallet={solanaWallet}
           evmWallet={evmWallet}
@@ -1105,6 +1106,7 @@ export default function App() {
           onOpenPrivateUnions={openPrivateUnions}
           onOpenCleanRooms={openCleanRooms}
           onOpenComplianceProofs={openComplianceProofs}
+          onOpenDevelopers={openDevelopers}
           onAddDomain={addDomainForWebsite}
           onVerifyDomain={verifyDomainForDeployment}
           onUpdateFlags={updateWebsiteFlags}

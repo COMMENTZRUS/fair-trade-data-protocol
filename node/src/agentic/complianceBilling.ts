@@ -28,6 +28,8 @@ export interface CompliancePlanSpec {
   priceMonthlyUsdc: number;
   durationSec: number;
   foreverFree: boolean;
+  quotaPeriod: "year" | "month";
+  receiptsIncluded: number;
   monthlyReceiptsIncluded: number;
   maxSubProcessors: number;
   monthlyBlindEmailsIncluded: number;
@@ -65,11 +67,13 @@ export const COMPLIANCE_SAAS_PLANS: Record<CompliancePlanId, CompliancePlanSpec>
     priceMonthlyUsdc: 0,
     durationSec: PLAN_DURATION_SEC,
     foreverFree: true,
-    monthlyReceiptsIncluded: 50_000,
+    quotaPeriod: "year",
+    receiptsIncluded: 10_000,
+    monthlyReceiptsIncluded: 10_000,
     maxSubProcessors: 3,
     monthlyBlindEmailsIncluded: 0,
     features: [
-      "50,000 timestamped receipts / mo",
+      "Up to 10,000 consent records / year",
       "/.well-known/ftdp-consent.json manifest & verifier",
       "Open-Loop Suppression feed (?format=suppression)",
       "All 8 merchant plugins & snippet v1.7.0",
@@ -79,14 +83,16 @@ export const COMPLIANCE_SAAS_PLANS: Record<CompliancePlanId, CompliancePlanSpec>
   "growth-usdc": {
     id: "growth-usdc",
     name: "Growth Compliance",
-    priceMonthlyUsdc: 49,
+    priceMonthlyUsdc: 99,
     durationSec: PLAN_DURATION_SEC,
     foreverFree: false,
+    quotaPeriod: "month",
+    receiptsIncluded: 500_000,
     monthlyReceiptsIncluded: 500_000,
     maxSubProcessors: 10,
     monthlyBlindEmailsIncluded: 5_000,
     features: [
-      "500,000 timestamped receipts / mo",
+      "500,000 timestamped records / mo",
       "Real-time Send-Gate API & quiet-hours enforcement",
       "BYO carrier / FCC RND timestamp gating",
       "Deletion Certificates (up to 10 sub-processors)",
@@ -97,14 +103,16 @@ export const COMPLIANCE_SAAS_PLANS: Record<CompliancePlanId, CompliancePlanSpec>
   "enterprise-usdc": {
     id: "enterprise-usdc",
     name: "Enterprise & Regulatory",
-    priceMonthlyUsdc: 299,
+    priceMonthlyUsdc: 599,
     durationSec: PLAN_DURATION_SEC,
     foreverFree: false,
+    quotaPeriod: "month",
+    receiptsIncluded: 5_000_000,
     monthlyReceiptsIncluded: 5_000_000,
     maxSubProcessors: 50,
     monthlyBlindEmailsIncluded: 100_000,
     features: [
-      "5,000,000 timestamped receipts / mo",
+      "5,000,000 timestamped records / mo",
       "100,000 managed Blind Email Relay sends / mo",
       "Deletion Certificates (up to 50 sub-processors)",
       "Groth16 + Arweave Turbo + Solana Memo audit packs",
@@ -123,6 +131,14 @@ const PLAN_RANK: Record<CompliancePlanId, number> = {
 
 function currentMonthKey(nowSec: number): string {
   return new Date(nowSec * 1000).toISOString().slice(0, 7);
+}
+
+function currentYearKey(nowSec: number): string {
+  return new Date(nowSec * 1000).toISOString().slice(0, 4);
+}
+
+function receiptPeriodKey(plan: CompliancePlanSpec, nowSec: number): string {
+  return plan.quotaPeriod === "year" ? currentYearKey(nowSec) : currentMonthKey(nowSec);
 }
 
 export function resolveComplianceTreasuryRecipient(store: FtdpStore): string {
@@ -155,20 +171,27 @@ export function getActiveComplianceSubscription(
 
 export function getCompliancePlanStatus(store: FtdpStore, deploymentId: string, nowSec: number) {
   const ag = ensureAgenticState(store);
+  const activeSub = getActiveComplianceSubscription(store, deploymentId, nowSec);
+  const planId: CompliancePlanId = activeSub ? activeSub.planId : "free-community";
+  const plan = COMPLIANCE_SAAS_PLANS[planId];
   const month = currentMonthKey(nowSec);
-  const usageKey = `${deploymentId}:${month}`;
-  const usage: ComplianceUsageBucket = ag.complianceUsage?.[usageKey] || {
+  const receiptPeriod = receiptPeriodKey(plan, nowSec);
+  const receiptUsage: ComplianceUsageBucket = ag.complianceUsage?.[`${deploymentId}:${receiptPeriod}`] || {
     receiptsIssued: 0,
     blindEmailsSent: 0,
     updatedAt: 0,
   };
-  const activeSub = getActiveComplianceSubscription(store, deploymentId, nowSec);
-  const planId: CompliancePlanId = activeSub ? activeSub.planId : "free-community";
-  const plan = COMPLIANCE_SAAS_PLANS[planId];
+  const emailUsage: ComplianceUsageBucket = ag.complianceUsage?.[`${deploymentId}:${month}`] || {
+    receiptsIssued: 0,
+    blindEmailsSent: 0,
+    updatedAt: 0,
+  };
 
   return {
     deploymentId,
     month,
+    receiptPeriod,
+    quotaPeriod: plan.quotaPeriod,
     activePlan: plan,
     subscription: activeSub
       ? {
@@ -184,11 +207,12 @@ export function getCompliancePlanStatus(store: FtdpStore, deploymentId: string, 
         }
       : null,
     usage: {
-      receiptsIssued: usage.receiptsIssued,
-      receiptsRemaining: Math.max(0, plan.monthlyReceiptsIncluded - usage.receiptsIssued),
-      receiptsLimit: plan.monthlyReceiptsIncluded,
-      blindEmailsSent: usage.blindEmailsSent,
-      blindEmailsRemaining: Math.max(0, plan.monthlyBlindEmailsIncluded - usage.blindEmailsSent),
+      receiptsIssued: receiptUsage.receiptsIssued,
+      receiptsRemaining: Math.max(0, plan.receiptsIncluded - receiptUsage.receiptsIssued),
+      receiptsLimit: plan.receiptsIncluded,
+      receiptPeriod: plan.quotaPeriod,
+      blindEmailsSent: emailUsage.blindEmailsSent,
+      blindEmailsRemaining: Math.max(0, plan.monthlyBlindEmailsIncluded - emailUsage.blindEmailsSent),
       blindEmailsLimit: plan.monthlyBlindEmailsIncluded,
       maxSubProcessors: plan.maxSubProcessors,
     },
@@ -206,20 +230,21 @@ export function consumeComplianceReceiptQuota(
   | { ok: true; planId: CompliancePlanId; receiptsIssued: number; receiptsLimit: number }
   | { ok: false; status: 402; error: string; message: string; planId: CompliancePlanId; receiptsIssued: number; receiptsLimit: number } {
   const status = getCompliancePlanStatus(store, deploymentId, nowSec);
-  if (status.usage.receiptsIssued >= status.activePlan.monthlyReceiptsIncluded) {
+  const periodLabel = status.quotaPeriod === "year" ? "Annual" : "Monthly";
+  if (status.usage.receiptsIssued >= status.activePlan.receiptsIncluded) {
     return {
       ok: false,
       status: 402,
       error: "compliance_quota_exceeded",
-      message: `Monthly receipt quota reached (${status.usage.receiptsIssued}/${status.activePlan.monthlyReceiptsIncluded}) on ${status.activePlan.name}. Upgrade to Growth ($49 USDC/mo) or Enterprise ($299 USDC/mo).`,
+      message: `${periodLabel} record quota reached (${status.usage.receiptsIssued}/${status.activePlan.receiptsIncluded}) on ${status.activePlan.name}. Upgrade to Growth ($99 USDC/mo) or Enterprise ($599 USDC/mo).`,
       planId: status.activePlan.id,
       receiptsIssued: status.usage.receiptsIssued,
-      receiptsLimit: status.activePlan.monthlyReceiptsIncluded,
+      receiptsLimit: status.activePlan.receiptsIncluded,
     };
   }
   const ag = ensureAgenticState(store);
   if (!ag.complianceUsage) ag.complianceUsage = {};
-  const usageKey = `${deploymentId}:${status.month}`;
+  const usageKey = `${deploymentId}:${status.receiptPeriod}`;
   const bucket = ag.complianceUsage[usageKey] || { receiptsIssued: 0, blindEmailsSent: 0, updatedAt: nowSec };
   bucket.receiptsIssued += 1;
   bucket.updatedAt = nowSec;
@@ -229,7 +254,7 @@ export function consumeComplianceReceiptQuota(
     ok: true,
     planId: status.activePlan.id,
     receiptsIssued: bucket.receiptsIssued,
-    receiptsLimit: status.activePlan.monthlyReceiptsIncluded,
+    receiptsLimit: status.activePlan.receiptsIncluded,
   };
 }
 
@@ -250,7 +275,7 @@ export function checkAndReserveBlindEmailQuota(
       ok: false,
       status: 402,
       error: "compliance_relay_quota_exceeded",
-      message: `Managed Blind Email Relay requires Growth ($49 USDC/mo, 5k/mo) or Enterprise ($299 USDC/mo, 100k/mo). Remaining this month: ${remaining}.`,
+      message: `Managed Blind Email Relay requires Growth ($99 USDC/mo, 5k/mo) or Enterprise ($599 USDC/mo, 100k/mo). Remaining this month: ${remaining}.`,
       planId: status.activePlan.id,
       remaining,
     };
