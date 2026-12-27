@@ -240,6 +240,7 @@ export function ComplianceProofsPage({
   const [checkoutInvoice, setCheckoutInvoice] = useState<{
     deploymentId: string;
     planId: "growth-usdc" | "enterprise-usdc";
+    billingInterval: "month" | "year";
     amountUsdc: number;
     amountBaseUnits: string;
     recipient: string;
@@ -400,7 +401,7 @@ export function ComplianceProofsPage({
     };
   }, [pendingStripeSessionId, authJwt, selectedDepId, myDeployments, apiBase, fetchPlanStatus, notify]);
 
-  const startStripeCheckout = async (planId: "growth-usdc" | "enterprise-usdc") => {
+  const startStripeCheckout = async (planId: "growth-usdc" | "enterprise-usdc", billingInterval: "month" | "year" = "month") => {
     if (!isSignedIn || !authJwt) {
       onSignIn();
       return;
@@ -425,7 +426,7 @@ export function ComplianceProofsPage({
             "Content-Type": "application/json",
             Authorization: `Bearer ${authJwt}`,
           },
-          body: JSON.stringify({ planId }),
+          body: JSON.stringify({ planId, billingInterval }),
         }
       );
       const json = (await res.json().catch(() => ({}))) as {
@@ -480,7 +481,7 @@ export function ComplianceProofsPage({
     }
   };
 
-  const requestComplianceInvoice = async (planId: "growth-usdc" | "enterprise-usdc") => {
+  const requestComplianceInvoice = async (planId: "growth-usdc" | "enterprise-usdc", billingInterval: "month" | "year" = "month") => {
     if (!isSignedIn || !authJwt) {
       onSignIn();
       return;
@@ -505,7 +506,7 @@ export function ComplianceProofsPage({
             "Content-Type": "application/json",
             Authorization: `Bearer ${authJwt}`,
           },
-          body: JSON.stringify({ planId }),
+          body: JSON.stringify({ planId, billingInterval }),
         }
       );
       const json = (await res.json().catch(() => ({}))) as {
@@ -526,6 +527,7 @@ export function ComplianceProofsPage({
         setCheckoutInvoice({
           deploymentId: selectedDepId,
           planId,
+          billingInterval,
           ...json.paymentRequirements,
         });
       } else {
@@ -559,6 +561,7 @@ export function ComplianceProofsPage({
           },
           body: JSON.stringify({
             planId: checkoutInvoice.planId,
+            billingInterval: checkoutInvoice.billingInterval,
             paymentProof: {
               nonce: checkoutInvoice.nonce,
               txSignature,
@@ -576,7 +579,7 @@ export function ComplianceProofsPage({
         setCheckoutActivated(json.subscription);
         setCheckoutInvoice(null);
         setCheckoutTxSig("");
-        notify?.(`Activated ${json.subscription.planId} for 30 days!`);
+        notify?.(`Activated ${json.subscription.planId} for ${checkoutInvoice.billingInterval === "year" ? "365" : "30"} days!`);
         await fetchPlanStatus();
       } else {
         setCheckoutError(json.message || json.error || `Payment verification failed (HTTP ${res.status}).`);
@@ -2183,8 +2186,8 @@ X-FTDP-Manifest: 0x8a3f9d2c...
               if (!isSignedIn) onSignIn();
               else setActiveTab("studio");
             }}
-            onSelectCard={(planId) => void startStripeCheckout(planId)}
-            onSelectPaid={(planId) => void requestComplianceInvoice(planId)}
+            onSelectCard={(planId, billingInterval) => void startStripeCheckout(planId, billingInterval)}
+            onSelectPaid={(planId, billingInterval) => void requestComplianceInvoice(planId, billingInterval)}
           />
 
           {/* Live Plan Status & Relay Indicator */}

@@ -7,11 +7,14 @@ import {
   recordKyaEvent,
 } from "./agenticStore";
 import {
+  BillingInterval,
   COMPLIANCE_SAAS_PLANS,
   CompliancePlanId,
   ComplianceSubscriptionRecord,
+  computeCompliancePlanPricing,
   getActiveComplianceSubscription,
   getCompliancePlanStatus,
+  parseBillingInterval,
 } from "./complianceBilling";
 import { computeSchemaHash, issueConsentReceipt } from "./receipts";
 
@@ -46,7 +49,12 @@ export function isStripeWebhookConfigured(): boolean {
   return getStripeWebhookSecret().length > 0;
 }
 
-function resolveConfiguredStripePriceId(planId: StripePaidPlanId): string {
+function resolveConfiguredStripePriceId(planId: StripePaidPlanId, billingInterval: BillingInterval): string {
+  if (billingInterval === "year") {
+    return planId === "growth-usdc"
+      ? (process.env.STRIPE_PRICE_GROWTH_ANNUAL_ID || "").trim()
+      : (process.env.STRIPE_PRICE_ENTERPRISE_ANNUAL_ID || "").trim();
+  }
   if (planId === "growth-usdc") {
     return (process.env.STRIPE_PRICE_GROWTH_ID || "").trim();
   }
@@ -214,6 +222,7 @@ function activateSubscriptionFromStripe(params: {
   stripeSubscriptionId?: string;
   stripeSessionId?: string;
   stripeInvoiceId?: string;
+  billingInterval?: BillingInterval;
   periodEndSec?: number;
   amountUsd?: number;
   nowSec: number;
@@ -229,6 +238,7 @@ function activateSubscriptionFromStripe(params: {
     stripeSubscriptionId,
     stripeSessionId,
     stripeInvoiceId,
+    billingInterval = "month",
     periodEndSec,
     amountUsd,
     nowSec,
@@ -274,9 +284,10 @@ function activateSubscriptionFromStripe(params: {
   }
 
   const plan = COMPLIANCE_SAAS_PLANS[planId];
-  const paidAmount = typeof amountUsd === "number" && amountUsd > 0 ? amountUsd : plan.priceMonthlyUsdc;
+  const pricing = computeCompliancePlanPricing(planId, billingInterval);
+  const paidAmount = typeof amountUsd === "number" && amountUsd > 0 ? amountUsd : pricing.amountUsd;
   const activeSamePlan = getActiveComplianceSubscription(store, deploymentId, nowSec);
-  const stackedExpiry = (activeSamePlan && activeSamePlan.planId === planId ? activeSamePlan.expiresAt : nowSec) + plan.durationSec;
+  const stackedExpiry = (activeSamePlan && activeSamePlan.planId === planId ? activeSamePlan.expiresAt : nowSec) + pricing.durationSec;
   const expiresAt =
     typeof periodEndSec === "number" && periodEndSec > nowSec
       ? Math.max(periodEndSec, existingBySub && existingBySub.expiresAt > nowSec ? existingBySub.expiresAt : 0)
@@ -285,8 +296,14 @@ function activateSubscriptionFromStripe(params: {
   const receipt = issueConsentReceipt({
     unionId: `compliance:${deploymentId}`,
     contributorCount: 1,
-    consentRoot: `0x${crypto.createHash("sha256").update(`ftdp:cplan:stripe:${deploymentId}:${planId}:${txRef}`).digest("hex")}`,
-    schemaHash: computeSchemaHash({ planId, deploymentId, paymentRail: "stripe", priceMonthlyUsd: String(plan.priceMonthlyUsdc) }),
+    consentRoot: `0x${crypto.createHash("sha256").update(`ftdp:cplan:stripe:${deploymentId}:${planId}:${billingInterval}:${txRef}`).digest("hex")}`,
+    schemaHash: computeSchemaHash({
+      planId,
+      deploymentId,
+      paymentRail: "stripe",
+      billingInterval,
+      amountUsd: String(pricing.amountUsd),
+    }),
     timestamp: nowSec,
     licenseType: "x402_query",
     signingSecret,
@@ -299,6 +316,7 @@ function activateSubscriptionFromStripe(params: {
   if (existingBySub && stripeInvoiceId && existingBySub.planId === planId) {
     existingBySub.status = "active";
     existingBySub.expiresAt = expiresAt;
+    existingBySub.billingInterval = billingInterval;
     existingBySub.stripeInvoiceId = stripeInvoiceId;
     if (stripeCustomerId) existingBySub.stripeCustomerId = stripeCustomerId;
     existingBySub.receiptId = receipt.receiptId;
@@ -314,6 +332,7 @@ function activateSubscriptionFromStripe(params: {
       buyerActorId: actorId,
       tenantId,
       priceUsdc: paidAmount,
+      billingInterval,
       txSignature: txRef,
       receiptId: receipt.receiptId,
       status: "active",
@@ -344,7 +363,7 @@ function activateSubscriptionFromStripe(params: {
     protocolFeeUsdc: paidAmount,
     receiptId: receipt.receiptId,
     txSignature: txRef,
-    summary: `Activated ${plan.name} on ${deploymentId} ($${paidAmount} USD via Stripe / monthly)`,
+    summary: `Activated ${plan.name} on ${deploymentId} ($${paidAmount} USD via Stripe / ${billingInterval === "year" ? "annual · 15% off" : "monthly"})`,
   });
   store.persist();
 
@@ -389,11 +408,20 @@ export async function createStripeCheckoutSession(params: {
       body: { error: "invalid_plan", message: "planId must be one of: growth-usdc, enterprise-usdc" },
     };
   }
+  const parsedInterval = parseBillingInterval(input.billingInterval);
+  if (!parsedInterval.ok) {
+    return {
+      status: 400,
+      body: { error: "invalid_billing_interval", message: "billingInterval must be month or year" },
+    };
+  }
+  const billingInterval = parsedInterval.interval;
   const planId = planIdRaw as StripePaidPlanId;
   const plan = COMPLIANCE_SAAS_PLANS[planId];
+  const pricing = computeCompliancePlanPricing(planId, billingInterval);
   const originHeader = normalizeHeaderValue(headers["origin"]);
   const baseUrl = resolveSafePortalBaseUrl(originHeader);
-  const priceId = resolveConfiguredStripePriceId(planId);
+  const priceId = resolveConfiguredStripePriceId(planId, billingInterval);
 
   const form = new URLSearchParams();
   form.set("mode", "subscription");
@@ -407,9 +435,12 @@ export async function createStripeCheckoutSession(params: {
     form.set("line_items[0][price]", priceId);
   } else {
     form.set("line_items[0][price_data][currency]", "usd");
-    form.set("line_items[0][price_data][unit_amount]", String(Math.round(plan.priceMonthlyUsdc * 100)));
-    form.set("line_items[0][price_data][recurring][interval]", "month");
-    form.set("line_items[0][price_data][product_data][name]", `FTDP ${plan.name}`);
+    form.set("line_items[0][price_data][unit_amount]", String(pricing.amountCents));
+    form.set("line_items[0][price_data][recurring][interval]", billingInterval);
+    form.set(
+      "line_items[0][price_data][product_data][name]",
+      billingInterval === "year" ? `FTDP ${plan.name} (Annual — 15% Off)` : `FTDP ${plan.name}`
+    );
     form.set(
       "line_items[0][price_data][product_data][description]",
       `${plan.receiptsIncluded.toLocaleString()} consent records/mo · ${plan.monthlyBlindEmailsIncluded.toLocaleString()} Blind Email Relay sends/mo`
@@ -425,10 +456,12 @@ export async function createStripeCheckoutSession(params: {
 
   form.set("metadata[deploymentId]", deploymentId);
   form.set("metadata[planId]", planId);
+  form.set("metadata[billingInterval]", billingInterval);
   form.set("metadata[buyerActorId]", actorId);
   form.set("metadata[tenantId]", tenantId);
   form.set("subscription_data[metadata][deploymentId]", deploymentId);
   form.set("subscription_data[metadata][planId]", planId);
+  form.set("subscription_data[metadata][billingInterval]", billingInterval);
   form.set("subscription_data[metadata][buyerActorId]", actorId);
   form.set("subscription_data[metadata][tenantId]", tenantId);
 
@@ -463,7 +496,10 @@ export async function createStripeCheckoutSession(params: {
         checkoutUrl,
         deploymentId,
         planId,
-        amountUsd: plan.priceMonthlyUsdc,
+        billingInterval,
+        amountUsd: pricing.amountUsd,
+        discountPct: pricing.discountPct,
+        savingsUsd: pricing.savingsUsd,
         paymentRail: "stripe",
       },
     };
@@ -561,6 +597,8 @@ export async function confirmStripeCheckoutSession(params: {
         ? Number((res.json.amount_total / 100).toFixed(2))
         : undefined;
 
+    const metaInterval = parseBillingInterval(metadata.billingInterval);
+    const billingInterval: BillingInterval = metaInterval.ok ? metaInterval.interval : "month";
     const activated = activateSubscriptionFromStripe({
       store,
       deploymentId,
@@ -570,6 +608,7 @@ export async function confirmStripeCheckoutSession(params: {
       stripeCustomerId: CUSTOMER_ID_RE.test(stripeCustomerId) ? stripeCustomerId : undefined,
       stripeSubscriptionId: SUB_ID_RE.test(stripeSubscriptionId) ? stripeSubscriptionId : undefined,
       stripeSessionId: sessionId,
+      billingInterval,
       periodEndSec,
       amountUsd,
       nowSec,
@@ -716,6 +755,8 @@ export function handleStripeWebhookEvent(params: {
       store.state.deployments[depId] &&
       PAID_PLAN_IDS.has(planId)
     ) {
+      const metaInterval = parseBillingInterval(metadata.billingInterval);
+      const billingInterval: BillingInterval = metaInterval.ok ? metaInterval.interval : "month";
       activateSubscriptionFromStripe({
         store,
         deploymentId: depId,
@@ -725,6 +766,7 @@ export function handleStripeWebhookEvent(params: {
         stripeCustomerId: CUSTOMER_ID_RE.test(extractStringId(obj.customer)) ? extractStringId(obj.customer) : undefined,
         stripeSubscriptionId: SUB_ID_RE.test(extractStringId(obj.subscription)) ? extractStringId(obj.subscription) : undefined,
         stripeSessionId: typeof obj.id === "string" ? obj.id : undefined,
+        billingInterval,
         amountUsd:
           typeof obj.amount_total === "number" && obj.amount_total > 0
             ? Number((obj.amount_total / 100).toFixed(2))
@@ -774,6 +816,8 @@ export function handleStripeWebhookEvent(params: {
         : undefined;
 
     if (depId && store.state.deployments[depId] && PAID_PLAN_IDS.has(planIdRaw)) {
+      const metaInterval = parseBillingInterval(meta.billingInterval);
+      const billingInterval: BillingInterval = existing?.billingInterval || (metaInterval.ok ? metaInterval.interval : "month");
       activateSubscriptionFromStripe({
         store,
         deploymentId: depId,
@@ -783,6 +827,7 @@ export function handleStripeWebhookEvent(params: {
         stripeCustomerId: CUSTOMER_ID_RE.test(customerId) ? customerId : existing?.stripeCustomerId,
         stripeSubscriptionId: SUB_ID_RE.test(subId) ? subId : undefined,
         stripeInvoiceId: invoiceId || undefined,
+        billingInterval,
         periodEndSec: linePeriodEnd,
         amountUsd,
         nowSec,

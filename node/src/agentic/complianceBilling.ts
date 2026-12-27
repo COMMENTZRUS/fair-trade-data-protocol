@@ -21,12 +21,51 @@ import {
 } from "./x402";
 
 export type CompliancePlanId = "free-community" | "growth-usdc" | "enterprise-usdc";
+export type BillingInterval = "month" | "year";
+
+export const ANNUAL_DISCOUNT_PCT = 15;
+const PLAN_DURATION_SEC = 30 * 86_400;
+const ANNUAL_DURATION_SEC = 365 * 86_400;
+
+export function parseBillingInterval(raw: unknown): { ok: true; interval: BillingInterval } | { ok: false } {
+  if (raw === undefined || raw === null || raw === "") return { ok: true, interval: "month" };
+  if (typeof raw !== "string") return { ok: false };
+  const norm = raw.trim().toLowerCase();
+  if (norm === "month" || norm === "monthly") return { ok: true, interval: "month" };
+  if (norm === "year" || norm === "annual" || norm === "yearly") return { ok: true, interval: "year" };
+  return { ok: false };
+}
+
+export function computeCompliancePlanPricing(
+  planId: Exclude<CompliancePlanId, "free-community">,
+  billingInterval: BillingInterval
+) {
+  const plan = COMPLIANCE_SAAS_PLANS[planId];
+  const isAnnual = billingInterval === "year";
+  const amountUsd = isAnnual ? plan.priceAnnualUsdc : plan.priceMonthlyUsdc;
+  return {
+    planId,
+    billingInterval,
+    priceMonthlyUsdc: plan.priceMonthlyUsdc,
+    amountUsd,
+    amountCents: Math.round(amountUsd * 100),
+    monthlyEquivalentUsd: isAnnual ? plan.monthlyEquivalentAnnualUsdc : plan.priceMonthlyUsdc,
+    savingsUsd: isAnnual ? plan.annualSavingsUsdc : 0,
+    discountPct: isAnnual ? ANNUAL_DISCOUNT_PCT : 0,
+    durationSec: isAnnual ? ANNUAL_DURATION_SEC : PLAN_DURATION_SEC,
+  };
+}
 
 export interface CompliancePlanSpec {
   id: CompliancePlanId;
   name: string;
   priceMonthlyUsdc: number;
+  priceAnnualUsdc: number;
+  monthlyEquivalentAnnualUsdc: number;
+  annualSavingsUsdc: number;
+  annualDiscountPct: number;
   durationSec: number;
+  annualDurationSec: number;
   foreverFree: boolean;
   quotaPeriod: "year" | "month";
   receiptsIncluded: number;
@@ -43,6 +82,7 @@ export interface ComplianceSubscriptionRecord {
   buyerActorId: string;
   tenantId: string;
   priceUsdc: number;
+  billingInterval?: BillingInterval;
   txSignature: string;
   receiptId: string;
   status: "active" | "expired" | "revoked";
@@ -61,7 +101,6 @@ export interface ComplianceUsageBucket {
   updatedAt: number;
 }
 
-const PLAN_DURATION_SEC = 30 * 86_400;
 const MAX_COMPLIANCE_SUBSCRIPTIONS = 2_000;
 const MAX_USAGE_BUCKETS = 10_000;
 
@@ -70,7 +109,12 @@ export const COMPLIANCE_SAAS_PLANS: Record<CompliancePlanId, CompliancePlanSpec>
     id: "free-community",
     name: "Community Free (Let's Encrypt Tier)",
     priceMonthlyUsdc: 0,
+    priceAnnualUsdc: 0,
+    monthlyEquivalentAnnualUsdc: 0,
+    annualSavingsUsdc: 0,
+    annualDiscountPct: 0,
     durationSec: PLAN_DURATION_SEC,
+    annualDurationSec: ANNUAL_DURATION_SEC,
     foreverFree: true,
     quotaPeriod: "year",
     receiptsIncluded: 10_000,
@@ -89,7 +133,12 @@ export const COMPLIANCE_SAAS_PLANS: Record<CompliancePlanId, CompliancePlanSpec>
     id: "growth-usdc",
     name: "Growth Compliance",
     priceMonthlyUsdc: 99,
+    priceAnnualUsdc: 1009.8,
+    monthlyEquivalentAnnualUsdc: 84.15,
+    annualSavingsUsdc: 178.2,
+    annualDiscountPct: ANNUAL_DISCOUNT_PCT,
     durationSec: PLAN_DURATION_SEC,
+    annualDurationSec: ANNUAL_DURATION_SEC,
     foreverFree: false,
     quotaPeriod: "month",
     receiptsIncluded: 500_000,
@@ -109,7 +158,12 @@ export const COMPLIANCE_SAAS_PLANS: Record<CompliancePlanId, CompliancePlanSpec>
     id: "enterprise-usdc",
     name: "Enterprise & Regulatory",
     priceMonthlyUsdc: 599,
+    priceAnnualUsdc: 6109.8,
+    monthlyEquivalentAnnualUsdc: 509.15,
+    annualSavingsUsdc: 1078.2,
+    annualDiscountPct: ANNUAL_DISCOUNT_PCT,
     durationSec: PLAN_DURATION_SEC,
+    annualDurationSec: ANNUAL_DURATION_SEC,
     foreverFree: false,
     quotaPeriod: "month",
     receiptsIncluded: 5_000_000,
@@ -203,6 +257,7 @@ export function getCompliancePlanStatus(store: FtdpStore, deploymentId: string, 
           subscriptionId: activeSub.subscriptionId,
           planId: activeSub.planId,
           priceUsdc: activeSub.priceUsdc,
+          billingInterval: activeSub.billingInterval || "month",
           paymentRail: activeSub.paymentRail || "usdc",
           stripeManaged: Boolean(activeSub.stripeSubscriptionId),
           txSignature: activeSub.txSignature,
@@ -340,9 +395,18 @@ export async function mintOrChallengeCompliancePlan(params: {
       body: { error: "invalid_plan", message: "planId must be one of: growth-usdc, enterprise-usdc" },
     };
   }
+  const parsedInterval = parseBillingInterval(input.billingInterval);
+  if (!parsedInterval.ok) {
+    return {
+      status: 400,
+      body: { error: "invalid_billing_interval", message: "billingInterval must be month or year" },
+    };
+  }
+  const billingInterval = parsedInterval.interval;
   const planId = planIdRaw as Exclude<CompliancePlanId, "free-community">;
   const plan = COMPLIANCE_SAAS_PLANS[planId];
-  const resourceId = `${deploymentId}:${planId}`;
+  const pricing = computeCompliancePlanPricing(planId, billingInterval);
+  const resourceId = `${deploymentId}:${planId}:${billingInterval}`;
 
   const proof = parseX402PaymentHeader(
     headers,
@@ -358,7 +422,7 @@ export async function mintOrChallengeCompliancePlan(params: {
     const nonce = `cplan_${crypto.randomBytes(8).toString("hex")}`;
     const recipient = resolveComplianceTreasuryRecipient(store);
     const mint = resolveUsdcMint();
-    const amountBaseUnits = usdcToBaseUnits(plan.priceMonthlyUsdc);
+    const amountBaseUnits = usdcToBaseUnits(pricing.amountUsd);
     const memo = `ftdp:cplan:${nonce}`;
     const expiresAtMs = nowMs + X402_NONCE_TTL_MS;
 
@@ -367,7 +431,7 @@ export async function mintOrChallengeCompliancePlan(params: {
       unionId: "compliance-saas",
       recipient,
       mint,
-      amountUsdc: plan.priceMonthlyUsdc,
+      amountUsdc: pricing.amountUsd,
       amountBaseUnits,
       memo,
       expiresAtMs,
@@ -383,7 +447,7 @@ export async function mintOrChallengeCompliancePlan(params: {
       network: "solana:mainnet-beta",
       mint,
       recipient,
-      amountUsdc: plan.priceMonthlyUsdc,
+      amountUsdc: pricing.amountUsd,
       amountRaw: amountBaseUnits,
       amountBaseUnits,
       nonce,
@@ -403,6 +467,9 @@ export async function mintOrChallengeCompliancePlan(params: {
         currency: "USDC",
         zeroTokensRequired: true,
         deploymentId,
+        billingInterval,
+        discountPct: pricing.discountPct,
+        savingsUsd: pricing.savingsUsd,
         plan,
         paymentRequirements: requirements,
       },
@@ -410,7 +477,7 @@ export async function mintOrChallengeCompliancePlan(params: {
   }
 
   const challenge = Object.hasOwn(ag.x402Challenges, proof.nonce) ? ag.x402Challenges[proof.nonce] : undefined;
-  const expectedBaseUnits = BigInt(usdcToBaseUnits(plan.priceMonthlyUsdc));
+  const expectedBaseUnits = BigInt(usdcToBaseUnits(pricing.amountUsd));
   if (
     !challenge ||
     challenge.unionId !== "compliance-saas" ||
@@ -488,16 +555,21 @@ export async function mintOrChallengeCompliancePlan(params: {
   challenge.txSignature = proof.txSignature;
   ag.x402ConsumedTxs[proof.txSignature] = nowSec;
 
-  // Stack 30 days cleanly if renewing the same active plan
+  // Stack 30 days (monthly) or 365 days (annual) cleanly when renewing the same active plan
   const existing = getActiveComplianceSubscription(store, deploymentId, nowSec);
   const baseExpiry = existing && existing.planId === planId ? existing.expiresAt : nowSec;
-  const expiresAt = baseExpiry + plan.durationSec;
+  const expiresAt = baseExpiry + pricing.durationSec;
 
   const receipt = issueConsentReceipt({
     unionId: `compliance:${deploymentId}`,
     contributorCount: 1,
-    consentRoot: `0x${crypto.createHash("sha256").update(`ftdp:cplan:${deploymentId}:${planId}:${proof.txSignature}`).digest("hex")}`,
-    schemaHash: computeSchemaHash({ planId, deploymentId, priceMonthlyUsdc: String(plan.priceMonthlyUsdc) }),
+    consentRoot: `0x${crypto.createHash("sha256").update(`ftdp:cplan:${deploymentId}:${planId}:${billingInterval}:${proof.txSignature}`).digest("hex")}`,
+    schemaHash: computeSchemaHash({
+      planId,
+      deploymentId,
+      billingInterval,
+      amountUsdc: String(pricing.amountUsd),
+    }),
     timestamp: nowSec,
     licenseType: "x402_query",
     signingSecret,
@@ -514,6 +586,7 @@ export async function mintOrChallengeCompliancePlan(params: {
     buyerActorId: actorId,
     tenantId,
     priceUsdc: challenge.amountUsdc,
+    billingInterval,
     txSignature: proof.txSignature,
     receiptId: receipt.receiptId,
     status: "active",
@@ -535,7 +608,7 @@ export async function mintOrChallengeCompliancePlan(params: {
     protocolFeeUsdc: challenge.amountUsdc,
     receiptId: receipt.receiptId,
     txSignature: proof.txSignature,
-    summary: `Activated ${plan.name} on ${deploymentId} ($${challenge.amountUsdc} USDC / 30d)`,
+    summary: `Activated ${plan.name} on ${deploymentId} ($${challenge.amountUsdc} USDC / ${billingInterval === "year" ? "365d · 15% off" : "30d"})`,
   });
   store.persist();
 

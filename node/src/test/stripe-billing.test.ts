@@ -291,6 +291,57 @@ test("Stripe Compliance SaaS checkout, confirm, billing portal, and HMAC webhook
       (await call("GET", `/v1/compliance/deployments/${depId}/plan`, { Authorization: `Bearer ${ownerJwt}` })).body
     );
     assert.equal(planAfterCancel.activePlan.id, "free-community");
+
+    // 9. Annual (15% off) Stripe Checkout & Solana USDC invoice math
+    const annualStripeRes = await call(
+      "POST",
+      `/v1/compliance/deployments/${depId}/stripe/checkout`,
+      { Authorization: `Bearer ${ownerJwt}` },
+      { planId: "growth-usdc", billingInterval: "year" }
+    );
+    assert.equal(annualStripeRes.status, 200);
+    const annualStripeJson = JSON.parse(annualStripeRes.body);
+    assert.equal(annualStripeJson.billingInterval, "year");
+    assert.equal(annualStripeJson.amountUsd, 1009.8);
+    assert.equal(annualStripeJson.discountPct, 15);
+    assert.equal(annualStripeJson.savingsUsd, 178.2);
+    const annualForm = new URLSearchParams(stripeCalls[stripeCalls.length - 1].body);
+    assert.equal(annualForm.get("line_items[0][price_data][unit_amount]"), "100980");
+    assert.equal(annualForm.get("line_items[0][price_data][recurring][interval]"), "year");
+    assert.equal(annualForm.get("metadata[billingInterval]"), "year");
+
+    const annualEntStripeRes = await call(
+      "POST",
+      `/v1/compliance/deployments/${depId}/stripe/checkout`,
+      { Authorization: `Bearer ${ownerJwt}` },
+      { planId: "enterprise-usdc", billingInterval: "year" }
+    );
+    assert.equal(annualEntStripeRes.status, 200);
+    assert.equal(JSON.parse(annualEntStripeRes.body).amountUsd, 6109.8);
+    const annualEntForm = new URLSearchParams(stripeCalls[stripeCalls.length - 1].body);
+    assert.equal(annualEntForm.get("line_items[0][price_data][unit_amount]"), "610980");
+
+    const badIntervalRes = await call(
+      "POST",
+      `/v1/compliance/deployments/${depId}/stripe/checkout`,
+      { Authorization: `Bearer ${ownerJwt}` },
+      { planId: "growth-usdc", billingInterval: "decade" }
+    );
+    assert.equal(badIntervalRes.status, 400);
+
+    const annualUsdcChallenge = await call(
+      "POST",
+      `/v1/compliance/deployments/${depId}/subscribe`,
+      { Authorization: `Bearer ${ownerJwt}` },
+      { planId: "growth-usdc", billingInterval: "year" }
+    );
+    assert.equal(annualUsdcChallenge.status, 402);
+    const annualUsdcJson = JSON.parse(annualUsdcChallenge.body);
+    assert.equal(annualUsdcJson.billingInterval, "year");
+    assert.equal(annualUsdcJson.paymentRequirements.amountUsdc, 1009.8);
+    assert.equal(annualUsdcJson.paymentRequirements.amountBaseUnits, "1009800000");
+    assert.equal(tiersJson.plans.find((p: any) => p.id === "growth-usdc").priceAnnualUsdc, 1009.8);
+    assert.equal(tiersJson.plans.find((p: any) => p.id === "enterprise-usdc").priceAnnualUsdc, 6109.8);
   } finally {
     if (prevKey === undefined) delete process.env.STRIPE_SECRET_KEY;
     else process.env.STRIPE_SECRET_KEY = prevKey;
