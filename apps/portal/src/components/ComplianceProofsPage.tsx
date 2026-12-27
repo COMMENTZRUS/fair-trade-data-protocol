@@ -218,6 +218,24 @@ export function ComplianceProofsPage({
   // Live Compliance SaaS USDC Checkout State
   const [checkoutPlanId, setCheckoutPlanId] = useState<"growth-usdc" | "enterprise-usdc" | null>(null);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
+  const [checkoutRail, setCheckoutRail] = useState<"stripe" | "usdc" | null>(null);
+  const [stripeEnabled, setStripeEnabled] = useState(false);
+  const [stripePortalBusy, setStripePortalBusy] = useState(false);
+  const [pendingStripeSessionId, setPendingStripeSessionId] = useState<string | null>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("stripe_session_id");
+    } catch {
+      return null;
+    }
+  });
+  const [stripeCanceledNotice, setStripeCanceledNotice] = useState<boolean>(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      return sp.get("stripe_canceled") === "1";
+    } catch {
+      return false;
+    }
+  });
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [checkoutInvoice, setCheckoutInvoice] = useState<{
     deploymentId: string;
@@ -237,12 +255,13 @@ export function ComplianceProofsPage({
     planId: string;
     expiresAtIso: string;
     txSignature: string;
+    paymentRail?: "usdc" | "stripe";
   } | null>(null);
   const [relayProvider, setRelayProvider] = useState<string>("");
   const [planStatus, setPlanStatus] = useState<{
     quotaPeriod?: "year" | "month";
     activePlan: { id: string; name: string; priceMonthlyUsdc: number };
-    subscription: { expiresAtIso: string; txSignature: string } | null;
+    subscription: { expiresAtIso: string; txSignature: string; paymentRail?: "usdc" | "stripe"; stripeManaged?: boolean } | null;
     usage: {
       receiptsIssued: number;
       receiptsLimit: number;
@@ -256,15 +275,27 @@ export function ComplianceProofsPage({
     let active = true;
     fetch(`${apiBase}/v1/compliance/tiers`)
       .then((r) => (r.ok ? r.json() : null))
-      .then((json: { relayProvider?: string } | null) => {
-        if (!active || !json?.relayProvider) return;
-        setRelayProvider(json.relayProvider);
+      .then((json: { relayProvider?: string; stripeEnabled?: boolean } | null) => {
+        if (!active || !json) return;
+        if (json.relayProvider) setRelayProvider(json.relayProvider);
+        setStripeEnabled(Boolean(json.stripeEnabled));
       })
       .catch(() => {});
     return () => {
       active = false;
     };
   }, [apiBase]);
+
+  useEffect(() => {
+    if (!stripeCanceledNotice) return;
+    try {
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.delete("stripe_canceled");
+      window.history.replaceState(null, "", nextUrl.toString());
+    } catch {
+      // ignore URL rewrite errors
+    }
+  }, [stripeCanceledNotice]);
 
   const fetchPlanStatus = useCallback(async () => {
     if (!authJwt || !selectedDepId) {
@@ -292,20 +323,179 @@ export function ComplianceProofsPage({
     }
   }, [isSignedIn, authJwt, selectedDepId, fetchPlanStatus]);
 
+  useEffect(() => {
+    if (!pendingStripeSessionId || !authJwt) return;
+    let depId = selectedDepId;
+    try {
+      const savedDep = window.localStorage.getItem("ftdp_pending_stripe_dep");
+      if (savedDep && myDeployments.some((d) => d.id === savedDep)) depId = savedDep;
+    } catch {
+      // ignore storage errors
+    }
+    if (!depId) return;
+
+    let cancelled = false;
+    setCheckoutBusy(true);
+    setCheckoutRail("stripe");
+    setCheckoutError(null);
+    (async () => {
+      try {
+        const res = await fetch(
+          `${apiBase}/v1/compliance/deployments/${encodeURIComponent(depId)}/stripe/confirm`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${authJwt}`,
+            },
+            body: JSON.stringify({ sessionId: pendingStripeSessionId }),
+          }
+        );
+        const json = (await res.json().catch(() => ({}))) as {
+          activated?: boolean;
+          error?: string;
+          message?: string;
+          subscription?: {
+            subscriptionId: string;
+            planId: string;
+            expiresAtIso: string;
+            txSignature: string;
+            paymentRail?: "usdc" | "stripe";
+          };
+        };
+        if (cancelled) return;
+        if (res.ok && json.activated && json.subscription) {
+          setCheckoutActivated({
+            ...json.subscription,
+            paymentRail: "stripe",
+          });
+          setStripeCanceledNotice(false);
+          setCheckoutInvoice(null);
+          notify?.(`Activated ${json.subscription.planId} via Stripe!`);
+          await fetchPlanStatus();
+        } else {
+          setCheckoutError(json.message || json.error || `Could not confirm Stripe payment (HTTP ${res.status}).`);
+        }
+      } catch {
+        if (!cancelled) setCheckoutError("Network error confirming Stripe checkout session.");
+      } finally {
+        if (!cancelled) {
+          setCheckoutBusy(false);
+          setCheckoutRail(null);
+          setPendingStripeSessionId(null);
+          try {
+            window.localStorage.removeItem("ftdp_pending_stripe_dep");
+            const nextUrl = new URL(window.location.href);
+            nextUrl.searchParams.delete("stripe_session_id");
+            window.history.replaceState(null, "", nextUrl.toString());
+          } catch {
+            // ignore cleanup errors
+          }
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingStripeSessionId, authJwt, selectedDepId, myDeployments, apiBase, fetchPlanStatus, notify]);
+
+  const startStripeCheckout = async (planId: "growth-usdc" | "enterprise-usdc") => {
+    if (!isSignedIn || !authJwt) {
+      onSignIn();
+      return;
+    }
+    if (!selectedDepId) {
+      setCheckoutError("Register or select a website deployment first in your Site Owner Dashboard.");
+      return;
+    }
+    setCheckoutPlanId(planId);
+    setCheckoutRail("stripe");
+    setCheckoutBusy(true);
+    setCheckoutError(null);
+    setCheckoutInvoice(null);
+    setCheckoutActivated(null);
+    setStripeCanceledNotice(false);
+    try {
+      const res = await fetch(
+        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/stripe/checkout`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${authJwt}`,
+          },
+          body: JSON.stringify({ planId }),
+        }
+      );
+      const json = (await res.json().catch(() => ({}))) as {
+        checkoutUrl?: string;
+        error?: string;
+        message?: string;
+      };
+      if (res.ok && json.checkoutUrl) {
+        try {
+          window.localStorage.setItem("ftdp_pending_stripe_dep", selectedDepId);
+        } catch {
+          // ignore storage errors
+        }
+        window.location.assign(json.checkoutUrl);
+      } else {
+        setCheckoutError(json.message || json.error || `Could not open Stripe Checkout (HTTP ${res.status}).`);
+      }
+    } catch {
+      setCheckoutError("Network error starting Stripe checkout.");
+    } finally {
+      setCheckoutBusy(false);
+      setCheckoutRail(null);
+    }
+  };
+
+  const openStripePortal = async () => {
+    if (!authJwt || !selectedDepId) return;
+    setStripePortalBusy(true);
+    setCheckoutError(null);
+    try {
+      const res = await fetch(
+        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/stripe/portal`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${authJwt}` },
+        }
+      );
+      const json = (await res.json().catch(() => ({}))) as {
+        portalUrl?: string;
+        error?: string;
+        message?: string;
+      };
+      if (res.ok && json.portalUrl) {
+        window.location.assign(json.portalUrl);
+      } else {
+        setCheckoutError(json.message || json.error || `Could not open Billing Portal (HTTP ${res.status}).`);
+      }
+    } catch {
+      setCheckoutError("Network error opening Stripe Billing Portal.");
+    } finally {
+      setStripePortalBusy(false);
+    }
+  };
+
   const requestComplianceInvoice = async (planId: "growth-usdc" | "enterprise-usdc") => {
     if (!isSignedIn || !authJwt) {
       onSignIn();
       return;
     }
     if (!selectedDepId) {
-      setCheckoutError("Register or select a website deployment first in your Dashboard.");
+      setCheckoutError("Register or select a website deployment first in your Site Owner Dashboard.");
       return;
     }
     setCheckoutPlanId(planId);
+    setCheckoutRail("usdc");
     setCheckoutBusy(true);
     setCheckoutError(null);
     setCheckoutActivated(null);
     setCheckoutTxSig("");
+    setStripeCanceledNotice(false);
     try {
       const res = await fetch(
         `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/subscribe`,
@@ -345,6 +535,7 @@ export function ComplianceProofsPage({
       setCheckoutError("Network error requesting Solana USDC invoice.");
     } finally {
       setCheckoutBusy(false);
+      setCheckoutRail(null);
     }
   };
 
@@ -1982,21 +2173,24 @@ X-FTDP-Manifest: 0x8a3f9d2c...
             mode="checkout"
             gridId="pricing"
             activePlanId={planStatus?.activePlan?.id}
+            stripeEnabled={stripeEnabled}
             isSignedIn={isSignedIn}
             checkoutBusy={checkoutBusy}
             checkoutPlanId={checkoutPlanId}
+            checkoutRail={checkoutRail}
             marginBottom={18}
             onSelectFree={() => {
               if (!isSignedIn) onSignIn();
               else setActiveTab("studio");
             }}
+            onSelectCard={(planId) => void startStripeCheckout(planId)}
             onSelectPaid={(planId) => void requestComplianceInvoice(planId)}
           />
 
           {/* Live Plan Status & Relay Indicator */}
-          {(planStatus || relayProvider || checkoutError || checkoutInvoice || checkoutActivated) && (
+          {(planStatus || relayProvider || stripeCanceledNotice || checkoutError || checkoutInvoice || checkoutActivated) && (
             <div className="v2-card" style={{ padding: 18, marginBottom: 24, border: "1px solid rgba(14, 165, 233, 0.35)", background: "#f8fcff" }}>
-              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: checkoutInvoice || checkoutError || checkoutActivated ? 12 : 0 }}>
+              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: checkoutInvoice || checkoutError || checkoutActivated || stripeCanceledNotice ? 12 : 0 }}>
                 <div style={{ fontSize: "0.85rem", color: "var(--v2-navy)" }}>
                   {planStatus ? (
                     <>
@@ -2012,10 +2206,24 @@ X-FTDP-Manifest: 0x8a3f9d2c...
                       )}
                     </>
                   ) : (
-                    <span>Live Solana Mainnet-Beta SPL USDC checkout via <code>x402</code> (zero utility tokens).</span>
+                    <span>
+                      {stripeEnabled
+                        ? "Live Card (Stripe) & Solana Mainnet-Beta SPL USDC checkout (zero utility tokens)."
+                        : <>Live Solana Mainnet-Beta SPL USDC checkout via <code>x402</code> (zero utility tokens).</>}
+                    </span>
                   )}
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  {planStatus?.subscription?.stripeManaged && stripeEnabled && (
+                    <button
+                      type="button"
+                      className="v2-btn v2-btn-outline v2-btn-sm"
+                      disabled={stripePortalBusy}
+                      onClick={() => void openStripePortal()}
+                    >
+                      {stripePortalBusy ? "Opening Portal..." : "Manage Billing / Cancel →"}
+                    </button>
+                  )}
                   {isSignedIn && myDeployments.length > 0 && (
                     <select
                       aria-label="Deployment for compliance plan"
@@ -2036,6 +2244,12 @@ X-FTDP-Manifest: 0x8a3f9d2c...
                 </div>
               </div>
 
+              {stripeCanceledNotice && (
+                <div style={{ padding: 10, borderRadius: 8, background: "#fefce8", border: "1px solid #fde68a", color: "#854d0e", fontSize: "0.82rem", marginBottom: 10 }}>
+                  Stripe checkout was canceled — no charge was made.
+                </div>
+              )}
+
               {checkoutError && (
                 <div style={{ padding: 10, borderRadius: 8, background: "#fef2f2", border: "1px solid #fecaca", color: "#991b1b", fontSize: "0.82rem", marginBottom: 10 }}>
                   {checkoutError}
@@ -2046,9 +2260,13 @@ X-FTDP-Manifest: 0x8a3f9d2c...
                 <div style={{ padding: 12, borderRadius: 8, background: "#ecfdf5", border: "1px solid #a7f3d0", color: "#065f46", fontSize: "0.84rem", marginBottom: 10 }}>
                   <strong>Plan Activated!</strong> Subscription <code>{checkoutActivated.subscriptionId}</code> ({checkoutActivated.planId}) is active through{" "}
                   <strong>{new Date(checkoutActivated.expiresAtIso).toLocaleDateString()}</strong>.{" "}
-                  <a href={`https://solscan.io/tx/${encodeURIComponent(checkoutActivated.txSignature)}`} target="_blank" rel="noopener noreferrer" style={{ color: "#047857", textDecoration: "underline" }}>
-                    View on Solscan ↗
-                  </a>
+                  {checkoutActivated.paymentRail === "stripe" || checkoutActivated.txSignature.startsWith("stripe:") ? (
+                    <span>Managed via Stripe Billing.</span>
+                  ) : (
+                    <a href={`https://solscan.io/tx/${encodeURIComponent(checkoutActivated.txSignature)}`} target="_blank" rel="noopener noreferrer" style={{ color: "#047857", textDecoration: "underline" }}>
+                      View on Solscan ↗
+                    </a>
+                  )}
                 </div>
               )}
 

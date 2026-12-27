@@ -271,6 +271,21 @@ export function LandingPage({
     solanaUrl: LIVE_ZK_VALIDIUM_PROOFS.solanaDualAnchorUrl,
     unionCount: null,
   });
+  const [stripeEnabled, setStripeEnabled] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const base = (nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
+    fetchWithTimeout(`${base}/v1/compliance/tiers`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: { stripeEnabled?: boolean } | null) => {
+        if (!cancelled && json) setStripeEnabled(Boolean(json.stripeEnabled));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [nodeUrl]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1309,6 +1324,7 @@ export function LandingPage({
           <CompliancePricingSection
             mode="preview"
             gridId="home-pricing"
+            stripeEnabled={stripeEnabled}
             onSelectFree={() => {
               if (onOpenComplianceProofs) onOpenComplianceProofs();
               else onOpenOnboard();

@@ -48,6 +48,11 @@ export interface ComplianceSubscriptionRecord {
   status: "active" | "expired" | "revoked";
   createdAt: number;
   expiresAt: number;
+  paymentRail?: "usdc" | "stripe";
+  stripeCustomerId?: string;
+  stripeSubscriptionId?: string;
+  stripeSessionId?: string;
+  stripeInvoiceId?: string;
 }
 
 export interface ComplianceUsageBucket {
@@ -198,6 +203,8 @@ export function getCompliancePlanStatus(store: FtdpStore, deploymentId: string, 
           subscriptionId: activeSub.subscriptionId,
           planId: activeSub.planId,
           priceUsdc: activeSub.priceUsdc,
+          paymentRail: activeSub.paymentRail || "usdc",
+          stripeManaged: Boolean(activeSub.stripeSubscriptionId),
           txSignature: activeSub.txSignature,
           receiptId: activeSub.receiptId,
           status: activeSub.status,

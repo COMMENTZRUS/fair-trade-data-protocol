@@ -95,6 +95,14 @@ import {
   resolveComplianceTreasuryRecipient,
 } from "./complianceBilling";
 import {
+  confirmStripeCheckoutSession,
+  createStripeBillingPortalSession,
+  createStripeCheckoutSession,
+  handleStripeWebhookEvent,
+  isStripeConfigured,
+  isStripeWebhookConfigured,
+} from "./stripeBilling";
+import {
   detectJurisdictionFromHeaders,
   getRegionalLegalTemplate,
   listAllRegionalLegalTemplates,
@@ -233,6 +241,7 @@ export interface AgenticRequestInput {
   url: URL;
   headers: Record<string, string | string[] | undefined>;
   parseBody: () => unknown;
+  rawBody?: string;
   baseHeaders: Record<string, string>;
   session: AuthSession | null;
   hasValidApiKey: boolean;
@@ -328,6 +337,7 @@ export async function tryHandleAgenticRoute(
     url,
     headers,
     parseBody,
+    rawBody,
     baseHeaders,
     session,
     hasValidApiKey,
@@ -2307,11 +2317,15 @@ export async function tryHandleAgenticRoute(
   }
 
   if (pathname === "/v1/compliance/tiers" && method === "GET") {
+    const stripeEnabled = isStripeConfigured();
     return jsonReply(
       200,
       {
         ...getComplianceTiers(),
         checkoutEnabled: true,
+        stripeEnabled,
+        stripeWebhookConfigured: isStripeWebhookConfigured(),
+        paymentRails: stripeEnabled ? ["stripe", "x402-usdc"] : ["x402-usdc"],
         paymentProtocol: "x402",
         network: "solana:mainnet-beta",
         treasuryRecipient: resolveComplianceTreasuryRecipient(store),
@@ -2352,6 +2366,80 @@ export async function tryHandleAgenticRoute(
       enforceAgentCeiling: Boolean(agentKey && !isNodeOperator && !session),
     });
     return jsonReply(res.status, res.body, res.extraHeaders);
+  }
+
+  const cmpStripeCheckoutMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/stripe\/checkout$/);
+  if (cmpStripeCheckoutMatch && method === "POST") {
+    const depId = safeDecode(cmpStripeCheckoutMatch[1]);
+    const authz = canAccessComplianceDeployment(depId, "manage:union");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const subActorId = isNodeOperator ? "operator" : session ? session.subject : actorId;
+    const subTenantId = agentKey?.tenantId || subActorId;
+    const depRecord = store.state.deployments[depId];
+    const buyerEmail =
+      (typeof parsed.body.email === "string" && parsed.body.email.trim()) ||
+      (typeof depRecord?.ownerEmail === "string" ? depRecord.ownerEmail.trim() : "");
+    const res = await createStripeCheckoutSession({
+      store,
+      deploymentId: depId,
+      input: parsed.body,
+      headers,
+      actorId: subActorId,
+      tenantId: subTenantId,
+      buyerEmail: buyerEmail || undefined,
+      fetchImpl: ctx.outboundFetchOpts?.fetchImpl,
+    });
+    return jsonReply(res.status, res.body);
+  }
+
+  const cmpStripeConfirmMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/stripe\/confirm$/);
+  if (cmpStripeConfirmMatch && method === "POST") {
+    const depId = safeDecode(cmpStripeConfirmMatch[1]);
+    const authz = canAccessComplianceDeployment(depId, "manage:union");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const subActorId = isNodeOperator ? "operator" : session ? session.subject : actorId;
+    const subTenantId = agentKey?.tenantId || subActorId;
+    const res = await confirmStripeCheckoutSession({
+      store,
+      deploymentId: depId,
+      input: parsed.body,
+      actorId: subActorId,
+      tenantId: subTenantId,
+      nowSec,
+      signingSecret,
+      fetchImpl: ctx.outboundFetchOpts?.fetchImpl,
+    });
+    return jsonReply(res.status, res.body);
+  }
+
+  const cmpStripePortalMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/stripe\/portal$/);
+  if (cmpStripePortalMatch && method === "POST") {
+    const depId = safeDecode(cmpStripePortalMatch[1]);
+    const authz = canAccessComplianceDeployment(depId, "manage:union");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    const res = await createStripeBillingPortalSession({
+      store,
+      deploymentId: depId,
+      headers,
+      nowSec,
+      fetchImpl: ctx.outboundFetchOpts?.fetchImpl,
+    });
+    return jsonReply(res.status, res.body);
+  }
+
+  if (pathname === "/v1/compliance/stripe/webhook" && method === "POST") {
+    const res = handleStripeWebhookEvent({
+      store,
+      rawBody: typeof rawBody === "string" ? rawBody : "",
+      headers,
+      nowSec,
+      signingSecret,
+    });
+    return jsonReply(res.status, res.body);
   }
 
   if (pathname === "/v1/compliance/subscriptions" && method === "GET") {

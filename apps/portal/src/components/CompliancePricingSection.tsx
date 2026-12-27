@@ -6,26 +6,33 @@ interface CompliancePricingSectionProps {
   mode?: "checkout" | "preview";
   gridId?: string;
   activePlanId?: string;
+  stripeEnabled?: boolean;
   isSignedIn?: boolean;
   checkoutBusy?: boolean;
   checkoutPlanId?: string | null;
+  checkoutRail?: "stripe" | "usdc" | null;
   marginBottom?: number;
   onSelectFree: () => void;
   onSelectPaid: (planId: CompliancePaidPlanId) => void;
+  onSelectCard?: (planId: CompliancePaidPlanId) => void;
 }
 
 export function CompliancePricingSection({
   mode = "checkout",
   gridId = "pricing",
   activePlanId,
+  stripeEnabled = false,
   isSignedIn = false,
   checkoutBusy = false,
   checkoutPlanId = null,
+  checkoutRail = null,
   marginBottom = 0,
   onSelectFree,
   onSelectPaid,
+  onSelectCard,
 }: CompliancePricingSectionProps) {
   const isPreview = mode === "preview";
+  const showCardOption = stripeEnabled && (isPreview || Boolean(onSelectCard));
 
   return (
     <div>
@@ -36,7 +43,10 @@ export function CompliancePricingSection({
         </h2>
         <p className="v2-section-lead" style={{ margin: 0 }}>
           Basic consent receipts, domain manifests, and suppression lists are free forever so privacy
-          becomes the web default. Paid tiers settle strictly in US Dollars (USDC).
+          becomes the web default.{" "}
+          {stripeEnabled
+            ? "Paid tiers settle in US Dollars (Card via Stripe or USDC on Solana)."
+            : "Paid tiers settle strictly in US Dollars (USDC)."}
         </p>
       </div>
 
@@ -109,7 +119,7 @@ export function CompliancePricingSection({
             <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "var(--v2-navy)", marginBottom: 10 }}>
               $99{" "}
               <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>
-                USDC / 30d
+                {stripeEnabled ? "USD / mo" : "USDC / 30d"}
               </span>
             </div>
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.65 }}>
@@ -120,23 +130,46 @@ export function CompliancePricingSection({
               <li>5,000 Blind Email Relay sends / mo</li>
             </ul>
           </div>
-          <button
-            type="button"
-            className="v2-btn v2-btn-primary v2-btn-sm"
-            style={{ width: "100%" }}
-            disabled={!isPreview && checkoutBusy && checkoutPlanId === "growth-usdc"}
-            onClick={() => onSelectPaid("growth-usdc")}
-          >
-            {isPreview
-              ? "Get Growth — $99 USDC →"
-              : checkoutBusy && checkoutPlanId === "growth-usdc"
-              ? "Creating Invoice..."
-              : activePlanId === "growth-usdc"
-              ? "Renew +30 Days ($99 USDC) →"
-              : isSignedIn
-              ? "Buy Growth — $99 USDC →"
-              : "Sign In to Buy ($99 USDC) →"}
-          </button>
+          <div style={{ display: "grid", gap: 6 }}>
+            {showCardOption && (
+              <button
+                type="button"
+                className="v2-btn v2-btn-primary v2-btn-sm"
+                style={{ width: "100%" }}
+                disabled={!isPreview && checkoutBusy && checkoutPlanId === "growth-usdc"}
+                onClick={() => (isPreview ? onSelectPaid("growth-usdc") : onSelectCard?.("growth-usdc"))}
+              >
+                {isPreview
+                  ? "Get Growth — $99/mo →"
+                  : checkoutBusy && checkoutPlanId === "growth-usdc" && checkoutRail === "stripe"
+                  ? "Opening Stripe Checkout..."
+                  : isSignedIn
+                  ? "Pay with Card — $99/mo →"
+                  : "Sign In to Buy ($99/mo) →"}
+              </button>
+            )}
+            <button
+              type="button"
+              className={`v2-btn ${showCardOption ? "v2-btn-outline" : "v2-btn-primary"} v2-btn-sm`}
+              style={{ width: "100%" }}
+              disabled={!isPreview && checkoutBusy && checkoutPlanId === "growth-usdc"}
+              onClick={() => onSelectPaid("growth-usdc")}
+            >
+              {isPreview
+                ? showCardOption
+                  ? "Or pay with Solana USDC →"
+                  : "Get Growth — $99 USDC →"
+                : checkoutBusy && checkoutPlanId === "growth-usdc" && checkoutRail === "usdc"
+                ? "Creating Invoice..."
+                : activePlanId === "growth-usdc"
+                ? "Renew +30 Days ($99 USDC) →"
+                : showCardOption
+                ? "Or pay with Solana USDC ($99) →"
+                : isSignedIn
+                ? "Buy Growth — $99 USDC →"
+                : "Sign In to Buy ($99 USDC) →"}
+            </button>
+          </div>
         </div>
 
         <div
@@ -152,14 +185,14 @@ export function CompliancePricingSection({
         >
           <div>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
-              <span className="v2-pill gold">Solana USDC · x402</span>
+              <span className="v2-pill gold">{stripeEnabled ? "Card or Solana USDC" : "Solana USDC · x402"}</span>
               {activePlanId === "enterprise-usdc" && <span className="v2-pill live">Active Plan</span>}
             </div>
             <h3 style={{ margin: "0 0 4px", color: "var(--v2-navy)" }}>Enterprise &amp; Regulatory</h3>
             <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "var(--v2-navy)", marginBottom: 10 }}>
               $599{" "}
               <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>
-                USDC / 30d
+                {stripeEnabled ? "USD / mo" : "USDC / 30d"}
               </span>
             </div>
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.65 }}>
@@ -170,23 +203,46 @@ export function CompliancePricingSection({
               <li>EU AI Act Art. 53 training lineage certs</li>
             </ul>
           </div>
-          <button
-            type="button"
-            className="v2-btn v2-btn-gold v2-btn-sm"
-            style={{ width: "100%" }}
-            disabled={!isPreview && checkoutBusy && checkoutPlanId === "enterprise-usdc"}
-            onClick={() => onSelectPaid("enterprise-usdc")}
-          >
-            {isPreview
-              ? "Get Enterprise — $599 USDC →"
-              : checkoutBusy && checkoutPlanId === "enterprise-usdc"
-              ? "Creating Invoice..."
-              : activePlanId === "enterprise-usdc"
-              ? "Renew +30 Days ($599 USDC) →"
-              : isSignedIn
-              ? "Buy Enterprise — $599 USDC →"
-              : "Sign In to Buy ($599 USDC) →"}
-          </button>
+          <div style={{ display: "grid", gap: 6 }}>
+            {showCardOption && (
+              <button
+                type="button"
+                className="v2-btn v2-btn-gold v2-btn-sm"
+                style={{ width: "100%" }}
+                disabled={!isPreview && checkoutBusy && checkoutPlanId === "enterprise-usdc"}
+                onClick={() => (isPreview ? onSelectPaid("enterprise-usdc") : onSelectCard?.("enterprise-usdc"))}
+              >
+                {isPreview
+                  ? "Get Enterprise — $599/mo →"
+                  : checkoutBusy && checkoutPlanId === "enterprise-usdc" && checkoutRail === "stripe"
+                  ? "Opening Stripe Checkout..."
+                  : isSignedIn
+                  ? "Pay with Card — $599/mo →"
+                  : "Sign In to Buy ($599/mo) →"}
+              </button>
+            )}
+            <button
+              type="button"
+              className={`v2-btn ${showCardOption ? "v2-btn-outline" : "v2-btn-gold"} v2-btn-sm`}
+              style={{ width: "100%" }}
+              disabled={!isPreview && checkoutBusy && checkoutPlanId === "enterprise-usdc"}
+              onClick={() => onSelectPaid("enterprise-usdc")}
+            >
+              {isPreview
+                ? showCardOption
+                  ? "Or pay with Solana USDC →"
+                  : "Get Enterprise — $599 USDC →"
+                : checkoutBusy && checkoutPlanId === "enterprise-usdc" && checkoutRail === "usdc"
+                ? "Creating Invoice..."
+                : activePlanId === "enterprise-usdc"
+                ? "Renew +30 Days ($599 USDC) →"
+                : showCardOption
+                ? "Or pay with Solana USDC ($599) →"
+                : isSignedIn
+                ? "Buy Enterprise — $599 USDC →"
+                : "Sign In to Buy ($599 USDC) →"}
+            </button>
+          </div>
         </div>
       </div>
     </div>

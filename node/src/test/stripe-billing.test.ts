@@ -1,0 +1,306 @@
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import test from "node:test";
+import { createFtdpServer } from "../server";
+import { FtdpStore } from "../store";
+import { ensureAgenticState } from "../agentic/agenticStore";
+import { signJwt } from "../auth";
+import { PiiEnvelopeCrypto } from "../piiCrypto";
+
+function signStripeWebhook(rawBody: string, secret: string, timestamp: number): string {
+  const sig = crypto
+    .createHmac("sha256", secret)
+    .update(`${timestamp}.${rawBody}`, "utf8")
+    .digest("hex");
+  return `t=${timestamp},v1=${sig}`;
+}
+
+test("Stripe Compliance SaaS checkout, confirm, billing portal, and HMAC webhook lifecycle", async () => {
+  const prevKey = process.env.STRIPE_SECRET_KEY;
+  const prevWh = process.env.STRIPE_WEBHOOK_SECRET;
+  const prevGrowthPrice = process.env.STRIPE_PRICE_GROWTH_ID;
+  const prevEntPrice = process.env.STRIPE_PRICE_ENTERPRISE_ID;
+  const prevWebUrl = process.env.FTDP_WEB_URL;
+
+  const webhookSecret = "whsec_test_unit_secret_123456";
+  process.env.STRIPE_SECRET_KEY = "rk_test_mock_not_a_real_key";
+  process.env.STRIPE_WEBHOOK_SECRET = webhookSecret;
+  delete process.env.STRIPE_PRICE_GROWTH_ID;
+  delete process.env.STRIPE_PRICE_ENTERPRISE_ID;
+  process.env.FTDP_WEB_URL = "https://fairtradedata.org";
+
+  try {
+    const store = new FtdpStore();
+    ensureAgenticState(store);
+    const jwtSecret = "stripe-billing-jwt-secret-1234567890";
+    const nowSec = Math.floor(Date.now() / 1000);
+    const ownerPrivyId = "did:privy:stripe-owner-1";
+    const ownerJwt = signJwt(
+      {
+        sub: ownerPrivyId,
+        privyUserId: ownerPrivyId,
+        authProvider: "privy",
+        wallet: "0x4444444444444444444444444444444444444444",
+        iat: nowSec,
+        exp: nowSec + 3600,
+      },
+      jwtSecret
+    );
+
+    const depId = "dep_stripe_test_1";
+    store.state.deployments[depId] = {
+      id: depId,
+      organizationId: "org_stripe_1",
+      name: "stripe-demo.example",
+      adminAddress: "0x4444444444444444444444444444444444444444",
+      ownerEmail: "billing@stripe-demo.example",
+      ownerPrivyId,
+      flags: [],
+      createdAt: nowSec,
+    } as any;
+
+    const stripeCalls: Array<{ url: string; method: string; body: string }> = [];
+    const srv = createFtdpServer({
+      store,
+      apiKey: "stripe-op-key",
+      jwtSecret,
+      piiCrypto: new PiiEnvelopeCrypto("stripe-billing-pii-key-32-bytes!!"),
+      nowSec: () => nowSec,
+      outboundFetchOpts: {
+        lookupAll: async () => [{ address: "93.184.216.34", family: 4 as const }],
+        fetchImpl: (async (url: string | URL, init?: RequestInit) => {
+          const urlStr = String(url);
+          const method = init?.method || "GET";
+          const body = typeof init?.body === "string" ? init.body : "";
+          stripeCalls.push({ url: urlStr, method, body });
+
+          if (urlStr === "https://api.stripe.com/v1/checkout/sessions" && method === "POST") {
+            return new Response(
+              JSON.stringify({
+                id: "cs_test_a1b2c3d4",
+                url: "https://checkout.stripe.com/c/pay/cs_test_a1b2c3d4",
+              }),
+              { status: 200 }
+            );
+          }
+
+          if (urlStr.startsWith("https://api.stripe.com/v1/checkout/sessions/cs_test_wrong_dep")) {
+            return new Response(
+              JSON.stringify({
+                id: "cs_test_wrong_dep",
+                payment_status: "paid",
+                customer: "cus_other123",
+                subscription: "sub_other123",
+                metadata: { deploymentId: "dep_someone_else", planId: "growth-usdc" },
+              }),
+              { status: 200 }
+            );
+          }
+
+          if (urlStr.startsWith("https://api.stripe.com/v1/checkout/sessions/cs_test_a1b2c3d4")) {
+            return new Response(
+              JSON.stringify({
+                id: "cs_test_a1b2c3d4",
+                payment_status: "paid",
+                amount_total: 9900,
+                customer: "cus_growth123",
+                subscription: {
+                  id: "sub_growth123",
+                  status: "active",
+                  current_period_end: nowSec + 31 * 86_400,
+                },
+                metadata: {
+                  deploymentId: depId,
+                  planId: "growth-usdc",
+                  buyerActorId: ownerPrivyId,
+                  tenantId: ownerPrivyId,
+                },
+              }),
+              { status: 200 }
+            );
+          }
+
+          if (urlStr === "https://api.stripe.com/v1/billing_portal/sessions" && method === "POST") {
+            return new Response(
+              JSON.stringify({
+                id: "bps_test_1",
+                url: "https://billing.stripe.com/p/session/test_1",
+              }),
+              { status: 200 }
+            );
+          }
+
+          return new Response(JSON.stringify({ error: { message: "Unexpected call" } }), { status: 404 });
+        }) as typeof fetch,
+      },
+    });
+
+    const call = (method: string, path: string, headers: Record<string, string> = {}, body?: unknown) => {
+      const lowerHeaders: Record<string, string> = {};
+      for (const [k, v] of Object.entries(headers)) lowerHeaders[k.toLowerCase()] = v;
+      return srv.handleRequest(
+        method,
+        path,
+        { host: "api.fairtradedata.org", ...(body ? { "content-type": "application/json" } : {}), ...lowerHeaders },
+        typeof body === "string" ? body : body ? JSON.stringify(body) : "",
+        "127.0.0.1"
+      );
+    };
+
+    // 1. /v1/compliance/tiers reports Stripe enabled alongside USDC x402
+    const tiersRes = await call("GET", "/v1/compliance/tiers");
+    assert.equal(tiersRes.status, 200);
+    const tiersJson = JSON.parse(tiersRes.body);
+    assert.equal(tiersJson.stripeEnabled, true);
+    assert.equal(tiersJson.stripeWebhookConfigured, true);
+    assert.deepEqual(tiersJson.paymentRails, ["stripe", "x402-usdc"]);
+
+    // 2. Checkout creates monthly Growth session ($99 = 9900 cents) and ignores untrusted Origin
+    const checkoutRes = await call(
+      "POST",
+      `/v1/compliance/deployments/${depId}/stripe/checkout`,
+      { Authorization: `Bearer ${ownerJwt}`, Origin: "https://evil-phish.example" },
+      { planId: "growth-usdc" }
+    );
+    assert.equal(checkoutRes.status, 200);
+    const checkoutJson = JSON.parse(checkoutRes.body);
+    assert.equal(checkoutJson.sessionId, "cs_test_a1b2c3d4");
+    assert.equal(checkoutJson.checkoutUrl, "https://checkout.stripe.com/c/pay/cs_test_a1b2c3d4");
+
+    const form = new URLSearchParams(stripeCalls[0].body);
+    assert.equal(form.get("mode"), "subscription");
+    assert.equal(form.get("line_items[0][price_data][unit_amount]"), "9900");
+    assert.equal(form.get("line_items[0][price_data][recurring][interval]"), "month");
+    assert.equal(form.get("success_url"), "https://fairtradedata.org/?stripe_session_id={CHECKOUT_SESSION_ID}#compliance");
+    assert.equal(form.get("cancel_url"), "https://fairtradedata.org/?stripe_canceled=1#compliance");
+    assert.equal(form.get("metadata[deploymentId]"), depId);
+    assert.equal(form.get("subscription_data[metadata][deploymentId]"), depId);
+
+    // 3. Reject cross-deployment session hijack
+    const mismatchRes = await call(
+      "POST",
+      `/v1/compliance/deployments/${depId}/stripe/confirm`,
+      { Authorization: `Bearer ${ownerJwt}` },
+      { sessionId: "cs_test_wrong_dep" }
+    );
+    assert.equal(mismatchRes.status, 403);
+
+    // 4. Confirm activates plan and sets paymentRail: "stripe"; replay is idempotent
+    const confirm1 = await call(
+      "POST",
+      `/v1/compliance/deployments/${depId}/stripe/confirm`,
+      { Authorization: `Bearer ${ownerJwt}` },
+      { sessionId: "cs_test_a1b2c3d4" }
+    );
+    assert.equal(confirm1.status, 201);
+    const confirm1Json = JSON.parse(confirm1.body);
+    assert.equal(confirm1Json.activated, true);
+    assert.equal(confirm1Json.duplicate, false);
+    assert.equal(confirm1Json.subscription.paymentRail, "stripe");
+    assert.equal(confirm1Json.planStatus.activePlan.id, "growth-usdc");
+    assert.equal(confirm1Json.planStatus.subscription.stripeManaged, true);
+
+    const confirm2 = await call(
+      "POST",
+      `/v1/compliance/deployments/${depId}/stripe/confirm`,
+      { Authorization: `Bearer ${ownerJwt}` },
+      { sessionId: "cs_test_a1b2c3d4" }
+    );
+    assert.equal(confirm2.status, 200);
+    assert.equal(JSON.parse(confirm2.body).duplicate, true);
+
+    // 5. Webhook rejects missing, forged, and stale signatures
+    const invoiceRenewalBody = JSON.stringify({
+      id: "evt_inv_paid_1",
+      type: "invoice.paid",
+      data: {
+        object: {
+          id: "in_growth_month2",
+          customer: "cus_growth123",
+          amount_paid: 9900,
+          parent: {
+            subscription_details: {
+              subscription: "sub_growth123",
+              metadata: { deploymentId: depId, planId: "growth-usdc" },
+            },
+          },
+          lines: {
+            data: [{ period: { end: nowSec + 62 * 86_400 } }],
+          },
+        },
+      },
+    });
+    assert.equal(
+      (await call("POST", "/v1/compliance/stripe/webhook", {}, invoiceRenewalBody)).status,
+      400
+    );
+    assert.equal(
+      (await call("POST", "/v1/compliance/stripe/webhook", { "Stripe-Signature": `t=${nowSec},v1=${"0".repeat(64)}` }, invoiceRenewalBody)).status,
+      400
+    );
+    assert.equal(
+      (await call("POST", "/v1/compliance/stripe/webhook", { "Stripe-Signature": signStripeWebhook(invoiceRenewalBody, webhookSecret, nowSec - 600) }, invoiceRenewalBody)).status,
+      400
+    );
+
+    // 6. Valid webhook extends expiry on invoice.paid & deduplicates replay
+    const wh1 = await call(
+      "POST",
+      "/v1/compliance/stripe/webhook",
+      { "Stripe-Signature": signStripeWebhook(invoiceRenewalBody, webhookSecret, nowSec) },
+      invoiceRenewalBody
+    );
+    assert.equal(wh1.status, 200);
+    const planAfterRenewal = JSON.parse(
+      (await call("GET", `/v1/compliance/deployments/${depId}/plan`, { Authorization: `Bearer ${ownerJwt}` })).body
+    );
+    assert.equal(planAfterRenewal.subscription.expiresAt, nowSec + 62 * 86_400);
+
+    const whReplay = await call(
+      "POST",
+      "/v1/compliance/stripe/webhook",
+      { "Stripe-Signature": signStripeWebhook(invoiceRenewalBody, webhookSecret, nowSec) },
+      invoiceRenewalBody
+    );
+    assert.equal(whReplay.status, 200);
+    assert.equal(JSON.parse(whReplay.body).duplicate, true);
+
+    // 7. Billing Portal session succeeds using saved Stripe customer ID
+    const portalRes = await call(
+      "POST",
+      `/v1/compliance/deployments/${depId}/stripe/portal`,
+      { Authorization: `Bearer ${ownerJwt}` }
+    );
+    assert.equal(portalRes.status, 200);
+    assert.equal(JSON.parse(portalRes.body).portalUrl, "https://billing.stripe.com/p/session/test_1");
+
+    // 8. customer.subscription.deleted expires the subscription back to free-community
+    const cancelBody = JSON.stringify({
+      id: "evt_sub_deleted_1",
+      type: "customer.subscription.deleted",
+      data: { object: { id: "sub_growth123", status: "canceled" } },
+    });
+    const cancelRes = await call(
+      "POST",
+      "/v1/compliance/stripe/webhook",
+      { "Stripe-Signature": signStripeWebhook(cancelBody, webhookSecret, nowSec) },
+      cancelBody
+    );
+    assert.equal(cancelRes.status, 200);
+    const planAfterCancel = JSON.parse(
+      (await call("GET", `/v1/compliance/deployments/${depId}/plan`, { Authorization: `Bearer ${ownerJwt}` })).body
+    );
+    assert.equal(planAfterCancel.activePlan.id, "free-community");
+  } finally {
+    if (prevKey === undefined) delete process.env.STRIPE_SECRET_KEY;
+    else process.env.STRIPE_SECRET_KEY = prevKey;
+    if (prevWh === undefined) delete process.env.STRIPE_WEBHOOK_SECRET;
+    else process.env.STRIPE_WEBHOOK_SECRET = prevWh;
+    if (prevGrowthPrice === undefined) delete process.env.STRIPE_PRICE_GROWTH_ID;
+    else process.env.STRIPE_PRICE_GROWTH_ID = prevGrowthPrice;
+    if (prevEntPrice === undefined) delete process.env.STRIPE_PRICE_ENTERPRISE_ID;
+    else process.env.STRIPE_PRICE_ENTERPRISE_ID = prevEntPrice;
+    if (prevWebUrl === undefined) delete process.env.FTDP_WEB_URL;
+    else process.env.FTDP_WEB_URL = prevWebUrl;
+  }
+});

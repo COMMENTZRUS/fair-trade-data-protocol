@@ -1049,6 +1049,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
           url,
           headers,
           parseBody,
+          rawBody,
           baseHeaders,
           session,
           hasValidApiKey,

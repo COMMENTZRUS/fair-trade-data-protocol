@@ -488,10 +488,16 @@ export interface AgenticState {
   warmCategoryPools?: Record<string, import("./retargeting").StoredWarmCategoryPool>;
   /** Aggregate lookalike cohort receipt logs (never stores raw seed buyer hashes) */
   retargetingLookalikes?: Array<import("./retargeting").StoredLookalikeReceipt>;
-  /** Paid Compliance SaaS USDC subscriptions (growth-usdc / enterprise-usdc) */
+  /** Paid Compliance SaaS subscriptions (USDC x402 or Stripe) */
   complianceSubscriptions?: Record<string, import("./complianceBilling").ComplianceSubscriptionRecord>;
-  /** Per-deployment monthly (YYYY-MM) compliance receipt & managed blind email usage counters */
+  /** Per-deployment monthly/annual compliance receipt & managed blind email usage counters */
   complianceUsage?: Record<string, import("./complianceBilling").ComplianceUsageBucket>;
+  /** Deployment ID -> Stripe Customer ID mapping for recurring billing & Billing Portal */
+  stripeCustomerIds?: Record<string, string>;
+  /** Processed Stripe webhook event IDs for replay protection */
+  stripeProcessedEvents?: Record<string, number>;
+  /** Processed Stripe checkout/invoice references for idempotent activation */
+  stripeProcessedRefs?: Record<string, number>;
 }
 
 export interface DatasetPrivacyLedgerEntry {
