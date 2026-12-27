@@ -279,6 +279,7 @@ export interface FrozenUnionEpochSnapshot {
   unionId: string;
   epochId: number;
   topicFilter: string;
+  regionFilter?: string;
   createdAt: number;
   payload: {
     unionId: string;
@@ -291,6 +292,12 @@ export interface FrozenUnionEpochSnapshot {
     trafficChannels: Record<string, number>;
     deviceClasses: Record<string, number>;
     regionCohorts: Record<string, number>;
+    regionFilter?: {
+      requestedRegion: string;
+      resolvedRegion: string;
+      regionRolledUp: boolean;
+      regionRollupReason?: "subregion_below_k_threshold" | "country_below_k_threshold";
+    };
     avgActiveReadSeconds: number;
     privacyGuarantees: {
       antiReconstructionMode: "strict" | "standard";

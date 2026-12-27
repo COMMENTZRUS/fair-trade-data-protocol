@@ -1877,7 +1877,8 @@ function renderOfferBox() {
       const tag = document.createElement("div");
       tag.className = "offerbox-local-tag";
       const tierLabel = offer.attentionTier ? ` · ${offer.attentionTier} (${offer.attentionMultiplier}×)` : "";
-      tag.textContent = `Local Match (${offer.topic})${tierLabel} · 0 PII sent · ${offer.remainingImpressionsThisWeek}/${offer.maxImpressionsPerWeek} left`;
+      const regionLabel = offer.matchedRegion ? ` · ${offer.matchedRegion}` : "";
+      tag.textContent = `Local Match (${offer.topic}${regionLabel})${tierLabel} · 0 PII sent · ${offer.remainingImpressionsThisWeek}/${offer.maxImpressionsPerWeek} left`;
       const body = document.createElement("div");
       body.className = "offerbox-card-body";
       body.textContent = offer.bodyText || "";

@@ -86,7 +86,18 @@ export function getWeekExpiryIso(nowMs = Date.now()) {
   return utc.toISOString();
 }
 
+export function regionMatchesOfferTarget(userRegion, offerTargetRegion) {
+  const user = String(userRegion || "").trim().toUpperCase();
+  const target = String(offerTargetRegion || "").trim().toUpperCase();
+  if (!user || !target) return false;
+  if (target.includes("-")) return user === target;
+  return user === target || user.startsWith(`${target}-`);
+}
+
 export function canonicalizeOfferForVerify(offer) {
+  const cleanRegions = Array.isArray(offer.regionCohorts) && offer.regionCohorts.length > 0
+    ? [...offer.regionCohorts].sort()
+    : [];
   return JSON.stringify({
     v: 1,
     offerId: String(offer.offerId || ""),
@@ -95,6 +106,7 @@ export function canonicalizeOfferForVerify(offer) {
     domain: String(offer.domain || ""),
     topic: String(offer.topic || ""),
     intentStages: Array.isArray(offer.intentStages) ? [...offer.intentStages].sort() : [],
+    ...(cleanRegions.length > 0 ? { regionCohorts: cleanRegions } : {}),
     headline: String(offer.headline || ""),
     bodyText: String(offer.bodyText || ""),
     offerUsdc: Number(offer.offerUsdc || 0),
@@ -179,9 +191,11 @@ function toSessionBucket(count) {
 /**
  * Derives coarse, auto-expiring weekly cohort passes locally (0 URLs, 0 hosts, 0 titles).
  */
-export function deriveRotatingCohortPasses(localSessions, nowMs = Date.now()) {
+export function deriveRotatingCohortPasses(localSessions, nowMs = Date.now(), { region = "" } = {}) {
   const epochWeek = getIsoWeekBucket(nowMs);
   const expiresAtIso = getWeekExpiryIso(nowMs);
+  const cleanRegion = String(region || "").trim().toUpperCase();
+  const validRegion = /^[A-Z]{2}(?:-[A-Z]{2,3})?$/.test(cleanRegion) ? cleanRegion : "";
   const cutoffSec = Math.floor(nowMs / 1000) - 14 * 86_400;
   const buckets = new Map();
 
@@ -209,6 +223,7 @@ export function deriveRotatingCohortPasses(localSessions, nowMs = Date.now()) {
       cohortKey: `${b.topic}:${b.intentStage}:${epochWeek}`,
       topic: b.topic,
       intentStage: b.intentStage,
+      ...(validRegion ? { regionCohort: validRegion } : {}),
       epochWeek,
       expiresAtIso,
       dwellTier: toDwellTier(b.dwellSec),
@@ -243,9 +258,12 @@ export function matchOffersLocally({
   suppressedNullifiers = [],
   offerNullifiersById = {},
   freqLedger = {},
+  userRegion = "",
   nowMs = Date.now(),
   lookbackDays = 14,
 }) {
+  const cleanUserRegion = String(userRegion || "").trim().toUpperCase();
+  const validUserRegion = /^[A-Z]{2}(?:-[A-Z]{2,3})?$/.test(cleanUserRegion) ? cleanUserRegion : "";
   const nowSec = Math.floor(nowMs / 1000);
   const cutoffSec = nowSec - Math.max(1, Math.min(90, lookbackDays)) * 86_400;
   const epochWeek = getIsoWeekBucket(nowMs);
@@ -306,6 +324,18 @@ export function matchOffersLocally({
     const matchedStage = offerStages.find((st) => userStages.has(st));
     if (!matchedStage) continue;
 
+    // Local relative regionCohorts matching (never leaks userRegion to server)
+    let matchedRegion = "";
+    const offerRegions = Array.isArray(o.regionCohorts)
+      ? o.regionCohorts.map((r) => String(r || "").trim().toUpperCase()).filter((r) => /^[A-Z]{2}(?:-[A-Z]{2,3})?$/.test(r))
+      : [];
+    if (offerRegions.length > 0) {
+      if (!validUserRegion) continue;
+      const hit = offerRegions.find((rc) => regionMatchesOfferTarget(validUserRegion, rc));
+      if (!hit) continue;
+      matchedRegion = hit;
+    }
+
     const maxCap = Math.max(1, Math.min(20, Math.floor(Number(o.maxImpressionsPerWeek || 3))));
     const usedCount = Number(freqLedger?.[`${offerId}:${epochWeek}`] || 0);
     if (usedCount >= maxCap) continue;
@@ -325,6 +355,7 @@ export function matchOffersLocally({
       domain: String(o.domain || ""),
       topic,
       matchedStage,
+      ...(matchedRegion ? { matchedRegion } : {}),
       headline: String(o.headline || ""),
       bodyText: String(o.bodyText || ""),
       offerUsdc: Number(o.offerUsdc || 0),

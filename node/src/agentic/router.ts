@@ -165,6 +165,7 @@ import {
   updatePrivateUnionAllowlist,
 } from "./enterpriseRooms";
 import { handleX402UnionQuery, listX402Catalog, X402PaymentVerifier } from "./x402";
+import { normalizeRegionCohort } from "./privacyMath";
 import {
   authenticateSubscriptionPass,
   awardPublicBounty,
@@ -446,7 +447,8 @@ export async function tryHandleAgenticRoute(
     }
     const unionId = safeDecode(x402SampleMatch[1]);
     const topicFilter = url.searchParams.get("topic") || undefined;
-    const res = buildFreeUnionSample({ store, unionId, topicFilter, nowSec });
+    const regionFilter = url.searchParams.get("region") || undefined;
+    const res = buildFreeUnionSample({ store, unionId, topicFilter, regionFilter, nowSec });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, res.sample, { "Cache-Control": "public, max-age=30" });
   }
@@ -461,6 +463,7 @@ export async function tryHandleAgenticRoute(
       store,
       unionId,
       topicFilter: url.searchParams.get("topic") || undefined,
+      regionFilter: url.searchParams.get("region") || undefined,
       headers,
       queryProof: url.searchParams.get("paymentProof"),
       agentKey,
@@ -3244,7 +3247,11 @@ export async function tryHandleAgenticRoute(
   if (pathname === "/v1/retargeting/offers" && method === "GET") {
     const unionId = url.searchParams.get("unionId") || undefined;
     const topic = url.searchParams.get("topic") || undefined;
-    const res = listActiveRetargetingOffers({ store, nowSec, unionId, topic });
+    const region = url.searchParams.get("region") || undefined;
+    if (region !== undefined && normalizeRegionCohort(region) === null) {
+      return jsonReply(400, { error: "invalid_region_filter", message: "Expected ISO-2 country or country-subregion (e.g. US, US-CA)" });
+    }
+    const res = listActiveRetargetingOffers({ store, nowSec, unionId, topic, region });
     return jsonReply(200, res, { "Cache-Control": "public, max-age=60" });
   }
 
@@ -3300,7 +3307,11 @@ export async function tryHandleAgenticRoute(
 
   if (pathname === "/v1/retargeting/cohorts" && method === "GET") {
     const unionId = url.searchParams.get("unionId") || undefined;
-    const res = listKAnonymousRetargetingCohorts({ store, nowSec, unionId });
+    const region = url.searchParams.get("region") || undefined;
+    if (region !== undefined && normalizeRegionCohort(region) === null) {
+      return jsonReply(400, { error: "invalid_region_filter", message: "Expected ISO-2 country or country-subregion (e.g. US, US-CA)" });
+    }
+    const res = listKAnonymousRetargetingCohorts({ store, nowSec, unionId, region });
     return jsonReply(200, res, { "Cache-Control": "public, max-age=60" });
   }
 

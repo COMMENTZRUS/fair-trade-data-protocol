@@ -12,6 +12,46 @@ export const DEFAULT_DP_DELTA = 1e-6;
  */
 export const CANONICAL_TOPIC_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
+/**
+ * Coarse relative region cohort pattern (ISO-2 country or country + 2-3 letter state/timezone bucket).
+ * Examples: "US", "US-CA", "US-NY", "US-ET", "US-PT", "CA-ON", "GB-ENG", "AU-NSW".
+ * Rejects digits, ZIP/postal codes, cities, coordinates, and free text.
+ */
+export const REGION_COHORT_RE = /^[A-Z]{2}(?:-[A-Z]{2,3})?$/;
+
+/**
+ * Normalizes a coarse region cohort code (e.g. "us-ca" -> "US-CA").
+ * Returns undefined for omitted/empty input, null for invalid/non-coarse input.
+ */
+export function normalizeRegionCohort(raw: unknown): string | undefined | null {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().toUpperCase();
+  if (!trimmed) return undefined;
+  return REGION_COHORT_RE.test(trimmed) ? trimmed : null;
+}
+
+/**
+ * Returns the parent ISO-2 country code for a region cohort ("US-CA" -> "US", "US" -> "US").
+ */
+export function getRegionParentCountry(region: string): string {
+  const clean = region.trim().toUpperCase();
+  const dashIdx = clean.indexOf("-");
+  return dashIdx > 0 ? clean.slice(0, dashIdx) : clean;
+}
+
+/**
+ * Returns true if `signalRegion` falls inside `targetRegion` (country matches its subregions; subregion requires exact match).
+ */
+export function regionMatchesFilter(signalRegion: string | undefined, targetRegion: string): boolean {
+  if (!signalRegion) return false;
+  const sig = signalRegion.trim().toUpperCase();
+  const tgt = targetRegion.trim().toUpperCase();
+  if (!sig || !tgt) return false;
+  if (tgt.includes("-")) return sig === tgt;
+  return sig === tgt || sig.startsWith(`${tgt}-`);
+}
+
 export interface DeterministicByteStream {
   nextBytes(count: number): Uint8Array;
   nextUInt32(): number;

@@ -32,8 +32,11 @@ import {
   createDeterministicByteStream,
   DEFAULT_DP_DELTA,
   epsilonDeltaToRho,
+  getRegionParentCountry,
   isAntiReconstructionStrict,
   normalizeExactTopicFilter,
+  normalizeRegionCohort,
+  regionMatchesFilter,
   rhoToSigmaSquared,
   sampleDiscreteGaussian,
 } from "./privacyMath";
@@ -426,6 +429,7 @@ export function checkAndConsumeCrossEpochBudget(
   params: {
     unionId: string;
     topicFilter?: string;
+    regionFilter?: string;
     buyerKey: string;
     nowSec: number;
     strict?: boolean;
@@ -453,10 +457,12 @@ export function checkAndConsumeCrossEpochBudget(
     : X402_EPOCH_DURATION_SEC;
   const epochId = Math.floor(params.nowSec / epochDur);
   const topicNorm = normalizeExactTopicFilter(params.topicFilter) || "*";
+  const regionNorm = normalizeRegionCohort(params.regionFilter);
+  const dimensionKey = typeof regionNorm === "string" ? `${topicNorm}@${regionNorm}` : topicNorm;
   const secret = getOrInitEpochNoiseSecret(store);
   const ledgerKey = crypto
     .createHmac("sha256", secret)
-    .update(`${params.unionId}|${epochDur}|${topicNorm}|${params.buyerKey}`, "utf8")
+    .update(`${params.unionId}|${epochDur}|${dimensionKey}|${params.buyerKey}`, "utf8")
     .digest("hex")
     .slice(0, 32);
 
@@ -546,7 +552,7 @@ export function buildZeroPiiCohortPayload(
   store: FtdpStore,
   unionId: string,
   topicFilter?: string,
-  opts?: { nowSec?: number; antiReconstructionStrict?: boolean; epochDurationSec?: number }
+  opts?: { nowSec?: number; antiReconstructionStrict?: boolean; epochDurationSec?: number; regionFilter?: string }
 ): FrozenUnionEpochSnapshot["payload"] {
   const ag = ensureAgenticState(store);
   const nowSec = typeof opts?.nowSec === "number" && Number.isFinite(opts.nowSec)
@@ -558,6 +564,7 @@ export function buildZeroPiiCohortPayload(
   const epochId = Math.floor(nowSec / epochDur);
   const strict = isAntiReconstructionStrict(opts?.antiReconstructionStrict);
   const filterNorm = normalizeExactTopicFilter(topicFilter);
+  const regionNorm = normalizeRegionCohort(opts?.regionFilter);
 
   const emptyGuarantees: FrozenUnionEpochSnapshot["payload"]["privacyGuarantees"] = {
     antiReconstructionMode: strict ? "strict" : "standard",
@@ -572,7 +579,7 @@ export function buildZeroPiiCohortPayload(
     suppressedBuckets: 0,
   };
 
-  if (filterNorm === null) {
+  if (filterNorm === null || regionNorm === null) {
     return {
       unionId,
       piiFields: 0,
@@ -590,16 +597,17 @@ export function buildZeroPiiCohortPayload(
   }
 
   const topicKey = filterNorm || "*";
+  const cacheDimensionKey = typeof regionNorm === "string" ? `${topicKey}@${regionNorm}` : topicKey;
   const snapshotKey =
     epochDur === X402_EPOCH_DURATION_SEC
-      ? `${unionId}:${epochId}:${topicKey}`
-      : `${unionId}:${epochDur}:${epochId}:${topicKey}`;
+      ? `${unionId}:${epochId}:${cacheDimensionKey}`
+      : `${unionId}:${epochDur}:${epochId}:${cacheDimensionKey}`;
   if (strict && ag.unionEpochSnapshots && Object.hasOwn(ag.unionEpochSnapshots, snapshotKey)) {
     const cached = ag.unionEpochSnapshots[snapshotKey];
     return JSON.parse(JSON.stringify(cached.payload)) as FrozenUnionEpochSnapshot["payload"];
   }
 
-  // Enforce cumulative per-(unionId, epochId) topic budget so flooding ?topic= cannot cancel DP noise or evict active snapshots
+  // Enforce cumulative per-(unionId, epochId) topic/region budget so flooding ?topic=/?region= cannot cancel DP noise or evict active snapshots
   if (strict) {
     if (!ag.unionEpochTopicBudgets) ag.unionEpochTopicBudgets = {};
     const budgetKey = `${unionId}:${epochId}`;
@@ -617,7 +625,7 @@ export function buildZeroPiiCohortPayload(
       };
       ag.unionEpochTopicBudgets[budgetKey] = budget;
     }
-    if (!budget.topics.includes(topicKey)) {
+    if (!budget.topics.includes(cacheDimensionKey)) {
       if (budget.topics.length >= MAX_TOPICS_PER_UNION_EPOCH) {
         return {
           unionId,
@@ -637,22 +645,10 @@ export function buildZeroPiiCohortPayload(
           },
         };
       }
-      budget.topics.push(topicKey);
+      budget.topics.push(cacheDimensionKey);
       budget.rhoSpent += perTopicRho;
     }
   }
-
-  const catCounts = new Map<string, number>();
-  const engCounts = new Map<string, number>();
-  const chCounts = new Map<string, number>();
-  const devCounts = new Map<string, number>();
-  const regCounts = new Map<string, number>();
-
-  const catActors = new Map<string, Set<string>>();
-  const engActors = new Map<string, Set<string>>();
-  const chActors = new Map<string, Set<string>>();
-  const devActors = new Map<string, Set<string>>();
-  const regActors = new Map<string, Set<string>>();
 
   const addActor = (m: Map<string, Set<string>>, key: string, actor: string) => {
     let s = m.get(key);
@@ -663,90 +659,186 @@ export function buildZeroPiiCohortPayload(
     s.add(actor);
   };
 
-  const userEventCounts = new Map<string, number>();
-  let totalSignals = 0;
-  let freshness = 0;
-  let readSecSum = 0;
-  let readSecCount = 0;
-  const readSecActors = new Set<string>();
+  const collectStats = (activeRegion?: string) => {
+    const catCounts = new Map<string, number>();
+    const engCounts = new Map<string, number>();
+    const chCounts = new Map<string, number>();
+    const devCounts = new Map<string, number>();
+    const regCounts = new Map<string, number>();
 
-  // 1. Include consented anonRecords from enrolled deployments (clamped per uidHash)
-  const union = store.state.unions[unionId];
-  const depIds = union ? union.deploymentIds : Object.keys(store.state.deployments);
-  for (const depId of depIds) {
-    for (const rec of store.state.anonRecords[depId] || []) {
-      const uidHash = rec.meta.uidHash || "";
-      if (isConsentRevoked(store, { unionId, uidHash })) continue;
-      const cat = typeof rec.anon.topic === "string" && rec.anon.topic.trim() ? rec.anon.topic.trim().toLowerCase() : "general";
+    const catActors = new Map<string, Set<string>>();
+    const engActors = new Map<string, Set<string>>();
+    const chActors = new Map<string, Set<string>>();
+    const devActors = new Map<string, Set<string>>();
+    const regActors = new Map<string, Set<string>>();
+
+    const userEventCounts = new Map<string, number>();
+    const distinctActors = new Set<string>();
+    let totalSignals = 0;
+    let freshness = 0;
+    let readSecSum = 0;
+    let readSecCount = 0;
+    const readSecActors = new Set<string>();
+
+    // 1. Include consented anonRecords from enrolled deployments (clamped per uidHash)
+    const union = store.state.unions[unionId];
+    const depIds = union ? union.deploymentIds : Object.keys(store.state.deployments);
+    for (const depId of depIds) {
+      for (const rec of store.state.anonRecords[depId] || []) {
+        const uidHash = rec.meta.uidHash || "";
+        if (isConsentRevoked(store, { unionId, uidHash })) continue;
+        const cat = typeof rec.anon.topic === "string" && rec.anon.topic.trim() ? rec.anon.topic.trim().toLowerCase() : "general";
+        if (filterNorm && cat !== filterNorm) continue;
+        const recReg =
+          typeof rec.anon.region === "string" && rec.anon.region.trim()
+            ? normalizeRegionCohort(rec.anon.region) || undefined
+            : undefined;
+        if (activeRegion && !regionMatchesFilter(recReg, activeRegion)) continue;
+        const actorKey = uidHash ? `u:${uidHash}` : `d:${depId}:${rec.meta.timestamp}`;
+        const prior = userEventCounts.get(actorKey) || 0;
+        if (prior >= MAX_USER_EVENTS_PER_UNION_EPOCH) continue;
+        userEventCounts.set(actorKey, prior + 1);
+        distinctActors.add(actorKey);
+
+        totalSignals += 1;
+        if (rec.meta.timestamp > freshness) freshness = rec.meta.timestamp;
+        catCounts.set(cat, (catCounts.get(cat) || 0) + 1);
+        addActor(catActors, cat, actorKey);
+        const ev = typeof rec.anon.event === "string" && rec.anon.event.trim() ? rec.anon.event.trim().toLowerCase() : "page_view";
+        engCounts.set(ev, (engCounts.get(ev) || 0) + 1);
+        addActor(engActors, ev, actorKey);
+        if (typeof rec.anon.trafficChannel === "string" && rec.anon.trafficChannel.trim()) {
+          const ch = rec.anon.trafficChannel.trim().toLowerCase();
+          chCounts.set(ch, (chCounts.get(ch) || 0) + 1);
+          addActor(chActors, ch, actorKey);
+        }
+        if (typeof rec.anon.deviceClass === "string" && rec.anon.deviceClass.trim() && rec.anon.deviceClass !== "unknown") {
+          const dev = rec.anon.deviceClass.trim().toLowerCase();
+          devCounts.set(dev, (devCounts.get(dev) || 0) + 1);
+          addActor(devActors, dev, actorKey);
+        }
+        if (recReg) {
+          regCounts.set(recReg, (regCounts.get(recReg) || 0) + 1);
+          addActor(regActors, recReg, actorKey);
+        }
+        if (typeof rec.anon.activeReadSeconds === "number" && Number.isFinite(rec.anon.activeReadSeconds)) {
+          const clampedSec = Math.max(0, Math.min(300, rec.anon.activeReadSeconds));
+          readSecSum += clampedSec;
+          readSecCount += 1;
+          readSecActors.add(actorKey);
+        }
+      }
+    }
+
+    // 2. Include zero-PII aggregate signals from the 1-snippet Panorama bridge / Edge LDP nodes
+    // Clamp per actor consistently with MAX_USER_EVENTS_PER_UNION_EPOCH and weight ALL maps uniformly (H8 / L2 sensitivity).
+    for (const sig of ag.signals[unionId] || []) {
+      const cat = String(sig.category || "").trim().toLowerCase();
       if (filterNorm && cat !== filterNorm) continue;
-      const actorKey = uidHash ? `u:${uidHash}` : `d:${depId}:${rec.meta.timestamp}`;
+      const sigReg = typeof sig.region === "string" && sig.region.trim() ? sig.region.trim().toUpperCase() : undefined;
+      if (activeRegion && !regionMatchesFilter(sigReg, activeRegion)) continue;
+      const actorKey = sig.publisherId ? `p:${sig.publisherId}` : `s:${sig.signalId}`;
       const prior = userEventCounts.get(actorKey) || 0;
-      if (prior >= MAX_USER_EVENTS_PER_UNION_EPOCH) continue;
-      userEventCounts.set(actorKey, prior + 1);
+      const remaining = MAX_USER_EVENTS_PER_UNION_EPOCH - prior;
+      if (remaining <= 0) continue;
+      const rawWeight = Math.max(1, Math.floor(Number.isFinite(sig.weight) ? (sig.weight as number) : 1));
+      const weight = Math.min(remaining, rawWeight);
+      userEventCounts.set(actorKey, prior + weight);
+      distinctActors.add(actorKey);
 
-      totalSignals += 1;
-      if (rec.meta.timestamp > freshness) freshness = rec.meta.timestamp;
-      catCounts.set(cat, (catCounts.get(cat) || 0) + 1);
+      totalSignals += weight;
+      if (sig.receivedAt > freshness) freshness = sig.receivedAt;
+      catCounts.set(cat, (catCounts.get(cat) || 0) + weight);
       addActor(catActors, cat, actorKey);
-      const ev = typeof rec.anon.event === "string" && rec.anon.event.trim() ? rec.anon.event.trim().toLowerCase() : "page_view";
-      engCounts.set(ev, (engCounts.get(ev) || 0) + 1);
-      addActor(engActors, ev, actorKey);
-      if (typeof rec.anon.trafficChannel === "string" && rec.anon.trafficChannel.trim()) {
-        const ch = rec.anon.trafficChannel.trim().toLowerCase();
-        chCounts.set(ch, (chCounts.get(ch) || 0) + 1);
-        addActor(chActors, ch, actorKey);
+      engCounts.set(sig.engagementBucket, (engCounts.get(sig.engagementBucket) || 0) + weight);
+      addActor(engActors, sig.engagementBucket, actorKey);
+      if (sig.trafficChannel) {
+        chCounts.set(sig.trafficChannel, (chCounts.get(sig.trafficChannel) || 0) + weight);
+        addActor(chActors, sig.trafficChannel, actorKey);
       }
-      if (typeof rec.anon.deviceClass === "string" && rec.anon.deviceClass.trim() && rec.anon.deviceClass !== "unknown") {
-        const dev = rec.anon.deviceClass.trim().toLowerCase();
-        devCounts.set(dev, (devCounts.get(dev) || 0) + 1);
-        addActor(devActors, dev, actorKey);
+      if (sig.deviceClass) {
+        devCounts.set(sig.deviceClass, (devCounts.get(sig.deviceClass) || 0) + weight);
+        addActor(devActors, sig.deviceClass, actorKey);
       }
-      if (typeof rec.anon.region === "string" && rec.anon.region.trim()) {
-        const reg = rec.anon.region.trim().toUpperCase();
-        regCounts.set(reg, (regCounts.get(reg) || 0) + 1);
-        addActor(regActors, reg, actorKey);
-      }
-      if (typeof rec.anon.activeReadSeconds === "number" && Number.isFinite(rec.anon.activeReadSeconds)) {
-        const clampedSec = Math.max(0, Math.min(300, rec.anon.activeReadSeconds));
-        readSecSum += clampedSec;
-        readSecCount += 1;
-        readSecActors.add(actorKey);
+      if (sigReg) {
+        regCounts.set(sigReg, (regCounts.get(sigReg) || 0) + weight);
+        addActor(regActors, sigReg, actorKey);
       }
     }
+
+    return {
+      catCounts,
+      engCounts,
+      chCounts,
+      devCounts,
+      regCounts,
+      catActors,
+      engActors,
+      chActors,
+      devActors,
+      regActors,
+      distinctActors,
+      totalSignals,
+      freshness,
+      readSecSum,
+      readSecCount,
+      readSecActors,
+    };
+  };
+
+  let stats = collectStats(typeof regionNorm === "string" ? regionNorm : undefined);
+  let regionMeta: FrozenUnionEpochSnapshot["payload"]["regionFilter"];
+  if (typeof regionNorm === "string") {
+    let resolvedRegion = regionNorm;
+    let regionRolledUp = false;
+    let regionRollupReason: "subregion_below_k_threshold" | "country_below_k_threshold" | undefined;
+    if (strict && stats.distinctActors.size < X402_K_THRESHOLD) {
+      if (regionNorm.includes("-")) {
+        const parent = getRegionParentCountry(regionNorm);
+        const parentStats = collectStats(parent);
+        if (parentStats.distinctActors.size >= X402_K_THRESHOLD) {
+          stats = parentStats;
+          resolvedRegion = parent;
+          regionRolledUp = true;
+          regionRollupReason = "subregion_below_k_threshold";
+        } else {
+          stats = collectStats(undefined);
+          resolvedRegion = "GLOBAL";
+          regionRolledUp = true;
+          regionRollupReason = "country_below_k_threshold";
+        }
+      } else {
+        stats = collectStats(undefined);
+        resolvedRegion = "GLOBAL";
+        regionRolledUp = true;
+        regionRollupReason = "country_below_k_threshold";
+      }
+    }
+    regionMeta = {
+      requestedRegion: regionNorm,
+      resolvedRegion,
+      regionRolledUp,
+      ...(regionRollupReason ? { regionRollupReason } : {}),
+    };
   }
 
-  // 2. Include zero-PII aggregate signals from the 1-snippet Panorama bridge / Edge LDP nodes
-  // Clamp per actor consistently with MAX_USER_EVENTS_PER_UNION_EPOCH and weight ALL maps uniformly (H8 / L2 sensitivity).
-  for (const sig of ag.signals[unionId] || []) {
-    const cat = String(sig.category || "").trim().toLowerCase();
-    if (filterNorm && cat !== filterNorm) continue;
-    const actorKey = sig.publisherId ? `p:${sig.publisherId}` : `s:${sig.signalId}`;
-    const prior = userEventCounts.get(actorKey) || 0;
-    const remaining = MAX_USER_EVENTS_PER_UNION_EPOCH - prior;
-    if (remaining <= 0) continue;
-    const rawWeight = Math.max(1, Math.floor(Number.isFinite(sig.weight) ? (sig.weight as number) : 1));
-    const weight = Math.min(remaining, rawWeight);
-    userEventCounts.set(actorKey, prior + weight);
-
-    totalSignals += weight;
-    if (sig.receivedAt > freshness) freshness = sig.receivedAt;
-    catCounts.set(cat, (catCounts.get(cat) || 0) + weight);
-    addActor(catActors, cat, actorKey);
-    engCounts.set(sig.engagementBucket, (engCounts.get(sig.engagementBucket) || 0) + weight);
-    addActor(engActors, sig.engagementBucket, actorKey);
-    if (sig.trafficChannel) {
-      chCounts.set(sig.trafficChannel, (chCounts.get(sig.trafficChannel) || 0) + weight);
-      addActor(chActors, sig.trafficChannel, actorKey);
-    }
-    if (sig.deviceClass) {
-      devCounts.set(sig.deviceClass, (devCounts.get(sig.deviceClass) || 0) + weight);
-      addActor(devActors, sig.deviceClass, actorKey);
-    }
-    if (sig.region) {
-      regCounts.set(sig.region, (regCounts.get(sig.region) || 0) + weight);
-      addActor(regActors, sig.region, actorKey);
-    }
-  }
+  const {
+    catCounts,
+    engCounts,
+    chCounts,
+    devCounts,
+    regCounts,
+    catActors,
+    engActors,
+    chActors,
+    devActors,
+    regActors,
+    totalSignals,
+    freshness,
+    readSecSum,
+    readSecCount,
+    readSecActors,
+  } = stats;
 
   if (!strict) {
     const topCategories = Array.from(catCounts.entries())
@@ -768,12 +860,28 @@ export function buildZeroPiiCohortPayload(
       trafficChannels: Object.fromEntries(chCounts.entries()),
       deviceClasses: Object.fromEntries(devCounts.entries()),
       regionCohorts: Object.fromEntries(regCounts.entries()),
+      ...(regionMeta ? { regionFilter: regionMeta } : {}),
       avgActiveReadSeconds: readSecCount > 0 ? Math.round(readSecSum / readSecCount) : 0,
       privacyGuarantees: emptyGuarantees,
     };
   }
 
-  // Strict anti-reconstruction mode: deterministic HMAC-seeded Discrete Gaussian zCDP noise + k>=10
+  // Auto-rollup subregions (< k=20 distinct actors) into parent ISO-2 country before applying k>=20 + DP noise
+  const rolledRegCounts = new Map<string, number>();
+  const rolledRegActors = new Map<string, Set<string>>();
+  for (const [regKey, count] of regCounts.entries()) {
+    const actors = regActors.get(regKey) || new Set<string>();
+    const targetKey = regKey.includes("-") && actors.size < X402_K_THRESHOLD ? getRegionParentCountry(regKey) : regKey;
+    rolledRegCounts.set(targetKey, (rolledRegCounts.get(targetKey) || 0) + count);
+    let targetActors = rolledRegActors.get(targetKey);
+    if (!targetActors) {
+      targetActors = new Set<string>();
+      rolledRegActors.set(targetKey, targetActors);
+    }
+    for (const a of actors) targetActors.add(a);
+  }
+
+  // Strict anti-reconstruction mode: deterministic HMAC-seeded Discrete Gaussian zCDP noise + k>=20
   const secret = getOrInitEpochNoiseSecret(store);
   const stream = createDeterministicByteStream(secret, `x402:${snapshotKey}`);
   const totalRho = epsilonDeltaToRho(X402_EPOCH_EPSILON, DEFAULT_DP_DELTA);
@@ -785,7 +893,7 @@ export function buildZeroPiiCohortPayload(
   const noisyEng = applyKAnonAndNoiseToMap({ counts: engCounts, actors: engActors, kThreshold: X402_K_THRESHOLD, sigmaSq, stream });
   const noisyCh = applyKAnonAndNoiseToMap({ counts: chCounts, actors: chActors, kThreshold: X402_K_THRESHOLD, sigmaSq, stream });
   const noisyDev = applyKAnonAndNoiseToMap({ counts: devCounts, actors: devActors, kThreshold: X402_K_THRESHOLD, sigmaSq, stream });
-  const noisyReg = applyKAnonAndNoiseToMap({ counts: regCounts, actors: regActors, kThreshold: X402_K_THRESHOLD, sigmaSq, stream });
+  const noisyReg = applyKAnonAndNoiseToMap({ counts: rolledRegCounts, actors: rolledRegActors, kThreshold: X402_K_THRESHOLD, sigmaSq, stream });
 
   const suppressedBuckets =
     noisyCat.suppressedBuckets +
@@ -823,6 +931,7 @@ export function buildZeroPiiCohortPayload(
     trafficChannels: noisyCh.out,
     deviceClasses: noisyDev.out,
     regionCohorts: noisyReg.out,
+    ...(regionMeta ? { regionFilter: regionMeta } : {}),
     avgActiveReadSeconds: noisyReadCount >= X402_K_THRESHOLD ? Math.min(300, Math.round(noisyReadSum / noisyReadCount)) : 0,
     privacyGuarantees: {
       ...emptyGuarantees,
@@ -837,6 +946,7 @@ export function buildZeroPiiCohortPayload(
     unionId,
     epochId,
     topicFilter: filterNorm,
+    ...(typeof regionNorm === "string" ? { regionFilter: regionNorm } : {}),
     createdAt: nowSec,
     payload: JSON.parse(JSON.stringify(payload)) as FrozenUnionEpochSnapshot["payload"],
   };
@@ -892,6 +1002,7 @@ export async function handleX402UnionQuery(params: {
   store: FtdpStore;
   unionId: string;
   topicFilter?: string;
+  regionFilter?: string;
   headers: Record<string, string | string[] | undefined>;
   queryProof?: string | null;
   agentKey: StoredAgentKey | null;
@@ -907,7 +1018,7 @@ export async function handleX402UnionQuery(params: {
   extraHeaders?: Record<string, string>;
   body: Record<string, unknown>;
 }> {
-  const { store, unionId: rawUnionId, topicFilter, headers, queryProof, agentKey, actorId, nowSec, signingSecret } = params;
+  const { store, unionId: rawUnionId, topicFilter, regionFilter, headers, queryProof, agentKey, actorId, nowSec, signingSecret } = params;
   const unionId = resolveCanonicalUnionId(rawUnionId);
   const ag = ensureAgenticState(store);
   const profile = ag.unionCatalog[unionId];
@@ -920,6 +1031,16 @@ export async function handleX402UnionQuery(params: {
       body: {
         error: "invalid_topic_filter",
         message: "Topic filter must be a canonical lowercase slug matching ^[a-z0-9][a-z0-9_-]{0,63}$",
+      },
+    };
+  }
+  const regionNorm = normalizeRegionCohort(regionFilter);
+  if (regionFilter !== undefined && regionNorm === null) {
+    return {
+      status: 400,
+      body: {
+        error: "invalid_region_filter",
+        message: "Region filter must be a coarse ISO-2 country or state/timezone cohort (e.g. US, US-CA, US-ET)",
       },
     };
   }
@@ -998,6 +1119,7 @@ export async function handleX402UnionQuery(params: {
     const capBudget = checkAndConsumeCrossEpochBudget(store, {
       unionId,
       topicFilter,
+      regionFilter: typeof regionNorm === "string" ? regionNorm : undefined,
       buyerKey: capBuyerKey,
       nowSec,
       strict: params.antiReconstructionStrict,
@@ -1018,6 +1140,7 @@ export async function handleX402UnionQuery(params: {
     const cohortData = buildZeroPiiCohortPayload(store, unionId, topicFilter, {
       nowSec,
       antiReconstructionStrict: params.antiReconstructionStrict,
+      regionFilter: typeof regionNorm === "string" ? regionNorm : undefined,
     });
     const receipt = issueConsentReceipt({
       unionId,
@@ -1088,6 +1211,7 @@ export async function handleX402UnionQuery(params: {
       store,
       pass: authPass.pass,
       topicFilter,
+      regionFilter: typeof regionNorm === "string" ? regionNorm : undefined,
       nowSec,
       signingSecret,
       antiReconstructionStrict: params.antiReconstructionStrict,
@@ -1281,6 +1405,7 @@ export async function handleX402UnionQuery(params: {
   const crossEpochPre = checkAndConsumeCrossEpochBudget(store, {
     unionId,
     topicFilter,
+    regionFilter: typeof regionNorm === "string" ? regionNorm : undefined,
     buyerKey: actorId,
     nowSec,
     strict: params.antiReconstructionStrict,
@@ -1302,6 +1427,7 @@ export async function handleX402UnionQuery(params: {
   const crossEpochCharged = checkAndConsumeCrossEpochBudget(store, {
     unionId,
     topicFilter,
+    regionFilter: typeof regionNorm === "string" ? regionNorm : undefined,
     buyerKey: actorId,
     nowSec,
     strict: params.antiReconstructionStrict,
@@ -1320,6 +1446,7 @@ export async function handleX402UnionQuery(params: {
   const cohortData = buildZeroPiiCohortPayload(store, unionId, topicFilter, {
     nowSec,
     antiReconstructionStrict: params.antiReconstructionStrict,
+    regionFilter: typeof regionNorm === "string" ? regionNorm : undefined,
   });
   const receipt: FtdpConsentReceipt = issueConsentReceipt({
     unionId,

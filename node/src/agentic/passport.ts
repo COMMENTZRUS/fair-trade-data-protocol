@@ -12,6 +12,7 @@ import {
 } from "./agenticStore";
 import { getFtdpGroth16Keypair } from "./groth16Prover";
 import { PublisherSybilLimiter, scanForRawPii } from "./piiGuard";
+import { normalizeRegionCohort } from "./privacyMath";
 import { computeSchemaHash } from "./receipts";
 import {
   buildSolanaAnchorDescriptor,
@@ -347,8 +348,8 @@ export function validatePassportSignalPayload(raw: unknown): PassportValidationR
       ...(obj.deviceClass === "desktop" || obj.deviceClass === "mobile" || obj.deviceClass === "tablet"
         ? { deviceClass: obj.deviceClass }
         : {}),
-      ...(typeof obj.region === "string" && /^[A-Za-z]{2,8}$/.test(obj.region.trim())
-        ? { region: obj.region.trim().toUpperCase() }
+      ...(normalizeRegionCohort(obj.region)
+        ? { region: normalizeRegionCohort(obj.region) as string }
         : {}),
       ...(typeof obj.extensionVersion === "string" && /^[0-9.]{1,16}$/.test(obj.extensionVersion.trim())
         ? { extensionVersion: obj.extensionVersion.trim() }
@@ -1564,6 +1565,7 @@ const ALLOWED_BATCH_KEYS = new Set([
   "extensionVersion",
   "privacyMode",
   "edgeEpsilon",
+  "region",
 ]);
 
 const VALID_BATCH_PRIVACY_MODES = new Set(["edge-ldp-krr", "standard"]);
@@ -1573,6 +1575,7 @@ const ALLOWED_BATCH_ITEM_KEYS = new Set([
   "count",
   "intentChannel",
   "intentStage",
+  "region",
 ]);
 
 /**
@@ -1661,13 +1664,27 @@ export function ingestPassportBatchSignals(params: {
       ? obj.unionId.trim()
       : rawUnionIds[0] || DEFAULT_PASSPORT_UNION_ID;
 
+  const batchRegionNorm = normalizeRegionCohort(obj.region);
+  if (batchRegionNorm === null) {
+    return {
+      ok: false,
+      status: 400,
+      payload: {
+        error: "pii_forbidden",
+        field: "region",
+        message: "region must be a coarse ISO-2 country or state/timezone cohort (e.g. US, US-CA, US-ET)",
+      },
+    };
+  }
+  const hasBatchRegion = typeof batchRegionNorm === "string";
+
   // Verify optional client-computed SHA-256 batch commitment (proving integrity of edge rollup)
   let commitmentVerified = false;
   if (typeof obj.batchCommitment === "string" && obj.batchCommitment.trim()) {
     const provided = obj.batchCommitment.trim().toLowerCase();
     const commitmentPayload = hasMultiUnions
-      ? JSON.stringify({ nodeId, unionIds: rawUnionIds, items })
-      : JSON.stringify({ nodeId, unionId: reqUnionId, items });
+      ? JSON.stringify({ nodeId, unionIds: rawUnionIds, ...(hasBatchRegion ? { region: batchRegionNorm } : {}), items })
+      : JSON.stringify({ nodeId, unionId: reqUnionId, ...(hasBatchRegion ? { region: batchRegionNorm } : {}), items });
     const expected = `0x${crypto.createHash("sha256").update(commitmentPayload, "utf8").digest("hex")}`;
     if (provided !== expected) {
       return {
@@ -1701,7 +1718,7 @@ export function ingestPassportBatchSignals(params: {
   }
 
   // Validate every rolled-up item strictly BEFORE charging rate limits or mutating any Data Union
-  const validatedItems: Array<{ topic: string; count: number; engagementBucket: string }> = [];
+  const validatedItems: Array<{ topic: string; count: number; engagementBucket: string; region?: string }> = [];
   for (const rawItem of items) {
     if (!rawItem || typeof rawItem !== "object" || Array.isArray(rawItem)) {
       return {
@@ -1724,6 +1741,18 @@ export function ingestPassportBatchSignals(params: {
         };
       }
     }
+    const itemRegionNorm = normalizeRegionCohort(it.region);
+    if (itemRegionNorm === null) {
+      return {
+        ok: false,
+        status: 400,
+        payload: {
+          error: "pii_forbidden",
+          field: "items.region",
+          message: "item.region must be a coarse ISO-2 country or state/timezone cohort (e.g. US, US-CA, US-ET)",
+        },
+      };
+    }
     const topic = typeof it.topic === "string" ? it.topic.trim().toLowerCase() : "";
     if (!topic || URL_OR_DOMAIN_RE.test(topic) || !TOPIC_SLUG_RE.test(topic)) {
       return {
@@ -1736,7 +1765,8 @@ export function ingestPassportBatchSignals(params: {
     const channel = typeof it.intentChannel === "string" && VALID_INTENT_CHANNELS.has(it.intentChannel) ? it.intentChannel : "web";
     const stage = typeof it.intentStage === "string" && INTENT_STAGE_RE.test(it.intentStage) ? it.intentStage : "open-web";
     const engagementBucket = channel !== "web" ? `${channel}:${stage}` : "edge_rollup";
-    validatedItems.push({ topic, count, engagementBucket });
+    const resolvedRegion = itemRegionNorm ?? batchRegionNorm;
+    validatedItems.push({ topic, count, engagementBucket, ...(resolvedRegion ? { region: resolvedRegion } : {}) });
   }
 
   let totalWeightPerUnion = 0;
@@ -1792,6 +1822,7 @@ export function ingestPassportBatchSignals(params: {
         publisherId: anonymousPublisherSlug,
         category: it.topic,
         engagementBucket: it.engagementBucket,
+        ...(it.region ? { region: it.region } : {}),
         consentGranted: true,
         piiFields: 0,
         weight: it.count,

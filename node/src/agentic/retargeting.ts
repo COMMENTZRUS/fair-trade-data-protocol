@@ -2,7 +2,15 @@ import crypto from "crypto";
 import { FtdpStore } from "../store";
 import { ensureAgenticState, pruneAgenticMap, resolveCanonicalUnionId } from "./agenticStore";
 import { scanForRawPii } from "./piiGuard";
-import { createDeterministicByteStream, epsilonDeltaToRho, rhoToSigmaSquared, sampleDiscreteGaussian } from "./privacyMath";
+import {
+  createDeterministicByteStream,
+  epsilonDeltaToRho,
+  getRegionParentCountry,
+  normalizeRegionCohort,
+  regionMatchesFilter,
+  rhoToSigmaSquared,
+  sampleDiscreteGaussian,
+} from "./privacyMath";
 
 export const RETARGETING_COHORT_K_THRESHOLD = 20;
 export const RETARGETING_MAX_OFFERS = 500;
@@ -37,6 +45,7 @@ export interface StoredRetargetingOffer {
   domain?: string;
   topic: string;
   intentStages: string[];
+  regionCohorts?: string[];
   headline: string;
   bodyText: string;
   offerUsdc: number;
@@ -156,6 +165,7 @@ export function canonicalizeOfferSigningPayload(offer: {
   domain?: string;
   topic: string;
   intentStages: string[];
+  regionCohorts?: string[];
   headline: string;
   bodyText: string;
   offerUsdc: number;
@@ -163,6 +173,10 @@ export function canonicalizeOfferSigningPayload(offer: {
   maxImpressionsPerWeek: number;
   expiresAt: number;
 }): string {
+  const cleanRegions =
+    Array.isArray(offer.regionCohorts) && offer.regionCohorts.length > 0
+      ? [...offer.regionCohorts].sort()
+      : [];
   return JSON.stringify({
     v: 1,
     offerId: offer.offerId,
@@ -171,6 +185,7 @@ export function canonicalizeOfferSigningPayload(offer: {
     domain: offer.domain || "",
     topic: offer.topic,
     intentStages: [...offer.intentStages].sort(),
+    ...(cleanRegions.length > 0 ? { regionCohorts: cleanRegions } : {}),
     headline: offer.headline,
     bodyText: offer.bodyText,
     offerUsdc: offer.offerUsdc,
@@ -191,6 +206,7 @@ const ALLOWED_OFFER_KEYS = new Set([
   "domain",
   "topic",
   "intentStages",
+  "regionCohorts",
   "headline",
   "bodyText",
   "offerUsdc",
@@ -273,6 +289,28 @@ export function createSignedRetargetingOffer(params: {
     return { ok: false, status: 400, error: "At least one valid intentStage is required" };
   }
 
+  let regionCohorts: string[] | undefined;
+  if (obj.regionCohorts !== undefined) {
+    if (!Array.isArray(obj.regionCohorts)) {
+      return { ok: false, status: 400, error: "regionCohorts must be an array of ISO-2 country or state/timezone codes" };
+    }
+    const normalizedSet = new Set<string>();
+    for (const rawRc of obj.regionCohorts.slice(0, 20)) {
+      const norm = normalizeRegionCohort(rawRc);
+      if (typeof norm !== "string") {
+        return {
+          ok: false,
+          status: 400,
+          error: `Invalid regionCohort "${String(rawRc)}" (expected ISO-2 country or country-subregion, e.g. US, US-CA, US-ET)`,
+        };
+      }
+      normalizedSet.add(norm);
+    }
+    if (normalizedSet.size > 0) {
+      regionCohorts = Array.from(normalizedSet).sort();
+    }
+  }
+
   const offerUsdcRaw = obj.offerUsdc === undefined ? 0 : Number(obj.offerUsdc);
   if (!Number.isFinite(offerUsdcRaw) || offerUsdcRaw < 0 || offerUsdcRaw > 1000) {
     return { ok: false, status: 400, error: "offerUsdc must be between 0 and 1000" };
@@ -304,6 +342,7 @@ export function createSignedRetargetingOffer(params: {
     ...(domain ? { domain } : {}),
     topic,
     intentStages,
+    ...(regionCohorts ? { regionCohorts } : {}),
     headline,
     bodyText,
     offerUsdc,
@@ -337,21 +376,26 @@ export function listActiveRetargetingOffers(params: {
   nowSec: number;
   unionId?: string;
   topic?: string;
+  region?: string;
 }): {
   catalogPubkeyHex: string;
   signingAlgorithm: "Ed25519";
   zeroPii: true;
   offers: Array<Omit<StoredRetargetingOffer, "ownerKey">>;
 } {
-  const { store, nowSec, unionId, topic } = params;
+  const { store, nowSec, unionId, topic, region } = params;
   const ag = ensureAgenticState(store);
   const canonicalFilterUnion = unionId ? resolveCanonicalUnionId(unionId) : "";
   const topicFilter = topic ? topic.trim().toLowerCase() : "";
+  const regionFilter = normalizeRegionCohort(region);
   const offers = Object.values(ag.retargetingOffers || {})
     .filter((o) => {
       if (!o.active || o.expiresAt <= nowSec) return false;
       if (canonicalFilterUnion && o.unionId !== canonicalFilterUnion) return false;
       if (topicFilter && o.topic !== topicFilter) return false;
+      if (typeof regionFilter === "string" && Array.isArray(o.regionCohorts) && o.regionCohorts.length > 0) {
+        if (!o.regionCohorts.some((rc) => regionMatchesFilter(regionFilter, rc))) return false;
+      }
       return true;
     })
     .sort((a, b) => b.createdAt - a.createdAt)
@@ -391,51 +435,110 @@ export function listKAnonymousRetargetingCohorts(params: {
   store: FtdpStore;
   nowSec: number;
   unionId?: string;
+  region?: string;
 }): {
   epochWeek: string;
   kThreshold: number;
   mechanism: "discrete-gaussian-zcdp";
   suppressedCohorts: number;
   zeroPii: true;
+  regionFilter?: {
+    requestedRegion: string;
+    resolvedRegion: string;
+    regionRolledUp: boolean;
+    regionRollupReason?: "subregion_below_k_threshold" | "country_below_k_threshold";
+  };
   cohorts: Array<{
     cohortKey: string;
     unionId: string;
     topic: string;
     intentStage: string;
+    region?: string;
     epochWeek: string;
     noisySignalVolume: number;
     kSatisfied: true;
   }>;
 } {
-  const { store, nowSec, unionId } = params;
+  const { store, nowSec, unionId, region } = params;
   const ag = ensureAgenticState(store);
   const epochWeek = currentIsoWeekBucket(nowSec);
   const hourEpoch = Math.floor(nowSec / 3600);
   const filterUnion = unionId ? resolveCanonicalUnionId(unionId) : "";
+  const regionNorm = normalizeRegionCohort(region);
   const rhoPerCohort = epsilonDeltaToRho(1.0, 1e-6);
   const sigmaSq = rhoToSigmaSquared(rhoPerCohort, 1);
 
-  const buckets = new Map<
-    string,
-    { unionId: string; topic: string; intentStage: string; contributors: Set<string>; volume: number }
-  >();
-
-  for (const [uId, list] of Object.entries(ag.signals || {})) {
-    if (filterUnion && uId !== filterUnion) continue;
-    for (const sig of list) {
-      const topic = String(sig.category || "general-web").trim().toLowerCase();
-      if (!TOPIC_SLUG_RE.test(topic)) continue;
-      const stageRaw = String(sig.engagementBucket || "open-web").split(":")[0]?.trim().toLowerCase() || "open-web";
-      const intentStage = RETARGETING_ALLOWED_INTENT_STAGES.has(stageRaw) ? stageRaw : "open-web";
-      const key = `${uId}:${topic}:${intentStage}`;
-      let b = buckets.get(key);
-      if (!b) {
-        b = { unionId: uId, topic, intentStage, contributors: new Set(), volume: 0 };
-        buckets.set(key, b);
+  const collectBuckets = (activeRegion?: string) => {
+    const buckets = new Map<
+      string,
+      { unionId: string; topic: string; intentStage: string; contributors: Set<string>; volume: number }
+    >();
+    const distinctContributors = new Set<string>();
+    for (const [uId, list] of Object.entries(ag.signals || {})) {
+      if (filterUnion && uId !== filterUnion) continue;
+      for (const sig of list) {
+        if (activeRegion && !regionMatchesFilter(sig.region, activeRegion)) continue;
+        const topic = String(sig.category || "general-web").trim().toLowerCase();
+        if (!TOPIC_SLUG_RE.test(topic)) continue;
+        const stageRaw = String(sig.engagementBucket || "open-web").split(":")[0]?.trim().toLowerCase() || "open-web";
+        const intentStage = RETARGETING_ALLOWED_INTENT_STAGES.has(stageRaw) ? stageRaw : "open-web";
+        const key = `${uId}:${topic}:${intentStage}`;
+        let b = buckets.get(key);
+        if (!b) {
+          b = { unionId: uId, topic, intentStage, contributors: new Set(), volume: 0 };
+          buckets.set(key, b);
+        }
+        b.contributors.add(sig.publisherId);
+        distinctContributors.add(sig.publisherId);
+        b.volume += Math.max(1, Number(sig.weight || 1));
       }
-      b.contributors.add(sig.publisherId);
-      b.volume += Math.max(1, Number(sig.weight || 1));
     }
+    return { buckets, distinctContributors };
+  };
+
+  let collected = collectBuckets(typeof regionNorm === "string" ? regionNorm : undefined);
+  let resolvedRegion: string | undefined;
+  let regionFilterMeta:
+    | {
+        requestedRegion: string;
+        resolvedRegion: string;
+        regionRolledUp: boolean;
+        regionRollupReason?: "subregion_below_k_threshold" | "country_below_k_threshold";
+      }
+    | undefined;
+
+  if (typeof regionNorm === "string") {
+    resolvedRegion = regionNorm;
+    let regionRolledUp = false;
+    let regionRollupReason: "subregion_below_k_threshold" | "country_below_k_threshold" | undefined;
+    if (collected.distinctContributors.size < RETARGETING_COHORT_K_THRESHOLD) {
+      if (regionNorm.includes("-")) {
+        const parent = getRegionParentCountry(regionNorm);
+        const parentCollected = collectBuckets(parent);
+        if (parentCollected.distinctContributors.size >= RETARGETING_COHORT_K_THRESHOLD) {
+          collected = parentCollected;
+          resolvedRegion = parent;
+          regionRolledUp = true;
+          regionRollupReason = "subregion_below_k_threshold";
+        } else {
+          collected = collectBuckets(undefined);
+          resolvedRegion = "GLOBAL";
+          regionRolledUp = true;
+          regionRollupReason = "country_below_k_threshold";
+        }
+      } else {
+        collected = collectBuckets(undefined);
+        resolvedRegion = "GLOBAL";
+        regionRolledUp = true;
+        regionRollupReason = "country_below_k_threshold";
+      }
+    }
+    regionFilterMeta = {
+      requestedRegion: regionNorm,
+      resolvedRegion,
+      regionRolledUp,
+      ...(regionRollupReason ? { regionRollupReason } : {}),
+    };
   }
 
   let suppressedCohorts = 0;
@@ -444,26 +547,33 @@ export function listKAnonymousRetargetingCohorts(params: {
     unionId: string;
     topic: string;
     intentStage: string;
+    region?: string;
     epochWeek: string;
     noisySignalVolume: number;
     kSatisfied: true;
   }> = [];
 
-  for (const b of buckets.values()) {
+  for (const b of collected.buckets.values()) {
     if (b.contributors.size < RETARGETING_COHORT_K_THRESHOLD) {
       suppressedCohorts += 1;
       continue;
     }
+    const regionNoiseTag = resolvedRegion ? `:${resolvedRegion}` : "";
     const stream = createDeterministicByteStream(
       ag.epochNoiseSecret || "ftdp-default-secret",
-      `retarget-cohort:${b.unionId}:${b.topic}:${b.intentStage}:${epochWeek}:${hourEpoch}`
+      `retarget-cohort:${b.unionId}:${b.topic}:${b.intentStage}${regionNoiseTag}:${epochWeek}:${hourEpoch}`
     );
     const noise = sampleDiscreteGaussian(sigmaSq, stream);
+    const cohortKey =
+      resolvedRegion && resolvedRegion !== "GLOBAL"
+        ? `${b.topic}:${b.intentStage}:${resolvedRegion}:${epochWeek}`
+        : `${b.topic}:${b.intentStage}:${epochWeek}`;
     cohorts.push({
-      cohortKey: `${b.topic}:${b.intentStage}:${epochWeek}`,
+      cohortKey,
       unionId: b.unionId,
       topic: b.topic,
       intentStage: b.intentStage,
+      ...(resolvedRegion ? { region: resolvedRegion } : {}),
       epochWeek,
       noisySignalVolume: Math.max(RETARGETING_COHORT_K_THRESHOLD, b.volume + noise),
       kSatisfied: true,
@@ -477,6 +587,7 @@ export function listKAnonymousRetargetingCohorts(params: {
     mechanism: "discrete-gaussian-zcdp",
     suppressedCohorts,
     zeroPii: true,
+    ...(regionFilterMeta ? { regionFilter: regionFilterMeta } : {}),
     cohorts: cohorts.slice(0, 100),
   };
 }

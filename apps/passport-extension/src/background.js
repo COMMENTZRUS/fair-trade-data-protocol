@@ -5,6 +5,7 @@ import {
   DEFAULT_NODE_URL,
   DEFAULT_SELECTED_UNION_IDS,
   DEFAULT_UNION_ID,
+  detectRelativeRegionCohort,
   evaluateUrlFirewall,
   EXTENSION_VERSION,
   HIDDEN_LEGACY_UNION_IDS,
@@ -664,10 +665,11 @@ async function flushEdgeIntentBatch() {
     if (outboundItems.length === 0) return { ok: true, skipped: true };
 
     const privacyMode = edgeDpOn ? "edge-ldp-krr" : "standard";
+    const autoRegion = detectRelativeRegionCohort({ overrideRegion: settings.regionCohort || "" });
     // Always route anonymous trend batching to the official default FTDP node (never redirect to untrusted custom node)
     const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
     const batchCommitment = await sha256HexWebCrypto(
-      JSON.stringify({ nodeId: outgoingNodeId, unionIds, items: outboundItems })
+      JSON.stringify({ nodeId: outgoingNodeId, unionIds, ...(autoRegion ? { region: autoRegion } : {}), items: outboundItems })
     );
 
     if (flushStartEpoch !== revocationEpoch) {
@@ -678,6 +680,7 @@ async function flushEdgeIntentBatch() {
       nodeId: outgoingNodeId,
       unionId: unionIds[0],
       unionIds,
+      ...(autoRegion ? { region: autoRegion } : {}),
       batchCommitment,
       consentGranted: true,
       piiFields: 0,
@@ -991,6 +994,7 @@ async function recordCompletedTabVisit(tab, dwellSeconds) {
   await updateBadge("on");
   if (dwellSeconds < MIN_DWELL_SECONDS) return;
 
+  const autoRegion = detectRelativeRegionCohort({ overrideRegion: settings.regionCohort || "" });
   const built = buildZeroPiiPassportSignal({
     rawUrl: tab.url,
     rawTitle: tab.title || "",
@@ -999,6 +1003,7 @@ async function recordCompletedTabVisit(tab, dwellSeconds) {
     dwellSeconds,
     nodeId: settings.nodeId,
     unionId: settings.unionId,
+    region: autoRegion,
   });
 
   const nowSec = Math.floor(Date.now() / 1000);
@@ -1260,6 +1265,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
 
+        const autoRegion = detectRelativeRegionCohort({ overrideRegion: settings.regionCohort || "" });
         const built = buildZeroPiiPassportSignal({
           rawUrl: tab.url,
           rawTitle: tab.title || "",
@@ -1268,6 +1274,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           dwellSeconds: Math.max(MIN_DWELL_SECONDS, normalized.activeReadSeconds || 15),
           nodeId: settings.nodeId,
           unionId: settings.unionId,
+          region: autoRegion,
         });
 
         const nowSec = Math.floor(Date.now() / 1000);
@@ -2254,6 +2261,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
         }
 
+        const userRegion = detectRelativeRegionCohort({ overrideRegion: stored?.settings?.regionCohort || "" });
         const matchedOffers = matchOffersLocally({
           offers,
           localSessions,
@@ -2262,8 +2270,9 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           suppressedNullifiers,
           offerNullifiersById,
           freqLedger,
+          userRegion,
         });
-        const cohortPasses = deriveRotatingCohortPasses(localSessions);
+        const cohortPasses = deriveRotatingCohortPasses(localSessions, Date.now(), { region: userRegion });
 
         let blindDrops = [];
         const activeHashes = blindFollows
@@ -2297,6 +2306,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             alertTypes,
           })),
           blindDrops,
+          ...(userRegion ? { userRegion } : {}),
           catalogCount: offers.length,
         });
         return;

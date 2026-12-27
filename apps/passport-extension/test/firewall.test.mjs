@@ -63,7 +63,7 @@ const extRoot = path.resolve(__dirname, "..");
 test("Manifest V3 declares minimal permissions, native sidebar, and Chrome/Firefox compatibility", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, "3.9.0");
+  assert.equal(manifest.version, "3.10.0");
   assert.equal(manifest.name, "Living History App");
   assert.ok(!manifest.permissions.includes("cookies"), "Extension must NEVER request cookies permission");
   assert.ok(!manifest.permissions.includes("history"), "Extension must NEVER request browsing history permission");
@@ -1020,7 +1020,7 @@ test("Edge LDP (v3.7.0): k-RR randomized response, clamping, 6h rotating node ID
   } = await import("../src/edgePrivacy.js");
   const { CANONICAL_EDGE_TOPICS, EXTENSION_VERSION } = await import("../src/firewall.js");
 
-  assert.equal(EXTENSION_VERSION, "3.9.0");
+  assert.equal(EXTENSION_VERSION, "3.10.0");
   assert.ok(CANONICAL_EDGE_TOPICS.length >= 10, "Canonical edge topic universe must be non-trivial");
 
   // 1. Rotating 6-hour ephemeral node ID
@@ -1298,7 +1298,7 @@ test("Whole-stack security regressions: C1, H15, H17, M3, M6, M10, L2, L3, L5, L
   assert.match(byoSrc, /AbortSignal\.timeout\(30_000\)/, "L7: timeout on OpenRouter fetch");
 
   const readme = fs.readFileSync(path.join(extRoot, "README.md"), "utf8");
-  assert.match(readme, /v3\.9\.0/, "INFO: README version updated to v3.9.0");
+  assert.match(readme, /v3\.10\.0/, "INFO: README version updated to v3.10.0");
 });
 
 test("Cross-Site Opt-In Consent lives in Settings while Quiet OfferBox lives in bottom-right gift box icon", () => {
@@ -1558,4 +1558,97 @@ test("Web3 Privacy-Preserving Retargeting (v3.8.0): local matching, cohort pass,
   assert.ok(popupHtml.includes('id="toggleBlindFollowBtn"') && popupHtml.includes('id="localMatchedOffersList"') && popupHtml.includes('id="cohortPassList"'));
   assert.ok(popupJs.includes("Already bought"));
   assert.ok(!popupJs.includes("innerHTML"));
+});
+
+test("Relative regionCohorts auto-bucketing & local Quiet OfferBox matching (zero IP, v3.10.0)", async () => {
+  const nodeCrypto = await import("node:crypto");
+  const { detectRelativeRegionCohort, normalizeRegionCohort, buildZeroPiiPassportSignal } = await import("../src/firewall.js");
+  const { canonicalizeOfferForVerify, verifyOfferCatalogSignature, matchOffersLocally, deriveRotatingCohortPasses } = await import("../src/retargeting.js");
+
+  // 1. Auto-bucket from locale + IANA timezone (zero IP / zero GPS)
+  assert.equal(detectRelativeRegionCohort({ locale: "en-US", timeZone: "America/New_York" }), "US-ET");
+  assert.equal(detectRelativeRegionCohort({ locale: "en-US", timeZone: "America/Los_Angeles" }), "US-PT");
+  assert.equal(detectRelativeRegionCohort({ locale: "en-US", timeZone: "America/Phoenix" }), "US-AZ");
+  assert.equal(detectRelativeRegionCohort({ locale: "en-CA", timeZone: "America/Toronto" }), "CA-ON");
+  assert.equal(detectRelativeRegionCohort({ locale: "en-GB", timeZone: "Europe/London" }), "GB");
+  assert.equal(detectRelativeRegionCohort({ locale: "en-US", timeZone: "America/New_York", overrideRegion: "us-ca" }), "US-CA");
+  assert.equal(detectRelativeRegionCohort({ locale: "en-US", timeZone: "America/New_York", overrideRegion: "90210" }), "US-ET");
+  assert.equal(normalizeRegionCohort("US-9021"), "");
+  assert.equal(normalizeRegionCohort("us-ny"), "US-NY");
+
+  // 2. Signal builder accepts coarse subregions & rejects digits/ZIPs
+  const sigValid = buildZeroPiiPassportSignal({
+    rawUrl: "https://techcrunch.com/2026/01/01/ai-research-solar-energy",
+    rawTitle: "AI Research & Clean Energy Breakthrough",
+    dwellSeconds: 45,
+    nodeId: "node_0123456789abcdef",
+    region: "us-et",
+  });
+  assert.equal(sigValid.emit, true);
+  assert.equal(sigValid.payload.region, "US-ET");
+  const sigBadReg = buildZeroPiiPassportSignal({
+    rawUrl: "https://techcrunch.com/2026/01/01/ai-research-solar-energy",
+    rawTitle: "AI Research & Clean Energy Breakthrough",
+    dwellSeconds: 45,
+    nodeId: "node_0123456789abcdef",
+    region: "90210",
+  });
+  assert.equal(sigBadReg.emit, true);
+  assert.equal(sigBadReg.payload.region, undefined);
+
+  // 3. Ed25519 signature binds regionCohorts and rejects tampering
+  const nowMs = Date.now();
+  const kp = nodeCrypto.generateKeyPairSync("ed25519");
+  const pubHex = kp.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+  const sessions = [
+    {
+      sessionId: "s_reg_1",
+      startedAt: Math.floor(nowMs / 1000) - 120,
+      maxScrollPct: 80,
+      entries: [{ topic: "trail-running", intentChannel: "shopping", intentStage: "comparison", dwellSeconds: 200 }],
+    },
+  ];
+  const makeOffer = (id, regionCohorts) => {
+    const base = {
+      offerId: id,
+      sponsorName: "Regional Trail Co",
+      unionId: "ftdp-panorama-behavioral-ad-union",
+      domain: "regtrail.example",
+      topic: "trail-running",
+      intentStages: ["comparison"],
+      ...(regionCohorts ? { regionCohorts } : {}),
+      headline: "Regional trail deal",
+      bodyText: "Zero PII local match",
+      offerUsdc: 2,
+      ctaUrl: "https://regtrail.example/deal",
+      maxImpressionsPerWeek: 2,
+      expiresAt: Math.floor(nowMs / 1000) + 86_400,
+    };
+    const canonicalPayload = canonicalizeOfferForVerify(base);
+    const catalogSignatureHex = nodeCrypto.sign(null, Buffer.from(canonicalPayload, "utf8"), kp.privateKey).toString("hex");
+    return { ...base, canonicalPayload, catalogSignatureHex, catalogPubkeyHex: pubHex };
+  };
+
+  const usOffer = makeOffer("rto_region_us", ["US"]);
+  const ptOffer = makeOffer("rto_region_pt", ["US-PT"]);
+  const globalOffer = makeOffer("rto_region_gl", undefined);
+  assert.equal((await verifyOfferCatalogSignature(usOffer, pubHex)).ok, true);
+  assert.equal((await verifyOfferCatalogSignature({ ...usOffer, regionCohorts: ["CA"] }, pubHex)).ok, false);
+
+  // US-ET matches country US + global, rejects US-PT
+  const etMatches = matchOffersLocally({ offers: [usOffer, ptOffer, globalOffer], localSessions: sessions, userRegion: "US-ET", nowMs });
+  assert.deepEqual(etMatches.map((m) => m.offerId).sort(), ["rto_region_gl", "rto_region_us"]);
+  assert.equal(etMatches.find((m) => m.offerId === "rto_region_us").matchedRegion, "US");
+
+  // US-PT matches US + US-PT + global
+  const ptMatches = matchOffersLocally({ offers: [usOffer, ptOffer, globalOffer], localSessions: sessions, userRegion: "US-PT", nowMs });
+  assert.deepEqual(ptMatches.map((m) => m.offerId).sort(), ["rto_region_gl", "rto_region_pt", "rto_region_us"]);
+
+  // Empty userRegion matches only global offers
+  const emptyMatches = matchOffersLocally({ offers: [usOffer, ptOffer, globalOffer], localSessions: sessions, userRegion: "", nowMs });
+  assert.deepEqual(emptyMatches.map((m) => m.offerId), ["rto_region_gl"]);
+
+  // Cohort pass carries optional regionCohort
+  const passes = deriveRotatingCohortPasses(sessions, nowMs, { region: "US-ET" });
+  assert.equal(passes[0].regionCohort, "US-ET");
 });

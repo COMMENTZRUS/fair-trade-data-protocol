@@ -11,7 +11,7 @@
  *    (e.g. "running-shoes", "clean-energy", "artificial-intelligence") with `piiFields: 0`.
  */
 
-export const EXTENSION_VERSION = "3.9.0";
+export const EXTENSION_VERSION = "3.10.0";
 export const DEFAULT_NODE_URL = "https://ftdp-node-production.up.railway.app";
 export const DEFAULT_UNION_ID = "ftdp-panorama-behavioral-ad-union";
 
@@ -689,7 +689,7 @@ export function buildZeroPiiPassportSignal({
     dwellBucket,
     timeOfDayBucket: getTimeOfDayBucket(now),
     deviceClass: deviceClass === "mobile" || deviceClass === "tablet" ? deviceClass : "desktop",
-    ...(region && /^[A-Za-z]{2,8}$/.test(region.trim()) ? { region: region.trim().toUpperCase() } : {}),
+    ...(normalizeRegionCohort(region) ? { region: normalizeRegionCohort(region) } : {}),
     consentGranted: true,
     piiFields: 0,
     extensionVersion: EXTENSION_VERSION,
@@ -704,4 +704,114 @@ export function buildZeroPiiPassportSignal({
     cleanUrl: `https://${verdict.cleanHost}${verdict.cleanPathname}`,
     payload,
   };
+}
+
+/**
+ * Coarse relative region cohort pattern (ISO-2 country or country + 2-3 letter state/timezone bucket).
+ * Rejects ZIP codes, cities, digits, coordinates, and free text.
+ */
+export const REGION_COHORT_RE = /^[A-Z]{2}(?:-[A-Z]{2,3})?$/;
+
+const IANA_TIMEZONE_REGION_MAP = {
+  "America/New_York": "US-ET",
+  "America/Detroit": "US-ET",
+  "America/Indiana/Indianapolis": "US-ET",
+  "America/Indiana/Knox": "US-CT",
+  "America/Indiana/Marengo": "US-ET",
+  "America/Indiana/Petersburg": "US-ET",
+  "America/Indiana/Tell_City": "US-CT",
+  "America/Indiana/Vevay": "US-ET",
+  "America/Indiana/Vincennes": "US-ET",
+  "America/Indiana/Winamac": "US-ET",
+  "America/Kentucky/Louisville": "US-ET",
+  "America/Kentucky/Monticello": "US-ET",
+  "America/Chicago": "US-CT",
+  "America/Menominee": "US-CT",
+  "America/North_Dakota/Center": "US-CT",
+  "America/North_Dakota/New_Salem": "US-CT",
+  "America/North_Dakota/Beulah": "US-CT",
+  "America/Denver": "US-MT",
+  "America/Boise": "US-MT",
+  "America/Phoenix": "US-AZ",
+  "America/Los_Angeles": "US-PT",
+  "America/Anchorage": "US-AK",
+  "America/Juneau": "US-AK",
+  "America/Sitka": "US-AK",
+  "America/Metlakatla": "US-AK",
+  "America/Yakutat": "US-AK",
+  "America/Nome": "US-AK",
+  "Pacific/Honolulu": "US-HI",
+  "America/Toronto": "CA-ON",
+  "America/Montreal": "CA-QC",
+  "America/Vancouver": "CA-BC",
+  "America/Edmonton": "CA-AB",
+  "America/Winnipeg": "CA-MB",
+  "America/Halifax": "CA-NS",
+  "America/St_Johns": "CA-NL",
+  "Australia/Sydney": "AU-NSW",
+  "Australia/Melbourne": "AU-VIC",
+  "Australia/Brisbane": "AU-QLD",
+  "Australia/Perth": "AU-WA",
+  "Australia/Adelaide": "AU-SA",
+  "Europe/London": "GB",
+  "Europe/Dublin": "IE",
+  "Europe/Berlin": "DE",
+  "Europe/Paris": "FR",
+  "Europe/Amsterdam": "NL",
+  "Europe/Madrid": "ES",
+  "Europe/Rome": "IT",
+  "Europe/Stockholm": "SE",
+  "Europe/Zurich": "CH",
+  "Asia/Tokyo": "JP",
+  "Asia/Seoul": "KR",
+  "Asia/Singapore": "SG",
+  "Asia/Kolkata": "IN",
+  "America/Sao_Paulo": "BR",
+  "America/Mexico_City": "MX",
+};
+
+export function normalizeRegionCohort(raw) {
+  if (typeof raw !== "string") return "";
+  const clean = raw.trim().toUpperCase();
+  return REGION_COHORT_RE.test(clean) ? clean : "";
+}
+
+/**
+ * Derives a coarse relative region cohort (country + state/timezone bucket, zero IP, zero GPS)
+ * strictly from browser locale + IANA timezone (or explicit user override).
+ * Example outputs: "US-ET", "US-PT", "US-AZ", "CA-ON", "GB", "DE".
+ */
+export function detectRelativeRegionCohort({ locale = "", timeZone = "", overrideRegion = "" } = {}) {
+  const overrideNorm = normalizeRegionCohort(overrideRegion);
+  if (overrideNorm) return overrideNorm;
+
+  let resolvedLocale = String(locale || "").trim();
+  let resolvedTz = String(timeZone || "").trim();
+  if ((!resolvedLocale || !resolvedTz) && typeof Intl !== "undefined" && typeof Intl.DateTimeFormat === "function") {
+    try {
+      const opts = Intl.DateTimeFormat().resolvedOptions();
+      if (!resolvedLocale && opts?.locale) resolvedLocale = String(opts.locale);
+      if (!resolvedTz && opts?.timeZone) resolvedTz = String(opts.timeZone);
+    } catch {
+      // ignore Intl runtime issues
+    }
+  }
+  if (!resolvedLocale && typeof navigator !== "undefined" && navigator?.language) {
+    resolvedLocale = String(navigator.language);
+  }
+
+  const localeMatch = resolvedLocale.match(/[-_]([A-Za-z]{2})\b/);
+  const localeCountry = localeMatch ? localeMatch[1].toUpperCase() : "";
+  const tzRegion = resolvedTz && Object.prototype.hasOwnProperty.call(IANA_TIMEZONE_REGION_MAP, resolvedTz)
+    ? IANA_TIMEZONE_REGION_MAP[resolvedTz]
+    : "";
+
+  if (tzRegion) {
+    const tzCountry = tzRegion.slice(0, 2);
+    // Prefer honest timezone subregion when locale is omitted or agrees with timezone country
+    if (!localeCountry || localeCountry === tzCountry) {
+      return tzRegion;
+    }
+  }
+  return localeCountry && /^[A-Z]{2}$/.test(localeCountry) ? localeCountry : "";
 }

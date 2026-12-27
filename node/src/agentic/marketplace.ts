@@ -19,6 +19,7 @@ import {
 } from "./agenticStore";
 import { getFtdpGroth16Keypair, proveFtdpEpochGroth16 } from "./groth16Prover";
 import { scanForRawPii } from "./piiGuard";
+import { normalizeRegionCohort } from "./privacyMath";
 import {
   computeSchemaHash,
   FtdpConsentReceipt,
@@ -395,9 +396,10 @@ export function buildFreeUnionSample(params: {
   store: FtdpStore;
   unionId: string;
   topicFilter?: string;
+  regionFilter?: string;
   nowSec?: number;
 }): { ok: true; sample: Record<string, unknown> } | { ok: false; status: number; error: string } {
-  const { store, topicFilter } = params;
+  const { store, topicFilter, regionFilter } = params;
   const nowSec = params.nowSec ?? Math.floor(Date.now() / 1000);
   const unionId = resolveCanonicalUnionId(params.unionId);
   const ag = ensureAgenticState(store);
@@ -405,10 +407,15 @@ export function buildFreeUnionSample(params: {
   if (!profile) {
     return { ok: false, status: 404, error: "Data Union not found" };
   }
-  // Always enforce strict anti-reconstruction (k>=10 + Discrete Gaussian zCDP) on free samples!
+  const regionNorm = normalizeRegionCohort(regionFilter);
+  if (regionFilter !== undefined && regionNorm === null) {
+    return { ok: false, status: 400, error: "invalid_region_filter" };
+  }
+  // Always enforce strict anti-reconstruction (k>=20 + Discrete Gaussian zCDP) on free samples!
   const cohort = buildZeroPiiCohortPayload(store, unionId, topicFilter, {
     nowSec,
     antiReconstructionStrict: true,
+    regionFilter: typeof regionNorm === "string" ? regionNorm : undefined,
   });
   return {
     ok: true,
@@ -824,11 +831,12 @@ export function buildSubscriptionFeedPayload(params: {
   store: FtdpStore;
   pass: SubscriptionPassRecord;
   topicFilter?: string;
+  regionFilter?: string;
   nowSec: number;
   signingSecret: string;
   antiReconstructionStrict?: boolean;
 }) {
-  const { store, pass, topicFilter, nowSec, signingSecret } = params;
+  const { store, pass, topicFilter, regionFilter, nowSec, signingSecret } = params;
   const ag = ensureAgenticState(store);
   const profile = ag.unionCatalog[pass.unionId];
   pass.queriesUsed += 1;
@@ -836,6 +844,7 @@ export function buildSubscriptionFeedPayload(params: {
   const data = buildZeroPiiCohortPayload(store, pass.unionId, topicFilter, {
     nowSec,
     antiReconstructionStrict: params.antiReconstructionStrict,
+    regionFilter,
   });
   const receipt = issueConsentReceipt({
     unionId: pass.unionId,

@@ -1,3 +1,5 @@
+import { normalizeRegionCohort } from "./privacyMath";
+
 /**
  * Fail-closed zero-PII signal validator & per-publisher Sybil rate limiter
  * for `POST /v1/unions/:id/signals` (1-snippet Panorama / publisher bridge).
@@ -361,8 +363,8 @@ export function validateZeroPiiSignalPayload(
       engagementBucket: obj.engagementBucket.trim().toLowerCase(),
       consentGranted: true,
       piiFields: 0,
-      ...(typeof obj.region === "string" && /^[A-Za-z]{2,8}$/.test(obj.region.trim())
-        ? { region: obj.region.trim().toUpperCase() }
+      ...(normalizeRegionCohort(obj.region)
+        ? { region: normalizeRegionCohort(obj.region) as string }
         : {}),
       ...(typeof obj.deviceClass === "string" && /^(desktop|mobile|tablet)$/i.test(obj.deviceClass.trim())
         ? { deviceClass: obj.deviceClass.trim().toLowerCase() }

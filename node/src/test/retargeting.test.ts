@@ -301,3 +301,133 @@ test("Web3 Retargeting Suite: signed Ed25519 offers, k>=20 cohorts, ZK nullifier
   assert.ok(slot.suggestedCpmFloorUsdc > 1.5);
   assert.equal(slot.topOfferPreview.offerId, offer.offerId);
 });
+
+test("Relative regionCohorts: batch-signals, ?region= filter & k>=20 auto-rollup (x402 + cohorts)", async () => {
+  const store = new FtdpStore();
+  const srv = createFtdpServer({
+    store,
+    apiKey: "region-op-key",
+    jwtSecret: "region-jwt-secret",
+    antiReconstructionStrict: true,
+  });
+  const call = (
+    method: string,
+    path: string,
+    headers: Record<string, string> = {},
+    body?: unknown,
+    clientIp = "127.0.0.1"
+  ) =>
+    srv.handleRequest(
+      method,
+      path,
+      { host: "api.fairtradedata.org", ...(body ? { "content-type": "application/json" } : {}), ...headers },
+      body ? JSON.stringify(body) : "",
+      clientIp
+    );
+
+  // 1. Seed 12 distinct US-ET nodes + 12 distinct US-PT nodes (= 24 US total, each subregion < 20!)
+  const sendBatch = async (nodeSuffix: string, region: string, clientIp = "127.0.0.1") => {
+    const nodeId = `node_${nodeSuffix.padStart(16, "0")}`;
+    const unionIds = ["ftdp-panorama-behavioral-ad-union"];
+    const items = [{ topic: "clean-energy", count: 2, intentChannel: "shopping", intentStage: "comparison" }];
+    const batchCommitment = `0x${crypto
+      .createHash("sha256")
+      .update(JSON.stringify({ nodeId, unionIds, region, items }), "utf8")
+      .digest("hex")}`;
+    return call("POST", "/v1/passport/batch-signals", {}, {
+      nodeId,
+      unionId: unionIds[0],
+      unionIds,
+      region,
+      batchCommitment,
+      consentGranted: true,
+      piiFields: 0,
+      extensionVersion: "3.10.0",
+      privacyMode: "standard",
+      items,
+    }, clientIp);
+  };
+  for (let i = 1; i <= 12; i++) {
+    const r = await sendBatch(`aa${i.toString(16)}`, "US-ET", `198.51.100.${i}`);
+    assert.equal(r.status, 201, `US-ET batch ${i} failed: ${r.body}`);
+  }
+  for (let i = 1; i <= 12; i++) {
+    const r = await sendBatch(`bb${i.toString(16)}`, "US-PT", `203.0.113.${i}`);
+    assert.equal(r.status, 201, `US-PT batch ${i} failed: ${r.body}`);
+  }
+
+  // Reject non-coarse ZIP code on batch-signals
+  const badBatch = await sendBatch("cc01", "90210");
+  assert.equal(badBatch.status, 400);
+  assert.equal(JSON.parse(badBatch.body).error, "pii_forbidden");
+
+  // 2. Retargeting cohorts: ?region=US-ET (<20) auto-rolls up to parent country US (>=20)
+  const cohortRes = await call("GET", "/v1/retargeting/cohorts?region=US-ET");
+  assert.equal(cohortRes.status, 200);
+  const cohortData = JSON.parse(cohortRes.body);
+  assert.equal(cohortData.regionFilter.requestedRegion, "US-ET");
+  assert.equal(cohortData.regionFilter.resolvedRegion, "US");
+  assert.equal(cohortData.regionFilter.regionRolledUp, true);
+  assert.equal(cohortData.regionFilter.regionRollupReason, "subregion_below_k_threshold");
+  assert.ok(cohortData.cohorts.some((c: { topic: string; region?: string }) => c.topic === "clean-energy" && c.region === "US"));
+
+  // Country below k=20 (FR) rolls up to GLOBAL
+  const frRes = await call("GET", "/v1/retargeting/cohorts?region=FR");
+  assert.equal(frRes.status, 200);
+  const frData = JSON.parse(frRes.body);
+  assert.equal(frData.regionFilter.resolvedRegion, "GLOBAL");
+  assert.equal(frData.regionFilter.regionRolledUp, true);
+  assert.equal(frData.regionFilter.regionRollupReason, "country_below_k_threshold");
+
+  // Reject invalid ?region= on cohorts & x402 sample
+  assert.equal((await call("GET", "/v1/retargeting/cohorts?region=90210")).status, 400);
+  assert.equal((await call("GET", "/v1/x402/unions/ftdp-panorama-behavioral-ad-union/sample?region=90210")).status, 400);
+
+  // 3. x402 free sample ?region=US-ET rolls up US-ET/US-PT (<20 each) into US (>=20) without leaking subregions
+  const sampleRes = await call("GET", "/v1/x402/unions/ftdp-panorama-behavioral-ad-union/sample?region=US-ET");
+  assert.equal(sampleRes.status, 200);
+  const sample = JSON.parse(sampleRes.body);
+  assert.equal(sample.preview.regionFilter.requestedRegion, "US-ET");
+  assert.equal(sample.preview.regionFilter.resolvedRegion, "US");
+  assert.equal(sample.preview.regionFilter.regionRolledUp, true);
+  assert.equal(sample.preview.regionFilter.regionRollupReason, "subregion_below_k_threshold");
+  assert.equal(typeof sample.preview.regionCohorts.US, "number", `Expected rolled-up US bucket present (un-suppressed), got ${JSON.stringify(sample.preview.regionCohorts)}`);
+  assert.ok(sample.preview.regionCohorts.US >= 0, `Expected non-negative DP-noised US bucket, got ${sample.preview.regionCohorts.US}`);
+  assert.equal(sample.preview.regionCohorts["US-ET"], undefined);
+  assert.equal(sample.preview.regionCohorts["US-PT"], undefined);
+
+  // 4. Retargeting offers support optional regionCohorts & ?region= filtering
+  const auth = { "x-ftdp-api-key": "region-op-key" };
+  const badOffer = await call("POST", "/v1/retargeting/offers", auth, {
+    sponsorName: "Bad Geo",
+    topic: "clean-energy",
+    headline: "Nope",
+    bodyText: "Reject ZIPs",
+    ctaUrl: "https://badgeo.example/deal",
+    regionCohorts: ["90210"],
+  });
+  assert.equal(badOffer.status, 400);
+
+  const caOfferRes = await call("POST", "/v1/retargeting/offers", auth, {
+    sponsorName: "CA Solar",
+    topic: "clean-energy",
+    headline: "Canada only",
+    bodyText: "Solar deal for Canada",
+    ctaUrl: "https://casolar.example/deal",
+    regionCohorts: ["ca"],
+  });
+  assert.equal(caOfferRes.status, 201);
+  const usOfferRes = await call("POST", "/v1/retargeting/offers", auth, {
+    sponsorName: "US Solar",
+    topic: "clean-energy",
+    headline: "US East Coast solar",
+    bodyText: "Solar deal for US-ET",
+    ctaUrl: "https://ussolar.example/deal",
+    regionCohorts: ["us-et"],
+  });
+  assert.equal(usOfferRes.status, 201);
+  const etOffers = JSON.parse((await call("GET", "/v1/retargeting/offers?region=US-ET")).body).offers;
+  assert.deepEqual(etOffers.map((o: { sponsorName: string }) => o.sponsorName), ["US Solar"]);
+  assert.deepEqual(etOffers[0].regionCohorts, ["US-ET"]);
+  assert.equal((await call("GET", "/v1/retargeting/offers?region=90210")).status, 400);
+});
