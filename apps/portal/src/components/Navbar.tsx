@@ -3,7 +3,7 @@ import { LearnTopic } from "./LearnPages";
 import { ViewMode } from "../lib/types";
 import { truncateAddress } from "../lib/format";
 
-type OpenMenu = "data-unions" | "products" | "docs" | null;
+type OpenMenu = "products" | "docs" | null;
 
 interface NavbarProps {
   view: ViewMode;
@@ -95,11 +95,9 @@ export function Navbar({
 }: NavbarProps) {
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
 
-  const dataUnionsRef = useRef<HTMLDivElement | null>(null);
   const productsRef = useRef<HTMLDivElement | null>(null);
   const docsRef = useRef<HTMLDivElement | null>(null);
 
-  const dataUnionsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const productsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const docsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const mobileTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -142,17 +140,14 @@ export function Navbar({
         const returnToMobile = mobileMenuOpen;
         setOpenMenu(null);
         setMobileMenuOpen(false);
-        if (previousMenu === "data-unions") dataUnionsTriggerRef.current?.focus();
-        else if (previousMenu === "products") productsTriggerRef.current?.focus();
+        if (previousMenu === "products") productsTriggerRef.current?.focus();
         else if (previousMenu === "docs") docsTriggerRef.current?.focus();
         else if (returnToMobile) mobileTriggerRef.current?.focus();
       }
     }
     function handleMouseDown(e: MouseEvent) {
       const target = e.target as Node;
-      if (openMenu === "data-unions" && dataUnionsRef.current && !dataUnionsRef.current.contains(target)) {
-        setOpenMenu(null);
-      } else if (openMenu === "products" && productsRef.current && !productsRef.current.contains(target)) {
+      if (openMenu === "products" && productsRef.current && !productsRef.current.contains(target)) {
         setOpenMenu(null);
       } else if (openMenu === "docs" && docsRef.current && !docsRef.current.contains(target)) {
         setOpenMenu(null);
@@ -172,8 +167,13 @@ export function Navbar({
     ? `SOL ${truncateAddress(solanaWallet, 4, 4)}${hasBearerJwt ? " ✓" : ""}`
     : `ETH ${truncateAddress(evmWallet, 5, 3)}${hasBearerJwt ? " ✓" : ""}`;
 
-  const dataUnionsActive = view === "data-unions" || view === "private-unions" || view === "clean-rooms";
-  const productsActive = view === "living-history" || view === "dashboard" || view === "compliance";
+  const productsActive =
+    view === "data-unions" ||
+    view === "private-unions" ||
+    view === "clean-rooms" ||
+    view === "living-history" ||
+    view === "dashboard" ||
+    view === "compliance";
   const docsActive = view === "developers" || view === "learn";
 
   return (
@@ -197,18 +197,18 @@ export function Navbar({
           </button>
 
           <nav className="v2-nav-links" aria-label="Primary navigation">
-            <div className="ftd-dropdown" ref={dataUnionsRef}>
+            <div className="ftd-dropdown" ref={productsRef}>
               <button
-                ref={dataUnionsTriggerRef}
+                ref={productsTriggerRef}
                 type="button"
-                className={`v2-nav-item ${dataUnionsActive ? "active" : ""}`}
-                aria-expanded={openMenu === "data-unions"}
+                className={`v2-nav-item ${productsActive ? "active" : ""}`}
+                aria-expanded={openMenu === "products"}
                 aria-haspopup="menu"
-                onClick={() => toggleMenu("data-unions")}
+                onClick={() => toggleMenu("products")}
               >
-                Data Unions ▾
+                Products ▾
               </button>
-              {openMenu === "data-unions" && (
+              {openMenu === "products" && (
                 <div className="ftd-dropdown-menu" role="menu" onKeyDown={handleMenuArrowKey}>
                   <button
                     type="button"
@@ -237,23 +237,6 @@ export function Navbar({
                     <strong>Data Clean Rooms</strong>
                     <span>Compare audience overlap &amp; ad results without sharing raw lists</span>
                   </button>
-                </div>
-              )}
-            </div>
-
-            <div className="ftd-dropdown" ref={productsRef}>
-              <button
-                ref={productsTriggerRef}
-                type="button"
-                className={`v2-nav-item ${productsActive ? "active" : ""}`}
-                aria-expanded={openMenu === "products"}
-                aria-haspopup="menu"
-                onClick={() => toggleMenu("products")}
-              >
-                Products ▾
-              </button>
-              {openMenu === "products" && (
-                <div className="ftd-dropdown-menu" role="menu" onKeyDown={handleMenuArrowKey}>
                   <button
                     type="button"
                     role="menuitem"
@@ -432,7 +415,7 @@ export function Navbar({
             Protocol Home
           </button>
 
-          <div className="ftd-mobile-section-label">Data Unions</div>
+          <div className="ftd-mobile-section-label">Products</div>
           <button
             type="button"
             className={`ftd-mobile-link sub ${view === "data-unions" ? "active" : ""}`}
@@ -454,8 +437,6 @@ export function Navbar({
           >
             Data Clean Rooms
           </button>
-
-          <div className="ftd-mobile-section-label">Products</div>
           <button
             type="button"
             className={`ftd-mobile-link sub ${view === "living-history" ? "active" : ""}`}
