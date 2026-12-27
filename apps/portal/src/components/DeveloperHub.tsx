@@ -84,7 +84,7 @@ const DOC_NAV_GROUPS: Array<{
     items: [
       { id: "agentic", label: "Agentic Economy (x402 & MCP)", badge: "New", keywords: "x402 402 mcp agent sdk ftdp_agt llms.txt agent.json receipt consent steward kill switch kya rfd a2a webhooks zk groth16 risc0" },
       { id: "sdk", label: "TypeScript SDK (@ftdp/sdk)", badge: "Dual ESM/CJS", keywords: "solana pda anchor web3 evm client isClaimableSolanaWallet import cli vault key x-ftdp-user-vault-key arweave" },
-      { id: "api", label: "REST API Reference", badge: "55+ Routes", keywords: "http endpoints curl health records deployments csv analytics jwt x402 mcp kya rfd webhooks zk light node living history backfill chat arweave validium force-revoke vault key" },
+      { id: "api", label: "REST API Reference", badge: "142 Routes", keywords: "http endpoints curl health records deployments csv analytics jwt x402 mcp kya rfd webhooks zk light node living history backfill chat arweave validium force-revoke vault key helius retargeting stripe" },
       { id: "privacy-spec", label: "Privacy Firewall & Consent", keywords: "pii vault aes-256-gcm merkle bitmask gdpr ccpa csv hashed autocomplete jwt referrer vault key x-ftdp-user-vault-key v1-client force-revoke" },
       { id: "compliance", label: "Compliance PaaS & Smart Contacts", badge: "v1.7.0", keywords: "gdpr ccpa cpra tcpa eu ai act compliance opt-in revocation smart contact list hubspot klaviyo mailchimp shopify wordpress manifest ftdp-consent.json legal-text 2026-04-v1 deletion certificate tombstone groth16 risc0 ftdp_verify_compliance_epoch" },
       { id: "zk-validium", label: "ZK-Validium, Arweave & Escape Hatch", badge: "v3.3", keywords: "zk validium arweave ans-104 turbo solana memo escape hatch force revoke revocation groth16 bls12-381 risc0 light node living history" },
@@ -118,6 +118,30 @@ const API_ENDPOINTS = [
   { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/deployments/:id/epochs/prove", desc: "Generate 196B BLS12-381 Groth16 + RISC Zero exclusion proof over active & revocation Merkle roots" },
   { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/epochs/:epochId/verify", desc: "Public zero-PII regulator verification for compliance audit epochs" },
   { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/proofs/:consentProofHash/verify", desc: "Public zero-PII single opt-in proof verifier with Merkle inclusion path" },
+  { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/tiers", desc: "Compliance Suite SaaS tiers & annual 15%-off pricing (Free $0/10k records per yr, Growth $99/mo or $1,009.80/yr, Enterprise $599/mo or $6,109.80/yr)" },
+  { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/subscriptions", desc: "List active & historical Compliance Suite subscriptions for the authenticated owner" },
+  { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/legal-text", desc: "Fetch versioned 2026-04-v1 regional opt-in/opt-out legal wording & SHA-256 hashes (?jurisdiction=AUTO)" },
+  { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/manifest/verify", desc: "Verify a domain's /.well-known/ftdp-consent.json padlock manifest" },
+  { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/headers/verify", desc: "Verify an outbound X-FTDP-Consent-Proof HTTP/SMTP compliance header in one call" },
+  { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/check", desc: "Real-time ESP/dialer Send-Gate (Closed-Loop Whitelist, Open-Loop Blacklist, Solana Force-Revoke & TCPA quiet hours)" },
+  { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/blind-campaigns", desc: "Dispatch Blind Email Relay campaign matched strictly against consented lists (zero raw emails exposed to sender)" },
+  { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/deployments/:id/blind-campaigns", desc: "List Blind Email Relay campaigns & delivery metrics for a deployment (owner / scoped key)" },
+  { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/my-opt-ins", desc: "Authenticated user cross-site opt-in history & revocation status lookup" },
+  { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/offerbox", desc: "Fetch active Quiet OfferBox offers matched to authenticated user opt-ins (POST /v1/compliance/offerbox/:campaignId/dismiss to hide)" },
+  { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/deployments/:id/plan", desc: "Inspect live Compliance Suite plan tier, billing status, annual quota & usage counters" },
+  { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/deployments/:id/subscribe", desc: "Start or renew Compliance Suite plan via Solana USDC x402 invoice (billingInterval: month | year)" },
+  { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/deployments/:id/stripe/checkout", desc: "Create Stripe Checkout Session for Compliance Suite card billing (month | year, 15% annual discount)" },
+  { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/deployments/:id/stripe/confirm", desc: "Confirm completed Stripe Checkout Session and activate deployment subscription" },
+  { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/deployments/:id/stripe/portal", desc: "Create Stripe Billing Portal session for card updates, invoices & cancellation" },
+  { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/stripe/webhook", desc: "HMAC-verified Stripe billing webhook (rawBody + Stripe-Signature, 300s replay window)" },
+  { group: "Compliance PaaS", method: "GET/PUT", path: "/v1/compliance/deployments/:id/manifest", desc: "Read or update deployment /.well-known/ftdp-consent.json manifest & declared sub-processors" },
+  { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/deployments/:id/revocations", desc: "List live cascading revocation tombstones & Deletion Certificates for a deployment (owner / scoped key)" },
+  { group: "Compliance PaaS", method: "GET/POST", path: "/v1/compliance/deployments/:id/webhooks", desc: "List or register deployment-scoped SSRF-guarded HMAC webhooks (CRM / Zapier / ESP sync)" },
+  { group: "Compliance PaaS", method: "DELETE", path: "/v1/compliance/deployments/:id/webhooks/:webhookId", desc: "Delete a deployment-scoped compliance webhook (owner / manage:union)" },
+  { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/deployments/:id/webhooks/:webhookId/test", desc: "Send a signed synthetic test event to a deployment-scoped compliance webhook" },
+  { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/deployments/:id/plugins", desc: "Turnkey plugin blueprints for HubSpot, Klaviyo, Mailchimp, Zapier, SendGrid, Twilio, Shopify & WordPress" },
+  { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/revocations/:hash/ack", desc: "Submit downstream sub-processor erasure acknowledgement for a cascading revocation" },
+  { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/revocations/:hash/certificate", desc: "Public zero-PII Chain-of-Custody Deletion Certificate for a revocation proof hash" },
   { group: "Auth", method: "POST", path: "/api/v1/auth/privy/verify", desc: "Verify Email / Google / Embedded Wallet login token and issue 24h Bearer JWT" },
   { group: "Auth", method: "POST", path: "/api/v1/auth/solana/nonce", desc: "Issue one-time 5-minute sign-in challenge for Phantom / Solflare Ed25519 login" },
   { group: "Auth", method: "POST", path: "/api/v1/auth/solana/verify", desc: "Verify Solana Ed25519 signature and issue 24h Bearer JWT" },
@@ -137,6 +161,7 @@ const API_ENDPOINTS = [
   { group: "Consent", method: "POST", path: "/v1/consent/force-revoke/prepare", desc: "Build a <=566B Solana SPL Memo v2 consent force-revoke payload for user Ed25519 signing" },
   { group: "Consent", method: "POST", path: "/v1/consent/force-revoke/ingest", desc: "Submit a signed force-revoke memo payload or finalized Solana txSignature (replay-protected)" },
   { group: "Consent", method: "GET", path: "/v1/consent/revocations", desc: "Public zero-PII consent revocation Merkle root and hashed revocation log" },
+  { group: "Consent", method: "POST", path: "/api/webhooks/helius/force-revoke", desc: "Instant Helius Enhanced/Raw webhook for Solana L1 consent force-revocations (Authorization: Bearer <HELIUS_WEBHOOK_SECRET>)" },
   { group: "Access Gate", method: "POST", path: "/api/v1/deployments/:id/records/read", desc: "Serve strictly anonymized records after verifying consent flags & access grant" },
   { group: "Comment v1", method: "GET", path: "/api/v1/comments/thread?targetUri=...", desc: "Read threaded discussions, average ratings, and aggregate vote score" },
   { group: "Comment v1", method: "GET", path: "/api/v1/comments/karma/:uidHash", desc: "Query portable cross-app user karma across all participating deployments" },
@@ -150,9 +175,9 @@ const API_ENDPOINTS = [
   { group: "Marketplace (USDC)", method: "POST", path: "/v1/subscriptions/passes", desc: "Mint 1-click USDC subscription pass (402 invoice -> 201 ftdp_sub_...; GET to list, DELETE /:id to revoke)" },
   { group: "Marketplace (USDC)", method: "GET", path: "/v1/subscriptions/passes/:id/feed", desc: "Pull subscription JSON or finite SSE feed snapshot (?format=sse)" },
   { group: "Marketplace (USDC)", method: "GET/POST", path: "/v1/compute/algorithms", desc: "List or publish pinned-SHA-256 WASM/Docker C2D algorithms (85% data / 11.5% author / 3.5% FTDF)" },
-  { group: "Marketplace (USDC)", method: "POST", path: "/v1/compute/algorithms/:id/run", desc: "Execute C2D algorithm (dryRun: true free, or paid x402 USDC with k>=10 zCDP privacy)" },
+  { group: "Marketplace (USDC)", method: "POST", path: "/v1/compute/algorithms/:id/run", desc: "Execute C2D algorithm (dryRun: true free, or paid x402 USDC with k>=20 zCDP privacy)" },
   { group: "Marketplace (USDC)", method: "GET/POST", path: "/v1/bounties", desc: "Public escrowed USDC Data Bounties board over A2A RFDs (POST /:id/claim & /:id/award)" },
-  { group: "Marketplace (USDC)", method: "GET/POST", path: "/v1/public-goods/datasets", desc: "Free ($0.00) public-goods open datasets (GET /:id/query returns k>=10 snapshot + receipt)" },
+  { group: "Marketplace (USDC)", method: "GET/POST", path: "/v1/public-goods/datasets", desc: "Free ($0.00) public-goods open datasets (GET /:id/query returns k>=20 snapshot + receipt)" },
   { group: "Marketplace (USDC)", method: "GET/POST", path: "/v1/lineage/manifests", desc: "EU AI Act Art. 53 model training lineage manifests (GET /:id/verify public Groth16 check)" },
   { group: "MCP & Keys", method: "POST", path: "/mcp", desc: "Hosted Streamable-HTTP JSON-RPC 2.0 MCP server (13 scoped tools incl. ftdp_get_union_sample, ftdp_verify_model_lineage & ftdp_verify_capability; GET /mcp for capabilities)" },
   { group: "MCP & Keys", method: "POST", path: "/v1/agents/keys", desc: "Issue revocable scoped agent keys (ftdp_agt_..., SHA-256 hashed at rest); GET to list, DELETE /:id to revoke" },
@@ -551,7 +576,7 @@ curl -s -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
               Docs Menu:{" "}
               {DOC_NAV_GROUPS.flatMap((g) => g.items).find((i) => i.id === section)?.label || "Quickstart"}
             </span>
-            <span>{mobileDocsMenuOpen ? "Hide ▴" : "Browse 11 Guides ▾"}</span>
+            <span>{mobileDocsMenuOpen ? "Hide ▴" : "Browse 13 Guides ▾"}</span>
           </button>
 
           {/* Sticky Searchable Sidebar */}
@@ -989,6 +1014,11 @@ curl -s ${cleanNodeUrl}/v1/receipts/<receiptId>`}
                         <td className="mono">ftdp_verify_model_lineage</td>
                         <td><span className="v2-pill aqua">read:catalog</span></td>
                         <td>Verify an EU AI Act Art. 53 Model Training Lineage Manifest &amp; its BLS12-381 Groth16 proof</td>
+                      </tr>
+                      <tr>
+                        <td className="mono">ftdp_verify_capability</td>
+                        <td><span className="v2-pill aqua">read:catalog</span></td>
+                        <td>Verify a portable Ed25519 capability / UCAN delegation chain locally against trusted issuers, read quota, and Solana Force-Revoke</td>
                       </tr>
                     </tbody>
                   </table>
@@ -1447,7 +1477,7 @@ curl -s "${cleanNodeUrl}/v1/compliance/proofs/<consentProofHash>/verify"
 # 3. No-login live Groth16 exclusion simulator
 curl -s -X POST "${cleanNodeUrl}/v1/compliance/simulate" \\
   -H "Content-Type: application/json" \\
-  -d '{"listSlug":"newsletter","policyVersion":"2026-01","jurisdiction":"US-EU"}'
+  -d '{"listSlug":"newsletter","policyVersion":"2026-04","jurisdiction":"US-EU"}'
 
 # 4. Verify via hosted Remote MCP (/mcp)
 curl -s -X POST "${cleanNodeUrl}/mcp" \\

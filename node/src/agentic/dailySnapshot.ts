@@ -228,12 +228,16 @@ export async function runDailyEpochSnapshotAndSettle(params: {
           env,
         });
       } catch (err) {
+        const partialSigs =
+          err && typeof err === "object" && Array.isArray((err as { txSignatures?: unknown }).txSignatures)
+            ? ((err as { txSignatures: unknown[] }).txSignatures.filter((s): s is string => typeof s === "string"))
+            : [];
         solanaSplitterSync = {
           status: "skipped",
           changedCount: metered.solanaUpdates.length,
           totalContributors: metered.solanaUpdates.length,
-          chunkCount: 0,
-          txSignatures: [],
+          chunkCount: partialSigs.length,
+          txSignatures: partialSigs,
           reason: err instanceof Error ? err.message : String(err),
         };
       }

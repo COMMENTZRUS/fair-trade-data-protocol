@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { FtdpStore } from "../store";
 import { ensureAgenticState, pruneAgenticMap } from "./agenticStore";
+import { getCompliancePlanStatus } from "./complianceBilling";
 import {
   VALID_COMPLIANCE_PURPOSES,
   VALID_JURISDICTIONS,
@@ -15,13 +16,14 @@ export const HEADER_FTDP_RECEIPT = "X-FTDP-Receipt";
 export const HEADER_FTDP_MANIFEST = "X-FTDP-Manifest";
 
 export const MAX_REVOCATION_CHAINS = 5_000;
+export const MAX_PROCESSORS_PER_CHAIN = 100;
 const HEX32_RE = /^0x[0-9a-f]{64}$/i;
 const PROCESSOR_ID_RE = /^[a-z0-9][a-z0-9_-]{1,39}$/;
 
 export interface SubProcessorDeclaration {
   id: string;
   name: string;
-  role: "crm" | "esp" | "sms" | "commerce" | "cms" | "automation" | "analytics" | "ai";
+  role: "crm" | "esp" | "sms" | "commerce" | "cms" | "automation" | "analytics" | "ads" | "ai";
   supportsSignedAck: boolean;
 }
 
@@ -45,7 +47,7 @@ export interface ProcessorRevocationAck {
   ackedAtSec?: number;
   deltaSeconds?: number;
   ackHash?: string;
-  verifiedBy: "webhook_response" | "signed_callback" | "write_token" | "operator" | "pending";
+  verifiedBy: "webhook_response" | "signed_callback" | "write_token" | "owner_self_attested" | "operator" | "pending";
 }
 
 export interface StoredRevocationChain {
@@ -56,7 +58,7 @@ export interface StoredRevocationChain {
   revokedTimestampIso: string;
   processors: ProcessorRevocationAck[];
   groth16EpochId: string | null;
-  certificateStatus: "pending" | "partial" | "complete";
+  certificateStatus: "pending" | "partial" | "complete" | "no_processors_declared";
   piiFields: 0;
 }
 
@@ -69,7 +71,7 @@ const DEFAULT_SUB_PROCESSORS: SubProcessorDeclaration[] = [
 ];
 
 const VALID_ROLES = new Set<string>([
-  "crm", "esp", "sms", "commerce", "cms", "automation", "analytics", "ai",
+  "crm", "esp", "sms", "commerce", "cms", "automation", "analytics", "ads", "ai",
 ]);
 
 /**
@@ -180,12 +182,18 @@ export function buildDomainConsentManifest(params: {
   store: FtdpStore;
   deploymentId: string;
   apiBaseUrl: string;
+  nowSec?: number;
 }) {
-  const { store, deploymentId, apiBaseUrl } = params;
+  const { store, deploymentId, apiBaseUrl, nowSec = Math.floor(Date.now() / 1000) } = params;
   const cleanApi = apiBaseUrl.replace(/\/+$/, "");
-  const dep = store.state.deployments[deploymentId];
+  const dep = Object.hasOwn(store.state.deployments, deploymentId)
+    ? store.state.deployments[deploymentId]
+    : undefined;
   const ag = ensureAgenticState(store);
-  const cfg = ag.complianceManifests?.[deploymentId];
+  const cfg =
+    ag.complianceManifests && Object.hasOwn(ag.complianceManifests, deploymentId)
+      ? ag.complianceManifests[deploymentId]
+      : undefined;
 
   const domain = cfg?.domain || normalizeDomainHost(dep?.name || "") || "example.com";
   const policyVersion = cfg?.policyVersion || "2026-04";
@@ -203,8 +211,9 @@ export function buildDomainConsentManifest(params: {
     ? cfg.subProcessors
     : [];
   const revocationSlaSeconds = cfg?.revocationSlaSeconds ?? 60;
-  const tier = cfg?.tier || "free-community";
-  const updatedAtIso = cfg?.updatedAtIso || new Date((dep?.createdAt || Math.floor(Date.now() / 1000)) * 1000).toISOString();
+  // Derive tier strictly server-side from active compliance subscription (never trust client-supplied tier)
+  const tier: StoredManifestConfig["tier"] = getCompliancePlanStatus(store, deploymentId, nowSec).activePlan.id;
+  const updatedAtIso = cfg?.updatedAtIso || new Date((dep?.createdAt || nowSec) * 1000).toISOString();
 
   const manifest = {
     schema: "ftdp-consent-manifest.v1" as const,
@@ -242,7 +251,7 @@ export function upsertDomainConsentManifest(params: {
   | { ok: true; manifest: Record<string, unknown>; manifestHash: string; wellKnownPath: string }
   | { ok: false; status: number; error: string } {
   const { store, deploymentId, rawBody, nowSec, apiBaseUrl } = params;
-  if (!store.state.deployments[deploymentId]) {
+  if (!Object.hasOwn(store.state.deployments, deploymentId)) {
     return { ok: false, status: 404, error: "Deployment not found" };
   }
   const obj =
@@ -252,7 +261,11 @@ export function upsertDomainConsentManifest(params: {
 
   const ag = ensureAgenticState(store);
   if (!ag.complianceManifests) ag.complianceManifests = {};
-  const existing = ag.complianceManifests[deploymentId];
+  const existing = Object.hasOwn(ag.complianceManifests, deploymentId)
+    ? ag.complianceManifests[deploymentId]
+    : undefined;
+  const planStatus = getCompliancePlanStatus(store, deploymentId, nowSec);
+  const maxSubProcessors = planStatus.activePlan.maxSubProcessors;
 
   const domain =
     typeof obj.domain === "string"
@@ -285,23 +298,41 @@ export function upsertDomainConsentManifest(params: {
 
   let subProcessors: SubProcessorDeclaration[] = existing?.subProcessors || [];
   if (Array.isArray(obj.subProcessors)) {
-    subProcessors = obj.subProcessors
-      .slice(0, 25)
-      .map((item): SubProcessorDeclaration | null => {
-        if (!item || typeof item !== "object") return null;
-        const r = item as Record<string, unknown>;
-        const id = String(r.id || "").trim().toLowerCase();
-        const name = scrubSensitiveText(String(r.name || id).trim(), 48);
-        const role = String(r.role || "crm").trim().toLowerCase();
-        if (!PROCESSOR_ID_RE.test(id) || !name) return null;
+    const parsedSubs: SubProcessorDeclaration[] = [];
+    const seenIds = new Set<string>();
+    for (const item of obj.subProcessors) {
+      if (!item || typeof item !== "object") continue;
+      const r = item as Record<string, unknown>;
+      const id = String(r.id || "").trim().toLowerCase();
+      const name = scrubSensitiveText(String(r.name || id).trim(), 48);
+      const role = String(r.role || "crm").trim().toLowerCase();
+      if (!PROCESSOR_ID_RE.test(id)) {
         return {
-          id,
-          name,
-          role: (VALID_ROLES.has(role) ? role : "crm") as SubProcessorDeclaration["role"],
-          supportsSignedAck: r.supportsSignedAck !== false,
+          ok: false,
+          status: 400,
+          error: `Invalid sub-processor id "${id.slice(0, 24)}" (lowercase alphanumeric slug, 2-40 chars required)`,
         };
-      })
-      .filter((x): x is SubProcessorDeclaration => x !== null);
+      }
+      if (!name) {
+        return { ok: false, status: 400, error: `Sub-processor "${id}" requires a non-empty name` };
+      }
+      if (seenIds.has(id)) continue;
+      seenIds.add(id);
+      parsedSubs.push({
+        id,
+        name,
+        role: (VALID_ROLES.has(role) ? role : "crm") as SubProcessorDeclaration["role"],
+        supportsSignedAck: r.supportsSignedAck !== false,
+      });
+    }
+    if (parsedSubs.length > maxSubProcessors) {
+      return {
+        ok: false,
+        status: 402,
+        error: `${planStatus.activePlan.name} allows up to ${maxSubProcessors} declared sub-processors (received ${parsedSubs.length}). Upgrade plan to declare more.`,
+      };
+    }
+    subProcessors = parsedSubs;
   }
 
   const rawSla = Number(obj.revocationSlaSeconds);
@@ -310,9 +341,8 @@ export function upsertDomainConsentManifest(params: {
       ? Math.floor(rawSla)
       : existing?.revocationSlaSeconds ?? 60;
 
-  const tierRaw = String(obj.tier || existing?.tier || "free-community").trim().toLowerCase();
-  const tier: StoredManifestConfig["tier"] =
-    tierRaw === "growth-usdc" || tierRaw === "enterprise-usdc" ? tierRaw : "free-community";
+  // Derive manifest tier strictly from active subscription (ignore client-supplied tier)
+  const tier: StoredManifestConfig["tier"] = planStatus.activePlan.id;
 
   ag.complianceManifests[deploymentId] = {
     deploymentId,
@@ -328,11 +358,15 @@ export function upsertDomainConsentManifest(params: {
   };
   store.persist();
 
-  const built = buildDomainConsentManifest({ store, deploymentId, apiBaseUrl });
+  const built = buildDomainConsentManifest({ store, deploymentId, apiBaseUrl, nowSec });
   return { ok: true, ...built };
 }
 
-export function validateConsentManifestObject(raw: unknown, expectedDomain?: string) {
+export function validateConsentManifestObject(
+  raw: unknown,
+  expectedDomain?: string,
+  source: "remote" | "inline" = "remote"
+) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { valid: false as const, reason: "Manifest must be a JSON object" };
   }
@@ -359,8 +393,19 @@ export function validateConsentManifestObject(raw: unknown, expectedDomain?: str
   }
   const endpoints = m.endpoints && typeof m.endpoints === "object" ? (m.endpoints as Record<string, unknown>) : {};
   const ftdpNode = String(endpoints.ftdpNode || "").trim();
-  if (!ftdpNode.startsWith("https://")) {
-    return { valid: false as const, reason: "endpoints.ftdpNode must use https://" };
+  let parsedNodeUrl: URL;
+  try {
+    parsedNodeUrl = new URL(ftdpNode);
+  } catch {
+    return { valid: false as const, reason: "endpoints.ftdpNode must be a valid https:// URL" };
+  }
+  if (
+    parsedNodeUrl.protocol !== "https:" ||
+    !parsedNodeUrl.hostname ||
+    parsedNodeUrl.username ||
+    parsedNodeUrl.password
+  ) {
+    return { valid: false as const, reason: "endpoints.ftdpNode must use https:// without embedded credentials" };
   }
   const subProcessors = Array.isArray(m.subProcessors) ? m.subProcessors : [];
   const manifestHash = sha256HexPrefixed(stableJson(m));
@@ -378,7 +423,11 @@ export function validateConsentManifestObject(raw: unknown, expectedDomain?: str
     revocationSlaSeconds: Number(m.revocationSlaSeconds || 60),
     ftdpNode,
     manifestHash,
-    padlockStatus: "verified_permission" as const,
+    verificationSource: source,
+    padlockStatus: source === "inline" ? ("unverified_inline" as const) : ("verified_permission" as const),
+    ...(source === "inline"
+      ? { note: "Inline manifest schema is valid, but domain hosting at /.well-known/ftdp-consent.json was not verified." }
+      : {}),
   };
 }
 
@@ -393,7 +442,8 @@ export async function verifyRemoteOrInlineManifest(
   if (obj.manifest) {
     return validateConsentManifestObject(
       obj.manifest,
-      typeof obj.expectedDomain === "string" ? obj.expectedDomain : undefined
+      typeof obj.expectedDomain === "string" ? obj.expectedDomain : undefined,
+      "inline"
     );
   }
   const domain = normalizeDomainHost(String(obj.domain || ""));
@@ -425,7 +475,7 @@ export async function verifyRemoteOrInlineManifest(
 }
 
 function recomputeCertificateStatus(chain: StoredRevocationChain): StoredRevocationChain["certificateStatus"] {
-  if (chain.processors.length === 0) return "complete";
+  if (chain.processors.length === 0) return "no_processors_declared";
   const ackedCount = chain.processors.filter((p) => p.status === "acked").length;
   if (ackedCount === chain.processors.length) return "complete";
   if (ackedCount > 0) return "partial";
@@ -443,10 +493,15 @@ export function initRevocationChain(params: {
   const ag = ensureAgenticState(params.store);
   if (!ag.revocationChains) ag.revocationChains = {};
 
-  const existing = ag.revocationChains[params.revocationProofHash];
+  const existing = Object.hasOwn(ag.revocationChains, params.revocationProofHash)
+    ? ag.revocationChains[params.revocationProofHash]
+    : undefined;
   if (existing) return existing;
 
-  const declared = ag.complianceManifests?.[params.deploymentId]?.subProcessors || [];
+  const declared =
+    ag.complianceManifests && Object.hasOwn(ag.complianceManifests, params.deploymentId)
+      ? ag.complianceManifests[params.deploymentId]?.subProcessors || []
+      : [];
   const processors: ProcessorRevocationAck[] = declared.map((sp) => ({
     processorId: sp.id,
     processorName: sp.name,
@@ -499,7 +554,10 @@ export function recordProcessorRevocationAck(params: {
     return { ok: false, status: 400, error: "Invalid processorId (lowercase alphanumeric slug required)" };
   }
   const ag = ensureAgenticState(params.store);
-  const chain = ag.revocationChains?.[hash];
+  const chain =
+    ag.revocationChains && Object.hasOwn(ag.revocationChains, hash)
+      ? ag.revocationChains[hash]
+      : undefined;
   if (!chain) {
     return { ok: false, status: 404, error: "Revocation proof hash not found" };
   }
@@ -512,6 +570,13 @@ export function recordProcessorRevocationAck(params: {
 
   const name = scrubSensitiveText(params.processorName || procId, 48) || procId;
   const idx = chain.processors.findIndex((p) => p.processorId === procId);
+  if (idx < 0 && chain.processors.length >= MAX_PROCESSORS_PER_CHAIN) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Maximum sub-processor entries (${MAX_PROCESSORS_PER_CHAIN}) reached for this revocation certificate`,
+    };
+  }
   const ack: ProcessorRevocationAck = {
     processorId: procId,
     processorName: idx >= 0 ? chain.processors[idx].processorName : name,
@@ -544,7 +609,10 @@ export function attachGroth16EpochToRevocationChains(store: FtdpStore, deploymen
 export function buildDeletionCertificate(store: FtdpStore, revocationProofHash: string) {
   const hash = revocationProofHash.trim().toLowerCase();
   const ag = ensureAgenticState(store);
-  const chain = ag.revocationChains?.[hash];
+  const chain =
+    ag.revocationChains && Object.hasOwn(ag.revocationChains, hash)
+      ? ag.revocationChains[hash]
+      : undefined;
   if (!chain) {
     return { ok: false as const, status: 404, error: "Deletion certificate not found for this revocationProofHash" };
   }

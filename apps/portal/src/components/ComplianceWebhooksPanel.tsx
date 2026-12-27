@@ -52,29 +52,44 @@ export function ComplianceWebhooksPanel({
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<Record<string, { ok: boolean; statusCode?: number; error?: string; responseAckHash?: string }>>({});
 
-  const fetchWebhooks = useCallback(async () => {
+  const fetchWebhooks = useCallback(async (signal?: AbortSignal) => {
     if (!authJwt || !selectedDepId) return;
     setLoading(true);
     try {
       const res = await fetch(
         `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/webhooks`,
-        { headers: { Authorization: `Bearer ${authJwt}` } }
+        { headers: { Authorization: `Bearer ${authJwt}` }, signal }
       );
+      if (signal?.aborted) return;
       if (res.ok) {
         const json = (await res.json()) as { data?: WebhookItem[] };
+        if (signal?.aborted) return;
         setWebhooks(Array.isArray(json.data) ? json.data : []);
+      } else {
+        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+        setWebhooks([]);
+        notify?.(errJson.error || `Could not load webhooks (HTTP ${res.status})`, true);
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") return;
       notify?.("Could not load webhooks.", true);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [apiBase, authJwt, selectedDepId, notify]);
 
   useEffect(() => {
-    if (isSignedIn && authJwt && selectedDepId) {
-      void fetchWebhooks();
-    }
+    setWebhooks([]);
+    setNewSecretBanner(null);
+    setTestResult({});
+    setUrlInput("");
+    setTestingId(null);
+    if (!isSignedIn || !authJwt || !selectedDepId) return;
+    const ctrl = new AbortController();
+    void fetchWebhooks(ctrl.signal);
+    return () => {
+      ctrl.abort();
+    };
   }, [isSignedIn, authJwt, selectedDepId, fetchWebhooks]);
 
   const toggleEvent = (ev: string) => {
@@ -149,22 +164,26 @@ export function ComplianceWebhooksPanel({
       );
       const json = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
+        error?: string;
         delivery?: { delivered: boolean; statusCode?: number; error?: string; responseAckHash?: string };
       };
       const del = json.delivery;
+      const errMsg = del?.delivered
+        ? undefined
+        : del?.error || json.error || (del?.statusCode === 0 ? "Network error" : `HTTP ${del?.statusCode ?? res.status}`);
       setTestResult((prev) => ({
         ...prev,
         [id]: {
           ok: Boolean(del?.delivered),
           statusCode: del?.statusCode,
-          error: del?.error,
+          error: errMsg,
           responseAckHash: del?.responseAckHash,
         },
       }));
       notify?.(
         del?.delivered
           ? `Test webhook delivered (HTTP ${del.statusCode || 200})!`
-          : `Test webhook failed: ${del?.error || `HTTP ${del?.statusCode || res.status}`}`,
+          : `Test webhook failed: ${errMsg}`,
         !del?.delivered
       );
       await fetchWebhooks();
@@ -295,7 +314,11 @@ export function ComplianceWebhooksPanel({
                     <strong style={{ color: "#ffffff", wordBreak: "break-all" }}>{wh.url}</strong>
                     <div style={{ fontSize: "0.72rem", color: "#9ec0d4", marginTop: 2 }}>
                       Secret: <code>{wh.secretPrefix}</code> · Events: {wh.events.join(", ")}
-                      {wh.lastStatusCode ? ` · Last HTTP ${wh.lastStatusCode}` : ""}
+                      {wh.lastStatusCode !== undefined
+                        ? wh.lastStatusCode === 0
+                          ? " · Last HTTP 0 (network error)"
+                          : ` · Last HTTP ${wh.lastStatusCode}`
+                        : ""}
                     </div>
                   </div>
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -321,7 +344,7 @@ export function ComplianceWebhooksPanel({
                   <div style={{ fontSize: "0.73rem", color: tr.ok ? "#86efac" : "#fca5a5", fontFamily: "var(--v2-mono)" }}>
                     {tr.ok
                       ? `✓ Delivered HTTP ${tr.statusCode || 200}${tr.responseAckHash ? ` · ackHash=${tr.responseAckHash.slice(0, 16)}...` : ""}`
-                      : `✗ Delivery failed: ${tr.error || `HTTP ${tr.statusCode || "error"}`}`}
+                      : `✗ Delivery failed: ${tr.error || (tr.statusCode === 0 ? "HTTP 0 (network error)" : `HTTP ${tr.statusCode ?? "error"}`)}`}
                   </div>
                 )}
               </div>

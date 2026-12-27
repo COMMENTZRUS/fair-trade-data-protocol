@@ -125,7 +125,8 @@ const EEA_UK_COUNTRIES = new Set([
 
 function readHeader(headers: Record<string, string | string[] | undefined> | undefined, key: string): string {
   if (!headers) return "";
-  const v = headers[key] ?? headers[key.toLowerCase()];
+  const lower = key.toLowerCase();
+  const v = Object.hasOwn(headers, key) ? headers[key] : Object.hasOwn(headers, lower) ? headers[lower] : undefined;
   if (typeof v === "string") return v.trim();
   if (Array.isArray(v) && typeof v[0] === "string") return v[0].trim();
   return "";
@@ -133,6 +134,7 @@ function readHeader(headers: Record<string, string | string[] | undefined> | und
 
 /**
  * Automatically detects visitor privacy jurisdiction from CDN edge headers (Cloudflare, Vercel, CloudFront).
+ * Note: CDN geo headers are treated as an unverified UX hint only (not a security/compliance trust boundary).
  * Falls back cleanly to GLOBAL if no geo header is present.
  */
 export function detectJurisdictionFromHeaders(params: {

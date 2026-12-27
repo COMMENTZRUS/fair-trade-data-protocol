@@ -194,6 +194,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
       if (gate2Tab === "private-unions") setActiveTab("private-unions");
       else if (gate2Tab === "clean-rooms") setActiveTab("clean-rooms");
       else if (gate2Tab === "chat") setActiveTab("union-chat");
+      else if (gate2Tab === "compliance") setActiveTab("compliance");
     }
     hadDepRef.current = Boolean(currentDep);
   }, [currentDep, gate2Tab]);
@@ -567,15 +568,13 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                     >
                       Open Clean Room Studio
                     </button>
-                    {props.onOpenComplianceProofs && (
-                      <button
-                        type="button"
-                        className="ftd-btn ftd-btn-outline"
-                        onClick={() => setGate2Tab("compliance")}
-                      >
-                        Open Compliance Suite
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      className="ftd-btn ftd-btn-outline"
+                      onClick={() => setGate2Tab("compliance")}
+                    >
+                      Open Compliance Suite
+                    </button>
                   </div>
                 </div>
 
@@ -843,12 +842,14 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
               <span style={{ fontSize: "1.2rem", lineHeight: 1 }}>＋</span>
               <span>Add Another Website</span>
             </button>
-            {props.onOpenComplianceProofs && (
-              <button type="button" className="ftd-site-add-card" onClick={props.onOpenComplianceProofs}>
-                <span style={{ fontSize: "1.1rem", lineHeight: 1 }}>⚖️</span>
-                <span>Smart Contact Lists &amp; Compliance</span>
-              </button>
-            )}
+            <button
+              type="button"
+              className="ftd-site-add-card"
+              onClick={() => setActiveTab("compliance")}
+            >
+              <span style={{ fontSize: "1.1rem", lineHeight: 1 }}>⚖️</span>
+              <span>Smart Contact Lists &amp; Compliance</span>
+            </button>
           </div>
         </section>
 

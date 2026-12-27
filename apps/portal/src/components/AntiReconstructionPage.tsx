@@ -67,7 +67,7 @@ const ATTACK_SCENARIOS: AttackScenario[] = [
     ftdpSteps: [
       "Primary lock: a server-salted per-key privacy odometer runs before every Clean Room job and tracks cumulative ε across EVERY room — even if rows are padded with dummy entries.",
       "Re-uploading overlapping keys under DP=false or past max ε is hard-blocked before execution.",
-      "Secondary upload speed bump: same-partner uploads with 0.90 < Jaccard < 1.0 or padded re-uploads (≥85% retained + >1.5× size inflation) are rejected immediately.",
+      "Secondary upload speed bump: same-partner uploads with 0.90 < Jaccard < 1.0 (when |Δ| ≤ max(5, ⌊minCohortSize / 2⌋)) or padded re-uploads (existing cohort ≥ max(20, minCohortSize), >1.5× size inflation, ≥85% and <100% retained) are rejected immediately.",
     ],
     ftdpOutcome: "Padded re-uploads, near-duplicate probes, and cross-room budget resets all fail closed.",
     enforcement: "429 individual_privacy_budget_exhausted · 403 dp_downgrade_forbidden · 409 delta_probe_rejected / padded_reupload_rejected",
@@ -181,7 +181,7 @@ const DEFENSE_MATRIX = [
   {
     vector: "1-row differencing & re-upload",
     naive: "Deleting 1 row (or padding dummy rows) resets per-file privacy budget",
-    control: "Primary: Cross-room salted per-key privacy odometer (catches padded re-uploads). Secondary: Same-partner Jaccard delta blocker (0.90 < J < 1.0) & batch-inflation filter.",
+    control: "Primary: Cross-room salted per-key privacy odometer (catches padded re-uploads). Secondary: Same-partner Jaccard delta blocker (0.90 < J < 1.0, |Δ| ≤ max(5, ⌊minCohortSize/2⌋)) & padded-reupload filter (existing ≥ max(20, minCohortSize), >1.5× size, 85%–<100% retained).",
     enforcement: "429 individual_privacy_budget_exhausted · 409 delta_probe_rejected / padded_reupload_rejected",
   },
   {
@@ -635,7 +635,7 @@ export function AntiReconstructionPage({
                   <text x={padX - 6} y={svgH - padY} textAnchor="end" fill="#94a3b8" fontSize="9">{Math.round(minVal)}</text>
                 </svg>
                 <div style={{ fontSize: "0.72rem", color: "#94a3b8", marginTop: 6 }}>
-                  Browser simulation using Gaussian approximation (σ ≈ {demoRun.sigma.toFixed(1)}, sensitivity = {DEMO_SENSITIVITY}).
+                  Browser simulation using Gaussian approximation (σ ≈ {demoRun.sigma.toFixed(1)}, sensitivity = {DEMO_SENSITIVITY}; demo splits budget as ρ / 8 for illustration).
                   Defaults to <strong>ε = 3.0</strong> to match Living History v3.11.0 Edge LDP (~46.6% true / ~53.4% randomized at K=24); slide lower to preview stronger server-side DP budgets.
                 </div>
               </div>
@@ -714,7 +714,7 @@ export function AntiReconstructionPage({
               <span className="v2-pill gold" style={{ marginBottom: 10 }}>Surface 3 · Controlled Compute</span>
               <h3 style={{ margin: "4px 0 8px", color: "var(--v2-navy)" }}>Private Unions &amp; Compute-to-Data</h3>
               <ul style={{ margin: 0, paddingLeft: 18, color: "var(--v2-slate)", fontSize: "0.88rem", lineHeight: 1.65 }}>
-                <li>Private Unions clamp <strong>≤ 3 events per (uidHash, topic)</strong> and apply deterministic zCDP noise.</li>
+                <li>Private Unions clamp <strong>≤ 3 events per (uidHash, topic)</strong>, enforce topic floor <code>k ≥ 20</code> (<code>MIN_PRIVATE_UNION_TOPIC_K = 20</code> in <code>enterpriseRooms.ts</code>, or <code>k ≥ 100</code> for <code>HIPAA-DeID</code>), and apply deterministic zCDP noise.</li>
                 <li><code>/v1/compute/jobs</code> enforces <strong>k ≥ 20</strong>, 1 record per (uidHash, topic), and clipped scores [0, 5].</li>
                 <li>Hourly per-deployment <strong>ρ privacy budget</strong> returns <code>429 compute_privacy_budget_exhausted</code>.</li>
                 <li>Strict anti-reconstruction is auto-enabled in production &amp; for external EIP-191 buyers.</li>
@@ -727,7 +727,7 @@ export function AntiReconstructionPage({
               <ul style={{ margin: 0, paddingLeft: 18, color: "var(--v2-slate)", fontSize: "0.88rem", lineHeight: 1.65 }}>
                 <li>Auto-generates a shared <strong>256-bit room hashing salt</strong> (<code>ftdp_salt_...</code>) for partners.</li>
                 <li><strong>Primary:</strong> Cross-room <strong>salted per-key privacy odometer</strong> blocks padded re-uploads, budget resets &amp; DP downgrades before any job runs.</li>
-                <li><strong>Secondary:</strong> Same-partner upload filter rejects near-duplicates (<code>0.90 &lt; Jaccard &lt; 1.0</code>, <code>409 delta_probe_rejected</code>) and padded inflations (<code>409 padded_reupload_rejected</code>).</li>
+                <li><strong>Secondary:</strong> Same-partner upload filter rejects near-duplicates (<code>0.90 &lt; Jaccard &lt; 1.0</code> with <code>|Δ| ≤ max(5, ⌊minCohortSize/2⌋)</code>, <code>409 delta_probe_rejected</code>) and padded inflations (existing <code>≥ max(20, minCohortSize)</code>, <code>&gt;1.5×</code> size, <code>85%–&lt;100%</code> retained, <code>409 padded_reupload_rejected</code>).</li>
                 <li>Audit logs record exact mechanism (<code>discrete-gaussian-zcdp</code>), <code>δ</code>, and <code>ρ</code> spent.</li>
               </ul>
             </div>

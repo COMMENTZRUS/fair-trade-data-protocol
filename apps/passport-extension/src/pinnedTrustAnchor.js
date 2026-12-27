@@ -1,5 +1,5 @@
 /**
- * Hardcoded Cryptographic Trust Anchor for Living History App v3.3.1 (MIT)
+ * Hardcoded Cryptographic Trust Anchor for Living History App v3.11.0 (MIT)
  *
  * Pinned directly inside the signed browser extension so even a compromised API server
  * CANNOT forge a passing BLS12-381 Groth16 proof, substitute an untrusted verifying key,

@@ -20,7 +20,18 @@ function makeZip(zipName, srcDir, wrapFolder = "") {
   fs.rmSync(stageDir, { recursive: true, force: true });
   const targetDir = wrapFolder ? path.join(stageDir, wrapFolder) : stageDir;
   fs.mkdirSync(targetDir, { recursive: true });
-  fs.cpSync(srcDir, targetDir, { recursive: true });
+  fs.cpSync(srcDir, targetDir, {
+    recursive: true,
+    filter: (entryPath) => {
+      const base = path.basename(entryPath);
+      if (base === "test" || base === "tests" || base === "node_modules" || base === ".git" || base === ".DS_Store") {
+        return false;
+      }
+      if (/\.test\.(?:m?js|cjs|ts)$/i.test(base)) return false;
+      if (base === ".env" || (base.startsWith(".env.") && base !== ".env.example")) return false;
+      return true;
+    },
+  });
 
   const zipPath = path.join(outDir, zipName);
   fs.rmSync(zipPath, { force: true });

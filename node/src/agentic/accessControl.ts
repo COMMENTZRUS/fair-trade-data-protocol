@@ -10,6 +10,7 @@ import {
   deriveAccessGrantPda,
   deriveEd25519CapabilityKeyPairFromSeed,
   Ed25519CapabilityKeyPair,
+  generateEd25519CapabilityKeyPair,
   isValidSolanaPubkey,
   issueCapabilityToken,
   parseCapabilityToken,
@@ -24,9 +25,11 @@ import { FtdpStore } from "../store";
 import { ensureAgenticState, pruneAgenticMap, resolveCanonicalUnionId } from "./agenticStore";
 import { isConsentRevoked, prepareForceRevokePayload } from "./forceRevoke";
 import { scanForRawPii } from "./piiGuard";
-import { resolveSolanaRpcUrl } from "./solanaAnchor";
+import { redactUrlsInText, resolveSolanaRpcUrl } from "./solanaAnchor";
 
 export const MAX_CAPABILITY_RECORDS = 5_000;
+export const MAX_CAPABILITIES_PER_ACTOR = 200;
+export const MAX_CAPABILITIES_PER_PARENT = 50;
 export const MAX_REVOKED_CAPABILITY_HASHES = 10_000;
 export const MAX_SEALED_ENVELOPES = 1_000;
 export const MAX_ENVELOPE_RECIPIENTS = 50;
@@ -240,11 +243,29 @@ function recordCapabilityMetadata(params: {
   const ag = ensureAgenticState(params.store);
   if (!ag.capabilityRecords) ag.capabilityRecords = {};
   if (!Object.hasOwn(ag.capabilityRecords, params.payload.id)) {
-    if (Object.keys(ag.capabilityRecords).length >= MAX_CAPABILITY_RECORDS) {
+    const existingCount = Object.keys(ag.capabilityRecords).length;
+    if (existingCount >= MAX_CAPABILITY_RECORDS) {
       pruneExpiredCapabilityRecords(ag, params.nowSec);
     }
     if (Object.keys(ag.capabilityRecords).length >= MAX_CAPABILITY_RECORDS) {
       throw new CapacityError("Capability registry capacity reached; wait for expired capabilities to clear");
+    }
+    let actorActive = 0;
+    let parentActive = 0;
+    for (const existing of Object.values(ag.capabilityRecords)) {
+      if (typeof existing.exp === "number" && existing.exp <= params.nowSec) continue;
+      if (existing.ownerActorId === params.ownerActorId) actorActive += 1;
+      if (params.parentId && existing.parentId === params.parentId) parentActive += 1;
+    }
+    if (actorActive >= MAX_CAPABILITIES_PER_ACTOR) {
+      throw new CapacityError(
+        `Per-actor capability limit (${MAX_CAPABILITIES_PER_ACTOR}) reached; wait for expired capabilities to clear`
+      );
+    }
+    if (params.parentId && parentActive >= MAX_CAPABILITIES_PER_PARENT) {
+      throw new CapacityError(
+        `Per-parent capability delegation limit (${MAX_CAPABILITIES_PER_PARENT}) reached`
+      );
     }
   }
   const record: StoredCapabilityRecord = {
@@ -378,15 +399,19 @@ export function mintNodeCapabilityForGrant(params: {
   passId?: string;
 }): { token: string; payload: CapabilityPayload; record: StoredCapabilityRecord } {
   const issuer = getNodeCapabilityIssuer(params.signingSecret);
-  const aud =
-    params.aud?.trim() ||
-    deriveEd25519CapabilityKeyPairFromSeed(`holder:${params.ownerActorId}:${params.res}`).publicKeyBase58;
+  const suppliedAud = params.aud?.trim() || "";
+  // Never derive predictable unkeyed holder Ed25519 keys; omit "delegate" unless caller supplies its own holder pubkey.
+  const aud = suppliedAud || generateEd25519CapabilityKeyPair().publicKeyBase58;
+  const effectiveAct = suppliedAud ? params.act : params.act.filter((a) => a !== "delegate");
+  if (effectiveAct.length === 0) {
+    throw new Error("aud (holder Ed25519 public key) is required to issue a delegatable capability");
+  }
   const issued = issueCapabilityToken(
     {
       id: params.id,
       aud,
       res: params.res,
-      act: params.act,
+      act: effectiveAct,
       topics: params.topics,
       maxReads: params.maxReads,
       iat: params.nowSec,
@@ -740,6 +765,21 @@ export function verifyCapabilityFromApi(params: {
   return { ...res, readsUsed: quota.readsUsed, quotaRemaining: quota.quotaRemaining };
 }
 
+export function consumeVerifiedCapabilityQuota(params: {
+  store: FtdpStore;
+  token: string;
+  check: CapabilityVerificationResult;
+  nowSec: number;
+}): { ok: true; readsUsed: number; quotaRemaining: number | null } | { ok: false; status: number; error: string } {
+  return enforceAndConsumeCapabilityChain({
+    store: params.store,
+    token: params.token,
+    check: params.check,
+    nowSec: params.nowSec,
+    increment: true,
+  });
+}
+
 export function authenticateUnionCapabilityHeader(params: {
   store: FtdpStore;
   signingSecret: string;
@@ -747,8 +787,9 @@ export function authenticateUnionCapabilityHeader(params: {
   unionId: string;
   topicFilter?: string;
   nowSec: number;
+  increment?: boolean;
 }): { ok: true; verification: CapabilityVerificationResult } | { ok: false; status: number; error: string } {
-  const { store, signingSecret, token, unionId, topicFilter, nowSec } = params;
+  const { store, signingSecret, token, unionId, topicFilter, nowSec, increment = true } = params;
   const canonicalUnionId = resolveCanonicalUnionId(unionId);
   const check = verifyCapabilityChain(token, {
     nowSec,
@@ -770,8 +811,8 @@ export function authenticateUnionCapabilityHeader(params: {
     };
   }
 
-  // Enforce topic-scoped capabilities even when ?topic= is omitted
-  if (check.payload.topics && check.payload.topics.length > 0 && !topicFilter?.trim()) {
+  // Enforce topic-scoped capabilities even when ?topic= is omitted (including defensive array check)
+  if (Array.isArray(check.payload.topics) && !topicFilter?.trim()) {
     return {
       ok: false,
       status: 403,
@@ -784,7 +825,7 @@ export function authenticateUnionCapabilityHeader(params: {
     token,
     check,
     nowSec,
-    increment: true,
+    increment,
   });
   if (!consumed.ok) return consumed;
   return { ok: true, verification: check };
@@ -1076,23 +1117,36 @@ export function storeSealedEnvelopeFromApi(params: {
   } else if (resourceId.startsWith("private-union:")) {
     const uid = resourceId.slice("private-union:".length);
     const pu = ag.privateUnions && Object.hasOwn(ag.privateUnions, uid) ? ag.privateUnions[uid] : undefined;
-    if (pu && !isOperator && !identities.has(pu.ownerId.toLowerCase())) {
+    if (!pu) {
+      return { ok: false, status: 404, error: "Private Data Union not found" };
+    }
+    if (!isOperator && !identities.has(pu.ownerId.toLowerCase())) {
       return { ok: false, status: 403, error: "Forbidden: caller does not own this Private Data Union" };
     }
   } else if (resourceId.startsWith("clean-room:")) {
     const rid = resourceId.slice("clean-room:".length);
     const room = ag.cleanRooms && Object.hasOwn(ag.cleanRooms, rid) ? ag.cleanRooms[rid] : undefined;
-    if (room && !isOperator && !identities.has(room.ownerId.toLowerCase())) {
+    if (!room) {
+      return { ok: false, status: 404, error: "Data Clean Room not found" };
+    }
+    if (!isOperator && !identities.has(room.ownerId.toLowerCase())) {
       return { ok: false, status: 403, error: "Forbidden: caller does not own this Clean Room" };
     }
   } else if (resourceId.startsWith("envelope:")) {
     const eid = resourceId.slice("envelope:".length);
     const existingEnv = ag.sealedEnvelopes && Object.hasOwn(ag.sealedEnvelopes, eid) ? ag.sealedEnvelopes[eid] : undefined;
-    if (existingEnv && !isOperator && existingEnv.ownerActorId !== actorId) {
+    if (!existingEnv) {
+      return { ok: false, status: 404, error: "Referenced sealed envelope not found" };
+    }
+    if (!isOperator && existingEnv.ownerActorId !== actorId) {
       return { ok: false, status: 403, error: "Forbidden: caller does not own referenced envelope" };
     }
-  } else if (resourceId.startsWith("union:") && !isOperator) {
-    return { ok: false, status: 403, error: "Forbidden: operator auth required to bind envelopes to public unions" };
+  } else if (resourceId.startsWith("union:")) {
+    if (!isOperator) {
+      return { ok: false, status: 403, error: "Forbidden: operator auth required to bind envelopes to public unions" };
+    }
+  } else if (!isOperator) {
+    return { ok: false, status: 403, error: "Forbidden: unrecognized resourceId namespace" };
   }
 
   const checked = validateSealedEnvelope(input.envelope);
@@ -1165,6 +1219,7 @@ export function getSealedEnvelopeForCaller(params: {
   const isOwner = isOperator || (Boolean(actorId) && record.ownerActorId === actorId);
   let capAuthorized = false;
   let capAud: string | undefined;
+  let pendingCapCheck: CapabilityVerificationResult | null = null;
 
   if (!isOwner && capabilityToken) {
     const trustedRootIssuers = getTrustedCapabilityRootIssuers(signingSecret);
@@ -1194,9 +1249,10 @@ export function getSealedEnvelopeForCaller(params: {
       token: capabilityToken,
       check: capCheck,
       nowSec,
-      increment: true,
+      increment: false,
     });
     if (!quota.ok) return quota;
+    pendingCapCheck = capCheck;
     capAuthorized = true;
     capAud = capCheck.payload?.aud;
   }
@@ -1232,6 +1288,17 @@ export function getSealedEnvelopeForCaller(params: {
       : undefined;
   if (!isOwner && !wrappedForRecipient) {
     return { ok: false, status: 403, error: "Forbidden: no wrapped DEK for this recipient" };
+  }
+
+  if (pendingCapCheck && capabilityToken) {
+    const consumed = enforceAndConsumeCapabilityChain({
+      store,
+      token: capabilityToken,
+      check: pendingCapCheck,
+      nowSec,
+      increment: true,
+    });
+    if (!consumed.ok) return consumed;
   }
 
   return {
@@ -1351,11 +1418,23 @@ export async function lookupSolanaAccessGrant(params: {
   const programId = (
     process.env.FTDP_SOLANA_ADMIN_UNION_PROGRAM_ID || SOLANA_MAINNET_PROGRAMS.adminUnion.programId
   ).trim();
+  const envAdminPda = (process.env.FTDP_SOLANA_ADMIN_SPLITTER_PDA || "").trim();
+  const configuredCluster = (process.env.FTDP_SOLANA_CLUSTER || "").trim().toLowerCase();
   const splitterPda = (
     storedUnion?.splitterAddress && isValidSolanaPubkey(storedUnion.splitterAddress)
       ? storedUnion.splitterAddress
-      : process.env.FTDP_SOLANA_ADMIN_SPLITTER_PDA || "CRQJwDUwACWJLPNTn6aP14RyprA69jiEXUJuGxuUDQdH"
+      : envAdminPda ||
+        (configuredCluster === "mainnet-beta"
+          ? ""
+          : "CRQJwDUwACWJLPNTn6aP14RyprA69jiEXUJuGxuUDQdH")
   ).trim();
+  if (!splitterPda || !isValidSolanaPubkey(splitterPda)) {
+    return {
+      ok: false,
+      status: 503,
+      error: "FTDP_SOLANA_ADMIN_SPLITTER_PDA must be configured on mainnet-beta",
+    };
+  }
 
   const [accessGrantPda, bump] = deriveAccessGrantPda(splitterPda, buyer, programId);
   const defaultScopeMask = SOLANA_ACCESS_SCOPE.READ | SOLANA_ACCESS_SCOPE.QUERY;
@@ -1411,7 +1490,7 @@ export async function lookupSolanaAccessGrant(params: {
       onChain = {
         active: false,
         status: "rpc_unavailable",
-        error: err instanceof Error ? err.message : String(err),
+        error: redactUrlsInText(err instanceof Error ? err.message : String(err)),
       };
     }
   }

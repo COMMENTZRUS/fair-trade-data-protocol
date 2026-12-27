@@ -29,6 +29,7 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               email: String(fd.get("email") || "").trim(),
+              emailConsent: fd.get("emailConsent") === "on",
               phone: String(fd.get("phone") || "").trim(),
               smsConsent: fd.get("smsConsent") === "on",
               listSlug: listSlug,
@@ -70,7 +71,7 @@
         var fd = new FormData(form);
         var val = String(fd.get("identifier") || "").trim();
         var body = val.indexOf("@") !== -1 ? { email: val } : { phone: val };
-        if (status) status.textContent = "Revoking & erasing...";
+        if (status) status.textContent = "Submitting revocation request...";
         try {
           var res = await fetch(proxy.replace(/\/+$/, "") + "/revoke", {
             method: "POST",
@@ -78,7 +79,13 @@
             body: JSON.stringify(body)
           });
           var data = await res.json().catch(function () { return {}; });
-          if (res.ok && data.revoked) {
+          if (res.ok && data.pendingConfirmation) {
+            if (status) {
+              status.className = "ftdp-shop-status ftdp-shop-ok";
+              status.textContent = data.message || "Check your contact address for a confirmation link before erasure.";
+            }
+            form.reset();
+          } else if (res.ok && data.revoked) {
             if (status) {
               status.className = "ftdp-shop-status ftdp-shop-ok";
               status.textContent = "Revoked & erased. Zero-PII proof: " + String(data.revocationProofHash || "").slice(0, 16) + "...";

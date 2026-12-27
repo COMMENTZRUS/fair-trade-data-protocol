@@ -1,5 +1,5 @@
 /**
- * Living History App — Privacy-Preserving Web3 Retargeting Engine (v3.8.0, MIT)
+ * Living History App — Privacy-Preserving Web3 Retargeting Engine (v3.11.0, MIT)
  *
  * Implements the 4 zero-PII, Chrome/Firefox store-compliant alternatives to retargeting cookies:
  *   1. On-Device Intent Matching: matches signed Offer Catalog entries 100% locally against
@@ -95,8 +95,11 @@ export function regionMatchesOfferTarget(userRegion, offerTargetRegion) {
 }
 
 export function canonicalizeOfferForVerify(offer) {
-  const cleanRegions = Array.isArray(offer.regionCohorts) && offer.regionCohorts.length > 0
-    ? [...offer.regionCohorts].sort()
+  const cleanRegions = Array.isArray(offer.regionCohorts)
+    ? offer.regionCohorts
+        .map((r) => String(r || "").trim().toUpperCase())
+        .filter((r) => /^[A-Z]{2}(?:-[A-Z]{2,3})?$/.test(r))
+        .sort()
     : [];
   return JSON.stringify({
     v: 1,
@@ -146,8 +149,8 @@ export async function verifyOfferCatalogSignature(offer, expectedPubkeyHex) {
     );
     return valid ? { ok: true } : { ok: false, reason: "invalid_signature" };
   } catch {
-    // Gracefully note runtime lacking Ed25519 WebCrypto (older Firefox builds)
-    return { ok: true, skipped: true, reason: "ed25519_unsupported" };
+    // Fail closed on any WebCrypto import/verify failure (never accept unverified offers)
+    return { ok: false, reason: "signature_verification_error" };
   }
 }
 
@@ -324,7 +327,7 @@ export function matchOffersLocally({
     const matchedStage = offerStages.find((st) => userStages.has(st));
     if (!matchedStage) continue;
 
-    // Local relative regionCohorts matching (never leaks userRegion to server)
+    // Local relative regionCohorts matching (note: batch-signals uploads only the coarse locale/timezone region cohort when Data Unions are joined; no IP/GPS/ZIP)
     let matchedRegion = "";
     const offerRegions = Array.isArray(o.regionCohorts)
       ? o.regionCohorts.map((r) => String(r || "").trim().toUpperCase()).filter((r) => /^[A-Z]{2}(?:-[A-Z]{2,3})?$/.test(r))

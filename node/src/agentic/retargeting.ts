@@ -1,6 +1,11 @@
 import crypto from "crypto";
 import { FtdpStore } from "../store";
-import { ensureAgenticState, pruneAgenticMap, resolveCanonicalUnionId } from "./agenticStore";
+import {
+  ensureAgenticState,
+  getOrInitEpochNoiseSecret,
+  pruneAgenticMap,
+  resolveCanonicalUnionId,
+} from "./agenticStore";
 import { scanForRawPii } from "./piiGuard";
 import {
   createDeterministicByteStream,
@@ -11,12 +16,18 @@ import {
   rhoToSigmaSquared,
   sampleDiscreteGaussian,
 } from "./privacyMath";
+import { checkAndConsumeCrossEpochBudget } from "./x402";
 
 export const RETARGETING_COHORT_K_THRESHOLD = 20;
 export const RETARGETING_MAX_OFFERS = 500;
+export const RETARGETING_MAX_OFFERS_PER_OWNER = 50;
 export const RETARGETING_MAX_FOLLOWS = 10_000;
 export const RETARGETING_MAX_DROPS = 2_000;
 export const RETARGETING_MAX_NULLIFIERS_PER_OFFER = 10_000;
+export const RETARGETING_MAX_WEEKS_PER_OFFER = 4;
+const MAX_RETARGETING_ACTOR_WEIGHT = 3;
+const MAX_WARM_EVENTS_PER_MERCHANT_DAY = 25;
+const COARSE_DAILY_EPOCH_SEC = 86_400;
 export const RETARGETING_ALLOWED_INTENT_STAGES = new Set([
   "open-web",
   "research",
@@ -29,7 +40,7 @@ export const RETARGETING_ALLOWED_INTENT_STAGES = new Set([
 ]);
 export const RETARGETING_ALLOWED_ALERT_TYPES = new Set(["price_drop", "restock", "offer"]);
 
-const TOPIC_SLUG_RE = /^[a-z0-9][a-z0-9_-]{1,47}$/;
+const TOPIC_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const DOMAIN_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const HASH_64_RE = /^0x[0-9a-f]{64}$/i;
 const WEEK_BUCKET_RE = /^\d{4}-W(?:0[1-9]|[1-4]\d|5[0-3])$/;
@@ -97,7 +108,7 @@ export interface StoredBlindMerchantDrop {
 }
 
 function isPrivateOrLocalHostname(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) {
     return true;
   }
@@ -113,6 +124,36 @@ function isPrivateOrLocalHostname(hostname: string): boolean {
   return false;
 }
 
+export function isDomainOwnedByCaller(
+  store: FtdpStore,
+  domain: string,
+  ownerKey: string,
+  isNodeOperator = false
+): boolean {
+  if (isNodeOperator) return true;
+  const cleanDomain = domain.trim().toLowerCase().replace(/^www\./, "").replace(/\.+$/, "");
+  const cleanOwner = ownerKey.trim().toLowerCase();
+  if (!cleanDomain || !cleanOwner) return false;
+  const domainsByDep = store.state.domains || {};
+  for (const [depId, records] of Object.entries(domainsByDep)) {
+    if (!Object.hasOwn(store.state.deployments, depId)) continue;
+    const dep = store.state.deployments[depId];
+    const ownerMatches = Boolean(
+      (dep.ownerPrivyId && dep.ownerPrivyId.toLowerCase() === cleanOwner) ||
+        (dep.ownerVerifiedWallet && dep.ownerVerifiedWallet.toLowerCase() === cleanOwner) ||
+        (dep.ownerEmail && dep.ownerEmail.toLowerCase() === cleanOwner)
+    );
+    if (!ownerMatches) continue;
+    for (const rec of records || []) {
+      const recDomain = String(rec.domain || "").trim().toLowerCase().replace(/^www\./, "").replace(/\.+$/, "");
+      if (rec.verified && recDomain === cleanDomain) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function validateSafeHttpsCtaUrl(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
@@ -123,6 +164,11 @@ export function validateSafeHttpsCtaUrl(raw: unknown): string | null {
     if (parsed.username || parsed.password) return null;
     if (!parsed.hostname || !parsed.hostname.includes(".")) return null;
     if (isPrivateOrLocalHostname(parsed.hostname)) return null;
+    const pathAndQuery = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    const piiHit = scanForRawPii({ cta: pathAndQuery }, "ctaUrl", 0, new Set(["cta"]), {
+      allowPlainUrls: true,
+    });
+    if (piiHit) return null;
     return parsed.toString();
   } catch {
     return null;
@@ -139,14 +185,23 @@ export function currentIsoWeekBucket(nowSec: number): string {
   return `${utc.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
 }
 
+function isAllowedIsoWeekBucket(week: string, nowSec: number): boolean {
+  if (!WEEK_BUCKET_RE.test(week)) return false;
+  return (
+    week === currentIsoWeekBucket(nowSec - 7 * 86_400) ||
+    week === currentIsoWeekBucket(nowSec) ||
+    week === currentIsoWeekBucket(nowSec + 7 * 86_400)
+  );
+}
+
 function getCatalogSigningKeypair(store: FtdpStore): {
   privateKey: crypto.KeyObject;
   publicKeyHex: string;
 } {
-  const ag = ensureAgenticState(store);
-  const secret = ag.epochNoiseSecret || crypto.randomBytes(32).toString("hex");
-  if (!ag.epochNoiseSecret) ag.epochNoiseSecret = secret;
-  const seed = crypto.createHash("sha256").update(`ftdp:retargeting-catalog-ed25519:v1|${secret}`, "utf8").digest();
+  const secret = getOrInitEpochNoiseSecret(store);
+  const seed = Buffer.from(
+    crypto.hkdfSync("sha256", secret, "ftdp:retargeting-catalog:v1", "ed25519-seed", 32)
+  );
   const pkcs8 = Buffer.concat([ED25519_PKCS8_PREFIX, seed]);
   const privateKey = crypto.createPrivateKey({ key: pkcs8, format: "der", type: "pkcs8" });
   const publicKeyDer = crypto.createPublicKey(privateKey).export({ format: "der", type: "spki" });
@@ -219,10 +274,11 @@ const ALLOWED_OFFER_KEYS = new Set([
 export function createSignedRetargetingOffer(params: {
   store: FtdpStore;
   ownerKey: string;
+  isNodeOperator?: boolean;
   rawBody: unknown;
   nowSec: number;
 }): { ok: true; offer: StoredRetargetingOffer } | { ok: false; status: number; error: string } {
-  const { store, ownerKey, rawBody, nowSec } = params;
+  const { store, ownerKey, isNodeOperator = false, rawBody, nowSec } = params;
   if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
     return { ok: false, status: 400, error: "Offer payload must be a JSON object" };
   }
@@ -255,11 +311,11 @@ export function createSignedRetargetingOffer(params: {
     return { ok: false, status: 400, error: "sponsorName, headline, and bodyText are required" };
   }
   if (!TOPIC_SLUG_RE.test(topic)) {
-    return { ok: false, status: 400, error: "topic must be a lowercase slug (2-48 chars)" };
+    return { ok: false, status: 400, error: "topic must be a lowercase slug (1-64 chars)" };
   }
   const ctaUrl = validateSafeHttpsCtaUrl(obj.ctaUrl);
   if (!ctaUrl) {
-    return { ok: false, status: 400, error: "ctaUrl must be a valid public https:// URL" };
+    return { ok: false, status: 400, error: "ctaUrl must be a valid public https:// URL without sensitive parameters" };
   }
   let domain: string | undefined;
   if (typeof obj.domain === "string" && obj.domain.trim()) {
@@ -267,13 +323,20 @@ export function createSignedRetargetingOffer(params: {
     if (!DOMAIN_RE.test(cleanDomain) || isPrivateOrLocalHostname(cleanDomain)) {
       return { ok: false, status: 400, error: "Invalid public domain" };
     }
+    if (!isDomainOwnedByCaller(store, cleanDomain, ownerKey, isNodeOperator)) {
+      return {
+        ok: false,
+        status: 403,
+        error: "domain_not_verified: verify DNS ownership of this domain before publishing domain-bound offers",
+      };
+    }
     domain = cleanDomain;
   }
 
   const ag = ensureAgenticState(store);
   const rawUnionId = typeof obj.unionId === "string" ? obj.unionId.trim() : "ftdp-panorama-behavioral-ad-union";
   const unionId = resolveCanonicalUnionId(rawUnionId);
-  if (!ag.unionCatalog[unionId]) {
+  if (!Object.hasOwn(ag.unionCatalog, unionId)) {
     return { ok: false, status: 404, error: `Unknown Data Union: ${rawUnionId}` };
   }
 
@@ -331,8 +394,20 @@ export function createSignedRetargetingOffer(params: {
 
   const suppliedId = typeof obj.offerId === "string" ? obj.offerId.trim() : "";
   const offerId = suppliedId && OFFER_ID_RE.test(suppliedId) ? suppliedId : `rto_${crypto.randomBytes(8).toString("hex")}`;
-  if (ag.retargetingOffers && ag.retargetingOffers[offerId] && ag.retargetingOffers[offerId].ownerKey !== ownerKey) {
+  const existingOffer =
+    ag.retargetingOffers && Object.hasOwn(ag.retargetingOffers, offerId)
+      ? ag.retargetingOffers[offerId]
+      : undefined;
+  if (existingOffer && !isNodeOperator && existingOffer.ownerKey !== ownerKey) {
     return { ok: false, status: 403, error: "offerId already owned by another account" };
+  }
+  if (!existingOffer && !isNodeOperator) {
+    const ownerActiveOffers = Object.values(ag.retargetingOffers || {}).filter(
+      (o) => o.ownerKey === ownerKey && o.active && o.expiresAt > nowSec
+    ).length;
+    if (ownerActiveOffers >= RETARGETING_MAX_OFFERS_PER_OWNER) {
+      return { ok: false, status: 429, error: `Maximum ${RETARGETING_MAX_OFFERS_PER_OWNER} active offers per account` };
+    }
   }
 
   const base = {
@@ -417,7 +492,10 @@ export function revokeRetargetingOffer(params: {
   isNodeOperator: boolean;
 }): { ok: true; offerId: string; active: false } | { ok: false; status: number; error: string } {
   const ag = ensureAgenticState(params.store);
-  const offer = ag.retargetingOffers?.[params.offerId];
+  const offer =
+    ag.retargetingOffers && Object.hasOwn(ag.retargetingOffers, params.offerId)
+      ? ag.retargetingOffers[params.offerId]
+      : undefined;
   if (!offer) return { ok: false, status: 404, error: "Offer not found" };
   if (!params.isNodeOperator && offer.ownerKey !== params.ownerKey) {
     return { ok: false, status: 403, error: "Forbidden" };
@@ -436,12 +514,14 @@ export function listKAnonymousRetargetingCohorts(params: {
   nowSec: number;
   unionId?: string;
   region?: string;
+  buyerKey?: string;
 }): {
   epochWeek: string;
   kThreshold: number;
   mechanism: "discrete-gaussian-zcdp";
   suppressedCohorts: number;
   zeroPii: true;
+  rateLimited?: boolean;
   regionFilter?: {
     requestedRegion: string;
     resolvedRegion: string;
@@ -459,20 +539,20 @@ export function listKAnonymousRetargetingCohorts(params: {
     kSatisfied: true;
   }>;
 } {
-  const { store, nowSec, unionId, region } = params;
+  const { store, nowSec, unionId, region, buyerKey } = params;
   const ag = ensureAgenticState(store);
   const epochWeek = currentIsoWeekBucket(nowSec);
-  const hourEpoch = Math.floor(nowSec / 3600);
+  const dailyEpoch = Math.floor(nowSec / COARSE_DAILY_EPOCH_SEC);
   const filterUnion = unionId ? resolveCanonicalUnionId(unionId) : "";
   const regionNorm = normalizeRegionCohort(region);
-  const rhoPerCohort = epsilonDeltaToRho(1.0, 1e-6);
-  const sigmaSq = rhoToSigmaSquared(rhoPerCohort, 1);
+  const noiseSecret = getOrInitEpochNoiseSecret(store);
 
   const collectBuckets = (activeRegion?: string) => {
     const buckets = new Map<
       string,
       { unionId: string; topic: string; intentStage: string; contributors: Set<string>; volume: number }
     >();
+    const actorVolume = new Map<string, number>();
     const distinctContributors = new Set<string>();
     for (const [uId, list] of Object.entries(ag.signals || {})) {
       if (filterUnion && uId !== filterUnion) continue;
@@ -482,6 +562,14 @@ export function listKAnonymousRetargetingCohorts(params: {
         if (!TOPIC_SLUG_RE.test(topic)) continue;
         const stageRaw = String(sig.engagementBucket || "open-web").split(":")[0]?.trim().toLowerCase() || "open-web";
         const intentStage = RETARGETING_ALLOWED_INTENT_STAGES.has(stageRaw) ? stageRaw : "open-web";
+        const actorKey = `${uId}:${topic}:${intentStage}:${sig.publisherId}`;
+        const prior = actorVolume.get(actorKey) || 0;
+        const remaining = MAX_RETARGETING_ACTOR_WEIGHT - prior;
+        if (remaining <= 0) continue;
+        const rawW = Math.max(1, Math.floor(Number.isFinite(sig.weight) ? Number(sig.weight) : 1));
+        const clampedW = Math.min(remaining, rawW);
+        actorVolume.set(actorKey, prior + clampedW);
+
         const key = `${uId}:${topic}:${intentStage}`;
         let b = buckets.get(key);
         if (!b) {
@@ -490,7 +578,7 @@ export function listKAnonymousRetargetingCohorts(params: {
         }
         b.contributors.add(sig.publisherId);
         distinctContributors.add(sig.publisherId);
-        b.volume += Math.max(1, Number(sig.weight || 1));
+        b.volume += clampedW;
       }
     }
     return { buckets, distinctContributors };
@@ -532,6 +620,17 @@ export function listKAnonymousRetargetingCohorts(params: {
         regionRolledUp = true;
         regionRollupReason = "country_below_k_threshold";
       }
+    } else if (regionNorm.includes("-")) {
+      // Residual-k check: suppress child release if parent \ child has 1..k-1 actors
+      const parent = getRegionParentCountry(regionNorm);
+      const parentCollected = collectBuckets(parent);
+      const residual = parentCollected.distinctContributors.size - collected.distinctContributors.size;
+      if (residual > 0 && residual < RETARGETING_COHORT_K_THRESHOLD) {
+        collected = parentCollected;
+        resolvedRegion = parent;
+        regionRolledUp = true;
+        regionRollupReason = "subregion_below_k_threshold";
+      }
     }
     regionFilterMeta = {
       requestedRegion: regionNorm,
@@ -541,7 +640,43 @@ export function listKAnonymousRetargetingCohorts(params: {
     };
   }
 
+  if (buyerKey) {
+    const budget = checkAndConsumeCrossEpochBudget(store, {
+      unionId: filterUnion || "retargeting-cohorts",
+      regionFilter: resolvedRegion && resolvedRegion !== "GLOBAL" ? resolvedRegion : undefined,
+      buyerKey,
+      nowSec,
+      strict: true,
+      dryRun: false,
+      epochDurationSec: COARSE_DAILY_EPOCH_SEC,
+    });
+    if (!budget.allowed) {
+      return {
+        epochWeek,
+        kThreshold: RETARGETING_COHORT_K_THRESHOLD,
+        mechanism: "discrete-gaussian-zcdp",
+        suppressedCohorts: collected.buckets.size,
+        zeroPii: true,
+        rateLimited: true,
+        ...(regionFilterMeta ? { regionFilter: regionFilterMeta } : {}),
+        cohorts: [],
+      };
+    }
+  }
+
+  const eligibleBuckets: Array<{ unionId: string; topic: string; intentStage: string; contributors: Set<string>; volume: number }> = [];
   let suppressedCohorts = 0;
+  for (const b of collected.buckets.values()) {
+    if (b.contributors.size < RETARGETING_COHORT_K_THRESHOLD) {
+      suppressedCohorts += 1;
+    } else {
+      eligibleBuckets.push(b);
+    }
+  }
+  const totalRho = epsilonDeltaToRho(1.0, 1e-6);
+  const rhoPerCohort = totalRho / Math.max(1, eligibleBuckets.length);
+  const sigmaSq = rhoToSigmaSquared(rhoPerCohort, MAX_RETARGETING_ACTOR_WEIGHT * Math.SQRT2);
+
   const cohorts: Array<{
     cohortKey: string;
     unionId: string;
@@ -553,15 +688,11 @@ export function listKAnonymousRetargetingCohorts(params: {
     kSatisfied: true;
   }> = [];
 
-  for (const b of collected.buckets.values()) {
-    if (b.contributors.size < RETARGETING_COHORT_K_THRESHOLD) {
-      suppressedCohorts += 1;
-      continue;
-    }
+  for (const b of eligibleBuckets) {
     const regionNoiseTag = resolvedRegion ? `:${resolvedRegion}` : "";
     const stream = createDeterministicByteStream(
-      ag.epochNoiseSecret || "ftdp-default-secret",
-      `retarget-cohort:${b.unionId}:${b.topic}:${b.intentStage}${regionNoiseTag}:${epochWeek}:${hourEpoch}`
+      noiseSecret,
+      `retarget-cohort:${b.unionId}:${b.topic}:${b.intentStage}${regionNoiseTag}:${epochWeek}:${dailyEpoch}`
     );
     const noise = sampleDiscreteGaussian(sigmaSq, stream);
     const cohortKey =
@@ -628,7 +759,9 @@ export function recordRetargetingNullifier(params: {
   const nullifierHash = typeof obj.nullifierHash === "string" ? obj.nullifierHash.trim().toLowerCase() : "";
   const eventTypeRaw = typeof obj.eventType === "string" ? obj.eventType.trim().toLowerCase() : "";
   if (!OFFER_ID_RE.test(offerId)) return { ok: false, status: 400, error: "Invalid offerId" };
-  if (!WEEK_BUCKET_RE.test(epochWeek)) return { ok: false, status: 400, error: "Invalid epochWeek (YYYY-Www)" };
+  if (!isAllowedIsoWeekBucket(epochWeek, nowSec)) {
+    return { ok: false, status: 400, error: "epochWeek must be within current +/- 1 ISO week (YYYY-Www)" };
+  }
   if (!HASH_64_RE.test(nullifierHash)) return { ok: false, status: 400, error: "Invalid nullifierHash (expected 0x64hex)" };
   if (eventTypeRaw !== "impression" && eventTypeRaw !== "click" && eventTypeRaw !== "conversion") {
     return { ok: false, status: 400, error: "eventType must be impression, click, or conversion" };
@@ -636,12 +769,15 @@ export function recordRetargetingNullifier(params: {
   const eventType = eventTypeRaw;
 
   const ag = ensureAgenticState(store);
-  const offer = ag.retargetingOffers?.[offerId];
+  const offer =
+    ag.retargetingOffers && Object.hasOwn(ag.retargetingOffers, offerId)
+      ? ag.retargetingOffers[offerId]
+      : undefined;
   if (!offer || !offer.active || offer.expiresAt <= nowSec) {
     return { ok: false, status: 404, error: "Active offer not found" };
   }
   if (!ag.retargetingNullifiers) ag.retargetingNullifiers = {};
-  let stats = ag.retargetingNullifiers[offerId];
+  let stats = Object.hasOwn(ag.retargetingNullifiers, offerId) ? ag.retargetingNullifiers[offerId] : undefined;
   if (!stats) {
     stats = {
       impressions: 0,
@@ -655,23 +791,40 @@ export function recordRetargetingNullifier(params: {
     ag.retargetingNullifiers[offerId] = stats;
   }
 
-  if (!stats.weekImpressions[epochWeek]) stats.weekImpressions[epochWeek] = {};
-  if (!stats.weekClicks[epochWeek]) stats.weekClicks[epochWeek] = {};
-  if (!stats.weekConversions[epochWeek]) stats.weekConversions[epochWeek] = {};
-
-  const capWeekMap = stats.weekImpressions[epochWeek];
-  const pruneMap = (m: Record<string, number>) => {
-    const keys = Object.keys(m);
-    if (keys.length > RETARGETING_MAX_NULLIFIERS_PER_OFFER) {
-      for (let i = 0; i < keys.length - RETARGETING_MAX_NULLIFIERS_PER_OFFER; i++) {
-        delete m[keys[i]];
+  // Prune strictly expired week buckets (outside current +/- 1 ISO week) & cap weeks per offer
+  const pruneExpiredWeeks = (bucketMap: Record<string, Record<string, number>>) => {
+    for (const wk of Object.keys(bucketMap)) {
+      if (!isAllowedIsoWeekBucket(wk, nowSec)) {
+        delete bucketMap[wk];
       }
     }
+    const weeks = Object.keys(bucketMap).sort();
+    while (weeks.length > RETARGETING_MAX_WEEKS_PER_OFFER) {
+      const oldest = weeks.shift();
+      if (oldest && oldest !== epochWeek) delete bucketMap[oldest];
+      else break;
+    }
   };
+  pruneExpiredWeeks(stats.weekImpressions);
+  pruneExpiredWeeks(stats.weekClicks);
+  pruneExpiredWeeks(stats.weekConversions);
+
+  if (!Object.hasOwn(stats.weekImpressions, epochWeek)) stats.weekImpressions[epochWeek] = {};
+  if (!Object.hasOwn(stats.weekClicks, epochWeek)) stats.weekClicks[epochWeek] = {};
+  if (!Object.hasOwn(stats.weekConversions, epochWeek)) stats.weekConversions[epochWeek] = {};
+
+  const capWeekMap = stats.weekImpressions[epochWeek];
+  const clickWeekMap = stats.weekClicks[epochWeek];
+  const convWeekMap = stats.weekConversions[epochWeek];
 
   let deduplicated = false;
   if (eventType === "impression") {
-    const cur = capWeekMap[nullifierHash] || 0;
+    const hasKey = Object.hasOwn(capWeekMap, nullifierHash);
+    if (!hasKey && Object.keys(capWeekMap).length >= RETARGETING_MAX_NULLIFIERS_PER_OFFER) {
+      // Never evict live current-week frequency cap entries
+      return { ok: false, status: 429, error: "nullifier_capacity_reached", retryAfterWeek: epochWeek };
+    }
+    const cur = hasKey ? capWeekMap[nullifierHash] : 0;
     if (cur >= offer.maxImpressionsPerWeek) {
       stats.capRejections += 1;
       store.persist();
@@ -684,22 +837,25 @@ export function recordRetargetingNullifier(params: {
     }
     capWeekMap[nullifierHash] = cur + 1;
     stats.impressions += 1;
-    pruneMap(capWeekMap);
   } else if (eventType === "click") {
-    if (stats.weekClicks[epochWeek][nullifierHash]) {
+    if (Object.hasOwn(clickWeekMap, nullifierHash)) {
       deduplicated = true;
     } else {
-      stats.weekClicks[epochWeek][nullifierHash] = nowSec;
+      if (Object.keys(clickWeekMap).length >= RETARGETING_MAX_NULLIFIERS_PER_OFFER) {
+        return { ok: false, status: 429, error: "nullifier_capacity_reached", retryAfterWeek: epochWeek };
+      }
+      clickWeekMap[nullifierHash] = nowSec;
       stats.clicks += 1;
-      pruneMap(stats.weekClicks[epochWeek]);
     }
   } else {
-    if (stats.weekConversions[epochWeek][nullifierHash]) {
+    if (Object.hasOwn(convWeekMap, nullifierHash)) {
       deduplicated = true;
     } else {
-      stats.weekConversions[epochWeek][nullifierHash] = nowSec;
+      if (Object.keys(convWeekMap).length >= RETARGETING_MAX_NULLIFIERS_PER_OFFER) {
+        return { ok: false, status: 429, error: "nullifier_capacity_reached", retryAfterWeek: epochWeek };
+      }
+      convWeekMap[nullifierHash] = nowSec;
       stats.conversions += 1;
-      pruneMap(stats.weekConversions[epochWeek]);
     }
   }
 
@@ -710,7 +866,7 @@ export function recordRetargetingNullifier(params: {
     epochWeek,
     eventType,
     deduplicated,
-    impressionsThisWeek: capWeekMap[nullifierHash] || 0,
+    impressionsThisWeek: Object.hasOwn(capWeekMap, nullifierHash) ? capWeekMap[nullifierHash] : 0,
     maxImpressionsPerWeek: offer.maxImpressionsPerWeek,
     zeroPixels: true,
   };
@@ -720,6 +876,7 @@ export function getRetargetingOfferMetrics(params: {
   store: FtdpStore;
   offerId: string;
   isAuthorizedOwnerOrOperator: boolean;
+  nowSec?: number;
 }):
   | {
       ok: true;
@@ -727,9 +884,16 @@ export function getRetargetingOfferMetrics(params: {
     }
   | { ok: false; status: number; error: string } {
   const ag = ensureAgenticState(params.store);
-  const offer = ag.retargetingOffers?.[params.offerId];
+  const nowSec = params.nowSec ?? Math.floor(Date.now() / 1000);
+  const offer =
+    ag.retargetingOffers && Object.hasOwn(ag.retargetingOffers, params.offerId)
+      ? ag.retargetingOffers[params.offerId]
+      : undefined;
   if (!offer) return { ok: false, status: 404, error: "Offer not found" };
-  const stats = ag.retargetingNullifiers?.[params.offerId];
+  const stats =
+    ag.retargetingNullifiers && Object.hasOwn(ag.retargetingNullifiers, params.offerId)
+      ? ag.retargetingNullifiers[params.offerId]
+      : undefined;
   const uniqueImpressions = new Set<string>();
   const uniqueConversions = new Set<string>();
   if (stats) {
@@ -754,9 +918,50 @@ export function getRetargetingOfferMetrics(params: {
       },
     };
   }
-  const impressions = stats?.impressions || 0;
-  const clicks = stats?.clicks || 0;
-  const conversions = stats?.conversions || 0;
+  const rawImpressions = stats?.impressions || 0;
+  const rawClicks = stats?.clicks || 0;
+  const rawConversions = stats?.conversions || 0;
+  const rawUniqueConversions = uniqueConversions.size;
+  const rawCapRejections = stats?.capRejections || 0;
+
+  if (!params.isAuthorizedOwnerOrOperator) {
+    const dailyEpoch = Math.floor(nowSec / COARSE_DAILY_EPOCH_SEC);
+    const stream = createDeterministicByteStream(
+      getOrInitEpochNoiseSecret(params.store),
+      `offer-metrics:${offer.offerId}:${dailyEpoch}`
+    );
+    const rhoPerStat = epsilonDeltaToRho(1.0, 1e-6) / 6;
+    const unitSigmaSq = rhoToSigmaSquared(rhoPerStat, 1);
+    const impSigmaSq = rhoToSigmaSquared(rhoPerStat, Math.max(1, offer.maxImpressionsPerWeek));
+    const noisyReach = Math.max(RETARGETING_COHORT_K_THRESHOLD, uniqueReach + sampleDiscreteGaussian(unitSigmaSq, stream));
+    const noisyImpressions = Math.max(noisyReach, rawImpressions + sampleDiscreteGaussian(impSigmaSq, stream));
+    const noisyClicks = Math.max(0, rawClicks + sampleDiscreteGaussian(unitSigmaSq, stream));
+    const noisyConversions = Math.max(0, rawConversions + sampleDiscreteGaussian(unitSigmaSq, stream));
+    const noisyUniqueConv = Math.max(0, rawUniqueConversions + sampleDiscreteGaussian(unitSigmaSq, stream));
+    const noisyCapRej = Math.max(0, rawCapRejections + sampleDiscreteGaussian(impSigmaSq, stream));
+    return {
+      ok: true,
+      data: {
+        offerId: offer.offerId,
+        unionId: offer.unionId,
+        topic: offer.topic,
+        kSatisfied: true,
+        kThreshold: RETARGETING_COHORT_K_THRESHOLD,
+        uniqueReach: noisyReach,
+        impressions: noisyImpressions,
+        clicks: noisyClicks,
+        conversions: noisyConversions,
+        uniqueConversions: noisyUniqueConv,
+        capRejections: noisyCapRej,
+        ctrPct: noisyImpressions > 0 ? Math.round((Math.min(noisyClicks, noisyImpressions) / noisyImpressions) * 10_000) / 100 : 0,
+        conversionRatePct: noisyReach > 0 ? Math.round((Math.min(noisyUniqueConv, noisyReach) / noisyReach) * 10_000) / 100 : 0,
+        privacyMode: "nullifier-zk-cap-dp",
+        mechanism: "discrete-gaussian-zcdp",
+        zeroPixels: true,
+        zeroPii: true,
+      },
+    };
+  }
   return {
     ok: true,
     data: {
@@ -766,13 +971,13 @@ export function getRetargetingOfferMetrics(params: {
       kSatisfied: uniqueReach >= RETARGETING_COHORT_K_THRESHOLD,
       kThreshold: RETARGETING_COHORT_K_THRESHOLD,
       uniqueReach,
-      impressions,
-      clicks,
-      conversions,
-      uniqueConversions: uniqueConversions.size,
-      capRejections: stats?.capRejections || 0,
-      ctrPct: impressions > 0 ? Math.round((clicks / impressions) * 10_000) / 100 : 0,
-      conversionRatePct: uniqueReach > 0 ? Math.round((uniqueConversions.size / uniqueReach) * 10_000) / 100 : 0,
+      impressions: rawImpressions,
+      clicks: rawClicks,
+      conversions: rawConversions,
+      uniqueConversions: rawUniqueConversions,
+      capRejections: rawCapRejections,
+      ctrPct: rawImpressions > 0 ? Math.round((rawClicks / rawImpressions) * 10_000) / 100 : 0,
+      conversionRatePct: uniqueReach > 0 ? Math.round((rawUniqueConversions / uniqueReach) * 10_000) / 100 : 0,
       privacyMode: "nullifier-zk-cap",
       zeroPixels: true,
       zeroPii: true,
@@ -873,7 +1078,10 @@ export function revokeBlindDomainFollow(params: {
     return { ok: false, status: 400, error: "Invalid followId" };
   }
   const ag = ensureAgenticState(params.store);
-  const rec = ag.blindFollows?.[params.followId];
+  const rec =
+    ag.blindFollows && Object.hasOwn(ag.blindFollows, params.followId)
+      ? ag.blindFollows[params.followId]
+      : undefined;
   if (!rec) return { ok: false, status: 404, error: "Follow subscription not found" };
   const providedHash = crypto.createHash("sha256").update(String(params.revokeSecret || "").trim(), "utf8").digest();
   const storedHash = Buffer.from(rec.revokeTokenHash, "hex");
@@ -890,12 +1098,19 @@ const ALLOWED_DROP_KEYS = new Set(["domain", "alertType", "headline", "bodyText"
 export function publishBlindMerchantDrop(params: {
   store: FtdpStore;
   ownerKey: string;
+  isNodeOperator?: boolean;
   rawBody: unknown;
   nowSec: number;
 }):
-  | { ok: true; drop: Omit<StoredBlindMerchantDrop, "ownerKey">; blindFollowersReached: number; emailsExposed: 0 }
+  | {
+      ok: true;
+      drop: Omit<StoredBlindMerchantDrop, "ownerKey">;
+      blindFollowersReached: number;
+      blindFollowersSuppressed: boolean;
+      emailsExposed: 0;
+    }
   | { ok: false; status: number; error: string } {
-  const { store, ownerKey, rawBody, nowSec } = params;
+  const { store, ownerKey, isNodeOperator = false, rawBody, nowSec } = params;
   if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
     return { ok: false, status: 400, error: "Drop payload must be a JSON object" };
   }
@@ -917,6 +1132,13 @@ export function publishBlindMerchantDrop(params: {
   const domain = String(obj.domain || "").trim().toLowerCase().replace(/^www\./, "").replace(/\.+$/, "");
   if (!DOMAIN_RE.test(domain) || isPrivateOrLocalHostname(domain)) {
     return { ok: false, status: 400, error: "Valid public domain is required" };
+  }
+  if (!isDomainOwnedByCaller(store, domain, ownerKey, isNodeOperator)) {
+    return {
+      ok: false,
+      status: 403,
+      error: "domain_not_verified: verify DNS ownership of this domain before publishing blind drops",
+    };
   }
   const alertTypeRaw = String(obj.alertType || "offer").trim().toLowerCase();
   if (!RETARGETING_ALLOWED_ALERT_TYPES.has(alertTypeRaw)) {
@@ -955,13 +1177,33 @@ export function publishBlindMerchantDrop(params: {
   ag.blindDrops[dropId] = stored;
   pruneAgenticMap(ag.blindDrops, RETARGETING_MAX_DROPS, (d) => d.createdAt);
 
-  const blindFollowersReached = Object.values(ag.blindFollows || {}).filter(
+  const rawBlindFollowersReached = Object.values(ag.blindFollows || {}).filter(
     (f) => !f.revokedAt && f.domain === domain && f.alertTypes.includes(alertType)
   ).length;
+  const blindFollowersSuppressed = rawBlindFollowersReached < RETARGETING_COHORT_K_THRESHOLD;
+  let blindFollowersReached = 0;
+  if (!blindFollowersSuppressed) {
+    const dailyEpoch = Math.floor(nowSec / COARSE_DAILY_EPOCH_SEC);
+    const stream = createDeterministicByteStream(
+      getOrInitEpochNoiseSecret(store),
+      `blind-drop-reach:${domain}:${alertType}:${dailyEpoch}`
+    );
+    const sigmaSq = rhoToSigmaSquared(epsilonDeltaToRho(1.0, 1e-6), 1);
+    blindFollowersReached = Math.max(
+      RETARGETING_COHORT_K_THRESHOLD,
+      rawBlindFollowersReached + sampleDiscreteGaussian(sigmaSq, stream)
+    );
+  }
   store.persist();
 
   const { ownerKey: _omitted, ...publicDrop } = stored;
-  return { ok: true, drop: publicDrop, blindFollowersReached, emailsExposed: 0 };
+  return {
+    ok: true,
+    drop: publicDrop,
+    blindFollowersReached,
+    blindFollowersSuppressed,
+    emailsExposed: 0,
+  };
 }
 
 export function listBlindDropsForFollowHashes(params: {
@@ -1110,7 +1352,7 @@ export function generateLookalikeCohorts(params: {
       };
     }
   | { ok: false; status: number; error: string } {
-  const { store, rawBody, nowSec } = params;
+  const { store, ownerKey, rawBody, nowSec } = params;
   if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
     return { ok: false, status: 400, error: "Payload must be a JSON object" };
   }
@@ -1118,8 +1360,20 @@ export function generateLookalikeCohorts(params: {
   const rawUnionId = typeof obj.unionId === "string" && obj.unionId.trim() ? obj.unionId.trim() : "ftdp-panorama-behavioral-ad-union";
   const unionId = resolveCanonicalUnionId(rawUnionId);
   const ag = ensureAgenticState(store);
-  if (!ag.unionCatalog[unionId]) {
+  if (!Object.hasOwn(ag.unionCatalog, unionId)) {
     return { ok: false, status: 404, error: `Unknown Data Union: ${rawUnionId}` };
+  }
+
+  const budget = checkAndConsumeCrossEpochBudget(store, {
+    unionId,
+    buyerKey: ownerKey,
+    nowSec,
+    strict: true,
+    dryRun: false,
+    epochDurationSec: COARSE_DAILY_EPOCH_SEC,
+  });
+  if (!budget.allowed) {
+    return { ok: false, status: 429, error: budget.error || "cross_epoch_privacy_budget_exhausted" };
   }
 
   const seedCohortsRaw = Array.isArray(obj.seedCohorts) ? obj.seedCohorts.slice(0, 20) : [];
@@ -1148,16 +1402,24 @@ export function generateLookalikeCohorts(params: {
   const topKRaw = Number(obj.topK ?? 10);
   const topK = Number.isFinite(topKRaw) ? Math.max(1, Math.min(15, Math.floor(topKRaw))) : 10;
   const epochWeek = currentIsoWeekBucket(nowSec);
-  const hourEpoch = Math.floor(nowSec / 3600);
-  const rho = epsilonDeltaToRho(1.0, 1e-6);
-  const sigmaSq = rhoToSigmaSquared(rho, 1);
+  const dailyEpoch = Math.floor(nowSec / COARSE_DAILY_EPOCH_SEC);
+  const noiseSecret = getOrInitEpochNoiseSecret(store);
 
   const buckets = new Map<string, { topic: string; stage: string; contributors: Set<string>; volume: number }>();
+  const actorVolume = new Map<string, number>();
   for (const sig of ag.signals[unionId] || []) {
     const topic = String(sig.category || "general-web").trim().toLowerCase();
     if (!TOPIC_SLUG_RE.test(topic)) continue;
     const stRaw = String(sig.engagementBucket || "open-web").split(":")[0]?.trim().toLowerCase() || "open-web";
     const stage = RETARGETING_ALLOWED_INTENT_STAGES.has(stRaw) ? stRaw : "open-web";
+    const actorKey = `${topic}:${stage}:${sig.publisherId}`;
+    const prior = actorVolume.get(actorKey) || 0;
+    const remaining = MAX_RETARGETING_ACTOR_WEIGHT - prior;
+    if (remaining <= 0) continue;
+    const rawW = Math.max(1, Math.floor(Number.isFinite(sig.weight) ? Number(sig.weight) : 1));
+    const clampedW = Math.min(remaining, rawW);
+    actorVolume.set(actorKey, prior + clampedW);
+
     const k = `${topic}:${stage}`;
     let b = buckets.get(k);
     if (!b) {
@@ -1165,8 +1427,14 @@ export function generateLookalikeCohorts(params: {
       buckets.set(k, b);
     }
     b.contributors.add(sig.publisherId);
-    b.volume += Math.max(1, Number(sig.weight || 1));
+    b.volume += clampedW;
   }
+
+  const eligibleBuckets = Array.from(buckets.values()).filter(
+    (b) => b.contributors.size >= RETARGETING_COHORT_K_THRESHOLD
+  );
+  const rhoPerCohort = epsilonDeltaToRho(1.0, 1e-6) / Math.max(1, eligibleBuckets.length);
+  const sigmaSq = rhoToSigmaSquared(rhoPerCohort, MAX_RETARGETING_ACTOR_WEIGHT * Math.SQRT2);
 
   const ranked: Array<{
     cohortKey: string;
@@ -1177,11 +1445,10 @@ export function generateLookalikeCohorts(params: {
     kSatisfied: true;
   }> = [];
 
-  for (const b of buckets.values()) {
-    if (b.contributors.size < RETARGETING_COHORT_K_THRESHOLD) continue;
+  for (const b of eligibleBuckets) {
     const stream = createDeterministicByteStream(
-      ag.epochNoiseSecret || "ftdp-default-secret",
-      `lookalike:${unionId}:${b.topic}:${b.stage}:${epochWeek}:${hourEpoch}`
+      noiseSecret,
+      `lookalike:${unionId}:${b.topic}:${b.stage}:${epochWeek}:${dailyEpoch}`
     );
     const noisyPoolSize = Math.max(RETARGETING_COHORT_K_THRESHOLD, b.volume + sampleDiscreteGaussian(sigmaSq, stream));
     const topicBoost = seedTopics.get(b.topic) || 0;
@@ -1241,10 +1508,11 @@ export function generateLookalikeCohorts(params: {
 export function publishBlindSuppressions(params: {
   store: FtdpStore;
   ownerKey: string;
+  isNodeOperator?: boolean;
   rawBody: unknown;
   nowSec: number;
 }): { ok: true; suppressionId: string; count: number; expiresAt: number; emailsStored: false } | { ok: false; status: number; error: string } {
-  const { store, ownerKey, rawBody, nowSec } = params;
+  const { store, ownerKey, isNodeOperator = false, rawBody, nowSec } = params;
   if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
     return { ok: false, status: 400, error: "Payload must be a JSON object" };
   }
@@ -1260,6 +1528,26 @@ export function publishBlindSuppressions(params: {
   }
   if (!offerId && !domain) {
     return { ok: false, status: 400, error: "Provide offerId or domain" };
+  }
+  const ag = ensureAgenticState(store);
+  if (offerId) {
+    const offer =
+      ag.retargetingOffers && Object.hasOwn(ag.retargetingOffers, offerId)
+        ? ag.retargetingOffers[offerId]
+        : undefined;
+    if (!offer) {
+      return { ok: false, status: 404, error: "Offer not found" };
+    }
+    if (!isNodeOperator && offer.ownerKey !== ownerKey) {
+      return { ok: false, status: 403, error: "Forbidden: only the offer owner can publish suppressions for this offer" };
+    }
+  }
+  if (domain && !isDomainOwnedByCaller(store, domain, ownerKey, isNodeOperator)) {
+    return {
+      ok: false,
+      status: 403,
+      error: "domain_not_verified: verify DNS ownership of this domain before publishing suppressions",
+    };
   }
   const rawHashes = Array.isArray(obj.suppressedHashes) ? obj.suppressedHashes.slice(0, 5000) : [];
   const suppressedHashes = Array.from(
@@ -1277,8 +1565,10 @@ export function publishBlindSuppressions(params: {
   const expiresAt = nowSec + ttlHours * 3600;
   const suppressionId = `rts_${crypto.randomBytes(8).toString("hex")}`;
 
-  const ag = ensureAgenticState(store);
   if (!ag.retargetingSuppressions) ag.retargetingSuppressions = {};
+  for (const [k, s] of Object.entries(ag.retargetingSuppressions)) {
+    if (s.expiresAt <= nowSec) delete ag.retargetingSuppressions[k];
+  }
   ag.retargetingSuppressions[suppressionId] = {
     suppressionId,
     ownerKey,
@@ -1305,15 +1595,21 @@ export function listBlindSuppressions(params: {
   zeroPii: true;
 } {
   const { store, nowSec, offerId, domain } = params;
-  const ag = ensureAgenticState(store);
   const cleanDomain = domain ? domain.trim().toLowerCase().replace(/^www\./, "").replace(/\.+$/, "") : "";
+  if (!offerId && !cleanDomain) {
+    return {
+      epochWeek: currentIsoWeekBucket(nowSec),
+      count: 0,
+      suppressedHashes: [],
+      zeroPii: true,
+    };
+  }
+  const ag = ensureAgenticState(store);
   const out = new Set<string>();
   for (const s of Object.values(ag.retargetingSuppressions || {})) {
     if (s.expiresAt <= nowSec) continue;
-    if (offerId && s.offerId && s.offerId !== offerId) continue;
-    if (cleanDomain && s.domain && s.domain !== cleanDomain) continue;
-    if (offerId && !s.offerId) continue;
-    if (cleanDomain && !s.domain) continue;
+    if (offerId && s.offerId !== offerId) continue;
+    if (cleanDomain && s.domain !== cleanDomain) continue;
     for (const h of s.suppressedHashes) out.add(h);
     if (out.size >= 5000) break;
   }
@@ -1328,13 +1624,16 @@ export function listBlindSuppressions(params: {
 /**
  * Capability 3: Cross-Merchant "Warm Category" Abandonment Pools (`category:cart:YYYY-MM-DD`).
  * Never accepts SKUs, emails, URLs, or cart line items.
+ * Isolated strictly in `ag.warmCategoryPools` (never injected into global `ag.signals`).
  */
 export function recordWarmCategoryAbandonment(params: {
   store: FtdpStore;
+  ownerKey: string;
+  isNodeOperator?: boolean;
   rawBody: unknown;
   nowSec: number;
 }): { ok: true; poolKey: string; unionId: string; acceptedCount: number; piiFields: 0 } | { ok: false; status: number; error: string } {
-  const { store, rawBody, nowSec } = params;
+  const { store, ownerKey, isNodeOperator = false, rawBody, nowSec } = params;
   if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
     return { ok: false, status: 400, error: "Payload must be a JSON object" };
   }
@@ -1345,66 +1644,76 @@ export function recordWarmCategoryAbandonment(params: {
       return { ok: false, status: 400, error: `Prohibited or unknown field (zero SKUs/PII allowed): ${k}` };
     }
   }
+  const piiHit = scanForRawPii(obj, "warm_abandonment", 0, allowed);
+  if (piiHit) {
+    return { ok: false, status: 400, error: `pii_forbidden: ${piiHit.reason} in ${piiHit.field}` };
+  }
   const category = String(obj.category || "").trim().toLowerCase();
   if (!TOPIC_SLUG_RE.test(category)) return { ok: false, status: 400, error: "Invalid category slug" };
   const stageRaw = String(obj.stage || "cart").trim().toLowerCase();
   if (!WARM_STAGES.has(stageRaw)) return { ok: false, status: 400, error: "stage must be cart, checkout, or comparison" };
   const stage = stageRaw as "cart" | "checkout" | "comparison";
-  const dayRaw = typeof obj.dayBucket === "string" && DAY_BUCKET_RE.test(obj.dayBucket.trim())
-    ? obj.dayBucket.trim()
-    : new Date(nowSec * 1000).toISOString().slice(0, 10);
+  const todayUtc = new Date(nowSec * 1000).toISOString().slice(0, 10);
+  const yesterdayUtc = new Date((nowSec - 86_400) * 1000).toISOString().slice(0, 10);
+  const tomorrowUtc = new Date((nowSec + 86_400) * 1000).toISOString().slice(0, 10);
+  let dayRaw = todayUtc;
+  if (obj.dayBucket !== undefined) {
+    const candidateDay = typeof obj.dayBucket === "string" ? obj.dayBucket.trim() : "";
+    if (!DAY_BUCKET_RE.test(candidateDay) || (candidateDay !== todayUtc && candidateDay !== yesterdayUtc && candidateDay !== tomorrowUtc)) {
+      return { ok: false, status: 400, error: "dayBucket must be within current +/- 1 UTC day (YYYY-MM-DD)" };
+    }
+    dayRaw = candidateDay;
+  }
   const merchantRaw = String(obj.merchantId || "").trim().toLowerCase();
   if (!merchantRaw || merchantRaw.length < 3 || merchantRaw.length > 96 || merchantRaw.includes("@")) {
     return { ok: false, status: 400, error: "Valid opaque merchantId slug or domain is required" };
   }
-  const merchantHash = crypto.createHash("sha256").update(`ftdp:merchant:${merchantRaw}`, "utf8").digest("hex").slice(0, 20);
+  // Bind non-operator merchant identity strictly to verified ownerKey so one account cannot forge k>=20 merchants
+  const merchantIdentity = isNodeOperator ? merchantRaw : ownerKey.trim().toLowerCase();
+  const merchantHash = crypto
+    .createHash("sha256")
+    .update(`ftdp:merchant:${merchantIdentity}`, "utf8")
+    .digest("hex")
+    .slice(0, 20);
   const countRaw = Number(obj.count ?? 1);
-  const acceptedCount = Number.isFinite(countRaw) ? Math.max(1, Math.min(25, Math.floor(countRaw))) : 1;
+  const requestedCount = Number.isFinite(countRaw)
+    ? Math.max(1, Math.min(MAX_WARM_EVENTS_PER_MERCHANT_DAY, Math.floor(countRaw)))
+    : 1;
 
   const ag = ensureAgenticState(store);
   const rawUnionId = typeof obj.unionId === "string" && obj.unionId.trim() ? obj.unionId.trim() : "ftdp-panorama-behavioral-ad-union";
   const unionId = resolveCanonicalUnionId(rawUnionId);
-  if (!ag.unionCatalog[unionId]) {
+  if (!Object.hasOwn(ag.unionCatalog, unionId)) {
     return { ok: false, status: 404, error: `Unknown Data Union: ${rawUnionId}` };
   }
 
   const poolKey = `${category}:${stage}:${dayRaw}`;
   if (!ag.warmCategoryPools) ag.warmCategoryPools = {};
-  const existing = ag.warmCategoryPools[poolKey] || {
-    poolKey,
-    unionId,
-    category,
-    stage,
-    dayBucket: dayRaw,
-    merchantHashes: {},
-    totalEvents: 0,
-    updatedAt: nowSec,
-  };
-  existing.merchantHashes[merchantHash] = (existing.merchantHashes[merchantHash] || 0) + acceptedCount;
+  const existing = Object.hasOwn(ag.warmCategoryPools, poolKey)
+    ? ag.warmCategoryPools[poolKey]
+    : {
+        poolKey,
+        unionId,
+        category,
+        stage,
+        dayBucket: dayRaw,
+        merchantHashes: {},
+        totalEvents: 0,
+        updatedAt: nowSec,
+      };
+  const priorMerchantTotal = Object.hasOwn(existing.merchantHashes, merchantHash)
+    ? existing.merchantHashes[merchantHash]
+    : 0;
+  const remainingQuota = MAX_WARM_EVENTS_PER_MERCHANT_DAY - priorMerchantTotal;
+  if (remainingQuota <= 0) {
+    return { ok: false, status: 429, error: "merchant_daily_warm_pool_cap_reached" };
+  }
+  const acceptedCount = Math.min(remainingQuota, requestedCount);
+  existing.merchantHashes[merchantHash] = priorMerchantTotal + acceptedCount;
   existing.totalEvents += acceptedCount;
   existing.updatedAt = nowSec;
   ag.warmCategoryPools[poolKey] = existing;
   pruneAgenticMap(ag.warmCategoryPools, 2000, (p) => p.updatedAt);
-
-  // Forward aggregate zero-PII weight straight into the Data Union signal pool
-  const pubSlug = `warm-cat:${merchantHash}`;
-  if (!ag.signals[unionId]) ag.signals[unionId] = [];
-  if (!ag.publisherSignalCounts[unionId]) ag.publisherSignalCounts[unionId] = {};
-  ag.signals[unionId].push({
-    signalId: `wcat_${crypto.randomBytes(6).toString("hex")}`,
-    unionId,
-    publisherId: pubSlug,
-    category,
-    engagementBucket: `${stage}:abandonment`,
-    consentGranted: true,
-    piiFields: 0,
-    weight: acceptedCount,
-    receivedAt: nowSec,
-  });
-  if (ag.signals[unionId].length > 5000) ag.signals[unionId] = ag.signals[unionId].slice(-5000);
-  ag.publisherSignalCounts[unionId][pubSlug] = (ag.publisherSignalCounts[unionId][pubSlug] || 0) + acceptedCount;
-  ag.unionCatalog[unionId].stats.signalCount += acceptedCount;
-  ag.unionCatalog[unionId].stats.lastSignalAt = nowSec;
   store.persist();
 
   return { ok: true, poolKey, unionId, acceptedCount, piiFields: 0 };
@@ -1433,9 +1742,23 @@ export function listWarmCategoryPools(params: {
   const { store, nowSec, category } = params;
   const ag = ensureAgenticState(store);
   const catFilter = category ? category.trim().toLowerCase() : "";
-  const hourEpoch = Math.floor(nowSec / 3600);
-  const sigmaSq = rhoToSigmaSquared(epsilonDeltaToRho(1.0, 1e-6), 1);
+  const dailyEpoch = Math.floor(nowSec / COARSE_DAILY_EPOCH_SEC);
+  const noiseSecret = getOrInitEpochNoiseSecret(store);
   let suppressedPools = 0;
+  const eligible: Array<{ pool: StoredWarmCategoryPool; merchantCount: number }> = [];
+
+  for (const p of Object.values(ag.warmCategoryPools || {})) {
+    if (catFilter && p.category !== catFilter) continue;
+    const merchantCount = Object.keys(p.merchantHashes).length;
+    if (merchantCount < RETARGETING_COHORT_K_THRESHOLD) {
+      suppressedPools += 1;
+      continue;
+    }
+    eligible.push({ pool: p, merchantCount });
+  }
+
+  const rhoPerPool = epsilonDeltaToRho(1.0, 1e-6) / Math.max(1, eligible.length);
+  const sigmaSq = rhoToSigmaSquared(rhoPerPool, MAX_WARM_EVENTS_PER_MERCHANT_DAY);
   const pools: Array<{
     poolKey: string;
     unionId: string;
@@ -1447,18 +1770,15 @@ export function listWarmCategoryPools(params: {
     kSatisfied: true;
   }> = [];
 
-  for (const p of Object.values(ag.warmCategoryPools || {})) {
-    if (catFilter && p.category !== catFilter) continue;
-    const merchantCount = Object.keys(p.merchantHashes).length;
-    if (p.totalEvents < RETARGETING_COHORT_K_THRESHOLD) {
-      suppressedPools += 1;
-      continue;
-    }
+  for (const { pool: p, merchantCount } of eligible) {
     const stream = createDeterministicByteStream(
-      ag.epochNoiseSecret || "ftdp-default-secret",
-      `warm-pool:${p.poolKey}:${hourEpoch}`
+      noiseSecret,
+      `warm-pool:${p.poolKey}:${dailyEpoch}`
     );
-    const noisyEventVolume = Math.max(RETARGETING_COHORT_K_THRESHOLD, p.totalEvents + sampleDiscreteGaussian(sigmaSq, stream));
+    const noisyEventVolume = Math.max(
+      RETARGETING_COHORT_K_THRESHOLD,
+      p.totalEvents + sampleDiscreteGaussian(sigmaSq, stream)
+    );
     pools.push({
       poolKey: p.poolKey,
       unionId: p.unionId,
@@ -1496,10 +1816,13 @@ export function evaluateContextSlotAuction(params: {
   topic: string;
   unionId: string;
   unionHeatScore: number;
+  heatSuppressed: boolean;
   activeOfferCount: number;
   cohortPassAccepted: boolean;
+  cohortPassVerified: false;
   attentionTier: AttentionTier;
   attentionMultiplier: number;
+  attentionVerified: false;
   suggestedCpmFloorUsdc: number;
   publisherSplitBps: 9650;
   protocolFeeBps: 350;
@@ -1518,31 +1841,52 @@ export function evaluateContextSlotAuction(params: {
     : "general-web";
   const ag = ensureAgenticState(store);
   const rawUnionId = params.unionId ? params.unionId.trim() : "ftdp-panorama-behavioral-ad-union";
-  const unionId = ag.unionCatalog[resolveCanonicalUnionId(rawUnionId)]
-    ? resolveCanonicalUnionId(rawUnionId)
+  const canonicalCandidate = resolveCanonicalUnionId(rawUnionId);
+  const unionId = Object.hasOwn(ag.unionCatalog, canonicalCandidate)
+    ? canonicalCandidate
     : "ftdp-panorama-behavioral-ad-union";
 
+  const contributors = new Set<string>();
+  const actorVolume = new Map<string, number>();
   let matchingSignals = 0;
   for (const sig of ag.signals[unionId] || []) {
     if (String(sig.category || "").toLowerCase() === cleanTopic) {
-      matchingSignals += Math.max(1, Number(sig.weight || 1));
+      const prior = actorVolume.get(sig.publisherId) || 0;
+      const rem = MAX_RETARGETING_ACTOR_WEIGHT - prior;
+      if (rem <= 0) continue;
+      const w = Math.min(rem, Math.max(1, Math.floor(Number.isFinite(sig.weight) ? Number(sig.weight) : 1)));
+      actorVolume.set(sig.publisherId, prior + w);
+      contributors.add(sig.publisherId);
+      matchingSignals += w;
     }
   }
-  const unionHeatScore = Math.min(100, Math.round(Math.min(1, matchingSignals / 100) * 100));
+  const heatSuppressed = contributors.size < RETARGETING_COHORT_K_THRESHOLD;
+  let unionHeatScore = 0;
+  if (!heatSuppressed) {
+    const dailyEpoch = Math.floor(nowSec / COARSE_DAILY_EPOCH_SEC);
+    const stream = createDeterministicByteStream(
+      getOrInitEpochNoiseSecret(store),
+      `context-slot-heat:${unionId}:${cleanTopic}:${dailyEpoch}`
+    );
+    const sigmaSq = rhoToSigmaSquared(epsilonDeltaToRho(1.0, 1e-6), MAX_RETARGETING_ACTOR_WEIGHT);
+    const noisySignals = Math.max(0, matchingSignals + sampleDiscreteGaussian(sigmaSq, stream));
+    unionHeatScore = Math.min(100, Math.round(Math.min(1, noisySignals / 100) * 100));
+  }
 
   const activeOffers = Object.values(ag.retargetingOffers || {}).filter(
     (o) => o.active && o.expiresAt > nowSec && o.unionId === unionId && o.topic === cleanTopic
   );
   activeOffers.sort((a, b) => b.offerUsdc - a.offerUsdc);
   const cohortPassClean = String(params.cohortPass || "").trim().toLowerCase();
-  const cohortPassAccepted = /^[a-z0-9_-]{2,48}:[a-z_-]{2,20}:\d{4}-w(?:0[1-9]|[1-4]\d|5[0-3])$/.test(cohortPassClean);
+  const cohortPassAccepted = /^[a-z0-9_-]{1,64}:[a-z_-]{2,20}:\d{4}-w(?:0[1-9]|[1-4]\d|5[0-3])$/.test(cohortPassClean);
   const attention = computeAttentionTierAndMultiplier({
     avgDwellSeconds: params.avgDwellSeconds,
     maxScrollPct: params.maxScrollPct,
     interactionSignals: params.interactionSignals,
   });
 
-  const baseCpm = 1.5 + (unionHeatScore / 100) * 3.5 + (cohortPassAccepted ? 1.25 : 0);
+  // Unverified caller-supplied cohortPass / attention strings do not confer an unverified cohortPass pricing boost
+  const baseCpm = 1.5 + (unionHeatScore / 100) * 3.5;
   const suggestedCpmFloorUsdc = Math.round(baseCpm * attention.attentionMultiplier * 100) / 100;
   const top = activeOffers[0];
 
@@ -1550,10 +1894,13 @@ export function evaluateContextSlotAuction(params: {
     topic: cleanTopic,
     unionId,
     unionHeatScore,
+    heatSuppressed,
     activeOfferCount: activeOffers.length,
     cohortPassAccepted,
+    cohortPassVerified: false,
     attentionTier: attention.attentionTier,
     attentionMultiplier: attention.attentionMultiplier,
+    attentionVerified: false,
     suggestedCpmFloorUsdc,
     publisherSplitBps: 9650,
     protocolFeeBps: 350,

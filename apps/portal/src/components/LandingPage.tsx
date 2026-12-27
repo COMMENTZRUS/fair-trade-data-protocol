@@ -172,7 +172,7 @@ const HERO_TABS = [
     consentFlags: "11",
     payoutRail: "solana-usdc",
     autoCapture: { pageViews: true, clicks: true, scrollDepth: true, forms: true, cookies: true },
-    compliance: { policyVersion: "2026-01", defaultListSlug: "newsletter" }
+    compliance: { policyVersion: "2026-04", defaultListSlug: "newsletter" }
   });
 </script>`,
   },

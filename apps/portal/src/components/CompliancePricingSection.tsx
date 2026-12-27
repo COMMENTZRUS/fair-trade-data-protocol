@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 
 export type CompliancePaidPlanId = "growth-usdc" | "enterprise-usdc";
 export type ComplianceBillingInterval = "month" | "year";
@@ -56,6 +56,9 @@ export function CompliancePricingSection({
   onSelectCard,
 }: CompliancePricingSectionProps) {
   const [interval, setInterval] = useState<ComplianceBillingInterval>(defaultInterval);
+  useEffect(() => {
+    setInterval(defaultInterval);
+  }, [defaultInterval]);
   const isAnnual = interval === "year";
   const isPreview = mode === "preview";
   const showCardOption = stripeEnabled && (isPreview || Boolean(onSelectCard));
@@ -225,7 +228,7 @@ export function CompliancePricingSection({
               <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "var(--v2-navy)" }}>
                 {isAnnual ? fmtUsd(growth.annualMonthlyEquiv) : fmtUsd(growth.monthly)}{" "}
                 <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>
-                  {stripeEnabled ? "USD / mo" : isAnnual ? "USDC / mo equiv" : "USDC / 30d"}
+                  {stripeEnabled ? (isAnnual ? "USD / mo equiv" : "USD / mo") : isAnnual ? "USDC / mo equiv" : "USDC / 30d"}
                 </span>
               </div>
               {isAnnual && (
@@ -251,7 +254,7 @@ export function CompliancePricingSection({
                 type="button"
                 className="v2-btn v2-btn-primary v2-btn-sm"
                 style={{ width: "100%" }}
-                disabled={!isPreview && checkoutBusy && checkoutPlanId === "growth-usdc"}
+                disabled={!isPreview && checkoutBusy}
                 onClick={() => (isPreview ? onSelectPaid("growth-usdc", interval) : onSelectCard?.("growth-usdc", interval))}
               >
                 {isPreview
@@ -273,7 +276,7 @@ export function CompliancePricingSection({
               type="button"
               className={`v2-btn ${showCardOption ? "v2-btn-outline" : "v2-btn-primary"} v2-btn-sm`}
               style={{ width: "100%" }}
-              disabled={!isPreview && checkoutBusy && checkoutPlanId === "growth-usdc"}
+              disabled={!isPreview && checkoutBusy}
               onClick={() => onSelectPaid("growth-usdc", interval)}
             >
               {isPreview
@@ -322,7 +325,7 @@ export function CompliancePricingSection({
               <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "var(--v2-navy)" }}>
                 {isAnnual ? fmtUsd(enterprise.annualMonthlyEquiv) : fmtUsd(enterprise.monthly)}{" "}
                 <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>
-                  {stripeEnabled ? "USD / mo" : isAnnual ? "USDC / mo equiv" : "USDC / 30d"}
+                  {stripeEnabled ? (isAnnual ? "USD / mo equiv" : "USD / mo") : isAnnual ? "USDC / mo equiv" : "USDC / 30d"}
                 </span>
               </div>
               {isAnnual && (
@@ -348,7 +351,7 @@ export function CompliancePricingSection({
                 type="button"
                 className="v2-btn v2-btn-gold v2-btn-sm"
                 style={{ width: "100%" }}
-                disabled={!isPreview && checkoutBusy && checkoutPlanId === "enterprise-usdc"}
+                disabled={!isPreview && checkoutBusy}
                 onClick={() => (isPreview ? onSelectPaid("enterprise-usdc", interval) : onSelectCard?.("enterprise-usdc", interval))}
               >
                 {isPreview
@@ -370,7 +373,7 @@ export function CompliancePricingSection({
               type="button"
               className={`v2-btn ${showCardOption ? "v2-btn-outline" : "v2-btn-gold"} v2-btn-sm`}
               style={{ width: "100%" }}
-              disabled={!isPreview && checkoutBusy && checkoutPlanId === "enterprise-usdc"}
+              disabled={!isPreview && checkoutBusy}
               onClick={() => onSelectPaid("enterprise-usdc", interval)}
             >
               {isPreview

@@ -103,13 +103,13 @@ export const SENSITIVE_DOMAIN_RULES = [
 ];
 
 const SENSITIVE_PATH_RE =
-  /\/(login|signin|sign-in|signup|sign-up|register|forgot-password|auth|oauth|sso|checkout|cart|billing|payment|payments|orders|invoice|invoices|wallet|api-keys|account|settings|profile|password|reset-password|verify|2fa|mfa|admin|wp-admin|patient|medical|messages|inbox|dm|direct)\b/i;
+  /\/(login|signin|sign-in|sign_in|log-in|log_in|signup|sign-up|sign_up|register|forgot-password|forgot_password|auth|oauth|sso|checkout|cart|billing|payment|payments|orders|order-history|invoice|invoices|wallet|api-keys|api_keys|account|my-account|myaccount|settings|profile|password|reset-password|reset_password|verify|2fa|mfa|admin|wp-admin|patient|medical|messages|inbox|dm|direct)\b/i;
 
 const PRIVATE_OR_LOCAL_HOST_RE =
   /^(localhost|.*\.localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|0\.\d+\.\d+\.\d+|\[::1?\]|\[f[cd][0-9a-f:]*\]|\[fe[89ab][0-9a-f:]*\]|.*\.local|.*\.internal|.*\.lan)$/i;
 
 const API_KEY_VALUE_RE =
-  /\b(?:sk-proj-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|xoxb-[0-9A-Za-z-]{16,})/g;
+  /\b(?:sk-proj-[A-Za-z0-9_-]{12,}|sk-ant-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|xox[bp]-[0-9A-Za-z-]{16,}|[sp]k_live_[0-9A-Za-z]{16,}|hf_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|ya29\.[0-9A-Za-z_-]{20,})/g;
 const EMAIL_VALUE_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 const JWT_VALUE_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{8,})?/g;
 const IPV4_VALUE_RE = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g;
@@ -119,6 +119,18 @@ const CARD_VALUE_RE = /(?:\d[ -]*?){13,19}/g;
 const PHONE_VALUE_RE = /(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]\d{3}[\s.-]\d{4}\b/g;
 const UNFORMATTED_PHONE_RE = /\b(?:\+?1)?\d{10}\b/g;
 const UUID_VALUE_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+
+function isPrivateIpv4Octets(a, b) {
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127)
+  );
+}
 
 function isPrivateOrMappedIpv6Host(hostname) {
   const bare = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
@@ -151,6 +163,14 @@ function isPrivateOrMappedIpv6Host(hostname) {
   const isAllZeroPrefix = groups.slice(0, 5).every((g) => g === 0);
   // ::ffff:0:0/96 (IPv4-mapped IPv6) and ::/96 (IPv4-compatible IPv6)
   if (isAllZeroPrefix && (groups[5] === 0xffff || groups[5] === 0)) return true;
+  // ::ffff:0:0:0/96 (IPv4-translated IPv6)
+  if (groups.slice(0, 4).every((g) => g === 0) && groups[4] === 0xffff && groups[5] === 0) return true;
+  // 2002::/16 (6to4) carrying a private/loopback/link-local/CGNAT IPv4 address
+  if (groups[0] === 0x2002) {
+    const a = (groups[1] >> 8) & 0xff;
+    const b = groups[1] & 0xff;
+    if (isPrivateIpv4Octets(a, b)) return true;
+  }
   return false;
 }
 
@@ -287,10 +307,14 @@ export function scrubPiiPreservePunctuation(raw, maxLen = 300, replacement = "[r
 export function scrubLocalPath(rawPath, maxLen = 140) {
   if (typeof rawPath !== "string" || !rawPath.trim()) return "/";
   let stripped = rawPath.trim().split("?")[0].split("#")[0];
-  try {
-    stripped = decodeURIComponent(stripped);
-  } catch {
-    // Keep original if malformed percent-encoding
+  for (let i = 0; i < 3; i++) {
+    try {
+      const next = decodeURIComponent(stripped);
+      if (next === stripped) break;
+      stripped = next;
+    } catch {
+      break;
+    }
   }
   stripped = stripped
     .replace(API_KEY_VALUE_RE, "[redacted]")

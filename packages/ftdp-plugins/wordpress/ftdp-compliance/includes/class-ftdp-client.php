@@ -14,11 +14,79 @@ class FTDP_Compliance_Client {
     private $webhook_secret;
 
     public function __construct() {
-        $this->endpoint = rtrim((string) get_option('ftdp_endpoint', 'https://ftdp-node-production.up.railway.app'), '/');
+        $raw_endpoint = rtrim((string) get_option('ftdp_endpoint', 'https://ftdp-node-production.up.railway.app'), '/');
+        $this->endpoint = self::validate_endpoint($raw_endpoint) ? $raw_endpoint : 'https://ftdp-node-production.up.railway.app';
         $this->deployment_id = trim((string) get_option('ftdp_deployment_id', ''));
         $this->write_token = trim((string) get_option('ftdp_write_token', ''));
         $this->agent_key = trim((string) get_option('ftdp_agent_key', ''));
         $this->webhook_secret = trim((string) get_option('ftdp_webhook_secret', ''));
+    }
+
+    /**
+     * Strict HTTPS + SSRF guard for outbound FTDP node requests.
+     * Blocks non-HTTPS schemes, embedded credentials, loopback, RFC1918, link-local,
+     * CGNAT, metadata, and private/mapped/translated/6to4 IPv6 hosts.
+     */
+    public static function validate_endpoint($raw_url) {
+        $url = trim((string) $raw_url);
+        if ($url === '') {
+            return false;
+        }
+        $parts = function_exists('wp_parse_url') ? wp_parse_url($url) : parse_url($url);
+        if (!is_array($parts)) {
+            return false;
+        }
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        if ($scheme !== 'https') {
+            return false;
+        }
+        if (!empty($parts['user']) || !empty($parts['pass'])) {
+            return false;
+        }
+        $host = strtolower(rtrim(trim((string) ($parts['host'] ?? ''), '[]'), '.'));
+        if ($host === '') {
+            return false;
+        }
+        if (
+            $host === 'localhost' ||
+            $host === 'metadata' ||
+            $host === 'metadata.google.internal' ||
+            preg_match('/\.(localhost|local|internal|lan)$/', $host)
+        ) {
+            return false;
+        }
+        if (filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+            if (!filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+                return false;
+            }
+            $octs = array_map('intval', explode('.', $host));
+            if ($octs[0] === 100 && $octs[1] >= 64 && $octs[1] <= 127) {
+                return false;
+            }
+            if ($octs[0] === 169 && $octs[1] === 254) {
+                return false;
+            }
+            if ($octs[0] === 0) {
+                return false;
+            }
+        } elseif (filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
+            if (!filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+                return false;
+            }
+            if (preg_match('/^(::ffff:|64:ff9b:|2002:|fe[89ab]|f[cd])/i', $host)) {
+                return false;
+            }
+            $packed = @inet_pton($host);
+            if ($packed !== false && strlen($packed) === 16) {
+                // Reject ::/96, ::ffff:0:0/96, and ::ffff:0:0:0/96 (IPv4-compatible/mapped/translated)
+                if (substr($packed, 0, 8) === str_repeat("\0", 8)) {
+                    return false;
+                }
+            }
+        } elseif (strpos($host, '.') === false) {
+            return false;
+        }
+        return true;
     }
 
     public function is_configured() {
@@ -216,7 +284,7 @@ class FTDP_Compliance_Client {
         if (!empty($args['quietHoursTimezone'])) {
             $payload['quietHoursTimezone'] = sanitize_text_field((string) $args['quietHoursTimezone']);
         }
-        if ($email || $name) {
+        if ($email || $name || $phone) {
             $payload['contactPayload'] = [];
             if ($email) {
                 $payload['contactPayload']['email'] = $email;
@@ -224,15 +292,20 @@ class FTDP_Compliance_Client {
             if ($name) {
                 $payload['contactPayload']['name'] = substr($name, 0, 80);
             }
-        }
-        if ($phone) {
-            $payload['phone'] = $phone;
+            if ($phone) {
+                $payload['contactPayload']['phone'] = $phone;
+            }
         }
 
-        $resp = wp_remote_post($this->endpoint . '/v1/compliance/opt-ins', [
+        if (!self::validate_endpoint($this->endpoint)) {
+            return new WP_Error('ftdp_invalid_endpoint', 'FTDP endpoint must be a valid public https:// URL.');
+        }
+
+        $resp = wp_safe_remote_post($this->endpoint . '/v1/compliance/opt-ins', [
             'headers' => $this->write_headers(),
             'body' => wp_json_encode($payload),
             'timeout' => 12,
+            'redirection' => 0,
         ]);
 
         if (is_wp_error($resp)) {
@@ -301,10 +374,15 @@ class FTDP_Compliance_Client {
             'revokedTimestampIso' => gmdate('Y-m-d\TH:i:s.000\Z'),
         ];
 
-        $resp = wp_remote_post($this->endpoint . '/v1/compliance/revocations', [
+        if (!self::validate_endpoint($this->endpoint)) {
+            return new WP_Error('ftdp_invalid_endpoint', 'FTDP endpoint must be a valid public https:// URL.');
+        }
+
+        $resp = wp_safe_remote_post($this->endpoint . '/v1/compliance/revocations', [
             'headers' => $this->write_headers(),
             'body' => wp_json_encode($payload),
             'timeout' => 12,
+            'redirection' => 0,
         ]);
 
         if (is_wp_error($resp)) {
@@ -340,10 +418,15 @@ class FTDP_Compliance_Client {
         if ($timezone) {
             $body['quietHoursTimezone'] = sanitize_text_field($timezone);
         }
-        $resp = wp_remote_post($this->endpoint . '/v1/compliance/check', [
+        if (!self::validate_endpoint($this->endpoint)) {
+            return new WP_Error('ftdp_invalid_endpoint', 'FTDP endpoint must be a valid public https:// URL.');
+        }
+
+        $resp = wp_safe_remote_post($this->endpoint . '/v1/compliance/check', [
             'headers' => $this->write_headers(),
             'body' => wp_json_encode($body),
             'timeout' => 12,
+            'redirection' => 0,
         ]);
         if (is_wp_error($resp)) {
             return $resp;
@@ -367,9 +450,14 @@ class FTDP_Compliance_Client {
             $query,
             $this->endpoint . '/v1/compliance/deployments/' . rawurlencode($this->deployment_id) . '/smart-contacts'
         );
-        $resp = wp_remote_get($url, [
+        if (!self::validate_endpoint($this->endpoint)) {
+            return new WP_Error('ftdp_invalid_endpoint', 'FTDP endpoint must be a valid public https:// URL.');
+        }
+
+        $resp = wp_safe_remote_get($url, [
             'headers' => $this->read_headers(),
             'timeout' => 15,
+            'redirection' => 0,
         ]);
         if (is_wp_error($resp)) {
             return $resp;
@@ -390,7 +478,11 @@ class FTDP_Compliance_Client {
         $path = strpos($q, 'cmp_') === 0
             ? '/v1/compliance/epochs/' . rawurlencode($q) . '/verify'
             : '/v1/compliance/proofs/' . rawurlencode($q) . '/verify';
-        $resp = wp_remote_get($this->endpoint . $path, ['timeout' => 12]);
+        if (!self::validate_endpoint($this->endpoint)) {
+            return new WP_Error('ftdp_invalid_endpoint', 'FTDP endpoint must be a valid public https:// URL.');
+        }
+
+        $resp = wp_safe_remote_get($this->endpoint . $path, ['timeout' => 12, 'redirection' => 0]);
         if (is_wp_error($resp)) {
             return $resp;
         }

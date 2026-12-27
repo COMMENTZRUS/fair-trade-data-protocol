@@ -1,7 +1,8 @@
 /**
  * Zero-dependency Shopify Compliance Webhook & App Proxy Server for FTDP (`v2.0.0`).
  * - Verifies `X-Shopify-Hmac-Sha256` on all Shopify webhooks (timing-safe).
- * - Verifies Shopify App Proxy HMAC signatures on `/proxy/*`.
+ * - Verifies Shopify App Proxy HMAC signatures on `/proxy/*` with duplicate-key
+ *   comma joining and timestamp replay window enforcement.
  * - Keeps `FTDP_WRITE_TOKEN` strictly server-side (never exposed in Liquid HTML).
  * - Maps Shopify email/SMS marketing consent to timestamped FTDP opt-in proofs &
  *   maps unsubscribes / `customers/redact` GDPR erasure webhooks to zero-PII revocations.
@@ -9,6 +10,13 @@
 import crypto from "node:crypto";
 import http from "node:http";
 import { pathToFileURL } from "node:url";
+
+const MYSHOPIFY_DOMAIN_RE = /^[a-z0-9][a-z0-9-]{0,62}\.myshopify\.com$/i;
+const HEX_64_RE = /^0x[0-9a-f]{64}$/i;
+const UNION_ID_RE = /^[a-z0-9][a-z0-9_-]{2,63}$/i;
+const PIXEL_CATEGORY_RE = /^commerce_(?:browse|search|checkout)$/;
+const PIXEL_BUCKET_RE = /^(?:view|search|none|lt_50|50_149|150_499|500_plus)$/;
+const MAX_CONSUMED_REVOKE_TOKENS = 5000;
 
 export function normalizeE164Phone(raw) {
   const s = String(raw || "").trim();
@@ -31,6 +39,42 @@ export function hashPhone(deploymentId, phone) {
   return "0x" + crypto.createHash("sha256").update(`${deploymentId}:phone:${e164}`).digest("hex");
 }
 
+export function validateFtdpEndpoint(raw, allowLocalDev = false) {
+  const candidate = String(raw || "").trim().replace(/\/+$/, "");
+  if (!candidate) return "";
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return "";
+  }
+  if (parsed.username || parsed.password) return "";
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  const isLocal = host === "localhost" || host === "127.0.0.1" || host === "::1";
+  if (parsed.protocol === "https:") {
+    if (!allowLocalDev && (isLocal || host === "metadata.google.internal" || host.endsWith(".local") || host.endsWith(".internal"))) {
+      return "";
+    }
+    return candidate;
+  }
+  if (allowLocalDev && parsed.protocol === "http:" && isLocal) {
+    return candidate;
+  }
+  return "";
+}
+
+export function validateShopDomain(rawShop, configuredShop = "") {
+  const cfg = String(configuredShop || "").trim().toLowerCase().replace(/\.+$/, "");
+  if (cfg) {
+    return MYSHOPIFY_DOMAIN_RE.test(cfg) ? cfg : cfg;
+  }
+  const candidate = String(rawShop || "").trim().toLowerCase().replace(/\.+$/, "");
+  if (MYSHOPIFY_DOMAIN_RE.test(candidate)) {
+    return candidate;
+  }
+  return "store.myshopify.com";
+}
+
 export function verifyShopifyWebhookHmac(rawBody, hmacHeader, secret) {
   if (!hmacHeader || !secret) return false;
   const expected = crypto.createHmac("sha256", secret).update(rawBody).digest("base64");
@@ -39,20 +83,93 @@ export function verifyShopifyWebhookHmac(rawBody, hmacHeader, secret) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-export function verifyShopifyAppProxySignature(queryParams, secret) {
+export function verifyShopifyAppProxySignature(queryParams, secret, options = {}) {
   if (!secret) return false;
   const params = new URLSearchParams(queryParams);
   const signature = params.get("signature");
-  if (!signature) return false;
-  params.delete("signature");
-  const sorted = Array.from(params.entries())
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([k, v]) => `${k}=${v}`)
+  if (!signature || !/^[0-9a-f]{64}$/i.test(signature)) return false;
+
+  const nowSec = typeof options.nowSec === "number" ? options.nowSec : Math.floor(Date.now() / 1000);
+  const maxSkewSec = typeof options.maxSkewSec === "number" ? options.maxSkewSec : 300;
+  const rawTs = params.get("timestamp");
+  if (!rawTs || !/^\d{9,12}$/.test(rawTs)) return false;
+  const ts = Number(rawTs);
+  if (!Number.isFinite(ts) || Math.abs(nowSec - ts) > maxSkewSec) return false;
+
+  const grouped = new Map();
+  for (const [k, v] of params.entries()) {
+    if (k === "signature") continue;
+    const arr = grouped.get(k) || [];
+    arr.push(v);
+    grouped.set(k, arr);
+  }
+  const sorted = Array.from(grouped.keys())
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+    .map((k) => `${k}=${grouped.get(k).join(",")}`)
     .join("");
   const expected = crypto.createHmac("sha256", secret).update(sorted).digest("hex");
   const a = Buffer.from(expected, "utf8");
   const b = Buffer.from(signature.toLowerCase(), "utf8");
   return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+export function createRevokeConfirmationToken({ subjectHash, secret, reason = "shopify_app_proxy_opt_out", ttlSec = 1800, nowSec = Math.floor(Date.now() / 1000) }) {
+  const cleanHash = String(subjectHash || "").trim().toLowerCase();
+  if (!HEX_64_RE.test(cleanHash) || !secret) {
+    throw new Error("Valid subjectHash and secret required to mint revocation confirmation token");
+  }
+  const payload = {
+    h: cleanHash,
+    r: String(reason || "shopify_app_proxy_opt_out").slice(0, 80),
+    exp: nowSec + Math.max(60, Math.floor(ttlSec)),
+    n: crypto.randomBytes(12).toString("hex"),
+  };
+  const b64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = crypto.createHmac("sha256", secret).update(`ftdp:shopify-revoke:v1|${b64}`).digest("hex");
+  return `${b64}.${sig}`;
+}
+
+export function verifyRevokeConfirmationToken(token, secret, { nowSec = Math.floor(Date.now() / 1000), consumedSet = null } = {}) {
+  if (!token || !secret || typeof token !== "string") return { ok: false, error: "Invalid confirmation token" };
+  const dotIdx = token.indexOf(".");
+  if (dotIdx <= 0) return { ok: false, error: "Malformed confirmation token" };
+  const b64 = token.slice(0, dotIdx);
+  const sig = token.slice(dotIdx + 1).toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(sig)) return { ok: false, error: "Malformed token signature" };
+  const expected = crypto.createHmac("sha256", secret).update(`ftdp:shopify-revoke:v1|${b64}`).digest("hex");
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(sig, "utf8");
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return { ok: false, error: "Invalid confirmation token signature" };
+  }
+  let data;
+  try {
+    data = JSON.parse(Buffer.from(b64, "base64url").toString("utf8"));
+  } catch {
+    return { ok: false, error: "Invalid confirmation token payload" };
+  }
+  if (!data || !HEX_64_RE.test(String(data.h || "")) || typeof data.n !== "string" || typeof data.exp !== "number") {
+    return { ok: false, error: "Invalid confirmation token claims" };
+  }
+  if (data.exp < nowSec) {
+    return { ok: false, error: "Confirmation token expired" };
+  }
+  if (consumedSet instanceof Map) {
+    if (consumedSet.has(data.n)) {
+      return { ok: false, error: "Confirmation token already used" };
+    }
+    if (consumedSet.size >= MAX_CONSUMED_REVOKE_TOKENS) {
+      for (const [k, exp] of consumedSet.entries()) {
+        if (exp < nowSec) consumedSet.delete(k);
+      }
+      if (consumedSet.size >= MAX_CONSUMED_REVOKE_TOKENS) {
+        const firstKey = consumedSet.keys().next().value;
+        if (firstKey !== undefined) consumedSet.delete(firstKey);
+      }
+    }
+    consumedSet.set(data.n, data.exp);
+  }
+  return { ok: true, subjectHash: String(data.h).toLowerCase(), reason: String(data.r || "shopify_app_proxy_opt_out").slice(0, 80) };
 }
 
 const VALID_JURISDICTIONS = new Set(["GDPR", "CCPA", "TCPA", "EU_AI_ACT", "GLOBAL"]);
@@ -133,12 +250,18 @@ export function detectJurisdictionFromRequest({ headers = {}, channel = "email",
 }
 
 async function ftdpPost(config, path, payload, extraHeaders = {}) {
+  const safeBase = validateFtdpEndpoint(config.endpoint, Boolean(config.allowLocalDev));
+  if (!safeBase) {
+    return { ok: false, status: 500, data: { error: "FTDP_ENDPOINT must be a valid public https:// URL" } };
+  }
   const fetchImpl = config.fetchImpl || globalThis.fetch;
   const headers = { "Content-Type": "application/json", ...extraHeaders };
   if (config.writeToken) headers["x-ftdp-write-token"] = config.writeToken;
   if (config.agentKey) headers["x-ftdp-agent-key"] = config.agentKey;
-  const res = await fetchImpl(`${config.endpoint.replace(/\/+$/, "")}${path}`, {
+  const res = await fetchImpl(`${safeBase}${path}`, {
     method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(12_000),
     headers,
     body: JSON.stringify(payload),
   });
@@ -196,7 +319,7 @@ export async function handleCustomerConsentSync(customer, config, headers = {}) 
       listSlug: `${listSlug}-sms`,
       optInMethod: "checkbox_form",
       snippetVersion: "1.7.0",
-      phone,
+      contactPayload: { phone },
     });
     actions.push({ channel: "sms", action: "opt_in", jurisdiction: smsGeo.jurisdiction, ok: out.ok, subjectHash, consentProofHash: out.data?.consent?.consentProofHash });
   } else if (phone && (smsState === "unsubscribed" || smsState === "redacted")) {
@@ -269,6 +392,9 @@ function sendJson(res, status, obj, extraHeaders = {}) {
 }
 
 export function createShopifyComplianceServer(config) {
+  const consumedRevokeTokens = new Map();
+  const revokeSecret = config.revokeTokenSecret || config.shopifyApiSecret;
+
   return http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || "/", "http://shopify.local");
@@ -277,7 +403,8 @@ export function createShopifyComplianceServer(config) {
       }
 
       if (url.pathname === "/proxy/legal-text" && req.method === "GET") {
-        const cleanEp = config.endpoint.replace(/\/+$/, "");
+        const cleanEp = validateFtdpEndpoint(config.endpoint, Boolean(config.allowLocalDev));
+        if (!cleanEp) return sendJson(res, 500, { error: "Invalid FTDP_ENDPOINT configuration" });
         const channel = url.searchParams.get("channel") || "email";
         const detected = detectJurisdictionFromRequest({
           headers: req.headers,
@@ -296,12 +423,14 @@ export function createShopifyComplianceServer(config) {
       }
 
       if ((url.pathname === "/.well-known/ftdp-consent.json" || url.pathname === "/proxy/manifest") && req.method === "GET") {
-        const cleanEp = config.endpoint.replace(/\/+$/, "");
+        const cleanEp = validateFtdpEndpoint(config.endpoint, Boolean(config.allowLocalDev));
+        if (!cleanEp) return sendJson(res, 500, { error: "Invalid FTDP_ENDPOINT configuration" });
         const policyVersion = config.policyVersion || "2026-04";
         const policyHash = "0x" + crypto.createHash("sha256").update(`ftdp:policy:${config.deploymentId}:${policyVersion}`).digest("hex");
+        const domain = validateShopDomain(url.searchParams.get("shop"), config.shopDomain);
         return sendJson(res, 200, {
           schema: "ftdp-consent-manifest.v1",
-          domain: config.shopDomain || String(url.searchParams.get("shop") || "store.myshopify.com"),
+          domain,
           deploymentId: config.deploymentId,
           tier: "free-community",
           policyVersion,
@@ -336,19 +465,79 @@ export function createShopifyComplianceServer(config) {
           const actions = await handleCustomerConsentSync(payload, config, req.headers);
           return sendJson(res, 200, { ok: true, topic, actions });
         }
+        if (topic === "orders/paid") {
+          if (payload?.customer && (payload.customer.email_marketing_consent || payload.customer.sms_marketing_consent)) {
+            const actions = await handleCustomerConsentSync(payload.customer, config, req.headers);
+            return sendJson(res, 200, { ok: true, topic, actions });
+          }
+          return sendJson(res, 200, { ok: true, topic, handled: true, actions: [] });
+        }
         if (topic === "customers/redact") {
           const actions = await handleCustomerRedact(payload, config, req.headers);
           return sendJson(res, 200, { ok: true, topic, actions });
+        }
+        if (topic === "customers/data_request") {
+          const subjectHashes = [];
+          if (payload?.customer?.email) subjectHashes.push(hashEmail(config.deploymentId, payload.customer.email));
+          if (payload?.customer?.phone) {
+            const ph = hashPhone(config.deploymentId, payload.customer.phone);
+            if (ph) subjectHashes.push(ph);
+          }
+          return sendJson(res, 200, {
+            ok: true,
+            topic,
+            handled: true,
+            storageModel: "zero_pii_proxy",
+            localPiiStored: false,
+            subjectHashes,
+            note: "This proxy stores no raw customer records locally; query FTDP deployment owner API for encrypted consent proofs.",
+          });
+        }
+        if (topic === "shop/redact") {
+          consumedRevokeTokens.clear();
+          return sendJson(res, 200, {
+            ok: true,
+            topic,
+            handled: true,
+            clearedLocalState: true,
+            localPiiStored: false,
+          });
         }
         return sendJson(res, 200, { ok: true, topic, handled: true });
       }
 
       if (req.method === "POST" && url.pathname.startsWith("/proxy/")) {
-        if (!verifyShopifyAppProxySignature(url.search, config.shopifyApiSecret)) {
+        if (!verifyShopifyAppProxySignature(url.search, config.shopifyApiSecret, { nowSec: config.nowSec })) {
           return sendJson(res, 401, { error: "Invalid Shopify App Proxy signature" });
         }
         const raw = await readRawBody(req);
         const body = JSON.parse(raw.toString("utf8") || "{}");
+
+        if (url.pathname === "/proxy/pixel-signal") {
+          const unionId = String(body.unionId || "").trim();
+          const category = String(body.category || "").trim();
+          const engagementBucket = String(body.engagementBucket || "").trim();
+          if (
+            body.consentGranted !== true ||
+            body.piiFields !== 0 ||
+            !UNION_ID_RE.test(unionId) ||
+            !PIXEL_CATEGORY_RE.test(category) ||
+            !PIXEL_BUCKET_RE.test(engagementBucket)
+          ) {
+            return sendJson(res, 400, { error: "Invalid zero-PII pixel signal payload" });
+          }
+          const out = await ftdpPost(config, `/v1/unions/${encodeURIComponent(unionId)}/signals`, {
+            unionId,
+            deploymentId: config.deploymentId,
+            publisherId: "shopify-store",
+            category,
+            engagementBucket,
+            consentGranted: true,
+            piiFields: 0,
+          });
+          if (!out.ok) return sendJson(res, out.status || 502, out.data);
+          return sendJson(res, 202, { ok: true, accepted: true });
+        }
 
         if (url.pathname === "/proxy/opt-in") {
           const results = {};
@@ -362,7 +551,7 @@ export function createShopifyComplianceServer(config) {
             channel: "sms",
             explicit: body.jurisdiction || config.defaultJurisdiction || "AUTO",
           });
-          if (body.email) {
+          if (body.emailConsent === true && body.email) {
             const out = await ftdpPost(config, "/v1/compliance/opt-ins", {
               deploymentId: config.deploymentId,
               subjectHash: hashEmail(config.deploymentId, body.email),
@@ -378,8 +567,9 @@ export function createShopifyComplianceServer(config) {
             if (!out.ok) return sendJson(res, out.status || 502, out.data);
             results.email = out.data;
           }
-          if (body.smsConsent && body.phone) {
-            const pHash = hashPhone(config.deploymentId, body.phone);
+          if (body.smsConsent === true && body.phone) {
+            const e164 = normalizeE164Phone(body.phone);
+            const pHash = e164 ? hashPhone(config.deploymentId, e164) : "";
             if (pHash) {
               const out = await ftdpPost(config, "/v1/compliance/opt-ins", {
                 deploymentId: config.deploymentId,
@@ -392,7 +582,7 @@ export function createShopifyComplianceServer(config) {
                 listSlug: `${body.listSlug || config.defaultListSlug || "shopify-buyers"}-sms`,
                 optInMethod: "checkbox_form",
                 snippetVersion: "1.7.0",
-                phone: normalizeE164Phone(body.phone),
+                contactPayload: { phone: e164 },
               });
               if (!out.ok) return sendJson(res, out.status || 502, out.data);
               results.sms = out.data;
@@ -400,7 +590,7 @@ export function createShopifyComplianceServer(config) {
           }
           const primaryProof = results.email?.consent?.consentProofHash || results.sms?.consent?.consentProofHash;
           const primaryJur = results.email ? emailGeo.jurisdiction : smsGeo.jurisdiction;
-          if (!primaryProof) return sendJson(res, 400, { error: "Provide an email or opted-in phone number" });
+          if (!primaryProof) return sendJson(res, 400, { error: "Provide an explicitly consented email or SMS number" });
           return sendJson(
             res,
             201,
@@ -410,28 +600,65 @@ export function createShopifyComplianceServer(config) {
         }
 
         if (url.pathname === "/proxy/revoke") {
+          const revGeo = detectJurisdictionFromRequest({
+            headers: req.headers,
+            channel: body.phone && !body.email ? "sms" : "email",
+            explicit: body.jurisdiction || config.defaultJurisdiction || "AUTO",
+          });
+          if (body.confirmToken) {
+            const check = verifyRevokeConfirmationToken(String(body.confirmToken), revokeSecret, {
+              nowSec: config.nowSec,
+              consumedSet: consumedRevokeTokens,
+            });
+            if (!check.ok) {
+              return sendJson(res, 403, { error: check.error });
+            }
+            const out = await ftdpPost(config, "/v1/compliance/revocations", {
+              deploymentId: config.deploymentId,
+              subjectHash: check.subjectHash,
+              jurisdiction: revGeo.jurisdiction,
+              reason: check.reason,
+            });
+            if (!out.ok) return sendJson(res, out.status || 502, out.data);
+            return sendJson(
+              res,
+              200,
+              { ok: true, revoked: true, jurisdiction: revGeo.jurisdiction, revocationProofHash: out.data?.revocationProofHash },
+              { "X-FTDP-Detected-Region": revGeo.jurisdiction }
+            );
+          }
+
           const subjectHash = body.email
             ? hashEmail(config.deploymentId, body.email)
             : body.phone
             ? hashPhone(config.deploymentId, body.phone)
             : "";
           if (!subjectHash) return sendJson(res, 400, { error: "Provide email or phone to revoke" });
-          const revGeo = detectJurisdictionFromRequest({
-            headers: req.headers,
-            channel: body.phone && !body.email ? "sms" : "email",
-            explicit: body.jurisdiction || config.defaultJurisdiction || "AUTO",
-          });
-          const out = await ftdpPost(config, "/v1/compliance/revocations", {
-            deploymentId: config.deploymentId,
+
+          const token = createRevokeConfirmationToken({
             subjectHash,
-            jurisdiction: revGeo.jurisdiction,
+            secret: revokeSecret,
             reason: "shopify_app_proxy_opt_out",
+            nowSec: config.nowSec,
           });
-          if (!out.ok) return sendJson(res, out.status || 502, out.data);
+          if (typeof config.onRevokeConfirmationRequested === "function") {
+            await config.onRevokeConfirmationRequested({
+              channel: body.email ? "email" : "sms",
+              destination: body.email ? String(body.email).trim().toLowerCase() : normalizeE164Phone(body.phone),
+              subjectHash,
+              confirmToken: token,
+              jurisdiction: revGeo.jurisdiction,
+            });
+          }
+          // Never erase without verified ownership; return generic 202 anti-enumeration status.
           return sendJson(
             res,
-            200,
-            { ok: true, revoked: true, jurisdiction: revGeo.jurisdiction, revocationProofHash: out.data?.revocationProofHash },
+            202,
+            {
+              ok: true,
+              pendingConfirmation: true,
+              message: "If a matching record exists, confirm the revocation link sent to your contact address before erasure completes.",
+            },
             { "X-FTDP-Detected-Region": revGeo.jurisdiction }
           );
         }
@@ -448,6 +675,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
   const port = Number(process.env.PORT || "8787");
   const srv = createShopifyComplianceServer({
     shopifyApiSecret: process.env.SHOPIFY_API_SECRET || "",
+    revokeTokenSecret: process.env.FTDP_REVOKE_TOKEN_SECRET || "",
+    shopDomain: process.env.SHOPIFY_SHOP_DOMAIN || process.env.SHOP_DOMAIN || "",
     endpoint: process.env.FTDP_ENDPOINT || "https://ftdp-node-production.up.railway.app",
     deploymentId: process.env.FTDP_DEPLOYMENT_ID || "",
     writeToken: process.env.FTDP_WRITE_TOKEN || "",

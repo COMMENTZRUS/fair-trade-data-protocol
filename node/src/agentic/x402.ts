@@ -20,14 +20,23 @@ import { computeSchemaHash, FtdpConsentReceipt, issueConsentReceipt, sha256Prefi
 import { emitSignedWebhookEvent } from "./webhooks";
 import { SafeFetchOptions } from "./ssrfGuard";
 import { isConsentRevoked } from "./forceRevoke";
-import { base58Decode, fetchJsonWithCap, resolveSolanaRpcUrl, SOLANA_MEMO_PROGRAM_ID } from "./solanaAnchor";
+import {
+  base58Decode,
+  fetchJsonWithCap,
+  redactUrlsInText,
+  resolveSolanaRpcUrl,
+  SOLANA_MEMO_PROGRAM_ID,
+} from "./solanaAnchor";
 import {
   authenticateSubscriptionPass,
   buildSubscriptionFeedPayload,
   buildSubscriptionPlansForUnion,
   computeUnionQualitySla,
 } from "./marketplace";
-import { authenticateUnionCapabilityHeader } from "./accessControl";
+import {
+  authenticateUnionCapabilityHeader,
+  consumeVerifiedCapabilityQuota,
+} from "./accessControl";
 import {
   createDeterministicByteStream,
   DEFAULT_DP_DELTA,
@@ -113,13 +122,13 @@ export function encodePaymentRequirementsHeader(req: X402PaymentRequirements): s
 
 export function parseX402PaymentHeader(
   headers: Record<string, string | string[] | undefined>,
-  queryProof?: string | null
+  bodyProof?: string | null
 ): X402PaymentProof | null {
   const raw =
     (typeof headers["x-payment"] === "string" && headers["x-payment"].trim()) ||
     (typeof headers["x-payment-proof"] === "string" && headers["x-payment-proof"].trim()) ||
     (typeof headers["x-x402-payment"] === "string" && headers["x-x402-payment"].trim()) ||
-    (queryProof && queryProof.trim()) ||
+    (bodyProof && bodyProof.trim()) ||
     "";
   if (!raw) return null;
 
@@ -314,7 +323,7 @@ export async function verifySolanaSplX402Payment(params: {
   } catch (err) {
     return {
       verified: false,
-      reason: `Solana x402 verification failed: ${err instanceof Error ? err.message : String(err)}`,
+      reason: `Solana x402 verification failed: ${redactUrlsInText(err instanceof Error ? err.message : String(err))}`,
     };
   } finally {
     clearTimeout(timer);
@@ -406,7 +415,7 @@ function applyKAnonAndNoiseToMap(params: {
  *   - exact canonical topic matching
  *   - user contribution clamping (<= 3 events/uidHash/epoch)
  *   - hourly frozen epoch snapshot caching
- *   - k >= 10 suppression with complementary suppression
+ *   - k >= 20 suppression with complementary suppression
  *   - deterministic HMAC-seeded Discrete Gaussian (zCDP) noise
  */
 export interface CrossEpochBudgetResult {
@@ -424,6 +433,75 @@ export interface CrossEpochBudgetResult {
  * Repeat queries inside the same frozen hourly epoch cost 0 extra budget;
  * patient hour-over-hour averaging across > 6 distinct epochs in 7 days is blocked (HTTP 429).
  */
+function countDistinctActorsForRegion(
+  store: FtdpStore,
+  unionId: string,
+  filterNorm: string | undefined,
+  activeRegion: string | undefined
+): number {
+  const ag = ensureAgenticState(store);
+  const distinctActors = new Set<string>();
+  const union = store.state.unions[unionId];
+  const depIds = union ? union.deploymentIds : Object.keys(store.state.deployments);
+  for (const depId of depIds) {
+    for (const rec of store.state.anonRecords[depId] || []) {
+      const uidHash = rec.meta.uidHash || "";
+      if (isConsentRevoked(store, { unionId, uidHash })) continue;
+      const cat = typeof rec.anon.topic === "string" && rec.anon.topic.trim() ? rec.anon.topic.trim().toLowerCase() : "general";
+      if (filterNorm && cat !== filterNorm) continue;
+      const recReg =
+        typeof rec.anon.region === "string" && rec.anon.region.trim()
+          ? normalizeRegionCohort(rec.anon.region) || undefined
+          : undefined;
+      if (activeRegion && !regionMatchesFilter(recReg, activeRegion)) continue;
+      distinctActors.add(uidHash ? `u:${uidHash}` : `d:${depId}:${rec.meta.timestamp}`);
+      if (distinctActors.size >= X402_K_THRESHOLD) return distinctActors.size;
+    }
+  }
+  for (const sig of ag.signals[unionId] || []) {
+    const cat = String(sig.category || "").trim().toLowerCase();
+    if (filterNorm && cat !== filterNorm) continue;
+    const sigReg = typeof sig.region === "string" && sig.region.trim() ? sig.region.trim().toUpperCase() : undefined;
+    if (activeRegion && !regionMatchesFilter(sigReg, activeRegion)) continue;
+    distinctActors.add(sig.publisherId ? `p:${sig.publisherId}` : `s:${sig.signalId}`);
+    if (distinctActors.size >= X402_K_THRESHOLD) return distinctActors.size;
+  }
+  return distinctActors.size;
+}
+
+function resolveRegionCohortRollup(
+  store: FtdpStore,
+  unionId: string,
+  filterNorm: string | undefined,
+  regionNorm: string | undefined,
+  strict: boolean
+): {
+  resolvedRegion: string;
+  regionRolledUp: boolean;
+  regionRollupReason?: "subregion_below_k_threshold" | "country_below_k_threshold";
+} {
+  if (!regionNorm) return { resolvedRegion: "GLOBAL", regionRolledUp: false };
+  if (!strict) return { resolvedRegion: regionNorm, regionRolledUp: false };
+  if (countDistinctActorsForRegion(store, unionId, filterNorm, regionNorm) >= X402_K_THRESHOLD) {
+    return { resolvedRegion: regionNorm, regionRolledUp: false };
+  }
+  if (regionNorm.includes("-")) {
+    const parent = getRegionParentCountry(regionNorm);
+    if (countDistinctActorsForRegion(store, unionId, filterNorm, parent) >= X402_K_THRESHOLD) {
+      return {
+        resolvedRegion: parent,
+        regionRolledUp: true,
+        regionRollupReason: "subregion_below_k_threshold",
+      };
+    }
+  }
+  return {
+    resolvedRegion: "GLOBAL",
+    regionRolledUp: true,
+    regionRollupReason: "country_below_k_threshold",
+  };
+}
+
 export function checkAndConsumeCrossEpochBudget(
   store: FtdpStore,
   params: {
@@ -456,9 +534,21 @@ export function checkAndConsumeCrossEpochBudget(
     ? X402_COARSE_DAILY_EPOCH_SEC
     : X402_EPOCH_DURATION_SEC;
   const epochId = Math.floor(params.nowSec / epochDur);
-  const topicNorm = normalizeExactTopicFilter(params.topicFilter) || "*";
+  const filterNorm = normalizeExactTopicFilter(params.topicFilter);
+  const topicNorm = filterNorm || "*";
   const regionNorm = normalizeRegionCohort(params.regionFilter);
-  const dimensionKey = typeof regionNorm === "string" ? `${topicNorm}@${regionNorm}` : topicNorm;
+  const resolved =
+    typeof regionNorm === "string"
+      ? resolveRegionCohortRollup(
+          store,
+          params.unionId,
+          filterNorm || undefined,
+          regionNorm,
+          strict
+        ).resolvedRegion
+      : "GLOBAL";
+  const dimensionKey =
+    typeof regionNorm === "string" && resolved !== "GLOBAL" ? `${topicNorm}@${resolved}` : topicNorm;
   const secret = getOrInitEpochNoiseSecret(store);
   const ledgerKey = crypto
     .createHmac("sha256", secret)
@@ -552,7 +642,14 @@ export function buildZeroPiiCohortPayload(
   store: FtdpStore,
   unionId: string,
   topicFilter?: string,
-  opts?: { nowSec?: number; antiReconstructionStrict?: boolean; epochDurationSec?: number; regionFilter?: string }
+  opts?: {
+    nowSec?: number;
+    antiReconstructionStrict?: boolean;
+    epochDurationSec?: number;
+    regionFilter?: string;
+    /** Set false for unauthenticated free endpoints (/sample, /public-goods) so they never exhaust shared epoch budgets. */
+    consumeEpochBudget?: boolean;
+  }
 ): FrozenUnionEpochSnapshot["payload"] {
   const ag = ensureAgenticState(store);
   const nowSec = typeof opts?.nowSec === "number" && Number.isFinite(opts.nowSec)
@@ -563,6 +660,7 @@ export function buildZeroPiiCohortPayload(
     : X402_EPOCH_DURATION_SEC;
   const epochId = Math.floor(nowSec / epochDur);
   const strict = isAntiReconstructionStrict(opts?.antiReconstructionStrict);
+  const consumeEpochBudget = opts?.consumeEpochBudget !== false;
   const filterNorm = normalizeExactTopicFilter(topicFilter);
   const regionNorm = normalizeRegionCohort(opts?.regionFilter);
 
@@ -597,58 +695,12 @@ export function buildZeroPiiCohortPayload(
   }
 
   const topicKey = filterNorm || "*";
-  const cacheDimensionKey = typeof regionNorm === "string" ? `${topicKey}@${regionNorm}` : topicKey;
-  const snapshotKey =
+  const makeSnapshotKey = (dimKey: string) =>
     epochDur === X402_EPOCH_DURATION_SEC
-      ? `${unionId}:${epochId}:${cacheDimensionKey}`
-      : `${unionId}:${epochDur}:${epochId}:${cacheDimensionKey}`;
-  if (strict && ag.unionEpochSnapshots && Object.hasOwn(ag.unionEpochSnapshots, snapshotKey)) {
-    const cached = ag.unionEpochSnapshots[snapshotKey];
-    return JSON.parse(JSON.stringify(cached.payload)) as FrozenUnionEpochSnapshot["payload"];
-  }
-
-  // Enforce cumulative per-(unionId, epochId) topic/region budget so flooding ?topic=/?region= cannot cancel DP noise or evict active snapshots
-  if (strict) {
-    if (!ag.unionEpochTopicBudgets) ag.unionEpochTopicBudgets = {};
-    const budgetKey = `${unionId}:${epochId}`;
-    const perTopicRho = epsilonDeltaToRho(X402_EPOCH_EPSILON, DEFAULT_DP_DELTA);
-    let budget = Object.hasOwn(ag.unionEpochTopicBudgets, budgetKey)
-      ? ag.unionEpochTopicBudgets[budgetKey]
-      : undefined;
-    if (!budget) {
-      budget = {
-        unionId,
-        epochId,
-        topics: [],
-        rhoSpent: 0,
-        maxRho: perTopicRho * MAX_TOPICS_PER_UNION_EPOCH,
-      };
-      ag.unionEpochTopicBudgets[budgetKey] = budget;
-    }
-    if (!budget.topics.includes(cacheDimensionKey)) {
-      if (budget.topics.length >= MAX_TOPICS_PER_UNION_EPOCH) {
-        return {
-          unionId,
-          piiFields: 0,
-          contributorCount: getContributorCountForUnion(store, unionId),
-          totalConsentedSignals: 0,
-          freshnessTimestamp: epochId * epochDur,
-          topCategories: [],
-          engagementBuckets: {},
-          trafficChannels: {},
-          deviceClasses: {},
-          regionCohorts: {},
-          avgActiveReadSeconds: 0,
-          privacyGuarantees: {
-            ...emptyGuarantees,
-            rhoSpent: budget.rhoSpent,
-          },
-        };
-      }
-      budget.topics.push(cacheDimensionKey);
-      budget.rhoSpent += perTopicRho;
-    }
-  }
+      ? `${unionId}:${epochId}:${dimKey}`
+      : `${unionId}:${epochDur}:${epochId}:${dimKey}`;
+  const globalSnapshotKey = makeSnapshotKey(topicKey);
+  const wildcardGlobalSnapshotKey = makeSnapshotKey("*");
 
   const addActor = (m: Map<string, Set<string>>, key: string, actor: string) => {
     let s = m.get(key);
@@ -786,41 +838,127 @@ export function buildZeroPiiCohortPayload(
     };
   };
 
-  let stats = collectStats(typeof regionNorm === "string" ? regionNorm : undefined);
   let regionMeta: FrozenUnionEpochSnapshot["payload"]["regionFilter"];
+  let resolvedRegion = "GLOBAL";
   if (typeof regionNorm === "string") {
-    let resolvedRegion = regionNorm;
-    let regionRolledUp = false;
-    let regionRollupReason: "subregion_below_k_threshold" | "country_below_k_threshold" | undefined;
-    if (strict && stats.distinctActors.size < X402_K_THRESHOLD) {
-      if (regionNorm.includes("-")) {
-        const parent = getRegionParentCountry(regionNorm);
-        const parentStats = collectStats(parent);
-        if (parentStats.distinctActors.size >= X402_K_THRESHOLD) {
-          stats = parentStats;
-          resolvedRegion = parent;
-          regionRolledUp = true;
-          regionRollupReason = "subregion_below_k_threshold";
-        } else {
-          stats = collectStats(undefined);
-          resolvedRegion = "GLOBAL";
-          regionRolledUp = true;
-          regionRollupReason = "country_below_k_threshold";
-        }
-      } else {
-        stats = collectStats(undefined);
-        resolvedRegion = "GLOBAL";
-        regionRolledUp = true;
-        regionRollupReason = "country_below_k_threshold";
-      }
-    }
+    const rollup = resolveRegionCohortRollup(
+      store,
+      unionId,
+      filterNorm || undefined,
+      regionNorm,
+      strict
+    );
+    resolvedRegion = rollup.resolvedRegion;
     regionMeta = {
       requestedRegion: regionNorm,
-      resolvedRegion,
-      regionRolledUp,
-      ...(regionRollupReason ? { regionRollupReason } : {}),
+      resolvedRegion: rollup.resolvedRegion,
+      regionRolledUp: rollup.regionRolledUp,
+      ...(rollup.regionRollupReason ? { regionRollupReason: rollup.regionRollupReason } : {}),
     };
   }
+  const cacheDimensionKey =
+    typeof regionNorm === "string" && resolvedRegion !== "GLOBAL"
+      ? `${topicKey}@${resolvedRegion}`
+      : topicKey;
+  const snapshotKey = makeSnapshotKey(cacheDimensionKey);
+
+  // Check snapshot cache keyed strictly on post-rollup `resolvedRegion` (never `requestedRegion`)
+  if (strict && ag.unionEpochSnapshots && Object.hasOwn(ag.unionEpochSnapshots, snapshotKey)) {
+    const cachedClone = JSON.parse(
+      JSON.stringify(ag.unionEpochSnapshots[snapshotKey].payload)
+    ) as FrozenUnionEpochSnapshot["payload"];
+    if (regionMeta) {
+      cachedClone.regionFilter = regionMeta;
+    } else {
+      delete cachedClone.regionFilter;
+    }
+    return cachedClone;
+  }
+
+  // Enforce cumulative per-(unionId, epochId) budget keyed on post-rollup `resolvedDimensionKey`.
+  // Free read-only endpoints (`consumeEpochBudget: false`) never mutate shared `unionEpochTopicBudgets`.
+  if (strict) {
+    if (!ag.unionEpochTopicBudgets) ag.unionEpochTopicBudgets = {};
+    const budgetKey = `${unionId}:${epochId}`;
+    const perTopicRho = epsilonDeltaToRho(X402_EPOCH_EPSILON, DEFAULT_DP_DELTA);
+    let budget = Object.hasOwn(ag.unionEpochTopicBudgets, budgetKey)
+      ? ag.unionEpochTopicBudgets[budgetKey]
+      : undefined;
+    if (consumeEpochBudget && !budget) {
+      budget = {
+        unionId,
+        epochId,
+        topics: [],
+        rhoSpent: 0,
+        maxRho: perTopicRho * MAX_TOPICS_PER_UNION_EPOCH,
+      };
+      ag.unionEpochTopicBudgets[budgetKey] = budget;
+    }
+    const alreadyBudgeted = Boolean(budget && budget.topics.includes(cacheDimensionKey));
+    const returnFallbackSnapshot = (): FrozenUnionEpochSnapshot["payload"] => {
+      const fallbackKey =
+        ag.unionEpochSnapshots && Object.hasOwn(ag.unionEpochSnapshots, globalSnapshotKey)
+          ? globalSnapshotKey
+          : ag.unionEpochSnapshots && Object.hasOwn(ag.unionEpochSnapshots, wildcardGlobalSnapshotKey)
+          ? wildcardGlobalSnapshotKey
+          : "";
+      if (fallbackKey && ag.unionEpochSnapshots) {
+        const clone = JSON.parse(
+          JSON.stringify(ag.unionEpochSnapshots[fallbackKey].payload)
+        ) as FrozenUnionEpochSnapshot["payload"];
+        if (regionMeta) {
+          clone.regionFilter = {
+            ...regionMeta,
+            resolvedRegion: "GLOBAL",
+            regionRolledUp: true,
+          };
+        }
+        return clone;
+      }
+      return {
+        unionId,
+        piiFields: 0,
+        contributorCount: getContributorCountForUnion(store, unionId),
+        totalConsentedSignals: 0,
+        freshnessTimestamp: epochId * epochDur,
+        topCategories: [],
+        engagementBuckets: {},
+        trafficChannels: {},
+        deviceClasses: {},
+        regionCohorts: {},
+        ...(regionMeta ? { regionFilter: regionMeta } : {}),
+        avgActiveReadSeconds: 0,
+        privacyGuarantees: {
+          ...emptyGuarantees,
+          rhoSpent: budget?.rhoSpent ?? 0,
+        },
+      };
+    };
+
+    if (consumeEpochBudget && budget && !alreadyBudgeted) {
+      if (budget.topics.length >= MAX_TOPICS_PER_UNION_EPOCH) {
+        return returnFallbackSnapshot();
+      }
+      budget.topics.push(cacheDimensionKey);
+      budget.rhoSpent += perTopicRho;
+    } else if (!consumeEpochBudget && !alreadyBudgeted) {
+      // Unauthenticated free callers must not spam new uncached topic/region cohorts when cache is pressured
+      const snapCount = ag.unionEpochSnapshots ? Object.keys(ag.unionEpochSnapshots).length : 0;
+      const targetActors = countDistinctActorsForRegion(
+        store,
+        unionId,
+        filterNorm || undefined,
+        typeof regionNorm === "string" && resolvedRegion !== "GLOBAL" ? resolvedRegion : undefined
+      );
+      if (snapCount >= MAX_CACHED_EPOCH_SNAPSHOTS || (filterNorm && targetActors < X402_K_THRESHOLD)) {
+        return returnFallbackSnapshot();
+      }
+    }
+  }
+
+  const stats = collectStats(
+    typeof regionNorm === "string" && resolvedRegion !== "GLOBAL" ? resolvedRegion : undefined
+  );
 
   const {
     catCounts,
@@ -882,12 +1020,13 @@ export function buildZeroPiiCohortPayload(
   }
 
   // Strict anti-reconstruction mode: deterministic HMAC-seeded Discrete Gaussian zCDP noise + k>=20
+  // Uses 3 * sqrt(2) L2 sensitivity for replace/swap adjacency across buckets.
   const secret = getOrInitEpochNoiseSecret(store);
   const stream = createDeterministicByteStream(secret, `x402:${snapshotKey}`);
   const totalRho = epsilonDeltaToRho(X402_EPOCH_EPSILON, DEFAULT_DP_DELTA);
   const rhoPerStat = totalRho / 8;
-  const sigmaSq = rhoToSigmaSquared(rhoPerStat, MAX_USER_EVENTS_PER_UNION_EPOCH);
-  const readSumSigmaSq = rhoToSigmaSquared(rhoPerStat, MAX_USER_EVENTS_PER_UNION_EPOCH * 300);
+  const sigmaSq = rhoToSigmaSquared(rhoPerStat, MAX_USER_EVENTS_PER_UNION_EPOCH * Math.SQRT2);
+  const readSumSigmaSq = rhoToSigmaSquared(rhoPerStat, MAX_USER_EVENTS_PER_UNION_EPOCH * 300 * Math.SQRT2);
 
   const noisyCat = applyKAnonAndNoiseToMap({ counts: catCounts, actors: catActors, kThreshold: X402_K_THRESHOLD, sigmaSq, stream });
   const noisyEng = applyKAnonAndNoiseToMap({ counts: engCounts, actors: engActors, kThreshold: X402_K_THRESHOLD, sigmaSq, stream });
@@ -920,7 +1059,8 @@ export function buildZeroPiiCohortPayload(
     ? Math.max(0, readSecSum + sampleDiscreteGaussian(readSumSigmaSq, stream))
     : 0;
 
-  const payload: FrozenUnionEpochSnapshot["payload"] = {
+  // Store canonical snapshot WITHOUT caller-specific `requestedRegion` so rolled-up aliases share one entry cleanly
+  const storedPayload: FrozenUnionEpochSnapshot["payload"] = {
     unionId,
     piiFields: 0,
     contributorCount: getContributorCountForUnion(store, unionId),
@@ -931,7 +1071,6 @@ export function buildZeroPiiCohortPayload(
     trafficChannels: noisyCh.out,
     deviceClasses: noisyDev.out,
     regionCohorts: noisyReg.out,
-    ...(regionMeta ? { regionFilter: regionMeta } : {}),
     avgActiveReadSeconds: noisyReadCount >= X402_K_THRESHOLD ? Math.min(300, Math.round(noisyReadSum / noisyReadCount)) : 0,
     privacyGuarantees: {
       ...emptyGuarantees,
@@ -946,10 +1085,13 @@ export function buildZeroPiiCohortPayload(
     unionId,
     epochId,
     topicFilter: filterNorm,
-    ...(typeof regionNorm === "string" ? { regionFilter: regionNorm } : {}),
+    ...(typeof regionNorm === "string" && resolvedRegion !== "GLOBAL" ? { regionFilter: resolvedRegion } : {}),
     createdAt: nowSec,
-    payload: JSON.parse(JSON.stringify(payload)) as FrozenUnionEpochSnapshot["payload"],
+    payload: JSON.parse(JSON.stringify(storedPayload)) as FrozenUnionEpochSnapshot["payload"],
   };
+  const payload: FrozenUnionEpochSnapshot["payload"] = regionMeta
+    ? { ...storedPayload, regionFilter: regionMeta }
+    : storedPayload;
   // NEVER evict active current-epoch snapshots (prevents DP noise cancellation across cache evictions).
   // Prune strictly expired past-epoch snapshots and past-epoch topic budgets.
   const snapKeys = Object.keys(ag.unionEpochSnapshots);
@@ -1075,6 +1217,16 @@ export async function handleX402UnionQuery(params: {
   );
   const tenantId = agentKey?.tenantId || actorId;
 
+  if (queryProof && queryProof.trim()) {
+    return {
+      status: 400,
+      body: {
+        error: "payment_proof_in_query_forbidden",
+        message: "Send x402 payment proof in the X-Payment header, never in the URL query string",
+      },
+    };
+  }
+
   // Check portable Ed25519 capability token (`x-ftdp-capability`) before minting a new x402 invoice
   const capTokenRaw =
     typeof headers["x-ftdp-capability"] === "string"
@@ -1088,6 +1240,7 @@ export async function handleX402UnionQuery(params: {
       unionId,
       topicFilter,
       nowSec,
+      increment: false,
     });
     if (!authCap.ok) {
       return {
@@ -1095,7 +1248,70 @@ export async function handleX402UnionQuery(params: {
         body: { error: "capability_invalid", message: authCap.error },
       };
     }
-    const capCeiling = checkAndConsumeTenantCeiling(store, {
+    const capCeilingPre = checkAndConsumeTenantCeiling(store, {
+      tenantId,
+      spendUsdc: 0,
+      queriesDelta: 1,
+      fallbackSpendCeiling: agentKey?.dailySpendCeilingUsdc,
+      fallbackQueryCeiling: agentKey?.dailyQueryCeiling,
+      nowSec,
+      dryRun: true,
+    });
+    if (!capCeilingPre.allowed) {
+      return {
+        status: 429,
+        body: {
+          error: "daily_ceiling_exceeded",
+          message: capCeilingPre.reason,
+          remainingSpendUsdc: capCeilingPre.remainingSpendUsdc,
+          remainingQueries: capCeilingPre.remainingQueries,
+        },
+      };
+    }
+    const rootCapId =
+      authCap.verification.chainIds && authCap.verification.chainIds.length > 0
+        ? authCap.verification.chainIds[authCap.verification.chainIds.length - 1]
+        : authCap.verification.payload?.id;
+    const rootCapRec =
+      rootCapId && ag.capabilityRecords && Object.hasOwn(ag.capabilityRecords, rootCapId)
+        ? ag.capabilityRecords[rootCapId]
+        : undefined;
+    const capBuyerKey = rootCapRec?.ownerActorId || authCap.verification.rootIssuer || actorId;
+    const capBudgetPre = checkAndConsumeCrossEpochBudget(store, {
+      unionId,
+      topicFilter,
+      regionFilter: typeof regionNorm === "string" ? regionNorm : undefined,
+      buyerKey: capBuyerKey,
+      nowSec,
+      strict: params.antiReconstructionStrict,
+      dryRun: true,
+    });
+    if (!capBudgetPre.allowed) {
+      return {
+        status: 429,
+        extraHeaders: { "Retry-After": String(capBudgetPre.retryAfterSec) },
+        body: {
+          error: capBudgetPre.error || "cross_epoch_privacy_budget_exhausted",
+          message:
+            "Rolling 7-day cross-epoch privacy budget exhausted for this (unionId, topic, buyer). Repeat queries inside the current hour are free; retry after window reset.",
+          crossEpochBudget: capBudgetPre,
+        },
+      };
+    }
+    // Consume capability quota, tenant ceiling, and DP budget ONLY after all checks pass
+    const capConsumed = consumeVerifiedCapabilityQuota({
+      store,
+      token: capTokenRaw,
+      check: authCap.verification,
+      nowSec,
+    });
+    if (!capConsumed.ok) {
+      return {
+        status: capConsumed.status,
+        body: { error: "capability_invalid", message: capConsumed.error },
+      };
+    }
+    checkAndConsumeTenantCeiling(store, {
       tenantId,
       spendUsdc: 0,
       queriesDelta: 1,
@@ -1104,18 +1320,6 @@ export async function handleX402UnionQuery(params: {
       nowSec,
       dryRun: false,
     });
-    if (!capCeiling.allowed) {
-      return {
-        status: 429,
-        body: {
-          error: "daily_ceiling_exceeded",
-          message: capCeiling.reason,
-          remainingSpendUsdc: capCeiling.remainingSpendUsdc,
-          remainingQueries: capCeiling.remainingQueries,
-        },
-      };
-    }
-    const capBuyerKey = authCap.verification.payload?.aud || actorId;
     const capBudget = checkAndConsumeCrossEpochBudget(store, {
       unionId,
       topicFilter,
@@ -1125,18 +1329,6 @@ export async function handleX402UnionQuery(params: {
       strict: params.antiReconstructionStrict,
       dryRun: false,
     });
-    if (!capBudget.allowed) {
-      return {
-        status: 429,
-        extraHeaders: { "Retry-After": String(capBudget.retryAfterSec) },
-        body: {
-          error: capBudget.error || "cross_epoch_privacy_budget_exhausted",
-          message:
-            "Rolling 7-day cross-epoch privacy budget exhausted for this (unionId, topic, buyer). Repeat queries inside the current hour are free; retry after window reset.",
-          crossEpochBudget: capBudget,
-        },
-      };
-    }
     const cohortData = buildZeroPiiCohortPayload(store, unionId, topicFilter, {
       nowSec,
       antiReconstructionStrict: params.antiReconstructionStrict,
@@ -1187,7 +1379,48 @@ export async function handleX402UnionQuery(params: {
         body: { error: "subscription_pass_invalid", message: authPass.error },
       };
     }
-    const passCeiling = checkAndConsumeTenantCeiling(store, {
+    const passCeilingPre = checkAndConsumeTenantCeiling(store, {
+      tenantId,
+      spendUsdc: 0,
+      queriesDelta: 1,
+      fallbackSpendCeiling: agentKey?.dailySpendCeilingUsdc,
+      fallbackQueryCeiling: agentKey?.dailyQueryCeiling,
+      nowSec,
+      dryRun: true,
+    });
+    if (!passCeilingPre.allowed) {
+      return {
+        status: 429,
+        body: {
+          error: "daily_ceiling_exceeded",
+          message: passCeilingPre.reason,
+          remainingSpendUsdc: passCeilingPre.remainingSpendUsdc,
+          remainingQueries: passCeilingPre.remainingQueries,
+        },
+      };
+    }
+    const passBudgetPre = checkAndConsumeCrossEpochBudget(store, {
+      unionId,
+      topicFilter,
+      regionFilter: typeof regionNorm === "string" ? regionNorm : undefined,
+      buyerKey: authPass.pass.buyerActorId || actorId,
+      nowSec,
+      strict: params.antiReconstructionStrict,
+      dryRun: true,
+    });
+    if (!passBudgetPre.allowed) {
+      return {
+        status: 429,
+        extraHeaders: { "Retry-After": String(passBudgetPre.retryAfterSec) },
+        body: {
+          error: passBudgetPre.error || "cross_epoch_privacy_budget_exhausted",
+          message:
+            "Rolling 7-day cross-epoch privacy budget exhausted for this (unionId, topic, buyer). Repeat queries inside the current hour are free; retry after window reset.",
+          crossEpochBudget: passBudgetPre,
+        },
+      };
+    }
+    checkAndConsumeTenantCeiling(store, {
       tenantId,
       spendUsdc: 0,
       queriesDelta: 1,
@@ -1196,17 +1429,15 @@ export async function handleX402UnionQuery(params: {
       nowSec,
       dryRun: false,
     });
-    if (!passCeiling.allowed) {
-      return {
-        status: 429,
-        body: {
-          error: "daily_ceiling_exceeded",
-          message: passCeiling.reason,
-          remainingSpendUsdc: passCeiling.remainingSpendUsdc,
-          remainingQueries: passCeiling.remainingQueries,
-        },
-      };
-    }
+    const passBudget = checkAndConsumeCrossEpochBudget(store, {
+      unionId,
+      topicFilter,
+      regionFilter: typeof regionNorm === "string" ? regionNorm : undefined,
+      buyerKey: authPass.pass.buyerActorId || actorId,
+      nowSec,
+      strict: params.antiReconstructionStrict,
+      dryRun: false,
+    });
     const feed = buildSubscriptionFeedPayload({
       store,
       pass: authPass.pass,
@@ -1224,17 +1455,41 @@ export async function handleX402UnionQuery(params: {
         unionId,
         subscription: feed.subscription,
         data: feed.data,
+        crossEpochBudget: passBudget,
         receipt: feed.receipt,
       },
     };
   }
 
-  // Check payment proof header/query
-  const proof = parseX402PaymentHeader(headers, queryProof);
+  // Check payment proof header (URL ?paymentProof= query strings are rejected above)
+  const proof = parseX402PaymentHeader(headers);
   const nowMs = nowSec * 1000;
 
   if (!proof) {
-    // Prune expired challenges before minting a new one to prevent unbounded growth
+    // Check rolling 7-day cross-epoch DP budget BEFORE issuing a 402 invoice so buyers never pay for a blocked query
+    const preInvoiceBudget = checkAndConsumeCrossEpochBudget(store, {
+      unionId,
+      topicFilter,
+      regionFilter: typeof regionNorm === "string" ? regionNorm : undefined,
+      buyerKey: actorId,
+      nowSec,
+      strict: params.antiReconstructionStrict,
+      dryRun: true,
+    });
+    if (!preInvoiceBudget.allowed) {
+      return {
+        status: 429,
+        extraHeaders: { "Retry-After": String(preInvoiceBudget.retryAfterSec) },
+        body: {
+          error: preInvoiceBudget.error || "cross_epoch_privacy_budget_exhausted",
+          message:
+            "Rolling 7-day cross-epoch privacy budget exhausted for this (unionId, topic, buyer). Repeat queries inside the current hour are free; retry after window reset.",
+          crossEpochBudget: preInvoiceBudget,
+        },
+      };
+    }
+
+    // Prune expired challenges and aged consumed tx signatures (> 7 days) to prevent unbounded state growth
     const challengeEntries = Object.entries(ag.x402Challenges);
     if (challengeEntries.length > 200) {
       for (const [k, c] of challengeEntries) {
@@ -1248,6 +1503,14 @@ export async function handleX402UnionQuery(params: {
           .sort((a, b) => (ag.x402Challenges[a]?.createdAtMs || 0) - (ag.x402Challenges[b]?.createdAtMs || 0))
           .slice(0, remainingKeys.length - 2000)
           .forEach((k) => delete ag.x402Challenges[k]);
+      }
+    }
+    const consumedEntries = Object.entries(ag.x402ConsumedTxs);
+    if (consumedEntries.length > 500) {
+      for (const [txSig, consumedAtSec] of consumedEntries) {
+        if (nowSec - consumedAtSec > X402_CROSS_EPOCH_WINDOW_SEC) {
+          delete ag.x402ConsumedTxs[txSig];
+        }
       }
     }
 
@@ -1392,16 +1655,11 @@ export async function handleX402UnionQuery(params: {
     };
   }
 
-  // ATOMIC single-use consumption (re-check synchronously right after await!)
+  // Check rolling 7-day cross-epoch budget BEFORE consuming nonce or txSignature (never burn a paid tx on 429)
   if (challenge.consumedAtMs || Object.hasOwn(ag.x402ConsumedTxs, proof.txSignature)) {
     refundReservedCeiling();
     return { status: 409, body: { error: "replay_detected", message: "Concurrent x402 payment replay blocked" } };
   }
-  challenge.consumedAtMs = nowMs;
-  challenge.txSignature = proof.txSignature;
-  ag.x402ConsumedTxs[proof.txSignature] = nowSec;
-
-  // Check rolling 7-day cross-epoch budget BEFORE settling payment or overwriting state
   const crossEpochPre = checkAndConsumeCrossEpochBudget(store, {
     unionId,
     topicFilter,
@@ -1433,6 +1691,24 @@ export async function handleX402UnionQuery(params: {
     strict: params.antiReconstructionStrict,
     dryRun: false,
   });
+  if (!crossEpochCharged.allowed) {
+    refundReservedCeiling();
+    return {
+      status: 429,
+      extraHeaders: { "Retry-After": String(crossEpochCharged.retryAfterSec) },
+      body: {
+        error: crossEpochCharged.error || "cross_epoch_privacy_budget_exhausted",
+        message:
+          "Rolling 7-day cross-epoch privacy budget exhausted for this (unionId, topic, buyer).",
+        crossEpochBudget: crossEpochCharged,
+      },
+    };
+  }
+
+  // ATOMIC single-use consumption only after ALL checks pass (persisted atomically at settlement below)
+  challenge.consumedAtMs = nowMs;
+  challenge.txSignature = proof.txSignature;
+  ag.x402ConsumedTxs[proof.txSignature] = nowSec;
 
   // Credit 96.5% contributors / 3.5% protocol fair-trade split
   const publisherShareUsdc = Number(((challenge.amountUsdc * profile.splitBps.publishers) / 10_000).toFixed(6));

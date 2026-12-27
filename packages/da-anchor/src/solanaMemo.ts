@@ -331,6 +331,30 @@ export function buildSignedSolanaMemoTx(params: {
   return { rawTx, txSignature: base58Encode(sig64) };
 }
 
+function redactRpcUrlForError(rawUrl: string): string {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    const safePath = parsed.pathname.replace(
+      /\/(api[-_]?key|apikey|key|token)\/[^/]+/gi,
+      "/$1/[REDACTED]"
+    );
+    return `${parsed.origin}${safePath}`;
+  } catch {
+    return trimmed
+      .split("?")[0]
+      .split("#")[0]
+      .replace(/\/(api[-_]?key|apikey|key|token)\/[^/]+/gi, "/$1/[REDACTED]");
+  }
+}
+
+function redactUrlsInError(text: string): string {
+  return String(text || "")
+    .replace(/https?:\/\/[^\s"'<>]+/gi, (match) => redactRpcUrlForError(match))
+    .replace(/(api[-_]?key|apikey|token)=([^\s&"'<>]+)/gi, "$1=[REDACTED]");
+}
+
 export async function fetchSolanaLatestBlockhash(params: {
   rpcUrl?: string;
   commitment?: "processed" | "confirmed" | "finalized";
@@ -340,26 +364,34 @@ export async function fetchSolanaLatestBlockhash(params: {
 }): Promise<string> {
   const rpcUrl = assertSafeRpcUrl(params.rpcUrl || DEFAULT_SOLANA_MAINNET_RPC, params.allowInsecureHttp);
   const doFetch = params.fetchImpl || fetch;
-  const res = await doFetch(rpcUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    redirect: "error",
-    signal: AbortSignal.timeout(params.timeoutMs ?? 12_000),
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "getLatestBlockhash",
-      params: [{ commitment: params.commitment || "confirmed" }],
-    }),
-  });
+  let res: Response;
+  try {
+    res = await doFetch(rpcUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      redirect: "error",
+      signal: AbortSignal.timeout(params.timeoutMs ?? 12_000),
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "getLatestBlockhash",
+        params: [{ commitment: params.commitment || "confirmed" }],
+      }),
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? redactUrlsInError(err.message) : redactUrlsInError(String(err));
+    throw new Error(`Failed to fetch Solana blockhash (${redactRpcUrlForError(rpcUrl)}): ${msg}`);
+  }
   const text = await readBoundedText(res, MAX_RPC_RESPONSE_BYTES);
   const json = (text ? (() => { try { return JSON.parse(text); } catch { return null; } })() : null) as {
     result?: { value?: { blockhash?: string } };
     error?: { message?: string };
   } | null;
   const blockhash = json?.result?.value?.blockhash;
-  if (!res.ok || !blockhash) {
-    throw new Error(json?.error?.message || `Failed to fetch Solana blockhash (HTTP ${res.status})`);
+  if (!res.ok || json?.error || !blockhash) {
+    throw new Error(
+      redactUrlsInError(json?.error?.message || `Failed to fetch Solana blockhash (HTTP ${res.status})`)
+    );
   }
   return blockhash;
 }
@@ -378,32 +410,40 @@ export async function broadcastSolanaRawTransaction(params: {
     throw new Error(`Solana raw transaction (${params.rawTx.length} bytes) exceeds ${SOLANA_LEGACY_TX_MAX_BYTES}-byte MTU`);
   }
   const doFetch = params.fetchImpl || fetch;
-  const res = await doFetch(rpcUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    redirect: "error",
-    signal: AbortSignal.timeout(params.timeoutMs ?? 15_000),
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "sendTransaction",
-      params: [
-        params.rawTx.toString("base64"),
-        {
-          encoding: "base64",
-          skipPreflight: params.skipPreflight ?? false,
-          preflightCommitment: params.preflightCommitment || "confirmed",
-        },
-      ],
-    }),
-  });
+  let res: Response;
+  try {
+    res = await doFetch(rpcUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      redirect: "error",
+      signal: AbortSignal.timeout(params.timeoutMs ?? 15_000),
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "sendTransaction",
+        params: [
+          params.rawTx.toString("base64"),
+          {
+            encoding: "base64",
+            skipPreflight: params.skipPreflight ?? false,
+            preflightCommitment: params.preflightCommitment || "confirmed",
+          },
+        ],
+      }),
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? redactUrlsInError(err.message) : redactUrlsInError(String(err));
+    throw new Error(`Solana sendTransaction failed (${redactRpcUrlForError(rpcUrl)}): ${msg}`);
+  }
   const text = await readBoundedText(res, MAX_RPC_RESPONSE_BYTES);
   const json = (text ? (() => { try { return JSON.parse(text); } catch { return null; } })() : null) as {
     result?: string;
     error?: { message?: string };
   } | null;
-  if (!res.ok || typeof json?.result !== "string" || !json.result) {
-    throw new Error(json?.error?.message || `Solana sendTransaction failed (HTTP ${res.status})`);
+  if (!res.ok || json?.error || typeof json?.result !== "string" || !json.result) {
+    throw new Error(
+      redactUrlsInError(json?.error?.message || `Solana sendTransaction failed (HTTP ${res.status})`)
+    );
   }
   if (!isValidSolanaSignature(json.result)) {
     throw new Error("Solana sendTransaction returned an invalid transaction signature");

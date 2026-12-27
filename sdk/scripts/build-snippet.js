@@ -16,7 +16,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
   var BLOCKED_AUTOCOMPLETE_RE = /^(?:cc-|current-password|new-password|one-time-code|username)/i;
   var PII_FIELD_RE = /email|e-mail|phone|mobile|tel|first.?name|last.?name|full.?name|^name$|address|street|city|zip|postal|dob|birth/i;
   var BLOCKED_COOKIE_RE = /sess|token|jwt|auth|csrf|xsrf|sid|passwd|pass|pwd|secret|key|oauth|login|sso|privy|email|phone|ssn|card|cvv|stripe|paypal|checkout|cart|user.?id|account|uid|access|refresh|remember|admin|role|wallet/i;
-  var API_KEY_VALUE_RE = /\\b(?:sk-proj-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|xoxb-[0-9A-Za-z-]{16,})/g;
+  var API_KEY_VALUE_RE = /\\b(?:sk-proj-[A-Za-z0-9_-]{12,}|sk-ant-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|xox[bp]-[0-9A-Za-z-]{16,}|[sp]k_live_[0-9A-Za-z]{16,}|hf_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|ya29\\.[0-9A-Za-z_-]{20,})/g;
   var JWT_VALUE_RE = /\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}(?:\\.[A-Za-z0-9_-]{8,})?/g;
   var IPV4_VALUE_RE = /\\b(?:(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)\\b/g;
   var IPV6_VALUE_RE = /\\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\\b/g;
@@ -287,9 +287,10 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
     return "night";
   }
 
-  function resolveFirstPartyAnonSession() {
+  function resolveFirstPartyAnonSession(allowPersist) {
     var fallbackId = "anon-" + randomHex(12);
-    var res = { anonId: fallbackId, visitCount: 1, isReturningReader: false };
+    var res = { anonId: fallbackId, visitCount: 1, isReturningReader: false, persisted: false };
+    if (!allowPersist) return res;
     try {
       if (typeof global.localStorage === "undefined" || !global.localStorage) return res;
       var storage = global.localStorage;
@@ -310,8 +311,47 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       res.anonId = storedId;
       res.visitCount = visits;
       res.isReturningReader = visits > 1;
+      res.persisted = true;
     } catch (_) {}
     return res;
+  }
+
+  function decodeUriMultiPass(rawVal, maxPasses) {
+    var cur = String(rawVal || "");
+    var limit = maxPasses || 3;
+    for (var i = 0; i < limit; i++) {
+      try {
+        var next = decodeURIComponent(cur);
+        if (next === cur) break;
+        cur = next;
+      } catch (_) {
+        break;
+      }
+    }
+    return cur;
+  }
+
+  function validateSnippetEndpoint(rawEp, label) {
+    var clean = String(rawEp || "").trim().replace(/\\/+$/, "");
+    if (!clean) return "";
+    var parsedEp = null;
+    try {
+      if (typeof URL !== "undefined") {
+        parsedEp = new URL(clean);
+      }
+    } catch (_) {
+      throw new Error(label + ": invalid endpoint URL");
+    }
+    if (parsedEp) {
+      var epHost = String(parsedEp.hostname || "").toLowerCase().replace(/\\.+$/, "");
+      var isLocalEp = epHost === "localhost" || epHost === "127.0.0.1" || epHost === "[::1]" || epHost === "::1";
+      if (parsedEp.protocol !== "https:" && !(parsedEp.protocol === "http:" && isLocalEp)) {
+        throw new Error(label + ": endpoint must use https:// (except localhost)");
+      }
+    } else if (!/^https:\\/\\//i.test(clean) && !/^http:\\/\\/(localhost|127\\.0\\.0\\.1|\\[::1\\])(:\\d+)?(\\/|$)/i.test(clean)) {
+      throw new Error(label + ": endpoint must use https:// (except localhost)");
+    }
+    return clean;
   }
 
   function classifyFormFields(fields, extraPiiNames) {
@@ -422,8 +462,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       if (!key || BLOCKED_COOKIE_RE.test(key)) continue;
       if (!allowSet[key]) continue;
       result.presentKeys.push(key);
-      var decoded = val;
-      try { decoded = decodeURIComponent(val); } catch (_) {}
+      var decoded = decodeUriMultiPass(val, 3);
       if (!hasSensitiveValue(decoded)) {
         result.values[key] = sanitizeText(decoded, 64);
       }
@@ -510,8 +549,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
 
       // 3. Parse legacy __utmz campaign attribution ONLY (strip numeric visitor hash prefix)
       if (keyLower === "__utmz") {
-        var decUtmz = rawVal;
-        try { decUtmz = decodeURIComponent(rawVal); } catch (_) {}
+        var decUtmz = decodeUriMultiPass(rawVal, 3);
         var parts = decUtmz.split("|");
         for (var p = 0; p < parts.length; p++) {
           var m = parts[p].match(/(utmcsr|utmcmd|utmccn)=([^|;]+)/i);
@@ -525,8 +563,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
         continue;
       }
 
-      var decoded = rawVal;
-      try { decoded = decodeURIComponent(rawVal); } catch (_) {}
+      var decoded = decodeUriMultiPass(rawVal, 3);
 
       // 4. Value-level PII firewall
       if (hasSensitiveValue(decoded)) {
@@ -672,6 +709,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
     namespace: "web",
     userId: "",
     explicitUserId: false,
+    anonSessionPersisted: false,
     cookieBridge: true,
     bridgedUidHash: "",
     cookieBridgeProvider: "",
@@ -1267,26 +1305,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       return imported;
     },
     init: function (cfg) {
-      var rawEndpoint = String(cfg.endpoint || "").trim().replace(/\\/+$/, "");
-      if (rawEndpoint) {
-        var parsedEp = null;
-        try {
-          if (typeof URL !== "undefined") {
-            parsedEp = new URL(rawEndpoint);
-          }
-        } catch (_) {
-          throw new Error("FTDP.init: invalid endpoint URL");
-        }
-        if (parsedEp) {
-          var epHost = String(parsedEp.hostname || "").toLowerCase().replace(/\\.+$/, "");
-          var isLocalEp = epHost === "localhost" || epHost === "127.0.0.1" || epHost === "[::1]" || epHost === "::1";
-          if (parsedEp.protocol !== "https:" && !(parsedEp.protocol === "http:" && isLocalEp)) {
-            throw new Error("FTDP.init: endpoint must use https:// (except localhost)");
-          }
-        } else if (!/^https:\\/\\//i.test(rawEndpoint) && !/^http:\\/\\/(localhost|127\\.0\\.0\\.1|\\[::1\\])(:\\d+)?(\\/|$)/i.test(rawEndpoint)) {
-          throw new Error("FTDP.init: endpoint must use https:// (except localhost)");
-        }
-      }
+      var rawEndpoint = validateSnippetEndpoint(cfg.endpoint, "FTDP.init");
       state.endpoint = rawEndpoint;
       if (state.deploymentId !== (cfg.deploymentId || "")) {
         state.pageViewSent = false;
@@ -1296,15 +1315,18 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       state.deploymentId = cfg.deploymentId || "";
       state.cookieBridge = cfg.cookieBridge !== false;
       state.namespace = cfg.namespace || (typeof location !== "undefined" && location.hostname) || "web";
+      state.consentFlags = String(cfg.consentFlags || "0");
       if (cfg.userId) {
         state.userId = cfg.userId;
         state.explicitUserId = true;
+        state.anonSessionPersisted = false;
         state.visitCount = 1;
         state.isReturningReader = false;
       } else {
-        var anonSession = resolveFirstPartyAnonSession();
+        var anonSession = resolveFirstPartyAnonSession(hasConsent());
         state.userId = anonSession.anonId;
         state.explicitUserId = false;
+        state.anonSessionPersisted = Boolean(anonSession.persisted);
         state.visitCount = anonSession.visitCount;
         state.isReturningReader = anonSession.isReturningReader;
       }
@@ -1312,7 +1334,6 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
         cfg.payoutRail === "ethereum-usdc" || cfg.payoutRail === "solana-usdc" ? cfg.payoutRail : "";
       state.contributorWallet = cfg.contributorWallet || "";
       state.contributorSolanaWallet = cfg.contributorSolanaWallet || "";
-      state.consentFlags = String(cfg.consentFlags || "0");
       state.apiKey = cfg.apiKey || "";
       state.writeToken = typeof cfg.writeToken === "string" ? cfg.writeToken : "";
       state.piiFieldNames = Array.isArray(cfg.piiFieldNames) ? cfg.piiFieldNames : [];
@@ -1368,6 +1389,13 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
     },
     setConsent: function (flagsBitmask) {
       state.consentFlags = String(flagsBitmask);
+      if (hasConsent() && !state.explicitUserId && !state.anonSessionPersisted) {
+        var anonSession = resolveFirstPartyAnonSession(true);
+        state.userId = anonSession.anonId;
+        state.anonSessionPersisted = Boolean(anonSession.persisted);
+        state.visitCount = anonSession.visitCount;
+        state.isReturningReader = anonSession.isReturningReader;
+      }
       emitInitialPageView();
       return FTDP;
     },
@@ -1419,8 +1447,6 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       var consentTimestampSec = Math.floor(Date.now() / 1000);
       var policyVersion = sanitizeText(o.policyVersion || state.compliance.policyVersion || "2026-01", 32) || "2026-01";
       var rawJurOpt = String(o.jurisdiction || state.compliance.jurisdiction || "AUTO").trim().toUpperCase();
-      var legalDisclosure = getLegalConsentText(rawJurOpt, o.channel || (e164Phone && !rawEmail ? "sms" : "email"), purposesRaw);
-      var jurisdiction = legalDisclosure.jurisdiction;
       var listSlug = normalizeTopicSlug(o.listSlug || state.compliance.defaultListSlug || "default-contacts") || "default-contacts";
       var purposesRaw = Array.isArray(o.purposes) && o.purposes.length > 0 ? o.purposes : [e164Phone && !rawEmail ? "marketing_sms" : "marketing_email"];
       var purposeSet = {};
@@ -1433,6 +1459,8 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       var channel = rawChannel === "email" || rawChannel === "sms" || rawChannel === "voice" || rawChannel === "web"
         ? rawChannel
         : (e164Phone && !rawEmail ? "sms" : (rawEmail ? "email" : "web"));
+      var legalDisclosure = getLegalConsentText(rawJurOpt, channel, sortedPurposes);
+      var jurisdiction = legalDisclosure.jurisdiction;
       var resolvedPolicyHash =
         typeof o.policyHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(o.policyHash.trim())
           ? o.policyHash.trim().toLowerCase()
@@ -1495,6 +1523,13 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       }
       if (o.consentFlags !== undefined) {
         state.consentFlags = String(o.consentFlags);
+        if (hasConsent() && !state.explicitUserId && !state.anonSessionPersisted) {
+          var anonSession = resolveFirstPartyAnonSession(true);
+          state.userId = anonSession.anonId;
+          state.anonSessionPersisted = Boolean(anonSession.persisted);
+          state.visitCount = anonSession.visitCount;
+          state.isReturningReader = anonSession.isReturningReader;
+        }
         emitInitialPageView();
       }
       var headers = { "Content-Type": "application/json" };
@@ -1618,7 +1653,10 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
     // Cookie-free first-party Context-Slot Auction lookup for Panorama & publisher ad slots
     getContextSlot: async function (opts) {
       var o = opts || {};
-      var baseEndpoint = (o.endpoint || state.endpoint || "https://ftdp-node-production.up.railway.app").replace(/\\/+$/, "");
+      var baseEndpoint = validateSnippetEndpoint(
+        o.endpoint || state.endpoint || "https://ftdp-node-production.up.railway.app",
+        "FTDP.getContextSlot"
+      );
       var ctx = extractArticleContext();
       var topic = normalizeTopicSlug(o.topic || (ctx.topics && ctx.topics[0]) || "general-web") || "general-web";
       var params = ["topic=" + encodeURIComponent(topic)];

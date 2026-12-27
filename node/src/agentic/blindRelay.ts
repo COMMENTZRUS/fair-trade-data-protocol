@@ -12,6 +12,7 @@ import {
   getActiveConsentsForBlindRelay,
   VALID_COMPLIANCE_PURPOSES,
 } from "./complianceProofs";
+import { isConsentRevoked } from "./forceRevoke";
 import { scrubSensitiveText } from "./livingHistory";
 import { scanForRawPii } from "./piiGuard";
 import { CANONICAL_TOPIC_SLUG_RE } from "./privacyMath";
@@ -20,6 +21,7 @@ import { assertSafeExternalUrl, safeOutboundFetch, SafeFetchOptions } from "./ss
 export const MAX_BLIND_CAMPAIGNS = 500;
 const HEX32_RE = /^0x[0-9a-f]{64}$/i;
 const PURPOSE_SET = new Set<string>(VALID_COMPLIANCE_PURPOSES);
+const BLIND_EMAIL_PURPOSE_SET = new Set<string>(["marketing_email", "surveys", "product_updates"]);
 
 export interface StoredBlindCampaign {
   campaignId: string;
@@ -58,7 +60,7 @@ export async function createBlindCampaign(params: {
   | { ok: false; status: number; error: string }
 > {
   const { store, piiCrypto, deploymentId, rawBody, nowSec, outboundFetchOpts } = params;
-  if (!deploymentId || !store.state.deployments[deploymentId]) {
+  if (!deploymentId || !Object.hasOwn(store.state.deployments, deploymentId)) {
     return { ok: false, status: 404, error: "Deployment not found" };
   }
   const obj =
@@ -66,12 +68,23 @@ export async function createBlindCampaign(params: {
       ? (rawBody as Record<string, unknown>)
       : {};
 
+  const kindRaw = typeof obj.kind === "string" ? obj.kind.trim().toLowerCase() : "blind_email";
+  const kind: StoredBlindCampaign["kind"] =
+    kindRaw === "offerbox" || kindRaw === "survey" ? kindRaw : "blind_email";
+
   const rawPurpose = typeof obj.purpose === "string" ? obj.purpose.trim().toLowerCase() : "marketing_email";
   if (!PURPOSE_SET.has(rawPurpose)) {
     return {
       ok: false,
       status: 400,
       error: `Invalid purpose. Expected one of: ${VALID_COMPLIANCE_PURPOSES.join(", ")}`,
+    };
+  }
+  if (kind === "blind_email" && !BLIND_EMAIL_PURPOSE_SET.has(rawPurpose)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "blind_email campaigns only support purposes: marketing_email, surveys, product_updates",
     };
   }
   const purpose = rawPurpose as CompliancePurpose;
@@ -109,21 +122,40 @@ export async function createBlindCampaign(params: {
 
   let ctaUrl: string | undefined;
   if (typeof obj.ctaUrl === "string" && obj.ctaUrl.trim()) {
+    const rawCta = obj.ctaUrl.trim();
     try {
-      const checked = await assertSafeExternalUrl(obj.ctaUrl.trim(), outboundFetchOpts?.lookupAll);
+      const checked = await assertSafeExternalUrl(rawCta, outboundFetchOpts?.lookupAll);
+      if (checked.username || checked.password) {
+        return {
+          ok: false,
+          status: 400,
+          error: "pii_forbidden: embedded credentials in ctaUrl are not allowed",
+        };
+      }
+      const pathAndQuery = `${checked.pathname}${checked.search}${checked.hash}`;
+      const ctaPiiHit = scanForRawPii(
+        { cta: pathAndQuery },
+        "blindCampaign.ctaUrl",
+        0,
+        new Set(["cta"]),
+        { allowPlainUrls: true }
+      );
+      if (ctaPiiHit) {
+        return {
+          ok: false,
+          status: 400,
+          error: `pii_forbidden: ${ctaPiiHit.reason} in ctaUrl (blind campaigns cannot include personal contact data)`,
+        };
+      }
       ctaUrl = checked.toString();
-    } catch (err) {
+    } catch {
       return {
         ok: false,
         status: 400,
-        error: `Invalid ctaUrl: ${err instanceof Error ? err.message : String(err)}`,
+        error: "Invalid ctaUrl: must be a valid public HTTPS URL",
       };
     }
   }
-
-  const kindRaw = typeof obj.kind === "string" ? obj.kind.trim().toLowerCase() : "blind_email";
-  const kind: StoredBlindCampaign["kind"] =
-    kindRaw === "offerbox" || kindRaw === "survey" ? kindRaw : "blind_email";
 
   let offerUsdc: number | undefined;
   if (obj.offerUsdc !== undefined) {
@@ -166,7 +198,9 @@ export async function createBlindCampaign(params: {
   const relayEmails = matched.filter((m) => Boolean(m.email));
 
   if (relayEmails.length > 0 && kind === "blind_email") {
-    if (relayProvider === "resend" || relayProvider === "sendgrid") {
+    const shouldDispatchRelay =
+      relayProvider === "resend" || relayProvider === "sendgrid" || Boolean(relayUrlRaw);
+    if (shouldDispatchRelay) {
       const quota = checkAndReserveBlindEmailQuota(store, deploymentId, relayEmails.length, nowSec);
       if (!quota.ok) {
         return { ok: false, status: quota.status, error: quota.message };
@@ -199,7 +233,7 @@ export async function createBlindCampaign(params: {
             });
             if (res.ok) deliveredViaRelay += batch.length;
           }
-        } else {
+        } else if (relayProvider === "sendgrid") {
           // SendGrid v3: separate personalization per recipient so addresses are never exposed to peers
           const res = await safeOutboundFetch("https://api.sendgrid.com/v3/mail/send", {
             method: "POST",
@@ -224,23 +258,9 @@ export async function createBlindCampaign(params: {
             timeoutMs: outboundFetchOpts?.timeoutMs ?? 8_000,
           });
           if (res.ok) deliveredViaRelay = relayEmails.length;
-        }
-      } catch {
-        // refund unsent quota cleanly below
-      }
-      if (deliveredViaRelay < quota.reserved) {
-        refundBlindEmailQuota(store, deploymentId, quota.month, quota.reserved - deliveredViaRelay);
-      }
-    } else if (relayUrlRaw) {
-      try {
-        await assertSafeExternalUrl(relayUrlRaw, outboundFetchOpts?.lookupAll);
-        const res = await safeOutboundFetch(relayUrlRaw, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-FTDP-Blind-Relay": "v1",
-          },
-          body: JSON.stringify({
+        } else if (relayUrlRaw) {
+          await assertSafeExternalUrl(relayUrlRaw, outboundFetchOpts?.lookupAll);
+          const webhookBody = JSON.stringify({
             deploymentId,
             sponsorName,
             subject,
@@ -251,14 +271,36 @@ export async function createBlindCampaign(params: {
               subjectHash: m.subjectHash,
               consentProofHash: m.consentProofHash,
             })),
-          }),
-          lookupAll: outboundFetchOpts?.lookupAll,
-          fetchImpl: outboundFetchOpts?.fetchImpl,
-          timeoutMs: outboundFetchOpts?.timeoutMs ?? 6_000,
-        });
-        if (res.ok) deliveredViaRelay = relayEmails.length;
+          });
+          const webhookSecret = (process.env.FTDP_BLIND_EMAIL_WEBHOOK_SECRET || "").trim();
+          const tsHeader = String(nowSec);
+          const relayHeaders: Record<string, string> = {
+            "Content-Type": "application/json",
+            "X-FTDP-Blind-Relay": "v1",
+            "X-FTDP-Timestamp": tsHeader,
+          };
+          if (webhookSecret) {
+            const sig = crypto
+              .createHmac("sha256", webhookSecret)
+              .update(`${tsHeader}.${webhookBody}`, "utf8")
+              .digest("hex");
+            relayHeaders["X-FTDP-Signature"] = `sha256=${sig}`;
+          }
+          const res = await safeOutboundFetch(relayUrlRaw, {
+            method: "POST",
+            headers: relayHeaders,
+            body: webhookBody,
+            lookupAll: outboundFetchOpts?.lookupAll,
+            fetchImpl: outboundFetchOpts?.fetchImpl,
+            timeoutMs: outboundFetchOpts?.timeoutMs ?? 6_000,
+          });
+          if (res.ok) deliveredViaRelay = relayEmails.length;
+        }
       } catch {
-        // Relay failures leave offers queued cleanly in the quiet OfferBox with zero email exposure
+        // refund unsent quota cleanly below; offers still queue in the quiet OfferBox with zero email exposure
+      }
+      if (deliveredViaRelay < quota.reserved) {
+        refundBlindEmailQuota(store, deploymentId, quota.month, quota.reserved - deliveredViaRelay);
       }
     }
   }
@@ -313,13 +355,28 @@ export function listOfferBoxForSubjectHashes(store: FtdpStore, subjectHashes: st
   const ag = ensureAgenticState(store);
   const dismissed = new Set<string>();
   for (const h of cleanHashes) {
-    for (const cid of ag.offerBoxDismissals?.[h] || []) dismissed.add(`${h}:${cid}`);
+    const list =
+      ag.offerBoxDismissals && Object.hasOwn(ag.offerBoxDismissals, h)
+        ? ag.offerBoxDismissals[h]
+        : [];
+    for (const cid of list) dismissed.add(`${h}:${cid}`);
+  }
+
+  const revokedByDepAndHash = new Set<string>();
+  for (const rec of Object.values(ag.complianceConsents || {})) {
+    if (rec.status === "revoked" && cleanHashes.has(rec.subjectHash)) {
+      revokedByDepAndHash.add(`${rec.deploymentId}:${rec.subjectHash}`);
+    }
   }
 
   const offers: Array<Record<string, unknown>> = [];
   for (const c of Object.values(ag.blindCampaigns || {}).sort((a, b) => b.createdAt - a.createdAt)) {
     const matchedHash = c.recipientSubjectHashes.find(
-      (h) => cleanHashes.has(h) && !dismissed.has(`${h}:${c.campaignId}`)
+      (h) =>
+        cleanHashes.has(h) &&
+        !dismissed.has(`${h}:${c.campaignId}`) &&
+        !revokedByDepAndHash.has(`${c.deploymentId}:${h}`) &&
+        !isConsentRevoked(store, { uidHash: h })
     );
     if (!matchedHash) continue;
     offers.push({
@@ -350,12 +407,15 @@ export function dismissOfferBoxItem(params: {
     return { ok: false, status: 400, error: "Valid 0x-prefixed SHA-256 subjectHash is required" };
   }
   const ag = ensureAgenticState(params.store);
-  const campaign = ag.blindCampaigns?.[params.campaignId];
+  const campaign =
+    ag.blindCampaigns && Object.hasOwn(ag.blindCampaigns, params.campaignId)
+      ? ag.blindCampaigns[params.campaignId]
+      : undefined;
   if (!campaign || !campaign.recipientSubjectHashes.includes(hash)) {
     return { ok: false, status: 404, error: "OfferBox item not found for this subjectHash" };
   }
   if (!ag.offerBoxDismissals) ag.offerBoxDismissals = {};
-  const list = ag.offerBoxDismissals[hash] || [];
+  const list = Object.hasOwn(ag.offerBoxDismissals, hash) ? ag.offerBoxDismissals[hash] : [];
   if (!list.includes(params.campaignId)) {
     list.push(params.campaignId);
     ag.offerBoxDismissals[hash] = list.slice(-200);

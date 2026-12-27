@@ -237,6 +237,105 @@ test("Compliance SaaS USDC x402 checkout, monthly receipt quota, renewal stackin
       (await call("GET", `/v1/compliance/deployments/${depId}/plan`, { Authorization: `Bearer ${ownerJwt}` })).body
     );
     assert.equal(updatedPlan.usage.blindEmailsSent, 1);
+
+    // 9. Regression: Webhook blind relay provider enforces quota & HMAC-signs payload when secret is set
+    delete process.env.RESEND_API_KEY;
+    delete process.env.FTDP_BLIND_RELAY_FROM;
+    process.env.FTDP_BLIND_EMAIL_WEBHOOK_URL = "https://relay.example.org/hook";
+    const prevWebhookSecret = process.env.FTDP_BLIND_EMAIL_WEBHOOK_SECRET;
+    process.env.FTDP_BLIND_EMAIL_WEBHOOK_SECRET = "relay_hmac_test_secret_123";
+    const freeDepId = "dep_saas_free_quota_check";
+    store.state.deployments[freeDepId] = {
+      id: freeDepId,
+      organizationId: "org_free",
+      name: "free-site.example",
+      adminAddress: "0x5555555555555555555555555555555555555555",
+      ownerPrivyId,
+      flags: [],
+      createdAt: nowSec,
+    } as any;
+    await call("POST", "/v1/compliance/opt-ins", { Authorization: `Bearer ${ownerJwt}` }, {
+      deploymentId: freeDepId,
+      subjectHash: contactHash(freeDepId, "freeuser@saas.example"),
+      contactPayload: { email: "freeuser@saas.example" },
+      purposes: ["marketing_email"],
+      jurisdiction: "GDPR",
+    });
+    try {
+      // Free tier has 0 email relay quota -> webhook provider MUST return 402
+      const freeRelayRes = await call("POST", "/v1/compliance/blind-campaigns", { Authorization: `Bearer ${ownerJwt}` }, {
+        deploymentId: freeDepId,
+        purpose: "marketing_email",
+        kind: "blind_email",
+        sponsorName: "Free Co",
+        subject: "Should Be Quota Blocked",
+        bodyText: "Should not dispatch on free tier.",
+      });
+      assert.equal(freeRelayRes.status, 402);
+
+      // Disallowed blind_email purpose rejected (400)
+      const badPurposeRes = await call("POST", "/v1/compliance/blind-campaigns", { Authorization: `Bearer ${ownerJwt}` }, {
+        deploymentId: depId,
+        purpose: "analytics",
+        kind: "blind_email",
+        sponsorName: "Growth Co",
+        subject: "Wrong Purpose",
+        bodyText: "Analytics purpose cannot send blind_email.",
+      });
+      assert.equal(badPurposeRes.status, 400);
+
+      // Paid Growth deployment sends via webhook relay with HMAC signature & increments quota
+      const webhookCapture: Array<{ sig: string; ts: string; rawBody: string }> = [];
+      const paidRelaySrv = createFtdpServer({
+        store,
+        apiKey: "cmp-op-key",
+        jwtSecret,
+        piiCrypto: new PiiEnvelopeCrypto("compliance-billing-pii-key-32-bytes!"),
+        nowSec: () => nowSec,
+        outboundFetchOpts: {
+          lookupAll: async () => [{ address: "93.184.216.34", family: 4 as const }],
+          fetchImpl: (async (_url: string | URL, init?: RequestInit) => {
+            const h = new Headers(init?.headers);
+            webhookCapture.push({
+              sig: h.get("x-ftdp-signature") || "",
+              ts: h.get("x-ftdp-timestamp") || "",
+              rawBody: String(init?.body || ""),
+            });
+            return new Response(JSON.stringify({ ok: true }), { status: 200 });
+          }) as typeof fetch,
+        },
+      });
+      const paidRelayRes = await paidRelaySrv.handleRequest(
+        "POST",
+        "/v1/compliance/blind-campaigns",
+        { host: "api.fairtradedata.org", "content-type": "application/json", authorization: `Bearer ${ownerJwt}` },
+        JSON.stringify({
+          deploymentId: depId,
+          purpose: "marketing_email",
+          kind: "blind_email",
+          sponsorName: "FairTrade Demo",
+          subject: "Signed Webhook Relay",
+          bodyText: "Delivered with HMAC signature.",
+        }),
+        "127.0.0.1"
+      );
+      assert.equal(paidRelayRes.status, 201);
+      assert.equal(webhookCapture.length, 1);
+      const expectedSig =
+        "sha256=" +
+        crypto
+          .createHmac("sha256", "relay_hmac_test_secret_123")
+          .update(`${webhookCapture[0].ts}.${webhookCapture[0].rawBody}`, "utf8")
+          .digest("hex");
+      assert.equal(webhookCapture[0].sig, expectedSig);
+      const planAfterHook = JSON.parse(
+        (await call("GET", `/v1/compliance/deployments/${depId}/plan`, { Authorization: `Bearer ${ownerJwt}` })).body
+      );
+      assert.equal(planAfterHook.usage.blindEmailsSent, 2);
+    } finally {
+      if (prevWebhookSecret === undefined) delete process.env.FTDP_BLIND_EMAIL_WEBHOOK_SECRET;
+      else process.env.FTDP_BLIND_EMAIL_WEBHOOK_SECRET = prevWebhookSecret;
+    }
   } finally {
     if (prevResend === undefined) delete process.env.RESEND_API_KEY;
     else process.env.RESEND_API_KEY = prevResend;

@@ -9,9 +9,9 @@ runtime_context = "strict"
 [settings]
 type = "object"
 
-[settings.fields.endpoint]
-name = "FTDP Node Endpoint"
-description = "HTTPS FTDP node endpoint (e.g. https://ftdp-node-production.up.railway.app)"
+[settings.fields.proxyBase]
+name = "Shopify App Proxy Path or HTTPS URL"
+description = "App Proxy route that attaches x-ftdp-write-token server-side (e.g. /apps/ftdp-compliance)"
 type = "single_line_text_field"
 
 [settings.fields.unionId]

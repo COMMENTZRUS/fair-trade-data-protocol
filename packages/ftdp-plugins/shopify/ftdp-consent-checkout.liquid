@@ -1,11 +1,16 @@
 {% comment %}
-  Fair Trade Data Protocol (FTDP) — Shopify Checkout / Newsletter Consent Block (v1.6.0)
-  Paste into sections/ftdp-consent-checkout.liquid or your footer/newsletter template.
-  Note: Uses server-proxy writeToken if configured via Theme App Extension / metafield.
-  Raw email & phone are hashed locally in the browser on revocation (never sent raw).
+  Fair Trade Data Protocol (FTDP) — Shopify Checkout / Newsletter Consent Block (v1.7.0)
+  Routes submissions strictly through the Shopify App Proxy (/apps/ftdp-compliance/opt-in)
+  so deployment write tokens NEVER appear in storefront HTML or client-side JavaScript.
+  For full Theme App Extension support, use extensions/ftdp-consent-theme/.
 {% endcomment %}
-<div class="ftdp-consent-block" data-ftdp-deployment="{{ block.settings.deployment_id | escape }}" data-ftdp-list="{{ block.settings.list_slug | default: 'shopify-buyers' | escape }}">
-  <script src="https://fairtradedata.org/ftdp-snippet.js" defer></script>
+<div
+  class="ftdp-consent-block"
+  data-ftdp-proxy="{{ block.settings.proxy_base | default: '/apps/ftdp-compliance' | escape }}"
+  data-ftdp-list="{{ block.settings.list_slug | default: 'shopify-buyers' | escape }}"
+  data-ftdp-policy="{{ block.settings.policy_version | default: '2026-04' | escape }}"
+>
+  <script src="https://fairtradedata.org/sdk/ftdp-snippet.js" defer></script>
   <form id="ftdp-shopify-consent-form" class="ftdp-consent-form">
     <label for="ftdp-email">Email</label>
     <input id="ftdp-email" name="email" type="email" autocomplete="email" required placeholder="you@example.com" />
@@ -31,57 +36,48 @@
   (function () {
     var root = document.querySelector(".ftdp-consent-block");
     if (!root) return;
-    var deploymentId = root.getAttribute("data-ftdp-deployment") || "";
+    var proxyBase = (root.getAttribute("data-ftdp-proxy") || "/apps/ftdp-compliance").replace(/\/+$/, "");
     var listSlug = root.getAttribute("data-ftdp-list") || "shopify-buyers";
+    var policyVersion = root.getAttribute("data-ftdp-policy") || "2026-04";
     var form = document.getElementById("ftdp-shopify-consent-form");
     var status = document.getElementById("ftdp-consent-status");
     if (!form) return;
 
     form.addEventListener("submit", async function (ev) {
       ev.preventDefault();
-      if (!window.FTDP || !deploymentId) return;
       var email = (document.getElementById("ftdp-email") || {}).value || "";
       var phone = (document.getElementById("ftdp-phone") || {}).value || "";
+      var emailChecked = Boolean((document.getElementById("ftdp-optin-email") || {}).checked);
       var smsChecked = Boolean((document.getElementById("ftdp-optin-sms") || {}).checked);
       var tz = "";
       try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (_) {}
 
-      window.FTDP.init({
-        endpoint: "{{ block.settings.endpoint | default: 'https://ftdp-node-production.up.railway.app' | escape }}",
-        deploymentId: deploymentId,
-        writeToken: "{{ block.settings.write_token | escape }}",
-        compliance: {
-          policyVersion: "{{ block.settings.policy_version | default: '2026-01' | escape }}",
-          jurisdiction: smsChecked ? "TCPA" : "GDPR",
-          defaultListSlug: listSlug
-        }
-      });
-
+      if (status) status.textContent = "Saving verified consent receipt...";
       try {
-        var emailProof = await window.FTDP.recordOptIn({
-          email: email,
-          channel: "email",
-          purposes: ["marketing_email"],
-          jurisdiction: "GDPR",
-          listSlug: listSlug,
-          optInMethod: "checkbox_form"
-        });
-        if (smsChecked && phone.trim()) {
-          await window.FTDP.recordOptIn({
-            phone: phone,
-            channel: "sms",
-            purposes: ["marketing_sms"],
-            jurisdiction: "TCPA",
+        var res = await fetch(proxyBase + "/opt-in", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: email.trim(),
+            emailConsent: emailChecked,
+            phone: phone.trim(),
+            smsConsent: smsChecked,
             quietHoursTimezone: tz,
-            listSlug: listSlug + "-sms",
-            optInMethod: "checkbox_form"
-          });
-        }
-        if (status) {
-          status.textContent = "Verified consent receipt saved: " + emailProof.consentProofHash.slice(0, 14) + "...";
+            listSlug: listSlug,
+            policyVersion: policyVersion
+          })
+        });
+        var data = await res.json().catch(function () { return {}; });
+        if (res.ok && data.consentProofHash) {
+          if (status) {
+            status.textContent = "Verified consent receipt saved: " + String(data.consentProofHash).slice(0, 14) + "...";
+          }
+          form.reset();
+        } else if (status) {
+          status.textContent = "Could not save consent receipt: " + (data.error || "error");
         }
       } catch (err) {
-        if (status) status.textContent = "Could not save consent receipt: " + (err && err.message ? err.message : "error");
+        if (status) status.textContent = "Could not save consent receipt: " + (err && err.message ? err.message : "network error");
       }
     });
   })();
@@ -91,11 +87,9 @@
   "name": "FTDP Consent Receipt Form",
   "target": "section",
   "settings": [
-    { "type": "text", "id": "deployment_id", "label": "FTDP Deployment ID" },
+    { "type": "text", "id": "proxy_base", "label": "Shopify App Proxy Path", "default": "/apps/ftdp-compliance" },
     { "type": "text", "id": "list_slug", "label": "Smart List Slug", "default": "shopify-buyers" },
-    { "type": "text", "id": "policy_version", "label": "Privacy Policy Version", "default": "2026-01" },
-    { "type": "text", "id": "endpoint", "label": "FTDP Node Endpoint", "default": "https://ftdp-node-production.up.railway.app" },
-    { "type": "text", "id": "write_token", "label": "Deployment Write Token (prefer server proxy in prod)" }
+    { "type": "text", "id": "policy_version", "label": "Privacy Policy Version", "default": "2026-04" }
   ]
 }
 {% endschema %}

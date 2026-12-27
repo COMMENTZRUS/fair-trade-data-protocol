@@ -20,6 +20,7 @@ jobs:
           node-version: "22"
       - name: Install contract dependencies
         working-directory: contracts
+        # Keep npm install where lockfile parity may lag workspace updates; switch to npm ci once lockfiles are verified in CI.
         run: npm install --no-audit --no-fund
       - name: Compile with solc-js & run pure-JS EVM suite + fuzz invariants
         working-directory: contracts
@@ -38,6 +39,7 @@ jobs:
         with:
           node-version: "22"
       - name: Install @ftdp/da-anchor, @ftdp/agent-sdk, @ftdp/sdk, and @ftdp/node workspace dependencies
+        # No committed root package-lock.json exists for these workspaces; keep npm install until a workspace lockfile is committed.
         run: npm install --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --no-audit --no-fund
       - name: Build & test @ftdp/da-anchor
         working-directory: packages/da-anchor
@@ -104,6 +106,7 @@ jobs:
         run: |
           npm install --prefix contracts --no-audit --no-fund
           npm run compile:solc --prefix contracts
+          # No committed root package-lock.json exists for these workspaces; keep npm install until a workspace lockfile is committed.
           npm install --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --no-audit --no-fund
           npm run build --prefix packages/da-anchor
           npm run build --prefix packages/agent-sdk
@@ -178,6 +181,38 @@ jobs:
           node-version: "22"
       - name: Typecheck & build FTDP Portal
         working-directory: apps/portal
+        # Keep npm install pending lockfile sync verification; switch to npm ci once lockfile parity is enforced.
         run: |
           npm install --no-audit --no-fund
           npm run build
+
+  extension-and-plugins:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: Run Living History extension firewall & security tests
+        run: node --test apps/passport-extension/test/firewall.test.mjs
+      - name: Run Shopify plugin HMAC, App Proxy & GDPR webhook tests
+        run: node --test packages/ftdp-plugins/shopify/test/shopify-webhooks.test.mjs
+
+  security-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: Non-blocking npm audit (portal production dependencies)
+        working-directory: apps/portal
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+      - name: Non-blocking npm audit (contracts production dependencies)
+        working-directory: contracts
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+      - name: Non-blocking npm audit (SDK & node workspaces)
+        continue-on-error: true
+        run: npm audit --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --omit=dev --audit-level=high

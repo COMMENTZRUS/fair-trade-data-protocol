@@ -50,7 +50,7 @@ const klRes = await fetch("https://a.klaviyo.com/api/profile-bulk-import-jobs/",
   body: JSON.stringify(body),
 });
 if (!klRes.ok) {
-  console.error(`Klaviyo import failed (HTTP ${klRes.status}): ${await klRes.text()}`);
+  console.error(`Klaviyo import failed (HTTP ${klRes.status})`);
   process.exit(1);
 }
 console.log("Klaviyo Smart Contact List job created.");

@@ -402,6 +402,7 @@ export function buildUnionContextPack(
   const cohort = buildZeroPiiCohortPayload(store, unionId, undefined, {
     nowSec,
     antiReconstructionStrict: opts?.antiReconstructionStrict,
+    consumeEpochBudget: false,
   });
   const consentRoot = computeUnionConsentRoot(store, unionId);
   const schemaHash = computeSchemaHash(profile.schema);

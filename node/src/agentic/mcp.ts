@@ -73,6 +73,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
       properties: {
         unionId: { type: "string" },
         topic: { type: "string" },
+        region: { type: "string", description: "Optional coarse ISO-2 country or subregion/timezone cohort (e.g. US, US-ET); auto-rolls up below k=20." },
         paymentProof: {
           type: "object",
           properties: {
@@ -152,13 +153,14 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: "ftdp_get_union_sample",
-    description: "Fetch a free ($0.00) k>=10 zero-PII sample preview, Data Quality/Freshness SLA score (0-100), and USDC subscription plans for a Data Union.",
+    description: "Fetch a free ($0.00) k>=20 zero-PII sample preview, Data Quality/Freshness SLA score (0-100), and USDC subscription plans for a Data Union.",
     requiredScope: "read:catalog",
     inputSchema: {
       type: "object",
       properties: {
         unionId: { type: "string" },
         topic: { type: "string" },
+        region: { type: "string", description: "Optional coarse ISO-2 country or subregion/timezone cohort (e.g. US, US-ET); auto-rolls up below k=20." },
       },
       required: ["unionId"],
     },
@@ -358,6 +360,7 @@ export async function handleMcpPost(params: {
       case "ftdp_query_union": {
         const unionId = typeof args.unionId === "string" ? args.unionId.trim() : "";
         const topic = typeof args.topic === "string" ? args.topic.trim() : undefined;
+        const region = typeof args.region === "string" ? args.region.trim() : undefined;
         const paymentProofObj =
           args.paymentProof && typeof args.paymentProof === "object"
             ? JSON.stringify(args.paymentProof)
@@ -366,6 +369,7 @@ export async function handleMcpPost(params: {
           store,
           unionId,
           topicFilter: topic,
+          regionFilter: region,
           headers: paymentProofObj ? { "x-payment": paymentProofObj } : {},
           agentKey,
           actorId: agentKey.tenantId || agentKey.id,
@@ -508,7 +512,15 @@ export async function handleMcpPost(params: {
       case "ftdp_get_union_sample": {
         const unionId = typeof args.unionId === "string" ? args.unionId.trim() : "";
         const topic = typeof args.topic === "string" ? args.topic.trim() : undefined;
-        const sampleRes = buildFreeUnionSample({ store, unionId, topicFilter: topic, nowSec });
+        const region = typeof args.region === "string" ? args.region.trim() : undefined;
+        const sampleRes = buildFreeUnionSample({
+          store,
+          unionId,
+          topicFilter: topic,
+          regionFilter: region,
+          buyerKey: agentKey.tenantId || agentKey.id,
+          nowSec,
+        });
         if (!sampleRes.ok) return wrapToolResult({ error: sampleRes.error, status: sampleRes.status }, true);
         return wrapToolResult(sampleRes.sample);
       }

@@ -22,8 +22,18 @@ import {
 } from "../agentic/solanaAnchor";
 import {
   extractHeliusWebhookSignatures,
+  ingestForceRevoke,
   prepareForceRevokePayload,
+  scanSolanaForceRevokeInbox,
 } from "../agentic/forceRevoke";
+import {
+  generateEd25519CapabilityKeyPair,
+  issueCapabilityToken,
+  parseCapabilityToken,
+  verifyCapabilityChain,
+} from "@ftdp/sdk";
+import { lookupSolanaAccessGrant } from "../agentic/accessControl";
+import { buildZeroPiiCohortPayload, handleX402UnionQuery } from "../agentic/x402";
 
 function makeEd25519SolanaKeypair() {
   const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
@@ -386,4 +396,300 @@ test("Helius instant L1 force-revoke webhook fails closed, validates Bearer secr
     if (prevRpc === undefined) delete process.env.FTDP_SOLANA_RPC_URL;
     else process.env.FTDP_SOLANA_RPC_URL = prevRpc;
   }
+});
+
+test("Audit remediations: cluster RPC defaults, webhook 503 retry, scanner HTTP 200 error/tx_not_found, UCAN topics:[], x402 P0-3 & pre-burn 429, URL redaction", async () => {
+  // 1. Cluster-aware default RPC & NaN guard & path API-key redaction
+  assert.equal(resolveSolanaRpcUrl({ FTDP_SOLANA_CLUSTER: "devnet" }), "https://api.devnet.solana.com");
+  assert.equal(resolveSolanaRpcUrl({ FTDP_SOLANA_CLUSTER: "testnet" }), "https://api.testnet.solana.com");
+  assert.throws(() => resolveSolanaRpcUrl({ FTDP_SOLANA_CLUSTER: "bogus" }));
+  assert.throws(() => buildSetComputeUnitLimitInstruction(Number.NaN));
+  assert.equal(
+    redactRpcUrl("https://mainnet.helius-rpc.com/api-key/SECRET_PATH_TOKEN/rpc?api-key=QUERY_SECRET"),
+    "https://mainnet.helius-rpc.com/api-key/[REDACTED]/rpc"
+  );
+
+  // 2. extractHeliusWebhookSignatures takes only signatures[0]
+  const sigA = base58Encode(crypto.randomBytes(64));
+  const sigB = base58Encode(crypto.randomBytes(64));
+  assert.deepEqual(extractHeliusWebhookSignatures([{ signatures: [sigA, sigB] }]), [sigA]);
+
+  // 3. UCAN topics: [] rejected in parseCapabilityToken & verifyCapabilityChain
+  const rootKp = generateEd25519CapabilityKeyPair();
+  const childKp = generateEd25519CapabilityKeyPair();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const validRoot = issueCapabilityToken(
+    {
+      aud: childKp.publicKeyBase58,
+      res: "union:du_topnews_crypto_pulse",
+      act: ["query", "delegate"],
+      topics: ["ai"],
+      iat: nowSec,
+      exp: nowSec + 3600,
+    },
+    rootKp.secretKeyHex
+  );
+  const forgedEmptyTopicsPayload = {
+    v: 1,
+    id: "cap_empty_topics",
+    iss: childKp.publicKeyBase58,
+    aud: childKp.publicKeyBase58,
+    res: "union:du_topnews_crypto_pulse",
+    act: ["query"],
+    topics: [] as string[],
+    iat: nowSec,
+    exp: nowSec + 1800,
+    revHash: `0x${crypto.createHash("sha256").update(`ftdp:cap-revoke:cap_empty_topics:${childKp.publicKeyBase58}`).digest("hex")}`,
+    prf: validRoot.token,
+  };
+  const pkcs8Prefix = Buffer.from("302e020100300506032b657004220420", "hex");
+  const childPriv = crypto.createPrivateKey({
+    key: Buffer.concat([pkcs8Prefix, Buffer.from(childKp.secretKeyHex, "hex")]),
+    format: "der",
+    type: "pkcs8",
+  });
+  const encodedForged = `ftdp_cap_v1.${Buffer.from(JSON.stringify(forgedEmptyTopicsPayload), "utf8").toString("base64url")}`;
+  const forgedSig = crypto.sign(null, Buffer.from(encodedForged, "utf8"), childPriv).toString("base64url");
+  const forgedToken = `${encodedForged}.${forgedSig}`;
+  assert.equal(parseCapabilityToken(forgedToken), null);
+  assert.equal(
+    verifyCapabilityChain(forgedToken, { trustedRootIssuers: [rootKp.publicKeyBase58], nowSec }).valid,
+    false
+  );
+
+  // 4. Force-revoke: cluster field, Feb 30 rollover rejection, HTTP 200 JSON-RPC error + transient tx_not_found preserve cursor, API->L1 upgrade
+  const store = new FtdpStore();
+  ensureAgenticState(store);
+  const userKp = makeEd25519SolanaKeypair();
+  const prep = prepareForceRevokePayload({
+    unionId: "*",
+    userSolanaPubkey: userKp.pubkeyBase58,
+    nowSec,
+  });
+  assert.equal(prep.ok, true);
+  assert.equal(typeof prep.memoTemplate.c, "string");
+  assert.ok(prep.signingMessage.includes(`|c=${prep.memoTemplate.c}`));
+
+  const badDate = "2026-02-30T00:00:00Z";
+  const badDateMsg = `ftdp:revoke:v1|u=*|w=${userKp.pubkeyBase58}|ch=${prep.memoTemplate.ch}|ts=${badDate}|n=${prep.memoTemplate.n}|c=${prep.memoTemplate.c}`;
+  const badDateRes = await ingestForceRevoke({
+    store,
+    nowSec,
+    memoPayload: {
+      ...prep.memoTemplate,
+      ts: badDate,
+      s: base58Encode(crypto.sign(null, Buffer.from(badDateMsg, "utf8"), userKp.privateKey)),
+    },
+  });
+  assert.equal(badDateRes.ok, false);
+  assert.equal(badDateRes.code, "invalid_timestamp");
+
+  // Pre-ingest via API then upgrade source to solana_l1_scanner when seen on-chain
+  const apiMemo = {
+    ...prep.memoTemplate,
+    s: base58Encode(crypto.sign(null, Buffer.from(prep.signingMessage, "utf8"), userKp.privateKey)),
+  };
+  const apiIng = await ingestForceRevoke({ store, nowSec, memoPayload: apiMemo });
+  assert.equal(apiIng.ok, true);
+  assert.equal(apiIng.revocation.source, "api");
+  const l1TxSig = base58Encode(crypto.randomBytes(64));
+  const l1Ing = await ingestForceRevoke({
+    store,
+    nowSec,
+    txSignature: l1TxSig,
+    source: "solana_l1_scanner",
+    fetchImpl: (async () =>
+      new Response(
+        JSON.stringify({
+          result: {
+            meta: { err: null },
+            transaction: {
+              message: {
+                instructions: [
+                  {
+                    programId: "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr",
+                    parsed: JSON.stringify(apiMemo),
+                  },
+                ],
+              },
+            },
+          },
+        }),
+        { status: 200 }
+      )) as typeof fetch,
+  });
+  assert.equal(l1Ing.ok, true);
+  assert.equal(l1Ing.revocation.source, "solana_l1_scanner");
+  assert.equal(l1Ing.revocation.txSignature, l1TxSig);
+
+  // Scanner must NOT advance cursor on HTTP 200 { error } or transient tx_not_found
+  const scanStore = new FtdpStore();
+  ensureAgenticState(scanStore);
+  const inboxAddr = makeEd25519SolanaKeypair().pubkeyBase58;
+  const page0Sig = base58Encode(crypto.randomBytes(64));
+  await scanSolanaForceRevokeInbox({
+    store: scanStore,
+    inboxAddress: inboxAddr,
+    rpcUrl: "https://mainnet.helius-rpc.com/?api-key=mock",
+    limit: 1,
+    nowSec,
+    fetchImpl: (async (_u: string | URL, init?: RequestInit) => {
+      const req = JSON.parse(String(init?.body || "{}")) as { method?: string; params?: any[] };
+      if (req.method === "getSignaturesForAddress") {
+        if (req.params?.[1]?.before) {
+          return new Response(JSON.stringify({ error: { code: -32005, message: "rate limited" } }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ result: [{ signature: page0Sig, err: null }] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ result: null }), { status: 200 });
+    }) as typeof fetch,
+  });
+  assert.equal(ensureAgenticState(scanStore).forceRevokeInboxCursor, undefined);
+
+  // 5. Helius webhook returns 503 on HTTP 200 JSON-RPC error & accepts case-insensitive bearer
+  const prevSecret = process.env.HELIUS_WEBHOOK_SECRET;
+  const prevRpc = process.env.FTDP_SOLANA_RPC_URL;
+  process.env.HELIUS_WEBHOOK_SECRET = "webhook-retry-test-secret";
+  process.env.FTDP_SOLANA_RPC_URL = "https://mainnet.helius-rpc.com/?api-key=SECRET_WH";
+  try {
+    const whStore = new FtdpStore();
+    ensureAgenticState(whStore);
+    const whSrv = createFtdpServer({
+      store: whStore,
+      apiKey: "wh-op-key",
+      jwtSecret: "wh-jwt-secret-1234567890",
+      piiCrypto: new PiiEnvelopeCrypto("wh-pii-key-32-bytes-12345678901!"),
+      nowSec: () => nowSec,
+      outboundFetchOpts: {
+        fetchImpl: (async () =>
+          new Response(JSON.stringify({ error: { code: -32000, message: "RPC down" } }), { status: 200 })) as typeof fetch,
+      },
+    });
+    const whRes = await whSrv.handleRequest(
+      "POST",
+      "/api/webhooks/helius/force-revoke",
+      {
+        host: "api.fairtradedata.org",
+        "content-type": "application/json",
+        authorization: "bearer webhook-retry-test-secret",
+      },
+      JSON.stringify([{ signature: base58Encode(crypto.randomBytes(64)) }]),
+      "127.0.0.1"
+    );
+    assert.equal(whRes.status, 503);
+    assert.equal(JSON.parse(whRes.body).retryable, true);
+
+    // 6. lookupSolanaAccessGrant redacts RPC ?api-key=
+    const grantRes = await lookupSolanaAccessGrant({
+      store: whStore,
+      unionId: "du_topnews_crypto_pulse",
+      buyerPubkey: userKp.pubkeyBase58,
+      verifyOnChain: true,
+      nowSec,
+      fetchImpl: (async () => {
+        throw new Error("failed https://mainnet.helius-rpc.com/?api-key=SECRET_WH");
+      }) as typeof fetch,
+    });
+    assert.equal(grantRes.ok, true);
+    const grantErr = String((grantRes.data.onChain as any)?.error || "");
+    assert.ok(!grantErr.includes("SECRET_WH"), `Expected redacted secret, got: ${grantErr}`);
+  } finally {
+    if (prevSecret === undefined) delete process.env.HELIUS_WEBHOOK_SECRET;
+    else process.env.HELIUS_WEBHOOK_SECRET = prevSecret;
+    if (prevRpc === undefined) delete process.env.FTDP_SOLANA_RPC_URL;
+    else process.env.FTDP_SOLANA_RPC_URL = prevRpc;
+  }
+
+  // 7. x402 P0-3: resolvedRegion keying & free sample budget isolation + reject ?paymentProof= + no tx burn on 429
+  const xStore = new FtdpStore();
+  const xAg = ensureAgenticState(xStore);
+  const xUnion = "du_topnews_crypto_pulse";
+  const epochId = Math.floor(nowSec / 3600);
+  const baselineGlobal = buildZeroPiiCohortPayload(xStore, xUnion, undefined, {
+    nowSec,
+    antiReconstructionStrict: true,
+  });
+  const usStates = [
+    "US-AL", "US-AK", "US-AZ", "US-AR", "US-CA",
+    "US-CO", "US-CT", "US-DE", "US-FL", "US-GA",
+    "US-HI", "US-ID", "US-IL", "US-IN", "US-IA",
+    "US-KS", "US-KY", "US-LA", "US-ME", "US-MD",
+  ];
+  for (const fakeReg of usStates) {
+    const snap = buildZeroPiiCohortPayload(xStore, xUnion, undefined, {
+      nowSec,
+      antiReconstructionStrict: true,
+      regionFilter: fakeReg,
+      consumeEpochBudget: false,
+    });
+    assert.equal(snap.regionFilter?.resolvedRegion, "GLOBAL");
+    assert.deepEqual(snap.topCategories, baselineGlobal.topCategories);
+  }
+  assert.equal(xAg.unionEpochTopicBudgets?.[`${xUnion}:${epochId}`]?.topics.length, 1);
+
+  const qpRes = await handleX402UnionQuery({
+    store: xStore,
+    unionId: xUnion,
+    headers: {},
+    queryProof: "{\"nonce\":\"n\",\"txSignature\":\"s\"}",
+    agentKey: null,
+    actorId: "buyer-qp",
+    nowSec,
+    signingSecret: "x402-test-secret",
+    antiReconstructionStrict: true,
+  });
+  assert.equal(qpRes.status, 400);
+  assert.equal(qpRes.body.error, "payment_proof_in_query_forbidden");
+
+  // Pre-invoice 429 & unburned txSignature when budget is exhausted
+  const xBuyer = "buyer-burn-check";
+  const xChallengeRes = await handleX402UnionQuery({
+    store: xStore,
+    unionId: xUnion,
+    headers: {},
+    agentKey: null,
+    actorId: xBuyer,
+    nowSec,
+    signingSecret: "x402-test-secret",
+    antiReconstructionStrict: true,
+  });
+  assert.equal(xChallengeRes.status, 402);
+  const chNonce = (xChallengeRes.body.paymentRequirements as { nonce: string }).nonce;
+  // Exhaust buyer's 6 distinct epochs directly before submitting proof
+  const { checkAndConsumeCrossEpochBudget } = await import("../agentic/x402");
+  for (let h = 1; h <= 6; h++) {
+    checkAndConsumeCrossEpochBudget(xStore, {
+      unionId: xUnion,
+      buyerKey: xBuyer,
+      nowSec: nowSec - h * 3600,
+      strict: true,
+    });
+  }
+  const preInv429 = await handleX402UnionQuery({
+    store: xStore,
+    unionId: xUnion,
+    headers: {},
+    agentKey: null,
+    actorId: xBuyer,
+    nowSec,
+    signingSecret: "x402-test-secret",
+    antiReconstructionStrict: true,
+  });
+  assert.equal(preInv429.status, 429);
+
+  const txSigUnburned = base58Encode(crypto.randomBytes(64));
+  const pay429 = await handleX402UnionQuery({
+    store: xStore,
+    unionId: xUnion,
+    headers: { "x-payment": JSON.stringify({ nonce: chNonce, txSignature: txSigUnburned }) },
+    agentKey: null,
+    actorId: xBuyer,
+    nowSec,
+    signingSecret: "x402-test-secret",
+    antiReconstructionStrict: true,
+    paymentVerifier: async () => ({ verified: true }),
+  });
+  assert.equal(pay429.status, 429);
+  assert.equal(xAg.x402Challenges[chNonce].consumedAtMs, undefined);
+  assert.equal(Object.hasOwn(xAg.x402ConsumedTxs, txSigUnburned), false);
 });

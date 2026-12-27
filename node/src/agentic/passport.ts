@@ -322,6 +322,16 @@ export function validatePassportSignalPayload(raw: unknown): PassportValidationR
       ? obj.dwellBucket.trim().toLowerCase()
       : "30-120s";
 
+  const normRegion = normalizeRegionCohort(obj.region);
+  if (obj.region !== undefined && normRegion === null) {
+    return {
+      ok: false,
+      code: "pii_forbidden",
+      field: "region",
+      error: "pii_forbidden: region must be a valid ISO-3166-1 alpha-2 country or approved country-subregion/timezone cohort (e.g. US, US-CA, US-ET)",
+    };
+  }
+
   const unionId =
     typeof obj.unionId === "string" && obj.unionId.trim()
       ? obj.unionId.trim()
@@ -348,9 +358,7 @@ export function validatePassportSignalPayload(raw: unknown): PassportValidationR
       ...(obj.deviceClass === "desktop" || obj.deviceClass === "mobile" || obj.deviceClass === "tablet"
         ? { deviceClass: obj.deviceClass }
         : {}),
-      ...(normalizeRegionCohort(obj.region)
-        ? { region: normalizeRegionCohort(obj.region) as string }
-        : {}),
+      ...(normRegion ? { region: normRegion } : {}),
       ...(typeof obj.extensionVersion === "string" && /^[0-9.]{1,16}$/.test(obj.extensionVersion.trim())
         ? { extensionVersion: obj.extensionVersion.trim() }
         : {}),

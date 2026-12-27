@@ -44,6 +44,7 @@ test("Compliance v2: TCPA/SMS, Send-Gate, Zapier/Suppression, Plugins, Blind Rel
   const jwtSecret = "compliance-v2-jwt-secret-12345678901234567890";
   const apiKey = "compliance-v2-admin-key";
   const nowSec = 1_750_600_000;
+  let currentNowSec = nowSec;
   const depId = "dep_cmp_v2";
   const writeToken = "wt_cmp_v2_secret_token_987654321";
   const ownerPrivyId = "did:privy:owner_cmp_v2";
@@ -96,7 +97,7 @@ test("Compliance v2: TCPA/SMS, Send-Gate, Zapier/Suppression, Plugins, Blind Rel
       apiKey,
       jwtSecret,
       piiCrypto: new PiiEnvelopeCrypto("compliance-v2-pii-master-key-32-bytes!"),
-      nowSec: () => nowSec,
+      nowSec: () => currentNowSec,
       outboundFetchOpts: mockOutboundOpts,
     });
 
@@ -288,8 +289,25 @@ test("Compliance v2: TCPA/SMS, Send-Gate, Zapier/Suppression, Plugins, Blind Rel
     assert.equal(bl.allowedCount, 1);
     assert.equal(bl.blockedCount, 2);
 
-    // TCPA quiet hours: 22:00 blocked, 14:00 allowed
+    // TCPA quiet hours: enforced against Bob's stored America/New_York timezone (22:00 EDT blocked, 14:00 EDT allowed)
+    currentNowSec = Math.floor(Date.parse("2025-06-23T02:00:00Z") / 1000); // 22:00 EDT
     const quietBlockRes = await srv.fetchImpl("http://ftdp.local/v1/compliance/check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-ftdp-write-token": writeToken },
+      body: JSON.stringify({
+        deploymentId: depId,
+        mode: "whitelist",
+        purpose: "marketing_sms",
+        recipientHour: 14, // caller cannot override stored recipient timezone
+        subjectHashes: [bobPhoneHash],
+      }),
+    });
+    const quietBlock = (await quietBlockRes.json()) as { results: Array<{ decision: string; reason: string }> };
+    assert.equal(quietBlock.results[0].decision, "block");
+    assert.equal(quietBlock.results[0].reason, "tcpa_quiet_hours");
+
+    currentNowSec = Math.floor(Date.parse("2025-06-22T18:00:00Z") / 1000); // 14:00 EDT
+    const quietAllowRes = await srv.fetchImpl("http://ftdp.local/v1/compliance/check", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-ftdp-write-token": writeToken },
       body: JSON.stringify({
@@ -300,24 +318,10 @@ test("Compliance v2: TCPA/SMS, Send-Gate, Zapier/Suppression, Plugins, Blind Rel
         subjectHashes: [bobPhoneHash],
       }),
     });
-    const quietBlock = (await quietBlockRes.json()) as { results: Array<{ decision: string; reason: string }> };
-    assert.equal(quietBlock.results[0].decision, "block");
-    assert.equal(quietBlock.results[0].reason, "tcpa_quiet_hours");
-
-    const quietAllowRes = await srv.fetchImpl("http://ftdp.local/v1/compliance/check", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-ftdp-write-token": writeToken },
-      body: JSON.stringify({
-        deploymentId: depId,
-        mode: "whitelist",
-        purpose: "marketing_sms",
-        recipientHour: 14,
-        subjectHashes: [bobPhoneHash],
-      }),
-    });
     const quietAllow = (await quietAllowRes.json()) as { results: Array<{ decision: string; reason: string }> };
     assert.equal(quietAllow.results[0].decision, "allow");
     assert.equal(quietAllow.results[0].reason, "verified_opt_in");
+    currentNowSec = nowSec;
 
     // 4. Turnkey plugin blueprints endpoint
     const pluginsRes = await srv.fetchImpl(
@@ -332,6 +336,40 @@ test("Compliance v2: TCPA/SMS, Send-Gate, Zapier/Suppression, Plugins, Blind Rel
     }
 
     // 5. Blind Email Relay & Quiet OfferBox
+    // Free tier rejects managed blind_email relay with 402; activating Growth unlocks 5,000/mo relay sends.
+    const freeBlockedRes = await srv.fetchImpl("http://ftdp.local/v1/compliance/blind-campaigns", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${ownerJwt}` },
+      body: JSON.stringify({
+        deploymentId: depId,
+        listSlug: "vip-buyers",
+        purpose: "marketing_email",
+        kind: "blind_email",
+        sponsorName: "Acme Outdoor",
+        subject: "Free tier check",
+        bodyText: "Should require Growth or Enterprise plan.",
+      }),
+    });
+    assert.equal(freeBlockedRes.status, 402);
+
+    const agCmp = ensureAgenticState(store);
+    if (!agCmp.complianceSubscriptions) agCmp.complianceSubscriptions = {};
+    agCmp.complianceSubscriptions["csub_cmp_v2_growth"] = {
+      subscriptionId: "csub_cmp_v2_growth",
+      deploymentId: depId,
+      planId: "growth-usdc",
+      buyerActorId: ownerPrivyId,
+      tenantId: ownerPrivyId,
+      priceUsdc: 99,
+      billingInterval: "month",
+      txSignature: "sig_cmp_v2_growth_mock",
+      receiptId: "rcpt_cmp_v2_growth_mock",
+      status: "active",
+      createdAt: nowSec,
+      expiresAt: nowSec + 30 * 86_400,
+      paymentRail: "usdc",
+    };
+
     const badPiiCampaign = await srv.fetchImpl("http://ftdp.local/v1/compliance/blind-campaigns", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${ownerJwt}` },
@@ -396,9 +434,16 @@ test("Compliance v2: TCPA/SMS, Send-Gate, Zapier/Suppression, Plugins, Blind Rel
     assert.equal(unauthOffer.status, 401);
 
     const { syncKey } = issueLivingHistorySyncKey(store, ownerPrivyId, nowSec);
-    const histRes = await srv.fetchImpl(
+    // Write-only Living History sync keys must NOT read or mutate compliance opt-in history or OfferBox
+    const syncHistDenied = await srv.fetchImpl(
       `http://ftdp.local/v1/compliance/my-opt-ins?subjectHashes=${aliceEmailHash},${carlaPhoneHash}`,
       { headers: { "x-living-history-key": syncKey } }
+    );
+    assert.equal(syncHistDenied.status, 401);
+
+    const histRes = await srv.fetchImpl(
+      `http://ftdp.local/v1/compliance/my-opt-ins?subjectHashes=${aliceEmailHash},${carlaPhoneHash}`,
+      { headers: { Authorization: `Bearer ${ownerJwt}` } }
     );
     assert.equal(histRes.status, 200);
     const hist = (await histRes.json()) as { count: number; items: Array<{ status: string }> };
@@ -408,7 +453,7 @@ test("Compliance v2: TCPA/SMS, Send-Gate, Zapier/Suppression, Plugins, Blind Rel
 
     const offerRes = await srv.fetchImpl(
       `http://ftdp.local/v1/compliance/offerbox?subjectHashes=${aliceEmailHash}`,
-      { headers: { "x-living-history-key": syncKey } }
+      { headers: { Authorization: `Bearer ${ownerJwt}` } }
     );
     assert.equal(offerRes.status, 200);
     const offers = (await offerRes.json()) as {
@@ -424,7 +469,7 @@ test("Compliance v2: TCPA/SMS, Send-Gate, Zapier/Suppression, Plugins, Blind Rel
       `http://ftdp.local/v1/compliance/offerbox/${bcmp.campaign.campaignId}/dismiss`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-living-history-key": syncKey },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${ownerJwt}` },
         body: JSON.stringify({ subjectHash: aliceEmailHash }),
       }
     );
@@ -432,7 +477,7 @@ test("Compliance v2: TCPA/SMS, Send-Gate, Zapier/Suppression, Plugins, Blind Rel
 
     const offerAfterRes = await srv.fetchImpl(
       `http://ftdp.local/v1/compliance/offerbox?subjectHashes=${aliceEmailHash}`,
-      { headers: { "x-living-history-key": syncKey } }
+      { headers: { Authorization: `Bearer ${ownerJwt}` } }
     );
     assert.equal(((await offerAfterRes.json()) as { count: number }).count, 0);
 

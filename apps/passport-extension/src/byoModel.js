@@ -218,16 +218,24 @@ export function formatModelShortLabel(aiProvider, openRouterModel, modelCatalog 
   return tail.slice(0, 26);
 }
 
-export function scrubLocalChatText(raw, maxLen = 220) {
+export function neutralizePromptDelimiters(raw) {
   return String(raw || "")
-    .replace(EMAIL_RE, "[redacted-email]")
-    .replace(SSN_RE, "[redacted-id]")
-    .replace(JWT_RE, "[redacted-token]")
-    .replace(SECRET_PARAM_RE, "$1=[redacted]")
-    .replace(CARD_RE, (m) => (m.replace(/\D/g, "").length >= 13 ? "[redacted-number]" : m))
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, maxLen);
+    .replace(/<\s*\/?\s*local_browsing_data_untrusted\b[^>]*>/gi, "[filtered-tag]")
+    .replace(/</g, "‹")
+    .replace(/>/g, "›");
+}
+
+export function scrubLocalChatText(raw, maxLen = 220) {
+  return neutralizePromptDelimiters(
+    String(raw || "")
+      .replace(EMAIL_RE, "[redacted-email]")
+      .replace(SSN_RE, "[redacted-id]")
+      .replace(JWT_RE, "[redacted-token]")
+      .replace(SECRET_PARAM_RE, "$1=[redacted]")
+      .replace(CARD_RE, (m) => (m.replace(/\D/g, "").length >= 13 ? "[redacted-number]" : m))
+      .replace(/\s+/g, " ")
+      .trim()
+  ).slice(0, maxLen);
 }
 
 export function isReflectiveChatQuestion(question) {
@@ -327,7 +335,7 @@ function buildProtocolContextLines(protocolStatus) {
     "- You are the built-in AI assistant inside the Living History App browser extension by Fair Trade Data Protocol (FTDP, fairtradedata.org), running with the user's connected OpenRouter model directly from their browser.",
     "- Keep these TWO separate pipelines strictly clear whenever asked about streaming, privacy, or Data Unions:",
     "  1. Local Living History & This AI Chat: Full non-sensitive browsing sessions (titles, hosts, dwell times) live locally on the user's device. Only the matched sanitized session snapshot is attached to this prompt.",
-    "  2. Zero-PII Data Union Streaming (POST /v1/passport/batch-signals -> ftdp-node-production.up.railway.app): Separately from this chat, the extension batches ONLY coarse, zero-PII topic trend counts (piiFields: 0 — zero URLs, zero page titles, zero search queries, zero keystrokes, zero banking/medical/auth/email/private sites) into the user's selected FTDP Data Unions.",
+    "  2. Zero-PII Data Union Streaming (POST /v1/passport/batch-signals -> ftdp-node-production.up.railway.app): Separately from this chat, the extension batches ONLY coarse, zero-PII topic trend counts plus a coarse locale/timezone region cohort (e.g. US-ET, CA-ON, GB — no IP, GPS, or ZIP) (piiFields: 0 — zero URLs, zero page titles, zero search queries, zero keystrokes, zero banking/medical/auth/email/private sites) into the user's selected FTDP Data Unions.",
     "- The 4 core FTDP Data Unions: (1) Panorama Behavioral & Shopping Intent (ftdp-panorama-behavioral-ad-union), (2) Verified AI Training & RAG (du_ai_training_verified), (3) News, Media & Crypto Pulse (du_topnews_crypto_pulse), (4) Creator & Community Trends (du_ugc_creator_trends).",
     `- ${unionSummary}`,
     `- ${toggleLine}`,

@@ -32,9 +32,9 @@ const members = Array.isArray(payload.members) ? payload.members : [];
 console.log(`Ready to upsert ${members.length} verified Mailchimp members (excluded ${payload.excludedRevokedCount || 0} revoked).`);
 if (dryRun || members.length === 0) process.exit(0);
 
-const dc = apiKey.split("-")[1];
-if (!dc) {
-  console.error("MAILCHIMP_API_KEY must include datacenter suffix (e.g. key-us21).");
+const dc = String(apiKey.split("-")[1] || "").trim().toLowerCase();
+if (!/^[a-z]{2,4}\d{1,3}$/.test(dc)) {
+  console.error("MAILCHIMP_API_KEY must include a valid datacenter suffix (e.g. key-us21).");
   process.exit(1);
 }
 const auth = Buffer.from(`ftdp:${apiKey}`).toString("base64");

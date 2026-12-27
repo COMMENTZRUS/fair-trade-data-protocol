@@ -224,13 +224,44 @@ function assertSolanaPubkeyBytes(addr: string, label: string): Buffer {
   return bytes;
 }
 
+function redactSolanaRpcUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    const safePath = parsed.pathname.replace(
+      /\/(api[-_]?key|apikey|key|token)\/[^/]+/gi,
+      "/$1/[REDACTED]"
+    );
+    return `${parsed.origin}${safePath}`;
+  } catch {
+    return trimmed
+      .split("?")[0]
+      .split("#")[0]
+      .replace(/\/(api[-_]?key|apikey|key|token)\/[^/]+/gi, "/$1/[REDACTED]");
+  }
+}
+
+function redactUrlsInText(text: string): string {
+  return String(text || "")
+    .replace(/https?:\/\/[^\s"'<>]+/gi, (match) => redactSolanaRpcUrl(match))
+    .replace(/(api[-_]?key|apikey|token)=([^\s&"'<>]+)/gi, "$1=[REDACTED]");
+}
+
 function assertSafeSolanaRpcUrl(rawUrl: string): string {
   const trimmed = String(rawUrl || "").trim();
-  const parsed = new URL(trimmed);
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid Solana RPC URL: ${redactSolanaRpcUrl(trimmed)}`);
+  }
   const isLocal =
     parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]";
   if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLocal)) {
-    throw new Error(`Unsafe Solana RPC protocol "${parsed.protocol}" (https required except localhost)`);
+    throw new Error(
+      `Unsafe Solana RPC protocol "${parsed.protocol}" for ${redactSolanaRpcUrl(trimmed)} (https required except localhost)`
+    );
   }
   return trimmed;
 }
@@ -277,18 +308,24 @@ export async function assertClaimableSolanaWalletOnChain(
     return { claimable: false, reason: "Invalid Solana address or known executable program ID" };
   }
   const safeRpcUrl = assertSafeSolanaRpcUrl(rpcUrl);
-  const res = await fetchImpl(safeRpcUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    redirect: "error",
-    signal: AbortSignal.timeout(12_000),
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "getAccountInfo",
-      params: [address, { encoding: "base64" }],
-    }),
-  });
+  let res: Response;
+  try {
+    res = await fetchImpl(safeRpcUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      redirect: "error",
+      signal: AbortSignal.timeout(12_000),
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "getAccountInfo",
+        params: [address, { encoding: "base64" }],
+      }),
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? redactUrlsInText(err.message) : redactUrlsInText(String(err));
+    throw new Error(`Solana RPC getAccountInfo request failed (${redactSolanaRpcUrl(safeRpcUrl)}): ${msg}`);
+  }
   if (!res.ok) {
     throw new Error(`Solana RPC getAccountInfo failed with HTTP ${res.status}`);
   }
@@ -298,7 +335,7 @@ export async function assertClaimableSolanaWalletOnChain(
     error?: { message?: string };
   };
   if (payload.error) {
-    throw new Error(payload.error.message || "Solana RPC error");
+    throw new Error(redactUrlsInText(payload.error.message || "Solana RPC error"));
   }
   if (payload.result?.value?.executable) {
     return { claimable: false, reason: "Account is an executable Solana program" };
@@ -1124,18 +1161,24 @@ export async function verifySolanaAccessGrantOnChain(params: {
   const safeRpcUrl = assertSafeSolanaRpcUrl(params.rpcUrl);
   const doFetch = params.fetchImpl ?? globalThis.fetch;
 
-  const res = await doFetch(safeRpcUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    redirect: "error",
-    signal: AbortSignal.timeout(12_000),
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "getAccountInfo",
-      params: [pda, { encoding: "base64" }],
-    }),
-  });
+  let res: Response;
+  try {
+    res = await doFetch(safeRpcUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      redirect: "error",
+      signal: AbortSignal.timeout(12_000),
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "getAccountInfo",
+        params: [pda, { encoding: "base64" }],
+      }),
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? redactUrlsInText(err.message) : redactUrlsInText(String(err));
+    throw new Error(`Solana RPC getAccountInfo request failed (${redactSolanaRpcUrl(safeRpcUrl)}): ${msg}`);
+  }
   if (!res.ok) {
     throw new Error(`Solana RPC getAccountInfo failed with HTTP ${res.status}`);
   }
@@ -1145,7 +1188,7 @@ export async function verifySolanaAccessGrantOnChain(params: {
     error?: { message?: string };
   };
   if (payload.error) {
-    throw new Error(payload.error.message || "Solana RPC error");
+    throw new Error(redactUrlsInText(payload.error.message || "Solana RPC error"));
   }
   const account = payload.result?.value;
   if (!account) {

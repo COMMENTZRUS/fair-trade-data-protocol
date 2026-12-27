@@ -331,7 +331,7 @@ export async function recordComplianceOptIn(params: {
     : {};
 
   const deploymentId = typeof obj.deploymentId === "string" ? obj.deploymentId.trim() : "";
-  if (!deploymentId || !store.state.deployments[deploymentId]) {
+  if (!deploymentId || !Object.hasOwn(store.state.deployments, deploymentId)) {
     return { ok: false, status: 404, error: "Deployment not found" };
   }
 
@@ -501,6 +501,29 @@ export async function recordComplianceOptIn(params: {
     return { ok: false, status: 400, error: `pii_forbidden: ${publicScan.reason} in ${publicScan.field}` };
   }
 
+  const rawTz = typeof obj.quietHoursTimezone === "string" ? obj.quietHoursTimezone.trim() : "";
+  let quietHoursTimezone: string | undefined;
+  if (rawTz) {
+    if (!/^[A-Za-z0-9_+\-/]{1,48}$/.test(rawTz) || getLocalHourForTimezone(nowSec, rawTz) === null) {
+      return { ok: false, status: 400, error: "Invalid quietHoursTimezone (expected valid IANA timezone e.g. America/New_York)" };
+    }
+    quietHoursTimezone = rawTz;
+  }
+
+  const ag = ensureAgenticState(store);
+  if (!ag.complianceConsents) ag.complianceConsents = {};
+  if (!pruneRevokedComplianceConsents(ag.complianceConsents, MAX_COMPLIANCE_CONSENTS)) {
+    return {
+      ok: false,
+      status: 429,
+      error: "Compliance consent registry capacity reached; archive old revoked records before adding new consents",
+    };
+  }
+  const quota = consumeComplianceReceiptQuota(store, deploymentId, nowSec);
+  if (!quota.ok) {
+    return { ok: false, status: quota.status, error: quota.message };
+  }
+
   let defraSyncStatus: "synced" | "local-only" = "local-only";
   if (defraClient) {
     try {
@@ -522,8 +545,6 @@ export async function recordComplianceOptIn(params: {
   const channel: ComplianceChannel | undefined = CHANNEL_SET.has(rawChannel)
     ? (rawChannel as ComplianceChannel)
     : undefined;
-  const rawTz = typeof obj.quietHoursTimezone === "string" ? obj.quietHoursTimezone.trim() : "";
-  const quietHoursTimezone = rawTz && /^[A-Za-z0-9_+\-/]{1,48}$/.test(rawTz) ? rawTz : undefined;
   const reassignedNumberCheckedAt =
     typeof obj.reassignedNumberCheckedAt === "string" && !Number.isNaN(Date.parse(obj.reassignedNumberCheckedAt))
       ? new Date(Date.parse(obj.reassignedNumberCheckedAt)).toISOString()
@@ -561,19 +582,6 @@ export async function recordComplianceOptIn(params: {
     createdAt: nowSec,
   };
 
-  const ag = ensureAgenticState(store);
-  if (!ag.complianceConsents) ag.complianceConsents = {};
-  if (!pruneRevokedComplianceConsents(ag.complianceConsents, MAX_COMPLIANCE_CONSENTS)) {
-    return {
-      ok: false,
-      status: 429,
-      error: "Compliance consent registry capacity reached; archive old revoked records before adding new consents",
-    };
-  }
-  const quota = consumeComplianceReceiptQuota(store, deploymentId, nowSec);
-  if (!quota.ok) {
-    return { ok: false, status: quota.status, error: quota.message };
-  }
   ag.complianceConsents[consentId] = record;
   store.persist();
 
@@ -614,7 +622,7 @@ export function recordComplianceRevocation(params: {
     : {};
 
   const deploymentId = typeof obj.deploymentId === "string" ? obj.deploymentId.trim() : "";
-  if (!deploymentId || !store.state.deployments[deploymentId]) {
+  if (!deploymentId || !Object.hasOwn(store.state.deployments, deploymentId)) {
     return { ok: false, status: 404, error: "Deployment not found" };
   }
 
@@ -651,20 +659,48 @@ export function recordComplianceRevocation(params: {
   if (!ag.complianceConsents) ag.complianceConsents = {};
 
   let matchedCount = 0;
+  let newlyRevokedCount = 0;
+  let existingRevoked: StoredComplianceConsent | null = null;
   for (const c of Object.values(ag.complianceConsents)) {
     if (c.deploymentId !== deploymentId || c.subjectHash !== subjectHash) continue;
+    matchedCount += 1;
     if (c.contactEnvelope) {
       delete c.contactEnvelope; // GDPR Art. 17 cryptographic erasure
     }
+    if (c.status === "revoked" && c.revocationProofHash && c.revokedTimestampIso) {
+      if (!existingRevoked || (c.revokedAt || 0) < (existingRevoked.revokedAt || Number.MAX_SAFE_INTEGER)) {
+        existingRevoked = c;
+      }
+      continue; // Idempotent: preserve original revocation timestamp + hash pair
+    }
     c.status = "revoked";
-    c.revokedAt = c.revokedAt || nowSec;
-    c.revokedTimestampIso = c.revokedTimestampIso || revokedTimestampIso;
+    c.revokedAt = nowSec;
+    c.revokedTimestampIso = revokedTimestampIso;
     c.revokedReason = reason;
     c.revocationProofHash = revocationProofHash;
     c.revocationTextVersion = revDisclosure.version;
     c.revocationTextSnapshot = revDisclosure.optOutText;
     c.revocationTextHash = revDisclosure.optOutTextHash;
-    matchedCount += 1;
+    newlyRevokedCount += 1;
+  }
+
+  let effectiveJurisdiction = jurisdiction;
+  let effectiveProofHash = revocationProofHash;
+  let effectiveTimestampIso = revokedTimestampIso;
+  let effectiveTextVersion = revDisclosure.version;
+  let effectiveTextSnapshot = revDisclosure.optOutText;
+  let effectiveTextHash = revDisclosure.optOutTextHash;
+  let effectiveStatutoryRefs = revDisclosure.statutoryReferences;
+
+  // Repeat revocation with no newly revoked active record is strictly idempotent (keeps timestamp + hash consistent)
+  if (matchedCount > 0 && newlyRevokedCount === 0 && existingRevoked) {
+    effectiveJurisdiction = existingRevoked.jurisdiction;
+    effectiveProofHash = existingRevoked.revocationProofHash!;
+    effectiveTimestampIso = existingRevoked.revokedTimestampIso!;
+    effectiveTextVersion = existingRevoked.revocationTextVersion || revDisclosure.version;
+    effectiveTextSnapshot = existingRevoked.revocationTextSnapshot || revDisclosure.optOutText;
+    effectiveTextHash = existingRevoked.revocationTextHash || revDisclosure.optOutTextHash;
+    effectiveStatutoryRefs = existingRevoked.statutoryReferences || revDisclosure.statutoryReferences;
   }
 
   // Insert zero-PII tombstone revocation if subject had no prior opt-in record (pre-emptive opt-out / Do-Not-Sell)
@@ -715,14 +751,14 @@ export function recordComplianceRevocation(params: {
     status: 200,
     deploymentId,
     subjectHash,
-    jurisdiction,
+    jurisdiction: effectiveJurisdiction,
     revocationRecorded: true,
-    revocationProofHash,
-    revokedTimestampIso,
-    revocationTextVersion: revDisclosure.version,
-    revocationTextSnapshot: revDisclosure.optOutText,
-    revocationTextHash: revDisclosure.optOutTextHash,
-    statutoryReferences: revDisclosure.statutoryReferences,
+    revocationProofHash: effectiveProofHash,
+    revokedTimestampIso: effectiveTimestampIso,
+    revocationTextVersion: effectiveTextVersion,
+    revocationTextSnapshot: effectiveTextSnapshot,
+    revocationTextHash: effectiveTextHash,
+    statutoryReferences: effectiveStatutoryRefs,
   };
 }
 
@@ -756,9 +792,11 @@ export function getComplianceDeploymentOverview(store: FtdpStore, deploymentId: 
     else cur.activeCount += 1;
     listMap.set(c.listSlug, cur);
     if (!isRev) {
-      byJurisdiction[c.jurisdiction] = (byJurisdiction[c.jurisdiction] || 0) + 1;
+      const curJur = Object.hasOwn(byJurisdiction, c.jurisdiction) ? byJurisdiction[c.jurisdiction] : 0;
+      byJurisdiction[c.jurisdiction] = curJur + 1;
       for (const p of c.purposes) {
-        byPurpose[p] = (byPurpose[p] || 0) + 1;
+        const curPur = Object.hasOwn(byPurpose, p) ? byPurpose[p] : 0;
+        byPurpose[p] = curPur + 1;
       }
     }
   }
@@ -1548,6 +1586,8 @@ export function checkSendGate(params: {
       mode: "whitelist" | "blacklist";
       purpose: CompliancePurpose;
       checkedCount: number;
+      totalSubmitted: number;
+      truncated: boolean;
       allowedCount: number;
       blockedCount: number;
       results: Array<{
@@ -1567,7 +1607,7 @@ export function checkSendGate(params: {
       : {};
 
   const deploymentId = typeof obj.deploymentId === "string" ? obj.deploymentId.trim() : "";
-  if (!deploymentId || !store.state.deployments[deploymentId]) {
+  if (!deploymentId || !Object.hasOwn(store.state.deployments, deploymentId)) {
     return { ok: false, status: 404, error: "Deployment not found" };
   }
 
@@ -1589,23 +1629,36 @@ export function checkSendGate(params: {
     : typeof obj.subjectHash === "string"
     ? [obj.subjectHash]
     : [];
-  const hashes = rawList
+  const validHashes = rawList
     .map((h) => String(h || "").trim().toLowerCase())
-    .filter((h) => HEX32_RE.test(h))
-    .slice(0, 500);
+    .filter((h) => HEX32_RE.test(h));
+  const truncated = validHashes.length > 500;
+  const hashes = validHashes.slice(0, 500);
   if (hashes.length === 0) {
     return { ok: false, status: 400, error: "Provide at least one valid 0x-prefixed SHA-256 subjectHash" };
   }
 
   const isTcpaTimedPurpose = purpose === "marketing_sms" || purpose === "voice_call";
-  let overrideHour: number | null = null;
+  let requestTzHour: number | null = null;
+  if (typeof obj.quietHoursTimezone === "string" && obj.quietHoursTimezone.trim()) {
+    const tz = obj.quietHoursTimezone.trim();
+    const resolved = getLocalHourForTimezone(nowSec, tz);
+    if (resolved === null) {
+      return {
+        ok: false,
+        status: 400,
+        error: "Invalid quietHoursTimezone (expected valid IANA timezone e.g. America/New_York)",
+      };
+    }
+    requestTzHour = resolved;
+  }
+  let requestRecipientHour: number | null = null;
   if (typeof obj.recipientHour === "number" && Number.isFinite(obj.recipientHour)) {
-    overrideHour = Math.floor(obj.recipientHour);
-    if (overrideHour < 0 || overrideHour > 23) {
+    const parsedHr = Math.floor(obj.recipientHour);
+    if (parsedHr < 0 || parsedHr > 23) {
       return { ok: false, status: 400, error: "recipientHour must be between 0 and 23" };
     }
-  } else if (typeof obj.quietHoursTimezone === "string" && obj.quietHoursTimezone.trim()) {
-    overrideHour = getLocalHourForTimezone(nowSec, obj.quietHoursTimezone.trim());
+    requestRecipientHour = parsedHr;
   }
 
   const records = getDeploymentConsentRecords(store, deploymentId);
@@ -1645,15 +1698,35 @@ export function checkSendGate(params: {
       };
     }
 
-    // TCPA quiet hours (8 AM - 9 PM local time for marketing SMS / voice calls)
+    // TCPA quiet hours (8 AM - 9 PM local time for marketing SMS / voice calls).
+    // Never let caller-supplied recipientHour override a recipient's stored timezone,
+    // and fail closed when the recipient's local hour is unknown or invalid.
     if (isTcpaTimedPurpose) {
-      const hr =
-        overrideHour !== null
-          ? overrideHour
-          : activeForPurpose?.quietHoursTimezone
-          ? getLocalHourForTimezone(nowSec, activeForPurpose.quietHoursTimezone)
-          : null;
-      if (hr !== null && (hr < 8 || hr >= 21)) {
+      let hr: number | null = null;
+      if (activeForPurpose?.quietHoursTimezone) {
+        hr = getLocalHourForTimezone(nowSec, activeForPurpose.quietHoursTimezone);
+        if (hr === null) {
+          blockedCount += 1;
+          return {
+            subjectHash: h,
+            decision: "block" as const,
+            reason: "tcpa_quiet_hours_unknown_timezone",
+          };
+        }
+      } else if (requestTzHour !== null) {
+        hr = requestTzHour;
+      } else if (requestRecipientHour !== null) {
+        hr = requestRecipientHour;
+      }
+      if (hr === null) {
+        blockedCount += 1;
+        return {
+          subjectHash: h,
+          decision: "block" as const,
+          reason: "tcpa_timezone_required",
+        };
+      }
+      if (hr < 8 || hr >= 21) {
         blockedCount += 1;
         return {
           subjectHash: h,
@@ -1684,6 +1757,8 @@ export function checkSendGate(params: {
     mode,
     purpose,
     checkedCount: results.length,
+    totalSubmitted: validHashes.length,
+    truncated,
     allowedCount,
     blockedCount,
     results,
@@ -1786,7 +1861,9 @@ export function lookupCrossSiteOptIns(params: {
   const items: Array<Record<string, unknown>> = [];
   for (const c of Object.values(ag.complianceConsents || {})) {
     if (c.isTombstone || !cleanHashes.has(c.subjectHash)) continue;
-    const dep = params.store.state.deployments[c.deploymentId];
+    const dep = Object.hasOwn(params.store.state.deployments, c.deploymentId)
+      ? params.store.state.deployments[c.deploymentId]
+      : undefined;
     items.push({
       consentId: c.consentId,
       deploymentId: c.deploymentId,

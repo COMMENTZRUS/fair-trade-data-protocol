@@ -1,5 +1,5 @@
 /**
- * Living History App — Trustless Solana + RISC Zero + BLS12-381 Groth16 Light Verification Node (v3.7.0, MIT)
+ * Living History App — Trustless Solana + RISC Zero + BLS12-381 Groth16 Light Verification Node (v3.11.0, MIT)
  *
  * Mathematically verifies FTDP Data Unions inside the user's browser with ZERO trust in the API server:
  * 1. Pins the RISC Zero guest `PINNED_RISC0_IMAGE_ID`, BLS12-381 Groth16 `PINNED_GROTH16_VK`,
@@ -30,6 +30,18 @@ const EPOCH_MEMO_STRICT_RE =
 const PRIVATE_OR_METADATA_HOST_RE =
   /^(?:localhost|.*\.localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}|0\.\d{1,3}\.\d{1,3}\.\d{1,3}|metadata\.google\.internal|metadata|.*\.local|.*\.internal|.*\.lan)$/i;
 
+function isPrivateIpv4Octets(a, b) {
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127)
+  );
+}
+
 function isPrivateOrMappedIpv6(rawHost) {
   const bare = String(rawHost || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   if (!bare.includes(":")) return false;
@@ -58,7 +70,14 @@ function isPrivateOrMappedIpv6(rawHost) {
   );
   if (groups.length !== 8 || groups.some((g) => Number.isNaN(g))) return false;
   const isAllZeroPrefix = groups.slice(0, 5).every((g) => g === 0);
-  return isAllZeroPrefix && (groups[5] === 0xffff || groups[5] === 0);
+  if (isAllZeroPrefix && (groups[5] === 0xffff || groups[5] === 0)) return true;
+  if (groups.slice(0, 4).every((g) => g === 0) && groups[4] === 0xffff && groups[5] === 0) return true;
+  if (groups[0] === 0x2002) {
+    const a = (groups[1] >> 8) & 0xff;
+    const b = groups[1] & 0xff;
+    if (isPrivateIpv4Octets(a, b)) return true;
+  }
+  return false;
 }
 
 /**

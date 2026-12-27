@@ -10,8 +10,9 @@ import {
 
 export const FORCE_REVOKE_MEMO_MAX_BYTES = 566;
 export const MAX_STORED_FORCE_REVOCATIONS = 5_000;
+export const MAX_TOTAL_FORCE_REVOCATIONS = 50_000;
 const MAX_REVOCATION_ARTIFACT_BYTES = 90_000;
-const MAX_SEEN_NON_REVOKE_TXS = 2_000;
+const MAX_SEEN_NON_REVOKE_TXS = 10_000;
 const MAX_SOLANA_RPC_BYTES = 512_000;
 
 function resolveConfiguredSolanaCluster(): "mainnet-beta" | "devnet" | "testnet" {
@@ -29,12 +30,73 @@ const BASE58_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{64,96}$/;
 
 const seenNonRevokeTxs = new Map<string, number>();
 
-function rememberNonRevokeTx(sig: string): void {
+interface RevocationIndex {
+  length: number;
+  lastId: string;
+  generation: number;
+  byUnionConsent: Set<string>;
+  byUnionPubHash: Set<string>;
+  globalConsents: Set<string>;
+  globalPubHashes: Set<string>;
+  l1KnownTxs: Set<string>;
+}
+let revocationIndexGeneration = 0;
+const revocationIndexCache = new WeakMap<StoredForceRevocation[], RevocationIndex>();
+
+function getRevocationIndex(revocations: StoredForceRevocation[]): RevocationIndex {
+  const lastId = revocations.length > 0 ? revocations[revocations.length - 1].id : "";
+  const cached = revocationIndexCache.get(revocations);
+  if (
+    cached &&
+    cached.length === revocations.length &&
+    cached.lastId === lastId &&
+    cached.generation === revocationIndexGeneration
+  ) {
+    return cached;
+  }
+  const idx: RevocationIndex = {
+    length: revocations.length,
+    lastId,
+    generation: revocationIndexGeneration,
+    byUnionConsent: new Set(),
+    byUnionPubHash: new Set(),
+    globalConsents: new Set(),
+    globalPubHashes: new Set(),
+    l1KnownTxs: new Set(),
+  };
+  for (const r of revocations) {
+    const revUnion = r.unionId.toLowerCase();
+    const revCh = r.consentHash.toLowerCase();
+    const revPubHash = r.userPubkeyHash.toLowerCase();
+    if (revUnion === "*") {
+      idx.globalConsents.add(revCh);
+      idx.globalPubHashes.add(revPubHash);
+    } else {
+      idx.byUnionConsent.add(`${revUnion}\0${revCh}`);
+      idx.byUnionPubHash.add(`${revUnion}\0${revPubHash}`);
+    }
+    if (r.source === "solana_l1_scanner" && r.txSignature) {
+      idx.l1KnownTxs.add(r.txSignature);
+    }
+  }
+  revocationIndexCache.set(revocations, idx);
+  return idx;
+}
+
+export function rememberNonRevokeTx(sig: string): void {
   if (seenNonRevokeTxs.size >= MAX_SEEN_NON_REVOKE_TXS) {
     const oldestKey = seenNonRevokeTxs.keys().next().value;
     if (oldestKey) seenNonRevokeTxs.delete(oldestKey);
   }
   seenNonRevokeTxs.set(sig, Date.now());
+}
+
+export function hasKnownOrSeenForceRevokeTx(store: FtdpStore, sig: string): boolean {
+  if (seenNonRevokeTxs.has(sig)) return true;
+  const ag = ensureAgenticState(store);
+  const revocations = ag.forcedRevocations;
+  if (!revocations || revocations.length === 0) return false;
+  return getRevocationIndex(revocations).l1KnownTxs.has(sig);
 }
 
 function isValidBase58TxSignature(sig: string): boolean {
@@ -196,9 +258,22 @@ export function isConsentRevoked(
     ? sha256HexPrefixed(`ftdp:consent:*:${params.wallet.trim()}`).toLowerCase()
     : "";
 
+  const idx = getRevocationIndex(revocations);
+  const checkConsent = (c: string) =>
+    Boolean(c) && (idx.globalConsents.has(c) || (targetUnion ? idx.byUnionConsent.has(`${targetUnion}\0${c}`) : false));
+  const checkPub = (p: string) =>
+    Boolean(p) && (idx.globalPubHashes.has(p) || (targetUnion ? idx.byUnionPubHash.has(`${targetUnion}\0${p}`) : false));
+
+  if (targetUnion) {
+    if (checkConsent(consentNorm)) return true;
+    if (uidNorm && (checkConsent(uidNorm) || checkPub(uidNorm))) return true;
+    if (checkPub(walletHash)) return true;
+    if (checkConsent(walletConsentHash)) return true;
+    if (checkConsent(globalWalletConsentHash)) return true;
+    return false;
+  }
+
   for (const r of revocations) {
-    const revUnion = r.unionId.toLowerCase();
-    if (revUnion !== "*" && targetUnion && revUnion !== targetUnion) continue;
     const revCh = r.consentHash.toLowerCase();
     const revPubHash = r.userPubkeyHash.toLowerCase();
     if (consentNorm && revCh === consentNorm) return true;
@@ -320,6 +395,7 @@ export function prepareForceRevokePayload(params: {
   const ts = new Date(params.nowSec * 1000).toISOString();
   const n = crypto.randomBytes(8).toString("hex");
 
+  const c = resolveConfiguredSolanaCluster();
   const memoTemplate = {
     p: "ftdp" as const,
     v: 1 as const,
@@ -329,9 +405,10 @@ export function prepareForceRevokePayload(params: {
     ch,
     ts,
     n,
+    c,
     s: "" as const,
   };
-  const signingMessage = formatForceRevokeSigningMessage({ u, w, ch, ts, n });
+  const signingMessage = formatForceRevokeSigningMessage({ u, w, ch, ts, n, c });
   const estimatedSignedBytes = Buffer.byteLength(JSON.stringify(memoTemplate), "utf8") + 88;
   if (estimatedSignedBytes > FORCE_REVOKE_MEMO_MAX_BYTES) {
     return {
@@ -361,12 +438,19 @@ function extractMemoJsonFromSolanaTx(txResult: Record<string, unknown>): ForceRe
 
   const tx = txResult.transaction as { message?: { instructions?: unknown[] } } | undefined;
   const checkIx = (rawIx: unknown) => {
-    const ix = rawIx as { program?: string; programId?: string; parsed?: unknown };
-    if (
-      (ix.programId === SOLANA_MEMO_PROGRAM_ID || (ix.program === "spl-memo" && !ix.programId)) &&
-      typeof ix.parsed === "string"
-    ) {
+    const ix = rawIx as { program?: string; programId?: string; parsed?: unknown; data?: unknown };
+    const isMemo = ix.programId === SOLANA_MEMO_PROGRAM_ID || (ix.program === "spl-memo" && !ix.programId);
+    if (!isMemo) return;
+    if (typeof ix.parsed === "string") {
       candidates.push(ix.parsed);
+      return;
+    }
+    if (typeof ix.data === "string" && ix.data.trim()) {
+      try {
+        candidates.push(base58Decode(ix.data.trim()).toString("utf8"));
+      } catch {
+        // ignore non-base58 data
+      }
     }
   };
   if (Array.isArray(tx?.message?.instructions)) {
@@ -437,6 +521,7 @@ export async function ingestForceRevoke(params: {
     try {
       const { res, json } = await fetchJsonWithCap<{
         result?: Record<string, unknown> | null;
+        error?: { code?: number; message?: string };
       }>(
         doFetch,
         rpcUrl,
@@ -457,7 +542,7 @@ export async function ingestForceRevoke(params: {
         MAX_SOLANA_RPC_BYTES,
         "Solana Force-Revoke RPC"
       );
-      if (!res.ok) {
+      if (!res.ok || json?.error) {
         return {
           ok: false,
           status: 502,
@@ -551,7 +636,12 @@ export async function ingestForceRevoke(params: {
   }
   const tsMs = Date.parse(ts);
   const nowMs = nowSec * 1000;
-  if (Number.isNaN(tsMs) || tsMs > nowMs + 5 * 60_000 || tsMs < nowMs - 365 * 86_400_000) {
+  if (
+    Number.isNaN(tsMs) ||
+    new Date(tsMs).toISOString().slice(0, 19) !== ts.slice(0, 19) ||
+    tsMs > nowMs + 5 * 60_000 ||
+    tsMs < nowMs - 365 * 86_400_000
+  ) {
     return { ok: false, status: 400, code: "invalid_timestamp", error: "ts is out of allowed time bounds" };
   }
   if (c) {
@@ -597,10 +687,23 @@ export async function ingestForceRevoke(params: {
   );
   if (existing) {
     if (isScanner) {
+      let upgraded = false;
+      if (existing.source !== "solana_l1_scanner") {
+        existing.source = "solana_l1_scanner";
+        upgraded = true;
+      }
+      if (verifiedTxSig && isValidBase58TxSignature(verifiedTxSig) && !existing.txSignature) {
+        existing.txSignature = verifiedTxSig;
+        upgraded = true;
+      }
+      if (upgraded) {
+        revocationIndexGeneration += 1;
+        store.persist();
+      }
       return {
         ok: true,
         accepted: true,
-        duplicate: true,
+        duplicate: !upgraded,
         revocation: existing,
         consentRevocationRoot: computeConsentRevocationRoot(ag.forcedRevocations),
         revokedCount: ag.forcedRevocations.length,
@@ -615,7 +718,7 @@ export async function ingestForceRevoke(params: {
   }
 
   // Never silently evict finalized Solana L1 revocations or prior (userPubkeyHash, nonce) entries!
-  // Cap ONLY API-ingested revocations and fail closed with 429 so L1 escape hatch always remains durable.
+  // Cap API-ingested revocations tightly and apply a high heap-protection ceiling for L1 scanner records.
   if (!isScanner) {
     const apiCount = ag.forcedRevocations.reduce((acc, r) => acc + (r.source === "api" ? 1 : 0), 0);
     if (apiCount >= MAX_STORED_FORCE_REVOCATIONS) {
@@ -626,6 +729,13 @@ export async function ingestForceRevoke(params: {
         error: "API revocation buffer full; broadcast directly on Solana L1",
       };
     }
+  } else if (ag.forcedRevocations.length >= MAX_TOTAL_FORCE_REVOCATIONS) {
+    return {
+      ok: false,
+      status: 429,
+      code: "revocation_capacity_reached",
+      error: "Total force-revocation buffer reached heap protection limit",
+    };
   }
 
   const revocation: StoredForceRevocation = {
@@ -641,6 +751,7 @@ export async function ingestForceRevoke(params: {
   };
 
   ag.forcedRevocations.push(revocation);
+  revocationIndexGeneration += 1;
   store.persist();
 
   return {
@@ -697,10 +808,14 @@ export async function scanSolanaForceRevokeInbox(params: {
     if (before) queryOpts.before = before;
 
     let sigRes: Response;
-    let sigJson: { result?: Array<{ signature?: string; err?: unknown }> } | null;
+    let sigJson: {
+      result?: Array<{ signature?: string; err?: unknown }>;
+      error?: { code?: number; message?: string };
+    } | null;
     try {
       const fetched = await fetchJsonWithCap<{
         result?: Array<{ signature?: string; err?: unknown }>;
+        error?: { code?: number; message?: string };
       }>(
         doFetch,
         rpcUrl,
@@ -724,11 +839,11 @@ export async function scanSolanaForceRevokeInbox(params: {
       hadRpcFailure = true;
       break;
     }
-    if (!sigRes.ok) {
+    if (!sigRes.ok || sigJson?.error || !Array.isArray(sigJson?.result)) {
       hadRpcFailure = true;
       break;
     }
-    const sigs = Array.isArray(sigJson?.result) ? sigJson.result : [];
+    const sigs = sigJson.result;
     if (sigs.length === 0) {
       reachedDurableBoundary = true;
       break;
@@ -764,7 +879,7 @@ export async function scanSolanaForceRevokeInbox(params: {
         ingested += 1;
         knownTxs.add(sig);
       } else {
-        if (!res.ok && res.code === "solana_rpc_unavailable") {
+        if (!res.ok && (res.code === "solana_rpc_unavailable" || res.code === "tx_not_found")) {
           hadRpcFailure = true;
           break;
         }
@@ -831,8 +946,8 @@ export function extractHeliusWebhookSignatures(payload: unknown, maxSignatures =
     if (Array.isArray(txObj?.signatures) && txObj.signatures.length > 0) {
       addIfValid(txObj.signatures[0]);
     }
-    if (Array.isArray(rec.signatures)) {
-      for (const s of rec.signatures) addIfValid(s);
+    if (Array.isArray(rec.signatures) && rec.signatures.length > 0) {
+      addIfValid(rec.signatures[0]);
     }
   }
 
@@ -841,11 +956,14 @@ export function extractHeliusWebhookSignatures(payload: unknown, maxSignatures =
 
 export class SolanaForceRevokeWorker {
   private timer: NodeJS.Timeout | null = null;
+  private running = false;
   constructor(private readonly store: FtdpStore, private readonly inboxAddress: string) {}
 
   start(intervalMs = 300_000): void {
     this.stop();
     const tick = () => {
+      if (this.running) return;
+      this.running = true;
       void scanSolanaForceRevokeInbox({
         store: this.store,
         inboxAddress: this.inboxAddress,
@@ -862,7 +980,10 @@ export class SolanaForceRevokeWorker {
             );
           }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          this.running = false;
+        });
     };
     tick();
     this.timer = setInterval(tick, intervalMs);

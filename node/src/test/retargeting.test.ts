@@ -108,24 +108,33 @@ test("Web3 Retargeting Suite: signed Ed25519 offers, k>=20 cohorts, ZK nullifier
   assert.equal(listBody.offers.length, 1);
   assert.equal(listBody.offers[0].ownerKey, undefined);
 
-  // 3. ZK frequency-cap nullifiers enforce maxImpressionsPerWeek=2 & deduplicate conversions
+  // 3. ZK frequency-cap nullifiers require auth, enforce maxImpressionsPerWeek=2 & deduplicate conversions
   const week = currentIsoWeekBucket(Math.floor(Date.now() / 1000));
   const nullifier = "0x" + "ab".repeat(32);
-  const imp1 = await call("POST", "/v1/retargeting/nullifiers", {}, {
+  const unauthNullifier = await call("POST", "/v1/retargeting/nullifiers", {}, {
+    offerId: offer.offerId,
+    epochWeek: week,
+    nullifierHash: nullifier,
+    eventType: "impression",
+  });
+  assert.equal(unauthNullifier.status, 401);
+
+  const opAuth = { "x-ftdp-api-key": "retarget-op-key" };
+  const imp1 = await call("POST", "/v1/retargeting/nullifiers", opAuth, {
     offerId: offer.offerId,
     epochWeek: week,
     nullifierHash: nullifier,
     eventType: "impression",
   });
   assert.equal(imp1.status, 200);
-  const imp2 = await call("POST", "/v1/retargeting/nullifiers", {}, {
+  const imp2 = await call("POST", "/v1/retargeting/nullifiers", opAuth, {
     offerId: offer.offerId,
     epochWeek: week,
     nullifierHash: nullifier,
     eventType: "impression",
   });
   assert.equal(imp2.status, 200);
-  const imp3 = await call("POST", "/v1/retargeting/nullifiers", {}, {
+  const imp3 = await call("POST", "/v1/retargeting/nullifiers", opAuth, {
     offerId: offer.offerId,
     epochWeek: week,
     nullifierHash: nullifier,
@@ -134,7 +143,7 @@ test("Web3 Retargeting Suite: signed Ed25519 offers, k>=20 cohorts, ZK nullifier
   assert.equal(imp3.status, 429);
   assert.equal(JSON.parse(imp3.body).error, "frequency_cap_exceeded");
 
-  const conv1 = await call("POST", "/v1/retargeting/nullifiers", {}, {
+  const conv1 = await call("POST", "/v1/retargeting/nullifiers", opAuth, {
     offerId: offer.offerId,
     epochWeek: week,
     nullifierHash: nullifier,
@@ -142,7 +151,7 @@ test("Web3 Retargeting Suite: signed Ed25519 offers, k>=20 cohorts, ZK nullifier
   });
   assert.equal(conv1.status, 200);
   assert.equal(JSON.parse(conv1.body).deduplicated, false);
-  const conv2 = await call("POST", "/v1/retargeting/nullifiers", {}, {
+  const conv2 = await call("POST", "/v1/retargeting/nullifiers", opAuth, {
     offerId: offer.offerId,
     epochWeek: week,
     nullifierHash: nullifier,
@@ -199,7 +208,9 @@ test("Web3 Retargeting Suite: signed Ed25519 offers, k>=20 cohorts, ZK nullifier
     }
   );
   assert.equal(dropRes.status, 201);
-  assert.equal(JSON.parse(dropRes.body).blindFollowersReached, 1);
+  // Below k=20 threshold, exact follower reach is suppressed (noised/0)
+  assert.equal(JSON.parse(dropRes.body).blindFollowersReached, 0);
+  assert.equal(JSON.parse(dropRes.body).blindFollowersSuppressed, true);
   assert.equal(JSON.parse(dropRes.body).emailsExposed, 0);
 
   const pollDrops = await call("GET", `/v1/retargeting/drops?followHashes=${followHash}`);
@@ -222,8 +233,16 @@ test("Web3 Retargeting Suite: signed Ed25519 offers, k>=20 cohorts, ZK nullifier
   assert.equal(pollAfterRevoke.status, 200);
   assert.equal(JSON.parse(pollAfterRevoke.body).count, 0);
 
-  // 6. Cross-Merchant "Warm Category" Abandonment Pools (rejects SKU/PII; k>=20 DP pool)
-  const badAbandon = await call("POST", "/v1/retargeting/abandonments", {}, {
+  // 6. Cross-Merchant "Warm Category" Abandonment Pools (auth required; rejects SKU/PII; k>=20 DP pool)
+  const unauthAbandon = await call("POST", "/v1/retargeting/abandonments", {}, {
+    merchantId: "trailco.example",
+    category: "trail-running",
+    stage: "cart",
+    count: 1,
+  });
+  assert.equal(unauthAbandon.status, 401);
+
+  const badAbandon = await call("POST", "/v1/retargeting/abandonments", opAuth, {
     merchantId: "trailco.example",
     category: "trail-running",
     stage: "cart",
@@ -232,7 +251,7 @@ test("Web3 Retargeting Suite: signed Ed25519 offers, k>=20 cohorts, ZK nullifier
   assert.equal(badAbandon.status, 400);
 
   for (let i = 0; i < 22; i++) {
-    const abRes = await call("POST", "/v1/retargeting/abandonments", {}, {
+    const abRes = await call("POST", "/v1/retargeting/abandonments", opAuth, {
       merchantId: `merchant-${i}.example`,
       category: "trail-running",
       stage: "cart",
@@ -248,7 +267,35 @@ test("Web3 Retargeting Suite: signed Ed25519 offers, k>=20 cohorts, ZK nullifier
   assert.equal(poolsJson.pools[0].kSatisfied, true);
   assert.equal(poolsJson.pools[0].merchantCount, 22);
 
-  // 7. Lookalike Cohort Seed Exchange (DP-noised k>=20 cohorts, zero raw seed storage)
+  // 7. Lookalike Cohort Seed Exchange (seed >=20 distinct contributors directly since warm pools stay isolated from ag.signals)
+  for (let i = 1; i <= 22; i++) {
+    const nodeId = `node_ee${i.toString(16).padStart(14, "0")}`;
+    const unionIds = ["ftdp-panorama-behavioral-ad-union"];
+    const items = [{ topic: "trail-running", count: 2, intentChannel: "shopping", intentStage: "comparison" }];
+    const batchCommitment = `0x${crypto
+      .createHash("sha256")
+      .update(JSON.stringify({ nodeId, unionIds, items }), "utf8")
+      .digest("hex")}`;
+    const seedRes = await srv.handleRequest(
+      "POST",
+      "/v1/passport/batch-signals",
+      { host: "api.fairtradedata.org", "content-type": "application/json" },
+      JSON.stringify({
+        nodeId,
+        unionId: unionIds[0],
+        unionIds,
+        batchCommitment,
+        consentGranted: true,
+        piiFields: 0,
+        extensionVersion: "3.11.0",
+        privacyMode: "standard",
+        items,
+      }),
+      `198.51.100.${i}`
+    );
+    assert.equal(seedRes.status, 201, `Lookalike seed ${i} failed: ${seedRes.body}`);
+  }
+
   const lookalikeRes = await call(
     "POST",
     "/v1/retargeting/lookalikes",
@@ -281,7 +328,9 @@ test("Web3 Retargeting Suite: signed Ed25519 offers, k>=20 cohorts, ZK nullifier
     }
   );
   assert.equal(supPost.status, 201);
-  const supGet = await call("GET", `/v1/retargeting/suppressions?offerId=${offer.offerId}`);
+  const unauthSupGet = await call("GET", `/v1/retargeting/suppressions?offerId=${offer.offerId}`);
+  assert.equal(unauthSupGet.status, 401);
+  const supGet = await call("GET", `/v1/retargeting/suppressions?offerId=${offer.offerId}`, opAuth);
   assert.equal(supGet.status, 200);
   assert.ok(JSON.parse(supGet.body).suppressedHashes.includes(supHash));
 

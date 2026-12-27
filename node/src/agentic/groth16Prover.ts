@@ -179,6 +179,12 @@ function loadCeremonyKeypairFromFile(filePath: string): FtdpGroth16Keypair {
   if (!raw?.vk || !raw?.pk || !Array.isArray(raw.vk.ic) || raw.vk.ic.length !== 4) {
     throw new Error("Invalid ceremony keypair file: expected vk.ic length 4 and pk group elements");
   }
+  if (raw.vk.curve && raw.vk.curve !== "bls12-381") {
+    throw new Error(`Invalid ceremony keypair curve "${String(raw.vk.curve)}" (expected "bls12-381")`);
+  }
+  if (!raw.vk.curve) {
+    throw new Error("Invalid ceremony keypair file: missing vk.curve (expected \"bls12-381\")");
+  }
   if (
     !Array.isArray(raw.pk.uG1) || raw.pk.uG1.length !== 5 ||
     !Array.isArray(raw.pk.vG1) || raw.pk.vG1.length !== 5 ||
@@ -241,8 +247,9 @@ export function getFtdpGroth16Keypair(seedOverride?: string): FtdpGroth16Keypair
     process.env.NODE_ENV === "production" || Boolean(process.env.RAILWAY_ENVIRONMENT);
   if (!seedOverride && isProduction && !warnedDefaultSeed) {
     warnedDefaultSeed = true;
+    const optedIn = process.env.FTDP_ALLOW_DEV_GROTH16_SRS === "true";
     console.error(
-      `[FTDP ZK] CRITICAL: FTDP_ZK_CEREMONY_KEY_PATH is not set in production! Running with srsMode=${srsMode} (soundness=dev-attestation-only). Single-party/public SRS seeds carry toxic-waste trapdoors and are NOT cryptographically sound for adversarial proving.`
+      `[FTDP ZK] CRITICAL: FTDP_ZK_CEREMONY_KEY_PATH is not set in production${optedIn ? " (FTDP_ALLOW_DEV_GROTH16_SRS=true opt-in active)" : ""}! Running with srsMode=${srsMode} (soundness=dev-attestation-only; R1CS binds claimDigest c0*c1=claimProd & piiFields=0 only, not full STARK trace). Set FTDP_ZK_CEREMONY_KEY_PATH + FTDP_ZK_STRICT_CEREMONY=true for ceremony-grade soundness.`
     );
   }
   const seed = (seedOverride || envSeed || "ftdp:bls12-381:groth16:epoch-v2:fairtradedata.org").trim();
@@ -539,6 +546,8 @@ export function proveAllUnionsEpochGroth16(params: {
     );
     const nextEpochId = (existing?.epochId || 0) + 1;
 
+    // Note: The BLS12-381 R1CS binds (c0 * c1 == claimProd) & (piiFields == 0) over the RISC Zero claimDigest;
+    // it does NOT verify the RISC Zero STARK execution trace unless `starkVerified` is true.
     const stored: StoredRisc0Receipt = {
       unionId: profile.id,
       epochId: nextEpochId,

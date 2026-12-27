@@ -19,16 +19,62 @@ export const CANONICAL_TOPIC_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
  */
 export const REGION_COHORT_RE = /^[A-Z]{2}(?:-[A-Z]{2,3})?$/;
 
+const regionDisplayNames = new Intl.DisplayNames(["en"], { type: "region", fallback: "none" });
+const BLOCKED_SPECIAL_REGION_CODES = new Set(["AA", "EZ", "QO", "UN", "XA", "XB", "XC", "ZZ"]);
+const APPROVED_REGION_SUBDIVISIONS: Readonly<Record<string, ReadonlySet<string>>> = {
+  US: new Set([
+    "ET", "CT", "MT", "PT", "AT", "AK", "HI",
+    "AL", "AR", "AZ", "CA", "CO", "DC", "DE", "FL", "GA", "IA", "ID", "IL", "IN",
+    "KS", "KY", "LA", "MA", "MD", "ME", "MI", "MN", "MO", "MS", "NC", "ND", "NE",
+    "NH", "NJ", "NM", "NV", "NY", "OH", "OK", "OR", "PA", "PR", "RI", "SC", "SD",
+    "TN", "TX", "UT", "VA", "VT", "WA", "WI", "WV", "WY", "GU", "VI", "AS", "MP",
+  ]),
+  CA: new Set([
+    "ET", "CT", "MT", "PT", "AT", "NT",
+    "AB", "BC", "MB", "NB", "NL", "NS", "NU", "ON", "PE", "QC", "SK", "YT",
+  ]),
+  GB: new Set(["ENG", "SCT", "WLS", "NIR"]),
+  AU: new Set(["NSW", "VIC", "QLD", "WA", "SA", "TAS", "ACT", "NT"]),
+  EU: new Set(["CET", "EET", "WET", "CEST", "EEST", "WEST"]),
+};
+
 /**
- * Normalizes a coarse region cohort code (e.g. "us-ca" -> "US-CA").
- * Returns undefined for omitted/empty input, null for invalid/non-coarse input.
+ * Returns true if `code` is an assigned ISO-3166-1 alpha-2 country code (or "EU").
+ * Rejects user-assigned (AA, QM-QZ, XA-XZ, ZZ) and unknown codes.
+ */
+export function isValidIsoCountryCode(code: string): boolean {
+  const c = code.trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(c)) return false;
+  if (BLOCKED_SPECIAL_REGION_CODES.has(c)) return false;
+  if (c[0] === "Q" && c[1] >= "M" && c[1] <= "Z") return false;
+  if (c[0] === "X" && c !== "XK") return false;
+  if (c === "EU") return true;
+  const label = regionDisplayNames.of(c);
+  return Boolean(label && label !== c && label !== "Unknown Region");
+}
+
+/**
+ * Normalizes and validates a coarse region cohort code (e.g. "us-ca" -> "US-CA", "us-et" -> "US-ET").
+ * Returns undefined for omitted/empty input, null for invalid/non-coarse/unallowlisted input.
  */
 export function normalizeRegionCohort(raw: unknown): string | undefined | null {
   if (raw === undefined || raw === null) return undefined;
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim().toUpperCase();
   if (!trimmed) return undefined;
-  return REGION_COHORT_RE.test(trimmed) ? trimmed : null;
+  if (!REGION_COHORT_RE.test(trimmed)) return null;
+  const dashIdx = trimmed.indexOf("-");
+  if (dashIdx < 0) {
+    return isValidIsoCountryCode(trimmed) ? trimmed : null;
+  }
+  const country = trimmed.slice(0, dashIdx);
+  const sub = trimmed.slice(dashIdx + 1);
+  if (!isValidIsoCountryCode(country)) return null;
+  const allowedSubs = Object.hasOwn(APPROVED_REGION_SUBDIVISIONS, country)
+    ? APPROVED_REGION_SUBDIVISIONS[country]
+    : undefined;
+  if (!allowedSubs || !allowedSubs.has(sub)) return null;
+  return trimmed;
 }
 
 /**
@@ -279,7 +325,9 @@ export function sampleDiscreteGaussian(
       return y;
     }
   }
-  return 0;
+  throw new Error(
+    `Discrete Gaussian rejection sampler exceeded ${maxAttempts} attempts (sigmaSquared=${sigmaSquared}); refusing to return zero noise`
+  );
 }
 
 /**
@@ -366,7 +414,7 @@ export function computeKeySetJaccard(a: Set<string>, b: Set<string>): number {
 
 /**
  * Determines whether strict anti-reconstruction enforcement (hourly frozen epochs,
- * k >= 10 suppression, deterministic Discrete Gaussian zCDP noise) is active.
+ * k >= 20 suppression, deterministic Discrete Gaussian zCDP noise) is active.
  * Auto-enabled in production / Railway deployments or when FTDP_ANTI_RECONSTRUCTION_MODE=strict.
  */
 let warnedProdAntiReconstructionOverride = false;

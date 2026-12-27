@@ -81,7 +81,8 @@ function ftdp_compliance_uninstall() {
     $wpdb->query("DROP TABLE IF EXISTS {$table}");
     $keys = [
         'ftdp_endpoint', 'ftdp_deployment_id', 'ftdp_write_token', 'ftdp_agent_key',
-        'ftdp_webhook_secret', 'ftdp_policy_version', 'ftdp_policy_hash',
+        'ftdp_webhook_secret', 'ftdp_turnstile_secret', 'ftdp_wpforms_consent_field_id',
+        'ftdp_policy_version', 'ftdp_policy_hash',
         'ftdp_default_list_slug', 'ftdp_default_jurisdiction', 'ftdp_enqueue_snippet',
         'ftdp_enable_woocommerce', 'ftdp_enable_cf7', 'ftdp_enable_wpforms',
         'ftdp_enable_cron_sync', 'ftdp_purge_on_uninstall',

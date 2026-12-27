@@ -152,4 +152,114 @@ test("Compliance deployment-scoped webhooks, test ping, tenant isolation, and re
 
   // 5. Delete webhook cleanly
   assert.equal((await call("DELETE", `/v1/compliance/deployments/${depA}/webhooks/${whA.id}`, { Authorization: `Bearer ${jwtA}` })).status, 200);
+
+  // 6. Regression: Manifest enforces plan maxSubProcessors, derives tier server-side, allows "ads", rejects 1-char IDs
+  const spoofedPut = await call(
+    "PUT",
+    `/v1/compliance/deployments/${depB}/manifest`,
+    { Authorization: `Bearer ${jwtB}` },
+    {
+      domain: "site-b.example",
+      tier: "enterprise-usdc",
+      subProcessors: [{ id: "meta_ads", name: "Meta Ads", role: "ads" }],
+    }
+  );
+  assert.equal(spoofedPut.status, 200);
+  const spoofedJson = JSON.parse(spoofedPut.body);
+  assert.equal(spoofedJson.manifest.tier, "free-community", "Client must not spoof manifest tier");
+  assert.equal(spoofedJson.manifest.subProcessors[0].role, "ads");
+
+  const tooManySubs = await call(
+    "PUT",
+    `/v1/compliance/deployments/${depB}/manifest`,
+    { Authorization: `Bearer ${jwtB}` },
+    {
+      domain: "site-b.example",
+      subProcessors: [
+        { id: "hubspot", name: "HubSpot", role: "crm" },
+        { id: "klaviyo", name: "Klaviyo", role: "esp" },
+        { id: "sendgrid", name: "SendGrid", role: "esp" },
+        { id: "twilio", name: "Twilio", role: "sms" },
+      ],
+    }
+  );
+  assert.equal(tooManySubs.status, 402, "Free tier allows at most 3 sub-processors");
+
+  const shortIdPut = await call(
+    "PUT",
+    `/v1/compliance/deployments/${depB}/manifest`,
+    { Authorization: `Bearer ${jwtB}` },
+    {
+      domain: "site-b.example",
+      subProcessors: [{ id: "x", name: "SingleChar", role: "crm" }],
+    }
+  );
+  assert.equal(shortIdPut.status, 400);
+
+  // 7. Regression: Inline manifest reports unverified_inline; empty revocations report no_processors_declared
+  const inlineVerify = await call(
+    "POST",
+    "/v1/compliance/manifest/verify",
+    {},
+    { manifest: spoofedJson.manifest }
+  );
+  assert.equal(inlineVerify.status, 200);
+  assert.equal(JSON.parse(inlineVerify.body).padlockStatus, "unverified_inline");
+
+  const emptyRev = await call(
+    "POST",
+    "/v1/compliance/revocations",
+    { Authorization: `Bearer ${jwtB}` },
+    { deploymentId: depB, subjectHash: contactHash(depB, "noprocessor@example.com") }
+  );
+  assert.equal(emptyRev.status, 200);
+  const emptyCertHash = JSON.parse(emptyRev.body).revocationProofHash;
+  // Clear declared sub-processor via fresh deployment check using new dep
+  const depC = "dep_ux_site_c_empty";
+  store.state.deployments[depC] = {
+    id: depC,
+    organizationId: "org_a",
+    name: "site-c.example",
+    adminAddress: "0x1111111111111111111111111111111111111111",
+    ownerPrivyId: ownerA,
+    flags: [],
+    createdAt: nowSec,
+  } as any;
+  const revC = await call(
+    "POST",
+    "/v1/compliance/revocations",
+    { Authorization: `Bearer ${jwtA}` },
+    { deploymentId: depC, subjectHash: contactHash(depC, "empty@example.com") }
+  );
+  assert.equal(revC.status, 200);
+  const certC = JSON.parse((await call("GET", `/v1/compliance/revocations/${JSON.parse(revC.body).revocationProofHash}/certificate`)).body);
+  assert.equal(certC.certificateStatus, "no_processors_declared");
+  assert.ok(emptyCertHash);
+
+  // 8. Regression: checkSendGate rejects invalid TZ (400), flags truncation >500
+  const badTz = await call(
+    "POST",
+    "/v1/compliance/check",
+    { Authorization: `Bearer ${jwtA}` },
+    {
+      deploymentId: depA,
+      purpose: "marketing_sms",
+      quietHoursTimezone: "Not/A_Real_Zone",
+      subjectHashes: [hashA],
+    }
+  );
+  assert.equal(badTz.status, 400);
+
+  const manyHashes = Array.from({ length: 505 }, (_, i) => contactHash(depA, `u${i}@example.com`));
+  const truncCheck = await call(
+    "POST",
+    "/v1/compliance/check",
+    { Authorization: `Bearer ${jwtA}` },
+    { deploymentId: depA, mode: "blacklist", purpose: "marketing_email", subjectHashes: manyHashes }
+  );
+  assert.equal(truncCheck.status, 200);
+  const truncJson = JSON.parse(truncCheck.body);
+  assert.equal(truncJson.checkedCount, 500);
+  assert.equal(truncJson.totalSubmitted, 505);
+  assert.equal(truncJson.truncated, true);
 });

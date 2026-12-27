@@ -97,8 +97,23 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       zkReceiptByUnion: `${cleanApi}/v1/zk/receipts/{unionId}`,
       forceRevokePrepare: `${cleanApi}/v1/consent/force-revoke/prepare`,
       forceRevokeIngest: `${cleanApi}/v1/consent/force-revoke/ingest`,
+      heliusForceRevokeWebhook: `${cleanApi}/api/webhooks/helius/force-revoke`,
       consentRevocations: `${cleanApi}/v1/consent/revocations`,
+      dailyEpochs: `${cleanApi}/v1/epochs/daily`,
+      dailyEpochsRun: `${cleanApi}/v1/epochs/daily/run`,
+      passportSignals: `${cleanApi}/v1/passport/signals`,
+      passportStats: `${cleanApi}/v1/passport/stats`,
+      passportBatchSignals: `${cleanApi}/v1/passport/batch-signals`,
+      passportAttest: `${cleanApi}/v1/passport/attest`,
+      passportNetwork: `${cleanApi}/v1/passport/network`,
+      passportNetworkHealthAlias: `${cleanApi}/v1/passport/network-health`,
       witnessBundle: `${cleanApi}/v1/passport/witness-bundle`,
+      livingHistoryLocalChat: `${cleanApi}/v1/living-history/local-chat`,
+      livingHistorySyncKey: `${cleanApi}/v1/living-history/sync-key`,
+      livingHistorySessions: `${cleanApi}/v1/living-history/sessions`,
+      livingHistoryChat: `${cleanApi}/v1/living-history/chat`,
+      livingHistoryContextGrants: `${cleanApi}/v1/living-history/context-grants`,
+      livingHistoryTraitProofs: `${cleanApi}/v1/living-history/trait-proofs`,
       kyaReputation: `${cleanApi}/v1/kya/{actorId}`,
       a2aDealRoom: `${cleanApi}/v1/a2a/rfds`,
       a2aQuotes: `${cleanApi}/v1/a2a/rfds/{id}/quotes`,
@@ -120,6 +135,7 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       complianceMyOptIns: `${cleanApi}/v1/compliance/my-opt-ins`,
       complianceOfferBox: `${cleanApi}/v1/compliance/offerbox`,
       complianceTiers: `${cleanApi}/v1/compliance/tiers`,
+      complianceSubscriptions: `${cleanApi}/v1/compliance/subscriptions`,
       compliancePlan: `${cleanApi}/v1/compliance/deployments/{deploymentId}/plan`,
       complianceSubscribeUsdc: `${cleanApi}/v1/compliance/deployments/{deploymentId}/subscribe`,
       complianceStripeCheckout: `${cleanApi}/v1/compliance/deployments/{deploymentId}/stripe/checkout`,
@@ -146,6 +162,19 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       publicGoodDatasets: `${cleanApi}/v1/public-goods/datasets`,
       modelLineageManifests: `${cleanApi}/v1/lineage/manifests`,
       modelLineageVerify: `${cleanApi}/v1/lineage/manifests/{id}/verify`,
+      retargetingConfig: `${cleanApi}/v1/retargeting/config`,
+      retargetingOffers: `${cleanApi}/v1/retargeting/offers`,
+      retargetingOfferById: `${cleanApi}/v1/retargeting/offers/{id}`,
+      retargetingOfferMetrics: `${cleanApi}/v1/retargeting/offers/{id}/metrics`,
+      retargetingCohorts: `${cleanApi}/v1/retargeting/cohorts`,
+      retargetingNullifiers: `${cleanApi}/v1/retargeting/nullifiers`,
+      retargetingFollows: `${cleanApi}/v1/retargeting/follows`,
+      retargetingFollowById: `${cleanApi}/v1/retargeting/follows/{id}`,
+      retargetingDrops: `${cleanApi}/v1/retargeting/drops`,
+      retargetingLookalikes: `${cleanApi}/v1/retargeting/lookalikes`,
+      retargetingSuppressions: `${cleanApi}/v1/retargeting/suppressions`,
+      retargetingAbandonments: `${cleanApi}/v1/retargeting/abandonments`,
+      retargetingContextSlot: `${cleanApi}/v1/retargeting/context-slot`,
     },
     capabilities: {
       x402: {
@@ -238,7 +267,8 @@ export function buildLlmsTxt(store: FtdpStore, apiBaseUrl: string): string {
 
 ## HTTP 402 (x402) Pay-Per-Query Data Unions (Solana USDC)
 - Catalog: GET ${cleanApi}/v1/x402/unions (alias: GET ${cleanApi}/v1/x402/data-unions)
-- Query: GET ${cleanApi}/v1/x402/unions/:id/query
+- Query: GET ${cleanApi}/v1/x402/unions/:id/query (?topic=&region=; k>=20 auto-rollup)
+- Context Pack & Direct Chat: GET ${cleanApi}/v1/unions/:id/context-pack | POST ${cleanApi}/v1/unions/:id/chat
 - Unpaid requests return HTTP 402 Payment Required with base64 JSON in \`X-Payment-Requirements\`, 15-minute expiry, atomic single-use nonce, and \`ftdp:x402:<nonce>\` memo.
 - Network: solana:mainnet-beta | Asset: USDC (${progs.usdcMintMainnet})
 - Admin MultiSplitter Program: ${progs.adminUnionMainnet} (Splitter PDA: ${progs.panoramaSplitterPdaMainnet})
@@ -262,9 +292,21 @@ ${unionLines}
 - Permissionless Solana L1 Consent Force-Revoke Escape Hatch:
   - POST ${cleanApi}/v1/consent/force-revoke/prepare
   - POST ${cleanApi}/v1/consent/force-revoke/ingest
+  - POST ${cleanApi}/api/webhooks/helius/force-revoke (Helius Bearer webhook using HELIUS_WEBHOOK_SECRET)
   - GET ${cleanApi}/v1/consent/revocations
+- Daily Epoch Snapshots & Browser Light Node (Living History v3.11.0):
+  - GET ${cleanApi}/v1/epochs/daily | POST ${cleanApi}/v1/epochs/daily/run
+  - POST ${cleanApi}/v1/passport/signals | GET ${cleanApi}/v1/passport/stats | POST ${cleanApi}/v1/passport/batch-signals | POST ${cleanApi}/v1/passport/attest | GET ${cleanApi}/v1/passport/network (alias: /v1/passport/network-health)
+- Living History Encrypted Vault & BYOC Context Grants:
+  - GET/POST ${cleanApi}/v1/living-history/sync-key (write-only upload key for POST /sessions)
+  - POST/GET/DELETE ${cleanApi}/v1/living-history/sessions | DELETE ${cleanApi}/v1/living-history/sessions/:id | POST ${cleanApi}/v1/living-history/chat | POST ${cleanApi}/v1/living-history/local-chat
+  - GET/POST ${cleanApi}/v1/living-history/context-grants | GET ${cleanApi}/v1/living-history/context-grants/read | POST ${cleanApi}/v1/living-history/context-grants/:id/kill-switch | DELETE ${cleanApi}/v1/living-history/context-grants/:id
+  - GET/POST ${cleanApi}/v1/living-history/trait-proofs | GET ${cleanApi}/v1/living-history/trait-proofs/:id/verify
 - Optional Client-Wrapped Zero-Knowledge PII Vault: Pass \`x-ftdp-user-vault-key\` (32+ chars) on POST /v1/records for \`v1-client:\` AES-256-GCM encryption the node operator cannot decrypt.
 - Know Your Agent (KYA) Trust Score (0-100): GET ${cleanApi}/v1/kya/:actorId
+- Scoped Agent Keys & Signed Webhooks:
+  - GET ${cleanApi}/v1/agents/key/whoami | GET/POST ${cleanApi}/v1/agents/keys | DELETE ${cleanApi}/v1/agents/keys/:id
+  - GET/POST ${cleanApi}/v1/webhooks | DELETE ${cleanApi}/v1/webhooks/:id
 - A2A Request-for-Data (RFD) Deal Room: POST ${cleanApi}/v1/a2a/rfds -> POST ${cleanApi}/v1/a2a/rfds/:id/quotes -> POST ${cleanApi}/v1/a2a/rfds/:id/clear
 - Steward Agents, Ceilings, Live Ledger & Emergency Kill Switch:
   - GET/PUT ${cleanApi}/v1/agents/stewards/:unionId
@@ -306,11 +348,16 @@ ${MCP_TOOL_NAMES.map((t) => `- ${t}`).join("\n")}
 - Prove Audit Epoch (owner / scoped key): POST ${cleanApi}/v1/compliance/deployments/:id/epochs/prove (196B BLS12-381 Groth16 + RISC Zero ReceiptClaim, piiFields: 0)
 - Public Regulator Verification (no auth, 0 PII): GET ${cleanApi}/v1/compliance/epochs/:epochId/verify | GET ${cleanApi}/v1/compliance/proofs/:consentProofHash/verify
 - Post-SSL Protocol (Domain Manifests, Headers, Deletion Certs & Scoped Webhooks): GET/PUT ${cleanApi}/v1/compliance/deployments/:id/manifest | POST ${cleanApi}/v1/compliance/manifest/verify | GET ${cleanApi}/v1/compliance/headers/verify | GET ${cleanApi}/v1/compliance/deployments/:id/revocations | POST ${cleanApi}/v1/compliance/revocations/:hash/ack | GET ${cleanApi}/v1/compliance/revocations/:hash/certificate | GET/POST ${cleanApi}/v1/compliance/deployments/:id/webhooks | DELETE ${cleanApi}/v1/compliance/deployments/:id/webhooks/:webhookId | POST ${cleanApi}/v1/compliance/deployments/:id/webhooks/:webhookId/test
-- Compliance Suite SaaS Billing (Free $0/10k records per yr | Growth $99/mo or $1,009.80/yr [15% off] | Enterprise $599/mo or $6,109.80/yr [15% off] via Stripe Card or Solana USDC x402): GET ${cleanApi}/v1/compliance/tiers | GET ${cleanApi}/v1/compliance/deployments/:id/plan | POST ${cleanApi}/v1/compliance/deployments/:id/subscribe | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/checkout | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/confirm | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/portal | POST ${cleanApi}/v1/compliance/stripe/webhook
-- MCP Tools: \`ftdp_verify_compliance_epoch\` & \`ftdp_read_user_context\` (BYOC AI Memory Vaults, Living History v3.7.0)
+- Compliance Suite SaaS Billing (Free $0/10k records per yr | Growth $99/mo or $1,009.80/yr [15% off] | Enterprise $599/mo or $6,109.80/yr [15% off] via Stripe Card or Solana USDC x402): GET ${cleanApi}/v1/compliance/legal-text | GET ${cleanApi}/v1/compliance/tiers | GET ${cleanApi}/v1/compliance/subscriptions | GET ${cleanApi}/v1/compliance/deployments/:id/plan | POST ${cleanApi}/v1/compliance/deployments/:id/subscribe | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/checkout | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/confirm | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/portal | POST ${cleanApi}/v1/compliance/stripe/webhook
+- MCP Tools: \`ftdp_verify_compliance_epoch\` & \`ftdp_read_user_context\` (BYOC AI Memory Vaults, Living History v3.11.0)
+
+## Zero-Cookie / Zero-Pixel Web3 Retargeting Suite (Ed25519 Offers, k>=20 Cohorts & ZK Nullifier Caps)
+- Config & Offers: GET ${cleanApi}/v1/retargeting/config | GET/POST ${cleanApi}/v1/retargeting/offers | DELETE ${cleanApi}/v1/retargeting/offers/:id | GET ${cleanApi}/v1/retargeting/offers/:id/metrics
+- k>=20 Cohorts, Nullifier Frequency Caps & Lookalikes: GET ${cleanApi}/v1/retargeting/cohorts | POST ${cleanApi}/v1/retargeting/nullifiers | POST ${cleanApi}/v1/retargeting/lookalikes
+- Blind Follows, Drops, Suppressions, Warm Pools & Context-Slot Auction: POST ${cleanApi}/v1/retargeting/follows | DELETE ${cleanApi}/v1/retargeting/follows/:id | GET/POST ${cleanApi}/v1/retargeting/drops | GET/POST ${cleanApi}/v1/retargeting/suppressions | GET/POST ${cleanApi}/v1/retargeting/abandonments | GET ${cleanApi}/v1/retargeting/context-slot
 
 ## USDC-Only Marketplace Upgrades (Zero Utility Tokens, Zero Staking)
-- Free k>=10 Sample & Quality SLA Score (0-100): GET ${cleanApi}/v1/x402/unions/:id/sample
+- Free k>=20 Sample & Quality SLA Score (0-100): GET ${cleanApi}/v1/x402/unions/:id/sample (?topic=&region=)
 - 1-Click USDC Subscription Passes (24h / 30d / Annual): GET ${cleanApi}/v1/subscriptions/plans | POST ${cleanApi}/v1/subscriptions/passes | GET ${cleanApi}/v1/subscriptions/passes/:id/feed?format=sse
 - Compute-to-Data Algorithm Marketplace (pinned SHA-256 WASM/Docker, 85% data / 11.5% author / 3.5% FTDF): GET/POST ${cleanApi}/v1/compute/algorithms | POST ${cleanApi}/v1/compute/algorithms/:id/run
 - Public Escrowed Data Bounties Board (over A2A RFDs): GET/POST ${cleanApi}/v1/bounties | POST ${cleanApi}/v1/bounties/:id/claim | POST ${cleanApi}/v1/bounties/:id/award
@@ -369,12 +416,19 @@ export function buildOpenApiJson(apiBaseUrl: string) {
           responses: { "200": { description: "Catalog of Data Unions" } },
         },
       },
+      "/v1/x402/data-unions": {
+        get: {
+          summary: "Alias for /v1/x402/unions (Panorama x402 catalog compatibility)",
+          responses: { "200": { description: "Catalog of Data Unions" } },
+        },
+      },
       "/v1/x402/unions/{id}/query": {
         get: {
-          summary: "Pay-per-query Data Union licensing via HTTP 402 (x402) Solana USDC",
+          summary: "Pay-per-query Data Union licensing via HTTP 402 (x402) Solana USDC (k>=20 auto-rollup)",
           parameters: [
             { name: "id", in: "path", required: true, schema: { type: "string" } },
             { name: "topic", in: "query", required: false, schema: { type: "string" } },
+            { name: "region", in: "query", required: false, schema: { type: "string" }, description: "Optional ISO-3166-1 alpha-2 country or subregion/timezone cohort (e.g. US, US-ET)" },
           ],
           responses: {
             "200": { description: "Zero-PII aggregated cohort payload + FTDP_CONSENT_V1 receipt" },
@@ -530,6 +584,13 @@ export function buildOpenApiJson(apiBaseUrl: string) {
           responses: { "201": { description: "Revocation recorded & Merkle root updated" }, "401": { description: "Invalid Ed25519 signature" }, "409": { description: "Nonce replayed" } },
         },
       },
+      "/api/webhooks/helius/force-revoke": {
+        post: {
+          summary: "Helius Enhanced Webhook receiver for on-chain SPL Memo v2 Force-Revoke transactions (Bearer HELIUS_WEBHOOK_SECRET)",
+          security: [{ AgentKeyBearer: [] }],
+          responses: { "200": { description: "Processed" }, "401": { description: "Unauthorized" }, "502": { description: "RPC failure — retryable" }, "503": { description: "Webhook secret unconfigured or RPC unavailable" } },
+        },
+      },
       "/v1/consent/revocations": {
         get: {
           summary: "Public zero-PII consent revocation Merkle root and hashed revocation log",
@@ -554,6 +615,12 @@ export function buildOpenApiJson(apiBaseUrl: string) {
           responses: { "200": { description: "Network health" } },
         },
       },
+      "/v1/passport/network-health": {
+        get: {
+          summary: "Alias for /v1/passport/network (live Browser Light Node network health)",
+          responses: { "200": { description: "Network health" } },
+        },
+      },
       "/v1/living-history/local-chat": {
         post: {
           summary: "Stateless IP-rate-limited AI chat over local Living History browser sessions (Privacy Shield scrubbed)",
@@ -566,8 +633,8 @@ export function buildOpenApiJson(apiBaseUrl: string) {
         delete: { summary: "Revoke Living History extension sync key (owner auth)", security: [{ AgentKeyBearer: [] }], responses: { "200": { description: "Revoked" } } },
       },
       "/v1/living-history/sessions": {
-        get: { summary: "List encrypted Living History sessions (owner or sync key)", security: [{ AgentKeyBearer: [] }], responses: { "200": { description: "OK" } } },
-        post: { summary: "Save encrypted Living History session envelope", security: [{ AgentKeyBearer: [] }], responses: { "201": { description: "Saved" } } },
+        get: { summary: "List encrypted Living History sessions (owner JWT required; sync key is write-only POST)", security: [{ AgentKeyBearer: [] }], responses: { "200": { description: "OK" } } },
+        post: { summary: "Save encrypted Living History session envelope (owner JWT or write-only x-living-history-key)", security: [{ AgentKeyBearer: [] }], responses: { "201": { description: "Saved" } } },
         delete: { summary: "Clear all Living History sessions (owner JWT)", security: [{ AgentKeyBearer: [] }], responses: { "200": { description: "Cleared" } } },
       },
       "/v1/living-history/sessions/{id}": {
@@ -932,29 +999,29 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       },
       "/v1/compliance/my-opt-ins": {
         get: {
-          summary: "Cross-site Opt-In History lookup by client-computed subjectHashes (auth required)",
+          summary: "Cross-site Opt-In History lookup for caller-owned or identity-matched subjectHashes (owner JWT, operator, or manage:union)",
           security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }],
-          responses: { "200": { description: "Opt-in records (piiFields: 0)" }, "401": { description: "Unauthorized" } },
+          responses: { "200": { description: "Opt-in records (piiFields: 0)" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
         },
       },
       "/v1/compliance/offerbox": {
         get: {
-          summary: "List quiet OfferBox items for client-computed subjectHashes (auth required)",
+          summary: "List quiet OfferBox items for caller-owned or identity-matched subjectHashes (owner JWT, operator, or manage:union)",
           security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }],
-          responses: { "200": { description: "OfferBox items" }, "401": { description: "Unauthorized" } },
+          responses: { "200": { description: "OfferBox items" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
         },
       },
       "/v1/compliance/offerbox/{campaignId}/dismiss": {
         post: {
-          summary: "Dismiss an OfferBox item for a given subjectHash (auth required)",
+          summary: "Dismiss an OfferBox item for a caller-authorized subjectHash (owner JWT, operator, or manage:union)",
           parameters: [{ name: "campaignId", in: "path", required: true, schema: { type: "string" } }],
           security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }],
-          responses: { "200": { description: "Dismissed" }, "401": { description: "Unauthorized" } },
+          responses: { "200": { description: "Dismissed" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
         },
       },
       "/v1/compliance/deployments/{deploymentId}/smart-contacts": {
         get: {
-          summary: "Export auto-compliant Smart Contact List (format=json|csv|hubspot|klaviyo|mailchimp|zapier|suppression; excludes off-chain & Solana L1 Force-Revoke withdrawals)",
+          summary: "Export auto-compliant Smart Contact List (PII formats require export:contacts or manage:union; read:catalog allows format=suppression only)",
           parameters: [
             { name: "deploymentId", in: "path", required: true, schema: { type: "string" } },
             { name: "listSlug", in: "query", required: false, schema: { type: "string" } },
@@ -963,6 +1030,62 @@ export function buildOpenApiJson(apiBaseUrl: string) {
           security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
           responses: { "200": { description: "Auto-compliant Smart Contact List" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
         },
+      },
+      "/v1/compliance/legal-text": {
+        get: { summary: "Get jurisdiction-aware regional consent disclosure legal copy (GDPR, CCPA, TCPA, EU_AI_ACT, GLOBAL)", responses: { "200": { description: "Legal disclosure templates" } } },
+      },
+      "/v1/compliance/tiers": {
+        get: { summary: "List Compliance Suite pricing tiers, annual 15%-off pricing, Stripe/USDC rails & relay status", responses: { "200": { description: "OK" } } },
+      },
+      "/v1/compliance/subscriptions": {
+        get: { summary: "List caller's Compliance Suite SaaS subscriptions (owner or operator)", security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" } } },
+      },
+      "/v1/compliance/manifest/verify": {
+        post: { summary: "Verify a remote or inline /.well-known/ftdp-consent.json domain manifest (SSRF-guarded)", responses: { "200": { description: "Verification result" }, "429": { description: "Rate limit exceeded" } } },
+      },
+      "/v1/compliance/headers/verify": {
+        get: { summary: "Verify Post-SSL X-FTDP-Consent-Proof response header or query hash", responses: { "200": { description: "Header verified" }, "400": { description: "Missing hash" }, "404": { description: "Not found" } } },
+      },
+      "/v1/compliance/stripe/webhook": {
+        post: { summary: "Stripe billing webhook receiver (rawBody HMAC-SHA256 verified via Stripe-Signature)", responses: { "200": { description: "Processed" }, "400": { description: "Invalid signature" }, "503": { description: "Webhook secret unconfigured" } } },
+      },
+      "/v1/compliance/deployments/{deploymentId}/plan": {
+        get: { summary: "Get active Compliance Suite plan, quota usage, and Stripe billing status for a deployment", parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } } },
+      },
+      "/v1/compliance/deployments/{deploymentId}/subscribe": {
+        post: { summary: "Challenge or settle a Compliance Suite subscription via x402 Solana USDC (manage:union)", parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Subscribed" }, "402": { description: "Payment required" }, "429": { description: "Rate limit exceeded" } } },
+      },
+      "/v1/compliance/deployments/{deploymentId}/stripe/checkout": {
+        post: { summary: "Create a Stripe Checkout session for Growth/Enterprise monthly or annual (15% off) plan", parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Checkout URL" }, "429": { description: "Rate limit exceeded" } } },
+      },
+      "/v1/compliance/deployments/{deploymentId}/stripe/confirm": {
+        post: { summary: "Confirm a completed Stripe Checkout session after redirect (idempotent)", parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Confirmed" }, "429": { description: "Rate limit exceeded" } } },
+      },
+      "/v1/compliance/deployments/{deploymentId}/stripe/portal": {
+        post: { summary: "Create a Stripe Billing Portal session for managing/canceling subscription", parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Portal URL" }, "429": { description: "Rate limit exceeded" } } },
+      },
+      "/v1/compliance/deployments/{deploymentId}/manifest": {
+        get: { summary: "Fetch public /.well-known/ftdp-consent.json manifest for a deployment", parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Manifest JSON" }, "404": { description: "Not found" } } },
+        put: { summary: "Update deployment sub-processor consent manifest (plan-capped; manage:union)", parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Updated" } } },
+      },
+      "/v1/compliance/deployments/{deploymentId}/revocations": {
+        get: { summary: "List recent Deletion Certificates and revocation chains for a deployment", parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "OK" } } },
+      },
+      "/v1/compliance/deployments/{deploymentId}/webhooks": {
+        get: { summary: "List deployment-scoped signed HMAC webhooks (secrets masked)", parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "OK" } } },
+        post: { summary: "Register a deployment-scoped signed HMAC webhook (SSRF-guarded, rate-limited; manage:union)", parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Created" }, "429": { description: "Rate limit exceeded" } } },
+      },
+      "/v1/compliance/deployments/{deploymentId}/webhooks/{webhookId}": {
+        delete: { summary: "Delete a deployment-scoped compliance webhook (manage:union)", parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }, { name: "webhookId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Deleted" }, "404": { description: "Not found" } } },
+      },
+      "/v1/compliance/deployments/{deploymentId}/webhooks/{webhookId}/test": {
+        post: { summary: "Send a rate-limited verification ping to a deployment-scoped webhook (manage:union)", parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }, { name: "webhookId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Ping result" }, "429": { description: "Rate limit exceeded" } } },
+      },
+      "/v1/compliance/revocations/{revocationProofHash}/ack": {
+        post: { summary: "Record sub-processor revocation acknowledgement on a Deletion Certificate (operator or owner_self_attested)", parameters: [{ name: "revocationProofHash", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Ack recorded" } } },
+      },
+      "/v1/compliance/revocations/{revocationProofHash}/certificate": {
+        get: { summary: "Public zero-PII Deletion Certificate for a revocationProofHash", parameters: [{ name: "revocationProofHash", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Deletion Certificate" }, "404": { description: "Not found" } } },
       },
       "/v1/compliance/deployments/{deploymentId}/epochs/prove": {
         post: {
@@ -988,8 +1111,12 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       },
       "/v1/x402/unions/{id}/sample": {
         get: {
-          summary: "Free ($0.00) k>=10 zero-PII sample preview, Data Quality/Freshness SLA score (0-100), and USDC subscription plans",
-          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          summary: "Free ($0.00) k>=20 zero-PII sample preview, Data Quality/Freshness SLA score (0-100), and USDC subscription plans",
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "string" } },
+            { name: "topic", in: "query", required: false, schema: { type: "string" } },
+            { name: "region", in: "query", required: false, schema: { type: "string" } },
+          ],
           responses: { "200": { description: "OK (priceUsdc: 0, piiFields: 0)" }, "404": { description: "Not found" } },
         },
       },
@@ -1031,7 +1158,7 @@ export function buildOpenApiJson(apiBaseUrl: string) {
         post: { summary: "Publish a free ($0.00) public-goods dataset (manage:union)", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Published" } } },
       },
       "/v1/public-goods/datasets/{id}/query": {
-        get: { summary: "Query free ($0.00) public-goods dataset with k>=10 zCDP privacy (unpersisted ephemeral receipt)", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" } } },
+        get: { summary: "Query free ($0.00) public-goods dataset with k>=20 zCDP privacy (unpersisted ephemeral receipt)", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }, { name: "topic", in: "query", required: false, schema: { type: "string" } }, { name: "region", in: "query", required: false, schema: { type: "string" } }], responses: { "200": { description: "OK" } } },
       },
       "/v1/lineage/manifests": {
         get: { summary: "List EU AI Act Article 53 training lineage manifests", responses: { "200": { description: "OK" } } },
@@ -1073,6 +1200,49 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       },
       "/v1/access/solana-grant/{unionId}/{buyerPubkey}": {
         get: { summary: "Derive companion Solana AccessGrant PDA, build grant/revoke ix plans, and optionally verify on-chain", parameters: [{ name: "unionId", in: "path", required: true, schema: { type: "string" } }, { name: "buyerPubkey", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" } } },
+      },
+      "/v1/retargeting/config": {
+        get: { summary: "Public Web3 Retargeting config (Ed25519 catalog pubkey, k>=20 threshold, zero cookies/pixels)", responses: { "200": { description: "OK" } } },
+      },
+      "/v1/retargeting/offers": {
+        get: { summary: "List active Ed25519-signed zero-PII retargeting offers", parameters: [{ name: "unionId", in: "query", required: false, schema: { type: "string" } }, { name: "topic", in: "query", required: false, schema: { type: "string" } }, { name: "region", in: "query", required: false, schema: { type: "string" } }], responses: { "200": { description: "OK" } } },
+        post: { summary: "Publish an Ed25519-signed zero-PII retargeting offer (DNS-verified domain if bound; manage:union)", security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Created" }, "403": { description: "Forbidden / domain_not_verified" } } },
+      },
+      "/v1/retargeting/offers/{id}": {
+        delete: { summary: "Revoke a retargeting offer (owner/operator; manage:union)", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Revoked" }, "403": { description: "Forbidden" } } },
+      },
+      "/v1/retargeting/offers/{id}/metrics": {
+        get: { summary: "Fetch offer metrics (exact for owner/operator; k>=20 DP-noised for public)", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" }, "404": { description: "Not found" } } },
+      },
+      "/v1/retargeting/cohorts": {
+        get: { summary: "List k>=20 Discrete Gaussian zCDP rotating weekly retargeting cohorts (?unionId=&region=)", parameters: [{ name: "unionId", in: "query", required: false, schema: { type: "string" } }, { name: "region", in: "query", required: false, schema: { type: "string" } }], responses: { "200": { description: "OK" }, "429": { description: "Rate/budget limit exceeded" } } },
+      },
+      "/v1/retargeting/nullifiers": {
+        post: { summary: "Record a blinded weekly frequency-cap or conversion nullifier (current+/-1 ISO week; auth with write:signals required)", security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Recorded" }, "401": { description: "Unauthorized" }, "429": { description: "frequency_cap_exceeded or capacity" } } },
+      },
+      "/v1/retargeting/follows": {
+        post: { summary: "Create a 1-click blind domain follow subscription (zero email/cookie)", responses: { "201": { description: "Created (returns one-time revokeSecret)" } } },
+      },
+      "/v1/retargeting/follows/{id}": {
+        delete: { summary: "Revoke a blind domain follow using timing-safe revokeSecret", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Revoked" }, "403": { description: "Invalid revokeSecret" } } },
+      },
+      "/v1/retargeting/drops": {
+        get: { summary: "Poll active blind merchant drops matching followHashes", parameters: [{ name: "followHashes", in: "query", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" } } },
+        post: { summary: "Publish a blind merchant drop (DNS-verified domain required; k>=20 noised reach)", security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Created" }, "403": { description: "domain_not_verified" } } },
+      },
+      "/v1/retargeting/lookalikes": {
+        post: { summary: "Generate DP-noised k>=20 lookalike cohorts without storing raw seed hashes (manage:union)", security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "OK" }, "429": { description: "Budget/rate limited" } } },
+      },
+      "/v1/retargeting/suppressions": {
+        get: { summary: "List blind post-purchase suppression hashes (auth + mandatory offerId/domain ownership required)", parameters: [{ name: "offerId", in: "query", required: false, schema: { type: "string" } }, { name: "domain", in: "query", required: false, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } } },
+        post: { summary: "Publish blind post-purchase suppression hashes (offer/domain ownership required; manage:union)", security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Created" }, "403": { description: "Forbidden" } } },
+      },
+      "/v1/retargeting/abandonments": {
+        get: { summary: "List cross-merchant warm category abandonment pools (merchantCount >= 20, DP-noised)", parameters: [{ name: "category", in: "query", required: false, schema: { type: "string" } }], responses: { "200": { description: "OK" } } },
+        post: { summary: "Record isolated zero-PII warm category abandonment count (merchant auth + write:signals required)", security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Accepted" }, "401": { description: "Unauthorized" }, "429": { description: "Rate/daily cap reached" } } },
+      },
+      "/v1/retargeting/context-slot": {
+        get: { summary: "Evaluate a zero-cookie first-party context-slot auction (k>=20 DP-noised heat score)", parameters: [{ name: "topic", in: "query", required: false, schema: { type: "string" } }, { name: "unionId", in: "query", required: false, schema: { type: "string" } }], responses: { "200": { description: "OK" } } },
       },
     },
   };

@@ -4,7 +4,6 @@ import {
   appendLedger,
   checkAndConsumeTenantCeiling,
   ensureAgenticState,
-  pruneAgenticMap,
   recordKyaEvent,
   resolvePrimaryTreasuryRecipient,
   resolveUsdcMint,
@@ -85,7 +84,7 @@ export interface ComplianceSubscriptionRecord {
   billingInterval?: BillingInterval;
   txSignature: string;
   receiptId: string;
-  status: "active" | "expired" | "revoked";
+  status: "active" | "expired" | "revoked" | "past_due" | "paused";
   createdAt: number;
   expiresAt: number;
   paymentRail?: "usdc" | "stripe";
@@ -93,6 +92,8 @@ export interface ComplianceSubscriptionRecord {
   stripeSubscriptionId?: string;
   stripeSessionId?: string;
   stripeInvoiceId?: string;
+  stripeInitialInvoiceId?: string;
+  stripeStatus?: string;
 }
 
 export interface ComplianceUsageBucket {
@@ -103,6 +104,7 @@ export interface ComplianceUsageBucket {
 
 const MAX_COMPLIANCE_SUBSCRIPTIONS = 2_000;
 const MAX_USAGE_BUCKETS = 10_000;
+const MAX_X402_CHALLENGES = 5_000;
 
 export const COMPLIANCE_SAAS_PLANS: Record<CompliancePlanId, CompliancePlanSpec> = {
   "free-community": {
@@ -214,6 +216,96 @@ export function detectConfiguredRelayProvider(): "resend" | "sendgrid" | "webhoo
   return "offerbox-only";
 }
 
+/**
+ * Evicts expired/revoked subscriptions before active entries so active annual
+ * subscriptions are never dropped under load.
+ */
+export function pruneComplianceSubscriptions(
+  map: Record<string, ComplianceSubscriptionRecord>,
+  maxEntries: number,
+  nowSec: number
+): void {
+  const keys = Object.keys(map);
+  if (keys.length <= maxEntries) return;
+  const expiredOrInactive = keys
+    .filter((k) => {
+      const s = map[k];
+      return !s || s.status === "expired" || s.status === "revoked" || (s.status === "active" && s.expiresAt <= nowSec);
+    })
+    .sort((a, b) => (map[a]?.expiresAt || map[a]?.createdAt || 0) - (map[b]?.expiresAt || map[b]?.createdAt || 0));
+  for (const k of expiredOrInactive) {
+    if (Object.keys(map).length <= maxEntries) return;
+    delete map[k];
+  }
+  const remaining = Object.keys(map);
+  if (remaining.length <= maxEntries) return;
+  remaining.sort((a, b) => (map[a]?.expiresAt || 0) - (map[b]?.expiresAt || 0));
+  for (const k of remaining) {
+    if (Object.keys(map).length <= maxEntries) return;
+    delete map[k];
+  }
+}
+
+/**
+ * Evicts closed historical period buckets before current month/year buckets so
+ * live quota counters are never reset.
+ */
+function pruneComplianceUsageBuckets(
+  map: Record<string, ComplianceUsageBucket>,
+  maxEntries: number,
+  nowSec: number
+): void {
+  const keys = Object.keys(map);
+  if (keys.length <= maxEntries) return;
+  const curMonth = currentMonthKey(nowSec);
+  const curYear = currentYearKey(nowSec);
+  const isHistoricalKey = (key: string): boolean => {
+    const colon = key.lastIndexOf(":");
+    const period = colon >= 0 ? key.slice(colon + 1) : "";
+    if (/^\d{4}-\d{2}$/.test(period)) return period < curMonth;
+    if (/^\d{4}$/.test(period)) return period < curYear;
+    return true;
+  };
+  const historical = keys
+    .filter(isHistoricalKey)
+    .sort((a, b) => (map[a]?.updatedAt || 0) - (map[b]?.updatedAt || 0));
+  for (const k of historical) {
+    if (Object.keys(map).length <= maxEntries) return;
+    delete map[k];
+  }
+  const remaining = Object.keys(map);
+  if (remaining.length <= maxEntries) return;
+  remaining.sort((a, b) => (map[a]?.updatedAt || 0) - (map[b]?.updatedAt || 0));
+  for (const k of remaining) {
+    if (Object.keys(map).length <= maxEntries) return;
+    delete map[k];
+  }
+}
+
+function pruneExpiredX402Challenges(
+  challenges: Record<string, { expiresAtMs: number; createdAtMs: number; consumedAtMs?: number }>,
+  nowMs: number
+): void {
+  for (const [nonce, ch] of Object.entries(challenges)) {
+    if (!ch || nowMs > ch.expiresAtMs) {
+      delete challenges[nonce];
+    }
+  }
+  const keys = Object.keys(challenges);
+  if (keys.length <= MAX_X402_CHALLENGES) return;
+  const consumedFirst = keys
+    .sort((a, b) => {
+      const ca = challenges[a]?.consumedAtMs ? 0 : 1;
+      const cb = challenges[b]?.consumedAtMs ? 0 : 1;
+      if (ca !== cb) return ca - cb;
+      return (challenges[a]?.createdAtMs || 0) - (challenges[b]?.createdAtMs || 0);
+    });
+  for (const k of consumedFirst) {
+    if (Object.keys(challenges).length <= MAX_X402_CHALLENGES) return;
+    delete challenges[k];
+  }
+}
+
 export function getActiveComplianceSubscription(
   store: FtdpStore,
   deploymentId: string,
@@ -224,27 +316,53 @@ export function getActiveComplianceSubscription(
     (s) => s.deploymentId === deploymentId && s.status === "active" && s.expiresAt > nowSec
   );
   if (subs.length === 0) return null;
-  subs.sort((a, b) => PLAN_RANK[b.planId] - PLAN_RANK[a.planId] || b.expiresAt - a.expiresAt);
+  subs.sort(
+    (a, b) =>
+      (Object.hasOwn(PLAN_RANK, b.planId) ? PLAN_RANK[b.planId] : 0) -
+        (Object.hasOwn(PLAN_RANK, a.planId) ? PLAN_RANK[a.planId] : 0) ||
+      b.expiresAt - a.expiresAt
+  );
   return subs[0];
 }
 
 export function getCompliancePlanStatus(store: FtdpStore, deploymentId: string, nowSec: number) {
   const ag = ensureAgenticState(store);
+  const allDepSubs = Object.values(ag.complianceSubscriptions || {}).filter(
+    (s) => s.deploymentId === deploymentId
+  );
   const activeSub = getActiveComplianceSubscription(store, deploymentId, nowSec);
+  const activeOrRecoverableStripeSub =
+    allDepSubs
+      .filter(
+        (s) =>
+          Boolean(s.stripeSubscriptionId) &&
+          s.status !== "expired" &&
+          s.status !== "revoked" &&
+          (s.expiresAt > nowSec || s.status === "past_due" || s.status === "paused")
+      )
+      .sort((a, b) => b.expiresAt - a.expiresAt || b.createdAt - a.createdAt)[0] || null;
+  const hasActiveStripeSubscription = Boolean(activeOrRecoverableStripeSub);
+  const savedStripeCustomerId =
+    ag.stripeCustomerIds && Object.hasOwn(ag.stripeCustomerIds, deploymentId)
+      ? ag.stripeCustomerIds[deploymentId]
+      : "";
+  const hasStripeCustomer =
+    Boolean(savedStripeCustomerId) || allDepSubs.some((s) => Boolean(s.stripeCustomerId));
+
   const planId: CompliancePlanId = activeSub ? activeSub.planId : "free-community";
   const plan = COMPLIANCE_SAAS_PLANS[planId];
   const month = currentMonthKey(nowSec);
   const receiptPeriod = receiptPeriodKey(plan, nowSec);
-  const receiptUsage: ComplianceUsageBucket = ag.complianceUsage?.[`${deploymentId}:${receiptPeriod}`] || {
-    receiptsIssued: 0,
-    blindEmailsSent: 0,
-    updatedAt: 0,
-  };
-  const emailUsage: ComplianceUsageBucket = ag.complianceUsage?.[`${deploymentId}:${month}`] || {
-    receiptsIssued: 0,
-    blindEmailsSent: 0,
-    updatedAt: 0,
-  };
+  const receiptKey = `${deploymentId}:${receiptPeriod}`;
+  const emailKey = `${deploymentId}:${month}`;
+  const receiptUsage: ComplianceUsageBucket =
+    ag.complianceUsage && Object.hasOwn(ag.complianceUsage, receiptKey)
+      ? ag.complianceUsage[receiptKey]
+      : { receiptsIssued: 0, blindEmailsSent: 0, updatedAt: 0 };
+  const emailUsage: ComplianceUsageBucket =
+    ag.complianceUsage && Object.hasOwn(ag.complianceUsage, emailKey)
+      ? ag.complianceUsage[emailKey]
+      : { receiptsIssued: 0, blindEmailsSent: 0, updatedAt: 0 };
 
   return {
     deploymentId,
@@ -252,6 +370,9 @@ export function getCompliancePlanStatus(store: FtdpStore, deploymentId: string, 
     receiptPeriod,
     quotaPeriod: plan.quotaPeriod,
     activePlan: plan,
+    hasActiveStripeSubscription,
+    hasStripeCustomer,
+    stripeSubscriptionStatus: activeOrRecoverableStripeSub?.stripeStatus || activeOrRecoverableStripeSub?.status || null,
     subscription: activeSub
       ? {
           subscriptionId: activeSub.subscriptionId,
@@ -307,11 +428,13 @@ export function consumeComplianceReceiptQuota(
   const ag = ensureAgenticState(store);
   if (!ag.complianceUsage) ag.complianceUsage = {};
   const usageKey = `${deploymentId}:${status.receiptPeriod}`;
-  const bucket = ag.complianceUsage[usageKey] || { receiptsIssued: 0, blindEmailsSent: 0, updatedAt: nowSec };
+  const bucket = Object.hasOwn(ag.complianceUsage, usageKey)
+    ? ag.complianceUsage[usageKey]
+    : { receiptsIssued: 0, blindEmailsSent: 0, updatedAt: nowSec };
   bucket.receiptsIssued += 1;
   bucket.updatedAt = nowSec;
   ag.complianceUsage[usageKey] = bucket;
-  pruneAgenticMap(ag.complianceUsage, MAX_USAGE_BUCKETS, (b) => b.updatedAt);
+  pruneComplianceUsageBuckets(ag.complianceUsage, MAX_USAGE_BUCKETS, nowSec);
   return {
     ok: true,
     planId: status.activePlan.id,
@@ -345,11 +468,13 @@ export function checkAndReserveBlindEmailQuota(
   const ag = ensureAgenticState(store);
   if (!ag.complianceUsage) ag.complianceUsage = {};
   const usageKey = `${deploymentId}:${status.month}`;
-  const bucket = ag.complianceUsage[usageKey] || { receiptsIssued: 0, blindEmailsSent: 0, updatedAt: nowSec };
+  const bucket = Object.hasOwn(ag.complianceUsage, usageKey)
+    ? ag.complianceUsage[usageKey]
+    : { receiptsIssued: 0, blindEmailsSent: 0, updatedAt: nowSec };
   bucket.blindEmailsSent += qty;
   bucket.updatedAt = nowSec;
   ag.complianceUsage[usageKey] = bucket;
-  pruneAgenticMap(ag.complianceUsage, MAX_USAGE_BUCKETS, (b) => b.updatedAt);
+  pruneComplianceUsageBuckets(ag.complianceUsage, MAX_USAGE_BUCKETS, nowSec);
   return { ok: true, planId: status.activePlan.id, reserved: qty, month: status.month };
 }
 
@@ -358,7 +483,10 @@ export function refundBlindEmailQuota(store: FtdpStore, deploymentId: string, mo
   if (qty === 0) return;
   const ag = ensureAgenticState(store);
   const usageKey = `${deploymentId}:${month}`;
-  const bucket = ag.complianceUsage?.[usageKey];
+  const bucket =
+    ag.complianceUsage && Object.hasOwn(ag.complianceUsage, usageKey)
+      ? ag.complianceUsage[usageKey]
+      : undefined;
   if (bucket) {
     bucket.blindEmailsSent = Math.max(0, bucket.blindEmailsSent - qty);
   }
@@ -377,7 +505,7 @@ export async function mintOrChallengeCompliancePlan(params: {
   enforceAgentCeiling?: boolean;
 }): Promise<{ status: number; extraHeaders?: Record<string, string>; body: Record<string, unknown> }> {
   const { store, deploymentId, input, headers, actorId, tenantId, nowSec, signingSecret, paymentVerifier, enforceAgentCeiling } = params;
-  if (!deploymentId || !store.state.deployments[deploymentId]) {
+  if (!deploymentId || !Object.hasOwn(store.state.deployments, deploymentId)) {
     return { status: 404, body: { error: "Deployment not found" } };
   }
   const ag = ensureAgenticState(store);
@@ -408,14 +536,15 @@ export async function mintOrChallengeCompliancePlan(params: {
   const pricing = computeCompliancePlanPricing(planId, billingInterval);
   const resourceId = `${deploymentId}:${planId}:${billingInterval}`;
 
-  const proof = parseX402PaymentHeader(
-    headers,
+  const rawBodyProof =
     typeof input.paymentProof === "string"
-      ? input.paymentProof
+      ? input.paymentProof.trim()
       : input.paymentProof && typeof input.paymentProof === "object"
       ? JSON.stringify(input.paymentProof)
-      : null
-  );
+      : "";
+  const proof =
+    parseX402PaymentHeader(headers) ||
+    (rawBodyProof ? parseX402PaymentHeader({ "x-payment-proof": rawBodyProof }) : null);
 
   const nowMs = nowSec * 1000;
   if (!proof) {
@@ -440,6 +569,7 @@ export async function mintOrChallengeCompliancePlan(params: {
       resourceKind: "compliance_plan",
       resourceId,
     };
+    pruneExpiredX402Challenges(ag.x402Challenges, nowMs);
     store.persist();
 
     const requirements: X402PaymentRequirements = {
@@ -503,7 +633,7 @@ export async function mintOrChallengeCompliancePlan(params: {
     return { status: 402, body: { error: "nonce_expired", message: "Invoice expired (15-min TTL); generate a new invoice" } };
   }
 
-  // Enforce daily spend ceiling only for autonomous agent keys — never block a human owner paying $49 renewal or $299 Enterprise on-chain
+  // Enforce daily spend ceiling only for autonomous agent keys — never block a human owner paying $99 Growth or $599 Enterprise on-chain
   let reservedCeiling = false;
   if (enforceAgentCeiling) {
     const ceiling = checkAndConsumeTenantCeiling(store, {
@@ -528,9 +658,9 @@ export async function mintOrChallengeCompliancePlan(params: {
   }
   const refundCeiling = () => {
     if (!reservedCeiling) return;
-    const rec = ag.tenantCeilings[tenantId];
+    const rec = Object.hasOwn(ag.tenantCeilings, tenantId) ? ag.tenantCeilings[tenantId] : undefined;
     const dayKey = new Date(nowSec * 1000).toISOString().slice(0, 10);
-    const usage = rec?.dailyUsage?.[dayKey];
+    const usage = rec?.dailyUsage && Object.hasOwn(rec.dailyUsage, dayKey) ? rec.dailyUsage[dayKey] : undefined;
     if (usage) {
       usage.spendUsdc = Math.max(0, Number((usage.spendUsdc - challenge.amountUsdc).toFixed(6)));
       usage.queries = Math.max(0, usage.queries - 1);
@@ -595,7 +725,7 @@ export async function mintOrChallengeCompliancePlan(params: {
   };
   if (!ag.complianceSubscriptions) ag.complianceSubscriptions = {};
   ag.complianceSubscriptions[subscriptionId] = subRecord;
-  pruneAgenticMap(ag.complianceSubscriptions, MAX_COMPLIANCE_SUBSCRIPTIONS, (s) => s.createdAt);
+  pruneComplianceSubscriptions(ag.complianceSubscriptions, MAX_COMPLIANCE_SUBSCRIPTIONS, nowSec);
 
   recordKyaEvent(store, actorId, { settledQueries: 1, settledUsdc: challenge.amountUsdc }, nowSec);
   appendLedger(store, {

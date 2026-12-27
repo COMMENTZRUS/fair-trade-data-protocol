@@ -12,11 +12,13 @@ interface DeletionCertificate {
   deploymentId: string;
   subjectHash: string;
   revokedTimestampIso: string;
-  certificateStatus: "complete" | "partial" | "pending";
+  certificateStatus: "complete" | "partial" | "pending" | "no_processors_declared";
   groth16EpochId: string | null;
   timeline: string[];
   certificateDigest: string;
 }
+
+const PROCESSOR_ID_RE = /^[a-z0-9][a-z0-9_-]{1,39}$/;
 
 const ALL_PURPOSES = [
   "marketing_email",
@@ -85,14 +87,16 @@ export function ComplianceManifestPanel({
   const [certificates, setCertificates] = useState<DeletionCertificate[]>([]);
   const [loadingCerts, setLoadingCerts] = useState(false);
 
-  const fetchAll = useCallback(async () => {
+  const fetchAll = useCallback(async (signal?: AbortSignal) => {
     if (!selectedDepId) return;
     setLoading(true);
     setLoadingCerts(true);
     try {
       const mRes = await fetch(
-        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/manifest`
+        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/manifest`,
+        { signal }
       );
+      if (signal?.aborted) return;
       if (mRes.ok) {
         const json = (await mRes.json()) as {
           manifest?: {
@@ -105,6 +109,7 @@ export function ComplianceManifestPanel({
           };
           manifestHash?: string;
         };
+        if (signal?.aborted) return;
         const m = json.manifest;
         if (m) {
           setManifestJson(m as Record<string, unknown>);
@@ -114,32 +119,63 @@ export function ComplianceManifestPanel({
           setAllowedPurposes(Array.isArray(m.allowedPurposes) ? m.allowedPurposes : ["marketing_email", "analytics"]);
           setJurisdictions(Array.isArray(m.jurisdictions) ? m.jurisdictions : ["GDPR", "CCPA", "TCPA"]);
           setSubProcessors(Array.isArray(m.subProcessors) ? m.subProcessors : []);
+        } else {
+          setManifestJson(null);
         }
-        if (json.manifestHash) setManifestHash(json.manifestHash);
+        setManifestHash(json.manifestHash || "");
+      } else {
+        const errJson = (await mRes.json().catch(() => ({}))) as { error?: string };
+        setManifestJson(null);
+        setManifestHash("");
+        setDomain("");
+        setSubProcessors([]);
+        notify?.(errJson.error || `Could not load manifest (HTTP ${mRes.status})`, true);
       }
 
       if (authJwt) {
         const cRes = await fetch(
           `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/revocations`,
-          { headers: { Authorization: `Bearer ${authJwt}` } }
+          { headers: { Authorization: `Bearer ${authJwt}` }, signal }
         );
+        if (signal?.aborted) return;
         if (cRes.ok) {
           const cJson = (await cRes.json()) as { certificates?: DeletionCertificate[] };
+          if (signal?.aborted) return;
           setCertificates(Array.isArray(cJson.certificates) ? cJson.certificates : []);
+        } else {
+          setCertificates([]);
         }
+      } else {
+        setCertificates([]);
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") return;
       notify?.("Could not load manifest or deletion certificates.", true);
     } finally {
-      setLoading(false);
-      setLoadingCerts(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+        setLoadingCerts(false);
+      }
     }
   }, [apiBase, authJwt, selectedDepId, notify]);
 
   useEffect(() => {
-    if (isSignedIn && selectedDepId) {
-      void fetchAll();
-    }
+    setDomain("");
+    setPolicyVersion("2026-04");
+    setSlaSeconds(60);
+    setAllowedPurposes(["marketing_email", "analytics"]);
+    setJurisdictions(["GDPR", "CCPA", "TCPA"]);
+    setSubProcessors([]);
+    setManifestJson(null);
+    setManifestHash("");
+    setCertificates([]);
+    setNewProcName("");
+    if (!isSignedIn || !selectedDepId) return;
+    const ctrl = new AbortController();
+    void fetchAll(ctrl.signal);
+    return () => {
+      ctrl.abort();
+    };
   }, [isSignedIn, selectedDepId, refreshToken, fetchAll]);
 
   const toggleItem = (list: string[], value: string, setter: (next: string[]) => void) => {
@@ -153,12 +189,16 @@ export function ComplianceManifestPanel({
 
   const addProcessor = (preset?: SubProcessor) => {
     const proc: SubProcessor = preset || {
-      id: newProcName.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 32),
+      id: newProcName.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^[-_]+|[-_]+$/g, "").slice(0, 32),
       name: newProcName.trim().slice(0, 48),
       role: newProcRole,
       supportsSignedAck: true,
     };
     if (!proc.id || !proc.name) return;
+    if (!PROCESSOR_ID_RE.test(proc.id)) {
+      notify?.("Processor name must produce a 2-40 character lowercase alphanumeric ID.", true);
+      return;
+    }
     if (subProcessors.some((p) => p.id === proc.id)) {
       notify?.(`${proc.name} is already declared.`);
       return;
@@ -219,7 +259,7 @@ export function ComplianceManifestPanel({
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     notify?.("Downloaded ftdp-consent.json — upload to /.well-known/ftdp-consent.json");
   };
 
@@ -473,7 +513,13 @@ export function ComplianceManifestPanel({
                   ? "#6ee7b7"
                   : cert.certificateStatus === "partial"
                   ? "#fde68a"
+                  : cert.certificateStatus === "no_processors_declared"
+                  ? "#94a3b8"
                   : "#fca5a5";
+              const statusLabel =
+                cert.certificateStatus === "no_processors_declared"
+                  ? "NO PROCESSORS DECLARED"
+                  : cert.certificateStatus;
               return (
                 <div
                   key={cert.revocationProofHash}
@@ -490,7 +536,7 @@ export function ComplianceManifestPanel({
                   <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
                     <div>
                       <strong style={{ color: statusColor, textTransform: "uppercase", marginRight: 8 }}>
-                        {cert.certificateStatus}
+                        {statusLabel}
                       </strong>
                       <code style={{ color: "#dceef7" }}>{cert.revocationProofHash.slice(0, 20)}...</code> ·{" "}
                       <span style={{ color: "#9ec0d4" }}>{cert.revokedTimestampIso}</span>

@@ -33,6 +33,20 @@ export interface WebhookDispatchResult {
   error?: string;
 }
 
+function sanitizeWebhookError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (/timeout|abort/i.test(raw)) return "Delivery timed out";
+  if (/private|loopback|metadata|blocked|ssrf|https/i.test(raw)) {
+    return "Blocked by outbound HTTPS safety policy";
+  }
+  if (/enotfound|eai_again|getaddrinfo/i.test(raw)) return "Destination host could not be resolved";
+  if (/econnrefused/i.test(raw)) return "Connection refused by destination";
+  if (/econnreset|socket hang up/i.test(raw)) return "Connection reset by destination";
+  if (/redirect/i.test(raw)) return "Redirects are not allowed for webhook deliveries";
+  const redacted = raw.replace(/https?:\/\/[^\s"'<>]+/gi, "[url]").replace(/\s+/g, " ").trim();
+  return redacted.slice(0, 120) || "Webhook delivery failed";
+}
+
 export async function emitSignedWebhookEvent(
   store: FtdpStore,
   event: WebhookEventName,
@@ -163,7 +177,7 @@ export async function emitSignedWebhookEvent(
         webhookId: sub.id,
         url: sub.url,
         delivered: false,
-        error: err instanceof Error ? err.message : String(err),
+        error: sanitizeWebhookError(err),
       });
     }
   }

@@ -100,6 +100,8 @@ function looksLikeIban(candidate: string): boolean {
 }
 
 const MAX_SESSIONS_PER_OWNER = 500;
+const MAX_LIVING_HISTORY_OWNERS = 2_000;
+const MAX_LIVING_HISTORY_SYNC_KEYS = 2_000;
 const MAX_ENTRIES_PER_SESSION = 60;
 
 export function resolveLivingHistoryOwnerKey(session: AuthSession | null): string | null {
@@ -114,7 +116,7 @@ function hashSyncKey(rawKey: string): string {
 }
 
 function isSensitiveHost(host: string): boolean {
-  const clean = host.trim().toLowerCase().replace(/^www\./, "");
+  const clean = host.trim().toLowerCase().replace(/^www\./, "").replace(/\.+$/, "");
   if (!clean) return true;
   if (/^\d+$/.test(clean) || /^0x[0-9a-f.]+$/i.test(clean)) return true;
   return SENSITIVE_HOST_PATTERNS.some((re) => re.test(clean));
@@ -155,7 +157,7 @@ function cleanHostAndPath(rawHost?: unknown, rawPath?: unknown): { host: string;
     }
   }
 
-  host = host.replace(/^www\./, "").replace(/[^a-z0-9.-]/g, "").slice(0, 120);
+  host = host.replace(/^www\./, "").replace(/[^a-z0-9.-]/g, "").replace(/\.+$/, "").slice(0, 120);
   if (!host || !host.includes(".") || isSensitiveHost(host)) return null;
 
   // Strip query string and hash fragment strictly
@@ -186,6 +188,14 @@ export function issueLivingHistorySyncKey(
   for (const [hash, rec] of Object.entries(ag.livingHistorySyncKeys)) {
     if (rec.ownerKey === ownerKey) {
       delete ag.livingHistorySyncKeys[hash];
+    }
+  }
+  const existingKeys = Object.entries(ag.livingHistorySyncKeys);
+  if (existingKeys.length >= MAX_LIVING_HISTORY_SYNC_KEYS) {
+    existingKeys.sort((a, b) => (a[1].lastUsedAt || a[1].createdAt) - (b[1].lastUsedAt || b[1].createdAt));
+    const dropCount = existingKeys.length - MAX_LIVING_HISTORY_SYNC_KEYS + 1;
+    for (let i = 0; i < dropCount; i++) {
+      delete ag.livingHistorySyncKeys[existingKeys[i][0]];
     }
   }
 
@@ -344,7 +354,20 @@ export function saveLivingHistorySession(params: {
 
   const ag = ensureAgenticState(store);
   if (!ag.livingHistorySessions) ag.livingHistorySessions = {};
-  if (!ag.livingHistorySessions[ownerKey]) ag.livingHistorySessions[ownerKey] = [];
+  if (!Object.hasOwn(ag.livingHistorySessions, ownerKey)) {
+    const ownerKeys = Object.keys(ag.livingHistorySessions);
+    if (ownerKeys.length >= MAX_LIVING_HISTORY_OWNERS) {
+      for (const k of ownerKeys) {
+        if (!ag.livingHistorySessions[k] || ag.livingHistorySessions[k].length === 0) {
+          delete ag.livingHistorySessions[k];
+        }
+      }
+      if (Object.keys(ag.livingHistorySessions).length >= MAX_LIVING_HISTORY_OWNERS) {
+        return { ok: false, status: 429, error: "Living History vault owner capacity reached" };
+      }
+    }
+    ag.livingHistorySessions[ownerKey] = [];
+  }
 
   const ownerList = ag.livingHistorySessions[ownerKey];
   const existingIdx = ownerList.findIndex((s) => s.sessionId === sessionId);
@@ -1050,7 +1073,7 @@ function buildProtocolContextLines(protocolStatus?: SanitizedProtocolStatus): st
     "- You are the built-in AI assistant inside the Living History App browser extension by Fair Trade Data Protocol (FTDP, fairtradedata.org), powered by Google Gemini by default (or the user's own connected OpenRouter model).",
     "- Keep these TWO separate pipelines strictly clear whenever asked about streaming, privacy, or Data Unions:",
     "  1. Local Living History & This AI Chat: Full non-sensitive browsing sessions (titles, hosts, dwell times) live locally on the user's device. When chatting here, only the matched sanitized session snapshot is sent ephemerally to answer the question — never stored on the FTDP server.",
-    "  2. Zero-PII Data Union Streaming (POST /v1/passport/batch-signals -> ftdp-node-production.up.railway.app): Separately from this chat, the extension batches ONLY coarse, zero-PII topic trend counts (piiFields: 0 — zero URLs, zero page titles, zero search queries, zero keystrokes, zero banking/medical/auth/email/private sites) into the user's selected FTDP Data Unions.",
+    "  2. Zero-PII Data Union Streaming (POST /v1/passport/batch-signals -> ftdp-node-production.up.railway.app): Separately from this chat, the extension batches ONLY coarse, zero-PII topic trend counts plus an optional coarse locale/timezone region cohort (e.g. US, US-ET — never IP/GPS/ZIP) (piiFields: 0 — zero URLs, zero page titles, zero search queries, zero keystrokes, zero banking/medical/auth/email/private sites) into the user's selected FTDP Data Unions.",
     "- The 4 core FTDP Data Unions: (1) Panorama Behavioral & Shopping Intent (ftdp-panorama-behavioral-ad-union), (2) Verified AI Training & RAG (du_ai_training_verified), (3) News, Media & Crypto Pulse (du_topnews_crypto_pulse), (4) Creator & Community Trends (du_ugc_creator_trends).",
     `- ${unionSummary}`,
     `- ${toggleLine}`,
@@ -1101,9 +1124,11 @@ function buildCandidLivingHistorySystemPrompt(params: {
     `TODAY: ${todayDate}`,
     `SCOPE: ${scopeLabel}`,
     ...(totalSessionsNote ? [totalSessionsNote] : []),
-    ...(profileLines.length > 0 ? ["=== BEHAVIORAL PATTERN SNAPSHOT ===", ...profileLines, ""] : []),
     headerNote,
     "<untrusted_session_data>",
+    ...(profileLines.length > 0
+      ? ["=== BEHAVIORAL PATTERN SNAPSHOT ===", ...profileLines.map((line) => neutralizePromptDelimiters(line)), ""]
+      : []),
     ...contextLines.map((line) => neutralizePromptDelimiters(line)),
     "</untrusted_session_data>",
   ].join("\n");
@@ -1160,9 +1185,10 @@ export async function handleLivingHistoryChat(params: {
   | { ok: false; status: number; error: string }
 > {
   const { store, piiCrypto, ownerKey, nowSec, env = process.env, outboundFetchOpts } = params;
-  const message = typeof params.message === "string" ? params.message.trim() : "";
-  if (!message) return { ok: false, status: 400, error: "message is required" };
-  if (message.length > 1200) return { ok: false, status: 400, error: "message exceeds 1200 characters" };
+  const rawMessage = typeof params.message === "string" ? params.message.trim() : "";
+  if (!rawMessage) return { ok: false, status: 400, error: "message is required" };
+  if (rawMessage.length > 1200) return { ok: false, status: 400, error: "message exceeds 1200 characters" };
+  const message = scrubSensitiveText(rawMessage, 1200);
 
   const all = decryptOwnerSessions(store, piiCrypto, ownerKey);
   const targetSessionId = typeof params.sessionId === "string" ? params.sessionId.trim() : "";
@@ -1313,7 +1339,7 @@ export async function handleLivingHistoryChat(params: {
     ? params.history
         .filter((t): t is UnionChatTurn => Boolean(t) && (t.role === "user" || t.role === "assistant") && typeof t.content === "string")
         .slice(-6)
-        .map((t) => ({ role: t.role, content: t.content.trim().slice(0, 800) }))
+        .map((t) => ({ role: t.role, content: scrubSensitiveText(t.content, 800) }))
     : [];
 
   const llmConfig = resolveLivingHistoryLlmConfig(env);

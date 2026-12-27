@@ -88,6 +88,8 @@ test("Stripe Compliance SaaS checkout, confirm, billing portal, and HMAC webhook
             return new Response(
               JSON.stringify({
                 id: "cs_test_wrong_dep",
+                mode: "subscription",
+                status: "complete",
                 payment_status: "paid",
                 customer: "cus_other123",
                 subscription: "sub_other123",
@@ -101,17 +103,58 @@ test("Stripe Compliance SaaS checkout, confirm, billing portal, and HMAC webhook
             return new Response(
               JSON.stringify({
                 id: "cs_test_a1b2c3d4",
+                mode: "subscription",
+                status: "complete",
                 payment_status: "paid",
                 amount_total: 9900,
                 customer: "cus_growth123",
                 subscription: {
                   id: "sub_growth123",
                   status: "active",
-                  current_period_end: nowSec + 31 * 86_400,
+                  items: { data: [{ current_period_end: nowSec + 31 * 86_400 }] },
                 },
                 metadata: {
                   deploymentId: depId,
                   planId: "growth-usdc",
+                  buyerActorId: ownerPrivyId,
+                  tenantId: ownerPrivyId,
+                },
+              }),
+              { status: 200 }
+            );
+          }
+
+          if (urlStr.startsWith("https://api.stripe.com/v1/checkout/sessions/cs_test_bad_mode")) {
+            return new Response(
+              JSON.stringify({
+                id: "cs_test_bad_mode",
+                mode: "payment",
+                status: "complete",
+                payment_status: "paid",
+                metadata: { deploymentId: depId, planId: "growth-usdc" },
+              }),
+              { status: 200 }
+            );
+          }
+
+          if (urlStr.startsWith("https://api.stripe.com/v1/checkout/sessions/cs_test_promo_zero")) {
+            return new Response(
+              JSON.stringify({
+                id: "cs_test_promo_zero",
+                mode: "subscription",
+                status: "complete",
+                payment_status: "no_payment_required",
+                amount_total: 0,
+                customer: "cus_promo123",
+                subscription: {
+                  id: "sub_promo123",
+                  status: "active",
+                  items: { data: [{ current_period_end: nowSec + 365 * 86_400 }] },
+                },
+                metadata: {
+                  deploymentId: depId,
+                  planId: "growth-usdc",
+                  billingInterval: "year",
                   buyerActorId: ownerPrivyId,
                   tenantId: ownerPrivyId,
                 },
@@ -342,6 +385,211 @@ test("Stripe Compliance SaaS checkout, confirm, billing portal, and HMAC webhook
     assert.equal(annualUsdcJson.paymentRequirements.amountBaseUnits, "1009800000");
     assert.equal(tiersJson.plans.find((p: any) => p.id === "growth-usdc").priceAnnualUsdc, 1009.8);
     assert.equal(tiersJson.plans.find((p: any) => p.id === "enterprise-usdc").priceAnnualUsdc, 6109.8);
+
+    // 10. Regression: reject non-subscription mode in confirm
+    const badModeRes = await call(
+      "POST",
+      `/v1/compliance/deployments/${depId}/stripe/confirm`,
+      { Authorization: `Bearer ${ownerJwt}` },
+      { sessionId: "cs_test_bad_mode" }
+    );
+    assert.equal(badModeRes.status, 400);
+
+    // 11. Regression: Order B — initial invoice.paid arrives BEFORE checkout.session.completed (with empty {} parent metadata + $0 promo)
+    const ag = ensureAgenticState(store);
+    const ledgerCountBeforePromo = ag.ledger.length;
+    const invPromoBody = JSON.stringify({
+      id: "evt_inv_promo_init",
+      type: "invoice.paid",
+      data: {
+        object: {
+          id: "in_promo_init_1",
+          billing_reason: "subscription_create",
+          customer: "cus_promo123",
+          amount_paid: 0,
+          parent: {
+            subscription_details: {
+              subscription: "sub_promo123",
+              metadata: {},
+            },
+          },
+          subscription_details: {
+            metadata: { deploymentId: depId, planId: "growth-usdc", billingInterval: "year" },
+          },
+          lines: { data: [{ period: { end: nowSec + 365 * 86_400 } }] },
+        },
+      },
+    });
+    const promoInvRes = await call(
+      "POST",
+      "/v1/compliance/stripe/webhook",
+      { "Stripe-Signature": signStripeWebhook(invPromoBody, webhookSecret, nowSec) },
+      invPromoBody
+    );
+    assert.equal(promoInvRes.status, 200);
+    assert.equal(ag.ledger.length, ledgerCountBeforePromo + 1);
+    assert.equal(ag.ledger[ag.ledger.length - 1].amountUsdc, 0, "$0 promo invoice must log $0 (not fake retail price)");
+
+    // Checkout event arrives second for same sub_promo123 — must NOT create duplicate sub, double ledger, or stack 1yr -> 2yr
+    const csPromoBody = JSON.stringify({
+      id: "evt_cs_promo_after_inv",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_test_promo_zero",
+          mode: "subscription",
+          payment_status: "no_payment_required",
+          amount_total: 0,
+          customer: "cus_promo123",
+          subscription: "sub_promo123",
+          metadata: { deploymentId: depId, planId: "growth-usdc", billingInterval: "year" },
+        },
+      },
+    });
+    assert.equal(
+      (
+        await call(
+          "POST",
+          "/v1/compliance/stripe/webhook",
+          { "Stripe-Signature": signStripeWebhook(csPromoBody, webhookSecret, nowSec) },
+          csPromoBody
+        )
+      ).status,
+      200
+    );
+    assert.equal(ag.ledger.length, ledgerCountBeforePromo + 1, "Checkout after initial invoice must not double-log ledger");
+    const promoSubs = Object.values(ag.complianceSubscriptions || {}).filter((s) => s.stripeSubscriptionId === "sub_promo123");
+    assert.equal(promoSubs.length, 1, "Must keep exactly 1 subscription record");
+    assert.equal(promoSubs[0].expiresAt, nowSec + 365 * 86_400, "Must NOT stack 1yr -> 2yr");
+
+    // Active Stripe sub blocks creating a duplicate checkout session (409)
+    const dupCheckoutRes = await call(
+      "POST",
+      `/v1/compliance/deployments/${depId}/stripe/checkout`,
+      { Authorization: `Bearer ${ownerJwt}` },
+      { planId: "enterprise-usdc" }
+    );
+    assert.equal(dupCheckoutRes.status, 409);
+
+    // Dual USDC + Stripe sub: USDC sub expiring later still exposes hasActiveStripeSubscription + hasStripeCustomer
+    ag.complianceSubscriptions!["csub_usdc_longer"] = {
+      subscriptionId: "csub_usdc_longer",
+      deploymentId: depId,
+      planId: "enterprise-usdc",
+      buyerActorId: ownerPrivyId,
+      tenantId: ownerPrivyId,
+      priceUsdc: 6109.8,
+      billingInterval: "year",
+      txSignature: "ValidSolTxLonger111111111111111111111111111111111111111111111111",
+      receiptId: "rcpt_longer",
+      status: "active",
+      createdAt: nowSec,
+      expiresAt: nowSec + 400 * 86_400,
+      paymentRail: "usdc",
+    };
+    const dualPlan = JSON.parse(
+      (await call("GET", `/v1/compliance/deployments/${depId}/plan`, { Authorization: `Bearer ${ownerJwt}` })).body
+    );
+    assert.equal(dualPlan.activePlan.id, "enterprise-usdc");
+    assert.equal(dualPlan.subscription.stripeManaged, false);
+    assert.equal(dualPlan.hasActiveStripeSubscription, true);
+    assert.equal(dualPlan.hasStripeCustomer, true);
+
+    // past_due sync marks Stripe record past_due while keeping Billing Portal discoverable
+    const pastDueBody = JSON.stringify({
+      id: "evt_sub_past_due",
+      type: "customer.subscription.updated",
+      data: {
+        object: {
+          id: "sub_promo123",
+          status: "past_due",
+          items: { data: [{ current_period_end: nowSec + 365 * 86_400 }] },
+        },
+      },
+    });
+    assert.equal(
+      (
+        await call(
+          "POST",
+          "/v1/compliance/stripe/webhook",
+          { "Stripe-Signature": signStripeWebhook(pastDueBody, webhookSecret, nowSec) },
+          pastDueBody
+        )
+      ).status,
+      200
+    );
+    assert.equal(promoSubs[0].status, "past_due");
+    const pastDuePlan = JSON.parse(
+      (await call("GET", `/v1/compliance/deployments/${depId}/plan`, { Authorization: `Bearer ${ownerJwt}` })).body
+    );
+    assert.equal(pastDuePlan.hasActiveStripeSubscription, true);
+
+    // Plan upgrade via customer.subscription.updated (Stripe 2025+ items.data[0].current_period_end)
+    const upgradeBody = JSON.stringify({
+      id: "evt_sub_upgraded",
+      type: "customer.subscription.updated",
+      data: {
+        object: {
+          id: "sub_promo123",
+          status: "active",
+          metadata: { planId: "enterprise-usdc", billingInterval: "year" },
+          items: { data: [{ current_period_end: nowSec + 370 * 86_400 }] },
+        },
+      },
+    });
+    await call(
+      "POST",
+      "/v1/compliance/stripe/webhook",
+      { "Stripe-Signature": signStripeWebhook(upgradeBody, webhookSecret, nowSec) },
+      upgradeBody
+    );
+    assert.equal(promoSubs[0].status, "active");
+    assert.equal(promoSubs[0].planId, "enterprise-usdc");
+    assert.equal(promoSubs[0].expiresAt, nowSec + 370 * 86_400);
+
+    // Missing STRIPE_WEBHOOK_SECRET fails closed on checkout (503)
+    delete process.env.STRIPE_WEBHOOK_SECRET;
+    delete ag.complianceSubscriptions!["csub_usdc_longer"];
+    promoSubs[0].status = "expired";
+    const noWhRes = await call(
+      "POST",
+      `/v1/compliance/deployments/${depId}/stripe/checkout`,
+      { Authorization: `Bearer ${ownerJwt}` },
+      { planId: "growth-usdc" }
+    );
+    assert.equal(noWhRes.status, 503);
+    process.env.STRIPE_WEBHOOK_SECRET = webhookSecret;
+
+    // 12. Regression: Order A — confirm checkout FIRST, then initial invoice.paid arrives -> deduped cleanly
+    const ledgerCountBeforeA = ag.ledger.length;
+    const csInitRes = await call(
+      "POST",
+      `/v1/compliance/deployments/${depId}/stripe/confirm`,
+      { Authorization: `Bearer ${ownerJwt}` },
+      { sessionId: "cs_test_promo_zero" }
+    );
+    assert.ok(csInitRes.status === 200 || csInitRes.status === 201);
+    const invDupA = JSON.stringify({
+      id: "evt_inv_dup_order_a",
+      type: "invoice.paid",
+      data: {
+        object: {
+          id: "in_order_a_dup",
+          billing_reason: "subscription_create",
+          customer: "cus_promo123",
+          amount_paid: 0,
+          parent: { subscription_details: { subscription: "sub_promo123", metadata: { deploymentId: depId, planId: "growth-usdc" } } },
+          lines: { data: [{ period: { end: nowSec + 365 * 86_400 } }] },
+        },
+      },
+    });
+    await call(
+      "POST",
+      "/v1/compliance/stripe/webhook",
+      { "Stripe-Signature": signStripeWebhook(invDupA, webhookSecret, nowSec) },
+      invDupA
+    );
+    assert.equal(ag.ledger.length, ledgerCountBeforeA, "Initial invoice replay must not double-log ledger");
   } finally {
     if (prevKey === undefined) delete process.env.STRIPE_SECRET_KEY;
     else process.env.STRIPE_SECRET_KEY = prevKey;

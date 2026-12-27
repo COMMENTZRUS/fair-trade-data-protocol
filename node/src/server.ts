@@ -59,8 +59,13 @@ import {
 import { pruneAllExpiredCleanRoomDatasets } from "./agentic/enterpriseRooms";
 import { PublisherSybilLimiter } from "./agentic/piiGuard";
 import { tryHandleAgenticRoute } from "./agentic/router";
-import { extractHeliusWebhookSignatures, ingestForceRevoke } from "./agentic/forceRevoke";
-import { redactUrlsInText } from "./agentic/solanaAnchor";
+import {
+  extractHeliusWebhookSignatures,
+  hasKnownOrSeenForceRevokeTx,
+  ingestForceRevoke,
+  rememberNonRevokeTx,
+} from "./agentic/forceRevoke";
+import { fetchJsonWithCap, redactUrlsInText, resolveSolanaRpcUrl } from "./agentic/solanaAnchor";
 import { SafeFetchOptions } from "./agentic/ssrfGuard";
 import {
   buildDeploymentOwnerContextPack,
@@ -451,35 +456,43 @@ export function createFtdpServer(options: FtdpServerOptions) {
     if (cached && Date.now() - cached.checkedAt < 30_000) {
       return { balanceUsdc: cached.balanceUsdc, verified: cached.verified };
     }
-    const rpcUrl =
-      process.env.FTDP_SOLANA_RPC_URL ||
-      process.env.SOLANA_RPC_URL ||
-      (cluster === "devnet" ? "https://api.devnet.solana.com" : "https://api.mainnet-beta.solana.com");
+    let rpcUrl = "";
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3000);
-      const res = await fetch(rpcUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "getTokenAccountsByOwner",
-          params: [ownerPda, { mint: usdcMint }, { encoding: "jsonParsed" }],
-        }),
-      });
-      clearTimeout(timer);
-      if (!res.ok) {
-        return { balanceUsdc: 0, verified: false };
-      }
-      const json = (await res.json()) as {
+      rpcUrl = resolveSolanaRpcUrl(
+        { ...process.env, FTDP_SOLANA_CLUSTER: cluster || process.env.FTDP_SOLANA_CLUSTER }
+      );
+    } catch {
+      return { balanceUsdc: 0, verified: false };
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    try {
+      const { res, json } = await fetchJsonWithCap<{
         result?: {
           value?: Array<{
             account?: { data?: { parsed?: { info?: { tokenAmount?: { uiAmount?: number } } } } };
           }>;
         };
-      };
+      }>(
+        fetch,
+        rpcUrl,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "getTokenAccountsByOwner",
+            params: [ownerPda, { mint: usdcMint }, { encoding: "jsonParsed" }],
+          }),
+        },
+        262_144,
+        "Solana USDC vault balance RPC"
+      );
+      if (!res.ok) {
+        return { balanceUsdc: 0, verified: false };
+      }
       const accounts = json?.result?.value || [];
       let total = 0;
       for (const acc of accounts) {
@@ -498,6 +511,8 @@ export function createFtdpServer(options: FtdpServerOptions) {
       return { balanceUsdc: rounded, verified: true };
     } catch {
       return { balanceUsdc: 0, verified: false };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -1023,7 +1038,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
           return reply(503, { error: "helius_webhook_not_configured" });
         }
         const rawAuth = typeof headers["authorization"] === "string" ? headers["authorization"].trim() : "";
-        const providedToken = rawAuth.startsWith("Bearer ") ? rawAuth.slice(7).trim() : "";
+        const providedToken = /^bearer\s+/i.test(rawAuth) ? rawAuth.replace(/^bearer\s+/i, "").trim() : "";
         const expectedDigest = crypto.createHash("sha256").update(expectedSecret, "utf8").digest();
         const providedDigest = crypto.createHash("sha256").update(providedToken, "utf8").digest();
         if (!providedToken || !crypto.timingSafeEqual(expectedDigest, providedDigest)) {
@@ -1041,23 +1056,52 @@ export function createFtdpServer(options: FtdpServerOptions) {
         let skipped = 0;
         const errors: string[] = [];
         const now = currentNowSec();
+        const toFetch: string[] = [];
         for (const txSignature of signatures) {
-          const res = await ingestForceRevoke({
-            store,
-            txSignature,
-            source: "solana_l1_scanner",
-            nowSec: now,
-            fetchImpl: options.outboundFetchOpts?.fetchImpl,
-          });
-          if (res.ok) {
-            if (res.duplicate) duplicates += 1;
-            else ingested += 1;
+          if (hasKnownOrSeenForceRevokeTx(store, txSignature)) {
+            duplicates += 1;
           } else {
-            skipped += 1;
-            if (res.code === "solana_rpc_unavailable") {
-              errors.push(redactUrlsInText(res.error));
+            toFetch.push(txSignature);
+          }
+        }
+        // Bounded concurrency (5 in flight) prevents sequential 100*10s RPC stalls
+        const concurrency = 5;
+        let cursor = 0;
+        const worker = async () => {
+          while (cursor < toFetch.length) {
+            const txSignature = toFetch[cursor++];
+            const res = await ingestForceRevoke({
+              store,
+              txSignature,
+              source: "solana_l1_scanner",
+              nowSec: now,
+              fetchImpl: options.outboundFetchOpts?.fetchImpl,
+            });
+            if (res.ok) {
+              if (res.duplicate) duplicates += 1;
+              else ingested += 1;
+            } else {
+              skipped += 1;
+              if (res.code === "missing_revoke_memo") {
+                rememberNonRevokeTx(txSignature);
+              }
+              if (res.code === "solana_rpc_unavailable") {
+                errors.push(redactUrlsInText(res.error));
+              }
             }
           }
+        };
+        await Promise.all(Array.from({ length: Math.min(concurrency, toFetch.length) }, () => worker()));
+        if (errors.length > 0) {
+          return reply(503, {
+            received: false,
+            retryable: true,
+            signatures: signatures.length,
+            ingested,
+            duplicates,
+            skipped,
+            errors,
+          });
         }
         return reply(200, {
           received: true,
@@ -1065,7 +1109,6 @@ export function createFtdpServer(options: FtdpServerOptions) {
           ingested,
           duplicates,
           skipped,
-          ...(errors.length > 0 ? { errors } : {}),
         });
       }
 

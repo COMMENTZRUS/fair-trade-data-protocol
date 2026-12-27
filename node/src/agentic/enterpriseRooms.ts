@@ -29,6 +29,7 @@ import {
   stableJson,
 } from "./receipts";
 import { scanForRawPii } from "./piiGuard";
+import { checkAndConsumeCrossEpochBudget } from "./x402";
 
 export type ComplianceProfile = "US-CCPA" | "SOC2-Enterprise" | "HIPAA-DeID" | "Custom-MSA";
 export type SettlementRail = "solana-usdc" | "ethereum-usdc" | "dual";
@@ -73,8 +74,11 @@ const MAX_ALLOWLIST_ENTRIES = 500;
 const MAX_LINKED_DEPLOYMENTS = 50;
 const MAX_DATASET_EPSILON_ENTRIES = 10000;
 const MAX_KEY_PRIVACY_ODOMETER_ENTRIES = 100_000;
+const PRIVACY_LEDGER_TTL_SEC = 90 * 86_400;
+const MAX_NON_DP_JOBS_PER_ROOM = 10;
 const MAX_RECEIPTS = 2000;
-const MIN_PRIVATE_UNION_TOPIC_K = 5;
+const MIN_PRIVATE_UNION_TOPIC_K = 20;
+const MAX_PRIVATE_UNION_EPSILON_BUDGET = 6.0;
 const MAX_PRIVATE_UNION_EVENTS_PER_USER_TOPIC = 3;
 const ZERO_EVM_ADDRESS = "0x0000000000000000000000000000000000000000";
 const ALL_ZERO_HASH = "0".repeat(64);
@@ -1104,18 +1108,54 @@ export function queryPrivateUnion(
 
   const epochId = Math.floor(nowSec / 3600);
   const effectiveK =
-    union.complianceProfile === "HIPAA-DeID" ? Math.max(10, MIN_PRIVATE_UNION_TOPIC_K) : MIN_PRIVATE_UNION_TOPIC_K;
+    union.complianceProfile === "HIPAA-DeID" ? Math.max(100, MIN_PRIVATE_UNION_TOPIC_K) : MIN_PRIVATE_UNION_TOPIC_K;
   const dpEnabled = union.complianceProfile === "HIPAA-DeID" ? true : union.differentialPrivacyEnabled !== false;
   const epsilon = typeof union.epsilonPerQuery === "number" && Number.isFinite(union.epsilonPerQuery)
     ? Math.min(3.0, Math.max(0.1, union.epsilonPerQuery))
     : 0.5;
   const rhoSpent = dpEnabled ? epsilonDeltaToRho(epsilon, DEFAULT_DP_DELTA) : 0;
 
+  // Enforce rolling 7-day cross-epoch budget per caller/union so hourly re-sampling cannot average away noise
+  const crossBudget = checkAndConsumeCrossEpochBudget(store, {
+    unionId: union.id,
+    buyerKey: caller.primaryId,
+    nowSec,
+    strict: true,
+    dryRun: true,
+  });
+  if (!crossBudget.allowed) {
+    return {
+      ok: false,
+      status: 429,
+      error: `${crossBudget.error || "cross_epoch_privacy_budget_exhausted"}: retry after ${crossBudget.retryAfterSec}s`,
+    };
+  }
+
+  // Enforce cumulative per-union epsilon cap across epochs (tracked in datasetEpsilonUsage)
+  if (!ag.datasetEpsilonUsage) ag.datasetEpsilonUsage = {};
+  const pduBudgetKey = `pdu:${union.id}`;
+  const rawPduUsage = Object.hasOwn(ag.datasetEpsilonUsage, pduBudgetKey)
+    ? ag.datasetEpsilonUsage[pduBudgetKey]
+    : undefined;
+  const pduSpent =
+    typeof rawPduUsage === "number"
+      ? rawPduUsage
+      : rawPduUsage && typeof rawPduUsage === "object" && typeof rawPduUsage.spent === "number"
+        ? rawPduUsage.spent
+        : 0;
+  const pduMaxBudget = union.complianceProfile === "HIPAA-DeID" ? 2.0 : MAX_PRIVATE_UNION_EPSILON_BUDGET;
   if (!ag.privateUnionEpochSnapshots) ag.privateUnionEpochSnapshots = {};
   const snapshotKey = `${union.id}:${epochId}`;
   const cachedSnapshot = Object.hasOwn(ag.privateUnionEpochSnapshots, snapshotKey)
     ? ag.privateUnionEpochSnapshots[snapshotKey]
     : undefined;
+  if (!cachedSnapshot && dpEnabled && pduSpent + epsilon > pduMaxBudget + 1e-9) {
+    return {
+      ok: false,
+      status: 429,
+      error: `private_union_privacy_budget_exhausted: cumulative ε (${pduSpent.toFixed(2)} / ${pduMaxBudget.toFixed(2)}) reached.`,
+    };
+  }
 
   let totalEvents = 0;
   let topTopics: Array<{ topic: string; events: number }> = [];
@@ -1158,14 +1198,15 @@ export function queryPrivateUnion(
       const depUserFlags = store.state.userFlags[depId];
       const recs = store.state.anonRecords[depId] || [];
       for (const r of recs) {
-        const uidHashLower = String(r.meta.uidHash || "").toLowerCase();
+        const uidHashLower = String(r.meta.uidHash || "").trim().toLowerCase();
+        if (!uidHashLower) continue; // Never substitute recordId/timestamp (prevents empty-uidHash k inflation)
         if (revokedHashes.has(uidHashLower)) continue;
         if (isRevokedConsentFlags(r.flags)) continue;
         if (depUserFlags && Object.hasOwn(depUserFlags, uidHashLower) && isRevokedConsentFlags(depUserFlags[uidHashLower])) {
           continue;
         }
         const topic = typeof r.anon.topic === "string" && r.anon.topic.trim() ? r.anon.topic.trim() : "general";
-        const actorKey = uidHashLower || r.meta.recordId;
+        const actorKey = uidHashLower;
         const utKey = `${actorKey}:${topic}`;
         const priorUt = userTopicCounts.get(utKey) || 0;
         if (priorUt >= MAX_PRIVATE_UNION_EVENTS_PER_USER_TOPIC) continue;
@@ -1272,7 +1313,22 @@ export function queryPrivateUnion(
         revocationRoot: revRoot,
       },
     };
+    if (dpEnabled) {
+      ag.datasetEpsilonUsage[pduBudgetKey] = {
+        spent: Number((pduSpent + epsilon).toFixed(4)),
+        maxBudget: pduMaxBudget,
+        dpRequired: true,
+        updatedAt: nowSec,
+      };
+    }
   }
+  checkAndConsumeCrossEpochBudget(store, {
+    unionId: union.id,
+    buyerKey: caller.primaryId,
+    nowSec,
+    strict: true,
+    dryRun: false,
+  });
   // Plain POST /v1/private-unions/:id/query does not collect an x402 payment proof;
   // issue a clearly typed unbilled private_union_query receipt (amountUsdc: 0) in a separate bounded map.
   const receipt = issueConsentReceipt({
@@ -1637,24 +1693,16 @@ export function executeCleanRoomAlgorithm(params: {
   const mapB = aggregateRowsByKey(dsB.rows);
 
   const datasetsRoot = buildDatasetRowsMerkleRoot(datasets);
-  // Zero-concentrated differential privacy (zCDP) budget split across 18 released stats
-  // (replace/swap adjacency safe) using exact integer Discrete Gaussian noise (Canonne–Kamath–Steinke 2020)
+  // Zero-concentrated differential privacy (zCDP) budget split dynamically across the actual
+  // count of released scalars (12 summary stats + 6 per unsuppressed segment) with sqrt(2)
+  // replace/swap adjacency sensitivity using exact integer Discrete Gaussian noise (CKS20).
   const jobRho = differentialPrivacyEnabled ? epsilonDeltaToRho(epsilon, DEFAULT_DP_DELTA) : 0;
-  const rhoPerStat = jobRho / 18;
   const dpStream = differentialPrivacyEnabled && noiseSecret
     ? createDeterministicByteStream(
         noiseSecret,
         dpSeed || `dcr:${roomId}:${Math.floor(nowSec / 3600)}:${algorithm}:${datasetsRoot}`
       )
     : undefined;
-  const addNoise = (val: number, sensitivity = 1) =>
-    differentialPrivacyEnabled
-      ? Math.max(0, val + sampleDiscreteGaussian(rhoToSigmaSquared(rhoPerStat, sensitivity), dpStream))
-      : val;
-  const addFloatNoise = (val: number, sensitivity = 1) =>
-    differentialPrivacyEnabled
-      ? Math.max(0, val + sampleDiscreteGaussian(rhoToSigmaSquared(rhoPerStat, sensitivity), dpStream))
-      : val;
 
   const segAgg = new Map<
     string,
@@ -1746,15 +1794,8 @@ export function executeCleanRoomAlgorithm(params: {
   const totalA = mapA.size;
   const totalB = mapB.size;
 
-  // All public totals & percentages MUST derive strictly from post-processed noisy counts (zero raw leaks)
-  const overlapSuppressed = rawOverlap < minCohortSize;
-  const noisyTotalA = addNoise(totalA);
-  const noisyTotalB = addNoise(totalB);
-  const displayedOverlap = overlapSuppressed ? 0 : addNoise(rawOverlap);
-  const noisyUnion = Math.max(1, noisyTotalA + noisyTotalB - displayedOverlap);
-  const noisyBaseOverlapRate = displayedOverlap / Math.max(1, noisyTotalA);
-
-  // Determine suppressed cohorts (primary k-anonymity + complementary suppression)
+  // Determine suppressed cohorts FIRST (primary k-anonymity + complementary suppression)
+  // so zCDP rhoPerStat divides across the exact released scalar count (12 + 6 * unsuppressedCount).
   const rawEntries = Array.from(segAgg.values());
   const suppressionMap = new Map<typeof rawEntries[number], "below_k_anonymity_threshold">();
   for (const s of rawEntries) {
@@ -1782,6 +1823,26 @@ export function executeCleanRoomAlgorithm(params: {
       suppressedSum += cand.matched;
     }
   }
+
+  const unsuppressedCount = rawEntries.length - suppressionMap.size;
+  const totalReleasedScalars = 12 + 6 * Math.max(0, unsuppressedCount);
+  const rhoPerStat = jobRho / Math.max(12, totalReleasedScalars);
+  const addNoise = (val: number, sensitivity = 1) =>
+    differentialPrivacyEnabled
+      ? Math.max(0, val + sampleDiscreteGaussian(rhoToSigmaSquared(rhoPerStat, sensitivity * Math.SQRT2), dpStream))
+      : val;
+  const addFloatNoise = (val: number, sensitivity = 1) =>
+    differentialPrivacyEnabled
+      ? Math.max(0, val + sampleDiscreteGaussian(rhoToSigmaSquared(rhoPerStat, sensitivity * Math.SQRT2), dpStream))
+      : val;
+
+  // All public totals & percentages MUST derive strictly from post-processed noisy counts (zero raw leaks)
+  const overlapSuppressed = rawOverlap < minCohortSize;
+  const noisyTotalA = addNoise(totalA);
+  const noisyTotalB = addNoise(totalB);
+  const displayedOverlap = overlapSuppressed ? 0 : addNoise(rawOverlap);
+  const noisyUnion = Math.max(1, noisyTotalA + noisyTotalB - displayedOverlap);
+  const noisyBaseOverlapRate = displayedOverlap / Math.max(1, noisyTotalA);
 
   const unsuppressedSegments: CleanRoomComputeOutput["segments"] = [];
   const suppressedSegments: CleanRoomComputeOutput["segments"] = [];
@@ -2214,6 +2275,8 @@ export function createCleanRoom(
     retentionHours,
     zeroRowExport: true,
     active: true,
+    // Per-room random salt isolates uploaded hashedRows across rooms (preventing cross-room row linking).
+    // Cross-room keyPrivacyOdometer links re-uploads that share the same pre-room keyHash (e.g. deployment uidHash).
     hashingSalt: `ftdp_salt_${crypto.randomBytes(16).toString("hex")}`,
     ownerId: caller.primaryId,
     ownerLabel: caller.primaryLabel,
@@ -2343,7 +2406,7 @@ export function addCleanRoomDataset(
   if (rawRows.length > MAX_ROWS_PER_UPLOAD) {
     return { ok: false, status: 400, error: `Maximum ${MAX_ROWS_PER_UPLOAD} hashed rows per API upload batch.` };
   }
-  const existingRows = room.datasets.reduce((acc, d) => acc + (d.hashedRows?.length || 0), 0);
+  const existingRows = room.datasets.reduce((acc, d) => acc + (d.hashedRows?.length ?? d.rowCount ?? 0), 0);
   if (existingRows + rawRows.length > MAX_ROWS_PER_ROOM) {
     return {
       ok: false,
@@ -2757,8 +2820,16 @@ export function runCleanRoomJob(
   }
   const jobRho = room.differentialPrivacyEnabled ? epsilonDeltaToRho(room.epsilonPerQuery, DEFAULT_DP_DELTA) : 0;
 
-  // Enforce no DP -> non-DP downgrade on previously DP-queried datasets OR individual keys
+  // Enforce non-DP query cap and no DP -> non-DP downgrade on previously DP-queried datasets OR individual keys
   if (!room.differentialPrivacyEnabled) {
+    const nonDpJobsRun = room.auditLog.filter((a) => !a.differentialPrivacyEnabled).length;
+    if (nonDpJobsRun >= MAX_NON_DP_JOBS_PER_ROOM) {
+      return {
+        ok: false,
+        status: 429,
+        error: `non_dp_query_limit_reached: non-DP clean rooms are capped at ${MAX_NON_DP_JOBS_PER_ROOM} jobs to prevent repeated differencing.`,
+      };
+    }
     for (const key of datasetLedgerKeys) {
       const existing = readLedgerEntry(key);
       if (existing?.dpRequired) {
@@ -2822,11 +2893,17 @@ export function runCleanRoomJob(
     }
   }
 
-  // Fail closed instead of evicting active DP/budget ledger entries (prevents DP downgrade & odometer reset)
+  // Compact ONLY expired entries (>90 days inactive) before failing closed to prevent permanent node-wide DoS
   let newDatasetEntries = 0;
-  if (room.differentialPrivacyEnabled) {
-    for (const key of datasetLedgerKeys) {
-      if (!Object.hasOwn(usage, key)) newDatasetEntries += 1;
+  for (const key of datasetLedgerKeys) {
+    if (!Object.hasOwn(usage, key)) newDatasetEntries += 1;
+  }
+  if (Object.keys(usage).length + newDatasetEntries > MAX_DATASET_EPSILON_ENTRIES) {
+    for (const [k, v] of Object.entries(usage)) {
+      const updatedAt = typeof v === "number" ? 0 : (v?.updatedAt || 0);
+      if (updatedAt > 0 && nowSec - updatedAt > PRIVACY_LEDGER_TTL_SEC) {
+        delete usage[k];
+      }
     }
     if (Object.keys(usage).length + newDatasetEntries > MAX_DATASET_EPSILON_ENTRIES) {
       return {
@@ -2835,9 +2912,16 @@ export function runCleanRoomJob(
         error: "privacy_ledger_capacity_reached: dataset epsilon ledger is full; refusing to evict active DP records.",
       };
     }
-    let newKeyEntries = 0;
-    for (const sKey of saltedKeySet) {
-      if (!Object.hasOwn(keyOdometer, sKey)) newKeyEntries += 1;
+  }
+  let newKeyEntries = 0;
+  for (const sKey of saltedKeySet) {
+    if (!Object.hasOwn(keyOdometer, sKey)) newKeyEntries += 1;
+  }
+  if (Object.keys(keyOdometer).length + newKeyEntries > MAX_KEY_PRIVACY_ODOMETER_ENTRIES) {
+    for (const [k, v] of Object.entries(keyOdometer)) {
+      if (v?.updatedAt > 0 && nowSec - v.updatedAt > PRIVACY_LEDGER_TTL_SEC) {
+        delete keyOdometer[k];
+      }
     }
     if (Object.keys(keyOdometer).length + newKeyEntries > MAX_KEY_PRIVACY_ODOMETER_ENTRIES) {
       return {
@@ -2884,6 +2968,27 @@ export function runCleanRoomJob(
         dpRequired: true,
         updatedAt: nowSec,
       };
+    }
+  } else {
+    // Still track non-DP datasets/keys in odometer timestamps so audit history is complete
+    for (const key of datasetLedgerKeys) {
+      const existing = readLedgerEntry(key);
+      if (!existing) {
+        usage[key] = { spent: 0, maxBudget: room.maxEpsilonBudget, dpRequired: false, updatedAt: nowSec };
+      } else {
+        usage[key] = { ...existing, updatedAt: nowSec };
+      }
+    }
+    for (const sKey of saltedKeySet) {
+      if (!Object.hasOwn(keyOdometer, sKey)) {
+        keyOdometer[sKey] = {
+          rhoSpent: 0,
+          epsilonSpent: 0,
+          maxEpsilon: room.maxEpsilonBudget,
+          dpRequired: false,
+          updatedAt: nowSec,
+        };
+      }
     }
   }
 

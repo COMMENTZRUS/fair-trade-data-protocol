@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { bls12_381 } from "@noble/curves/bls12-381";
 import { DefraClient } from "../defraClient";
 import { PiiEnvelopeCrypto } from "../piiCrypto";
 import { FtdpStore } from "../store";
@@ -15,7 +16,7 @@ import {
   scrubSensitiveText,
 } from "./livingHistory";
 import { scanForRawPii } from "./piiGuard";
-import { CANONICAL_TOPIC_SLUG_RE } from "./privacyMath";
+import { CANONICAL_TOPIC_SLUG_RE, isValidIsoCountryCode } from "./privacyMath";
 import { stableJson } from "./receipts";
 import {
   computeRisc0ReceiptClaim,
@@ -32,8 +33,14 @@ import {
 
 export const LIVING_HISTORY_VAULT_UNION_ID = "living-history-vault";
 export const MAX_CONTEXT_GRANTS = 2_000;
+export const MAX_CONTEXT_GRANTS_PER_OWNER = 50;
 export const MAX_TRAIT_PROOFS = 2_000;
+export const MAX_TRAIT_PROOFS_PER_OWNER = 50;
+const MAX_EPHEMERAL_LOCAL_TRAIT_PROOFS = 200;
 const MAX_ACCESS_LOG = 25;
+// Unauthenticated self-attested localSummary proofs live in a separate bounded in-memory pool
+// so anonymous callers can never evict encrypted-vault proofs or bloat persistent disk state.
+const ephemeralLocalTraitProofs = new Map<string, StoredTraitProof>();
 
 export type ContextGrantScope = "traits_only" | "topic_summaries" | "full_clean_sessions";
 export type TraitSessionBucket = "1-2" | "3-9" | "10+";
@@ -308,17 +315,55 @@ export async function createContextGrant(params: {
 
   const ag = ensureAgenticState(store);
   if (!ag.contextGrants) ag.contextGrants = {};
+  const existingGrants = Object.entries(ag.contextGrants);
+  const ownerActiveCount = existingGrants.filter(
+    ([, g]) => g.ownerKey === ownerKey && !g.revokedAt && nowSec <= g.expiresAt
+  ).length;
+  if (ownerActiveCount >= MAX_CONTEXT_GRANTS_PER_OWNER) {
+    return {
+      ok: false,
+      status: 429,
+      error: `Maximum ${MAX_CONTEXT_GRANTS_PER_OWNER} active context grants per account`,
+    };
+  }
+  if (existingGrants.length >= MAX_CONTEXT_GRANTS) {
+    // Evict expired/revoked grants first so one user can never evict other users' live grants
+    for (const [k, g] of existingGrants) {
+      if (g.revokedAt || nowSec > g.expiresAt) {
+        delete ag.contextGrants[k];
+      }
+    }
+    if (Object.keys(ag.contextGrants).length >= MAX_CONTEXT_GRANTS) {
+      return {
+        ok: false,
+        status: 429,
+        error: "Context grant capacity reached; revoke or wait for expired grants to clear",
+      };
+    }
+  }
   ag.contextGrants[id] = grant;
-  pruneAgenticMap(ag.contextGrants, MAX_CONTEXT_GRANTS, (g) => g.lastReadAt || g.createdAt);
 
   let capabilityToken: string | undefined;
+  const holderPublicKey =
+    typeof obj.holderPublicKey === "string" && obj.holderPublicKey.trim()
+      ? obj.holderPublicKey.trim()
+      : undefined;
   if (signingSecret) {
+    const capActions: Array<"read" | "decrypt_envelope" | "delegate"> =
+      scope === "full_clean_sessions"
+        ? holderPublicKey
+          ? ["read", "decrypt_envelope", "delegate"]
+          : ["read", "decrypt_envelope"]
+        : holderPublicKey
+          ? ["read", "delegate"]
+          : ["read"];
     const cap = mintNodeCapabilityForGrant({
       store,
       signingSecret,
       ownerActorId: ownerKey,
+      ...(holderPublicKey ? { aud: holderPublicKey } : {}),
       res: ownerScopedVaultResource(ownerKey),
-      act: scope === "full_clean_sessions" ? ["read", "decrypt_envelope", "delegate"] : ["read", "delegate"],
+      act: capActions,
       topics: allowedTopics.includes("*") ? undefined : allowedTopics,
       maxReads,
       expiresAt: grant.expiresAt,
@@ -451,8 +496,9 @@ export function readContextWithGrant(params: {
   rawToken: string | undefined;
   format?: "json" | "markdown";
   nowSec: number;
+  readOnlyReplica?: boolean;
 }): { ok: true; payload: Record<string, unknown> } | { ok: false; status: number; error: string } {
-  const { store, piiCrypto, rawToken, format = "json", nowSec } = params;
+  const { store, piiCrypto, rawToken, format = "json", nowSec, readOnlyReplica = false } = params;
   if (!rawToken || typeof rawToken !== "string") {
     return { ok: false, status: 401, error: "invalid_context_token" };
   }
@@ -482,7 +528,7 @@ export function readContextWithGrant(params: {
       consentHash: matched.solanaKillSwitchHash,
     })
   ) {
-    if (!matched.revokedAt || matched.revokedReason !== "solana_l1_kill_switch") {
+    if (!readOnlyReplica && (!matched.revokedAt || matched.revokedReason !== "solana_l1_kill_switch")) {
       matched.revokedAt = matched.revokedAt || nowSec;
       matched.revokedReason = "solana_l1_kill_switch";
       store.persist();
@@ -634,18 +680,20 @@ export function readContextWithGrant(params: {
     ];
   }
 
-  matched.readCount += 1;
-  matched.lastReadAt = nowSec;
-  matched.accessLog.unshift({
-    timestamp: nowSec,
-    scope: matched.scope,
-    returnedTopics: topTopics.length,
-    format,
-  });
-  if (matched.accessLog.length > MAX_ACCESS_LOG) {
-    matched.accessLog = matched.accessLog.slice(0, MAX_ACCESS_LOG);
+  if (!readOnlyReplica) {
+    matched.readCount += 1;
+    matched.lastReadAt = nowSec;
+    matched.accessLog.unshift({
+      timestamp: nowSec,
+      scope: matched.scope,
+      returnedTopics: topTopics.length,
+      format,
+    });
+    if (matched.accessLog.length > MAX_ACCESS_LOG) {
+      matched.accessLog = matched.accessLog.slice(0, MAX_ACCESS_LOG);
+    }
+    store.persist();
   }
-  store.persist();
 
   return {
     ok: true,
@@ -763,8 +811,8 @@ export function createVaultTraitProof(params: {
   if (!topic || !CANONICAL_TOPIC_SLUG_RE.test(topic)) {
     return { ok: false, status: 400, error: "Valid canonical topic slug is required (e.g. running-shoes)" };
   }
-  if (regionCohort !== undefined && !REGION_ISO2_RE.test(regionCohort)) {
-    return { ok: false, status: 400, error: "regionCohort must be a 2-letter uppercase ISO country code (e.g. US)" };
+  if (regionCohort !== undefined && (!REGION_ISO2_RE.test(regionCohort) || !isValidIsoCountryCode(regionCohort))) {
+    return { ok: false, status: 400, error: "regionCohort must be a valid 2-letter uppercase ISO-3166-1 country code (e.g. US)" };
   }
 
   const ttlDaysRaw = Number(obj.ttlDays ?? 7);
@@ -828,11 +876,42 @@ export function createVaultTraitProof(params: {
     createdAt: nowSec,
   };
 
-  const ag = ensureAgenticState(store);
-  if (!ag.contextTraitProofs) ag.contextTraitProofs = {};
-  ag.contextTraitProofs[proofId] = stored;
-  pruneAgenticMap(ag.contextTraitProofs, MAX_TRAIT_PROOFS, (p) => p.createdAt);
-  store.persist();
+  if (!ownerKey && attestationSource === "local-device-self-attested") {
+    // Store unauthenticated self-attested proofs in a bounded ephemeral pool (never persist or evict vault proofs)
+    for (const [k, p] of ephemeralLocalTraitProofs.entries()) {
+      if (nowSec > p.statement.expiresAt) ephemeralLocalTraitProofs.delete(k);
+    }
+    while (ephemeralLocalTraitProofs.size >= MAX_EPHEMERAL_LOCAL_TRAIT_PROOFS) {
+      const oldestKey = ephemeralLocalTraitProofs.keys().next().value;
+      if (!oldestKey) break;
+      ephemeralLocalTraitProofs.delete(oldestKey);
+    }
+    ephemeralLocalTraitProofs.set(proofId, stored);
+  } else {
+    const ag = ensureAgenticState(store);
+    if (!ag.contextTraitProofs) ag.contextTraitProofs = {};
+    const existingEntries = Object.entries(ag.contextTraitProofs);
+    const ownerActiveCount = existingEntries.filter(
+      ([, p]) => p.ownerKey === proofOwner && nowSec <= p.statement.expiresAt
+    ).length;
+    if (ownerActiveCount >= MAX_TRAIT_PROOFS_PER_OWNER) {
+      return {
+        ok: false,
+        status: 429,
+        error: `Maximum ${MAX_TRAIT_PROOFS_PER_OWNER} active trait proofs per account`,
+      };
+    }
+    if (existingEntries.length >= MAX_TRAIT_PROOFS) {
+      for (const [k, p] of existingEntries) {
+        if (nowSec > p.statement.expiresAt) delete ag.contextTraitProofs[k];
+      }
+      if (Object.keys(ag.contextTraitProofs).length >= MAX_TRAIT_PROOFS) {
+        pruneAgenticMap(ag.contextTraitProofs, MAX_TRAIT_PROOFS - 1, (p) => p.createdAt);
+      }
+    }
+    ag.contextTraitProofs[proofId] = stored;
+    store.persist();
+  }
 
   const cleanApi = apiBaseUrl.replace(/\/+$/, "");
   return {
@@ -854,33 +933,62 @@ export function verifyVaultTraitProof(store: FtdpStore, proofId: string, nowSec:
   const ag = ensureAgenticState(store);
   const stored = ag.contextTraitProofs && Object.hasOwn(ag.contextTraitProofs, proofId)
     ? ag.contextTraitProofs[proofId]
-    : undefined;
+    : ephemeralLocalTraitProofs.get(proofId);
   if (!stored) {
     return { ok: false as const, status: 404, error: "Trait proof not found" };
   }
 
+  const pinnedImageId = resolvePinnedImageId();
+  const imageIdMatches = String(stored.imageId || "").toLowerCase() === pinnedImageId.toLowerCase();
   const recomputedJournal = sha256HexPrefixed(stableJson(stored.statement));
   const recomputedClaim = computeRisc0ReceiptClaim({
-    imageId: stored.imageId,
+    imageId: pinnedImageId,
     journalDigest: recomputedJournal,
   });
   const claimMatched =
+    imageIdMatches &&
     recomputedJournal === stored.journalDigest &&
     recomputedClaim.claimDigest.toLowerCase() === stored.claimDigest.toLowerCase();
 
+  const R = bls12_381.fields.Fr.ORDER;
+  const expC0 = BigInt(recomputedClaim.splitClaim[0]) % R;
+  const expC1 = BigInt(recomputedClaim.splitClaim[1]) % R;
+  const expectedPub = [expC0, expC1, (expC0 * expC1) % R];
+  let pubInputsMatch = false;
+  if (Array.isArray(stored.groth16PublicInputs) && stored.groth16PublicInputs.length === 3) {
+    try {
+      const parsed = stored.groth16PublicInputs.map((x) => BigInt(x));
+      pubInputsMatch =
+        parsed[0] === expectedPub[0] &&
+        parsed[1] === expectedPub[1] &&
+        parsed[2] === expectedPub[2];
+    } catch {
+      pubInputsMatch = false;
+    }
+  }
+
   const kp = getFtdpGroth16Keypair();
-  const pairingCheck = verifyGroth16PairingProof({
-    vk: kp.vk,
-    proof: stored.groth16Proof,
-    publicInputs: stored.groth16PublicInputs.map((x) => BigInt(x)),
-  });
+  const pairingCheck = pubInputsMatch
+    ? verifyGroth16PairingProof({
+        vk: kp.vk,
+        proof: stored.groth16Proof,
+        publicInputs: expectedPub,
+      })
+    : { valid: false, reason: "groth16PublicInputs mismatch against recomputed trait claim" };
   const expired = nowSec > stored.statement.expiresAt;
   const revoked = isConsentRevoked(store, {
     unionId: LIVING_HISTORY_VAULT_UNION_ID,
     consentHash: stored.solanaKillSwitchHash,
   });
   const zeroPii = stored.statement.piiFields === 0;
-  const valid = claimMatched && pairingCheck.valid && !expired && !revoked && zeroPii;
+  const valid =
+    imageIdMatches &&
+    claimMatched &&
+    pubInputsMatch &&
+    pairingCheck.valid &&
+    !expired &&
+    !revoked &&
+    zeroPii;
 
   return {
     ok: true as const,
@@ -888,7 +996,9 @@ export function verifyVaultTraitProof(store: FtdpStore, proofId: string, nowSec:
       proofId: stored.proofId,
       valid,
       groth16Verified: pairingCheck.valid,
+      imageIdMatches,
       claimMatched,
+      pubInputsMatch,
       expired,
       revoked,
       attestationSource: stored.attestationSource,

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { DEFAULT_NODE_URL } from "../lib/constants";
 import { isSafeArweaveUrl, isSafeSolscanUrl } from "../lib/safeUrls";
 import { Deployment } from "../lib/types";
@@ -142,6 +142,25 @@ const INITIAL_SIM_CONTACTS: SimContact[] = [
   },
 ];
 
+function isSafeStripeRedirectUrl(raw: unknown): raw is string {
+  if (typeof raw !== "string") return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" && (parsed.hostname === "stripe.com" || parsed.hostname.endsWith(".stripe.com"));
+  } catch {
+    return false;
+  }
+}
+
+function hasStripeReturnQueryParam(): boolean {
+  try {
+    const sp = new URLSearchParams(window.location.search);
+    return Boolean(sp.get("stripe_session_id")) || sp.get("stripe_canceled") === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function ComplianceProofsPage({
   nodeUrl = DEFAULT_NODE_URL,
   isSignedIn,
@@ -155,8 +174,18 @@ export function ComplianceProofsPage({
   defaultTab = "simulator",
 }: ComplianceProofsPageProps) {
   const apiBase = (nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
-  const [activeTab, setActiveTab] = useState<"simulator" | "studio" | "blind" | "manifest" | "webhooks" | "billing" | "verifier">(defaultTab);
+  const [activeTab, setActiveTab] = useState<"simulator" | "studio" | "blind" | "manifest" | "webhooks" | "billing" | "verifier">(() =>
+    embedded && hasStripeReturnQueryParam() ? "billing" : defaultTab
+  );
   const [activePlugin, setActivePlugin] = useState<CompliancePluginId>("shopify");
+
+  useEffect(() => {
+    if (embedded && hasStripeReturnQueryParam()) {
+      setActiveTab("billing");
+      return;
+    }
+    setActiveTab(defaultTab);
+  }, [defaultTab, embedded]);
 
   // Tab 1: Interactive Simulator (no login)
   const [simContacts, setSimContacts] = useState<SimContact[]>(INITIAL_SIM_CONTACTS);
@@ -176,6 +205,7 @@ export function ComplianceProofsPage({
   const [loadingStudio, setLoadingStudio] = useState(false);
   const [provingEpoch, setProvingEpoch] = useState(false);
   const [listFilter, setListFilter] = useState("");
+  const [debouncedListFilter, setDebouncedListFilter] = useState("");
   const [purposeFilter, setPurposeFilter] = useState("");
   const [contactSearch, setContactSearch] = useState("");
   const [contactPage, setContactPage] = useState(1);
@@ -288,6 +318,9 @@ export function ComplianceProofsPage({
   const [relayProvider, setRelayProvider] = useState<string>("");
   const [planStatus, setPlanStatus] = useState<{
     quotaPeriod?: "year" | "month";
+    hasActiveStripeSubscription?: boolean;
+    hasStripeCustomer?: boolean;
+    stripeSubscriptionStatus?: string | null;
     activePlan: { id: string; name: string; priceMonthlyUsdc: number };
     subscription: { expiresAtIso: string; txSignature: string; paymentRail?: "usdc" | "stripe"; stripeManaged?: boolean } | null;
     usage: {
@@ -298,6 +331,52 @@ export function ComplianceProofsPage({
       blindEmailsLimit: number;
     };
   } | null>(null);
+  const [stripeConfirmRetryCount, setStripeConfirmRetryCount] = useState(0);
+  const [stripeConfirmRetryable, setStripeConfirmRetryable] = useState(false);
+  const notifyRef = useRef(notify);
+  notifyRef.current = notify;
+  const confirmedStripeSessionRef = useRef<string | null>(null);
+  const inFlightStripeSessionRef = useRef<string | null>(null);
+  const prevDepIdRef = useRef<string>(selectedDepId);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedListFilter(listFilter), 300);
+    return () => window.clearTimeout(timer);
+  }, [listFilter]);
+
+  useEffect(() => {
+    setContactPage(1);
+  }, [listFilter, purposeFilter]);
+
+  // Reset all per-deployment state cleanly whenever selectedDepId changes
+  useEffect(() => {
+    if (prevDepIdRef.current === selectedDepId) return;
+    prevDepIdRef.current = selectedDepId;
+    setCheckoutInvoice(null);
+    setCheckoutActivated(null);
+    setCheckoutError(null);
+    setCheckoutTxSig("");
+    setLatestRevCert(null);
+    setOverview(null);
+    setContacts([]);
+    setBlindHistory([]);
+    setBlindResult(null);
+    setContactPage(1);
+    setContactSearch("");
+    setListFilter("");
+    setDebouncedListFilter("");
+    setPurposeFilter("");
+    setPlanStatus(null);
+  }, [selectedDepId]);
+
+  // Scroll billing status into view on standalone Stripe return
+  useEffect(() => {
+    if (!embedded && hasStripeReturnQueryParam()) {
+      window.setTimeout(() => {
+        document.getElementById("compliance-billing-status")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 100);
+    }
+  }, [embedded]);
 
   useEffect(() => {
     let active = true;
@@ -351,8 +430,14 @@ export function ComplianceProofsPage({
     }
   }, [isSignedIn, authJwt, selectedDepId, fetchPlanStatus]);
 
+  const fetchPlanStatusRef = useRef(fetchPlanStatus);
+  fetchPlanStatusRef.current = fetchPlanStatus;
+
   useEffect(() => {
     if (!pendingStripeSessionId || !authJwt) return;
+    if (confirmedStripeSessionRef.current === pendingStripeSessionId) return;
+    if (inFlightStripeSessionRef.current === pendingStripeSessionId) return;
+
     let depId = selectedDepId;
     try {
       const savedDep = window.localStorage.getItem("ftdp_pending_stripe_dep");
@@ -362,11 +447,27 @@ export function ComplianceProofsPage({
     }
     if (!depId) return;
 
-    let cancelled = false;
+    const clearPendingStripeReturn = () => {
+      setPendingStripeSessionId(null);
+      setStripeConfirmRetryable(false);
+      try {
+        window.localStorage.removeItem("ftdp_pending_stripe_dep");
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.delete("stripe_session_id");
+        window.history.replaceState(null, "", nextUrl.toString());
+      } catch {
+        // ignore cleanup errors
+      }
+    };
+
+    let active = true;
+    inFlightStripeSessionRef.current = pendingStripeSessionId;
     setCheckoutBusy(true);
     setCheckoutRail("stripe");
     setCheckoutError(null);
+    setStripeConfirmRetryable(false);
     (async () => {
+      let shouldClear = false;
       try {
         const res = await fetch(
           `${apiBase}/v1/compliance/deployments/${encodeURIComponent(depId)}/stripe/confirm`,
@@ -391,42 +492,45 @@ export function ComplianceProofsPage({
             paymentRail?: "usdc" | "stripe";
           };
         };
-        if (cancelled) return;
+        if (!active) return;
         if (res.ok && json.activated && json.subscription) {
+          confirmedStripeSessionRef.current = pendingStripeSessionId;
+          shouldClear = true;
           setCheckoutActivated({
             ...json.subscription,
             paymentRail: "stripe",
           });
           setStripeCanceledNotice(false);
           setCheckoutInvoice(null);
-          notify?.(`Activated ${json.subscription.planId} via Stripe!`);
-          await fetchPlanStatus();
+          notifyRef.current?.(`Activated ${json.subscription.planId} via Stripe!`);
+          await fetchPlanStatusRef.current();
         } else {
+          const retryable = res.status >= 500 || res.status === 429 || res.status === 403;
+          shouldClear = !retryable;
+          setStripeConfirmRetryable(retryable);
           setCheckoutError(json.message || json.error || `Could not confirm Stripe payment (HTTP ${res.status}).`);
         }
       } catch {
-        if (!cancelled) setCheckoutError("Network error confirming Stripe checkout session.");
+        if (active) {
+          setStripeConfirmRetryable(true);
+          setCheckoutError("Network error confirming Stripe checkout session. Your session ID was kept — click Retry to confirm.");
+        }
       } finally {
-        if (!cancelled) {
+        if (inFlightStripeSessionRef.current === pendingStripeSessionId) {
+          inFlightStripeSessionRef.current = null;
+        }
+        if (active) {
           setCheckoutBusy(false);
           setCheckoutRail(null);
-          setPendingStripeSessionId(null);
-          try {
-            window.localStorage.removeItem("ftdp_pending_stripe_dep");
-            const nextUrl = new URL(window.location.href);
-            nextUrl.searchParams.delete("stripe_session_id");
-            window.history.replaceState(null, "", nextUrl.toString());
-          } catch {
-            // ignore cleanup errors
-          }
+          if (shouldClear) clearPendingStripeReturn();
         }
       }
     })();
 
     return () => {
-      cancelled = true;
+      active = false;
     };
-  }, [pendingStripeSessionId, authJwt, selectedDepId, myDeployments, apiBase, fetchPlanStatus, notify]);
+  }, [pendingStripeSessionId, authJwt, selectedDepId, myDeployments, apiBase, stripeConfirmRetryCount]);
 
   const startStripeCheckout = async (planId: "growth-usdc" | "enterprise-usdc", billingInterval: "month" | "year" = "month") => {
     if (!isSignedIn || !authJwt) {
@@ -462,6 +566,10 @@ export function ComplianceProofsPage({
         message?: string;
       };
       if (res.ok && json.checkoutUrl) {
+        if (!isSafeStripeRedirectUrl(json.checkoutUrl)) {
+          setCheckoutError("Received an unexpected checkout redirect URL from billing server.");
+          return;
+        }
         try {
           window.localStorage.setItem("ftdp_pending_stripe_dep", selectedDepId);
         } catch {
@@ -497,6 +605,10 @@ export function ComplianceProofsPage({
         message?: string;
       };
       if (res.ok && json.portalUrl) {
+        if (!isSafeStripeRedirectUrl(json.portalUrl)) {
+          setCheckoutError("Received an unexpected Billing Portal redirect URL from billing server.");
+          return;
+        }
         window.location.assign(json.portalUrl);
       } else {
         setCheckoutError(json.message || json.error || `Could not open Billing Portal (HTTP ${res.status}).`);
@@ -619,6 +731,7 @@ export function ComplianceProofsPage({
   };
 
   useEffect(() => {
+    if (embedded) return;
     let active = true;
     fetch(`${apiBase}/v1/compliance/legal-text?jurisdiction=AUTO`)
       .then((r) => (r.ok ? r.json() : null))
@@ -637,7 +750,7 @@ export function ComplianceProofsPage({
     return () => {
       active = false;
     };
-  }, [apiBase]);
+  }, [apiBase, embedded]);
 
   useEffect(() => {
     if (!selectedDepId && myDeployments.length > 0) {
@@ -658,21 +771,24 @@ export function ComplianceProofsPage({
     }
   };
 
-  const fetchStudioData = useCallback(async () => {
+  const fetchStudioData = useCallback(async (signal?: AbortSignal) => {
     if (!authJwt || !selectedDepId) return;
     setLoadingStudio(true);
     try {
       const qs = new URLSearchParams();
-      if (listFilter.trim()) qs.set("listSlug", listFilter.trim().toLowerCase());
+      if (debouncedListFilter.trim()) qs.set("listSlug", debouncedListFilter.trim().toLowerCase());
       if (purposeFilter.trim()) qs.set("purpose", purposeFilter.trim().toLowerCase());
       const [ovRes, scRes] = await Promise.all([
         fetch(`${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/overview`, {
           headers: { Authorization: `Bearer ${authJwt}` },
+          signal,
         }),
         fetch(`${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/smart-contacts?${qs.toString()}`, {
           headers: { Authorization: `Bearer ${authJwt}` },
+          signal,
         }),
       ]);
+      if (signal?.aborted) return;
       const errors: string[] = [];
       if (ovRes.ok) {
         setOverview((await ovRes.json()) as ComplianceOverview);
@@ -689,20 +805,24 @@ export function ComplianceProofsPage({
         const body = (await scRes.json().catch(() => ({}))) as { error?: string };
         errors.push(`Smart contacts (HTTP ${scRes.status}): ${body.error || scRes.statusText || "request failed"}`);
       }
-      if (errors.length > 0) {
-        notify?.(errors.join(" · "), true);
+      if (errors.length > 0 && !signal?.aborted) {
+        notifyRef.current?.(errors.join(" · "), true);
       }
-    } catch {
-      notify?.("Could not load compliance studio data right now.", true);
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") return;
+      notifyRef.current?.("Could not load compliance studio data right now.", true);
     } finally {
-      setLoadingStudio(false);
+      if (!signal?.aborted) setLoadingStudio(false);
     }
-  }, [apiBase, authJwt, selectedDepId, listFilter, purposeFilter, notify]);
+  }, [apiBase, authJwt, selectedDepId, debouncedListFilter, purposeFilter]);
 
   useEffect(() => {
-    if (activeTab === "studio" && isSignedIn && authJwt && selectedDepId) {
-      void fetchStudioData();
-    }
+    if (activeTab !== "studio" || !isSignedIn || !authJwt || !selectedDepId) return;
+    const ctrl = new AbortController();
+    void fetchStudioData(ctrl.signal);
+    return () => {
+      ctrl.abort();
+    };
   }, [activeTab, isSignedIn, authJwt, selectedDepId, fetchStudioData]);
 
   async function handleAddSimOptIn(e: React.FormEvent) {
@@ -795,6 +915,8 @@ export function ComplianceProofsPage({
       if (res.ok) {
         const json = (await res.json()) as { campaigns?: typeof blindHistory };
         setBlindHistory(Array.isArray(json.campaigns) ? json.campaigns : []);
+      } else {
+        setBlindHistory([]);
       }
     } catch {
       // ignore transient errors
@@ -930,7 +1052,15 @@ export function ComplianceProofsPage({
       };
       if (res.ok && json.campaign) {
         setBlindResult(json.campaign);
-        notify?.(`Sent to ${json.campaign.recipientCount} opted-in recipients with 0 emails exposed!`);
+        if (json.campaign.deliveredViaRelay > 0) {
+          notify?.(
+            `Relayed to ${json.campaign.deliveredViaRelay} of ${json.campaign.recipientCount} opted-in recipients with 0 emails exposed!`
+          );
+        } else {
+          notify?.(
+            `Queued for ${json.campaign.recipientCount} opted-in recipients in Quiet OfferBox (0 relayed via email, 0 emails exposed).`
+          );
+        }
         void fetchBlindHistory();
       } else {
         notify?.(json.error || `Blind campaign failed (HTTP ${res.status})`, true);
@@ -1001,7 +1131,7 @@ export function ComplianceProofsPage({
   <input type="text" name="name" placeholder="First name" />
   <label>
     <input type="checkbox" data-ftdp-consent-checkbox required />
-    I agree to receive updates (timestamped on-chain consent proof).
+    I agree to receive updates (timestamped cryptographic consent proof — off-chain until epoch anchored).
   </label>
   <button type="submit">Subscribe</button>
 </form>`;
@@ -1228,7 +1358,7 @@ node connectors/mailchimp/ftdp-mailchimp-sync.mjs`,
       endpointLabel: "Zapier Feed Endpoint",
       pullUrl: `${apiBase}/v1/compliance/deployments/${depPlaceholder}/smart-contacts?format=zapier`,
       sampleTitle: "Register Zapier Catch Hook",
-      sampleCommand: `curl -X POST "${apiBase}/v1/webhooks" \\
+      sampleCommand: `curl -X POST "${apiBase}/v1/compliance/deployments/${depPlaceholder}/webhooks" \\
   -H "Content-Type: application/json" \\
   -H "Authorization: Bearer YOUR_OWNER_JWT" \\
   -d '{
@@ -1309,7 +1439,7 @@ const res = await sendSmsWithFtdpGate({
   const simGateResults = simContacts.map((c) => {
     if (c.revoked) return { contact: c, decision: "block" as const, reason: "revoked_opt_out" };
     if (isQuietHour) return { contact: c, decision: "block" as const, reason: "tcpa_quiet_hours" };
-    if (gateMode === "whitelist" && gatePurpose === "marketing_email" && !c.purposes.includes("marketing_email")) {
+    if (gateMode === "whitelist" && !c.purposes.includes(gatePurpose)) {
       return { contact: c, decision: "block" as const, reason: "purpose_not_consented" };
     }
     return {
@@ -1357,21 +1487,21 @@ const res = await sendSmsWithFtdpGate({
         onSelectPaid={(planId, billingInterval) => void requestComplianceInvoice(planId, billingInterval)}
       />
 
-      {(planStatus || relayProvider || stripeCanceledNotice || checkoutError || checkoutInvoice || checkoutActivated) && (
-        <div className="v2-card" style={{ padding: 18, marginBottom: embedded ? 0 : 24, border: "1px solid rgba(14, 165, 233, 0.35)", background: "#f8fcff" }}>
-          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: checkoutInvoice || checkoutError || checkoutActivated || stripeCanceledNotice ? 12 : 0 }}>
+      {(planStatus || relayProvider || stripeCanceledNotice || (pendingStripeSessionId && !isSignedIn) || checkoutError || checkoutInvoice || checkoutActivated) && (
+        <div id="compliance-billing-status" className="v2-card" style={{ padding: 18, marginBottom: embedded ? 0 : 24, border: "1px solid rgba(14, 165, 233, 0.35)", background: "#f8fcff" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: checkoutInvoice || checkoutError || checkoutActivated || stripeCanceledNotice || (pendingStripeSessionId && !isSignedIn) ? 12 : 0 }}>
             <div style={{ fontSize: "0.85rem", color: "var(--v2-navy)" }}>
               {planStatus ? (
                 <>
                   <strong>Active Plan:</strong> {planStatus.activePlan.name} ·{" "}
                   <span>
-                    {planStatus.usage.receiptsIssued.toLocaleString()} / {planStatus.usage.receiptsLimit.toLocaleString()} records / {planStatus.usage.receiptPeriod === "year" || planStatus.quotaPeriod === "year" ? "yr" : "mo"}
+                    {planStatus.usage.receiptsIssued.toLocaleString("en-US")} / {planStatus.usage.receiptsLimit.toLocaleString("en-US")} records / {planStatus.usage.receiptPeriod === "year" || planStatus.quotaPeriod === "year" ? "yr" : "mo"}
                   </span>
                   {planStatus.usage.blindEmailsLimit > 0 && (
-                    <> · <span>{planStatus.usage.blindEmailsSent.toLocaleString()} / {planStatus.usage.blindEmailsLimit.toLocaleString()} relay sends</span></>
+                    <> · <span>{planStatus.usage.blindEmailsSent.toLocaleString("en-US")} / {planStatus.usage.blindEmailsLimit.toLocaleString("en-US")} relay sends</span></>
                   )}
                   {planStatus.subscription?.expiresAtIso && (
-                    <> · expires {new Date(planStatus.subscription.expiresAtIso).toLocaleDateString()}</>
+                    <> · expires {new Date(planStatus.subscription.expiresAtIso).toLocaleDateString("en-US")}</>
                   )}
                 </>
               ) : (
@@ -1383,7 +1513,7 @@ const res = await sendSmsWithFtdpGate({
               )}
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              {planStatus?.subscription?.stripeManaged && stripeEnabled && (
+              {(planStatus?.hasActiveStripeSubscription || planStatus?.hasStripeCustomer || planStatus?.subscription?.stripeManaged) && stripeEnabled && (
                 <button
                   type="button"
                   className="v2-btn v2-btn-outline v2-btn-sm"
@@ -1413,6 +1543,15 @@ const res = await sendSmsWithFtdpGate({
             </div>
           </div>
 
+          {pendingStripeSessionId && !isSignedIn && (
+            <div style={{ padding: 10, borderRadius: 8, background: "#eff6ff", border: "1px solid #bfdbfe", color: "#1e40af", fontSize: "0.82rem", marginBottom: 10, display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <span>Sign in to finish confirming your Stripe checkout session (<code>{pendingStripeSessionId.slice(0, 18)}...</code>).</span>
+              <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={onSignIn}>
+                Sign In to Confirm →
+              </button>
+            </div>
+          )}
+
           {stripeCanceledNotice && (
             <div style={{ padding: 10, borderRadius: 8, background: "#fefce8", border: "1px solid #fde68a", color: "#854d0e", fontSize: "0.82rem", marginBottom: 10 }}>
               Stripe checkout was canceled — no charge was made.
@@ -1420,8 +1559,18 @@ const res = await sendSmsWithFtdpGate({
           )}
 
           {checkoutError && (
-            <div style={{ padding: 10, borderRadius: 8, background: "#fef2f2", border: "1px solid #fecaca", color: "#991b1b", fontSize: "0.82rem", marginBottom: 10 }}>
-              {checkoutError}
+            <div style={{ padding: 10, borderRadius: 8, background: "#fef2f2", border: "1px solid #fecaca", color: "#991b1b", fontSize: "0.82rem", marginBottom: 10, display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <span>{checkoutError}</span>
+              {stripeConfirmRetryable && pendingStripeSessionId && (
+                <button
+                  type="button"
+                  className="v2-btn v2-btn-outline v2-btn-sm"
+                  disabled={checkoutBusy}
+                  onClick={() => setStripeConfirmRetryCount((n) => n + 1)}
+                >
+                  Retry Confirm
+                </button>
+              )}
             </div>
           )}
 
@@ -1510,7 +1659,7 @@ const res = await sendSmsWithFtdpGate({
         style={{
           background: "linear-gradient(155deg, #061b29 0%, #0d3247 55%, #114358 100%)",
           color: "#ffffff",
-          padding: embedded ? "28px 0 24px" : "56px 0 46px",
+          padding: "56px 0 46px",
           borderBottom: "1px solid rgba(104, 199, 189, 0.25)",
         }}
       >
@@ -2707,7 +2856,7 @@ X-FTDP-Manifest: 0x8a3f9d2c...
             </div>
           </div>
 
-          {billingPanel}
+          {activeTab !== "billing" && billingPanel}
 
           {/* Regional Legal Consent Wording Snapshot Viewer */}
           <div className="v2-card" style={{ padding: 22 }}>

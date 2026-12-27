@@ -277,7 +277,14 @@ test("Regional legal wording snapshots, edge geo auto-tagging & DefraDB zero-PII
         { status: 200 }
       );
     }
-    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 3, result: { value: [null] } }), { status: 200 });
+    return new Response(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 3,
+        result: { value: [{ confirmationStatus: "confirmed", err: null }] },
+      }),
+      { status: 200 }
+    );
   };
 
   try {

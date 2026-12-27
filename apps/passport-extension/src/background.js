@@ -102,6 +102,9 @@ function sanitizeSettingsForUi(settings) {
   const rawSync = typeof settings?.livingHistorySyncKey === "string" ? settings.livingHistorySyncKey.trim() : "";
   return {
     ...settings,
+    edgeDpSeed: "",
+    retargetingNullifierSeed: "",
+    blindFollowSeed: "",
     livingHistorySyncKey: "",
     livingHistorySyncKeyLinked: Boolean(rawSync),
     livingHistorySyncKeyPreview: maskSyncKey(rawSync),
@@ -219,7 +222,11 @@ const DEFAULT_SETTINGS = {
   edgeDpEnabled: true, // Local k-RR differential privacy + per-topic clamping before rollup upload
   edgeDpEpsilon: EDGE_DP_DEFAULT_EPSILON,
   ephemeralNodeRotation: true, // Rotates outbound node_<hex> every 6 hours to prevent cross-batch linkage
-  nodeId: "", // Anonymous random local node_<hex> seed (never uploaded directly when rotation is on)
+  nodeId: "", // Legacy field (migrated into attestNodeId; derivation seeds are independent secrets below)
+  attestNodeId: "", // Independent CSPRNG node_<hex> sent solely to /attest & /local-chat
+  edgeDpSeed: "", // Independent local-only CSPRNG secret for edge DP batch node IDs (never leaves device)
+  retargetingNullifierSeed: "", // Independent local-only CSPRNG secret for HMAC nullifiers (never leaves device)
+  blindFollowSeed: "", // Independent local-only CSPRNG secret for blind domain follows (never leaves device)
   livingHistorySyncKey: "", // Optional cross-device cloud backup key (ftdp_lh_...)
   aiProvider: "ftdp-default", // Always defaults to Living History's Google Gemini model
   openRouterModel: DEFAULT_OPENROUTER_MODEL,
@@ -316,6 +323,20 @@ function generateAnonymousNodeId() {
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
   return `node_${hex}`;
+}
+
+function generateLocalSecretHex(byteCount = 32) {
+  const bytes = new Uint8Array(byteCount);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function shouldRunRetargetingSync(settings) {
+  if (!settings || !settings.enabled) return false;
+  if (settings.pausedUntilMs && Date.now() < settings.pausedUntilMs) return false;
+  return Boolean(settings.lightNodeEnabled) || normalizeUnionIdList(settings.selectedUnionIds).length > 0;
 }
 
 function buildSafeAiAuthSummary(creds, oauthStatus) {
@@ -494,11 +515,30 @@ async function getStateUnlocked() {
   merged.openRouterModel = isValidOpenRouterModelId(merged.openRouterModel)
     ? merged.openRouterModel.trim()
     : DEFAULT_OPENROUTER_MODEL;
-  if (!merged.nodeId || !/^node_[a-f0-9]{12,48}$/i.test(merged.nodeId)) {
-    merged.nodeId = generateAnonymousNodeId();
-    await api.storage.local.set({ settings: merged });
+  let settingsDirty = false;
+  if (!merged.attestNodeId || !/^node_[a-f0-9]{12,48}$/i.test(merged.attestNodeId)) {
+    merged.attestNodeId =
+      merged.nodeId && /^node_[a-f0-9]{12,48}$/i.test(merged.nodeId)
+        ? merged.nodeId.trim().toLowerCase()
+        : generateAnonymousNodeId();
+    settingsDirty = true;
   } else {
-    merged.nodeId = merged.nodeId.trim().toLowerCase();
+    merged.attestNodeId = merged.attestNodeId.trim().toLowerCase();
+  }
+  if (merged.nodeId) {
+    merged.nodeId = "";
+    settingsDirty = true;
+  }
+  for (const seedKey of ["edgeDpSeed", "retargetingNullifierSeed", "blindFollowSeed"]) {
+    if (!merged[seedKey] || !/^[a-f0-9]{64}$/i.test(merged[seedKey])) {
+      merged[seedKey] = generateLocalSecretHex(32);
+      settingsDirty = true;
+    } else {
+      merged[seedKey] = merged[seedKey].trim().toLowerCase();
+    }
+  }
+  if (settingsDirty) {
+    await api.storage.local.set({ settings: merged });
   }
   return {
     settings: merged,
@@ -574,7 +614,11 @@ async function ensureAlarms(settings) {
   const api = getBrowserApi();
   api.alarms.create("lh-tab-heartbeat", { periodInMinutes: 1 });
   api.alarms.create("lh-edge-batch", { periodInMinutes: 15 });
-  api.alarms.create("lh-retargeting-sync", { periodInMinutes: 30 });
+  if (shouldRunRetargetingSync(settings)) {
+    api.alarms.create("lh-retargeting-sync", { periodInMinutes: 30 });
+  } else {
+    await api.alarms.clear("lh-retargeting-sync").catch(() => {});
+  }
   if (settings.lightNodeEnabled) {
     api.alarms.create("lh-light-node", { periodInMinutes: 10 });
   } else {
@@ -647,15 +691,15 @@ async function flushEdgeIntentBatch() {
     if (items.length === 0) return { ok: true, skipped: true };
 
     const flushStartEpoch = revocationEpoch;
-    const localNodeSeed = String(settings.nodeId || "").trim().toLowerCase();
+    const localEdgeSeed = String(settings.edgeDpSeed || "").trim().toLowerCase();
     const edgeDpOn = settings.edgeDpEnabled !== false;
     const edgeEpsRaw = Number(settings.edgeDpEpsilon ?? EDGE_DP_DEFAULT_EPSILON);
     const edgeEpsilon = Number.isFinite(edgeEpsRaw) ? Math.min(10, Math.max(0.5, edgeEpsRaw)) : EDGE_DP_DEFAULT_EPSILON;
     const rotateNodeId = settings.ephemeralNodeRotation !== false;
 
     const outgoingNodeId = rotateNodeId
-      ? await deriveEphemeralNodeId(localNodeSeed, Date.now(), EPHEMERAL_EPOCH_HOURS)
-      : localNodeSeed;
+      ? await deriveEphemeralNodeId(localEdgeSeed, Date.now(), EPHEMERAL_EPOCH_HOURS)
+      : `node_${(await sha256HexWebCrypto(`ftdp:edge-static:${localEdgeSeed}`)).replace(/^0x/, "").slice(0, 24)}`;
     const outboundItems = edgeDpOn
       ? applyEdgeRandomizedResponse(clampEdgeBatchItems(items), {
           epsilon: edgeEpsilon,
@@ -832,7 +876,7 @@ async function runLightNodeWitnessCycle(manual = false) {
         ...SAFE_FETCH_OPTS,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          nodeId: settings.nodeId,
+          nodeId: settings.attestNodeId,
           verifiedNetworkDigest: verified.verifiedNetworkDigest,
           unionsVerified: verified.unionsVerified,
           zeroPiiVerified: true,
@@ -1001,7 +1045,7 @@ async function recordCompletedTabVisit(tab, dwellSeconds) {
     incognito: Boolean(tab.incognito),
     customBlockedDomains: settings.customBlockedDomains,
     dwellSeconds,
-    nodeId: settings.nodeId,
+    nodeId: settings.attestNodeId,
     unionId: settings.unionId,
     region: autoRegion,
   });
@@ -1167,6 +1211,8 @@ browserApi.alarms.onAlarm.addListener(async (alarm) => {
     return;
   }
   if (alarm.name === "lh-retargeting-sync") {
+    const { settings } = await getState();
+    if (!shouldRunRetargetingSync(settings)) return;
     await syncRetargetingCatalog();
     return;
   }
@@ -1282,7 +1328,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           incognito: Boolean(tab.incognito),
           customBlockedDomains: settings.customBlockedDomains,
           dwellSeconds: Math.max(MIN_DWELL_SECONDS, normalized.activeReadSeconds || 15),
-          nodeId: settings.nodeId,
+          nodeId: settings.attestNodeId,
           unionId: settings.unionId,
           region: autoRegion,
         });
@@ -1360,6 +1406,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return updated;
         });
         await syncIdleBadge(next);
+        await ensureAlarms(next);
         if (next.enabled) {
           const tabs = await api.tabs.query({ active: true, currentWindow: true });
           if (tabs?.[0]) await trackActiveTab(tabs[0]);
@@ -1558,6 +1605,9 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           await api.storage.local.set(patch);
           return { ok: true, settings: sanitizeSettingsForUi(next) };
         });
+        if (result?.ok) {
+          await ensureAlarms(result.settings);
+        }
         sendResponse(result);
         return;
       }
@@ -1688,7 +1738,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             ...SAFE_FETCH_OPTS,
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              nodeId: settings.nodeId,
+              nodeId: settings.attestNodeId,
               message: question,
               scopeLabel,
               tzOffsetMinutes: new Date().getTimezoneOffset(),
@@ -1763,7 +1813,13 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             tmpl.v === 1 &&
             tmpl.t === "revoke" &&
             tmpl.w === pubkey &&
-            tmpl.u === unionId
+            tmpl.u === unionId &&
+            typeof tmpl.ch === "string" &&
+            /^0x[0-9a-f]{64}$/i.test(tmpl.ch) &&
+            typeof tmpl.ts === "number" &&
+            Number.isFinite(tmpl.ts) &&
+            typeof tmpl.n === "string" &&
+            /^[0-9a-f]{8,64}$/i.test(tmpl.n)
               ? `ftdp:revoke:v1|u=${tmpl.u}|w=${tmpl.w}|ch=${tmpl.ch}|ts=${tmpl.ts}|n=${tmpl.n}`
               : "";
           if (!expectedMsg || json.signingMessage !== expectedMsg) {
@@ -2110,8 +2166,8 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const headers = { "x-living-history-key": syncKey };
         try {
           const [optRes, offerRes] = await Promise.all([
-            fetch(`${nodeBase}/v1/compliance/my-opt-ins?subjectHashes=${qs}`, { headers }),
-            fetch(`${nodeBase}/v1/compliance/offerbox?subjectHashes=${qs}`, { headers }),
+            fetch(`${nodeBase}/v1/compliance/my-opt-ins?subjectHashes=${qs}`, { ...SAFE_FETCH_OPTS, headers }),
+            fetch(`${nodeBase}/v1/compliance/offerbox?subjectHashes=${qs}`, { ...SAFE_FETCH_OPTS, headers }),
           ]);
           const optJson = await optRes.json().catch(() => ({}));
           const offerJson = await offerRes.json().catch(() => ({}));
@@ -2161,6 +2217,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         try {
           const res = await fetch(`${nodeBase}/v1/compliance/offerbox/${encodeURIComponent(campaignId)}/dismiss`, {
             method: "POST",
+            ...SAFE_FETCH_OPTS,
             headers: { "Content-Type": "application/json", "x-living-history-key": syncKey },
             body: JSON.stringify({ subjectHash }),
           });
@@ -2174,8 +2231,26 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
       if (msg?.type === "CHECK_SITE_CONSENT_PADLOCK") {
         try {
+          const { settings } = await getState();
+          if (!settings.enabled || (settings.pausedUntilMs && Date.now() < settings.pausedUntilMs)) {
+            sendResponse({ ok: true, verified: false });
+            return;
+          }
           const tabs = await api.tabs.query({ active: true, currentWindow: true });
-          const activeUrl = tabs?.[0]?.url || "";
+          const activeTab = tabs?.[0];
+          const activeUrl = activeTab?.url || "";
+          if (!activeTab || activeTab.incognito) {
+            sendResponse({ ok: true, verified: false });
+            return;
+          }
+          const firewall = evaluateUrlFirewall(activeUrl, {
+            incognito: Boolean(activeTab.incognito),
+            customBlockedDomains: settings.customBlockedDomains,
+          });
+          if (!firewall.allowed) {
+            sendResponse({ ok: true, verified: false });
+            return;
+          }
           let parsed;
           try {
             parsed = new URL(activeUrl);
@@ -2187,7 +2262,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             sendResponse({ ok: true, verified: false });
             return;
           }
-          const host = parsed.hostname.toLowerCase();
+          const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
           const cacheKey = `padlock_${host}`;
           const cached = await api.storage.local.get([cacheKey]);
           const entry = cached?.[cacheKey];
@@ -2198,6 +2273,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
           const res = await fetch(`${nodeBase}/v1/compliance/manifest/verify`, {
             method: "POST",
+            ...SAFE_FETCH_OPTS,
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ domain: host }),
           });
@@ -2222,6 +2298,8 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
       if (msg?.type === "SYNC_LOCAL_RETARGETING_OFFERS") {
         const forceRefresh = Boolean(msg.forceRefresh);
+        const { settings } = await getState();
+        const remoteSyncAllowed = forceRefresh || shouldRunRetargetingSync(settings);
         const stored = await api.storage.local.get([
           "cachedRetargetingOffers",
           "cachedRetargetingSyncedAt",
@@ -2229,12 +2307,11 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           "convertedRetargetingOfferIds",
           "retargetingFreqLedger",
           "blindDomainFollows",
-          "settings",
           "localSessions",
         ]);
         let offers = Array.isArray(stored?.cachedRetargetingOffers) ? stored.cachedRetargetingOffers : [];
         const syncedAt = Number(stored?.cachedRetargetingSyncedAt || 0);
-        if (forceRefresh || Date.now() - syncedAt > 15 * 60 * 1000) {
+        if (remoteSyncAllowed && (forceRefresh || Date.now() - syncedAt > 15 * 60 * 1000)) {
           const synced = await syncRetargetingCatalog();
           if (synced.ok) offers = synced.offers;
         }
@@ -2249,29 +2326,31 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           ? stored.retargetingFreqLedger
           : {};
         const blindFollows = Array.isArray(stored?.blindDomainFollows) ? stored.blindDomainFollows : [];
-        const localSeed = stored?.settings?.nodeId || "";
+        const nullifierSeed = settings.retargetingNullifierSeed || "";
         const epochWeek = getIsoWeekBucket();
         const offerNullifiersById = {};
         let suppressedNullifiers = [];
-        if (offers.length > 0 && localSeed) {
+        if (offers.length > 0 && nullifierSeed) {
           for (const o of offers.slice(0, 30)) {
             if (o?.offerId) {
-              offerNullifiersById[o.offerId] = await computeCampaignNullifier(localSeed, o.offerId, epochWeek);
+              offerNullifiersById[o.offerId] = await computeCampaignNullifier(nullifierSeed, o.offerId, epochWeek);
             }
           }
-          try {
-            const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
-            const supRes = await fetch(`${nodeBase}/v1/retargeting/suppressions`, { ...SAFE_FETCH_OPTS });
-            if (supRes.ok) {
-              const supJson = await supRes.json().catch(() => ({}));
-              suppressedNullifiers = Array.isArray(supJson?.suppressedHashes) ? supJson.suppressedHashes : [];
+          if (remoteSyncAllowed) {
+            try {
+              const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
+              const supRes = await fetch(`${nodeBase}/v1/retargeting/suppressions`, { ...SAFE_FETCH_OPTS });
+              if (supRes.ok) {
+                const supJson = await supRes.json().catch(() => ({}));
+                suppressedNullifiers = Array.isArray(supJson?.suppressedHashes) ? supJson.suppressedHashes : [];
+              }
+            } catch {
+              suppressedNullifiers = [];
             }
-          } catch {
-            suppressedNullifiers = [];
           }
         }
 
-        const userRegion = detectRelativeRegionCohort({ overrideRegion: stored?.settings?.regionCohort || "" });
+        const userRegion = detectRelativeRegionCohort({ overrideRegion: settings.regionCohort || "" });
         const matchedOffers = matchOffersLocally({
           offers,
           localSessions,
@@ -2347,7 +2426,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         const { settings } = await getState();
         const epochWeek = getIsoWeekBucket();
-        const nullifierHash = await computeCampaignNullifier(settings.nodeId, offerId, epochWeek);
+        const nullifierHash = await computeCampaignNullifier(settings.retargetingNullifierSeed, offerId, epochWeek);
         if (eventType === "impression") {
           await withStorageLock(async () => {
             const st = await api.storage.local.get(["retargetingFreqLedger"]);
@@ -2414,7 +2493,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
 
-        const followHash = await computeBlindFollowHash(settings.nodeId, rawDomain);
+        const followHash = await computeBlindFollowHash(settings.blindFollowSeed, rawDomain);
         try {
           const res = await fetch(`${nodeBase}/v1/retargeting/follows`, {
             method: "POST",

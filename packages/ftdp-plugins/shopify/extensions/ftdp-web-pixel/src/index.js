@@ -1,6 +1,8 @@
 /**
  * Shopify Web Pixel Extension — Zero-PII Behavioral Signal Bridge.
  * Strictly gated by Shopify's native `customerPrivacy.analyticsProcessingAllowed`.
+ * Routes events through the merchant's Shopify App Proxy (`/apps/ftdp-compliance/pixel-signal`)
+ * so deployment write tokens stay strictly server-side and never enter pixel settings.
  * NEVER emits emails, phone numbers, names, order IDs, addresses, or full query-string URLs.
  */
 import { register } from "@shopify/web-pixels-extension";
@@ -14,16 +16,30 @@ function bucketAmount(val) {
   return "500_plus";
 }
 
+function resolveProxyTarget(settings, init) {
+  const raw = String(settings?.proxyBase || settings?.endpoint || "/apps/ftdp-compliance").trim().replace(/\/+$/, "");
+  if (!raw) return "";
+  if (raw.startsWith("https://")) {
+    return `${raw}/pixel-signal`;
+  }
+  const origin = String(init?.context?.document?.location?.origin || "").trim().replace(/\/+$/, "");
+  if (origin.startsWith("https://") && raw.startsWith("/")) {
+    return `${origin}${raw}/pixel-signal`;
+  }
+  return "";
+}
+
 register(({ analytics, init, settings }) => {
-  const endpoint = String(settings?.endpoint || "").replace(/\/+$/, "");
+  const targetUrl = resolveProxyTarget(settings, init);
   const unionId = String(settings?.unionId || "ftdp-panorama-behavioral-ad-union").trim();
   let consentGranted = Boolean(init?.customerPrivacy?.analyticsProcessingAllowed);
 
   const emitZeroPii = (category, engagementBucket) => {
-    if (!consentGranted || !endpoint.startsWith("https://")) return;
-    fetch(`${endpoint}/v1/unions/${encodeURIComponent(unionId)}/signals`, {
+    if (!consentGranted || !targetUrl.startsWith("https://")) return;
+    fetch(targetUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      credentials: "omit",
       keepalive: true,
       body: JSON.stringify({
         unionId,

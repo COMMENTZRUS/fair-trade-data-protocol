@@ -272,6 +272,20 @@ test("Phase 1 + 2A: Dual-anchor via Privy signMessage + ArDrive Turbo, GET /v1/z
             { status: 200 }
           );
         }
+        if (solReq.method === "getSignatureStatuses") {
+          const sigs = Array.isArray(solReq.params?.[0]) ? (solReq.params[0] as unknown[]) : [];
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              result: {
+                context: { slot: 484400000 },
+                value: sigs.map(() => ({ confirmationStatus: "confirmed", err: null })),
+              },
+            }),
+            { status: 200 }
+          );
+        }
         return new Response("{}", { status: 400 });
       }) as unknown as typeof fetch,
     },

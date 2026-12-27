@@ -29,6 +29,8 @@
               email: String(fd.get("email") || "").trim(),
               phone: String(fd.get("phone") || "").trim(),
               smsConsent: fd.get("smsConsent") === "on",
+              ftdp_hp: String(fd.get("ftdp_hp") || ""),
+              turnstileToken: String(fd.get("cf-turnstile-response") || ""),
               listSlug: form.dataset.list || "",
               quietHoursTimezone: getTimezone()
             })
@@ -62,7 +64,9 @@
         var fd = new FormData(form);
         var val = String(fd.get("identifier") || "").trim();
         var payload = val.indexOf("@") !== -1 ? { email: val } : /^0x[0-9a-fA-F]{64}$/.test(val) ? { subjectHash: val } : { phone: val };
-        if (status) status.textContent = "Revoking & erasing encrypted contact...";
+        payload.ftdp_hp = String(fd.get("ftdp_hp") || "");
+        payload.turnstileToken = String(fd.get("cf-turnstile-response") || "");
+        if (status) status.textContent = "Submitting revocation request...";
         try {
           var res = await fetch(window.FTDP_WP.restBase + "/revoke", {
             method: "POST",
@@ -73,7 +77,11 @@
             body: JSON.stringify(payload)
           });
           var data = await res.json().catch(function () { return {}; });
-          if (res.ok && data.revoked) {
+          if (res.ok && data.pendingConfirmation) {
+            status.className = "ftdp-wp-status ftdp-ok";
+            status.textContent = data.message || "If a matching record exists, check your email for a confirmation link.";
+            form.reset();
+          } else if (res.ok && data.revoked) {
             status.className = "ftdp-wp-status ftdp-ok";
             status.textContent = "Revoked & erased. Zero-PII proof: " + String(data.revocationProofHash || "").slice(0, 16) + "...";
             form.reset();

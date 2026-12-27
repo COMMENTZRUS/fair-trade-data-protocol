@@ -46,7 +46,7 @@ for (let i = 0; i < inputs.length; i += 100) {
     body: JSON.stringify({ inputs: chunk }),
   });
   if (!hsRes.ok) {
-    console.error(`HubSpot batch failed (HTTP ${hsRes.status}): ${await hsRes.text()}`);
+    console.error(`HubSpot batch failed (HTTP ${hsRes.status})`);
     process.exit(1);
   }
 }

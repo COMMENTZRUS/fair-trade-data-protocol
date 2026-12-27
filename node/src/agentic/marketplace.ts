@@ -38,15 +38,18 @@ import { computeVerifyingKeyDigest } from "./solanaAnchor";
 import { assertSafeExternalUrl, SafeFetchOptions } from "./ssrfGuard";
 import { mintNodeCapabilityForGrant, revokeCapabilityById } from "./accessControl";
 import { bls12_381 } from "@noble/curves/bls12-381";
-import { clearA2aRfd, createA2aRfd, submitA2aRfdQuote } from "./stewardAndA2a";
+import { verifyComplianceEpochPublic } from "./complianceProofs";
+import { clearA2aRfd, createA2aRfd, submitA2aRfdQuote, validateA2aRfdInput } from "./stewardAndA2a";
 import {
   buildZeroPiiCohortPayload,
+  checkAndConsumeCrossEpochBudget,
   computeUnionConsentRoot,
   encodePaymentRequirementsHeader,
   getContributorCountForUnion,
   parseX402PaymentHeader,
   usdcToBaseUnits,
   verifySolanaSplX402Payment,
+  X402_K_THRESHOLD,
   X402PaymentRequirements,
   X402PaymentVerifier,
 } from "./x402";
@@ -55,6 +58,9 @@ export const MAX_SUBSCRIPTION_PASSES = 2000;
 export const MAX_COMPUTE_ALGORITHMS = 500;
 export const MAX_PUBLIC_GOOD_DATASETS = 200;
 export const MAX_LINEAGE_MANIFESTS = 1000;
+const MAX_X402_CHALLENGES = 2000;
+const MAX_X402_CHALLENGES_PER_ACTOR = 50;
+const MAX_RECEIPTS = 5000;
 
 export type SubscriptionTier = "24h" | "30d" | "annual";
 export type ComputeRuntime = "wasm" | "docker";
@@ -270,7 +276,22 @@ function issueX402Challenge(params: {
   const entries = Object.entries(ag.x402Challenges);
   if (entries.length > 200) {
     for (const [k, c] of entries) {
-      if (nowMs > c.expiresAtMs + 60_000) delete ag.x402Challenges[k];
+      if (nowMs > c.expiresAtMs + 60_000 || c.consumedAtMs) delete ag.x402Challenges[k];
+    }
+  }
+  const actorPending = Object.entries(ag.x402Challenges)
+    .filter(([, c]) => c.buyerActorId === actorId && !c.consumedAtMs)
+    .sort((a, b) => a[1].createdAtMs - b[1].createdAtMs);
+  while (actorPending.length >= MAX_X402_CHALLENGES_PER_ACTOR) {
+    const oldest = actorPending.shift();
+    if (!oldest) break;
+    delete ag.x402Challenges[oldest[0]];
+  }
+  if (Object.keys(ag.x402Challenges).length >= MAX_X402_CHALLENGES) {
+    const remaining = Object.entries(ag.x402Challenges).sort((a, b) => a[1].createdAtMs - b[1].createdAtMs);
+    for (const [k] of remaining) {
+      delete ag.x402Challenges[k];
+      if (Object.keys(ag.x402Challenges).length < MAX_X402_CHALLENGES) break;
     }
   }
   const nonce = `${prefix}_${crypto.randomBytes(8).toString("hex")}`;
@@ -317,7 +338,7 @@ function issueX402Challenge(params: {
 }
 
 // =========================================================================
-// (5) DATA QUALITY / FRESHNESS SLA SCORE (0-100) & FREE k>=10 SAMPLE
+// (5) DATA QUALITY / FRESHNESS SLA SCORE (0-100) & FREE k>=20 SAMPLE
 // =========================================================================
 
 export function computeUnionQualitySla(store: FtdpStore, rawUnionId: string, nowSec = Math.floor(Date.now() / 1000)): UnionQualitySla {
@@ -397,13 +418,14 @@ export function buildFreeUnionSample(params: {
   unionId: string;
   topicFilter?: string;
   regionFilter?: string;
+  buyerKey?: string;
   nowSec?: number;
 }): { ok: true; sample: Record<string, unknown> } | { ok: false; status: number; error: string } {
-  const { store, topicFilter, regionFilter } = params;
+  const { store, topicFilter, regionFilter, buyerKey } = params;
   const nowSec = params.nowSec ?? Math.floor(Date.now() / 1000);
   const unionId = resolveCanonicalUnionId(params.unionId);
   const ag = ensureAgenticState(store);
-  const profile = ag.unionCatalog[unionId];
+  const profile = Object.hasOwn(ag.unionCatalog, unionId) ? ag.unionCatalog[unionId] : undefined;
   if (!profile) {
     return { ok: false, status: 404, error: "Data Union not found" };
   }
@@ -411,11 +433,27 @@ export function buildFreeUnionSample(params: {
   if (regionFilter !== undefined && regionNorm === null) {
     return { ok: false, status: 400, error: "invalid_region_filter" };
   }
-  // Always enforce strict anti-reconstruction (k>=20 + Discrete Gaussian zCDP) on free samples!
+  if (buyerKey) {
+    const budget = checkAndConsumeCrossEpochBudget(store, {
+      unionId,
+      topicFilter,
+      regionFilter: typeof regionNorm === "string" ? regionNorm : undefined,
+      buyerKey,
+      nowSec,
+      strict: true,
+      dryRun: false,
+    });
+    if (!budget.allowed) {
+      return { ok: false, status: 429, error: budget.error || "cross_epoch_privacy_budget_exhausted" };
+    }
+  }
+  // Always enforce strict anti-reconstruction (k>=20 + Discrete Gaussian zCDP) on free samples
+  // WITHOUT mutating the shared paid unionEpochTopicBudgets pool.
   const cohort = buildZeroPiiCohortPayload(store, unionId, topicFilter, {
     nowSec,
     antiReconstructionStrict: true,
     regionFilter: typeof regionNorm === "string" ? regionNorm : undefined,
+    consumeEpochBudget: false,
   });
   return {
     ok: true,
@@ -673,6 +711,7 @@ export async function mintOrChallengeSubscriptionPass(params: {
     amountUsdc: challenge.amountUsdc,
   });
   ag.receipts[receipt.receiptId] = receipt;
+  pruneAgenticMap(ag.receipts, MAX_RECEIPTS, (r) => r.timestamp);
 
   const record: SubscriptionPassRecord = {
     passId,
@@ -700,14 +739,18 @@ export async function mintOrChallengeSubscriptionPass(params: {
   ag.subscriptionPasses[passId] = record;
   pruneAgenticMap(ag.subscriptionPasses, MAX_SUBSCRIPTION_PASSES, (p) => p.createdAt);
 
-  // Issue companion portable Ed25519 capability keycard (UCAN-compatible, delegatable, bound to passId)
+  // Issue companion portable Ed25519 capability keycard (UCAN-compatible, bound to passId)
+  const holderPublicKey =
+    typeof input.holderPublicKey === "string" && input.holderPublicKey.trim()
+      ? input.holderPublicKey.trim()
+      : undefined;
   const cap = mintNodeCapabilityForGrant({
     store,
     signingSecret,
     ownerActorId: actorId,
-    aud: typeof input.holderPublicKey === "string" ? input.holderPublicKey : undefined,
+    ...(holderPublicKey ? { aud: holderPublicKey } : {}),
     res: `union:${unionId}`,
-    act: ["read", "query", "stream", "delegate"],
+    act: holderPublicKey ? ["read", "query", "stream", "delegate"] : ["read", "query", "stream"],
     maxReads: plan.queryQuota,
     expiresAt: record.expiresAt,
     nowSec,
@@ -858,6 +901,7 @@ export function buildSubscriptionFeedPayload(params: {
     amountUsdc: 0,
   });
   ag.receipts[receipt.receiptId] = receipt;
+  pruneAgenticMap(ag.receipts, MAX_RECEIPTS, (r) => r.timestamp);
   store.persist();
   return {
     subscription: sanitizeSubscriptionPass(pass),
@@ -880,7 +924,7 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     slug: "roas-attribution-lift-v1",
     name: "Multi-Touch ROAS & Lift Estimator (WASM)",
     description:
-      "Privacy-safe attribution & conversion lift estimator compiled to deterministic WebAssembly. Runs strictly over k>=10 zCDP aggregates and never reads raw user rows.",
+      "Privacy-safe attribution & conversion lift estimator compiled to deterministic WebAssembly. Runs strictly over k>=20 zCDP aggregates and never reads raw user rows.",
     authorActorId: "ftdp-foundation",
     authorPayoutWallet: "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK",
     payoutRail: "solana-usdc",
@@ -890,7 +934,7 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     baseComputeKind: "conversion_attribution",
     pricePerRunUsdc: 5.0,
     revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
-    minKFloor: 10,
+    minKFloor: X402_K_THRESHOLD,
     maxEpsilonPerRun: 1.0,
     status: "active",
     curated: true,
@@ -910,7 +954,7 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     baseComputeKind: "ai_rag_feature_summary",
     pricePerRunUsdc: 2.5,
     revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
-    minKFloor: 10,
+    minKFloor: X402_K_THRESHOLD,
     maxEpsilonPerRun: 1.0,
     status: "active",
     curated: true,
@@ -930,7 +974,7 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     baseComputeKind: "cohort_trend_scorer",
     pricePerRunUsdc: 0,
     revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
-    minKFloor: 10,
+    minKFloor: X402_K_THRESHOLD,
     maxEpsilonPerRun: 1.0,
     status: "active",
     curated: true,
@@ -1049,8 +1093,8 @@ export async function publishComputeAlgorithm(params: {
 
   const minKFloor =
     typeof input.minKFloor === "number" && Number.isFinite(input.minKFloor)
-      ? Math.max(10, Math.floor(input.minKFloor))
-      : 10;
+      ? Math.max(X402_K_THRESHOLD, Math.floor(input.minKFloor))
+      : X402_K_THRESHOLD;
   const maxEpsilonPerRun =
     typeof input.maxEpsilonPerRun === "number" && Number.isFinite(input.maxEpsilonPerRun)
       ? Math.min(4.0, Math.max(0.1, Number(input.maxEpsilonPerRun.toFixed(2))))
@@ -1127,14 +1171,14 @@ export async function executeComputeAlgorithm(params: {
     return { status: 403, body: { error: "kya_blocked", message: "Actor blocked due to low KYA trust score" } };
   }
 
-  // Enforce DP policy honestly: current aggregate cohort simulation strictly provides k=10 and epsilon=1.0 (M4)
-  if (alg.minKFloor > 10 || alg.maxEpsilonPerRun < 1.0) {
+  // Enforce DP policy honestly: current aggregate cohort execution strictly enforces k=X402_K_THRESHOLD (20) and epsilon=1.0
+  if (alg.minKFloor > X402_K_THRESHOLD || alg.maxEpsilonPerRun < 1.0) {
     return {
       status: 400,
       body: {
         error: "unsupported_dp_policy",
         message:
-          "Aggregate cohort execution currently enforces k=10 and epsilon=1.0; algorithms requiring minKFloor > 10 or maxEpsilonPerRun < 1.0 cannot run until sandboxed WASM/Docker execution is enabled.",
+          `Aggregate cohort execution currently enforces k=${X402_K_THRESHOLD} and epsilon=1.0; algorithms requiring minKFloor > ${X402_K_THRESHOLD} or maxEpsilonPerRun < 1.0 cannot run until sandboxed WASM/Docker execution is enabled.`,
       },
     };
   }
@@ -1149,6 +1193,31 @@ export async function executeComputeAlgorithm(params: {
 
   const dryRun = Boolean(input.dryRun);
   const topicFilter = typeof input.topic === "string" && input.topic.trim() ? input.topic.trim() : undefined;
+  const regionNorm = normalizeRegionCohort(input.region);
+  if (input.region !== undefined && regionNorm === null) {
+    return { status: 400, body: { error: "invalid_region_filter" } };
+  }
+  const regionFilter = typeof regionNorm === "string" ? regionNorm : undefined;
+
+  // Check rolling 7-day cross-epoch DP budget BEFORE payment invoice/consumption (and on dryRun!)
+  const crossEpochPre = checkAndConsumeCrossEpochBudget(store, {
+    unionId,
+    topicFilter,
+    regionFilter,
+    buyerKey: actorId,
+    nowSec,
+    strict: true,
+    dryRun: true,
+  });
+  if (!crossEpochPre.allowed) {
+    return {
+      status: 429,
+      body: {
+        error: crossEpochPre.error || "cross_epoch_privacy_budget_exhausted",
+        retryAfterSec: crossEpochPre.retryAfterSec,
+      },
+    };
+  }
   let txSignature = "dry-run-free";
   let settledAmountUsdc = 0;
   let dataOwnerShareUsdc = 0;
@@ -1261,6 +1330,26 @@ export async function executeComputeAlgorithm(params: {
       refundAlgCeiling();
       return { status: 409, body: { error: "replay_detected" } };
     }
+    // Check cross-epoch budget BEFORE mutating challenge/txSignature so paid txs are never burned on 429
+    const preBurnBudget = checkAndConsumeCrossEpochBudget(store, {
+      unionId,
+      topicFilter,
+      regionFilter,
+      buyerKey: actorId,
+      nowSec,
+      strict: true,
+      dryRun: true,
+    });
+    if (!preBurnBudget.allowed) {
+      refundAlgCeiling();
+      return {
+        status: 429,
+        body: {
+          error: preBurnBudget.error || "cross_epoch_privacy_budget_exhausted",
+          retryAfterSec: preBurnBudget.retryAfterSec,
+        },
+      };
+    }
     challenge.consumedAtMs = nowMs;
     challenge.txSignature = proof.txSignature;
     ag.x402ConsumedTxs[proof.txSignature] = nowSec;
@@ -1278,9 +1367,31 @@ export async function executeComputeAlgorithm(params: {
     profile.stats.protocolFeeUsdc = Number((profile.stats.protocolFeeUsdc + protocolFeeUsdc).toFixed(6));
   }
 
+  // Consume cross-epoch budget after payment checks pass (so rejected payments never waste budget)
+  const crossEpochCharged = checkAndConsumeCrossEpochBudget(store, {
+    unionId,
+    topicFilter,
+    regionFilter,
+    buyerKey: actorId,
+    nowSec,
+    strict: true,
+    dryRun: false,
+  });
+  if (!crossEpochCharged.allowed) {
+    return {
+      status: 429,
+      body: {
+        error: crossEpochCharged.error || "cross_epoch_privacy_budget_exhausted",
+        retryAfterSec: crossEpochCharged.retryAfterSec,
+      },
+    };
+  }
+
   const cohort = buildZeroPiiCohortPayload(store, unionId, topicFilter, {
     nowSec,
     antiReconstructionStrict: true,
+    regionFilter,
+    consumeEpochBudget: !dryRun,
   });
 
   const topTopics = cohort.topCategories.slice(0, 5);
@@ -1315,9 +1426,9 @@ export async function executeComputeAlgorithm(params: {
     buyerActorId: actorId,
     amountUsdc: dryRun ? 0 : settledAmountUsdc,
   });
-  ag.receipts[receipt.receiptId] = receipt;
-
   if (!dryRun) {
+    ag.receipts[receipt.receiptId] = receipt;
+    pruneAgenticMap(ag.receipts, MAX_RECEIPTS, (r) => r.timestamp);
     appendLedger(store, {
       timestamp: nowSec,
       kind: "compute_algorithm_run",
@@ -1338,6 +1449,7 @@ export async function executeComputeAlgorithm(params: {
     body: {
       executionId,
       dryRun,
+      receiptPersisted: !dryRun,
       algorithmId: alg.id,
       algorithmSha256: alg.artifactSha256,
       unionId,
@@ -1396,6 +1508,12 @@ export async function createPublicBounty(params: {
       ? validateSafeStringField(input.description, "description", 600)
       : { ok: true as const, value: "" };
   if (!descCheck.ok) return { ok: false, status: 400, error: descCheck.error };
+
+  // Validate ALL A2A RFD fields (including vertical PII scan) BEFORE verifying/burning escrow payment proof!
+  const rfdValidation = validateA2aRfdInput(input);
+  if (!rfdValidation.ok) {
+    return { ok: false, status: rfdValidation.status, error: rfdValidation.error };
+  }
 
   const proof = parseX402PaymentHeader(
     headers,
@@ -1568,7 +1686,7 @@ const DEFAULT_PUBLIC_GOOD_DATASETS: Omit<PublicGoodDatasetRecord, "queryCount" |
     name: "Open Web Topic Taxonomy & Human Dwell Benchmarks",
     category: "ai-training-rag",
     description:
-      "Free public-goods dataset (CC-BY-4.0, $0.00 USDC) providing strictly k>=10 zero-PII reading depth and topic velocity aggregates for academic AI safety & RAG evaluations.",
+      "Free public-goods dataset (CC-BY-4.0, $0.00 USDC) providing strictly k>=20 zero-PII reading depth and topic velocity aggregates for academic AI safety & RAG evaluations.",
     licenseSpdx: "CC-BY-4.0",
     publisherActorId: "ftdp-foundation",
     linkedUnionId: "du_ai_training_verified",
@@ -1672,18 +1790,39 @@ export function queryPublicGoodDataset(params: {
   store: FtdpStore;
   datasetId: string;
   topicFilter?: string;
+  regionFilter?: string;
+  buyerKey?: string;
   nowSec: number;
   signingSecret: string;
 }): { ok: true; result: Record<string, unknown> } | { ok: false; status: number; error: string } {
-  const { store, datasetId, topicFilter, nowSec, signingSecret } = params;
-  const ag = ensureAgenticState(store);
+  const { store, datasetId, topicFilter, regionFilter, buyerKey, nowSec, signingSecret } = params;
   const map = ensureDefaultPublicGoodDatasets(store);
-  const ds = map[datasetId];
+  const ds = Object.hasOwn(map, datasetId) ? map[datasetId] : undefined;
   if (!ds) return { ok: false, status: 404, error: "Public-goods dataset not found" };
+  const regionNorm = normalizeRegionCohort(regionFilter);
+  if (regionFilter !== undefined && regionNorm === null) {
+    return { ok: false, status: 400, error: "invalid_region_filter" };
+  }
+  if (buyerKey) {
+    const budget = checkAndConsumeCrossEpochBudget(store, {
+      unionId: ds.linkedUnionId,
+      topicFilter,
+      regionFilter: typeof regionNorm === "string" ? regionNorm : undefined,
+      buyerKey,
+      nowSec,
+      strict: true,
+      dryRun: false,
+    });
+    if (!budget.allowed) {
+      return { ok: false, status: 429, error: budget.error || "cross_epoch_privacy_budget_exhausted" };
+    }
+  }
 
   const data = buildZeroPiiCohortPayload(store, ds.linkedUnionId, topicFilter, {
     nowSec,
     antiReconstructionStrict: true,
+    regionFilter: typeof regionNorm === "string" ? regionNorm : undefined,
+    consumeEpochBudget: false,
   });
   // Read-only unauthenticated GET MUST NOT mint/persist a receipt into ag.receipts or hit disk synchronously (M5)
   const receipt = issueConsentReceipt({
@@ -1775,14 +1914,17 @@ export function createModelLineageManifest(params: {
     const ep = ag.complianceEpochs && Object.hasOwn(ag.complianceEpochs, id) ? ag.complianceEpochs[id] : undefined;
     if (!ep) return false;
     if (!isOperator) {
-      const dep = store.state.deployments[ep.deploymentId];
+      const dep = Object.hasOwn(store.state.deployments, ep.deploymentId)
+        ? store.state.deployments[ep.deploymentId]
+        : undefined;
       const ownerMatch =
         dep &&
         ((dep.ownerPrivyId && dep.ownerPrivyId === ownerActorId) ||
           (dep.ownerVerifiedWallet && dep.ownerVerifiedWallet.toLowerCase() === ownerActorId.toLowerCase()));
       if (!ownerMatch) return false;
     }
-    return ep.statement.piiFields === 0;
+    const check = verifyComplianceEpochPublic(store, id);
+    return check.ok && check.result.valid === true && ep.statement.piiFields === 0;
   }).length;
 
   const linkedUnionRoots = unionIds.map((uid) => {
@@ -1827,9 +1969,7 @@ export function createModelLineageManifest(params: {
   });
 
   const euAiActArticle53Ready =
-    verifiedReceiptsCount > 0 ||
-    verifiedComplianceEpochsCount > 0 ||
-    linkedUnionRoots.some((r) => r.groth16Verified);
+    verifiedReceiptsCount > 0 || verifiedComplianceEpochsCount > 0;
 
   const manifest: ModelLineageManifestRecord = {
     ...corePayload,
@@ -1890,7 +2030,9 @@ export function listModelLineageManifests(store: FtdpStore) {
 
 export function verifyModelLineageManifestPublic(store: FtdpStore, manifestId: string) {
   const ag = ensureAgenticState(store);
-  const m = ag.modelLineageManifests?.[manifestId];
+  const m = ag.modelLineageManifests && Object.hasOwn(ag.modelLineageManifests, manifestId)
+    ? ag.modelLineageManifests[manifestId]
+    : undefined;
   if (!m) return { ok: false as const, status: 404, error: "Model lineage manifest not found" };
 
   const expectedHash = sha256Prefixed(
@@ -1956,9 +2098,7 @@ export function verifyModelLineageManifestPublic(store: FtdpStore, manifestId: s
     m.piiFields === 0;
   const readyComputed =
     valid &&
-    (m.verifiedReceiptsCount > 0 ||
-      m.verifiedComplianceEpochsCount > 0 ||
-      (Array.isArray(m.linkedUnionRoots) && m.linkedUnionRoots.some((r) => r.groth16Verified)));
+    (m.verifiedReceiptsCount > 0 || m.verifiedComplianceEpochsCount > 0);
 
   return {
     ok: true as const,

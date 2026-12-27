@@ -26,6 +26,171 @@ class FTDP_Compliance_Integrations {
 
         // Native WordPress GDPR Personal Data Eraser hook (Tools -> Erase Personal Data)
         add_filter('wp_privacy_personal_data_erasers', [__CLASS__, 'register_wp_eraser']);
+
+        // Confirmation landing page for signed email revocation links (POST-only execution prevents link-scanner erasure)
+        add_action('template_redirect', [__CLASS__, 'maybe_handle_revoke_confirm_page']);
+    }
+
+    private static function check_rate_limit($bucket, $max_hits, $window_seconds) {
+        $ip = isset($_SERVER['REMOTE_ADDR']) ? (string) $_SERVER['REMOTE_ADDR'] : 'unknown';
+        $key = 'ftdp_rl_' . sanitize_key((string) $bucket) . '_' . substr(hash_hmac('sha256', $ip, wp_salt('nonce')), 0, 24);
+        $hits = (int) get_transient($key);
+        if ($hits >= $max_hits) {
+            return false;
+        }
+        set_transient($key, $hits + 1, $window_seconds);
+        return true;
+    }
+
+    private static function verify_turnstile_if_configured($token) {
+        $secret = trim((string) get_option('ftdp_turnstile_secret', ''));
+        if ($secret === '') {
+            return true;
+        }
+        $clean = trim((string) $token);
+        if ($clean === '') {
+            return false;
+        }
+        $resp = wp_safe_remote_post('https://challenges.cloudflare.com/turnstile/v0/siteverify', [
+            'timeout' => 8,
+            'redirection' => 0,
+            'body' => [
+                'secret' => $secret,
+                'response' => $clean,
+                'remoteip' => isset($_SERVER['REMOTE_ADDR']) ? (string) $_SERVER['REMOTE_ADDR'] : '',
+            ],
+        ]);
+        if (is_wp_error($resp)) {
+            return false;
+        }
+        $data = json_decode((string) wp_remote_retrieve_body($resp), true);
+        return is_array($data) && !empty($data['success']);
+    }
+
+    private static function check_public_guard(WP_REST_Request $req, $bucket, $max_hits, $window_seconds) {
+        $hp = trim((string) ($req->get_param('ftdp_hp') ?? $req->get_param('website') ?? ''));
+        if ($hp !== '') {
+            return new WP_REST_Response(['error' => 'Spam check failed.'], 400);
+        }
+        if (is_user_logged_in()) {
+            $nonce = (string) $req->get_header('x-wp-nonce');
+            if (!$nonce || !wp_verify_nonce($nonce, 'wp_rest')) {
+                return new WP_REST_Response(['error' => 'Invalid request nonce.'], 403);
+            }
+        }
+        if (!self::check_rate_limit($bucket, $max_hits, $window_seconds)) {
+            return new WP_REST_Response(['error' => 'Too many requests. Please wait and try again.'], 429);
+        }
+        $turnstile_token = (string) ($req->get_param('turnstileToken') ?? $req->get_param('cf-turnstile-response') ?? '');
+        if (!self::verify_turnstile_if_configured($turnstile_token)) {
+            return new WP_REST_Response(['error' => 'Verification challenge failed.'], 403);
+        }
+        return null;
+    }
+
+    private static function base64url_encode($raw) {
+        return rtrim(strtr(base64_encode($raw), '+/', '-_'), '=');
+    }
+
+    private static function base64url_decode($encoded) {
+        $b64 = strtr((string) $encoded, '-_', '+/');
+        $pad = strlen($b64) % 4;
+        if ($pad > 0) {
+            $b64 .= str_repeat('=', 4 - $pad);
+        }
+        return base64_decode($b64, true);
+    }
+
+    public static function mint_revoke_token($subject_hash, $reason = 'self_service_opt_out', $ttl_seconds = 1800) {
+        $payload = wp_json_encode([
+            'h' => strtolower(trim((string) $subject_hash)),
+            'r' => substr(sanitize_text_field((string) $reason), 0, 80),
+            'exp' => time() + max(60, (int) $ttl_seconds),
+            'n' => bin2hex(random_bytes(12)),
+        ]);
+        $b64 = self::base64url_encode($payload);
+        $sig = hash_hmac('sha256', 'ftdp:revoke-confirm:v1|' . $b64, wp_salt('auth'));
+        return $b64 . '.' . $sig;
+    }
+
+    public static function consume_revoke_token($token) {
+        $raw = trim((string) $token);
+        $parts = explode('.', $raw, 2);
+        if (count($parts) !== 2) {
+            return new WP_Error('ftdp_bad_token', 'Invalid confirmation token.');
+        }
+        [$b64, $sig] = $parts;
+        $expected = hash_hmac('sha256', 'ftdp:revoke-confirm:v1|' . $b64, wp_salt('auth'));
+        if (!hash_equals($expected, strtolower(trim($sig)))) {
+            return new WP_Error('ftdp_bad_sig', 'Invalid confirmation token signature.');
+        }
+        $decoded = self::base64url_decode($b64);
+        $data = is_string($decoded) ? json_decode($decoded, true) : null;
+        if (
+            !is_array($data) ||
+            empty($data['h']) ||
+            !preg_match('/^0x[0-9a-f]{64}$/', (string) $data['h']) ||
+            empty($data['n']) ||
+            empty($data['exp']) ||
+            (int) $data['exp'] < time()
+        ) {
+            return new WP_Error('ftdp_expired_token', 'Confirmation token expired or malformed.');
+        }
+        $used_key = 'ftdp_rt_' . hash('sha256', (string) $data['n']);
+        if (get_transient($used_key)) {
+            return new WP_Error('ftdp_replayed_token', 'Confirmation token has already been used.');
+        }
+        $ttl = max(60, (int) $data['exp'] - time());
+        set_transient($used_key, '1', $ttl);
+        return [
+            'subjectHash' => (string) $data['h'],
+            'reason' => sanitize_text_field((string) ($data['r'] ?? 'self_service_opt_out')),
+        ];
+    }
+
+    public static function maybe_handle_revoke_confirm_page() {
+        if (!isset($_GET['ftdp_revoke_confirm']) && !isset($_POST['ftdp_revoke_confirm_token'])) {
+            return;
+        }
+        $method = isset($_SERVER['REQUEST_METHOD']) ? strtoupper((string) $_SERVER['REQUEST_METHOD']) : 'GET';
+        if ($method === 'POST' && isset($_POST['ftdp_revoke_confirm_token'])) {
+            $csrf = isset($_POST['_wpnonce']) ? (string) $_POST['_wpnonce'] : '';
+            if (!wp_verify_nonce($csrf, 'ftdp_revoke_confirm_action')) {
+                wp_die('Security check failed.', 'FTDP Revocation', ['response' => 403]);
+            }
+            $verified = self::consume_revoke_token((string) wp_unslash($_POST['ftdp_revoke_confirm_token']));
+            if (is_wp_error($verified)) {
+                wp_die(esc_html($verified->get_error_message()), 'FTDP Revocation', ['response' => 400]);
+            }
+            $client = new FTDP_Compliance_Client();
+            $res = $client->record_revocation([
+                'subjectHash' => $verified['subjectHash'],
+                'reason' => $verified['reason'],
+            ]);
+            if (is_wp_error($res)) {
+                wp_die(esc_html($res->get_error_message()), 'FTDP Revocation', ['response' => 502]);
+            }
+            wp_die(
+                'Consent revoked and encrypted contact envelope erased. Zero-PII proof: ' . esc_html((string) ($res['revocationProofHash'] ?? '')),
+                'FTDP Revocation Confirmed',
+                ['response' => 200]
+            );
+        }
+        $token = sanitize_text_field((string) wp_unslash($_GET['ftdp_revoke_confirm'] ?? ''));
+        if ($token === '') {
+            return;
+        }
+        status_header(200);
+        nocache_headers();
+        echo '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Confirm Consent Revocation</title></head><body style="font-family:system-ui,sans-serif;max-width:480px;margin:48px auto;padding:24px;">';
+        echo '<h1>Confirm Consent Revocation &amp; Erasure</h1>';
+        echo '<p>Click below to permanently erase your encrypted FTDP contact record and broadcast a zero-PII suppression proof.</p>';
+        echo '<form method="post" action="' . esc_url(home_url('/')) . '">';
+        wp_nonce_field('ftdp_revoke_confirm_action');
+        echo '<input type="hidden" name="ftdp_revoke_confirm_token" value="' . esc_attr($token) . '" />';
+        echo '<button type="submit" style="padding:10px 18px;font-weight:600;cursor:pointer;">Confirm Revocation &amp; Erase</button>';
+        echo '</form></body></html>';
+        exit;
     }
 
     public static function insert_local_log(array $row) {
@@ -62,6 +227,10 @@ class FTDP_Compliance_Integrations {
             'methods' => 'POST',
             'permission_callback' => '__return_true',
             'callback' => function (WP_REST_Request $req) {
+                $guard_err = self::check_public_guard($req, 'optin', 10, 300);
+                if ($guard_err instanceof WP_REST_Response) {
+                    return $guard_err;
+                }
                 $client = new FTDP_Compliance_Client();
                 $email = sanitize_email((string) $req->get_param('email'));
                 $phone = (string) $req->get_param('phone');
@@ -113,12 +282,95 @@ class FTDP_Compliance_Integrations {
             'methods' => 'POST',
             'permission_callback' => '__return_true',
             'callback' => function (WP_REST_Request $req) {
+                $guard_err = self::check_public_guard($req, 'revoke', 5, 600);
+                if ($guard_err instanceof WP_REST_Response) {
+                    return $guard_err;
+                }
+                $client = new FTDP_Compliance_Client();
+                $reason = sanitize_text_field((string) ($req->get_param('reason') ?: 'self_service_opt_out'));
+                $confirm_token = (string) $req->get_param('confirmToken');
+
+                // Path 1: Valid signed single-use confirmation token
+                if ($confirm_token !== '') {
+                    $verified = self::consume_revoke_token($confirm_token);
+                    if (is_wp_error($verified)) {
+                        return new WP_REST_Response(['error' => $verified->get_error_message()], 403);
+                    }
+                    $res = $client->record_revocation([
+                        'subjectHash' => $verified['subjectHash'],
+                        'reason' => $verified['reason'],
+                    ]);
+                    if (is_wp_error($res)) {
+                        return new WP_REST_Response(['error' => $res->get_error_message()], 400);
+                    }
+                    return new WP_REST_Response($res, 200);
+                }
+
+                $email = sanitize_email((string) $req->get_param('email'));
+                $phone = (string) $req->get_param('phone');
+                $subject_hash = trim((string) $req->get_param('subjectHash'));
+
+                // Path 2: Authenticated WP user owning matching email (or manage_options admin) with valid REST nonce
+                if (is_user_logged_in()) {
+                    $current = wp_get_current_user();
+                    $user_email = strtolower(trim((string) ($current->user_email ?? '')));
+                    $user_hash = $user_email ? $client->hash_email($user_email) : '';
+                    $owns_email = $email && $user_email && strtolower($email) === $user_email;
+                    $owns_hash = $subject_hash && $user_hash && hash_equals($user_hash, strtolower($subject_hash));
+                    if (current_user_can('manage_options') || $owns_email || $owns_hash) {
+                        $res = $client->record_revocation([
+                            'email' => $email,
+                            'phone' => $phone,
+                            'subjectHash' => $subject_hash,
+                            'reason' => $reason,
+                        ]);
+                        if (is_wp_error($res)) {
+                            return new WP_REST_Response(['error' => $res->get_error_message()], 400);
+                        }
+                        return new WP_REST_Response($res, 200);
+                    }
+                }
+
+                // Path 3: Unauthenticated request with email -> send signed confirmation link (anti-enumeration 202)
+                if ($email) {
+                    $target_hash = $client->hash_email($email);
+                    $token = self::mint_revoke_token($target_hash, $reason, 1800);
+                    $confirm_url = add_query_arg('ftdp_revoke_confirm', rawurlencode($token), home_url('/'));
+                    $site_name = wp_specialchars_decode(get_bloginfo('name'), ENT_QUOTES);
+                    $subject = sprintf('[%s] Confirm consent revocation & data erasure', $site_name ?: 'Site');
+                    $message = "A request was made to revoke your consent and erase your encrypted contact record.\n\n"
+                        . "Confirm here (expires in 30 minutes):\n" . $confirm_url . "\n\n"
+                        . "If you did not request this, you can safely ignore this email.";
+                    wp_mail($email, $subject, $message);
+                    return new WP_REST_Response([
+                        'ok' => true,
+                        'pendingConfirmation' => true,
+                        'message' => 'If a matching record exists, a confirmation link has been sent to that email address.',
+                    ], 202);
+                }
+
+                return new WP_REST_Response([
+                    'error' => 'Ownership verification required. Enter your email to receive a confirmation link, sign in to the matching account, or use the site privacy erasure tool.',
+                ], 403);
+            },
+        ]);
+
+        register_rest_route('ftdp/v1', '/revoke/confirm', [
+            'methods' => 'POST',
+            'permission_callback' => '__return_true',
+            'callback' => function (WP_REST_Request $req) {
+                if (!self::check_rate_limit('revoke_confirm', 10, 600)) {
+                    return new WP_REST_Response(['error' => 'Too many requests. Please wait and try again.'], 429);
+                }
+                $token = (string) ($req->get_param('confirmToken') ?? $req->get_param('token') ?? '');
+                $verified = self::consume_revoke_token($token);
+                if (is_wp_error($verified)) {
+                    return new WP_REST_Response(['error' => $verified->get_error_message()], 403);
+                }
                 $client = new FTDP_Compliance_Client();
                 $res = $client->record_revocation([
-                    'email' => (string) $req->get_param('email'),
-                    'phone' => (string) $req->get_param('phone'),
-                    'subjectHash' => (string) $req->get_param('subjectHash'),
-                    'reason' => sanitize_text_field((string) ($req->get_param('reason') ?: 'self_service_opt_out')),
+                    'subjectHash' => $verified['subjectHash'],
+                    'reason' => $verified['reason'],
                 ]);
                 if (is_wp_error($res)) {
                     return new WP_REST_Response(['error' => $res->get_error_message()], 400);
@@ -250,6 +502,7 @@ class FTDP_Compliance_Integrations {
             </label>
             <?php endif; ?>
             <button type="submit" class="ftdp-wp-btn"><?php echo esc_html($a['button_text']); ?></button>
+            <input type="text" name="ftdp_hp" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0;" aria-hidden="true" />
             <div class="ftdp-wp-status" role="status" aria-live="polite"></div>
         </form>
         <?php
@@ -262,13 +515,14 @@ class FTDP_Compliance_Integrations {
         ob_start();
         ?>
         <form class="ftdp-wp-card ftdp-wp-revoke-form">
-            <h4 class="ftdp-wp-title">Instant Consent Revocation &amp; Erasure</h4>
-            <p class="ftdp-wp-note">Your email or phone is hashed locally in PHP — raw contact details never leave this site on opt-out.</p>
+            <h4 class="ftdp-wp-title">Consent Revocation &amp; Erasure</h4>
+            <p class="ftdp-wp-note">Enter your email address to receive a one-time confirmation link (or revoke immediately if signed into your matching account). Raw emails are never sent on revocation.</p>
             <div class="ftdp-wp-field">
-                <label>Email or Phone to Remove</label>
-                <input type="text" name="identifier" required placeholder="you@example.com or +14155550199" />
+                <label>Email Address</label>
+                <input type="email" name="identifier" required placeholder="you@example.com" />
             </div>
-            <button type="submit" class="ftdp-wp-btn ftdp-wp-btn-danger">Revoke Consent &amp; Erase</button>
+            <input type="text" name="ftdp_hp" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0;" aria-hidden="true" />
+            <button type="submit" class="ftdp-wp-btn ftdp-wp-btn-danger">Request Revocation &amp; Erasure</button>
             <div class="ftdp-wp-status" role="status" aria-live="polite"></div>
         </form>
         <?php
@@ -373,14 +627,29 @@ class FTDP_Compliance_Integrations {
         if (!is_array($fields)) {
             return;
         }
-        foreach ($fields as $f) {
+        $configured_field_id = trim((string) get_option('ftdp_wpforms_consent_field_id', ''));
+        $field_defs = is_array($form_data['fields'] ?? null) ? $form_data['fields'] : [];
+
+        foreach ($fields as $field_id => $f) {
             $type = $f['type'] ?? '';
             $val = $f['value'] ?? '';
             if ($type === 'email' && !$email) {
                 $email = sanitize_email((string) $val);
             }
-            if (($type === 'gdpr-checkbox' || $type === 'checkbox') && !empty($val)) {
+            if ($type === 'gdpr-checkbox' && !empty($val)) {
                 $consented = true;
+                continue;
+            }
+            if ($type === 'checkbox' && !empty($val)) {
+                $def = is_array($field_defs[$field_id] ?? null) ? $field_defs[$field_id] : [];
+                $css = strtolower((string) ($def['css'] ?? ''));
+                $id_str = (string) ($f['id'] ?? $field_id);
+                $has_optin_class = (bool) preg_match('/\bftdp-consent\b/', $css);
+                $matches_setting = $configured_field_id !== '' && $id_str === $configured_field_id;
+                $is_explicit = apply_filters('ftdp_wpforms_is_consent_field', $has_optin_class || $matches_setting, $f, $def, $form_data);
+                if ($is_explicit) {
+                    $consented = true;
+                }
             }
         }
         if ($email && $consented) {

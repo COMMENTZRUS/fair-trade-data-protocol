@@ -9,6 +9,7 @@ import {
   checkAndConsumeTenantCeiling,
   ensureAgenticState,
   evaluateKyaReputation,
+  pruneAgenticMap,
   recordKyaEvent,
   resolveCanonicalUnionId,
   resolvePrimaryTreasuryRecipient,
@@ -374,18 +375,26 @@ export async function runStewardAgentEpoch(params: {
   return { ok: true, report };
 }
 
-/**
- * A2A Deal Room: Buyer AI agent posts a custom zero-PII Request for Data (RFD).
- */
-export function createA2aRfd(params: {
-  store: FtdpStore;
-  buyerActorId: string;
-  input: Record<string, unknown>;
-  nowSec: number;
-}): { ok: true; rfd: A2aRfdRecord } | { ok: false; status: number; error: string } {
-  const { store, buyerActorId, input, nowSec } = params;
-  const ag = ensureAgenticState(store);
+const MAX_RFDS = 500;
+const MAX_QUOTES_PER_RFD = 50;
+const MAX_RECEIPTS = 5_000;
+const MAX_MARKET_OFFERS = 500;
 
+/**
+ * Validates A2A RFD fields strictly without mutating escrow/payment state.
+ */
+export function validateA2aRfdInput(
+  input: Record<string, unknown>
+):
+  | {
+      ok: true;
+      topic: string;
+      minContributorSites: number;
+      budgetUsdc: number;
+      durationSec: number;
+      schema: Record<string, string>;
+    }
+  | { ok: false; status: number; error: string; policyViolation?: boolean } {
   const topic = typeof input.topic === "string" ? input.topic.trim() : "";
   if (!topic || topic.length > 96) {
     return { ok: false, status: 400, error: "topic (1-96 chars) is required" };
@@ -393,6 +402,12 @@ export function createA2aRfd(params: {
   const topicPii = scanForRawPii({ label: topic }, "rfd.topic");
   if (topicPii) {
     return { ok: false, status: 400, error: `pii_forbidden: topic rejected (${topicPii.reason})` };
+  }
+  if (typeof input.vertical === "string" && input.vertical.trim()) {
+    const verticalPii = scanForRawPii({ label: input.vertical.trim() }, "rfd.vertical");
+    if (verticalPii) {
+      return { ok: false, status: 400, error: `pii_forbidden: vertical rejected (${verticalPii.reason})` };
+    }
   }
   const minContributorSites =
     typeof input.minContributorSites === "number" && Number.isFinite(input.minContributorSites) && input.minContributorSites >= 1
@@ -411,9 +426,12 @@ export function createA2aRfd(params: {
       : 86_400 * 7;
 
   if (input.piiFields !== undefined && input.piiFields !== 0) {
-    recordKyaEvent(store, buyerActorId, { policyViolations: 1 }, nowSec);
-    store.persist();
-    return { ok: false, status: 400, error: "pii_forbidden: A2A RFDs must strictly enforce piiFields: 0" };
+    return {
+      ok: false,
+      status: 400,
+      policyViolation: true,
+      error: "pii_forbidden: A2A RFDs must strictly enforce piiFields: 0",
+    };
   }
 
   const schema: Record<string, string> =
@@ -428,16 +446,54 @@ export function createA2aRfd(params: {
   if (schemaPii) {
     return { ok: false, status: 400, error: `pii_forbidden: schema rejected (${schemaPii.reason})` };
   }
+  return { ok: true, topic, minContributorSites, budgetUsdc, durationSec, schema };
+}
+
+/**
+ * A2A Deal Room: Buyer AI agent posts a custom zero-PII Request for Data (RFD).
+ */
+export function createA2aRfd(params: {
+  store: FtdpStore;
+  buyerActorId: string;
+  input: Record<string, unknown>;
+  nowSec: number;
+}): { ok: true; rfd: A2aRfdRecord } | { ok: false; status: number; error: string } {
+  const { store, buyerActorId, input, nowSec } = params;
+  const ag = ensureAgenticState(store);
+
+  const validated = validateA2aRfdInput(input);
+  if (!validated.ok) {
+    if (validated.policyViolation) {
+      recordKyaEvent(store, buyerActorId, { policyViolations: 1 }, nowSec);
+      store.persist();
+    }
+    return { ok: false, status: validated.status, error: validated.error };
+  }
+
+  const rfdEntries = Object.entries(ag.rfds);
+  if (rfdEntries.length >= MAX_RFDS) {
+    // Prune closed/cleared/expired RFDs first before refusing
+    const closed = rfdEntries
+      .filter(([, r]) => r.status !== "open")
+      .sort((a, b) => a[1].createdAt - b[1].createdAt);
+    for (const [k] of closed) {
+      delete ag.rfds[k];
+      if (Object.keys(ag.rfds).length < MAX_RFDS) break;
+    }
+    if (Object.keys(ag.rfds).length >= MAX_RFDS) {
+      return { ok: false, status: 429, error: "A2A RFD capacity reached; try again later" };
+    }
+  }
 
   const id = `rfd_${crypto.randomBytes(8).toString("hex")}`;
   const rfd: A2aRfdRecord = {
     id,
     buyerActorId,
-    topic,
-    minContributorSites,
-    schema,
-    budgetUsdc,
-    durationSec,
+    topic: validated.topic,
+    minContributorSites: validated.minContributorSites,
+    schema: validated.schema,
+    budgetUsdc: validated.budgetUsdc,
+    durationSec: validated.durationSec,
     piiFields: 0,
     status: "open",
     quotes: [],
@@ -460,9 +516,12 @@ export function submitA2aRfdQuote(params: {
 }): { ok: true; quote: RfdQuote } | { ok: false; status: number; error: string } {
   const { store, rfdId, stewardActorId, input, nowSec } = params;
   const ag = ensureAgenticState(store);
-  const rfd = ag.rfds[rfdId];
+  const rfd = Object.hasOwn(ag.rfds, rfdId) ? ag.rfds[rfdId] : undefined;
   if (!rfd) return { ok: false, status: 404, error: "RFD not found" };
   if (rfd.status !== "open") return { ok: false, status: 409, error: `RFD is already ${rfd.status}` };
+  if (rfd.quotes.length >= MAX_QUOTES_PER_RFD) {
+    return { ok: false, status: 429, error: `Maximum ${MAX_QUOTES_PER_RFD} quotes per RFD reached` };
+  }
 
   const unionId = resolveCanonicalUnionId(typeof input.unionId === "string" ? input.unionId.trim() : "");
   if (!unionId || !Object.hasOwn(ag.unionCatalog, unionId)) {
@@ -545,7 +604,7 @@ export async function clearA2aRfd(params: {
     };
   }
 
-  const rfd = ag.rfds[rfdId];
+  const rfd = Object.hasOwn(ag.rfds, rfdId) ? ag.rfds[rfdId] : undefined;
   if (!rfd) return { ok: false, status: 404, error: "RFD not found" };
   if (rfd.status !== "open") return { ok: false, status: 409, error: `RFD is already ${rfd.status}` };
 
@@ -618,6 +677,9 @@ export async function clearA2aRfd(params: {
     requiredFlags: "11",
     active: true,
   });
+  if (store.state.marketOffers[marketAddr].length > MAX_MARKET_OFFERS) {
+    store.state.marketOffers[marketAddr] = store.state.marketOffers[marketAddr].slice(-MAX_MARKET_OFFERS);
+  }
 
   // Issue FTDP_CONSENT_V1 provenance receipt
   const receipt = issueConsentReceipt({
@@ -632,6 +694,7 @@ export async function clearA2aRfd(params: {
     amountUsdc: quote.priceUsdc,
   });
   ag.receipts[receipt.receiptId] = receipt;
+  pruneAgenticMap(ag.receipts, MAX_RECEIPTS, (r) => r.timestamp);
 
   rfd.status = "cleared";
   rfd.cleared = {

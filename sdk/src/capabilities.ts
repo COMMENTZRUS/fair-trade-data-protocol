@@ -200,9 +200,14 @@ function normalizeActions(raw: CapabilityAction[]): CapabilityAction[] {
 }
 
 function normalizeTopics(raw?: string[]): string[] | undefined {
-  if (!raw) return undefined;
-  const cleaned = Array.from(new Set(raw.map((t) => t.trim().toLowerCase()).filter(Boolean))).sort();
-  if (cleaned.length === 0) return undefined;
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) {
+    throw new Error("Capability topics allowlist must be an array of topic slugs");
+  }
+  const cleaned = Array.from(new Set(raw.map((t) => String(t).trim().toLowerCase()).filter(Boolean))).sort();
+  if (cleaned.length === 0) {
+    throw new Error("Capability topics allowlist must be non-empty when specified");
+  }
   if (cleaned.length > 64) {
     throw new Error("Capability topics allowlist exceeds 64 entries");
   }
@@ -390,7 +395,7 @@ export function parseCapabilityToken(
     if (typeof parsed.iat !== "number" || typeof parsed.exp !== "number") return null;
     if (typeof parsed.revHash !== "string" || !HEX32_RE.test(parsed.revHash)) return null;
     if (parsed.topics !== undefined) {
-      if (!Array.isArray(parsed.topics)) return null;
+      if (!Array.isArray(parsed.topics) || parsed.topics.length === 0) return null;
       for (const t of parsed.topics) {
         if (typeof t !== "string" || !TOPIC_SLUG_RE.test(t)) return null;
       }
@@ -494,8 +499,8 @@ export function verifyCapabilityChain(
         return { valid: false, reason: `Delegated child widens action '${a}'` };
       }
     }
-    if (parent.topics) {
-      if (!child.topics || child.topics.some((t) => !parent.topics!.includes(t))) {
+    if (parent.topics !== undefined) {
+      if (!child.topics || child.topics.length === 0 || child.topics.some((t) => !parent.topics!.includes(t))) {
         return { valid: false, reason: "Delegated child widens topics beyond parent allowlist" };
       }
     }
@@ -529,9 +534,9 @@ export function verifyCapabilityChain(
   if (opts.requiredAction && !leaf.act.includes(opts.requiredAction)) {
     return { valid: false, reason: `Capability missing required action '${opts.requiredAction}'` };
   }
-  if (opts.requestedTopic && leaf.topics) {
+  if (opts.requestedTopic && leaf.topics !== undefined) {
     const cleanTopic = opts.requestedTopic.trim().toLowerCase();
-    if (!leaf.topics.includes(cleanTopic)) {
+    if (leaf.topics.length === 0 || !leaf.topics.includes(cleanTopic)) {
       return { valid: false, reason: `Capability does not permit topic '${cleanTopic}'` };
     }
   }

@@ -1159,10 +1159,14 @@ export function resolvePrimaryTreasuryRecipient(store: FtdpStore, unionId: strin
   if (u?.solana?.splitterPda) return u.solana.splitterPda;
   const canonical = store.state.unions["ftdp-panorama-behavioral-ad-union"];
   if (canonical?.solana?.splitterPda) return canonical.solana.splitterPda;
-  return (
-    process.env.FTDP_SOLANA_ADMIN_SPLITTER_PDA ||
-    "CRQJwDUwACWJLPNTn6aP14RyprA69jiEXUJuGxuUDQdH"
-  );
+  const envPda = (process.env.FTDP_SOLANA_ADMIN_SPLITTER_PDA || "").trim();
+  if (envPda) return envPda;
+  if ((process.env.FTDP_SOLANA_CLUSTER || "").trim().toLowerCase() === "mainnet-beta") {
+    throw new Error(
+      "FTDP_SOLANA_ADMIN_SPLITTER_PDA is required when FTDP_SOLANA_CLUSTER=mainnet-beta (refusing hardcoded fallback PDA)"
+    );
+  }
+  return "CRQJwDUwACWJLPNTn6aP14RyprA69jiEXUJuGxuUDQdH";
 }
 
 export function resolveUsdcMint(): string {

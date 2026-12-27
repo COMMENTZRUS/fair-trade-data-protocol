@@ -1064,17 +1064,13 @@ settingsModelSelect?.addEventListener("change", () => {
 
 connectOpenRouterBtn?.addEventListener("click", async () => {
   if (api.permissions?.request) {
-    const alreadyGranted = api.permissions.contains
-      ? await api.permissions.contains({ origins: [OPENROUTER_PERMISSION_PATTERN] }).catch(() => false)
-      : false;
-    if (!alreadyGranted) {
-      const granted = await api.permissions
-        .request({ origins: [OPENROUTER_PERMISSION_PATTERN] })
-        .catch(() => false);
-      if (!granted) {
-        showToast("Allow openrouter.ai permission (or tap ⤢ full-tab view to connect)", true);
-        return;
-      }
+    // Call permissions.request directly in click handler so Firefox/GeckoView preserves user gesture
+    const granted = await api.permissions
+      .request({ origins: [OPENROUTER_PERMISSION_PATTERN] })
+      .catch(() => false);
+    if (!granted) {
+      showToast("Allow openrouter.ai permission (or tap ⤢ full-tab view to connect)", true);
+      return;
     }
   }
   connectOpenRouterBtn.disabled = true;
@@ -1253,17 +1249,13 @@ saveCustomNodeBtn?.addEventListener("click", async () => {
     return;
   }
   if (api.permissions?.request && check.permissionPattern) {
-    const alreadyGranted = api.permissions.contains
-      ? await api.permissions.contains({ origins: [check.permissionPattern] }).catch(() => false)
-      : false;
-    if (!alreadyGranted) {
-      const granted = await api.permissions
-        .request({ origins: [check.permissionPattern] })
-        .catch(() => false);
-      if (!granted) {
-        showToast("Host permission denied (sidebar permission prompt was dismissed) — try from full-tab view ⤢", true);
-        return;
-      }
+    // Call permissions.request directly in click handler so Firefox/GeckoView preserves user gesture
+    const granted = await api.permissions
+      .request({ origins: [check.permissionPattern] })
+      .catch(() => false);
+    if (!granted) {
+      showToast("Host permission denied (sidebar permission prompt was dismissed) — try from full-tab view ⤢", true);
+      return;
     }
   }
   const res = await api.runtime.sendMessage({ type: "SAVE_SETTINGS", nodeUrl: check.origin });
@@ -1300,7 +1292,18 @@ forceRevokeBtn?.addEventListener("click", async () => {
       renderSettings();
       const tmpl = res.data?.memoTemplate;
       const expectedMsg =
-        tmpl && tmpl.p === "ftdp" && tmpl.v === 1 && tmpl.t === "revoke" && tmpl.w === pubkey
+        tmpl &&
+        tmpl.p === "ftdp" &&
+        tmpl.v === 1 &&
+        tmpl.t === "revoke" &&
+        tmpl.u === "*" &&
+        tmpl.w === pubkey &&
+        typeof tmpl.ch === "string" &&
+        /^0x[0-9a-f]{64}$/i.test(tmpl.ch) &&
+        typeof tmpl.ts === "number" &&
+        Number.isFinite(tmpl.ts) &&
+        typeof tmpl.n === "string" &&
+        /^[0-9a-f]{8,64}$/i.test(tmpl.n)
           ? `ftdp:revoke:v1|u=${tmpl.u}|w=${tmpl.w}|ch=${tmpl.ch}|ts=${tmpl.ts}|n=${tmpl.n}`
           : "";
       if (tmpl && expectedMsg && res.data?.signingMessage === expectedMsg && forceRevokeOutputEl) {

@@ -1,6 +1,6 @@
 {
   "name": "FTDP Auto-Compliant Smart Contact List & Send-Gate Sync (Zapier Blueprint)",
-  "version": "1.6.0",
+  "version": "2.0.0",
   "license": "MIT",
   "description": "Import this blueprint pattern into Zapier Webhooks + Filter to auto-sync opted-in contacts, enforce Open-Loop Blacklist suppression, and trigger instant removals in HubSpot, Klaviyo, Mailchimp, SendGrid, and Twilio.",
   "webhookSubscriptions": {

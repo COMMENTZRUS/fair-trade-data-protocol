@@ -355,6 +355,22 @@ test("Decentralized Access Control: portable VIP keycards, delegation, Force-Rev
   );
   assert.equal(badLeak.status, 400);
 
+  // Seed owned Private Data Union fixture so pre-binding ownership guard allows owner and rejects non-existent IDs
+  const agAc = ensureAgenticState(store);
+  if (!agAc.privateUnions) agAc.privateUnions = {};
+  agAc.privateUnions["pu_demo"] = {
+    id: "pu_demo",
+    ownerId: "did:privy:buyer-ac-1",
+  } as any;
+
+  const missingUnionEnv = await call(
+    "POST",
+    "/v1/access/envelopes",
+    { label: "Unknown Union", resourceId: "private-union:pu_nonexistent", envelope },
+    { Authorization: `Bearer ${buyerJwt}` }
+  );
+  assert.equal(missingUnionEnv.status, 404);
+
   const savedEnv = await call(
     "POST",
     "/v1/access/envelopes",

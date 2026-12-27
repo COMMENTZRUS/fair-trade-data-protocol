@@ -992,7 +992,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                 {
                   badge: "LIVE NOW · NEW",
                   live: true,
-                  title: "M4.9: Zero-PII Web3 Retargeting, Attention Tiers & Relative Region Cohorts (v3.8–v3.10)",
+                  title: "M4.9: Zero-PII Web3 Retargeting, Attention Tiers & Relative Region Cohorts (v3.11.0)",
                   items: [
                     "Ed25519-signed Offer Catalog matched 100% locally in Quiet OfferBox, weekly k ≥ 20 cohort passes, unlinkable HMAC frequency caps & attribution nullifiers, and 1-click Blind Follow / Already Bought suppression.",
                     "Panorama & Data Union retargeting suite: Lookalike Cohort Seed Exchange, Cross-Merchant Warm Category Abandonment Pools (zero SKUs), First-Party Context-Slot Auctions (window.FTDP.getContextSlot), and Verified Human Attention Tiers (1.85× / 1.35× / 1.0× / 0.5×).",

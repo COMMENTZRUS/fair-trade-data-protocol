@@ -314,6 +314,29 @@ function assertProductionSecretSafety() {
       throw new Error(`${key} is set to a weak, placeholder, or too-short value in production (min ${requiredMinLen[key]} chars)`);
     }
   }
+  const heliusSecret = (process.env.HELIUS_WEBHOOK_SECRET || "").trim();
+  if (heliusSecret && (WEAK_PLACEHOLDER_RE.test(heliusSecret) || heliusSecret.length < 16)) {
+    throw new Error(
+      "HELIUS_WEBHOOK_SECRET is set to a weak, placeholder, or too-short value in production (min 16 chars)"
+    );
+  }
+  const ceremonyKeyPath = (process.env.FTDP_ZK_CEREMONY_KEY_PATH || "").trim();
+  if (process.env.FTDP_ZK_STRICT_CEREMONY === "true" && !ceremonyKeyPath) {
+    throw new Error(
+      "FTDP_ZK_STRICT_CEREMONY=true requires FTDP_ZK_CEREMONY_KEY_PATH in production"
+    );
+  }
+  if (!ceremonyKeyPath) {
+    const devSrsOptIn = process.env.FTDP_ALLOW_DEV_GROTH16_SRS === "true";
+    console.warn(
+      JSON.stringify({
+        level: "warn",
+        msg: devSrsOptIn
+          ? "FTDP_ZK_CEREMONY_KEY_PATH is unset in production (FTDP_ALLOW_DEV_GROTH16_SRS=true); Groth16 proofs are marked soundness=dev-attestation-only."
+          : "FTDP_ZK_CEREMONY_KEY_PATH is unset in production; Groth16 prover falls back to dev-attestation-only SRS (set FTDP_ZK_CEREMONY_KEY_PATH + FTDP_ZK_STRICT_CEREMONY=true for ceremony-grade soundness, or FTDP_ALLOW_DEV_GROTH16_SRS=true to acknowledge dev mode).",
+      })
+    );
+  }
   const strict = process.env.FTDP_STRICT_PROD_SECRETS === "true";
   for (const key of ["FTDP_RECEIPT_SIGNING_SECRET", "FTDP_CAPABILITY_SIGNING_SEED"] as const) {
     const val = (process.env[key] || "").trim();
@@ -443,17 +466,30 @@ if (process.env.FTDP_ENABLE_WORKERS === "true") {
 const dailySnapshotWorker =
   process.env.FTDP_ZK_AUTO_PROVE !== "false" ? new DailyEpochSnapshotWorker(store) : null;
 
+const isReplicaMode = (process.env.FTDP_FEDERATED_MODE || "").trim().toLowerCase() === "replica";
+const isProdRuntime = process.env.NODE_ENV === "production" || Boolean(process.env.RAILWAY_ENVIRONMENT);
 const revokeInboxAddress = (
   process.env.FTDP_SOLANA_REVOKE_INBOX_ADDRESS ||
   process.env.FTDP_PRIVY_ANCHOR_WALLET_ADDRESS ||
   ""
 ).trim();
 const forceRevokeWorker =
-  revokeInboxAddress && process.env.FTDP_SOLANA_REVOKE_SCANNER !== "false"
+  !isReplicaMode && revokeInboxAddress && process.env.FTDP_SOLANA_REVOKE_SCANNER !== "false"
     ? new SolanaForceRevokeWorker(store, revokeInboxAddress)
     : null;
-
-const isProdRuntime = process.env.NODE_ENV === "production" || Boolean(process.env.RAILWAY_ENVIRONMENT);
+if (
+  isProdRuntime &&
+  !isReplicaMode &&
+  !revokeInboxAddress &&
+  process.env.FTDP_SOLANA_REVOKE_SCANNER !== "false"
+) {
+  console.warn(
+    JSON.stringify({
+      level: "warn",
+      msg: "SolanaForceRevokeWorker disabled: neither FTDP_SOLANA_REVOKE_INBOX_ADDRESS nor FTDP_PRIVY_ANCHOR_WALLET_ADDRESS is set (relying on Helius webhook only).",
+    })
+  );
+}
 const { server } = createFtdpServer({
   store,
   apiKey: process.env.FTDP_API_KEY || undefined,
@@ -485,10 +521,10 @@ server.listen(port, host, () => {
       dailySnapshotWorker.start();
     }
     if (forceRevokeWorker) {
-      const revokePollMs = parseIntervalEnv(
-        "FTDP_FORCE_REVOKE_POLL_MS",
-        parseIntervalEnv("FTDP_SOLANA_REVOKE_INTERVAL_MS", 300_000)
-      );
+      const hasPrimaryPollEnv = Boolean((process.env.FTDP_FORCE_REVOKE_POLL_MS || "").trim());
+      const revokePollMs = hasPrimaryPollEnv
+        ? parseIntervalEnv("FTDP_FORCE_REVOKE_POLL_MS", 300_000)
+        : parseIntervalEnv("FTDP_SOLANA_REVOKE_INTERVAL_MS", 300_000);
       forceRevokeWorker.start(revokePollMs);
     }
   });

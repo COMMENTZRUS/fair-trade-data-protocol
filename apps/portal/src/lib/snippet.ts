@@ -59,7 +59,7 @@ export function buildSnippetCode(opts: SnippetOptions): string {
     : "";
 
   const complianceLine = opts.compliance
-    ? `,\n    compliance: {\n      policyVersion: ${JSON.stringify(opts.compliance.policyVersion || "2026-01")},\n      jurisdiction: ${JSON.stringify(opts.compliance.jurisdiction || "GLOBAL")},\n      defaultListSlug: ${JSON.stringify(opts.compliance.defaultListSlug || "default-contacts")}\n    }`
+    ? `,\n    compliance: {\n      policyVersion: ${JSON.stringify(opts.compliance.policyVersion || "2026-04")},\n      jurisdiction: ${JSON.stringify(opts.compliance.jurisdiction || "GLOBAL")},\n      defaultListSlug: ${JSON.stringify(opts.compliance.defaultListSlug || "default-contacts")}\n    }`
     : "";
 
   return `${headerComment}

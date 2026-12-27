@@ -9,6 +9,7 @@ import {
   authenticateAgentKey,
   ensureAgenticState,
   evaluateKyaReputation,
+  getOrInitEpochNoiseSecret,
   hasAgentScope,
   issueScopedAgentKey,
   recordKyaEvent,
@@ -136,6 +137,7 @@ import {
   generateLookalikeCohorts,
   getRetargetingCatalogPublicKey,
   getRetargetingOfferMetrics,
+  isDomainOwnedByCaller,
   RETARGETING_COHORT_K_THRESHOLD,
 } from "./retargeting";
 import { verifyConsentReceipt } from "./receipts";
@@ -179,7 +181,7 @@ import {
   toggleCleanRoomStatus,
   updatePrivateUnionAllowlist,
 } from "./enterpriseRooms";
-import { handleX402UnionQuery, listX402Catalog, X402PaymentVerifier } from "./x402";
+import { checkAndConsumeCrossEpochBudget, handleX402UnionQuery, listX402Catalog, X402PaymentVerifier } from "./x402";
 import { normalizeRegionCohort } from "./privacyMath";
 import {
   authenticateSubscriptionPass,
@@ -302,7 +304,9 @@ function consumeIpRouteLimit(routeKey: string, clientIp: string, maxPerWindow: n
         if (nowMs >= v.resetAtMs) routeMap.delete(k);
       }
       if (routeMap.size >= MAX_IPS_PER_ROUTE) {
-        return false;
+        // True LRU eviction: drop the least-recently-used IP entry instead of globally locking out all new callers
+        const oldestKey = routeMap.keys().next().value;
+        if (oldestKey !== undefined) routeMap.delete(oldestKey);
       }
     }
     entry = { count: 0, resetAtMs: nowMs + windowMs };
@@ -384,12 +388,19 @@ export async function tryHandleAgenticRoute(
       pathname === "/v1/compliance/simulate" ||
       /^\/v1\/unions\/[^/]+\/chat$/.test(pathname) ||
       allowReplicaDryRun);
-  if (
+  const isMutatingReplicaGet =
     isReplicaMode &&
-    method !== "GET" &&
-    method !== "HEAD" &&
-    method !== "OPTIONS" &&
-    !isAllowedReplicaPost
+    method === "GET" &&
+    (/^\/v1\/x402\/(?:unions|data-unions)\/[^/]+\/query$/.test(pathname) ||
+      /^\/v1\/subscriptions\/passes\/[^/]+\/feed$/.test(pathname) ||
+      /^\/v1\/unions\/[^/]+\/context-pack$/.test(pathname));
+  if (
+    isMutatingReplicaGet ||
+    (isReplicaMode &&
+      method !== "GET" &&
+      method !== "HEAD" &&
+      method !== "OPTIONS" &&
+      !isAllowedReplicaPost)
   ) {
     return jsonReply(403, {
       error: "replica_read_only",
@@ -465,7 +476,14 @@ export async function tryHandleAgenticRoute(
     const unionId = safeDecode(x402SampleMatch[1]);
     const topicFilter = url.searchParams.get("topic") || undefined;
     const regionFilter = url.searchParams.get("region") || undefined;
-    const res = buildFreeUnionSample({ store, unionId, topicFilter, regionFilter, nowSec });
+    const res = buildFreeUnionSample({
+      store,
+      unionId,
+      topicFilter,
+      regionFilter,
+      buyerKey: agentKey?.tenantId || session?.privyUserId || session?.verifiedWallet || `ip:${anonIpHash}`,
+      nowSec,
+    });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, res.sample, { "Cache-Control": "public, max-age=30" });
   }
@@ -1029,7 +1047,8 @@ export async function tryHandleAgenticRoute(
       typeof headers["x-living-history-key"] === "string" ? headers["x-living-history-key"].trim() : undefined;
     const jwtOwner = resolveLivingHistoryOwnerKey(session);
     const syncOwner = !jwtOwner && syncKeyHeader ? authenticateLivingHistorySyncKey(store, syncKeyHeader, nowSec) : null;
-    const ownerKey = jwtOwner || syncOwner;
+    // Sync keys (`x-living-history-key`) are strictly write-only for session uploads (never grant read/chat/grants/proofs)
+    const uploadOwnerKey = jwtOwner || syncOwner;
 
     if (pathname === "/v1/living-history/sync-key" && method === "GET") {
       if (!jwtOwner) return jsonReply(401, { error: "Sign in to your FTDP account to manage your Living History Sync Key" });
@@ -1043,7 +1062,7 @@ export async function tryHandleAgenticRoute(
     }
 
     if (pathname === "/v1/living-history/sessions" && method === "POST") {
-      if (!ownerKey) {
+      if (!uploadOwnerKey) {
         return jsonReply(401, {
           error: "Unauthorized: sign in or provide a valid x-living-history-key header to save sessions",
         });
@@ -1051,7 +1070,7 @@ export async function tryHandleAgenticRoute(
       const res = saveLivingHistorySession({
         store,
         piiCrypto,
-        ownerKey,
+        ownerKey: uploadOwnerKey,
         rawBody: parseBody(),
         nowSec,
       });
@@ -1064,7 +1083,7 @@ export async function tryHandleAgenticRoute(
     }
 
     if (pathname === "/v1/living-history/sessions" && method === "GET") {
-      if (!ownerKey) {
+      if (!jwtOwner) {
         return jsonReply(401, { error: "Sign in to search your private Living History Vault" });
       }
       const parseTs = (raw: string | null): number | undefined => {
@@ -1085,7 +1104,7 @@ export async function tryHandleAgenticRoute(
       const data = listLivingHistorySessions({
         store,
         piiCrypto,
-        ownerKey,
+        ownerKey: jwtOwner,
         q: url.searchParams.get("q") || undefined,
         topic: url.searchParams.get("topic") || undefined,
         fromSec: parseTs(url.searchParams.get("from")),
@@ -1135,9 +1154,9 @@ export async function tryHandleAgenticRoute(
     }
 
     if (pathname === "/v1/living-history/chat" && method === "POST") {
-      if (!ownerKey) return jsonReply(401, { error: "Sign in to chat with your Living History Vault" });
+      if (!jwtOwner) return jsonReply(401, { error: "Sign in to chat with your Living History Vault" });
       if (ctx.chatLimiter) {
-        const cap = ctx.chatLimiter.consume(`lh:${ownerKey}`, nowSec * 1000);
+        const cap = ctx.chatLimiter.consume(`lh:${jwtOwner}`, nowSec * 1000);
         if (!cap.allowed) {
           return jsonReply(429, {
             error: "chat_rate_limit_exceeded",
@@ -1155,7 +1174,7 @@ export async function tryHandleAgenticRoute(
       const chatRes = await handleLivingHistoryChat({
         store,
         piiCrypto,
-        ownerKey,
+        ownerKey: jwtOwner,
         message: body.message || "",
         sessionId: typeof body.sessionId === "string" ? body.sessionId : undefined,
         history: body.history,
@@ -1183,6 +1202,7 @@ export async function tryHandleAgenticRoute(
         rawToken,
         format: fmt,
         nowSec,
+        readOnlyReplica: isReplicaMode,
       });
       if (!readRes.ok) return jsonReply(readRes.status, { error: readRes.error }, { "Cache-Control": "no-store" });
       if (fmt === "markdown") {
@@ -1200,15 +1220,15 @@ export async function tryHandleAgenticRoute(
     }
 
     if (pathname === "/v1/living-history/context-grants" && method === "GET") {
-      if (!ownerKey) return jsonReply(401, { error: "Sign in to manage AI context grants" });
-      return jsonReply(200, { data: listContextGrants(store, ownerKey, nowSec) }, { "Cache-Control": "no-store" });
+      if (!jwtOwner) return jsonReply(401, { error: "Sign in to manage AI context grants" });
+      return jsonReply(200, { data: listContextGrants(store, jwtOwner, nowSec) }, { "Cache-Control": "no-store" });
     }
 
     if (pathname === "/v1/living-history/context-grants" && method === "POST") {
-      if (!ownerKey) return jsonReply(401, { error: "Sign in to create an AI context grant" });
+      if (!jwtOwner) return jsonReply(401, { error: "Sign in to create an AI context grant" });
       const created = await createContextGrant({
         store,
-        ownerKey,
+        ownerKey: jwtOwner,
         defraClient: ctx.defraClient,
         rawBody: parseBody(),
         nowSec,
@@ -1227,12 +1247,12 @@ export async function tryHandleAgenticRoute(
 
     const grantKillMatch = pathname.match(/^\/v1\/living-history\/context-grants\/([^/]+)\/kill-switch$/);
     if (grantKillMatch && method === "POST") {
-      if (!ownerKey) return jsonReply(401, { error: "Sign in to prepare a Solana kill switch" });
+      if (!jwtOwner) return jsonReply(401, { error: "Sign in to prepare a Solana kill switch" });
       const grantId = safeDecode(grantKillMatch[1]);
       const body = (parseBody() || {}) as { solanaPubkey?: string };
       const res = prepareContextGrantKillSwitch({
         store,
-        ownerKey,
+        ownerKey: jwtOwner,
         grantId,
         solanaPubkey: typeof body.solanaPubkey === "string" ? body.solanaPubkey : undefined,
         nowSec,
@@ -1243,11 +1263,11 @@ export async function tryHandleAgenticRoute(
 
     const grantDelMatch = pathname.match(/^\/v1\/living-history\/context-grants\/([^/]+)$/);
     if (grantDelMatch && method === "DELETE") {
-      if (!ownerKey) return jsonReply(401, { error: "Sign in to revoke an AI context grant" });
+      if (!jwtOwner) return jsonReply(401, { error: "Sign in to revoke an AI context grant" });
       const grantId = safeDecode(grantDelMatch[1]);
       const revoked = await revokeContextGrant({
         store,
-        ownerKey,
+        ownerKey: jwtOwner,
         grantId,
         defraClient: ctx.defraClient,
         nowSec,
@@ -1265,17 +1285,17 @@ export async function tryHandleAgenticRoute(
     }
 
     if (pathname === "/v1/living-history/trait-proofs" && method === "GET") {
-      if (!ownerKey) return jsonReply(401, { error: "Sign in to view your ZK trait proofs" });
-      return jsonReply(200, { data: listVaultTraitProofs(store, ownerKey) }, { "Cache-Control": "no-store" });
+      if (!jwtOwner) return jsonReply(401, { error: "Sign in to view your ZK trait proofs" });
+      return jsonReply(200, { data: listVaultTraitProofs(store, jwtOwner) }, { "Cache-Control": "no-store" });
     }
 
     if (pathname === "/v1/living-history/trait-proofs" && method === "POST") {
       const body = (parseBody() || {}) as Record<string, unknown>;
       const hasLocalSummary = Boolean(body.localSummary && typeof body.localSummary === "object");
-      if (!ownerKey && !hasLocalSummary) {
+      if (!jwtOwner && !hasLocalSummary) {
         return jsonReply(401, { error: "Sign in or supply a sanitized localSummary to generate a ZK trait proof" });
       }
-      if (!ownerKey && ctx.chatLimiter) {
+      if (!jwtOwner && ctx.chatLimiter) {
         const cap = ctx.chatLimiter.consume(`lh-trait-ip:${clientIp || "unknown"}`, nowSec * 1000);
         if (!cap.allowed) {
           return jsonReply(429, { error: "trait_proof_rate_limit_exceeded" });
@@ -1284,7 +1304,7 @@ export async function tryHandleAgenticRoute(
       const res = createVaultTraitProof({
         store,
         piiCrypto,
-        ownerKey,
+        ownerKey: jwtOwner,
         rawBody: body,
         nowSec,
         apiBaseUrl,
@@ -1301,6 +1321,22 @@ export async function tryHandleAgenticRoute(
   const contextPackMatch = pathname.match(/^\/v1\/unions\/([^/]+)\/context-pack$/);
   if (contextPackMatch && method === "GET") {
     const unionId = safeDecode(contextPackMatch[1]);
+    if (!consumeIpRouteLimit("union_context_pack", clientIp, 60, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited" });
+    }
+    const packBudget = checkAndConsumeCrossEpochBudget(store, {
+      unionId,
+      buyerKey: agentKey?.tenantId || session?.privyUserId || session?.verifiedWallet || `ip:${anonIpHash}`,
+      nowSec,
+      strict: ctx.antiReconstructionStrict,
+      dryRun: false,
+    });
+    if (!packBudget.allowed) {
+      return jsonReply(429, {
+        error: packBudget.error || "cross_epoch_privacy_budget_exhausted",
+        retryAfterSec: packBudget.retryAfterSec,
+      });
+    }
     const pack = buildUnionContextPack(store, unionId, apiBaseUrl, nowSec, {
       antiReconstructionStrict: ctx.antiReconstructionStrict,
     });
@@ -1576,7 +1612,13 @@ export async function tryHandleAgenticRoute(
   }
 
   const pseudoPublicActor = (raw: string) =>
-    `actor_${crypto.createHash("sha256").update(String(raw || "")).digest("hex").slice(0, 8)}`;
+    `actor_${crypto.createHmac("sha256", getOrInitEpochNoiseSecret(store)).update(String(raw || ""), "utf8").digest("hex").slice(0, 8)}`;
+
+  const maskWebhookSecret = (rawSecret?: string, existingPrefix?: string) => {
+    if (existingPrefix) return existingPrefix;
+    if (!rawSecret) return "whsec_***";
+    return rawSecret.startsWith("whsec_") ? `${rawSecret.slice(0, 8)}...` : "custom_***";
+  };
 
   // ==================== 8. A2A REQUEST FOR DATA (RFD) DEAL ROOM ====================
   if (pathname === "/v1/a2a/rfds" && method === "GET") {
@@ -1681,7 +1723,7 @@ export async function tryHandleAgenticRoute(
     const list = Object.values(ag.webhooks).map(
       ({ secret: _s, encryptedSecret: _enc, kmsKeyVersion: _kv, secretPrefix, ...pub }) => ({
         ...pub,
-        secretPrefix: secretPrefix || (_s ? `${_s.slice(0, 8)}...` : "whsec_***"),
+        secretPrefix: maskWebhookSecret(_s, secretPrefix),
       })
     );
     return jsonReply(200, { data: list });
@@ -1720,7 +1762,7 @@ export async function tryHandleAgenticRoute(
       events: Array.from(new Set(events)),
       encryptedSecret: enc.piiCiphertext,
       kmsKeyVersion: enc.kmsKeyVersion,
-      secretPrefix: `${secret.slice(0, 8)}...`,
+      secretPrefix: maskWebhookSecret(secret),
       active: true,
       createdAt: nowSec,
     };
@@ -2264,25 +2306,27 @@ export async function tryHandleAgenticRoute(
       ctx.outboundFetchOpts,
       piiCrypto
     );
+    const ag = ensureAgenticState(store);
     for (const del of deliveries) {
-      if (del.delivered) {
-        recordProcessorRevocationAck({
-          store,
-          revocationProofHash: res.revocationProofHash,
-          processorId: del.webhookId.toLowerCase().replace(/[^a-z0-9_-]/g, "_").slice(0, 32),
-          processorName: (() => {
-            try {
-              return new URL(del.url).hostname;
-            } catch {
-              return del.webhookId;
-            }
-          })(),
-          status: "acked",
-          ackHash: del.responseAckHash,
-          nowSec,
-          verifiedBy: "webhook_response",
-        });
-      }
+      const whRec = Object.hasOwn(ag.webhooks, del.webhookId) ? ag.webhooks[del.webhookId] : undefined;
+      // Record ONLY deployment-scoped webhooks on public Deletion Certificates (never leak global operator hostnames!)
+      if (!whRec || whRec.deploymentId !== res.deploymentId) continue;
+      recordProcessorRevocationAck({
+        store,
+        revocationProofHash: res.revocationProofHash,
+        processorId: del.webhookId.toLowerCase().replace(/[^a-z0-9_-]/g, "_").slice(0, 32),
+        processorName: (() => {
+          try {
+            return new URL(del.url).hostname;
+          } catch {
+            return del.webhookId;
+          }
+        })(),
+        status: del.delivered ? "acked" : "failed",
+        ackHash: del.delivered ? del.responseAckHash : undefined,
+        nowSec,
+        verifiedBy: "webhook_response",
+      });
     }
     const postSslHeaders = buildPostSslHeaders({
       consentProofHash: res.revocationProofHash,
@@ -2346,6 +2390,9 @@ export async function tryHandleAgenticRoute(
 
   const cmpSubscribeMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/subscribe$/);
   if (cmpSubscribeMatch && method === "POST") {
+    if (!consumeIpRouteLimit("compliance-billing", clientIp, 20, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for compliance billing requests." });
+    }
     const depId = safeDecode(cmpSubscribeMatch[1]);
     const authz = canAccessComplianceDeployment(depId, "manage:union");
     if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
@@ -2370,6 +2417,9 @@ export async function tryHandleAgenticRoute(
 
   const cmpStripeCheckoutMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/stripe\/checkout$/);
   if (cmpStripeCheckoutMatch && method === "POST") {
+    if (!consumeIpRouteLimit("compliance-billing", clientIp, 20, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for compliance billing requests." });
+    }
     const depId = safeDecode(cmpStripeCheckoutMatch[1]);
     const authz = canAccessComplianceDeployment(depId, "manage:union");
     if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
@@ -2396,6 +2446,9 @@ export async function tryHandleAgenticRoute(
 
   const cmpStripeConfirmMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/stripe\/confirm$/);
   if (cmpStripeConfirmMatch && method === "POST") {
+    if (!consumeIpRouteLimit("compliance-billing", clientIp, 20, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for compliance billing requests." });
+    }
     const depId = safeDecode(cmpStripeConfirmMatch[1]);
     const authz = canAccessComplianceDeployment(depId, "manage:union");
     if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
@@ -2418,6 +2471,9 @@ export async function tryHandleAgenticRoute(
 
   const cmpStripePortalMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/stripe\/portal$/);
   if (cmpStripePortalMatch && method === "POST") {
+    if (!consumeIpRouteLimit("compliance-billing", clientIp, 20, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for compliance billing requests." });
+    }
     const depId = safeDecode(cmpStripePortalMatch[1]);
     const authz = canAccessComplianceDeployment(depId, "manage:union");
     if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
@@ -2539,7 +2595,7 @@ export async function tryHandleAgenticRoute(
       status: parsed.body.status === "failed" ? "failed" : "acked",
       ackHash: typeof parsed.body.ackHash === "string" ? parsed.body.ackHash : undefined,
       nowSec,
-      verifiedBy: isNodeOperator ? "operator" : "write_token",
+      verifiedBy: isNodeOperator ? "operator" : "owner_self_attested",
     });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, { ok: true, ack: res.ack, certificateStatus: res.chain.certificateStatus }, { "Cache-Control": "no-store" });
@@ -2582,11 +2638,14 @@ export async function tryHandleAgenticRoute(
       .sort((a, b) => b.createdAt - a.createdAt)
       .map(({ secret: _s, encryptedSecret: _enc, kmsKeyVersion: _kv, secretPrefix, ...pub }) => ({
         ...pub,
-        secretPrefix: secretPrefix || (_s ? `${_s.slice(0, 8)}...` : "whsec_***"),
+        secretPrefix: maskWebhookSecret(_s, secretPrefix),
       }));
     return jsonReply(200, { deploymentId: depId, data: list }, { "Cache-Control": "no-store" });
   }
   if (cmpWebhooksMatch && method === "POST") {
+    if (!consumeIpRouteLimit("compliance-webhook-create", clientIp, 20, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for creating compliance webhooks." });
+    }
     const depId = safeDecode(cmpWebhooksMatch[1]);
     const authz = canAccessComplianceDeployment(depId, "manage:union");
     if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
@@ -2633,7 +2692,7 @@ export async function tryHandleAgenticRoute(
       events,
       encryptedSecret: enc.piiCiphertext,
       kmsKeyVersion: enc.kmsKeyVersion,
-      secretPrefix: `${secret.slice(0, 8)}...`,
+      secretPrefix: maskWebhookSecret(secret),
       active: true,
       createdAt: nowSec,
     };
@@ -2645,7 +2704,7 @@ export async function tryHandleAgenticRoute(
         url: targetUrl,
         events,
         secret,
-        secretPrefix: `${secret.slice(0, 8)}...`,
+        secretPrefix: maskWebhookSecret(secret),
         active: true,
         createdAt: nowSec,
       },
@@ -2670,6 +2729,9 @@ export async function tryHandleAgenticRoute(
       return jsonReply(200, { deleted: true, id: whId });
     }
     if (isTest && method === "POST") {
+      if (!consumeIpRouteLimit("compliance-webhook-test", clientIp, 10, 60 * 1000, nowSec)) {
+        return jsonReply(429, { error: "Rate limit exceeded for webhook test pings." });
+      }
       const deliveries = await emitSignedWebhookEvent(
         store,
         wh.events[0] || "compliance.opt_in_recorded",
@@ -2736,8 +2798,6 @@ export async function tryHandleAgenticRoute(
   const cmpContactsMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/smart-contacts$/);
   if (cmpContactsMatch && method === "GET") {
     const depId = safeDecode(cmpContactsMatch[1]);
-    const authz = canAccessComplianceDeployment(depId, "read:catalog");
-    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
     const rawFmt = (url.searchParams.get("format") || "json").trim().toLowerCase();
     const fmt: SmartContactExportFormat =
       rawFmt === "csv" ||
@@ -2748,6 +2808,25 @@ export async function tryHandleAgenticRoute(
       rawFmt === "suppression"
         ? rawFmt
         : "json";
+    // Require elevated scope (`export:contacts` or `manage:union`) for PII-bearing export formats;
+    // `read:catalog` is restricted strictly to zero-PII `suppression`.
+    if (fmt === "suppression") {
+      const authz = canAccessComplianceDeployment(depId, "read:catalog");
+      if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    } else {
+      if (agentKey && !isNodeOperator && !session) {
+        const hasExportScope =
+          agentKey.scopes.includes("export:contacts" as AgentKeyScope) ||
+          hasAgentScope(agentKey, "manage:union");
+        if (!hasExportScope) {
+          return jsonReply(403, {
+            error: "Forbidden: export:contacts or manage:union scope required for PII-bearing Smart Contact export formats (use format=suppression for zero-PII read:catalog access)",
+          });
+        }
+      }
+      const authz = canAccessComplianceDeployment(depId, "manage:union");
+      if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    }
     const exported = exportSmartContactList({
       store,
       piiCrypto,
@@ -2823,63 +2902,92 @@ export async function tryHandleAgenticRoute(
     );
   }
 
+  const isCallerAuthorizedForSubjectHash = (subjectHashRaw: string): boolean => {
+    const sh = subjectHashRaw.trim().toLowerCase();
+    if (!/^0x[0-9a-f]{64}$/.test(sh)) return false;
+    if (isNodeOperator) return true;
+    const ag = ensureAgenticState(store);
+    const callerEmail =
+      session?.raw && session.raw.email_verified === true && typeof session.raw.email === "string"
+        ? session.raw.email.trim().toLowerCase()
+        : "";
+    const callerWallet = typeof session?.verifiedWallet === "string" ? session.verifiedWallet.trim().toLowerCase() : "";
+    // Check ownership of any matching compliance consent deployment OR hash matching caller's verified identity
+    for (const rec of Object.values(ag.complianceConsents || {})) {
+      if (rec.subjectHash.toLowerCase() !== sh) continue;
+      if (canAccessComplianceDeployment(rec.deploymentId, "manage:union").ok) return true;
+      if (callerEmail) {
+        const expectedEmailHash = `0x${crypto.createHash("sha256").update(`${rec.deploymentId}:contact:${callerEmail}`, "utf8").digest("hex")}`;
+        if (expectedEmailHash === sh) return true;
+      }
+      if (callerWallet) {
+        const expectedWalletHash = `0x${crypto.createHash("sha256").update(`${rec.deploymentId}:contact:${callerWallet}`, "utf8").digest("hex")}`;
+        if (expectedWalletHash === sh) return true;
+      }
+    }
+    for (const cmp of Object.values(ag.blindCampaigns || {})) {
+      if (!cmp.recipientSubjectHashes.some((h) => h.toLowerCase() === sh)) continue;
+      if (canAccessComplianceDeployment(cmp.deploymentId, "manage:union").ok) return true;
+    }
+    return false;
+  };
+
   if (pathname === "/v1/compliance/my-opt-ins" && method === "GET") {
-    const syncKeyHeader =
-      typeof headers["x-living-history-key"] === "string" ? headers["x-living-history-key"].trim() : undefined;
-    const syncOwner = syncKeyHeader ? authenticateLivingHistorySyncKey(store, syncKeyHeader, nowSec) : null;
     const allowedCaller = Boolean(
       isNodeOperator ||
       session ||
-      syncOwner ||
-      (agentKey && hasAgentScope(agentKey, "read:catalog"))
+      (agentKey && hasAgentScope(agentKey, "manage:union"))
     );
     if (!allowedCaller) {
       return jsonReply(401, {
-        error: "Unauthorized: sign in or provide x-living-history-key / API key to view opt-in history",
+        error: "Unauthorized: sign in or provide operator/manage:union auth to view opt-in history (sync keys and read:catalog keys cannot query subjectHashes)",
       });
     }
     const rawHashes = (url.searchParams.get("subjectHashes") || "").split(",").slice(0, 50);
-    const items = lookupCrossSiteOptIns({ store, subjectHashes: rawHashes, apiBaseUrl });
+    const authorizedHashes = rawHashes.filter((h) => isCallerAuthorizedForSubjectHash(h));
+    if (rawHashes.some((h) => h.trim()) && authorizedHashes.length === 0 && !isNodeOperator) {
+      return jsonReply(403, { error: "Forbidden: caller is not authorized for the requested subjectHashes" });
+    }
+    const items = lookupCrossSiteOptIns({ store, subjectHashes: authorizedHashes, apiBaseUrl });
     return jsonReply(200, { count: items.length, piiFields: 0, items }, { "Cache-Control": "no-store" });
   }
 
   if (pathname === "/v1/compliance/offerbox" && method === "GET") {
-    const syncKeyHeader =
-      typeof headers["x-living-history-key"] === "string" ? headers["x-living-history-key"].trim() : undefined;
-    const syncOwner = syncKeyHeader ? authenticateLivingHistorySyncKey(store, syncKeyHeader, nowSec) : null;
     const allowedCaller = Boolean(
       isNodeOperator ||
       session ||
-      syncOwner ||
-      (agentKey && hasAgentScope(agentKey, "read:catalog"))
+      (agentKey && hasAgentScope(agentKey, "manage:union"))
     );
     if (!allowedCaller) {
       return jsonReply(401, {
-        error: "Unauthorized: sign in or provide x-living-history-key / API key to view OfferBox",
+        error: "Unauthorized: sign in or provide operator/manage:union auth to view OfferBox (sync keys and read:catalog keys cannot query subjectHashes)",
       });
     }
     const rawHashes = (url.searchParams.get("subjectHashes") || "").split(",").slice(0, 50);
-    const offers = listOfferBoxForSubjectHashes(store, rawHashes);
+    const authorizedHashes = rawHashes.filter((h) => isCallerAuthorizedForSubjectHash(h));
+    if (rawHashes.some((h) => h.trim()) && authorizedHashes.length === 0 && !isNodeOperator) {
+      return jsonReply(403, { error: "Forbidden: caller is not authorized for the requested subjectHashes" });
+    }
+    const offers = listOfferBoxForSubjectHashes(store, authorizedHashes);
     return jsonReply(200, { count: offers.length, senderSawYourEmail: false, offers }, { "Cache-Control": "no-store" });
   }
 
   const offerDismissMatch = pathname.match(/^\/v1\/compliance\/offerbox\/([^/]+)\/dismiss$/);
   if (offerDismissMatch && method === "POST") {
-    const syncKeyHeader =
-      typeof headers["x-living-history-key"] === "string" ? headers["x-living-history-key"].trim() : undefined;
-    const syncOwner = syncKeyHeader ? authenticateLivingHistorySyncKey(store, syncKeyHeader, nowSec) : null;
     const allowedCaller = Boolean(
       isNodeOperator ||
       session ||
-      syncOwner ||
-      (agentKey && hasAgentScope(agentKey, "read:catalog"))
+      (agentKey && hasAgentScope(agentKey, "manage:union"))
     );
     if (!allowedCaller) {
-      return jsonReply(401, { error: "Unauthorized: sign in or provide x-living-history-key / API key" });
+      return jsonReply(401, { error: "Unauthorized: sign in or provide operator/manage:union auth" });
     }
     const parsed = parsePlainObjectBody(parseBody);
     if (!parsed.ok) return jsonReply(400, { error: parsed.error });
     const subjectHash = typeof parsed.body.subjectHash === "string" ? parsed.body.subjectHash : "";
+    if (!isCallerAuthorizedForSubjectHash(subjectHash)) {
+      return jsonReply(403, { error: "Forbidden: caller is not authorized for this subjectHash" });
+    }
     const res = dismissOfferBoxItem({
       store,
       campaignId: safeDecode(offerDismissMatch[1]),
@@ -3001,10 +3109,31 @@ export async function tryHandleAgenticRoute(
       return jsonReply(403, { error: "Subscription pass token does not match passId" });
     }
     const topicFilter = url.searchParams.get("topic") || undefined;
+    const regionFilter = url.searchParams.get("region") || undefined;
+    if (regionFilter !== undefined && normalizeRegionCohort(regionFilter) === null) {
+      return jsonReply(400, { error: "invalid_region_filter" });
+    }
+    // Enforce rolling 7-day cross-epoch DP budget keyed by pass owner (never rotatable capability aud)
+    const passBudget = checkAndConsumeCrossEpochBudget(store, {
+      unionId: passRecord.unionId,
+      topicFilter,
+      regionFilter,
+      buyerKey: passRecord.buyerActorId || actorId,
+      nowSec,
+      strict: ctx.antiReconstructionStrict,
+      dryRun: false,
+    });
+    if (!passBudget.allowed) {
+      return jsonReply(429, {
+        error: passBudget.error || "cross_epoch_privacy_budget_exhausted",
+        retryAfterSec: passBudget.retryAfterSec,
+      });
+    }
     const feed = buildSubscriptionFeedPayload({
       store,
       pass: passRecord,
       topicFilter,
+      regionFilter,
       nowSec,
       signingSecret,
       antiReconstructionStrict: ctx.antiReconstructionStrict,
@@ -3050,11 +3179,14 @@ export async function tryHandleAgenticRoute(
 
   const algRunMatch = pathname.match(/^\/v1\/compute\/algorithms\/([^/]+)\/run$/);
   if (algRunMatch && method === "POST") {
+    if (agentKey && !hasAgentScope(agentKey, "query:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks query:union scope" });
+    }
     const algorithmId = safeDecode(algRunMatch[1]);
     const parsedBody = parsePlainObjectBody(parseBody);
     if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
     const dryRun = Boolean(parsedBody.body.dryRun);
-    if (dryRun && !consumeIpRouteLimit("alg_dry_run", clientIp, 30, 60_000, nowSec)) {
+    if (!consumeIpRouteLimit(dryRun ? "alg_dry_run" : "alg_run", clientIp, 30, 60_000, nowSec)) {
       return jsonReply(429, { error: "rate_limited" });
     }
     const res = await executeComputeAlgorithm({
@@ -3213,7 +3345,16 @@ export async function tryHandleAgenticRoute(
     }
     const datasetId = safeDecode(pgQueryMatch[1]);
     const topicFilter = url.searchParams.get("topic") || undefined;
-    const res = queryPublicGoodDataset({ store, datasetId, topicFilter, nowSec, signingSecret });
+    const regionFilter = url.searchParams.get("region") || undefined;
+    const res = queryPublicGoodDataset({
+      store,
+      datasetId,
+      topicFilter,
+      regionFilter,
+      buyerKey: agentKey?.tenantId || session?.privyUserId || session?.verifiedWallet || `ip:${anonIpHash}`,
+      nowSec,
+      signingSecret,
+    });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, res.result, { "Cache-Control": "public, max-age=30" });
   }
@@ -3557,7 +3698,13 @@ export async function tryHandleAgenticRoute(
     }
     const parsed = parsePlainObjectBody(parseBody);
     if (!parsed.ok) return jsonReply(400, { error: parsed.error });
-    const res = createSignedRetargetingOffer({ store, ownerKey: callerKey, rawBody: parsed.body, nowSec });
+    const res = createSignedRetargetingOffer({
+      store,
+      ownerKey: callerKey,
+      isNodeOperator,
+      rawBody: parsed.body,
+      nowSec,
+    });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     const { ownerKey: _omitted, ...publicOffer } = res.offer;
     return jsonReply(201, { offer: publicOffer }, { "Cache-Control": "no-store" });
@@ -3567,7 +3714,10 @@ export async function tryHandleAgenticRoute(
   if (rtOfferMetricsMatch && method === "GET") {
     const offerId = safeDecode(rtOfferMetricsMatch[1]);
     const ag = ensureAgenticState(store);
-    const offer = ag.retargetingOffers?.[offerId];
+    const offer =
+      ag.retargetingOffers && Object.hasOwn(ag.retargetingOffers, offerId)
+        ? ag.retargetingOffers[offerId]
+        : undefined;
     const jwtOwner = resolveLivingHistoryOwnerKey(session);
     const agentOwner = agentKey ? `tenant:${agentKey.tenantId.trim().toLowerCase()}` : "";
     const isAuthorizedOwnerOrOperator = Boolean(
@@ -3575,17 +3725,20 @@ export async function tryHandleAgenticRoute(
         (offer && jwtOwner && offer.ownerKey === jwtOwner) ||
         (offer && agentKey && hasAgentScope(agentKey, "manage:union") && offer.ownerKey === agentOwner)
     );
-    const res = getRetargetingOfferMetrics({ store, offerId, isAuthorizedOwnerOrOperator });
+    const res = getRetargetingOfferMetrics({ store, offerId, isAuthorizedOwnerOrOperator, nowSec });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, res.data, { "Cache-Control": "no-store" });
   }
 
   const rtOfferDeleteMatch = pathname.match(/^\/v1\/retargeting\/offers\/([^/]+)$/);
   if (rtOfferDeleteMatch && method === "DELETE") {
+    if (agentKey && !isNodeOperator && !session && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks manage:union scope" });
+    }
     const jwtOwner = resolveLivingHistoryOwnerKey(session);
     const callerKey = isNodeOperator
       ? "operator"
-      : jwtOwner || (agentKey ? `tenant:${agentKey.tenantId.trim().toLowerCase()}` : "");
+      : jwtOwner || (agentKey && hasAgentScope(agentKey, "manage:union") ? `tenant:${agentKey.tenantId.trim().toLowerCase()}` : "");
     if (!callerKey) return jsonReply(401, { error: "Unauthorized" });
     const offerId = safeDecode(rtOfferDeleteMatch[1]);
     const res = revokeRetargetingOffer({ store, offerId, ownerKey: callerKey, isNodeOperator });
@@ -3594,18 +3747,33 @@ export async function tryHandleAgenticRoute(
   }
 
   if (pathname === "/v1/retargeting/cohorts" && method === "GET") {
+    if (!consumeIpRouteLimit("retargeting_cohorts", clientIp, 60, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited" });
+    }
     const unionId = url.searchParams.get("unionId") || undefined;
     const region = url.searchParams.get("region") || undefined;
     if (region !== undefined && normalizeRegionCohort(region) === null) {
       return jsonReply(400, { error: "invalid_region_filter", message: "Expected ISO-2 country or country-subregion (e.g. US, US-CA)" });
     }
-    const res = listKAnonymousRetargetingCohorts({ store, nowSec, unionId, region });
+    const buyerKey = agentKey?.tenantId || session?.privyUserId || session?.verifiedWallet || `ip:${anonIpHash}`;
+    const res = listKAnonymousRetargetingCohorts({ store, nowSec, unionId, region, buyerKey });
+    if (res.rateLimited) {
+      return jsonReply(429, { error: "cross_epoch_privacy_budget_exhausted" });
+    }
     return jsonReply(200, res, { "Cache-Control": "public, max-age=60" });
   }
 
   if (pathname === "/v1/retargeting/nullifiers" && method === "POST") {
     if (!consumeIpRouteLimit("retargeting_nullifier", clientIp, 60, 60_000, nowSec)) {
       return jsonReply(429, { error: "rate_limited" });
+    }
+    const isAuthorizedNullifierCaller = Boolean(
+      isNodeOperator ||
+        session ||
+        (agentKey && (hasAgentScope(agentKey, "write:signals") || hasAgentScope(agentKey, "manage:union")))
+    );
+    if (!isAuthorizedNullifierCaller) {
+      return jsonReply(401, { error: "Unauthorized: authenticated caller with write:signals scope required" });
     }
     const parsed = parsePlainObjectBody(parseBody);
     if (!parsed.ok) return jsonReply(400, { error: parsed.error });
@@ -3662,7 +3830,13 @@ export async function tryHandleAgenticRoute(
     }
     const parsed = parsePlainObjectBody(parseBody);
     if (!parsed.ok) return jsonReply(400, { error: parsed.error });
-    const res = publishBlindMerchantDrop({ store, ownerKey: callerKey, rawBody: parsed.body, nowSec });
+    const res = publishBlindMerchantDrop({
+      store,
+      ownerKey: callerKey,
+      isNodeOperator,
+      rawBody: parsed.body,
+      nowSec,
+    });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(201, res, { "Cache-Control": "no-store" });
   }
@@ -3678,6 +3852,9 @@ export async function tryHandleAgenticRoute(
 
   // 15B. Lookalike Cohort Seed Exchange (Clean Room -> Panorama, zero raw buyer emails)
   if (pathname === "/v1/retargeting/lookalikes" && method === "POST") {
+    if (!consumeIpRouteLimit("retargeting_lookalike", clientIp, 30, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited" });
+    }
     const jwtOwner = resolveLivingHistoryOwnerKey(session);
     const callerKey = isNodeOperator
       ? "operator"
@@ -3711,16 +3888,50 @@ export async function tryHandleAgenticRoute(
     }
     const parsed = parsePlainObjectBody(parseBody);
     if (!parsed.ok) return jsonReply(400, { error: parsed.error });
-    const res = publishBlindSuppressions({ store, ownerKey: callerKey, rawBody: parsed.body, nowSec });
+    const res = publishBlindSuppressions({
+      store,
+      ownerKey: callerKey,
+      isNodeOperator,
+      rawBody: parsed.body,
+      nowSec,
+    });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(201, res, { "Cache-Control": "no-store" });
   }
 
   if (pathname === "/v1/retargeting/suppressions" && method === "GET") {
-    const offerId = url.searchParams.get("offerId") || undefined;
-    const domain = url.searchParams.get("domain") || undefined;
+    const jwtOwner = resolveLivingHistoryOwnerKey(session);
+    const callerKey = isNodeOperator
+      ? "operator"
+      : jwtOwner
+        ? jwtOwner
+        : agentKey && hasAgentScope(agentKey, "manage:union")
+          ? `tenant:${agentKey.tenantId.trim().toLowerCase()}`
+          : "";
+    if (!callerKey) {
+      return jsonReply(401, { error: "Unauthorized: sign in or provide operator/agent key with manage:union" });
+    }
+    const offerId = url.searchParams.get("offerId")?.trim() || undefined;
+    const domain = url.searchParams.get("domain")?.trim() || undefined;
+    if (!offerId && !domain) {
+      return jsonReply(400, { error: "Provide mandatory offerId or domain query parameter" });
+    }
+    const ag = ensureAgenticState(store);
+    if (offerId) {
+      const offer =
+        ag.retargetingOffers && Object.hasOwn(ag.retargetingOffers, offerId)
+          ? ag.retargetingOffers[offerId]
+          : undefined;
+      if (!offer) return jsonReply(404, { error: "Offer not found" });
+      if (!isNodeOperator && offer.ownerKey !== callerKey) {
+        return jsonReply(403, { error: "Forbidden: only the offer owner or operator can read suppressions" });
+      }
+    }
+    if (domain && !isDomainOwnedByCaller(store, domain, callerKey, isNodeOperator)) {
+      return jsonReply(403, { error: "Forbidden: verify DNS ownership of this domain to read its suppressions" });
+    }
     const res = listBlindSuppressions({ store, nowSec, offerId, domain });
-    return jsonReply(200, res, { "Cache-Control": "public, max-age=60" });
+    return jsonReply(200, res, { "Cache-Control": "no-store" });
   }
 
   // 15D. Cross-Merchant "Warm Category" Abandonment Pools (`category:cart:YYYY-MM-DD`)
@@ -3728,9 +3939,30 @@ export async function tryHandleAgenticRoute(
     if (!consumeIpRouteLimit("retargeting_abandonment", clientIp, 60, 60_000, nowSec)) {
       return jsonReply(429, { error: "rate_limited" });
     }
+    const jwtOwner = resolveLivingHistoryOwnerKey(session);
+    const callerKey = isNodeOperator
+      ? "operator"
+      : jwtOwner
+        ? jwtOwner
+        : agentKey && (hasAgentScope(agentKey, "write:signals") || hasAgentScope(agentKey, "manage:union"))
+          ? `tenant:${agentKey.tenantId.trim().toLowerCase()}`
+          : "";
+    if (!callerKey) {
+      return jsonReply(401, { error: "Unauthorized: merchant auth (operator, session, or write:signals key) required" });
+    }
+    const sybilCap = sybilLimiter.consume("warm-abandonments", callerKey, nowSec * 1000);
+    if (!sybilCap.allowed) {
+      return jsonReply(429, { error: "sybil_rate_cap_exceeded" });
+    }
     const parsed = parsePlainObjectBody(parseBody);
     if (!parsed.ok) return jsonReply(400, { error: parsed.error });
-    const res = recordWarmCategoryAbandonment({ store, rawBody: parsed.body, nowSec });
+    const res = recordWarmCategoryAbandonment({
+      store,
+      ownerKey: callerKey,
+      isNodeOperator,
+      rawBody: parsed.body,
+      nowSec,
+    });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(201, res, { "Cache-Control": "no-store" });
   }

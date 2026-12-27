@@ -151,14 +151,18 @@ export function scanForRawPii(
     const directHit = scanStringForPii(val, path, opts);
     if (directHit) return directHit;
     if (val.includes("%")) {
-      try {
-        const decoded = decodeURIComponent(val);
-        if (decoded !== val) {
+      let current = val;
+      for (let pass = 0; pass < 3 && current.includes("%"); pass++) {
+        try {
+          const decoded = decodeURIComponent(current);
+          if (decoded === current) break;
           const decodedHit = scanStringForPii(decoded, path, opts);
           if (decodedHit) return decodedHit;
+          current = decoded;
+        } catch {
+          // Malformed percent sequence — stop decoding further
+          break;
         }
-      } catch {
-        // Malformed percent sequence — ignore decode failure
       }
     }
     return null;
@@ -349,6 +353,16 @@ export function validateZeroPiiSignalPayload(
     };
   }
 
+  const normRegion = normalizeRegionCohort(obj.region);
+  if (obj.region !== undefined && normRegion === null) {
+    return {
+      ok: false,
+      code: "invalid_signal",
+      field: "region",
+      error: "region must be a valid ISO-3166-1 alpha-2 country or approved country-subregion/timezone cohort (e.g. US, US-CA, US-ET)",
+    };
+  }
+
   const weight =
     typeof obj.weight === "number" && Number.isFinite(obj.weight) && obj.weight >= 1 && obj.weight <= 10
       ? Math.floor(obj.weight)
@@ -363,9 +377,7 @@ export function validateZeroPiiSignalPayload(
       engagementBucket: obj.engagementBucket.trim().toLowerCase(),
       consentGranted: true,
       piiFields: 0,
-      ...(normalizeRegionCohort(obj.region)
-        ? { region: normalizeRegionCohort(obj.region) as string }
-        : {}),
+      ...(normRegion ? { region: normRegion } : {}),
       ...(typeof obj.deviceClass === "string" && /^(desktop|mobile|tablet)$/i.test(obj.deviceClass.trim())
         ? { deviceClass: obj.deviceClass.trim().toLowerCase() }
         : {}),
@@ -402,15 +414,6 @@ export class PublisherSybilLimiter {
     for (const [k, v] of this.windows.entries()) {
       if (nowMs >= v.resetAtMs) this.windows.delete(k);
     }
-    if (this.windows.size > this.maxTrackedKeys) {
-      const overflow = this.windows.size - this.maxTrackedKeys;
-      let removed = 0;
-      for (const k of this.windows.keys()) {
-        this.windows.delete(k);
-        removed += 1;
-        if (removed >= overflow) break;
-      }
-    }
   }
 
   consume(unionId: string, publisherId: string, nowMs = Date.now(), units = 1): {
@@ -423,6 +426,19 @@ export class PublisherSybilLimiter {
     const key = `${unionId}:${publisherId.toLowerCase()}`;
     let entry = this.windows.get(key);
     if (!entry || nowMs >= entry.resetAtMs) {
+      if (!entry && this.windows.size >= this.maxTrackedKeys) {
+        // Never evict live unexpired Sybil counters — try one expired sweep, then fail closed for new keys
+        for (const [k, v] of this.windows.entries()) {
+          if (nowMs >= v.resetAtMs) this.windows.delete(k);
+        }
+        if (this.windows.size >= this.maxTrackedKeys) {
+          return {
+            allowed: false,
+            remaining: 0,
+            resetAtMs: nowMs + this.windowMs,
+          };
+        }
+      }
       entry = { count: 0, resetAtMs: nowMs + this.windowMs };
       this.windows.set(key, entry);
     }

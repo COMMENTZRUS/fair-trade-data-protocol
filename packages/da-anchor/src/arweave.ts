@@ -328,8 +328,26 @@ export async function uploadAns104ToTurbo(params: {
   const warn =
     params.onWarn || ((event) => console.warn(JSON.stringify({ level: "warn", ...event })));
 
+  const redactUrl = (rawUrl: string): string => {
+    try {
+      const parsed = new URL(rawUrl);
+      const safePath = parsed.pathname.replace(
+        /\/(api[-_]?key|apikey|key|token)\/[^/]+/gi,
+        "/$1/[REDACTED]"
+      );
+      return `${parsed.origin}${safePath}`;
+    } catch {
+      return String(rawUrl || "").split("?")[0].split("#")[0];
+    }
+  };
+  const redactText = (text: string): string =>
+    String(text || "")
+      .replace(/https?:\/\/[^\s"'<>]+/gi, (m) => redactUrl(m))
+      .replace(/(api[-_]?key|apikey|token)=([^\s&"'<>]+)/gi, "$1=[REDACTED]");
+
   for (const rawEndpoint of endpoints) {
     const endpoint = assertSafeHttpUrl(rawEndpoint, params.allowInsecureHttp, "Turbo endpoint URL");
+    const safeEndpoint = redactUrl(endpoint);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -344,28 +362,28 @@ export async function uploadAns104ToTurbo(params: {
       if (!res.ok) {
         warn({
           msg: "ArDrive Turbo upload returned non-OK",
-          endpoint,
+          endpoint: safeEndpoint,
           status: res.status,
-          detail: (respText || "").slice(0, 200),
+          detail: redactText((respText || "").slice(0, 200)),
         });
         continue;
       }
       if (!respText) {
-        warn({ msg: "ArDrive Turbo returned empty or oversized 200 response", endpoint });
+        warn({ msg: "ArDrive Turbo returned empty or oversized 200 response", endpoint: safeEndpoint });
         continue;
       }
       let json: { id?: unknown } | null = null;
       try {
         json = JSON.parse(respText) as { id?: unknown };
       } catch {
-        warn({ msg: "ArDrive Turbo returned non-JSON 200 response", endpoint });
+        warn({ msg: "ArDrive Turbo returned non-JSON 200 response", endpoint: safeEndpoint });
         continue;
       }
       const returnedId = typeof json?.id === "string" ? json.id : "";
       if (!isValidArweaveTxId(returnedId) || returnedId !== txId) {
         warn({
           msg: "ArDrive Turbo response id did not match locally signed ANS-104 txId",
-          endpoint,
+          endpoint: safeEndpoint,
           expectedTxId: txId,
           returnedId: returnedId.slice(0, 64),
         });
@@ -374,15 +392,15 @@ export async function uploadAns104ToTurbo(params: {
       return {
         txId,
         arweaveUrl: arweaveTxUrl(txId, gatewayBase, params.allowInsecureHttp),
-        endpoint,
+        endpoint: safeEndpoint,
         byteLength: rawDataItem.length,
         dataByteLength: params.dataBytes.length,
       };
     } catch (err) {
       warn({
         msg: "ArDrive Turbo upload attempt failed",
-        endpoint,
-        error: err instanceof Error ? err.message : String(err),
+        endpoint: safeEndpoint,
+        error: redactText(err instanceof Error ? err.message : String(err)),
       });
     } finally {
       clearTimeout(timer);

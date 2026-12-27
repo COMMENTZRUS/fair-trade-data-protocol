@@ -24,14 +24,41 @@ class FTDP_Compliance_Admin {
 
     public static function register_settings() {
         $text_opts = [
-            'ftdp_deployment_id', 'ftdp_write_token', 'ftdp_agent_key',
-            'ftdp_webhook_secret', 'ftdp_policy_version', 'ftdp_policy_hash',
-            'ftdp_default_jurisdiction',
+            'ftdp_deployment_id', 'ftdp_policy_version', 'ftdp_policy_hash',
+            'ftdp_default_jurisdiction', 'ftdp_wpforms_consent_field_id',
         ];
         foreach ($text_opts as $opt) {
             register_setting('ftdp_compliance', $opt, ['sanitize_callback' => 'sanitize_text_field']);
         }
-        register_setting('ftdp_compliance', 'ftdp_endpoint', ['sanitize_callback' => 'esc_url_raw']);
+        // Preserve saved secrets when the masked password input is submitted blank.
+        $secret_opts = [
+            'ftdp_write_token', 'ftdp_agent_key', 'ftdp_webhook_secret', 'ftdp_turnstile_secret',
+        ];
+        foreach ($secret_opts as $opt) {
+            register_setting('ftdp_compliance', $opt, [
+                'sanitize_callback' => function ($v) use ($opt) {
+                    $clean = sanitize_text_field((string) $v);
+                    return $clean !== '' ? $clean : (string) get_option($opt, '');
+                },
+            ]);
+        }
+        register_setting('ftdp_compliance', 'ftdp_endpoint', [
+            'sanitize_callback' => function ($v) {
+                $clean = rtrim(esc_url_raw(trim((string) $v)), '/');
+                if ($clean === '') {
+                    return 'https://ftdp-node-production.up.railway.app';
+                }
+                if (!FTDP_Compliance_Client::validate_endpoint($clean)) {
+                    add_settings_error(
+                        'ftdp_endpoint',
+                        'ftdp_invalid_endpoint',
+                        'FTDP Node Endpoint must be a public https:// URL (no localhost, private IPs, or metadata hosts).'
+                    );
+                    return (string) get_option('ftdp_endpoint', 'https://ftdp-node-production.up.railway.app');
+                }
+                return $clean;
+            },
+        ]);
         register_setting('ftdp_compliance', 'ftdp_default_list_slug', ['sanitize_callback' => 'sanitize_title']);
 
         $bool_opts = [
@@ -106,22 +133,33 @@ class FTDP_Compliance_Admin {
                         <tr>
                             <th>Deployment Write Token</th>
                             <td>
-                                <input type="password" name="ftdp_write_token" class="regular-text" value="<?php echo esc_attr(get_option('ftdp_write_token', '')); ?>" autocomplete="new-password" />
-                                <p class="description">Stored strictly server-side in WordPress options (never printed in frontend HTML).</p>
+                                <?php $has_wt = trim((string) get_option('ftdp_write_token', '')) !== ''; ?>
+                                <input type="password" name="ftdp_write_token" class="regular-text" value="" placeholder="<?php echo esc_attr($has_wt ? '•••••••• (saved — leave blank to keep)' : 'Enter write token'); ?>" autocomplete="new-password" />
+                                <p class="description">Stored strictly server-side in WordPress options (never printed in frontend or admin HTML).</p>
                             </td>
                         </tr>
                         <tr>
                             <th>Scoped Agent Key (<code>ftdp_agt_...</code>)</th>
                             <td>
-                                <input type="password" name="ftdp_agent_key" class="regular-text" value="<?php echo esc_attr(get_option('ftdp_agent_key', '')); ?>" autocomplete="new-password" />
+                                <?php $has_ak = trim((string) get_option('ftdp_agent_key', '')) !== ''; ?>
+                                <input type="password" name="ftdp_agent_key" class="regular-text" value="" placeholder="<?php echo esc_attr($has_ak ? '•••••••• (saved — leave blank to keep)' : 'Enter ftdp_agt_... key'); ?>" autocomplete="new-password" />
                                 <p class="description">Used for exporting HubSpot, Klaviyo, Mailchimp, Zapier &amp; Suppression Smart Contact Lists.</p>
                             </td>
                         </tr>
                         <tr>
                             <th>Webhook Signing Secret</th>
                             <td>
-                                <input type="password" name="ftdp_webhook_secret" class="regular-text" value="<?php echo esc_attr(get_option('ftdp_webhook_secret', '')); ?>" autocomplete="new-password" />
+                                <?php $has_ws = trim((string) get_option('ftdp_webhook_secret', '')) !== ''; ?>
+                                <input type="password" name="ftdp_webhook_secret" class="regular-text" value="" placeholder="<?php echo esc_attr($has_ws ? '•••••••• (saved — leave blank to keep)' : 'Enter webhook secret'); ?>" autocomplete="new-password" />
                                 <p class="description">Register this webhook URL in FTDP: <code><?php echo esc_html($webhook_url); ?></code></p>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th>Cloudflare Turnstile Secret (Optional)</th>
+                            <td>
+                                <?php $has_ts = trim((string) get_option('ftdp_turnstile_secret', '')) !== ''; ?>
+                                <input type="password" name="ftdp_turnstile_secret" class="regular-text" value="" placeholder="<?php echo esc_attr($has_ts ? '•••••••• (saved — leave blank to keep)' : 'Optional Turnstile secret key'); ?>" autocomplete="new-password" />
+                                <p class="description">When set, public <code>/wp-json/ftdp/v1/opt-in</code> and <code>/revoke</code> requests must pass Turnstile verification in addition to IP rate limiting.</p>
                             </td>
                         </tr>
                         <tr>
@@ -210,7 +248,10 @@ class FTDP_Compliance_Admin {
                         <tr>
                             <th>WPForms</th>
                             <td>
-                                <label><input type="checkbox" name="ftdp_enable_wpforms" value="1" <?php checked(get_option('ftdp_enable_wpforms', '1'), '1'); ?> /> Capture consent receipts automatically on <code>wpforms_process_complete</code></label>
+                                <label><input type="checkbox" name="ftdp_enable_wpforms" value="1" <?php checked(get_option('ftdp_enable_wpforms', '1'), '1'); ?> /> Capture consent receipts on <code>wpforms_process_complete</code> for <code>gdpr-checkbox</code> fields (or checkboxes with CSS class <code>ftdp-consent</code>)</label>
+                                <div style="margin-top:6px;">
+                                    <label>Optional explicit WPForms checkbox Field ID: <input type="text" name="ftdp_wpforms_consent_field_id" value="<?php echo esc_attr(get_option('ftdp_wpforms_consent_field_id', '')); ?>" style="width:90px;" /></label>
+                                </div>
                             </td>
                         </tr>
                     </table>
