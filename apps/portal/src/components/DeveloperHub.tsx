@@ -1488,8 +1488,32 @@ curl -s -X POST "${cleanNodeUrl}/v1/compliance/revocations/<revocationProofHash>
   -d '{"processorId":"hubspot","processorName":"HubSpot","status":"acked","ackHash":"0x..."}'
 curl -s "${cleanNodeUrl}/v1/compliance/revocations/<revocationProofHash>/certificate"
 
-# 5. Inspect Free "Let's Encrypt" tier & USDC-only enterprise pricing
-curl -s "${cleanNodeUrl}/v1/compliance/tiers"`}
+# 5. Compliance Suite SaaS Pricing (Free $0/10k records per yr, Growth $99/mo or $1,009.80/yr [15% off], Enterprise $599/mo or $6,109.80/yr [15% off])
+curl -s "${cleanNodeUrl}/v1/compliance/tiers"
+
+# 6. List live Deletion Certificates for a deployment (owner / scoped key)
+curl -s "${cleanNodeUrl}/v1/compliance/deployments/<DEPLOYMENT_ID>/revocations" \\
+  -H "Authorization: Bearer <JWT>"
+
+# 7. Deployment-scoped CRM/Zapier HMAC webhooks (create, test ping & delete)
+curl -s -X POST "${cleanNodeUrl}/v1/compliance/deployments/<DEPLOYMENT_ID>/webhooks" \\
+  -H "Authorization: Bearer <JWT>" \\
+  -H "Content-Type: application/json" \\
+  -d '{"url":"https://hooks.zapier.com/hooks/catch/...","events":["compliance.opt_in_recorded","compliance.revoked"]}'
+curl -s -X POST "${cleanNodeUrl}/v1/compliance/deployments/<DEPLOYMENT_ID>/webhooks/<WEBHOOK_ID>/test" \\
+  -H "Authorization: Bearer <JWT>"
+
+# 8. Check live plan quota & start Stripe Card checkout or Solana USDC x402 invoice (month | year)
+curl -s "${cleanNodeUrl}/v1/compliance/deployments/<DEPLOYMENT_ID>/plan" \\
+  -H "Authorization: Bearer <JWT>"
+curl -s -X POST "${cleanNodeUrl}/v1/compliance/deployments/<DEPLOYMENT_ID>/stripe/checkout" \\
+  -H "Authorization: Bearer <JWT>" \\
+  -H "Content-Type: application/json" \\
+  -d '{"planId":"growth-usdc","billingInterval":"year"}'
+curl -s -X POST "${cleanNodeUrl}/v1/compliance/deployments/<DEPLOYMENT_ID>/subscribe" \\
+  -H "Authorization: Bearer <JWT>" \\
+  -H "Content-Type: application/json" \\
+  -d '{"planId":"growth-usdc","billingInterval":"year"}'`}
                   onCopy={props.copyText}
                 />
               </>

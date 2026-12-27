@@ -504,14 +504,14 @@ export function UseCasesPage({
               >
                 <div style={{ flex: "1 1 380px" }}>
                   <strong style={{ color: "var(--v2-navy)", display: "block", marginBottom: 4 }}>
-                    Try the No-Login Groth16 Exclusion Simulator &amp; Smart Contact List Studio
+                    Start Free With the Compliance Suite (10,000 Records / Year)
                   </strong>
                   <span style={{ fontSize: "0.86rem", color: "var(--v2-slate)" }}>
-                    Copy the 3-line <code>v1.7.0</code> HTML form snippet, grab WordPress/Shopify plugins with AUTO region tagging, or inspect Post-SSL manifests &amp; deletion certs.
+                    Copy the 3-line <code>v1.7.0</code> form snippet, grab WordPress/Shopify plugins, edit your <code>/.well-known/ftdp-consent.json</code> manifest, connect Zapier/HubSpot webhooks, and inspect live Deletion Certificates. Growth $99/mo · Enterprise $599/mo (15% off annual).
                   </span>
                 </div>
                 <button type="button" className="v2-btn v2-btn-primary" onClick={onOpenComplianceProofs}>
-                  Launch Compliance Proof Studio →
+                  Launch Compliance Suite (Free) →
                 </button>
               </div>
             )}

@@ -361,6 +361,11 @@ export function LandingPage({
                 <button type="button" className="v2-btn v2-btn-gold v2-btn-lg" onClick={onOpenOnboard}>
                   Connect Your Website →
                 </button>
+                {onOpenComplianceProofs && (
+                  <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenComplianceProofs}>
+                    Start Compliance Free →
+                  </button>
+                )}
                 {onOpenDataUnions && (
                   <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenDataUnions}>
                     Explore Data Unions
@@ -484,11 +489,18 @@ export function LandingPage({
                 Earn From Your Audience Safely
               </h3>
               <p style={{ fontSize: "0.87rem", color: "var(--v2-slate)", lineHeight: 1.52, margin: 0 }}>
-                Add one lightweight tag, pool anonymous trends with other sites, and keep 96.5% of every payout in digital US Dollars.
+                Add one lightweight tag, pool anonymous trends with other sites, keep 96.5% of every payout in digital US Dollars, or start free with the Compliance Suite (10,000 consent records/yr).
               </p>
-              <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" style={{ marginTop: "auto", alignSelf: "flex-start" }} onClick={onOpenOnboard}>
-                Connect Your Website →
-              </button>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: "auto" }}>
+                <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={onOpenOnboard}>
+                  Connect Your Website →
+                </button>
+                {onOpenComplianceProofs && (
+                  <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onOpenComplianceProofs}>
+                    Compliance Suite (Free)
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="v2-card" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 10 }}>
@@ -865,19 +877,20 @@ export function LandingPage({
                   <span className="v2-pill aqua">ftdp-snippet.js v1.7.0</span>
                 </div>
                 <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.24rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 8px" }}>
-                  Compliance Proof-as-a-Service &amp; Auto-Compliant Smart Contact Lists
+                  Compliance Suite SaaS &amp; Auto-Compliant Smart Contact Lists
                 </h3>
                 <p style={{ fontSize: "0.92rem", color: "var(--v2-slate)", lineHeight: 1.6, margin: 0 }}>
-                  Even if you never sell data, turn legal privacy promises into verifiable math instead of static PDF
-                  policies. Add 3 lines of HTML to record timestamped visitor consent, honor opt-outs and deletion
-                  requests automatically, export clean <strong>HubSpot, Klaviyo, Mailchimp &amp; CSV</strong> contact
-                  lists, and hand auditors a zero-personal-info proof anytime.
+                  Even if you never sell data, turn privacy promises into verifiable math. Edit your{" "}
+                  <code>/.well-known/ftdp-consent.json</code> manifest, connect signed{" "}
+                  <strong>HubSpot, Klaviyo, Mailchimp &amp; Zapier</strong> webhooks, inspect live{" "}
+                  <strong>Chain-of-Custody Deletion Certificates</strong>, and run Blind Email / OfferBox campaigns —
+                  <strong>free up to 10,000 records/year</strong> ($99/mo Growth · $599/mo Enterprise · 15% off annual · Card or USDC).
                 </p>
               </div>
               {onOpenComplianceProofs && (
                 <div style={{ flex: "0 0 auto" }}>
                   <button type="button" className="v2-btn v2-btn-primary" onClick={onOpenComplianceProofs}>
-                    Launch Compliance Studio →
+                    Start Compliance Suite Free →
                   </button>
                 </div>
               )}
@@ -1384,6 +1397,11 @@ export function LandingPage({
               <button type="button" className="v2-btn v2-btn-gold v2-btn-lg" onClick={onOpenOnboard}>
                 Connect Website Now →
               </button>
+              {onOpenComplianceProofs && (
+                <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenComplianceProofs}>
+                  Start Compliance Free →
+                </button>
+              )}
               {onOpenDataUnions && (
                 <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenDataUnions}>
                   Explore Data Unions

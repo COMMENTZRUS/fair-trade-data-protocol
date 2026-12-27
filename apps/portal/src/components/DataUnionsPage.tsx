@@ -20,6 +20,7 @@ interface DataUnionsPageProps {
   onOpenPrivateUnions: () => void;
   onOpenCleanRooms: () => void;
   onOpenLivingHistory: () => void;
+  onOpenComplianceProofs?: () => void;
   onOpenDevelopers: () => void;
   copyText?: (label: string, text: string) => void;
   notify?: (text: string, isError?: boolean) => void;
@@ -402,6 +403,7 @@ export function DataUnionsPage({
   onOpenPrivateUnions,
   onOpenCleanRooms,
   onOpenLivingHistory,
+  onOpenComplianceProofs,
   onOpenDevelopers,
   copyText,
   notify,
@@ -1731,7 +1733,7 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
       {/* ==================== BOTTOM CONTRIBUTE & COMPARISON STRIP ==================== */}
       <section className="v2-band v2-band-sand">
         <div className="v2-container">
-          <div className="v2-grid-2" style={{ gap: 18, marginBottom: 18 }}>
+          <div className="v2-grid-3" style={{ gap: 18, marginBottom: 18 }}>
             <div className="v2-card" style={{ padding: 22 }}>
               <span className="v2-pill live" style={{ marginBottom: 10 }}>For Websites &amp; Publishers</span>
               <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.14rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 6px" }}>Pool Safe Trends &amp; Keep 96.5% in US Dollars</h3>
@@ -1740,6 +1742,14 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
                 to match your contribution — paid directly in digital US Dollars (USDC).
               </p>
               <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={onOpenOnboard}>Connect Your Website →</button>
+            </div>
+            <div className="v2-card" style={{ padding: 22 }}>
+              <span className="v2-pill gold" style={{ marginBottom: 10 }}>Compliance Suite SaaS · Free Tier</span>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.14rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 6px" }}>Auto-Compliant Contact Lists &amp; Audits</h3>
+              <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", lineHeight: 1.5, marginBottom: 12 }}>
+                Free up to <strong>10,000 consent records/year</strong> with HubSpot, Klaviyo, Mailchimp, Zapier &amp; live Deletion Certificates. Growth $99/mo · Enterprise $599/mo (15% off annual).
+              </p>
+              <button type="button" className="v2-btn v2-btn-gold v2-btn-sm" onClick={onOpenComplianceProofs || onOpenOnboard}>Start Compliance Free →</button>
             </div>
             <div className="v2-card" style={{ padding: 22 }}>
               <span className="v2-pill aqua" style={{ marginBottom: 10 }}>For Everyday Internet Users</span>

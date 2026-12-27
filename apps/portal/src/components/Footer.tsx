@@ -88,7 +88,7 @@ export function Footer({
             <button type="button" className="v2-footer-link" onClick={onOpenLivingHistory}>Living History App</button>
             {onOpenComplianceProofs && (
               <button type="button" className="v2-footer-link" onClick={onOpenComplianceProofs}>
-                Compliance Proofs
+                Compliance Suite (Free Tier)
               </button>
             )}
             <button type="button" className="v2-footer-link" onClick={onOpenOnboard}>Connect Your Website</button>

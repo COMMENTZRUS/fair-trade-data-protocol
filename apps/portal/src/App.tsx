@@ -997,6 +997,7 @@ export default function App() {
           onOpenPrivateUnions={openPrivateUnions}
           onOpenCleanRooms={openCleanRooms}
           onOpenLivingHistory={openLivingHistory}
+          onOpenComplianceProofs={openComplianceProofs}
           onOpenDevelopers={openDevelopers}
           copyText={copyText}
           notify={notify}

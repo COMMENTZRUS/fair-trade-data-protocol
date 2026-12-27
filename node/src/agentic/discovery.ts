@@ -120,11 +120,19 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       complianceMyOptIns: `${cleanApi}/v1/compliance/my-opt-ins`,
       complianceOfferBox: `${cleanApi}/v1/compliance/offerbox`,
       complianceTiers: `${cleanApi}/v1/compliance/tiers`,
+      compliancePlan: `${cleanApi}/v1/compliance/deployments/{deploymentId}/plan`,
+      complianceSubscribeUsdc: `${cleanApi}/v1/compliance/deployments/{deploymentId}/subscribe`,
+      complianceStripeCheckout: `${cleanApi}/v1/compliance/deployments/{deploymentId}/stripe/checkout`,
+      complianceStripeConfirm: `${cleanApi}/v1/compliance/deployments/{deploymentId}/stripe/confirm`,
+      complianceStripePortal: `${cleanApi}/v1/compliance/deployments/{deploymentId}/stripe/portal`,
+      complianceStripeWebhook: `${cleanApi}/v1/compliance/stripe/webhook`,
       complianceLegalText: `${cleanApi}/v1/compliance/legal-text`,
       complianceManifest: `${cleanApi}/v1/compliance/deployments/{deploymentId}/manifest`,
       complianceManifestVerify: `${cleanApi}/v1/compliance/manifest/verify`,
       complianceHeaderVerify: `${cleanApi}/v1/compliance/headers/verify`,
+      complianceRevocationList: `${cleanApi}/v1/compliance/deployments/{deploymentId}/revocations`,
       complianceDeletionCertificate: `${cleanApi}/v1/compliance/revocations/{revocationProofHash}/certificate`,
+      complianceWebhooks: `${cleanApi}/v1/compliance/deployments/{deploymentId}/webhooks`,
       complianceOverview: `${cleanApi}/v1/compliance/deployments/{deploymentId}/overview`,
       complianceSmartContacts: `${cleanApi}/v1/compliance/deployments/{deploymentId}/smart-contacts`,
       complianceProveEpoch: `${cleanApi}/v1/compliance/deployments/{deploymentId}/epochs/prove`,
@@ -285,7 +293,7 @@ ${MCP_TOOL_NAMES.map((t) => `- ${t}`).join("\n")}
 - Audit Log: GET ${cleanApi}/v1/clean-rooms/:id/audit
 
 ## Compliance Proof-as-a-Service & Auto-Compliant Smart Contact Lists (GDPR, CCPA, TCPA & EU AI Act)
-- Browser Snippet (v1.6.0): Declarative \`<form data-ftdp-compliance-list="..." data-ftdp-purposes="...">\` + \`[data-ftdp-consent-checkbox]\`, E.164 SMS/Voice TCPA support, \`FTDP.recordOptIn()\`, zero-email local-hash \`FTDP.recordRevocation()\`, and \`FTDP.checkSendGate()\`
+- Browser Snippet (v1.7.0): Declarative \`<form data-ftdp-compliance-list="..." data-ftdp-purposes="...">\` + \`[data-ftdp-consent-checkbox]\`, E.164 SMS/Voice TCPA support, \`FTDP.recordOptIn()\`, zero-email local-hash \`FTDP.recordRevocation()\`, and \`FTDP.checkSendGate()\`
 - Public Groth16 Exclusion Simulator (no auth): POST ${cleanApi}/v1/compliance/simulate
 - Record Timestamped Opt-In Proof: POST ${cleanApi}/v1/compliance/opt-ins (supports email, E.164 phone, channel=email|sms|voice|web, TCPA quietHoursTimezone; emits signed webhook \`compliance.opt_in_recorded\`)
 - Zero-Email Opt-Out / GDPR Art. 17 Erasure: POST ${cleanApi}/v1/compliance/revocations (accepts subjectHash [recommended], email, or E.164 phone; deletes encrypted contactEnvelope & writes zero-PII tombstone; emits signed webhook \`compliance.revoked\`)
@@ -297,7 +305,8 @@ ${MCP_TOOL_NAMES.map((t) => `- ${t}`).join("\n")}
 - Compliance Overview (owner / scoped key): GET ${cleanApi}/v1/compliance/deployments/:id/overview
 - Prove Audit Epoch (owner / scoped key): POST ${cleanApi}/v1/compliance/deployments/:id/epochs/prove (196B BLS12-381 Groth16 + RISC Zero ReceiptClaim, piiFields: 0)
 - Public Regulator Verification (no auth, 0 PII): GET ${cleanApi}/v1/compliance/epochs/:epochId/verify | GET ${cleanApi}/v1/compliance/proofs/:consentProofHash/verify
-- Post-SSL Protocol (Domain Manifests, Headers, Deletion Certs & Free Tier): GET ${cleanApi}/v1/compliance/tiers | GET/PUT ${cleanApi}/v1/compliance/deployments/:id/manifest | POST ${cleanApi}/v1/compliance/manifest/verify | GET ${cleanApi}/v1/compliance/headers/verify | POST ${cleanApi}/v1/compliance/revocations/:hash/ack | GET ${cleanApi}/v1/compliance/revocations/:hash/certificate
+- Post-SSL Protocol (Domain Manifests, Headers, Deletion Certs & Scoped Webhooks): GET/PUT ${cleanApi}/v1/compliance/deployments/:id/manifest | POST ${cleanApi}/v1/compliance/manifest/verify | GET ${cleanApi}/v1/compliance/headers/verify | GET ${cleanApi}/v1/compliance/deployments/:id/revocations | POST ${cleanApi}/v1/compliance/revocations/:hash/ack | GET ${cleanApi}/v1/compliance/revocations/:hash/certificate | GET/POST ${cleanApi}/v1/compliance/deployments/:id/webhooks | DELETE ${cleanApi}/v1/compliance/deployments/:id/webhooks/:webhookId | POST ${cleanApi}/v1/compliance/deployments/:id/webhooks/:webhookId/test
+- Compliance Suite SaaS Billing (Free $0/10k records per yr | Growth $99/mo or $1,009.80/yr [15% off] | Enterprise $599/mo or $6,109.80/yr [15% off] via Stripe Card or Solana USDC x402): GET ${cleanApi}/v1/compliance/tiers | GET ${cleanApi}/v1/compliance/deployments/:id/plan | POST ${cleanApi}/v1/compliance/deployments/:id/subscribe | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/checkout | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/confirm | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/portal | POST ${cleanApi}/v1/compliance/stripe/webhook
 - MCP Tools: \`ftdp_verify_compliance_epoch\` & \`ftdp_read_user_context\` (BYOC AI Memory Vaults, Living History v3.7.0)
 
 ## USDC-Only Marketplace Upgrades (Zero Utility Tokens, Zero Staking)
