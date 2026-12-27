@@ -3,6 +3,7 @@ import { LearnTopic } from "./LearnPages";
 import { DataUnionChatHub } from "./DataUnionChatHub";
 import { TalkToUnionsAnimatedVisual } from "./TalkToUnionsAnimatedVisual";
 import { BrowserDownloadButtons, CHROME_STORE_URL, FIREFOX_STORE_URL } from "./BrowserDownloadButtons";
+import { CompliancePricingSection } from "./CompliancePricingSection";
 import {
   DEFAULT_NODE_URL,
   GITHUB_URL,
@@ -1302,8 +1303,26 @@ export function LandingPage({
         </div>
       </section>
 
-      {/* ==================== BAND 7: TOP 5 FAQs & FINAL CTA ==================== */}
-      <section className="v2-band v2-band-sand">
+      {/* ==================== BAND 7: COMPLIANCE SUITE PRICING ==================== */}
+      <section id="compliance-pricing" className="v2-band v2-band-sand">
+        <div className="v2-container">
+          <CompliancePricingSection
+            mode="preview"
+            gridId="home-pricing"
+            onSelectFree={() => {
+              if (onOpenComplianceProofs) onOpenComplianceProofs();
+              else onOpenOnboard();
+            }}
+            onSelectPaid={() => {
+              if (onOpenComplianceProofs) onOpenComplianceProofs();
+              else onOpenOnboard();
+            }}
+          />
+        </div>
+      </section>
+
+      {/* ==================== BAND 8: TOP 5 FAQs & FINAL CTA ==================== */}
+      <section className="v2-band v2-band-cream">
         <div className="v2-container">
           <div style={{ maxWidth: 820, margin: "0 auto" }}>
             <div style={{ textAlign: "center", marginBottom: 24 }}>
