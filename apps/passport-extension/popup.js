@@ -116,6 +116,13 @@ const offerBoxDrawer = document.getElementById("offerBoxDrawer");
 const closeOfferBoxBtn = document.getElementById("closeOfferBoxBtn");
 const offerBoxStatusHint = document.getElementById("offerBoxStatusHint");
 const offerBoxResultsListEl = document.getElementById("offerBoxResultsList");
+const localMatchedOffersListEl = document.getElementById("localMatchedOffersList");
+const blindDropsListEl = document.getElementById("blindDropsList");
+const blindFollowCard = document.getElementById("blindFollowCard");
+const blindFollowDomainEl = document.getElementById("blindFollowDomain");
+const blindFollowSubEl = document.getElementById("blindFollowSub");
+const toggleBlindFollowBtn = document.getElementById("toggleBlindFollowBtn");
+const cohortPassListEl = document.getElementById("cohortPassList");
 const offerBoxLookupDetails = document.getElementById("offerBoxLookupDetails");
 const offerBoxDepIdInput = document.getElementById("offerBoxDepIdInput");
 const offerBoxIdentifierInput = document.getElementById("offerBoxIdentifierInput");
@@ -1638,12 +1645,109 @@ async function deriveLocalSubjectHashes(depIdRaw, identifierRaw) {
   return { ok: true, hashes: [await sha256PrefixedLocal(`${depId}:phone:${e164}`)] };
 }
 
+let currentLocalMatchedOffers = [];
+let currentCohortPasses = [];
+let currentBlindFollows = [];
+let currentBlindDrops = [];
+let activeVerifiedSiteDomain = "";
+
+function isSafeHttpsUrlLocal(raw) {
+  try {
+    const u = new URL(String(raw || ""));
+    return u.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+async function refreshLocalRetargeting(forceRefresh = false) {
+  try {
+    const res = await api.runtime.sendMessage({
+      type: "SYNC_LOCAL_RETARGETING_OFFERS",
+      forceRefresh,
+    });
+    if (res?.ok) {
+      currentLocalMatchedOffers = Array.isArray(res.matchedOffers) ? res.matchedOffers : [];
+      currentCohortPasses = Array.isArray(res.cohortPasses) ? res.cohortPasses : [];
+      currentBlindFollows = Array.isArray(res.blindFollows) ? res.blindFollows : [];
+      currentBlindDrops = Array.isArray(res.blindDrops) ? res.blindDrops : [];
+      renderOfferBox();
+      renderBlindFollowCard();
+      renderCohortPasses();
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
+function renderBlindFollowCard() {
+  if (!blindFollowCard || !blindFollowDomainEl || !toggleBlindFollowBtn) return;
+  if (!activeVerifiedSiteDomain) {
+    blindFollowCard.hidden = true;
+    return;
+  }
+  const cleanHost = activeVerifiedSiteDomain.toLowerCase().replace(/^www\./, "");
+  const isFollowing = currentBlindFollows.some((f) => f && f.domain === cleanHost);
+  blindFollowCard.hidden = false;
+  blindFollowDomainEl.textContent = cleanHost;
+  if (blindFollowSubEl) {
+    blindFollowSubEl.textContent = isFollowing
+      ? "✓ Price-drop & restock alerts active (0 email)"
+      : "Verified permission site · 0 email · instant revoke";
+  }
+  toggleBlindFollowBtn.textContent = isFollowing ? "Unfollow" : "🔔 Notify me (0 email)";
+}
+
+function renderCohortPasses() {
+  if (!cohortPassListEl) return;
+  cohortPassListEl.replaceChildren();
+  if (currentCohortPasses.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "setting-desc";
+    empty.textContent = "Browse normally to derive anonymous weekly cohorts (0 URLs shared).";
+    cohortPassListEl.appendChild(empty);
+    return;
+  }
+  for (const c of currentCohortPasses) {
+    const pill = document.createElement("div");
+    pill.className = "cohort-pass-pill";
+    const keySpan = document.createElement("strong");
+    keySpan.textContent = c.cohortKey;
+    const metaSpan = document.createElement("span");
+    metaSpan.textContent = `${c.dwellTier} · ${c.sessionBucket} sessions`;
+    pill.append(keySpan, metaSpan);
+    cohortPassListEl.appendChild(pill);
+  }
+}
+
+toggleBlindFollowBtn?.addEventListener("click", async () => {
+  if (!activeVerifiedSiteDomain) return;
+  toggleBlindFollowBtn.disabled = true;
+  try {
+    const res = await api.runtime.sendMessage({
+      type: "TOGGLE_BLIND_DOMAIN_FOLLOW",
+      domain: activeVerifiedSiteDomain,
+    });
+    if (res?.ok) {
+      await refreshLocalRetargeting(false);
+    } else {
+      offerBoxLastError = res?.error || "Could not update follow status";
+      renderOfferBox();
+    }
+  } finally {
+    toggleBlindFollowBtn.disabled = false;
+  }
+});
+
 function setOfferBoxDrawerOpen(open) {
   if (!offerBoxDrawer || !offerBoxBtn) return;
   const next = Boolean(open);
   offerBoxDrawer.hidden = !next;
   offerBoxBtn.setAttribute("aria-expanded", next ? "true" : "false");
-  if (next) renderOfferBox();
+  if (next) {
+    renderOfferBox();
+    void refreshLocalRetargeting(true);
+  }
 }
 
 function openOptInConsentSettings() {
@@ -1703,7 +1807,8 @@ function renderOptInResults() {
 }
 
 function renderOfferBox() {
-  const offerCount = currentOfferBoxOffers.length;
+  const offerCount =
+    currentOfferBoxOffers.length + currentLocalMatchedOffers.length + currentBlindDrops.length;
   const syncLinked = Boolean(appState.settings.livingHistorySyncKeyLinked);
   const savedCount = Array.isArray(appState.savedOptInSubjectHashes)
     ? appState.savedOptInSubjectHashes.length
@@ -1717,17 +1822,23 @@ function renderOfferBox() {
     offerBoxBtn.classList.toggle("has-offers", offerCount > 0);
     offerBoxBtn.title =
       offerCount > 0
-        ? `Quiet OfferBox — ${offerCount} new offer${offerCount === 1 ? "" : "s"} (0 emails seen by senders)`
-        : "Quiet OfferBox (0 emails seen by senders)";
+        ? `Quiet OfferBox — ${offerCount} private offer${offerCount === 1 ? "" : "s"} (0 emails / cookies)`
+        : "Quiet OfferBox (0 emails / cookies)";
   }
 
   if (offerBoxStatusHint) {
     offerBoxStatusHint.replaceChildren();
-    if (!syncLinked) {
+    if (offerBoxLastError) {
+      offerBoxStatusHint.hidden = false;
+      offerBoxStatusHint.className = "offerbox-hint error";
+      offerBoxStatusHint.textContent = offerBoxLastError;
+    } else if (!syncLinked && offerCount === 0) {
       offerBoxStatusHint.hidden = false;
       offerBoxStatusHint.className = "offerbox-hint";
       offerBoxStatusHint.appendChild(
-        document.createTextNode("Link your FTDP Sync Key in Settings to receive private, spam-free offers.")
+        document.createTextNode(
+          "Matched offers appear locally here with 0 cookies or emails. Link a Sync Key only if you also want cross-site receipt OfferBox alerts."
+        )
       );
       const linkBtn = document.createElement("button");
       linkBtn.type = "button";
@@ -1741,12 +1852,103 @@ function renderOfferBox() {
         syncKeyInput?.focus();
       });
       offerBoxStatusHint.appendChild(linkBtn);
-    } else if (offerBoxLastError) {
-      offerBoxStatusHint.hidden = false;
-      offerBoxStatusHint.className = "offerbox-hint error";
-      offerBoxStatusHint.textContent = offerBoxLastError;
     } else {
       offerBoxStatusHint.hidden = true;
+    }
+  }
+
+  if (localMatchedOffersListEl) {
+    localMatchedOffersListEl.replaceChildren();
+    for (const offer of currentLocalMatchedOffers) {
+      const card = document.createElement("div");
+      card.className = "offerbox-card";
+      const top = document.createElement("div");
+      top.className = "offerbox-card-top";
+      const title = document.createElement("div");
+      title.className = "offerbox-card-title";
+      title.textContent = `${offer.sponsorName}: ${offer.headline}`;
+      top.appendChild(title);
+      if (Number(offer.offerUsdc) > 0) {
+        const pill = document.createElement("span");
+        pill.className = "offerbox-usdc-pill";
+        pill.textContent = `$${Number(offer.offerUsdc).toFixed(2)} USDC`;
+        top.appendChild(pill);
+      }
+      const tag = document.createElement("div");
+      tag.className = "offerbox-local-tag";
+      tag.textContent = `Local Match (${offer.topic}) · 0 PII sent · ${offer.remainingImpressionsThisWeek}/${offer.maxImpressionsPerWeek} left this wk`;
+      const body = document.createElement("div");
+      body.className = "offerbox-card-body";
+      body.textContent = offer.bodyText || "";
+      const actions = document.createElement("div");
+      actions.className = "offerbox-card-actions";
+      if (isSafeHttpsUrlLocal(offer.ctaUrl)) {
+        const cta = document.createElement("a");
+        cta.className = "offerbox-cta-link";
+        cta.href = offer.ctaUrl;
+        cta.target = "_blank";
+        cta.rel = "noopener noreferrer";
+        cta.textContent = "View offer ↗";
+        cta.addEventListener("click", () => {
+          void api.runtime.sendMessage({
+            type: "RECORD_OFFER_NULLIFIER",
+            offerId: offer.offerId,
+            eventType: "click",
+          });
+        });
+        actions.appendChild(cta);
+      }
+      const dismissBtn = document.createElement("button");
+      dismissBtn.type = "button";
+      dismissBtn.className = "btn-link";
+      dismissBtn.textContent = "Dismiss";
+      dismissBtn.addEventListener("click", async () => {
+        const dRes = await api.runtime.sendMessage({
+          type: "DISMISS_LOCAL_OFFER",
+          offerId: offer.offerId,
+        });
+        if (dRes?.ok) {
+          currentLocalMatchedOffers = currentLocalMatchedOffers.filter((i) => i.offerId !== offer.offerId);
+          renderOfferBox();
+        }
+      });
+      actions.appendChild(dismissBtn);
+      card.append(top, tag, body, actions);
+      localMatchedOffersListEl.appendChild(card);
+    }
+  }
+
+  if (blindDropsListEl) {
+    blindDropsListEl.replaceChildren();
+    for (const drop of currentBlindDrops) {
+      const card = document.createElement("div");
+      card.className = "offerbox-card";
+      const top = document.createElement("div");
+      top.className = "offerbox-card-top";
+      const title = document.createElement("div");
+      title.className = "offerbox-card-title";
+      title.textContent = `${drop.domain} (${drop.alertType.replace("_", " ")}): ${drop.headline}`;
+      top.appendChild(title);
+      if (Number(drop.offerUsdc) > 0) {
+        const pill = document.createElement("span");
+        pill.className = "offerbox-usdc-pill";
+        pill.textContent = `$${Number(drop.offerUsdc).toFixed(2)} USDC`;
+        top.appendChild(pill);
+      }
+      const body = document.createElement("div");
+      body.className = "offerbox-card-body";
+      body.textContent = drop.bodyText || "";
+      card.append(top, body);
+      if (isSafeHttpsUrlLocal(drop.ctaUrl)) {
+        const cta = document.createElement("a");
+        cta.className = "offerbox-cta-link";
+        cta.href = drop.ctaUrl;
+        cta.target = "_blank";
+        cta.rel = "noopener noreferrer";
+        cta.textContent = "Open ↗";
+        card.appendChild(cta);
+      }
+      blindDropsListEl.appendChild(card);
     }
   }
 
@@ -1941,7 +2143,7 @@ createGrantBtn?.addEventListener("click", async () => {
 });
 
 sitePadlockBadge?.addEventListener("click", () => {
-  openOptInConsentSettings();
+  setOfferBoxDrawerOpen(true);
 });
 
 async function refreshSitePadlock() {
@@ -1949,19 +2151,25 @@ async function refreshSitePadlock() {
   try {
     const res = await api.runtime.sendMessage({ type: "CHECK_SITE_CONSENT_PADLOCK" });
     if (res?.ok && res.verified) {
+      activeVerifiedSiteDomain = String(res.domain || "");
       sitePadlockBadge.hidden = false;
       sitePadlockBadge.textContent = `🔒 Verified Permission · ${res.domain}`;
       if (defaultFooterBadge) defaultFooterBadge.hidden = true;
     } else {
+      activeVerifiedSiteDomain = "";
       sitePadlockBadge.hidden = true;
       if (defaultFooterBadge) defaultFooterBadge.hidden = false;
     }
+    renderBlindFollowCard();
   } catch {
+    activeVerifiedSiteDomain = "";
     sitePadlockBadge.hidden = true;
+    renderBlindFollowCard();
   }
 }
 
 void refreshSitePadlock();
+void refreshLocalRetargeting(false);
 api.tabs?.onActivated?.addListener?.(() => void refreshSitePadlock());
 
 void loadAll();

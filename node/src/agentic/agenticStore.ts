@@ -466,6 +466,14 @@ export interface AgenticState {
   revokedCapabilityHashes?: Record<string, number>;
   /** Zero-operator X25519 multi-recipient sealed envelopes (ciphertext + wrapped DEKs only) */
   sealedEnvelopes?: Record<string, import("./accessControl").StoredSealedEnvelope>;
+  /** Privacy-preserving Web3 retargeting signed Offer Catalog */
+  retargetingOffers?: Record<string, import("./retargeting").StoredRetargetingOffer>;
+  /** Blinded per-campaign/week nullifier frequency cap & attribution buckets */
+  retargetingNullifiers?: Record<string, import("./retargeting").StoredRetargetingNullifierBucket>;
+  /** Blind domain follow subscriptions (zero email/phone/cookies) */
+  blindFollows?: Record<string, import("./retargeting").StoredBlindFollow>;
+  /** Merchant restock / price-drop / offer alerts delivered to blind followers */
+  blindDrops?: Record<string, import("./retargeting").StoredBlindMerchantDrop>;
 }
 
 export interface DatasetPrivacyLedgerEntry {
@@ -637,6 +645,10 @@ export function createEmptyAgenticState(): AgenticState {
     capabilityRecords: {},
     revokedCapabilityHashes: {},
     sealedEnvelopes: {},
+    retargetingOffers: {},
+    retargetingNullifiers: {},
+    blindFollows: {},
+    blindDrops: {},
   };
 }
 
@@ -673,6 +685,10 @@ export function ensureAgenticState(store: FtdpStore): AgenticState {
   if (!ag.capabilityRecords) ag.capabilityRecords = {};
   if (!ag.revokedCapabilityHashes) ag.revokedCapabilityHashes = {};
   if (!ag.sealedEnvelopes) ag.sealedEnvelopes = {};
+  if (!ag.retargetingOffers) ag.retargetingOffers = {};
+  if (!ag.retargetingNullifiers) ag.retargetingNullifiers = {};
+  if (!ag.blindFollows) ag.blindFollows = {};
+  if (!ag.blindDrops) ag.blindDrops = {};
 
   for (const def of DEFAULT_UNION_PROFILES) {
     if (!ag.unionCatalog[def.id]) {

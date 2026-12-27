@@ -27,6 +27,16 @@ import {
   decryptPortableVaultBundle,
   encryptPortableVaultBundle,
 } from "./contextVault.js";
+import {
+  computeBlindFollowHash,
+  computeCampaignNullifier,
+  deriveRotatingCohortPasses,
+  getIsoWeekBucket,
+  isValidFollowHash,
+  matchOffersLocally,
+  validateSafeHttpsOfferUrl,
+  verifyOfferCatalogSignature,
+} from "./retargeting.js";
 import { verifyGroth16PairingProofBrowser } from "./bls12381Groth16.js";
 import { PINNED_GROTH16_VK, PINNED_RISC0_IMAGE_ID } from "./pinnedTrustAnchor.js";
 import { normalizeContentIntentEvent } from "./engagement.js";
@@ -563,10 +573,38 @@ async function ensureAlarms(settings) {
   const api = getBrowserApi();
   api.alarms.create("lh-tab-heartbeat", { periodInMinutes: 1 });
   api.alarms.create("lh-edge-batch", { periodInMinutes: 15 });
+  api.alarms.create("lh-retargeting-sync", { periodInMinutes: 30 });
   if (settings.lightNodeEnabled) {
     api.alarms.create("lh-light-node", { periodInMinutes: 10 });
   } else {
     await api.alarms.clear("lh-light-node").catch(() => {});
+  }
+}
+
+async function syncRetargetingCatalog() {
+  const api = getBrowserApi();
+  const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
+  try {
+    const res = await fetch(`${nodeBase}/v1/retargeting/offers`, { ...SAFE_FETCH_OPTS });
+    if (!res.ok) return { ok: false, offers: [] };
+    const data = await res.json().catch(() => ({}));
+    const rawOffers = Array.isArray(data?.offers) ? data.offers.slice(0, 100) : [];
+    const pubkeyHex = typeof data?.catalogPubkeyHex === "string" ? data.catalogPubkeyHex : "";
+    const verifiedOffers = [];
+    for (const o of rawOffers) {
+      if (!o || typeof o !== "object") continue;
+      if (!validateSafeHttpsOfferUrl(o.ctaUrl)) continue;
+      const sigCheck = await verifyOfferCatalogSignature(o, pubkeyHex);
+      if (sigCheck.ok) verifiedOffers.push(o);
+    }
+    await api.storage.local.set({
+      cachedRetargetingOffers: verifiedOffers,
+      cachedRetargetingPubkeyHex: pubkeyHex,
+      cachedRetargetingSyncedAt: Date.now(),
+    });
+    return { ok: true, offers: verifiedOffers };
+  } catch {
+    return { ok: false, offers: [] };
   }
 }
 
@@ -1112,6 +1150,10 @@ browserApi.alarms.onAlarm.addListener(async (alarm) => {
   }
   if (alarm.name === "lh-edge-batch") {
     await flushEdgeIntentBatch();
+    return;
+  }
+  if (alarm.name === "lh-retargeting-sync") {
+    await syncRetargetingCatalog();
     return;
   }
   if (alarm.name === "lh-tab-heartbeat") {
@@ -2157,6 +2199,193 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: true, ...result });
         } catch {
           sendResponse({ ok: true, verified: false });
+        }
+        return;
+      }
+
+      if (msg?.type === "SYNC_LOCAL_RETARGETING_OFFERS") {
+        const forceRefresh = Boolean(msg.forceRefresh);
+        const stored = await api.storage.local.get([
+          "cachedRetargetingOffers",
+          "cachedRetargetingSyncedAt",
+          "dismissedRetargetingOfferIds",
+          "retargetingFreqLedger",
+          "blindDomainFollows",
+          "settings",
+          "localSessions",
+        ]);
+        let offers = Array.isArray(stored?.cachedRetargetingOffers) ? stored.cachedRetargetingOffers : [];
+        const syncedAt = Number(stored?.cachedRetargetingSyncedAt || 0);
+        if (forceRefresh || Date.now() - syncedAt > 15 * 60 * 1000) {
+          const synced = await syncRetargetingCatalog();
+          if (synced.ok) offers = synced.offers;
+        }
+        const localSessions = Array.isArray(stored?.localSessions) ? stored.localSessions : [];
+        const dismissedOfferIds = Array.isArray(stored?.dismissedRetargetingOfferIds)
+          ? stored.dismissedRetargetingOfferIds
+          : [];
+        const freqLedger = stored?.retargetingFreqLedger && typeof stored.retargetingFreqLedger === "object"
+          ? stored.retargetingFreqLedger
+          : {};
+        const blindFollows = Array.isArray(stored?.blindDomainFollows) ? stored.blindDomainFollows : [];
+
+        const matchedOffers = matchOffersLocally({
+          offers,
+          localSessions,
+          dismissedOfferIds,
+          freqLedger,
+        });
+        const cohortPasses = deriveRotatingCohortPasses(localSessions);
+
+        let blindDrops = [];
+        const activeHashes = blindFollows
+          .map((f) => String(f?.followHash || "").trim().toLowerCase())
+          .filter((h) => isValidFollowHash(h))
+          .slice(0, 30);
+        if (activeHashes.length > 0) {
+          try {
+            const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
+            const qs = encodeURIComponent(activeHashes.join(","));
+            const dropRes = await fetch(`${nodeBase}/v1/retargeting/drops?followHashes=${qs}`, { ...SAFE_FETCH_OPTS });
+            if (dropRes.ok) {
+              const dropJson = await dropRes.json().catch(() => ({}));
+              blindDrops = (Array.isArray(dropJson?.drops) ? dropJson.drops : []).filter((d) =>
+                Boolean(validateSafeHttpsOfferUrl(d?.ctaUrl))
+              );
+            }
+          } catch {
+            blindDrops = [];
+          }
+        }
+
+        sendResponse({
+          ok: true,
+          matchedOffers,
+          cohortPasses,
+          blindFollows: blindFollows.map(({ domain, followId, followHash, alertTypes }) => ({
+            domain,
+            followId,
+            followHash,
+            alertTypes,
+          })),
+          blindDrops,
+          catalogCount: offers.length,
+        });
+        return;
+      }
+
+      if (msg?.type === "DISMISS_LOCAL_OFFER") {
+        const offerId = String(msg.offerId || "").trim();
+        if (!/^rto_[a-z0-9_-]{6,48}$/i.test(offerId)) {
+          sendResponse({ ok: false, error: "Invalid offerId." });
+          return;
+        }
+        await withStorageLock(async () => {
+          const st = await api.storage.local.get(["dismissedRetargetingOfferIds"]);
+          const prev = Array.isArray(st?.dismissedRetargetingOfferIds) ? st.dismissedRetargetingOfferIds : [];
+          const next = Array.from(new Set([offerId, ...prev])).slice(0, 200);
+          await api.storage.local.set({ dismissedRetargetingOfferIds: next });
+        });
+        sendResponse({ ok: true, offerId });
+        return;
+      }
+
+      if (msg?.type === "RECORD_OFFER_NULLIFIER") {
+        const offerId = String(msg.offerId || "").trim();
+        const eventType = String(msg.eventType || "click").trim().toLowerCase();
+        if (!/^rto_[a-z0-9_-]{6,48}$/i.test(offerId) || !["impression", "click", "conversion"].includes(eventType)) {
+          sendResponse({ ok: false, error: "Invalid nullifier payload." });
+          return;
+        }
+        const { settings } = await getState();
+        const epochWeek = getIsoWeekBucket();
+        const nullifierHash = await computeCampaignNullifier(settings.nodeId, offerId, epochWeek);
+        if (eventType === "impression") {
+          await withStorageLock(async () => {
+            const st = await api.storage.local.get(["retargetingFreqLedger"]);
+            const ledger = st?.retargetingFreqLedger && typeof st.retargetingFreqLedger === "object"
+              ? { ...st.retargetingFreqLedger }
+              : {};
+            const key = `${offerId}:${epochWeek}`;
+            ledger[key] = (Number(ledger[key]) || 0) + 1;
+            await api.storage.local.set({ retargetingFreqLedger: ledger });
+          });
+        }
+        const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
+        try {
+          const res = await fetch(`${nodeBase}/v1/retargeting/nullifiers`, {
+            method: "POST",
+            ...SAFE_FETCH_OPTS,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ offerId, epochWeek, nullifierHash, eventType }),
+          });
+          const data = await res.json().catch(() => ({}));
+          sendResponse({ ok: res.ok, status: res.status, data });
+        } catch {
+          sendResponse({ ok: false, error: "Offline" });
+        }
+        return;
+      }
+
+      if (msg?.type === "TOGGLE_BLIND_DOMAIN_FOLLOW") {
+        const rawDomain = String(msg.domain || "").trim().toLowerCase().replace(/^www\./, "").replace(/\.+$/, "");
+        if (!rawDomain || !rawDomain.includes(".") || !/^[a-z0-9.-]+$/.test(rawDomain)) {
+          sendResponse({ ok: false, error: "Valid public domain required." });
+          return;
+        }
+        const { settings } = await getState();
+        const st = await api.storage.local.get(["blindDomainFollows"]);
+        const follows = Array.isArray(st?.blindDomainFollows) ? [...st.blindDomainFollows] : [];
+        const existingIdx = follows.findIndex((f) => f && f.domain === rawDomain);
+        const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
+
+        if (existingIdx >= 0) {
+          const existing = follows[existingIdx];
+          if (existing.followId && existing.revokeSecret) {
+            try {
+              await fetch(`${nodeBase}/v1/retargeting/follows/${encodeURIComponent(existing.followId)}`, {
+                method: "DELETE",
+                ...SAFE_FETCH_OPTS,
+                headers: { "x-ftdp-revoke-secret": existing.revokeSecret },
+              });
+            } catch {
+              // Always remove locally even if offline
+            }
+          }
+          follows.splice(existingIdx, 1);
+          await api.storage.local.set({ blindDomainFollows: follows });
+          sendResponse({ ok: true, following: false, domain: rawDomain });
+          return;
+        }
+
+        const followHash = await computeBlindFollowHash(settings.nodeId, rawDomain);
+        try {
+          const res = await fetch(`${nodeBase}/v1/retargeting/follows`, {
+            method: "POST",
+            ...SAFE_FETCH_OPTS,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              domain: rawDomain,
+              followHash,
+              alertTypes: ["price_drop", "restock", "offer"],
+            }),
+          });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok || !json?.followId || !json?.revokeSecret) {
+            sendResponse({ ok: false, error: json?.error || `HTTP ${res.status}` });
+            return;
+          }
+          follows.push({
+            domain: rawDomain,
+            followId: json.followId,
+            followHash: json.followHash || followHash,
+            revokeSecret: json.revokeSecret,
+            alertTypes: json.alertTypes || ["price_drop", "restock", "offer"],
+          });
+          await api.storage.local.set({ blindDomainFollows: follows.slice(-30) });
+          sendResponse({ ok: true, following: true, domain: rawDomain, followId: json.followId });
+        } catch (err) {
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : "Could not follow site" });
         }
         return;
       }

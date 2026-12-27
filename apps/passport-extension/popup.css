@@ -1301,3 +1301,69 @@ details.log-box summary {
   color: #68c7bd;
   font-size: 9.5px;
 }
+.blind-follow-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.36);
+  font-size: 9.5px;
+}
+.blind-follow-card[hidden] {
+  display: none;
+}
+.blind-follow-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  color: #a7f3d0;
+}
+.blind-follow-meta strong {
+  color: #ecfdf5;
+  overflow-wrap: anywhere;
+}
+.blind-follow-meta span {
+  font-size: 8.5px;
+  color: #6ee7b7;
+}
+.cohort-pass-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+.cohort-pass-pill {
+  background: rgba(104, 199, 189, 0.1);
+  border: 1px solid rgba(104, 199, 189, 0.28);
+  border-radius: 7px;
+  padding: 4px 7px;
+  font-size: 9px;
+  color: #cde6f2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.offerbox-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.offerbox-cta-link {
+  color: #68c7bd;
+  font-size: 9.5px;
+  font-weight: 700;
+  text-decoration: underline;
+}
+.offerbox-local-tag {
+  font-size: 8.5px;
+  color: #86efac;
+  font-weight: 700;
+}

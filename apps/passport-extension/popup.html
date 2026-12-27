@@ -277,7 +277,7 @@
         <div class="setting-card">
           <div class="setting-row">
             <div class="setting-title">🧳 Portable AI Context Vault (BYOC)</div>
-            <span class="union-count-pill">v3.7.6</span>
+            <span class="union-count-pill">v3.8.0</span>
           </div>
           <div class="setting-desc">
             Carry your encrypted taste &amp; research graph to any AI app or device with zero Big Tech lock-in. Prove coarse traits with BLS12-381 Groth16 math and revoke AI app access anytime (including on Solana).
@@ -386,8 +386,21 @@
           <button type="button" id="closeOfferBoxBtn" class="icon-btn offerbox-close" aria-label="Close Quiet OfferBox">×</button>
         </div>
         <div class="offerbox-body">
+          <div id="blindFollowCard" class="blind-follow-card" hidden>
+            <div class="blind-follow-meta">
+              <strong id="blindFollowDomain"></strong>
+              <span id="blindFollowSub">0 email · instant kill switch</span>
+            </div>
+            <button type="button" id="toggleBlindFollowBtn" class="btn-soft">🔔 Notify me (0 email)</button>
+          </div>
           <div id="offerBoxStatusHint" class="offerbox-hint" hidden></div>
+          <div id="localMatchedOffersList" class="offerbox-list"></div>
+          <div id="blindDropsList" class="offerbox-list"></div>
           <div id="offerBoxResultsList" class="offerbox-list"></div>
+          <details class="offerbox-lookup" id="cohortPassDetails">
+            <summary>🔄 Weekly Cohort Pass (0 PII · k ≥ 20)</summary>
+            <div id="cohortPassList" class="cohort-pass-list"></div>
+          </details>
           <details class="offerbox-lookup" id="offerBoxLookupDetails">
             <summary>Check offers with a site ID &amp; email/phone</summary>
             <div class="offerbox-lookup-form">

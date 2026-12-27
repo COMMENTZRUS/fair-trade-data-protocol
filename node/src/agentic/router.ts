@@ -103,6 +103,20 @@ import {
   resolveLivingHistoryOwnerKey,
   saveLivingHistorySession,
 } from "./livingHistory";
+import {
+  listActiveRetargetingOffers,
+  listBlindDropsForFollowHashes,
+  listKAnonymousRetargetingCohorts,
+  publishBlindMerchantDrop,
+  recordRetargetingNullifier,
+  revokeBlindDomainFollow,
+  revokeRetargetingOffer,
+  createBlindDomainFollow,
+  createSignedRetargetingOffer,
+  getRetargetingCatalogPublicKey,
+  getRetargetingOfferMetrics,
+  RETARGETING_COHORT_K_THRESHOLD,
+} from "./retargeting";
 import { verifyConsentReceipt } from "./receipts";
 import { assertSafeExternalUrl, SafeFetchOptions } from "./ssrfGuard";
 import {
@@ -3201,6 +3215,160 @@ export async function tryHandleAgenticRoute(
     });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, { data: res.data }, { "Cache-Control": "public, max-age=30" });
+  }
+
+  // ==================== 15. PRIVACY-PRESERVING WEB3 RETARGETING ====================
+  if (pathname === "/v1/retargeting/config" && method === "GET") {
+    return jsonReply(
+      200,
+      {
+        catalogPubkeyHex: getRetargetingCatalogPublicKey(store),
+        signingAlgorithm: "Ed25519",
+        cohortKThreshold: RETARGETING_COHORT_K_THRESHOLD,
+        nullifierAlgorithm: "HMAC-SHA256",
+        followAlgorithm: "SHA-256",
+        zeroPii: true,
+        zeroCookies: true,
+        zeroPixels: true,
+      },
+      { "Cache-Control": "public, max-age=300" }
+    );
+  }
+
+  if (pathname === "/v1/retargeting/offers" && method === "GET") {
+    const unionId = url.searchParams.get("unionId") || undefined;
+    const topic = url.searchParams.get("topic") || undefined;
+    const res = listActiveRetargetingOffers({ store, nowSec, unionId, topic });
+    return jsonReply(200, res, { "Cache-Control": "public, max-age=60" });
+  }
+
+  if (pathname === "/v1/retargeting/offers" && method === "POST") {
+    const jwtOwner = resolveLivingHistoryOwnerKey(session);
+    const callerKey = isNodeOperator
+      ? "operator"
+      : jwtOwner
+        ? jwtOwner
+        : agentKey && hasAgentScope(agentKey, "manage:union")
+          ? `tenant:${agentKey.tenantId.trim().toLowerCase()}`
+          : "";
+    if (!callerKey) {
+      return jsonReply(401, { error: "Unauthorized: sign in or provide operator/agent key with manage:union" });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = createSignedRetargetingOffer({ store, ownerKey: callerKey, rawBody: parsed.body, nowSec });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    const { ownerKey: _omitted, ...publicOffer } = res.offer;
+    return jsonReply(201, { offer: publicOffer }, { "Cache-Control": "no-store" });
+  }
+
+  const rtOfferMetricsMatch = pathname.match(/^\/v1\/retargeting\/offers\/([^/]+)\/metrics$/);
+  if (rtOfferMetricsMatch && method === "GET") {
+    const offerId = safeDecode(rtOfferMetricsMatch[1]);
+    const ag = ensureAgenticState(store);
+    const offer = ag.retargetingOffers?.[offerId];
+    const jwtOwner = resolveLivingHistoryOwnerKey(session);
+    const agentOwner = agentKey ? `tenant:${agentKey.tenantId.trim().toLowerCase()}` : "";
+    const isAuthorizedOwnerOrOperator = Boolean(
+      isNodeOperator ||
+        (offer && jwtOwner && offer.ownerKey === jwtOwner) ||
+        (offer && agentKey && hasAgentScope(agentKey, "manage:union") && offer.ownerKey === agentOwner)
+    );
+    const res = getRetargetingOfferMetrics({ store, offerId, isAuthorizedOwnerOrOperator });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, res.data, { "Cache-Control": "no-store" });
+  }
+
+  const rtOfferDeleteMatch = pathname.match(/^\/v1\/retargeting\/offers\/([^/]+)$/);
+  if (rtOfferDeleteMatch && method === "DELETE") {
+    const jwtOwner = resolveLivingHistoryOwnerKey(session);
+    const callerKey = isNodeOperator
+      ? "operator"
+      : jwtOwner || (agentKey ? `tenant:${agentKey.tenantId.trim().toLowerCase()}` : "");
+    if (!callerKey) return jsonReply(401, { error: "Unauthorized" });
+    const offerId = safeDecode(rtOfferDeleteMatch[1]);
+    const res = revokeRetargetingOffer({ store, offerId, ownerKey: callerKey, isNodeOperator });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, res, { "Cache-Control": "no-store" });
+  }
+
+  if (pathname === "/v1/retargeting/cohorts" && method === "GET") {
+    const unionId = url.searchParams.get("unionId") || undefined;
+    const res = listKAnonymousRetargetingCohorts({ store, nowSec, unionId });
+    return jsonReply(200, res, { "Cache-Control": "public, max-age=60" });
+  }
+
+  if (pathname === "/v1/retargeting/nullifiers" && method === "POST") {
+    if (!consumeIpRouteLimit("retargeting_nullifier", clientIp, 60, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited" });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = recordRetargetingNullifier({ store, rawBody: parsed.body, nowSec });
+    if (!res.ok) return jsonReply(res.status, { error: res.error, ...(res.retryAfterWeek ? { retryAfterWeek: res.retryAfterWeek } : {}) });
+    return jsonReply(200, res, { "Cache-Control": "no-store" });
+  }
+
+  if (pathname === "/v1/retargeting/follows" && method === "POST") {
+    if (!consumeIpRouteLimit("retargeting_follow", clientIp, 30, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited" });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = createBlindDomainFollow({ store, rawBody: parsed.body, nowSec });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(201, res, { "Cache-Control": "no-store" });
+  }
+
+  const rtFollowDeleteMatch = pathname.match(/^\/v1\/retargeting\/follows\/([^/]+)$/);
+  if (rtFollowDeleteMatch && method === "DELETE") {
+    const followId = safeDecode(rtFollowDeleteMatch[1]);
+    const headerSecret = typeof headers["x-ftdp-revoke-secret"] === "string" ? headers["x-ftdp-revoke-secret"] : "";
+    let bodySecret = "";
+    try {
+      const b = parseBody();
+      if (b && typeof b === "object" && !Array.isArray(b) && typeof (b as { revokeSecret?: unknown }).revokeSecret === "string") {
+        bodySecret = (b as { revokeSecret: string }).revokeSecret;
+      }
+    } catch {
+      bodySecret = "";
+    }
+    const res = revokeBlindDomainFollow({
+      store,
+      followId,
+      revokeSecret: headerSecret || bodySecret,
+      nowSec,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, res, { "Cache-Control": "no-store" });
+  }
+
+  if (pathname === "/v1/retargeting/drops" && method === "POST") {
+    const jwtOwner = resolveLivingHistoryOwnerKey(session);
+    const callerKey = isNodeOperator
+      ? "operator"
+      : jwtOwner
+        ? jwtOwner
+        : agentKey && hasAgentScope(agentKey, "manage:union")
+          ? `tenant:${agentKey.tenantId.trim().toLowerCase()}`
+          : "";
+    if (!callerKey) {
+      return jsonReply(401, { error: "Unauthorized: sign in or provide operator/agent key with manage:union" });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = publishBlindMerchantDrop({ store, ownerKey: callerKey, rawBody: parsed.body, nowSec });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(201, res, { "Cache-Control": "no-store" });
+  }
+
+  if (pathname === "/v1/retargeting/drops" && method === "GET") {
+    if (!consumeIpRouteLimit("retargeting_drops_read", clientIp, 60, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited" });
+    }
+    const followHashes = (url.searchParams.get("followHashes") || "").split(",").slice(0, 30);
+    const drops = listBlindDropsForFollowHashes({ store, followHashes, nowSec });
+    return jsonReply(200, { count: drops.length, emailsExposed: 0, drops }, { "Cache-Control": "no-store" });
   }
 
   return null;

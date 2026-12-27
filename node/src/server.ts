@@ -734,6 +734,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
           pathname.startsWith("/v1/compliance/offerbox/") ||
           pathname === "/v1/compliance/manifest/verify" ||
           pathname === "/v1/compliance/tiers" ||
+          pathname.startsWith("/v1/retargeting/") ||
           pathname === "/v1/x402/unions" ||
           pathname === "/v1/x402/data-unions")
     );

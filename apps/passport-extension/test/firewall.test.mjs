@@ -63,7 +63,7 @@ const extRoot = path.resolve(__dirname, "..");
 test("Manifest V3 declares minimal permissions, native sidebar, and Chrome/Firefox compatibility", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, "3.7.6");
+  assert.equal(manifest.version, "3.8.0");
   assert.equal(manifest.name, "Living History App");
   assert.ok(!manifest.permissions.includes("cookies"), "Extension must NEVER request cookies permission");
   assert.ok(!manifest.permissions.includes("history"), "Extension must NEVER request browsing history permission");
@@ -1020,7 +1020,7 @@ test("Edge LDP (v3.7.0): k-RR randomized response, clamping, 6h rotating node ID
   } = await import("../src/edgePrivacy.js");
   const { CANONICAL_EDGE_TOPICS, EXTENSION_VERSION } = await import("../src/firewall.js");
 
-  assert.equal(EXTENSION_VERSION, "3.7.6");
+  assert.equal(EXTENSION_VERSION, "3.8.0");
   assert.ok(CANONICAL_EDGE_TOPICS.length >= 10, "Canonical edge topic universe must be non-trivial");
 
   // 1. Rotating 6-hour ephemeral node ID
@@ -1298,7 +1298,7 @@ test("Whole-stack security regressions: C1, H15, H17, M3, M6, M10, L2, L3, L5, L
   assert.match(byoSrc, /AbortSignal\.timeout\(30_000\)/, "L7: timeout on OpenRouter fetch");
 
   const readme = fs.readFileSync(path.join(extRoot, "README.md"), "utf8");
-  assert.match(readme, /v3\.7\.6/, "INFO: README version updated to v3.7.6");
+  assert.match(readme, /v3\.8\.0/, "INFO: README version updated to v3.8.0");
 });
 
 test("Cross-Site Opt-In Consent lives in Settings while Quiet OfferBox lives in bottom-right gift box icon", () => {
@@ -1451,4 +1451,92 @@ test("AI chat system prompts know FTDP, the 4 core Data Unions, and live Setting
 
   const bgSrc = fs.readFileSync(path.join(extRoot, "src", "background.js"), "utf8");
   assert.ok(bgSrc.includes("protocolStatus,"), "background.js must forward live protocolStatus to both Gemini and OpenRouter");
+});
+
+test("Web3 Privacy-Preserving Retargeting (v3.8.0): local matching, cohort pass, unlinkable nullifiers & blind follow", async () => {
+  const {
+    canonicalizeOfferForVerify,
+    computeBlindFollowHash,
+    computeCampaignNullifier,
+    deriveRotatingCohortPasses,
+    getIsoWeekBucket,
+    matchOffersLocally,
+    validateSafeHttpsOfferUrl,
+    verifyOfferCatalogSignature,
+  } = await import("../src/retargeting.js");
+  const nodeCrypto = await import("node:crypto");
+
+  assert.equal(validateSafeHttpsOfferUrl("javascript:alert(1)"), "");
+  assert.equal(validateSafeHttpsOfferUrl("http://example.com/offer"), "");
+  assert.equal(validateSafeHttpsOfferUrl("https://127.0.0.1/secret"), "");
+  assert.equal(validateSafeHttpsOfferUrl("https://trailco.example/deal"), "https://trailco.example/deal");
+
+  const nowMs = Date.now();
+  const week = getIsoWeekBucket(nowMs);
+  const sessions = [
+    {
+      sessionId: "s_rt_1",
+      startedAt: Math.floor(nowMs / 1000) - 3600,
+      entries: [
+        { host: "trail.example", topic: "trail-running", intentStage: "comparison", dwellSeconds: 300 },
+        { host: "news.example", topic: "clean-energy", intentStage: "news", dwellSeconds: 90 },
+      ],
+    },
+  ];
+
+  // 1. Rotating weekly cohort pass contains zero URLs/hosts
+  const cohorts = deriveRotatingCohortPasses(sessions, nowMs);
+  assert.equal(cohorts.length, 2);
+  assert.equal(cohorts[0].cohortKey, `trail-running:comparison:${week}`);
+  assert.equal(cohorts[0].zeroPii, true);
+  assert.ok(!JSON.stringify(cohorts).includes("trail.example"));
+
+  // 2. Ed25519 signature verification over canonical payload
+  const kp = nodeCrypto.generateKeyPairSync("ed25519");
+  const pubDer = kp.publicKey.export({ format: "der", type: "spki" });
+  const pubHex = pubDer.subarray(pubDer.length - 32).toString("hex");
+  const offerBase = {
+    offerId: "rto_abcdef12",
+    sponsorName: "Trail Co",
+    unionId: "ftdp-panorama-behavioral-ad-union",
+    domain: "trailco.example",
+    topic: "trail-running",
+    intentStages: ["comparison"],
+    headline: "20% off trail shoes",
+    bodyText: "Zero cookie private offer",
+    offerUsdc: 1.5,
+    ctaUrl: "https://trailco.example/deal",
+    maxImpressionsPerWeek: 2,
+    expiresAt: Math.floor(nowMs / 1000) + 86_400,
+  };
+  const canonicalPayload = canonicalizeOfferForVerify(offerBase);
+  const catalogSignatureHex = nodeCrypto.sign(null, Buffer.from(canonicalPayload, "utf8"), kp.privateKey).toString("hex");
+  const signedOffer = { ...offerBase, canonicalPayload, catalogSignatureHex, catalogPubkeyHex: pubHex };
+  assert.equal((await verifyOfferCatalogSignature(signedOffer, pubHex)).ok, true);
+  assert.equal((await verifyOfferCatalogSignature({ ...signedOffer, offerUsdc: 999 }, pubHex)).ok, false);
+
+  // 3. On-device matcher respects topic/stage, dismiss list & weekly cap
+  const matched = matchOffersLocally({ offers: [signedOffer], localSessions: sessions, nowMs });
+  assert.equal(matched.length, 1);
+  assert.equal(matched[0].source, "local-match");
+  assert.equal(matched[0].zeroPiiSent, true);
+  assert.equal(matchOffersLocally({ offers: [signedOffer], localSessions: sessions, dismissedOfferIds: ["rto_abcdef12"], nowMs }).length, 0);
+  assert.equal(matchOffersLocally({ offers: [signedOffer], localSessions: sessions, freqLedger: { [`rto_abcdef12:${week}`]: 2 }, nowMs }).length, 0);
+
+  // 4. Unlinkable per-campaign, per-week HMAC nullifiers & SHA-256 blind follow hash
+  const n1 = await computeCampaignNullifier("node_seed_1234", "rto_abcdef12", "2026-W52");
+  const n2 = await computeCampaignNullifier("node_seed_1234", "rto_other999", "2026-W52");
+  const n3 = await computeCampaignNullifier("node_seed_1234", "rto_abcdef12", "2026-W53");
+  assert.match(n1, /^0x[0-9a-f]{64}$/);
+  assert.notEqual(n1, n2);
+  assert.notEqual(n1, n3);
+  const fh = await computeBlindFollowHash("node_seed_1234", "www.TrailCo.example");
+  const fhNorm = await computeBlindFollowHash("node_seed_1234", "trailco.example");
+  assert.equal(fh, fhNorm);
+
+  // 5. UI & zero innerHTML checks
+  const popupHtml = fs.readFileSync(path.join(extRoot, "popup.html"), "utf8");
+  const popupJs = fs.readFileSync(path.join(extRoot, "popup.js"), "utf8");
+  assert.ok(popupHtml.includes('id="toggleBlindFollowBtn"') && popupHtml.includes('id="localMatchedOffersList"') && popupHtml.includes('id="cohortPassList"'));
+  assert.ok(!popupJs.includes("innerHTML"));
 });
