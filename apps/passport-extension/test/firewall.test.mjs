@@ -63,7 +63,7 @@ const extRoot = path.resolve(__dirname, "..");
 test("Manifest V3 declares minimal permissions, native sidebar, and Chrome/Firefox compatibility", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, "3.7.5");
+  assert.equal(manifest.version, "3.7.6");
   assert.equal(manifest.name, "Living History App");
   assert.ok(!manifest.permissions.includes("cookies"), "Extension must NEVER request cookies permission");
   assert.ok(!manifest.permissions.includes("history"), "Extension must NEVER request browsing history permission");
@@ -1020,7 +1020,7 @@ test("Edge LDP (v3.7.0): k-RR randomized response, clamping, 6h rotating node ID
   } = await import("../src/edgePrivacy.js");
   const { CANONICAL_EDGE_TOPICS, EXTENSION_VERSION } = await import("../src/firewall.js");
 
-  assert.equal(EXTENSION_VERSION, "3.7.5");
+  assert.equal(EXTENSION_VERSION, "3.7.6");
   assert.ok(CANONICAL_EDGE_TOPICS.length >= 10, "Canonical edge topic universe must be non-trivial");
 
   // 1. Rotating 6-hour ephemeral node ID
@@ -1298,7 +1298,7 @@ test("Whole-stack security regressions: C1, H15, H17, M3, M6, M10, L2, L3, L5, L
   assert.match(byoSrc, /AbortSignal\.timeout\(30_000\)/, "L7: timeout on OpenRouter fetch");
 
   const readme = fs.readFileSync(path.join(extRoot, "README.md"), "utf8");
-  assert.match(readme, /v3\.7\.5/, "INFO: README version updated to v3.7.5");
+  assert.match(readme, /v3\.7\.6/, "INFO: README version updated to v3.7.6");
 });
 
 test("Cross-Site Opt-In Consent lives in Settings while Quiet OfferBox lives in bottom-right gift box icon", () => {
@@ -1371,7 +1371,7 @@ test("Second Padlock validates /.well-known/ftdp-consent.json manifests and stay
   assert.ok(bgJs.includes("/v1/compliance/manifest/verify"), "Background must verify manifest via FTDP node");
 });
 
-test("Narrow Firefox sidebar layout avoids horizontal clipping and uses compact starter dropdown", () => {
+test("Narrow Firefox sidebar layout avoids horizontal clipping and uses ? hover/click starter popover", () => {
   const popupCss = fs.readFileSync(path.join(extRoot, "popup.css"), "utf8");
   const popupHtml = fs.readFileSync(path.join(extRoot, "popup.html"), "utf8");
   const popupJs = fs.readFileSync(path.join(extRoot, "popup.js"), "utf8");
@@ -1381,14 +1381,16 @@ test("Narrow Firefox sidebar layout avoids horizontal clipping and uses compact 
   assert.match(popupCss, /body\s*\{[\s\S]*?font-size:\s*11px;/, "base body font must use compact 11px scale");
   assert.match(popupCss, /\.header\s*\{[\s\S]*?padding:\s*4px 8px;/, "header must stay compact single-row height");
   assert.match(popupCss, /\.brand-logo\s*\{[\s\S]*?width:\s*18px;[\s\S]*?height:\s*18px;/, "header logo must be compact 18px");
-  assert.match(popupCss, /\.prompt-select\s*\{[\s\S]*?width:\s*100%;[\s\S]*?font-size:\s*9\.5px;/, "suggested starters must render as a compact full-width dropdown");
+  assert.match(popupCss, /\.prompt-help-btn\s*\{[\s\S]*?position:\s*absolute;/, "? button must sit inside the chat input box");
+  assert.match(popupCss, /\.prompt-popover\s*\{[\s\S]*?position:\s*absolute;[\s\S]*?bottom:\s*calc\(100% \+ 6px\);/, "starter popover must float above composer");
   assert.match(popupCss, /\.setting-row\s*\{[\s\S]*?flex-wrap:\s*wrap;/, "Settings rows must wrap cleanly on narrow sidebars");
   assert.match(popupCss, /\.row-gap\s*\{[\s\S]*?flex-wrap:\s*wrap;/, "Settings input/action rows must wrap cleanly on narrow sidebars");
   assert.match(popupCss, /\.offerbox-drawer\s*\{[\s\S]*?left:\s*8px;[\s\S]*?right:\s*8px;/, "OfferBox drawer must stay bounded on narrow sidebars");
-  assert.ok(popupHtml.includes('id="promptSelect"'), "Chat panel must use a dropdown for suggested starters");
+  assert.ok(popupHtml.includes('id="promptHelpBtn"') && popupHtml.includes('id="promptPopover"'), "Chat composer must include ? button and popover");
+  assert.ok(!popupHtml.includes('id="promptChips"') && !popupHtml.includes('id="promptSelect"'), "Separate starter row must be removed from chat panel");
   assert.ok(popupHtml.includes('placeholder="Ask about your history..."'), "Chat input placeholder must fit narrow sidebar");
-  assert.ok(popupJs.includes("promptSelectEl.addEventListener(\"change\""), "Selecting a starter must send it on change");
-  assert.ok(popupJs.includes("What does my browser history say about me?"), "Starter dropdown must include full rich prompts");
+  assert.ok(popupJs.includes('addEventListener("mouseenter"') && popupJs.includes('addEventListener("click"'), "Popover must open on both hover and click");
+  assert.ok(popupJs.includes("What does my browser history say about me?"), "Starter popover must include full rich prompts");
 });
 
 test("AI chat system prompts know FTDP, the 4 core Data Unions, and live Settings status", () => {

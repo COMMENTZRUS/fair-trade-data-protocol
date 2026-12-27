@@ -45,20 +45,27 @@
 
         <div class="chat-messages" id="chatMessages"></div>
 
-        <div class="prompt-dropdown-row">
-          <select id="promptSelect" class="prompt-select" aria-label="Suggested conversation starters">
-            <option value="">💬 Quick prompts…</option>
-          </select>
-        </div>
-
         <form id="chatForm" class="chat-composer">
-          <input
-            type="text"
-            id="chatInput"
-            class="search-input"
-            placeholder="Ask about your history..."
-            autocomplete="off"
-          />
+          <div class="chat-input-wrap">
+            <input
+              type="text"
+              id="chatInput"
+              class="search-input"
+              placeholder="Ask about your history..."
+              autocomplete="off"
+            />
+            <button
+              type="button"
+              id="promptHelpBtn"
+              class="prompt-help-btn"
+              title="Suggested questions"
+              aria-label="Suggested questions"
+              aria-haspopup="menu"
+              aria-expanded="false"
+              aria-controls="promptPopover"
+            >?</button>
+          </div>
+          <div id="promptPopover" class="prompt-popover" role="menu" aria-label="Suggested questions" hidden></div>
           <button type="submit" id="chatSendBtn" class="btn-send">Send</button>
         </form>
       </section>
@@ -270,7 +277,7 @@
         <div class="setting-card">
           <div class="setting-row">
             <div class="setting-title">🧳 Portable AI Context Vault (BYOC)</div>
-            <span class="union-count-pill">v3.7.5</span>
+            <span class="union-count-pill">v3.7.6</span>
           </div>
           <div class="setting-desc">
             Carry your encrypted taste &amp; research graph to any AI app or device with zero Big Tech lock-in. Prove coarse traits with BLS12-381 Groth16 math and revoke AI app access anytime (including on Solana).

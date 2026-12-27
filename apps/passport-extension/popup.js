@@ -42,7 +42,10 @@ const resetScopeBtn = document.getElementById("resetScopeBtn");
 const chatModelContextBadge = document.getElementById("chatModelContextBadge");
 const chatModelQuickSelect = document.getElementById("chatModelQuickSelect");
 const chatMessagesEl = document.getElementById("chatMessages");
-const promptSelectEl = document.getElementById("promptSelect");
+const promptHelpBtn = document.getElementById("promptHelpBtn");
+const promptPopoverEl = document.getElementById("promptPopover");
+let promptMenuPinned = false;
+let promptMenuCloseTimer = null;
 const chatForm = document.getElementById("chatForm");
 const chatInput = document.getElementById("chatInput");
 const chatSendBtn = document.getElementById("chatSendBtn");
@@ -694,29 +697,78 @@ function renderChat() {
         "What was I doing 6 months ago?",
       ];
 
-  if (promptSelectEl) {
-    promptSelectEl.replaceChildren();
-    const placeholder = document.createElement("option");
-    placeholder.value = "";
-    placeholder.textContent = "💬 Quick prompts…";
-    promptSelectEl.appendChild(placeholder);
+  if (promptPopoverEl) {
+    promptPopoverEl.replaceChildren();
+    const hdr = document.createElement("div");
+    hdr.className = "prompt-popover-title";
+    hdr.textContent = "Suggested questions";
+    promptPopoverEl.appendChild(hdr);
     for (const p of prompts) {
-      const opt = document.createElement("option");
-      opt.value = p;
-      opt.textContent = p;
-      promptSelectEl.appendChild(opt);
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "prompt-popover-item";
+      item.setAttribute("role", "menuitem");
+      item.textContent = p;
+      item.addEventListener("click", () => {
+        setPromptPopoverOpen(false, true);
+        void sendChatMessage(p);
+      });
+      promptPopoverEl.appendChild(item);
     }
-    promptSelectEl.value = "";
-    promptSelectEl.disabled = chatSending;
+  }
+  if (promptHelpBtn) {
+    promptHelpBtn.disabled = chatSending;
+    if (chatSending) setPromptPopoverOpen(false, true);
   }
 }
 
-if (promptSelectEl) {
-  promptSelectEl.addEventListener("change", () => {
-    const selectedPrompt = String(promptSelectEl.value || "").trim();
-    promptSelectEl.value = "";
-    if (selectedPrompt) {
-      void sendChatMessage(selectedPrompt);
+function setPromptPopoverOpen(open, clearPin = false) {
+  if (!promptPopoverEl || !promptHelpBtn) return;
+  if (promptMenuCloseTimer) {
+    clearTimeout(promptMenuCloseTimer);
+    promptMenuCloseTimer = null;
+  }
+  if (clearPin || !open) promptMenuPinned = false;
+  promptPopoverEl.hidden = !open;
+  promptHelpBtn.setAttribute("aria-expanded", open ? "true" : "false");
+}
+
+function scheduleClosePromptPopover() {
+  if (promptMenuPinned) return;
+  if (promptMenuCloseTimer) clearTimeout(promptMenuCloseTimer);
+  promptMenuCloseTimer = setTimeout(() => {
+    setPromptPopoverOpen(false);
+  }, 140);
+}
+
+if (promptHelpBtn && promptPopoverEl) {
+  promptHelpBtn.addEventListener("mouseenter", () => {
+    if (!promptHelpBtn.disabled) setPromptPopoverOpen(true);
+  });
+  promptHelpBtn.addEventListener("mouseleave", scheduleClosePromptPopover);
+  promptPopoverEl.addEventListener("mouseenter", () => {
+    if (promptMenuCloseTimer) {
+      clearTimeout(promptMenuCloseTimer);
+      promptMenuCloseTimer = null;
+    }
+  });
+  promptPopoverEl.addEventListener("mouseleave", scheduleClosePromptPopover);
+  promptHelpBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (promptHelpBtn.disabled) return;
+    const nextPinned = !promptMenuPinned || promptPopoverEl.hidden;
+    promptMenuPinned = nextPinned;
+    setPromptPopoverOpen(nextPinned);
+  });
+  document.addEventListener("click", (e) => {
+    if (promptPopoverEl.hidden) return;
+    if (!promptPopoverEl.contains(e.target) && !promptHelpBtn.contains(e.target)) {
+      setPromptPopoverOpen(false, true);
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !promptPopoverEl.hidden) {
+      setPromptPopoverOpen(false, true);
     }
   });
 }
