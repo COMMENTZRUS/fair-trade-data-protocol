@@ -1602,6 +1602,35 @@
         throw new Error(respData.error || ("Send-Gate check failed (HTTP " + resp.status + ")"));
       }
       return respData;
+    },
+
+    // Cookie-free first-party Context-Slot Auction lookup for Panorama & publisher ad slots
+    getContextSlot: async function (opts) {
+      var o = opts || {};
+      var baseEndpoint = (o.endpoint || state.endpoint || "https://ftdp-node-production.up.railway.app").replace(/\/+$/, "");
+      var ctx = extractArticleContext();
+      var topic = normalizeTopicSlug(o.topic || (ctx.topics && ctx.topics[0]) || "general-web") || "general-web";
+      var params = ["topic=" + encodeURIComponent(topic)];
+      if (o.unionId) params.push("unionId=" + encodeURIComponent(String(o.unionId)));
+      if (o.cohortPass) params.push("cohortPass=" + encodeURIComponent(String(o.cohortPass)));
+      if (typeof o.dwellSeconds === "number" && isFinite(o.dwellSeconds)) {
+        params.push("dwellSeconds=" + Math.max(0, Math.round(o.dwellSeconds)));
+      }
+      if (typeof o.scrollPct === "number" && isFinite(o.scrollPct)) {
+        params.push("scrollPct=" + Math.max(0, Math.min(100, Math.round(o.scrollPct))));
+      }
+      if (typeof o.interactions === "number" && isFinite(o.interactions)) {
+        params.push("interactions=" + Math.max(0, Math.round(o.interactions)));
+      }
+      var resp = await global.fetch(baseEndpoint + "/v1/retargeting/context-slot?" + params.join("&"), {
+        method: "GET",
+        redirect: "error"
+      });
+      var data = await resp.json().catch(function () { return {}; });
+      if (!resp.ok) {
+        throw new Error(data.error || ("Context-slot lookup failed (HTTP " + resp.status + ")"));
+      }
+      return data;
     }
   };
   FTDP.trackEngagement = FTDP.trackStoryAction;

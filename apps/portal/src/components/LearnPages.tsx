@@ -970,23 +970,33 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                   ],
                 },
                 {
-                  badge: "LIVE NOW · NEW",
+                  badge: "LIVE NOW",
                   live: true,
-                  title: "M4.6: ZK-Validium Decentralization Suite & Living History v3.7.0",
+                  title: "M4.6: ZK-Validium Decentralization Suite & Living History Light Node",
                   items: [
                     "Permanent $0 Arweave receipts dual-anchored inside Solana Mainnet-Beta Memos (zero raw user data or PII ever uploaded to Arweave or Solana).",
-                    "Living History v3.7.0 Chrome/Brave/Firefox extension verifies BLS12-381 Groth16 proofs fail-closed right in your browser against pinned VK, imageId, and anchor signer(s).",
+                    "Living History v3.10.0 Chrome/Brave/Firefox extension verifies BLS12-381 Groth16 proofs fail-closed right in your browser against pinned VK, imageId, and anchor signer(s).",
                     "Permissionless Solana L1 Force-Revoke Escape Hatch, 1-command read-only federated zero-PII DefraDB replicas (FtdpPiiVault never synced), and optional client-wrapped v1-client: PII vaults.",
                   ],
                 },
                 {
-                  badge: "LIVE NOW · NEW",
+                  badge: "LIVE NOW",
                   live: true,
                   title: "M4.7–M4.8: Post-SSL Compliance Backbone, Regional Legal Text & Quiet OfferBox",
                   items: [
                     "ftdp-snippet.js v1.7.0, WordPress/WooCommerce plugin, and Shopify App Proxy auto-detect region (AUTO: GDPR, CCPA, TCPA, EU AI Act, Global), snapshot versioned 2026-04-v1 opt-in/opt-out legal wording + hashes, and serve /.well-known/ftdp-consent.json manifests.",
                     "Post-SSL outbound headers (X-FTDP-Consent-Proof, X-FTDP-Receipt, X-FTDP-Manifest), Chain-of-Custody Deletion Certificates, and isolated per-compliance-epoch Arweave Turbo + Solana Memo anchors replicating across federated DefraDB peers.",
-                    "Living History v3.7.0 adds the ambient Verified Permission padlock, dedicated Settings → Opt-In Consent lookup (hashed locally), and a bottom-right Gift Box icon for the Quiet OfferBox alongside BYOC AI memory vaults.",
+                    "Living History adds the ambient Verified Permission padlock, dedicated Settings → Opt-In Consent lookup (hashed locally), and a bottom-right Gift Box icon for the Quiet OfferBox alongside BYOC AI memory vaults.",
+                  ],
+                },
+                {
+                  badge: "LIVE NOW · NEW",
+                  live: true,
+                  title: "M4.9: Zero-PII Web3 Retargeting, Attention Tiers & Relative Region Cohorts (v3.8–v3.10)",
+                  items: [
+                    "Ed25519-signed Offer Catalog matched 100% locally in Quiet OfferBox, weekly k ≥ 20 cohort passes, unlinkable HMAC frequency caps & attribution nullifiers, and 1-click Blind Follow / Already Bought suppression.",
+                    "Panorama & Data Union retargeting suite: Lookalike Cohort Seed Exchange, Cross-Merchant Warm Category Abandonment Pools (zero SKUs), First-Party Context-Slot Auctions (window.FTDP.getContextSlot), and Verified Human Attention Tiers (1.85× / 1.35× / 1.0× / 0.5×).",
+                    "Zero-IP country & state/timezone auto-bucketing (US-ET, US-PT, CA-ON, GB) with ?region= filtering and k ≥ 20 auto-rollup (subregion → parent country → GLOBAL) across x402, free samples, cohorts, and Quiet OfferBox.",
                   ],
                 },
                 {

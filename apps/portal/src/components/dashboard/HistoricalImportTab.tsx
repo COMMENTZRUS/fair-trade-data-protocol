@@ -955,7 +955,7 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
         >
           <div>
             <span className="v2-eyebrow gold" style={{ marginBottom: 6 }}>
-              Living History App · Chrome · Brave · Firefox (v3.3.1 · Zero Wallet Setup)
+              Living History App · Chrome · Brave · Firefox (v3.10.0 · Zero Wallet Setup)
             </span>
             <h2
               style={{

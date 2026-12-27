@@ -142,11 +142,13 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
 
             <h3>5. Living History App Browser Extension (Chrome, Brave &amp; Firefox)</h3>
             <p>
-              The optional open-source <strong>Living History App</strong> browser extension (v3.7.0)
-              uses a local-first, zero-PII design with zero wallet or account setup required, and
-              includes an in-browser BLS12-381 Groth16 zero-PII proof verifier (using a hardcoded
-              verifying key, RISC Zero imageId, and pinned Solana epoch-anchor signer) plus read-only
-              Solana Mainnet-Beta multi-RPC cross-checks (<code>api.mainnet-beta.solana.com</code>{" "}
+              The optional open-source <strong>Living History App</strong> browser extension (v3.10.0)
+              uses a local-first, zero-PII design with zero wallet or account setup required, zero
+              cross-site cookies or retargeting pixels (matching Ed25519-signed Quiet OfferBox items
+              and coarse locale/timezone <code>regionCohorts</code> strictly on-device with no IP or
+              GPS lookup), and includes an in-browser BLS12-381 Groth16 zero-PII proof verifier (using
+              a hardcoded verifying key, RISC Zero imageId, and pinned Solana epoch-anchor signer)
+              plus read-only Solana Mainnet-Beta multi-RPC cross-checks (<code>api.mainnet-beta.solana.com</code>{" "}
               and <code>api.tatum.io/v3/blockchain/node/solana-mainnet</code>; zero user browsing data is ever sent to
               Solana RPCs):
             </p>

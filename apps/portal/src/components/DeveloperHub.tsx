@@ -62,6 +62,7 @@ type DocSectionId =
   | "privacy-spec"
   | "compliance"
   | "zk-validium"
+  | "retargeting"
   | "solana-contracts"
   | "evm-contracts"
   | "self-host"
@@ -87,6 +88,7 @@ const DOC_NAV_GROUPS: Array<{
       { id: "privacy-spec", label: "Privacy Firewall & Consent", keywords: "pii vault aes-256-gcm merkle bitmask gdpr ccpa csv hashed autocomplete jwt referrer vault key x-ftdp-user-vault-key v1-client force-revoke" },
       { id: "compliance", label: "Compliance PaaS & Smart Contacts", badge: "v1.7.0", keywords: "gdpr ccpa cpra tcpa eu ai act compliance opt-in revocation smart contact list hubspot klaviyo mailchimp shopify wordpress manifest ftdp-consent.json legal-text 2026-04-v1 deletion certificate tombstone groth16 risc0 ftdp_verify_compliance_epoch" },
       { id: "zk-validium", label: "ZK-Validium, Arweave & Escape Hatch", badge: "v3.3", keywords: "zk validium arweave ans-104 turbo solana memo escape hatch force revoke revocation groth16 bls12-381 risc0 light node living history" },
+      { id: "retargeting", label: "Zero-PII Retargeting & Region Cohorts", badge: "v3.10.0", keywords: "retargeting panorama quiet offerbox region regioncohorts us-et us-pt ca-on k>=20 auto-rollup lookalikes suppressions already bought abandonments context-slot getcontextslot attention tier nullifier blind follow" },
     ],
   },
   {
@@ -142,7 +144,7 @@ const API_ENDPOINTS = [
   { group: "Discovery", method: "GET", path: "/.well-known/agent.json", desc: "Machine-readable FTDP Agent Discovery descriptor (Data Unions, SLS v2, x402, MCP)" },
   { group: "Discovery", method: "GET", path: "/llms.txt & /openapi.json", desc: "Plaintext LLM guide and OpenAPI 3.1 schema for autonomous agent onboarding" },
   { group: "x402 Licensing", method: "GET", path: "/v1/x402/unions", desc: "Public catalog of active Data Unions with schema, Quality SLA score (0-100), subscription plans & USDC price" },
-  { group: "x402 Licensing", method: "GET", path: "/v1/x402/unions/:id/sample", desc: "Free ($0.00) k>=10 zero-PII sample preview + Data Quality/Freshness SLA score (0-100)" },
+  { group: "x402 Licensing", method: "GET", path: "/v1/x402/unions/:id/sample", desc: "Free ($0.00) k>=20 zero-PII sample preview (optional ?region= with auto-rollup) + Quality SLA score (0-100)" },
   { group: "x402 Licensing", method: "GET", path: "/v1/x402/unions/:id/query", desc: "HTTP 402 pay-per-query USDC (or x-ftdp-subscription-pass) returning zero-PII cohorts + FTDP_CONSENT_V1 receipt" },
   { group: "Marketplace (USDC)", method: "GET", path: "/v1/subscriptions/plans", desc: "24h / 30d / Annual canonical USDC subscription plans (zero utility tokens, zero staking)" },
   { group: "Marketplace (USDC)", method: "POST", path: "/v1/subscriptions/passes", desc: "Mint 1-click USDC subscription pass (402 invoice -> 201 ftdp_sub_...; GET to list, DELETE /:id to revoke)" },
@@ -211,6 +213,18 @@ const API_ENDPOINTS = [
   { group: "Agent Safety", method: "GET", path: "/v1/agents/kill-switch", desc: "Inspect current emergency kill-switch state across autonomous & enterprise routes" },
   { group: "Epochs & Sync", method: "GET/POST", path: "/v1/epochs/daily", desc: "View daily 3:00 AM ET snapshot schedule; POST /v1/epochs/daily/run triggers manual settlement" },
   { group: "Living History", method: "GET/POST", path: "/v1/living-history/sync-key", desc: "Check status or issue an owner-scoped revocable extension sync key" },
+  { group: "Retargeting & Region", method: "GET", path: "/v1/retargeting/config", desc: "Public Ed25519 Offer Catalog signing pubkey, k=20 floor, HMAC/SHA-256 algorithm descriptors (zero cookies/pixels)" },
+  { group: "Retargeting & Region", method: "GET/POST", path: "/v1/retargeting/offers", desc: "List active signed offers (optional ?region= filter) or publish offers with optional regionCohorts (auth)" },
+  { group: "Retargeting & Region", method: "DELETE", path: "/v1/retargeting/offers/:offerId", desc: "Revoke a published retargeting offer (owner/operator auth)" },
+  { group: "Retargeting & Region", method: "GET", path: "/v1/retargeting/cohorts", desc: "k>=20 rotating weekly cohorts with ?region= filter & automatic subregion -> country -> GLOBAL rollup" },
+  { group: "Retargeting & Region", method: "POST", path: "/v1/retargeting/nullifiers", desc: "Record unlinkable weekly HMAC-SHA256 impression/click/conversion nullifier (returns 429 on cap)" },
+  { group: "Retargeting & Region", method: "GET", path: "/v1/retargeting/offers/:offerId/metrics", desc: "Campaign reach, clicks, conversions & cap rejections (suppressed below k=20 for public callers)" },
+  { group: "Retargeting & Region", method: "POST", path: "/v1/retargeting/lookalikes", desc: "Clean Room seed cohorts / salted 0x64hex hashes -> DP-noised k>=20 lookalike cohorts (rawSeedsStored: false)" },
+  { group: "Retargeting & Region", method: "GET/POST", path: "/v1/retargeting/suppressions", desc: "Blind 'Already bought' post-purchase/nullifier suppression filters (emailsStored: false)" },
+  { group: "Retargeting & Region", method: "GET/POST", path: "/v1/retargeting/abandonments", desc: "Cross-merchant category:stage:YYYY-MM-DD warm abandonment pools (strict allowlist, zero SKUs, k>=20)" },
+  { group: "Retargeting & Region", method: "GET", path: "/v1/retargeting/context-slot", desc: "Cookie-free context-slot auction floor, unionHeatScore, cohortPass boost & attention tier multiplier" },
+  { group: "Retargeting & Region", method: "POST/DELETE", path: "/v1/retargeting/follows", desc: "1-click blind SHA-256 domain follow subscription (0 email) with instant revokeSecret kill switch" },
+  { group: "Retargeting & Region", method: "GET/POST", path: "/v1/retargeting/drops", desc: "Publish or poll blind price-drop/restock alerts matched by SHA-256 followHashes (emailsExposed: 0)" },
 ];
 
 function methodClass(method: string): string {
@@ -819,8 +833,8 @@ window.FTDP?.trackStoryAction("story_upvote", { storyId: "tn-2026-412", section:
                         <td>MIT</td>
                       </tr>
                       <tr>
-                        <td><code>Living History App (v3.7.0)</code></td>
-                        <td>Chrome, Brave &amp; Firefox MV3/Gecko trustless ZK-Validium Light Node: local-first session memory, AI chat, Privacy Shield, in-browser BLS12-381 Groth16 verifier, Solana Mainnet cross-check, Arweave proof links, custom federated node URL &amp; L1 Escape Hatch</td>
+                        <td><code>Living History App (v3.10.0)</code></td>
+                        <td>Chrome, Brave &amp; Firefox MV3/Gecko trustless ZK-Validium Light Node: local-first session memory, FTDP-aware AI chat with <code>?</code> starter popover, Privacy Shield, zero-IP relative <code>regionCohorts</code>, Quiet OfferBox local matching, in-browser BLS12-381 Groth16 verifier, Solana Mainnet cross-check, Arweave proof links &amp; L1 Escape Hatch</td>
                         <td>MIT</td>
                       </tr>
                       <tr>
@@ -969,7 +983,7 @@ curl -s ${cleanNodeUrl}/v1/receipts/<receiptId>`}
                       <tr>
                         <td className="mono">ftdp_get_union_sample</td>
                         <td><span className="v2-pill aqua">read:catalog</span></td>
-                        <td>Fetch free (<code>$0.00</code>) <code>k&gt;=10</code> zero-PII sample preview, Quality SLA score (0–100) &amp; USDC subscription plans</td>
+                        <td>Fetch free (<code>$0.00</code>) <code>k&gt;=20</code> zero-PII sample preview (optional <code>?region=</code> auto-rollup), Quality SLA score (0–100) &amp; USDC subscription plans</td>
                       </tr>
                       <tr>
                         <td className="mono">ftdp_verify_model_lineage</td>
@@ -1567,7 +1581,7 @@ curl -s ${cleanNodeUrl}/v1/consent/revocations`}
                   onCopy={props.copyText}
                 />
 
-                <h3>3. True In-Browser Light Verification Node (Living History v3.7.0)</h3>
+                <h3>3. True In-Browser Light Verification Node (Living History v3.10.0)</h3>
                 <p style={{ fontSize: "0.9rem" }}>
                   Instead of trusting Railway or any API server to say &ldquo;trust us, it&apos;s
                   zero-PII&rdquo;, the Living History browser extension checks the math itself on
@@ -1603,6 +1617,80 @@ curl -s ${cleanNodeUrl}/v1/consent/revocations`}
                     community <code>ftdp-node</code> — Sync Keys, Ask AI sessions, and trend batches
                     remain pinned to the official node.
                   </li>
+                </ul>
+              </>
+            )}
+
+            {/* 5B. ZERO-PII RETARGETING & REGION COHORTS */}
+            {section === "retargeting" && (
+              <>
+                <span className="v2-pill live" style={{ marginBottom: 10 }}>Zero Cookies · Zero Pixels · Zero IP · v3.10.0</span>
+                <h2>Privacy-Preserving Web3 Retargeting &amp; Relative Region Cohorts</h2>
+                <p>
+                  Replace retargeting cookies, tracking pixels, and IP geolocation with Ed25519-signed
+                  offers matched strictly inside the user&apos;s browser, unlinkable weekly HMAC-SHA256
+                  nullifiers, Discrete Gaussian <code>k ≥ 20</code> cohorts, and locale/timezone-derived{" "}
+                  <code>regionCohorts</code> (<code>US-ET</code>, <code>US-PT</code>, <code>CA-ON</code>, <code>GB</code>).
+                </p>
+
+                <h3>1. First-Party Context-Slot Auctions &amp; Verified Attention Tiers</h3>
+                <CodeBlock
+                  title="Snippet helper + REST endpoint (cookieUsed: false, 96.5% / 3.5% USDC split)"
+                  code={`// From ftdp-snippet.js (no cookies, no user IDs)
+const slot = await window.FTDP.getContextSlot({
+  topic: "clean-energy",
+  unionId: "ftdp-panorama-behavioral-ad-union",
+  cohortPass: "clean-energy:comparison:2026-W52",
+  dwellSeconds: 220,
+  scrollPct: 85,
+  interactions: 3
+});
+// Attention multipliers: deep=1.85x, engaged=1.35x, casual=1.0x, low_confidence=0.5x
+
+// Or call directly:
+// GET ${cleanNodeUrl}/v1/retargeting/context-slot?topic=clean-energy&dwellSeconds=220&scrollPct=85`}
+                  onCopy={props.copyText}
+                />
+
+                <h3>2. Regional Queries (<code>?region=</code>) with <code>k ≥ 20</code> Auto-Rollup</h3>
+                <p style={{ fontSize: "0.9rem", lineHeight: 1.65 }}>
+                  Append <code>?region=US-ET</code> (or any ISO-2 country / 2–3 letter state or timezone bucket matching{" "}
+                  <code>^[A-Z]&#123;2&#125;(?:-[A-Z]&#123;2,3&#125;)?$</code>; digits/ZIPs return HTTP <code>400</code>) to{" "}
+                  <code>/v1/x402/unions/:id/sample</code>, <code>/v1/x402/unions/:id/query</code>,{" "}
+                  <code>/v1/retargeting/cohorts</code>, and <code>/v1/retargeting/offers</code>.
+                  Whenever a subregion has fewer than <code>20</code> distinct actors, FTDP automatically
+                  rolls up to its parent country (then <code>GLOBAL</code>) and surfaces{" "}
+                  <code>regionFilter: &#123; requestedRegion, resolvedRegion, regionRolledUp, regionRollupReason &#125;</code>.
+                </p>
+
+                <CodeBlock
+                  title="Query regional cohorts, free sample, lookalikes & blind suppressions"
+                  code={`# 1. Verify Ed25519 Offer Catalog public key
+curl -s ${cleanNodeUrl}/v1/retargeting/config
+
+# 2. Fetch weekly k>=20 cohorts with subregion -> country auto-rollup
+curl -s "${cleanNodeUrl}/v1/retargeting/cohorts?region=US-ET"
+
+# 3. Preview a free k>=20 regional x402 sample ($0.00 USDC)
+curl -s "${cleanNodeUrl}/v1/x402/unions/ftdp-panorama-behavioral-ad-union/sample?region=US-ET"
+
+# 4. Lookalike Cohort Seed Exchange (Clean Room -> Panorama, zero raw buyer emails)
+curl -X POST ${cleanNodeUrl}/v1/retargeting/lookalikes \\
+  -H "Content-Type: application/json" -H "x-ftdp-api-key: <KEY>" \\
+  -d '{"seedCohorts":[{"topic":"clean-energy","weight":2,"intentStage":"comparison"}],"topK":5}'
+
+# 5. Blind "Already Bought" suppression filter (salted 0x64hex hashes only)
+curl -X POST ${cleanNodeUrl}/v1/retargeting/suppressions \\
+  -H "Content-Type: application/json" -H "x-ftdp-api-key: <KEY>" \\
+  -d '{"offerId":"rto_example1","suppressedHashes":["0x...64hex..."],"ttlHours":720}'`}
+                  onCopy={props.copyText}
+                />
+
+                <h3>3. Local-Only Quiet OfferBox Matching (Living History v3.10.0)</h3>
+                <ul style={{ fontSize: "0.9rem", lineHeight: 1.7 }}>
+                  <li><strong>Zero Region Leakage:</strong> The extension derives <code>regionCohorts</code> locally via browser locale + IANA timezone (zero IP/GPS), never sends <code>?region=</code> when fetching offers, and filters <code>regionCohorts</code> on-device.</li>
+                  <li><strong>Blind Frequency Capping &amp; Attribution:</strong> Per-campaign, per-week <code>HMAC-SHA256</code> nullifiers cap impressions locally and server-side (<code>429 frequency_cap_exceeded</code>) with no pixels.</li>
+                  <li><strong>1-Click Blind Follows &amp; Suppressions:</strong> Users tap <strong>Already bought</strong> to suppress converted offers locally or subscribe to price-drop/restock alerts via SHA-256 blinded follow hashes (<code>0</code> email, instant <code>DELETE</code> revoke).</li>
                 </ul>
               </>
             )}

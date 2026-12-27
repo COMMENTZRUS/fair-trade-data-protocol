@@ -224,7 +224,7 @@ const FALLBACK_UNIONS: LiveUnionItem[] = [
       engagementBuckets: "map<string, integer>",
       trafficChannels: "map<string, integer>",
       deviceClasses: "map<desktop|mobile|tablet, integer>",
-      regionCohorts: "map<iso2, integer>",
+      regionCohorts: "map<regionCohort, integer> (country/state/tz, k>=20 rollup)",
       piiFields: "0 (enforced fail-closed)",
     },
   },
@@ -266,7 +266,7 @@ const FALLBACK_UNIONS: LiveUnionItem[] = [
       eventCount: "integer (consented aggregate count)",
       avgActiveReadSeconds: "number (tab-visible dwell time)",
       engagementBuckets: "map<string, integer>",
-      regionCohorts: "map<iso2, integer> (locale-derived, zero IP)",
+      regionCohorts: "map<regionCohort, integer> (locale/timezone-derived, zero IP, k>=20 rollup)",
       piiFields: "0 (enforced fail-closed)",
     },
   },
@@ -429,7 +429,7 @@ export function DataUnionsPage({
   const [loadingPack, setLoadingPack] = useState<boolean>(false);
   const [contextFormat, setContextFormat] = useState<"markdown" | "compactJson" | "mcpConfig">("markdown");
 
-  // (5) Free k>=10 Sample & Quality SLA state
+  // (5) Free k>=20 Sample & Quality SLA state
   const [sampleResult, setSampleResult] = useState<Record<string, unknown> | null>(null);
   const [sampleLoading, setSampleLoading] = useState<boolean>(false);
 
@@ -677,7 +677,7 @@ export function DataUnionsPage({
       const res = await fetchWithTimeout(`${baseUrl}/v1/x402/unions/${encodeURIComponent(selectedUnion.id)}/sample${qs}`);
       const json = (await res.json()) as Record<string, unknown>;
       setSampleResult(json);
-      if (res.ok) notify?.("Loaded free k>=10 zero-PII sample preview!");
+      if (res.ok) notify?.("Loaded free k>=20 zero-PII sample preview!");
       else notify?.(String(json.error || `Could not load sample (HTTP ${res.status})`), true);
     } catch {
       notify?.("Could not fetch free sample from ftdp-node", true);
@@ -927,7 +927,7 @@ export function DataUnionsPage({
     URL.revokeObjectURL(url);
   }
 
-  const x402CurlSnippet = `# 1. Free k>=10 sample preview + Quality SLA score (no payment!)
+  const x402CurlSnippet = `# 1. Free k>=20 sample preview + Quality SLA score (no payment! Optional ?region=US-ET)
 curl -s "${baseUrl}/v1/x402/unions/${selectedUnion.id}/sample"
 
 # 2. Request a zero-PII cohort (returns HTTP 402 + Solana USDC invoice)
@@ -1030,9 +1030,9 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
               <div style={{ fontSize: "0.74rem", color: "rgba(220,238,248,0.72)" }}>+ {publicGoods.length || 2} free public-goods pools</div>
             </div>
             <div className="v2-card-dark" style={{ padding: 14 }}>
-              <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", textTransform: "uppercase", color: "#8ee0d6" }}>Active Contributors</div>
+              <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", textTransform: "uppercase", color: "#8ee0d6" }}>Contributor Seats</div>
               <div style={{ fontSize: "1.55rem", fontWeight: 800, color: "#ffffff" }}>{liveSource ? totalContributors.toLocaleString() : "—"}</div>
-              <div style={{ fontSize: "0.74rem", color: "rgba(220,238,248,0.72)" }}>Verified sites &amp; consented streams</div>
+              <div style={{ fontSize: "0.74rem", color: "rgba(220,238,248,0.72)" }}>Summed across {unions.length} pools (multi-union nodes counted per pool)</div>
             </div>
             <div className="v2-card-dark" style={{ padding: 14 }}>
               <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", textTransform: "uppercase", color: "#8ee0d6" }}>Consented Zero-PII Signals</div>
@@ -1235,7 +1235,7 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 20, borderBottom: "1px solid var(--v2-border)", paddingBottom: 12 }} role="tablist">
                   {(
                     [
-                      { id: "live-sample", label: "Free k>=10 Sample & Test 402" },
+                      { id: "live-sample", label: "Free k>=20 Sample & Test 402" },
                       { id: "x402", label: "Pay-Per-Query (x402 USDC)" },
                       { id: "subscribe", label: "1-Click USDC Passes & Subscribe" },
                       { id: "compute", label: "Compute-to-Data" },
@@ -1290,13 +1290,13 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
                             </div>
                           ) : (
                             <span style={{ fontSize: "0.84rem", color: "var(--v2-slate)" }}>
-                              No topic cohorts surfaced yet under strict <code>k&gt;=10</code> anti-reconstruction mode.
+                              No topic cohorts surfaced yet under strict <code>k&gt;=20</code> anti-reconstruction mode.
                             </span>
                           )}
                         </div>
 
                         <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={() => void fetchFreeSample()} disabled={sampleLoading}>
-                          {sampleLoading ? "Loading Free Sample..." : "Fetch Free k>=10 Sample ($0.00) →"}
+                          {sampleLoading ? "Loading Free Sample..." : "Fetch Free k>=20 Sample ($0.00) →"}
                         </button>
                       </div>
                     </div>
@@ -1304,7 +1304,7 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
                     {sampleResult && (
                       <CodeCard
                         title={`Free Sample Response ($0.00 USDC) · GET /v1/x402/unions/${selectedUnion.id}/sample`}
-                        badge="k>=10 zCDP Preview"
+                        badge="k>=20 zCDP Preview"
                         code={JSON.stringify(sampleResult, null, 2)}
                         copyLabel="Free Sample JSON"
                         onCopy={handleCopy}
@@ -1409,6 +1409,39 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
                 )}
 
                 {workbenchTab === "chat" && <DataUnionChatHub nodeUrl={baseUrl} initialUnionId={selectedUnion.id} compact copyText={copyText} />}
+              </div>
+            </div>
+
+            <div className="v2-container" style={{ marginTop: 22 }}>
+              <div className="v2-card" style={{ padding: 20, border: "1px solid rgba(13, 148, 136, 0.28)", background: "linear-gradient(135deg, #f0fdfa 0%, #ffffff 100%)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 14, flexWrap: "wrap", marginBottom: 14 }}>
+                  <div>
+                    <span className="v2-pill aqua" style={{ marginBottom: 6 }}>NEW IN v3.8–v3.10 · ZERO COOKIES / ZERO IP</span>
+                    <h3 style={{ margin: "4px 0 4px", color: "var(--v2-navy)", fontSize: "1.15rem" }}>
+                      Privacy-Preserving Retargeting, Attention Tiers &amp; Regional Cohorts
+                    </h3>
+                    <p style={{ margin: 0, color: "var(--v2-slate)", fontSize: "0.86rem", maxWidth: 760 }}>
+                      Query any Data Union with <code>?region=US-ET</code> (or <code>US</code>, <code>CA-ON</code>, <code>GB</code>).
+                      Subregions under <code>k = 20</code> automatically roll up to their parent country (then <code>GLOBAL</code>), while
+                      Quiet OfferBox matches signed deals, blind suppressions, and region cohorts 100% locally.
+                    </p>
+                  </div>
+                  <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={onOpenDevelopers}>
+                    Retargeting API Docs →
+                  </button>
+                </div>
+                <div className="v2-grid-3" style={{ gap: 10 }}>
+                  {[
+                    { title: "Lookalikes & Warm Pools", desc: "POST /v1/retargeting/lookalikes & /abandonments surface DP-noised k ≥ 20 cohorts with zero emails or SKUs." },
+                    { title: "Blind Suppression & Caps", desc: "Unlinkable HMAC nullifiers cap frequency weekly, and /suppressions stops ads after conversion (“Already bought”)." },
+                    { title: "Context-Slot & Attention", desc: "window.FTDP.getContextSlot() prices cookie-free slots with deep (1.85×), engaged (1.35×), casual (1.0×), and bot-discounted (0.5×) multipliers." },
+                  ].map((item) => (
+                    <div key={item.title} style={{ padding: 12, borderRadius: 10, background: "#ffffff", border: "1px solid var(--v2-border)" }}>
+                      <strong style={{ display: "block", fontSize: "0.86rem", color: "var(--v2-navy)", marginBottom: 4 }}>{item.title}</strong>
+                      <span style={{ fontSize: "0.78rem", color: "var(--v2-slate)", lineHeight: 1.45 }}>{item.desc}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           </section>

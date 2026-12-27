@@ -911,7 +911,7 @@ export function LivingHistoryPage({
             <div style={{ minWidth: 0 }}>
               <div className="v2-eyebrow dark" style={{ marginBottom: 14 }}>
                 <span className="v2-live-dot" />
-                JOIN THE LIGHT NODE PROGRAM · LIVING HISTORY APP v3.7.0 · INDEPENDENT PRIVACY VERIFIER
+                JOIN THE LIGHT NODE PROGRAM · LIVING HISTORY APP v3.10.0 · INDEPENDENT PRIVACY VERIFIER
               </div>
               <h1
                 style={{
@@ -1208,12 +1208,12 @@ export function LivingHistoryPage({
         </div>
       </section>
 
-      {/* ==================== 1C. SEE INSIDE THE EXTENSION (v3.7.0 SCREENSHOTS) ==================== */}
+      {/* ==================== 1C. SEE INSIDE THE EXTENSION (v3.10.0 SCREENSHOTS) ==================== */}
       <section style={{ padding: "48px 0 42px", background: "#061b29", color: "#ffffff" }}>
         <div className="v2-container">
           <div style={{ textAlign: "center", maxWidth: 740, margin: "0 auto 34px" }}>
             <div className="v2-eyebrow dark" style={{ marginBottom: 10 }}>
-              LIVING HISTORY APP v3.7.0 · REAL EXTENSION SCREENSHOTS
+              LIVING HISTORY APP v3.10.0 · REAL EXTENSION SCREENSHOTS
             </div>
             <h2
               style={{
@@ -1250,14 +1250,14 @@ export function LivingHistoryPage({
               {
                 tab: "Tab 2 · 💬 Ask AI",
                 title: "Chat With All History or One Session",
-                desc: "Ask plain-English questions about what you were exploring weeks or months ago — powered by private, ephemeral AI chat with zero login required.",
+                desc: "Ask plain-English questions about what you were exploring weeks or months ago with the compact ? prompt-starter popover — powered by private, FTDP-aware AI chat (or Bring Your Own Model via OpenRouter OAuth).",
                 img: "/images/living-history-v3-chat.png",
                 alt: "Living History App Ask AI Tab chatting about a saved browsing session from 6 months ago",
               },
               {
                 tab: "Tab 3 · ⚙️ Settings",
                 title: "Opt-In Consent, Padlock, OfferBox & Escape Hatch",
-                desc: "Inspect timestamped Opt-In Consent proofs & regional legal wording (hashed locally, zero raw email sent), see the ambient Verified Permission padlock for sites with /.well-known/ftdp-consent.json, open the Quiet OfferBox from the bottom-right Gift Box icon, point verification at a custom node URL, or pause sharing & prep a Solana Memo opt-out payload.",
+                desc: "Inspect timestamped Opt-In Consent proofs & regional legal wording (hashed locally), see the ambient Verified Permission padlock for /.well-known/ftdp-consent.json sites, match signed zero-cookie offers & relative regionCohorts locally in the Quiet OfferBox (with 1-click Already bought suppression & Blind Follow alerts), or pause sharing & prep a Solana Memo opt-out payload.",
                 img: "/images/living-history-v3-settings.png",
                 alt: "Living History App Settings Tab showing Data Unions to Join checkbox list, Privacy Shield blocked sites, Opt-In Consent, and Light Node status",
               },
