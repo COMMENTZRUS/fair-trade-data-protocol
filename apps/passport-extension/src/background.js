@@ -1022,16 +1022,19 @@ async function recordCompletedTabVisit(tab, dwellSeconds) {
   });
 
   if (!firewall.allowed) {
-    await updateBadge("shield");
-    if (firewall.category !== "Browser Internal" && firewall.category !== "Empty Tab") {
-      await appendAuditEntry(
-        {
-          kind: "blocked",
-          summary: `Privacy Shield protected ${firewall.category} · 0 bytes saved`,
-        },
-        "blocked"
-      );
+    // Keep internal/empty tabs (e.g. chrome://newtab) unrecorded, but don't flash the blue SHLD badge on them
+    if (firewall.category === "Browser Internal" || firewall.category === "Empty Tab") {
+      await updateBadge("on");
+      return;
     }
+    await updateBadge("shield");
+    await appendAuditEntry(
+      {
+        kind: "blocked",
+        summary: `Privacy Shield protected ${firewall.category} · 0 bytes saved`,
+      },
+      "blocked"
+    );
     return;
   }
 
@@ -1125,6 +1128,10 @@ async function trackActiveTab(tab) {
   });
 
   if (!firewall.allowed) {
+    if (firewall.category === "Browser Internal" || firewall.category === "Empty Tab") {
+      await updateBadge("on");
+      return;
+    }
     await updateBadge("shield");
     return;
   }
