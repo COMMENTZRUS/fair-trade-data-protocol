@@ -55,6 +55,14 @@ import {
   validateSafeHttpsOfferUrl,
   verifyOfferCatalogSignature,
 } from "./retargeting.js";
+import {
+  buildClientHeFeatureVector,
+  decryptHeAuctionOffers,
+  encryptHeFeatureVector,
+  generateHeKeypair,
+  restoreHeKeypair,
+  serializeHeKeypair,
+} from "./heMatcher.js";
 import { verifyGroth16PairingProofBrowser } from "./bls12381Groth16.js";
 import { PINNED_GROTH16_VK, PINNED_RISC0_IMAGE_ID } from "./pinnedTrustAnchor.js";
 import { normalizeContentIntentEvent } from "./engagement.js";
@@ -2594,9 +2602,19 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
 
         const userRegion = detectRelativeRegionCohort({ overrideRegion: settings.regionCohort || "" });
+        let personalVaultForMatch = null;
+        try {
+          const pv = await readAndMaybeMergePersonalVault(
+            typeof msg.vaultPassphrase === "string" ? msg.vaultPassphrase : ""
+          );
+          personalVaultForMatch = pv?.vault || null;
+        } catch {
+          personalVaultForMatch = null;
+        }
         const matchedOffers = matchOffersLocally({
           offers,
           localSessions,
+          personalVault: personalVaultForMatch,
           dismissedOfferIds,
           suppressedOfferIds,
           suppressedNullifiers,
@@ -2876,6 +2894,87 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         });
         const { settings } = await getState();
         sendResponse({ ok: true, status: await getPersonalVaultStatus(settings) });
+        return;
+      }
+
+      if (msg?.type === "RUN_HE_AUCTION_MATCH") {
+        const { settings } = await getState();
+        const stored = await api.storage.local.get([
+          "localSessions",
+          "dismissedRetargetingOfferIds",
+          "convertedRetargetingOfferIds",
+          "retargetingFreqLedger",
+          "hePaillierKeypair",
+        ]);
+        let keys;
+        if (stored?.hePaillierKeypair?.publicKey?.nHex && stored?.hePaillierKeypair?.privateKey?.lambdaHex) {
+          try {
+            keys = restoreHeKeypair(stored.hePaillierKeypair);
+          } catch {
+            keys = null;
+          }
+        }
+        if (!keys) {
+          keys = await generateHeKeypair({ bitLength: 2048 });
+          await api.storage.local.set({ hePaillierKeypair: serializeHeKeypair(keys) });
+        }
+        let personalVault = null;
+        try {
+          const pv = await readAndMaybeMergePersonalVault(
+            typeof msg.vaultPassphrase === "string" ? msg.vaultPassphrase : ""
+          );
+          personalVault = pv?.vault || null;
+        } catch {
+          personalVault = null;
+        }
+        const userRegion = detectRelativeRegionCohort({ overrideRegion: settings.regionCohort || "" });
+        const localSessions = Array.isArray(stored?.localSessions) ? stored.localSessions : [];
+        const featureVector = buildClientHeFeatureVector({
+          localSessions,
+          personalVault,
+          userRegion,
+        });
+        const encryptedRequest = encryptHeFeatureVector({
+          publicKey: keys.publicKey,
+          featureVector,
+        });
+        const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
+        try {
+          const unionQs =
+            typeof msg.unionId === "string" && /^[a-z0-9_-]{3,64}$/i.test(msg.unionId.trim())
+              ? `?unionId=${encodeURIComponent(msg.unionId.trim())}`
+              : "";
+          const res = await fetch(`${nodeBase}/v1/retargeting/he-match${unionQs}`, {
+            method: "POST",
+            ...SAFE_FETCH_OPTS,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(encryptedRequest),
+          });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            sendResponse({ ok: false, error: json?.error || `HTTP ${res.status}` });
+            return;
+          }
+          const matchedOffers = decryptHeAuctionOffers({
+            privateKey: keys.privateKey,
+            evaluatedOffers: json?.evaluatedOffers || [],
+            minScore: 3,
+            dismissedOfferIds: stored?.dismissedRetargetingOfferIds || [],
+            suppressedOfferIds: stored?.convertedRetargetingOfferIds || [],
+            freqLedger: stored?.retargetingFreqLedger || {},
+            epochWeek: getIsoWeekBucket(),
+          });
+          sendResponse({
+            ok: true,
+            scheme: json?.scheme || encryptedRequest.scheme,
+            fheRoadmapNote: json?.fheRoadmapNote || "",
+            evaluatedCount: Number(json?.evaluatedCount || 0),
+            matchedOffers,
+            zeroPlaintextInterestsSeen: true,
+          });
+        } catch (err) {
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : "HE auction unavailable" });
+        }
         return;
       }
 

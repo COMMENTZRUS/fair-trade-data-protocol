@@ -1769,7 +1769,7 @@ export function recordWarmCategoryAbandonment(params: {
     return { ok: false, status: 404, error: `Unknown Data Union: ${rawUnionId}` };
   }
 
-  const poolKey = `${category}:${stage}:${dayRaw}`;
+  const poolKey = `${unionId}:${category}:${stage}:${dayRaw}`;
   if (!ag.warmCategoryPools) ag.warmCategoryPools = {};
   const existing = Object.hasOwn(ag.warmCategoryPools, poolKey)
     ? ag.warmCategoryPools[poolKey]
@@ -1805,6 +1805,7 @@ export function listWarmCategoryPools(params: {
   store: FtdpStore;
   nowSec: number;
   category?: string;
+  unionId?: string;
 }): {
   kThreshold: number;
   mechanism: "discrete-gaussian-zcdp";
@@ -1821,9 +1822,10 @@ export function listWarmCategoryPools(params: {
     kSatisfied: true;
   }>;
 } {
-  const { store, nowSec, category } = params;
+  const { store, nowSec, category, unionId } = params;
   const ag = ensureAgenticState(store);
   const catFilter = category ? category.trim().toLowerCase() : "";
+  const unionFilter = unionId && unionId.trim() ? resolveCanonicalUnionId(unionId.trim()) : "";
   const dailyEpoch = Math.floor(nowSec / COARSE_DAILY_EPOCH_SEC);
   const noiseSecret = getOrInitEpochNoiseSecret(store);
   let suppressedPools = 0;
@@ -1831,6 +1833,7 @@ export function listWarmCategoryPools(params: {
 
   for (const p of Object.values(ag.warmCategoryPools || {})) {
     if (catFilter && p.category !== catFilter) continue;
+    if (unionFilter && p.unionId !== unionFilter) continue;
     const merchantCount = Object.keys(p.merchantHashes).length;
     if (merchantCount < RETARGETING_COHORT_K_THRESHOLD) {
       suppressedPools += 1;

@@ -248,14 +248,56 @@ export function computeAttentionTier({ avgDwellSeconds = 0, maxScrollPct = 0, in
   return { attentionTier: "casual", attentionMultiplier: 1.0 };
 }
 
+function extractVaultOfferSignals(vaultPayload) {
+  const topics = new Map();
+  const profileTokens = new Set();
+  let vaultRegion = "";
+  let vaultLocationText = "";
+  if (!vaultPayload || typeof vaultPayload !== "object") {
+    return { topics, profileTokens, vaultRegion, vaultLocationText };
+  }
+  const addKwHits = (rawText, weight = 1) => {
+    const low = String(rawText || "").toLowerCase();
+    if (!low) return;
+    const tokens = low.split(/[^a-z0-9-]+/).filter((t) => t.length >= 3 && t.length <= 40);
+    for (const tok of tokens) {
+      topics.set(tok, (topics.get(tok) || 0) + weight);
+      profileTokens.add(tok);
+    }
+  };
+  for (const s of Array.isArray(vaultPayload.siteContent) ? vaultPayload.siteContent : []) {
+    if (!s || typeof s !== "object") continue;
+    const slug = String(s.topic || "").trim().toLowerCase();
+    if (TOPIC_SLUG_RE.test(slug)) {
+      topics.set(slug, (topics.get(slug) || 0) + 2);
+      for (const part of slug.split(/[-_]+/)) {
+        if (part.length >= 3) profileTokens.add(part);
+      }
+    }
+    addKwHits(`${s.titleClean || ""} ${String(s.excerpt || "").slice(0, 600)}`, 1);
+  }
+  if (vaultPayload.profile && typeof vaultPayload.profile === "object") {
+    for (const [k, v] of Object.entries(vaultPayload.profile)) {
+      addKwHits(`${k} ${v}`, 2);
+    }
+  }
+  if (vaultPayload.location && typeof vaultPayload.location === "object") {
+    const rc = String(vaultPayload.location.regionCohort || "").trim().toUpperCase();
+    if (/^[A-Z]{2}(?:-[A-Z]{2,3})?$/.test(rc)) vaultRegion = rc;
+    vaultLocationText = String(vaultPayload.location.label || "").trim().toLowerCase();
+  }
+  return { topics, profileTokens, vaultRegion, vaultLocationText };
+}
+
 /**
- * Matches signed Offer Catalog entries 100% locally against on-device browsing sessions.
- * Enforces weekly frequency caps, dismissed offers, blind "already bought" suppressions,
- * and Verified Human Attention Tiers strictly inside the browser.
+ * Matches signed Offer Catalog entries 100% locally against on-device browsing sessions
+ * AND optional decrypted-in-memory Personal Vault data (site_content keywords, profile traits,
+ * local city/ZIP3/region override). Zero URLs, zero vault text, and zero PII leave the browser.
  */
 export function matchOffersLocally({
   offers = [],
   localSessions = [],
+  personalVault = null,
   dismissedOfferIds = [],
   suppressedOfferIds = [],
   suppressedNullifiers = [],
@@ -265,7 +307,8 @@ export function matchOffersLocally({
   nowMs = Date.now(),
   lookbackDays = 14,
 }) {
-  const cleanUserRegion = String(userRegion || "").trim().toUpperCase();
+  const vaultSig = extractVaultOfferSignals(personalVault);
+  const cleanUserRegion = String(userRegion || vaultSig.vaultRegion || "").trim().toUpperCase();
   const validUserRegion = /^[A-Z]{2}(?:-[A-Z]{2,3})?$/.test(cleanUserRegion) ? cleanUserRegion : "";
   const nowSec = Math.floor(nowMs / 1000);
   const cutoffSec = nowSec - Math.max(1, Math.min(90, lookbackDays)) * 86_400;
@@ -322,31 +365,58 @@ export function matchOffersLocally({
 
     const topic = String(o.topic || "").trim().toLowerCase();
     const userStages = topicStages.get(topic);
-    if (!userStages) continue;
+    const topicParts = topic.split(/[-_]+/).filter((p) => p.length >= 3);
+    const vaultTopicScore =
+      (vaultSig.topics.get(topic) || 0) * 30 +
+      topicParts.reduce((acc, part) => acc + (vaultSig.profileTokens.has(part) ? 20 : 0), 0);
+    const offerTextLow = `${o.headline || ""} ${o.bodyText || ""} ${o.sponsorName || ""}`.toLowerCase();
+    let vaultTraitBonus = 0;
+    if (personalVault?.profile && typeof personalVault.profile === "object") {
+      for (const [, val] of Object.entries(personalVault.profile)) {
+        const cleanVal = String(val || "").trim().toLowerCase();
+        if (cleanVal.length >= 3 && offerTextLow.includes(cleanVal)) {
+          vaultTraitBonus += 45;
+        }
+      }
+    }
+    const vaultMatched = vaultTopicScore > 0 || vaultTraitBonus > 0;
+    if (!userStages && !vaultMatched) continue;
     const offerStages = Array.isArray(o.intentStages) ? o.intentStages.map((x) => String(x || "").toLowerCase()) : ["open-web"];
-    const matchedStage = offerStages.find((st) => userStages.has(st));
+    const matchedStage = userStages
+      ? offerStages.find((st) => userStages.has(st))
+      : vaultMatched
+        ? offerStages[0] || "open-web"
+        : undefined;
     if (!matchedStage) continue;
 
-    // Local relative regionCohorts matching (note: batch-signals uploads only the coarse locale/timezone region cohort when Data Unions are joined; no IP/GPS/ZIP)
+    // Local relative regionCohorts matching (plus opt-in local vault city/ZIP3 match — never uploaded)
     let matchedRegion = "";
     const offerRegions = Array.isArray(o.regionCohorts)
       ? o.regionCohorts.map((r) => String(r || "").trim().toUpperCase()).filter((r) => /^[A-Z]{2}(?:-[A-Z]{2,3})?$/.test(r))
       : [];
     if (offerRegions.length > 0) {
-      if (!validUserRegion) continue;
-      const hit = offerRegions.find((rc) => regionMatchesOfferTarget(validUserRegion, rc));
+      const hit =
+        (validUserRegion && offerRegions.find((rc) => regionMatchesOfferTarget(validUserRegion, rc))) ||
+        (vaultSig.vaultRegion && offerRegions.find((rc) => regionMatchesOfferTarget(vaultSig.vaultRegion, rc)));
       if (!hit) continue;
       matchedRegion = hit;
+    }
+    let vaultLocalGeoBoost = 0;
+    if (vaultSig.vaultLocationText && vaultSig.vaultLocationText.length >= 3) {
+      const cityToken = vaultSig.vaultLocationText.split(/[\s,]+/)[0];
+      if (cityToken && cityToken.length >= 3 && offerTextLow.includes(cityToken)) {
+        vaultLocalGeoBoost = 40;
+      }
     }
 
     const maxCap = Math.max(1, Math.min(20, Math.floor(Number(o.maxImpressionsPerWeek || 3))));
     const usedCount = Number(freqLedger?.[`${offerId}:${epochWeek}`] || 0);
     if (usedCount >= maxCap) continue;
 
-    const totalDwell = topicDwell.get(topic) || 0;
+    const totalDwell = (topicDwell.get(topic) || 0) + vaultTopicScore + vaultTraitBonus + vaultLocalGeoBoost;
     const visits = Math.max(1, topicVisits.get(topic) || 1);
     const attention = computeAttentionTier({
-      avgDwellSeconds: totalDwell / visits,
+      avgDwellSeconds: (topicDwell.get(topic) || 0) / visits,
       maxScrollPct: topicMaxScroll.get(topic) || 0,
       interactionSignals: topicInteractions.get(topic) || 0,
     });
@@ -370,7 +440,8 @@ export function matchOffersLocally({
       epochWeek,
       expiresAt: Number(o.expiresAt || 0),
       dwellScore: totalDwell,
-      source: "local-match",
+      source: vaultMatched ? "local-vault-match" : "local-match",
+      ...(vaultMatched ? { vaultEnriched: true } : {}),
       zeroPiiSent: true,
     });
   }

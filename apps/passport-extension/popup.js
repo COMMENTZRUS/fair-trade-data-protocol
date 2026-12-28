@@ -133,6 +133,7 @@ const offerBoxBadge = document.getElementById("offerBoxBadge");
 const offerBoxDrawer = document.getElementById("offerBoxDrawer");
 const closeOfferBoxBtn = document.getElementById("closeOfferBoxBtn");
 const offerBoxStatusHint = document.getElementById("offerBoxStatusHint");
+const runHeMatchBtn = document.getElementById("runHeMatchBtn");
 const offerBoxResultsListEl = document.getElementById("offerBoxResultsList");
 const localMatchedOffersListEl = document.getElementById("localMatchedOffersList");
 const blindDropsListEl = document.getElementById("blindDropsList");
@@ -1949,6 +1950,7 @@ async function refreshLocalRetargeting(forceRefresh = false) {
     const res = await api.runtime.sendMessage({
       type: "SYNC_LOCAL_RETARGETING_OFFERS",
       forceRefresh,
+      vaultPassphrase: String(personalVaultPassphraseInput?.value || ""),
     });
     if (res?.ok) {
       currentLocalMatchedOffers = Array.isArray(res.matchedOffers) ? res.matchedOffers : [];
@@ -2162,7 +2164,12 @@ function renderOfferBox() {
       tag.className = "offerbox-local-tag";
       const tierLabel = offer.attentionTier ? ` · ${offer.attentionTier} (${offer.attentionMultiplier}×)` : "";
       const regionLabel = offer.matchedRegion ? ` · ${offer.matchedRegion}` : "";
-      tag.textContent = `Local Match (${offer.topic}${regionLabel})${tierLabel} · 0 PII sent · ${offer.remainingImpressionsThisWeek}/${offer.maxImpressionsPerWeek} left`;
+      const matchPrefix = offer.heVerified
+        ? "HE-Matched"
+        : offer.vaultEnriched
+          ? "Vault-Matched"
+          : "Local Match";
+      tag.textContent = `${matchPrefix} (${offer.topic}${regionLabel})${tierLabel} · 0 PII sent · ${offer.remainingImpressionsThisWeek}/${offer.maxImpressionsPerWeek} left`;
       const body = document.createElement("div");
       body.className = "offerbox-card-body";
       body.textContent = offer.bodyText || "";
@@ -2393,6 +2400,34 @@ forgetOptInHashesBtn?.addEventListener("click", async () => {
 
 offerBoxBtn?.addEventListener("click", () => {
   setOfferBoxDrawerOpen(offerBoxDrawer?.hidden !== false);
+});
+
+runHeMatchBtn?.addEventListener("click", async () => {
+  runHeMatchBtn.disabled = true;
+  const origText = runHeMatchBtn.textContent;
+  runHeMatchBtn.textContent = "Computing encrypted match…";
+  offerBoxLastError = "";
+  try {
+    const res = await api.runtime.sendMessage({
+      type: "RUN_HE_AUCTION_MATCH",
+      vaultPassphrase: String(personalVaultPassphraseInput?.value || ""),
+    });
+    if (!res?.ok) {
+      offerBoxLastError = res?.error || "Encrypted HE auction unavailable";
+    } else {
+      const heOffers = Array.isArray(res.matchedOffers) ? res.matchedOffers : [];
+      const byId = new Map(currentLocalMatchedOffers.map((o) => [o.offerId, o]));
+      for (const h of heOffers) {
+        byId.set(h.offerId, h);
+      }
+      currentLocalMatchedOffers = Array.from(byId.values());
+      showToast(`HE Match (${res.scheme}): ${heOffers.length} encrypted match(es) out of ${res.evaluatedCount} offer(s)`);
+    }
+    renderOfferBox();
+  } finally {
+    runHeMatchBtn.disabled = false;
+    runHeMatchBtn.textContent = origText;
+  }
 });
 
 closeOfferBoxBtn?.addEventListener("click", () => {

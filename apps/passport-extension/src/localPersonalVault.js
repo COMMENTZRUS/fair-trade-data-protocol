@@ -600,7 +600,7 @@ export function buildFheReadyExport(vaultPayload, scheme = "tfhe") {
     format: "ftdp-fhe-ready-schema.v1",
     targetScheme: validScheme,
     plaintextWarning:
-      "AES-256-GCM ciphertexts are NOT directly FHE-computable. Re-encrypt this local typed schema under your target FHE scheme public key on-device before any external compute.",
+      "Live encrypted ad-auction matching uses Paillier additive PHE (POST /v1/retargeting/he-match). AES-256-GCM ciphertexts are NOT directly FHE-computable — re-encrypt this local typed schema under your target FHE scheme public key (TFHE/BFV/CKKS) on-device before any multi-hop FHE compute.",
     encryptionAdapter: {
       scheme: validScheme,
       status: "client_public_key_hook_ready",

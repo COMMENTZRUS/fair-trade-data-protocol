@@ -700,3 +700,119 @@ test("Security regressions: nullifier ownership/grants, residual-k x402 rollup, 
   const liveRev = getConsentRevocationSummary(store).consentRevocationRoot;
   assert.match(liveRev, /^0x[0-9a-f]{64}$/);
 });
+
+test("Abandonments ?unionId= filter & live Paillier PHE encrypted auction matching (POST /v1/retargeting/he-match)", async () => {
+  const { generateRandomKeys } = await import("paillier-bigint");
+  const store = new FtdpStore();
+  const srv = createFtdpServer({
+    store,
+    apiKey: "he-op-key",
+    jwtSecret: "he-jwt-secret",
+  });
+  const call = (method: string, path: string, headers: Record<string, string> = {}, body?: unknown) =>
+    srv.handleRequest(
+      method,
+      path,
+      { host: "api.fairtradedata.org", ...(body ? { "content-type": "application/json" } : {}), ...headers },
+      body ? JSON.stringify(body) : "",
+      "198.51.100.77"
+    );
+  const opAuth = { "x-ftdp-api-key": "he-op-key" };
+
+  // 1. Seed k >= 20 abandonment pools in TWO distinct unions
+  for (let i = 0; i < 21; i++) {
+    assert.equal(
+      (await call("POST", "/v1/retargeting/abandonments", opAuth, {
+        unionId: "ftdp-panorama-behavioral-ad-union",
+        merchantId: `pan-m-${i}.example`,
+        category: "trail-running",
+        stage: "cart",
+        count: 1,
+      })).status,
+      201
+    );
+    assert.equal(
+      (await call("POST", "/v1/retargeting/abandonments", opAuth, {
+        unionId: "du_ecommerce_shopping_intent",
+        merchantId: `eco-m-${i}.example`,
+        category: "trail-running",
+        stage: "cart",
+        count: 1,
+      })).status,
+      201
+    );
+  }
+  const ecoOnly = JSON.parse((await call("GET", "/v1/retargeting/abandonments?category=trail-running&unionId=du_ecommerce_shopping_intent")).body);
+  assert.equal(ecoOnly.pools.length, 1);
+  assert.equal(ecoOnly.pools[0].unionId, "du_ecommerce_shopping_intent");
+  const allPools = JSON.parse((await call("GET", "/v1/retargeting/abandonments?category=trail-running")).body);
+  assert.equal(allPools.pools.length, 2);
+
+  // 2. Seed two active signed offers (one matching, one non-matching)
+  const offer1 = await call("POST", "/v1/retargeting/offers", opAuth, {
+    sponsorName: "TrailGear",
+    unionId: "du_ecommerce_shopping_intent",
+    topic: "running-shoes",
+    intentStages: ["comparison", "cart"],
+    regionCohorts: ["US-TX"],
+    headline: "Carbon Trail Shoe Drop",
+    bodyText: "Compare marathon fits.",
+    offerUsdc: 1.25,
+    ctaUrl: "https://trailgear.example/drop",
+  });
+  assert.equal(offer1.status, 201);
+  const offer2 = await call("POST", "/v1/retargeting/offers", opAuth, {
+    sponsorName: "ChefCo",
+    unionId: "du_ecommerce_shopping_intent",
+    topic: "food-cooking",
+    intentStages: ["video"],
+    headline: "Knife Set Sale",
+    bodyText: "Pro kitchenware.",
+    offerUsdc: 0.75,
+    ctaUrl: "https://chefco.example/knives",
+  });
+  assert.equal(offer2.status, 201);
+
+  // 3. Reject tiny modulus (< 1024 bits) and invalid slot keys
+  const badKey = await call("POST", "/v1/retargeting/he-match", {}, {
+    publicKey: { nHex: "abcd", gHex: "abce" },
+    ciphertexts: { "running-shoes": "02" },
+  });
+  assert.equal(badKey.status, 400);
+
+  // 4. Generate 1024-bit Paillier keypair (fast unit test), encrypt padded slots, call /he-match twice
+  const keys = await generateRandomKeys(1024, true);
+  const pubHex = {
+    nHex: keys.publicKey.n.toString(16),
+    gHex: keys.publicKey.g.toString(16),
+  };
+  const ctPayload = {
+    publicKey: pubHex,
+    ciphertexts: {
+      "running-shoes": keys.publicKey.encrypt(2n).toString(16),
+      "food-cooking": keys.publicKey.encrypt(0n).toString(16),
+      "stage:comparison": keys.publicKey.encrypt(1n).toString(16),
+      "stage:cart": keys.publicKey.encrypt(1n).toString(16),
+      "stage:video": keys.publicKey.encrypt(0n).toString(16),
+      "region:US": keys.publicKey.encrypt(1n).toString(16),
+    },
+  };
+  const heRes1 = await call("POST", "/v1/retargeting/he-match?unionId=du_ecommerce_shopping_intent", {}, ctPayload);
+  assert.equal(heRes1.status, 200, heRes1.body);
+  const heJson1 = JSON.parse(heRes1.body);
+  assert.equal(heJson1.zeroPlaintextInterestsSeen, true);
+  assert.equal(heJson1.evaluatedCount, 2);
+  assert.match(heJson1.fheRoadmapNote, /TFHE/i);
+
+  const heRes2 = await call("POST", "/v1/retargeting/he-match?unionId=du_ecommerce_shopping_intent", {}, ctPayload);
+  const heJson2 = JSON.parse(heRes2.body);
+  const trail1 = heJson1.evaluatedOffers.find((o: { topic: string }) => o.topic === "running-shoes");
+  const trail2 = heJson2.evaluatedOffers.find((o: { topic: string }) => o.topic === "running-shoes");
+  const chef1 = heJson1.evaluatedOffers.find((o: { topic: string }) => o.topic === "food-cooking");
+  assert.notEqual(trail1.encryptedScoreHex, trail2.encryptedScoreHex, "Server must re-randomize output ciphertexts");
+
+  // Expected dot-product: running-shoes(2*3=6) + comparison(1*2=2) + cart(1*2=2) + region:US(1*2=2) = 12
+  assert.equal(keys.privateKey.decrypt(BigInt("0x" + trail1.encryptedScoreHex)), 12n);
+  // Chef offer: food-cooking(0*3) + video(0*2) = 0
+  assert.equal(keys.privateKey.decrypt(BigInt("0x" + chef1.encryptedScoreHex)), 0n);
+});

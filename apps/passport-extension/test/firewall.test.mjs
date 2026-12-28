@@ -1953,3 +1953,124 @@ test("Local Encrypted Personal Vault & FHE-ready export (v3.13.0 Option B)", asy
   assert.match(bgSrc, /captureSiteContent:\s*false/, "captureSiteContent must default to false (opt-in)");
   assert.match(bgSrc, /captureFormSubmit:\s*false/, "captureFormSubmit must default to false (opt-in)");
 });
+
+test("Vault-enriched local offer matching & Paillier HE encrypted ad-auction matching (zero plaintext sent)", async () => {
+  const { matchOffersLocally } = await import("../src/retargeting.js");
+  const {
+    buildClientHeFeatureVector,
+    decryptHeAuctionOffers,
+    encryptHeFeatureVector,
+    generateHeKeypair,
+    HE_ALL_FEATURE_SLOTS,
+    restoreHeKeypair,
+    serializeHeKeypair,
+  } = await import("../src/heMatcher.js");
+  const { PublicKey } = await import("../src/paillierBundle.js");
+
+  const nowMs = Date.now();
+  const futureSec = Math.floor(nowMs / 1000) + 86_400;
+  const offers = [
+    {
+      offerId: "rto_vault_shoes",
+      sponsorName: "TrailCo",
+      unionId: "du_ecommerce_shopping_intent",
+      domain: "trailco.example",
+      topic: "running-shoes",
+      intentStages: ["comparison", "cart"],
+      regionCohorts: ["US-TX"],
+      headline: "Austin Trail Running Drop",
+      bodyText: "Free sizing guide for marathon runners.",
+      offerUsdc: 1.5,
+      ctaUrl: "https://trailco.example/drop",
+      maxImpressionsPerWeek: 3,
+      expiresAt: futureSec,
+      active: true,
+    },
+    {
+      offerId: "rto_other_topic",
+      sponsorName: "KitchenCo",
+      unionId: "du_ecommerce_shopping_intent",
+      domain: "kitchenco.example",
+      topic: "food-cooking",
+      intentStages: ["comparison"],
+      headline: "Cast Iron Skillet Sale",
+      bodyText: "Seasonal cookware.",
+      offerUsdc: 1.0,
+      ctaUrl: "https://kitchenco.example/sale",
+      maxImpressionsPerWeek: 3,
+      expiresAt: futureSec,
+      active: true,
+    },
+  ];
+
+  // 1. Vault-enriched matching works with ZERO localSessions
+  const personalVault = {
+    profile: { interest: "marathon", size: "10.5" },
+    location: { label: "Austin, TX 787", regionCohort: "US-TX" },
+    siteContent: [
+      {
+        domain: "runnersworld.com",
+        titleClean: "Best trail shoes 2026",
+        topic: "running-shoes",
+        excerpt: "Comparison of carbon plate running shoes for Austin hills.",
+        capturedAt: Math.floor(nowMs / 1000),
+      },
+    ],
+  };
+  const vaultMatches = matchOffersLocally({ offers, localSessions: [], personalVault, nowMs });
+  assert.equal(vaultMatches.length, 1);
+  assert.equal(vaultMatches[0].offerId, "rto_vault_shoes");
+  assert.equal(vaultMatches[0].vaultEnriched, true);
+  assert.equal(vaultMatches[0].source, "local-vault-match");
+  assert.equal(vaultMatches[0].matchedRegion, "US-TX");
+  assert.equal(vaultMatches[0].zeroPiiSent, true);
+
+  // 2. Real Paillier additive homomorphic matching (1024-bit for fast unit tests)
+  const keys = await generateHeKeypair({ bitLength: 1024 });
+  const restored = restoreHeKeypair(serializeHeKeypair(keys));
+  const fv = buildClientHeFeatureVector({ localSessions: [], personalVault, userRegion: "US-TX", nowMs });
+  assert.ok(fv["running-shoes"] >= 1);
+  assert.equal(fv["region:US"], 1);
+  assert.equal(fv["food-cooking"], 0);
+
+  const encA = encryptHeFeatureVector({ publicKey: restored.publicKey, featureVector: fv });
+  const encB = encryptHeFeatureVector({ publicKey: restored.publicKey, featureVector: fv });
+  assert.equal(Object.keys(encA.ciphertexts).length, HE_ALL_FEATURE_SLOTS.length);
+  assert.notEqual(
+    encA.ciphertexts["food-cooking"],
+    encB.ciphertexts["food-cooking"],
+    "IND-CPA semantic security: encrypting 0 twice must produce distinct ciphertexts"
+  );
+
+  // Simulate server blind evaluation (no private key!)
+  const serverPub = new PublicKey(BigInt("0x" + encA.publicKey.nHex), BigInt("0x" + encA.publicKey.gHex));
+  const evalOffer = (o) => {
+    let acc = serverPub.encrypt(0n);
+    if (encA.ciphertexts[o.topic]) {
+      acc = serverPub.addition(acc, serverPub.multiply(BigInt("0x" + encA.ciphertexts[o.topic]), 3n));
+    }
+    for (const rc of o.regionCohorts || []) {
+      const cc = rc.split("-")[0];
+      if (encA.ciphertexts[`region:${cc}`]) {
+        acc = serverPub.addition(acc, serverPub.multiply(BigInt("0x" + encA.ciphertexts[`region:${cc}`]), 2n));
+      }
+    }
+    return { ...o, encryptedScoreHex: acc.toString(16) };
+  };
+  const decOffers = decryptHeAuctionOffers({
+    privateKey: restored.privateKey,
+    evaluatedOffers: offers.map(evalOffer),
+    minScore: 3,
+    epochWeek: "2026-W52",
+  });
+  assert.equal(decOffers.length, 1);
+  assert.equal(decOffers[0].offerId, "rto_vault_shoes");
+  assert.equal(decOffers[0].heVerified, true);
+  assert.ok(decOffers[0].heScore >= 5);
+
+  // 3. Static MV3 CSP safety check on paillierBundle.js
+  const bundleSrc = fs.readFileSync(path.join(extRoot, "src", "paillierBundle.js"), "utf8");
+  assert.ok(!/\beval\s*\(/.test(bundleSrc), "paillierBundle.js must have zero eval");
+  assert.ok(!bundleSrc.includes("self.crypto"), "paillierBundle.js must use globalThis.crypto");
+  assert.ok(!/from\s+["']node:/.test(bundleSrc), "paillierBundle.js must have zero node: imports");
+});

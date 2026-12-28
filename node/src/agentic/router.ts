@@ -140,6 +140,7 @@ import {
   isDomainOwnedByCaller,
   RETARGETING_COHORT_K_THRESHOLD,
 } from "./retargeting";
+import { evaluateEncryptedHeAuction } from "./heMatch";
 import { verifyConsentReceipt } from "./receipts";
 import { assertSafeExternalUrl, SafeFetchOptions } from "./ssrfGuard";
 import {
@@ -4017,7 +4018,8 @@ export async function tryHandleAgenticRoute(
 
   if (pathname === "/v1/retargeting/abandonments" && method === "GET") {
     const category = url.searchParams.get("category") || undefined;
-    const res = listWarmCategoryPools({ store, nowSec, category });
+    const unionId = url.searchParams.get("unionId") || undefined;
+    const res = listWarmCategoryPools({ store, nowSec, category, unionId });
     return jsonReply(200, res, { "Cache-Control": "public, max-age=60" });
   }
 
@@ -4043,6 +4045,24 @@ export async function tryHandleAgenticRoute(
       nowSec,
     });
     return jsonReply(200, res, { "Cache-Control": "public, max-age=30" });
+  }
+
+  // 15F. Encrypted Homomorphic Ad-Auction Matching (Paillier PHE — zero plaintext interests seen)
+  if (pathname === "/v1/retargeting/he-match" && method === "POST") {
+    if (!consumeIpRouteLimit("retargeting_he_match", clientIp, 15, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited" });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const unionIdFilter = url.searchParams.get("unionId") || undefined;
+    const res = evaluateEncryptedHeAuction({
+      store,
+      rawBody: parsed.body,
+      nowSec,
+      unionIdFilter,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, res.data, { "Cache-Control": "no-store" });
   }
 
   return null;
