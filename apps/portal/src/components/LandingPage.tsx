@@ -358,11 +358,9 @@ export function LandingPage({
                 <button type="button" className="v2-btn v2-btn-gold v2-btn-lg" onClick={onOpenOnboard}>
                   Connect Your Website →
                 </button>
-                {onOpenComplianceProofs && (
-                  <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenComplianceProofs}>
-                    Start Compliance Free →
-                  </button>
-                )}
+                <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenOnboard}>
+                  Free Compliance Suite →
+                </button>
                 {onOpenDataUnions && (
                   <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenDataUnions}>
                     Explore Data Unions
@@ -1394,11 +1392,9 @@ export function LandingPage({
               <button type="button" className="v2-btn v2-btn-gold v2-btn-lg" onClick={onOpenOnboard}>
                 Connect Website Now →
               </button>
-              {onOpenComplianceProofs && (
-                <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenComplianceProofs}>
-                  Start Compliance Free →
-                </button>
-              )}
+              <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenOnboard}>
+                Free Compliance Suite →
+              </button>
               {onOpenDataUnions && (
                 <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenDataUnions}>
                   Explore Data Unions

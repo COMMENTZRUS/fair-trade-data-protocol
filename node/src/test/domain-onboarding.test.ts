@@ -92,9 +92,17 @@ test("DNS TXT domain verification & Origin spoof enforcement protect website sni
       body: JSON.stringify({ domain: "example.com" }),
     });
     assert.equal(okVerify.status, 200);
-    const okBody = (await okVerify.json()) as { verified: boolean; matchedHost: string };
+    const okBody = (await okVerify.json()) as {
+      verified: boolean;
+      matchedHost: string;
+      complianceSuite?: { enrolled: boolean; planId: string; receiptsLimit: number; manifestUrl: string };
+    };
     assert.equal(okBody.verified, true);
     assert.equal(okBody.matchedHost, "_ftdp-verify.example.com");
+    assert.equal(okBody.complianceSuite?.enrolled, true);
+    assert.equal(okBody.complianceSuite?.planId, "free-community");
+    assert.equal(okBody.complianceSuite?.receiptsLimit, 10000);
+    assert.equal(okBody.complianceSuite?.manifestUrl, "https://example.com/.well-known/ftdp-consent.json");
 
     // 6. Register second domain and verify via apex <domain> TXT fallback
     const apexCreate = await fetchImpl(`${base}/api/v1/deployments/${depId}/domains`, {

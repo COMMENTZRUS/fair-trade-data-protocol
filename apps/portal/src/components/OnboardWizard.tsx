@@ -200,7 +200,7 @@ export function OnboardWizard(props: OnboardWizardProps) {
                   <span className="ftd-dash-live-dot" />
                   4 Simple Steps · 5-Minute Setup
                 </span>
-                <span className="ftd-dash-pill-dark gold">100% USDC Settlement</span>
+                <span className="ftd-dash-pill-dark gold">Free Compliance Suite Included (10k Records/Yr)</span>
                 {Boolean(props.connectedSiteCount && props.connectedSiteCount > 0) && (
                   <span className="ftd-dash-pill-dark">
                     {props.connectedSiteCount} Website{props.connectedSiteCount === 1 ? "" : "s"} on Account
@@ -208,11 +208,13 @@ export function OnboardWizard(props: OnboardWizardProps) {
                 )}
               </div>
               <h1 className="ftd-dash-hero-title" style={{ marginTop: "0.35em" }}>
-                Start Streaming Data &amp; Earning USDC
+                Sign Up, Verify DNS &amp; Activate Free Compliance Suite
               </h1>
               <p className="ftd-dash-hero-sub">
-                Create your account, add one DNS record, paste one lightweight tag, and watch your
-                privacy-safe behavioral stream live in your dashboard.
+                Verifying your DNS TXT record and pasting this 1 snippet automatically enrolls your site
+                in the <strong>Free Compliance Suite</strong> (up to 10,000 consent records/year,
+                <code> /.well-known/ftdp-consent.json</code> manifest &amp; Open-Loop Suppression — zero card
+                required) plus optional 96.5% USDC Data Union streaming.
               </p>
             </div>
             {isSignedIn && (
@@ -472,7 +474,7 @@ export function OnboardWizard(props: OnboardWizardProps) {
               <div style={{ borderTop: "1px solid var(--ftd-border-light)", paddingTop: "1.25em" }}>
                 <div className="ftd-row ftd-between" style={{ marginBottom: "0.6em" }}>
                   <strong style={{ color: "var(--ftd-heading-light)", fontSize: "1.02rem" }}>
-                    Paste this 1 TXT record into GoDaddy, Cloudflare, Namecheap, or Shopify Domains:
+                    Paste this 1 TXT record into GoDaddy, Cloudflare, Namecheap, or Shopify Domains (also activates Free Compliance Suite):
                   </strong>
                   {domainRecord.verified && <span className="ftd-badge live">DNS Verified ✓</span>}
                 </div>
@@ -569,7 +571,9 @@ export function OnboardWizard(props: OnboardWizardProps) {
               Paste One Privacy-Safe Tag Into <code>{domainRecord?.domain || "Your Website"}</code>
             </h2>
             <p style={{ fontSize: "0.94rem", color: "var(--ftd-text-light-muted)" }}>
-              Your snippet is already pre-configured with your deployment ID and{" "}
+              Your snippet is pre-configured with your deployment ID,{" "}
+              <strong>Free Compliance Suite</strong> (<code>free-community</code>, up to 10,000 consent
+              records/year, <code>jurisdiction: "AUTO"</code>), and{" "}
               <strong>{payoutRail === "solana-usdc" ? "Solana USDC" : "Ethereum USDC"}</strong>{" "}
               payout address. Passwords, credit cards, and auth cookies are hard-blocked inside the
               browser.

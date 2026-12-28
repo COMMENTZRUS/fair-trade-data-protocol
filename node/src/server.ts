@@ -77,6 +77,8 @@ import {
   validateHistoricalImportBatch,
 } from "./agentic/historicalImport";
 import { runAnalyticsConnectorBackfill } from "./agentic/connectors";
+import { getCompliancePlanStatus } from "./agentic/complianceBilling";
+import { upsertDomainConsentManifest } from "./agentic/postSsl";
 import { UnionChatRateLimiter, UnionChatTurn } from "./agentic/unionChat";
 import { X402PaymentVerifier } from "./agentic/x402";
 
@@ -2937,11 +2939,38 @@ export function createFtdpServer(options: FtdpServerOptions) {
         }
         record.verified = true;
         record.verifiedAt = currentNowSec();
+        // Auto-enroll DNS-verified websites into the Community Free Compliance Suite manifest if not yet customized
+        const verifyNowSec = currentNowSec();
+        const ag = ensureAgenticState(store);
+        const hostHdr = String(headers["host"] || "").trim();
+        const protoHdr = String(headers["x-forwarded-proto"] || "").trim().toLowerCase();
+        const apiBaseForManifest = hostHdr
+          ? `${protoHdr === "http" ? "http" : "https"}://${hostHdr}`
+          : "https://ftdp-node-production.up.railway.app";
+        if (!ag.complianceManifests || !Object.hasOwn(ag.complianceManifests, deploymentId)) {
+          upsertDomainConsentManifest({
+            store,
+            deploymentId,
+            rawBody: { domain: record.domain },
+            nowSec: verifyNowSec,
+            apiBaseUrl: apiBaseForManifest,
+          });
+        }
+        const planStatus = getCompliancePlanStatus(store, deploymentId, verifyNowSec);
         store.persist();
         return reply(200, {
           verified: true,
           matchedHost: check.matchedHost,
           data: record,
+          complianceSuite: {
+            enrolled: true,
+            planId: planStatus.activePlan.id,
+            planName: planStatus.activePlan.name,
+            receiptsLimit: planStatus.usage.receiptsLimit,
+            quotaPeriod: planStatus.quotaPeriod,
+            manifestUrl: `https://${record.domain}/.well-known/ftdp-consent.json`,
+            apiManifestEndpoint: `/v1/compliance/deployments/${encodeURIComponent(deploymentId)}/manifest`,
+          },
         });
       }
 

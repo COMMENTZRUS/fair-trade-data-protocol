@@ -426,7 +426,7 @@ export function DataUnionsPage({
   onOpenPrivateUnions,
   onOpenCleanRooms,
   onOpenLivingHistory,
-  onOpenComplianceProofs,
+  onOpenComplianceProofs: _onOpenComplianceProofs,
   onOpenDevelopers,
   copyText,
   notify,
@@ -1772,7 +1772,7 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
               <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", lineHeight: 1.5, marginBottom: 12 }}>
                 Free up to <strong>10,000 consent records/year</strong> with HubSpot, Klaviyo, Mailchimp, Zapier &amp; live Deletion Certificates. Growth $99/mo · Enterprise $599/mo (15% off annual).
               </p>
-              <button type="button" className="v2-btn v2-btn-gold v2-btn-sm" onClick={onOpenComplianceProofs || onOpenOnboard}>Start Compliance Free →</button>
+              <button type="button" className="v2-btn v2-btn-gold v2-btn-sm" onClick={onOpenOnboard}>Free Compliance Suite →</button>
             </div>
             <div className="v2-card" style={{ padding: 22 }}>
               <span className="v2-pill aqua" style={{ marginBottom: 10 }}>For Everyday Internet Users</span>

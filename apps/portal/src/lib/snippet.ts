@@ -31,7 +31,9 @@ export interface SnippetOptions {
   siteName?: string;
   autoCapture?: AutoCaptureConfig;
   includeAllowedCookies?: boolean;
+  includeCompliance?: boolean;
   compliance?: {
+    plan?: string;
     policyVersion?: string;
     jurisdiction?: string;
     defaultListSlug?: string;
@@ -46,8 +48,8 @@ export function buildSnippetCode(opts: SnippetOptions): string {
   const safeDeploymentId = opts.deploymentId || "YOUR_DEPLOYMENT_ID";
   const safeNamespace = opts.namespace || "your-site.com";
   const headerComment = opts.siteName
-    ? `<!-- Fair Trade Data Protocol v${SNIPPET_VERSION} — ${opts.siteName} (100% USDC, Zero PII) -->`
-    : `<!-- Fair Trade Data Protocol v${SNIPPET_VERSION} — Privacy-Safe Behavioral Stream (100% USDC) -->`;
+    ? `<!-- Fair Trade Data Protocol v${SNIPPET_VERSION} — ${opts.siteName} (Free Compliance Suite + 100% USDC, Zero PII) -->`
+    : `<!-- Fair Trade Data Protocol v${SNIPPET_VERSION} — Free Compliance Suite & Behavioral Stream (100% USDC) -->`;
 
   const walletLine =
     opts.payoutRail === "ethereum-usdc"
@@ -58,8 +60,10 @@ export function buildSnippetCode(opts: SnippetOptions): string {
     ? `,\n    allowedCookies: ["theme", "locale"] // Passwords, cards & logins shredded locally in browser; zero raw PII`
     : "";
 
-  const complianceLine = opts.compliance
-    ? `,\n    compliance: {\n      policyVersion: ${JSON.stringify(opts.compliance.policyVersion || "2026-04")},\n      jurisdiction: ${JSON.stringify(opts.compliance.jurisdiction || "GLOBAL")},\n      defaultListSlug: ${JSON.stringify(opts.compliance.defaultListSlug || "default-contacts")}\n    }`
+  const includeCompliance = opts.includeCompliance !== false;
+  const comp = opts.compliance || {};
+  const complianceLine = includeCompliance
+    ? `,\n    compliance: {\n      plan: ${JSON.stringify(comp.plan || "free-community")}, // DNS verify + snippet auto-enrolls Free Compliance Suite (10,000 records/yr)\n      policyVersion: ${JSON.stringify(comp.policyVersion || "2026-04")},\n      jurisdiction: ${JSON.stringify(comp.jurisdiction || "AUTO")},\n      defaultListSlug: ${JSON.stringify(comp.defaultListSlug || "default-contacts")}\n    }`
     : "";
 
   return `${headerComment}
