@@ -1034,7 +1034,7 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
             <div className="v2-card-dark" style={{ padding: 14 }}>
               <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", textTransform: "uppercase", color: "#8ee0d6" }}>Contributor Seats</div>
               <div style={{ fontSize: "1.55rem", fontWeight: 800, color: "#ffffff" }}>{liveSource ? totalContributors.toLocaleString() : "—"}</div>
-              <div style={{ fontSize: "0.74rem", color: "rgba(220,238,248,0.72)" }}>Summed across {unions.length} pools (multi-union nodes counted per pool)</div>
+              <div style={{ fontSize: "0.74rem", color: "rgba(220,238,248,0.72)" }}>Summed across {unions.length} pools</div>
             </div>
             <div className="v2-card-dark" style={{ padding: 14 }}>
               <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", textTransform: "uppercase", color: "#8ee0d6" }}>Consented Zero-PII Signals</div>
