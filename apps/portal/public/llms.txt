@@ -25,6 +25,7 @@
 
 ## Active Data Unions
 - ftdp-panorama-behavioral-ad-union (behavioral-ads): $0.25 USDC/query | 96.5% publishers / 3.5% protocol | zero PII (piiFields: 0) | GET https://ftdp-node-production.up.railway.app/v1/x402/unions/ftdp-panorama-behavioral-ad-union/query
+- du_ecommerce_shopping_intent (ecommerce-shopping): $0.35 USDC/query | 96.5% publishers / 3.5% protocol | zero PII (piiFields: 0) | GET https://ftdp-node-production.up.railway.app/v1/x402/unions/du_ecommerce_shopping_intent/query
 - du_ai_training_verified (ai-training-rag): $0.5 USDC/query | 96.5% publishers / 3.5% protocol | zero PII (piiFields: 0) | GET https://ftdp-node-production.up.railway.app/v1/x402/unions/du_ai_training_verified/query
 - du_topnews_crypto_pulse (crypto-news): $0.15 USDC/query | 96.5% publishers / 3.5% protocol | zero PII (piiFields: 0) | GET https://ftdp-node-production.up.railway.app/v1/x402/unions/du_topnews_crypto_pulse/query
 - du_ugc_creator_trends (ugc-creator): $0.2 USDC/query | 96.5% publishers / 3.5% protocol | zero PII (piiFields: 0) | GET https://ftdp-node-production.up.railway.app/v1/x402/unions/du_ugc_creator_trends/query

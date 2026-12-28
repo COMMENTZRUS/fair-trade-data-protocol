@@ -34,6 +34,11 @@ export const DEFAULT_DATA_UNIONS = [
     summary: "Open-web shopping, product research & ad/CTR benchmarks",
   },
   {
+    id: "du_ecommerce_shopping_intent",
+    name: "E-Commerce & Shopping Intent",
+    summary: "Pure retail product research, comparisons & cart demand (0 SKUs/PII)",
+  },
+  {
     id: "du_ai_training_verified",
     name: "Verified AI Training & RAG",
     summary: "Consented reading depth, scroll completion & topic signals for AI",

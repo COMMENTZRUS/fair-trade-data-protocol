@@ -231,7 +231,8 @@ const DEFAULT_SETTINGS = {
   aiProvider: "ftdp-default", // Always defaults to Living History's Google Gemini model
   openRouterModel: DEFAULT_OPENROUTER_MODEL,
   unionId: DEFAULT_UNION_ID,
-  selectedUnionIds: [...DEFAULT_SELECTED_UNION_IDS], // All 4 core Data Unions auto-selected on fresh install (empty = local-only)
+  selectedUnionIds: [...DEFAULT_SELECTED_UNION_IDS], // All 5 core Data Unions auto-selected on fresh install (empty = local-only)
+  ecommerceUnionMigrated: true, // Prevents re-adding if user later unchecks du_ecommerce_shopping_intent
   nodeUrl: DEFAULT_NODE_URL,
   customBlockedDomains: [],
   pausedUntilMs: 0,
@@ -502,10 +503,20 @@ async function getStateUnlocked() {
   ]);
   const storedSettings = data.settings || {};
   const merged = { ...DEFAULT_SETTINGS, ...storedSettings };
+  let settingsDirty = false;
   if (!Array.isArray(storedSettings.selectedUnionIds)) {
     merged.selectedUnionIds = [...DEFAULT_SELECTED_UNION_IDS];
+    merged.ecommerceUnionMigrated = true;
   } else {
     merged.selectedUnionIds = normalizeUnionIdList(storedSettings.selectedUnionIds);
+    // One-time upgrade: auto-enroll existing active contributors (not local-only []) into E-Commerce & Shopping Intent
+    if (!storedSettings.ecommerceUnionMigrated) {
+      if (merged.selectedUnionIds.length > 0 && !merged.selectedUnionIds.includes("du_ecommerce_shopping_intent")) {
+        merged.selectedUnionIds = [...merged.selectedUnionIds, "du_ecommerce_shopping_intent"];
+      }
+      merged.ecommerceUnionMigrated = true;
+      settingsDirty = true;
+    }
   }
   const hasOpenRouterKey = Boolean(
     typeof data.aiCredentials?.openRouterApiKey === "string" &&
@@ -515,7 +526,6 @@ async function getStateUnlocked() {
   merged.openRouterModel = isValidOpenRouterModelId(merged.openRouterModel)
     ? merged.openRouterModel.trim()
     : DEFAULT_OPENROUTER_MODEL;
-  let settingsDirty = false;
   if (!merged.attestNodeId || !/^node_[a-f0-9]{12,48}$/i.test(merged.attestNodeId)) {
     merged.attestNodeId =
       merged.nodeId && /^node_[a-f0-9]{12,48}$/i.test(merged.nodeId)
@@ -1603,6 +1613,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             aiProvider: nextAiProvider,
             openRouterModel: nextOpenRouterModel,
             selectedUnionIds: nextSelectedUnionIds,
+            ecommerceUnionMigrated: true,
             unionId:
               typeof msg.unionId === "string" && msg.unionId.trim()
                 ? msg.unionId.trim()

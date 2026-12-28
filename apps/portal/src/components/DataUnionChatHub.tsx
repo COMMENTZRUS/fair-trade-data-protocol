@@ -66,6 +66,15 @@ const FALLBACK_UNIONS: X402UnionItem[] = [
     splitBps: { publishers: 9650, protocol: 350 },
   },
   {
+    id: "du_ecommerce_shopping_intent",
+    name: "E-Commerce & Shopping Intent",
+    category: "ecommerce-shopping",
+    description: "Pure retail & D2C shopping intent co-op pooling zero-PII product research, comparison stages, and category-level cart demand (zero SKUs, zero PII).",
+    pricePerQueryUsdc: 0.35,
+    contributorCount: 1,
+    splitBps: { publishers: 9650, protocol: 350 },
+  },
+  {
     id: "du_ai_training_verified",
     name: "Verified AI Training & RAG",
     category: "ai-training-rag",

@@ -31,6 +31,10 @@ function ensureCanonicalSolanaUnions(store: FtdpStore) {
       name: "Panorama Behavioral & Shopping Intent",
     },
     {
+      id: "du_ecommerce_shopping_intent",
+      name: "E-Commerce & Shopping Intent",
+    },
+    {
       id: "du_ai_training_verified",
       name: "Verified AI Training & RAG",
     },

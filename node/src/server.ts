@@ -277,6 +277,7 @@ const MAX_DEPLOYMENTS_PER_OWNER = 50;
 
 const CANONICAL_OPEN_B2B_UNIONS = new Set([
   "ftdp-panorama-behavioral-ad-union",
+  "du_ecommerce_shopping_intent",
   "du_ai_training_verified",
   "du_topnews_crypto_pulse",
   "du_ugc_creator_trends",

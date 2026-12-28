@@ -133,7 +133,7 @@ test("10 -> 4 Data Union consolidation migrates legacy signals, stats & deployme
   const ag = ensureAgenticState(store);
   const catalogIds = Object.keys(ag.unionCatalog).sort();
   assert.deepEqual(catalogIds, [...CANONICAL_DATA_UNION_IDS].sort());
-  assert.equal(catalogIds.length, 4);
+  assert.equal(catalogIds.length, 5);
   assert.equal(resolveCanonicalUnionId("split_du_verified_viewers"), "ftdp-panorama-behavioral-ad-union");
   assert.equal(resolveCanonicalUnionId("du_web3_ctr_benchmarks"), "ftdp-panorama-behavioral-ad-union");
   assert.equal(resolveCanonicalUnionId("topnews-pool"), "du_topnews_crypto_pulse");
@@ -410,8 +410,8 @@ test("Daily 3:00 AM Eastern Time (America/New_York) scheduler handles EST/EDT an
     force: true,
     env: {},
   });
-  assert.equal(snap.unionCount, 4);
-  assert.equal(snap.provedCount, 4);
+  assert.equal(snap.unionCount, 5);
+  assert.equal(snap.provedCount, 5);
   assert.equal(snap.dayKey, "2026-12-22");
   assert.ok(snap.unions.every((u) => u.groth16Verified && u.piiFields === 0));
 
@@ -435,7 +435,7 @@ test("Daily 3:00 AM Eastern Time (America/New_York) scheduler handles EST/EDT an
     assert.equal(getJson.schedule.hour, 3);
     assert.match(getJson.schedule.label, /03:00 AM ET/);
     assert.equal(getJson.snapshots.length, 1);
-    assert.equal(getJson.snapshots[0].unionCount, 4);
+    assert.equal(getJson.snapshots[0].unionCount, 5);
 
     // Legacy alias x402 query resolves silently without 404
     const aliasRes = await fetch(`http://127.0.0.1:${addr.port}/v1/x402/unions/split_du_verified_viewers/query`);
@@ -454,7 +454,7 @@ test("Daily 3:00 AM Eastern Time (America/New_York) scheduler handles EST/EDT an
     assert.equal(authPost.status, 200);
     const authJson = (await authPost.json()) as { ok: boolean; snapshot: { unionCount: number } };
     assert.equal(authJson.ok, true);
-    assert.equal(authJson.snapshot.unionCount, 4);
+    assert.equal(authJson.snapshot.unionCount, 5);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

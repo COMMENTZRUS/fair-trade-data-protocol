@@ -661,6 +661,7 @@ export function DecentralizedAccessStudio({
                 Data Union
                 <select className="ftd-input" style={{ width: "100%", marginTop: 4 }} value={solUnionId} onChange={(e) => setSolUnionId(e.target.value)}>
                   <option value="ftdp-panorama-behavioral-ad-union">Panorama Behavioral &amp; Shopping Intent</option>
+                  <option value="du_ecommerce_shopping_intent">E-Commerce &amp; Shopping Intent</option>
                   <option value="du_ai_training_verified">Verified AI Training &amp; RAG</option>
                   <option value="du_topnews_crypto_pulse">News, Media &amp; Crypto Pulse</option>
                   <option value="du_ugc_creator_trends">Creator &amp; Community Trends</option>

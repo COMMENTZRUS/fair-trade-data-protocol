@@ -517,6 +517,7 @@ export interface DatasetPrivacyLedgerEntry {
 
 export const CANONICAL_DATA_UNION_IDS = [
   "ftdp-panorama-behavioral-ad-union",
+  "du_ecommerce_shopping_intent",
   "du_ai_training_verified",
   "du_topnews_crypto_pulse",
   "du_ugc_creator_trends",
@@ -559,6 +560,29 @@ const DEFAULT_UNION_PROFILES: UnionCatalogProfile[] = [
       trafficChannels: "map<string, integer>",
       deviceClasses: "map<desktop|mobile|tablet, integer>",
       regionCohorts: "map<iso2, integer>",
+      piiFields: "0 (enforced fail-closed)",
+    },
+    stats: { queriesCount: 0, totalUsdc: 0, publisherShareUsdc: 0, protocolFeeUsdc: 0, signalCount: 0, lastSignalAt: 0 },
+  },
+  {
+    id: "du_ecommerce_shopping_intent",
+    name: "E-Commerce & Shopping Intent",
+    category: "ecommerce-shopping",
+    description:
+      "Pure retail & D2C shopping intent co-op pooling zero-PII product research, price/spec comparison stages, category-level cart abandonment velocity, device mix, and coarse regional demand — settled 96.5% to verified merchants & sites in USDC.",
+    pricePerQueryUsdc: 0.35,
+    minPriceUsdc: 0.1,
+    maxPriceUsdc: 15.0,
+    splitBps: { publishers: 9650, protocol: 350 },
+    zeroPiiGuaranteed: true,
+    schema: {
+      topic: "string (product category / vertical slug — zero SKUs, zero order IDs)",
+      intentStage: "string (discovery | comparison | cart | research)",
+      eventCount: "integer (consented aggregate count)",
+      engagementBuckets: "map<string, integer>",
+      trafficChannels: "map<string, integer>",
+      deviceClasses: "map<desktop|mobile|tablet, integer>",
+      regionCohorts: "map<regionCohort, integer> (locale/timezone-derived, zero IP, k>=20 rollup)",
       piiFields: "0 (enforced fail-closed)",
     },
     stats: { queriesCount: 0, totalUsdc: 0, publisherShareUsdc: 0, protocolFeeUsdc: 0, signalCount: 0, lastSignalAt: 0 },

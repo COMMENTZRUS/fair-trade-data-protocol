@@ -270,6 +270,15 @@
       "queryUrl": "https://ftdp-node-production.up.railway.app/v1/x402/unions/ftdp-panorama-behavioral-ad-union/query"
     },
     {
+      "id": "du_ecommerce_shopping_intent",
+      "name": "E-Commerce & Shopping Intent",
+      "category": "ecommerce-shopping",
+      "pricePerQueryUsdc": 0.35,
+      "splitBps": { "publishers": 9650, "protocol": 350 },
+      "zeroPiiGuaranteed": true,
+      "queryUrl": "https://ftdp-node-production.up.railway.app/v1/x402/unions/du_ecommerce_shopping_intent/query"
+    },
+    {
       "id": "du_ai_training_verified",
       "name": "Verified AI Training & RAG",
       "category": "ai-training-rag",

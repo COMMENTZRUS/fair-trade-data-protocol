@@ -782,11 +782,12 @@ test("H-10: validateCustomNodeUrl blocks SSRF/private/metadata IPs, creds & clea
   assert.equal(ok.permissionPattern, "https://community-node.example.com/*");
 });
 
-test("All 4 core Data Unions are auto-selected by default and legacy aliases normalize cleanly", () => {
-  assert.equal(DEFAULT_DATA_UNIONS.length, 4);
+test("All 5 core Data Unions are auto-selected by default and legacy aliases normalize cleanly", () => {
+  assert.equal(DEFAULT_DATA_UNIONS.length, 5);
   const ids = DEFAULT_DATA_UNIONS.map((u) => u.id);
-  assert.equal(new Set(ids).size, 4, "All 4 core Data Union IDs must be unique");
-  assert.equal(DEFAULT_SELECTED_UNION_IDS.length, 4);
+  assert.equal(new Set(ids).size, 5, "All 5 core Data Union IDs must be unique");
+  assert.ok(ids.includes("du_ecommerce_shopping_intent"));
+  assert.equal(DEFAULT_SELECTED_UNION_IDS.length, 5);
   assert.deepEqual(DEFAULT_SELECTED_UNION_IDS, ids);
 
   const bgSrc = fs.readFileSync(path.join(extRoot, "src", "background.js"), "utf8");
@@ -1447,7 +1448,7 @@ test("AI chat system prompts know FTDP, the 4 core Data Unions, and live Setting
     },
   });
   const localOnlySys = localOnlyBuilt.messages[0].content;
-  assert.ok(localOnlySys.includes("0 of 4 core Data Unions (local-only mode"));
+  assert.ok(localOnlySys.includes("0 of 5 core Data Unions (local-only mode"));
   assert.ok(localOnlySys.includes("ZK Light Node=OFF"));
 
   const bgSrc = fs.readFileSync(path.join(extRoot, "src", "background.js"), "utf8");

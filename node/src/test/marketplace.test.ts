@@ -79,7 +79,7 @@ test("Ocean-Inspired USDC Marketplace: free k>=10 sample, SLA score, 1-click USD
   const catRes = await call("GET", "/v1/x402/unions");
   assert.equal(catRes.status, 200);
   const unions = catRes.json.data as Array<Record<string, unknown>>;
-  assert.equal(unions.length, 4);
+  assert.equal(unions.length, 5);
   const target = unions.find((u) => u.id === unionId)!;
   const sla = target.qualitySla as { score: number; grade: string; breakdown: Record<string, number> };
   assert.ok(sla && sla.score >= 0 && sla.score <= 100);
@@ -422,6 +422,7 @@ test("Pricing ladder & idempotent legacy default price migration preserve custom
     ["du_topnews_crypto_pulse", 0.15, [12, 135, 1350]],
     ["du_ugc_creator_trends", 0.2, [16, 180, 1800]],
     ["ftdp-panorama-behavioral-ad-union", 0.25, [20, 225, 2250]],
+    ["du_ecommerce_shopping_intent", 0.35, [28, 315, 3150]],
     ["du_ai_training_verified", 0.5, [40, 450, 4500]],
   ];
   for (const [id, perQuery, [p24h, p30d, pAnnual]] of expected) {

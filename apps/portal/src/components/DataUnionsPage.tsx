@@ -230,6 +230,28 @@ const FALLBACK_UNIONS: LiveUnionItem[] = [
     },
   },
   {
+    id: "du_ecommerce_shopping_intent",
+    name: "E-Commerce & Shopping Intent",
+    category: "ecommerce-shopping",
+    description:
+      "Pure retail & D2C shopping intent co-op pooling zero-PII product research, comparison stages, category-level cart abandonment velocity, device mix, and coarse regional demand — settled 96.5% to verified merchants & sites in USDC.",
+    pricePerQueryUsdc: 0.35,
+    splitBps: { publishers: 9650, protocol: 350 },
+    zeroPiiGuaranteed: true,
+    piiFields: 0,
+    contributorCount: 0,
+    schema: {
+      topic: "string (product category / vertical slug — zero SKUs, zero order IDs)",
+      intentStage: "string (discovery | comparison | cart | research)",
+      eventCount: "integer (consented aggregate count)",
+      engagementBuckets: "map<string, integer>",
+      trafficChannels: "map<string, integer>",
+      deviceClasses: "map<desktop|mobile|tablet, integer>",
+      regionCohorts: "map<regionCohort, integer> (locale/timezone-derived, zero IP, k>=20 rollup)",
+      piiFields: "0 (enforced fail-closed)",
+    },
+  },
+  {
     id: "du_ai_training_verified",
     name: "Verified AI Training & RAG",
     category: "ai-training-rag",
@@ -294,6 +316,7 @@ const FALLBACK_UNIONS: LiveUnionItem[] = [
 const CATEGORY_LABELS: Record<string, string> = {
   all: "All Unions",
   "behavioral-ads": "Shopping & Ads",
+  "ecommerce-shopping": "E-Commerce & Retail",
   "ai-training-rag": "AI Training & RAG",
   "crypto-news": "News & Crypto",
   "ugc-creator": "Creators & UGC",

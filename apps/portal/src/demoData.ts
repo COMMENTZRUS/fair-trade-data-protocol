@@ -90,6 +90,21 @@ export const DEMO_UNIONS: DataUnion[] = [
     deploymentIds: [DEMO_DEPLOYMENTS[1].id],
   },
   {
+    id: "du_ecommerce_shopping_intent",
+    name: "E-Commerce & Shopping Intent",
+    chainMode: "solana",
+    solana: {
+      cluster: "mainnet-beta",
+      programId: SOLANA_MAINNET_PROGRAMS.adminUnion.programId,
+      splitterPda: "",
+      variant: "admin",
+      payoutMint: SOLANA_MAINNET_USDC_MINT,
+      payoutSymbol: "USDC",
+    },
+    kind: "ADMIN_CONTROLLED",
+    deploymentIds: [DEMO_DEPLOYMENTS[0].id],
+  },
+  {
     id: "du_ugc_creator_trends",
     name: "Creator & Community Trends",
     chainMode: "solana",

@@ -1011,6 +1011,7 @@ function buildBehavioralProfileLines(
 
 const CORE_DATA_UNION_LABELS: Readonly<Record<string, string>> = {
   "ftdp-panorama-behavioral-ad-union": "Panorama Behavioral & Shopping Intent",
+  du_ecommerce_shopping_intent: "E-Commerce & Shopping Intent",
   du_ai_training_verified: "Verified AI Training & RAG",
   du_topnews_crypto_pulse: "News, Media & Crypto Pulse",
   du_ugc_creator_trends: "Creator & Community Trends",
@@ -1058,11 +1059,11 @@ function sanitizeProtocolStatus(raw: unknown): SanitizedProtocolStatus | undefin
 function buildProtocolContextLines(protocolStatus?: SanitizedProtocolStatus): string[] {
   const unionSummary = protocolStatus
     ? protocolStatus.selectedUnionIds.length === 0
-      ? "Currently joined in this user's Settings: 0 of 4 core Data Unions (local-only mode — no Data Union topic trends are being uploaded right now)."
+      ? "Currently joined in this user's Settings: 0 of 5 core Data Unions (local-only mode — no Data Union topic trends are being uploaded right now)."
       : `Currently joined in this user's Settings (${protocolStatus.selectedUnionIds.length} active): ${protocolStatus.selectedUnionIds
           .map((id) => (CORE_DATA_UNION_LABELS[id] ? `${CORE_DATA_UNION_LABELS[id]} (${id})` : id))
           .join(", ")}.`
-    : "By default on fresh install, all 4 core Data Unions are auto-selected (the user can verify or toggle exact active unions anytime in Settings).";
+    : "By default on fresh install, all 5 core Data Unions are auto-selected (the user can verify or toggle exact active unions anytime in Settings).";
 
   const toggleLine = protocolStatus
     ? `Live Settings snapshot${protocolStatus.extensionVersion ? ` (v${protocolStatus.extensionVersion})` : ""}: recording=${protocolStatus.recordingEnabled ? "ON" : "PAUSED"}, ZK Light Node=${protocolStatus.lightNodeEnabled ? "ON" : "OFF"}, Edge LDP=${protocolStatus.edgeDpEnabled ? `ON (k-RR epsilon=${protocolStatus.edgeEpsilon})` : "OFF"}, 6h rotating node ID=${protocolStatus.ephemeralNodeRotation ? "ON" : "OFF"}.`
@@ -1074,7 +1075,7 @@ function buildProtocolContextLines(protocolStatus?: SanitizedProtocolStatus): st
     "- Keep these TWO separate pipelines strictly clear whenever asked about streaming, privacy, or Data Unions:",
     "  1. Local Living History & This AI Chat: Full non-sensitive browsing sessions (titles, hosts, dwell times) live locally on the user's device. When chatting here, only the matched sanitized session snapshot is sent ephemerally to answer the question — never stored on the FTDP server.",
     "  2. Zero-PII Data Union Streaming (POST /v1/passport/batch-signals -> ftdp-node-production.up.railway.app): Separately from this chat, the extension batches ONLY coarse, zero-PII topic trend counts plus an optional coarse locale/timezone region cohort (e.g. US, US-ET — never IP/GPS/ZIP) (piiFields: 0 — zero URLs, zero page titles, zero search queries, zero keystrokes, zero banking/medical/auth/email/private sites) into the user's selected FTDP Data Unions.",
-    "- The 4 core FTDP Data Unions: (1) Panorama Behavioral & Shopping Intent (ftdp-panorama-behavioral-ad-union), (2) Verified AI Training & RAG (du_ai_training_verified), (3) News, Media & Crypto Pulse (du_topnews_crypto_pulse), (4) Creator & Community Trends (du_ugc_creator_trends).",
+    "- The 5 core FTDP Data Unions: (1) Panorama Behavioral & Shopping Intent (ftdp-panorama-behavioral-ad-union), (2) E-Commerce & Shopping Intent (du_ecommerce_shopping_intent), (3) Verified AI Training & RAG (du_ai_training_verified), (4) News, Media & Crypto Pulse (du_topnews_crypto_pulse), (5) Creator & Community Trends (du_ugc_creator_trends).",
     `- ${unionSummary}`,
     `- ${toggleLine}`,
     "- Verification & Economics: Daily 3 AM ET RISC Zero zkVM snapshots prove proportional publisher shares & zero-PII claims; the browser ZK Light Node checks BLS12-381 Groth16 proofs locally against a pinned verifying key, cross-checks Solana Mainnet-Beta, and links Arweave DA receipts. Pure B2B USDC split (no user wallet needed): 96.5% supports verified websites & publishers, 3.5% sustains the Fair Trade Data Foundation.",
