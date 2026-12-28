@@ -1223,7 +1223,7 @@ export function LivingHistoryPage({
                 fontWeight: 800,
               }}
             >
-              Three Calm, Simple Tabs — Built for Everyday Browsing
+              Three Simple Tabs — Built for Everyday Browsing
             </h2>
             <p style={{ color: "#b6d4e4", fontSize: "0.95rem", lineHeight: 1.6 }}>
               No complicated crypto menus or technical clutter. Everything lives inside three clean
