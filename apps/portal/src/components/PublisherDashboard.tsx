@@ -156,6 +156,8 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
   const [activeTab, setActiveTab] = useState<DashTab>("analytics");
   const [gate2Tab, setGate2Tab] = useState<Gate2Tab>("setup");
   const hadDepRef = React.useRef(false);
+  const analyticsReqIdRef = React.useRef(0);
+  const [siteFilter, setSiteFilter] = useState("");
   const [analytics, setAnalytics] = useState<AnalyticsPayload | null>(null);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -216,6 +218,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
         : DEFAULT_CONSENT_BITS
     );
     setConfirmDelete(false);
+    setCsvDone(false);
   }, [
     currentDep?.id,
     currentDep?.name,
@@ -227,6 +230,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
   ]);
 
   const fetchAnalytics = useCallback(async () => {
+    const reqId = ++analyticsReqIdRef.current;
     if (!currentDep?.id) {
       setAnalytics(null);
       setAnalyticsError(null);
@@ -239,16 +243,21 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
     }
     setLoading(true);
     setAnalyticsError(null);
+    setAnalytics((prev) => (prev?.deployment?.id === currentDep.id ? prev : null));
     try {
       const data = await props.api.getAnalytics(currentDep.id);
+      if (analyticsReqIdRef.current !== reqId) return;
       setAnalytics(data);
     } catch (err) {
+      if (analyticsReqIdRef.current !== reqId) return;
       setAnalytics(null);
       setAnalyticsError(
         err instanceof Error ? err.message : "Could not load live analytics from ftdp-node."
       );
     } finally {
-      setLoading(false);
+      if (analyticsReqIdRef.current === reqId) {
+        setLoading(false);
+      }
     }
   }, [props.api, currentDep?.id, props.nodeOnline]);
 
@@ -441,7 +450,9 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
       payoutSymbol: props.unions[0]?.solana?.payoutSymbol || "USDC",
     };
 
-  const primaryDomain = analytics?.domains?.[0]?.domain || "your-site.com";
+  const scopedAnalytics =
+    currentDep && analytics?.deployment?.id === currentDep.id ? analytics : null;
+  const primaryDomain = scopedAnalytics?.domains?.[0]?.domain || "your-site.com";
   const liveSnippetCode = currentDep
     ? buildSnippetCode({
         nodeUrl: props.nodeUrl,
@@ -794,7 +805,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
 
         {/* ==================== YOUR CONNECTED WEBSITES PORTFOLIO STRIP ==================== */}
         <section className="ftd-site-portfolio">
-          <div className="ftd-row ftd-between" style={{ gap: "0.75em" }}>
+          <div className="ftd-row ftd-between" style={{ gap: "0.75em", flexWrap: "wrap", alignItems: "center" }}>
             <div>
               <strong style={{ color: "var(--ftd-heading-light)", fontSize: "0.98rem" }}>
                 Your Connected Websites ({props.myDeployments.length})
@@ -803,10 +814,57 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                 Click any website to manage its live charts, DNS, code snippet, consent flags &amp; USDC payouts
               </span>
             </div>
+            {props.myDeployments.length > 1 && (
+              <div style={{ display: "flex", gap: "0.5em", flexWrap: "wrap", alignItems: "center" }}>
+                {props.myDeployments.length >= 5 && (
+                  <input
+                    type="search"
+                    value={siteFilter}
+                    onChange={(e) => setSiteFilter(e.target.value)}
+                    placeholder="Filter websites..."
+                    aria-label="Filter connected websites"
+                    style={{
+                      padding: "0.35em 0.65em",
+                      borderRadius: 8,
+                      border: "1px solid var(--ftd-border-light)",
+                      fontSize: "0.8rem",
+                      minWidth: 155,
+                    }}
+                  />
+                )}
+                <select
+                  value={currentDep.id}
+                  aria-label="Switch active website"
+                  onChange={(e) => props.setSelectedDepId(e.target.value)}
+                  style={{
+                    padding: "0.35em 0.65em",
+                    borderRadius: 8,
+                    border: "1px solid var(--ftd-border-light)",
+                    fontSize: "0.8rem",
+                    background: "#FFFFFF",
+                    color: "var(--ftd-heading-light)",
+                    fontWeight: 600,
+                    maxWidth: 240,
+                  }}
+                >
+                  {props.myDeployments.map((site) => (
+                    <option key={site.id} value={site.id}>
+                      {site.name} ({truncateAddress(site.id, 8, 0)})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           <div className="ftd-site-portfolio-grid">
-            {props.myDeployments.map((site) => {
+            {props.myDeployments
+              .filter((site) => {
+                const q = siteFilter.trim().toLowerCase();
+                if (!q) return true;
+                return site.name.toLowerCase().includes(q) || site.id.toLowerCase().includes(q);
+              })
+              .map((site) => {
               const isSelected = site.id === currentDep.id;
               const railLabel = site.payoutRail === "ethereum-usdc" ? "ETH USDC" : "SOL USDC";
               return (
@@ -855,8 +913,9 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
 
         {activeTab === "analytics" && (
           <AnalyticsTab
+            key={currentDep.id}
             currentDep={currentDep}
-            analytics={analytics}
+            analytics={analytics?.deployment?.id === currentDep.id ? analytics : null}
             payoutRail={payoutRail}
             primaryUnion={primaryUnion}
             streaming={streaming}
@@ -872,6 +931,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
 
         {activeTab === "union-chat" && (
           <TalkToYourDataTab
+            key={currentDep.id}
             api={props.api}
             nodeUrl={props.nodeUrl}
             deploymentId={currentDep.id}
@@ -883,12 +943,16 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
 
         {activeTab === "import" && (
           <HistoricalImportTab
+            key={currentDep.id}
             api={props.api}
             deploymentId={currentDep.id}
             siteName={currentDep.name}
             enrolledUnionNames={
-              analytics?.enrolledUnions?.map((u) => u.name) ||
-              (primaryUnion?.name ? [primaryUnion.name] : [])
+              analytics?.deployment?.id === currentDep.id
+                ? analytics.enrolledUnions?.map((u) => u.name) || (primaryUnion?.name ? [primaryUnion.name] : [])
+                : primaryUnion?.name
+                  ? [primaryUnion.name]
+                  : []
             }
             onImportComplete={() => void fetchAnalytics()}
             notify={props.notify}
@@ -897,6 +961,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
 
         {activeTab === "agents" && (
           <AgentEconomyTab
+            key={currentDep.id}
             api={props.api}
             nodeUrl={props.nodeUrl}
             defaultUnionId={primaryUnion.id}
@@ -907,8 +972,9 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
 
         {activeTab === "dns-snippet" && (
           <DnsSnippetTab
+            key={currentDep.id}
             currentDep={currentDep}
-            domains={analytics?.domains || []}
+            domains={analytics?.deployment?.id === currentDep.id ? analytics.domains || [] : []}
             payoutRail={payoutRail}
             snippetCode={liveSnippetCode}
             dnsBusy={dnsBusy}
@@ -920,6 +986,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
 
         {activeTab === "privacy" && (
           <ConsentRulesTab
+            key={currentDep.id}
             activeBits={activeBits}
             setActiveBits={setActiveBits}
             savingFlags={savingFlags}
@@ -929,6 +996,7 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
 
         {activeTab === "payouts" && (
           <PayoutSettingsTab
+            key={currentDep.id}
             editName={editName}
             setEditName={setEditName}
             editRail={editRail}
