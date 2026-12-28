@@ -49,6 +49,8 @@ export interface FtdpAgentClientOptions {
   maxPriceUsdc?: number;
   /** Expected Solana USDC mint (defaults to Mainnet-Beta USDC) */
   expectedUsdcMint?: string;
+  /** Optional pinned Solana recipient wallet address for x402 payments */
+  expectedRecipient?: string;
   /** HTTP request timeout in milliseconds (default: 15000) */
   timeoutMs?: number;
   /** Allow non-HTTPS baseUrl for local testing (default: false; localhost/127.0.0.1 always allowed) */
@@ -121,14 +123,62 @@ function decimalUsdcToBaseUnits(amountUsdc: number): bigint {
   return digits / denom;
 }
 
+function redactSensitiveText(raw: string, maxLen = 140): string {
+  return String(raw || "")
+    .replace(/\b(?:ftdp_agt_|ftdp_ctx_|sk-proj-|sk_live_|sk_test_|rk_live_|rk_test_|pk_live_|pk_test_|sk-|ghp_|whsec_)[A-Za-z0-9_-]{6,}/g, "[redacted]")
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [redacted]")
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, "[redacted-email]")
+    .replace(/\b[0-9a-f]{32,}\b/gi, "[redacted-hex]")
+    .slice(0, maxLen);
+}
+
+function summarizeErrorPayload(payload: unknown): string {
+  if (!payload || typeof payload !== "object") return "request rejected";
+  const rec = payload as Record<string, unknown>;
+  const msg =
+    typeof rec.error === "string"
+      ? rec.error
+      : typeof rec.message === "string"
+      ? rec.message
+      : "request rejected";
+  return redactSensitiveText(msg);
+}
+
+function requirementsMatch(a: X402PaymentRequirements, b: X402PaymentRequirements): boolean {
+  return (
+    a.scheme === b.scheme &&
+    a.network === b.network &&
+    a.mint === b.mint &&
+    a.recipient === b.recipient &&
+    a.amountUsdc === b.amountUsdc &&
+    a.amountRaw === b.amountRaw &&
+    a.amountBaseUnits === b.amountBaseUnits &&
+    a.nonce === b.nonce &&
+    a.memo === b.memo &&
+    a.expiresAt === b.expiresAt
+  );
+}
+
 export function decodeX402Header(headerValue: string): X402PaymentRequirements {
-  const trimmed = headerValue.trim();
-  const raw = trimmed.startsWith("{")
-    ? trimmed
-    : typeof Buffer !== "undefined"
-    ? Buffer.from(trimmed, "base64").toString("utf8")
-    : atob(trimmed);
-  return JSON.parse(raw) as X402PaymentRequirements;
+  const trimmed = String(headerValue || "").trim();
+  if (!trimmed) {
+    throw new Error("Empty X-Payment-Requirements header");
+  }
+  let parsed: unknown;
+  try {
+    const raw = trimmed.startsWith("{")
+      ? trimmed
+      : typeof Buffer !== "undefined"
+      ? Buffer.from(trimmed, "base64").toString("utf8")
+      : atob(trimmed);
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("Malformed X-Payment-Requirements header");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Invalid X-Payment-Requirements header payload");
+  }
+  return parsed as X402PaymentRequirements;
 }
 
 export class FtdpAgentClient {
@@ -138,6 +188,7 @@ export class FtdpAgentClient {
   private readonly x402Pay?: X402PaymentHandler;
   private readonly maxPriceUsdc: number;
   private readonly expectedUsdcMint: string;
+  private readonly expectedRecipient?: string;
   private readonly timeoutMs: number;
   private readonly doFetch: typeof fetch;
   private rpcSeq = 1;
@@ -148,9 +199,13 @@ export class FtdpAgentClient {
     try {
       parsed = new URL(rawBase);
     } catch {
-      throw new Error(`Invalid FTDP baseUrl: "${rawBase}"`);
+      throw new Error("Invalid FTDP baseUrl (URL parse failed)");
     }
-    const isLocalhost = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+      throw new Error("FtdpAgentClient baseUrl must not contain credentials, query parameters, or fragments");
+    }
+    const isLocalhost =
+      parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]";
     if (parsed.protocol !== "https:" && !(options.allowInsecureHttp || isLocalhost)) {
       throw new Error("FtdpAgentClient requires an https:// baseUrl (set allowInsecureHttp: true for local dev)");
     }
@@ -163,6 +218,10 @@ export class FtdpAgentClient {
         ? options.maxPriceUsdc
         : 1.0;
     this.expectedUsdcMint = options.expectedUsdcMint || DEFAULT_SOLANA_USDC_MINT;
+    this.expectedRecipient =
+      typeof options.expectedRecipient === "string" && options.expectedRecipient.trim()
+        ? options.expectedRecipient.trim()
+        : undefined;
     this.timeoutMs =
       typeof options.timeoutMs === "number" && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
         ? options.timeoutMs
@@ -190,7 +249,7 @@ export class FtdpAgentClient {
     try {
       return JSON.parse(text) as T;
     } catch {
-      throw new Error(`FTDP node returned non-JSON response (HTTP ${res.status}): ${text.slice(0, 140)}`);
+      throw new Error(`FTDP node returned non-JSON response (HTTP ${res.status})`);
     }
   }
 
@@ -201,7 +260,6 @@ export class FtdpAgentClient {
     };
     if (this.agentKey) {
       h.Authorization = `Bearer ${this.agentKey}`;
-      h["x-ftdp-agent-key"] = this.agentKey;
     }
     if (this.actorId) {
       h["x-ftdp-actor-id"] = this.actorId;
@@ -232,9 +290,19 @@ export class FtdpAgentClient {
    */
   async queryUnion(
     unionId: string,
-    opts: { topic?: string; paymentProof?: X402PaymentProof; x402Pay?: X402PaymentHandler; maxPriceUsdc?: number } = {}
+    opts: {
+      topic?: string;
+      region?: string;
+      paymentProof?: X402PaymentProof;
+      x402Pay?: X402PaymentHandler;
+      maxPriceUsdc?: number;
+      expectedRecipient?: string;
+    } = {}
   ): Promise<Record<string, unknown>> {
-    const qs = opts.topic ? `?topic=${encodeURIComponent(opts.topic)}` : "";
+    const params = new URLSearchParams();
+    if (opts.topic) params.set("topic", opts.topic);
+    if (opts.region) params.set("region", opts.region);
+    const qs = params.toString() ? `?${params.toString()}` : "";
     const url = `${this.baseUrl}/v1/x402/unions/${encodeURIComponent(unionId)}/query${qs}`;
 
     const initialHeaders = this.buildHeaders(
@@ -245,7 +313,14 @@ export class FtdpAgentClient {
     if (res.status === 402) {
       const headerReq = res.headers.get("x-payment-requirements");
       const body = await this.parseJsonSafe<{ paymentRequirements?: X402PaymentRequirements }>(res);
-      const requirements = headerReq ? decodeX402Header(headerReq) : body.paymentRequirements;
+      let decodedHeaderReq: X402PaymentRequirements | undefined;
+      if (headerReq) {
+        decodedHeaderReq = decodeX402Header(headerReq);
+      }
+      if (decodedHeaderReq && body.paymentRequirements && !requirementsMatch(decodedHeaderReq, body.paymentRequirements)) {
+        throw new Error("x402 paymentRequirements header/body mismatch");
+      }
+      const requirements = decodedHeaderReq || body.paymentRequirements;
       const payHandler = opts.x402Pay || this.x402Pay;
       if (!payHandler || !requirements) {
         return { status: 402, paymentRequired: true, paymentRequirements: requirements, ...body };
@@ -264,6 +339,12 @@ export class FtdpAgentClient {
       }
       if (requirements.mint !== this.expectedUsdcMint) {
         throw new Error(`Unexpected x402 token mint: "${String(requirements.mint)}"`);
+      }
+      if (typeof requirements.nonce !== "string" || !requirements.nonce.trim() || requirements.nonce.trim() !== requirements.nonce) {
+        throw new Error("x402 payment requirements missing valid non-empty nonce");
+      }
+      if (requirements.memo !== `ftdp:x402:${requirements.nonce}`) {
+        throw new Error("x402 payment requirements memo does not bind to nonce");
       }
       if (
         typeof requirements.amountUsdc !== "number" ||
@@ -297,6 +378,13 @@ export class FtdpAgentClient {
       if (!isValidNonProgramSolanaRecipient(requirements.recipient)) {
         throw new Error(`Invalid or executable program x402 recipient address: "${String(requirements.recipient)}"`);
       }
+      const pinnedRecipient =
+        typeof opts.expectedRecipient === "string" && opts.expectedRecipient.trim()
+          ? opts.expectedRecipient.trim()
+          : this.expectedRecipient;
+      if (pinnedRecipient && requirements.recipient !== pinnedRecipient) {
+        throw new Error("x402 recipient does not match expectedRecipient pin");
+      }
       if (typeof requirements.expiresAt !== "string" || !requirements.expiresAt.trim()) {
         throw new Error("x402 payment requirements missing expiresAt timestamp");
       }
@@ -306,19 +394,22 @@ export class FtdpAgentClient {
       }
 
       const proof = await payHandler(requirements);
+      if (!proof || typeof proof !== "object" || proof.nonce !== requirements.nonce) {
+        throw new Error("x402 payment proof nonce does not match payment requirements nonce");
+      }
       const retryRes = await this.safeFetch(url, {
         headers: this.buildHeaders({ "X-Payment": JSON.stringify(proof) }),
       });
       const retryJson = await this.parseJsonSafe<Record<string, unknown>>(retryRes);
       if (!retryRes.ok) {
-        throw new Error(`FTDP x402 settlement failed: HTTP ${retryRes.status} — ${JSON.stringify(retryJson)}`);
+        throw new Error(`FTDP x402 settlement failed: HTTP ${retryRes.status} — ${summarizeErrorPayload(retryJson)}`);
       }
       return retryJson;
     }
 
     const json = await this.parseJsonSafe<Record<string, unknown>>(res);
     if (!res.ok) {
-      throw new Error(`FTDP queryUnion failed: HTTP ${res.status} — ${JSON.stringify(json)}`);
+      throw new Error(`FTDP queryUnion failed: HTTP ${res.status} — ${summarizeErrorPayload(json)}`);
     }
     return json;
   }
@@ -343,7 +434,7 @@ export class FtdpAgentClient {
       body: JSON.stringify({ unionId, ...signal }),
     });
     const json = await this.parseJsonSafe<Record<string, unknown>>(res);
-    if (!res.ok) throw new Error(`FTDP publishSignal failed: HTTP ${res.status} — ${JSON.stringify(json)}`);
+    if (!res.ok) throw new Error(`FTDP publishSignal failed: HTTP ${res.status} — ${summarizeErrorPayload(json)}`);
     return json;
   }
 
@@ -352,7 +443,7 @@ export class FtdpAgentClient {
       headers: this.buildHeaders(),
     });
     const json = await this.parseJsonSafe<Record<string, unknown>>(res);
-    if (!res.ok) throw new Error(`FTDP verifyConsentReceipt failed: HTTP ${res.status} — ${JSON.stringify(json)}`);
+    if (!res.ok) throw new Error(`FTDP verifyConsentReceipt failed: HTTP ${res.status} — ${summarizeErrorPayload(json)}`);
     return json;
   }
 
@@ -388,7 +479,7 @@ export class FtdpAgentClient {
       body: JSON.stringify({ piiFields: 0, ...input }),
     });
     const json = await this.parseJsonSafe<Record<string, unknown>>(res);
-    if (!res.ok) throw new Error(`FTDP createRfd failed: HTTP ${res.status} — ${JSON.stringify(json)}`);
+    if (!res.ok) throw new Error(`FTDP createRfd failed: HTTP ${res.status} — ${summarizeErrorPayload(json)}`);
     return json;
   }
 
@@ -412,10 +503,10 @@ export class FtdpAgentClient {
       error?: { code: number; message: string };
     }>(res);
     if (json.error) {
-      throw new Error(`MCP error (${json.error.code}): ${json.error.message}`);
+      throw new Error(`MCP error (${json.error.code}): ${redactSensitiveText(json.error.message)}`);
     }
     if (!res.ok) {
-      throw new Error(`FTDP MCP call failed: HTTP ${res.status} — ${JSON.stringify(json)}`);
+      throw new Error(`FTDP MCP call failed: HTTP ${res.status} — ${summarizeErrorPayload(json)}`);
     }
     if (json.result?.structuredContent !== undefined) {
       return json.result.structuredContent;

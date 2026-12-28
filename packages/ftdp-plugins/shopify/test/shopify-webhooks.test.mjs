@@ -9,6 +9,8 @@ import {
   handleCustomerRedact,
   hashEmail,
   hashPhone,
+  validateFtdpEndpoint,
+  validateShopDomain,
   verifyShopifyAppProxySignature,
   verifyShopifyWebhookHmac,
 } from "../app/server.mjs";
@@ -248,6 +250,104 @@ test("Shopify HMAC & App Proxy verification, consent sync, and zero-PII GDPR red
     });
     assert.equal(srRes.status, 200);
     assert.equal((await srRes.json()).clearedLocalState, true);
+
+    // 12. Malformed JSON returns 400 without exposing raw parser errors
+    const badJsonBody = Buffer.from("{bad-json");
+    const badJsonHmac = crypto.createHmac("sha256", SECRET).update(badJsonBody).digest("base64");
+    const badWh = await fetch(`http://127.0.0.1:${port}/webhooks/shopify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Shopify-Topic": "customers/update", "X-Shopify-Hmac-Sha256": badJsonHmac },
+      body: badJsonBody,
+    });
+    assert.equal(badWh.status, 400);
+    assert.equal((await badWh.json()).error, "Invalid JSON payload");
+
+    const badProxy = await fetch(`http://127.0.0.1:${port}/proxy/opt-in?${baseQuery}&signature=${proxySig}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{bad-json",
+    });
+    assert.equal(badProxy.status, 400);
+    assert.equal((await badProxy.json()).error, "Invalid JSON payload");
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+  }
+});
+
+test("Shopify SSRF endpoint validation, dead shop domain fallback, 503 missing callback, and revoke token rollback", async () => {
+  // SSRF blocks
+  assert.equal(validateFtdpEndpoint("https://ftdp.example"), "https://ftdp.example");
+  assert.equal(validateFtdpEndpoint("https://ftdp.example?foo=bar"), "");
+  assert.equal(validateFtdpEndpoint("https://ftdp.example#frag"), "");
+  assert.equal(validateFtdpEndpoint("https://10.0.0.1"), "");
+  assert.equal(validateFtdpEndpoint("https://172.16.0.5"), "");
+  assert.equal(validateFtdpEndpoint("https://192.168.1.1"), "");
+  assert.equal(validateFtdpEndpoint("https://100.64.0.1"), "");
+  assert.equal(validateFtdpEndpoint("https://169.254.169.254"), "");
+  assert.equal(validateFtdpEndpoint("https://[::ffff:127.0.0.1]"), "");
+  assert.equal(validateFtdpEndpoint("https://[0064:ff9b::1]"), "");
+  assert.equal(validateFtdpEndpoint("https://[64:ff9b:1::1]"), "");
+  assert.equal(validateFtdpEndpoint("https://[fc00::1]"), "");
+  assert.equal(validateFtdpEndpoint("https://[fe80::1]"), "");
+  assert.equal(validateFtdpEndpoint("https://[2002:7f00:1::]"), "");
+  assert.equal(validateShopDomain("ok.myshopify.com", "invalid-configured-domain"), "ok.myshopify.com");
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const baseQuery = `shop=demo.myshopify.com&timestamp=${nowSec}`;
+  const proxySig = signAppProxy(baseQuery);
+
+  let revokeAttempt = 0;
+  const srv = createShopifyComplianceServer({
+    shopifyApiSecret: SECRET,
+    endpoint: "https://ftdp.example",
+    deploymentId: DEP_ID,
+    writeToken: "wt_test",
+    nowSec,
+    fetchImpl: async () => {
+      revokeAttempt += 1;
+      if (revokeAttempt === 1) {
+        return new Response(JSON.stringify({ error: "transient upstream" }), { status: 502 });
+      }
+      return new Response(JSON.stringify({ revocationRecorded: true, revocationProofHash: "0x" + "cc".repeat(32) }), { status: 200 });
+    },
+  });
+  await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  try {
+    const port = srv.address().port;
+    // Unset onRevokeConfirmationRequested returns 503
+    const missingCb = await fetch(`http://127.0.0.1:${port}/proxy/revoke?${baseQuery}&signature=${proxySig}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "buyer@shop.example" }),
+    });
+    assert.equal(missingCb.status, 503);
+
+    // Transient 502 rolls back consumed one-time token so retry succeeds; subsequent replay is rejected with 403
+    const token = createRevokeConfirmationToken({
+      subjectHash: hashEmail(DEP_ID, "buyer@shop.example"),
+      secret: SECRET,
+      nowSec,
+    });
+    const first = await fetch(`http://127.0.0.1:${port}/proxy/revoke?${baseQuery}&signature=${proxySig}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirmToken: token }),
+    });
+    assert.equal(first.status, 502);
+
+    const retry = await fetch(`http://127.0.0.1:${port}/proxy/revoke?${baseQuery}&signature=${proxySig}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirmToken: token }),
+    });
+    assert.equal(retry.status, 200);
+
+    const replay = await fetch(`http://127.0.0.1:${port}/proxy/revoke?${baseQuery}&signature=${proxySig}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirmToken: token }),
+    });
+    assert.equal(replay.status, 403);
   } finally {
     await new Promise((resolve) => srv.close(resolve));
   }

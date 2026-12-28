@@ -113,7 +113,7 @@ class FTDP_Compliance_Integrations {
         return $b64 . '.' . $sig;
     }
 
-    public static function consume_revoke_token($token) {
+    public static function verify_revoke_token($token) {
         $raw = trim((string) $token);
         $parts = explode('.', $raw, 2);
         if (count($parts) !== 2) {
@@ -140,12 +140,27 @@ class FTDP_Compliance_Integrations {
         if (get_transient($used_key)) {
             return new WP_Error('ftdp_replayed_token', 'Confirmation token has already been used.');
         }
-        $ttl = max(60, (int) $data['exp'] - time());
-        set_transient($used_key, '1', $ttl);
         return [
             'subjectHash' => (string) $data['h'],
             'reason' => sanitize_text_field((string) ($data['r'] ?? 'self_service_opt_out')),
+            'usedKey' => $used_key,
+            'ttl' => max(60, (int) $data['exp'] - time()),
         ];
+    }
+
+    public static function release_revoke_token(array $verified) {
+        if (!empty($verified['usedKey'])) {
+            delete_transient((string) $verified['usedKey']);
+        }
+    }
+
+    public static function consume_revoke_token($token) {
+        $verified = self::verify_revoke_token($token);
+        if (is_wp_error($verified)) {
+            return $verified;
+        }
+        set_transient($verified['usedKey'], '1', $verified['ttl']);
+        return $verified;
     }
 
     public static function maybe_handle_revoke_confirm_page() {
@@ -168,6 +183,7 @@ class FTDP_Compliance_Integrations {
                 'reason' => $verified['reason'],
             ]);
             if (is_wp_error($res)) {
+                self::release_revoke_token($verified);
                 wp_die(esc_html($res->get_error_message()), 'FTDP Revocation', ['response' => 502]);
             }
             wp_die(
@@ -301,6 +317,7 @@ class FTDP_Compliance_Integrations {
                         'reason' => $verified['reason'],
                     ]);
                     if (is_wp_error($res)) {
+                        self::release_revoke_token($verified);
                         return new WP_REST_Response(['error' => $res->get_error_message()], 400);
                     }
                     return new WP_REST_Response($res, 200);
@@ -317,11 +334,30 @@ class FTDP_Compliance_Integrations {
                     $user_hash = $user_email ? $client->hash_email($user_email) : '';
                     $owns_email = $email && $user_email && strtolower($email) === $user_email;
                     $owns_hash = $subject_hash && $user_hash && hash_equals($user_hash, strtolower($subject_hash));
-                    if (current_user_can('manage_options') || $owns_email || $owns_hash) {
+                    if (current_user_can('manage_options')) {
                         $res = $client->record_revocation([
                             'email' => $email,
                             'phone' => $phone,
                             'subjectHash' => $subject_hash,
+                            'reason' => $reason,
+                        ]);
+                        if (is_wp_error($res)) {
+                            return new WP_REST_Response(['error' => $res->get_error_message()], 400);
+                        }
+                        return new WP_REST_Response($res, 200);
+                    }
+                    if ($owns_email || $owns_hash) {
+                        if ($subject_hash !== '' && (!$user_hash || !hash_equals($user_hash, strtolower($subject_hash)))) {
+                            return new WP_REST_Response(['error' => 'Cannot revoke a subjectHash belonging to another account.'], 403);
+                        }
+                        if ($email !== '' && (!$user_email || strtolower($email) !== $user_email)) {
+                            return new WP_REST_Response(['error' => 'Cannot revoke an email belonging to another account.'], 403);
+                        }
+                        if (!$user_hash) {
+                            return new WP_REST_Response(['error' => 'Unable to verify account subject hash.'], 403);
+                        }
+                        $res = $client->record_revocation([
+                            'subjectHash' => $user_hash,
                             'reason' => $reason,
                         ]);
                         if (is_wp_error($res)) {
@@ -373,6 +409,7 @@ class FTDP_Compliance_Integrations {
                     'reason' => $verified['reason'],
                 ]);
                 if (is_wp_error($res)) {
+                    self::release_revoke_token($verified);
                     return new WP_REST_Response(['error' => $res->get_error_message()], 400);
                 }
                 return new WP_REST_Response($res, 200);
@@ -470,6 +507,15 @@ class FTDP_Compliance_Integrations {
         }
     }
 
+    private static function render_turnstile_widget_if_configured() {
+        $site_key = trim((string) get_option('ftdp_turnstile_site_key', ''));
+        if ($site_key === '') {
+            return;
+        }
+        wp_enqueue_script('cloudflare-turnstile', 'https://challenges.cloudflare.com/turnstile/v0/api.js', [], null, true);
+        echo '<div class="cf-turnstile" data-sitekey="' . esc_attr($site_key) . '" style="margin:8px 0;"></div>';
+    }
+
     public static function render_consent_form($atts = []) {
         wp_enqueue_style('ftdp-wp-style');
         wp_enqueue_script('ftdp-wp-script');
@@ -501,6 +547,7 @@ class FTDP_Compliance_Integrations {
                 <span>I agree to SMS updates (8 AM–9 PM local quiet hours enforced).</span>
             </label>
             <?php endif; ?>
+            <?php self::render_turnstile_widget_if_configured(); ?>
             <button type="submit" class="ftdp-wp-btn"><?php echo esc_html($a['button_text']); ?></button>
             <input type="text" name="ftdp_hp" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0;" aria-hidden="true" />
             <div class="ftdp-wp-status" role="status" aria-live="polite"></div>
@@ -521,6 +568,7 @@ class FTDP_Compliance_Integrations {
                 <label>Email Address</label>
                 <input type="email" name="identifier" required placeholder="you@example.com" />
             </div>
+            <?php self::render_turnstile_widget_if_configured(); ?>
             <input type="text" name="ftdp_hp" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0;" aria-hidden="true" />
             <button type="submit" class="ftdp-wp-btn ftdp-wp-btn-danger">Request Revocation &amp; Erasure</button>
             <div class="ftdp-wp-status" role="status" aria-live="polite"></div>

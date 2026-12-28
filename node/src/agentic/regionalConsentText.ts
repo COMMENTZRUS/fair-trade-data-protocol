@@ -219,9 +219,23 @@ export function resolveConsentDisclosure(params: {
   let detectedCountry = "";
   let detectedRegion = "";
 
-  if (!isAuto && (rawJur === "GDPR" || rawJur === "CCPA" || rawJur === "TCPA" || rawJur === "EU_AI_ACT" || rawJur === "GLOBAL")) {
-    jurisdiction = rawJur;
-    regionSource = "explicit";
+  if (!isAuto) {
+    if (
+      rawJur === "GDPR" ||
+      rawJur === "CCPA" ||
+      rawJur === "TCPA" ||
+      rawJur === "EU_AI_ACT" ||
+      rawJur === "GLOBAL"
+    ) {
+      jurisdiction = rawJur;
+      regionSource = "explicit";
+    } else {
+      return {
+        ok: false,
+        status: 400,
+        error: "Unsupported jurisdiction. Expected one of: GDPR, CCPA, TCPA, EU_AI_ACT, GLOBAL, AUTO",
+      };
+    }
   } else {
     const detected = detectJurisdictionFromHeaders({
       headers: params.headers,

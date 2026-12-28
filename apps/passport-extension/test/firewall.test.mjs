@@ -1745,4 +1745,8 @@ test("Audit remediation regressions: seed isolation, padlock firewall, fail-clos
   assert.match(popupCss, /max-height:\s*50dvh/, ".prompt-popover must bound height on mobile keyboards");
   assert.ok(!popupCss.includes(".prompt-item"), "Dead .prompt-item selector must be removed");
   assert.match(popupCss, /bottom:\s*calc\(92px \+ env\(safe-area-inset-bottom/, ".offerbox-drawer must clear wrapped mobile footer");
+  assert.match(bgSrc, /crypto\??\.randomUUID/, "background.js should use CSPRNG randomUUID for local audit log IDs");
+  assert.ok(!bgSrc.includes("Math.random()"), "background.js must not use Math.random()");
+  assert.match(popupJs, /PREPARE_GRANT_KILL_SWITCH[\s\S]*signingMessage/, "popup.js kill switch should copy signingMessage");
+  assert.match(popupJs, /tabs\??\.onUpdated\??\.addListener/, "popup.js must refresh padlock on same-tab navigation");
 });

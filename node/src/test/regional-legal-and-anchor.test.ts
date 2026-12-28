@@ -130,9 +130,22 @@ test("Regional legal wording snapshots, edge geo auto-tagging & DefraDB zero-PII
   assert.equal(optJson.consent.regionSource, "cdn_header");
   assert.equal(optJson.consent.detectedCountry, "DE");
   assert.equal(optJson.consent.consentTextVersion, "2026-04-v1");
+  assert.equal((optJson.consent as { policyVersion?: string }).policyVersion, "2026-04");
   assert.match(optJson.consent.consentTextSnapshot, /freely give specific, informed/i);
   assert.match(optJson.consent.consentTextHash, /^0x[0-9a-f]{64}$/);
   assert.ok(optJson.consent.statutoryReferences.length >= 3);
+
+  // Reject unknown explicit jurisdiction instead of silent fallback
+  const badJurRes = await srv.fetchImpl("http://ftdp.local/v1/compliance/opt-ins", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-ftdp-write-token": writeToken },
+    body: JSON.stringify({
+      deploymentId: depId,
+      subjectHash: aliceHash,
+      jurisdiction: "MARS_PRIVACY",
+    }),
+  });
+  assert.equal(badJurRes.status, 400);
 
   // Reject raw PII accidentally placed inside custom consent wording
   const badTextRes = await srv.fetchImpl("http://ftdp.local/v1/compliance/opt-ins", {
@@ -308,6 +321,19 @@ test("Regional legal wording snapshots, edge geo auto-tagging & DefraDB zero-PII
       uploadedArtifacts.map((a) => a.schema),
       ["ftdp-union-epoch-receipt.v1", "ftdp-consent-revocation-root.v1"]
     );
+
+    // Calling proveComplianceEpoch again within cooldown skips redundant anchor broadcast
+    const cooledRes = await proveComplianceEpoch({
+      store,
+      deploymentId: depId,
+      signingSecret: jwtSecret,
+      nowSec: nowSec + 10,
+      apiBaseUrl: "http://ftdp.local",
+      defraClient: mockDefraClient,
+      fetchImpl: fakeAnchorFetch,
+    });
+    assert.equal(cooledRes.epoch.anchorStatus, "skipped");
+    assert.equal(uploadedArtifacts.length, 2, "Cooldown must prevent redundant Arweave/Solana broadcasts");
   } finally {
     if (prevSolKey === undefined) delete process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY;
     else process.env.FTDP_SOLANA_ANCHOR_SECRET_KEY = prevSolKey;

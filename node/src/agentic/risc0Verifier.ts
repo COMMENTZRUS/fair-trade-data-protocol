@@ -9,9 +9,37 @@ export const DEFAULT_FTDP_RISC0_IMAGE_ID = `0x${crypto
   .update("ftdp:risc0:guest:ftdp-union-guest:v1", "utf8")
   .digest("hex")}`;
 
-export function resolvePinnedImageId(): string {
-  const envVal = (process.env.FTDP_RISC0_IMAGE_ID || "").trim().toLowerCase();
-  if (/^0x[0-9a-f]{64}$/.test(envVal)) return envVal;
+let warnedFallbackImageIdInProd = false;
+
+export function resolvePinnedImageId(opts?: { strict?: boolean }): string {
+  const envRaw = (process.env.FTDP_RISC0_IMAGE_ID || "").trim().toLowerCase();
+  if (/^0x[0-9a-f]{64}$/.test(envRaw)) return envRaw;
+
+  const isProd =
+    process.env.NODE_ENV === "production" || Boolean(process.env.RAILWAY_ENVIRONMENT);
+  const allowDevFallback = process.env.FTDP_ALLOW_DEV_GROTH16_SRS === "true";
+  const strictCeremony = process.env.FTDP_ZK_STRICT_CEREMONY === "true";
+  const mustFailClosed =
+    opts?.strict === true ||
+    strictCeremony ||
+    (isProd && (envRaw.length > 0 || (!allowDevFallback && opts?.strict !== false)));
+
+  if (mustFailClosed) {
+    throw new Error(
+      envRaw.length > 0
+        ? "FTDP_RISC0_IMAGE_ID is malformed (expected 0x-prefixed 32-byte hex digest)"
+        : "FTDP_RISC0_IMAGE_ID must be set to a 0x-prefixed 32-byte hex digest in production (set FTDP_ALLOW_DEV_GROTH16_SRS=true only for dev-attestation mode)"
+    );
+  }
+  if (isProd && !warnedFallbackImageIdInProd) {
+    warnedFallbackImageIdInProd = true;
+    console.warn(
+      JSON.stringify({
+        level: "warn",
+        msg: "FTDP_RISC0_IMAGE_ID is unset in production (FTDP_ALLOW_DEV_GROTH16_SRS=true); using placeholder dev-attestation imageId.",
+      })
+    );
+  }
   return DEFAULT_FTDP_RISC0_IMAGE_ID;
 }
 
@@ -242,6 +270,9 @@ export interface StoredRisc0Receipt {
     consentRoot: string;
     schemaHash: string;
     shareWeightsRoot: string;
+    revocationRoot?: string;
+    recordsRoot?: string;
+    totalShareUnits?: number;
     consentRevocationRoot?: string;
     revokedExcludedCount?: number;
     totalRecords: number;

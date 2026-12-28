@@ -85,7 +85,7 @@ contract Market is ReentrancyGuard {
         bool isAdmin = clientConfig.hasRole(deploymentId, msg.sender, clientConfig.ROLE_ADMIN());
         bool isGrantor = clientConfig.hasRole(deploymentId, msg.sender, clientConfig.ROLE_GRANT());
         if (!isAdmin && !isGrantor) revert Unauthorized();
-        if (beneficiary == address(0)) revert InvalidAddress();
+        if (beneficiary == address(0) || beneficiary == address(this)) revert InvalidAddress();
         if (minDuration == 0 || (maxDuration != 0 && maxDuration < minDuration)) revert InvalidOffer();
 
         offerId = nextOfferId++;

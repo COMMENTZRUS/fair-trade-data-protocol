@@ -361,12 +361,12 @@ export async function recordComplianceOptIn(params: {
   if (!disclosure.ok) return disclosure;
   const jurisdiction: ComplianceJurisdiction = disclosure.jurisdiction;
 
-  const policyVersionRaw = typeof obj.policyVersion === "string" ? obj.policyVersion.trim() : "2026-01";
+  const policyVersionRaw = typeof obj.policyVersion === "string" ? obj.policyVersion.trim() : "2026-04";
   const piiPolicyHit = scanForRawPii({ label: policyVersionRaw }, "complianceOptIn.policyVersion");
   if (piiPolicyHit) {
     return { ok: false, status: 400, error: `pii_forbidden: ${piiPolicyHit.reason} in policyVersion` };
   }
-  const policyVersion = scrubSensitiveText(policyVersionRaw, 32) || "2026-01";
+  const policyVersion = scrubSensitiveText(policyVersionRaw, 32) || "2026-04";
 
   const listSlugRaw = typeof obj.listSlug === "string" ? obj.listSlug.trim().toLowerCase() : "default-contacts";
   if (!CANONICAL_TOPIC_SLUG_RE.test(listSlugRaw)) {
@@ -1094,8 +1094,18 @@ export async function proveComplianceEpoch(params: {
   apiBaseUrl: string;
   defraClient?: DefraClient;
   fetchImpl?: typeof fetch;
+  allowBypassCooldown?: boolean;
 }) {
-  const { store, deploymentId, signingSecret, nowSec, apiBaseUrl, defraClient, fetchImpl } = params;
+  const {
+    store,
+    deploymentId,
+    signingSecret,
+    nowSec,
+    apiBaseUrl,
+    defraClient,
+    fetchImpl,
+    allowBypassCooldown = false,
+  } = params;
   const all = getDeploymentConsentRecords(store, deploymentId);
   const active = all.filter((c) => !c.isTombstone && !isConsentEffectivelyRevoked(store, c));
   const revoked = all.filter((c) => isConsentEffectivelyRevoked(store, c));
@@ -1155,73 +1165,100 @@ export async function proveComplianceEpoch(params: {
 
   // Dedicated per-compliance-epoch Solana SPL Memo v2 + Arweave Turbo anchor (zero PII; never clobbers union anchor)
   if (isSolanaAnchorConfigured(process.env)) {
-    try {
-      const anchored = await publishSolanaEpochAnchor({
-        store,
-        networkDigest: journalDigest,
-        pinnedImageId: imageId,
-        groth16VkDigest: vkDigest,
-        unionCount: 1,
-        nowSec,
-        consentRevocationRoot: revocationMerkleRoot,
-        revokedCount: revoked.length,
-        epochReceiptPayload: {
-          schema: "ftdp-union-epoch-receipt.v1",
-          version: 1,
+    const rawMinInterval = Number(process.env.FTDP_SOLANA_ANCHOR_MIN_INTERVAL_MS ?? "60000");
+    const minIntervalSec =
+      Number.isFinite(rawMinInterval) && rawMinInterval >= 0 ? Math.ceil(rawMinInterval / 1000) : 60;
+    const rawDepDailyCap = Number(process.env.FTDP_COMPLIANCE_ANCHOR_DAILY_CAP ?? "20");
+    const depDailyCap = Number.isFinite(rawDepDailyCap) && rawDepDailyCap >= 0 ? Math.floor(rawDepDailyCap) : 20;
+    const dayKey = new Date(nowSec * 1000).toISOString().slice(0, 10);
+    const depAnchoredEpochs = Object.values(ag.complianceEpochs || {}).filter(
+      (e) => e.deploymentId === deploymentId && e.anchorStatus === "anchored"
+    );
+    const lastAnchoredAt = depAnchoredEpochs.reduce((max, e) => Math.max(max, e.createdAt || 0), 0);
+    const depAnchoredToday = depAnchoredEpochs.filter(
+      (e) => new Date((e.createdAt || 0) * 1000).toISOString().slice(0, 10) === dayKey
+    ).length;
+    const cooldownBlocked =
+      !allowBypassCooldown &&
+      minIntervalSec > 0 &&
+      lastAnchoredAt > 0 &&
+      nowSec - lastAnchoredAt < minIntervalSec;
+    const dailyCapBlocked =
+      !allowBypassCooldown &&
+      depDailyCap > 0 &&
+      depAnchoredToday >= depDailyCap;
+
+    if (cooldownBlocked || dailyCapBlocked) {
+      anchorStatus = "skipped";
+    } else {
+      try {
+        const anchored = await publishSolanaEpochAnchor({
+          store,
           networkDigest: journalDigest,
           pinnedImageId: imageId,
           groth16VkDigest: vkDigest,
-          consentRevocationRoot: revocationMerkleRoot,
-          revokedCount: revoked.length,
           unionCount: 1,
-          piiFields: 0,
-          zeroPiiGuaranteed: true,
-          timestamp: nowSec,
-          unions: [
-            {
-              unionId: `compliance:${deploymentId.slice(0, 24)}`,
-              consentRoot: consentMerkleRoot,
-              schemaHash: receipt.schemaHash,
-              consentRevocationRoot: revocationMerkleRoot,
-              revokedExcludedCount: revoked.length,
-              signalCount: active.length,
-              piiFields: 0,
-              claimDigest: claim.claimDigest,
-              journalDigest,
-              outputDigest: claim.outputDigest,
-              imageId,
-              proofMode: "risc0-groth16-verified",
-              groth16Verified: true,
-            },
-          ],
-        },
-        revocationRootPayload: {
-          schema: "ftdp-consent-revocation-root.v1",
-          version: 1,
-          piiFields: 0,
-          networkDigest: journalDigest,
+          nowSec,
           consentRevocationRoot: revocationMerkleRoot,
           revokedCount: revoked.length,
-          timestamp: nowSec,
-        },
-        upgradeMissingArweave: true,
-        persistGlobalAnchor: false,
-        force: true,
-        fetchImpl,
-      });
-      if (anchored.ok) {
-        arweaveTxId = anchored.anchor.arweaveTxId || null;
-        arweaveUrl = anchored.anchor.arweaveUrl || null;
-        revocationArweaveTxId = anchored.anchor.revocationArweaveTxId || null;
-        revocationArweaveUrl = anchored.anchor.revocationArweaveUrl || null;
-        solanaTxSignature = anchored.anchor.txSignature || null;
-        solanaExplorerUrl = anchored.anchor.explorerUrl || null;
-        anchorStatus = anchored.skipped ? "cached" : "anchored";
-      } else {
+          epochReceiptPayload: {
+            schema: "ftdp-union-epoch-receipt.v1",
+            version: 1,
+            networkDigest: journalDigest,
+            pinnedImageId: imageId,
+            groth16VkDigest: vkDigest,
+            consentRevocationRoot: revocationMerkleRoot,
+            revokedCount: revoked.length,
+            unionCount: 1,
+            piiFields: 0,
+            zeroPiiGuaranteed: true,
+            timestamp: nowSec,
+            unions: [
+              {
+                unionId: `compliance:${deploymentId.slice(0, 24)}`,
+                consentRoot: consentMerkleRoot,
+                schemaHash: receipt.schemaHash,
+                consentRevocationRoot: revocationMerkleRoot,
+                revokedExcludedCount: revoked.length,
+                signalCount: active.length,
+                piiFields: 0,
+                claimDigest: claim.claimDigest,
+                journalDigest,
+                outputDigest: claim.outputDigest,
+                imageId,
+                proofMode: "risc0-groth16-verified",
+                groth16Verified: true,
+              },
+            ],
+          },
+          revocationRootPayload: {
+            schema: "ftdp-consent-revocation-root.v1",
+            version: 1,
+            piiFields: 0,
+            networkDigest: journalDigest,
+            consentRevocationRoot: revocationMerkleRoot,
+            revokedCount: revoked.length,
+            timestamp: nowSec,
+          },
+          upgradeMissingArweave: true,
+          persistGlobalAnchor: false,
+          force: allowBypassCooldown,
+          fetchImpl,
+        });
+        if (anchored.ok) {
+          arweaveTxId = anchored.anchor.arweaveTxId || null;
+          arweaveUrl = anchored.anchor.arweaveUrl || null;
+          revocationArweaveTxId = anchored.anchor.revocationArweaveTxId || null;
+          revocationArweaveUrl = anchored.anchor.revocationArweaveUrl || null;
+          solanaTxSignature = anchored.anchor.txSignature || null;
+          solanaExplorerUrl = anchored.anchor.explorerUrl || null;
+          anchorStatus = anchored.skipped ? "cached" : "anchored";
+        } else {
+          anchorStatus = "skipped";
+        }
+      } catch {
         anchorStatus = "skipped";
       }
-    } catch {
-      anchorStatus = "skipped";
     }
   }
 

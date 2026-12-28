@@ -251,6 +251,7 @@ export async function verifySolanaSplX402Payment(params: {
   const timer = setTimeout(() => controller.abort(), 8_000);
   try {
     const { res, json } = await fetchJsonWithCap<{
+      error?: { code?: number; message?: string } | string;
       result?: {
         blockTime?: number | null;
         transaction?: { message?: { instructions?: unknown[] } };
@@ -282,6 +283,14 @@ export async function verifySolanaSplX402Payment(params: {
       "Solana x402 RPC"
     );
     if (!res.ok) return { verified: false, reason: `Solana RPC error HTTP ${res.status}` };
+    if (json?.error) {
+      const rpcMsg = redactUrlsInText(
+        typeof json.error === "object" && json.error.message
+          ? `${json.error.code !== undefined ? `${json.error.code}: ` : ""}${json.error.message}`
+          : String(json.error)
+      );
+      return { verified: false, reason: `Solana RPC error: ${rpcMsg}` };
+    }
     const tx = json?.result;
     if (!tx || !tx.meta) return { verified: false, reason: "Transaction not found or not finalized on Solana" };
     if (tx.meta.err !== null) return { verified: false, reason: "On-chain transaction failed" };
@@ -433,12 +442,13 @@ export interface CrossEpochBudgetResult {
  * Repeat queries inside the same frozen hourly epoch cost 0 extra budget;
  * patient hour-over-hour averaging across > 6 distinct epochs in 7 days is blocked (HTTP 429).
  */
-function countDistinctActorsForRegion(
+function collectDistinctActorsForRegion(
   store: FtdpStore,
   unionId: string,
   filterNorm: string | undefined,
-  activeRegion: string | undefined
-): number {
+  activeRegion: string | undefined,
+  stopAt?: number
+): Set<string> {
   const ag = ensureAgenticState(store);
   const distinctActors = new Set<string>();
   const union = store.state.unions[unionId];
@@ -455,7 +465,7 @@ function countDistinctActorsForRegion(
           : undefined;
       if (activeRegion && !regionMatchesFilter(recReg, activeRegion)) continue;
       distinctActors.add(uidHash ? `u:${uidHash}` : `d:${depId}:${rec.meta.timestamp}`);
-      if (distinctActors.size >= X402_K_THRESHOLD) return distinctActors.size;
+      if (stopAt !== undefined && distinctActors.size >= stopAt) return distinctActors;
     }
   }
   for (const sig of ag.signals[unionId] || []) {
@@ -464,9 +474,18 @@ function countDistinctActorsForRegion(
     const sigReg = typeof sig.region === "string" && sig.region.trim() ? sig.region.trim().toUpperCase() : undefined;
     if (activeRegion && !regionMatchesFilter(sigReg, activeRegion)) continue;
     distinctActors.add(sig.publisherId ? `p:${sig.publisherId}` : `s:${sig.signalId}`);
-    if (distinctActors.size >= X402_K_THRESHOLD) return distinctActors.size;
+    if (stopAt !== undefined && distinctActors.size >= stopAt) return distinctActors;
   }
-  return distinctActors.size;
+  return distinctActors;
+}
+
+function countDistinctActorsForRegion(
+  store: FtdpStore,
+  unionId: string,
+  filterNorm: string | undefined,
+  activeRegion: string | undefined
+): number {
+  return collectDistinctActorsForRegion(store, unionId, filterNorm, activeRegion, X402_K_THRESHOLD).size;
 }
 
 function resolveRegionCohortRollup(
@@ -483,6 +502,26 @@ function resolveRegionCohortRollup(
   if (!regionNorm) return { resolvedRegion: "GLOBAL", regionRolledUp: false };
   if (!strict) return { resolvedRegion: regionNorm, regionRolledUp: false };
   if (countDistinctActorsForRegion(store, unionId, filterNorm, regionNorm) >= X402_K_THRESHOLD) {
+    // Residual-k check: suppress subregion release if parent \ child has 1..k-1 distinct actors
+    if (regionNorm.includes("-")) {
+      const parent = getRegionParentCountry(regionNorm);
+      const childActors = collectDistinctActorsForRegion(store, unionId, filterNorm, regionNorm);
+      const parentActors = collectDistinctActorsForRegion(store, unionId, filterNorm, parent);
+      let residual = 0;
+      for (const actor of parentActors) {
+        if (!childActors.has(actor)) {
+          residual += 1;
+          if (residual >= X402_K_THRESHOLD) break;
+        }
+      }
+      if (residual > 0 && residual < X402_K_THRESHOLD) {
+        return {
+          resolvedRegion: parent,
+          regionRolledUp: true,
+          regionRollupReason: "subregion_below_k_threshold",
+        };
+      }
+    }
     return { resolvedRegion: regionNorm, regionRolledUp: false };
   }
   if (regionNorm.includes("-")) {

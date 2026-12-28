@@ -14,6 +14,8 @@ function parseArgs(argv) {
     node: process.env.FTDP_NODE_URL || DEFAULT_NODE,
     token: process.env.FTDP_TOKEN || process.env.FTDP_API_KEY || "",
     usedArgvToken: false,
+    allowUnsalted: false,
+    maxRows: 5000,
     dryRun: false,
     help: false,
   };
@@ -26,7 +28,10 @@ function parseArgs(argv) {
     else if (a === "--token" || a === "-t") {
       out.token = argv[++i] || "";
       out.usedArgvToken = true;
-    }
+    } else if (a === "--max-rows") {
+      const parsedMax = Number(argv[++i]);
+      out.maxRows = Number.isInteger(parsedMax) && parsedMax > 0 ? parsedMax : NaN;
+    } else if (a === "--allow-unsalted") out.allowUnsalted = true;
     else if (a === "--dry-run") out.dryRun = true;
     else if (a === "--help" || a === "-h") out.help = true;
   }
@@ -46,6 +51,8 @@ Options:
   -d, --deployment <id>     Your FTDP deploymentId (or set FTDP_DEPLOYMENT_ID)
   -t, --token <token>       Your FTDP Bearer JWT or x-ftdp-api-key (or set FTDP_TOKEN)
   -n, --node <url>          FTDP Node URL (default: ${DEFAULT_NODE})
+      --max-rows <n>        Maximum sanitized rows to emit (default: 5000)
+      --allow-unsalted      Allow unkeyed SHA-256 fallback when FTDP_IMPORT_SALT is unset (NOT recommended for raw IPv4 logs)
       --dry-run             Shred & preview locally without uploading anything
   -h, --help                Show this help text
 `);
@@ -57,10 +64,29 @@ async function main() {
     printHelp();
     process.exit(args.help ? 0 : 1);
   }
+  if (!Number.isInteger(args.maxRows) || args.maxRows <= 0) {
+    console.error("Error: --max-rows must be a positive integer.");
+    process.exit(1);
+  }
 
   const absPath = path.resolve(process.cwd(), args.file);
-  if (!fs.existsSync(absPath)) {
+  let stat;
+  try {
+    stat = fs.statSync(absPath);
+  } catch {
     console.error(`Error: log file not found: ${absPath}`);
+    process.exit(1);
+  }
+  if (!stat.isFile()) {
+    console.error(`Error: path is not a regular file: ${absPath}`);
+    process.exit(1);
+  }
+
+  const salt = (process.env.FTDP_IMPORT_SALT || "").trim();
+  if (!salt && !args.allowUnsalted && !args.dryRun) {
+    console.error(
+      "Error: FTDP_IMPORT_SALT is required for live upload to prevent rainbow-table reversal of IPv4 visitor hashes. Set FTDP_IMPORT_SALT or pass --allow-unsalted explicitly."
+    );
     process.exit(1);
   }
 
@@ -77,8 +103,16 @@ async function main() {
   const { rows, stats } = await parseServerLogStreamToZeroPiiRows(rl, {
     deploymentId: args.deployment,
     format: args.format,
-    hmacKey: process.env.FTDP_IMPORT_SALT,
+    maxRows: args.maxRows,
+    hmacKey: salt,
+    allowUnsalted: args.allowUnsalted || args.dryRun,
   });
+
+  if (stats.truncated) {
+    console.warn(
+      `[ftdp-import] WARNING: Output was capped at maxRows=${args.maxRows}. Pass --max-rows <n> to import more rows.`
+    );
+  }
 
   console.log("Local Privacy Firewall Summary (0 bytes raw PII leave this server):");
   console.log(JSON.stringify(stats, null, 2));
@@ -99,10 +133,17 @@ async function main() {
   try {
     parsedNodeUrl = new URL(base);
   } catch {
-    console.error(`Error: invalid --node URL: ${base}`);
+    console.error("Error: invalid --node URL.");
     process.exit(1);
   }
-  const isLocal = parsedNodeUrl.hostname === "localhost" || parsedNodeUrl.hostname === "127.0.0.1";
+  if (parsedNodeUrl.username || parsedNodeUrl.password || parsedNodeUrl.search || parsedNodeUrl.hash) {
+    console.error("Error: --node URL must not contain credentials, query parameters, or fragments.");
+    process.exit(1);
+  }
+  const isLocal =
+    parsedNodeUrl.hostname === "localhost" ||
+    parsedNodeUrl.hostname === "127.0.0.1" ||
+    parsedNodeUrl.hostname === "[::1]";
   if (parsedNodeUrl.protocol !== "https:" && !isLocal) {
     console.error("Error: --node must use https:// for non-localhost endpoints to protect your token in transit.");
     process.exit(1);

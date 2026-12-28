@@ -4,6 +4,8 @@
   "deploymentId": "ftdp-portal",
   "tier": "free-community",
   "policyVersion": "2026-04",
+  "consentPolicyVersion": "2026-04-v1",
+  "policyVersionNote": "policyVersion (2026-04) identifies this site consent manifest revision; consentPolicyVersion (2026-04-v1) identifies the regional legal-text wording served at /v1/compliance/legal-text.",
   "policyHash": "0x8a3f9d2c7e1b4a6f5d0c8e2b9a4f7c1d6e3b8a0f2c5d7e9a1b3c4d5e6f7a8b9c",
   "allowedPurposes": [
     "marketing_email",

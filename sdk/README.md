@@ -47,7 +47,7 @@ await comments.postRating({
     namespace: "your-site.com",
     consentFlags: "3",
     compliance: {
-      policyVersion: "2026-01",
+      policyVersion: "2026-04", // Legal disclosure text version: "2026-04-v1"
       jurisdiction: "US-EU",
       defaultListSlug: "newsletter"
     }
@@ -76,7 +76,7 @@ await FTDP.recordOptIn({
   email: "reader@example.com",
   listSlug: "newsletter",
   purposes: ["newsletter", "ai_model_opt_in"],
-  policyVersion: "2026-01",
+  policyVersion: "2026-04", // Default matches LEGAL_TEXT_VERSION "2026-04-v1"
   jurisdiction: "EU-GDPR",
   includeContact: true // owner-only AES-256-GCM envelope
 });

@@ -10,14 +10,19 @@ services:
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
     ports:
-      - "127.0.0.1:9181:9181" # HTTP / GraphQL (DQL) API bound strictly to loopback
-      - "9171:9171" # libp2p P2P sync port
+      - "127.0.0.1:9181:9181" # HTTP / GraphQL (DQL) API bound strictly to loopback on host
+      - "127.0.0.1:9171:9171" # libp2p P2P sync port (loopback by default; expose only when peering externally)
     environment:
       PORT: "9181"
+      # Reachable only inside the internal ftdp_backend Docker network (never publish 9181 externally)
       DEFRADB_API_ADDR: "0.0.0.0:9181"
       DEFRADB_REQUIRE_ACP: "${DEFRADB_REQUIRE_ACP:-true}"
+      DEFRADB_ALLOW_INSECURE_NO_ACP: "${DEFRADB_ALLOW_INSECURE_NO_ACP:-false}"
       DEFRA_KEYRING_SECRET: "${DEFRA_KEYRING_SECRET:?DEFRA_KEYRING_SECRET must be set}"
+      FTDP_OPERATOR_IDENTITY: "${FTDP_OPERATOR_IDENTITY:-ftdp-operator}"
       FTDP_DEFRADB_PEERS: "${FTDP_DEFRADB_PEERS:-}"
+    networks:
+      - ftdp_backend
     volumes:
       - defra_data:/data/defradb
     healthcheck:
@@ -45,6 +50,10 @@ services:
       FTDP_STRICT_PROD_SECRETS: "true"
       FTDP_STORAGE_DRIVER: "defradb"
       DEFRADB_URL: "http://defradb:9181"
+      DEFRADB_IDENTITY_TOKEN: "${DEFRADB_IDENTITY_TOKEN:?DEFRADB_IDENTITY_TOKEN must be set}"
+      DEFRADB_ANON_POLICY_ID: "${DEFRADB_ANON_POLICY_ID:-}"
+      DEFRADB_PII_POLICY_ID: "${DEFRADB_PII_POLICY_ID:-}"
+      DEFRADB_CONTEXT_VAULT_POLICY_ID: "${DEFRADB_CONTEXT_VAULT_POLICY_ID:-}"
       FTDP_DATA_DIR: "/data"
       FTDP_SEED_DEMO: "${FTDP_SEED_DEMO:-false}"
       FTDP_PII_MASTER_KEY: "${FTDP_PII_MASTER_KEY:?FTDP_PII_MASTER_KEY must be set}"
@@ -66,8 +75,16 @@ services:
       FTDP_CLIENT_CONFIG_ADDRESS: "${FTDP_CLIENT_CONFIG_ADDRESS:-}"
       FTDP_ACCESS_PERMISSIONS_ADDRESS: "${FTDP_ACCESS_PERMISSIONS_ADDRESS:-}"
       FTDP_OPERATOR_PRIVATE_KEY: "${FTDP_OPERATOR_PRIVATE_KEY:-}"
+    networks:
+      - ftdp_public
+      - ftdp_backend
     volumes:
       - ftdp_node_data:/data
+
+networks:
+  ftdp_public:
+  ftdp_backend:
+    internal: true
 
 volumes:
   defra_data:

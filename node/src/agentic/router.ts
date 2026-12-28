@@ -386,14 +386,15 @@ export async function tryHandleAgenticRoute(
       pathname === "/v1/living-history/chat" ||
       pathname === "/v1/clean-rooms/simulate" ||
       pathname === "/v1/compliance/simulate" ||
-      /^\/v1\/unions\/[^/]+\/chat$/.test(pathname) ||
       allowReplicaDryRun);
   const isMutatingReplicaGet =
     isReplicaMode &&
     method === "GET" &&
-    (/^\/v1\/x402\/(?:unions|data-unions)\/[^/]+\/query$/.test(pathname) ||
+    (/^\/v1\/x402\/(?:unions|data-unions)\/[^/]+\/(?:query|sample)$/.test(pathname) ||
       /^\/v1\/subscriptions\/passes\/[^/]+\/feed$/.test(pathname) ||
-      /^\/v1\/unions\/[^/]+\/context-pack$/.test(pathname));
+      /^\/v1\/unions\/[^/]+\/context-pack$/.test(pathname) ||
+      /^\/v1\/public-goods\/datasets\/[^/]+\/query$/.test(pathname) ||
+      pathname === "/v1/retargeting/cohorts");
   if (
     isMutatingReplicaGet ||
     (isReplicaMode &&
@@ -1324,6 +1325,10 @@ export async function tryHandleAgenticRoute(
     if (!consumeIpRouteLimit("union_context_pack", clientIp, 60, 60_000, nowSec)) {
       return jsonReply(429, { error: "rate_limited" });
     }
+    const agPack = ensureAgenticState(store);
+    if (!Object.hasOwn(agPack.unionCatalog, unionId)) {
+      return jsonReply(404, { error: "Data Union not found", unionId });
+    }
     const packBudget = checkAndConsumeCrossEpochBudget(store, {
       unionId,
       buyerKey: agentKey?.tenantId || session?.privyUserId || session?.verifiedWallet || `ip:${anonIpHash}`,
@@ -1374,6 +1379,23 @@ export async function tryHandleAgenticRoute(
           resetAt: new Date(cap.resetAtMs).toISOString(),
         });
       }
+    }
+    const agChat = ensureAgenticState(store);
+    if (!Object.hasOwn(agChat.unionCatalog, unionId)) {
+      return jsonReply(404, { error: `Unknown Data Union: ${unionId}` });
+    }
+    const chatBudget = checkAndConsumeCrossEpochBudget(store, {
+      unionId,
+      buyerKey: agentKey?.tenantId || session?.privyUserId || session?.verifiedWallet || `ip:${anonIpHash}`,
+      nowSec,
+      strict: ctx.antiReconstructionStrict,
+      dryRun: false,
+    });
+    if (!chatBudget.allowed) {
+      return jsonReply(429, {
+        error: chatBudget.error || "cross_epoch_privacy_budget_exhausted",
+        retryAfterSec: chatBudget.retryAfterSec,
+      });
     }
     const body = parseBody() as { message?: string; history?: UnionChatTurn[] };
     const result = await handleUnionChat({
@@ -2362,14 +2384,15 @@ export async function tryHandleAgenticRoute(
 
   if (pathname === "/v1/compliance/tiers" && method === "GET") {
     const stripeEnabled = isStripeConfigured();
+    const stripeWebhookConfigured = isStripeWebhookConfigured();
     return jsonReply(
       200,
       {
         ...getComplianceTiers(),
         checkoutEnabled: true,
         stripeEnabled,
-        stripeWebhookConfigured: isStripeWebhookConfigured(),
-        paymentRails: stripeEnabled ? ["stripe", "x402-usdc"] : ["x402-usdc"],
+        stripeWebhookConfigured,
+        paymentRails: stripeEnabled && stripeWebhookConfigured ? ["stripe", "x402-usdc"] : ["x402-usdc"],
         paymentProtocol: "x402",
         network: "solana:mainnet-beta",
         treasuryRecipient: resolveComplianceTreasuryRecipient(store),
@@ -2539,7 +2562,7 @@ export async function tryHandleAgenticRoute(
   const cmpManifestMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/manifest$/);
   if (cmpManifestMatch && method === "GET") {
     const depId = safeDecode(cmpManifestMatch[1]);
-    if (!store.state.deployments[depId]) {
+    if (!Object.hasOwn(store.state.deployments, depId)) {
       return jsonReply(404, { error: "Deployment not found" });
     }
     const built = buildDomainConsentManifest({ store, deploymentId: depId, apiBaseUrl });
@@ -2571,7 +2594,10 @@ export async function tryHandleAgenticRoute(
     const parsed = parsePlainObjectBody(parseBody);
     if (!parsed.ok) return jsonReply(400, { error: parsed.error });
     const ag = ensureAgenticState(store);
-    const chain = ag.revocationChains?.[revHash];
+    const chain =
+      ag.revocationChains && Object.hasOwn(ag.revocationChains, revHash)
+        ? ag.revocationChains[revHash]
+        : undefined;
     if (!chain) return jsonReply(404, { error: "Revocation proof hash not found" });
     const isOwnerOrOperator = Boolean(
       isNodeOperator ||
@@ -2814,17 +2840,18 @@ export async function tryHandleAgenticRoute(
       const authz = canAccessComplianceDeployment(depId, "read:catalog");
       if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
     } else {
+      let requiredExportScope: AgentKeyScope = "manage:union";
       if (agentKey && !isNodeOperator && !session) {
-        const hasExportScope =
-          agentKey.scopes.includes("export:contacts" as AgentKeyScope) ||
-          hasAgentScope(agentKey, "manage:union");
-        if (!hasExportScope) {
+        const hasDedicatedExportScope = hasAgentScope(agentKey, "export:contacts");
+        const hasManageScope = hasAgentScope(agentKey, "manage:union");
+        if (!hasDedicatedExportScope && !hasManageScope) {
           return jsonReply(403, {
             error: "Forbidden: export:contacts or manage:union scope required for PII-bearing Smart Contact export formats (use format=suppression for zero-PII read:catalog access)",
           });
         }
+        if (hasDedicatedExportScope) requiredExportScope = "export:contacts";
       }
-      const authz = canAccessComplianceDeployment(depId, "manage:union");
+      const authz = canAccessComplianceDeployment(depId, requiredExportScope);
       if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
     }
     const exported = exportSmartContactList({
@@ -2999,9 +3026,18 @@ export async function tryHandleAgenticRoute(
 
   const cmpProveMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/epochs\/prove$/);
   if (cmpProveMatch && method === "POST") {
+    if (!consumeIpRouteLimit("compliance_prove_epoch_ip", clientIp, 5, 60 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited", message: "Too many epoch prove requests from this IP; retry later." });
+    }
     const depId = safeDecode(cmpProveMatch[1]);
     const authz = canAccessComplianceDeployment(depId, "manage:union");
     if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    if (!consumeIpRouteLimit("compliance_prove_epoch_cooldown", depId, 1, 60_000, nowSec)) {
+      return jsonReply(429, { error: "cooldown_active", message: "Please wait at least 60 seconds between forced epoch proofs." });
+    }
+    if (!consumeIpRouteLimit("compliance_prove_epoch_dep", depId, 5, 60 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited", message: "Hourly epoch prove limit reached for this deployment (5/hr)." });
+    }
     const proved = await proveComplianceEpoch({
       store,
       deploymentId: depId,
@@ -3767,17 +3803,26 @@ export async function tryHandleAgenticRoute(
     if (!consumeIpRouteLimit("retargeting_nullifier", clientIp, 60, 60_000, nowSec)) {
       return jsonReply(429, { error: "rate_limited" });
     }
-    const isAuthorizedNullifierCaller = Boolean(
-      isNodeOperator ||
-        session ||
-        (agentKey && (hasAgentScope(agentKey, "write:signals") || hasAgentScope(agentKey, "manage:union")))
-    );
-    if (!isAuthorizedNullifierCaller) {
+    const jwtOwner = resolveLivingHistoryOwnerKey(session);
+    const callerKey = isNodeOperator
+      ? "operator"
+      : jwtOwner
+        ? jwtOwner
+        : agentKey && (hasAgentScope(agentKey, "write:signals") || hasAgentScope(agentKey, "manage:union"))
+          ? `tenant:${agentKey.tenantId.trim().toLowerCase()}`
+          : "";
+    if (!callerKey) {
       return jsonReply(401, { error: "Unauthorized: authenticated caller with write:signals scope required" });
     }
     const parsed = parsePlainObjectBody(parseBody);
     if (!parsed.ok) return jsonReply(400, { error: parsed.error });
-    const res = recordRetargetingNullifier({ store, rawBody: parsed.body, nowSec });
+    const res = recordRetargetingNullifier({
+      store,
+      callerKey,
+      isNodeOperator,
+      rawBody: parsed.body,
+      nowSec,
+    });
     if (!res.ok) return jsonReply(res.status, { error: res.error, ...(res.retryAfterWeek ? { retryAfterWeek: res.retryAfterWeek } : {}) });
     return jsonReply(200, res, { "Cache-Control": "no-store" });
   }
@@ -3875,6 +3920,9 @@ export async function tryHandleAgenticRoute(
 
   // 15C. Suppression-Only "Already Bought" Blind Filter
   if (pathname === "/v1/retargeting/suppressions" && method === "POST") {
+    if (!consumeIpRouteLimit("retargeting_suppressions", clientIp, 30, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited" });
+    }
     const jwtOwner = resolveLivingHistoryOwnerKey(session);
     const callerKey = isNodeOperator
       ? "operator"
@@ -3975,6 +4023,9 @@ export async function tryHandleAgenticRoute(
 
   // 15E. Panorama First-Party Context-Slot Auctions + Verified Human Attention Tiers
   if (pathname === "/v1/retargeting/context-slot" && method === "GET") {
+    if (!consumeIpRouteLimit("retargeting_context_slot", clientIp, 60, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited" });
+    }
     const topic = url.searchParams.get("topic") || "general-web";
     const unionId = url.searchParams.get("unionId") || undefined;
     const cohortPass = url.searchParams.get("cohortPass") || undefined;

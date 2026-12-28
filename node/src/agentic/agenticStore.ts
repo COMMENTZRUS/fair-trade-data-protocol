@@ -14,7 +14,8 @@ export type AgentKeyScope =
   | "query:union"
   | "write:pricing"
   | "write:signals"
-  | "manage:union";
+  | "manage:union"
+  | "export:contacts";
 
 export const ALL_AGENT_SCOPES: readonly AgentKeyScope[] = [
   "read:catalog",
@@ -22,6 +23,7 @@ export const ALL_AGENT_SCOPES: readonly AgentKeyScope[] = [
   "write:pricing",
   "write:signals",
   "manage:union",
+  "export:contacts",
 ] as const;
 
 export interface StoredAgentKey {
@@ -377,6 +379,10 @@ export interface DailySnapshotScheduleState {
   minute: number;
   lastCompletedDayKey?: string;
   lastRunAt?: number;
+  lastFailureDayKey?: string;
+  lastFailureAt?: number;
+  retryCount?: number;
+  nextRetryAt?: number;
 }
 
 export interface AgenticState {
@@ -1174,11 +1180,14 @@ export function resolveUsdcMint(): string {
 }
 
 export function getMainnetProgramsMetadata() {
+  const envPda = (process.env.FTDP_SOLANA_ADMIN_SPLITTER_PDA || "").trim();
+  let cluster = (process.env.FTDP_SOLANA_CLUSTER || "").trim().toLowerCase();
+  if (cluster === "mainnet") cluster = "mainnet-beta";
   return {
     adminUnionMainnet: SOLANA_MAINNET_PROGRAMS.adminUnion.programId,
     splUnionMainnet: SOLANA_MAINNET_PROGRAMS.splUnion.programId,
     usdcMintMainnet: SOLANA_MAINNET_USDC_MINT,
     panoramaSplitterPdaMainnet:
-      process.env.FTDP_SOLANA_ADMIN_SPLITTER_PDA || "CRQJwDUwACWJLPNTn6aP14RyprA69jiEXUJuGxuUDQdH",
+      envPda || (cluster === "mainnet-beta" ? "" : "CRQJwDUwACWJLPNTn6aP14RyprA69jiEXUJuGxuUDQdH"),
   };
 }

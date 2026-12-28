@@ -786,8 +786,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
       ...(isWildcardCors ? {} : { Vary: "Origin" }),
       "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
       "Access-Control-Allow-Headers":
-        "Content-Type, Authorization, x-ftdp-api-key, x-ftdp-write-token, x-ftdp-agent-key, x-ftdp-actor-id, x-ftdp-capability, x-ftdp-context-token, x-ftdp-signature, x-ftdp-message, x-ftdp-user-vault-key, x-living-history-key, x-payment, x-payment-proof, x-x402-payment",
-      "Access-Control-Expose-Headers": "X-Payment-Requirements",
+        "Content-Type, Authorization, Idempotency-Key, x-ftdp-api-key, x-ftdp-write-token, x-ftdp-agent-key, x-ftdp-actor-id, x-ftdp-capability, x-ftdp-context-token, x-ftdp-signature, x-ftdp-message, x-ftdp-user-vault-key, x-living-history-key, x-payment, x-payment-proof, x-x402-payment",
+      "Access-Control-Expose-Headers":
+        "X-Payment-Requirements, X-FTDP-Consent-Proof, X-FTDP-Receipt, X-FTDP-Manifest",
       "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
       "X-Content-Type-Options": "nosniff",
       "X-Frame-Options": "DENY",
@@ -1085,7 +1086,11 @@ export function createFtdpServer(options: FtdpServerOptions) {
               if (res.code === "missing_revoke_memo") {
                 rememberNonRevokeTx(txSignature);
               }
-              if (res.code === "solana_rpc_unavailable") {
+              if (
+                res.code === "solana_rpc_unavailable" ||
+                res.code === "tx_not_found" ||
+                res.status === 429
+              ) {
                 errors.push(redactUrlsInText(res.error));
               }
             }

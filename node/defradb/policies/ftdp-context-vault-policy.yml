@@ -1,0 +1,14 @@
+name: "FTDP Context Vault Policy"
+description: "Strictly isolates user-owned encrypted Living History context vaults from buyer and Data Union peers."
+resources:
+  - name: "ftdp_context_vault"
+relations:
+  - name: "owner"
+  - name: "reader"
+permissions:
+  - name: "read"
+    expr: "owner + reader"
+  - name: "update"
+    expr: "owner"
+  - name: "delete"
+    expr: "owner"

@@ -18,6 +18,8 @@ const { ethers } = (() => {
 const {
   CommentProtocolClient,
   FtdpClient,
+  SOLANA_DEVNET_PROGRAMS,
+  deriveAdminUnionPdas,
   hashUserId,
   STANDARD_CONSENT_FLAGS,
 } = require("../sdk/dist/index.js");
@@ -124,6 +126,13 @@ async function main() {
   assert.equal(karma.deployments.length, 2, "Expected karma aggregated across 2 independent deployments");
 
   // 4. Register shared Dual-Chain Ecosystem Root Union and verify metering across all 4 apps
+  const devnetProgramId = SOLANA_DEVNET_PROGRAMS.adminUnion.programId;
+  const devnetSplitterPda = deriveAdminUnionPdas({
+    programId: devnetProgramId,
+    splitterId: "ftdp-media-social-root",
+    creator: aliceSol,
+  }).splitterInfo;
+
   const unionRes = await fetchImpl(`${baseUrl}/api/v1/unions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -134,8 +143,8 @@ async function main() {
       splitterAddress: "0x1000000000000000000000000000000000000001",
       solana: {
         cluster: "devnet",
-        programId: "FTDP111111111111111111111111111111111111111",
-        splitterPda: "Cmmt111111111111111111111111111111111111111",
+        programId: devnetProgramId,
+        splitterPda: devnetSplitterPda,
         variant: "admin",
       },
       deploymentIds: [panoramaDepId, streamyDepId, topNewsDepId, rmvDepId],

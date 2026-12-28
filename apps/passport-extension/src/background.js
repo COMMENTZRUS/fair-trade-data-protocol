@@ -573,8 +573,14 @@ async function appendAuditEntry(entry, counterField) {
   return withStorageLock(async () => {
     const api = getBrowserApi();
     const { auditLog, localCounts } = await getStateUnlocked();
+    const randomId =
+      typeof globalThis.crypto?.randomUUID === "function"
+        ? globalThis.crypto.randomUUID()
+        : typeof globalThis.crypto?.getRandomValues === "function"
+        ? Array.from(globalThis.crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("")
+        : `${Date.now().toString(36)}-${auditLog.length}`;
     const nextLog = [
-      { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, ts: Date.now(), ...entry },
+      { id: `${Date.now()}-${randomId}`, ts: Date.now(), ...entry },
       ...auditLog,
     ].slice(0, MAX_AUDIT_LOG);
     const nextCounts = { ...localCounts };

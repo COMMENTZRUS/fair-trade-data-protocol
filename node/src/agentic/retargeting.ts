@@ -24,7 +24,10 @@ export const RETARGETING_MAX_OFFERS_PER_OWNER = 50;
 export const RETARGETING_MAX_FOLLOWS = 10_000;
 export const RETARGETING_MAX_DROPS = 2_000;
 export const RETARGETING_MAX_NULLIFIERS_PER_OFFER = 10_000;
+export const RETARGETING_MAX_NULLIFIERS_PER_CALLER_PER_WEEK = 2_000;
 export const RETARGETING_MAX_WEEKS_PER_OFFER = 4;
+export const RETARGETING_MAX_SUPPRESSIONS = 500;
+export const RETARGETING_MAX_SUPPRESSIONS_PER_OWNER = 25;
 const MAX_RETARGETING_ACTOR_WEIGHT = 3;
 const MAX_WARM_EVENTS_PER_MERCHANT_DAY = 25;
 const COARSE_DAILY_EPOCH_SEC = 86_400;
@@ -65,6 +68,7 @@ export interface StoredRetargetingOffer {
   createdAt: number;
   expiresAt: number;
   active: boolean;
+  publisherGrants?: string[];
   catalogSignatureHex: string;
   catalogPubkeyHex: string;
   canonicalPayload: string;
@@ -81,6 +85,8 @@ export interface StoredRetargetingNullifierBucket {
   weekClicks: Record<string, Record<string, number>>;
   /** nullifierHash => true (deduplicated per offer+week) */
   weekConversions: Record<string, Record<string, number>>;
+  /** epochWeek => (callerKey => new unique nullifier slots consumed this week) */
+  weekCallerCounts?: Record<string, Record<string, number>>;
 }
 
 export interface StoredBlindFollow {
@@ -140,8 +146,7 @@ export function isDomainOwnedByCaller(
     const dep = store.state.deployments[depId];
     const ownerMatches = Boolean(
       (dep.ownerPrivyId && dep.ownerPrivyId.toLowerCase() === cleanOwner) ||
-        (dep.ownerVerifiedWallet && dep.ownerVerifiedWallet.toLowerCase() === cleanOwner) ||
-        (dep.ownerEmail && dep.ownerEmail.toLowerCase() === cleanOwner)
+        (dep.ownerVerifiedWallet && dep.ownerVerifiedWallet.toLowerCase() === cleanOwner)
     );
     if (!ownerMatches) continue;
     for (const rec of records || []) {
@@ -267,6 +272,7 @@ const ALLOWED_OFFER_KEYS = new Set([
   "offerUsdc",
   "ctaUrl",
   "maxImpressionsPerWeek",
+  "publisherGrants",
   "expiresAt",
   "ttlHours",
 ]);
@@ -429,11 +435,29 @@ export function createSignedRetargetingOffer(params: {
   const { privateKey, publicKeyHex } = getCatalogSigningKeypair(store);
   const catalogSignatureHex = crypto.sign(null, Buffer.from(canonicalPayload, "utf8"), privateKey).toString("hex");
 
+  let publisherGrants: string[] | undefined;
+  if (obj.publisherGrants !== undefined) {
+    if (!Array.isArray(obj.publisherGrants)) {
+      return { ok: false, status: 400, error: "publisherGrants must be an array of caller keys" };
+    }
+    const cleanGrants = new Set<string>();
+    for (const rawGrant of obj.publisherGrants.slice(0, 20)) {
+      if (typeof rawGrant !== "string") continue;
+      const trimmed = rawGrant.trim().toLowerCase();
+      if (!/^[a-z0-9:._-]{2,128}$/.test(trimmed)) {
+        return { ok: false, status: 400, error: "Invalid publisherGrants entry (expected opaque caller key)" };
+      }
+      cleanGrants.add(trimmed);
+    }
+    if (cleanGrants.size > 0) publisherGrants = Array.from(cleanGrants).sort();
+  }
+
   const offer: StoredRetargetingOffer = {
     ...base,
     ownerKey,
     createdAt: nowSec,
     active: true,
+    ...(publisherGrants ? { publisherGrants } : {}),
     catalogSignatureHex,
     catalogPubkeyHex: publicKeyHex,
     canonicalPayload,
@@ -475,7 +499,7 @@ export function listActiveRetargetingOffers(params: {
     })
     .sort((a, b) => b.createdAt - a.createdAt)
     .slice(0, 100)
-    .map(({ ownerKey: _omitted, ...publicOffer }) => publicOffer);
+    .map(({ ownerKey: _omitted, publisherGrants: _grants, ...publicOffer }) => publicOffer);
 
   return {
     catalogPubkeyHex: getRetargetingCatalogPublicKey(store),
@@ -730,6 +754,8 @@ const ALLOWED_NULLIFIER_KEYS = new Set(["offerId", "epochWeek", "nullifierHash",
  */
 export function recordRetargetingNullifier(params: {
   store: FtdpStore;
+  callerKey: string;
+  isNodeOperator?: boolean;
   rawBody: unknown;
   nowSec: number;
 }):
@@ -744,7 +770,7 @@ export function recordRetargetingNullifier(params: {
       zeroPixels: true;
     }
   | { ok: false; status: number; error: string; retryAfterWeek?: string } {
-  const { store, rawBody, nowSec } = params;
+  const { store, callerKey, isNodeOperator = false, rawBody, nowSec } = params;
   if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
     return { ok: false, status: 400, error: "Payload must be a JSON object" };
   }
@@ -776,6 +802,20 @@ export function recordRetargetingNullifier(params: {
   if (!offer || !offer.active || offer.expiresAt <= nowSec) {
     return { ok: false, status: 404, error: "Active offer not found" };
   }
+
+  const callerNorm = callerKey.trim().toLowerCase();
+  const isOfferOwner = Boolean(callerNorm && offer.ownerKey.trim().toLowerCase() === callerNorm);
+  const isGrantedPublisher = Boolean(
+    callerNorm && Array.isArray(offer.publisherGrants) && offer.publisherGrants.includes(callerNorm)
+  );
+  if (!isNodeOperator && !isOfferOwner && !isGrantedPublisher) {
+    return {
+      ok: false,
+      status: 403,
+      error: "Forbidden: nullifier writes require operator, offer owner, or an offer-scoped publisher grant",
+    };
+  }
+
   if (!ag.retargetingNullifiers) ag.retargetingNullifiers = {};
   let stats = Object.hasOwn(ag.retargetingNullifiers, offerId) ? ag.retargetingNullifiers[offerId] : undefined;
   if (!stats) {
@@ -787,9 +827,11 @@ export function recordRetargetingNullifier(params: {
       weekImpressions: {},
       weekClicks: {},
       weekConversions: {},
+      weekCallerCounts: {},
     };
     ag.retargetingNullifiers[offerId] = stats;
   }
+  if (!stats.weekCallerCounts) stats.weekCallerCounts = {};
 
   // Prune strictly expired week buckets (outside current +/- 1 ISO week) & cap weeks per offer
   const pruneExpiredWeeks = (bucketMap: Record<string, Record<string, number>>) => {
@@ -808,14 +850,28 @@ export function recordRetargetingNullifier(params: {
   pruneExpiredWeeks(stats.weekImpressions);
   pruneExpiredWeeks(stats.weekClicks);
   pruneExpiredWeeks(stats.weekConversions);
+  pruneExpiredWeeks(stats.weekCallerCounts);
 
   if (!Object.hasOwn(stats.weekImpressions, epochWeek)) stats.weekImpressions[epochWeek] = {};
   if (!Object.hasOwn(stats.weekClicks, epochWeek)) stats.weekClicks[epochWeek] = {};
   if (!Object.hasOwn(stats.weekConversions, epochWeek)) stats.weekConversions[epochWeek] = {};
+  if (!Object.hasOwn(stats.weekCallerCounts, epochWeek)) stats.weekCallerCounts[epochWeek] = {};
 
   const capWeekMap = stats.weekImpressions[epochWeek];
   const clickWeekMap = stats.weekClicks[epochWeek];
   const convWeekMap = stats.weekConversions[epochWeek];
+  const callerWeekMap = stats.weekCallerCounts[epochWeek];
+  const callerBucketKey = isNodeOperator ? "operator" : callerNorm || "unknown";
+  const callerLimit =
+    isNodeOperator || isOfferOwner
+      ? RETARGETING_MAX_NULLIFIERS_PER_OFFER
+      : RETARGETING_MAX_NULLIFIERS_PER_CALLER_PER_WEEK;
+  const consumeCallerSlot = () => {
+    const used = Object.hasOwn(callerWeekMap, callerBucketKey) ? callerWeekMap[callerBucketKey] : 0;
+    if (used >= callerLimit) return false;
+    callerWeekMap[callerBucketKey] = used + 1;
+    return true;
+  };
 
   let deduplicated = false;
   if (eventType === "impression") {
@@ -835,6 +891,9 @@ export function recordRetargetingNullifier(params: {
         retryAfterWeek: epochWeek,
       };
     }
+    if (!hasKey && !consumeCallerSlot()) {
+      return { ok: false, status: 429, error: "caller_nullifier_quota_exceeded", retryAfterWeek: epochWeek };
+    }
     capWeekMap[nullifierHash] = cur + 1;
     stats.impressions += 1;
   } else if (eventType === "click") {
@@ -843,6 +902,9 @@ export function recordRetargetingNullifier(params: {
     } else {
       if (Object.keys(clickWeekMap).length >= RETARGETING_MAX_NULLIFIERS_PER_OFFER) {
         return { ok: false, status: 429, error: "nullifier_capacity_reached", retryAfterWeek: epochWeek };
+      }
+      if (!consumeCallerSlot()) {
+        return { ok: false, status: 429, error: "caller_nullifier_quota_exceeded", retryAfterWeek: epochWeek };
       }
       clickWeekMap[nullifierHash] = nowSec;
       stats.clicks += 1;
@@ -853,6 +915,9 @@ export function recordRetargetingNullifier(params: {
     } else {
       if (Object.keys(convWeekMap).length >= RETARGETING_MAX_NULLIFIERS_PER_OFFER) {
         return { ok: false, status: 429, error: "nullifier_capacity_reached", retryAfterWeek: epochWeek };
+      }
+      if (!consumeCallerSlot()) {
+        return { ok: false, status: 429, error: "caller_nullifier_quota_exceeded", retryAfterWeek: epochWeek };
       }
       convWeekMap[nullifierHash] = nowSec;
       stats.conversions += 1;
@@ -1364,18 +1429,6 @@ export function generateLookalikeCohorts(params: {
     return { ok: false, status: 404, error: `Unknown Data Union: ${rawUnionId}` };
   }
 
-  const budget = checkAndConsumeCrossEpochBudget(store, {
-    unionId,
-    buyerKey: ownerKey,
-    nowSec,
-    strict: true,
-    dryRun: false,
-    epochDurationSec: COARSE_DAILY_EPOCH_SEC,
-  });
-  if (!budget.allowed) {
-    return { ok: false, status: 429, error: budget.error || "cross_epoch_privacy_budget_exhausted" };
-  }
-
   const seedCohortsRaw = Array.isArray(obj.seedCohorts) ? obj.seedCohorts.slice(0, 20) : [];
   const seedTopics = new Map<string, number>();
   const seedStages = new Set<string>();
@@ -1397,6 +1450,18 @@ export function generateLookalikeCohorts(params: {
   ).length;
   if (seedTopics.size === 0 && validSeedHashCount === 0) {
     return { ok: false, status: 400, error: "Provide seedCohorts or salted 0x64hex seedKeyHashes" };
+  }
+
+  const budget = checkAndConsumeCrossEpochBudget(store, {
+    unionId,
+    buyerKey: ownerKey,
+    nowSec,
+    strict: true,
+    dryRun: false,
+    epochDurationSec: COARSE_DAILY_EPOCH_SEC,
+  });
+  if (!budget.allowed) {
+    return { ok: false, status: 429, error: budget.error || "cross_epoch_privacy_budget_exhausted" };
   }
 
   const topKRaw = Number(obj.topK ?? 10);
@@ -1569,6 +1634,24 @@ export function publishBlindSuppressions(params: {
   for (const [k, s] of Object.entries(ag.retargetingSuppressions)) {
     if (s.expiresAt <= nowSec) delete ag.retargetingSuppressions[k];
   }
+  const activeSuppressions = Object.values(ag.retargetingSuppressions);
+  if (!isNodeOperator) {
+    const ownerActiveCount = activeSuppressions.filter((s) => s.ownerKey === ownerKey).length;
+    if (ownerActiveCount >= RETARGETING_MAX_SUPPRESSIONS_PER_OWNER) {
+      return {
+        ok: false,
+        status: 429,
+        error: `Maximum ${RETARGETING_MAX_SUPPRESSIONS_PER_OWNER} active suppression lists per account`,
+      };
+    }
+  }
+  if (activeSuppressions.length >= RETARGETING_MAX_SUPPRESSIONS) {
+    return {
+      ok: false,
+      status: 429,
+      error: "Suppression capacity reached; wait for expired entries to clear",
+    };
+  }
   ag.retargetingSuppressions[suppressionId] = {
     suppressionId,
     ownerKey,
@@ -1578,7 +1661,6 @@ export function publishBlindSuppressions(params: {
     createdAt: nowSec,
     expiresAt,
   };
-  pruneAgenticMap(ag.retargetingSuppressions, 500, (s) => s.createdAt);
   store.persist();
   return { ok: true, suppressionId, count: suppressedHashes.length, expiresAt, emailsStored: false };
 }
@@ -1779,13 +1861,20 @@ export function listWarmCategoryPools(params: {
       RETARGETING_COHORT_K_THRESHOLD,
       p.totalEvents + sampleDiscreteGaussian(sigmaSq, stream)
     );
+    // Coarsely bucket merchantCount so exact merchant cardinality is never leaked while preserving >= 20 floor
+    const bucketedMerchantCount =
+      merchantCount < 50
+        ? Math.floor(merchantCount / 5) * 5
+        : merchantCount < 100
+          ? Math.floor(merchantCount / 10) * 10
+          : Math.floor(merchantCount / 25) * 25;
     pools.push({
       poolKey: p.poolKey,
       unionId: p.unionId,
       category: p.category,
       stage: p.stage,
       dayBucket: p.dayBucket,
-      merchantCount,
+      merchantCount: bucketedMerchantCount,
       noisyEventVolume,
       kSatisfied: true,
     });

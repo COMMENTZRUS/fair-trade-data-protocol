@@ -258,9 +258,14 @@ function assertSafeSolanaRpcUrl(rawUrl: string): string {
   }
   const isLocal =
     parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]";
-  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLocal)) {
+  const isProd =
+    typeof process !== "undefined" &&
+    Boolean(process.env) &&
+    (process.env.NODE_ENV === "production" || Boolean(process.env.RAILWAY_ENVIRONMENT));
+  const allowLocalHttp = !isProd;
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLocal && allowLocalHttp)) {
     throw new Error(
-      `Unsafe Solana RPC protocol "${parsed.protocol}" for ${redactSolanaRpcUrl(trimmed)} (https required except localhost)`
+      `Unsafe Solana RPC protocol "${parsed.protocol}" for ${redactSolanaRpcUrl(trimmed)} (https required)`
     );
   }
   return trimmed;

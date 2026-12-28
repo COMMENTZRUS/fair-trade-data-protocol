@@ -108,20 +108,20 @@ test("@ftdp/agent-sdk decodes x402 headers, handles automatic 402->pay->retry, a
 
   // 2. Vercel AI SDK adapter
   const vercelTools = createVercelAiTools(client);
-  assert.equal(Object.keys(vercelTools).length, 8);
+  assert.equal(Object.keys(vercelTools).length, 13);
   const unionsRes = (await vercelTools.ftdp_list_unions.execute({})) as Array<{ id: string }>;
   assert.equal(unionsRes[0].id, "du_topnews_crypto_pulse");
 
   // 3. OpenAI Agents SDK adapter
   const openaiTools = createOpenAiAgentTools(client);
-  assert.equal(openaiTools.length, 8);
+  assert.equal(openaiTools.length, 13);
   assert.equal(openaiTools[0].type, "function");
   const whoamiRes = (await openaiTools.find((t) => t.name === "ftdp_whoami")!.execute({})) as { ok: boolean };
   assert.equal(whoamiRes.ok, true);
 
   // 4. LangGraph adapter
   const lgTools = createLangGraphTools(client);
-  assert.equal(lgTools.length, 8);
+  assert.equal(lgTools.length, 13);
   const kyaJson = await lgTools.find((t) => t.name === "ftdp_get_kya_reputation")!.invoke({ actorId: "agent-1" });
   assert.equal(JSON.parse(kyaJson).data.tier, "trusted");
 });

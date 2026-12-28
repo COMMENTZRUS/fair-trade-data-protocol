@@ -44,26 +44,36 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
     openapiUrl: `${cleanApi}/openapi.json`,
     llmsTxtUrl: `${webBase}/llms.txt`,
     apiBaseUrl: cleanApi,
+    versions: {
+      browserSnippet: "1.7.0",
+      livingHistoryExtension: "3.11.0",
+      sitePolicyVersion: "2026-04",
+      consentPolicyVersion: "2026-04-v1",
+    },
     authentication: {
       schemes: ["scoped-agent-key", "siws-ed25519", "eip-191", "bearer-jwt"],
       agentKeyHeader: "x-ftdp-agent-key",
       agentKeyPrefix: "ftdp_agt_",
-      scopes: ["read:catalog", "query:union", "write:pricing", "write:signals", "manage:union"],
+      scopes: ["read:catalog", "query:union", "write:pricing", "write:signals", "manage:union", "export:contacts"],
       dashboardPortal: `${webBase}/#dashboard`,
     },
     privacyGuarantees: {
       zeroPiiGuaranteed: true,
       piiFieldsOnUnionFeeds: 0,
+      kAnonymityPublicThreshold: 20,
+      regionCohortAutoRollup: true,
       receiptFormat: "FTDP_CONSENT_V1",
       receiptVerifierEndpoint: `${cleanApi}/v1/receipts/{receiptId}`,
       merkleConsentProofs: `${cleanApi}/api/v1/deployments/{deploymentId}/merkle/proof/{uidHash}`,
       arweaveDaEnabled: true,
       solanaMemoEpochAnchoring: true,
       permissionlessForceRevoke: true,
+      heliusForceRevokeWebhook: true,
       clientWrappedVaultKeys: true,
       complianceProofAsAService: true,
       smartContactLists: true,
       gdprArt17ErasureTombstones: true,
+      zeroPiiRetargeting: true,
     },
     mcp: {
       package: "@ftdp/agent-sdk",
@@ -85,29 +95,32 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       llmsTxt: `${cleanApi}/llms.txt`,
       openapi: `${cleanApi}/openapi.json`,
       remoteMcp: `${cleanApi}/mcp`,
+      agentKeys: `${cleanApi}/v1/agents/keys`,
+      agentKeyWhoami: `${cleanApi}/v1/agents/key/whoami`,
       x402Unions: `${cleanApi}/v1/x402/unions`,
       x402DataUnionsAlias: `${cleanApi}/v1/x402/data-unions`,
       x402Query: `${cleanApi}/v1/x402/unions/{id}/query`,
+      unionFreeSample: `${cleanApi}/v1/x402/unions/{id}/sample`,
       signalBridge: `${cleanApi}/v1/unions/{id}/signals`,
       unionContextPack: `${cleanApi}/v1/unions/{id}/context-pack`,
       unionChat: `${cleanApi}/v1/unions/{id}/chat`,
       consentReceipts: `${cleanApi}/v1/receipts/{receiptId}`,
+      epochsDaily: `${cleanApi}/v1/epochs/daily`,
+      epochsDailyRun: `${cleanApi}/v1/epochs/daily/run`,
       zkConfig: `${cleanApi}/v1/zk/config`,
       zkReceipts: `${cleanApi}/v1/zk/receipts`,
       zkReceiptByUnion: `${cleanApi}/v1/zk/receipts/{unionId}`,
       forceRevokePrepare: `${cleanApi}/v1/consent/force-revoke/prepare`,
       forceRevokeIngest: `${cleanApi}/v1/consent/force-revoke/ingest`,
-      heliusForceRevokeWebhook: `${cleanApi}/api/webhooks/helius/force-revoke`,
       consentRevocations: `${cleanApi}/v1/consent/revocations`,
-      dailyEpochs: `${cleanApi}/v1/epochs/daily`,
-      dailyEpochsRun: `${cleanApi}/v1/epochs/daily/run`,
+      heliusForceRevokeWebhook: `${cleanApi}/api/webhooks/helius/force-revoke`,
+      witnessBundle: `${cleanApi}/v1/passport/witness-bundle`,
       passportSignals: `${cleanApi}/v1/passport/signals`,
       passportStats: `${cleanApi}/v1/passport/stats`,
       passportBatchSignals: `${cleanApi}/v1/passport/batch-signals`,
       passportAttest: `${cleanApi}/v1/passport/attest`,
       passportNetwork: `${cleanApi}/v1/passport/network`,
       passportNetworkHealthAlias: `${cleanApi}/v1/passport/network-health`,
-      witnessBundle: `${cleanApi}/v1/passport/witness-bundle`,
       livingHistoryLocalChat: `${cleanApi}/v1/living-history/local-chat`,
       livingHistorySyncKey: `${cleanApi}/v1/living-history/sync-key`,
       livingHistorySessions: `${cleanApi}/v1/living-history/sessions`,
@@ -119,6 +132,7 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       a2aQuotes: `${cleanApi}/v1/a2a/rfds/{id}/quotes`,
       a2aClear: `${cleanApi}/v1/a2a/rfds/{id}/clear`,
       stewardAgents: `${cleanApi}/v1/agents/stewards/{unionId}`,
+      agentCeilings: `${cleanApi}/v1/agents/ceilings`,
       agentLedger: `${cleanApi}/v1/agents/ledger`,
       killSwitch: `${cleanApi}/v1/agents/kill-switch`,
       webhooks: `${cleanApi}/v1/webhooks`,
@@ -132,8 +146,10 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       complianceSendGate: `${cleanApi}/v1/compliance/check`,
       compliancePlugins: `${cleanApi}/v1/compliance/deployments/{deploymentId}/plugins`,
       complianceBlindCampaigns: `${cleanApi}/v1/compliance/blind-campaigns`,
+      complianceDeploymentBlindCampaigns: `${cleanApi}/v1/compliance/deployments/{deploymentId}/blind-campaigns`,
       complianceMyOptIns: `${cleanApi}/v1/compliance/my-opt-ins`,
       complianceOfferBox: `${cleanApi}/v1/compliance/offerbox`,
+      complianceOfferBoxDismiss: `${cleanApi}/v1/compliance/offerbox/{campaignId}/dismiss`,
       complianceTiers: `${cleanApi}/v1/compliance/tiers`,
       complianceSubscriptions: `${cleanApi}/v1/compliance/subscriptions`,
       compliancePlan: `${cleanApi}/v1/compliance/deployments/{deploymentId}/plan`,
@@ -147,14 +163,29 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       complianceManifestVerify: `${cleanApi}/v1/compliance/manifest/verify`,
       complianceHeaderVerify: `${cleanApi}/v1/compliance/headers/verify`,
       complianceRevocationList: `${cleanApi}/v1/compliance/deployments/{deploymentId}/revocations`,
+      complianceRevocationAck: `${cleanApi}/v1/compliance/revocations/{revocationProofHash}/ack`,
       complianceDeletionCertificate: `${cleanApi}/v1/compliance/revocations/{revocationProofHash}/certificate`,
       complianceWebhooks: `${cleanApi}/v1/compliance/deployments/{deploymentId}/webhooks`,
+      complianceWebhookItem: `${cleanApi}/v1/compliance/deployments/{deploymentId}/webhooks/{webhookId}`,
+      complianceWebhookTest: `${cleanApi}/v1/compliance/deployments/{deploymentId}/webhooks/{webhookId}/test`,
       complianceOverview: `${cleanApi}/v1/compliance/deployments/{deploymentId}/overview`,
       complianceSmartContacts: `${cleanApi}/v1/compliance/deployments/{deploymentId}/smart-contacts`,
       complianceProveEpoch: `${cleanApi}/v1/compliance/deployments/{deploymentId}/epochs/prove`,
       complianceVerifyEpoch: `${cleanApi}/v1/compliance/epochs/{epochId}/verify`,
       complianceVerifyProof: `${cleanApi}/v1/compliance/proofs/{consentProofHash}/verify`,
-      unionFreeSample: `${cleanApi}/v1/x402/unions/{id}/sample`,
+      retargetingConfig: `${cleanApi}/v1/retargeting/config`,
+      retargetingOffers: `${cleanApi}/v1/retargeting/offers`,
+      retargetingOfferItem: `${cleanApi}/v1/retargeting/offers/{offerId}`,
+      retargetingOfferMetrics: `${cleanApi}/v1/retargeting/offers/{offerId}/metrics`,
+      retargetingCohorts: `${cleanApi}/v1/retargeting/cohorts`,
+      retargetingNullifiers: `${cleanApi}/v1/retargeting/nullifiers`,
+      retargetingFollows: `${cleanApi}/v1/retargeting/follows`,
+      retargetingFollowItem: `${cleanApi}/v1/retargeting/follows/{followId}`,
+      retargetingDrops: `${cleanApi}/v1/retargeting/drops`,
+      retargetingLookalikes: `${cleanApi}/v1/retargeting/lookalikes`,
+      retargetingSuppressions: `${cleanApi}/v1/retargeting/suppressions`,
+      retargetingAbandonments: `${cleanApi}/v1/retargeting/abandonments`,
+      retargetingContextSlot: `${cleanApi}/v1/retargeting/context-slot`,
       subscriptionPlans: `${cleanApi}/v1/subscriptions/plans`,
       subscriptionPasses: `${cleanApi}/v1/subscriptions/passes`,
       computeAlgorithms: `${cleanApi}/v1/compute/algorithms`,
@@ -162,19 +193,6 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       publicGoodDatasets: `${cleanApi}/v1/public-goods/datasets`,
       modelLineageManifests: `${cleanApi}/v1/lineage/manifests`,
       modelLineageVerify: `${cleanApi}/v1/lineage/manifests/{id}/verify`,
-      retargetingConfig: `${cleanApi}/v1/retargeting/config`,
-      retargetingOffers: `${cleanApi}/v1/retargeting/offers`,
-      retargetingOfferById: `${cleanApi}/v1/retargeting/offers/{id}`,
-      retargetingOfferMetrics: `${cleanApi}/v1/retargeting/offers/{id}/metrics`,
-      retargetingCohorts: `${cleanApi}/v1/retargeting/cohorts`,
-      retargetingNullifiers: `${cleanApi}/v1/retargeting/nullifiers`,
-      retargetingFollows: `${cleanApi}/v1/retargeting/follows`,
-      retargetingFollowById: `${cleanApi}/v1/retargeting/follows/{id}`,
-      retargetingDrops: `${cleanApi}/v1/retargeting/drops`,
-      retargetingLookalikes: `${cleanApi}/v1/retargeting/lookalikes`,
-      retargetingSuppressions: `${cleanApi}/v1/retargeting/suppressions`,
-      retargetingAbandonments: `${cleanApi}/v1/retargeting/abandonments`,
-      retargetingContextSlot: `${cleanApi}/v1/retargeting/context-slot`,
     },
     capabilities: {
       x402: {
@@ -187,9 +205,29 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
         paymentRequirementsHeader: "X-Payment-Requirements",
         memoPrefix: "ftdp:x402:",
         nonceExpirySeconds: 900,
+        kThreshold: 20,
+        supportsRegionFilter: true,
         revenueSplit: { publishersPct: 96.5, protocolPct: 3.5 },
         unionsEndpoint: `${cleanApi}/v1/x402/unions`,
         queryTemplate: `${cleanApi}/v1/x402/unions/{id}/query`,
+      },
+      complianceBilling: {
+        paymentRails: ["stripe-card", "solana-usdc-x402"],
+        annualDiscountPct: 15,
+        tiers: {
+          free: { monthlyUsd: 0, annualUsd: 0, recordsPerYear: 10000 },
+          growth: { monthlyUsd: 99, annualUsd: 1009.8 },
+          enterprise: { monthlyUsd: 599, annualUsd: 6109.8 },
+        },
+      },
+      retargeting: {
+        enabled: true,
+        cookiesRequired: false,
+        ipTracking: false,
+        kThreshold: 20,
+        regionFilterAutoRollup: true,
+        routesCount: 13,
+        configEndpoint: `${cleanApi}/v1/retargeting/config`,
       },
       slsV2Contracts: {
         standard: "FTDP SLS v2",
@@ -218,6 +256,7 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
           format: "ftdp_cap_v1 (Ed25519 UCAN-style delegation chains)",
           header: "x-ftdp-capability",
           issuerEndpoint: `${cleanApi}/v1/access/issuer`,
+          listEndpoint: `${cleanApi}/v1/access/capabilities`,
           issueEndpoint: `${cleanApi}/v1/access/capabilities/issue`,
           delegateEndpoint: `${cleanApi}/v1/access/capabilities/delegate`,
           verifyEndpoint: `${cleanApi}/v1/access/capabilities/verify`,
@@ -232,6 +271,7 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
           programId: progs.adminUnionMainnet,
           lookupTemplate: `${cleanApi}/v1/access/solana-grant/{unionId}/{buyerPubkey}`,
         },
+        mcpToolsCount: MCP_TOOL_NAMES.length,
       },
     },
     dataUnions: unions,
@@ -263,7 +303,7 @@ export function buildLlmsTxt(store: FtdpStore, apiBaseUrl: string): string {
 
 ## Authentication (Scoped Agent Keys)
 - Key prefix: ftdp_agt_... (SHA-256 hashed at rest; pass via \`Authorization: Bearer ftdp_agt_...\` or \`x-ftdp-agent-key\`)
-- Scopes: \`read:catalog\`, \`query:union\`, \`write:pricing\`, \`write:signals\`, \`manage:union\`
+- Scopes: \`read:catalog\`, \`query:union\`, \`write:pricing\`, \`write:signals\`, \`manage:union\`, \`export:contacts\`
 
 ## HTTP 402 (x402) Pay-Per-Query Data Unions (Solana USDC)
 - Catalog: GET ${cleanApi}/v1/x402/unions (alias: GET ${cleanApi}/v1/x402/data-unions)
@@ -335,7 +375,7 @@ ${MCP_TOOL_NAMES.map((t) => `- ${t}`).join("\n")}
 - Audit Log: GET ${cleanApi}/v1/clean-rooms/:id/audit
 
 ## Compliance Proof-as-a-Service & Auto-Compliant Smart Contact Lists (GDPR, CCPA, TCPA & EU AI Act)
-- Browser Snippet (v1.7.0): Declarative \`<form data-ftdp-compliance-list="..." data-ftdp-purposes="...">\` + \`[data-ftdp-consent-checkbox]\`, E.164 SMS/Voice TCPA support, \`FTDP.recordOptIn()\`, zero-email local-hash \`FTDP.recordRevocation()\`, and \`FTDP.checkSendGate()\`
+- Browser Snippet (v1.7.0): Declarative \`<form data-ftdp-compliance-list="..." data-ftdp-purposes="...">\` + \`[data-ftdp-consent-checkbox]\`, site \`policyVersion: "2026-04"\` vs regional legal-text \`consentPolicyVersion: "2026-04-v1"\`, E.164 SMS/Voice TCPA support, \`FTDP.recordOptIn()\`, zero-email local-hash \`FTDP.recordRevocation()\`, and \`FTDP.checkSendGate()\`
 - Public Groth16 Exclusion Simulator (no auth): POST ${cleanApi}/v1/compliance/simulate
 - Record Timestamped Opt-In Proof: POST ${cleanApi}/v1/compliance/opt-ins (supports email, E.164 phone, channel=email|sms|voice|web, TCPA quietHoursTimezone; emits signed webhook \`compliance.opt_in_recorded\`)
 - Zero-Email Opt-Out / GDPR Art. 17 Erasure: POST ${cleanApi}/v1/compliance/revocations (accepts subjectHash [recommended], email, or E.164 phone; deletes encrypted contactEnvelope & writes zero-PII tombstone; emits signed webhook \`compliance.revoked\`)
@@ -352,9 +392,9 @@ ${MCP_TOOL_NAMES.map((t) => `- ${t}`).join("\n")}
 - MCP Tools: \`ftdp_verify_compliance_epoch\` & \`ftdp_read_user_context\` (BYOC AI Memory Vaults, Living History v3.11.0)
 
 ## Zero-Cookie / Zero-Pixel Web3 Retargeting Suite (Ed25519 Offers, k>=20 Cohorts & ZK Nullifier Caps)
-- Config & Offers: GET ${cleanApi}/v1/retargeting/config | GET/POST ${cleanApi}/v1/retargeting/offers | DELETE ${cleanApi}/v1/retargeting/offers/:id | GET ${cleanApi}/v1/retargeting/offers/:id/metrics
+- Config & Offers: GET ${cleanApi}/v1/retargeting/config | GET/POST ${cleanApi}/v1/retargeting/offers | DELETE ${cleanApi}/v1/retargeting/offers/:offerId | GET ${cleanApi}/v1/retargeting/offers/:offerId/metrics
 - k>=20 Cohorts, Nullifier Frequency Caps & Lookalikes: GET ${cleanApi}/v1/retargeting/cohorts | POST ${cleanApi}/v1/retargeting/nullifiers | POST ${cleanApi}/v1/retargeting/lookalikes
-- Blind Follows, Drops, Suppressions, Warm Pools & Context-Slot Auction: POST ${cleanApi}/v1/retargeting/follows | DELETE ${cleanApi}/v1/retargeting/follows/:id | GET/POST ${cleanApi}/v1/retargeting/drops | GET/POST ${cleanApi}/v1/retargeting/suppressions | GET/POST ${cleanApi}/v1/retargeting/abandonments | GET ${cleanApi}/v1/retargeting/context-slot
+- Blind Follows, Drops, Suppressions, Warm Pools & Context-Slot Auction: POST ${cleanApi}/v1/retargeting/follows | DELETE ${cleanApi}/v1/retargeting/follows/:followId | GET/POST ${cleanApi}/v1/retargeting/drops | GET/POST ${cleanApi}/v1/retargeting/suppressions | GET/POST ${cleanApi}/v1/retargeting/abandonments | GET ${cleanApi}/v1/retargeting/context-slot
 
 ## USDC-Only Marketplace Upgrades (Zero Utility Tokens, Zero Staking)
 - Free k>=20 Sample & Quality SLA Score (0-100): GET ${cleanApi}/v1/x402/unions/:id/sample (?topic=&region=)
@@ -1092,7 +1132,7 @@ export function buildOpenApiJson(apiBaseUrl: string) {
           summary: "Generate 196B BLS12-381 Groth16 + RISC Zero exclusion proof epoch over active & revocation Merkle roots",
           parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }],
           security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }],
-          responses: { "201": { description: "Proven compliance audit epoch" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } },
+          responses: { "201": { description: "Proven compliance audit epoch" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" }, "429": { description: "Rate limit or cooldown exceeded" } },
         },
       },
       "/v1/compliance/epochs/{epochId}/verify": {
@@ -1218,7 +1258,7 @@ export function buildOpenApiJson(apiBaseUrl: string) {
         get: { summary: "List k>=20 Discrete Gaussian zCDP rotating weekly retargeting cohorts (?unionId=&region=)", parameters: [{ name: "unionId", in: "query", required: false, schema: { type: "string" } }, { name: "region", in: "query", required: false, schema: { type: "string" } }], responses: { "200": { description: "OK" }, "429": { description: "Rate/budget limit exceeded" } } },
       },
       "/v1/retargeting/nullifiers": {
-        post: { summary: "Record a blinded weekly frequency-cap or conversion nullifier (current+/-1 ISO week; auth with write:signals required)", security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Recorded" }, "401": { description: "Unauthorized" }, "429": { description: "frequency_cap_exceeded or capacity" } } },
+        post: { summary: "Record a blinded weekly frequency-cap or conversion nullifier (current+/-1 ISO week; operator, offer owner, or offer-scoped publisher grant required)", security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Recorded" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" }, "429": { description: "frequency_cap_exceeded, caller_nullifier_quota_exceeded, or capacity" } } },
       },
       "/v1/retargeting/follows": {
         post: { summary: "Create a 1-click blind domain follow subscription (zero email/cookie)", responses: { "201": { description: "Created (returns one-time revokeSecret)" } } },

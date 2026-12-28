@@ -278,8 +278,10 @@ export function LandingPage({
     const base = (nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
     fetchWithTimeout(`${base}/v1/compliance/tiers`)
       .then((res) => (res.ok ? res.json() : null))
-      .then((json: { stripeEnabled?: boolean } | null) => {
-        if (!cancelled && json) setStripeEnabled(Boolean(json.stripeEnabled));
+      .then((json: { stripeEnabled?: boolean; stripeWebhookConfigured?: boolean } | null) => {
+        if (!cancelled && json) {
+          setStripeEnabled(Boolean(json.stripeEnabled && json.stripeWebhookConfigured));
+        }
       })
       .catch(() => {});
     return () => {

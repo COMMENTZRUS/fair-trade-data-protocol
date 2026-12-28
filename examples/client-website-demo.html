@@ -5,12 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>FTDP Auto-Capture &lt;head&gt; Snippet Demo</title>
 
-    <!-- Step 1: Load the hosted FTDP auto-capture snippet (after DNS TXT verification) -->
+    <!-- Step 1: Load the hosted FTDP auto-capture snippet (after DNS TXT verification).
+         Local demo uses http://localhost:4000. In production, pin Subresource Integrity (SRI):
+           <script src="https://fairtradedata.org/sdk/ftdp-snippet.js"
+                   integrity="sha384-<BASE64_SHA384_DIGEST>"
+                   crossorigin="anonymous"></script>
+         Compute the digest from the exact release artifact:
+           openssl dgst -sha384 -binary ftdp-snippet.js | openssl base64 -A -->
     <script src="http://localhost:4000/sdk/ftdp-snippet.js"></script>
     <script>
       window.addEventListener("DOMContentLoaded", function () {
         if (!window.FTDP) return;
         FTDP.init({
+          // In production, replace with "https://ftdp-node-production.up.railway.app" (or your self-hosted HTTPS node).
           endpoint: "http://localhost:4000",
           deploymentId: "0x" + "11".repeat(32),
           namespace: location.hostname || "demo.example.com",

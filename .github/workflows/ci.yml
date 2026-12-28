@@ -20,8 +20,7 @@ jobs:
           node-version: "22"
       - name: Install contract dependencies
         working-directory: contracts
-        # Keep npm install where lockfile parity may lag workspace updates; switch to npm ci once lockfiles are verified in CI.
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: Compile with solc-js & run pure-JS EVM suite + fuzz invariants
         working-directory: contracts
         run: |
@@ -104,7 +103,7 @@ jobs:
           node-version: "22"
       - name: Install & build all layers
         run: |
-          npm install --prefix contracts --no-audit --no-fund
+          npm ci --prefix contracts --no-audit --no-fund
           npm run compile:solc --prefix contracts
           # No committed root package-lock.json exists for these workspaces; keep npm install until a workspace lockfile is committed.
           npm install --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --no-audit --no-fund
@@ -179,11 +178,14 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
+      - name: Verify hosted browser snippet matches sdk/scripts/build-snippet.js
+        run: |
+          node sdk/scripts/build-snippet.js
+          diff -u sdk/dist/ftdp-snippet.js apps/portal/public/sdk/ftdp-snippet.js
       - name: Typecheck & build FTDP Portal
         working-directory: apps/portal
-        # Keep npm install pending lockfile sync verification; switch to npm ci once lockfile parity is enforced.
         run: |
-          npm install --no-audit --no-fund
+          npm ci --no-audit --no-fund
           npm run build
 
   extension-and-plugins:
@@ -215,4 +217,6 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
       - name: Non-blocking npm audit (SDK & node workspaces)
         continue-on-error: true
-        run: npm audit --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --omit=dev --audit-level=high
+        run: |
+          npm install --package-lock-only --workspaces --ignore-scripts --no-audit --no-fund
+          npm audit --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --omit=dev --audit-level=high

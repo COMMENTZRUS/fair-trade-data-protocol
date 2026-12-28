@@ -59,7 +59,7 @@ test("Stripe Compliance SaaS checkout, confirm, billing portal, and HMAC webhook
       createdAt: nowSec,
     } as any;
 
-    const stripeCalls: Array<{ url: string; method: string; body: string }> = [];
+    const stripeCalls: Array<{ url: string; method: string; body: string; idempotencyKey: string; hasSignal: boolean }> = [];
     const srv = createFtdpServer({
       store,
       apiKey: "stripe-op-key",
@@ -72,7 +72,14 @@ test("Stripe Compliance SaaS checkout, confirm, billing portal, and HMAC webhook
           const urlStr = String(url);
           const method = init?.method || "GET";
           const body = typeof init?.body === "string" ? init.body : "";
-          stripeCalls.push({ url: urlStr, method, body });
+          const reqHeaders = new Headers(init?.headers);
+          stripeCalls.push({
+            url: urlStr,
+            method,
+            body,
+            idempotencyKey: reqHeaders.get("idempotency-key") || "",
+            hasSignal: Boolean(init?.signal),
+          });
 
           if (urlStr === "https://api.stripe.com/v1/checkout/sessions" && method === "POST") {
             return new Response(
@@ -82,6 +89,10 @@ test("Stripe Compliance SaaS checkout, confirm, billing portal, and HMAC webhook
               }),
               { status: 200 }
             );
+          }
+
+          if (urlStr.endsWith("/expire") && method === "POST") {
+            return new Response(JSON.stringify({ id: "cs_test_expired", status: "expired" }), { status: 200 });
           }
 
           if (urlStr.startsWith("https://api.stripe.com/v1/checkout/sessions/cs_test_wrong_dep")) {
@@ -558,10 +569,273 @@ test("Stripe Compliance SaaS checkout, confirm, billing portal, and HMAC webhook
       { planId: "growth-usdc" }
     );
     assert.equal(noWhRes.status, 503);
+    assert.ok(!noWhRes.body.includes("STRIPE_WEBHOOK_SECRET"), "503 response must not leak env var names");
+    assert.ok(!noWhRes.body.includes("STRIPE_SECRET_KEY"), "503 response must not leak env var names");
     process.env.STRIPE_WEBHOOK_SECRET = webhookSecret;
+
+    // Regression: Idempotency-Key namespacing, AbortSignal timeout & two-tab session reuse/expire
+    const depId2 = "dep_stripe_test_2";
+    store.state.deployments[depId2] = {
+      id: depId2,
+      organizationId: "org_stripe_2",
+      name: "stripe-demo-2.example",
+      adminAddress: "0x4444444444444444444444444444444444444444",
+      ownerEmail: "billing2@stripe-demo.example",
+      ownerPrivyId,
+      flags: [],
+      createdAt: nowSec,
+    } as any;
+    const prevCsCount = stripeCalls.length;
+    const csTab1 = await call(
+      "POST",
+      `/v1/compliance/deployments/${depId}/stripe/checkout`,
+      { Authorization: `Bearer ${ownerJwt}`, "Idempotency-Key": "shared-caller-key" },
+      { planId: "growth-usdc", billingInterval: "month" }
+    );
+    assert.equal(csTab1.status, 200);
+    const csTab1Call = stripeCalls
+      .slice(prevCsCount)
+      .find((c) => c.url === "https://api.stripe.com/v1/checkout/sessions" && c.method === "POST")!;
+    assert.ok(csTab1Call, "Expected POST /v1/checkout/sessions call");
+    assert.equal(csTab1Call.hasSignal, true, "Outbound Stripe API call must pass AbortSignal timeout");
+    assert.notEqual(csTab1Call.idempotencyKey, "shared-caller-key", "Caller Idempotency-Key must be namespaced/hashed");
+
+    // Two-tab duplicate click with same plan/interval reuses pending open session without hitting Stripe again
+    const callsAfterTab1 = stripeCalls.length;
+    const csTab2 = await call(
+      "POST",
+      `/v1/compliance/deployments/${depId}/stripe/checkout`,
+      { Authorization: `Bearer ${ownerJwt}`, "Idempotency-Key": "shared-caller-key" },
+      { planId: "growth-usdc", billingInterval: "month" }
+    );
+    assert.equal(csTab2.status, 200);
+    assert.equal(JSON.parse(csTab2.body).reused, true);
+    assert.equal(stripeCalls.length, callsAfterTab1, "Reused open session must not create a duplicate Stripe Checkout Session");
+
+    // Switching plan expires prior open session before creating a new one
+    const csSwitch = await call(
+      "POST",
+      `/v1/compliance/deployments/${depId}/stripe/checkout`,
+      { Authorization: `Bearer ${ownerJwt}`, "Idempotency-Key": "shared-caller-key" },
+      { planId: "enterprise-usdc", billingInterval: "year" }
+    );
+    assert.equal(csSwitch.status, 200);
+    assert.ok(stripeCalls.slice(callsAfterTab1).some((c) => c.url.endsWith("/expire") && c.method === "POST"));
+
+    // Different deployment supplying the same caller Idempotency-Key gets a different hashed key
+    const csDep2 = await call(
+      "POST",
+      `/v1/compliance/deployments/${depId2}/stripe/checkout`,
+      { Authorization: `Bearer ${ownerJwt}`, "Idempotency-Key": "shared-caller-key" },
+      { planId: "growth-usdc", billingInterval: "month" }
+    );
+    assert.equal(csDep2.status, 200);
+    const csDep2Call = stripeCalls[stripeCalls.length - 1];
+    assert.notEqual(csDep2Call.idempotencyKey, csTab1Call.idempotencyKey, "Distinct deployments must not collide on Idempotency-Key");
+
+    // Regression: invoice.paid after upgrade preserves enterprise-usdc & annual interval over stale metadata
+    process.env.STRIPE_PRICE_ENTERPRISE_ANNUAL_ID = "price_ent_annual_test";
+    const invAfterUpgradeBody = JSON.stringify({
+      id: "evt_inv_after_upgrade",
+      type: "invoice.paid",
+      data: {
+        object: {
+          id: "in_after_upgrade_1",
+          billing_reason: "subscription_cycle",
+          customer: "cus_promo123",
+          amount_paid: 610980,
+          parent: {
+            subscription_details: {
+              subscription: "sub_promo123",
+              metadata: { deploymentId: depId, planId: "growth-usdc", billingInterval: "month" },
+            },
+          },
+          lines: {
+            data: [
+              {
+                amount: 610980,
+                price: { id: "price_ent_annual_test", recurring: { interval: "year" } },
+                period: { start: nowSec + 370 * 86_400, end: nowSec + 735 * 86_400 },
+              },
+            ],
+          },
+        },
+      },
+    });
+    assert.equal(
+      (
+        await call(
+          "POST",
+          "/v1/compliance/stripe/webhook",
+          { "Stripe-Signature": signStripeWebhook(invAfterUpgradeBody, webhookSecret, nowSec) },
+          invAfterUpgradeBody
+        )
+      ).status,
+      200
+    );
+    assert.equal(promoSubs[0].planId, "enterprise-usdc", "invoice.paid must not downgrade upgraded subscription");
+    assert.equal(promoSubs[0].billingInterval, "year");
+    delete process.env.STRIPE_PRICE_ENTERPRISE_ANNUAL_ID;
+
+    // Also verify fallback to existing subscription plan/interval when invoice line lacks price.id
+    const invNoPriceBody = JSON.stringify({
+      id: "evt_inv_no_price_after_upgrade",
+      type: "invoice.paid",
+      data: {
+        object: {
+          id: "in_after_upgrade_2",
+          billing_reason: "subscription_cycle",
+          customer: "cus_promo123",
+          amount_paid: 610980,
+          parent: {
+            subscription_details: {
+              subscription: "sub_promo123",
+              metadata: { deploymentId: depId, planId: "growth-usdc", billingInterval: "month" },
+            },
+          },
+          lines: {
+            data: [{ period: { start: nowSec + 735 * 86_400, end: nowSec + 1100 * 86_400 } }],
+          },
+        },
+      },
+    });
+    await call(
+      "POST",
+      "/v1/compliance/stripe/webhook",
+      { "Stripe-Signature": signStripeWebhook(invNoPriceBody, webhookSecret, nowSec) },
+      invNoPriceBody
+    );
+    assert.equal(promoSubs[0].planId, "enterprise-usdc", "invoice.paid without price.id must prefer existing planId over stale meta");
+    assert.equal(promoSubs[0].billingInterval, "year");
+
+    // Regression: partial refund keeps active; full refund & dispute pause subscription
+    const partialRefundBody = JSON.stringify({
+      id: "evt_charge_partial_refund",
+      type: "charge.refunded",
+      data: {
+        object: {
+          id: "ch_partial_1",
+          invoice: "in_after_upgrade_2",
+          customer: "cus_promo123",
+          refunded: false,
+          amount: 610980,
+          amount_refunded: 5000,
+        },
+      },
+    });
+    await call(
+      "POST",
+      "/v1/compliance/stripe/webhook",
+      { "Stripe-Signature": signStripeWebhook(partialRefundBody, webhookSecret, nowSec) },
+      partialRefundBody
+    );
+    assert.equal(promoSubs[0].status, "active");
+    assert.equal(promoSubs[0].stripeStatus, "partially_refunded");
+
+    const fullRefundBody = JSON.stringify({
+      id: "evt_charge_full_refund",
+      type: "charge.refunded",
+      data: {
+        object: {
+          id: "ch_full_1",
+          invoice: "in_after_upgrade_2",
+          customer: "cus_promo123",
+          refunded: true,
+          amount: 610980,
+          amount_refunded: 610980,
+        },
+      },
+    });
+    await call(
+      "POST",
+      "/v1/compliance/stripe/webhook",
+      { "Stripe-Signature": signStripeWebhook(fullRefundBody, webhookSecret, nowSec) },
+      fullRefundBody
+    );
+    assert.equal(promoSubs[0].status, "paused");
+    assert.equal(promoSubs[0].stripeStatus, "refunded");
+
+    promoSubs[0].status = "active";
+    promoSubs[0].stripeStatus = "active";
+    const disputeBody = JSON.stringify({
+      id: "evt_charge_dispute_1",
+      type: "charge.dispute.created",
+      data: {
+        object: {
+          id: "dp_test_1",
+          customer: "cus_promo123",
+          metadata: { deploymentId: depId },
+        },
+      },
+    });
+    await call(
+      "POST",
+      "/v1/compliance/stripe/webhook",
+      { "Stripe-Signature": signStripeWebhook(disputeBody, webhookSecret, nowSec) },
+      disputeBody
+    );
+    assert.equal(promoSubs[0].status, "paused");
+    assert.equal(promoSubs[0].stripeStatus, "disputed");
+
+    // Regression: out-of-order invoice.paid after customer.subscription.deleted must NOT resurrect canceled sub
+    const delPromoBody = JSON.stringify({
+      id: "evt_sub_promo_deleted",
+      type: "customer.subscription.deleted",
+      data: { object: { id: "sub_promo123", status: "canceled" } },
+    });
+    await call(
+      "POST",
+      "/v1/compliance/stripe/webhook",
+      { "Stripe-Signature": signStripeWebhook(delPromoBody, webhookSecret, nowSec) },
+      delPromoBody
+    );
+    assert.equal(promoSubs[0].status, "expired");
+    assert.equal(promoSubs[0].stripeStatus, "canceled");
+
+    const lateInvBody = JSON.stringify({
+      id: "evt_late_inv_after_cancel",
+      type: "invoice.paid",
+      data: {
+        object: {
+          id: "in_late_after_cancel",
+          billing_reason: "subscription_cycle",
+          customer: "cus_promo123",
+          amount_paid: 9900,
+          parent: {
+            subscription_details: {
+              subscription: "sub_promo123",
+              metadata: { deploymentId: depId, planId: "growth-usdc" },
+            },
+          },
+          lines: {
+            data: [{ period: { start: nowSec - 10, end: nowSec + 30 * 86_400 } }],
+          },
+        },
+      },
+    });
+    await call(
+      "POST",
+      "/v1/compliance/stripe/webhook",
+      { "Stripe-Signature": signStripeWebhook(lateInvBody, webhookSecret, nowSec) },
+      lateInvBody
+    );
+    assert.equal(promoSubs[0].status, "expired", "Late invoice.paid must not resurrect canceled subscription");
+    assert.equal(promoSubs[0].stripeStatus, "canceled");
+
+    // Regression: Billing Portal prefers ag.stripeCustomerIds[depId] over older expired subscription customerId
+    ag.stripeCustomerIds![depId] = "cus_currentProfile123";
+    promoSubs[0].stripeCustomerId = "cus_staleExpired123";
+    const portalPrefRes = await call(
+      "POST",
+      `/v1/compliance/deployments/${depId}/stripe/portal`,
+      { Authorization: `Bearer ${ownerJwt}` }
+    );
+    assert.equal(portalPrefRes.status, 200);
+    assert.equal(JSON.parse(portalPrefRes.body).customerId, "cus_currentProfile123");
 
     // 12. Regression: Order A — confirm checkout FIRST, then initial invoice.paid arrives -> deduped cleanly
     const ledgerCountBeforeA = ag.ledger.length;
+    promoSubs[0].stripeStatus = "active";
     const csInitRes = await call(
       "POST",
       `/v1/compliance/deployments/${depId}/stripe/confirm`,

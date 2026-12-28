@@ -352,6 +352,10 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
     /// @notice Authorized compute worker settles an unexpired job after verifying k-anonymity
     ///         against the snapshotted `job.minCohortSize`, non-zero attestation hash, and DP budget,
     ///         transferring escrowed funds to the room splitter beneficiary.
+    /// @dev    `approvedAlgorithms` is intentionally checked only at `submitRoomJob` time and is
+    ///         not re-checked here, so in-flight jobs still settle if an algorithm is later
+    ///         removed from the allowlist. To halt open-job settlement, call `setRoomActive(false)`
+    ///         (allowing buyers to refund via `refundExpiredRoomJob` after deadline).
     function completeRoomJob(
         uint256 jobId,
         bytes32 resultCidHash,

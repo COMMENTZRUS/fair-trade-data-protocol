@@ -9,6 +9,7 @@
  */
 import crypto from "node:crypto";
 import http from "node:http";
+import net from "node:net";
 import { pathToFileURL } from "node:url";
 
 const MYSHOPIFY_DOMAIN_RE = /^[a-z0-9][a-z0-9-]{0,62}\.myshopify\.com$/i;
@@ -39,6 +40,64 @@ export function hashPhone(deploymentId, phone) {
   return "0x" + crypto.createHash("sha256").update(`${deploymentId}:phone:${e164}`).digest("hex");
 }
 
+function isBlockedIpv4(ip) {
+  const parts = ip.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+  if (a === 169 && b === 254) return true; // link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918
+  if (a === 192 && b === 168) return true; // RFC1918
+  if (a >= 224) return true; // multicast / reserved
+  return false;
+}
+
+function expandIpv6ToBytes(rawIp) {
+  let ip = rawIp.toLowerCase();
+  const lastColon = ip.lastIndexOf(":");
+  if (lastColon !== -1 && ip.includes(".")) {
+    const v4 = ip.slice(lastColon + 1).split(".").map(Number);
+    if (v4.length !== 4 || v4.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    const h1 = ((v4[0] << 8) | v4[1]).toString(16);
+    const h2 = ((v4[2] << 8) | v4[3]).toString(16);
+    ip = `${ip.slice(0, lastColon)}:${h1}:${h2}`;
+  }
+  const halves = ip.split("::");
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(":").filter(Boolean) : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":").filter(Boolean) : [];
+  const missing = 8 - (left.length + right.length);
+  if (halves.length === 1 ? missing !== 0 : missing < 0) return null;
+  const groups = halves.length === 2 ? [...left, ...Array(missing).fill("0"), ...right] : left;
+  if (groups.length !== 8) return null;
+  const bytes = Buffer.alloc(16);
+  for (let i = 0; i < 8; i++) {
+    const val = parseInt(groups[i], 16);
+    if (!Number.isInteger(val) || val < 0 || val > 0xffff) return null;
+    bytes.writeUInt16BE(val, i * 2);
+  }
+  return bytes;
+}
+
+function isBlockedIpv6(ip) {
+  const bytes = expandIpv6ToBytes(ip);
+  if (!bytes) return true;
+  // ::/96, ::ffff:0:0/96, ::ffff:0:0:0/96 (unspecified, loopback, IPv4-compatible/mapped/translated)
+  if (bytes.subarray(0, 8).every((b) => b === 0)) return true;
+  // NAT64 well-known 64:ff9b::/96 and local-use 64:ff9b:1::/48
+  if (bytes[0] === 0x00 && bytes[1] === 0x64 && bytes[2] === 0xff && bytes[3] === 0x9b) {
+    if (bytes.subarray(4, 12).every((b) => b === 0)) return true;
+    if (bytes[4] === 0x00 && bytes[5] === 0x01) return true;
+  }
+  // 6to4 2002::/16, link-local fe80::/10, ULA fc00::/7, multicast ff00::/8
+  if (bytes[0] === 0x20 && bytes[1] === 0x02) return true;
+  if (bytes[0] === 0xfe && (bytes[1] & 0xc0) === 0x80) return true;
+  if ((bytes[0] & 0xfe) === 0xfc) return true;
+  if (bytes[0] === 0xff) return true;
+  return false;
+}
+
 export function validateFtdpEndpoint(raw, allowLocalDev = false) {
   const candidate = String(raw || "").trim().replace(/\/+$/, "");
   if (!candidate) return "";
@@ -48,13 +107,23 @@ export function validateFtdpEndpoint(raw, allowLocalDev = false) {
   } catch {
     return "";
   }
-  if (parsed.username || parsed.password) return "";
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) return "";
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  if (!host) return "";
   const isLocal = host === "localhost" || host === "127.0.0.1" || host === "::1";
+  const isBlockedHostname =
+    host === "metadata" ||
+    host === "metadata.google.internal" ||
+    /\.(localhost|local|internal|lan)$/.test(host);
+  const isBlockedIp =
+    (net.isIPv4(host) && isBlockedIpv4(host)) ||
+    (net.isIPv6(host) && isBlockedIpv6(host));
+
   if (parsed.protocol === "https:") {
-    if (!allowLocalDev && (isLocal || host === "metadata.google.internal" || host.endsWith(".local") || host.endsWith(".internal"))) {
-      return "";
-    }
+    if (isBlockedHostname) return "";
+    if (isLocal) return allowLocalDev ? candidate : "";
+    if (isBlockedIp) return "";
+    if (!net.isIP(host) && !host.includes(".")) return "";
     return candidate;
   }
   if (allowLocalDev && parsed.protocol === "http:" && isLocal) {
@@ -65,8 +134,8 @@ export function validateFtdpEndpoint(raw, allowLocalDev = false) {
 
 export function validateShopDomain(rawShop, configuredShop = "") {
   const cfg = String(configuredShop || "").trim().toLowerCase().replace(/\.+$/, "");
-  if (cfg) {
-    return MYSHOPIFY_DOMAIN_RE.test(cfg) ? cfg : cfg;
+  if (MYSHOPIFY_DOMAIN_RE.test(cfg)) {
+    return cfg;
   }
   const candidate = String(rawShop || "").trim().toLowerCase().replace(/\.+$/, "");
   if (MYSHOPIFY_DOMAIN_RE.test(candidate)) {
@@ -169,7 +238,12 @@ export function verifyRevokeConfirmationToken(token, secret, { nowSec = Math.flo
     }
     consumedSet.set(data.n, data.exp);
   }
-  return { ok: true, subjectHash: String(data.h).toLowerCase(), reason: String(data.r || "shopify_app_proxy_opt_out").slice(0, 80) };
+  return {
+    ok: true,
+    subjectHash: String(data.h).toLowerCase(),
+    reason: String(data.r || "shopify_app_proxy_opt_out").slice(0, 80),
+    nonce: data.n,
+  };
 }
 
 const VALID_JURISDICTIONS = new Set(["GDPR", "CCPA", "TCPA", "EU_AI_ACT", "GLOBAL"]);
@@ -374,7 +448,9 @@ function readRawBody(req, maxBytes = 1_048_576) {
     req.on("data", (chunk) => {
       total += chunk.length;
       if (total > maxBytes) {
-        reject(new Error("Payload too large"));
+        const err = new Error("Payload too large");
+        err.status = 413;
+        reject(err);
         req.destroy();
         return;
       }
@@ -383,6 +459,14 @@ function readRawBody(req, maxBytes = 1_048_576) {
     req.on("end", () => resolve(Buffer.concat(chunks)));
     req.on("error", reject);
   });
+}
+
+function parseJsonBody(raw) {
+  try {
+    return { ok: true, value: JSON.parse(raw.toString("utf8") || "{}") };
+  } catch {
+    return { ok: false, value: null };
+  }
 }
 
 function sendJson(res, status, obj, extraHeaders = {}) {
@@ -459,7 +543,11 @@ export function createShopifyComplianceServer(config) {
           return sendJson(res, 401, { error: "Invalid Shopify webhook HMAC" });
         }
         const topic = String(req.headers["x-shopify-topic"] || "");
-        const payload = JSON.parse(raw.toString("utf8") || "{}");
+        const parsedPayload = parseJsonBody(raw);
+        if (!parsedPayload.ok || !parsedPayload.value || typeof parsedPayload.value !== "object" || Array.isArray(parsedPayload.value)) {
+          return sendJson(res, 400, { error: "Invalid JSON payload" });
+        }
+        const payload = parsedPayload.value;
 
         if (topic === "customers/create" || topic === "customers/update") {
           const actions = await handleCustomerConsentSync(payload, config, req.headers);
@@ -511,7 +599,11 @@ export function createShopifyComplianceServer(config) {
           return sendJson(res, 401, { error: "Invalid Shopify App Proxy signature" });
         }
         const raw = await readRawBody(req);
-        const body = JSON.parse(raw.toString("utf8") || "{}");
+        const parsedBody = parseJsonBody(raw);
+        if (!parsedBody.ok || !parsedBody.value || typeof parsedBody.value !== "object" || Array.isArray(parsedBody.value)) {
+          return sendJson(res, 400, { error: "Invalid JSON payload" });
+        }
+        const body = parsedBody.value;
 
         if (url.pathname === "/proxy/pixel-signal") {
           const unionId = String(body.unionId || "").trim();
@@ -613,13 +705,22 @@ export function createShopifyComplianceServer(config) {
             if (!check.ok) {
               return sendJson(res, 403, { error: check.error });
             }
-            const out = await ftdpPost(config, "/v1/compliance/revocations", {
-              deploymentId: config.deploymentId,
-              subjectHash: check.subjectHash,
-              jurisdiction: revGeo.jurisdiction,
-              reason: check.reason,
-            });
-            if (!out.ok) return sendJson(res, out.status || 502, out.data);
+            let out;
+            try {
+              out = await ftdpPost(config, "/v1/compliance/revocations", {
+                deploymentId: config.deploymentId,
+                subjectHash: check.subjectHash,
+                jurisdiction: revGeo.jurisdiction,
+                reason: check.reason,
+              });
+            } catch (err) {
+              consumedRevokeTokens.delete(check.nonce);
+              throw err;
+            }
+            if (!out.ok) {
+              consumedRevokeTokens.delete(check.nonce);
+              return sendJson(res, out.status || 502, out.data);
+            }
             return sendJson(
               res,
               200,
@@ -635,21 +736,28 @@ export function createShopifyComplianceServer(config) {
             : "";
           if (!subjectHash) return sendJson(res, 400, { error: "Provide email or phone to revoke" });
 
+          if (typeof config.onRevokeConfirmationRequested !== "function") {
+            return sendJson(
+              res,
+              503,
+              { error: "Revocation confirmation delivery is not configured on this server." },
+              { "X-FTDP-Detected-Region": revGeo.jurisdiction }
+            );
+          }
+
           const token = createRevokeConfirmationToken({
             subjectHash,
             secret: revokeSecret,
             reason: "shopify_app_proxy_opt_out",
             nowSec: config.nowSec,
           });
-          if (typeof config.onRevokeConfirmationRequested === "function") {
-            await config.onRevokeConfirmationRequested({
-              channel: body.email ? "email" : "sms",
-              destination: body.email ? String(body.email).trim().toLowerCase() : normalizeE164Phone(body.phone),
-              subjectHash,
-              confirmToken: token,
-              jurisdiction: revGeo.jurisdiction,
-            });
-          }
+          await config.onRevokeConfirmationRequested({
+            channel: body.email ? "email" : "sms",
+            destination: body.email ? String(body.email).trim().toLowerCase() : normalizeE164Phone(body.phone),
+            subjectHash,
+            confirmToken: token,
+            jurisdiction: revGeo.jurisdiction,
+          });
           // Never erase without verified ownership; return generic 202 anti-enumeration status.
           return sendJson(
             res,
@@ -666,13 +774,20 @@ export function createShopifyComplianceServer(config) {
 
       sendJson(res, 404, { error: "Not found" });
     } catch (err) {
-      sendJson(res, 500, { error: err instanceof Error ? err.message : "Internal error" });
+      if (err && typeof err === "object" && err.status === 413) {
+        return sendJson(res, 413, { error: "Payload too large" });
+      }
+      sendJson(res, 500, { error: "Internal server error" });
     }
   });
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
   const port = Number(process.env.PORT || "8787");
+  if (!process.env.FTDP_REVOKE_TOKEN_SECRET) {
+    console.warn("[ftdp-shopify] Warning: FTDP_REVOKE_TOKEN_SECRET is unset; falling back to SHOPIFY_API_SECRET for revoke confirmation tokens.");
+  }
+  console.warn("[ftdp-shopify] Warning: onRevokeConfirmationRequested callback is not configured in standalone mode; unconfirmed POST /proxy/revoke requests will return HTTP 503.");
   const srv = createShopifyComplianceServer({
     shopifyApiSecret: process.env.SHOPIFY_API_SECRET || "",
     revokeTokenSecret: process.env.FTDP_REVOKE_TOKEN_SECRET || "",

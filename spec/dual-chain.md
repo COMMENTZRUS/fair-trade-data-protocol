@@ -15,7 +15,7 @@ FTDP supports **single-chain EVM**, **single-chain Solana**, and **dual-chain (E
   - ClientConfigManager + AccessPermissions              - admin-union (Anchor 0.30.1)
   - Market.sol -> MultiSplitter Data Unions                -> modify_shares / withdraw (SOL)
   - AdminControlled / ERC20 / VotesSplitterShare         - spl-union (Anchor 0.32.1 Token-2022)
-  - AutoPullSplitter (3-tier atomic cascade)               -> TransferHook auto-accrual (SOL + USDC + FTD)
+  - AutoPullSplitter (3-tier atomic cascade)               -> TransferHook auto-accrual (USDC; optional SPL/SOL)
 ```
 
 ## 2. Dual-Chain Data Union Configuration
@@ -52,4 +52,4 @@ A Data Union registered in `ftdp-node` declares `chainMode: "evm" | "solana" | "
 - Calling `POST /api/v1/unions/:id/meter` returns:
   - `updates`: EVM `HolderAndShares[]` ready for `AdminControlledSplitter.setSharesMultiMeta()` (EIP-712 gasless relay).
   - `solanaUpdates`: Solana `{ shareholder, shares }[]` ready for `admin-union::modify_shares` or `spl-union` Token-2022 share distribution.
-- **No cross-chain bridge required**: EVM buyers pay USDC/FTD/ETH into the EVM MultiSplitter, Solana buyers pay SOL/USDC/FTD into the Solana MultiSplitter, and contributors claim natively on whichever chain(s) they participate on.
+- **No cross-chain bridge required**: Canonical FTDP settles 100% in **USDC** (`96.5%` contributors / `3.5%` FTDF treasury). EVM buyers pay USDC into the EVM MultiSplitter (legacy EVM `FTD`/ETH is optional reference only), Solana buyers pay USDC into the Solana MultiSplitter (optional SPL/SOL mints supported), and contributors claim natively on whichever chain(s) they participate on.

@@ -155,11 +155,24 @@ fn normalize_hex32(hex_str: &str) -> String {
     }
 }
 
-fn is_allowed_node_url(url: &str) -> bool {
-    if url.starts_with("https://") {
-        return true;
+fn is_allowed_node_url(raw: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(raw.trim()) else {
+        return false;
+    };
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
     }
-    url.starts_with("http://127.0.0.1") || url.starts_with("http://localhost")
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return false;
+    }
+    match parsed.scheme() {
+        "https" => parsed.has_host(),
+        "http" if !is_production_env() => matches!(
+            parsed.host_str(),
+            Some("127.0.0.1") | Some("localhost") | Some("[::1]") | Some("::1")
+        ),
+        _ => false,
+    }
 }
 
 fn is_production_env() -> bool {
@@ -388,15 +401,38 @@ fn run_railway_daemon(args: &[String]) -> Result<(), String> {
         .trim_end_matches('/')
         .to_string();
     if !is_allowed_node_url(&api_base) {
-        return Err(format!("FTDP_NODE_URL must use https:// (got {})", api_base));
+        let safe_label = url::Url::parse(&api_base)
+            .map(|u| format!("{}://{}", u.scheme(), u.host_str().unwrap_or("<invalid>")))
+            .unwrap_or_else(|_| "<invalid-url>".to_string());
+        return Err(format!(
+            "FTDP_NODE_URL must be an https:// URL without credentials/query/fragment (loopback http:// allowed outside production only; got {})",
+            safe_label
+        ));
     }
     let api_key = env::var("FTDP_API_KEY")
-        .map_err(|_| "FTDP_API_KEY env var is required in --daemon mode".to_string())?;
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "FTDP_API_KEY env var is required in --daemon mode".to_string())?;
     let records_file = extract_flag_value(args, "--records-file");
     let allow_dev_synthetic_demo = args.iter().any(|a| a == "--allow-dev-synthetic-demo");
     let records_input = load_records_input(records_file.as_deref(), allow_dev_synthetic_demo)?;
 
-    let worker_secret = env::var("FTDP_ZK_WORKER_SECRET").ok();
+    let worker_secret = env::var("FTDP_ZK_WORKER_SECRET")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if worker_secret.is_none() && is_production_env() {
+        return Err(
+            "FTDP_ZK_WORKER_SECRET env var is required in production --daemon mode (refusing unattested STARK submissions)"
+                .to_string(),
+        );
+    }
+    if worker_secret.is_none() {
+        eprintln!(
+            "WARNING: FTDP_ZK_WORKER_SECRET is unset; ftdp-node will reject STARK receipts with 400 unverified_stark_flag."
+        );
+    }
     let interval_sec: u64 = env::var("FTDP_PROVE_INTERVAL_SEC")
         .ok()
         .and_then(|s| s.parse().ok())

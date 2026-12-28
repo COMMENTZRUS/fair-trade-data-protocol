@@ -61,3 +61,15 @@ type VoteRecord @policy(id: "<ANON_POLICY_ID>", resource: "ftdp_anon_records") {
   flags: String
   timestamp: Int @index
 }
+
+# User-owned encrypted Living History context vault (NEVER replicate to external P2P peers!)
+type FtdpContextVault @policy(id: "<CONTEXT_VAULT_POLICY_ID>", resource: "ftdp_context_vault") {
+  grantId: String @index(unique: true)
+  ownerKey: String @index
+  appDid: String @index
+  scope: String
+  ciphertext: String @encrypted
+  expiresAt: Int
+  revokedAt: Int
+  updatedAt: Int
+}

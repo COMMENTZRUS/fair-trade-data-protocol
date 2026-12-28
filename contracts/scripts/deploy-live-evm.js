@@ -107,15 +107,15 @@ async function main() {
     throw new Error(`Unknown network "${opts.network}". Valid: ${Object.keys(NETWORKS).join(", ")}`);
   }
 
+  const deployLegacyFtdToken = process.env.DEPLOY_LEGACY_FTD_TOKEN === "true";
+
   // Verify all required compiled artifacts exist up-front
   const requiredArtifacts = [
-    "FtdToken",
     "MockERC20",
     "ClientConfigManager",
     "AccessPermissions",
     "Market",
     "DataUnionFactory",
-    "FtdAccessStaking",
     "ComputeToDataEscrow",
     "PrivateDataUnionRegistry",
     "DataCleanRoomEscrow",
@@ -124,6 +124,9 @@ async function main() {
     "FtdpShareToken",
     "VotesSplitterShare",
   ];
+  if (deployLegacyFtdToken) {
+    requiredArtifacts.push("FtdToken", "FtdAccessStaking");
+  }
   for (const name of requiredArtifacts) loadArtifact(name);
 
   const rpcUrl = process.env[net.rpcEnv] || net.defaultRpc;
@@ -131,21 +134,23 @@ async function main() {
   console.log("Network:        ", `${net.name} (chainId ${net.chainId})`);
   console.log("RPC URL:        ", rpcUrl);
   console.log("3-Tier Union:   ", opts.with3TierUnion);
+  console.log("Legacy FTD:     ", deployLegacyFtdToken);
   console.log("Mode:           ", opts.dryRun ? "DRY-RUN (no transactions sent)" : "LIVE BROADCAST");
 
   if (opts.dryRun) {
     console.log("\nVerified compiled artifacts:", requiredArtifacts.join(", "));
     console.log("Deployment sequence:");
-    console.log("  1. FtdToken (or existing FTD_TOKEN_ADDRESS) + Testnet MockUSDC (if USDC_ADDRESS unset on testnet)");
+    console.log("  1. Testnet MockUSDC (if USDC_ADDRESS unset on testnet) + optional legacy FtdToken (only if FTD_TOKEN_ADDRESS set or DEPLOY_LEGACY_FTD_TOKEN=true)");
     console.log("  2. ClientConfigManager");
     console.log("  3. AccessPermissions");
     console.log("  4. Market + AccessPermissions.setAuthorizedMarket(market, true)");
-    console.log("  5. DataUnionFactory (tracked tokens: [ETH, USDC, FTD])");
-    console.log("  6. FtdAccessStaking + ComputeToDataEscrow + PrivateDataUnionRegistry + DataCleanRoomEscrow");
+    console.log("  5. DataUnionFactory (tracked tokens: [ETH, USDC] or [ETH, USDC, FTD] when FTD token configured)");
+    console.log("  6. ComputeToDataEscrow + PrivateDataUnionRegistry + DataCleanRoomEscrow (+ optional FtdAccessStaking if DEPLOY_LEGACY_FTD_TOKEN=true)");
     if (opts.with3TierUnion) {
-      console.log("  7. 3-Tier Cascading Data Union: Tier-1 Root -> FTDF(5%) + Panorama(35%) + Streamy(25%) + Tier-2 Comment(35%) -> Tier-3 Top News(55%) & RateMyVideo(45%)");
+      console.log("  7. 3-Tier Cascading Data Union: Tier-1 Root -> FTDF(3.5%) + Panorama(35.55%) + Streamy(25.4%) + Tier-2 Comment(35.55%) -> Tier-3 Top News(55%) & RateMyVideo(45%)");
     }
     console.log("  8. Ownership handover to FTDF_MULTISIG_ADDRESS + write contracts/deployments/" + net.name + ".json");
+    console.log("  Note: RiscZeroUnionSettlement is deployed separately per union once verifier & pinned imageId are ready.");
     console.log("\n  PASS  FTDP Live EVM Deployment Dry-Run verified");
     return;
   }
@@ -177,9 +182,9 @@ async function main() {
     throw new Error("Mainnet deployment requires FTDF_MULTISIG_ADDRESS to be a dedicated Gnosis Safe (not deployer EOA)");
   }
 
-  // 1. Tokens (FTD + USDC)
+  // 1. Tokens (USDC + optional legacy FTD)
   let ftdAddress = process.env.FTD_TOKEN_ADDRESS ? ethers.getAddress(process.env.FTD_TOKEN_ADDRESS) : "";
-  if (!ftdAddress) {
+  if (!ftdAddress && deployLegacyFtdToken) {
     const ftdRes = await deployContract(wallet, "FtdToken", [
       multisig,
       multisig,
@@ -198,7 +203,9 @@ async function main() {
     usdcAddress = usdcRes.address;
   }
 
-  const trackedTokens = [ethers.ZeroAddress, usdcAddress, ftdAddress];
+  const trackedTokens = ftdAddress
+    ? [ethers.ZeroAddress, usdcAddress, ftdAddress]
+    : [ethers.ZeroAddress, usdcAddress];
 
   // 2. SLS Core
   const clientConfig = await deployContract(wallet, "ClientConfigManager", [wallet.address]);
@@ -221,13 +228,16 @@ async function main() {
   ]);
 
   // 4. Phase 4 v2 Modules
-  const staking = await deployContract(wallet, "FtdAccessStaking", [
-    ftdAddress,
-    multisig,
-    ethers.parseEther("100"), // 100 FTD read/write access threshold
-    ethers.parseEther("500"), // 500 FTD Mobile Node threshold
-    net.isMainnet ? 7n * 86400n : 60n, // 7d unstake cooldown mainnet, 60s testnet
-  ]);
+  let staking = null;
+  if (deployLegacyFtdToken && ftdAddress) {
+    staking = await deployContract(wallet, "FtdAccessStaking", [
+      ftdAddress,
+      multisig,
+      ethers.parseEther("100"), // 100 FTD read/write access threshold
+      ethers.parseEther("500"), // 500 FTD Mobile Node threshold
+      net.isMainnet ? 7n * 86400n : 60n, // 7d unstake cooldown mainnet, 60s testnet
+    ]);
+  }
   const c2dEscrow = await deployContract(wallet, "ComputeToDataEscrow", [
     clientConfig.address,
     accessPermissions.address,
@@ -271,10 +281,10 @@ async function main() {
     const rootContract = new ethers.Contract(rootAddr, splitterAbi, wallet);
     await (
       await rootContract.setSharesMulti([
-        { shareholder: multisig, shares: 500n },
-        { shareholder: panoramaSub, shares: 3500n },
-        { shareholder: streamySub, shares: 2500n },
-        { shareholder: commentSub, shares: 3500n },
+        { shareholder: multisig, shares: 350n },
+        { shareholder: panoramaSub, shares: 3555n },
+        { shareholder: streamySub, shares: 2540n },
+        { shareholder: commentSub, shares: 3555n },
       ])
     ).wait();
 
@@ -320,7 +330,7 @@ async function main() {
     multisigOwner: multisig,
     trackedTokens,
     contracts: {
-      ftdToken: ftdAddress,
+      ...(ftdAddress ? { ftdToken: ftdAddress } : {}),
       usdc: usdcAddress,
       clientConfigManager: clientConfig.address,
       accessPermissions: accessPermissions.address,
@@ -330,7 +340,7 @@ async function main() {
       dynamicShareImpl: shareImpl.address,
       votesShareImpl: votesImpl.address,
       dataUnionFactory: factory.address,
-      ftdAccessStaking: staking.address,
+      ...(staking ? { ftdAccessStaking: staking.address } : {}),
       computeToDataEscrow: c2dEscrow.address,
       privateDataUnionRegistry: privateUnionRegistry.address,
       dataCleanRoomEscrow: cleanRoomEscrow.address,

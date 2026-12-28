@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useState } from "react";
 interface SubProcessor {
   id: string;
   name: string;
-  role: "crm" | "esp" | "analytics" | "ai" | "ads" | "sms";
+  role: "crm" | "esp" | "sms" | "commerce" | "cms" | "automation" | "analytics" | "ads" | "ai";
   supportsSignedAck: boolean;
 }
 
@@ -41,8 +41,8 @@ const PRESET_PROCESSORS: SubProcessor[] = [
   { id: "mailchimp", name: "Mailchimp", role: "esp", supportsSignedAck: true },
   { id: "sendgrid", name: "SendGrid", role: "esp", supportsSignedAck: true },
   { id: "twilio", name: "Twilio", role: "sms", supportsSignedAck: true },
-  { id: "zapier", name: "Zapier", role: "crm", supportsSignedAck: true },
-  { id: "shopify", name: "Shopify", role: "crm", supportsSignedAck: true },
+  { id: "zapier", name: "Zapier", role: "automation", supportsSignedAck: true },
+  { id: "shopify", name: "Shopify", role: "commerce", supportsSignedAck: true },
 ];
 
 interface ComplianceManifestPanelProps {
@@ -422,6 +422,9 @@ export function ComplianceManifestPanel({
               <option value="crm">CRM</option>
               <option value="esp">Email (ESP)</option>
               <option value="sms">SMS</option>
+              <option value="commerce">Commerce</option>
+              <option value="cms">CMS</option>
+              <option value="automation">Automation</option>
               <option value="analytics">Analytics</option>
               <option value="ads">Ads</option>
               <option value="ai">AI</option>

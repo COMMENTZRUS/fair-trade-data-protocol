@@ -47,6 +47,11 @@ interface IFtdpAdminSplitterControl {
  * @dev    On-chain EVM proofs ABI-encode `SettlementJournal` and hash with `sha256` to match
  *         RISC Zero's `ReceiptClaim.journalDigest` (`sha256(journal)`), distinct from the
  *         camelCase JSON `UnionEpochJournal` used by `ftdp-node` and browser light nodes.
+ *         Each epoch's `appliedChunkMask` is a `uint256` bitmask, capping share updates at
+ *         256 chunks (`chunkIndex` in `0..=255`). Because `setZkEnforced(true)` is irreversible
+ *         and this adapter exposes no splitter `onlyOwner` recovery or unallocated-fund
+ *         passthrough, operators must complete any pending sweeps, releases, or non-split
+ *         token recoveries before locking `zkEnforced = true`.
  */
 contract RiscZeroUnionSettlement is ReentrancyGuard {
     struct SettlementJournal {
@@ -201,7 +206,9 @@ contract RiscZeroUnionSettlement is ReentrancyGuard {
 
     /**
      * @notice Permissionlessly applies one Merkle-authenticated share-update chunk to the splitter.
-     *         Protected by a per-epoch 256-chunk replay bitmask.
+     *         Protected by a per-epoch 256-chunk replay bitmask (`chunkIndex` in `0..=255`).
+     * @dev    Only chunks belonging to the latest proven epoch (`epochId == lastProvenEpoch`) may
+     *         be applied; withheld chunks from superseded epochs revert with `StaleEpoch()`.
      */
     function applyProvenSharesChunk(
         uint64 epochId,
@@ -211,6 +218,7 @@ contract RiscZeroUnionSettlement is ReentrancyGuard {
     ) external nonReentrant {
         ProvenEpoch storage ep = _provenEpochs[epochId];
         if (ep.verifiedAt == 0) revert EpochNotProven();
+        if (epochId != lastProvenEpoch) revert StaleEpoch();
         if (chunkIndex >= 256) revert ChunkOutOfRange();
 
         uint256 bit = uint256(1) << chunkIndex;
@@ -280,6 +288,10 @@ contract RiscZeroUnionSettlement is ReentrancyGuard {
     /**
      * @notice Irreversibly locks this adapter to ZK-only settlement. Requires this adapter
      *         to already be the active owner of `splitter`.
+     * @dev    Pre-lock operational checklist: locking permanently retires `FtdpAdminSplitter`
+     *         `onlyOwner` recovery and unallocated-fund management functions (`sweepUnallocated`,
+     *         `releaseUnallocated`, `recoverNonSplitToken`), because this adapter provides no
+     *         admin passthrough. Complete those operations before calling `setZkEnforced(true)`.
      */
     function setZkEnforced(bool enabled) external onlyOwner {
         if (!enabled) revert CannotDisableZkEnforcement();

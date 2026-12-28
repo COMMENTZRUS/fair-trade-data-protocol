@@ -1537,6 +1537,12 @@ test("Audit Dec-24 (M1/M2/M5/M6/L4/L5/L6/L7/L8): salt-bound registration, role c
   await accessPermissions.tx(grantorAdmin, "setPermissions", [predictedGrantorDep, predictedBuyerDep, dataId, 0n, roleRead, 0n]);
   assert.strictEqual(await accessPermissions.call("canRead", buyerAdmin.address, predictedGrantorDep, ethers.ZeroHash, dataId, 0n, []), false);
 
+  // Market addOffer rejects self-beneficiary (address(market))
+  await expectRevert(
+    market.tx(grantorAdmin, "addOffer", [predictedGrantorDep, dataId, usdc.address, 1n, 10n, 100n, market.address, 0n, roleRead]),
+    "InvalidAddress",
+    market.iface
+  );
   // M5 + L4: Market maxDuration cap on extension and FoT ERC-20 rejection
   await market.tx(grantorAdmin, "addOffer", [predictedGrantorDep, dataId, usdc.address, 1n, 10n, 100n, unionAddr, 0n, roleRead]);
   await market.tx(grantorAdmin, "addOffer", [predictedGrantorDep, dataId, fot.address, 1n, 10n, 100n, unionAddr, 0n, roleRead]);
@@ -1731,10 +1737,39 @@ test("RiscZeroUnionSettlement: zero-PII proof verification, chunked Merkle share
   ];
   await expectRevert(settlement.tx(anyone, "applyProvenSharesChunk", [20261224n, 0n, tamperedChunk0, [leaf1]]), "InvalidChunkProof", settlement.iface);
 
-  // Apply both proven chunks permissionlessly + enforce replay guard
+  // Apply chunk 0 of epoch 20261224 permissionlessly + enforce replay guard (withhold chunk 1 for stale-epoch test)
   await settlement.tx(anyone, "applyProvenSharesChunk", [20261224n, 0n, chunk0, [leaf1]]);
-  await settlement.tx(anyone, "applyProvenSharesChunk", [20261224n, 1n, chunk1, [leaf0]]);
   await expectRevert(settlement.tx(anyone, "applyProvenSharesChunk", [20261224n, 0n, chunk0, [leaf1]]), "ChunkAlreadyApplied", settlement.iface);
+
+  // Submit newer epoch 20261225 -> replaying withheld chunk 1 from stale epoch 20261224 MUST revert StaleEpoch
+  const epoch2Chunk0 = [
+    { shareholder: pub1.address, shares: 500n },
+    { shareholder: pub2.address, shares: 300n },
+  ];
+  const epoch2Chunk1 = [{ shareholder: pub3.address, shares: 200n }];
+  const e2Leaf0 = ethers.keccak256(abiCoder.encode(["bytes32", "uint64", "uint256", leafType], [leafTag, 20261225n, 0n, epoch2Chunk0]));
+  const e2Leaf1 = ethers.keccak256(abiCoder.encode(["bytes32", "uint64", "uint256", leafType], [leafTag, 20261225n, 1n, epoch2Chunk1]));
+  const e2ChunksRoot = sortPairHash(e2Leaf0, e2Leaf1);
+  const jEpoch2 = encodeJournal({
+    ...baseJournal,
+    epochId: 20261225n,
+    consentRoot: ethers.keccak256(ethers.toUtf8Bytes("consent-root-2")),
+    shareWeightsRoot: ethers.keccak256(ethers.toUtf8Bytes("shares-root-2")),
+    revocationRoot: ethers.keccak256(ethers.toUtf8Bytes("rev-root-2")),
+    chunksRoot: e2ChunksRoot,
+  });
+  await settlement.tx(anyone, "submitProvenEpoch", [validSeal, jEpoch2.digest, jEpoch2.bytes]);
+  assert.strictEqual(await settlement.call("lastProvenEpoch"), 20261225n);
+  await expectRevert(
+    settlement.tx(anyone, "applyProvenSharesChunk", [20261224n, 1n, chunk1, [leaf0]]),
+    "StaleEpoch",
+    settlement.iface
+  );
+
+  // Apply both proven chunks of latest epoch 20261225 permissionlessly
+  await settlement.tx(anyone, "applyProvenSharesChunk", [20261225n, 0n, epoch2Chunk0, [e2Leaf1]]);
+  await settlement.tx(anyone, "applyProvenSharesChunk", [20261225n, 1n, epoch2Chunk1, [e2Leaf0]]);
+  await expectRevert(settlement.tx(anyone, "applyProvenSharesChunk", [20261225n, 0n, epoch2Chunk0, [e2Leaf1]]), "ChunkAlreadyApplied", settlement.iface);
 
   assert.strictEqual(await splitter.call("totalShares"), 1000n);
   assert.strictEqual(await splitter.call("shares", pub1.address), 500n);

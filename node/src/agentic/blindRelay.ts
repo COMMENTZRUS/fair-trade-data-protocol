@@ -125,13 +125,6 @@ export async function createBlindCampaign(params: {
     const rawCta = obj.ctaUrl.trim();
     try {
       const checked = await assertSafeExternalUrl(rawCta, outboundFetchOpts?.lookupAll);
-      if (checked.username || checked.password) {
-        return {
-          ok: false,
-          status: 400,
-          error: "pii_forbidden: embedded credentials in ctaUrl are not allowed",
-        };
-      }
       const pathAndQuery = `${checked.pathname}${checked.search}${checked.hash}`;
       const ctaPiiHit = scanForRawPii(
         { cta: pathAndQuery },

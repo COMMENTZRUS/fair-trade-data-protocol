@@ -17,10 +17,10 @@ $$a_i(t_{\text{now}}) = a_i(t_{\text{SC}}) + s_i(t_{\text{SC}}) \cdot \left(\tex
 Data Unions compose via `AutoPullSplitter`:
 
 ```text
-FTDP Market.purchase() / Direct Buyer Payment (USDC, FTD, Native)
+FTDP Market.purchase() / Direct Buyer Payment (USDC; optional legacy EVM FTD / native token reference only)
  └── Tier-1: Root Data Union Splitter (e.g. "News & Curation Data Union")
-      ├── FTDF Protocol Treasury (e.g. 5% shares)
-      ├── Tier-2: Panorama Sub-Splitter (AutoPull, e.g. 55% shares)
+      ├── FTDF Protocol Treasury (3.5% shares — canonical 96.5% / 3.5% split)
+      ├── Tier-2: Panorama Sub-Splitter (AutoPull, e.g. 56.5% shares)
       │    ├── Panorama Operator Share (e.g. 30%)
       │    └── Opted-In Panorama Users & Mobile Nodes (70%, weighted by verified contribution)
       └── Tier-2: Top News Sub-Splitter (AutoPull, e.g. 40% shares)
@@ -43,6 +43,6 @@ When a Tier-2 shareholder withdraws or when Tier-2 shares change, `AutoPullSplit
 When a Data Union lists an offer on `Market.sol`:
 1. The offer's `beneficiary` is set to the **Tier-1 Data Union Splitter** address.
 2. When a buyer calls `Market.purchase(offerIds, recipientDeploymentId, duration)`:
-   - Payment (`USDC`, `FTD`, or native token) transfers directly to the Tier-1 Data Union Splitter.
+   - Payment (`USDC` canonically; legacy EVM `FTD` or native token supported as optional reference only) transfers directly to the Tier-1 Data Union Splitter.
    - `Market` calls `AccessPermissions.setPermissionsAdmin(...)` to grant read access for the purchased `duration` and `requiredFlags`.
    - Every downstream sub-splitter and contributor immediately sees their increased `availableAllotment` with zero additional transactions.

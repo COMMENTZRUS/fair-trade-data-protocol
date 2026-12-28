@@ -277,6 +277,7 @@ export function ComplianceProofsPage({
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [checkoutRail, setCheckoutRail] = useState<"stripe" | "usdc" | null>(null);
   const [stripeEnabled, setStripeEnabled] = useState(false);
+  const [stripeWebhookConfigured, setStripeWebhookConfigured] = useState(false);
   const [stripePortalBusy, setStripePortalBusy] = useState(false);
   const [pendingStripeSessionId, setPendingStripeSessionId] = useState<string | null>(() => {
     try {
@@ -382,10 +383,11 @@ export function ComplianceProofsPage({
     let active = true;
     fetch(`${apiBase}/v1/compliance/tiers`)
       .then((r) => (r.ok ? r.json() : null))
-      .then((json: { relayProvider?: string; stripeEnabled?: boolean } | null) => {
+      .then((json: { relayProvider?: string; stripeEnabled?: boolean; stripeWebhookConfigured?: boolean } | null) => {
         if (!active || !json) return;
         if (json.relayProvider) setRelayProvider(json.relayProvider);
         setStripeEnabled(Boolean(json.stripeEnabled));
+        setStripeWebhookConfigured(Boolean(json.stripeWebhookConfigured));
       })
       .catch(() => {});
     return () => {
@@ -404,14 +406,15 @@ export function ComplianceProofsPage({
     }
   }, [stripeCanceledNotice]);
 
-  const fetchPlanStatus = useCallback(async () => {
-    if (!authJwt || !selectedDepId) {
-      setPlanStatus(null);
+  const fetchPlanStatus = useCallback(async (targetDepId?: string) => {
+    const depToFetch = targetDepId || selectedDepId;
+    if (!authJwt || !depToFetch) {
+      if (!targetDepId) setPlanStatus(null);
       return;
     }
     try {
       const r = await fetch(
-        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/plan`,
+        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(depToFetch)}/plan`,
         { headers: { Authorization: `Bearer ${authJwt}` } }
       );
       if (r.ok) {
@@ -503,7 +506,25 @@ export function ComplianceProofsPage({
           setStripeCanceledNotice(false);
           setCheckoutInvoice(null);
           notifyRef.current?.(`Activated ${json.subscription.planId} via Stripe!`);
-          await fetchPlanStatusRef.current();
+          await fetchPlanStatusRef.current(depId);
+          if (!active) return;
+          if (depId !== selectedDepId) {
+            setCheckoutBusy(false);
+            setCheckoutRail(null);
+            clearPendingStripeReturn();
+            setOverview(null);
+            setContacts([]);
+            setBlindHistory([]);
+            setBlindResult(null);
+            setLatestRevCert(null);
+            setContactPage(1);
+            setContactSearch("");
+            setListFilter("");
+            setDebouncedListFilter("");
+            setPurposeFilter("");
+            prevDepIdRef.current = depId;
+            setSelectedDepId(depId);
+          }
         } else {
           const retryable = res.status >= 500 || res.status === 429 || res.status === 403;
           shouldClear = !retryable;
@@ -1010,7 +1031,9 @@ export function ComplianceProofsPage({
       const a = document.createElement("a");
       a.href = url;
       a.download = `ftdp-smart-contacts-${format}-${new Date().toISOString().slice(0, 10)}.${ext}`;
+      document.body.appendChild(a);
       a.click();
+      a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       notify?.(`Downloaded auto-compliant ${format.toUpperCase()} Smart Contact List!`);
     } catch {
@@ -1467,13 +1490,15 @@ const res = await sendSmsWithFtdpGate({
     safeContactPage * PAGE_SIZE
   );
 
+  const stripeCheckoutEnabled = stripeEnabled && stripeWebhookConfigured;
+
   const billingPanel = (
     <>
       <CompliancePricingSection
         mode="checkout"
         gridId={embedded ? "dashboard-pricing" : "pricing"}
         activePlanId={planStatus?.activePlan?.id}
-        stripeEnabled={stripeEnabled}
+        stripeEnabled={stripeCheckoutEnabled}
         isSignedIn={isSignedIn}
         checkoutBusy={checkoutBusy}
         checkoutPlanId={checkoutPlanId}
@@ -1506,7 +1531,7 @@ const res = await sendSmsWithFtdpGate({
                 </>
               ) : (
                 <span>
-                  {stripeEnabled
+                  {stripeCheckoutEnabled
                     ? "Live Card (Stripe) & Solana Mainnet-Beta SPL USDC checkout (zero utility tokens)."
                     : <>Live Solana Mainnet-Beta SPL USDC checkout via <code>x402</code> (zero utility tokens).</>}
                 </span>

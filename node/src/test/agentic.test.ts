@@ -85,7 +85,10 @@ test("1. Agent Discovery (/.well-known/agent.json, /llms.txt, /openapi.json) + s
   const { callApi } = createTestServer();
   const agentRes = await callApi("/.well-known/agent.json");
   assert.equal(agentRes.status, 200);
-  assert.equal(agentRes.headers.get("access-control-expose-headers"), "X-Payment-Requirements");
+  assert.equal(
+    agentRes.headers.get("access-control-expose-headers"),
+    "X-Payment-Requirements, X-FTDP-Consent-Proof, X-FTDP-Receipt, X-FTDP-Manifest"
+  );
   assert.equal(agentRes.headers.get("content-security-policy"), "default-src 'none'; frame-ancestors 'none'");
   const agentJson = (await agentRes.json()) as Record<string, unknown>;
   assert.equal(agentJson.schemaVersion, "1.0");
@@ -252,7 +255,10 @@ test("2, 4, 5 & 7. x402 HTTP 402 pay-per-query, atomic single-use nonce/tx repla
     headers: { "x-ftdp-agent-key": trustedBuyerKey },
   });
   assert.equal(unpaid.status, 402);
-  assert.equal(unpaid.headers.get("access-control-expose-headers"), "X-Payment-Requirements");
+  assert.equal(
+    unpaid.headers.get("access-control-expose-headers"),
+    "X-Payment-Requirements, X-FTDP-Consent-Proof, X-FTDP-Receipt, X-FTDP-Manifest"
+  );
   const b64Hdr = unpaid.headers.get("x-payment-requirements");
   assert.ok(b64Hdr);
   const decodedReq = JSON.parse(Buffer.from(b64Hdr, "base64").toString("utf8")) as {

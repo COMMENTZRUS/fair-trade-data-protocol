@@ -27,12 +27,73 @@ const MAX_STRIPE_EVENTS = 5_000;
 const MAX_STRIPE_REFS = 5_000;
 const MAX_STRIPE_CUSTOMERS = 10_000;
 const MAX_COMPLIANCE_SUBSCRIPTIONS = 2_000;
+const MAX_PENDING_CHECKOUT_SESSIONS = 5_000;
+const PENDING_CHECKOUT_TTL_SEC = 30 * 60;
+const STRIPE_API_TIMEOUT_MS = 10_000;
 const INITIAL_INVOICE_PERIOD_SLACK_SEC = 2 * 86_400;
 const WEBHOOK_TOLERANCE_SEC = 300;
 const SESSION_ID_RE = /^cs_(test|live)_[A-Za-z0-9_]+$/;
 const CUSTOMER_ID_RE = /^cus_[A-Za-z0-9]+$/;
 const SUB_ID_RE = /^sub_[A-Za-z0-9]+$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+interface PendingStripeCheckoutSession {
+  sessionId: string;
+  checkoutUrl: string;
+  planId: StripePaidPlanId;
+  billingInterval: BillingInterval;
+  actorId: string;
+  createdAtSec: number;
+  expiresAtSec: number;
+}
+
+const pendingCheckoutSessionsByStore = new WeakMap<FtdpStore, Map<string, PendingStripeCheckoutSession>>();
+const inFlightCheckoutByStore = new WeakMap<
+  FtdpStore,
+  Map<string, Promise<{ status: number; body: Record<string, unknown> }>>
+>();
+
+function getPendingCheckoutMap(store: FtdpStore): Map<string, PendingStripeCheckoutSession> {
+  let map = pendingCheckoutSessionsByStore.get(store);
+  if (!map) {
+    map = new Map();
+    pendingCheckoutSessionsByStore.set(store, map);
+  }
+  return map;
+}
+
+function getInFlightCheckoutMap(
+  store: FtdpStore
+): Map<string, Promise<{ status: number; body: Record<string, unknown> }>> {
+  let map = inFlightCheckoutByStore.get(store);
+  if (!map) {
+    map = new Map();
+    inFlightCheckoutByStore.set(store, map);
+  }
+  return map;
+}
+
+function clearPendingCheckoutSession(store: FtdpStore, deploymentId: string, sessionId?: string): void {
+  const map = pendingCheckoutSessionsByStore.get(store);
+  if (!map) return;
+  const existing = map.get(deploymentId);
+  if (!existing) return;
+  if (!sessionId || existing.sessionId === sessionId) {
+    map.delete(deploymentId);
+  }
+}
+
+function prunePendingCheckoutSessions(map: Map<string, PendingStripeCheckoutSession>, nowSec: number): void {
+  for (const [depId, entry] of map.entries()) {
+    if (entry.expiresAtSec <= nowSec) map.delete(depId);
+  }
+  if (map.size <= MAX_PENDING_CHECKOUT_SESSIONS) return;
+  const ordered = Array.from(map.entries()).sort((a, b) => a[1].createdAtSec - b[1].createdAtSec);
+  for (const [depId] of ordered) {
+    if (map.size <= MAX_PENDING_CHECKOUT_SESSIONS) break;
+    map.delete(depId);
+  }
+}
 
 function getStripeSecretKey(): string {
   return (process.env.STRIPE_SECRET_KEY || "").trim();
@@ -95,29 +156,16 @@ function extractSubscriptionPeriodEndSec(subObj: Record<string, unknown> | null 
   return undefined;
 }
 
-function resolvePlanAndIntervalFromStripeSub(
-  subObj: Record<string, unknown>
+function resolvePlanAndIntervalFromPrice(
+  priceRaw: unknown
 ): { planId?: StripePaidPlanId; billingInterval?: BillingInterval } {
   const result: { planId?: StripePaidPlanId; billingInterval?: BillingInterval } = {};
-  const meta = nonEmptyMetadata(subObj.metadata);
-  if (meta && typeof meta.planId === "string") {
-    const candidate = meta.planId.trim().toLowerCase();
-    if (PAID_PLAN_IDS.has(candidate)) result.planId = candidate as StripePaidPlanId;
-  }
-  if (meta) {
-    const parsedMetaInt = parseBillingInterval(meta.billingInterval);
-    if (parsedMetaInt.ok && meta.billingInterval !== undefined && meta.billingInterval !== "") {
-      result.billingInterval = parsedMetaInt.interval;
-    }
-  }
-  const items = subObj.items && typeof subObj.items === "object" ? (subObj.items as { data?: unknown }) : null;
-  const firstItem = items && Array.isArray(items.data) && items.data[0] && typeof items.data[0] === "object"
-    ? (items.data[0] as Record<string, unknown>)
-    : null;
-  const priceObj = firstItem?.price && typeof firstItem.price === "object"
-    ? (firstItem.price as Record<string, unknown>)
-    : null;
-  const priceId = typeof priceObj?.id === "string" ? priceObj.id.trim() : "";
+  const priceObj = priceRaw && typeof priceRaw === "object" ? (priceRaw as Record<string, unknown>) : null;
+  const priceId = typeof priceRaw === "string"
+    ? priceRaw.trim()
+    : typeof priceObj?.id === "string"
+    ? priceObj.id.trim()
+    : "";
   if (priceId) {
     const map: Array<[string, StripePaidPlanId, BillingInterval]> = [
       [resolveConfiguredStripePriceId("growth-usdc", "month"), "growth-usdc", "month"],
@@ -138,8 +186,73 @@ function resolvePlanAndIntervalFromStripeSub(
     : null;
   if (recurring?.interval === "month" || recurring?.interval === "year") {
     result.billingInterval = recurring.interval;
+  } else if (priceObj?.interval === "month" || priceObj?.interval === "year") {
+    // Legacy Stripe invoice line `plan.interval`
+    result.billingInterval = priceObj.interval;
   }
   return result;
+}
+
+function resolvePlanAndIntervalFromStripeSub(
+  subObj: Record<string, unknown>
+): { planId?: StripePaidPlanId; billingInterval?: BillingInterval } {
+  const result: { planId?: StripePaidPlanId; billingInterval?: BillingInterval } = {};
+  const meta = nonEmptyMetadata(subObj.metadata);
+  if (meta && typeof meta.planId === "string") {
+    const candidate = meta.planId.trim().toLowerCase();
+    if (PAID_PLAN_IDS.has(candidate)) result.planId = candidate as StripePaidPlanId;
+  }
+  if (meta) {
+    const parsedMetaInt = parseBillingInterval(meta.billingInterval);
+    if (parsedMetaInt.ok && meta.billingInterval !== undefined && meta.billingInterval !== "") {
+      result.billingInterval = parsedMetaInt.interval;
+    }
+  }
+  const items = subObj.items && typeof subObj.items === "object" ? (subObj.items as { data?: unknown }) : null;
+  const firstItem = items && Array.isArray(items.data) && items.data[0] && typeof items.data[0] === "object"
+    ? (items.data[0] as Record<string, unknown>)
+    : null;
+  const fromPrice = resolvePlanAndIntervalFromPrice(firstItem?.price);
+  if (fromPrice.planId) result.planId = fromPrice.planId;
+  if (fromPrice.billingInterval) result.billingInterval = fromPrice.billingInterval;
+  return result;
+}
+
+function resolvePlanAndIntervalFromInvoiceLines(
+  linesArr: Array<Record<string, unknown>>
+): { planId?: StripePaidPlanId; billingInterval?: BillingInterval; primaryLine: Record<string, unknown> | null } {
+  if (linesArr.length === 0) return { primaryLine: null };
+  // Prefer the newest non-proration positive line (or highest period.end line) so upgrades beat proration credits
+  const scored = linesArr.map((line, idx) => {
+    const amount = typeof line.amount === "number" ? line.amount : 0;
+    const isProration = Boolean(line.proration);
+    const periodEnd =
+      line.period && typeof line.period === "object" && typeof (line.period as { end?: unknown }).end === "number"
+        ? Math.floor((line.period as { end: number }).end)
+        : 0;
+    return { line, idx, amount, isProration, periodEnd };
+  });
+  scored.sort(
+    (a, b) =>
+      Number(a.isProration) - Number(b.isProration) ||
+      Number(b.amount >= 0) - Number(a.amount >= 0) ||
+      b.periodEnd - a.periodEnd ||
+      b.idx - a.idx
+  );
+  const primaryLine = scored[0].line;
+  for (const candidate of scored) {
+    const line = candidate.line;
+    const pricing = line.pricing && typeof line.pricing === "object" ? (line.pricing as Record<string, unknown>) : null;
+    const priceDetails =
+      pricing?.price_details && typeof pricing.price_details === "object"
+        ? (pricing.price_details as Record<string, unknown>)
+        : null;
+    const fromPrice = resolvePlanAndIntervalFromPrice(line.price || priceDetails?.price || line.plan);
+    if (fromPrice.planId || fromPrice.billingInterval) {
+      return { ...fromPrice, primaryLine };
+    }
+  }
+  return { primaryLine };
 }
 
 export function resolveSafePortalBaseUrl(originHeader?: string): string {
@@ -262,10 +375,16 @@ async function stripeRequest(params: {
   method: "GET" | "POST";
   body?: URLSearchParams;
   idempotencyKey?: string;
+  signal?: AbortSignal;
   fetchImpl?: StripeFetchLike;
 }): Promise<{ ok: boolean; status: number; json: Record<string, unknown> }> {
   const secretKey = getStripeSecretKey();
   const fn = params.fetchImpl || globalThis.fetch;
+  const timeoutSignal = AbortSignal.timeout(STRIPE_API_TIMEOUT_MS);
+  const signal =
+    params.signal && typeof AbortSignal.any === "function"
+      ? AbortSignal.any([params.signal, timeoutSignal])
+      : timeoutSignal;
   const res = await fn(`${STRIPE_API_BASE}${params.path}`, {
     method: params.method,
     headers: {
@@ -274,6 +393,7 @@ async function stripeRequest(params: {
       ...(params.idempotencyKey ? { "Idempotency-Key": params.idempotencyKey } : {}),
     },
     ...(params.method === "POST" && params.body ? { body: params.body.toString() } : {}),
+    signal,
   });
   const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   return { ok: res.ok, status: res.status, json };
@@ -334,6 +454,10 @@ function pruneStripeCustomerIds(store: FtdpStore): void {
   }
 }
 
+function isTerminalStripeStatus(status: string | undefined): boolean {
+  return status === "canceled" || status === "unpaid" || status === "incomplete_expired";
+}
+
 function activateSubscriptionFromStripe(params: {
   store: FtdpStore;
   deploymentId: string;
@@ -346,11 +470,12 @@ function activateSubscriptionFromStripe(params: {
   stripeInvoiceId?: string;
   isInitialInvoice?: boolean;
   billingInterval?: BillingInterval;
+  periodStartSec?: number;
   periodEndSec?: number;
   amountUsd?: number;
   nowSec: number;
   signingSecret: string;
-}): { activated: true; duplicate: boolean; subscription: ComplianceSubscriptionRecord; receipt?: Record<string, unknown> } {
+}): { activated: boolean; duplicate: boolean; ignoredReason?: string; subscription: ComplianceSubscriptionRecord; receipt?: Record<string, unknown> } {
   const {
     store,
     deploymentId,
@@ -363,6 +488,7 @@ function activateSubscriptionFromStripe(params: {
     stripeInvoiceId,
     isInitialInvoice = false,
     billingInterval = "month",
+    periodStartSec,
     periodEndSec,
     amountUsd,
     nowSec,
@@ -403,11 +529,20 @@ function activateSubscriptionFromStripe(params: {
     if (stripeInvoiceId && !existingByRef.stripeInitialInvoiceId && isInitialInvoice) {
       existingByRef.stripeInitialInvoiceId = stripeInvoiceId;
     }
-    if (periodEndSec && periodEndSec > existingByRef.expiresAt) existingByRef.expiresAt = periodEndSec;
+    const periodStrictlyNewer =
+      typeof periodStartSec === "number" && periodStartSec > existingByRef.expiresAt;
+    if (
+      periodEndSec &&
+      periodEndSec > existingByRef.expiresAt &&
+      (!isTerminalStripeStatus(existingByRef.stripeStatus) || periodStrictlyNewer)
+    ) {
+      existingByRef.expiresAt = periodEndSec;
+    }
     ag.stripeProcessedRefs[txRef] = nowSec;
     if (sessionRef) ag.stripeProcessedRefs[sessionRef] = nowSec;
     if (invoiceRef) ag.stripeProcessedRefs[invoiceRef] = nowSec;
     if (initSubRef) ag.stripeProcessedRefs[initSubRef] = nowSec;
+    clearPendingCheckoutSession(store, deploymentId, stripeSessionId);
     store.persist();
     return { activated: true, duplicate: true, subscription: existingByRef };
   }
@@ -415,6 +550,24 @@ function activateSubscriptionFromStripe(params: {
   // 2. Deduplicate checkout.session.completed vs initial invoice.paid by stripeSubscriptionId
   const existingBySub = stripeSubscriptionId ? findSubscriptionByStripeId(store, stripeSubscriptionId) : null;
   if (existingBySub) {
+    const isCanceledOrTerminal = isTerminalStripeStatus(existingBySub.stripeStatus);
+    const periodStrictlyNewer =
+      typeof periodStartSec === "number" && periodStartSec > existingBySub.expiresAt;
+    // Never let an out-of-order late invoice.paid resurrect a canceled subscription
+    if (stripeInvoiceId && isCanceledOrTerminal && !periodStrictlyNewer) {
+      if (stripeCustomerId && !existingBySub.stripeCustomerId) existingBySub.stripeCustomerId = stripeCustomerId;
+      ag.stripeProcessedRefs[txRef] = nowSec;
+      if (invoiceRef) ag.stripeProcessedRefs[invoiceRef] = nowSec;
+      pruneAgenticMap(ag.stripeProcessedRefs, MAX_STRIPE_REFS, (ts) => ts);
+      store.persist();
+      return {
+        activated: false,
+        duplicate: true,
+        ignoredReason: "subscription_canceled",
+        subscription: existingBySub,
+      };
+    }
+
     const processedTxRef = Object.hasOwn(ag.stripeProcessedRefs, txRef);
     const isCheckoutForAlreadyActiveSub = Boolean(!stripeInvoiceId && stripeSessionId);
     const isDuplicateInitialInvoice = Boolean(
@@ -432,7 +585,11 @@ function activateSubscriptionFromStripe(params: {
         if (!existingBySub.stripeInitialInvoiceId) existingBySub.stripeInitialInvoiceId = stripeInvoiceId;
         if (!existingBySub.stripeInvoiceId) existingBySub.stripeInvoiceId = stripeInvoiceId;
       }
-      if (periodEndSec && periodEndSec > existingBySub.expiresAt) {
+      if (
+        periodEndSec &&
+        periodEndSec > existingBySub.expiresAt &&
+        (!isCanceledOrTerminal || periodStrictlyNewer)
+      ) {
         existingBySub.expiresAt = periodEndSec;
       }
       ag.stripeProcessedRefs[txRef] = nowSec;
@@ -440,6 +597,7 @@ function activateSubscriptionFromStripe(params: {
       if (invoiceRef) ag.stripeProcessedRefs[invoiceRef] = nowSec;
       if (initSubRef) ag.stripeProcessedRefs[initSubRef] = nowSec;
       pruneAgenticMap(ag.stripeProcessedRefs, MAX_STRIPE_REFS, (ts) => ts);
+      clearPendingCheckoutSession(store, deploymentId, stripeSessionId);
       store.persist();
       return { activated: true, duplicate: true, subscription: existingBySub };
     }
@@ -522,6 +680,7 @@ function activateSubscriptionFromStripe(params: {
   if (invoiceRef) ag.stripeProcessedRefs[invoiceRef] = nowSec;
   if (initSubRef) ag.stripeProcessedRefs[initSubRef] = nowSec;
   pruneAgenticMap(ag.stripeProcessedRefs, MAX_STRIPE_REFS, (ts) => ts);
+  clearPendingCheckoutSession(store, deploymentId, stripeSessionId);
 
   recordKyaEvent(store, actorId, { settledQueries: 1, settledUsdc: paidAmount }, nowSec);
   appendLedger(store, {
@@ -559,7 +718,7 @@ export async function createStripeCheckoutSession(params: {
       status: 503,
       body: {
         error: "stripe_not_configured",
-        message: "Stripe card checkout is not configured on this node. Set STRIPE_SECRET_KEY in Railway.",
+        message: "Card checkout is currently unavailable on this node.",
       },
     };
   }
@@ -568,7 +727,7 @@ export async function createStripeCheckoutSession(params: {
       status: 503,
       body: {
         error: "stripe_webhook_not_configured",
-        message: "Stripe webhook secret is not configured on this node. Set STRIPE_WEBHOOK_SECRET before enabling card checkout.",
+        message: "Card checkout is temporarily unavailable while payment webhooks are being configured.",
       },
     };
   }
@@ -618,110 +777,194 @@ export async function createStripeCheckoutSession(params: {
   const planId = planIdRaw as StripePaidPlanId;
   const plan = COMPLIANCE_SAAS_PLANS[planId];
   const pricing = computeCompliancePlanPricing(planId, billingInterval);
-  const originHeader = normalizeHeaderValue(headers["origin"]);
-  const baseUrl = resolveSafePortalBaseUrl(originHeader);
-  const priceId = resolveConfiguredStripePriceId(planId, billingInterval);
 
-  const form = new URLSearchParams();
-  form.set("mode", "subscription");
-  form.set("allow_promotion_codes", "true");
-  form.set("client_reference_id", deploymentId);
-  form.set("success_url", `${baseUrl}/?stripe_session_id={CHECKOUT_SESSION_ID}#compliance`);
-  form.set("cancel_url", `${baseUrl}/?stripe_canceled=1#compliance`);
-  form.set("line_items[0][quantity]", "1");
-
-  if (priceId) {
-    form.set("line_items[0][price]", priceId);
-  } else {
-    form.set("line_items[0][price_data][currency]", "usd");
-    form.set("line_items[0][price_data][unit_amount]", String(pricing.amountCents));
-    form.set("line_items[0][price_data][recurring][interval]", billingInterval);
-    form.set(
-      "line_items[0][price_data][product_data][name]",
-      billingInterval === "year" ? `FTDP ${plan.name} (Annual — 15% Off)` : `FTDP ${plan.name}`
-    );
-    form.set(
-      "line_items[0][price_data][product_data][description]",
-      `${plan.receiptsIncluded.toLocaleString("en-US")} consent records/mo · ${plan.monthlyBlindEmailsIncluded.toLocaleString("en-US")} Blind Email Relay sends/mo`
-    );
+  // Coalesce concurrent two-tab checkout requests for the same deployment
+  const inFlightMap = getInFlightCheckoutMap(store);
+  const existingInFlight = inFlightMap.get(deploymentId);
+  if (existingInFlight) {
+    return existingInFlight;
   }
 
-  const existingCustomerId =
-    ag.stripeCustomerIds && Object.hasOwn(ag.stripeCustomerIds, deploymentId)
-      ? ag.stripeCustomerIds[deploymentId]
-      : "";
-  if (existingCustomerId && CUSTOMER_ID_RE.test(existingCustomerId)) {
-    form.set("customer", existingCustomerId);
-  } else if (buyerEmail && EMAIL_RE.test(buyerEmail.trim())) {
-    form.set("customer_email", buyerEmail.trim());
-  }
+  const run = (async (): Promise<{ status: number; body: Record<string, unknown> }> => {
+    const pendingMap = getPendingCheckoutMap(store);
+    prunePendingCheckoutSessions(pendingMap, nowSec);
+    const pending = pendingMap.get(deploymentId);
+    if (pending && pending.expiresAtSec > nowSec) {
+      if (
+        pending.planId === planId &&
+        pending.billingInterval === billingInterval &&
+        pending.actorId === actorId
+      ) {
+        return {
+          status: 200,
+          body: {
+            sessionId: pending.sessionId,
+            checkoutUrl: pending.checkoutUrl,
+            deploymentId,
+            planId,
+            billingInterval,
+            amountUsd: pricing.amountUsd,
+            discountPct: pricing.discountPct,
+            savingsUsd: pricing.savingsUsd,
+            paymentRail: "stripe",
+            reused: true,
+          },
+        };
+      }
+      // Best-effort expire prior open Checkout Session when switching plan/interval/actor
+      if (SESSION_ID_RE.test(pending.sessionId)) {
+        try {
+          const expireRes = await stripeRequest({
+            path: `/checkout/sessions/${encodeURIComponent(pending.sessionId)}/expire`,
+            method: "POST",
+            fetchImpl,
+          });
+          if (!expireRes.ok && expireRes.status === 400) {
+            const msg = getStripeErrorMessage(expireRes.json, "").toLowerCase();
+            if (msg.includes("complete") || msg.includes("paid")) {
+              return {
+                status: 409,
+                body: {
+                  error: "stripe_checkout_already_completed",
+                  message: "A previous checkout session for this deployment was already completed. Refresh your plan status.",
+                },
+              };
+            }
+          }
+        } catch {
+          // Proceed cleanly if expire call encounters a transient error
+        }
+      }
+      pendingMap.delete(deploymentId);
+    }
 
-  form.set("metadata[deploymentId]", deploymentId);
-  form.set("metadata[planId]", planId);
-  form.set("metadata[billingInterval]", billingInterval);
-  form.set("metadata[buyerActorId]", actorId);
-  form.set("metadata[tenantId]", tenantId);
-  form.set("subscription_data[metadata][deploymentId]", deploymentId);
-  form.set("subscription_data[metadata][planId]", planId);
-  form.set("subscription_data[metadata][billingInterval]", billingInterval);
-  form.set("subscription_data[metadata][buyerActorId]", actorId);
-  form.set("subscription_data[metadata][tenantId]", tenantId);
+    const originHeader = normalizeHeaderValue(headers["origin"]);
+    const baseUrl = resolveSafePortalBaseUrl(originHeader);
+    const priceId = resolveConfiguredStripePriceId(planId, billingInterval);
 
-  const callerIdem = normalizeHeaderValue(headers["idempotency-key"]).slice(0, 128);
-  const idempotencyKey =
-    callerIdem ||
-    crypto
-      .createHash("sha256")
-      .update(`ftdp-cs:${deploymentId}:${planId}:${billingInterval}:${actorId}:${Math.floor(nowSec / 60)}`)
-      .digest("hex");
+    const form = new URLSearchParams();
+    form.set("mode", "subscription");
+    form.set("allow_promotion_codes", "true");
+    form.set("client_reference_id", deploymentId);
+    form.set("success_url", `${baseUrl}/?stripe_session_id={CHECKOUT_SESSION_ID}#compliance`);
+    form.set("cancel_url", `${baseUrl}/?stripe_canceled=1#compliance`);
+    form.set("line_items[0][quantity]", "1");
 
-  try {
-    const res = await stripeRequest({
-      path: "/checkout/sessions",
-      method: "POST",
-      body: form,
-      idempotencyKey,
-      fetchImpl,
-    });
-    if (!res.ok) {
+    if (priceId) {
+      form.set("line_items[0][price]", priceId);
+    } else {
+      form.set("line_items[0][price_data][currency]", "usd");
+      form.set("line_items[0][price_data][unit_amount]", String(pricing.amountCents));
+      form.set("line_items[0][price_data][recurring][interval]", billingInterval);
+      form.set(
+        "line_items[0][price_data][product_data][name]",
+        billingInterval === "year" ? `FTDP ${plan.name} (Annual — 15% Off)` : `FTDP ${plan.name}`
+      );
+      form.set(
+        "line_items[0][price_data][product_data][description]",
+        `${plan.receiptsIncluded.toLocaleString("en-US")} consent records/mo · ${plan.monthlyBlindEmailsIncluded.toLocaleString("en-US")} Blind Email Relay sends/mo`
+      );
+    }
+
+    const existingCustomerId =
+      ag.stripeCustomerIds && Object.hasOwn(ag.stripeCustomerIds, deploymentId)
+        ? ag.stripeCustomerIds[deploymentId]
+        : "";
+    if (existingCustomerId && CUSTOMER_ID_RE.test(existingCustomerId)) {
+      form.set("customer", existingCustomerId);
+    } else if (buyerEmail && EMAIL_RE.test(buyerEmail.trim())) {
+      form.set("customer_email", buyerEmail.trim());
+    }
+
+    form.set("metadata[deploymentId]", deploymentId);
+    form.set("metadata[planId]", planId);
+    form.set("metadata[billingInterval]", billingInterval);
+    form.set("metadata[buyerActorId]", actorId);
+    form.set("metadata[tenantId]", tenantId);
+    form.set("subscription_data[metadata][deploymentId]", deploymentId);
+    form.set("subscription_data[metadata][planId]", planId);
+    form.set("subscription_data[metadata][billingInterval]", billingInterval);
+    form.set("subscription_data[metadata][buyerActorId]", actorId);
+    form.set("subscription_data[metadata][tenantId]", tenantId);
+
+    const callerIdem = normalizeHeaderValue(headers["idempotency-key"]).slice(0, 128);
+    const idempotencyKey = callerIdem
+      ? crypto
+          .createHash("sha256")
+          .update(`ftdp-cs:${deploymentId}:${actorId}:${callerIdem}`)
+          .digest("hex")
+      : crypto
+          .createHash("sha256")
+          .update(`ftdp-cs:${deploymentId}:${planId}:${billingInterval}:${actorId}:${Math.floor(nowSec / 60)}`)
+          .digest("hex");
+
+    try {
+      const res = await stripeRequest({
+        path: "/checkout/sessions",
+        method: "POST",
+        body: form,
+        idempotencyKey,
+        fetchImpl,
+      });
+      if (!res.ok) {
+        return {
+          status: 502,
+          body: {
+            error: "stripe_checkout_failed",
+            message: getStripeErrorMessage(res.json, `Stripe returned HTTP ${res.status}`),
+          },
+        };
+      }
+      const sessionId = typeof res.json.id === "string" ? res.json.id : "";
+      const checkoutUrl = typeof res.json.url === "string" ? res.json.url : "";
+      if (!sessionId || !isSafeStripeHostUrl(checkoutUrl)) {
+        return {
+          status: 502,
+          body: { error: "stripe_checkout_invalid_response", message: "Stripe did not return a valid checkout URL" },
+        };
+      }
+      pendingMap.set(deploymentId, {
+        sessionId,
+        checkoutUrl,
+        planId,
+        billingInterval,
+        actorId,
+        createdAtSec: nowSec,
+        expiresAtSec: nowSec + PENDING_CHECKOUT_TTL_SEC,
+      });
+      prunePendingCheckoutSessions(pendingMap, nowSec);
+      return {
+        status: 200,
+        body: {
+          sessionId,
+          checkoutUrl,
+          deploymentId,
+          planId,
+          billingInterval,
+          amountUsd: pricing.amountUsd,
+          discountPct: pricing.discountPct,
+          savingsUsd: pricing.savingsUsd,
+          paymentRail: "stripe",
+        },
+      };
+    } catch (err) {
       return {
         status: 502,
         body: {
-          error: "stripe_checkout_failed",
-          message: getStripeErrorMessage(res.json, `Stripe returned HTTP ${res.status}`),
+          error: "stripe_network_error",
+          message: err instanceof Error ? err.message : "Failed to reach Stripe API",
         },
       };
     }
-    const sessionId = typeof res.json.id === "string" ? res.json.id : "";
-    const checkoutUrl = typeof res.json.url === "string" ? res.json.url : "";
-    if (!sessionId || !isSafeStripeHostUrl(checkoutUrl)) {
-      return {
-        status: 502,
-        body: { error: "stripe_checkout_invalid_response", message: "Stripe did not return a valid checkout URL" },
-      };
+  })();
+
+  inFlightMap.set(deploymentId, run);
+  try {
+    return await run;
+  } finally {
+    if (inFlightMap.get(deploymentId) === run) {
+      inFlightMap.delete(deploymentId);
     }
-    return {
-      status: 200,
-      body: {
-        sessionId,
-        checkoutUrl,
-        deploymentId,
-        planId,
-        billingInterval,
-        amountUsd: pricing.amountUsd,
-        discountPct: pricing.discountPct,
-        savingsUsd: pricing.savingsUsd,
-        paymentRail: "stripe",
-      },
-    };
-  } catch (err) {
-    return {
-      status: 502,
-      body: {
-        error: "stripe_network_error",
-        message: err instanceof Error ? err.message : "Failed to reach Stripe API",
-      },
-    };
   }
 }
 
@@ -839,11 +1082,14 @@ export async function confirmStripeCheckoutSession(params: {
         : undefined;
 
     const metaInterval = parseBillingInterval(metadata.billingInterval);
-    const billingInterval: BillingInterval = metaInterval.ok ? metaInterval.interval : "month";
+    const resolvedFromSub = subObj ? resolvePlanAndIntervalFromStripeSub(subObj) : {};
+    const effectivePlanId: StripePaidPlanId = resolvedFromSub.planId || (metaPlanId as StripePaidPlanId);
+    const billingInterval: BillingInterval =
+      resolvedFromSub.billingInterval || (metaInterval.ok ? metaInterval.interval : "month");
     const activated = activateSubscriptionFromStripe({
       store,
       deploymentId,
-      planId: metaPlanId as StripePaidPlanId,
+      planId: effectivePlanId,
       actorId: typeof metadata.buyerActorId === "string" && metadata.buyerActorId ? metadata.buyerActorId : actorId,
       tenantId: typeof metadata.tenantId === "string" && metadata.tenantId ? metadata.tenantId : tenantId,
       stripeCustomerId: CUSTOMER_ID_RE.test(stripeCustomerId) ? stripeCustomerId : undefined,
@@ -861,8 +1107,9 @@ export async function confirmStripeCheckoutSession(params: {
     return {
       status: activated.duplicate ? 200 : 201,
       body: {
-        activated: true,
+        activated: activated.activated,
         duplicate: activated.duplicate,
+        ...(activated.ignoredReason ? { ignoredReason: activated.ignoredReason } : {}),
         subscription: activated.subscription,
         planStatus: getCompliancePlanStatus(store, deploymentId, nowSec),
         ...(activated.receipt ? { receipt: activated.receipt } : {}),
@@ -894,14 +1141,26 @@ export async function createStripeBillingPortalSession(params: {
     return { status: 404, body: { error: "Deployment not found" } };
   }
   const ag = ensureAgenticState(store);
-  const stripeSubWithCustomer = Object.values(ag.complianceSubscriptions || {})
-    .filter((s) => s.deploymentId === deploymentId && Boolean(s.stripeCustomerId))
-    .sort((a, b) => b.expiresAt - a.expiresAt || b.createdAt - a.createdAt)[0];
   const savedCustomerId =
     ag.stripeCustomerIds && Object.hasOwn(ag.stripeCustomerIds, deploymentId)
       ? ag.stripeCustomerIds[deploymentId]
       : "";
-  const customerId = stripeSubWithCustomer?.stripeCustomerId || savedCustomerId || "";
+  const activeStripeSubWithCustomer = Object.values(ag.complianceSubscriptions || {})
+    .filter(
+      (s) =>
+        s.deploymentId === deploymentId &&
+        Boolean(s.stripeCustomerId) &&
+        (s.status === "active" || s.status === "past_due" || s.status === "paused")
+    )
+    .sort((a, b) => b.expiresAt - a.expiresAt || b.createdAt - a.createdAt)[0];
+  const fallbackStripeSubWithCustomer = Object.values(ag.complianceSubscriptions || {})
+    .filter((s) => s.deploymentId === deploymentId && Boolean(s.stripeCustomerId))
+    .sort((a, b) => b.expiresAt - a.expiresAt || b.createdAt - a.createdAt)[0];
+  const customerId =
+    (savedCustomerId && CUSTOMER_ID_RE.test(savedCustomerId) ? savedCustomerId : "") ||
+    activeStripeSubWithCustomer?.stripeCustomerId ||
+    fallbackStripeSubWithCustomer?.stripeCustomerId ||
+    "";
   if (!customerId || !CUSTOMER_ID_RE.test(customerId)) {
     return {
       status: 404,
@@ -945,6 +1204,46 @@ export async function createStripeBillingPortalSession(params: {
   }
 }
 
+function findMatchingSubscriptionsForChargeEvent(
+  store: FtdpStore,
+  obj: Record<string, unknown>
+): ComplianceSubscriptionRecord[] {
+  const ag = ensureAgenticState(store);
+  const allSubs = Object.values(ag.complianceSubscriptions || {}).filter(
+    (s) => s.paymentRail === "stripe" || Boolean(s.stripeSubscriptionId)
+  );
+  const invoiceId = extractStringId(obj.invoice);
+  if (invoiceId) {
+    const byInv = allSubs.filter(
+      (s) => s.stripeInvoiceId === invoiceId || s.stripeInitialInvoiceId === invoiceId
+    );
+    if (byInv.length > 0) return byInv;
+  }
+  const subId = extractStringId(obj.subscription);
+  if (subId) {
+    const bySub = allSubs.filter((s) => s.stripeSubscriptionId === subId);
+    if (bySub.length > 0) return bySub;
+  }
+  const meta = nonEmptyMetadata(obj.metadata);
+  const metaDepId = typeof meta?.deploymentId === "string" ? meta.deploymentId.trim() : "";
+  const customerId = extractStringId(obj.customer);
+  if (customerId) {
+    const byCustomer = allSubs.filter(
+      (s) =>
+        s.stripeCustomerId === customerId &&
+        (!metaDepId || s.deploymentId === metaDepId) &&
+        (s.status === "active" || s.status === "past_due")
+    );
+    if (byCustomer.length > 0) return byCustomer;
+  }
+  if (metaDepId) {
+    return allSubs.filter(
+      (s) => s.deploymentId === metaDepId && (s.status === "active" || s.status === "past_due")
+    );
+  }
+  return [];
+}
+
 export function handleStripeWebhookEvent(params: {
   store: FtdpStore;
   rawBody: string;
@@ -957,7 +1256,7 @@ export function handleStripeWebhookEvent(params: {
   if (!webhookSecret) {
     return {
       status: 503,
-      body: { error: "stripe_webhook_not_configured", message: "Set STRIPE_WEBHOOK_SECRET in Railway" },
+      body: { error: "stripe_webhook_not_configured", message: "Stripe webhooks are not configured on this node." },
     };
   }
   const sigHeader = normalizeHeaderValue(headers["stripe-signature"]);
@@ -1033,6 +1332,13 @@ export function handleStripeWebhookEvent(params: {
         signingSecret,
       });
     }
+  } else if (eventType === "checkout.session.expired") {
+    const metadata = obj.metadata && typeof obj.metadata === "object" ? (obj.metadata as Record<string, unknown>) : {};
+    const depId = typeof metadata.deploymentId === "string" ? metadata.deploymentId.trim() : "";
+    const expiredSessionId = typeof obj.id === "string" ? obj.id.trim() : "";
+    if (depId) {
+      clearPendingCheckoutSession(store, depId, expiredSessionId || undefined);
+    }
   } else if (eventType === "invoice.paid") {
     const invoiceId = typeof obj.id === "string" ? obj.id.trim() : "";
     const customerId = extractStringId(obj.customer);
@@ -1052,7 +1358,8 @@ export function handleStripeWebhookEvent(params: {
       obj.lines && typeof obj.lines === "object" && Array.isArray((obj.lines as { data?: unknown[] }).data)
         ? ((obj.lines as { data: Array<Record<string, unknown>> }).data)
         : [];
-    const firstLine = linesArr[0] || null;
+    const fromLines = resolvePlanAndIntervalFromInvoiceLines(linesArr);
+    const firstLine = fromLines.primaryLine;
     const meta =
       nonEmptyMetadata(parentSubDetails?.metadata) ||
       nonEmptyMetadata(legacySubDetails?.metadata) ||
@@ -1060,12 +1367,16 @@ export function handleStripeWebhookEvent(params: {
       {};
 
     const depId = existing?.deploymentId || (typeof meta.deploymentId === "string" ? meta.deploymentId.trim() : "");
-    const planIdRaw =
-      (typeof meta.planId === "string" && PAID_PLAN_IDS.has(meta.planId.trim().toLowerCase())
+    // Priority: invoice line price.id -> existing subscription -> metadata (new subscriptions only)
+    const metaPlanRaw =
+      typeof meta.planId === "string" && PAID_PLAN_IDS.has(meta.planId.trim().toLowerCase())
         ? meta.planId.trim().toLowerCase()
-        : "") ||
-      existing?.planId ||
-      "";
+        : "";
+    const planIdRaw = fromLines.planId || existing?.planId || metaPlanRaw || "";
+    const linePeriodStart =
+      firstLine?.period && typeof firstLine.period === "object" && typeof (firstLine.period as { start?: unknown }).start === "number"
+        ? Math.floor((firstLine.period as { start: number }).start)
+        : undefined;
     const linePeriodEnd =
       firstLine?.period && typeof firstLine.period === "object" && typeof (firstLine.period as { end?: unknown }).end === "number"
         ? Math.floor((firstLine.period as { end: number }).end)
@@ -1078,9 +1389,11 @@ export function handleStripeWebhookEvent(params: {
     if (depId && Object.hasOwn(store.state.deployments, depId) && PAID_PLAN_IDS.has(planIdRaw)) {
       const metaInterval = parseBillingInterval(meta.billingInterval);
       const billingInterval: BillingInterval =
-        metaInterval.ok && meta.billingInterval !== undefined && meta.billingInterval !== ""
+        fromLines.billingInterval ||
+        existing?.billingInterval ||
+        (metaInterval.ok && meta.billingInterval !== undefined && meta.billingInterval !== ""
           ? metaInterval.interval
-          : existing?.billingInterval || "month";
+          : "month");
       activateSubscriptionFromStripe({
         store,
         deploymentId: depId,
@@ -1092,6 +1405,7 @@ export function handleStripeWebhookEvent(params: {
         stripeInvoiceId: invoiceId || undefined,
         isInitialInvoice: billingReason === "subscription_create",
         billingInterval,
+        periodStartSec: linePeriodStart,
         periodEndSec: linePeriodEnd,
         amountUsd,
         nowSec,
@@ -1106,7 +1420,7 @@ export function handleStripeWebhookEvent(params: {
     const matches = findAllSubscriptionsByStripeId(store, subId);
     if (matches.length > 0) {
       for (const rec of matches) {
-        rec.stripeStatus = subStatus || rec.stripeStatus;
+        rec.stripeStatus = eventType === "customer.subscription.deleted" ? "canceled" : (subStatus || rec.stripeStatus);
         if (
           eventType === "customer.subscription.deleted" ||
           subStatus === "canceled" ||
@@ -1131,6 +1445,33 @@ export function handleStripeWebhookEvent(params: {
             rec.billingInterval = resolvedPlan.billingInterval;
           }
         }
+      }
+      store.persist();
+    }
+  } else if (eventType === "charge.refunded") {
+    const isPartialRefund =
+      obj.refunded === false &&
+      typeof obj.amount === "number" &&
+      typeof obj.amount_refunded === "number" &&
+      obj.amount_refunded < obj.amount;
+    const matches = findMatchingSubscriptionsForChargeEvent(store, obj);
+    if (matches.length > 0) {
+      for (const rec of matches) {
+        if (isPartialRefund) {
+          rec.stripeStatus = "partially_refunded";
+        } else {
+          rec.status = "paused";
+          rec.stripeStatus = "refunded";
+        }
+      }
+      store.persist();
+    }
+  } else if (eventType === "charge.dispute.created") {
+    const matches = findMatchingSubscriptionsForChargeEvent(store, obj);
+    if (matches.length > 0) {
+      for (const rec of matches) {
+        rec.status = "paused";
+        rec.stripeStatus = "disputed";
       }
       store.persist();
     }

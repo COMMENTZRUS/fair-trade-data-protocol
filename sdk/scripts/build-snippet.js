@@ -748,7 +748,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
     readCompleteSent: false,
     readCheckTimer: null,
     compliance: {
-      policyVersion: "2026-01",
+      policyVersion: "2026-04",
       policyHash: "",
       jurisdiction: "GLOBAL",
       defaultListSlug: "default-contacts"
@@ -1445,7 +1445,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       // Note: client-clock timestamp for UX/proof binding; server must record authoritative receipt time.
       var consentTimestampIso = new Date().toISOString();
       var consentTimestampSec = Math.floor(Date.now() / 1000);
-      var policyVersion = sanitizeText(o.policyVersion || state.compliance.policyVersion || "2026-01", 32) || "2026-01";
+      var policyVersion = sanitizeText(o.policyVersion || state.compliance.policyVersion || "2026-04", 32) || "2026-04";
       var rawJurOpt = String(o.jurisdiction || state.compliance.jurisdiction || "AUTO").trim().toUpperCase();
       var listSlug = normalizeTopicSlug(o.listSlug || state.compliance.defaultListSlug || "default-contacts") || "default-contacts";
       var purposesRaw = Array.isArray(o.purposes) && o.purposes.length > 0 ? o.purposes : [e164Phone && !rawEmail ? "marketing_sms" : "marketing_email"];

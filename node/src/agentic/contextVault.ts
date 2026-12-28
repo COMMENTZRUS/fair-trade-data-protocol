@@ -906,7 +906,11 @@ export function createVaultTraitProof(params: {
         if (nowSec > p.statement.expiresAt) delete ag.contextTraitProofs[k];
       }
       if (Object.keys(ag.contextTraitProofs).length >= MAX_TRAIT_PROOFS) {
-        pruneAgenticMap(ag.contextTraitProofs, MAX_TRAIT_PROOFS - 1, (p) => p.createdAt);
+        return {
+          ok: false,
+          status: 429,
+          error: "Trait proof capacity reached; wait for expired proofs to clear",
+        };
       }
     }
     ag.contextTraitProofs[proofId] = stored;

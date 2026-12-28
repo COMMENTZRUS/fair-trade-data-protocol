@@ -1500,13 +1500,26 @@ function renderByocVaultControls() {
             solanaPubkey: pubkey,
           });
           if (r?.ok && r.data?.memoTemplate) {
-            const payloadStr = JSON.stringify(r.data.memoTemplate, null, 2);
-            void navigator.clipboard?.writeText(payloadStr);
-            if (forceRevokeOutputEl) {
-              forceRevokeOutputEl.style.display = "block";
-              forceRevokeOutputEl.textContent = payloadStr;
+            const tmpl = r.data.memoTemplate;
+            const memoJson = JSON.stringify(tmpl, null, 2);
+            const signingMsg = typeof r.data.signingMessage === "string" && r.data.signingMessage.trim()
+              ? r.data.signingMessage.trim()
+              : "";
+            if (signingMsg) {
+              void navigator.clipboard?.writeText(signingMsg).catch(() => {});
+              if (forceRevokeOutputEl) {
+                forceRevokeOutputEl.style.display = "block";
+                forceRevokeOutputEl.textContent = `Unsigned message — sign with your Solana wallet & place Base58 signature in "s":\n${signingMsg}\n\nSPL Memo:\n${memoJson}`;
+              }
+              showToast("Copied unsigned revoke signing message");
+            } else {
+              void navigator.clipboard?.writeText(memoJson).catch(() => {});
+              if (forceRevokeOutputEl) {
+                forceRevokeOutputEl.style.display = "block";
+                forceRevokeOutputEl.textContent = memoJson;
+              }
+              showToast("Copied unsigned Solana SPL Memo kill switch");
             }
-            showToast("Copied unsigned Solana SPL Memo kill switch");
           } else {
             showToast(r?.error || "Kill switch prep failed", true);
           }
@@ -2194,6 +2207,11 @@ async function refreshSitePadlock() {
 void refreshSitePadlock();
 void refreshLocalRetargeting(false);
 api.tabs?.onActivated?.addListener?.(() => void refreshSitePadlock());
+api.tabs?.onUpdated?.addListener?.((_tabId, changeInfo, tab) => {
+  if (tab?.active && (changeInfo?.url || changeInfo?.status === "complete")) {
+    void refreshSitePadlock();
+  }
+});
 
 void loadAll();
 

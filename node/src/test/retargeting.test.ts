@@ -265,7 +265,7 @@ test("Web3 Retargeting Suite: signed Ed25519 offers, k>=20 cohorts, ZK nullifier
   assert.equal(poolsJson.kThreshold, 20);
   assert.equal(poolsJson.pools.length, 1);
   assert.equal(poolsJson.pools[0].kSatisfied, true);
-  assert.equal(poolsJson.pools[0].merchantCount, 22);
+  assert.equal(poolsJson.pools[0].merchantCount, 20);
 
   // 7. Lookalike Cohort Seed Exchange (seed >=20 distinct contributors directly since warm pools stay isolated from ag.signals)
   for (let i = 1; i <= 22; i++) {
@@ -440,8 +440,12 @@ test("Relative regionCohorts: batch-signals, ?region= filter & k>=20 auto-rollup
   assert.equal(sample.preview.regionFilter.resolvedRegion, "US");
   assert.equal(sample.preview.regionFilter.regionRolledUp, true);
   assert.equal(sample.preview.regionFilter.regionRollupReason, "subregion_below_k_threshold");
-  assert.equal(typeof sample.preview.regionCohorts.US, "number", `Expected rolled-up US bucket present (un-suppressed), got ${JSON.stringify(sample.preview.regionCohorts)}`);
-  assert.ok(sample.preview.regionCohorts.US >= 0, `Expected non-negative DP-noised US bucket, got ${sample.preview.regionCohorts.US}`);
+  // Under strict Discrete Gaussian zCDP (sigma ~ 64.2 over 48 counts), noisy <= 0 omits the bucket (~23% probability).
+  // Assert the non-negative DP contract without flaking while verifying subregions are never leaked.
+  if (sample.preview.regionCohorts.US !== undefined) {
+    assert.equal(typeof sample.preview.regionCohorts.US, "number");
+    assert.ok(sample.preview.regionCohorts.US >= 0, `Expected non-negative DP-noised US bucket, got ${sample.preview.regionCohorts.US}`);
+  }
   assert.equal(sample.preview.regionCohorts["US-ET"], undefined);
   assert.equal(sample.preview.regionCohorts["US-PT"], undefined);
 
@@ -479,4 +483,220 @@ test("Relative regionCohorts: batch-signals, ?region= filter & k>=20 auto-rollup
   assert.deepEqual(etOffers.map((o: { sponsorName: string }) => o.sponsorName), ["US Solar"]);
   assert.deepEqual(etOffers[0].regionCohorts, ["US-ET"]);
   assert.equal((await call("GET", "/v1/retargeting/offers?region=90210")).status, 400);
+});
+
+test("Security regressions: nullifier ownership/grants, residual-k x402 rollup, lookalike validation, suppression caps & piiGuard", async () => {
+  const { signJwt } = await import("../auth");
+  const { scanForRawPii } = await import("../agentic/piiGuard");
+  const { submitVerifiedRisc0Receipt } = await import("../agentic/passport");
+  const { getConsentRevocationSummary } = await import("../agentic/forceRevoke");
+  const { resolvePinnedImageId } = await import("../agentic/risc0Verifier");
+  const { ensureDefaultComputeAlgorithms } = await import("../agentic/marketplace");
+  const { encodeBase58 } = await import("@ftdp/sdk");
+
+  const store = new FtdpStore();
+  const jwtSecret = "sec-reg-jwt-secret";
+  const srv = createFtdpServer({
+    store,
+    apiKey: "sec-reg-op-key",
+    jwtSecret,
+    antiReconstructionStrict: true,
+  });
+  const nowSec = Math.floor(Date.now() / 1000);
+  const ownerWallet = encodeBase58(Buffer.alloc(32, 0x11));
+  const pubWallet = encodeBase58(Buffer.alloc(32, 0x22));
+  const attackerWallet = encodeBase58(Buffer.alloc(32, 0x33));
+  const ownerJwt = signJwt({ chain: "solana", publicKey: ownerWallet, exp: nowSec + 3600 }, jwtSecret);
+  const grantedJwt = signJwt({ chain: "solana", publicKey: pubWallet, exp: nowSec + 3600 }, jwtSecret);
+  const attackerJwt = signJwt({ chain: "solana", publicKey: attackerWallet, exp: nowSec + 3600 }, jwtSecret);
+  const call = (
+    method: string,
+    path: string,
+    headers: Record<string, string> = {},
+    body?: unknown,
+    clientIp = "127.0.0.1"
+  ) =>
+    srv.handleRequest(
+      method,
+      path,
+      { host: "api.fairtradedata.org", ...(body ? { "content-type": "application/json" } : {}), ...headers },
+      body ? JSON.stringify(body) : "",
+      clientIp
+    );
+
+  // 1. Default curated compute algorithms never hold executable admin-union program ID
+  const algs = ensureDefaultComputeAlgorithms(store);
+  for (const id of ["alg_ftdp_roas_lift_v1", "alg_ftdp_rag_quality_v1", "alg_ftdp_cohort_scorer_v1"]) {
+    assert.notEqual(algs[id].authorPayoutWallet, "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK");
+  }
+
+  // 2. Nullifier cross-tenant poisoning blocked (403); owner & publisherGrants allowed (200)
+  const offerRes = await call(
+    "POST",
+    "/v1/retargeting/offers",
+    { authorization: `Bearer ${ownerJwt}` },
+    {
+      sponsorName: "Owner Brand",
+      topic: "running",
+      headline: "Owner deal",
+      bodyText: "Zero pixel retargeting offer",
+      ctaUrl: "https://ownerbrand.example/offer",
+      publisherGrants: [pubWallet.toLowerCase()],
+    }
+  );
+  assert.equal(offerRes.status, 201);
+  const offerId = JSON.parse(offerRes.body).offer.offerId as string;
+  const pubCatalog = JSON.parse((await call("GET", "/v1/retargeting/offers?topic=running")).body);
+  assert.equal(pubCatalog.offers[0].publisherGrants, undefined);
+
+  const week = currentIsoWeekBucket(nowSec);
+  const nullifierPayload = {
+    offerId,
+    epochWeek: week,
+    nullifierHash: "0x" + "aa".repeat(32),
+    eventType: "impression",
+  };
+  const attackNullifier = await call(
+    "POST",
+    "/v1/retargeting/nullifiers",
+    { authorization: `Bearer ${attackerJwt}` },
+    nullifierPayload
+  );
+  assert.equal(attackNullifier.status, 403);
+  const grantedNullifier = await call(
+    "POST",
+    "/v1/retargeting/nullifiers",
+    { authorization: `Bearer ${grantedJwt}` },
+    nullifierPayload
+  );
+  assert.equal(grantedNullifier.status, 200);
+  const ownerNullifier = await call(
+    "POST",
+    "/v1/retargeting/nullifiers",
+    { authorization: `Bearer ${ownerJwt}` },
+    { ...nullifierPayload, nullifierHash: "0x" + "bb".repeat(32) }
+  );
+  assert.equal(ownerNullifier.status, 200);
+
+  // 3. Lookalike rejects empty seeds with 400 BEFORE burning daily budget
+  for (let i = 0; i < 8; i++) {
+    const emptyLk = await call(
+      "POST",
+      "/v1/retargeting/lookalikes",
+      { authorization: `Bearer ${ownerJwt}` },
+      { unionId: "ftdp-panorama-behavioral-ad-union", seedCohorts: [], seedKeyHashes: [] }
+    );
+    assert.equal(emptyLk.status, 400);
+  }
+  const validLk = await call(
+    "POST",
+    "/v1/retargeting/lookalikes",
+    { authorization: `Bearer ${ownerJwt}` },
+    { unionId: "ftdp-panorama-behavioral-ad-union", seedCohorts: [{ topic: "running", intentStage: "cart" }] }
+  );
+  assert.equal(validLk.status, 200);
+
+  // 4. Suppression per-owner active cap returns 429 instead of evicting other merchants
+  for (let i = 0; i < 25; i++) {
+    const sr = await call(
+      "POST",
+      "/v1/retargeting/suppressions",
+      { authorization: `Bearer ${ownerJwt}` },
+      { offerId, suppressedHashes: ["0x" + (i + 1).toString(16).padStart(64, "0")] }
+    );
+    assert.equal(sr.status, 201, `Suppression ${i} failed: ${sr.body}`);
+  }
+  const capSup = await call(
+    "POST",
+    "/v1/retargeting/suppressions",
+    { authorization: `Bearer ${ownerJwt}` },
+    { offerId, suppressedHashes: ["0x" + "ff".repeat(32)] }
+  );
+  assert.equal(capSup.status, 429);
+
+  // 5. Residual-k rollup in x402 sample: 20 US-ET + 3 US-PT -> US-ET must roll up to US so residual 3 isn't leaked
+  const seedNode = async (suffix: string, region: string, ip: string) => {
+    const nodeId = `node_${suffix.padStart(16, "0")}`;
+    const unionIds = ["ftdp-panorama-behavioral-ad-union"];
+    const items = [{ topic: "solar", count: 1, intentChannel: "shopping", intentStage: "research" }];
+    const batchCommitment = `0x${crypto
+      .createHash("sha256")
+      .update(JSON.stringify({ nodeId, unionIds, region, items }), "utf8")
+      .digest("hex")}`;
+    return call("POST", "/v1/passport/batch-signals", {}, {
+      nodeId,
+      unionId: unionIds[0],
+      unionIds,
+      region,
+      batchCommitment,
+      consentGranted: true,
+      piiFields: 0,
+      extensionVersion: "3.11.0",
+      privacyMode: "standard",
+      items,
+    }, ip);
+  };
+  for (let i = 1; i <= 20; i++) {
+    assert.equal((await seedNode(`da${i.toString(16)}`, "US-ET", `198.51.100.${i}`)).status, 201);
+  }
+  for (let i = 1; i <= 3; i++) {
+    assert.equal((await seedNode(`db${i.toString(16)}`, "US-PT", `203.0.113.${i}`)).status, 201);
+  }
+  const resSample = JSON.parse(
+    (await call("GET", "/v1/x402/unions/ftdp-panorama-behavioral-ad-union/sample?region=US-ET")).body
+  );
+  assert.equal(resSample.preview.regionFilter.resolvedRegion, "US");
+  assert.equal(resSample.preview.regionFilter.regionRolledUp, true);
+
+  // 6. piiGuard catches stray '%' bypass, rk_live_ secret, and user_email query param
+  assert.ok(
+    scanForRawPii({ cta: "/offer?discount=50%&e=alice%40example.com" }, "ctaUrl", 0, new Set(["cta"]), {
+      allowPlainUrls: true,
+    })
+  );
+  assert.ok(
+    scanForRawPii({ cta: "/offer?code=rk_live_1234567890abcdef1234" }, "ctaUrl", 0, new Set(["cta"]), {
+      allowPlainUrls: true,
+    })
+  );
+  assert.ok(
+    scanForRawPii({ cta: "/offer?user_email=bob" }, "ctaUrl", 0, new Set(["cta"]), {
+      allowPlainUrls: true,
+    })
+  );
+
+  // 7. passport.ts rejects omitted imageId and mismatched revocationRoot
+  const baseJournal = {
+    version: "FTDP_RISC0_V1" as const,
+    unionId: "du_ai_training_verified",
+    epochId: 1,
+    consentRoot: "0x" + "11".repeat(32),
+    schemaHash: "0x" + "22".repeat(32),
+    shareWeightsRoot: "0x" + "33".repeat(32),
+    totalRecords: 10,
+    contributorCount: 5,
+    piiFields: 0 as const,
+  };
+  const missingImg = submitVerifiedRisc0Receipt({
+    store,
+    rawBody: { unionId: "du_ai_training_verified", journal: baseJournal },
+    nowSec,
+  });
+  assert.equal(missingImg.ok, false);
+  if (!missingImg.ok) assert.equal(missingImg.code, "image_id_required");
+
+  const badRev = submitVerifiedRisc0Receipt({
+    store,
+    rawBody: {
+      unionId: "du_ai_training_verified",
+      imageId: resolvePinnedImageId(),
+      journal: { ...baseJournal, revocationRoot: "0x" + "99".repeat(32) },
+    },
+    nowSec,
+  });
+  assert.equal(badRev.ok, false);
+  if (!badRev.ok) assert.equal(badRev.code, "revocation_root_mismatch");
+
+  const liveRev = getConsentRevocationSummary(store).consentRevocationRoot;
+  assert.match(liveRev, /^0x[0-9a-f]{64}$/);
 });

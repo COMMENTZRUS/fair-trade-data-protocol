@@ -27,10 +27,10 @@ const INTL_PHONE_RE = /(?<!\d)\+[1-9]\d{0,2}[\s.-]?\d{2,4}[\s.-]?\d{3,4}[\s.-]?\
 const PLAIN_US_PHONE_RE = /(?<![A-Za-z0-9])[2-9]\d{2}[2-9]\d{6}(?![A-Za-z0-9])/;
 const JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/;
 const SECRET_TOKEN_RE =
-  /\b(?:sk-[A-Za-z0-9_-]{20,}|sk_(?:live|test)_[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|ya29\.[0-9A-Za-z._-]+|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|privy_app_secret_[A-Za-z0-9]{16,}|ftdp_(?:agt|lh|ctx|sub)_[A-Za-z0-9_-]{12,}|ftdp_cap_v1\.[A-Za-z0-9_-]+|whsec_[A-Za-z0-9_-]{12,}|v1(?:-client)?:[0-9a-f]{24}:)|-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/i;
+  /\b(?:sk-[A-Za-z0-9_-]{20,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|ya29\.[0-9A-Za-z._-]+|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|privy_app_secret_[A-Za-z0-9]{16,}|ftdp_(?:agt|lh|ctx|sub)_[A-Za-z0-9_-]{12,}|ftdp_cap_v1\.[A-Za-z0-9_-]+|whsec_[A-Za-z0-9_-]{12,}|v1(?:-client)?:[0-9a-f]{24}:)|-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/i;
 const QUERY_URL_RE = /https?:\/\/[^\s?]+\?[^\s]+/i;
 const PLAIN_URL_RE = /https?:\/\/[^\s]+/i;
-const PII_QUERY_PARAM_RE = /[?&/](?:email|e-mail|token|password|passwd|ssn|secret|api_?key|authorization)=/i;
+const PII_QUERY_PARAM_RE = /[?&/](?:email|e-mail|user_?email|email_?address|phone|mobile|contact|token|password|passwd|ssn|secret|api_?key|authorization)=/i;
 const COOKIE_PAIR_RE = /\b(session_?id|auth_?token|connect\.sid|_ga|_fbp|csrf_?token)\s*=/i;
 
 function isValidIban(candidate: string): boolean {
@@ -135,6 +135,28 @@ function scanStringForPii(
   return null;
 }
 
+function safeDecodePercentSequences(input: string): string {
+  try {
+    return decodeURIComponent(input);
+  } catch {
+    // Decode valid %XX runs independently so a stray '%' (e.g. '?discount=50%&e=alice%40example.com')
+    // never aborts decoding of encoded PII elsewhere in the string.
+    return input.replace(/(?:%[0-9a-fA-F]{2})+/g, (seq) => {
+      try {
+        return decodeURIComponent(seq);
+      } catch {
+        return seq.replace(/%[0-9a-fA-F]{2}/g, (pair) => {
+          try {
+            return decodeURIComponent(pair);
+          } catch {
+            return pair;
+          }
+        });
+      }
+    });
+  }
+}
+
 export function scanForRawPii(
   val: unknown,
   path = "",
@@ -153,16 +175,11 @@ export function scanForRawPii(
     if (val.includes("%")) {
       let current = val;
       for (let pass = 0; pass < 3 && current.includes("%"); pass++) {
-        try {
-          const decoded = decodeURIComponent(current);
-          if (decoded === current) break;
-          const decodedHit = scanStringForPii(decoded, path, opts);
-          if (decodedHit) return decodedHit;
-          current = decoded;
-        } catch {
-          // Malformed percent sequence — stop decoding further
-          break;
-        }
+        const decoded = safeDecodePercentSequences(current);
+        if (decoded === current) break;
+        const decodedHit = scanStringForPii(decoded, path, opts);
+        if (decodedHit) return decodedHit;
+        current = decoded;
       }
     }
     return null;

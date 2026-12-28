@@ -1460,8 +1460,8 @@ export async function lookupSolanaAccessGrant(params: {
 
   let onChain: Record<string, unknown> | undefined;
   if (params.verifyOnChain) {
-    const rpcUrl = resolveSolanaRpcUrl(process.env);
     try {
+      const rpcUrl = resolveSolanaRpcUrl(process.env);
       const checked = await verifySolanaAccessGrantOnChain({
         rpcUrl,
         splitterInfo: splitterPda,

@@ -60,8 +60,9 @@ export function redactRpcUrl(rawUrl: string): string {
 
 export function redactUrlsInText(text: string): string {
   return String(text || "")
-    .replace(/https?:\/\/[^\s"'<>]+/gi, (match) => redactRpcUrl(match))
-    .replace(/(api[-_]?key|apikey|token)=([^\s&"'<>]+)/gi, "$1=[REDACTED]");
+    .replace(/(?:https?|wss?):\/\/[^\s"'<>]+/gi, (match) => redactRpcUrl(match))
+    .replace(/\/(api[-_]?key|apikey|key|token)\/[^\s/"'<>?&]+/gi, "/$1/[REDACTED]")
+    .replace(/\b(x-api-key|api[-_]?key|apikey|token|secret)=([^\s&"'<>]+)/gi, "$1=[REDACTED]");
 }
 
 export function resolveSolanaRpcUrl(
@@ -227,8 +228,7 @@ const inFlightAnchorPromises = new Map<
   >
 >();
 const inFlightModifySharesByUnion = new Map<string, Promise<SolanaModifySharesSyncResult>>();
-let anchorDailyCounter = { dayKey: "", count: 0 };
-let lastAnchorBroadcastMs = 0;
+let storeAnchorBudgets = new WeakMap<FtdpStore, { dayKey: string; count: number; lastBroadcastMs: number }>();
 
 const HEX32_RE = /^0x[0-9a-f]{64}$/i;
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
@@ -306,7 +306,7 @@ export async function fetchJsonWithCap<T = unknown>(
   try {
     res = await doFetch(safeUrl, { ...init, redirect: "error" });
   } catch (err) {
-    const msg = err instanceof Error ? redactUrlsInText(err.message) : String(err);
+    const msg = redactUrlsInText(err instanceof Error ? err.message : String(err));
     throw new Error(`${label} request failed (${redactRpcUrl(safeUrl)}): ${msg}`);
   }
   const declaredLen = Number(res.headers.get("content-length") || "0");
@@ -554,8 +554,7 @@ export function resetSolanaAnchorGuardsForTests(): void {
   cachedPrivyWalletAddresses.clear();
   inFlightAnchorPromises.clear();
   inFlightModifySharesByUnion.clear();
-  anchorDailyCounter = { dayKey: "", count: 0 };
-  lastAnchorBroadcastMs = 0;
+  storeAnchorBudgets = new WeakMap();
 }
 
 /**
@@ -580,6 +579,8 @@ export async function publishSolanaEpochAnchor(params: {
   force?: boolean;
   /** Set false for scoped compliance epochs so they never clobber the Data Union network anchor. */
   persistGlobalAnchor?: boolean;
+  /** Explicit operator override to bypass cooldown/daily anchor budget (never set for automated/scoped flows). */
+  operatorBypassBudget?: boolean;
   /** Defaults true in production (or when FTDP_SOLANA_CONFIRM_ANCHOR=true). */
   requireConfirmation?: boolean;
   fetchImpl?: typeof fetch;
@@ -644,17 +645,27 @@ export async function publishSolanaEpochAnchor(params: {
     const nowMs = Date.now();
     const dayKey = new Date(params.nowSec * 1000).toISOString().slice(0, 10);
     const persistedBudget = ag.solanaAnchorBudget;
+    let budget = storeAnchorBudgets.get(params.store);
+    if (!budget || budget.dayKey !== dayKey) {
+      budget = { dayKey, count: 0, lastBroadcastMs: 0 };
+    }
     if (persistedBudget && persistedBudget.dayKey === dayKey) {
-      anchorDailyCounter = { dayKey, count: Math.max(anchorDailyCounter.dayKey === dayKey ? anchorDailyCounter.count : 0, persistedBudget.count) };
-      lastAnchorBroadcastMs = Math.max(lastAnchorBroadcastMs, persistedBudget.lastBroadcastMs || 0);
-    } else if (anchorDailyCounter.dayKey !== dayKey) {
-      anchorDailyCounter = { dayKey, count: 0 };
+      budget.count = Math.max(budget.count, persistedBudget.count);
+      budget.lastBroadcastMs = Math.max(budget.lastBroadcastMs, persistedBudget.lastBroadcastMs || 0);
     }
-    if (!params.force && existingAnchor && minIntervalMs > 0 && nowMs - lastAnchorBroadcastMs < minIntervalMs) {
-      return { ok: true, skipped: true, reason: "cooldown_active", anchor: existingAnchor };
+    storeAnchorBudgets.set(params.store, budget);
+    const bypassBudget = Boolean(params.operatorBypassBudget) || (Boolean(params.force) && persistGlobal);
+    if (!bypassBudget && budget.lastBroadcastMs > 0 && minIntervalMs > 0 && nowMs - budget.lastBroadcastMs < minIntervalMs) {
+      if (existingAnchor) {
+        return { ok: true, skipped: true, reason: "cooldown_active", anchor: existingAnchor };
+      }
+      return { ok: false, status: 429, error: "Solana anchor cooldown active; retry later" };
     }
-    if (!params.force && dailyCap > 0 && anchorDailyCounter.count >= dailyCap && existingAnchor) {
-      return { ok: true, skipped: true, reason: "daily_budget_reached", anchor: existingAnchor };
+    if (!bypassBudget && dailyCap > 0 && budget.count >= dailyCap) {
+      if (existingAnchor) {
+        return { ok: true, skipped: true, reason: "daily_budget_reached", anchor: existingAnchor };
+      }
+      return { ok: false, status: 429, error: "Solana anchor daily budget reached" };
     }
 
     const rpcUrl = assertSafeExternalUrl(
@@ -1036,7 +1047,19 @@ export async function publishSolanaEpochAnchor(params: {
         return { ok: false, status: 502, error: "Solana anchor returned invalid transaction signature" };
       }
 
-      // Poll getSignatureStatuses before persisting anchor or clearing pendingArweaveUploads
+      // Record accepted broadcast against cooldown & daily cap immediately (prevents 504 retry storms exceeding cap)
+      const broadcastAtMs = Date.now();
+      budget.lastBroadcastMs = broadcastAtMs;
+      budget.count += 1;
+      storeAnchorBudgets.set(params.store, budget);
+      ag.solanaAnchorBudget = {
+        dayKey,
+        count: budget.count,
+        lastBroadcastMs: budget.lastBroadcastMs,
+      };
+      params.store.persist();
+
+      // Poll getSignatureStatuses with progressive backoff before persisting anchor or clearing pendingArweaveUploads
       const isProdRuntime =
         process.env.NODE_ENV === "production" || Boolean(process.env.RAILWAY_ENVIRONMENT);
       const requireConfirmation =
@@ -1044,7 +1067,8 @@ export async function publishSolanaEpochAnchor(params: {
         (process.env.FTDP_SOLANA_CONFIRM_ANCHOR !== undefined
           ? process.env.FTDP_SOLANA_CONFIRM_ANCHOR.trim().toLowerCase() !== "false"
           : isProdRuntime);
-      const maxAttempts = requireConfirmation ? 6 : 2;
+      const confirmBackoffMs = [1500, 2000, 2500, 3000, 4000, 5000, 5000, 5000, 5000, 5000, 5000];
+      const maxAttempts = requireConfirmation ? confirmBackoffMs.length + 1 : 2;
       let confirmed = false;
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         try {
@@ -1085,7 +1109,8 @@ export async function publishSolanaEpochAnchor(params: {
           // Retry transient RPC failures across polling attempts
         }
         if (attempt + 1 < maxAttempts) {
-          await new Promise((r) => setTimeout(r, requireConfirmation ? 1500 : 10));
+          const waitMs = requireConfirmation ? confirmBackoffMs[attempt] ?? 5000 : 10;
+          await new Promise((r) => setTimeout(r, waitMs));
         }
       }
       if (!confirmed && requireConfirmation) {
@@ -1096,13 +1121,6 @@ export async function publishSolanaEpochAnchor(params: {
         };
       }
 
-      lastAnchorBroadcastMs = Date.now();
-      anchorDailyCounter.count += 1;
-      ag.solanaAnchorBudget = {
-        dayKey,
-        count: anchorDailyCounter.count,
-        lastBroadcastMs: lastAnchorBroadcastMs,
-      };
       pendingArweaveUploads.delete(cacheKey);
 
       const anchor: SolanaEpochAnchorRecord = {
@@ -1678,9 +1696,11 @@ async function broadcastSolanaModifySharesChunksUnlocked(params: {
       throw new Error("Solana modify_shares returned invalid transaction signature");
     }
 
-    // Confirm on-chain status before updating ag.lastAppliedSolanaShares (prevents permanent drift on dropped/failed txs)
+    // Confirm on-chain status with progressive backoff before updating ag.lastAppliedSolanaShares (prevents permanent drift on dropped/failed txs)
+    const modConfirmBackoffMs = [1500, 2000, 2500, 3000, 4000, 5000, 5000, 5000, 5000, 5000, 5000];
+    const modMaxAttempts = modConfirmBackoffMs.length + 1;
     let confirmed = false;
-    for (let attempt = 0; attempt < 6; attempt += 1) {
+    for (let attempt = 0; attempt < modMaxAttempts; attempt += 1) {
       try {
         const { res: stRes, json: stJson } = await fetchJsonWithCap<{
           result?: {
@@ -1723,8 +1743,8 @@ async function broadcastSolanaModifySharesChunksUnlocked(params: {
         }
         // Retry transient RPC failures during confirmation polling
       }
-      if (attempt < 5) {
-        await new Promise((r) => setTimeout(r, 1500));
+      if (attempt + 1 < modMaxAttempts) {
+        await new Promise((r) => setTimeout(r, modConfirmBackoffMs[attempt] ?? 5000));
       }
     }
     if (!confirmed) {

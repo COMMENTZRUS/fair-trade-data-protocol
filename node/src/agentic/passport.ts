@@ -1044,7 +1044,15 @@ export function submitVerifiedRisc0Receipt(params: {
   }
 
   const expectedImageId = resolvePinnedImageId();
-  const imageId = typeof body.imageId === "string" ? body.imageId.trim().toLowerCase() : expectedImageId;
+  if (typeof body.imageId !== "string" || !body.imageId.trim()) {
+    return {
+      ok: false,
+      status: 400,
+      code: "image_id_required",
+      error: `imageId is required and must match pinned FTDP RISC Zero guest imageId "${expectedImageId}"`,
+    };
+  }
+  const imageId = body.imageId.trim().toLowerCase();
   if (imageId !== expectedImageId.toLowerCase()) {
     return {
       ok: false,
@@ -1054,8 +1062,31 @@ export function submitVerifiedRisc0Receipt(params: {
     };
   }
 
+  const liveRevocationRoot = getConsentRevocationSummary(store).consentRevocationRoot.toLowerCase();
+  const checkRevocationRootMatch = (val: unknown, label: string) => {
+    if (val === undefined) return null;
+    if (typeof val !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(val.trim())) {
+      return {
+        ok: false as const,
+        status: 400,
+        code: "invalid_revocation_root",
+        error: `${label} must be a 32-byte 0x-prefixed hex digest`,
+      };
+    }
+    if (val.trim().toLowerCase() !== liveRevocationRoot) {
+      return {
+        ok: false as const,
+        status: 400,
+        code: "revocation_root_mismatch",
+        error: `${label} does not match live consentRevocationRoot`,
+      };
+    }
+    return null;
+  };
+
   let journalBytes: Buffer;
   let boundJournal: StoredRisc0Receipt["journal"];
+  const bodyJournalRecord = body.journal as Record<string, unknown>;
   if (typeof body.journalHex === "string" && body.journalHex.trim()) {
     const cleanHex = body.journalHex.trim();
     if (!/^0x(?:[0-9a-fA-F]{2})+$/.test(cleanHex)) {
@@ -1076,10 +1107,18 @@ export function submitVerifiedRisc0Receipt(params: {
           error: "Decoded journalHex must include unionId matching request unionId",
         };
       }
-      for (const field of ["consentRoot", "schemaHash", "shareWeightsRoot", "consentRevocationRoot"] as const) {
-        const bodyVal = (body.journal as Record<string, unknown>)[field];
+      for (const field of [
+        "consentRoot",
+        "schemaHash",
+        "recordsRoot",
+        "shareWeightsRoot",
+        "revocationRoot",
+        "consentRevocationRoot",
+        "totalShareUnits",
+      ] as const) {
+        const bodyVal = bodyJournalRecord[field];
         const decVal = decoded[field];
-        if (bodyVal !== undefined && decVal !== undefined && String(bodyVal) !== String(decVal)) {
+        if (bodyVal !== undefined && decVal !== undefined && String(bodyVal).toLowerCase() !== String(decVal).toLowerCase()) {
           return {
             ok: false,
             status: 400,
@@ -1088,17 +1127,62 @@ export function submitVerifiedRisc0Receipt(params: {
           };
         }
       }
+      // Cross-check Rust guest `revocationRoot` vs node `consentRevocationRoot` and live revocation root
+      const decRevRoot = typeof decoded.revocationRoot === "string" ? decoded.revocationRoot.trim() : undefined;
+      const decConsentRevRoot =
+        typeof decoded.consentRevocationRoot === "string" ? decoded.consentRevocationRoot.trim() : undefined;
+      const bodyRevRoot = typeof bodyJournalRecord.revocationRoot === "string" ? bodyJournalRecord.revocationRoot.trim() : undefined;
+      const bodyConsentRevRoot =
+        typeof bodyJournalRecord.consentRevocationRoot === "string" ? bodyJournalRecord.consentRevocationRoot.trim() : undefined;
+      if (decRevRoot && decConsentRevRoot && decRevRoot.toLowerCase() !== decConsentRevRoot.toLowerCase()) {
+        return {
+          ok: false,
+          status: 400,
+          code: "journal_mismatch",
+          error: "decoded journalHex revocationRoot does not match consentRevocationRoot",
+        };
+      }
+      if (bodyRevRoot && bodyConsentRevRoot && bodyRevRoot.toLowerCase() !== bodyConsentRevRoot.toLowerCase()) {
+        return {
+          ok: false,
+          status: 400,
+          code: "journal_mismatch",
+          error: "body.journal.revocationRoot does not match body.journal.consentRevocationRoot",
+        };
+      }
+      const effectiveRevErr =
+        checkRevocationRootMatch(decoded.revocationRoot, "journalHex.revocationRoot") ||
+        checkRevocationRootMatch(decoded.consentRevocationRoot, "journalHex.consentRevocationRoot") ||
+        checkRevocationRootMatch(bodyJournalRecord.revocationRoot, "body.journal.revocationRoot") ||
+        checkRevocationRootMatch(bodyJournalRecord.consentRevocationRoot, "body.journal.consentRevocationRoot");
+      if (effectiveRevErr) return effectiveRevErr;
+
+      const boundRevRoot = decRevRoot || bodyRevRoot || decConsentRevRoot || bodyConsentRevRoot;
+      const boundConsentRevRoot = decConsentRevRoot || decRevRoot || bodyConsentRevRoot || bodyRevRoot;
+      const boundRecordsRoot =
+        typeof decoded.recordsRoot === "string"
+          ? decoded.recordsRoot
+          : typeof bodyJournalRecord.recordsRoot === "string"
+            ? bodyJournalRecord.recordsRoot
+            : undefined;
+      const boundTotalShareUnits =
+        typeof decoded.totalShareUnits === "number" && Number.isFinite(decoded.totalShareUnits)
+          ? decoded.totalShareUnits
+          : typeof bodyJournalRecord.totalShareUnits === "number" && Number.isFinite(bodyJournalRecord.totalShareUnits)
+            ? bodyJournalRecord.totalShareUnits
+            : undefined;
+
       boundJournal = {
         version: "FTDP_RISC0_V1",
         unionId,
         epochId: typeof decoded.epochId === "number" ? decoded.epochId : body.journal.epochId || 1,
         consentRoot: typeof decoded.consentRoot === "string" ? decoded.consentRoot : body.journal.consentRoot,
         schemaHash: typeof decoded.schemaHash === "string" ? decoded.schemaHash : body.journal.schemaHash,
+        ...(boundRecordsRoot !== undefined ? { recordsRoot: boundRecordsRoot } : {}),
         shareWeightsRoot:
           typeof decoded.shareWeightsRoot === "string" ? decoded.shareWeightsRoot : body.journal.shareWeightsRoot,
-        ...(typeof decoded.consentRevocationRoot === "string"
-          ? { consentRevocationRoot: decoded.consentRevocationRoot }
-          : {}),
+        ...(boundRevRoot !== undefined ? { revocationRoot: boundRevRoot } : {}),
+        ...(boundConsentRevRoot !== undefined ? { consentRevocationRoot: boundConsentRevRoot } : {}),
         ...(typeof decoded.revokedExcludedCount === "number"
           ? { revokedExcludedCount: decoded.revokedExcludedCount }
           : {}),
@@ -1110,6 +1194,7 @@ export function submitVerifiedRisc0Receipt(params: {
               : body.journal.totalRecords,
         contributorCount:
           typeof decoded.contributorCount === "number" ? decoded.contributorCount : body.journal.contributorCount,
+        ...(boundTotalShareUnits !== undefined ? { totalShareUnits: boundTotalShareUnits } : {}),
         piiFields: 0,
       };
     } catch {
@@ -1121,11 +1206,33 @@ export function submitVerifiedRisc0Receipt(params: {
       };
     }
   } else {
+    const bodyRevRoot = typeof bodyJournalRecord.revocationRoot === "string" ? bodyJournalRecord.revocationRoot.trim() : undefined;
+    const bodyConsentRevRoot =
+      typeof bodyJournalRecord.consentRevocationRoot === "string" ? bodyJournalRecord.consentRevocationRoot.trim() : undefined;
+    if (bodyRevRoot && bodyConsentRevRoot && bodyRevRoot.toLowerCase() !== bodyConsentRevRoot.toLowerCase()) {
+      return {
+        ok: false,
+        status: 400,
+        code: "journal_mismatch",
+        error: "body.journal.revocationRoot does not match body.journal.consentRevocationRoot",
+      };
+    }
+    const revErr =
+      checkRevocationRootMatch(bodyJournalRecord.revocationRoot, "body.journal.revocationRoot") ||
+      checkRevocationRootMatch(bodyJournalRecord.consentRevocationRoot, "body.journal.consentRevocationRoot");
+    if (revErr) return revErr;
+
     journalBytes = Buffer.from(JSON.stringify(body.journal), "utf8");
+    const boundRevRoot = bodyRevRoot || bodyConsentRevRoot;
     boundJournal = {
       ...body.journal,
       version: "FTDP_RISC0_V1",
       unionId,
+      ...(boundRevRoot !== undefined ? { revocationRoot: boundRevRoot, consentRevocationRoot: boundRevRoot } : {}),
+      ...(typeof bodyJournalRecord.recordsRoot === "string" ? { recordsRoot: bodyJournalRecord.recordsRoot } : {}),
+      ...(typeof bodyJournalRecord.totalShareUnits === "number" && Number.isFinite(bodyJournalRecord.totalShareUnits)
+        ? { totalShareUnits: bodyJournalRecord.totalShareUnits }
+        : {}),
       piiFields: 0,
     };
   }

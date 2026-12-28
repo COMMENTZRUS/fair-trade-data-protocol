@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import net from "node:net";
 
 const STATIC_ASSET_RE =
   /\.(?:js|mjs|css|map|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|eot|mp4|webm|xml|txt|json)$/i;
@@ -7,6 +8,26 @@ const BOT_UA_RE =
 const NGINX_COMBINED_RE =
   /^(\S+)\s+\S+\s+\S+\s+\[([^\]]+)\]\s+"([A-Z]+)\s+([^\s"]+)\s+[^"]+"\s+(\d{3})\s+\S+(?:\s+"([^"]*)"\s+"([^"]*)")?/;
 const GENERIC_SEG_RE = /^(en|us|uk|www|blog|posts|articles|pages?|index|home|api|v1|v2|_next|static|\d{4})$/i;
+const SECRET_TOKEN_RE =
+  /\b(?:sk-proj-[A-Za-z0-9_-]{12,}|sk_live_[A-Za-z0-9]{12,}|sk_test_[A-Za-z0-9]{12,}|rk_live_[A-Za-z0-9]{12,}|rk_test_[A-Za-z0-9]{12,}|pk_live_[A-Za-z0-9]{12,}|pk_test_[A-Za-z0-9]{12,}|ftdp_agt_[A-Za-z0-9_-]{8,}|ftdp_ctx_[A-Za-z0-9_-]{8,}|whsec_[A-Za-z0-9]{12,}|sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|xoxb-[0-9A-Za-z-]{16,})/g;
+const SENSITIVE_SEGMENT_RE =
+  /(?<=\/(?:reset-password|reset|verify|confirm|activate|invite|magic-link|token|unsubscribe|auth|session|secret|key|code|oauth)\/)[^/]+/gi;
+
+function resolveHmacKeyOrThrow(options) {
+  const { hmacKey = process.env.FTDP_IMPORT_SALT, allowUnsalted = false } = options || {};
+  const cleanHmacKey = typeof hmacKey === "string" && hmacKey.trim().length > 0 ? hmacKey.trim() : "";
+  if (!cleanHmacKey && !allowUnsalted) {
+    throw new Error(
+      "FTDP_IMPORT_SALT (hmacKey) is required for irreversible visitor pseudonymization. Set FTDP_IMPORT_SALT or pass allowUnsalted: true (--allow-unsalted) to explicitly opt in to unkeyed SHA-256."
+    );
+  }
+  if (!cleanHmacKey && !options?.quiet) {
+    console.warn(
+      "[ftdp-import] WARNING: FTDP_IMPORT_SALT is not set; falling back to SHA-256 with public deploymentId only (--allow-unsalted), which is reversible for low-entropy IPv4 addresses. Set FTDP_IMPORT_SALT for keyed HMAC pseudonymization."
+    );
+  }
+  return cleanHmacKey;
+}
 
 function saltedVisitorHash(deploymentId, rawIpOrClientId, hmacKey) {
   const input = `${deploymentId}:visitor:${String(rawIpOrClientId).trim()}`;
@@ -19,6 +40,28 @@ function saltedVisitorHash(deploymentId, rawIpOrClientId, hmacKey) {
   return "0x" + crypto.createHash("sha256").update(input, "utf8").digest("hex");
 }
 
+function safeDecodeOnce(input) {
+  try {
+    return decodeURIComponent(input);
+  } catch {
+    return input.replace(/(?:%[0-9a-fA-F]{2})+/g, (seq) => {
+      try {
+        return decodeURIComponent(seq);
+      } catch {
+        return seq;
+      }
+    });
+  }
+}
+
+function stripIpv6Addresses(input) {
+  return input
+    .replace(/\[([0-9a-fA-F:.]+)(?:%[^\]]+)?\]/g, (full, inner) => (net.isIPv6(inner) ? "" : full))
+    .replace(/(?<![0-9a-zA-Z])((?:[0-9a-fA-F]{0,4}:){2,7}(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F]{0,4}))(?:%[A-Za-z0-9_.-]+)?(?![0-9a-zA-Z])/g, (full, candidate) =>
+      net.isIPv6(candidate) ? "" : full
+    );
+}
+
 function cleanPathNoQuery(rawUrlOrPath) {
   if (typeof rawUrlOrPath !== "string" || !rawUrlOrPath.trim()) return "/";
   let stripped = rawUrlOrPath
@@ -26,23 +69,26 @@ function cleanPathNoQuery(rawUrlOrPath) {
     .replace(/^https?:\/\/[^/]+/i, "")
     .split("?")[0]
     .split("#")[0];
-  try {
-    stripped = decodeURIComponent(stripped);
-  } catch {
-    // Keep original path if percent-encoding is malformed
+  for (let pass = 0; pass < 3; pass++) {
+    const decoded = safeDecodeOnce(stripped);
+    if (decoded === stripped) break;
+    stripped = decoded;
   }
   stripped = stripped
-    .replace(/\b(?:sk-proj-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|xoxb-[0-9A-Za-z-]{16,})/g, "[redacted]")
+    .split("?")[0]
+    .split("#")[0]
+    .replace(/;[^/]*/g, "")
+    .replace(SECRET_TOKEN_RE, "[redacted]")
     .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, "")
-    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{8,})?/g, "")
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{8,})?/g, "");
+  stripped = stripIpv6Addresses(stripped)
     .replace(/\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g, "")
-    .replace(/\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\b/g, "")
     .replace(/\b\d{3}[-\s]?\d{2}[-\s]?\d{4}\b/g, "")
     .replace(/(?:\d[ -]*?){13,19}/g, "")
     .replace(/(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]\d{3}[\s.-]\d{4}\b/g, "")
     .replace(/\b(?:\+?1)?\d{10}\b/g, "")
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "[redacted]")
-    .replace(/(?<=\/(?:reset-password|reset|verify|confirm|activate|invite|magic-link|token|unsubscribe)\/)[^/]+/gi, "[redacted]")
+    .replace(SENSITIVE_SEGMENT_RE, "[redacted]")
     .replace(/(?<=\/)[0-9a-f]{16,}(?=\/|$)/gi, "[redacted]")
     .replace(/(?<=\/)(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{24,}(?=\/|$)/g, "[redacted]")
     .replace(/\/{2,}/g, "/")
@@ -175,24 +221,26 @@ function parseLineToCandidate(line, format) {
  * Raw IPs, emails, JWTs, cards, SSNs, auth headers, and query strings are shredded locally — NEVER emitted.
  */
 export async function parseServerLogStreamToZeroPiiRows(lineIterable, options) {
-  const { deploymentId, format = "auto", maxRows = 5000, hmacKey = process.env.FTDP_IMPORT_SALT } = options;
+  const { deploymentId, format = "auto", maxRows = 5000 } = options;
   if (!deploymentId) throw new Error("deploymentId is required to salt visitor SHA-256 hashes");
-  const cleanHmacKey = typeof hmacKey === "string" && hmacKey.trim().length > 0 ? hmacKey.trim() : "";
-  if (!cleanHmacKey && !options.quiet) {
-    console.warn(
-      "[ftdp-import] WARNING: FTDP_IMPORT_SALT is not set; falling back to SHA-256 with public deploymentId only, which is reversible for low-entropy IPv4 addresses. Set FTDP_IMPORT_SALT for keyed HMAC pseudonymization."
-    );
-  }
+  const cleanHmacKey = resolveHmacKeyOrThrow(options);
 
   const rows = [];
   let totalLinesRead = 0;
   let skippedStaticOrBot = 0;
   let queryStringsStripped = 0;
   let ipsShreddedAndHashed = 0;
+  let truncated = false;
 
   for await (const line of lineIterable) {
+    if (rows.length >= maxRows) {
+      if (String(line || "").trim() !== "") {
+        truncated = true;
+        break;
+      }
+      continue;
+    }
     const lineIdx = totalLinesRead++;
-    if (rows.length >= maxRows) break;
     const cand = parseLineToCandidate(line, format);
     if (!cand) continue;
 
@@ -235,6 +283,12 @@ export async function parseServerLogStreamToZeroPiiRows(lineIterable, options) {
     });
   }
 
+  if (truncated && !options.quiet) {
+    console.warn(
+      `[ftdp-import] WARNING: Log stream capped at maxRows=${maxRows}; remaining lines were not emitted. Increase maxRows (--max-rows) to process more.`
+    );
+  }
+
   return {
     rows,
     stats: {
@@ -244,6 +298,8 @@ export async function parseServerLogStreamToZeroPiiRows(lineIterable, options) {
       queryStringsStripped,
       ipsShreddedAndHashed,
       usedSecretHmac: Boolean(cleanHmacKey),
+      truncated,
+      maxRows,
       rawPiiTransmittedBytes: 0,
     },
   };
@@ -254,22 +310,25 @@ export async function parseServerLogStreamToZeroPiiRows(lineIterable, options) {
  * Raw IPs, emails, auth headers, and query strings are shredded locally — NEVER emitted.
  */
 export function parseServerLogsToZeroPiiRows(logText, options) {
-  const { deploymentId, format = "auto", maxRows = 5000, hmacKey = process.env.FTDP_IMPORT_SALT } = options;
+  const { deploymentId, format = "auto", maxRows = 5000 } = options;
   if (!deploymentId) throw new Error("deploymentId is required to salt visitor SHA-256 hashes");
-  const cleanHmacKey = typeof hmacKey === "string" && hmacKey.trim().length > 0 ? hmacKey.trim() : "";
-  if (!cleanHmacKey && !options.quiet) {
-    console.warn(
-      "[ftdp-import] WARNING: FTDP_IMPORT_SALT is not set; falling back to SHA-256 with public deploymentId only, which is reversible for low-entropy IPv4 addresses. Set FTDP_IMPORT_SALT for keyed HMAC pseudonymization."
-    );
-  }
+  const cleanHmacKey = resolveHmacKeyOrThrow(options);
 
   const lines = String(logText || "").split(/\r?\n/);
   const rows = [];
   let skippedStaticOrBot = 0;
   let queryStringsStripped = 0;
   let ipsShreddedAndHashed = 0;
+  let truncated = false;
 
-  for (let i = 0; i < lines.length && rows.length < maxRows; i++) {
+  for (let i = 0; i < lines.length; i++) {
+    if (rows.length >= maxRows) {
+      if (String(lines[i] || "").trim() !== "") {
+        truncated = true;
+        break;
+      }
+      continue;
+    }
     const cand = parseLineToCandidate(lines[i], format);
     if (!cand) continue;
 
@@ -312,6 +371,12 @@ export function parseServerLogsToZeroPiiRows(logText, options) {
     });
   }
 
+  if (truncated && !options.quiet) {
+    console.warn(
+      `[ftdp-import] WARNING: Output capped at maxRows=${maxRows}; remaining lines were not emitted. Increase maxRows (--max-rows) to process more.`
+    );
+  }
+
   return {
     rows,
     stats: {
@@ -321,6 +386,8 @@ export function parseServerLogsToZeroPiiRows(logText, options) {
       queryStringsStripped,
       ipsShreddedAndHashed,
       usedSecretHmac: Boolean(cleanHmacKey),
+      truncated,
+      maxRows,
       rawPiiTransmittedBytes: 0,
     },
   };

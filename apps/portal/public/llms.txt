@@ -12,7 +12,7 @@
 ## Authentication (Scoped Agent Keys)
 - Key prefix: ftdp_agt_... (SHA-256 hashed at rest; pass via `Authorization: Bearer ftdp_agt_...` or `x-ftdp-agent-key`)
 - Manage Keys: POST/GET https://ftdp-node-production.up.railway.app/v1/agents/keys | DELETE https://ftdp-node-production.up.railway.app/v1/agents/keys/:id | GET https://ftdp-node-production.up.railway.app/v1/agents/key/whoami
-- Scopes: `read:catalog`, `query:union`, `write:pricing`, `write:signals`, `manage:union`
+- Scopes: `read:catalog`, `query:union`, `write:pricing`, `write:signals`, `manage:union`, `export:contacts` (PII-bearing Smart Contact List exports require `export:contacts` or `manage:union`)
 
 ## HTTP 402 (x402) Pay-Per-Query Data Unions (Solana USDC)
 - Catalog: GET https://ftdp-node-production.up.railway.app/v1/x402/unions
@@ -73,8 +73,11 @@
 - Living History App Browser Extension (v3.11.0):
   - POST https://ftdp-node-production.up.railway.app/v1/passport/batch-signals (zero-PII Edge LDP k-RR rollups, 6h rotating ID, BYOC AI Memory Vaults & OpenRouter OAuth)
   - POST https://ftdp-node-production.up.railway.app/v1/living-history/local-chat
-  - GET/POST https://ftdp-node-production.up.railway.app/v1/living-history/sessions | DELETE https://ftdp-node-production.up.railway.app/v1/living-history/sessions/:id
-  - GET/POST https://ftdp-node-production.up.railway.app/v1/living-history/sync-key
+  - POST https://ftdp-node-production.up.railway.app/v1/living-history/chat (owner-authenticated vault chat)
+  - GET/POST/DELETE https://ftdp-node-production.up.railway.app/v1/living-history/sessions | DELETE https://ftdp-node-production.up.railway.app/v1/living-history/sessions/:id
+  - GET/POST/DELETE https://ftdp-node-production.up.railway.app/v1/living-history/sync-key (write-only upload key for POST /sessions)
+  - GET/POST https://ftdp-node-production.up.railway.app/v1/living-history/context-grants | GET https://ftdp-node-production.up.railway.app/v1/living-history/context-grants/read | POST https://ftdp-node-production.up.railway.app/v1/living-history/context-grants/:id/kill-switch | DELETE https://ftdp-node-production.up.railway.app/v1/living-history/context-grants/:id
+  - GET/POST https://ftdp-node-production.up.railway.app/v1/living-history/trait-proofs | GET https://ftdp-node-production.up.railway.app/v1/living-history/trait-proofs/:id/verify
 - Steward Agents, Ceilings, Live Ledger (operator auth required) & Emergency Kill Switch:
   - GET/PUT https://ftdp-node-production.up.railway.app/v1/agents/stewards/:unionId
   - POST https://ftdp-node-production.up.railway.app/v1/agents/stewards/:unionId/run
@@ -99,6 +102,7 @@
 - Audit Log: GET https://ftdp-node-production.up.railway.app/v1/clean-rooms/:id/audit
 
 ## Compliance Proof-as-a-Service & Auto-Compliant Smart Contact Lists (GDPR, CCPA, TCPA & EU AI Act)
+- Policy Versions: site manifest `policyVersion` is `2026-04` (`/.well-known/ftdp-consent.json`, snippet default); regional legal-text wording `consentPolicyVersion` is `2026-04-v1` (`/v1/compliance/legal-text`).
 - Browser Snippet (v1.7.0): Declarative `<form data-ftdp-compliance-list="..." data-ftdp-purposes="...">` + `[data-ftdp-consent-checkbox]`, AUTO region legal wording (`2026-04-v1`), E.164 SMS/Voice TCPA support, `FTDP.recordOptIn()`, zero-email local-hash `FTDP.recordRevocation()`, and `FTDP.checkSendGate()`
 - Public Groth16 Exclusion Simulator (no auth): POST https://ftdp-node-production.up.railway.app/v1/compliance/simulate
 - Regional Legal Wording (`2026-04-v1`): GET https://ftdp-node-production.up.railway.app/v1/compliance/legal-text?jurisdiction=AUTO

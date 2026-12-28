@@ -73,13 +73,26 @@ class FTDP_Compliance_Client {
             if (!filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
                 return false;
             }
-            if (preg_match('/^(::ffff:|64:ff9b:|2002:|fe[89ab]|f[cd])/i', $host)) {
+            if (preg_match('/^(::ffff:|0{0,2}64:ff9b(:0{0,3}1)?:|2002:|fe[89ab]|f[cd])/i', $host)) {
                 return false;
             }
             $packed = @inet_pton($host);
             if ($packed !== false && strlen($packed) === 16) {
                 // Reject ::/96, ::ffff:0:0/96, and ::ffff:0:0:0/96 (IPv4-compatible/mapped/translated)
                 if (substr($packed, 0, 8) === str_repeat("\0", 8)) {
+                    return false;
+                }
+                // Reject NAT64 well-known (64:ff9b::/96) and local-use (64:ff9b:1::/48) including non-compressed forms
+                if (substr($packed, 0, 12) === "\x00\x64\xff\x9b" . str_repeat("\0", 8)) {
+                    return false;
+                }
+                if (substr($packed, 0, 6) === "\x00\x64\xff\x9b\x00\x01") {
+                    return false;
+                }
+                // Reject 6to4 (2002::/16), link-local (fe80::/10), and ULA (fc00::/7)
+                $b0 = ord($packed[0]);
+                $b1 = ord($packed[1]);
+                if (($b0 === 0x20 && $b1 === 0x02) || ($b0 === 0xfe && ($b1 & 0xc0) === 0x80) || (($b0 & 0xfe) === 0xfc)) {
                     return false;
                 }
             }
@@ -348,8 +361,12 @@ class FTDP_Compliance_Client {
         }
 
         $subject_hash = '';
-        if (!empty($args['subjectHash']) && preg_match('/^0x[0-9a-fA-F]{64}$/', trim((string) $args['subjectHash']))) {
-            $subject_hash = strtolower(trim((string) $args['subjectHash']));
+        $raw_subject_hash = isset($args['subjectHash']) ? trim((string) $args['subjectHash']) : '';
+        if ($raw_subject_hash !== '') {
+            if (!preg_match('/^0x[0-9a-fA-F]{64}$/', $raw_subject_hash)) {
+                return new WP_Error('ftdp_invalid_subject', 'Invalid 0x SHA-256 subjectHash format.');
+            }
+            $subject_hash = strtolower($raw_subject_hash);
         } elseif (!empty($args['email'])) {
             $subject_hash = $this->hash_email((string) $args['email']);
         } elseif (!empty($args['phone'])) {

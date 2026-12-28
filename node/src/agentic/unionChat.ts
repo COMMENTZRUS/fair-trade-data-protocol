@@ -314,14 +314,24 @@ export async function callHostedChatLlm(params: {
 
         if (res.ok) {
           const parsed = (await res.json()) as {
-            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+            candidates?: Array<{
+              content?: { parts?: Array<{ text?: string }> };
+              finishReason?: string;
+            }>;
           };
-          const parts = parsed.candidates?.[0]?.content?.parts || [];
-          const content = parts
+          const cand = parsed.candidates?.[0];
+          const parts = cand?.content?.parts || [];
+          let content = parts
             .map((p) => (typeof p.text === "string" ? p.text : ""))
             .join("")
             .trim();
-          if (content) return { ok: true, content };
+          if (content) {
+            if (cand?.finishReason === "MAX_TOKENS") {
+              console.warn(`[unionChat] Gemini response truncated (MAX_TOKENS) for model=${config.model}`);
+              content = `${content}\n\n*(Response reached the length limit — ask a follow-up to continue.)*`;
+            }
+            return { ok: true, content };
+          }
           lastReason = "Gemini returned empty content";
           continue;
         }
@@ -371,10 +381,15 @@ export async function callHostedChatLlm(params: {
       return { ok: false, reason: `Upstream LLM returned HTTP ${res.status}` };
     }
     const parsed = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
+      choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
     };
-    const content = parsed.choices?.[0]?.message?.content?.trim();
+    const choice = parsed.choices?.[0];
+    let content = choice?.message?.content?.trim();
     if (!content) return { ok: false, reason: "Upstream LLM returned empty content" };
+    if (choice?.finish_reason === "length") {
+      console.warn(`[unionChat] OpenAI-compat response truncated (length) for model=${config.model}`);
+      content = `${content}\n\n*(Response reached the length limit — ask a follow-up to continue.)*`;
+    }
     return { ok: true, content };
   } catch (err) {
     return { ok: false, reason: err instanceof Error ? err.message : String(err) };
@@ -628,10 +643,11 @@ function buildGroundedFallbackReply(pack: UnionContextPack, userMessage: string)
 
   const topTopicsSummary =
     u.topCategories.length > 0
-      ? u.topCategories.slice(0, 6).map((c) => `**${c.category}** (${c.count} signals, ${c.pct}%)`).join(", ")
+      ? u.topCategories
+          .slice(0, 6)
+          .map((c) => `**${scrubPromptText(c.category, 64)}** (${c.count} signals, ${c.pct}%)`)
+          .join(", ")
       : "normalized behavioral topics (auto-captured via `ftdp-snippet.js v1.2.0` as verified sites stream traffic)";
-
-  const schemaKeys = Object.keys(u.schema).map((k) => `\`${k}\``).join(", ");
 
   if (/(trend|pattern|emerg|surg|identif|popular|hottest|momentum)/.test(q)) {
     const chList = Object.entries(u.trafficChannels)
@@ -653,9 +669,16 @@ function buildGroundedFallbackReply(pack: UnionContextPack, userMessage: string)
       .slice(0, 5)
       .map(([k, v]) => `\`${k}\` (${v})`)
       .join(", ");
+    const trendSuppressionNote =
+      u.topCategories.length === 0
+        ? u.contributorCount > 0 && u.contributorCount < 20
+          ? `- **Privacy Floor (k >= 20):** Topic breakdowns are held back while ${u.contributorCount} verified contributor(s) are active; counts unlock once k >= 20 distinct contributors participate.`
+          : "- **Privacy Floor (k >= 20):** Topic breakdowns unlock once individual buckets clear k >= 20 distinct contributors."
+        : "";
     return [
-      `**Identified Zero-PII Trends in ${u.name} (\`${u.id}\`):**`,
+      `**Identified Zero-PII Trends in ${scrubPromptText(u.name, 80)} (\`${scrubPromptText(u.id, 64)}\`):**`,
       `- **Leading Topics:** ${topTopicsSummary}.`,
+      ...(trendSuppressionNote ? [trendSuppressionNote] : []),
       `- **Engagement Momentum:** ${engList || "page views, active reading depth & curated clicks"}${u.avgActiveReadSeconds > 0 ? ` (**${u.avgActiveReadSeconds}s** avg active read)` : ""}.`,
       `- **Audience & Channel Mix:** Channels: ${chList || "direct / search / social / newsletter"} · Devices: ${devList || "desktop & mobile"} · Regions (zero-IP): ${regList || "global"}.`,
       `- **Scale & Freshness:** **${u.totalConsentedSignals}** consented signals across **${u.contributorCount}** verified contributor(s) with **0 bytes raw PII**.`,
@@ -765,15 +788,16 @@ function scrubPromptText(raw: string, maxLen = 120): string {
 
 function buildSystemPrompt(pack: UnionContextPack): string {
   const safeMarkdown = scrubPromptText(pack.formats.markdown.replace(/\n/g, " \u2028 "), 6000)
-    .replace(/ \u2028 /g, "\n")
-    .replace(/<\/?UNTRUSTED_DATA_SNAPSHOT>/gi, "");
+    .replace(/ \u2028 /g, "\n");
   const u = pack.union;
+  const safeName = scrubPromptText(u.name, 80);
+  const safeId = scrubPromptText(u.id, 64);
   const suppressionNote =
     u.topCategories.length === 0 && u.contributorCount > 0 && u.contributorCount < 20
       ? `Privacy floor context: ${u.contributorCount} verified contributor(s) are active right now, which is below the k >= 20 contributor threshold needed to release individual topic breakdowns. Explain that plainly and naturally as a privacy safeguard rather than padding with boilerplate.`
       : "";
   return [
-    `You are a sharp, plain-spoken data analyst who knows the ${u.name} (${u.id}) Data Union inside out.`,
+    `You are a sharp, plain-spoken data analyst who knows the ${safeName} (${safeId}) Data Union inside out.`,
     "Sound like a thoughtful human talking directly to a marketer, publisher, or developer — clear, warm, and genuinely insightful. Do NOT open with robotic lines like 'Welcome! I am the official zero-PII Data Union Assistant'.",
     "",
     "HOW TO ANSWER:",

@@ -337,7 +337,10 @@ export async function uploadAns104ToTurbo(params: {
       );
       return `${parsed.origin}${safePath}`;
     } catch {
-      return String(rawUrl || "").split("?")[0].split("#")[0];
+      return String(rawUrl || "")
+        .split("?")[0]
+        .split("#")[0]
+        .replace(/\/(api[-_]?key|apikey|key|token)\/[^/]+/gi, "/$1/[REDACTED]");
     }
   };
   const redactText = (text: string): string =>

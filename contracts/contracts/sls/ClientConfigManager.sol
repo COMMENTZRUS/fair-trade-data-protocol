@@ -61,8 +61,9 @@ contract ClientConfigManager is Ownable, EIP712, Nonces, IClientConfigManager {
         _registerDeployment(deploymentId, adminKey, expires);
     }
 
-    /// @notice Register a new app/org Deployment with an explicit `deploymentId` (backwards-compatible).
-    /// @dev Prefer `registerDeploymentWithSalt` for permissionless callers to prevent ID squatting.
+    /// @notice Legacy overload registering a Deployment with an explicit `deploymentId`.
+    /// @dev deprecated Prefer `registerDeploymentWithSalt` for permissionless callers to bind
+    ///      `deploymentId` to `(msg.sender, salt)` and prevent front-running / ID squatting.
     function registerDeployment(
         bytes32 deploymentId,
         address adminKey,

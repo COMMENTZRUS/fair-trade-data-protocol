@@ -383,6 +383,21 @@ test("Compliance v2: TCPA/SMS, Send-Gate, Zapier/Suppression, Plugins, Blind Rel
     });
     assert.equal(badPiiCampaign.status, 400);
 
+    const badCredsCtaCampaign = await srv.fetchImpl("http://ftdp.local/v1/compliance/blind-campaigns", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${ownerJwt}` },
+      body: JSON.stringify({
+        deploymentId: depId,
+        listSlug: "vip-buyers",
+        purpose: "marketing_email",
+        sponsorName: "Acme",
+        subject: "Winter Offer",
+        bodyText: "Zero PII body.",
+        ctaUrl: "https://user:pass@acme.example/winter",
+      }),
+    });
+    assert.equal(badCredsCtaCampaign.status, 400);
+
     const bcmpRes = await srv.fetchImpl("http://ftdp.local/v1/compliance/blind-campaigns", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${ownerJwt}` },

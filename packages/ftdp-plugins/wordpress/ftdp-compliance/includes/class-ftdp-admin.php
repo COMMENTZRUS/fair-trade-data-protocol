@@ -26,17 +26,21 @@ class FTDP_Compliance_Admin {
         $text_opts = [
             'ftdp_deployment_id', 'ftdp_policy_version', 'ftdp_policy_hash',
             'ftdp_default_jurisdiction', 'ftdp_wpforms_consent_field_id',
+            'ftdp_turnstile_site_key',
         ];
         foreach ($text_opts as $opt) {
             register_setting('ftdp_compliance', $opt, ['sanitize_callback' => 'sanitize_text_field']);
         }
-        // Preserve saved secrets when the masked password input is submitted blank.
+        // Preserve saved secrets when the masked password input is submitted blank, unless "Clear secret" is checked.
         $secret_opts = [
             'ftdp_write_token', 'ftdp_agent_key', 'ftdp_webhook_secret', 'ftdp_turnstile_secret',
         ];
         foreach ($secret_opts as $opt) {
             register_setting('ftdp_compliance', $opt, [
                 'sanitize_callback' => function ($v) use ($opt) {
+                    if (!empty($_POST['ftdp_clear_' . $opt]) && current_user_can('manage_options')) {
+                        return '';
+                    }
                     $clean = sanitize_text_field((string) $v);
                     return $clean !== '' ? $clean : (string) get_option($opt, '');
                 },
@@ -74,7 +78,7 @@ class FTDP_Compliance_Admin {
 
     public static function handle_export() {
         if (!current_user_can('manage_options')) {
-            wp_die('Forbidden', 403);
+            wp_die('Forbidden', 'Forbidden', ['response' => 403]);
         }
         check_admin_referer('ftdp_export_list');
         $format = isset($_POST['format']) ? sanitize_key((string) $_POST['format']) : 'csv';
@@ -85,7 +89,7 @@ class FTDP_Compliance_Admin {
         $client = new FTDP_Compliance_Client();
         $res = $client->pull_smart_contacts($format);
         if (is_wp_error($res)) {
-            wp_die(esc_html($res->get_error_message()), 502);
+            wp_die(esc_html($res->get_error_message()), 'Export Failed', ['response' => 502]);
         }
         $ext = $format === 'csv' ? 'csv' : 'json';
         $mime = $format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8';
@@ -135,6 +139,9 @@ class FTDP_Compliance_Admin {
                             <td>
                                 <?php $has_wt = trim((string) get_option('ftdp_write_token', '')) !== ''; ?>
                                 <input type="password" name="ftdp_write_token" class="regular-text" value="" placeholder="<?php echo esc_attr($has_wt ? '•••••••• (saved — leave blank to keep)' : 'Enter write token'); ?>" autocomplete="new-password" />
+                                <?php if ($has_wt) : ?>
+                                    <label style="margin-left:8px;"><input type="checkbox" name="ftdp_clear_ftdp_write_token" value="1" /> Clear secret</label>
+                                <?php endif; ?>
                                 <p class="description">Stored strictly server-side in WordPress options (never printed in frontend or admin HTML).</p>
                             </td>
                         </tr>
@@ -143,6 +150,9 @@ class FTDP_Compliance_Admin {
                             <td>
                                 <?php $has_ak = trim((string) get_option('ftdp_agent_key', '')) !== ''; ?>
                                 <input type="password" name="ftdp_agent_key" class="regular-text" value="" placeholder="<?php echo esc_attr($has_ak ? '•••••••• (saved — leave blank to keep)' : 'Enter ftdp_agt_... key'); ?>" autocomplete="new-password" />
+                                <?php if ($has_ak) : ?>
+                                    <label style="margin-left:8px;"><input type="checkbox" name="ftdp_clear_ftdp_agent_key" value="1" /> Clear secret</label>
+                                <?php endif; ?>
                                 <p class="description">Used for exporting HubSpot, Klaviyo, Mailchimp, Zapier &amp; Suppression Smart Contact Lists.</p>
                             </td>
                         </tr>
@@ -151,15 +161,34 @@ class FTDP_Compliance_Admin {
                             <td>
                                 <?php $has_ws = trim((string) get_option('ftdp_webhook_secret', '')) !== ''; ?>
                                 <input type="password" name="ftdp_webhook_secret" class="regular-text" value="" placeholder="<?php echo esc_attr($has_ws ? '•••••••• (saved — leave blank to keep)' : 'Enter webhook secret'); ?>" autocomplete="new-password" />
+                                <?php if ($has_ws) : ?>
+                                    <label style="margin-left:8px;"><input type="checkbox" name="ftdp_clear_ftdp_webhook_secret" value="1" /> Clear secret</label>
+                                <?php endif; ?>
                                 <p class="description">Register this webhook URL in FTDP: <code><?php echo esc_html($webhook_url); ?></code></p>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th>Cloudflare Turnstile Site Key (Optional)</th>
+                            <td>
+                                <input type="text" name="ftdp_turnstile_site_key" class="regular-text" value="<?php echo esc_attr(get_option('ftdp_turnstile_site_key', '')); ?>" placeholder="Optional Turnstile site key" autocomplete="off" />
+                                <p class="description">Public site key used to render the Turnstile widget inside <code>[ftdp_consent_form]</code> and <code>[ftdp_opt_out_form]</code>.</p>
                             </td>
                         </tr>
                         <tr>
                             <th>Cloudflare Turnstile Secret (Optional)</th>
                             <td>
-                                <?php $has_ts = trim((string) get_option('ftdp_turnstile_secret', '')) !== ''; ?>
+                                <?php
+                                $has_ts = trim((string) get_option('ftdp_turnstile_secret', '')) !== '';
+                                $has_tsk = trim((string) get_option('ftdp_turnstile_site_key', '')) !== '';
+                                ?>
                                 <input type="password" name="ftdp_turnstile_secret" class="regular-text" value="" placeholder="<?php echo esc_attr($has_ts ? '•••••••• (saved — leave blank to keep)' : 'Optional Turnstile secret key'); ?>" autocomplete="new-password" />
+                                <?php if ($has_ts) : ?>
+                                    <label style="margin-left:8px;"><input type="checkbox" name="ftdp_clear_ftdp_turnstile_secret" value="1" /> Clear secret</label>
+                                <?php endif; ?>
                                 <p class="description">When set, public <code>/wp-json/ftdp/v1/opt-in</code> and <code>/revoke</code> requests must pass Turnstile verification in addition to IP rate limiting.</p>
+                                <?php if ($has_ts && !$has_tsk) : ?>
+                                    <p class="description" style="color:#b32d2e;"><strong>Warning:</strong> Turnstile Secret is set without a Site Key — public shortcode forms will fail verification until a Site Key is configured or the secret is cleared.</p>
+                                <?php endif; ?>
                             </td>
                         </tr>
                         <tr>

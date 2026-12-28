@@ -49,6 +49,9 @@
           status.textContent = "Network error while saving consent receipt.";
         } finally {
           if (btn) btn.disabled = false;
+          if (window.turnstile && typeof window.turnstile.reset === "function") {
+            try { window.turnstile.reset(); } catch (_) {}
+          }
         }
       });
     });
@@ -61,11 +64,13 @@
       form.addEventListener("submit", async function (ev) {
         ev.preventDefault();
         var status = form.querySelector(".ftdp-wp-status");
+        var btn = form.querySelector("button[type='submit']");
         var fd = new FormData(form);
         var val = String(fd.get("identifier") || "").trim();
         var payload = val.indexOf("@") !== -1 ? { email: val } : /^0x[0-9a-fA-F]{64}$/.test(val) ? { subjectHash: val } : { phone: val };
         payload.ftdp_hp = String(fd.get("ftdp_hp") || "");
         payload.turnstileToken = String(fd.get("cf-turnstile-response") || "");
+        if (btn) btn.disabled = true;
         if (status) status.textContent = "Submitting revocation request...";
         try {
           var res = await fetch(window.FTDP_WP.restBase + "/revoke", {
@@ -78,20 +83,33 @@
           });
           var data = await res.json().catch(function () { return {}; });
           if (res.ok && data.pendingConfirmation) {
-            status.className = "ftdp-wp-status ftdp-ok";
-            status.textContent = data.message || "If a matching record exists, check your email for a confirmation link.";
+            if (status) {
+              status.className = "ftdp-wp-status ftdp-ok";
+              status.textContent = data.message || "If a matching record exists, check your email for a confirmation link.";
+            }
             form.reset();
           } else if (res.ok && data.revoked) {
-            status.className = "ftdp-wp-status ftdp-ok";
-            status.textContent = "Revoked & erased. Zero-PII proof: " + String(data.revocationProofHash || "").slice(0, 16) + "...";
+            if (status) {
+              status.className = "ftdp-wp-status ftdp-ok";
+              status.textContent = "Revoked & erased. Zero-PII proof: " + String(data.revocationProofHash || "").slice(0, 16) + "...";
+            }
             form.reset();
           } else {
-            status.className = "ftdp-wp-status ftdp-err";
-            status.textContent = data.error || "Revocation failed.";
+            if (status) {
+              status.className = "ftdp-wp-status ftdp-err";
+              status.textContent = data.error || "Revocation failed.";
+            }
           }
         } catch (_) {
-          status.className = "ftdp-wp-status ftdp-err";
-          status.textContent = "Network error while revoking consent.";
+          if (status) {
+            status.className = "ftdp-wp-status ftdp-err";
+            status.textContent = "Network error while revoking consent.";
+          }
+        } finally {
+          if (btn) btn.disabled = false;
+          if (window.turnstile && typeof window.turnstile.reset === "function") {
+            try { window.turnstile.reset(); } catch (_) {}
+          }
         }
       });
     });

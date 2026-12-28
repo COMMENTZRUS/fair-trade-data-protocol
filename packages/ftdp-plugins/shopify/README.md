@@ -22,5 +22,9 @@ npm start
 # shopify app deploy
 ```
 
+### Revocation Confirmation Callback & Secret
+- **`FTDP_REVOKE_TOKEN_SECRET`** — Recommended dedicated HMAC secret for signing one-time `/proxy/revoke` confirmation tokens (if omitted, `server.mjs` falls back to `SHOPIFY_API_SECRET`).
+- **`onRevokeConfirmationRequested`** — When embedding `createShopifyComplianceServer(config)`, pass an async `onRevokeConfirmationRequested({ channel, destination, subjectHash, confirmToken, jurisdiction })` callback that emails/SMSes the one-time confirmation link to the customer. When unset (including standalone `npm start`), `POST /proxy/revoke` without a `confirmToken` fails closed with HTTP `503` instead of claiming a link was sent.
+
 ## Quick Theme-Only Option
 If you don't want to host a backend server yet, paste `ftdp-consent-checkout.liquid` into your Shopify theme section and route form submissions via your proxy or Zapier Catch Hook.

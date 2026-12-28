@@ -173,20 +173,49 @@ fn contains_domain(lower: &str) -> bool {
     false
 }
 
+/// Detects IPv6 literals (e.g. `2001:db8::1`, `::1`, `::ffff:192.0.2.1`) inside a lowercase string.
+fn contains_ipv6(lower: &str) -> bool {
+    if lower.contains("::") {
+        return true;
+    }
+    let mut colon_hex_groups = 0usize;
+    for part in lower.split(':') {
+        if !part.is_empty() && part.len() <= 4 && part.bytes().all(|b| b.is_ascii_hexdigit()) {
+            colon_hex_groups += 1;
+            if colon_hex_groups >= 3 {
+                return true;
+            }
+        } else {
+            colon_hex_groups = 0;
+        }
+    }
+    false
+}
+
+/// Detects common PII/URL markers (case-insensitive) across slugs and identifiers.
+fn contains_pii_or_url_marker(lower: &str) -> bool {
+    lower.contains('@')
+        || lower.contains('?')
+        || lower.contains('%')
+        || lower.contains("%40")
+        || lower.contains("%3f")
+        || lower.contains("http")
+        || lower.contains("ftp:")
+        || lower.contains("www")
+        || contains_ipv4(lower)
+        || contains_ipv6(lower)
+}
+
 /// Enforces strict lowercase ASCII slug format (`^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$`)
-/// plus explicit case-insensitive rejection of `http`, `@`, `?`, IPv4 addresses, and domain names.
+/// plus explicit case-insensitive rejection of `http`, `ftp:`, `www`, `@`, `?`, `%`, `%40`, `%3f`,
+/// IPv4/IPv6 addresses, and domain names.
 pub fn is_valid_topic_slug(topic: &str) -> bool {
     let bytes = topic.as_bytes();
     if bytes.is_empty() || bytes.len() > 64 {
         return false;
     }
     let lower = topic.to_ascii_lowercase();
-    if lower.contains('@')
-        || lower.contains('?')
-        || lower.contains("http")
-        || contains_ipv4(&lower)
-        || contains_domain(&lower)
-    {
+    if contains_pii_or_url_marker(&lower) || lower.contains(':') || contains_domain(&lower) {
         return false;
     }
     let first = bytes[0];
@@ -199,6 +228,66 @@ pub fn is_valid_topic_slug(topic: &str) -> bool {
     bytes
         .iter()
         .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+/// Enforces strict numeric consent bitmask format for `flags` (decimal bigint or `0x` hex, never free text).
+pub fn is_valid_flags(flags: &str) -> bool {
+    let bytes = flags.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    if let Some(hex) = flags.strip_prefix("0x").or_else(|| flags.strip_prefix("0X")) {
+        return !hex.is_empty() && hex.len() <= 64 && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    bytes.len() <= 78 && bytes.iter().all(|b| b.is_ascii_digit())
+}
+
+/// Enforces strict zero-PII identifier format for `union_id` (`^[a-z0-9](?:[a-z0-9_-]{0,94}[a-z0-9])?$`).
+pub fn is_valid_union_id(union_id: &str) -> bool {
+    let bytes = union_id.as_bytes();
+    if bytes.is_empty() || bytes.len() > 96 || union_id.trim() != union_id {
+        return false;
+    }
+    let lower = union_id.to_ascii_lowercase();
+    if contains_pii_or_url_marker(&lower) || lower.contains(':') || contains_domain(&lower) {
+        return false;
+    }
+    let first = bytes[0];
+    let last = bytes[bytes.len() - 1];
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit())
+        || !(last.is_ascii_lowercase() || last.is_ascii_digit())
+    {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+/// Enforces strict zero-PII pseudonymous `contributor_id` (e.g. `passport:<hex>`, `b2b-node:<hex>`,
+/// or opaque publisher slug — rejects emails, URLs, domains, IPs, spaces, and percent-encoding).
+pub fn is_valid_contributor_id(contributor_id: &str) -> bool {
+    let bytes = contributor_id.as_bytes();
+    if bytes.is_empty() || bytes.len() > 96 || contributor_id.trim() != contributor_id {
+        return false;
+    }
+    let lower = contributor_id.to_ascii_lowercase();
+    if contains_pii_or_url_marker(&lower) || contains_domain(&lower) {
+        return false;
+    }
+    if lower.matches(':').count() > 1 {
+        return false;
+    }
+    let first = bytes[0];
+    let last = bytes[bytes.len() - 1];
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit())
+        || !(last.is_ascii_lowercase() || last.is_ascii_digit())
+    {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_' || b == b':')
 }
 
 /// Canonical length-prefixed SHA-256 root over sorted unique lowercase revocation tuples.
@@ -282,8 +371,8 @@ const MAX_RECORD_WEIGHT: u64 = 1_000_000;
 /// Deterministically verifies zero-PII invariants and computes per-contributor USDC share weights.
 /// Executed inside the RISC Zero zkVM guest so any PII violation or tampered split cannot produce a valid proof.
 pub fn verify_and_aggregate_epoch(witness: &UnionEpochWitness) -> Result<UnionEpochJournal, &'static str> {
-    if witness.union_id.trim().is_empty() || witness.union_id.trim() != witness.union_id {
-        return Err("union_id must be non-empty and trimmed");
+    if !is_valid_union_id(&witness.union_id) {
+        return Err("invalid_union_id: union_id must be a strict lowercase ASCII slug without PII, URL, domain, or IP");
     }
     if !is_hex32(&witness.consent_root) {
         return Err("consent_root must be a valid 32-byte 0x-prefixed hex hash");
@@ -333,8 +422,11 @@ pub fn verify_and_aggregate_epoch(witness: &UnionEpochWitness) -> Result<UnionEp
         {
             return Err("duplicate_record_id: record_id must be non-empty, trimmed, and unique per epoch");
         }
-        if rec.contributor_id.trim().is_empty() || rec.contributor_id.trim() != rec.contributor_id {
-            return Err("invalid_contributor_id: contributor_id must be non-empty and trimmed");
+        if !is_valid_contributor_id(&rec.contributor_id) {
+            return Err("invalid_contributor_id: contributor_id must be a pseudonymous lowercase identifier without PII, URL, domain, or IP");
+        }
+        if !is_valid_flags(&rec.flags) {
+            return Err("pii_forbidden: flags must be a numeric consent bitmask without PII or free text");
         }
         if !is_hex32(&rec.uid_hash) {
             return Err("invalid_uid_hash: must be valid 32-byte 0x-prefixed salted SHA-256 hash");
@@ -407,7 +499,7 @@ mod tests {
                 ConsentedZeroPiiRecord {
                     record_id: String::from("r1"),
                     uid_hash: format!("0x{}", "11".repeat(32)),
-                    contributor_id: String::from("topnews.org"),
+                    contributor_id: String::from("b2b-node:0123456789abcdef"),
                     topic: String::from("clean-energy"),
                     flags: String::from("11"),
                     consent_granted: true,
@@ -523,6 +615,12 @@ mod tests {
             "https-topic",
             "query?token=1",
             "192.168.1.1",
+            "2001:db8::1",
+            "::1",
+            "www-example",
+            "ftp:example",
+            "user%40example",
+            "query%3ftoken",
             "example.com",
             "path/seg",
         ];
@@ -540,6 +638,28 @@ mod tests {
         for topic in good_topics {
             assert!(is_valid_topic_slug(topic), "expected topic {:?} to be valid", topic);
         }
+
+        // flags, contributor_id, and union_id zero-PII enforcement
+        for bad_flags in ["", "alice@example.com", "true", "11 0", "0xzz"] {
+            let mut w = sample_witness(0);
+            w.records[0].flags = String::from(bad_flags);
+            assert!(verify_and_aggregate_epoch(&w).is_err(), "expected flags {:?} to be rejected", bad_flags);
+        }
+        assert!(is_valid_flags("11") && is_valid_flags("255") && is_valid_flags("0x0f"));
+
+        for bad_contrib in ["", "topnews.org", "alice@example.com", "2001:db8::1", " padded ", "a:b:c"] {
+            let mut w = sample_witness(0);
+            w.records[0].contributor_id = String::from(bad_contrib);
+            assert!(verify_and_aggregate_epoch(&w).is_err(), "expected contributor_id {:?} to be rejected", bad_contrib);
+        }
+        assert!(is_valid_contributor_id("passport:abcd1234") && is_valid_contributor_id("b2b-node:0123456789abcdef"));
+
+        for bad_union in ["", "union.com", "alice@example.com", "UnionUpper", "http-union", "2001:db8::1"] {
+            let mut w = sample_witness(0);
+            w.union_id = String::from(bad_union);
+            assert!(verify_and_aggregate_epoch(&w).is_err(), "expected union_id {:?} to be rejected", bad_union);
+        }
+        assert!(is_valid_union_id("du_ai_training_verified"));
     }
 
     #[test]

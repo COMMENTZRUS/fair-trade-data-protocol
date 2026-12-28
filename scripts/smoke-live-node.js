@@ -11,13 +11,27 @@ const { FtdpStore } = require("../node/dist/store.js");
 
 async function main() {
   const remoteUrl = process.env.FTDP_NODE_URL;
+  const allowMutateFlag = process.argv.includes("--allow-mutate");
   let fetchImpl = globalThis.fetch;
   let baseUrl = remoteUrl || "http://ftdp.local";
+  let shouldMutate = true;
 
   if (!remoteUrl) {
     const store = new FtdpStore();
     const srv = createFtdpServer({ store });
     fetchImpl = srv.fetchImpl;
+  } else {
+    let parsed;
+    try {
+      parsed = new URL(remoteUrl);
+    } catch {
+      throw new Error(`Invalid FTDP_NODE_URL: ${remoteUrl}`);
+    }
+    const hostname = parsed.hostname.toLowerCase();
+    const isLocalhost =
+      hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname === "[::1]";
+    const isDevnet = /(^|[.-])devnet([.-]|$)/i.test(hostname);
+    shouldMutate = allowMutateFlag || isLocalhost || isDevnet;
   }
 
   const ftdp = new FtdpClient({ baseUrl, fetchImpl });
@@ -25,6 +39,13 @@ async function main() {
 
   const health = await ftdp.health();
   assert.strictEqual(health.status, "ok");
+
+  if (!shouldMutate) {
+    console.log(
+      `  PASS  FTDP Live Smoke Test (${remoteUrl}): read-only health check OK (mutating calls skipped; pass --allow-mutate or target localhost/devnet to run writes)`
+    );
+    return;
+  }
 
   const depId = ethers.keccak256(ethers.toUtf8Bytes("deployment:smoke-test"));
   const buyer = Wallet.createRandom();

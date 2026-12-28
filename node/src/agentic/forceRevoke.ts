@@ -517,8 +517,8 @@ export async function ingestForceRevoke(params: {
 
   let rawMemo: unknown = params.memoPayload;
   if (!rawMemo && verifiedTxSig) {
-    const rpcUrl = resolveSolanaRpcUrl(process.env, params.rpcUrl);
     try {
+      const rpcUrl = resolveSolanaRpcUrl(process.env, params.rpcUrl);
       const { res, json } = await fetchJsonWithCap<{
         result?: Record<string, unknown> | null;
         error?: { code?: number; message?: string };

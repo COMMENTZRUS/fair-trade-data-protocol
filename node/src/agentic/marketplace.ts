@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { ethers } from "ethers";
+import { isClaimableSolanaWallet } from "@ftdp/sdk";
 import { FtdpStore } from "../store";
 import { PiiEnvelopeCrypto } from "../piiCrypto";
 import {
@@ -918,6 +919,18 @@ export function formatSseFeedResponse(payload: Record<string, unknown>): string 
 // (2) COMPUTE-TO-DATA ALGORITHM MARKETPLACE (PINNED SHA-256 WASM / DOCKER)
 // =========================================================================
 
+const LEGACY_PROGRAM_ID_AUTHOR_WALLET = "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK";
+
+function resolveFoundationAlgorithmPayoutWallet(env: NodeJS.ProcessEnv = process.env): string {
+  for (const candidate of [env.FTDP_FOUNDATION_WALLET, env.FTDP_PRIVY_ANCHOR_WALLET_ADDRESS]) {
+    const trimmed = (candidate || "").trim();
+    if (trimmed && isClaimableSolanaWallet(trimmed)) {
+      return trimmed;
+    }
+  }
+  return "";
+}
+
 const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "totalUsdcEarned" | "createdAt">[] = [
   {
     id: "alg_ftdp_roas_lift_v1",
@@ -926,7 +939,7 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     description:
       "Privacy-safe attribution & conversion lift estimator compiled to deterministic WebAssembly. Runs strictly over k>=20 zCDP aggregates and never reads raw user rows.",
     authorActorId: "ftdp-foundation",
-    authorPayoutWallet: "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK",
+    authorPayoutWallet: "",
     payoutRail: "solana-usdc",
     runtime: "wasm",
     artifactUri: "oci://ghcr.io/commentzrus/ftdp-alg-roas-lift:1.0.0",
@@ -946,7 +959,7 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     description:
       "Ranks ethically consented publisher topic streams by verified human active reading depth and scroll completion for AI/RAG retrieval weighting.",
     authorActorId: "ftdp-foundation",
-    authorPayoutWallet: "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK",
+    authorPayoutWallet: "",
     payoutRail: "solana-usdc",
     runtime: "wasm",
     artifactUri: "oci://ghcr.io/commentzrus/ftdp-alg-rag-quality:1.0.0",
@@ -966,7 +979,7 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     description:
       "Free reference MIT container computing normalized category momentum, engagement distribution, and zero-PII benchmark ratios across any Data Union.",
     authorActorId: "ftdp-foundation",
-    authorPayoutWallet: "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK",
+    authorPayoutWallet: "",
     payoutRail: "solana-usdc",
     runtime: "docker",
     artifactUri: "oci://ghcr.io/commentzrus/ftdp-alg-cohort-scorer:1.0.0",
@@ -989,22 +1002,32 @@ const LEGACY_DEFAULT_ALGORITHM_PRICES: Record<string, number> = {
 export function ensureDefaultComputeAlgorithms(store: FtdpStore): Record<string, ComputeAlgorithmRecord> {
   const ag = ensureAgenticState(store);
   if (!ag.computeAlgorithms) ag.computeAlgorithms = {};
+  const foundationWallet = resolveFoundationAlgorithmPayoutWallet();
   for (const def of DEFAULT_COMPUTE_ALGORITHMS) {
     const existing = ag.computeAlgorithms[def.id];
     if (!existing) {
       ag.computeAlgorithms[def.id] = {
         ...def,
+        authorPayoutWallet: foundationWallet,
         revenueSplitBps: { ...def.revenueSplitBps },
         runCount: 0,
         totalUsdcEarned: 0,
         createdAt: 1_765_000_000,
       };
-    } else if (
-      existing.curated &&
-      LEGACY_DEFAULT_ALGORITHM_PRICES[def.id] !== undefined &&
-      existing.pricePerRunUsdc === LEGACY_DEFAULT_ALGORITHM_PRICES[def.id]
-    ) {
-      existing.pricePerRunUsdc = def.pricePerRunUsdc;
+    } else if (existing.curated) {
+      if (
+        LEGACY_DEFAULT_ALGORITHM_PRICES[def.id] !== undefined &&
+        existing.pricePerRunUsdc === LEGACY_DEFAULT_ALGORITHM_PRICES[def.id]
+      ) {
+        existing.pricePerRunUsdc = def.pricePerRunUsdc;
+      }
+      if (
+        !existing.authorPayoutWallet ||
+        existing.authorPayoutWallet === LEGACY_PROGRAM_ID_AUTHOR_WALLET ||
+        (existing.payoutRail === "solana-usdc" && !isClaimableSolanaWallet(existing.authorPayoutWallet))
+      ) {
+        existing.authorPayoutWallet = foundationWallet;
+      }
     }
   }
   return ag.computeAlgorithms;
@@ -1223,6 +1246,12 @@ export async function executeComputeAlgorithm(params: {
   let dataOwnerShareUsdc = 0;
   let authorShareUsdc = 0;
   let protocolFeeUsdc = 0;
+  let refundAlgCeiling: (() => void) | undefined;
+  let pendingPaidCommit: {
+    challenge: X402ChallengeRecord;
+    txSig: string;
+    nowMs: number;
+  } | null = null;
 
   if (!dryRun && alg.pricePerRunUsdc > 0) {
     if (ag.killSwitch.active) {
@@ -1309,7 +1338,7 @@ export async function executeComputeAlgorithm(params: {
         },
       };
     }
-    const refundAlgCeiling = () => {
+    refundAlgCeiling = () => {
       const rec = ag.tenantCeilings[tenantId];
       const dayKey = new Date(nowSec * 1000).toISOString().slice(0, 10);
       const usage = rec?.dailyUsage?.[dayKey];
@@ -1330,30 +1359,36 @@ export async function executeComputeAlgorithm(params: {
       refundAlgCeiling();
       return { status: 409, body: { error: "replay_detected" } };
     }
-    // Check cross-epoch budget BEFORE mutating challenge/txSignature so paid txs are never burned on 429
-    const preBurnBudget = checkAndConsumeCrossEpochBudget(store, {
-      unionId,
-      topicFilter,
-      regionFilter,
-      buyerKey: actorId,
-      nowSec,
-      strict: true,
-      dryRun: true,
-    });
-    if (!preBurnBudget.allowed) {
-      refundAlgCeiling();
-      return {
-        status: 429,
-        body: {
-          error: preBurnBudget.error || "cross_epoch_privacy_budget_exhausted",
-          retryAfterSec: preBurnBudget.retryAfterSec,
-        },
-      };
-    }
+    pendingPaidCommit = { challenge, txSig: proof.txSignature, nowMs };
+  }
+
+  // Consume cross-epoch budget BEFORE mutating nonce/txSignature or crediting revenue so 429 never burns paid txs
+  const crossEpochCharged = checkAndConsumeCrossEpochBudget(store, {
+    unionId,
+    topicFilter,
+    regionFilter,
+    buyerKey: actorId,
+    nowSec,
+    strict: true,
+    dryRun: false,
+  });
+  if (!crossEpochCharged.allowed) {
+    refundAlgCeiling?.();
+    return {
+      status: 429,
+      body: {
+        error: crossEpochCharged.error || "cross_epoch_privacy_budget_exhausted",
+        retryAfterSec: crossEpochCharged.retryAfterSec,
+      },
+    };
+  }
+
+  if (pendingPaidCommit) {
+    const { challenge, txSig, nowMs } = pendingPaidCommit;
     challenge.consumedAtMs = nowMs;
-    challenge.txSignature = proof.txSignature;
-    ag.x402ConsumedTxs[proof.txSignature] = nowSec;
-    txSignature = proof.txSignature;
+    challenge.txSignature = txSig;
+    ag.x402ConsumedTxs[txSig] = nowSec;
+    txSignature = txSig;
     settledAmountUsdc = challenge.amountUsdc;
 
     dataOwnerShareUsdc = Number(((settledAmountUsdc * alg.revenueSplitBps.dataOwners) / 10_000).toFixed(6));
@@ -1365,26 +1400,6 @@ export async function executeComputeAlgorithm(params: {
     profile.stats.publisherShareUsdc = Number((profile.stats.publisherShareUsdc + dataOwnerShareUsdc).toFixed(6));
     profile.stats.algorithmAuthorShareUsdc = Number(((profile.stats.algorithmAuthorShareUsdc || 0) + authorShareUsdc).toFixed(6));
     profile.stats.protocolFeeUsdc = Number((profile.stats.protocolFeeUsdc + protocolFeeUsdc).toFixed(6));
-  }
-
-  // Consume cross-epoch budget after payment checks pass (so rejected payments never waste budget)
-  const crossEpochCharged = checkAndConsumeCrossEpochBudget(store, {
-    unionId,
-    topicFilter,
-    regionFilter,
-    buyerKey: actorId,
-    nowSec,
-    strict: true,
-    dryRun: false,
-  });
-  if (!crossEpochCharged.allowed) {
-    return {
-      status: 429,
-      body: {
-        error: crossEpochCharged.error || "cross_epoch_privacy_budget_exhausted",
-        retryAfterSec: crossEpochCharged.retryAfterSec,
-      },
-    };
   }
 
   const cohort = buildZeroPiiCohortPayload(store, unionId, topicFilter, {

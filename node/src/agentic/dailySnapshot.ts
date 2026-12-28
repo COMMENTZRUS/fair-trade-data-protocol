@@ -118,6 +118,7 @@ export function computeNextDailySnapshotMs(params: {
 export function shouldRunDailySnapshot(params: {
   nowMs: number;
   lastCompletedDayKey?: string;
+  nextRetryAt?: number;
   timeZone?: string;
   hour?: number;
   minute?: number;
@@ -127,6 +128,9 @@ export function shouldRunDailySnapshot(params: {
   const minute = params.minute ?? DEFAULT_DAILY_SNAPSHOT_MINUTE;
   const wc = getWallClockInZone(params.nowMs, timeZone);
   if (params.lastCompletedDayKey === wc.dayKey) return false;
+  if (params.nextRetryAt !== undefined && Math.floor(params.nowMs / 1000) < params.nextRetryAt) {
+    return false;
+  }
   return wc.hour * 60 + wc.minute >= hour * 60 + minute;
 }
 
@@ -191,7 +195,7 @@ export async function runDailyEpochSnapshotAndSettle(params: {
   const proveSummary = proveAllUnionsEpochGroth16({
     store,
     nowSec,
-    force: Boolean(params.force ?? true),
+    force: trigger === "manual" ? Boolean(params.force ?? true) : Boolean(params.force),
   });
 
   // 2. Build public witness bundle & enriched daily Arweave receipt payload
@@ -283,13 +287,14 @@ export async function runDailyEpochSnapshotAndSettle(params: {
   }
 
   // 3. Anchor daily public zero-PII receipt (scalar share commitments ONLY — never raw shareholder wallets on public Arweave)
-  let anchorTx: string | null = ag.solanaEpochAnchor?.txSignature || null;
-  let anchorExplorerUrl: string | null = ag.solanaEpochAnchor?.explorerUrl || null;
-  let arweaveTxId: string | null = ag.solanaEpochAnchor?.arweaveTxId || null;
-  let arweaveUrl: string | null = ag.solanaEpochAnchor?.arweaveUrl || null;
+  const anchorConfigured = isSolanaAnchorConfigured(env);
+  let anchorTx: string | null = anchorConfigured ? null : ag.solanaEpochAnchor?.txSignature || null;
+  let anchorExplorerUrl: string | null = anchorConfigured ? null : ag.solanaEpochAnchor?.explorerUrl || null;
+  let arweaveTxId: string | null = anchorConfigured ? null : ag.solanaEpochAnchor?.arweaveTxId || null;
+  let arweaveUrl: string | null = anchorConfigured ? null : ag.solanaEpochAnchor?.arweaveUrl || null;
   let anchorStatus: DailyEpochSnapshotRecord["anchorStatus"] = "unconfigured";
 
-  if (isSolanaAnchorConfigured(env)) {
+  if (anchorConfigured) {
     const baseReceipt = buildPublicEpochReceiptPayload(bundle, revSummary);
     const enrichedReceipt: Record<string, unknown> = {
       ...baseReceipt,
@@ -321,10 +326,16 @@ export async function runDailyEpochSnapshotAndSettle(params: {
       consentRevocationRoot: revSummary.consentRevocationRoot,
       revokedCount: revSummary.revokedCount,
       idempotencyDayKey: wc.dayKey,
-      force: true,
+      force: trigger === "manual" && Boolean(params.force),
       fetchImpl,
     }).catch(() => null);
-    if (anchorRes?.ok) {
+    const isMatchingSkippedAnchor =
+      anchorRes !== null &&
+      anchorRes.ok &&
+      Boolean(anchorRes.skipped) &&
+      !anchorRes.reason &&
+      anchorRes.anchor.networkDigest.toLowerCase() === bundle.networkDigest.toLowerCase();
+    if (anchorRes !== null && anchorRes.ok && (!anchorRes.skipped || isMatchingSkippedAnchor)) {
       anchorTx = anchorRes.anchor.txSignature;
       anchorExplorerUrl = anchorRes.anchor.explorerUrl;
       arweaveTxId = anchorRes.anchor.arweaveTxId || null;
@@ -355,22 +366,44 @@ export async function runDailyEpochSnapshotAndSettle(params: {
   };
 
   if (!Array.isArray(ag.dailyEpochSnapshots)) ag.dailyEpochSnapshots = [];
+  const existingIdx = ag.dailyEpochSnapshots.findIndex((s) => s.dayKey === wc.dayKey);
+  if (existingIdx >= 0) {
+    ag.dailyEpochSnapshots.splice(existingIdx, 1);
+  }
   ag.dailyEpochSnapshots.unshift(record);
   if (ag.dailyEpochSnapshots.length > 60) {
     ag.dailyEpochSnapshots = ag.dailyEpochSnapshots.slice(0, 60);
   }
-  // Do NOT advance lastCompletedDayKey when configured anchoring failed, so the worker retries cleanly
-  ag.dailySnapshotSchedule = {
-    timeZone: cfg.timeZone,
-    hour: cfg.hour,
-    minute: cfg.minute,
-    ...(anchorStatus !== "failed"
-      ? { lastCompletedDayKey: wc.dayKey }
-      : ag.dailySnapshotSchedule?.lastCompletedDayKey
+  // Do NOT advance lastCompletedDayKey when configured anchoring failed; apply exponential retry backoff
+  if (anchorStatus !== "failed") {
+    ag.dailySnapshotSchedule = {
+      timeZone: cfg.timeZone,
+      hour: cfg.hour,
+      minute: cfg.minute,
+      lastCompletedDayKey: wc.dayKey,
+      lastRunAt: nowSec,
+    };
+  } else {
+    const prevRetry =
+      ag.dailySnapshotSchedule?.lastFailureDayKey === wc.dayKey
+        ? ag.dailySnapshotSchedule?.retryCount ?? 0
+        : 0;
+    const retryCount = Math.min(20, prevRetry + 1);
+    const backoffSec = Math.min(6 * 3600, 60 * 2 ** Math.min(retryCount - 1, 9));
+    ag.dailySnapshotSchedule = {
+      timeZone: cfg.timeZone,
+      hour: cfg.hour,
+      minute: cfg.minute,
+      ...(ag.dailySnapshotSchedule?.lastCompletedDayKey
         ? { lastCompletedDayKey: ag.dailySnapshotSchedule.lastCompletedDayKey }
         : {}),
-    lastRunAt: nowSec,
-  };
+      lastRunAt: nowSec,
+      lastFailureDayKey: wc.dayKey,
+      lastFailureAt: nowSec,
+      retryCount,
+      nextRetryAt: nowSec + backoffSec,
+    };
+  }
   store.persist();
   return record;
 }
@@ -438,6 +471,7 @@ export class DailyEpochSnapshotWorker {
         !shouldRunDailySnapshot({
           nowMs,
           lastCompletedDayKey: latestAg.dailySnapshotSchedule?.lastCompletedDayKey,
+          nextRetryAt: latestAg.dailySnapshotSchedule?.nextRetryAt,
           timeZone: cfg.timeZone,
           hour: cfg.hour,
           minute: cfg.minute,
@@ -446,11 +480,12 @@ export class DailyEpochSnapshotWorker {
         return;
       }
       this.running = true;
+      const runNowSec = Math.floor(nowMs / 1000);
       void runDailyEpochSnapshotAndSettle({
         store: this.store,
-        nowSec: Math.floor(nowMs / 1000),
+        nowSec: runNowSec,
         trigger: "scheduled",
-        force: true,
+        force: false,
         env,
         evmRelayer: this.opts.evmRelayer,
       })
@@ -461,6 +496,7 @@ export class DailyEpochSnapshotWorker {
               msg: "DailyEpochSnapshotWorker completed daily snapshot",
               snapshotId: snap.snapshotId,
               dayKey: snap.dayKey,
+              anchorStatus: snap.anchorStatus,
               unionCount: snap.unionCount,
               provedCount: snap.provedCount,
               arweaveTxId: snap.arweaveTxId || null,
@@ -469,10 +505,34 @@ export class DailyEpochSnapshotWorker {
           );
         })
         .catch((err) => {
+          const errAg = ensureAgenticState(this.store);
+          const wc = getWallClockInZone(nowMs, cfg.timeZone);
+          const prevRetry =
+            errAg.dailySnapshotSchedule?.lastFailureDayKey === wc.dayKey
+              ? errAg.dailySnapshotSchedule?.retryCount ?? 0
+              : 0;
+          const retryCount = Math.min(20, prevRetry + 1);
+          const backoffSec = Math.min(6 * 3600, 60 * 2 ** Math.min(retryCount - 1, 9));
+          errAg.dailySnapshotSchedule = {
+            timeZone: cfg.timeZone,
+            hour: cfg.hour,
+            minute: cfg.minute,
+            ...(errAg.dailySnapshotSchedule?.lastCompletedDayKey
+              ? { lastCompletedDayKey: errAg.dailySnapshotSchedule.lastCompletedDayKey }
+              : {}),
+            lastRunAt: runNowSec,
+            lastFailureDayKey: wc.dayKey,
+            lastFailureAt: runNowSec,
+            retryCount,
+            nextRetryAt: runNowSec + backoffSec,
+          };
+          this.store.persist();
           console.error(
             JSON.stringify({
               level: "error",
               msg: "DailyEpochSnapshotWorker daily snapshot failed",
+              retryCount,
+              nextRetryAt: runNowSec + backoffSec,
               error: err instanceof Error ? err.message : String(err),
             })
           );

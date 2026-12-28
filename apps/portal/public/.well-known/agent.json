@@ -10,13 +10,14 @@
   "versions": {
     "browserSnippet": "1.7.0",
     "livingHistoryExtension": "3.11.0",
+    "sitePolicyVersion": "2026-04",
     "consentPolicyVersion": "2026-04-v1"
   },
   "authentication": {
     "schemes": ["scoped-agent-key", "siws-ed25519", "eip-191", "bearer-jwt"],
     "agentKeyHeader": "x-ftdp-agent-key",
     "agentKeyPrefix": "ftdp_agt_",
-    "scopes": ["read:catalog", "query:union", "write:pricing", "write:signals", "manage:union"],
+    "scopes": ["read:catalog", "query:union", "write:pricing", "write:signals", "manage:union", "export:contacts"],
     "dashboardPortal": "https://fairtradedata.org/#dashboard"
   },
   "privacyGuarantees": {
@@ -100,6 +101,9 @@
     "livingHistoryLocalChat": "https://ftdp-node-production.up.railway.app/v1/living-history/local-chat",
     "livingHistorySessions": "https://ftdp-node-production.up.railway.app/v1/living-history/sessions",
     "livingHistorySyncKey": "https://ftdp-node-production.up.railway.app/v1/living-history/sync-key",
+    "livingHistoryChat": "https://ftdp-node-production.up.railway.app/v1/living-history/chat",
+    "livingHistoryContextGrants": "https://ftdp-node-production.up.railway.app/v1/living-history/context-grants",
+    "livingHistoryTraitProofs": "https://ftdp-node-production.up.railway.app/v1/living-history/trait-proofs",
     "kyaReputation": "https://ftdp-node-production.up.railway.app/v1/kya/{actorId}",
     "a2aDealRoom": "https://ftdp-node-production.up.railway.app/v1/a2a/rfds",
     "a2aQuotes": "https://ftdp-node-production.up.railway.app/v1/a2a/rfds/{id}/quotes",

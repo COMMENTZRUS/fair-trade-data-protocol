@@ -10,7 +10,7 @@ import "@ftdp/eth-splitter/contracts/VotesSplitterShare.sol";
 /// @title DataUnionFactory
 /// @notice Deterministic EIP-1167 factory & on-chain registry for FTDP Data Unions
 ///         (Tier-1 Root Unions and cascading Tier-2 App Sub-Splitters), built on
-///         clean-room MIT ftdp-eth-splitter v2.0.0.
+///         clean-room MIT ftdp-eth-splitter v2.0.5.
 contract DataUnionFactory is Ownable {
     error EmptyTokenList();
     error TooManyTokens();
