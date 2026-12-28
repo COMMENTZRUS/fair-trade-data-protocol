@@ -1028,6 +1028,12 @@ export function ensureDefaultComputeAlgorithms(store: FtdpStore): Record<string,
       ) {
         existing.authorPayoutWallet = foundationWallet;
       }
+      if (typeof existing.minKFloor !== "number" || existing.minKFloor < X402_K_THRESHOLD) {
+        existing.minKFloor = X402_K_THRESHOLD;
+      }
+      if (typeof existing.description === "string" && existing.description.includes("k>=10")) {
+        existing.description = existing.description.replace(/k>=10/g, `k>=${X402_K_THRESHOLD}`);
+      }
     }
   }
   return ag.computeAlgorithms;
