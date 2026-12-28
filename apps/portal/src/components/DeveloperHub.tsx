@@ -88,7 +88,7 @@ const DOC_NAV_GROUPS: Array<{
       { id: "privacy-spec", label: "Privacy Firewall & Consent", keywords: "pii vault aes-256-gcm merkle bitmask gdpr ccpa csv hashed autocomplete jwt referrer vault key x-ftdp-user-vault-key v1-client force-revoke" },
       { id: "compliance", label: "Compliance PaaS & Smart Contacts", badge: "v1.7.0", keywords: "gdpr ccpa cpra tcpa eu ai act compliance opt-in revocation smart contact list hubspot klaviyo mailchimp shopify wordpress manifest ftdp-consent.json legal-text 2026-04-v1 deletion certificate tombstone groth16 risc0 ftdp_verify_compliance_epoch" },
       { id: "zk-validium", label: "ZK-Validium, Arweave & Escape Hatch", badge: "v3.3", keywords: "zk validium arweave ans-104 turbo solana memo escape hatch force revoke revocation groth16 bls12-381 risc0 light node living history" },
-      { id: "retargeting", label: "Zero-PII Retargeting & Region Cohorts", badge: "v3.11.0", keywords: "retargeting panorama quiet offerbox region regioncohorts us-et us-pt ca-on k>=20 auto-rollup lookalikes suppressions already bought abandonments context-slot getcontextslot attention tier nullifier blind follow" },
+      { id: "retargeting", label: "Zero-PII Retargeting & Region Cohorts", badge: "v3.12.0", keywords: "retargeting panorama quiet offerbox region regioncohorts us-et us-pt ca-on k>=20 auto-rollup lookalikes suppressions already bought abandonments context-slot getcontextslot attention tier nullifier blind follow" },
     ],
   },
   {
@@ -858,7 +858,7 @@ window.FTDP?.trackStoryAction("story_upvote", { storyId: "tn-2026-412", section:
                         <td>MIT</td>
                       </tr>
                       <tr>
-                        <td><code>Living History App (v3.11.0)</code></td>
+                        <td><code>Living History App (v3.12.0)</code></td>
                         <td>Chrome, Brave &amp; Firefox MV3/Gecko trustless ZK-Validium Light Node: local-first session memory, FTDP-aware AI chat with <code>?</code> starter popover, Privacy Shield, zero-IP relative <code>regionCohorts</code>, Quiet OfferBox local matching, in-browser BLS12-381 Groth16 verifier, Solana Mainnet cross-check, Arweave proof links &amp; L1 Escape Hatch</td>
                         <td>MIT</td>
                       </tr>
@@ -1635,7 +1635,7 @@ curl -s ${cleanNodeUrl}/v1/consent/revocations`}
                   onCopy={props.copyText}
                 />
 
-                <h3>3. True In-Browser Light Verification Node (Living History v3.11.0)</h3>
+                <h3>3. True In-Browser Light Verification Node (Living History v3.12.0)</h3>
                 <p style={{ fontSize: "0.9rem" }}>
                   Instead of trusting Railway or any API server to say &ldquo;trust us, it&apos;s
                   zero-PII&rdquo;, the Living History browser extension checks the math itself on
@@ -1678,7 +1678,7 @@ curl -s ${cleanNodeUrl}/v1/consent/revocations`}
             {/* 5B. ZERO-PII RETARGETING & REGION COHORTS */}
             {section === "retargeting" && (
               <>
-                <span className="v2-pill live" style={{ marginBottom: 10 }}>Zero Cookies · Zero Pixels · Zero IP · v3.11.0</span>
+                <span className="v2-pill live" style={{ marginBottom: 10 }}>Zero Cookies · Zero Pixels · Zero IP · v3.12.0</span>
                 <h2>Privacy-Preserving Web3 Retargeting &amp; Relative Region Cohorts</h2>
                 <p>
                   Replace retargeting cookies, tracking pixels, and IP geolocation with Ed25519-signed
@@ -1740,7 +1740,7 @@ curl -X POST ${cleanNodeUrl}/v1/retargeting/suppressions \\
                   onCopy={props.copyText}
                 />
 
-                <h3>3. Local-Only Quiet OfferBox Matching (Living History v3.11.0)</h3>
+                <h3>3. Local-Only Quiet OfferBox Matching (Living History v3.12.0)</h3>
                 <ul style={{ fontSize: "0.9rem", lineHeight: 1.7 }}>
                   <li><strong>Zero Region Leakage:</strong> The extension derives <code>regionCohorts</code> locally via browser locale + IANA timezone (zero IP/GPS), never sends <code>?region=</code> when fetching offers, and filters <code>regionCohorts</code> on-device.</li>
                   <li><strong>Blind Frequency Capping &amp; Attribution:</strong> Per-campaign, per-week <code>HMAC-SHA256</code> nullifiers cap impressions locally and server-side (<code>429 frequency_cap_exceeded</code>) with no pixels.</li>

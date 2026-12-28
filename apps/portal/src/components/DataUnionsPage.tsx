@@ -1441,7 +1441,7 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
               <div className="v2-card" style={{ padding: 20, border: "1px solid rgba(13, 148, 136, 0.28)", background: "linear-gradient(135deg, #f0fdfa 0%, #ffffff 100%)" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 14, flexWrap: "wrap", marginBottom: 14 }}>
                   <div>
-                    <span className="v2-pill aqua" style={{ marginBottom: 6 }}>NEW IN v3.11.0 · ZERO COOKIES / ZERO IP</span>
+                    <span className="v2-pill aqua" style={{ marginBottom: 6 }}>NEW IN v3.12.0 · ZERO COOKIES / ZERO IP</span>
                     <h3 style={{ margin: "4px 0 4px", color: "var(--v2-navy)", fontSize: "1.15rem" }}>
                       Privacy-Preserving Retargeting, Attention Tiers &amp; Regional Cohorts
                     </h3>

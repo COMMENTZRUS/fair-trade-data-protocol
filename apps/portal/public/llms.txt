@@ -71,7 +71,7 @@
   - GET https://ftdp-node-production.up.railway.app/v1/consent/revocations
   - POST https://ftdp-node-production.up.railway.app/api/webhooks/helius/force-revoke (Helius Enhanced/Raw webhook; `Authorization: Bearer <HELIUS_WEBHOOK_SECRET>`)
 - Optional Client-Wrapped Zero-Knowledge PII Vault: Pass `x-ftdp-user-vault-key` (single token, 32+ chars, 256-bit recommended) on POST /v1/records for `v1-client:` AES-256-GCM encryption the node operator cannot decrypt.
-- Living History App Browser Extension (v3.11.0):
+- Living History App Browser Extension (v3.12.0):
   - POST https://ftdp-node-production.up.railway.app/v1/passport/batch-signals (zero-PII Edge LDP k-RR rollups, 6h rotating ID, BYOC AI Memory Vaults & OpenRouter OAuth)
   - POST https://ftdp-node-production.up.railway.app/v1/living-history/local-chat
   - POST https://ftdp-node-production.up.railway.app/v1/living-history/chat (owner-authenticated vault chat)

@@ -157,7 +157,7 @@ jobs:
           echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
           solana --version
-          cargo build-sbf --tools-version v1.58 --install-only
+          cargo build-sbf --version
       - name: Build Solana sBPFv3 programs (admin-union & spl-union)
         run: |
           export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
@@ -183,11 +183,12 @@ jobs:
         run: |
           curl -fsSL https://risczero.com/install | bash
           echo "$HOME/.risc0/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.risc0/bin:$HOME/.cargo/bin:$PATH"
           "$HOME/.risc0/bin/rzup" install rust
           "$HOME/.risc0/bin/rzup" install cargo-risczero 3.2.0
           "$HOME/.risc0/bin/rzup" install r0vm 3.2.0
-          "$HOME/.risc0/bin/cargo-risczero" --version
-          "$HOME/.risc0/bin/r0vm" --version
+          "$HOME/.risc0/bin/rzup" show
+          ls -la "$HOME/.risc0/bin"
       - name: Test & build ftdp-risc0-prover (v3.2.0)
         working-directory: zk/risc0-union-prover
         run: |

@@ -107,6 +107,13 @@ $zip.Dispose()
   console.log(`Built ${zipFileName} (${stat.size} bytes) -> ${zipPath}`);
 }
 
+const ver = String(baseManifest.version || "0.0.0").trim();
+// Versioned downloads (primary, cache-busted filenames)
+buildZip(`living-history-app-v${ver}-chrome-brave.zip`, chromiumManifest);
+buildZip(`living-history-app-v${ver}-firefox.zip`, firefoxManifest);
+buildZip(`fair-trade-data-passport-v${ver}-chrome-brave.zip`, chromiumManifest);
+buildZip(`fair-trade-data-passport-v${ver}-firefox.zip`, firefoxManifest);
+// Unversioned canonical aliases (preserve existing external links)
 buildZip("living-history-app-chrome-brave.zip", chromiumManifest);
 buildZip("living-history-app-firefox.zip", firefoxManifest);
 buildZip("fair-trade-data-passport-chrome-brave.zip", chromiumManifest);
