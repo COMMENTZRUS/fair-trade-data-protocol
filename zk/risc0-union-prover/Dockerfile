@@ -1,13 +1,13 @@
 # Self-Hosted Railway RISC Zero zkVM STARK Worker (Zero Boundless / Zero Bonsai / Zero GPU)
-# Pin base image digests in production builds (e.g. rust:1.82-bookworm@sha256:<digest>).
+# Pin base image digests in production builds (e.g. rust:1.97.1-bookworm@sha256:<digest>).
 # Before production deploys, commit Cargo.lock (generated via `cargo build --release --bin ftdp-risc0-prover`)
 # and pass the verified installer SHA-256 from https://risczero.com/install:
 #   curl -fsSL https://risczero.com/install | sha256sum
 #   docker build --build-arg RZUP_INSTALLER_SHA256=<sha256> ...
 # For unverified local dev builds ONLY, explicitly pass: --build-arg REQUIRE_RZUP_CHECKSUM=false
-FROM rust:1.82-bookworm AS builder
+FROM rust:1.97.1-bookworm AS builder
 
-ARG RISC0_VERSION=v1.2.0
+ARG RISC0_VERSION=3.2.0
 ARG RZUP_INSTALLER_SHA256=""
 ARG REQUIRE_RZUP_CHECKSUM=true
 
@@ -15,7 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl pkg-config libssl-dev clang cmake build-essential ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Install pinned RISC Zero toolchain (rzup + cargo-risczero) for compiling the zkVM guest ELF
+# Install pinned RISC Zero v3.2.0 toolchain (rzup + cargo-risczero + r0vm + rust guest target)
 RUN if [ "${REQUIRE_RZUP_CHECKSUM}" = "true" ] && [ -z "${RZUP_INSTALLER_SHA256}" ]; then \
       echo "ERROR: REQUIRE_RZUP_CHECKSUM=true requires RZUP_INSTALLER_SHA256 (or pass --build-arg REQUIRE_RZUP_CHECKSUM=false for unverified dev builds)" >&2; \
       exit 1; \
@@ -28,7 +28,9 @@ RUN if [ "${REQUIRE_RZUP_CHECKSUM}" = "true" ] && [ -z "${RZUP_INSTALLER_SHA256}
     fi && \
     bash /tmp/risc0-install.sh && \
     rm -f /tmp/risc0-install.sh && \
-    /root/.risc0/bin/rzup install cargo-risczero "${RISC0_VERSION}"
+    /root/.risc0/bin/rzup install rust && \
+    /root/.risc0/bin/rzup install cargo-risczero "${RISC0_VERSION}" && \
+    /root/.risc0/bin/rzup install r0vm "${RISC0_VERSION}"
 
 ENV PATH="/root/.risc0/bin:/root/.cargo/bin:${PATH}"
 

@@ -17,13 +17,15 @@ FTDP runs a **Hybrid ZK Architecture** entirely inside Railway:
 
 ## Deploy the Rust RISC Zero STARK Worker on Railway (Optional Companion Service)
 
-1. Generate and commit a reproducible `Cargo.lock` + record the compiled `FTDP_UNION_GUEST_ID` (requires online Rust + `rzup` toolchain):
+1. Generate and commit a reproducible `Cargo.lock` + record the compiled `FTDP_UNION_GUEST_ID` (requires online Rust `1.97.1` + `rzup` toolchain; RISC Zero `v3.2.0` fixes the 3 soundness advisories affecting `<= 3.1.0` and uses Groth16 selector `0x2f34b762`):
    ```bash
    cd zk/risc0-union-prover
    curl -fsSL https://risczero.com/install -o /tmp/risc0-install.sh
    sha256sum /tmp/risc0-install.sh   # save as RZUP_INSTALLER_SHA256 build arg
    bash /tmp/risc0-install.sh && rm -f /tmp/risc0-install.sh
-   rzup install cargo-risczero v1.2.0
+   rzup install rust
+   rzup install cargo-risczero 3.2.0
+   rzup install r0vm 3.2.0
    cargo build --release --bin ftdp-risc0-prover
    # Commit the generated Cargo.lock and capture imageId from the startup banner
    ```
@@ -44,6 +46,6 @@ FTDP runs a **Hybrid ZK Architecture** entirely inside Railway:
 ## Local Single-Shot Proving
 
 ```bash
-curl -fsSL https://risczero.com/install | bash && rzup install cargo-risczero v1.2.0
+curl -fsSL https://risczero.com/install | bash && rzup install rust && rzup install cargo-risczero 3.2.0 && rzup install r0vm 3.2.0
 cargo run --release --bin ftdp-risc0-prover -- epoch-witness.json receipt.json
 ```

@@ -144,6 +144,64 @@ jobs:
       - name: Check & unit-test standalone FTDP Solana SPL Token-2022 Transfer-Hook MultiSplitter (u128 RPS)
         working-directory: contracts-solana/spl-union
         run: cargo test --lib
+      - name: Install Pinned Agave / Solana CLI & sBPFv3 Platform Tools
+        env:
+          AGAVE_VERSION: v2.1.21
+          AGAVE_INSTALLER_SHA256: 67b3527884e617fe5dfb20d8fd2eb2269d236e84ab2ba2c563dc13b9bc2c2134
+        run: |
+          INSTALLER=$(mktemp)
+          trap 'rm -f "$INSTALLER"' EXIT
+          curl -sSfL "https://release.anza.xyz/${AGAVE_VERSION}/install" -o "$INSTALLER"
+          printf '%s  %s\n' "$AGAVE_INSTALLER_SHA256" "$INSTALLER" | sha256sum -c -
+          sh "$INSTALLER"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
+          solana --version
+          cargo build-sbf --tools-version v1.58 --install-only
+      - name: Build Solana sBPFv3 programs (admin-union & spl-union)
+        run: |
+          export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
+          mkdir -p contracts-solana/admin-union/target/deploy contracts-solana/spl-union/target/deploy
+          cargo build-sbf --tools-version v1.58 --arch v3 \
+            --manifest-path contracts-solana/admin-union/programs/multi-splitter-solana/Cargo.toml \
+            --sbf-out-dir contracts-solana/admin-union/target/deploy
+          cargo build-sbf --tools-version v1.58 --arch v3 \
+            --manifest-path contracts-solana/spl-union/programs/multi-splitter-solana/Cargo.toml \
+            --sbf-out-dir contracts-solana/spl-union/target/deploy
+          ls -lh contracts-solana/admin-union/target/deploy/*.so contracts-solana/spl-union/target/deploy/*.so
+
+  risc0-prover:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install Rust 1.97.1 & native build deps
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev clang cmake build-essential
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup default 1.97.1
+      - name: Install RISC Zero v3.2.0 toolchain (rust, cargo-risczero 3.2.0, r0vm 3.2.0)
+        run: |
+          curl -fsSL https://risczero.com/install | bash
+          echo "$HOME/.risc0/bin" >> "$GITHUB_PATH"
+          "$HOME/.risc0/bin/rzup" install rust
+          "$HOME/.risc0/bin/rzup" install cargo-risczero 3.2.0
+          "$HOME/.risc0/bin/rzup" install r0vm 3.2.0
+          "$HOME/.risc0/bin/cargo-risczero" --version
+          "$HOME/.risc0/bin/r0vm" --version
+      - name: Test & build ftdp-risc0-prover (v3.2.0)
+        working-directory: zk/risc0-union-prover
+        run: |
+          cargo test -p ftdp-risc0-core
+          cargo build --release --bin ftdp-risc0-prover
+          ls -lh Cargo.lock target/release/ftdp-risc0-prover
+      - name: Upload generated Cargo.lock files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: risc0-prover-cargo-lock
+          path: |
+            zk/risc0-union-prover/Cargo.lock
+            zk/risc0-union-prover/methods/guest/Cargo.lock
+          if-no-files-found: warn
 
   docker-smoke:
     runs-on: ubuntu-latest
@@ -195,6 +253,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
+      - name: Install & build node deps required by extension ZK verifier tests
+        run: |
+          npm install --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --no-audit --no-fund
+          npm run build --prefix packages/da-anchor
+          npm run build --prefix sdk
+          npm run build --prefix node
       - name: Run Living History extension firewall & security tests
         run: node --test apps/passport-extension/test/firewall.test.mjs
       - name: Run Shopify plugin HMAC, App Proxy & GDPR webhook tests

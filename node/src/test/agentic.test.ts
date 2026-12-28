@@ -1807,7 +1807,7 @@ test("Browser Light Verification Node witness bundle, cryptographic attestation,
   const provedUnionRes = (await callApi("GET", "/v1/zk/receipts/du_ai_training_verified")).json();
   assert.equal(provedUnionRes.zkClaim.groth16Verified, true);
   assert.equal(provedUnionRes.zkClaim.proofByteLength, 196);
-  assert.ok(provedUnionRes.zkClaim.proofBytesHex.startsWith("0x50bd1769"));
+  assert.ok(provedUnionRes.zkClaim.proofBytesHex.startsWith("0x2f34b762"));
 
   const indepValid = verifyGroth16PairingProof({
     vk: publicZkCfg.groth16VerifyingKey,

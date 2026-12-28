@@ -126,7 +126,7 @@ fn risc0_tagged_struct(tag: &str, down: &[[u8; 32]], data: &[u8]) -> [u8; 32] {
     bytes
 }
 
-/// Computes the exact RISC Zero v1.2 `ReceiptClaim` digest from `(image_id, canonical_journal_json)`,
+/// Computes the exact RISC Zero v3.2 `ReceiptClaim` digest from `(image_id, canonical_journal_json)`,
 /// matching `submitVerifiedRisc0Receipt` (`node/src/agentic/passport.ts` + `risc0Verifier.ts`).
 fn compute_risc0_claim_digest_hex(image_id_words: [u32; 8], canonical_journal_json: &[u8]) -> String {
     let zero32 = [0u8; 32];

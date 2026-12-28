@@ -8,7 +8,7 @@ description = "Self-hosted Railway RISC Zero zkVM STARK & hybrid epoch prover fo
 [dependencies]
 ftdp-risc0-core = { path = "../core" }
 ftdp-risc0-methods = { path = "../methods" }
-risc0-zkvm = { version = "1.2", features = ["prove"] }
+risc0-zkvm = { version = "3.2.0", default-features = false, features = ["prove"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"

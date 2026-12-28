@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { bls12_381 } from "@noble/curves/bls12-381";
 
 export const RISC0_CLAIM_SPEC = "risc0.ReceiptClaim/v1.2";
-export const RISC0_GROTH16_SELECTOR = "0x50bd1769"; // RISC Zero v1.2 Groth16 verifier selector
+export const RISC0_GROTH16_SELECTOR = "0x2f34b762"; // RISC Zero v3.2.0 Groth16 verifier selector (GHSA-q269-jqj2-29mg)
 
 export const DEFAULT_FTDP_RISC0_IMAGE_ID = `0x${crypto
   .createHash("sha256")

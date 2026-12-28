@@ -8,4 +8,4 @@ license = "MIT"
 
 [dependencies]
 ftdp-risc0-core = { path = "../../core" }
-risc0-zkvm = { version = "1.2", default-features = false, features = ["std"] }
+risc0-zkvm = { version = "3.2.0", default-features = false, features = ["std"] }

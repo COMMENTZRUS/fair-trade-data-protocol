@@ -10,7 +10,7 @@
  */
 
 export const PINNED_RISC0_CLAIM_SPEC = "risc0.ReceiptClaim/v1.2";
-export const PINNED_RISC0_GROTH16_SELECTOR = "0x50bd1769";
+export const PINNED_RISC0_GROTH16_SELECTOR = "0x2f34b762";
 export const PINNED_RISC0_IMAGE_ID = "0x6dfa017c21b8745ed6bb58104babbaa325e42279e2b066e079060f65fb29e18c";
 export const PINNED_GROTH16_CIRCUIT_ID = "ftdp-risc0-claim-zero-pii-v2";
 export const PINNED_GROTH16_VK_DIGEST = "0x704c6c0a27c0280242d708777df2c1e2c29a9309b3ec74e2a788ffd59efb28b7";
