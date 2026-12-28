@@ -338,11 +338,6 @@ export function LandingPage({
         <div className="v2-container">
           <div className="v2-hero-grid">
             <div>
-              <div className="v2-eyebrow dark">
-                <span className="v2-live-dot" />
-                Live Today · Paid in Digital US Dollars (USDC) · Zero Personal Info Shared
-              </div>
-
               <h1 className="v2-hero-title">
                 A Privacy-First{" "}
                 <span className="v2-gradient-text">Behavioral Data Layer</span>{" "}
