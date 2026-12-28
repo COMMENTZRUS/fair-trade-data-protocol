@@ -7,7 +7,7 @@
 
 import { scrubLocalPath } from "./firewall.js";
 
-const MAX_LOCAL_SESSIONS = 300;
+const MAX_LOCAL_SESSIONS = 1500;
 const MAX_ENTRIES_PER_SESSION = 40;
 
 const TOPIC_HUMAN_LABELS = {
@@ -188,6 +188,10 @@ export function filterLocalSessions(sessions, { q = "", preset = "all", nowSec =
     const c = nowSec - 182 * 86400;
     fromSec = c - 45 * 86400;
     toSec = c + 45 * 86400;
+  } else if (preset === "1y") {
+    fromSec = nowSec - 365 * 86400;
+  } else if (preset === "2y") {
+    fromSec = nowSec - 730 * 86400;
   }
 
   const terms = String(q || "")
@@ -214,9 +218,34 @@ export function filterLocalSessions(sessions, { q = "", preset = "all", nowSec =
   });
 }
 
+const REFLECTIVE_INSIGHT_RE =
+  /(about me|who am i|tell you about me|say about me|personality|habits?|patterns?|vibe|roast|obsess|interests?|kind of person|describe me|rabbit ?holes?|what am i into|analyze my|sleep|chronotype|night owl|early bird|insomnia|work schedule|profession|job hunt|career|travel|location|media|taste|shopping psychology|brand loyalty|deal hunt|cognitive|curiosit|attention span|insecu|anxiet|worr|late[- ]night|hobb|resolution|season|trajectory|stabil|upheaval|milestone|life change|routine|social circle|gift|household|20 things|insights?)/i;
+
+const REFERENCE_HOST_RE = /(wikipedia\.org|arxiv\.org|github\.com|gitlab\.com|stackoverflow\.com|developer\.mozilla\.org|docs\.|medium\.com|substack\.com|scholar\.google|pubmed\.ncbi)/i;
+const AGGREGATOR_HOST_RE = /(news\.ycombinator\.com|reddit\.com|x\.com|twitter\.com|tiktok\.com|instagram\.com|threads\.net|bsky\.app|facebook\.com|linkedin\.com)/i;
+const MEDIA_HOST_RE = /(youtube\.com|netflix\.com|spotify\.com|twitch\.tv|imdb\.com|letterboxd\.com|goodreads\.com|hulu\.com|max\.com|disneyplus\.com|soundcloud\.com|podcasts\.apple\.com|steam|ign\.com|fandom\.com)/i;
+const NEWS_HOST_RE = /(nytimes\.com|wsj\.com|washingtonpost\.com|theguardian\.com|bbc\.|reuters\.com|apnews\.com|bloomberg\.com|ft\.com|economist\.com|theatlantic\.com|substack\.com|npr\.org|techcrunch\.com|theverge\.com|arstechnica\.com|coindesk\.com|cointelegraph\.com)/i;
+
+const TRAVEL_CUE_RE = /\b(flight|airline|airport|hotel|airbnb|vrbo|booking\.com|expedia|kayak|itinerary|transit|subway|train|weather|trip|vacation|passport|maps)\b/i;
+const CAREER_CUE_RE = /\b(resume|cv|interview|salary|glassdoor|indeed|linkedin\.com\/jobs|levels\.fyi|job|hiring|onboarding|cover letter|portfolio|certification)\b/i;
+const HOUSEHOLD_CUE_RE = /\b(mortgage|home inspection|diy|repair|ikea|homedepot|lowes|zillow|redfin|apartment|moving|pet|dog|cat|puppy|vet|baby|nursery|stroller|parenting|garden|renovat)\b/i;
+const SOCIAL_GIFT_CUE_RE = /\b(gift|birthday|anniversary|wedding|party|invite|group trip|restaurant|dinner|date idea|present|florist)\b/i;
+const FINANCE_PUBLIC_CUE_RE = /\b(stock|ticker|etf|index fund|retirement|401k|roth|tax|budget|interest rate|inflation|macro|earnings|sec\.gov|investopedia|marketwatch|yahoo finance)\b/i;
+
+function computeJaccardPct(setA, setB) {
+  if (setA.size === 0 || setB.size === 0) return 0;
+  let inter = 0;
+  for (const item of setA) {
+    if (setB.has(item)) inter += 1;
+  }
+  const union = setA.size + setB.size - inter;
+  return union > 0 ? Math.round((inter / union) * 100) : 0;
+}
+
 /**
- * Computes a compact behavioral pattern snapshot across ALL local sessions (runs 100% in browser)
- * so Gemini can read time-of-day rhythms, deep-reading vs tab-hopping, and recurring obsessions.
+ * Computes a rich behavioral pattern snapshot across ALL local sessions (runs 100% in browser)
+ * covering routines/chronotype, work rhythm, shopping psychology, cognitive style, evolving
+ * vs. faded hobbies, seasonal cycles, and stability vs. upheaval — with zero fabricated claims.
  */
 export function buildLocalHistoryProfile(sessions, tzOffsetMinutes = new Date().getTimezoneOffset()) {
   const list = Array.isArray(sessions) ? sessions : [];
@@ -226,57 +255,244 @@ export function buildLocalHistoryProfile(sessions, tzOffsetMinutes = new Date().
   let maxTs = 0;
   let totalSec = 0;
   let pageCount = 0;
+  let deepDiveSessions = 0;
+  let skimSessions = 0;
+  let scrollSum = 0;
+  let scrollCount = 0;
+  let videoSignals = 0;
+  let comparisonSignals = 0;
+  let cartSignals = 0;
+  let researchSignals = 0;
+  let shoppingSessions = 0;
+  let weekdayDaytimeSessions = 0;
+  let weekendSessions = 0;
+  let lateNightSessions = 0;
+  let twoToFourAmCount = 0;
+  let travelCues = 0;
+  let careerCues = 0;
+  let householdCues = 0;
+  let socialGiftingCues = 0;
+  let newsEditorialCues = 0;
+  let financePublicCues = 0;
+
   const topicSec = new Map();
   const topicSessions = new Map();
+  const topicHosts = new Map();
   const domainMap = new Map();
+  const weekdayTopicCounts = new Map();
+  const weekdayDomainCounts = new Map();
+  const lateNightTopicCounts = new Map();
+  const mediaHostCounts = new Map();
+  const refHostCounts = new Map();
+  const aggHostCounts = new Map();
+  const entertainmentTopicCounts = new Map();
+  const monthlyMap = new Map();
+  const dayFirstHour = new Map();
+  const dayLastHour = new Map();
+  const daytimeHourCounts = new Array(8).fill(0); // hours 9..16
   const timeOfDay = { morning: 0, afternoon: 0, evening: 0, lateNight: 0 };
   const channelCounts = new Map();
   const highlightCounts = new Map();
 
-  for (const s of list) {
+  const sortedByTime = [...list]
+    .filter((s) => s && typeof s === "object")
+    .sort((a, b) => Number(a.startedAt || 0) - Number(b.startedAt || 0));
+
+  for (const s of sortedByTime) {
     const startSec = Number(s?.startedAt || 0);
+    const localDate = startSec > 0 ? new Date(startSec * 1000 - tzOffsetMinutes * 60_000) : null;
+    const hr = localDate ? localDate.getUTCHours() : 12;
+    const dayKey = localDate ? localDate.toISOString().slice(0, 10) : "";
+    const monthKey = dayKey ? dayKey.slice(0, 7) : "";
+    const dow = localDate ? localDate.getUTCDay() : 3; // 0=Sun, 6=Sat
+    const isWeekend = dow === 0 || dow === 6;
+    const isLateNightWindow = hr >= 22 || hr < 5;
+    const isWeekdayDaytime = !isWeekend && hr >= 9 && hr < 17;
+
     if (startSec > 0) {
       if (startSec < minTs) minTs = startSec;
       if (startSec > maxTs) maxTs = startSec;
-      const d = new Date(startSec * 1000 - tzOffsetMinutes * 60_000);
-      const hr = d.getUTCHours();
       if (hr >= 5 && hr < 12) timeOfDay.morning += 1;
       else if (hr >= 12 && hr < 17) timeOfDay.afternoon += 1;
       else if (hr >= 17 && hr < 22) timeOfDay.evening += 1;
       else timeOfDay.lateNight += 1;
+
+      if (hr >= 23 || hr < 5) lateNightSessions += 1;
+      if (hr >= 2 && hr < 5) twoToFourAmCount += 1;
+      if (isWeekend) weekendSessions += 1;
+      if (isWeekdayDaytime) {
+        weekdayDaytimeSessions += 1;
+        daytimeHourCounts[hr - 9] += 1;
+      }
+      if (dayKey) {
+        const floatHr = hr + (localDate ? localDate.getUTCMinutes() / 60 : 0);
+        // Treat hours 00-04 as continuation only when checking late-night separately; for wake/sleep window clamp daytime 5..23
+        const normHr = floatHr < 4 ? floatHr + 24 : floatHr;
+        const prevFirst = dayFirstHour.get(dayKey);
+        const prevLast = dayLastHour.get(dayKey);
+        if (prevFirst === undefined || normHr < prevFirst) dayFirstHour.set(dayKey, normHr);
+        if (prevLast === undefined || normHr > prevLast) dayLastHour.set(dayKey, normHr);
+      }
+    }
+
+    const entries = Array.isArray(s?.entries) ? s.entries : [];
+    const sessDwell = Number(s?.totalDwellSeconds || 0) || entries.reduce((acc, e) => acc + Math.max(1, Number(e?.dwellSeconds || 20)), 0);
+    if (sessDwell >= 900) deepDiveSessions += 1;
+    else if (entries.length > 0 && sessDwell / entries.length < 60) skimSessions += 1;
+    if (typeof s?.maxScrollPct === "number" && s.maxScrollPct > 0) {
+      scrollSum += s.maxScrollPct;
+      scrollCount += 1;
     }
 
     const seenSessionTopics = new Set();
+    let sessHasShopping = false;
+    let sessTravel = false;
+    let sessCareer = false;
+    let sessHousehold = false;
+    let sessSocial = false;
+    let sessNews = false;
+    let sessFinance = false;
+
     if (Array.isArray(s?.highlights)) {
       for (const h of s.highlights) {
         if (typeof h === "string" && h.trim()) {
           highlightCounts.set(h, (highlightCounts.get(h) || 0) + 1);
+          if (h.startsWith("🎬")) videoSignals += 1;
+          if (/cart/i.test(h)) cartSignals += 1;
+          if (/compare|evaluat|size/i.test(h)) comparisonSignals += 1;
+          if (h.startsWith("📖")) researchSignals += 1;
         }
       }
     }
 
-    for (const e of Array.isArray(s?.entries) ? s.entries : []) {
+    for (const e of entries) {
       const sec = Math.max(1, Number(e?.dwellSeconds || 20));
       totalSec += sec;
       pageCount += 1;
       const topic = String(e?.topic || s?.topics?.[0] || "general-web").trim().toLowerCase();
+      const host = String(e?.host || "").trim().toLowerCase().replace(/^www\./, "");
+      const titleAndPath = `${e?.titleClean || ""} ${e?.pathClean || ""} ${host} ${topic}`;
+
       if (topic) {
         topicSec.set(topic, (topicSec.get(topic) || 0) + sec);
         seenSessionTopics.add(topic);
+        if (isWeekdayDaytime) weekdayTopicCounts.set(topic, (weekdayTopicCounts.get(topic) || 0) + 1);
+        if (isLateNightWindow) lateNightTopicCounts.set(topic, (lateNightTopicCounts.get(topic) || 0) + 1);
+        if (/ecommerce|shopping|apparel|running-shoes|automotive|consumer-tech/.test(topic)) sessHasShopping = true;
+        if (/media-entertainment|gaming|sports-news/.test(topic)) {
+          entertainmentTopicCounts.set(topic, (entertainmentTopicCounts.get(topic) || 0) + 1);
+        }
+        if (host) {
+          let hSet = topicHosts.get(topic);
+          if (!hSet) {
+            hSet = new Set();
+            topicHosts.set(topic, hSet);
+          }
+          hSet.add(host);
+        }
       }
-      const host = String(e?.host || "").trim().toLowerCase().replace(/^www\./, "");
       if (host) {
         const prev = domainMap.get(host) || { visits: 0, sec: 0 };
         prev.visits += 1;
         prev.sec += sec;
         domainMap.set(host, prev);
+        if (isWeekdayDaytime) weekdayDomainCounts.set(host, (weekdayDomainCounts.get(host) || 0) + 1);
+        if (MEDIA_HOST_RE.test(host)) mediaHostCounts.set(host, (mediaHostCounts.get(host) || 0) + 1);
+        if (REFERENCE_HOST_RE.test(host)) refHostCounts.set(host, (refHostCounts.get(host) || 0) + 1);
+        if (AGGREGATOR_HOST_RE.test(host)) aggHostCounts.set(host, (aggHostCounts.get(host) || 0) + 1);
+        if (NEWS_HOST_RE.test(host)) sessNews = true;
       }
       const ch = String(e?.intentChannel || "web").trim().toLowerCase();
-      if (ch) channelCounts.set(ch, (channelCounts.get(ch) || 0) + 1);
+      if (ch) {
+        channelCounts.set(ch, (channelCounts.get(ch) || 0) + 1);
+        if (ch === "shopping" || ch === "ecommerce") sessHasShopping = true;
+        if (ch === "video") videoSignals += 1;
+      }
+      const stage = String(e?.intentStage || "").trim().toLowerCase();
+      if (stage === "high-intent-cart" || stage === "cart") cartSignals += 1;
+      else if (stage === "product-evaluation" || stage === "comparison") comparisonSignals += 1;
+      else if (stage === "research") researchSignals += 1;
+
+      if (TRAVEL_CUE_RE.test(titleAndPath)) sessTravel = true;
+      if (CAREER_CUE_RE.test(titleAndPath)) sessCareer = true;
+      if (HOUSEHOLD_CUE_RE.test(titleAndPath)) sessHousehold = true;
+      if (SOCIAL_GIFT_CUE_RE.test(titleAndPath)) sessSocial = true;
+      if (FINANCE_PUBLIC_CUE_RE.test(titleAndPath)) sessFinance = true;
     }
+
+    if (sessHasShopping) shoppingSessions += 1;
+    if (sessTravel) travelCues += 1;
+    if (sessCareer) careerCues += 1;
+    if (sessHousehold) householdCues += 1;
+    if (sessSocial) socialGiftingCues += 1;
+    if (sessNews) newsEditorialCues += 1;
+    if (sessFinance) financePublicCues += 1;
 
     for (const t of seenSessionTopics) {
       topicSessions.set(t, (topicSessions.get(t) || 0) + 1);
+    }
+
+    if (monthKey) {
+      let m = monthlyMap.get(monthKey);
+      if (!m) {
+        m = { sessions: 0, topics: new Map() };
+        monthlyMap.set(monthKey, m);
+      }
+      m.sessions += 1;
+      for (const t of seenSessionTopics) {
+        m.topics.set(t, (m.topics.get(t) || 0) + 1);
+      }
+    }
+  }
+
+  // Chronotype summary
+  const firstHours = Array.from(dayFirstHour.values());
+  const lastHours = Array.from(dayLastHour.values());
+  const avgFirstHour = firstHours.length > 0 ? Math.round((firstHours.reduce((a, b) => a + b, 0) / firstHours.length) * 10) / 10 : undefined;
+  const avgLastHourRaw = lastHours.length > 0 ? lastHours.reduce((a, b) => a + b, 0) / lastHours.length : undefined;
+  const avgLastHour = avgLastHourRaw !== undefined ? Math.round(((avgLastHourRaw % 24) * 10)) / 10 : undefined;
+  const lateNightPct = Math.round((lateNightSessions / Math.max(1, list.length)) * 100);
+  const chronotypeLabel =
+    dayFirstHour.size < 3
+      ? "early-data"
+      : lateNightPct >= 30 || (avgLastHourRaw !== undefined && avgLastHourRaw >= 24)
+        ? "night-owl"
+        : avgFirstHour !== undefined && avgFirstHour <= 7.5 && lateNightPct < 10
+          ? "early-bird"
+          : lateNightPct >= 15
+            ? "evening-lean"
+            : "daytime";
+
+  // Topic evolution (earlier half vs recent half)
+  const midIdx = Math.floor(sortedByTime.length / 2);
+  const earlyTopics = new Map();
+  const recentTopics = new Map();
+  if (sortedByTime.length >= 6) {
+    for (let i = 0; i < sortedByTime.length; i++) {
+      const target = i < midIdx ? earlyTopics : recentTopics;
+      const tSet = new Set();
+      for (const t of sortedByTime[i].topics || []) {
+        const clean = String(t || "").trim().toLowerCase();
+        if (clean && clean !== "general-web") tSet.add(clean);
+      }
+      for (const t of tSet) target.set(t, (target.get(t) || 0) + 1);
+    }
+  }
+  const earlyKeys = new Set(earlyTopics.keys());
+  const recentKeys = new Set(recentTopics.keys());
+  const risingTopics = [];
+  const steadyTopics = [];
+  const fadedTopics = [];
+  if (sortedByTime.length >= 6) {
+    for (const [t, rCnt] of Array.from(recentTopics.entries()).sort((a, b) => b[1] - a[1])) {
+      const eCnt = earlyTopics.get(t) || 0;
+      if (eCnt === 0 && rCnt >= 2) risingTopics.push(t);
+      else if (eCnt > 0 && rCnt >= eCnt * 1.5 && rCnt >= 2) risingTopics.push(t);
+      else if (eCnt > 0 && rCnt >= 1) steadyTopics.push(t);
+    }
+    for (const [t, eCnt] of Array.from(earlyTopics.entries()).sort((a, b) => b[1] - a[1])) {
+      const rCnt = recentTopics.get(t) || 0;
+      if (eCnt >= 2 && rCnt === 0) fadedTopics.push(t);
     }
   }
 
@@ -288,12 +504,50 @@ export function buildLocalHistoryProfile(sessions, tzOffsetMinutes = new Date().
     }
   };
 
+  const spanDays = minTs < Infinity && maxTs > 0 ? Math.max(1, Math.round((maxTs - minTs) / 86_400) + 1) : 1;
+  const activeDays = Math.max(1, dayFirstHour.size);
+  const confidence =
+    spanDays >= 360 ? "long-term" : spanDays >= 90 ? "established" : spanDays >= 14 ? "growing" : "early";
+
+  // Loyalty & shopping style
+  const totalDomainVisits = Array.from(domainMap.values()).reduce((sum, x) => sum + x.visits, 0) || 1;
+  const top3Visits = Array.from(domainMap.values())
+    .sort((a, b) => b.visits - a.visits)
+    .slice(0, 3)
+    .reduce((sum, x) => sum + x.visits, 0);
+  const loyaltyTopDomainSharePct = Math.round((top3Visits / totalDomainVisits) * 100);
+  const shoppingStyleLabel =
+    shoppingSessions === 0
+      ? "minimal"
+      : comparisonSignals + researchSignals >= cartSignals * 2 && comparisonSignals >= 1
+        ? "methodical-researcher"
+        : cartSignals > 0 && comparisonSignals === 0
+          ? "quick-decider"
+          : "browser";
+
+  const avgPageMinutes = pageCount > 0 ? Math.round((totalSec / pageCount / 60) * 10) / 10 : undefined;
+  const cognitiveLabel =
+    avgPageMinutes !== undefined && (avgPageMinutes >= 3 || deepDiveSessions >= list.length * 0.4)
+      ? "deep-diver"
+      : avgPageMinutes !== undefined && avgPageMinutes < 1.0
+        ? "skimmer"
+        : "balanced";
+
+  const quietestDaytimeHour =
+    weekdayDaytimeSessions >= 8
+      ? 9 + daytimeHourCounts.indexOf(Math.min(...daytimeHourCounts))
+      : undefined;
+
   return {
     totalSessions: list.length,
     ...(minTs < Infinity ? { earliestDate: fmtDate(minTs) } : {}),
     ...(maxTs > 0 ? { latestDate: fmtDate(maxTs) } : {}),
+    spanDays,
+    activeDays,
+    avgSessionsPerWeek: Math.round((list.length / Math.max(1, spanDays / 7)) * 10) / 10,
+    confidence,
     totalMinutes: Math.max(1, Math.round(totalSec / 60)),
-    avgPageMinutes: pageCount > 0 ? Math.round((totalSec / pageCount / 60) * 10) / 10 : undefined,
+    avgPageMinutes,
     topTopics: Array.from(topicSec.entries())
       .sort((a, b) => b[1] - a[1])
       .slice(0, 8)
@@ -311,6 +565,68 @@ export function buildLocalHistoryProfile(sessions, tzOffsetMinutes = new Date().
         minutes: Math.max(1, Math.round(info.sec / 60)),
       })),
     timeOfDay,
+    chronotype: {
+      ...(avgFirstHour !== undefined ? { avgFirstHour } : {}),
+      ...(avgLastHour !== undefined ? { avgLastHour } : {}),
+      lateNightPct,
+      twoToFourAmCount,
+      label: chronotypeLabel,
+    },
+    workRhythm: {
+      weekdayDaytimePct: Math.round((weekdayDaytimeSessions / Math.max(1, list.length)) * 100),
+      weekendPct: Math.round((weekendSessions / Math.max(1, list.length)) * 100),
+      ...(quietestDaytimeHour !== undefined ? { quietestDaytimeHour } : {}),
+      topWeekdayTopics: Array.from(weekdayTopicCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([t]) => t),
+      topWeekdayDomains: Array.from(weekdayDomainCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([h]) => h),
+    },
+    lateNightTopics: Array.from(lateNightTopicCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([topic, sessions]) => ({ topic, sessions })),
+    topicArcs: {
+      rising: risingTopics.slice(0, 5),
+      steady: steadyTopics.slice(0, 5),
+      faded: fadedTopics.slice(0, 5),
+      halfOverlapPct: computeJaccardPct(earlyKeys, recentKeys),
+    },
+    shoppingStyle: {
+      shoppingSessions,
+      comparisonSignals,
+      cartSignals,
+      researchSignals,
+      loyaltyTopDomainSharePct,
+      styleLabel: shoppingStyleLabel,
+    },
+    cognitiveStyle: {
+      deepDiveSessions,
+      skimSessions,
+      avgPagesPerSession: Math.round((pageCount / Math.max(1, list.length)) * 10) / 10,
+      ...(scrollCount > 0 ? { avgMaxScrollPct: Math.round(scrollSum / scrollCount) } : {}),
+      referenceHosts: Array.from(refHostCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([h]) => h),
+      aggregatorHosts: Array.from(aggHostCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([h]) => h),
+      styleLabel: cognitiveLabel,
+    },
+    mediaTastes: {
+      topHosts: Array.from(mediaHostCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([h]) => h),
+      videoSignals,
+      entertainmentTopics: Array.from(entertainmentTopicCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([t]) => t),
+    },
+    lifeSignals: {
+      travel: travelCues,
+      career: careerCues,
+      household: householdCues,
+      socialGifting: socialGiftingCues,
+      newsEditorial: newsEditorialCues,
+      financePublic: financePublicCues,
+    },
+    monthlyActivity: Array.from(monthlyMap.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .slice(-24)
+      .map(([month, m]) => ({
+        month,
+        sessions: m.sessions,
+        topTopic: Array.from(m.topics.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || "general-web",
+      })),
     channelMix: Array.from(channelCounts.entries())
       .sort((a, b) => b[1] - a[1])
       .slice(0, 6)
@@ -335,11 +651,8 @@ export function selectSessionsForChat(sessions, question, focusedSessionId = "",
 
   const qLower = String(question || "").toLowerCase();
 
-  // Reflective / "about me" queries: sample diverse deep-dives + chronological spread + distinct topics
-  const isReflectiveQuery =
-    /(about me|who am i|tell you about me|say about me|personality|habits?|patterns?|vibe|roast|obsess|interests?|kind of person|describe me|rabbit ?holes?|what am i into|analyze my)/.test(
-      qLower
-    );
+  // Reflective / "about me" / 20-insight queries: sample diverse deep-dives + chronological spread + distinct topics
+  const isReflectiveQuery = REFLECTIVE_INSIGHT_RE.test(qLower);
   if (isReflectiveQuery && list.length > 0) {
     const maxSample = 12;
     if (list.length <= maxSample) {
@@ -398,6 +711,10 @@ export function selectSessionsForChat(sessions, question, focusedSessionId = "",
     if (n >= 5) preset = "6m";
     else if (n >= 2) preset = "3m";
     else preset = "1m";
+  } else if (/\b2\s*years?\b|\btwo\s+years?\b/.test(qLower)) {
+    preset = "2y";
+  } else if (/\blast\s+year\b|\b1\s*year\b|\bone\s+year\b/.test(qLower)) {
+    preset = "1y";
   } else if (/\blast\s+month\b/.test(qLower)) {
     preset = "1m";
   } else if (/\btoday\b|\byesterday\b/.test(qLower)) {

@@ -2299,6 +2299,28 @@ test("Living History App: AES-256-GCM encrypted vault, Sync Key auth, Privacy Sh
         timeOfDay: { morning: 4, afternoon: 6, evening: 5, lateNight: 9 },
         channelMix: [{ channel: "news", count: 14 }],
         topHighlights: ["📖 75% read"],
+        spanDays: 420,
+        activeDays: 95,
+        avgSessionsPerWeek: 4.2,
+        confidence: "long-term",
+        chronotype: { avgFirstHour: 8.5, avgLastHour: 1.5, lateNightPct: 38, twoToFourAmCount: 11, label: "night-owl" },
+        workRhythm: {
+          weekdayDaytimePct: 48,
+          weekendPct: 22,
+          quietestDaytimeHour: 13,
+          topWeekdayTopics: ["clean-energy"],
+          topWeekdayDomains: ["github.com", "secure.chase.com"],
+        },
+        lateNightTopics: [{ topic: "artificial-intelligence", sessions: 7 }],
+        topicArcs: { rising: ["clean-energy"], steady: ["developer-tools"], faded: ["guitar-lessons"], halfOverlapPct: 34 },
+        shoppingStyle: { shoppingSessions: 6, comparisonSignals: 5, cartSignals: 1, researchSignals: 3, loyaltyTopDomainSharePct: 68, styleLabel: "methodical-researcher" },
+        cognitiveStyle: { deepDiveSessions: 12, skimSessions: 3, avgPagesPerSession: 4.5, avgMaxScrollPct: 81, referenceHosts: ["arxiv.org", "mychart.org"], aggregatorHosts: ["reddit.com"], styleLabel: "deep-diver" },
+        mediaTastes: { topHosts: ["youtube.com", "secure.chase.com"], videoSignals: 4, entertainmentTopics: ["media-entertainment"] },
+        lifeSignals: { travel: 3, career: 2, household: 4, socialGifting: 1, newsEditorial: 6, financePublic: 2 },
+        monthlyActivity: [
+          { month: "2025-11", sessions: 8, topTopic: "guitar-lessons" },
+          { month: "2026-11", sessions: 16, topTopic: "clean-energy" },
+        ],
       },
       sessions: [
         {
@@ -2326,6 +2348,11 @@ test("Living History App: AES-256-GCM encrypted vault, Sync Key auth, Privacy Sh
   assert.ok(capturedSystemPrompt.includes("BEHAVIORAL PATTERN SNAPSHOT"));
   assert.ok(capturedSystemPrompt.includes("github.com (18x)"));
   assert.ok(!capturedSystemPrompt.includes("chase.com"), "Sensitive domain in historyProfile must be stripped");
+  assert.ok(!capturedSystemPrompt.includes("mychart.org"), "Medical domain in historyProfile must be stripped");
+  assert.ok(capturedSystemPrompt.includes("Sleep/chronotype cue: night-owl"));
+  assert.ok(capturedSystemPrompt.includes("faded/dropped=guitar-lessons"));
+  assert.ok(capturedSystemPrompt.includes("Shopping psychology: methodical-researcher"));
+  assert.ok(capturedSystemPrompt.includes("PRIVACY SHIELD & EMPATHY BOUNDARY"));
   assert.ok(capturedSystemPrompt.includes("📖 75% read"));
   assert.ok(capturedSystemPrompt.includes("Max scroll: 88%"));
   assert.ok(capturedSystemPrompt.includes("read between the lines"));

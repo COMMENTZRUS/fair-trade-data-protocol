@@ -847,6 +847,87 @@ test("buildLocalHistoryProfile & selectSessionsForChat support reflective patter
   assert.ok(pickedIds.has("lh_15"), "Should include highest-dwell / latest session");
 });
 
+test("buildLocalHistoryProfile & byoModel surface 20-dimension long-term human insights honestly", () => {
+  const janY1 = Math.floor(Date.UTC(2025, 0, 15, 14, 0, 0) / 1000); // Wed 14:00 UTC (weekday daytime)
+  const sessions = [];
+  // Year 1: early guitar hobby + weekday work + shopping comparisons
+  for (let i = 0; i < 6; i++) {
+    sessions.push({
+      sessionId: `y1_${i}`,
+      startedAt: janY1 + i * 86400 * 30,
+      endedAt: janY1 + i * 86400 * 30 + 1800,
+      title: `Year 1 Session ${i}`,
+      summary: "Research & guitar",
+      topics: ["guitar-lessons", "developer-tools", "running-shoes"],
+      totalDwellSeconds: 1800,
+      maxScrollPct: 82,
+      highlights: ["📖 75% read", "🔍 Comparing"],
+      entries: [
+        { host: "github.com", pathClean: "/repo", titleClean: "API Docs & Resume Prep", topic: "developer-tools", intentChannel: "web", dwellSeconds: 900 },
+        { host: "youtube.com", pathClean: "/watch", titleClean: "Guitar Chord Lesson", topic: "guitar-lessons", intentChannel: "video", dwellSeconds: 450 },
+        { host: "runnersworld.com", pathClean: "/shoes", titleClean: "Shoe Review Compare", topic: "running-shoes", intentChannel: "shopping", intentStage: "comparison", dwellSeconds: 450 },
+      ],
+    });
+  }
+  // Year 2: late-night AI/travel/home shifts, guitar faded out
+  const janY2 = Math.floor(Date.UTC(2026, 0, 15, 3, 0, 0) / 1000); // 03:00 UTC (late night spike)
+  for (let i = 0; i < 8; i++) {
+    sessions.push({
+      sessionId: `y2_${i}`,
+      startedAt: janY2 + i * 86400 * 25,
+      endedAt: janY2 + i * 86400 * 25 + 1500,
+      title: `Year 2 Session ${i}`,
+      summary: "AI & trips & house",
+      topics: ["artificial-intelligence", "travel-hospitality", "home-improvement"],
+      totalDwellSeconds: 1500,
+      maxScrollPct: 76,
+      highlights: ["🎬 Watched 75%"],
+      entries: [
+        { host: "arxiv.org", pathClean: "/abs/123", titleClean: "AI Paper", topic: "artificial-intelligence", intentChannel: "web", dwellSeconds: 900 },
+        { host: "reddit.com", pathClean: "/r/travel", titleClean: "Tokyo Flight Hotel Itinerary", topic: "travel-hospitality", intentChannel: "news", dwellSeconds: 300 },
+        { host: "homedepot.com", pathClean: "/diy", titleClean: "DIY Mortgage Repair Checklist", topic: "home-improvement", intentChannel: "shopping", intentStage: "comparison", dwellSeconds: 300 },
+      ],
+    });
+  }
+
+  const profile = buildLocalHistoryProfile(sessions, 0);
+  assert.equal(profile.confidence, "long-term");
+  assert.ok(profile.spanDays >= 360);
+  assert.equal(profile.chronotype.label, "night-owl");
+  assert.ok(profile.chronotype.twoToFourAmCount >= 8);
+  assert.ok(profile.workRhythm.weekdayDaytimePct > 0);
+  assert.ok(profile.lateNightTopics.some((t) => t.topic === "artificial-intelligence"));
+  assert.ok(profile.topicArcs.faded.includes("guitar-lessons"));
+  assert.ok(profile.topicArcs.rising.includes("artificial-intelligence"));
+  assert.equal(profile.shoppingStyle.styleLabel, "methodical-researcher");
+  assert.equal(profile.cognitiveStyle.styleLabel, "deep-diver");
+  assert.ok(profile.cognitiveStyle.referenceHosts.includes("arxiv.org"));
+  assert.ok(profile.cognitiveStyle.aggregatorHosts.includes("reddit.com"));
+  assert.ok(profile.mediaTastes.topHosts.includes("youtube.com"));
+  assert.ok(profile.lifeSignals.travel > 0 && profile.lifeSignals.household > 0 && profile.lifeSignals.career > 0);
+  assert.ok(profile.monthlyActivity.length >= 12);
+
+  // Trigger reflective query for sleep/chronotype/20 insights
+  const sleepPick = selectSessionsForChat(sessions, "What does my sleep schedule and chronotype look like over the last 2 years?");
+  assert.match(sleepPick.scopeLabel, /Personal Pattern Read/i);
+
+  // Prompt carries full snapshot + Privacy Shield honesty rule
+  const built = buildLivingHistoryContextMessages({
+    question: "Give me 20 insights about my browsing over the last 2 years, including health and finances",
+    selectedSessions: sleepPick.selected,
+    allSessions: sessions,
+    scopeLabel: sleepPick.scopeLabel,
+    tzOffsetMinutes: 0,
+  });
+  const sys = built.messages[0].content;
+  const userMsg = built.messages[built.messages.length - 1].content;
+  assert.match(userMsg, /Sleep\/chronotype cue: night-owl/);
+  assert.match(userMsg, /faded\/dropped=.*guitar-lessons/);
+  assert.match(userMsg, /Shopping psychology: methodical-researcher/);
+  assert.match(sys, /PRIVACY SHIELD & EMPATHY BOUNDARY/);
+  assert.match(sys, /intentionally BLOCKS medical\/healthcare portals/);
+});
+
 test("OpenRouter OAuth PKCE flow, defense-in-depth context injection & direct chat client work cleanly", async () => {
   // 1. RFC 7636 PKCE pair + S256 verification + auth URL construction
   const pkce = await generatePkcePair();
