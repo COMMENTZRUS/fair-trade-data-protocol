@@ -155,21 +155,31 @@ export class DualChainMeteringWorker {
 
       if (evmChanged && evmSplitter && this.opts.evmSigner && this.opts.onEvmRelay) {
         try {
-          const nonce = this.opts.getEvmNonce ? await this.opts.getEvmNonce(evmSplitter) : 0n;
+          const baseNonce = this.opts.getEvmNonce ? await this.opts.getEvmNonce(evmSplitter) : 0n;
           const deadline = BigInt(nowSec + 3600);
-          const signed = await signSetSharesMultiMeta(this.opts.evmSigner, {
-            splitterAddress: evmSplitter,
-            chainId: this.opts.evmChainId ?? BigInt(union.evm?.chainId ?? 100),
-            updates: evmUpdates,
-            nonce,
-            deadline,
-          });
-          await this.opts.onEvmRelay({
-            unionId: union.id,
-            splitterAddress: evmSplitter,
-            updates: evmUpdates,
-            ...signed,
-          });
+          // Chunk EVM setSharesMultiMeta batches to <= 150 updates per tx (configurable 1..200) to avoid block gas OOG reverts
+          const rawBatchSize = Number(process.env.FTDP_EVM_SHARES_BATCH_SIZE || 150);
+          const evmBatchSize = Number.isFinite(rawBatchSize)
+            ? Math.max(1, Math.min(200, Math.floor(rawBatchSize)))
+            : 150;
+          let chunkIdx = 0;
+          for (let offset = 0; offset < evmUpdates.length; offset += evmBatchSize) {
+            const updateChunk = evmUpdates.slice(offset, offset + evmBatchSize);
+            const signed = await signSetSharesMultiMeta(this.opts.evmSigner, {
+              splitterAddress: evmSplitter,
+              chainId: this.opts.evmChainId ?? BigInt(union.evm?.chainId ?? 100),
+              updates: updateChunk,
+              nonce: baseNonce + BigInt(chunkIdx),
+              deadline,
+            });
+            await this.opts.onEvmRelay({
+              unionId: union.id,
+              splitterAddress: evmSplitter,
+              updates: updateChunk,
+              ...signed,
+            });
+            chunkIdx += 1;
+          }
           this.lastEvmDigest.set(union.id, evmDigest);
           evmRelayed += 1;
         } catch (err) {

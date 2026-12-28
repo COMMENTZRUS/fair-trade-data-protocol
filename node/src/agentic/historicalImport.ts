@@ -370,32 +370,7 @@ export function applyHistoricalImportBatch(
   records: FtdpRecord[],
   sourceFormat: HistoricalSourceFormat
 ): HistoricalImportSummary {
-  if (!store.state.anonRecords[deploymentId]) store.state.anonRecords[deploymentId] = [];
-  if (!store.state.userFlags[deploymentId]) store.state.userFlags[deploymentId] = {};
-
-  const existingIds = new Set(store.state.anonRecords[deploymentId].map((r) => r.meta.recordId));
-  let importedCount = 0;
-  let skippedDuplicates = 0;
-
-  for (const rec of records) {
-    if (existingIds.has(rec.meta.recordId)) {
-      skippedDuplicates += 1;
-      continue;
-    }
-    existingIds.add(rec.meta.recordId);
-    store.state.anonRecords[deploymentId].push({
-      meta: rec.meta,
-      flags: rec.flags,
-      anon: rec.anon,
-    });
-    store.state.userFlags[deploymentId][rec.meta.uidHash.toLowerCase()] = rec.flags;
-    importedCount += 1;
-  }
-
-  if (importedCount > 0) {
-    store.persist();
-  }
-
+  const batchRes = store.addRecordsBatch(deploymentId, records);
   const tree = store.buildConsentTree(deploymentId);
   const enrolledUnionIds = Object.values(store.state.unions)
     .filter((u) => u.deploymentIds.includes(deploymentId))
@@ -405,9 +380,9 @@ export function applyHistoricalImportBatch(
     accepted: true,
     deploymentId,
     sourceFormat,
-    importedCount,
-    skippedDuplicates,
-    totalDeploymentRecords: store.state.anonRecords[deploymentId].length,
+    importedCount: batchRes.added,
+    skippedDuplicates: batchRes.duplicate,
+    totalDeploymentRecords: store.getRecordCount(deploymentId),
     merkleRoot: tree.root,
     leafCount: tree.leaves.length,
     enrolledUnionIds,

@@ -162,10 +162,10 @@ jobs:
         run: |
           export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
           mkdir -p contracts-solana/admin-union/target/deploy contracts-solana/spl-union/target/deploy
-          cargo build-sbf --tools-version v1.58 \
+          cargo build-sbf \
             --manifest-path contracts-solana/admin-union/programs/multi-splitter-solana/Cargo.toml \
             --sbf-out-dir contracts-solana/admin-union/target/deploy
-          cargo build-sbf --tools-version v1.58 \
+          cargo build-sbf \
             --manifest-path contracts-solana/spl-union/programs/multi-splitter-solana/Cargo.toml \
             --sbf-out-dir contracts-solana/spl-union/target/deploy
           ls -lh contracts-solana/admin-union/target/deploy/*.so contracts-solana/spl-union/target/deploy/*.so

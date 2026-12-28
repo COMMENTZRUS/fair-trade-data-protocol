@@ -376,11 +376,6 @@ if (piiCrypto.isEphemeralKey && (process.env.FTDP_DATA_DIR || process.env.DEFRAD
   );
 }
 
-if (process.env.FTDP_SEED_DEMO === "true") {
-  seedDemoData(store, piiCrypto);
-}
-ensureCanonicalSolanaUnions(store);
-
 const defraClient =
   process.env.FTDP_STORAGE_DRIVER === "defradb" || process.env.DEFRADB_URL
     ? new DefraClient({
@@ -494,54 +489,78 @@ if (
     })
   );
 }
-const { server } = createFtdpServer({
-  store,
-  apiKey: process.env.FTDP_API_KEY || undefined,
-  jwtSecret: process.env.FTDP_JWT_SECRET || undefined,
-  corsOrigin: process.env.FTDP_CORS_ORIGIN || (isProdRuntime ? "https://fairtradedata.org" : "*"),
-  rpcUrl: process.env.FTDP_RPC_URL || undefined,
-  accessPermissionsAddress: process.env.FTDP_ACCESS_PERMISSIONS_ADDRESS || undefined,
-  defraClient,
-  piiCrypto,
-  chainBridge,
-  reaper,
-  privyAppId: process.env.PRIVY_APP_ID || undefined,
-  privyVerificationKey: process.env.PRIVY_VERIFICATION_KEY || undefined,
-});
-
-server.listen(port, host, () => {
-  console.log(
-    JSON.stringify({
-      level: "info",
-      msg: "ftdp-node listening",
-      host,
-      port,
-      storageDriver: defraClient ? "defradb" : process.env.FTDP_DATA_DIR ? "file" : "memory",
-      workersEnabled: Boolean(merkleWorker || meteringWorker),
-    })
-  );
-  setImmediate(() => {
-    if (dailySnapshotWorker) {
-      dailySnapshotWorker.start();
-    }
-    if (forceRevokeWorker) {
-      const hasPrimaryPollEnv = Boolean((process.env.FTDP_FORCE_REVOKE_POLL_MS || "").trim());
-      const revokePollMs = hasPrimaryPollEnv
-        ? parseIntervalEnv("FTDP_FORCE_REVOKE_POLL_MS", 300_000)
-        : parseIntervalEnv("FTDP_SOLANA_REVOKE_INTERVAL_MS", 300_000);
-      forceRevokeWorker.start(revokePollMs);
-    }
+async function bootstrap() {
+  await store.initAsync();
+  if (process.env.FTDP_SEED_DEMO === "true") {
+    seedDemoData(store, piiCrypto);
+  }
+  ensureCanonicalSolanaUnions(store);
+  const { server } = createFtdpServer({
+    store,
+    apiKey: process.env.FTDP_API_KEY || undefined,
+    jwtSecret: process.env.FTDP_JWT_SECRET || undefined,
+    corsOrigin: process.env.FTDP_CORS_ORIGIN || (isProdRuntime ? "https://fairtradedata.org" : "*"),
+    rpcUrl: process.env.FTDP_RPC_URL || undefined,
+    accessPermissionsAddress: process.env.FTDP_ACCESS_PERMISSIONS_ADDRESS || undefined,
+    defraClient,
+    piiCrypto,
+    chainBridge,
+    reaper,
+    privyAppId: process.env.PRIVY_APP_ID || undefined,
+    privyVerificationKey: process.env.PRIVY_VERIFICATION_KEY || undefined,
   });
-});
 
-for (const sig of ["SIGINT", "SIGTERM"] as const) {
-  process.on(sig, () => {
-    console.log(JSON.stringify({ level: "info", msg: "shutting down ftdp-node", signal: sig }));
-    reaper.stopInterval();
-    merkleWorker?.stop();
-    meteringWorker?.stop();
-    dailySnapshotWorker?.stop();
-    forceRevokeWorker?.stop();
-    server.close(() => process.exit(0));
+  server.listen(port, host, () => {
+    console.log(
+      JSON.stringify({
+        level: "info",
+        msg: "ftdp-node listening",
+        host,
+        port,
+        storageDriver: defraClient ? "defradb" : store.getStorageDriver(),
+        migratedFromLegacy: store.migratedFromLegacy,
+        workersEnabled: Boolean(merkleWorker || meteringWorker),
+      })
+    );
+    setImmediate(() => {
+      if (dailySnapshotWorker) {
+        dailySnapshotWorker.start();
+      }
+      if (forceRevokeWorker) {
+        const hasPrimaryPollEnv = Boolean((process.env.FTDP_FORCE_REVOKE_POLL_MS || "").trim());
+        const revokePollMs = hasPrimaryPollEnv
+          ? parseIntervalEnv("FTDP_FORCE_REVOKE_POLL_MS", 300_000)
+          : parseIntervalEnv("FTDP_SOLANA_REVOKE_INTERVAL_MS", 300_000);
+        forceRevokeWorker.start(revokePollMs);
+      }
+    });
   });
+
+  for (const sig of ["SIGINT", "SIGTERM"] as const) {
+    process.on(sig, () => {
+      console.log(JSON.stringify({ level: "info", msg: "shutting down ftdp-node", signal: sig }));
+      reaper.stopInterval();
+      merkleWorker?.stop();
+      meteringWorker?.stop();
+      dailySnapshotWorker?.stop();
+      forceRevokeWorker?.stop();
+      server.close(() => {
+        void store
+          .flush()
+          .catch((err) => {
+            console.error(JSON.stringify({ level: "error", msg: "store flush failed on shutdown", error: String(err) }));
+          })
+          .finally(() => {
+            store.close();
+            process.exit(0);
+          });
+      });
+    });
+  }
 }
+
+void bootstrap().catch((err) => {
+  console.error(JSON.stringify({ level: "fatal", msg: "ftdp-node startup failed", error: String(err) }));
+  store.close();
+  process.exit(1);
+});

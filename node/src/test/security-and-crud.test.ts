@@ -402,6 +402,8 @@ test("dataId filter excludes untagged records, B2B payoutWallet fallback meters 
     const reloaded = new FtdpStore(tmpDir);
     assert.equal(reloaded.state.deployments[depId]?.name, "B2B Publisher");
     assert.equal(reloaded.state.anonRecords[depId]?.length, 2);
+    reloaded.close();
+    store.close();
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

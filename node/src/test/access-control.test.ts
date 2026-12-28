@@ -35,6 +35,7 @@ test("Persisted GrantExpirationReaper survives FtdpStore restart and reaps expir
       expires: 1_765_501_000,
     });
     assert.equal(reaper1.getActiveGrants().length, 1);
+    store1.close();
 
     // Simulate process restart with fresh store & reaper reading from disk
     const store2 = new FtdpStore(tmpDir);
@@ -50,11 +51,13 @@ test("Persisted GrantExpirationReaper survives FtdpStore restart and reaps expir
     assert.equal(reaped.revokedRelations, 2);
     assert.equal(reaped.droppedReplicators, 1);
     assert.equal(reaper2.getActiveGrants().length, 0);
+    store2.close();
 
     // Confirm removal persisted to disk
     const store3 = new FtdpStore(tmpDir);
     const reaper3 = new GrantExpirationReaper(undefined, store3);
     assert.equal(reaper3.getActiveGrants().length, 0);
+    store3.close();
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

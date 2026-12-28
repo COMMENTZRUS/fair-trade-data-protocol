@@ -16,7 +16,14 @@ import {
   parseSolanaEd25519Keypair,
   resolveSolanaCaip2,
 } from "@ftdp/da-anchor";
-import { DataUnionRecord, SolanaDataUnionClient, SolanaShareUpdate, SolanaTransactionInstruction } from "@ftdp/sdk";
+import {
+  buildAdminAddUserInstruction,
+  DataUnionRecord,
+  deriveAdminUnionPdas,
+  SolanaDataUnionClient,
+  SolanaShareUpdate,
+  SolanaTransactionInstruction,
+} from "@ftdp/sdk";
 import { FtdpStore } from "../store";
 import { ensureAgenticState, getMainnetProgramsMetadata } from "./agenticStore";
 import { ArweaveAns104Signer, uploadPublicArtifactToArweave } from "./arweaveAnchor";
@@ -1528,6 +1535,62 @@ async function broadcastSolanaModifySharesChunksUnlocked(params: {
   const txSignatures: string[] = [];
   if (!ag.lastAppliedSolanaShares[union.id]) ag.lastAppliedSolanaShares[union.id] = {};
 
+  // Preflight: detect which changed contributors already have an initialized UserInfo PDA on-chain
+  // so new contributors execute `add_user` (initializing with target shares) instead of reverting on `modify_shares`.
+  const existingUserSet = new Set<string>();
+  let userPdaCheckAvailable = false;
+  try {
+    const derivedEntries = changedUpdates.map((u) => ({
+      shareholder: u.shareholder,
+      userInfo: deriveAdminUnionPdas({
+        programId: union.solana!.programId,
+        splitterInfo: union.solana!.splitterPda,
+        user: u.shareholder,
+      }).userInfo,
+    }));
+    const existingAll: boolean[] = [];
+    let rpcOk = true;
+    for (let i = 0; i < derivedEntries.length; i += 100) {
+      const slice = derivedEntries.slice(i, i + 100);
+      const { res: acctRes, json: acctJson } = await fetchJsonWithCap<{
+        result?: { value?: Array<{ owner?: string } | null> };
+        error?: unknown;
+      }>(
+        doFetch,
+        rpcUrl,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(12_000),
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "getMultipleAccounts",
+            params: [slice.map((e) => e.userInfo), { encoding: "base64", commitment: "confirmed" }],
+          }),
+        },
+        524_288,
+        "Solana getMultipleAccounts"
+      );
+      if (!acctRes.ok || acctJson?.error || !Array.isArray(acctJson?.result?.value)) {
+        rpcOk = false;
+        break;
+      }
+      for (const v of acctJson.result.value) {
+        existingAll.push(Boolean(v && v.owner === union.solana!.programId));
+      }
+    }
+    if (rpcOk && existingAll.length === derivedEntries.length) {
+      userPdaCheckAvailable = true;
+      for (let i = 0; i < derivedEntries.length; i += 1) {
+        if (existingAll[i]) existingUserSet.add(derivedEntries[i].shareholder);
+      }
+    }
+  } catch {
+    // Graceful fallback when mock RPC / endpoint lacks getMultipleAccounts support
+    userPdaCheckAvailable = false;
+  }
+
   const priorityFeeMicroLamports = await fetchHeliusPriorityFeeMicroLamports({
     rpcUrl,
     accountKeys: [signerAddress, union.solana.splitterPda, union.solana.programId],
@@ -1540,7 +1603,19 @@ async function broadcastSolanaModifySharesChunksUnlocked(params: {
   try {
   while (pendingChunks.length > 0) {
     const updateChunk = pendingChunks.shift()!;
-    const baseIxs = solClient.buildAdminModifySharesInstructions(signerAddress, updateChunk);
+    const baseIxs: SolanaTransactionInstruction[] = userPdaCheckAvailable
+      ? updateChunk.map((u) =>
+          existingUserSet.has(u.shareholder)
+            ? solClient.buildAdminModifySharesInstructions(signerAddress, [u])[0]
+            : buildAdminAddUserInstruction({
+                programId: union.solana!.programId,
+                signer: signerAddress,
+                splitterInfo: union.solana!.splitterPda,
+                user: u.shareholder,
+                shares: u.shares,
+              })
+        )
+      : solClient.buildAdminModifySharesInstructions(signerAddress, updateChunk);
     const ixsWithBudget =
       priorityFeeMicroLamports > 0
         ? [
@@ -1754,6 +1829,7 @@ async function broadcastSolanaModifySharesChunksUnlocked(params: {
     txSignatures.push(txSig);
     for (const u of updateChunk) {
       ag.lastAppliedSolanaShares[union.id][u.shareholder] = u.shares;
+      if (userPdaCheckAvailable) existingUserSet.add(u.shareholder);
     }
     store.persist();
   }

@@ -668,6 +668,7 @@ test("Sprint 4 regressions: H-NEW-1..4, unbilled receipt isolation, duplicate-ro
       anon: { topic },
     });
     store.state.userFlags[depId][uidHash.toLowerCase()] = overrideUserFlag ?? flags;
+    store.invalidateMerkleCache(depId);
   };
   // 5 distinct valid users on "valid-topic", 1 user with 6 events on "single-user-topic", 1 revoked flags:"0", 1 revoked userFlags:"0"
   for (let i = 0; i < 5; i++) pushRec(`valid-${i}`, "valid-topic", "1");

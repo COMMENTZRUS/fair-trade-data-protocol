@@ -100,6 +100,7 @@ export interface FtdpServerOptions {
   accessPermissionsAddress?: string;
   canReadVerifier?: CanReadVerifier;
   rateLimitPerMinute?: number;
+  authedRateLimitPerMinute?: number;
   defraClient?: DefraClient;
   x402PaymentVerifier?: X402PaymentVerifier;
   outboundFetchOpts?: Pick<SafeFetchOptions, "lookupAll" | "fetchImpl" | "timeoutMs">;
@@ -324,10 +325,14 @@ export function createFtdpServer(options: FtdpServerOptions) {
   const jwtSecret = options.jwtSecret || crypto.randomBytes(32).toString("hex");
   const corsOrigin = options.corsOrigin || "*";
   const rateLimitPerMinute = options.rateLimitPerMinute ?? 600;
+  const authedRateLimitPerMinute =
+    options.authedRateLimitPerMinute ??
+    Math.max(600, Number(process.env.FTDP_AUTHED_RATE_LIMIT_PER_MIN || 60_000));
   const currentNowSec = options.nowSec ?? (() => Math.floor(Date.now() / 1000));
 
   const nonces = new Map<string, Array<{ nonce: string; expiresAt: number }>>();
   const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+  const authedRateBuckets = new Map<string, { count: number; resetAt: number }>();
   const domainVerifyBuckets = new Map<string, { count: number; resetAt: number }>();
   const usedEip191Nonces = new Map<string, number>();
   const vaultBalanceCache = new Map<string, { balanceUsdc: number; verified: boolean; checkedAt: number }>();
@@ -537,6 +542,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
     for (const [k, v] of rateBuckets.entries()) {
       if (nowMs >= v.resetAt) rateBuckets.delete(k);
     }
+    for (const [k, v] of authedRateBuckets.entries()) {
+      if (nowMs >= v.resetAt) authedRateBuckets.delete(k);
+    }
     for (const [k, v] of domainVerifyBuckets.entries()) {
       if (nowMs >= v.resetAt) domainVerifyBuckets.delete(k);
     }
@@ -642,11 +650,12 @@ export function createFtdpServer(options: FtdpServerOptions) {
         });
       }
     } else {
-      for (const rec of store.state.anonRecords[params.deploymentId] || []) {
-        if (params.dataId && (rec.meta.dataId || "").toLowerCase() !== params.dataId.toLowerCase()) {
-          continue;
-        }
-        if (params.sinceTimestamp !== undefined && rec.meta.timestamp < params.sinceTimestamp) continue;
+      const matched = store.queryAnonCandidates({
+        deploymentId: params.deploymentId,
+        dataId: params.dataId,
+        sinceTimestamp: params.sinceTimestamp,
+      });
+      for (const rec of matched) {
         candidates.push({ meta: rec.meta, anon: rec.anon });
       }
     }
@@ -660,18 +669,41 @@ export function createFtdpServer(options: FtdpServerOptions) {
       defraCid?: string;
     }> = [];
 
+    const isStandaloneLocal = !options.canReadVerifier && !chainBridge && !rpcAccessContract;
+    const proofCache = new Map<string, ReturnType<ConsentMerkleTree["getProof"]>>();
+    const canReadCache = new Map<string, boolean>();
+    const granteeLower = params.grantee.toLowerCase();
+    const dataIdLower = dataIdForCheck.toLowerCase();
+
     for (const item of candidates) {
-      const proofObj = tree.getProof(item.meta.uidHash);
+      const uidLower = item.meta.uidHash.toLowerCase();
+      let proofObj = proofCache.get(uidLower);
+      if (proofObj === undefined) {
+        proofObj = tree.getProof(uidLower);
+        proofCache.set(uidLower, proofObj);
+      }
       if (!proofObj) continue;
       if ((proofObj.flags & reqFlags) !== reqFlags) continue;
-      const allowed = await verifyCanRead({
-        grantee: params.grantee,
-        grantorDeploymentId: params.deploymentId,
-        uidHash: item.meta.uidHash,
-        dataId: dataIdForCheck,
-        merkleFlags: proofObj.flags,
-        merkleProof: proofObj.proof,
-      });
+
+      const cacheKey = `${granteeLower}|${params.deploymentId}|${uidLower}|${dataIdLower}|${proofObj.flags.toString()}`;
+      let allowed = canReadCache.get(cacheKey);
+      if (allowed === undefined) {
+        if (isStandaloneLocal) {
+          // `proofObj` was derived directly from the active local `tree`, so membership in `tree.root` is already established.
+          // Callers with external/on-chain verifiers still invoke `verifyCanRead` once per unique `(grantee, dep, uid, dataId, flags)`.
+          allowed = true;
+        } else {
+          allowed = await verifyCanRead({
+            grantee: params.grantee,
+            grantorDeploymentId: params.deploymentId,
+            uidHash: item.meta.uidHash,
+            dataId: dataIdForCheck,
+            merkleFlags: proofObj.flags,
+            merkleProof: proofObj.proof,
+          });
+        }
+        canReadCache.set(cacheKey, allowed);
+      }
       if (allowed) {
         permitted.push({
           meta: item.meta,
@@ -858,24 +890,81 @@ export function createFtdpServer(options: FtdpServerOptions) {
       (xffParts.length > 0 ? xffParts[xffParts.length - 1] : "") || remoteAddress || "unknown"
     );
 
-    const nowMs = Date.now();
-    pruneExpiredMaps(nowMs);
-    let bucket = rateBuckets.get(clientIp);
-    if (!bucket || nowMs >= bucket.resetAt) {
-      bucket = { count: 0, resetAt: nowMs + 60_000 };
-      setBoundedMap(rateBuckets, clientIp, bucket, MAX_RATE_BUCKETS);
-    }
-    bucket.count += 1;
-    if (bucket.count > rateLimitPerMinute) {
-      return reply(429, { error: "Rate limit exceeded" });
-    }
-
     const explicitApiKeyConfigured = Boolean(options.apiKey);
     const apiKeyConfigured = explicitApiKeyConfigured || isProductionRuntime;
     const providedApiKey = typeof headers["x-ftdp-api-key"] === "string" ? headers["x-ftdp-api-key"] : "";
     const hasValidApiKey = Boolean(options.apiKey && providedApiKey && timingSafeStringEqual(providedApiKey, options.apiKey));
     const requireKey = () => !apiKeyConfigured || hasValidApiKey;
     const session = getAuthSession(headers, jwtSecret, currentNowSec());
+
+    const nowMs = Date.now();
+    pruneExpiredMaps(nowMs);
+    const hasValidWriteToken = (deploymentId: string): boolean => {
+      const rawWt = headers["x-ftdp-write-token"];
+      if (typeof rawWt !== "string" || !rawWt.trim()) return false;
+      return store.verifyDeploymentWriteToken(deploymentId, rawWt);
+    };
+
+    // Exempt authenticated server-to-server callers (valid API key or per-deployment write token on record routes)
+    // from the anonymous shared-IP 600 req/min ceiling using a dedicated higher bucket.
+    let s2sBucketKey: string | null = null;
+    if (hasValidApiKey) {
+      s2sBucketKey = `api:${crypto.createHash("sha256").update(providedApiKey, "utf8").digest("hex").slice(0, 16)}`;
+    } else if (method === "POST" && typeof headers["x-ftdp-write-token"] === "string" && headers["x-ftdp-write-token"].trim()) {
+      const depRouteMatch = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/records(?:\/batch)?$/);
+      if (depRouteMatch) {
+        const depCandidate = safeDecodeParam(depRouteMatch[1]);
+        if (hasValidWriteToken(depCandidate)) {
+          s2sBucketKey = `wt:${depCandidate}`;
+        }
+      } else if (pathname === "/v1/records" || pathname === "/v1/records/batch") {
+        // Defer exact deploymentId write-token verification cleanly after parseBody below, avoiding false 429s
+        s2sBucketKey = "wt:pending";
+      }
+    }
+
+    if (s2sBucketKey && s2sBucketKey !== "wt:pending") {
+      let ab = authedRateBuckets.get(s2sBucketKey);
+      if (!ab || nowMs >= ab.resetAt) {
+        ab = { count: 0, resetAt: nowMs + 60_000 };
+        setBoundedMap(authedRateBuckets, s2sBucketKey, ab, MAX_RATE_BUCKETS);
+      }
+      ab.count += 1;
+      if (ab.count > authedRateLimitPerMinute) {
+        return reply(429, { error: "Authenticated rate limit exceeded" });
+      }
+    } else if (s2sBucketKey !== "wt:pending") {
+      let bucket = rateBuckets.get(clientIp);
+      if (!bucket || nowMs >= bucket.resetAt) {
+        bucket = { count: 0, resetAt: nowMs + 60_000 };
+        setBoundedMap(rateBuckets, clientIp, bucket, MAX_RATE_BUCKETS);
+      }
+      bucket.count += 1;
+      if (bucket.count > rateLimitPerMinute) {
+        return reply(429, { error: "Rate limit exceeded" });
+      }
+    }
+
+    const enforceDeferredRateLimit = (depIdForWriteToken?: string): boolean => {
+      if (s2sBucketKey !== "wt:pending") return true;
+      if (depIdForWriteToken && hasValidWriteToken(depIdForWriteToken)) {
+        const key = `wt:${depIdForWriteToken}`;
+        let ab = authedRateBuckets.get(key);
+        if (!ab || nowMs >= ab.resetAt) {
+          ab = { count: 0, resetAt: nowMs + 60_000 };
+          setBoundedMap(authedRateBuckets, key, ab, MAX_RATE_BUCKETS);
+        }
+        ab.count += 1;
+        return ab.count <= authedRateLimitPerMinute;
+      }
+      let bucket = rateBuckets.get(clientIp);
+      if (!bucket || nowMs >= bucket.resetAt) {
+        bucket = { count: 0, resetAt: nowMs + 60_000 };
+        setBoundedMap(rateBuckets, clientIp, bucket, MAX_RATE_BUCKETS);
+      }
+      bucket.count += 1;
+      return bucket.count <= rateLimitPerMinute;
+    };
 
     const parseBody = (): unknown => {
       const trimmed = rawBody.trim();
@@ -885,19 +974,6 @@ export function createFtdpServer(options: FtdpServerOptions) {
       } catch {
         throw new HttpError(400, "Invalid JSON body");
       }
-    };
-
-    /**
-     * Unified record ingestion pipeline shared by BOTH `/v1/records` and
-     * `/api/v1/deployments/:id/records`: enforces verified-domain Origin lock
-     * (with authenticated deployment-owner bypass for Portal test events),
-     * EIP-191 writer role checks, duplicate `recordId` dedup, AES-256-GCM PII
-     * envelope encryption, and DefraDB persistence.
-     */
-    const hasValidWriteToken = (deploymentId: string): boolean => {
-      const rawWt = headers["x-ftdp-write-token"];
-      if (typeof rawWt !== "string" || !rawWt.trim()) return false;
-      return store.verifyDeploymentWriteToken(deploymentId, rawWt);
     };
 
     const ingestValidatedRecord = async (expectedDeploymentId: string, rawPayload: unknown) => {
@@ -1015,20 +1091,200 @@ export function createFtdpServer(options: FtdpServerOptions) {
         }
       }
 
-      store.addRecord(rec.meta.deploymentId, {
-        ...rec,
-        ...(encryptedPiiEnvelope ? { pii: encryptedPiiEnvelope as unknown as Record<string, unknown> } : {}),
-      });
+      store.addRecord(
+        rec.meta.deploymentId,
+        {
+          ...rec,
+          ...(encryptedPiiEnvelope ? { pii: encryptedPiiEnvelope as unknown as Record<string, unknown> } : {}),
+        },
+        { indexOnly: Boolean(defraClient) }
+      );
       metrics.ingestedRecords += 1;
-      const tree = buildDeploymentTree(rec.meta.deploymentId);
+      const merkle = store.getMerkleSummary(rec.meta.deploymentId);
       return reply(201, {
         accepted: true,
         recordId: rec.meta.recordId,
-        merkleRoot: tree.root,
-        leafCount: tree.leaves.length,
+        merkleRoot: merkle.root,
+        leafCount: merkle.leafCount,
+        ...(merkle.stale ? { merklePendingRebuild: true } : {}),
         ...(encryptedPiiEnvelope ? { piiVaultMode: encryptedPiiEnvelope.kmsKeyVersion } : {}),
         ...(defraDocId ? { defraDocId } : {}),
         ...(defraCid ? { defraCid } : {}),
+      });
+    };
+
+    const ingestValidatedRecordsBatch = async (expectedDeploymentId: string, rawBodyVal: unknown) => {
+      const MAX_BATCH_RECORDS = 500;
+      const rawList = Array.isArray(rawBodyVal)
+        ? rawBodyVal
+        : rawBodyVal && typeof rawBodyVal === "object" && Array.isArray((rawBodyVal as { records?: unknown }).records)
+          ? (rawBodyVal as { records: unknown[] }).records
+          : null;
+      if (!rawList || rawList.length === 0) {
+        return reply(400, { error: "records must be a non-empty array (max 500)" });
+      }
+      if (rawList.length > MAX_BATCH_RECORDS) {
+        return reply(400, { error: `Batch exceeds maximum of ${MAX_BATCH_RECORDS} records` });
+      }
+
+      const bodyDepId =
+        expectedDeploymentId ||
+        (!Array.isArray(rawBodyVal) &&
+        rawBodyVal &&
+        typeof rawBodyVal === "object" &&
+        typeof (rawBodyVal as { deploymentId?: unknown }).deploymentId === "string"
+          ? (rawBodyVal as { deploymentId: string }).deploymentId
+          : "") ||
+        (typeof (rawList[0] as { meta?: { deploymentId?: unknown } })?.meta?.deploymentId === "string"
+          ? (rawList[0] as { meta: { deploymentId: string } }).meta.deploymentId
+          : "");
+      if (!bodyDepId) {
+        return reply(400, { error: "deploymentId is required for batch record ingestion" });
+      }
+
+      const origin = typeof headers.origin === "string" ? headers.origin : undefined;
+      const dep = store.state.deployments[bodyDepId];
+      const depDomains = store.state.domains?.[bodyDepId] || [];
+      const writeTokenValid = hasValidWriteToken(bodyDepId);
+      const allowLegacyOriginIngest = process.env.FTDP_ALLOW_LEGACY_ORIGIN_INGEST === "true";
+
+      const ownerBypassesOrigin = Boolean(
+        hasValidApiKey ||
+          writeTokenValid ||
+          (dep && session && canManageDeployment(dep, session, hasValidApiKey, true).allowed)
+      );
+      if (!ownerBypassesOrigin) {
+        if (isProductionRuntime && !allowLegacyOriginIngest) {
+          return reply(401, {
+            error: "Authentication required: provide per-deployment x-ftdp-write-token, owner Bearer JWT, or API key",
+          });
+        }
+        if (
+          !isOriginAllowedForDeployment(origin, depDomains, {
+            excludeLocalhost: isProductionRuntime,
+            requireOrigin: isProductionRuntime,
+            requireVerifiedDomain: isProductionRuntime,
+          })
+        ) {
+          return reply(403, {
+            error: `Origin ${origin} is not a verified domain for deployment ${bodyDepId}`,
+          });
+        }
+      }
+
+      const sig = typeof headers["x-ftdp-signature"] === "string" ? headers["x-ftdp-signature"] : undefined;
+      const msg = typeof headers["x-ftdp-message"] === "string" ? headers["x-ftdp-message"] : undefined;
+      if (options.requireWriterSignature || (sig && msg && chainBridge)) {
+        if (!sig || !msg) return reply(401, { error: "Missing x-ftdp-signature or x-ftdp-message header" });
+        const sigCheck = verifyEip191WithReplayProtection({
+          message: msg,
+          signature: sig,
+          expectedDeploymentId: bodyDepId,
+          expectedAction: "write_record",
+          expectedHost: hostHeader,
+          requireStructured: isProductionRuntime,
+        });
+        if (!sigCheck.ok) return reply(sigCheck.status, { error: sigCheck.error });
+        if (chainBridge) {
+          const hasWrite = await chainBridge.hasWriteRole(bodyDepId, sigCheck.signer);
+          if (!hasWrite) return reply(403, { error: "Writer lacks ROLE_WRITE on deployment" });
+        }
+      }
+
+      const vaultHeaderVal = headers["x-ftdp-user-vault-key"];
+      if (Array.isArray(vaultHeaderVal)) {
+        return reply(400, { error: "Invalid x-ftdp-user-vault-key: multiple header values prohibited" });
+      }
+      const userVaultKeyRaw = typeof vaultHeaderVal === "string" ? vaultHeaderVal.trim() : "";
+      if (userVaultKeyRaw && !isHighEntropyClientVaultKey(userVaultKeyRaw)) {
+        return reply(400, {
+          error: "Invalid x-ftdp-user-vault-key: must be a high-entropy single token of at least 32 characters (256-bit random recommended)",
+        });
+      }
+
+      const toInsert: FtdpRecord[] = [];
+      const seenBatchIds = new Set<string>();
+      const results: Array<{ index: number; recordId?: string; status: "accepted" | "duplicate" | "invalid"; error?: string }> = [];
+      let invalidCount = 0;
+
+      for (let i = 0; i < rawList.length; i += 1) {
+        const validated = validateFtdpRecord(rawList[i], bodyDepId);
+        if (!validated.ok) {
+          invalidCount += 1;
+          results.push({ index: i, status: "invalid", error: validated.error });
+          continue;
+        }
+        const rec = validated.record;
+        if (seenBatchIds.has(rec.meta.recordId) || store.hasRecordId(rec.meta.deploymentId, rec.meta.recordId)) {
+          results.push({ index: i, recordId: rec.meta.recordId, status: "duplicate" });
+          continue;
+        }
+        seenBatchIds.add(rec.meta.recordId);
+        const piiAadBinding = { recordId: rec.meta.recordId, uidHash: rec.meta.uidHash };
+        let encryptedPiiEnvelope: { piiCiphertext: string; kmsKeyVersion: string } | undefined;
+        if (rec.pii && Object.keys(rec.pii).length > 0) {
+          encryptedPiiEnvelope = userVaultKeyRaw
+            ? piiCrypto.encryptWithClientKey(rec.meta.deploymentId, rec.pii, userVaultKeyRaw, undefined, piiAadBinding)
+            : piiCrypto.encrypt(rec.meta.deploymentId, rec.pii, undefined, piiAadBinding);
+        }
+        if (defraClient) {
+          const created = await defraClient.createAnonRecord(rec);
+          let defraPiiDocId: string | undefined;
+          try {
+            if (encryptedPiiEnvelope) {
+              const piiCreated = await defraClient.createPiiVaultRecord({
+                recordId: rec.meta.recordId,
+                deploymentId: rec.meta.deploymentId,
+                uidHash: rec.meta.uidHash,
+                piiCiphertext: encryptedPiiEnvelope.piiCiphertext,
+                kmsKeyVersion: encryptedPiiEnvelope.kmsKeyVersion,
+                timestamp: rec.meta.timestamp,
+              });
+              defraPiiDocId = piiCreated.docId;
+            }
+            await defraClient.upsertConsentState({
+              deploymentId: rec.meta.deploymentId,
+              uidHash: rec.meta.uidHash,
+              flags: rec.flags,
+              updatedAt: rec.meta.timestamp,
+            });
+          } catch (dualWriteErr) {
+            if (defraPiiDocId) {
+              await defraClient.deleteDocument("FtdpPiiVault", defraPiiDocId).catch(() => {});
+            }
+            await defraClient.deleteDocument("FtdpAnonRecord", created.docId).catch(() => {});
+            throw dualWriteErr;
+          }
+        }
+        toInsert.push({
+          ...rec,
+          ...(encryptedPiiEnvelope ? { pii: encryptedPiiEnvelope as unknown as Record<string, unknown> } : {}),
+        });
+        results.push({ index: i, recordId: rec.meta.recordId, status: "accepted" });
+      }
+
+      const batchOutcome = store.addRecordsBatch(bodyDepId, toInsert, { indexOnly: Boolean(defraClient) });
+      // Reconcile intra-batch duplicates detected atomically by addRecordsBatch
+      const acceptedById = new Map(batchOutcome.results.map((r) => [r.recordId, r.status]));
+      for (const r of results) {
+        if (r.status === "accepted" && r.recordId && acceptedById.get(r.recordId) === "duplicate") {
+          r.status = "duplicate";
+        }
+      }
+      metrics.ingestedRecords += batchOutcome.added;
+      const merkle = store.getMerkleSummary(bodyDepId);
+      const duplicateCount = results.filter((r) => r.status === "duplicate").length;
+      return reply(201, {
+        accepted: true,
+        deploymentId: bodyDepId,
+        total: rawList.length,
+        importedCount: batchOutcome.added,
+        duplicateCount,
+        invalidCount,
+        results,
+        merkleRoot: merkle.root,
+        leafCount: merkle.leafCount,
+        ...(merkle.stale ? { merklePendingRebuild: true } : {}),
       });
     };
 
@@ -1194,7 +1450,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
           status: "ok",
           service: "ftdp-node",
           version: "1.0.0",
-          storageDriver: defraClient ? "defradb" : "local",
+          storageDriver: defraClient ? "defradb" : store.getStorageDriver(),
           defradbConnected,
           settlementCurrency: "USDC",
           settlementMint: solanaUsdcMint,
@@ -2186,11 +2442,22 @@ export function createFtdpServer(options: FtdpServerOptions) {
         }
       }
 
-      // Record Ingestion (legacy path — delegates to unified pipeline with PII encryption & DefraDB sync)
+      // Record Ingestion (single & batch — delegates to unified pipeline with PII encryption & DefraDB sync)
+      const ingestBatchMatch = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/records\/batch$/);
+      if (ingestBatchMatch && method === "POST") {
+        const deploymentId = safeDecodeParam(ingestBatchMatch[1]);
+        if (!hasValidApiKey && !hasValidWriteToken(deploymentId) && apiKeyConfigured) {
+          return reply(401, { error: "Unauthorized" });
+        }
+        return await ingestValidatedRecordsBatch(deploymentId, parseBody());
+      }
+
       const ingestMatch = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/records$/);
       if (ingestMatch && method === "POST") {
-        if (!requireKey()) return reply(401, { error: "Unauthorized" });
         const deploymentId = safeDecodeParam(ingestMatch[1]);
+        if (!hasValidApiKey && !hasValidWriteToken(deploymentId) && !requireKey()) {
+          return reply(401, { error: "Unauthorized" });
+        }
         return await ingestValidatedRecord(deploymentId, parseBody());
       }
 
@@ -2681,9 +2948,35 @@ export function createFtdpServer(options: FtdpServerOptions) {
       // =========================================================================
       // DefraDB + EVM Bridge Gateway Endpoints (/v1/records, /v1/merkle/commit, /v1/query/anon, /v1/reaper/run)
       // =========================================================================
+      if (method === "POST" && pathname === "/v1/records/batch") {
+        const raw = parseBody();
+        const rawArr = Array.isArray(raw)
+          ? raw
+          : raw && typeof raw === "object" && Array.isArray((raw as { records?: unknown }).records)
+            ? (raw as { records: unknown[] }).records
+            : [];
+        const depId =
+          (!Array.isArray(raw) &&
+          raw &&
+          typeof raw === "object" &&
+          typeof (raw as { deploymentId?: unknown }).deploymentId === "string"
+            ? (raw as { deploymentId: string }).deploymentId
+            : "") ||
+          (typeof (rawArr[0] as { meta?: { deploymentId?: unknown } })?.meta?.deploymentId === "string"
+            ? (rawArr[0] as { meta: { deploymentId: string } }).meta.deploymentId
+            : "");
+        if (!enforceDeferredRateLimit(depId)) {
+          return reply(429, { error: "Rate limit exceeded" });
+        }
+        return await ingestValidatedRecordsBatch(depId, raw);
+      }
+
       if (method === "POST" && pathname === "/v1/records") {
         const raw = parseBody() as { meta?: { deploymentId?: string } };
         const depId = typeof raw?.meta?.deploymentId === "string" ? raw.meta.deploymentId : "";
+        if (!enforceDeferredRateLimit(depId)) {
+          return reply(429, { error: "Rate limit exceeded" });
+        }
         const dep = depId ? store.state.deployments[depId] : undefined;
         const origin = typeof headers.origin === "string" ? headers.origin : undefined;
         const depDomains = depId ? store.state.domains?.[depId] || [] : [];
@@ -2850,105 +3143,20 @@ export function createFtdpServer(options: FtdpServerOptions) {
       if (method === "GET" && pathname === "/api/v1/comments/thread") {
         const targetUri = url.searchParams.get("targetUri");
         if (!targetUri) return reply(400, { error: "targetUri query parameter is required" });
-
-        const comments: Array<{
-          recordId: string;
-          deploymentId: string;
-          uidHash: string;
-          parentId?: string;
-          body: string;
-          timestamp: number;
-        }> = [];
-        const ratings: Array<{
-          recordId: string;
-          deploymentId: string;
-          uidHash: string;
-          score: number;
-          maxScore: number;
-          review?: string;
-          timestamp: number;
-        }> = [];
-        let voteScore = 0;
-
-        for (const recs of Object.values(store.state.anonRecords)) {
-          for (const rec of recs) {
-            if (rec.anon.targetUri !== targetUri) continue;
-            if (rec.anon.kind === "comment" && typeof rec.anon.body === "string") {
-              comments.push({
-                recordId: rec.meta.recordId,
-                deploymentId: rec.meta.deploymentId,
-                uidHash: rec.meta.uidHash,
-                parentId: typeof rec.anon.parentId === "string" ? rec.anon.parentId : undefined,
-                body: rec.anon.body,
-                timestamp: rec.meta.timestamp,
-              });
-            } else if (rec.anon.kind === "rating" && typeof rec.anon.score === "number") {
-              ratings.push({
-                recordId: rec.meta.recordId,
-                deploymentId: rec.meta.deploymentId,
-                uidHash: rec.meta.uidHash,
-                score: rec.anon.score,
-                maxScore: typeof rec.anon.maxScore === "number" ? rec.anon.maxScore : 5,
-                review: typeof rec.anon.review === "string" ? rec.anon.review : undefined,
-                timestamp: rec.meta.timestamp,
-              });
-            } else if (rec.anon.kind === "vote" && (rec.anon.direction === 1 || rec.anon.direction === -1)) {
-              voteScore += rec.anon.direction;
-            }
-          }
-        }
-
-        comments.sort((a, b) => a.timestamp - b.timestamp);
-        ratings.sort((a, b) => a.timestamp - b.timestamp);
-        const avg =
-          ratings.length > 0
-            ? Number((ratings.reduce((sum, r) => sum + r.score, 0) / ratings.length).toFixed(2))
-            : null;
-
-        return reply(200, {
-          targetUri,
-          commentCount: comments.length,
-          ratingCount: ratings.length,
-          averageRating: avg,
-          voteScore,
-          comments,
-          ratings,
-        });
+        const limitRaw = url.searchParams.get("limit");
+        const limit =
+          limitRaw !== null && limitRaw !== "" && Number.isFinite(Number(limitRaw))
+            ? Number(limitRaw)
+            : undefined;
+        const cursor = url.searchParams.get("cursor") || undefined;
+        const thread = store.queryCommentThread(targetUri, { limit, cursor });
+        return reply(200, thread);
       }
 
       const karmaMatch = pathname.match(/^\/api\/v1\/comments\/karma\/([^/]+)$/);
       if (karmaMatch && method === "GET") {
         const uidHash = safeDecodeParam(karmaMatch[1]).toLowerCase();
-        let commentCount = 0;
-        let ratingCount = 0;
-        let voteCount = 0;
-        const deployments = new Set<string>();
-
-        for (const [depId, recs] of Object.entries(store.state.anonRecords)) {
-          for (const rec of recs) {
-            if (rec.meta.uidHash.toLowerCase() !== uidHash) continue;
-            if (rec.anon.kind === "comment") {
-              commentCount += 1;
-              deployments.add(depId);
-            } else if (rec.anon.kind === "rating") {
-              ratingCount += 1;
-              deployments.add(depId);
-            } else if (rec.anon.kind === "vote") {
-              voteCount += 1;
-              deployments.add(depId);
-            }
-          }
-        }
-
-        const totalKarma = commentCount * 5 + ratingCount * 3 + voteCount * 1;
-        return reply(200, {
-          uidHash,
-          totalKarma,
-          commentCount,
-          ratingCount,
-          voteCount,
-          deployments: Array.from(deployments),
-        });
+        return reply(200, store.queryKarmaByUid(uidHash));
       }
 
       // =========================================================================

@@ -1,6 +1,4 @@
-import { AbiCoder, keccak256, solidityPackedKeccak256, toUtf8Bytes } from "ethers";
-
-const abiCoder = AbiCoder.defaultAbiCoder();
+import { keccak256, toUtf8Bytes } from "ethers";
 
 export interface ConsentLeafInput {
   uidHash: string;
@@ -17,16 +15,21 @@ export function hashUserId(namespace: string, userId: string): string {
 /**
  * Computes the bytes32 leaf matching AccessPermissions.sol (FTDP-L1 double-hash convention):
  * keccak256(bytes.concat(keccak256(abi.encode(uidHash, merkleFlags))))
+ * Equivalent fixed-width 64-byte encoding avoids AbiCoder allocation overhead on large trees.
  */
 export function computeConsentLeaf(uidHash: string, flags: bigint): string {
-  const inner = keccak256(abiCoder.encode(["bytes32", "uint256"], [uidHash, flags]));
+  const uidHex = uidHash.startsWith("0x") || uidHash.startsWith("0X") ? uidHash.slice(2).toLowerCase() : uidHash.toLowerCase();
+  const flagsHex = flags.toString(16).padStart(64, "0");
+  const inner = keccak256(`0x${uidHex}${flagsHex}`);
   return keccak256(inner);
 }
 
 function hashSortedPair(a: string, b: string): string {
-  return BigInt(a) <= BigInt(b)
-    ? solidityPackedKeccak256(["bytes32", "bytes32"], [a, b])
-    : solidityPackedKeccak256(["bytes32", "bytes32"], [b, a]);
+  const aLow = a.toLowerCase();
+  const bLow = b.toLowerCase();
+  const aHex = aLow.startsWith("0x") ? aLow.slice(2) : aLow;
+  const bHex = bLow.startsWith("0x") ? bLow.slice(2) : bLow;
+  return aHex <= bHex ? keccak256(`0x${aHex}${bHex}`) : keccak256(`0x${bHex}${aHex}`);
 }
 
 export class ConsentMerkleTree {
@@ -34,18 +37,20 @@ export class ConsentMerkleTree {
   public readonly leaves: string[];
   public readonly layers: string[][];
   public readonly root: string;
+  private readonly uidToIndex: Map<string, number>;
 
   constructor(entries: ConsentLeafInput[]) {
     // Sort deterministically by lowercase ASCII uidHash so roots are reproducible across nodes/locales
     this.entries = entries
       .map((e) => ({ uidHash: e.uidHash.toLowerCase(), flags: e.flags }))
       .sort((a, b) => (a.uidHash < b.uidHash ? -1 : a.uidHash > b.uidHash ? 1 : 0));
-    const seenUidHashes = new Set<string>();
-    for (const entry of this.entries) {
-      if (seenUidHashes.has(entry.uidHash)) {
+    this.uidToIndex = new Map<string, number>();
+    for (let i = 0; i < this.entries.length; i++) {
+      const entry = this.entries[i];
+      if (this.uidToIndex.has(entry.uidHash)) {
         throw new Error(`Duplicate uidHash in ConsentMerkleTree: ${entry.uidHash}`);
       }
-      seenUidHashes.add(entry.uidHash);
+      this.uidToIndex.set(entry.uidHash, i);
     }
     this.leaves = this.entries.map((e) => computeConsentLeaf(e.uidHash, e.flags));
 
@@ -69,8 +74,8 @@ export class ConsentMerkleTree {
   }
 
   getProof(uidHash: string): { leaf: string; flags: bigint; proof: string[] } | null {
-    const idx = this.entries.findIndex((e) => e.uidHash.toLowerCase() === uidHash.toLowerCase());
-    if (idx === -1) return null;
+    const idx = this.uidToIndex.get(uidHash.toLowerCase());
+    if (idx === undefined) return null;
 
     const proof: string[] = [];
     let cursor = idx;
