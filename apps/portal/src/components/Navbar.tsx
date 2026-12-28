@@ -214,6 +214,15 @@ export function Navbar({
                     type="button"
                     role="menuitem"
                     className="ftd-dropdown-item"
+                    onClick={() => { closeAllMenus(); onOpenComplianceProofs(); }}
+                  >
+                    <strong>Compliance Suite</strong>
+                    <span>GDPR/CCPA/TCPA consent proofs, plugins, Blind Relay &amp; USDC plans</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="ftd-dropdown-item"
                     onClick={() => { closeAllMenus(); onOpenDataUnions(); }}
                   >
                     <strong>Live Data Unions</strong>
@@ -254,15 +263,6 @@ export function Navbar({
                   >
                     <strong>Site Owner Dashboard</strong>
                     <span>Manage your websites, Compliance Suite, analytics &amp; USDC payouts</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="ftd-dropdown-item"
-                    onClick={() => { closeAllMenus(); onOpenComplianceProofs(); }}
-                  >
-                    <strong>Compliance Suite</strong>
-                    <span>GDPR/CCPA/TCPA consent proofs, plugins, Blind Relay &amp; USDC plans</span>
                   </button>
                 </div>
               )}
@@ -418,6 +418,13 @@ export function Navbar({
           <div className="ftd-mobile-section-label">Products</div>
           <button
             type="button"
+            className={`ftd-mobile-link sub ${view === "compliance" ? "active" : ""}`}
+            onClick={() => { closeAllMenus(); onOpenComplianceProofs(); }}
+          >
+            Compliance Suite
+          </button>
+          <button
+            type="button"
             className={`ftd-mobile-link sub ${view === "data-unions" ? "active" : ""}`}
             onClick={() => { closeAllMenus(); onOpenDataUnions(); }}
           >
@@ -450,13 +457,6 @@ export function Navbar({
             onClick={() => { closeAllMenus(); onOpenDashboard(); }}
           >
             Site Owner Dashboard
-          </button>
-          <button
-            type="button"
-            className={`ftd-mobile-link sub ${view === "compliance" ? "active" : ""}`}
-            onClick={() => { closeAllMenus(); onOpenComplianceProofs(); }}
-          >
-            Compliance Suite
           </button>
 
           <button
