@@ -1,12 +1,18 @@
 /**
- * Living History App — Privacy-Safe Engagement Observer (Zero Keystrokes, Zero Form Inputs)
+ * Living History App — Privacy-Safe Engagement Observer & Opt-In Local Vault Capture
  *
  * Runs ONLY after background.js confirms the current URL passes the local Privacy Shield
  * (non-incognito, non-sensitive, non-banking, non-medical, non-email, non-auth, non-ignored).
  *
  * STRICT GUARANTEES:
  * - Zero keyboard listeners (never binds keydown, keyup, keypress, input, or change).
- * - Zero form reading (never reads <input>, <textarea>, <select>, or [contenteditable] values).
+ * - Default mode reads zero form fields and zero article content.
+ * - Optional opt-in `captureSiteContent` (default OFF): sends sanitized main-article prose
+ *   (<= 2,500 chars, PII-scrubbed) strictly to the local encrypted vault — NEVER Data Unions.
+ * - Optional opt-in `captureFormSubmit` (default OFF): passive `submit`-only listener extracting
+ *   strictly allowlisted non-sensitive profile fields while hard-blocking passwords, hidden inputs,
+ *   payment cards, OTPs, SSNs, auth/checkout forms, and health/tax/banking fields. Stays 100%
+ *   local & encrypted in-browser — NEVER sent to Data Unions or FTDP servers.
  * - Cross-browser MV3 Promise-based sendMessage (works cleanly in Chrome, Brave & Firefox).
  * - SPA route changes immediately pause observation until background Privacy Shield re-approves.
  */
@@ -26,8 +32,45 @@
   const LEAD_CTA_RE =
     /\b(request a? ?demo|book a? ?demo|schedule a? ?demo|get a? ?quote|request a? ?quote|start free trial|free trial|subscribe|join newsletter|newsletter signup|download whitepaper|get whitepaper|contact sales|talk to sales)\b/i;
 
+  const ALLOWED_PROFILE_AUTOCOMPLETE = new Set([
+    "email",
+    "name",
+    "given-name",
+    "family-name",
+    "tel",
+    "street-address",
+    "address-line1",
+    "address-level2",
+    "address-level1",
+    "postal-code",
+    "country",
+    "organization",
+  ]);
+  const HARD_BLOCK_TYPES = new Set([
+    "password",
+    "hidden",
+    "file",
+    "color",
+    "range",
+    "checkbox",
+    "radio",
+    "submit",
+    "button",
+    "reset",
+    "image",
+  ]);
+  const HARD_BLOCK_AC_RE =
+    /(password|new-password|current-password|one-time-code|\botp\b|cc-|iban|webauthn|username)/i;
+  const HARD_BLOCK_META_RE =
+    /(pass(word|wd)|pin\b|otp|2fa|mfa|totp|token|secret|api.?key|seed|mnemonic|private.?key|cvv|cvc|ccnum|card.?num|credit.?card|debit|expir|iban|routing|bank|account.?num|ssn|social.?sec|tax.?id|\btin\b|\bein\b|passport|driver|license|med(ical)?|health|diagnos|symptom|\brx\b|prescript|insurance|biometric|\bdob\b|birth)/i;
+  const FORM_SENSITIVE_VALUE_RE = /\b\d{3}-\d{2}-\d{4}\b|\beyJ[A-Za-z0-9_-]{10,}\./;
+  const FORM_CARD_DIGITS_RE = /^\d{13,19}$/;
+
   const emittedStages = new Set();
   let pageAllowed = false;
+  let captureSiteContent = false;
+  let captureFormSubmit = false;
+  let siteContentCaptured = false;
   let listenersAttached = false;
   let lastUrl = location.href;
   let activeVisibleSec = 0;
@@ -44,6 +87,7 @@
 
   function resetPageState() {
     emittedStages.clear();
+    siteContentCaptured = false;
     activeVisibleSec = 0;
     maxScrollPct = 0;
   }
@@ -67,6 +111,108 @@
       scrollDepthPct: extra.scrollDepthPct ?? maxScrollPct,
       activeReadSeconds: extra.activeReadSeconds ?? activeVisibleSec,
     });
+  }
+
+  function scrubExcerptLocal(raw) {
+    return String(raw || "")
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
+      .replace(/\b\d{3}-\d{2}-\d{4}\b/g, "[redacted]")
+      .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[token]")
+      .replace(/\b(password|passwd|token|secret|apikey|api_key|auth|session|cookie|ssn|cvv|cvc|iban)\s*[:=]\s*[^\s,;]{1,160}/gi, "$1=[redacted]")
+      .replace(/\b(?:\d[ -]*?){13,19}\b/g, (m) => (m.replace(/\D/g, "").length >= 13 ? "[redacted]" : m))
+      .replace(/(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4}\b/g, "[phone]")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 2500);
+  }
+
+  function maybeCaptureSiteContent() {
+    if (!pageAllowed || !captureSiteContent || siteContentCaptured) return;
+    if (document.visibilityState !== "visible" || activeVisibleSec < 8) return;
+    siteContentCaptured = true;
+    const root = document.querySelector("article, main, [role='main']") || document.body;
+    if (!root || typeof root.cloneNode !== "function") return;
+    const clone = root.cloneNode(true);
+    const removeSel =
+      "script, style, noscript, iframe, svg, canvas, nav, header, footer, aside, form, input, textarea, select, button, [aria-hidden='true'], [hidden]";
+    clone.querySelectorAll?.(removeSel).forEach((n) => n.remove());
+    const excerpt = scrubExcerptLocal(clone.textContent || "");
+    if (excerpt.length < 40) return;
+    void sendRuntimeMessage({
+      type: "LOCAL_SITE_CONTENT_CAPTURE",
+      excerpt,
+    });
+  }
+
+  function classifyAllowlistedField(el) {
+    const tag = String(el?.tagName || "").toLowerCase();
+    if (tag !== "input" && tag !== "select") return null;
+    const type = String(el.getAttribute?.("type") || el.type || "text").toLowerCase().trim();
+    if (HARD_BLOCK_TYPES.has(type)) return null;
+    const ac = String(el.getAttribute?.("autocomplete") || "").toLowerCase().trim();
+    if (ac && HARD_BLOCK_AC_RE.test(ac)) return null;
+    const name = String(el.getAttribute?.("name") || "");
+    const id = String(el.getAttribute?.("id") || "");
+    const ariaLabel = String(el.getAttribute?.("aria-label") || "");
+    const placeholder = String(el.getAttribute?.("placeholder") || "");
+    if (HARD_BLOCK_META_RE.test(`${name} ${id} ${ariaLabel} ${placeholder}`)) return null;
+
+    for (const tok of ac.split(/\s+/)) {
+      if (ALLOWED_PROFILE_AUTOCOMPLETE.has(tok)) {
+        return { fieldKey: tok, type, autocomplete: ac, name, id, ariaLabel, placeholder };
+      }
+    }
+    if (type === "email") return { fieldKey: "email", type, autocomplete: ac, name, id, ariaLabel, placeholder };
+    if (type === "tel") return { fieldKey: "tel", type, autocomplete: ac, name, id, ariaLabel, placeholder };
+
+    const hint = `${name} ${id} ${ariaLabel} ${placeholder}`.toLowerCase().replace(/[_-]+/g, " ");
+    if (/\be-?mail\b/.test(hint)) return { fieldKey: "email", type, autocomplete: ac, name, id, ariaLabel, placeholder };
+    if (/\b(first\s*name|given\s*name)\b/.test(hint)) return { fieldKey: "given-name", type, autocomplete: ac, name, id, ariaLabel, placeholder };
+    if (/\b(last\s*name|family\s*name|surname)\b/.test(hint)) return { fieldKey: "family-name", type, autocomplete: ac, name, id, ariaLabel, placeholder };
+    if (/\b(full\s*name|your\s*name|\bname\b)\b/.test(hint) && !/\b(user\s*name|file\s*name|domain|host|company|card)\b/.test(hint)) {
+      return { fieldKey: "name", type, autocomplete: ac, name, id, ariaLabel, placeholder };
+    }
+    if (/\b(phone|mobile|cell|telephone|\btel\b)\b/.test(hint)) return { fieldKey: "phone", type, autocomplete: ac, name, id, ariaLabel, placeholder };
+    if (/\b(zip|postal)\b/.test(hint)) return { fieldKey: "postal-code", type, autocomplete: ac, name, id, ariaLabel, placeholder };
+    if (/\b(street|address\s*1|address\s*line\s*1|\baddress\b)\b/.test(hint)) return { fieldKey: "street-address", type, autocomplete: ac, name, id, ariaLabel, placeholder };
+    if (/\b(city|town|locality)\b/.test(hint)) return { fieldKey: "address-level2", type, autocomplete: ac, name, id, ariaLabel, placeholder };
+    if (/\b(state|province|region)\b/.test(hint)) return { fieldKey: "address-level1", type, autocomplete: ac, name, id, ariaLabel, placeholder };
+    if (/\bcountry\b/.test(hint)) return { fieldKey: "country", type, autocomplete: ac, name, id, ariaLabel, placeholder };
+    if (/\b(company|organization|employer|org)\b/.test(hint)) return { fieldKey: "organization", type, autocomplete: ac, name, id, ariaLabel, placeholder };
+    return null;
+  }
+
+  function extractAllowlistedSubmitFields(form) {
+    if (!form || typeof form.querySelectorAll !== "function") return [];
+    // Fail-closed: skip entire form if it contains password/card/OTP fields or auth/checkout copy
+    if (form.querySelector("input[type='password'], input[autocomplete*='cc-'], input[autocomplete*='one-time-code'], input[autocomplete*='password']")) {
+      return [];
+    }
+    const formHint = `${form.getAttribute?.("action") || ""} ${form.getAttribute?.("name") || ""} ${form.getAttribute?.("id") || ""} ${form.getAttribute?.("aria-label") || ""}`;
+    if (CHECKOUT_OR_AUTH_LABEL_RE.test(formHint) || HARD_BLOCK_META_RE.test(formHint)) {
+      return [];
+    }
+    const submitBtn = form.querySelector("button[type='submit'], input[type='submit']");
+    const submitLabel = submitBtn
+      ? `${submitBtn.textContent || ""} ${submitBtn.getAttribute?.("value") || ""} ${submitBtn.getAttribute?.("aria-label") || ""}`
+      : "";
+    if (CHECKOUT_OR_AUTH_LABEL_RE.test(submitLabel)) return [];
+
+    const out = [];
+    const controls = form.querySelectorAll("input, select");
+    for (const el of controls) {
+      if (out.length >= 12) break;
+      const meta = classifyAllowlistedField(el);
+      if (!meta) continue;
+      // Read field text ONLY inside submit-gated, allowlisted, non-sensitive field capture
+      const rawVal = String(el.value || "").replace(/\s+/g, " ").trim();
+      if (!rawVal || rawVal.length > 180) continue;
+      if (FORM_SENSITIVE_VALUE_RE.test(rawVal)) continue;
+      const digitsOnly = rawVal.replace(/\D/g, "");
+      if (FORM_CARD_DIGITS_RE.test(digitsOnly) && (meta.fieldKey !== "street-address" || /^[\d\s-]+$/.test(rawVal))) continue;
+      out.push({ ...meta, value: rawVal });
+    }
+    return out;
   }
 
   function computeScrollPct() {
@@ -117,9 +263,13 @@
 
   function recheckCurrentRoute() {
     pageAllowed = false;
+    captureSiteContent = false;
+    captureFormSubmit = false;
     resetPageState();
     void sendRuntimeMessage({ type: "CHECK_PAGE_ALLOWED" }).then((resp) => {
       pageAllowed = Boolean(resp?.allowed);
+      captureSiteContent = Boolean(resp?.allowed && resp?.captureSiteContent);
+      captureFormSubmit = Boolean(resp?.allowed && resp?.captureFormSubmit);
       if (pageAllowed && !listenersAttached) {
         attachObservers();
       }
@@ -195,6 +345,22 @@
       { passive: true, capture: true }
     );
 
+    // Optional opt-in Save-on-Submit ONLY (never keystroke/input/change listeners)
+    document.addEventListener(
+      "submit",
+      (ev) => {
+        if (syncRouteIfChanged()) return;
+        if (!pageAllowed || !captureFormSubmit) return;
+        const fields = extractAllowlistedSubmitFields(ev.target);
+        if (fields.length === 0) return;
+        void sendRuntimeMessage({
+          type: "LOCAL_FORM_SUBMIT_CAPTURE",
+          fields,
+        });
+      },
+      { passive: true, capture: true }
+    );
+
     window.addEventListener("popstate", () => {
       lastUrl = location.href;
       recheckCurrentRoute();
@@ -215,6 +381,7 @@
         activeVisibleSec += 3;
         checkScrollMilestones();
         checkVideoMilestones();
+        maybeCaptureSiteContent();
       }
     }, 3000);
   }

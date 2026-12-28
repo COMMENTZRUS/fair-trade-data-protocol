@@ -9,7 +9,7 @@
   "apiBaseUrl": "https://ftdp-node-production.up.railway.app",
   "versions": {
     "browserSnippet": "1.7.0",
-    "livingHistoryExtension": "3.12.0",
+    "livingHistoryExtension": "3.13.0",
     "sitePolicyVersion": "2026-04",
     "consentPolicyVersion": "2026-04-v1"
   },

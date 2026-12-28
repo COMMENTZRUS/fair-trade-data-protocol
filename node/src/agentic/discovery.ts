@@ -46,7 +46,7 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
     apiBaseUrl: cleanApi,
     versions: {
       browserSnippet: "1.7.0",
-      livingHistoryExtension: "3.12.0",
+      livingHistoryExtension: "3.13.0",
       sitePolicyVersion: "2026-04",
       consentPolicyVersion: "2026-04-v1",
     },
@@ -334,7 +334,7 @@ ${unionLines}
   - POST ${cleanApi}/v1/consent/force-revoke/ingest
   - POST ${cleanApi}/api/webhooks/helius/force-revoke (Helius Bearer webhook using HELIUS_WEBHOOK_SECRET)
   - GET ${cleanApi}/v1/consent/revocations
-- Daily Epoch Snapshots & Browser Light Node (Living History v3.12.0):
+- Daily Epoch Snapshots & Browser Light Node (Living History v3.13.0):
   - GET ${cleanApi}/v1/epochs/daily | POST ${cleanApi}/v1/epochs/daily/run
   - POST ${cleanApi}/v1/passport/signals | GET ${cleanApi}/v1/passport/stats | POST ${cleanApi}/v1/passport/batch-signals | POST ${cleanApi}/v1/passport/attest | GET ${cleanApi}/v1/passport/network (alias: /v1/passport/network-health)
 - Living History Encrypted Vault & BYOC Context Grants:
@@ -389,7 +389,7 @@ ${MCP_TOOL_NAMES.map((t) => `- ${t}`).join("\n")}
 - Public Regulator Verification (no auth, 0 PII): GET ${cleanApi}/v1/compliance/epochs/:epochId/verify | GET ${cleanApi}/v1/compliance/proofs/:consentProofHash/verify
 - Post-SSL Protocol (Domain Manifests, Headers, Deletion Certs & Scoped Webhooks): GET/PUT ${cleanApi}/v1/compliance/deployments/:id/manifest | POST ${cleanApi}/v1/compliance/manifest/verify | GET ${cleanApi}/v1/compliance/headers/verify | GET ${cleanApi}/v1/compliance/deployments/:id/revocations | POST ${cleanApi}/v1/compliance/revocations/:hash/ack | GET ${cleanApi}/v1/compliance/revocations/:hash/certificate | GET/POST ${cleanApi}/v1/compliance/deployments/:id/webhooks | DELETE ${cleanApi}/v1/compliance/deployments/:id/webhooks/:webhookId | POST ${cleanApi}/v1/compliance/deployments/:id/webhooks/:webhookId/test
 - Compliance Suite SaaS Billing (Free $0/10k records per yr | Growth $99/mo or $1,009.80/yr [15% off] | Enterprise $599/mo or $6,109.80/yr [15% off] via Stripe Card or Solana USDC x402): GET ${cleanApi}/v1/compliance/legal-text | GET ${cleanApi}/v1/compliance/tiers | GET ${cleanApi}/v1/compliance/subscriptions | GET ${cleanApi}/v1/compliance/deployments/:id/plan | POST ${cleanApi}/v1/compliance/deployments/:id/subscribe | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/checkout | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/confirm | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/portal | POST ${cleanApi}/v1/compliance/stripe/webhook
-- MCP Tools: \`ftdp_verify_compliance_epoch\` & \`ftdp_read_user_context\` (BYOC AI Memory Vaults, Living History v3.12.0)
+- MCP Tools: \`ftdp_verify_compliance_epoch\` & \`ftdp_read_user_context\` (BYOC AI Memory Vaults, Living History v3.13.0)
 
 ## Zero-Cookie / Zero-Pixel Web3 Retargeting Suite (Ed25519 Offers, k>=20 Cohorts & ZK Nullifier Caps)
 - Config & Offers: GET ${cleanApi}/v1/retargeting/config | GET/POST ${cleanApi}/v1/retargeting/offers | DELETE ${cleanApi}/v1/retargeting/offers/:offerId | GET ${cleanApi}/v1/retargeting/offers/:offerId/metrics

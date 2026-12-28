@@ -975,7 +975,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                   title: "M4.6: ZK-Validium Decentralization Suite & Living History Light Node",
                   items: [
                     "Permanent $0 Arweave receipts dual-anchored inside Solana Mainnet-Beta Memos (zero raw user data or PII ever uploaded to Arweave or Solana).",
-                    "Living History v3.12.0 Chrome/Brave/Firefox (Desktop & Android 142+) extension verifies BLS12-381 Groth16 proofs fail-closed right in your browser against pinned VK, imageId, and anchor signer(s).",
+                    "Living History v3.13.0 Chrome/Brave/Firefox (Desktop & Android 142+) extension verifies BLS12-381 Groth16 proofs fail-closed right in your browser against pinned VK, imageId, and anchor signer(s).",
                     "Permissionless Solana L1 Force-Revoke Escape Hatch, 1-command read-only federated zero-PII DefraDB replicas (FtdpPiiVault never synced), and optional client-wrapped v1-client: PII vaults.",
                   ],
                 },
@@ -992,7 +992,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                 {
                   badge: "LIVE NOW · NEW",
                   live: true,
-                  title: "M4.9: Zero-PII Web3 Retargeting, Attention Tiers & Relative Region Cohorts (v3.12.0)",
+                  title: "M4.9: Zero-PII Web3 Retargeting, Attention Tiers & Relative Region Cohorts (v3.13.0)",
                   items: [
                     "Ed25519-signed Offer Catalog matched 100% locally in Quiet OfferBox, weekly k ≥ 20 cohort passes, unlinkable HMAC frequency caps & attribution nullifiers, and 1-click Blind Follow / Already Bought suppression.",
                     "Panorama & Data Union retargeting suite: Lookalike Cohort Seed Exchange, Cross-Merchant Warm Category Abandonment Pools (zero SKUs), First-Party Context-Slot Auctions (window.FTDP.getContextSlot), and Verified Human Attention Tiers (1.85× / 1.35× / 1.0× / 0.5×).",

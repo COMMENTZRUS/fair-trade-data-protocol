@@ -1,5 +1,5 @@
 /**
- * Living History App — Portable "Bring Your Own Context" (BYOC) AI Memory Vault (v3.12.0, MIT)
+ * Living History App — Portable "Bring Your Own Context" (BYOC) AI Memory Vault (v3.13.0, MIT)
  *
  * Lets users carry their encrypted taste & research graph across any AI app or device
  * with zero Big Tech lock-in:

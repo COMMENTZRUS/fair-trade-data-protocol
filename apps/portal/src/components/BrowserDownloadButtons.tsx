@@ -68,7 +68,7 @@ const BROWSER_TARGETS: BrowserTarget[] = [
     id: "chrome",
     name: "Google Chrome",
     shortName: "Chrome",
-    sub: "Chrome Web Store · v3.12.0",
+    sub: "Chrome Web Store · v3.13.0",
     href: CHROME_STORE_URL,
     external: true,
     accentColor: "#2563eb",
@@ -79,7 +79,7 @@ const BROWSER_TARGETS: BrowserTarget[] = [
     id: "firefox",
     name: "Mozilla Firefox",
     shortName: "Firefox",
-    sub: "Firefox Add-ons (Desktop & Android 142+) · v3.12.0",
+    sub: "Firefox Add-ons (Desktop & Android 142+) · v3.13.0",
     href: FIREFOX_STORE_URL,
     external: true,
     accentColor: "#ea580c",
@@ -90,7 +90,7 @@ const BROWSER_TARGETS: BrowserTarget[] = [
     id: "brave",
     name: "Brave Browser",
     shortName: "Brave",
-    sub: "Chrome Web Store (Brave) · v3.12.0",
+    sub: "Chrome Web Store (Brave) · v3.13.0",
     href: CHROME_STORE_URL,
     external: true,
     accentColor: "#dc2626",
@@ -288,22 +288,22 @@ export function BrowserDownloadButtons({
           <br />
           <strong>Chrome / Brave:</strong> Download the{" "}
           <a
-            href="/downloads/living-history-app-v3.12.0-chrome-brave.zip"
-            download="living-history-app-v3.12.0-chrome-brave.zip"
+            href="/downloads/living-history-app-v3.13.0-chrome-brave.zip"
+            download="living-history-app-v3.13.0-chrome-brave.zip"
             style={{ color: "#9ae8df", textDecoration: "underline" }}
           >
-            Chrome/Brave ZIP (v3.12.0)
+            Chrome/Brave ZIP (v3.13.0)
           </a>{" "}
           → unzip → open <code>chrome://extensions</code> (or <code>brave://extensions</code>) → toggle{" "}
           <strong>Developer mode</strong> ON → click <strong>Load unpacked</strong>.
           <br />
           <strong>Firefox:</strong> Download the{" "}
           <a
-            href="/downloads/living-history-app-v3.12.0-firefox.zip"
-            download="living-history-app-v3.12.0-firefox.zip"
+            href="/downloads/living-history-app-v3.13.0-firefox.zip"
+            download="living-history-app-v3.13.0-firefox.zip"
             style={{ color: "#9ae8df", textDecoration: "underline" }}
           >
-            Firefox ZIP (v3.12.0)
+            Firefox ZIP (v3.13.0)
           </a>{" "}
           → open <code>about:debugging#/runtime/this-firefox</code> → click{" "}
           <strong>Load Temporary Add-on…</strong> and select <code>manifest.json</code>.

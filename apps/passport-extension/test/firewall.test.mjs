@@ -63,7 +63,7 @@ const extRoot = path.resolve(__dirname, "..");
 test("Manifest V3 declares minimal permissions, native sidebar, and Chrome/Firefox compatibility", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, "3.12.0");
+  assert.equal(manifest.version, "3.13.0");
   assert.equal(manifest.name, "Living History App");
   assert.ok(!manifest.permissions.includes("cookies"), "Extension must NEVER request cookies permission");
   assert.ok(!manifest.permissions.includes("history"), "Extension must NEVER request browsing history permission");
@@ -514,7 +514,19 @@ test("Safe richer intent observers enforce zero keystrokes, zero form inputs, an
   // 5. Static security audit on contentScript.js, background.js & popup.js (AMO/CWS compliance)
   const contentSrc = fs.readFileSync(path.join(extRoot, "src/contentScript.js"), "utf8");
   assert.ok(!/addEventListener\(\s*["'](keydown|keyup|keypress|input|change)["']/i.test(contentSrc));
-  assert.ok(!/\.value\b/.test(contentSrc), "contentScript.js must never read .value on form inputs");
+  // v3.13.0 Option B: .value may ONLY be read inside submit-only allowlisted extractAllowlistedSubmitFields()
+  const valueMatches = contentSrc.match(/\.value\b/g) || [];
+  assert.equal(valueMatches.length, 1, "contentScript.js may read .value only in one submit-gated allowlisted helper");
+  assert.match(
+    contentSrc,
+    /function extractAllowlistedSubmitFields\(form\)[\s\S]*input\[type='password'\][\s\S]*CHECKOUT_OR_AUTH_LABEL_RE[\s\S]*classifyAllowlistedField\(el\)[\s\S]*el\.value/,
+    "contentScript.js .value read must stay hard-gated inside extractAllowlistedSubmitFields"
+  );
+  assert.match(
+    contentSrc,
+    /addEventListener\(\s*"submit"[\s\S]*if \(!pageAllowed \|\| !captureFormSubmit\) return;/,
+    "submit listener must fail closed unless pageAllowed && captureFormSubmit"
+  );
   assert.ok(
     !/sendMessage\([^)]*,\s*\(/.test(contentSrc),
     "contentScript.js must use Promise-based sendMessage (no callback 2nd arg that breaks Firefox)"
@@ -1022,7 +1034,7 @@ test("Edge LDP (v3.7.0): k-RR randomized response, clamping, 6h rotating node ID
   } = await import("../src/edgePrivacy.js");
   const { CANONICAL_EDGE_TOPICS, EXTENSION_VERSION } = await import("../src/firewall.js");
 
-  assert.equal(EXTENSION_VERSION, "3.12.0");
+  assert.equal(EXTENSION_VERSION, "3.13.0");
   assert.ok(CANONICAL_EDGE_TOPICS.length >= 10, "Canonical edge topic universe must be non-trivial");
 
   // 1. Rotating 6-hour ephemeral node ID
@@ -1300,7 +1312,7 @@ test("Whole-stack security regressions: C1, H15, H17, M3, M6, M10, L2, L3, L5, L
   assert.match(byoSrc, /AbortSignal\.timeout\(30_000\)/, "L7: timeout on OpenRouter fetch");
 
   const readme = fs.readFileSync(path.join(extRoot, "README.md"), "utf8");
-  assert.match(readme, /v3\.12\.0/, "INFO: README version updated to v3.12.0");
+  assert.match(readme, /v3\.13\.0/, "INFO: README version updated to v3.13.0");
 });
 
 test("Cross-Site Opt-In Consent lives in Settings while Quiet OfferBox lives in bottom-right gift box icon", () => {
@@ -1655,7 +1667,7 @@ test("Relative regionCohorts auto-bucketing & local Quiet OfferBox matching (zer
   assert.equal(passes[0].regionCohort, "US-ET");
 });
 
-test("Firefox for Android compatibility & responsive mobile UI (v3.12.0)", () => {
+test("Firefox for Android compatibility & responsive mobile UI (v3.13.0)", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8"));
   assert.equal(manifest.browser_specific_settings?.gecko?.strict_min_version, "140.0");
   assert.equal(manifest.browser_specific_settings?.gecko_android?.strict_min_version, "142.0");
@@ -1750,4 +1762,113 @@ test("Audit remediation regressions: seed isolation, padlock firewall, fail-clos
   assert.ok(!bgSrc.includes("Math.random()"), "background.js must not use Math.random()");
   assert.match(popupJs, /PREPARE_GRANT_KILL_SWITCH[\s\S]*signingMessage/, "popup.js kill switch should copy signingMessage");
   assert.match(popupJs, /tabs\??\.onUpdated\??\.addListener/, "popup.js must refresh padlock on same-tab navigation");
+});
+
+test("Local Encrypted Personal Vault & FHE-ready export (v3.13.0 Option B)", async () => {
+  const {
+    buildFheReadyExport,
+    createEmptyVaultPayload,
+    decryptVaultWithDeviceKey,
+    decryptVaultWithPassphrase,
+    encryptVaultWithDeviceKey,
+    encryptVaultWithPassphrase,
+    generateDeviceKeyB64,
+    isHardBlockedFormField,
+    mergeVaultEntry,
+    normalizeLocalLocationOverride,
+    sanitizeFormSubmitFields,
+    sanitizePageContentExcerpt,
+    sealEntryWithPublicKey,
+  } = await import("../src/localPersonalVault.js");
+
+  // 1. Field allowlist & hard-blocks
+  assert.equal(isHardBlockedFormField({ type: "password", name: "pw" }), true);
+  assert.equal(isHardBlockedFormField({ type: "hidden", name: "email" }), true);
+  assert.equal(isHardBlockedFormField({ type: "text", autocomplete: "cc-number", name: "card" }), true);
+  assert.equal(isHardBlockedFormField({ type: "text", autocomplete: "one-time-code", name: "code" }), true);
+  assert.equal(isHardBlockedFormField({ type: "text", name: "ssn" }), true);
+  assert.equal(isHardBlockedFormField({ type: "text", name: "medical_diagnosis" }), true);
+  assert.equal(isHardBlockedFormField({ type: "text", name: "iban" }), true);
+
+  const formRes = sanitizeFormSubmitFields([
+    { type: "email", name: "email", value: "alice@example.com" },
+    { type: "text", autocomplete: "postal-code", value: "78701" },
+    { type: "text", name: "organization", value: "Acme Co" },
+    { type: "password", name: "password", value: "supersecret" },
+    { type: "text", name: "full_name", value: "123-45-6789" },
+    { type: "text", name: "street-address", value: "4111111111111111" },
+    { type: "text", name: "organization", value: "4111111111111111" },
+    { type: "text", name: "email", value: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc" },
+  ]);
+  assert.deepEqual(
+    formRes.accepted.map((f) => f.fieldKey),
+    ["email", "postal-code", "organization"]
+  );
+  assert.ok(formRes.blockedCount >= 4);
+
+  // 2. Sanitized page content excerpt scrubs PII & caps length
+  const dirtyExcerpt = `<script>alert(1)</script><style>body{}</style>Hello alice@example.com call 512-555-1234 ssn 123-45-6789 token=xyz123 ${"word ".repeat(700)}`;
+  const cleanExcerpt = sanitizePageContentExcerpt(dirtyExcerpt);
+  assert.ok(!cleanExcerpt.includes("<script>"));
+  assert.ok(!cleanExcerpt.includes("alice@example.com"));
+  assert.ok(!cleanExcerpt.includes("512-555-1234"));
+  assert.ok(!cleanExcerpt.includes("123-45-6789"));
+  assert.ok(!cleanExcerpt.includes("xyz123"));
+  assert.ok(cleanExcerpt.length <= 2500);
+
+  // 3. Location override rejects emails/SSNs, preserves city/ZIP3
+  assert.equal(normalizeLocalLocationOverride("Austin, TX 787"), "Austin, TX 787");
+  assert.equal(normalizeLocalLocationOverride("alice@example.com"), null);
+  assert.equal(normalizeLocalLocationOverride("123-45-6789"), null);
+
+  // 4. Device-key AES-256-GCM round-trip
+  let payload = createEmptyVaultPayload(1_700_000_000);
+  payload = mergeVaultEntry(payload, { kind: "location", label: "Austin, TX", regionCohort: "US-CT", capturedAt: 1_700_000_001 });
+  payload = mergeVaultEntry(payload, { kind: "profile", fields: { size: "L" }, capturedAt: 1_700_000_001 });
+  const devKey = generateDeviceKeyB64();
+  const devEnv = await encryptVaultWithDeviceKey(payload, devKey);
+  assert.equal(devEnv.mode, "device-key");
+  assert.ok(!JSON.stringify(devEnv).includes("Austin, TX"));
+  const decDev = await decryptVaultWithDeviceKey(devEnv, devKey);
+  assert.equal(decDev.location.label, "Austin, TX");
+  assert.equal(decDev.profile.size, "L");
+
+  // 5. Passphrase PBKDF2-SHA256 + AES-256-GCM + RSA-OAEP sealed inbox merge on unlock + wrong-passphrase reject
+  const pwEnv = await encryptVaultWithPassphrase(payload, "correct horse battery staple", { iterations: 210_000 });
+  assert.equal(pwEnv.mode, "passphrase");
+  assert.ok(pwEnv.sealPublicKeyJwk && !pwEnv.sealPrivateKeyJwk);
+  assert.ok(!JSON.stringify(pwEnv).includes("Austin, TX"));
+  const sealed = await sealEntryWithPublicKey(
+    { kind: "form_submit", domain: "shop.example.com", fields: [{ fieldKey: "email", value: "bob@example.com" }], capturedAt: 1_700_000_050 },
+    pwEnv.sealPublicKeyJwk
+  );
+  pwEnv.pendingSealedEntries.push(sealed);
+  await assert.rejects(() => decryptVaultWithPassphrase(pwEnv, "wrong passphrase here"), /Wrong passphrase/i);
+  const unlocked = await decryptVaultWithPassphrase(pwEnv, "correct horse battery staple");
+  assert.equal(unlocked.unsealedCount, 1);
+  assert.equal(unlocked.vault.formEntries[0].value, "bob@example.com");
+
+  // 6. FHE-ready typed schema export includes explicit AES-vs-FHE warning
+  const fheExport = buildFheReadyExport(unlocked.vault, "tfhe");
+  assert.equal(fheExport.format, "ftdp-fhe-ready-schema.v1");
+  assert.equal(fheExport.targetScheme, "tfhe");
+  assert.match(fheExport.plaintextWarning, /NOT directly FHE-computable/i);
+  assert.equal(fheExport.summary.formEntryCount, 1);
+  assert.equal(fheExport.summary.hasLocationBucket, true);
+
+  // 7. Static privacy & AMO manifest checks
+  const manifest = JSON.parse(fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8"));
+  assert.equal(manifest.version, "3.13.0");
+  assert.deepEqual(
+    manifest.browser_specific_settings?.gecko?.data_collection_permissions?.optional,
+    ["locationInfo", "websiteContent", "personallyIdentifyingInfo"]
+  );
+  const bgSrc = fs.readFileSync(path.join(extRoot, "src", "background.js"), "utf8");
+  const contentCapBlock = bgSrc
+    .slice(bgSrc.indexOf("LOCAL_SITE_CONTENT_CAPTURE"), bgSrc.indexOf("PAGE_INTENT_EVENT"))
+    .replace(/\/\/.*$/gm, "");
+  assert.ok(!contentCapBlock.includes("pendingIntentBatch"), "Local vault captures must never enter pendingIntentBatch");
+  assert.ok(!contentCapBlock.includes("batch-signals"), "Local vault captures must never upload to batch-signals");
+  assert.match(bgSrc, /captureSiteContent:\s*false/, "captureSiteContent must default to false (opt-in)");
+  assert.match(bgSrc, /captureFormSubmit:\s*false/, "captureFormSubmit must default to false (opt-in)");
 });

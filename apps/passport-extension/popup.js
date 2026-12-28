@@ -96,6 +96,24 @@ const traitProofListEl = document.getElementById("traitProofList");
 const vaultPassphraseInput = document.getElementById("vaultPassphraseInput");
 const exportEncryptedVaultBtn = document.getElementById("exportEncryptedVaultBtn");
 const importEncryptedVaultInput = document.getElementById("importEncryptedVaultInput");
+const personalVaultModePill = document.getElementById("personalVaultModePill");
+const captureSiteContentToggle = document.getElementById("captureSiteContentToggle");
+const captureFormSubmitToggle = document.getElementById("captureFormSubmitToggle");
+const personalVaultSealedHint = document.getElementById("personalVaultSealedHint");
+const vaultLocationInput = document.getElementById("vaultLocationInput");
+const vaultProfileKeyInput = document.getElementById("vaultProfileKeyInput");
+const vaultProfileValInput = document.getElementById("vaultProfileValInput");
+const vaultSaveProfileBtn = document.getElementById("vaultSaveProfileBtn");
+const personalVaultPassphraseInput = document.getElementById("personalVaultPassphraseInput");
+const vaultSetPassphraseBtn = document.getElementById("vaultSetPassphraseBtn");
+const vaultUnlockBtn = document.getElementById("vaultUnlockBtn");
+const vaultFheSchemeSelect = document.getElementById("vaultFheSchemeSelect");
+const vaultExportFheBtn = document.getElementById("vaultExportFheBtn");
+const vaultClearBtn = document.getElementById("vaultClearBtn");
+const personalVaultViewBox = document.getElementById("personalVaultViewBox");
+const personalVaultSearchInput = document.getElementById("personalVaultSearchInput");
+const personalVaultStatsText = document.getElementById("personalVaultStatsText");
+const personalVaultEntriesListEl = document.getElementById("personalVaultEntriesList");
 const byocGrantsSection = document.getElementById("byocGrantsSection");
 const refreshGrantsBtn = document.getElementById("refreshGrantsBtn");
 const grantAppNameInput = document.getElementById("grantAppNameInput");
@@ -147,6 +165,17 @@ let appState = {
     unionId: "ftdp-panorama-behavioral-ad-union",
     selectedUnionIds: DEFAULT_DATA_UNIONS.map((u) => u.id),
     customBlockedDomains: [],
+    captureSiteContent: false,
+    captureFormSubmit: false,
+  },
+  personalVaultStatus: {
+    mode: "empty",
+    locked: false,
+    hasPassphrase: false,
+    updatedAt: 0,
+    sealedInboxCount: 0,
+    captureSiteContent: false,
+    captureFormSubmit: false,
   },
   aiAuth: {
     openRouterConnected: false,
@@ -167,6 +196,7 @@ let appState = {
 };
 let currentOptInItems = [];
 let currentOfferBoxOffers = [];
+let unlockedPersonalVault = null;
 let optInChecked = false;
 let offerBoxLastError = "";
 let activePreset = "all";
@@ -1017,7 +1047,242 @@ function renderSettings() {
       auditListEl.appendChild(row);
     }
   }
+  renderPersonalVaultStatus();
 }
+
+function renderPersonalVaultStatus() {
+  const st = appState.personalVaultStatus || {};
+  if (captureSiteContentToggle) {
+    captureSiteContentToggle.checked = Boolean(
+      st.captureSiteContent ?? appState.settings?.captureSiteContent
+    );
+  }
+  if (captureFormSubmitToggle) {
+    captureFormSubmitToggle.checked = Boolean(
+      st.captureFormSubmit ?? appState.settings?.captureFormSubmit
+    );
+  }
+  if (personalVaultModePill) {
+    if (st.mode === "passphrase") {
+      personalVaultModePill.textContent = unlockedPersonalVault ? "UNLOCKED" : "LOCKED";
+    } else if (st.mode === "device-key") {
+      personalVaultModePill.textContent = "DEVICE KEY";
+    } else {
+      personalVaultModePill.textContent = "LOCAL";
+    }
+  }
+  if (personalVaultSealedHint) {
+    const sealedCount = Number(st.sealedInboxCount || 0);
+    if (sealedCount > 0) {
+      personalVaultSealedHint.hidden = false;
+      personalVaultSealedHint.textContent = `${sealedCount} new sealed capture${sealedCount === 1 ? "" : "s"} waiting — unlock with your passphrase to merge & decrypt.`;
+    } else {
+      personalVaultSealedHint.hidden = true;
+      personalVaultSealedHint.textContent = "";
+    }
+  }
+}
+
+function renderUnlockedPersonalVaultEntries() {
+  if (!personalVaultViewBox || !personalVaultEntriesListEl || !personalVaultStatsText) return;
+  if (!unlockedPersonalVault) {
+    personalVaultViewBox.hidden = true;
+    personalVaultEntriesListEl.replaceChildren();
+    return;
+  }
+  personalVaultViewBox.hidden = false;
+  const q = String(personalVaultSearchInput?.value || "").trim().toLowerCase();
+  const profileEntries = Object.entries(unlockedPersonalVault.profile || {});
+  const loc = unlockedPersonalVault.location;
+  const contentEntries = Array.isArray(unlockedPersonalVault.siteContent) ? unlockedPersonalVault.siteContent : [];
+  const formEntries = Array.isArray(unlockedPersonalVault.formEntries) ? unlockedPersonalVault.formEntries : [];
+  personalVaultStatsText.textContent = `${profileEntries.length} trait(s) · ${loc ? "1 location" : "0 location"} · ${contentEntries.length} page excerpt(s) · ${formEntries.length} form item(s)`;
+
+  const rows = [];
+  if (loc) {
+    const label = `${loc.label || ""} ${loc.regionCohort || ""}`.trim();
+    if (!q || label.toLowerCase().includes(q) || "location".includes(q)) {
+      rows.push({ badge: "LOCATION", title: loc.label || "Region bucket", detail: loc.regionCohort || "" });
+    }
+  }
+  for (const [k, v] of profileEntries) {
+    const text = `${k}: ${v}`;
+    if (!q || text.toLowerCase().includes(q)) {
+      rows.push({ badge: "PROFILE", title: k, detail: String(v) });
+    }
+  }
+  for (const f of formEntries) {
+    const text = `${f.domain} ${f.fieldKey} ${f.value}`;
+    if (!q || text.toLowerCase().includes(q)) {
+      rows.push({ badge: "FORM", title: `${f.fieldKey} (${f.domain})`, detail: String(f.value) });
+    }
+  }
+  for (const c of contentEntries) {
+    const text = `${c.domain} ${c.titleClean} ${c.topic} ${c.excerpt}`;
+    if (!q || text.toLowerCase().includes(q)) {
+      rows.push({
+        badge: "CONTENT",
+        title: `${c.titleClean || c.domain} · ${c.domain}`,
+        detail: String(c.excerpt || "").slice(0, 180),
+      });
+    }
+  }
+
+  personalVaultEntriesListEl.replaceChildren();
+  if (rows.length === 0) {
+    const empty = document.createElement("div");
+    empty.style.color = "#8cb2c6";
+    empty.textContent = q ? "No local vault matches." : "Vault is empty.";
+    personalVaultEntriesListEl.appendChild(empty);
+    return;
+  }
+  for (const r of rows.slice(0, 60)) {
+    const card = document.createElement("div");
+    card.style.padding = "5px 6px";
+    card.style.borderRadius = "6px";
+    card.style.background = "rgba(2, 16, 25, 0.6)";
+    card.style.border = "1px solid rgba(148, 163, 184, 0.16)";
+    const head = document.createElement("div");
+    head.style.fontWeight = "700";
+    head.style.color = "#67e8f9";
+    head.textContent = `[${r.badge}] ${r.title}`;
+    const body = document.createElement("div");
+    body.style.color = "#cde6f2";
+    body.style.wordBreak = "break-word";
+    body.textContent = r.detail;
+    card.append(head, body);
+    personalVaultEntriesListEl.appendChild(card);
+  }
+}
+
+async function persistVaultCapturePrefs() {
+  const res = await api.runtime.sendMessage({
+    type: "SET_VAULT_CAPTURE_PREFS",
+    captureSiteContent: Boolean(captureSiteContentToggle?.checked),
+    captureFormSubmit: Boolean(captureFormSubmitToggle?.checked),
+  });
+  if (res?.ok) {
+    appState.settings = res.settings;
+    if (res.status) appState.personalVaultStatus = res.status;
+    renderPersonalVaultStatus();
+    showToast("Updated local vault capture settings (takes effect on next page/navigation)");
+  } else {
+    showToast(res?.error || "Could not update vault capture settings", true);
+  }
+}
+
+captureSiteContentToggle?.addEventListener("change", () => void persistVaultCapturePrefs());
+captureFormSubmitToggle?.addEventListener("change", () => void persistVaultCapturePrefs());
+
+vaultSaveProfileBtn?.addEventListener("click", async () => {
+  const locLabel = String(vaultLocationInput?.value || "").trim();
+  const k = String(vaultProfileKeyInput?.value || "").trim();
+  const v = String(vaultProfileValInput?.value || "").trim();
+  const fields = k ? { [k]: v } : {};
+  if (!locLabel && !k) {
+    showToast("Enter a local city/ZIP3 or a profile trait key/value first.", true);
+    return;
+  }
+  const msg = {
+    type: "PERSONAL_VAULT_SAVE_PROFILE",
+    fields,
+    passphrase: String(personalVaultPassphraseInput?.value || ""),
+  };
+  if (locLabel) msg.locationLabel = locLabel;
+  const res = await api.runtime.sendMessage(msg);
+  if (res?.ok) {
+    if (res.status) appState.personalVaultStatus = res.status;
+    if (vaultProfileKeyInput) vaultProfileKeyInput.value = "";
+    if (vaultProfileValInput) vaultProfileValInput.value = "";
+    if (vaultLocationInput) vaultLocationInput.value = "";
+    renderPersonalVaultStatus();
+    showToast("Saved encrypted inside local vault (0 bytes left device)");
+  } else {
+    showToast(res?.error || "Could not save to local vault", true);
+  }
+});
+
+vaultSetPassphraseBtn?.addEventListener("click", async () => {
+  const pw = String(personalVaultPassphraseInput?.value || "");
+  if (pw.length < 8) {
+    showToast("Vault passphrase must be at least 8 characters.", true);
+    return;
+  }
+  vaultSetPassphraseBtn.disabled = true;
+  try {
+    const res = await api.runtime.sendMessage({
+      type: "PERSONAL_VAULT_SET_PASSPHRASE",
+      passphrase: pw,
+      currentPassphrase: pw,
+    });
+    if (res?.ok) {
+      if (res.status) appState.personalVaultStatus = res.status;
+      renderPersonalVaultStatus();
+      showToast("Vault encrypted with PBKDF2-SHA256 (600k) + AES-256-GCM");
+    } else {
+      showToast(res?.error || "Could not set vault passphrase", true);
+    }
+  } finally {
+    vaultSetPassphraseBtn.disabled = false;
+  }
+});
+
+vaultUnlockBtn?.addEventListener("click", async () => {
+  vaultUnlockBtn.disabled = true;
+  try {
+    const res = await api.runtime.sendMessage({
+      type: "PERSONAL_VAULT_UNLOCK_AND_LIST",
+      passphrase: String(personalVaultPassphraseInput?.value || ""),
+    });
+    if (res?.ok) {
+      unlockedPersonalVault = res.vault || null;
+      if (res.status) appState.personalVaultStatus = res.status;
+      renderPersonalVaultStatus();
+      renderUnlockedPersonalVaultEntries();
+      const extra = res.unsealedCount > 0 ? ` (${res.unsealedCount} sealed merged)` : "";
+      showToast(`Local vault unlocked${extra}`);
+    } else {
+      showToast(res?.error || "Could not unlock vault", true);
+    }
+  } finally {
+    vaultUnlockBtn.disabled = false;
+  }
+});
+
+vaultExportFheBtn?.addEventListener("click", async () => {
+  const scheme = vaultFheSchemeSelect?.value || "tfhe";
+  const res = await api.runtime.sendMessage({
+    type: "PERSONAL_VAULT_EXPORT_FHE",
+    scheme,
+    passphrase: String(personalVaultPassphraseInput?.value || ""),
+  });
+  if (!res?.ok || !res.exportPayload) {
+    showToast(res?.error || "Unlock vault to export FHE-ready schema", true);
+    return;
+  }
+  const blob = new Blob([JSON.stringify(res.exportPayload, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `living-history-fhe-ready-${scheme}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast(`Exported FHE-ready (${scheme.toUpperCase()}) schema locally`);
+});
+
+vaultClearBtn?.addEventListener("click", async () => {
+  const res = await api.runtime.sendMessage({ type: "PERSONAL_VAULT_CLEAR" });
+  if (res?.ok) {
+    unlockedPersonalVault = null;
+    if (res.status) appState.personalVaultStatus = res.status;
+    if (personalVaultPassphraseInput) personalVaultPassphraseInput.value = "";
+    renderPersonalVaultStatus();
+    renderUnlockedPersonalVaultEntries();
+    showToast("Cleared local encrypted vault");
+  }
+});
+
+personalVaultSearchInput?.addEventListener("input", () => renderUnlockedPersonalVaultEntries());
 
 // Event Listeners
 masterToggle.addEventListener("change", async () => {

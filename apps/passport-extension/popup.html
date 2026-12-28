@@ -277,7 +277,7 @@
         <div class="setting-card">
           <div class="setting-row">
             <div class="setting-title">🧳 Portable AI Context Vault (BYOC)</div>
-            <span class="union-count-pill">v3.12.0</span>
+            <span class="union-count-pill">v3.13.0</span>
           </div>
           <div class="setting-desc">
             Carry your encrypted taste &amp; research graph to any AI app or device with zero Big Tech lock-in. Prove coarse traits with BLS12-381 Groth16 math and revoke AI app access anytime (including on Solana).
@@ -322,6 +322,86 @@
             <div id="mintedGrantTokenBox" hidden style="background: rgba(5, 150, 105, 0.16); border: 1px solid rgba(52, 211, 153, 0.45); border-radius: 7px; padding: 5px 7px; font-size: 9px; color: #d1fae5; word-break: break-all"></div>
             <div id="contextGrantsList" style="display: flex; flex-direction: column; gap: 6px"></div>
           </div>
+        </div>
+
+        <!-- Collapsible Local Encrypted Personal Vault (FHE-Ready, 100% Local) -->
+        <div class="setting-card">
+          <details class="log-box" id="personalVaultDetails">
+            <summary>
+              🔐 Local Encrypted Vault (FHE-Ready)
+              <span id="personalVaultModePill" class="union-count-pill" style="margin-left: 6px">LOCAL</span>
+            </summary>
+            <div style="display: flex; flex-direction: column; gap: 7px; margin-top: 8px">
+              <div class="setting-desc">
+                <strong>100% local AES-256-GCM encrypted</strong> in your browser — never sent to Data Unions or cloud backup. Passwords, hidden inputs, payment cards, OTPs, and SSNs are always hard-blocked. Re-encrypt under an FHE public key before future FHE compute.
+              </div>
+              <label class="union-check-item" style="cursor: pointer">
+                <input type="checkbox" id="captureSiteContentToggle" />
+                <div class="union-check-text">
+                  <span class="union-check-name">Save sanitized page content locally</span>
+                  <span class="union-check-desc">Main article prose (&le; 2,500 chars), PII-scrubbed, local vault only</span>
+                </div>
+              </label>
+              <label class="union-check-item" style="cursor: pointer">
+                <input type="checkbox" id="captureFormSubmitToggle" />
+                <div class="union-check-text">
+                  <span class="union-check-name">Save non-sensitive form entries on submit</span>
+                  <span class="union-check-desc">Allowlisted profile fields only · zero keystroke/input listeners</span>
+                </div>
+              </label>
+              <div id="personalVaultSealedHint" class="setting-desc" hidden style="color: #67e8f9"></div>
+              <div style="border-top: 1px solid rgba(148, 163, 184, 0.2); padding-top: 7px; display: flex; flex-direction: column; gap: 5px">
+                <div style="font-size: 10px; font-weight: 700; color: #cde6f2">Local Location &amp; Profile Trait</div>
+                <input
+                  type="text"
+                  id="vaultLocationInput"
+                  class="input-sm"
+                  placeholder="Optional local city / ZIP3 (e.g. Austin, TX or 787)"
+                  maxlength="64"
+                  autocomplete="off"
+                />
+                <div class="row-gap">
+                  <input type="text" id="vaultProfileKeyInput" class="input-sm" placeholder="Trait key (e.g. size)" maxlength="32" style="flex: 1 1 90px" autocomplete="off" />
+                  <input type="text" id="vaultProfileValInput" class="input-sm" placeholder="Value (e.g. L)" maxlength="120" style="flex: 1 1 90px" autocomplete="off" />
+                </div>
+                <button type="button" id="vaultSaveProfileBtn" class="btn-soft">Save to Local Vault</button>
+              </div>
+              <div style="border-top: 1px solid rgba(148, 163, 184, 0.2); padding-top: 7px; display: flex; flex-direction: column; gap: 5px">
+                <div style="font-size: 10px; font-weight: 700; color: #cde6f2">Vault Encryption &amp; FHE Export</div>
+                <input
+                  type="password"
+                  id="personalVaultPassphraseInput"
+                  class="input-sm"
+                  placeholder="Vault passphrase (8+ chars, PBKDF2-SHA256 600k)"
+                  autocomplete="off"
+                />
+                <div class="row-gap">
+                  <button type="button" id="vaultSetPassphraseBtn" class="btn-soft" style="flex: 1">Set Passphrase</button>
+                  <button type="button" id="vaultUnlockBtn" class="btn-soft" style="flex: 1">Unlock &amp; View</button>
+                </div>
+                <div class="row-gap">
+                  <select id="vaultFheSchemeSelect" class="input-sm" aria-label="Target FHE scheme" style="flex: 0 0 82px">
+                    <option value="tfhe">TFHE</option>
+                    <option value="bfv">BFV</option>
+                    <option value="ckks">CKKS</option>
+                  </select>
+                  <button type="button" id="vaultExportFheBtn" class="btn-soft" style="flex: 1">Export FHE Schema</button>
+                  <button type="button" id="vaultClearBtn" class="btn-danger-soft" style="margin-left: 0">Clear</button>
+                </div>
+              </div>
+              <div id="personalVaultViewBox" hidden style="border-top: 1px solid rgba(148, 163, 184, 0.2); padding-top: 7px; display: flex; flex-direction: column; gap: 5px">
+                <input
+                  type="text"
+                  id="personalVaultSearchInput"
+                  class="input-sm"
+                  placeholder="Search decrypted local vault (0 bytes leave device)"
+                  autocomplete="off"
+                />
+                <div id="personalVaultStatsText" style="font-size: 9px; color: #8cb2c6"></div>
+                <div id="personalVaultEntriesList" style="display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow: auto; font-size: 9px"></div>
+              </div>
+            </div>
+          </details>
         </div>
 
         <!-- Collapsible Cross-Site Opt-In Consent History (zero raw PII over wire) -->

@@ -29,6 +29,23 @@ import {
   encryptPortableVaultBundle,
 } from "./contextVault.js";
 import {
+  buildFheReadyExport,
+  createEmptyVaultPayload,
+  decryptVaultWithDeviceKey,
+  decryptVaultWithPassphrase,
+  encryptVaultWithDeviceKey,
+  encryptVaultWithPassphrase,
+  generateDeviceKeyB64,
+  MAX_SEALED_INBOX_ENTRIES,
+  mergeVaultEntry,
+  normalizeLocalLocationOverride,
+  PERSONAL_VAULT_DEVICE_KEY_STORAGE,
+  PERSONAL_VAULT_STORAGE_KEY,
+  sanitizeFormSubmitFields,
+  sanitizePageContentExcerpt,
+  sealEntryWithPublicKey,
+} from "./localPersonalVault.js";
+import {
   computeBlindFollowHash,
   computeCampaignNullifier,
   deriveRotatingCohortPasses,
@@ -236,6 +253,8 @@ const DEFAULT_SETTINGS = {
   nodeUrl: DEFAULT_NODE_URL,
   customBlockedDomains: [],
   pausedUntilMs: 0,
+  captureSiteContent: false, // Opt-in local-only sanitized main-article excerpts (never sent to Data Unions)
+  captureFormSubmit: false, // Opt-in local-only save-on-submit for non-sensitive profile fields (0 passwords/cards/SSNs)
 };
 
 const MIN_DWELL_SECONDS = 8;
@@ -577,6 +596,107 @@ async function getStateUnlocked() {
 
 async function getState() {
   return withStorageLock(() => getStateUnlocked());
+}
+
+function settingsRegionCohort(state) {
+  return typeof state?.settings?.regionCohort === "string" ? state.settings.regionCohort : "";
+}
+
+async function getPersonalVaultStatus(settings) {
+  const api = getBrowserApi();
+  const data = await api.storage.local.get([PERSONAL_VAULT_STORAGE_KEY, PERSONAL_VAULT_DEVICE_KEY_STORAGE]);
+  const env = data?.[PERSONAL_VAULT_STORAGE_KEY] || null;
+  const hasPassphrase = env?.mode === "passphrase";
+  return {
+    mode: hasPassphrase ? "passphrase" : env?.mode === "device-key" ? "device-key" : "empty",
+    locked: hasPassphrase,
+    hasPassphrase,
+    updatedAt: Number(env?.updatedAt || 0),
+    sealedInboxCount: Array.isArray(env?.pendingSealedEntries) ? env.pendingSealedEntries.length : 0,
+    captureSiteContent: Boolean(settings?.captureSiteContent),
+    captureFormSubmit: Boolean(settings?.captureFormSubmit),
+  };
+}
+
+async function appendToPersonalVault(entry, optionalPassphrase = "") {
+  return withStorageLock(async () => {
+    const api = getBrowserApi();
+    const data = await api.storage.local.get([PERSONAL_VAULT_STORAGE_KEY, PERSONAL_VAULT_DEVICE_KEY_STORAGE]);
+    const env = data?.[PERSONAL_VAULT_STORAGE_KEY] || null;
+
+    if (env?.mode === "passphrase") {
+      if (optionalPassphrase && optionalPassphrase.length >= 8) {
+        const dec = await decryptVaultWithPassphrase(env, optionalPassphrase);
+        const merged = mergeVaultEntry(dec.vault, entry);
+        const reEncrypted = await encryptVaultWithPassphrase(merged, optionalPassphrase, {
+          sealKeypair: dec.sealKeypair || undefined,
+          pendingSealedEntries: [],
+        });
+        await api.storage.local.set({ [PERSONAL_VAULT_STORAGE_KEY]: reEncrypted });
+        return;
+      }
+      if (!env.sealPublicKeyJwk) {
+        throw new Error("Unlock vault with your passphrase to save new entries.");
+      }
+      const sealed = await sealEntryWithPublicKey(entry, env.sealPublicKeyJwk);
+      const nextInbox = [...(Array.isArray(env.pendingSealedEntries) ? env.pendingSealedEntries : []), sealed].slice(
+        -MAX_SEALED_INBOX_ENTRIES
+      );
+      await api.storage.local.set({
+        [PERSONAL_VAULT_STORAGE_KEY]: { ...env, pendingSealedEntries: nextInbox },
+      });
+      return;
+    }
+
+    let deviceKeyB64 = data?.[PERSONAL_VAULT_DEVICE_KEY_STORAGE];
+    let payload = createEmptyVaultPayload();
+    if (env?.mode === "device-key" && deviceKeyB64) {
+      try {
+        payload = await decryptVaultWithDeviceKey(env, deviceKeyB64);
+      } catch {
+        payload = createEmptyVaultPayload();
+      }
+    } else if (!deviceKeyB64) {
+      deviceKeyB64 = generateDeviceKeyB64();
+    }
+    const nextPayload = mergeVaultEntry(payload, entry);
+    const nextEnv = await encryptVaultWithDeviceKey(nextPayload, deviceKeyB64);
+    await api.storage.local.set({
+      [PERSONAL_VAULT_DEVICE_KEY_STORAGE]: deviceKeyB64,
+      [PERSONAL_VAULT_STORAGE_KEY]: nextEnv,
+    });
+  });
+}
+
+async function readAndMaybeMergePersonalVault(passphrase = "") {
+  return withStorageLock(async () => {
+    const api = getBrowserApi();
+    const data = await api.storage.local.get([PERSONAL_VAULT_STORAGE_KEY, PERSONAL_VAULT_DEVICE_KEY_STORAGE]);
+    const env = data?.[PERSONAL_VAULT_STORAGE_KEY] || null;
+    if (!env) {
+      return { vault: createEmptyVaultPayload(), unsealedCount: 0 };
+    }
+    if (env.mode === "passphrase") {
+      if (!passphrase || passphrase.length < 8) {
+        throw new Error("Enter your vault passphrase (8+ chars) to unlock.");
+      }
+      const dec = await decryptVaultWithPassphrase(env, passphrase);
+      if (dec.unsealedCount > 0 || (Array.isArray(env.pendingSealedEntries) && env.pendingSealedEntries.length > 0)) {
+        const reEncrypted = await encryptVaultWithPassphrase(dec.vault, passphrase, {
+          sealKeypair: dec.sealKeypair || undefined,
+          pendingSealedEntries: [],
+        });
+        await api.storage.local.set({ [PERSONAL_VAULT_STORAGE_KEY]: reEncrypted });
+      }
+      return { vault: dec.vault, unsealedCount: dec.unsealedCount };
+    }
+    const deviceKeyB64 = data?.[PERSONAL_VAULT_DEVICE_KEY_STORAGE];
+    if (!deviceKeyB64) {
+      return { vault: createEmptyVaultPayload(), unsealedCount: 0 };
+    }
+    const vault = await decryptVaultWithDeviceKey(env, deviceKeyB64);
+    return { vault, unsealedCount: 0 };
+  });
 }
 
 async function appendAuditEntry(entry, counterField) {
@@ -1312,14 +1432,107 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const tab = sender?.tab;
         const { settings } = await getState();
         if (!tab?.url || !settings.enabled || (settings.pausedUntilMs && Date.now() < settings.pausedUntilMs)) {
-          sendResponse({ allowed: false });
+          sendResponse({ allowed: false, captureSiteContent: false, captureFormSubmit: false });
           return;
         }
         const firewall = evaluateUrlFirewall(tab.url, {
           incognito: Boolean(tab.incognito),
           customBlockedDomains: settings.customBlockedDomains,
         });
-        sendResponse({ allowed: Boolean(firewall.allowed) });
+        const allowed = Boolean(firewall.allowed);
+        sendResponse({
+          allowed,
+          captureSiteContent: Boolean(allowed && settings.captureSiteContent),
+          captureFormSubmit: Boolean(allowed && settings.captureFormSubmit),
+        });
+        return;
+      }
+
+      if (msg?.type === "LOCAL_SITE_CONTENT_CAPTURE") {
+        const tab = sender?.tab;
+        if (!tab?.url || tab.incognito) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const { settings } = await getState();
+        if (!settings.enabled || !settings.captureSiteContent || (settings.pausedUntilMs && Date.now() < settings.pausedUntilMs)) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const firewall = evaluateUrlFirewall(tab.url, {
+          incognito: Boolean(tab.incognito),
+          customBlockedDomains: settings.customBlockedDomains,
+        });
+        if (!firewall.allowed) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const excerpt = sanitizePageContentExcerpt(msg.excerpt || "");
+        if (excerpt.length < 40) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const host = firewall.cleanHost.replace(/^www\./, "");
+        const autoRegion = detectRelativeRegionCohort({ overrideRegion: settings.regionCohort || "" });
+        const built = buildZeroPiiPassportSignal({
+          rawUrl: tab.url,
+          rawTitle: tab.title || "",
+          incognito: false,
+          customBlockedDomains: settings.customBlockedDomains,
+          dwellSeconds: MIN_DWELL_SECONDS,
+          nodeId: settings.attestNodeId,
+          unionId: settings.unionId,
+          region: autoRegion,
+        });
+        const topic = built.emit ? built.payload.topic : "general-web";
+        const sanitized = sanitizeLocalVisitMeta(tab.title || host, host, firewall.cleanPathname || "/", topic);
+        // Strictly local encrypted vault — NEVER added to pendingIntentBatch or uploaded to Data Unions
+        await appendToPersonalVault({
+          kind: "site_content",
+          domain: host,
+          pathClean: sanitized.pathClean,
+          titleClean: sanitized.titleClean,
+          topic,
+          excerpt,
+          capturedAt: Math.floor(Date.now() / 1000),
+        });
+        sendResponse({ ok: true });
+        return;
+      }
+
+      if (msg?.type === "LOCAL_FORM_SUBMIT_CAPTURE") {
+        const tab = sender?.tab;
+        if (!tab?.url || tab.incognito) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const { settings } = await getState();
+        if (!settings.enabled || !settings.captureFormSubmit || (settings.pausedUntilMs && Date.now() < settings.pausedUntilMs)) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const firewall = evaluateUrlFirewall(tab.url, {
+          incognito: Boolean(tab.incognito),
+          customBlockedDomains: settings.customBlockedDomains,
+        });
+        if (!firewall.allowed) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const sanitizedFields = sanitizeFormSubmitFields(msg.fields);
+        if (sanitizedFields.accepted.length === 0) {
+          sendResponse({ ok: false, blocked: sanitizedFields.blockedCount });
+          return;
+        }
+        const host = firewall.cleanHost.replace(/^www\./, "");
+        // Strictly local encrypted vault — NEVER added to pendingIntentBatch or uploaded to Data Unions
+        await appendToPersonalVault({
+          kind: "form_submit",
+          domain: host,
+          fields: sanitizedFields.accepted,
+          capturedAt: Math.floor(Date.now() / 1000),
+        });
+        sendResponse({ ok: true, saved: sanitizedFields.accepted.length });
         return;
       }
 
@@ -1417,7 +1630,13 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
       if (msg?.type === "GET_FULL_STATE") {
         const state = await getState();
-        sendResponse({ ok: true, ...state, settings: sanitizeSettingsForUi(state.settings) });
+        const personalVaultStatus = await getPersonalVaultStatus(state.settings);
+        sendResponse({
+          ok: true,
+          ...state,
+          personalVaultStatus,
+          settings: sanitizeSettingsForUi(state.settings),
+        });
         return;
       }
 
@@ -2546,6 +2765,117 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         } catch (err) {
           sendResponse({ ok: false, error: err instanceof Error ? err.message : "Could not follow site" });
         }
+        return;
+      }
+
+      if (msg?.type === "SET_VAULT_CAPTURE_PREFS") {
+        const next = await withStorageLock(async () => {
+          const { settings } = await getStateUnlocked();
+          const updated = {
+            ...settings,
+            captureSiteContent:
+              msg.captureSiteContent !== undefined ? Boolean(msg.captureSiteContent) : Boolean(settings.captureSiteContent),
+            captureFormSubmit:
+              msg.captureFormSubmit !== undefined ? Boolean(msg.captureFormSubmit) : Boolean(settings.captureFormSubmit),
+          };
+          await api.storage.local.set({ settings: updated });
+          return updated;
+        });
+        sendResponse({ ok: true, settings: sanitizeSettingsForUi(next), status: await getPersonalVaultStatus(next) });
+        return;
+      }
+
+      if (msg?.type === "PERSONAL_VAULT_GET_STATUS") {
+        const { settings } = await getState();
+        sendResponse({ ok: true, status: await getPersonalVaultStatus(settings) });
+        return;
+      }
+
+      if (msg?.type === "PERSONAL_VAULT_SET_PASSPHRASE") {
+        const nextPassphrase = String(msg.passphrase || "");
+        const currentPassphrase = String(msg.currentPassphrase || "");
+        if (nextPassphrase.length < 8) {
+          sendResponse({ ok: false, error: "Passphrase must be at least 8 characters." });
+          return;
+        }
+        const result = await withStorageLock(async () => {
+          const data = await api.storage.local.get([PERSONAL_VAULT_STORAGE_KEY, PERSONAL_VAULT_DEVICE_KEY_STORAGE]);
+          const env = data?.[PERSONAL_VAULT_STORAGE_KEY] || null;
+          let payload = createEmptyVaultPayload();
+          let sealKeypair = null;
+          if (env?.mode === "passphrase") {
+            const dec = await decryptVaultWithPassphrase(env, currentPassphrase);
+            payload = dec.vault;
+            sealKeypair = dec.sealKeypair;
+          } else if (env?.mode === "device-key" && data?.[PERSONAL_VAULT_DEVICE_KEY_STORAGE]) {
+            payload = await decryptVaultWithDeviceKey(env, data[PERSONAL_VAULT_DEVICE_KEY_STORAGE]);
+          }
+          const sealed = await encryptVaultWithPassphrase(payload, nextPassphrase, sealKeypair ? { sealKeypair } : {});
+          await api.storage.local.set({ [PERSONAL_VAULT_STORAGE_KEY]: sealed });
+          await api.storage.local.remove([PERSONAL_VAULT_DEVICE_KEY_STORAGE]).catch(() => {});
+          return {
+            summary: {
+              profileTraitCount: Object.keys(payload.profile || {}).length,
+              hasLocationBucket: Boolean(payload.location),
+              siteContentCount: Array.isArray(payload.siteContent) ? payload.siteContent.length : 0,
+              formEntryCount: Array.isArray(payload.formEntries) ? payload.formEntries.length : 0,
+            },
+          };
+        });
+        const { settings } = await getState();
+        sendResponse({ ok: true, ...result, status: await getPersonalVaultStatus(settings) });
+        return;
+      }
+
+      if (msg?.type === "PERSONAL_VAULT_UNLOCK_AND_LIST") {
+        const passphrase = String(msg.passphrase || "");
+        const unlocked = await readAndMaybeMergePersonalVault(passphrase);
+        const { settings } = await getState();
+        sendResponse({
+          ok: true,
+          vault: unlocked.vault,
+          unsealedCount: unlocked.unsealedCount,
+          status: await getPersonalVaultStatus(settings),
+        });
+        return;
+      }
+
+      if (msg?.type === "PERSONAL_VAULT_SAVE_PROFILE") {
+        const passphrase = String(msg.passphrase || "");
+        const profileFields = msg.fields && typeof msg.fields === "object" ? msg.fields : {};
+        const locLabel = normalizeLocalLocationOverride(msg.locationLabel);
+        const autoRegion = detectRelativeRegionCohort({ overrideRegion: settingsRegionCohort(await getState()) });
+        const hasLocationUpdate = msg.locationLabel !== undefined;
+        await appendToPersonalVault(
+          { kind: "profile", fields: profileFields, capturedAt: Math.floor(Date.now() / 1000) },
+          passphrase
+        );
+        if (hasLocationUpdate) {
+          await appendToPersonalVault(
+            { kind: "location", label: locLabel, regionCohort: autoRegion, capturedAt: Math.floor(Date.now() / 1000) },
+            passphrase
+          );
+        }
+        const { settings } = await getState();
+        sendResponse({ ok: true, status: await getPersonalVaultStatus(settings) });
+        return;
+      }
+
+      if (msg?.type === "PERSONAL_VAULT_EXPORT_FHE") {
+        const passphrase = String(msg.passphrase || "");
+        const scheme = msg.scheme === "bfv" || msg.scheme === "ckks" ? msg.scheme : "tfhe";
+        const unlocked = await readAndMaybeMergePersonalVault(passphrase);
+        const exportObj = buildFheReadyExport(unlocked.vault, scheme);
+        sendResponse({ ok: true, exportPayload: exportObj });
+        return;
+      }
+
+      if (msg?.type === "PERSONAL_VAULT_CLEAR") {
+        await withStorageLock(async () => {
+          await api.storage.local.remove([PERSONAL_VAULT_STORAGE_KEY, PERSONAL_VAULT_DEVICE_KEY_STORAGE]).catch(() => {});
+        });
+        const { settings } = await getState();
+        sendResponse({ ok: true, status: await getPersonalVaultStatus(settings) });
         return;
       }
 
