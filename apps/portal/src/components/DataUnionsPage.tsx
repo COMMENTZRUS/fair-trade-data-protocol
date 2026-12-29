@@ -10,6 +10,7 @@ import { truncateAddress } from "../lib/format";
 import { fetchWithTimeout, isSafeArweaveUrl, isSafeSolscanUrl } from "../lib/safeUrls";
 import { DataUnionChatHub } from "./DataUnionChatHub";
 import { PixelImportCard } from "./PixelImportCard";
+import { SiteOwnerGuideBar } from "./SiteOwnerGuideBar";
 
 interface DataUnionsPageProps {
   nodeUrl?: string;
@@ -1125,6 +1126,8 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
           </div>
         </div>
       </section>
+
+      <SiteOwnerGuideBar />
 
       {/* ==================== SECTION 1: LIVE DATA UNIONS ==================== */}
       {activeSection === "unions" && (

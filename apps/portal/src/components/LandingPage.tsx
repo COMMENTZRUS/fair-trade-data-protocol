@@ -4,6 +4,7 @@ import { DataUnionChatHub } from "./DataUnionChatHub";
 import { TalkToUnionsAnimatedVisual } from "./TalkToUnionsAnimatedVisual";
 import { BrowserDownloadButtons, CHROME_STORE_URL, FIREFOX_STORE_URL } from "./BrowserDownloadButtons";
 import { CompliancePricingSection } from "./CompliancePricingSection";
+import { SiteOwnerGuideBar } from "./SiteOwnerGuideBar";
 import {
   DEFAULT_NODE_URL,
   GITHUB_URL,
@@ -476,6 +477,8 @@ export function LandingPage({
           </div>
         </div>
       </section>
+
+      <SiteOwnerGuideBar />
 
       {/* ==================== BAND 2: START WHERE YOU FIT + WHY FAIR TRADE DATA? ==================== */}
       <section className="v2-band v2-band-cream">

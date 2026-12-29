@@ -7,6 +7,7 @@ import { CompliancePluginId, PluginLogo } from "./PluginLogos";
 import { CompliancePricingSection } from "./CompliancePricingSection";
 import { ComplianceManifestPanel } from "./ComplianceManifestPanel";
 import { ComplianceWebhooksPanel } from "./ComplianceWebhooksPanel";
+import { SiteOwnerGuideBar } from "./SiteOwnerGuideBar";
 
 interface ComplianceProofsPageProps {
   nodeUrl?: string;
@@ -1877,6 +1878,8 @@ const res = await sendSmsWithFtdpGate({
           </div>
         </div>
       </section>
+
+      <SiteOwnerGuideBar />
 
       {/* ==================== POST-SSL DATA TRANSPORT DIAGRAM ==================== */}
       <section className="v2-band v2-band-cream">

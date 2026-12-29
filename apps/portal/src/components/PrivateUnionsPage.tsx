@@ -5,6 +5,7 @@ import { SOLANA_MAINNET_PROGRAMS } from "../lib/constants";
 import { truncateAddress } from "../lib/format";
 import { PrivateUnion3DSummary, PrivateUnionVault3D } from "./dashboard/enterpriseCharts3d";
 import { DecentralizedAccessStudio } from "./DecentralizedAccessStudio";
+import { SiteOwnerGuideBar } from "./SiteOwnerGuideBar";
 
 interface PrivateUnionsPageProps {
   api: FtdpApiClient;
@@ -441,6 +442,8 @@ PrivateDataUnionRegistry.registerPrivateUnion(
           </div>
         </div>
       </section>
+
+      <SiteOwnerGuideBar />
 
       {/* ==================== COMPARISON VS OCEAN PROTOCOL ==================== */}
       <section className="v2-band v2-band-sand">

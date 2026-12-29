@@ -8,6 +8,7 @@ import {
 import { buildSnippetCode } from "../lib/snippet";
 import { UsdcRailSelector } from "./UsdcRailSelector";
 import { SnippetBlock } from "./SnippetBlock";
+import { SiteOwnerGuideBar } from "./SiteOwnerGuideBar";
 
 interface OnboardWizardProps {
   nodeUrl: string;
@@ -228,6 +229,8 @@ export function OnboardWizard(props: OnboardWizardProps) {
             )}
           </div>
         </section>
+
+        <SiteOwnerGuideBar variant="inline" />
 
         {/* Elevated 4-Step Visual Stepper */}
         <div className="ftd-wizard-stepper">
