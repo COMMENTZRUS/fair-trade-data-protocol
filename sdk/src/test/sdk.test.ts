@@ -977,3 +977,85 @@ test("ftdp-snippet.js v1.6.0 records timestamped compliance opt-in proofs, TCPA 
   const blocked = await FTDP.track("page_view");
   assert.equal(blocked.skipped, true);
 });
+
+test("Hardening regressions: merkle input validation, Token-2022 reject on admin withdraw, snippet secret/IPv6/username/includeContact/listSlug/alias fixes", async () => {
+  const { computeConsentLeaf, SPL_TOKEN_2022_PROGRAM_ID } = await import("../index");
+
+  // 1. ConsentMerkleTree & computeConsentLeaf validate bytes32 uidHash, uint256 flags, and normalize missing 0x prefix
+  const u1 = hashUserId("ns", "alice");
+  const u1NoPrefix = u1.slice(2);
+  const tree = new ConsentMerkleTree([{ uidHash: u1NoPrefix, flags: 3n }]);
+  assert.ok(tree.getProof(u1));
+  assert.ok(tree.getProof(u1NoPrefix));
+  assert.throws(() => computeConsentLeaf("0x1234", 1n), /bytes32/);
+  assert.throws(() => computeConsentLeaf(u1, -1n), /uint256/);
+  assert.throws(() => computeConsentLeaf(u1, 1n << 256n), /uint256/);
+
+  // 2. buildAdminWithdrawInstruction rejects Token-2022 program ID
+  assert.throws(
+    () =>
+      buildAdminWithdrawInstruction({
+        user: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin",
+        splitterInfo: "11111111111111111111111111111111",
+        payoutMint: SOLANA_MAINNET_USDC_MINT,
+        tokenProgramId: SPL_TOKEN_2022_PROGRAM_ID,
+      }),
+    /Token-2022/
+  );
+
+  // 3. Snippet filters: username, new secret prefixes, compressed IPv6, per-sequence % decode, includeContact: false, listSlug on revoke, EU-GDPR alias
+  const snippetPath = path.resolve(__dirname, "..", "ftdp-snippet.js");
+  const source = fs.readFileSync(snippetPath, "utf8");
+  const captured: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const sandbox: Record<string, unknown> = {
+    crypto: globalThis.crypto,
+    TextEncoder,
+    URLSearchParams,
+    fetch: async (url: string, init?: { body?: string }) => {
+      captured.push({ url, body: JSON.parse(init?.body || "{}") });
+      return { ok: true, status: 201, json: async () => ({ saved: true }) };
+    },
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(source, sandbox);
+  const FTDP = sandbox.FTDP as {
+    _classifyFormFields: (fields: Array<{ name: string; type?: string; value: string }>) => {
+      anon: Record<string, string>;
+      pii: Record<string, string>;
+    };
+    _sanitizeText: (s: string, max?: number) => string;
+    _extractSafeCookies: (s: string, allow: string[]) => { presentKeys: string[]; values: Record<string, string> };
+    init: (cfg: Record<string, unknown>) => unknown;
+    recordOptIn: (opts: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    recordRevocation: (opts: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  };
+
+  const fields = FTDP._classifyFormFields([
+    { name: "username", type: "text", value: "alice_handle" },
+    { name: "note", type: "text", value: "2001:db8::1" },
+    { name: "tok1", type: "text", value: "ftdp_agt_1234567890" },
+    { name: "tok2", type: "text", value: "shpat_1234567890abcdef" },
+    { name: "tok3", type: "text", value: "whsec_1234567890abcdef" },
+    { name: "tok4", type: "text", value: "sk_test_1234567890abcdef" },
+    { name: "__proto__", type: "text", value: "bad" },
+    { name: "safe", type: "text", value: "hello" },
+  ]);
+  assert.deepEqual({ ...fields.anon }, { safe: "hello" });
+  assert.deepEqual({ ...fields.pii }, {});
+
+  assert.equal(FTDP._sanitizeText("ip ::1 and 2001:db8::1 ok"), "ip [redacted-ip] and [redacted-ip] ok");
+  assert.equal(FTDP._sanitizeText("time 12:30:45 stays"), "time 12:30:45 stays");
+  assert.equal(FTDP._sanitizeText("key ftdp_sync_1234567890 rk_live_1234567890ab pk_test_1234567890ab"), "key [redacted-secret] [redacted-secret] [redacted-secret]");
+  const badPctCookie = FTDP._extractSafeCookies("pref=100%%2540bob%2540example.com; ok=1", ["pref", "ok"]);
+  assert.equal(badPctCookie.values.pref, undefined);
+  assert.equal(badPctCookie.values.ok, "1");
+
+  FTDP.init({ endpoint: "https://node.fairtradedata.org", deploymentId: "0x" + "11".repeat(32), consentFlags: "0" });
+  await FTDP.recordOptIn({ email: "alice@example.com", name: "Alice", includeContact: false, jurisdiction: "EU-GDPR" });
+  assert.equal(captured[0].body.contactPayload, undefined);
+  assert.equal(captured[0].body.jurisdiction, "GDPR");
+
+  await FTDP.recordRevocation({ email: "alice@example.com", listSlug: "eu-news" });
+  assert.equal(captured[1].body.listSlug, "eu-news");
+  assert.ok(!JSON.stringify(captured[1].body).includes("alice@example.com"));
+});

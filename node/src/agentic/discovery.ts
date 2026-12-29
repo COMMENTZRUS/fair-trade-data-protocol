@@ -239,7 +239,9 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       solanaPrograms: progs,
       interoperability: {
         sisterProtocol: "Panorama Protocol",
-        panoramaCatalogUrl: "https://panorama-market-api-production.up.railway.app/v1/x402/data-unions",
+        panoramaCatalogUrl:
+          (process.env.FTDP_PANORAMA_CATALOG_URL || "").trim() ||
+          "https://panorama-market-api-production.up.railway.app/v1/x402/data-unions",
         webhooks: [
           "union.query_settled",
           "union.epoch_distributed",

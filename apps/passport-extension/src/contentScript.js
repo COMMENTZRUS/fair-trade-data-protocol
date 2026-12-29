@@ -62,7 +62,9 @@
   const HARD_BLOCK_AC_RE =
     /(password|new-password|current-password|one-time-code|\botp\b|cc-|iban|webauthn|username)/i;
   const HARD_BLOCK_META_RE =
-    /(pass(word|wd)|pin\b|otp|2fa|mfa|totp|token|secret|api.?key|seed|mnemonic|private.?key|cvv|cvc|ccnum|card.?num|credit.?card|debit|expir|iban|routing|bank|account.?num|ssn|social.?sec|tax.?id|\btin\b|\bein\b|passport|driver|license|med(ical)?|health|diagnos|symptom|\brx\b|prescript|insurance|biometric|\bdob\b|birth)/i;
+    /(pass(word|wd|code)|pin\b|otp|2fa|mfa|totp|token|secret|api.?key|seed|mnemonic|private.?key|cvv|cvc|cvn|ccnum|card.?num|credit.?card|cardholder|\bcard\b|security.?code|verification.?code|auth.?code|debit|expir|iban|routing|bank|account.?num|ssn|social.?sec|tax.?id|\btin\b|\bein\b|passport|driver|license|med(ical)?|health|diagnos|symptom|\brx\b|prescript|insurance|biometric|\bdob\b|birth)/i;
+  const FORM_ABORT_META_RE =
+    /(pass(word|wd|code)|otp|2fa|mfa|totp|cvv|cvc|cvn|ccnum|card.?num|credit.?card|cardholder|\bcard\b|security.?code|verification.?code|auth.?code|iban|routing|ssn|social.?sec)/i;
   const FORM_SENSITIVE_VALUE_RE = /\b\d{3}-\d{2}-\d{4}\b|\beyJ[A-Za-z0-9_-]{10,}\./;
   const FORM_CARD_DIGITS_RE = /^\d{13,19}$/;
 
@@ -115,7 +117,11 @@
 
   function scrubExcerptLocal(raw) {
     return String(raw || "")
+      .replace(/\b(?:sk-proj-[A-Za-z0-9_-]{12,}|sk-ant-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|xox[bp]-[0-9A-Za-z-]{16,}|[sp]k_live_[0-9A-Za-z]{16,}|hf_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|ya29\.[0-9A-Za-z_-]{20,})/g, "[redacted]")
       .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
+      .replace(/\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g, "[redacted]")
+      .replace(/\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\b/g, "[redacted]")
+      .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "[redacted]")
       .replace(/\b\d{3}-\d{2}-\d{4}\b/g, "[redacted]")
       .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[token]")
       .replace(/\b(password|passwd|token|secret|apikey|api_key|auth|session|cookie|ssn|cvv|cvc|iban)\s*[:=]\s*[^\s,;]{1,160}/gi, "$1=[redacted]")
@@ -144,9 +150,27 @@
     });
   }
 
+  function isHiddenOrSuppressedField(el) {
+    if (!el) return true;
+    if (el.hidden || el.hasAttribute?.("hidden")) return true;
+    if (String(el.getAttribute?.("aria-hidden") || "").toLowerCase() === "true") return true;
+    const styleAttr = String(el.getAttribute?.("style") || "").toLowerCase();
+    if (/display\s*:\s*none|visibility\s*:\s*hidden/.test(styleAttr)) return true;
+    if (typeof window.getComputedStyle === "function" && el.nodeType === 1) {
+      try {
+        const cs = window.getComputedStyle(el);
+        if (cs && (cs.display === "none" || cs.visibility === "hidden")) return true;
+      } catch {
+        // ignore detached elements
+      }
+    }
+    return false;
+  }
+
   function classifyAllowlistedField(el) {
     const tag = String(el?.tagName || "").toLowerCase();
     if (tag !== "input" && tag !== "select") return null;
+    if (isHiddenOrSuppressedField(el)) return null;
     const type = String(el.getAttribute?.("type") || el.type || "text").toLowerCase().trim();
     if (HARD_BLOCK_TYPES.has(type)) return null;
     const ac = String(el.getAttribute?.("autocomplete") || "").toLowerCase().trim();
@@ -169,7 +193,7 @@
     if (/\be-?mail\b/.test(hint)) return { fieldKey: "email", type, autocomplete: ac, name, id, ariaLabel, placeholder };
     if (/\b(first\s*name|given\s*name)\b/.test(hint)) return { fieldKey: "given-name", type, autocomplete: ac, name, id, ariaLabel, placeholder };
     if (/\b(last\s*name|family\s*name|surname)\b/.test(hint)) return { fieldKey: "family-name", type, autocomplete: ac, name, id, ariaLabel, placeholder };
-    if (/\b(full\s*name|your\s*name|\bname\b)\b/.test(hint) && !/\b(user\s*name|file\s*name|domain|host|company|card)\b/.test(hint)) {
+    if (/\b(full\s*name|your\s*name|\bname\b)\b/.test(hint) && !/\b(user\s*name|file\s*name|domain|host|company|card|cardholder)\b/.test(hint)) {
       return { fieldKey: "name", type, autocomplete: ac, name, id, ariaLabel, placeholder };
     }
     if (/\b(phone|mobile|cell|telephone|\btel\b)\b/.test(hint)) return { fieldKey: "phone", type, autocomplete: ac, name, id, ariaLabel, placeholder };
@@ -197,6 +221,13 @@
       ? `${submitBtn.textContent || ""} ${submitBtn.getAttribute?.("value") || ""} ${submitBtn.getAttribute?.("aria-label") || ""}`
       : "";
     if (CHECKOUT_OR_AUTH_LABEL_RE.test(submitLabel)) return [];
+
+    // Fail-closed: abort entire form if ANY control carries auth/OTP/card/SSN/bank metadata even without autocomplete
+    const allControls = form.querySelectorAll("input, select, textarea");
+    for (const ctl of allControls) {
+      const metaHint = `${ctl.getAttribute?.("name") || ""} ${ctl.getAttribute?.("id") || ""} ${ctl.getAttribute?.("aria-label") || ""} ${ctl.getAttribute?.("placeholder") || ""}`;
+      if (FORM_ABORT_META_RE.test(metaHint)) return [];
+    }
 
     const out = [];
     const controls = form.querySelectorAll("input, select");
@@ -280,6 +311,9 @@
     if (listenersAttached) return;
     listenersAttached = true;
 
+    // NOTE: MV3 content scripts run in an isolated world, so history.pushState/replaceState patches only
+    // observe isolated-world calls; main-world SPA transitions are caught by window.navigation (Chromium),
+    // popstate/hashchange, the 3s poll interval, and synchronous syncRouteIfChanged() checks in event handlers.
     ["pushState", "replaceState"].forEach((fnName) => {
       const orig = history?.[fnName];
       if (typeof orig !== "function") return;

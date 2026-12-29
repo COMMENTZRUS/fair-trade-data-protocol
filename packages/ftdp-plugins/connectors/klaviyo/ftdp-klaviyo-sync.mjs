@@ -2,7 +2,9 @@
  * Zero-dependency Klaviyo Smart Contact List Sync (`v2.0.0`).
  * Pulls proof-backed profiles from FTDP and submits a Klaviyo bulk profile import job.
  */
-const endpoint = (process.env.FTDP_ENDPOINT || "https://ftdp-node-production.up.railway.app").replace(/\/+$/, "");
+import { assertValidFtdpEndpoint, safeFetch } from "../ftdp-http.mjs";
+
+const endpoint = assertValidFtdpEndpoint(process.env.FTDP_ENDPOINT || "https://ftdp-node-production.up.railway.app");
 const deploymentId = process.env.FTDP_DEPLOYMENT_ID || "";
 const agentKey = process.env.FTDP_AGENT_KEY || "";
 const klaviyoKey = process.env.KLAVIYO_PRIVATE_API_KEY || "";
@@ -18,7 +20,7 @@ if (!deploymentId || !agentKey || (!klaviyoKey && !dryRun)) {
 const qs = new URLSearchParams({ format: "klaviyo" });
 if (listSlug) qs.set("listSlug", listSlug);
 
-const ftdpRes = await fetch(`${endpoint}/v1/compliance/deployments/${encodeURIComponent(deploymentId)}/smart-contacts?${qs}`, {
+const ftdpRes = await safeFetch(`${endpoint}/v1/compliance/deployments/${encodeURIComponent(deploymentId)}/smart-contacts?${qs}`, {
   headers: { "x-ftdp-agent-key": agentKey },
 });
 if (!ftdpRes.ok) {
@@ -40,7 +42,7 @@ const body = {
   },
 };
 
-const klRes = await fetch("https://a.klaviyo.com/api/profile-bulk-import-jobs/", {
+const klRes = await safeFetch("https://a.klaviyo.com/api/profile-bulk-import-jobs/", {
   method: "POST",
   headers: {
     Authorization: `Klaviyo-API-Key ${klaviyoKey}`,

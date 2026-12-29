@@ -7,6 +7,7 @@ import {
   resolveCanonicalUnionId,
 } from "./agenticStore";
 import { scanForRawPii } from "./piiGuard";
+import { isConsentRevoked } from "./forceRevoke";
 import {
   createDeterministicByteStream,
   epsilonDeltaToRho,
@@ -582,11 +583,21 @@ export function listKAnonymousRetargetingCohorts(params: {
       if (filterUnion && uId !== filterUnion) continue;
       for (const sig of list) {
         if (activeRegion && !regionMatchesFilter(sig.region, activeRegion)) continue;
+        const meta = sig.metadata as Record<string, unknown> | undefined;
+        const contribHash = typeof meta?.contributorIdHash === "string" ? meta.contributorIdHash : undefined;
+        if (
+          (sig.publisherId && isConsentRevoked(store, { unionId: uId, uidHash: sig.publisherId })) ||
+          (contribHash && isConsentRevoked(store, { unionId: uId, uidHash: contribHash }))
+        ) {
+          continue;
+        }
         const topic = String(sig.category || "general-web").trim().toLowerCase();
         if (!TOPIC_SLUG_RE.test(topic)) continue;
         const stageRaw = String(sig.engagementBucket || "open-web").split(":")[0]?.trim().toLowerCase() || "open-web";
         const intentStage = RETARGETING_ALLOWED_INTENT_STAGES.has(stageRaw) ? stageRaw : "open-web";
-        const actorKey = `${uId}:${topic}:${intentStage}:${sig.publisherId}`;
+        const sybilGroup = typeof meta?.sybilGroupHash === "string" && meta.sybilGroupHash ? meta.sybilGroupHash : undefined;
+        const contribActor = sybilGroup ? `sg:${sybilGroup}` : sig.publisherId;
+        const actorKey = `${uId}:${topic}:${intentStage}:${contribActor}`;
         const prior = actorVolume.get(actorKey) || 0;
         const remaining = MAX_RETARGETING_ACTOR_WEIGHT - prior;
         if (remaining <= 0) continue;
@@ -600,8 +611,8 @@ export function listKAnonymousRetargetingCohorts(params: {
           b = { unionId: uId, topic, intentStage, contributors: new Set(), volume: 0 };
           buckets.set(key, b);
         }
-        b.contributors.add(sig.publisherId);
-        distinctContributors.add(sig.publisherId);
+        b.contributors.add(contribActor);
+        distinctContributors.add(contribActor);
         b.volume += clampedW;
       }
     }
@@ -666,8 +677,8 @@ export function listKAnonymousRetargetingCohorts(params: {
 
   if (buyerKey) {
     const budget = checkAndConsumeCrossEpochBudget(store, {
-      unionId: filterUnion || "retargeting-cohorts",
-      regionFilter: resolvedRegion && resolvedRegion !== "GLOBAL" ? resolvedRegion : undefined,
+      unionId: filterUnion || "retargeting-shared",
+      topicFilter: "retarget-cohort",
       buyerKey,
       nowSec,
       strict: true,
@@ -991,19 +1002,24 @@ export function getRetargetingOfferMetrics(params: {
 
   if (!params.isAuthorizedOwnerOrOperator) {
     const dailyEpoch = Math.floor(nowSec / COARSE_DAILY_EPOCH_SEC);
+    const weeklyEpoch = Math.floor(nowSec / (7 * COARSE_DAILY_EPOCH_SEC));
     const stream = createDeterministicByteStream(
       getOrInitEpochNoiseSecret(params.store),
-      `offer-metrics:${offer.offerId}:${dailyEpoch}`
+      // Pin public noised offer metrics to weekly epoch so daily polling cannot average out noise
+      `offer-metrics:${offer.offerId}:${weeklyEpoch}`
     );
+    // Scale sensitivity to RETARGETING_MAX_WEEKS_PER_OFFER since cumulative stats span up to 4 weeks
+    const maxWeeks = RETARGETING_MAX_WEEKS_PER_OFFER;
     const rhoPerStat = epsilonDeltaToRho(1.0, 1e-6) / 6;
-    const unitSigmaSq = rhoToSigmaSquared(rhoPerStat, 1);
-    const impSigmaSq = rhoToSigmaSquared(rhoPerStat, Math.max(1, offer.maxImpressionsPerWeek));
-    const noisyReach = Math.max(RETARGETING_COHORT_K_THRESHOLD, uniqueReach + sampleDiscreteGaussian(unitSigmaSq, stream));
+    const unitSigmaSq = rhoToSigmaSquared(rhoPerStat, maxWeeks);
+    const impSigmaSq = rhoToSigmaSquared(rhoPerStat, Math.max(1, offer.maxImpressionsPerWeek) * maxWeeks);
+    const noisyReach = Math.max(RETARGETING_COHORT_K_THRESHOLD, uniqueReach + sampleDiscreteGaussian(rhoToSigmaSquared(rhoPerStat, 1), stream));
     const noisyImpressions = Math.max(noisyReach, rawImpressions + sampleDiscreteGaussian(impSigmaSq, stream));
     const noisyClicks = Math.max(0, rawClicks + sampleDiscreteGaussian(unitSigmaSq, stream));
     const noisyConversions = Math.max(0, rawConversions + sampleDiscreteGaussian(unitSigmaSq, stream));
     const noisyUniqueConv = Math.max(0, rawUniqueConversions + sampleDiscreteGaussian(unitSigmaSq, stream));
     const noisyCapRej = Math.max(0, rawCapRejections + sampleDiscreteGaussian(impSigmaSq, stream));
+    void dailyEpoch;
     return {
       ok: true,
       data: {
@@ -1454,6 +1470,7 @@ export function generateLookalikeCohorts(params: {
 
   const budget = checkAndConsumeCrossEpochBudget(store, {
     unionId,
+    topicFilter: "retarget-lookalike",
     buyerKey: ownerKey,
     nowSec,
     strict: true,
@@ -1473,11 +1490,21 @@ export function generateLookalikeCohorts(params: {
   const buckets = new Map<string, { topic: string; stage: string; contributors: Set<string>; volume: number }>();
   const actorVolume = new Map<string, number>();
   for (const sig of ag.signals[unionId] || []) {
+    const meta = sig.metadata as Record<string, unknown> | undefined;
+    const contribHash = typeof meta?.contributorIdHash === "string" ? meta.contributorIdHash : undefined;
+    if (
+      (sig.publisherId && isConsentRevoked(store, { unionId, uidHash: sig.publisherId })) ||
+      (contribHash && isConsentRevoked(store, { unionId, uidHash: contribHash }))
+    ) {
+      continue;
+    }
     const topic = String(sig.category || "general-web").trim().toLowerCase();
     if (!TOPIC_SLUG_RE.test(topic)) continue;
     const stRaw = String(sig.engagementBucket || "open-web").split(":")[0]?.trim().toLowerCase() || "open-web";
     const stage = RETARGETING_ALLOWED_INTENT_STAGES.has(stRaw) ? stRaw : "open-web";
-    const actorKey = `${topic}:${stage}:${sig.publisherId}`;
+    const sybilGroup = typeof meta?.sybilGroupHash === "string" && meta.sybilGroupHash ? meta.sybilGroupHash : undefined;
+    const contribActor = sybilGroup ? `sg:${sybilGroup}` : sig.publisherId;
+    const actorKey = `${topic}:${stage}:${contribActor}`;
     const prior = actorVolume.get(actorKey) || 0;
     const remaining = MAX_RETARGETING_ACTOR_WEIGHT - prior;
     if (remaining <= 0) continue;
@@ -1855,10 +1882,13 @@ export function listWarmCategoryPools(params: {
     kSatisfied: true;
   }> = [];
 
+  const weeklyEpoch = Math.floor(nowSec / (7 * COARSE_DAILY_EPOCH_SEC));
+  void dailyEpoch;
   for (const { pool: p, merchantCount } of eligible) {
     const stream = createDeterministicByteStream(
       noiseSecret,
-      `warm-pool:${p.poolKey}:${dailyEpoch}`
+      // Weekly epoch pin prevents day-over-day noise averaging on public warm pools
+      `warm-pool:${p.poolKey}:${weeklyEpoch}`
     );
     const noisyEventVolume = Math.max(
       RETARGETING_COHORT_K_THRESHOLD,
@@ -1942,23 +1972,34 @@ export function evaluateContextSlotAuction(params: {
   const actorVolume = new Map<string, number>();
   let matchingSignals = 0;
   for (const sig of ag.signals[unionId] || []) {
+    const meta = sig.metadata as Record<string, unknown> | undefined;
+    const contribHash = typeof meta?.contributorIdHash === "string" ? meta.contributorIdHash : undefined;
+    if (
+      (sig.publisherId && isConsentRevoked(store, { unionId, uidHash: sig.publisherId })) ||
+      (contribHash && isConsentRevoked(store, { unionId, uidHash: contribHash }))
+    ) {
+      continue;
+    }
     if (String(sig.category || "").toLowerCase() === cleanTopic) {
-      const prior = actorVolume.get(sig.publisherId) || 0;
+      const sybilGroup = typeof meta?.sybilGroupHash === "string" && meta.sybilGroupHash ? meta.sybilGroupHash : undefined;
+      const contribActor = sybilGroup ? `sg:${sybilGroup}` : sig.publisherId;
+      const prior = actorVolume.get(contribActor) || 0;
       const rem = MAX_RETARGETING_ACTOR_WEIGHT - prior;
       if (rem <= 0) continue;
       const w = Math.min(rem, Math.max(1, Math.floor(Number.isFinite(sig.weight) ? Number(sig.weight) : 1)));
-      actorVolume.set(sig.publisherId, prior + w);
-      contributors.add(sig.publisherId);
+      actorVolume.set(contribActor, prior + w);
+      contributors.add(contribActor);
       matchingSignals += w;
     }
   }
   const heatSuppressed = contributors.size < RETARGETING_COHORT_K_THRESHOLD;
   let unionHeatScore = 0;
   if (!heatSuppressed) {
-    const dailyEpoch = Math.floor(nowSec / COARSE_DAILY_EPOCH_SEC);
+    const weeklyEpoch = Math.floor(nowSec / (7 * COARSE_DAILY_EPOCH_SEC));
     const stream = createDeterministicByteStream(
       getOrInitEpochNoiseSecret(store),
-      `context-slot-heat:${unionId}:${cleanTopic}:${dailyEpoch}`
+      // Pin public heat score to weekly epoch so day-over-day queries cannot average out noise
+      `context-slot-heat:${unionId}:${cleanTopic}:${weeklyEpoch}`
     );
     const sigmaSq = rhoToSigmaSquared(epsilonDeltaToRho(1.0, 1e-6), MAX_RETARGETING_ACTOR_WEIGHT);
     const noisySignals = Math.max(0, matchingSignals + sampleDiscreteGaussian(sigmaSq, stream));

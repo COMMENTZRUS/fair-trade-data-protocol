@@ -3,7 +3,7 @@ pragma solidity ^0.8.24;
 
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import "@openzeppelin/contracts/access/Ownable.sol";
+import "@openzeppelin/contracts/access/Ownable2Step.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 /// @title DataCleanRoomEscrow
@@ -13,7 +13,7 @@ import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 ///         Zero raw rows or PII are ever stored on-chain.
 /// @dev Trust boundary: settlement relies on `authorizedWorkers[msg.sender]` to attest cohort sizes,
 ///      epsilon usage, and result hashes honestly. Negative-rebasing ERC-20 tokens are unsupported.
-contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
+contract DataCleanRoomEscrow is Ownable2Step, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     uint8 public constant ROLE_CONTRIBUTOR = 1;
@@ -186,7 +186,7 @@ contract DataCleanRoomEscrow is Ownable, ReentrancyGuard {
     ) internal returns (bytes32 roomId) {
         if (salt == bytes32(0)) revert InvalidParams();
         if (splitterBeneficiary == address(0)) revert ZeroAddress();
-        if (splitterBeneficiary.code.length == 0) revert InvalidSplitter();
+        if (splitterBeneficiary == address(this) || splitterBeneficiary.code.length == 0) revert InvalidSplitter();
         if (maxEpsilonBps > MAX_ALLOWED_EPSILON_BPS) revert InvalidParams();
         if (minCohortSize < MIN_ALLOWED_COHORT) {
             revert CohortBelowMinimum(minCohortSize, MIN_ALLOWED_COHORT);

@@ -306,6 +306,19 @@ export function scrubPiiPreservePunctuation(raw, maxLen = 300, replacement = "[r
 }
 
 /**
+ * Shared scrubber for vault excerpts and chat text: removes API keys, JWTs, emails,
+ * IPv4/IPv6, UUIDs, SSNs, cards, and formatted/unformatted phone numbers while preserving punctuation.
+ */
+export function scrubSecretsAndPii(raw, maxLen = 2500, replacement = "[redacted]") {
+  if (typeof raw !== "string" || !raw) return "";
+  return scrubPiiPreservePunctuation(raw, Math.max(maxLen, raw.length), replacement)
+    .replace(UUID_VALUE_RE, replacement)
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLen);
+}
+
+/**
  * Slash-preserving URL path scrubber: strips query/hash, runs PII & secret regexes
  * before any normalization, preserves `/`, `-`, and `_`, and guarantees a leading `/`.
  */

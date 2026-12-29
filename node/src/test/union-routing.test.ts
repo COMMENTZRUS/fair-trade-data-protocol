@@ -166,7 +166,7 @@ test("POST /api/v1/deployments auto-enrolls relevant unions unless opted out, an
     const optOutBody = (await optOutRes.json()) as { enrolledUnionIds: string[] };
     assert.deepEqual(optOutBody.enrolledUnionIds, []);
 
-    // Add domain challenge + verify -> auto-enrolls matching unions for creator video domain
+    // Add domain challenge + verify -> explicit unionIds: [] opt-out MUST persist (autoEnrollUnions: false)
     const domRes = await server.fetchImpl(`http://ftdp.local/api/v1/deployments/${optOutDepId}/domains`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -181,16 +181,84 @@ test("POST /api/v1/deployments auto-enrolls relevant unions unless opted out, an
     });
     assert.equal(verRes.status, 200);
     const verBody = (await verRes.json()) as { enrolledUnionIds: string[] };
+    assert.deepEqual(verBody.enrolledUnionIds, []);
+
+    // Non-opted-out site still auto-enrolls matching unions on DNS domain verify
+    const verifyEnrollDepId = "0x" + "44".repeat(32);
+    const veCreate = await server.fetchImpl("http://ftdp.local/api/v1/deployments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: verifyEnrollDepId,
+        organizationId: "org-test",
+        name: "Studio Site",
+        adminAddress: "8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui",
+        flags: [{ bit: 1, name: "Analytics", description: "Anonymous analytics" }],
+      }),
+    });
+    assert.equal(veCreate.status, 201);
+    const veDomRes = await server.fetchImpl(`http://ftdp.local/api/v1/deployments/${verifyEnrollDepId}/domains`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ domain: "videoclips.example" }),
+    });
+    const veDomData = ((await veDomRes.json()) as { data: { txtHost: string; txtValue: string } }).data;
+    dnsZone.set(veDomData.txtHost, [[veDomData.txtValue]]);
+    const veVerRes = await server.fetchImpl(`http://ftdp.local/api/v1/deployments/${verifyEnrollDepId}/domains/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ domain: "videoclips.example" }),
+    });
+    assert.equal(veVerRes.status, 200);
+    const veVerBody = (await veVerRes.json()) as { enrolledUnionIds: string[] };
     assert.deepEqual(
-      verBody.enrolledUnionIds.sort(),
+      veVerBody.enrolledUnionIds.sort(),
       ["du_ai_training_verified", "du_ugc_creator_trends", "ftdp-panorama-behavioral-ad-union"]
     );
 
     // 3. Idempotency check
-    const second = enrollDeploymentInRelevantUnions(store, optOutDepId, { domain: "videoclips.example" });
+    const second = enrollDeploymentInRelevantUnions(store, verifyEnrollDepId, { domain: "videoclips.example" });
     assert.equal(second.changed, false);
+
+    // 4. Explicit autoEnrollUnions: false opt-out persists and blocks enrollment
+    const hardOptOutId = "0x" + "33".repeat(32);
+    store.state.deployments[hardOptOutId] = {
+      id: hardOptOutId,
+      organizationId: "org-test",
+      name: "Opted Out News Shop",
+      adminAddress: "8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui",
+      flags: [],
+      createdAt: 1700000000,
+      autoEnrollUnions: false,
+    } as any;
+    const hardRes = enrollDeploymentInRelevantUnions(store, hardOptOutId, { domain: "cryptoshop.example" });
+    assert.deepEqual(hardRes, { enrolledUnionIds: [], changed: false });
   } finally {
     store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("inferRelevantUnionIds avoids substring false positives", () => {
+  const falsePositiveHosts = [
+    "definition.example",
+    "intermediate.example",
+    "nftables.org",
+    "tokenizer.dev",
+    "workshop.example",
+    "restore.example",
+    "merchant.example",
+    "productivity.example",
+    "upstream.example",
+    "microfilm.example",
+    "preview.example",
+  ];
+  for (const host of falsePositiveHosts) {
+    const got = inferRelevantUnionIds({ name: host.split(".")[0], domain: host }).sort();
+    assert.deepEqual(
+      got,
+      ["du_ai_training_verified", "ftdp-panorama-behavioral-ad-union"],
+      `Unexpected category union match for ${host}: ${got.join(", ")}`
+    );
   }
 });

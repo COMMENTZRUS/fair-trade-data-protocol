@@ -40,6 +40,7 @@ import {
   getAuthSession,
   isDeploymentOwned,
   signJwt,
+  walletsEqual,
 } from "./auth";
 import { meterUnionContributions } from "./metering";
 import {
@@ -195,10 +196,23 @@ function normalizeClientIpBucket(rawIp: string): string {
   return cleaned;
 }
 
-function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
+function setBoundedMap<K, V>(
+  map: Map<K, V>,
+  key: K,
+  value: V,
+  maxSize: number,
+  isExpired?: (val: V) => boolean
+): void {
   if (!map.has(key) && map.size >= maxSize) {
-    const oldest = map.keys().next().value;
-    if (oldest !== undefined) map.delete(oldest);
+    if (isExpired) {
+      for (const [k, v] of map.entries()) {
+        if (isExpired(v)) map.delete(k);
+      }
+    }
+    if (map.size >= maxSize) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
+    }
   }
   map.set(key, value);
 }
@@ -284,9 +298,18 @@ const MAX_DEPLOYMENTS_PER_OWNER = 50;
 
 function sanitizeDeploymentForCaller(
   dep: DeploymentConfig,
-  canViewPrivate: boolean
-): DeploymentConfig {
+  canViewPrivate: boolean,
+  strictPublicCatalog = false
+): Partial<DeploymentConfig> {
   if (canViewPrivate) return dep;
+  if (strictPublicCatalog) {
+    return {
+      id: dep.id,
+      name: dep.name,
+      flags: dep.flags,
+      createdAt: dep.createdAt,
+    };
+  }
   const { ownerEmail: _e, ownerPrivyId: _p, ...publicDep } = dep;
   return publicDep;
 }
@@ -301,20 +324,37 @@ function canonicalJson(value: unknown): string {
 }
 
 async function readRawBody(req: IncomingMessage): Promise<string> {
+  const timeoutMs = Math.max(1_000, Number(process.env.FTDP_BODY_TIMEOUT_MS || 15_000));
   return new Promise<string>((resolve, reject) => {
     let total = 0;
+    let settled = false;
     const chunks: Buffer[] = [];
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new HttpError(408, "Request body timeout"));
+      req.destroy();
+    }, timeoutMs);
+    timer.unref?.();
+    const finish = (err: Error | null, body = "") => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err);
+      else resolve(body);
+    };
     req.on("data", (chunk: Buffer) => {
+      if (settled) return;
       total += chunk.length;
       if (total > MAX_BODY_BYTES) {
-        reject(new HttpError(413, "Payload too large"));
+        finish(new HttpError(413, "Payload too large"));
         req.destroy();
         return;
       }
       chunks.push(chunk);
     });
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-    req.on("error", reject);
+    req.on("end", () => finish(null, Buffer.concat(chunks).toString("utf8")));
+    req.on("error", (err) => finish(err instanceof Error ? err : new Error(String(err))));
   });
 }
 
@@ -328,12 +368,17 @@ export function createFtdpServer(options: FtdpServerOptions) {
     Math.max(600, Number(process.env.FTDP_AUTHED_RATE_LIMIT_PER_MIN || 60_000));
   const currentNowSec = options.nowSec ?? (() => Math.floor(Date.now() / 1000));
 
+  let draining = false;
+  const setDraining = (next: boolean) => {
+    draining = next;
+  };
   const nonces = new Map<string, Array<{ nonce: string; expiresAt: number }>>();
   const rateBuckets = new Map<string, { count: number; resetAt: number }>();
   const authedRateBuckets = new Map<string, { count: number; resetAt: number }>();
   const domainVerifyBuckets = new Map<string, { count: number; resetAt: number }>();
   const usedEip191Nonces = new Map<string, number>();
   const vaultBalanceCache = new Map<string, { balanceUsdc: number; verified: boolean; checkedAt: number }>();
+  const meterCache = new Map<string, { expiresAtMs: number; result: unknown }>();
   const sybilLimiter = new PublisherSybilLimiter(options.sybilMaxPerWindow ?? 120, 60_000);
   const chatLimiter = new UnionChatRateLimiter(options.chatMaxPerWindow ?? 25, 5 * 60_000);
   const receiptSigningSecret = process.env.FTDP_RECEIPT_SIGNING_SECRET || jwtSecret;
@@ -359,7 +404,13 @@ export function createFtdpServer(options: FtdpServerOptions) {
     const bounded = existing.length > MAX_NONCES_PER_WALLET
       ? existing.slice(existing.length - MAX_NONCES_PER_WALLET)
       : existing;
-    setBoundedMap(nonces, walletKey, bounded, MAX_NONCE_WALLETS);
+    setBoundedMap(
+      nonces,
+      walletKey,
+      bounded,
+      MAX_NONCE_WALLETS,
+      (entries) => entries.every((e) => nowMs >= e.expiresAt)
+    );
   };
 
   const findMatchingWalletNonce = (
@@ -426,8 +477,14 @@ export function createFtdpServer(options: FtdpServerOptions) {
     if (params.expectedDeploymentId && params.requireStructured && !parsed.deploymentId) {
       return { ok: false, status: 401, error: "EIP-191 message must bind deploymentId" };
     }
+    if (params.requireStructured && !parsed.action) {
+      return { ok: false, status: 401, error: "EIP-191 message must bind action" };
+    }
     if (parsed.action && parsed.action.toLowerCase() !== params.expectedAction.toLowerCase()) {
       return { ok: false, status: 403, error: "EIP-191 signature action mismatch" };
+    }
+    if (params.requireStructured && !parsed.host) {
+      return { ok: false, status: 401, error: "EIP-191 message must bind domain/host" };
     }
     if (parsed.host) {
       const signedHost = parsed.host.toLowerCase().replace(/^https?:\/\//, "").split("/")[0];
@@ -437,10 +494,17 @@ export function createFtdpServer(options: FtdpServerOptions) {
     }
     const replayKey = `${signer.toLowerCase()}:${parsed.nonce}`;
     const existingExp = usedEip191Nonces.get(replayKey);
-    if (existingExp && existingExp > Date.now()) {
+    const nowWallMs = Date.now();
+    if (existingExp && existingExp > nowWallMs) {
       return { ok: false, status: 401, error: "EIP-191 signature nonce already used (replay rejected)" };
     }
-    setBoundedMap(usedEip191Nonces, replayKey, parsed.expiresAt * 1000, MAX_EIP191_NONCES);
+    setBoundedMap(
+      usedEip191Nonces,
+      replayKey,
+      parsed.expiresAt * 1000,
+      MAX_EIP191_NONCES,
+      (expMs) => nowWallMs >= expMs
+    );
     return { ok: true, signer };
   };
 
@@ -552,6 +616,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
     for (const [k, v] of vaultBalanceCache.entries()) {
       if (nowMs - v.checkedAt >= 30_000) vaultBalanceCache.delete(k);
     }
+    for (const [k, v] of meterCache.entries()) {
+      if (nowMs >= v.expiresAtMs) meterCache.delete(k);
+    }
   }
 
   // Optional live EVM verifier if RPC + AccessPermissions contract address are configured
@@ -567,7 +634,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
   const reaper = options.reaper ?? new GrantExpirationReaper(defraClient, store);
 
   const buildDeploymentTree = (deploymentId: string): ConsentMerkleTree =>
-    store.buildConsentTree(deploymentId);
+    store.getConsentTree(deploymentId).tree;
 
   const verifyCanRead: CanReadVerifier =
     options.canReadVerifier ??
@@ -800,6 +867,16 @@ export function createFtdpServer(options: FtdpServerOptions) {
       "https://panoramaprotocol.com",
       "https://www.panoramaprotocol.com",
     ]);
+    const isVerifiedDomainCorsRoute =
+      pathname === "/health" ||
+      pathname === "/v1/records" ||
+      pathname === "/v1/records/batch" ||
+      pathname === "/sdk/ftdp-snippet.js" ||
+      pathname.startsWith("/v1/compliance/") ||
+      pathname.startsWith("/api/v1/comments/") ||
+      pathname === "/v1/x402/unions" ||
+      pathname === "/v1/x402/data-unions" ||
+      /^\/api\/v1\/deployments\/[^/]+\/records(?:\/batch)?$/.test(pathname);
     const resolvedCorsOrigin = isWildcardCors
       ? "*"
       : isPassportExtensionOrigin && reqOrigin
@@ -807,7 +884,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
       : reqOrigin &&
         (allowedOrigins.includes(reqOrigin) ||
           builtInAllowedOrigins.has(reqOrigin) ||
-          isVerifiedOriginAcrossDeployments(reqOrigin, store.state.domains))
+          (isVerifiedDomainCorsRoute && isVerifiedOriginAcrossDeployments(reqOrigin, store.state.domains)))
       ? reqOrigin
       : allowedOrigins[0] || "https://fairtradedata.org";
 
@@ -872,11 +949,13 @@ export function createFtdpServer(options: FtdpServerOptions) {
       });
     }
 
-    // Derive client IP safely: when running behind Railway/trusted reverse proxy, take the rightmost
-    // proxy-appended hop in X-Forwarded-For (never attacker-spoofable leftmost hop); otherwise socket remoteAddress.
+    // Derive client IP safely: when running behind Railway/trusted reverse proxy, take the Nth hop from the right
+    // (default 1 = rightmost proxy-appended hop; never attacker-spoofable leftmost hop); otherwise socket remoteAddress.
     const trustProxy =
       process.env.FTDP_TRUST_PROXY === "true" ||
       (process.env.FTDP_TRUST_PROXY !== "false" && Boolean(process.env.RAILWAY_ENVIRONMENT));
+    const rawProxyHops = Number(process.env.FTDP_TRUST_PROXY_HOPS || 1);
+    const trustProxyHops = Number.isFinite(rawProxyHops) ? Math.max(1, Math.min(10, Math.floor(rawProxyHops))) : 1;
     const xffParts =
       trustProxy && typeof headers["x-forwarded-for"] === "string"
         ? headers["x-forwarded-for"]
@@ -885,7 +964,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
             .filter(Boolean)
         : [];
     const clientIp = normalizeClientIpBucket(
-      (xffParts.length > 0 ? xffParts[xffParts.length - 1] : "") || remoteAddress || "unknown"
+      (xffParts.length > 0 ? xffParts[Math.max(0, xffParts.length - trustProxyHops)] : "") ||
+        remoteAddress ||
+        "unknown"
     );
 
     const explicitApiKeyConfigured = Boolean(options.apiKey);
@@ -925,7 +1006,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
       let ab = authedRateBuckets.get(s2sBucketKey);
       if (!ab || nowMs >= ab.resetAt) {
         ab = { count: 0, resetAt: nowMs + 60_000 };
-        setBoundedMap(authedRateBuckets, s2sBucketKey, ab, MAX_RATE_BUCKETS);
+        setBoundedMap(authedRateBuckets, s2sBucketKey, ab, MAX_RATE_BUCKETS, (v) => nowMs >= v.resetAt);
       }
       ab.count += 1;
       if (ab.count > authedRateLimitPerMinute) {
@@ -935,7 +1016,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
       let bucket = rateBuckets.get(clientIp);
       if (!bucket || nowMs >= bucket.resetAt) {
         bucket = { count: 0, resetAt: nowMs + 60_000 };
-        setBoundedMap(rateBuckets, clientIp, bucket, MAX_RATE_BUCKETS);
+        setBoundedMap(rateBuckets, clientIp, bucket, MAX_RATE_BUCKETS, (v) => nowMs >= v.resetAt);
       }
       bucket.count += 1;
       if (bucket.count > rateLimitPerMinute) {
@@ -950,7 +1031,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
         let ab = authedRateBuckets.get(key);
         if (!ab || nowMs >= ab.resetAt) {
           ab = { count: 0, resetAt: nowMs + 60_000 };
-          setBoundedMap(authedRateBuckets, key, ab, MAX_RATE_BUCKETS);
+          setBoundedMap(authedRateBuckets, key, ab, MAX_RATE_BUCKETS, (v) => nowMs >= v.resetAt);
         }
         ab.count += 1;
         return ab.count <= authedRateLimitPerMinute;
@@ -958,7 +1039,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
       let bucket = rateBuckets.get(clientIp);
       if (!bucket || nowMs >= bucket.resetAt) {
         bucket = { count: 0, resetAt: nowMs + 60_000 };
-        setBoundedMap(rateBuckets, clientIp, bucket, MAX_RATE_BUCKETS);
+        setBoundedMap(rateBuckets, clientIp, bucket, MAX_RATE_BUCKETS, (v) => nowMs >= v.resetAt);
       }
       bucket.count += 1;
       return bucket.count <= rateLimitPerMinute;
@@ -971,6 +1052,17 @@ export function createFtdpServer(options: FtdpServerOptions) {
         return JSON.parse(trimmed);
       } catch {
         throw new HttpError(400, "Invalid JSON body");
+      }
+    };
+
+    const parseDeferredRecordBody = (): { ok: true; value: unknown } | { ok: false; status: 400 | 429; error: string } => {
+      try {
+        return { ok: true, value: parseBody() };
+      } catch (err) {
+        if (!enforceDeferredRateLimit()) {
+          return { ok: false, status: 429, error: "Rate limit exceeded" };
+        }
+        return { ok: false, status: 400, error: err instanceof Error ? err.message : "Invalid JSON body" };
       }
     };
 
@@ -1097,6 +1189,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
         },
         { indexOnly: Boolean(defraClient) }
       );
+      await store.flushIfAsync();
       metrics.ingestedRecords += 1;
       const merkle = store.getMerkleSummary(rec.meta.deploymentId);
       return reply(201, {
@@ -1262,6 +1355,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
       }
 
       const batchOutcome = store.addRecordsBatch(bodyDepId, toInsert, { indexOnly: Boolean(defraClient) });
+      await store.flushIfAsync();
       // Reconcile intra-batch duplicates detected atomically by addRecordsBatch
       const acceptedById = new Map(batchOutcome.results.map((r) => [r.recordId, r.status]));
       for (const r of results) {
@@ -1443,12 +1537,15 @@ export function createFtdpServer(options: FtdpServerOptions) {
       }
       if (method === "GET" && pathname === "/health") {
         const defradbConnected = defraClient ? await defraClient.healthCheck() : false;
+        const storageHealthy = store.isStorageHealthy();
+        const isOk = !draining && storageHealthy && (!defraClient || defradbConnected);
         const solanaUsdcMint = process.env.FTDP_SOLANA_USDC_MINT || SOLANA_MAINNET_USDC_MINT;
-        return reply(200, {
-          status: "ok",
+        return reply(isOk ? 200 : 503, {
+          status: isOk ? "ok" : draining ? "draining" : "degraded",
           service: "ftdp-node",
           version: "1.0.0",
           storageDriver: defraClient ? "defradb" : store.getStorageDriver(),
+          storageHealthy,
           defradbConnected,
           settlementCurrency: "USDC",
           settlementMint: solanaUsdcMint,
@@ -1462,9 +1559,19 @@ export function createFtdpServer(options: FtdpServerOptions) {
         });
       }
       if (method === "GET" && pathname === "/ready") {
-        return reply(200, { ready: true, deployments: Object.keys(store.state.deployments).length });
+        const storageOk = !draining && (await store.pingStorage());
+        const defraOk = defraClient ? await defraClient.healthCheck() : true;
+        const ready = !draining && storageOk && defraOk;
+        return reply(ready ? 200 : 503, {
+          ready,
+          draining,
+          storageOk,
+          ...(defraClient ? { defradbConnected: defraOk } : {}),
+          deployments: Object.keys(store.state.deployments).length,
+        });
       }
       if (method === "GET" && pathname === "/metrics") {
+        if (!requireKey()) return reply(401, { error: "Unauthorized" });
         return reply(200, {
           ...metrics,
           organizations: Object.keys(store.state.organizations).length,
@@ -1475,13 +1582,24 @@ export function createFtdpServer(options: FtdpServerOptions) {
 
       // Organizations
       if (method === "GET" && pathname === "/api/v1/organizations") {
-        return reply(200, { data: Object.values(store.state.organizations) });
+        if (apiKeyConfigured && !hasValidApiKey && !session) {
+          return reply(401, { error: "Unauthorized" });
+        }
+        const allOrgs = Object.values(store.state.organizations);
+        const visibleOrgs =
+          apiKeyConfigured && !hasValidApiKey && session
+            ? allOrgs.filter((o) => Boolean(session.verifiedWallet && walletsEqual(o.adminAddress, session.verifiedWallet)))
+            : allOrgs;
+        return reply(200, { data: visibleOrgs });
       }
       if (method === "POST" && pathname === "/api/v1/organizations") {
         if (!requireKey()) return reply(401, { error: "Unauthorized" });
         const body = parseBody() as Record<string, unknown>;
         if (typeof body.id !== "string" || typeof body.name !== "string" || typeof body.adminAddress !== "string") {
           return reply(400, { error: "id, name, and adminAddress are required" });
+        }
+        if (body.id === "__proto__" || body.id === "constructor" || body.id === "prototype") {
+          return reply(400, { error: "Invalid organization id" });
         }
         const org = {
           id: body.id,
@@ -1491,6 +1609,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
         };
         store.state.organizations[org.id] = org;
         store.persist();
+        await store.flushIfAsync();
         return reply(201, { data: org });
       }
 
@@ -1501,6 +1620,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
           .split(",")
           .map((s) => s.trim().toLowerCase())
           .filter(Boolean);
+        if (apiKeyConfigured && !hasValidApiKey && !session && ownerKeys.length > 0) {
+          return reply(401, { error: "Authentication required for owner-filtered deployment queries" });
+        }
         const all = Object.values(store.state.deployments);
         const canViewDepPrivate = (d: DeploymentConfig): boolean =>
           hasValidApiKey || Boolean(session && canManageDeployment(d, session, hasValidApiKey, true).allowed);
@@ -1509,6 +1631,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
           ownerKeys.length > 0
             ? all.filter((d) => {
                 const privAllowed = canViewDepPrivate(d);
+                if (apiKeyConfigured && !hasValidApiKey && !privAllowed) return false;
                 const admin = (d.adminAddress || "").toLowerCase();
                 const payout = (d.payoutWallet || "").toLowerCase();
                 const email = privAllowed ? (d.ownerEmail || "").toLowerCase() : "";
@@ -1523,16 +1646,18 @@ export function createFtdpServer(options: FtdpServerOptions) {
                 }
                 return ownerKeys.some(
                   (k) =>
-                    k === admin ||
-                    k === payout ||
-                    (email && k === email) ||
-                    (privy && k === privy) ||
-                    (verifiedWallet && k === verifiedWallet)
+                    (privAllowed && (k === admin || k === payout || (email && k === email) || (privy && k === privy))) ||
+                    (privAllowed && verifiedWallet && k === verifiedWallet) ||
+                    (!apiKeyConfigured && (k === admin || k === payout || (verifiedWallet && k === verifiedWallet)))
                 );
               })
+            : apiKeyConfigured && !hasValidApiKey && session
+            ? all.filter((d) => canViewDepPrivate(d))
             : all;
         return reply(200, {
-          data: filtered.map((d) => sanitizeDeploymentForCaller(d, canViewDepPrivate(d))),
+          data: filtered.map((d) =>
+            sanitizeDeploymentForCaller(d, canViewDepPrivate(d), apiKeyConfigured && !hasValidApiKey)
+          ),
         });
       }
       if (method === "POST" && pathname === "/api/v1/deployments") {
@@ -1548,6 +1673,20 @@ export function createFtdpServer(options: FtdpServerOptions) {
         }
         if (store.state.deployments[body.id]) {
           return reply(409, { error: "Deployment ID already exists" });
+        }
+
+        const existingOrg = Object.hasOwn(store.state.organizations, body.organizationId)
+          ? store.state.organizations[body.organizationId]
+          : undefined;
+        if (
+          existingOrg &&
+          !hasValidApiKey &&
+          apiKeyConfigured &&
+          existingOrg.adminAddress &&
+          existingOrg.adminAddress.toLowerCase() !== ethers.ZeroAddress.toLowerCase() &&
+          (!session?.verifiedWallet || !walletsEqual(existingOrg.adminAddress, session.verifiedWallet))
+        ) {
+          return reply(403, { error: "Forbidden: caller does not own target organizationId" });
         }
 
         const rawFlags = Array.isArray(body.flags) ? body.flags : [];
@@ -1584,7 +1723,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
             if (
               session.verifiedWallet &&
               d.ownerVerifiedWallet &&
-              d.ownerVerifiedWallet.toLowerCase() === session.verifiedWallet.toLowerCase()
+              walletsEqual(d.ownerVerifiedWallet, session.verifiedWallet)
             ) {
               return true;
             }
@@ -1598,32 +1737,45 @@ export function createFtdpServer(options: FtdpServerOptions) {
             suppliedAdmin &&
             suppliedAdmin.toLowerCase() !== ethers.ZeroAddress.toLowerCase() &&
             session.verifiedWallet &&
-            suppliedAdmin.toLowerCase() !== session.verifiedWallet.toLowerCase()
+            !walletsEqual(suppliedAdmin, session.verifiedWallet)
           ) {
             return reply(403, { error: "adminAddress must match authenticated wallet session" });
           }
         }
 
+        const explicitOptOutUnions =
+          body.autoEnrollUnions === false ||
+          (Array.isArray(body.unionIds) && body.unionIds.length === 0 && !body.unionId);
         const ownerEmail =
           typeof body.ownerEmail === "string" && body.ownerEmail.includes("@")
             ? body.ownerEmail.trim().toLowerCase()
             : undefined;
+        const resolvedAdminAddress =
+          session && !hasValidApiKey
+            ? session.verifiedWallet || ethers.ZeroAddress
+            : typeof body.adminAddress === "string" && body.adminAddress.trim()
+            ? body.adminAddress.trim()
+            : session?.verifiedWallet || ethers.ZeroAddress;
         const { writeToken, writeTokenHash } = generateDeploymentWriteToken();
-        const dep: DeploymentConfig = {
+        const dep = {
           id: body.id,
           organizationId: body.organizationId,
           name: body.name.trim(),
-          adminAddress:
-            typeof body.adminAddress === "string" && body.adminAddress.trim()
-              ? body.adminAddress.trim()
-              : session?.verifiedWallet || ethers.ZeroAddress,
+          adminAddress: resolvedAdminAddress,
           ...(ownerEmail ? { ownerEmail } : {}),
+          ...(ownerEmail && !hasValidApiKey ? { ownerEmailVerified: false } : {}),
           ...(session?.privyUserId ? { ownerPrivyId: session.privyUserId } : {}),
           ...(session?.verifiedWallet ? { ownerVerifiedWallet: session.verifiedWallet } : {}),
+          ...(explicitOptOutUnions ? { autoEnrollUnions: false } : {}),
+          ...(!hasValidApiKey && apiKeyConfigured ? { payoutRequiresDomainVerification: true } : {}),
           payoutRail,
           ...(validPayoutWallet ? { payoutWallet: validPayoutWallet } : {}),
           flags,
           createdAt: currentNowSec(),
+        } as DeploymentConfig & {
+          autoEnrollUnions?: boolean;
+          ownerEmailVerified?: boolean;
+          payoutRequiresDomainVerification?: boolean;
         };
         store.state.deployments[dep.id] = dep;
         store.setDeploymentWriteToken(dep.id, writeTokenHash);
@@ -1644,6 +1796,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
         const enrolledUnionIds: string[] = [];
         if (hasExplicitUnions) {
           for (const uid of requestedUnions) {
+            if (!Object.hasOwn(store.state.unions, uid)) continue;
             const union = store.state.unions[uid];
             if (union) {
               const isRestrictedAdminUnion =
@@ -1668,6 +1821,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
         }
 
         store.persist();
+        await store.flushIfAsync();
         return {
           status: 201,
           headers: { ...baseHeaders, "Cache-Control": "no-store" },
@@ -1686,6 +1840,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
         const { writeToken, writeTokenHash } = generateDeploymentWriteToken();
         store.setDeploymentWriteToken(deploymentId, writeTokenHash);
         store.persist();
+        await store.flushIfAsync();
         return {
           status: 200,
           headers: { ...baseHeaders, "Cache-Control": "no-store" },
@@ -1703,7 +1858,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
         if (method === "GET") {
           const canViewPrivate =
             hasValidApiKey || Boolean(session && canManageDeployment(dep, session, hasValidApiKey, true).allowed);
-          return reply(200, { data: sanitizeDeploymentForCaller(dep, canViewPrivate) });
+          return reply(200, {
+            data: sanitizeDeploymentForCaller(dep, canViewPrivate, apiKeyConfigured && !hasValidApiKey),
+          });
         }
 
         if (method === "PUT") {
@@ -1739,6 +1896,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
             dep.payoutWallet = undefined;
           }
           store.persist();
+          await store.flushIfAsync();
           return reply(200, { data: dep });
         }
 
@@ -1746,22 +1904,27 @@ export function createFtdpServer(options: FtdpServerOptions) {
           const authz = canManageDeployment(dep, session, hasValidApiKey, apiKeyConfigured);
           if (!authz.allowed) return reply(authz.status, { error: authz.error });
           store.deleteDeploymentData(deploymentId);
+          await store.flushIfAsync();
           let defraPurgeStatus: {
             status: "completed" | "partial" | "not_configured";
             anonDeleted: number;
             piiDeleted: number;
+            consentDeleted?: number;
             errors?: string[];
           } = { status: "not_configured", anonDeleted: 0, piiDeleted: 0 };
           if (defraClient) {
             const purge = await defraClient.deleteDeploymentDocuments(deploymentId);
+            const redactedErrors = purge.errors?.map((e) => redactUrlsInText(e).slice(0, 200));
             defraPurgeStatus = {
-              status: purge.errors && purge.errors.length > 0 ? "partial" : "completed",
+              status: redactedErrors && redactedErrors.length > 0 ? "partial" : "completed",
               anonDeleted: purge.anonDeleted,
               piiDeleted: purge.piiDeleted,
-              ...(purge.errors && purge.errors.length > 0 ? { errors: purge.errors } : {}),
+              consentDeleted: purge.consentDeleted,
+              ...(redactedErrors && redactedErrors.length > 0 ? { errors: redactedErrors } : {}),
             };
           }
-          return reply(200, { deleted: true, id: deploymentId, defraPurgeStatus });
+          const delStatus = defraPurgeStatus.status === "partial" ? 207 : 200;
+          return reply(delStatus, { deleted: true, id: deploymentId, defraPurgeStatus });
         }
       }
 
@@ -2275,6 +2438,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
           // Decrypt AES-256-GCM envelope in memory and hash canonical plaintext deterministically — NEVER export raw PII
           let deterministicPiiInput: string | null = null;
           let isClientWrapped = false;
+          let decryptFailed = false;
           if (piiObj) {
             if (isEncryptedPiiEnvelope(piiObj)) {
               if (piiObj.piiCiphertext.startsWith("v1-client:") || piiObj.kmsKeyVersion === "client-wrapped-v1") {
@@ -2290,7 +2454,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
                   );
                   deterministicPiiInput = canonicalJson(decrypted);
                 } catch {
-                  deterministicPiiInput = piiObj.piiCiphertext;
+                  decryptFailed = true;
                 }
               }
             } else {
@@ -2299,6 +2463,8 @@ export function createFtdpServer(options: FtdpServerOptions) {
           }
           const piiHash = isClientWrapped
             ? "client_wrapped_unreadable"
+            : decryptFailed
+            ? "decrypt_failed"
             : deterministicPiiInput
             ? `sha256:${crypto
                 .createHmac("sha256", csvExportPepper)
@@ -2310,6 +2476,8 @@ export function createFtdpServer(options: FtdpServerOptions) {
                 .digest("hex")}`;
           const piiStatus = isClientWrapped
             ? "client_wrapped_unreadable"
+            : decryptFailed
+            ? "decrypt_failed"
             : piiObj
             ? "hashed_from_aes256_vault"
             : "none_collected";
@@ -2449,6 +2617,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
             return reply(400, { error: err instanceof Error ? err.message : "Invalid flags" });
           }
           store.persist();
+          await store.flushIfAsync();
           return reply(200, { deploymentId, flags: dep.flags, data: dep });
         }
       }
@@ -2457,7 +2626,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
       const ingestBatchMatch = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/records\/batch$/);
       if (ingestBatchMatch && method === "POST") {
         const deploymentId = safeDecodeParam(ingestBatchMatch[1]);
-        if (!hasValidApiKey && !hasValidWriteToken(deploymentId) && apiKeyConfigured) {
+        const dep = store.state.deployments[deploymentId];
+        const ownerAllowed = Boolean(dep && session && canManageDeployment(dep, session, hasValidApiKey, true).allowed);
+        if (!hasValidApiKey && !hasValidWriteToken(deploymentId) && !ownerAllowed && apiKeyConfigured) {
           return reply(401, { error: "Unauthorized" });
         }
         return await ingestValidatedRecordsBatch(deploymentId, parseBody());
@@ -2466,7 +2637,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
       const ingestMatch = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/records$/);
       if (ingestMatch && method === "POST") {
         const deploymentId = safeDecodeParam(ingestMatch[1]);
-        if (!hasValidApiKey && !hasValidWriteToken(deploymentId) && !requireKey()) {
+        const dep = store.state.deployments[deploymentId];
+        const ownerAllowed = Boolean(dep && session && canManageDeployment(dep, session, hasValidApiKey, true).allowed);
+        if (!hasValidApiKey && !hasValidWriteToken(deploymentId) && !ownerAllowed && !requireKey()) {
           return reply(401, { error: "Unauthorized" });
         }
         return await ingestValidatedRecord(deploymentId, parseBody());
@@ -2476,17 +2649,30 @@ export function createFtdpServer(options: FtdpServerOptions) {
       const merkleRootMatch = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/merkle\/root$/);
       if (merkleRootMatch && method === "GET") {
         const deploymentId = safeDecodeParam(merkleRootMatch[1]);
-        const tree = buildDeploymentTree(deploymentId);
-        return reply(200, { deploymentId, merkleRoot: tree.root, leafCount: tree.leaves.length });
+        const summary = store.getMerkleSummary(deploymentId);
+        return reply(200, { deploymentId, merkleRoot: summary.root, leafCount: summary.leafCount });
       }
 
       // Merkle Proof
       const merkleProofMatch = pathname.match(/^\/api\/v1\/deployments\/([^/]+)\/merkle\/proof\/([^/]+)$/);
       if (merkleProofMatch && method === "GET") {
         const deploymentId = safeDecodeParam(merkleProofMatch[1]);
+        const dep = store.state.deployments[deploymentId];
+        if (apiKeyConfigured) {
+          const authz = dep
+            ? canManageDeployment(dep, session, hasValidApiKey, apiKeyConfigured)
+            : hasValidApiKey
+            ? ({ allowed: true } as const)
+            : ({ allowed: false, status: 401 as const, error: "Authentication required for Merkle proof lookup" });
+          if (!authz.allowed) return reply(authz.status, { error: authz.error });
+        }
         const uidHash = safeDecodeParam(merkleProofMatch[2]);
-        const tree = buildDeploymentTree(deploymentId);
-        const proofData = tree.getProof(uidHash);
+        let { tree, stale } = store.getConsentTree(deploymentId);
+        let proofData = tree.getProof(uidHash);
+        if (!proofData && stale) {
+          ({ tree } = store.getConsentTree(deploymentId, { forceFresh: true }));
+          proofData = tree.getProof(uidHash);
+        }
         if (!proofData) return reply(404, { error: "User consent leaf not found" });
         return reply(200, {
           deploymentId,
@@ -2609,6 +2795,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
         };
         store.state.unions[union.id] = union;
         store.persist();
+        await store.flushIfAsync();
         return reply(201, { data: union });
       }
 
@@ -2616,7 +2803,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
       const unionEnrollMatch = pathname.match(/^\/api\/v1\/unions\/([^/]+)\/deployments$/);
       if (unionEnrollMatch && method === "POST") {
         const unionId = resolveCanonicalUnionId(safeDecodeParam(unionEnrollMatch[1]));
-        const union = store.state.unions[unionId];
+        const union = Object.hasOwn(store.state.unions, unionId) ? store.state.unions[unionId] : undefined;
         if (!union) return reply(404, { error: "Union not found" });
         const body = parseBody() as { deploymentId?: string };
         const dep = typeof body.deploymentId === "string" ? store.state.deployments[body.deploymentId] : undefined;
@@ -2633,6 +2820,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
         if (!union.deploymentIds.includes(dep.id)) {
           union.deploymentIds.push(dep.id);
           store.persist();
+          await store.flushIfAsync();
         }
         return reply(200, { data: union });
       }
@@ -2640,12 +2828,25 @@ export function createFtdpServer(options: FtdpServerOptions) {
       // Dual-Chain Data Union Metering -> produces EVM HolderAndShares[] AND Solana share updates
       const meterMatch = pathname.match(/^\/api\/v1\/unions\/([^/]+)\/meter$/);
       if (meterMatch && method === "POST") {
+        if (apiKeyConfigured && !hasValidApiKey && !session) {
+          return reply(401, { error: "Authentication required for Data Union metering" });
+        }
         const unionId = resolveCanonicalUnionId(safeDecodeParam(meterMatch[1]));
-        const union = store.state.unions[unionId];
+        const union = Object.hasOwn(store.state.unions, unionId) ? store.state.unions[unionId] : undefined;
         if (!union) return reply(404, { error: "Data Union not found" });
         const body = parseBody() as { requiredFlags?: string; weightPerRecord?: string };
         const requiredFlags = safeParseBigInt(body.requiredFlags, "requiredFlags", 0n);
         const weightPerRecord = safeParseBigInt(body.weightPerRecord, "weightPerRecord", 100n);
+        if (weightPerRecord > 1_000_000_000n) {
+          return reply(400, { error: "weightPerRecord exceeds maximum allowed value (1000000000)" });
+        }
+
+        const cacheKey = `${union.id}:${requiredFlags.toString()}:${weightPerRecord.toString()}`;
+        const nowMeterMs = Date.now();
+        const cachedMeter = meterCache.get(cacheKey);
+        if (cachedMeter && nowMeterMs < cachedMeter.expiresAtMs) {
+          return reply(200, cachedMeter.result);
+        }
 
         const { totalConsentedRecords, totalShares, contributorCount, shareTable, evmUpdates, solanaUpdates } =
           meterUnionContributions(store, union, {
@@ -2672,6 +2873,13 @@ export function createFtdpServer(options: FtdpServerOptions) {
           solanaUpdates,
           generatedAt: currentNowSec(),
         };
+        setBoundedMap(
+          meterCache,
+          cacheKey,
+          { expiresAtMs: nowMeterMs + 15_000, result },
+          256,
+          (v) => nowMeterMs >= v.expiresAtMs
+        );
         return reply(200, result);
       }
 
@@ -2924,7 +3132,13 @@ export function createFtdpServer(options: FtdpServerOptions) {
         const domBucket = domainVerifyBuckets.get(domRateKey);
         const verifyNowMs = Date.now();
         if (!domBucket || verifyNowMs >= domBucket.resetAt) {
-          setBoundedMap(domainVerifyBuckets, domRateKey, { count: 1, resetAt: verifyNowMs + 60_000 }, MAX_RATE_BUCKETS);
+          setBoundedMap(
+            domainVerifyBuckets,
+            domRateKey,
+            { count: 1, resetAt: verifyNowMs + 60_000 },
+            MAX_RATE_BUCKETS,
+            (v) => verifyNowMs >= v.resetAt
+          );
         } else {
           domBucket.count += 1;
           if (domBucket.count > 10) {
@@ -2951,11 +3165,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
         // Auto-enroll DNS-verified websites into the Community Free Compliance Suite manifest if not yet customized
         const verifyNowSec = currentNowSec();
         const ag = ensureAgenticState(store);
-        const hostHdr = String(headers["host"] || "").trim();
-        const protoHdr = String(headers["x-forwarded-proto"] || "").trim().toLowerCase();
-        const apiBaseForManifest = hostHdr
-          ? `${protoHdr === "http" ? "http" : "https"}://${hostHdr}`
-          : "https://ftdp-node-production.up.railway.app";
+        const apiBaseForManifest = apiBaseUrl;
         if (!ag.complianceManifests || !Object.hasOwn(ag.complianceManifests, deploymentId)) {
           upsertDomainConsentManifest({
             store,
@@ -2971,6 +3181,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
         });
         const planStatus = getCompliancePlanStatus(store, deploymentId, verifyNowSec);
         store.persist();
+        await store.flushIfAsync();
         return reply(200, {
           verified: true,
           matchedHost: check.matchedHost,
@@ -2992,7 +3203,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
       // DefraDB + EVM Bridge Gateway Endpoints (/v1/records, /v1/merkle/commit, /v1/query/anon, /v1/reaper/run)
       // =========================================================================
       if (method === "POST" && pathname === "/v1/records/batch") {
-        const raw = parseBody();
+        const parsedRes = parseDeferredRecordBody();
+        if (!parsedRes.ok) return reply(parsedRes.status, { error: parsedRes.error });
+        const raw = parsedRes.value;
         const rawArr = Array.isArray(raw)
           ? raw
           : raw && typeof raw === "object" && Array.isArray((raw as { records?: unknown }).records)
@@ -3015,7 +3228,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
       }
 
       if (method === "POST" && pathname === "/v1/records") {
-        const raw = parseBody() as { meta?: { deploymentId?: string } };
+        const parsedRes = parseDeferredRecordBody();
+        if (!parsedRes.ok) return reply(parsedRes.status, { error: parsedRes.error });
+        const raw = parsedRes.value as { meta?: { deploymentId?: string } };
         const depId = typeof raw?.meta?.deploymentId === "string" ? raw.meta.deploymentId : "";
         if (!enforceDeferredRateLimit(depId)) {
           return reply(429, { error: "Rate limit exceeded" });
@@ -3419,7 +3634,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
               suppressedTopics += 1;
               suppressedCount += secCnt;
             }
-            const topicCounts: Record<string, number> = {};
+            const topicCounts: Record<string, number> = Object.create(null);
             for (const [topic, cnt] of surviving) {
               const noisy = Math.max(0, cnt + sampleDiscreteGaussian(countSigmaSq, stream));
               if (noisy > 0) topicCounts[topic] = noisy;
@@ -3494,6 +3709,17 @@ export function createFtdpServer(options: FtdpServerOptions) {
           : msg === "Invalid JSON body" || msg.startsWith("Invalid domain name:")
           ? 400
           : 500;
+      if (status === 500) {
+        console.error(
+          JSON.stringify({
+            level: "error",
+            msg: "unhandled request error",
+            method,
+            pathname,
+            error: redactUrlsInText(msg).slice(0, 300),
+          })
+        );
+      }
       return reply(status, { error: status === 500 ? "Internal server error" : msg });
     }
   }
@@ -3544,6 +3770,10 @@ export function createFtdpServer(options: FtdpServerOptions) {
     }
   });
 
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+  server.requestTimeout = 30_000;
+
   // Run clean-room dataset retention pruning on startup and every 15 minutes
   pruneAllExpiredCleanRoomDatasets(store, currentNowSec());
   const cleanRoomRetentionTimer = setInterval(() => {
@@ -3556,5 +3786,5 @@ export function createFtdpServer(options: FtdpServerOptions) {
   cleanRoomRetentionTimer.unref?.();
   server.on("close", () => clearInterval(cleanRoomRetentionTimer));
 
-  return { server, fetchImpl, handleRequest, buildDeploymentTree, reaper, piiCrypto };
+  return { server, fetchImpl, handleRequest, buildDeploymentTree, reaper, piiCrypto, setDraining };
 }

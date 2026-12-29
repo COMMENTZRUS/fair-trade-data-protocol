@@ -114,6 +114,17 @@ function ensureCanonicalSolanaUnions(store: FtdpStore) {
   // Ensure every non-smoke/non-test deployment is enrolled in its relevant canonical open B2B Data Unions
   for (const dep of Object.values(store.state.deployments)) {
     if (!dep?.id || /\b(smoke|test)\b/i.test(dep.name || "")) continue;
+    const depMeta = dep as typeof dep & {
+      autoEnrollUnions?: boolean;
+      payoutRequiresDomainVerification?: boolean;
+    };
+    // Respect explicit opt-out persisted on POST /api/v1/deployments
+    if (depMeta.autoEnrollUnions === false) continue;
+    // Do not auto-enroll unverified self-service deployments on startup until DNS verification completes
+    if (depMeta.payoutRequiresDomainVerification) {
+      const hasVerifiedDomain = (store.state.domains?.[dep.id] || []).some((d) => d?.verified === true);
+      if (!hasVerifiedDomain) continue;
+    }
     const domainHints = (store.state.domains?.[dep.id] || [])
       .map((d) => d.domain)
       .filter((d): d is string => typeof d === "string" && d.length > 0)
@@ -317,7 +328,10 @@ function parseIntervalEnv(name: string, defaultMs: number, minMs = 5_000): numbe
 
 const WEAK_PLACEHOLDER_RE = /(?:^change-me|change-me|dev-keyring|replica-.*change-me)/i;
 function assertProductionSecretSafety() {
-  const isProd = process.env.NODE_ENV === "production" || Boolean(process.env.RAILWAY_ENVIRONMENT);
+  const isProd =
+    process.env.NODE_ENV === "production" ||
+    Boolean(process.env.RAILWAY_ENVIRONMENT) ||
+    process.env.FTDP_REQUIRE_AUTH === "true";
   if (!isProd) return;
   const requiredMinLen: Record<string, number> = {
     FTDP_JWT_SECRET: 32,
@@ -327,17 +341,29 @@ function assertProductionSecretSafety() {
   for (const key of ["FTDP_JWT_SECRET", "FTDP_PII_MASTER_KEY", "FTDP_API_KEY"] as const) {
     const val = (process.env[key] || "").trim();
     if (!val) {
-      throw new Error(`${key} must be set in production (NODE_ENV=production or RAILWAY_ENVIRONMENT set)`);
+      throw new Error(`${key} must be set in production (NODE_ENV=production, RAILWAY_ENVIRONMENT, or FTDP_REQUIRE_AUTH=true)`);
     }
     if (WEAK_PLACEHOLDER_RE.test(val) || val.length < requiredMinLen[key]) {
       throw new Error(`${key} is set to a weak, placeholder, or too-short value in production (min ${requiredMinLen[key]} chars)`);
     }
   }
-  const heliusSecret = (process.env.HELIUS_WEBHOOK_SECRET || "").trim();
-  if (heliusSecret && (WEAK_PLACEHOLDER_RE.test(heliusSecret) || heliusSecret.length < 16)) {
-    throw new Error(
-      "HELIUS_WEBHOOK_SECRET is set to a weak, placeholder, or too-short value in production (min 16 chars)"
-    );
+  const optionalMinLen: Array<[string, number]> = [
+    ["HELIUS_WEBHOOK_SECRET", 16],
+    ["FTDP_CSV_EXPORT_PEPPER", 32],
+    ["DEFRADB_IDENTITY_TOKEN", 16],
+    ["FTDP_ZK_WORKER_SECRET", 16],
+  ];
+  for (const [key, minLen] of optionalMinLen) {
+    const val = (process.env[key] || "").trim();
+    if (val && (WEAK_PLACEHOLDER_RE.test(val) || val.length < minLen)) {
+      throw new Error(
+        `${key} is set to a weak, placeholder, or too-short value in production (min ${minLen} chars)`
+      );
+    }
+  }
+  const opPrivKey = (process.env.FTDP_OPERATOR_PRIVATE_KEY || "").trim();
+  if (opPrivKey && (WEAK_PLACEHOLDER_RE.test(opPrivKey) || !/^(?:0x)?[0-9a-fA-F]{64}$/.test(opPrivKey))) {
+    throw new Error("FTDP_OPERATOR_PRIVATE_KEY must be a valid 32-byte hex private key in production");
   }
   const ceremonyKeyPath = (process.env.FTDP_ZK_CEREMONY_KEY_PATH || "").trim();
   if (process.env.FTDP_ZK_STRICT_CEREMONY === "true" && !ceremonyKeyPath) {
@@ -347,12 +373,15 @@ function assertProductionSecretSafety() {
   }
   if (!ceremonyKeyPath) {
     const devSrsOptIn = process.env.FTDP_ALLOW_DEV_GROTH16_SRS === "true";
+    if (!devSrsOptIn) {
+      throw new Error(
+        "FTDP_ZK_CEREMONY_KEY_PATH is required in production. Set FTDP_ALLOW_DEV_GROTH16_SRS=true explicitly to allow dev-attestation-only Groth16 SRS."
+      );
+    }
     console.warn(
       JSON.stringify({
         level: "warn",
-        msg: devSrsOptIn
-          ? "FTDP_ZK_CEREMONY_KEY_PATH is unset in production (FTDP_ALLOW_DEV_GROTH16_SRS=true); Groth16 proofs are marked soundness=dev-attestation-only."
-          : "FTDP_ZK_CEREMONY_KEY_PATH is unset in production; Groth16 prover falls back to dev-attestation-only SRS (set FTDP_ZK_CEREMONY_KEY_PATH + FTDP_ZK_STRICT_CEREMONY=true for ceremony-grade soundness, or FTDP_ALLOW_DEV_GROTH16_SRS=true to acknowledge dev mode).",
+        msg: "FTDP_ZK_CEREMONY_KEY_PATH is unset in production (FTDP_ALLOW_DEV_GROTH16_SRS=true); Groth16 proofs are marked soundness=dev-attestation-only.",
       })
     );
   }
@@ -416,6 +445,7 @@ reaper.startInterval(parseIntervalEnv("FTDP_REAPER_INTERVAL_MS", 60_000));
 
 let merkleWorker: MerkleCommitWorker | undefined;
 let meteringWorker: DualChainMeteringWorker | undefined;
+let meteringEvmProvider: ethers.JsonRpcProvider | undefined;
 
 if (process.env.FTDP_ENABLE_WORKERS === "true") {
   if (chainBridge) {
@@ -429,14 +459,26 @@ if (process.env.FTDP_ENABLE_WORKERS === "true") {
 
   // Start DualChainMeteringWorker when EITHER EVM credentials OR Solana owner pubkey are configured
   if ((rpcUrl && operatorKey) || solanaOwnerPubkey) {
+    let explicitEvmChainId: bigint | undefined;
+    if (rpcUrl && operatorKey) {
+      const rawChainId = (process.env.FTDP_CHAIN_ID || "").trim();
+      if (!rawChainId || !/^\d+$/.test(rawChainId) || BigInt(rawChainId) <= 0n) {
+        throw new Error(
+          "FTDP_CHAIN_ID must be explicitly configured as a positive integer when EVM metering relay is enabled"
+        );
+      }
+      explicitEvmChainId = BigInt(rawChainId);
+    }
     const provider = rpcUrl && operatorKey ? new ethers.JsonRpcProvider(rpcUrl) : undefined;
+    meteringEvmProvider = provider;
     const wallet = provider && operatorKey ? new ethers.Wallet(operatorKey, provider) : undefined;
     meteringWorker = new DualChainMeteringWorker({
       store,
-      ...(wallet && provider
+      persistDigests: true,
+      ...(wallet && provider && explicitEvmChainId !== undefined
         ? {
             evmSigner: wallet,
-            evmChainId: BigInt(process.env.FTDP_CHAIN_ID || "100"),
+            evmChainId: explicitEvmChainId,
             getEvmNonce: async (splitterAddress) => {
               const splitter = new ethers.Contract(splitterAddress, ADMIN_SPLITTER_ABI, provider);
               return BigInt(await splitter.nonces(wallet.address));
@@ -450,14 +492,19 @@ if (process.env.FTDP_ENABLE_WORKERS === "true") {
                 payload.r,
                 payload.s
               );
+              const receipt = await tx.wait();
+              if (!receipt || receipt.status !== 1) {
+                throw new Error(`EVM setSharesMultiMeta tx reverted or missing receipt (${tx.hash})`);
+              }
               console.log(
                 JSON.stringify({
                   level: "info",
                   msg: "relayed EVM setSharesMultiMeta",
                   unionId: payload.unionId,
-                  txHash: tx.hash,
+                  txHash: receipt.hash || tx.hash,
                 })
               );
+              return true;
             },
           }
         : {}),
@@ -465,12 +512,14 @@ if (process.env.FTDP_ENABLE_WORKERS === "true") {
       onSolanaRelay: async (unionId, plans) => {
         console.log(
           JSON.stringify({
-            level: "info",
-            msg: "generated Solana Data Union modify_shares plans",
+            level: "warn",
+            msg: "generated Solana Data Union modify_shares plans (dry-log only; tx submission not wired in DualChainMeteringWorker)",
             unionId,
             instructionCount: plans.length,
           })
         );
+        // Do NOT advance lastSolanaDigest until a real Solana tx submitter confirms on-chain
+        return false;
       },
     });
     meteringWorker.start(parseIntervalEnv("FTDP_METERING_INTERVAL_MS", 600_000));
@@ -510,7 +559,7 @@ async function bootstrap() {
     seedDemoData(store, piiCrypto);
   }
   ensureCanonicalSolanaUnions(store);
-  const { server } = createFtdpServer({
+  const { server, setDraining } = createFtdpServer({
     store,
     apiKey: process.env.FTDP_API_KEY || undefined,
     jwtSecret: process.env.FTDP_JWT_SECRET || undefined,
@@ -551,27 +600,73 @@ async function bootstrap() {
     });
   });
 
-  for (const sig of ["SIGINT", "SIGTERM"] as const) {
-    process.on(sig, () => {
-      console.log(JSON.stringify({ level: "info", msg: "shutting down ftdp-node", signal: sig }));
-      reaper.stopInterval();
-      merkleWorker?.stop();
-      meteringWorker?.stop();
-      dailySnapshotWorker?.stop();
-      forceRevokeWorker?.stop();
-      server.close(() => {
-        void store
-          .flush()
-          .catch((err) => {
-            console.error(JSON.stringify({ level: "error", msg: "store flush failed on shutdown", error: String(err) }));
-          })
-          .finally(() => {
-            store.close();
-            process.exit(0);
-          });
-      });
+  let shuttingDown = false;
+  const shutdown = (reason: string, exitCode = 0) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    setDraining(true);
+    console.log(JSON.stringify({ level: "info", msg: "shutting down ftdp-node", reason }));
+
+    reaper.stopInterval();
+    merkleWorker?.stop();
+    meteringWorker?.stop();
+    dailySnapshotWorker?.stop();
+    forceRevokeWorker?.stop();
+
+    const forceExitTimer = setTimeout(() => {
+      console.error(JSON.stringify({ level: "error", msg: "graceful shutdown timed out; forcing exit" }));
+      process.exit(exitCode || 1);
+    }, 10_000);
+    forceExitTimer.unref?.();
+
+    const forceCloseConnectionsTimer = setTimeout(() => {
+      server.closeAllConnections?.();
+    }, 8_000);
+    forceCloseConnectionsTimer.unref?.();
+
+    server.closeIdleConnections?.();
+    const closeHttp = new Promise<void>((resolve) => {
+      server.close(() => resolve());
     });
+    const waitWorkers = Promise.allSettled([
+      reaper.waitForIdle(5_000),
+      merkleWorker?.waitForIdle(5_000) ?? Promise.resolve(),
+      meteringWorker?.waitForIdle(5_000) ?? Promise.resolve(),
+    ]);
+
+    void Promise.allSettled([closeHttp, waitWorkers])
+      .then(() => store.flush())
+      .catch((err) => {
+        console.error(JSON.stringify({ level: "error", msg: "store flush failed on shutdown", error: String(err) }));
+      })
+      .finally(() => {
+        clearTimeout(forceCloseConnectionsTimer);
+        clearTimeout(forceExitTimer);
+        try {
+          chainBridge?.destroy?.();
+        } catch {
+          // ignore
+        }
+        try {
+          meteringEvmProvider?.destroy();
+        } catch {
+          // ignore
+        }
+        store.close();
+        process.exit(exitCode);
+      });
+  };
+
+  for (const sig of ["SIGINT", "SIGTERM"] as const) {
+    process.on(sig, () => shutdown(sig, 0));
   }
+  process.on("unhandledRejection", (reason) => {
+    console.error(JSON.stringify({ level: "error", msg: "unhandledRejection", error: String(reason) }));
+  });
+  process.on("uncaughtException", (err) => {
+    console.error(JSON.stringify({ level: "fatal", msg: "uncaughtException", error: String(err) }));
+    shutdown("uncaughtException", 1);
+  });
 }
 
 void bootstrap().catch((err) => {

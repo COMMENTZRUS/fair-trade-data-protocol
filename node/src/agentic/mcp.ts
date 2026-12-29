@@ -444,7 +444,19 @@ export async function handleMcpPost(params: {
 
       case "ftdp_get_kya_reputation": {
         const actorId = typeof args.actorId === "string" ? args.actorId.trim() : agentKey.tenantId;
-        return wrapToolResult(evaluateKyaReputation(store, actorId, nowSec));
+        const kya = evaluateKyaReputation(store, actorId, nowSec);
+        const isSelf = actorId === agentKey.tenantId || actorId === agentKey.id;
+        if (isSelf || hasAgentScope(agentKey, "manage:union")) {
+          return wrapToolResult(kya);
+        }
+        return wrapToolResult({
+          actorId: `actor_${crypto.createHash("sha256").update(String(actorId || "")).digest("hex").slice(0, 8)}`,
+          score: kya.score,
+          tier: kya.tier,
+          discountPct: kya.discountPct,
+          rateLimitPerMinute: kya.rateLimitPerMinute,
+          metricsRedacted: true,
+        });
       }
 
       case "ftdp_list_rfds": {

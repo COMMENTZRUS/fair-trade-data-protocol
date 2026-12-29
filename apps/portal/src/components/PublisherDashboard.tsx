@@ -31,6 +31,7 @@ import { DataUnionChatHub } from "./DataUnionChatHub";
 interface PublisherDashboardProps {
   api: FtdpApiClient;
   nodeUrl: string;
+  allowCustomOriginJwt?: boolean;
   nodeOnline: boolean;
   defradbConnected: boolean;
   authenticated: boolean;
@@ -1041,9 +1042,12 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
           <div style={{ borderRadius: 16, overflow: "hidden", border: "1px solid var(--v2-border, rgba(13,37,54,0.12))" }}>
             <ComplianceProofsPage
               nodeUrl={props.nodeUrl}
+              allowCustomOriginJwt={props.allowCustomOriginJwt}
               isSignedIn={isSignedIn}
               authJwt={props.authJwt || ""}
               myDeployments={props.myDeployments}
+              selectedDepId={currentDep?.id || props.selectedDepId || ""}
+              onSelectDeployment={props.setSelectedDepId}
               onSignIn={props.onSignIn}
               onOpenDevelopers={props.onOpenDevelopers || (() => {})}
               copyText={props.copyText}

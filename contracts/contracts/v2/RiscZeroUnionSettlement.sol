@@ -25,6 +25,7 @@ interface IFtdpAdminSplitterControl {
     function pendingOwner() external view returns (address);
     function setSharesMulti(HolderAndShares[] calldata updates) external;
     function transferOwnership(address newOwner) external;
+    function cancelOwnershipTransfer() external;
     function acceptOwnership() external;
 }
 
@@ -94,6 +95,7 @@ contract RiscZeroUnionSettlement is ReentrancyGuard {
     error ChunkAlreadyApplied();
     error InvalidChunkProof();
     error SplitterNotOwnedByAdapter();
+    error PendingSplitterTransfer();
     error CannotDisableZkEnforcement();
 
     event OwnershipTransferStarted(address indexed previousOwner, address indexed newOwner);
@@ -271,6 +273,11 @@ contract RiscZeroUnionSettlement is ReentrancyGuard {
         splitter.transferOwnership(newSplitterOwner);
     }
 
+    function cancelSplitterOwnershipTransfer() external onlyOwner {
+        if (zkEnforced) revert ZkEnforcementLocked();
+        splitter.cancelOwnershipTransfer();
+    }
+
     function setVerifier(address newVerifier) external onlyOwner {
         if (zkEnforced) revert ZkEnforcementLocked();
         if (newVerifier == address(0)) revert ZeroAddress();
@@ -297,6 +304,7 @@ contract RiscZeroUnionSettlement is ReentrancyGuard {
         if (!enabled) revert CannotDisableZkEnforcement();
         if (zkEnforced) revert ZkEnforcementLocked();
         if (splitter.owner() != address(this)) revert SplitterNotOwnedByAdapter();
+        if (splitter.pendingOwner() != address(0)) revert PendingSplitterTransfer();
         zkEnforced = true;
         emit ZkEnforcedLocked(address(splitter), imageId);
     }

@@ -179,4 +179,8 @@ export class GrantExpirationReaper {
   stopInterval() {
     this.runner.stop();
   }
+
+  async waitForIdle(timeoutMs = 5_000): Promise<void> {
+    await this.runner.waitForIdle(timeoutMs);
+  }
 }

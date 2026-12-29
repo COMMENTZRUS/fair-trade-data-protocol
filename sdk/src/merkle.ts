@@ -5,6 +5,17 @@ export interface ConsentLeafInput {
   flags: bigint;
 }
 
+const MAX_UINT256 = (1n << 256n) - 1n;
+const UID_HEX32_RE = /^(?:0x)?[0-9a-f]{64}$/i;
+
+function normalizeUidHash(uidHash: string): string {
+  const cleaned = String(uidHash ?? "").trim().toLowerCase();
+  if (!UID_HEX32_RE.test(cleaned)) {
+    throw new Error(`Invalid bytes32 uidHash in ConsentMerkleTree: ${String(uidHash)}`);
+  }
+  return cleaned.startsWith("0x") ? cleaned : `0x${cleaned}`;
+}
+
 /**
  * Computes the pseudonymous bytes32 uidHash for an app-local user identifier.
  */
@@ -18,7 +29,11 @@ export function hashUserId(namespace: string, userId: string): string {
  * Equivalent fixed-width 64-byte encoding avoids AbiCoder allocation overhead on large trees.
  */
 export function computeConsentLeaf(uidHash: string, flags: bigint): string {
-  const uidHex = uidHash.startsWith("0x") || uidHash.startsWith("0X") ? uidHash.slice(2).toLowerCase() : uidHash.toLowerCase();
+  const normalizedUid = normalizeUidHash(uidHash);
+  if (typeof flags !== "bigint" || flags < 0n || flags > MAX_UINT256) {
+    throw new Error(`Consent flags must be a uint256 bigint (0..2^256-1), got ${String(flags)}`);
+  }
+  const uidHex = normalizedUid.slice(2);
   const flagsHex = flags.toString(16).padStart(64, "0");
   const inner = keccak256(`0x${uidHex}${flagsHex}`);
   return keccak256(inner);
@@ -42,7 +57,7 @@ export class ConsentMerkleTree {
   constructor(entries: ConsentLeafInput[]) {
     // Sort deterministically by lowercase ASCII uidHash so roots are reproducible across nodes/locales
     this.entries = entries
-      .map((e) => ({ uidHash: e.uidHash.toLowerCase(), flags: e.flags }))
+      .map((e) => ({ uidHash: normalizeUidHash(e.uidHash), flags: e.flags }))
       .sort((a, b) => (a.uidHash < b.uidHash ? -1 : a.uidHash > b.uidHash ? 1 : 0));
     this.uidToIndex = new Map<string, number>();
     for (let i = 0; i < this.entries.length; i++) {
@@ -74,7 +89,7 @@ export class ConsentMerkleTree {
   }
 
   getProof(uidHash: string): { leaf: string; flags: bigint; proof: string[] } | null {
-    const idx = this.uidToIndex.get(uidHash.toLowerCase());
+    const idx = this.uidToIndex.get(normalizeUidHash(uidHash));
     if (idx === undefined) return null;
 
     const proof: string[] = [];

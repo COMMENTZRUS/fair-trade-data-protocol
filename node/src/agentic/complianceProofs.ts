@@ -447,8 +447,8 @@ export async function recordComplianceOptIn(params: {
       if (!e164) {
         return { ok: false, status: 400, error: "Invalid contactPayload.phone format (expected E.164 e.g. +14155550199)" };
       }
+      const expectedPhoneHash = formatCompliancePhoneHash(deploymentId, e164);
       if (!cleanContact.email) {
-        const expectedPhoneHash = formatCompliancePhoneHash(deploymentId, e164);
         if (expectedPhoneHash.toLowerCase() !== subjectHash) {
           return {
             ok: false,
@@ -456,6 +456,13 @@ export async function recordComplianceOptIn(params: {
             error: "contactPayload.phone does not hash to subjectHash for this deployment",
           };
         }
+      } else if (expectedPhoneHash.toLowerCase() !== subjectHash && cp.allowSecondaryPhone !== true) {
+        // Require explicit opt-in flag when storing a secondary phone that does not derive subjectHash
+        return {
+          ok: false,
+          status: 400,
+          error: "contactPayload.phone does not hash to subjectHash (pass allowSecondaryPhone: true to bind phone alongside email)",
+        };
       }
       cleanContact.phone = e164;
     }
@@ -888,6 +895,7 @@ export function exportSmartContactList(params: {
 
     let email: string | undefined;
     let name: string | undefined;
+    let phone: string | undefined;
     if (c.contactEnvelope) {
       try {
         const dec = piiCrypto.decrypt(
@@ -899,6 +907,7 @@ export function exportSmartContactList(params: {
         );
         if (typeof dec.email === "string") email = dec.email;
         if (typeof dec.name === "string") name = dec.name;
+        if (typeof dec.phone === "string") phone = dec.phone;
       } catch {
         // Key mismatch leaves email omitted rather than failing export
       }
@@ -909,6 +918,7 @@ export function exportSmartContactList(params: {
       subjectHash: c.subjectHash,
       ...(email ? { email } : {}),
       ...(name ? { name } : {}),
+      ...(phone ? { phone } : {}),
       listSlug: c.listSlug,
       purposes: c.purposes,
       jurisdiction: c.jurisdiction,

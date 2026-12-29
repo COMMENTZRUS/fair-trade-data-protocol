@@ -288,6 +288,7 @@ async function pullPlausibleRows(
           .digest("hex")
           .slice(0, 22)}`,
         uidHash: saltedVisitorHash(deploymentId, `plausible-cohort:${siteId}:${cleanPath}:${r}`),
+        syntheticCohort: true,
         timestamp: ts,
         event: avgDuration && avgDuration >= 45 ? "article_read_complete" : "page_view",
         topic,
@@ -394,6 +395,7 @@ async function pullGa4Rows(
         .digest("hex")
         .slice(0, 22)}`,
       uidHash: saltedVisitorHash(deploymentId, `ga4-cohort:${rawProp}:${yyyymmdd}:${cleanPath}:${i}`),
+      syntheticCohort: true,
       timestamp: ts,
       event: avgReadSeconds && avgReadSeconds >= 45 ? "article_read_complete" : "page_view",
       topic,

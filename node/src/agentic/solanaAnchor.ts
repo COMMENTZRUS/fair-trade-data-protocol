@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import net from "net";
 import {
   DEFAULT_SOLANA_MAINNET_RPC,
   SOLANA_CAIP2_BY_CLUSTER,
@@ -28,6 +29,7 @@ import { FtdpStore } from "../store";
 import { ensureAgenticState, getMainnetProgramsMetadata } from "./agenticStore";
 import { ArweaveAns104Signer, uploadPublicArtifactToArweave } from "./arweaveAnchor";
 import { Groth16VerifyingKey } from "./risc0Verifier";
+import { isPrivateOrReservedIp } from "./ssrfGuard";
 
 export {
   DEFAULT_SOLANA_MAINNET_RPC,
@@ -47,21 +49,28 @@ export const DEFAULT_MAX_PRIORITY_FEE_MICRO_LAMPORTS = 1_000_000;
 
 export type HeliusPriorityLevel = "Min" | "Low" | "Medium" | "High" | "VeryHigh" | "UnsafeMax";
 
+function redactUrlPathSecrets(pathname: string): string {
+  return pathname
+    .replace(/\/(api[-_]?key|apikey|key|token)\/[^/]+/gi, "/$1/[REDACTED]")
+    .replace(/\/(v[23])\/[A-Za-z0-9_-]{12,}/gi, "/$1/[REDACTED]")
+    .replace(/\/([A-Za-z0-9_-]{20,})(?=\/|$)/g, "/[REDACTED]");
+}
+
 export function redactRpcUrl(rawUrl: string): string {
   const trimmed = String(rawUrl || "").trim();
   if (!trimmed) return "";
   try {
     const parsed = new URL(trimmed);
-    const safePath = parsed.pathname.replace(
-      /\/(api[-_]?key|apikey|key|token)\/[^/]+/gi,
-      "/$1/[REDACTED]"
-    );
+    const safePath = redactUrlPathSecrets(parsed.pathname);
     return `${parsed.origin}${safePath}`;
   } catch {
     return trimmed
       .split("?")[0]
       .split("#")[0]
-      .replace(/\/(api[-_]?key|apikey|key|token)\/[^/]+/gi, "/$1/[REDACTED]");
+      .replace(/((?:https?|wss?):\/\/)[^/@\s]+@/gi, "$1[REDACTED]@")
+      .replace(/\/(api[-_]?key|apikey|key|token)\/[^/]+/gi, "/$1/[REDACTED]")
+      .replace(/\/(v[23])\/[A-Za-z0-9_-]{12,}/gi, "/$1/[REDACTED]")
+      .replace(/\/([A-Za-z0-9_-]{20,})(?=\/|$)/g, "/[REDACTED]");
   }
 }
 
@@ -291,12 +300,31 @@ export function assertSafeExternalUrl(rawUrl: string, label: string): string {
   } catch {
     throw new Error(`Invalid ${label}: ${redactRpcUrl(trimmed)}`);
   }
+  if (parsed.username || parsed.password) {
+    throw new Error(`Unsafe ${label}: embedded credentials forbidden for ${redactRpcUrl(trimmed)}`);
+  }
+  const hostname = parsed.hostname.toLowerCase();
   const isLocal =
-    parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]";
+    hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
   const allowLocalHttp =
     process.env.NODE_ENV !== "production" && !process.env.RAILWAY_ENVIRONMENT;
   if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLocal && allowLocalHttp)) {
     throw new Error(`Unsafe ${label} protocol "${parsed.protocol}" for ${redactRpcUrl(trimmed)} (https required)`);
+  }
+  const rawHost = hostname.replace(/^\[|\]$/g, "");
+  if (!isLocal && net.isIP(rawHost) !== 0 && isPrivateOrReservedIp(rawHost)) {
+    throw new Error(`Unsafe ${label}: private or reserved IP host blocked for ${redactRpcUrl(trimmed)}`);
+  }
+  if (parsed.protocol === "https:" && parsed.port && parsed.port !== "443") {
+    const allowedPorts = new Set(
+      (process.env.FTDP_SSRF_ALLOWED_PORTS || "")
+        .split(",")
+        .map((p) => p.trim())
+        .filter(Boolean)
+    );
+    if (!allowedPorts.has(parsed.port)) {
+      throw new Error(`Unsafe ${label}: non-443 port "${parsed.port}" blocked for ${redactRpcUrl(trimmed)}`);
+    }
   }
   return trimmed;
 }

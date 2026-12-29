@@ -1,16 +1,27 @@
-name: Publish @ftdp/sdk to npm
+name: Publish @ftdp/* Packages to npm
 
 on:
   workflow_dispatch:
     inputs:
+      package_dir:
+        description: "Workspace directory to publish"
+        required: true
+        default: "sdk"
+        type: choice
+        options:
+          - "sdk"
+          - "packages/agent-sdk"
+          - "packages/da-anchor"
       package_name:
-        description: "npm package name (@ftdp/sdk requires npm @ftdp org; or use unscoped ftdp-sdk)"
+        description: "npm package name (@ftdp/* requires npm @ftdp org; or use unscoped ftdp-sdk)"
         required: true
         default: "@ftdp/sdk"
         type: choice
         options:
           - "@ftdp/sdk"
           - "ftdp-sdk"
+          - "@ftdp/agent-sdk"
+          - "@ftdp/da-anchor"
       dry_run:
         description: "Run npm publish --dry-run without publishing"
         required: true
@@ -26,37 +37,51 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"
 
-      - name: Install, Build & Test SDK
-        working-directory: sdk
+      - name: Install, Build & Test Selected Package (from repo root)
+        env:
+          TARGET_DIR: ${{ inputs.package_dir }}
         run: |
-          npm ci --no-audit --no-fund
-          npm run build
-          npm test
+          if [ ! -f package-lock.json ]; then
+            echo "ERROR: Root package-lock.json must be committed before running npm ci in publish-sdk.yml."
+            exit 1
+          fi
+          case "$TARGET_DIR" in
+            sdk|packages/agent-sdk|packages/da-anchor) ;;
+            *) echo "ERROR: Unsupported package_dir: $TARGET_DIR"; exit 1 ;;
+          esac
+          npm ci --workspace="$TARGET_DIR" --no-audit --no-fund
+          npm run build --prefix "$TARGET_DIR"
+          npm test --prefix "$TARGET_DIR"
 
       - name: Apply Selected Package Name
-        working-directory: sdk
         env:
+          TARGET_DIR: ${{ inputs.package_dir }}
           TARGET_PKG: ${{ inputs.package_name }}
         run: |
           node -e "
             const fs = require('fs');
-            const p = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            const path = require('path');
+            const pkgPath = path.join(process.env.TARGET_DIR, 'package.json');
+            const p = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
             p.name = process.env.TARGET_PKG;
-            fs.writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
-            console.log('Publishing package:', p.name + '@' + p.version);
+            fs.writeFileSync(pkgPath, JSON.stringify(p, null, 2) + '\n');
+            console.log('Publishing package:', p.name + '@' + p.version, 'from', process.env.TARGET_DIR);
           "
 
       - name: Publish to npm
-        working-directory: sdk
         env:
+          TARGET_DIR: ${{ inputs.package_dir }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
+          cd "$TARGET_DIR"
           if [ "$DRY_RUN" = "true" ]; then
             npm publish --access public --dry-run
           else

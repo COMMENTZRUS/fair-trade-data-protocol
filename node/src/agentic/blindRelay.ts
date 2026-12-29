@@ -266,19 +266,22 @@ export async function createBlindCampaign(params: {
             })),
           });
           const webhookSecret = (process.env.FTDP_BLIND_EMAIL_WEBHOOK_SECRET || "").trim();
+          if (!webhookSecret) {
+            throw new Error(
+              "FTDP_BLIND_EMAIL_WEBHOOK_SECRET is required when FTDP_BLIND_EMAIL_WEBHOOK_URL is configured (refusing unsigned dispatch of decrypted email addresses)"
+            );
+          }
           const tsHeader = String(nowSec);
+          const sig = crypto
+            .createHmac("sha256", webhookSecret)
+            .update(`${tsHeader}.${webhookBody}`, "utf8")
+            .digest("hex");
           const relayHeaders: Record<string, string> = {
             "Content-Type": "application/json",
             "X-FTDP-Blind-Relay": "v1",
             "X-FTDP-Timestamp": tsHeader,
+            "X-FTDP-Signature": `sha256=${sig}`,
           };
-          if (webhookSecret) {
-            const sig = crypto
-              .createHmac("sha256", webhookSecret)
-              .update(`${tsHeader}.${webhookBody}`, "utf8")
-              .digest("hex");
-            relayHeaders["X-FTDP-Signature"] = `sha256=${sig}`;
-          }
           const res = await safeOutboundFetch(relayUrlRaw, {
             method: "POST",
             headers: relayHeaders,

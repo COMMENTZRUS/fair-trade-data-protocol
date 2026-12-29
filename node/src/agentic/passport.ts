@@ -6,6 +6,7 @@ import { FtdpStore } from "../store";
 import { meterUnionContributions, ProportionalShareEntry } from "../metering";
 import {
   ensureAgenticState,
+  getOrInitEpochNoiseSecret,
   PassportContributorRecord,
   pruneAgenticMap,
   resolveCanonicalUnionId,
@@ -458,11 +459,68 @@ export function buildPassportContributorStats(store: FtdpStore, wallet: string):
   };
 }
 
+const MAX_PASSPORT_CONTRIBUTORS = 10_000;
+const MAX_UNION_SIGNALS = 5_000;
+
+function computePassportSybilGroupHash(store: FtdpStore, clientIp?: string): string | undefined {
+  const clean = typeof clientIp === "string" ? clientIp.trim().toLowerCase() : "";
+  if (!clean || clean === "unknown") return undefined;
+  return crypto
+    .createHmac("sha256", getOrInitEpochNoiseSecret(store))
+    .update(`passport-ip:${clean}`, "utf8")
+    .digest("hex")
+    .slice(0, 16);
+}
+
+function capUnionSignals(signals: Array<{ publisherId?: string; metadata?: Record<string, unknown> }>, maxEntries = MAX_UNION_SIGNALS): void {
+  if (signals.length <= maxEntries) return;
+  let excess = signals.length - maxEntries;
+  // Evict oldest self-attested / anonymous b2b-node signals first so authenticated publisher signals are preserved
+  for (let i = 0; i < signals.length && excess > 0; ) {
+    const sig = signals[i];
+    const isSelfAttested =
+      sig?.metadata?.selfAttested === true ||
+      (typeof sig?.publisherId === "string" && sig.publisherId.startsWith("b2b-node:"));
+    if (isSelfAttested) {
+      signals.splice(i, 1);
+      excess -= 1;
+    } else {
+      i += 1;
+    }
+  }
+  if (signals.length > maxEntries) {
+    signals.splice(0, signals.length - maxEntries);
+  }
+}
+
+function ensurePassportContributorCapacity(
+  map: Record<string, PassportContributorRecord>,
+  actorKey: string,
+  incomingShareUnits: number
+): boolean {
+  if (Object.hasOwn(map, actorKey)) return true;
+  if (Object.keys(map).length < MAX_PASSPORT_CONTRIBUTORS) return true;
+  // Evict oldest zero-share ephemeral node entries first; never let anonymous uploads evict shareUnits > 0 wallets
+  const zeroShare = Object.entries(map)
+    .filter(([, c]) => !c.shareUnits || c.shareUnits <= 0)
+    .sort((a, b) => (a[1].lastSignalAt || a[1].firstSeenAt) - (b[1].lastSignalAt || b[1].firstSeenAt));
+  for (const [k] of zeroShare) {
+    delete map[k];
+    if (Object.keys(map).length < MAX_PASSPORT_CONTRIBUTORS) return true;
+  }
+  if (incomingShareUnits > 0) {
+    pruneAgenticMap(map, MAX_PASSPORT_CONTRIBUTORS - 1, (c) => c.lastSignalAt || c.firstSeenAt);
+    return Object.keys(map).length < MAX_PASSPORT_CONTRIBUTORS;
+  }
+  return false;
+}
+
 export function ingestPassportSignal(params: {
   store: FtdpStore;
   sybilLimiter: PublisherSybilLimiter;
   rawBody: unknown;
   nowSec: number;
+  clientIp?: string;
 }):
   | {
       ok: true;
@@ -482,7 +540,7 @@ export function ingestPassportSignal(params: {
       status: number;
       payload: Record<string, unknown>;
     } {
-  const { store, sybilLimiter, rawBody, nowSec } = params;
+  const { store, sybilLimiter, rawBody, nowSec, clientIp } = params;
   const validated = validatePassportSignalPayload(rawBody);
   if (!validated.ok) {
     return {
@@ -548,6 +606,7 @@ export function ingestPassportSignal(params: {
   }
 
   const signalId = `psig_${crypto.randomBytes(8).toString("hex")}`;
+  const sybilGroupHash = computePassportSybilGroupHash(store, clientIp);
   if (!ag.signals[targetUnionId]) ag.signals[targetUnionId] = [];
   ag.signals[targetUnionId].push({
     signalId,
@@ -563,15 +622,16 @@ export function ingestPassportSignal(params: {
     weight: 1,
     metadata: {
       source: "fair_trade_passport_extension",
+      contributorIdHash,
+      selfAttested: true,
+      ...(sybilGroupHash ? { sybilGroupHash } : {}),
       dwellBucket: sig.dwellBucket,
       ...(sig.timeOfDayBucket ? { timeOfDayBucket: sig.timeOfDayBucket } : {}),
       ...(sig.extensionVersion ? { extensionVersion: sig.extensionVersion } : {}),
     },
     receivedAt: nowSec,
   });
-  if (ag.signals[targetUnionId].length > 5000) {
-    ag.signals[targetUnionId] = ag.signals[targetUnionId].slice(-5000);
-  }
+  capUnionSignals(ag.signals[targetUnionId], MAX_UNION_SIGNALS);
 
   if (!ag.publisherSignalCounts[targetUnionId]) ag.publisherSignalCounts[targetUnionId] = {};
   const pubMap = ag.publisherSignalCounts[targetUnionId];
@@ -591,6 +651,16 @@ export function ingestPassportSignal(params: {
   profile.stats.lastSignalAt = nowSec;
 
   if (!ag.passportContributors) ag.passportContributors = {};
+  if (!ensurePassportContributorCapacity(ag.passportContributors, actorKey, isPureB2bNode ? 0 : SHARE_UNITS_PER_SIGNAL)) {
+    return {
+      ok: false,
+      status: 429,
+      payload: {
+        error: "contributor_capacity_reached",
+        message: "Passport contributor registry is temporarily at capacity",
+      },
+    };
+  }
   const existing = ag.passportContributors[actorKey] || {
     payoutWallet: sig.payoutWallet || sig.nodeId || actorKey,
     payoutRail: sig.payoutRail,
@@ -614,7 +684,6 @@ export function ingestPassportSignal(params: {
   }
   existing.lastSignalAt = nowSec;
   ag.passportContributors[actorKey] = existing;
-  pruneAgenticMap(ag.passportContributors, 10_000, (c) => c.lastSignalAt || c.firstSeenAt);
 
   store.persist();
 
@@ -1018,6 +1087,7 @@ export function submitVerifiedRisc0Receipt(params: {
     imageId?: string;
     journal?: StoredRisc0Receipt["journal"];
     journalHex?: string;
+    journalJsonHex?: string;
     sealPrefix?: string;
     groth16Proof?: Groth16Proof;
     verifyingKey?: Groth16VerifyingKey;
@@ -1093,9 +1163,24 @@ export function submitVerifiedRisc0Receipt(params: {
       return { ok: false, status: 400, code: "invalid_journal_hex", error: "journalHex must be valid even-length 0x hex" };
     }
     journalBytes = Buffer.from(cleanHex.slice(2), "hex");
-    // Strictly bind decoded journalHex contents to unionId, piiFields === 0, AND stored.journal (prevent metadata spoofing)
+    // Support both raw committed `receipt.journal.bytes` (`journalHex`) + companion `journalJsonHex`
+    // from zk/risc0-union-prover and legacy JSON-encoded `journalHex`.
+    let jsonToDecode = journalBytes;
+    if (typeof body.journalJsonHex === "string" && body.journalJsonHex.trim()) {
+      const cleanJsonHex = body.journalJsonHex.trim();
+      if (!/^0x(?:[0-9a-fA-F]{2})+$/.test(cleanJsonHex)) {
+        return {
+          ok: false,
+          status: 400,
+          code: "invalid_journal_hex",
+          error: "journalJsonHex must be valid even-length 0x hex",
+        };
+      }
+      jsonToDecode = Buffer.from(cleanJsonHex.slice(2), "hex");
+    }
+    // Strictly bind decoded journal JSON contents to unionId, piiFields === 0, AND stored.journal (prevent metadata spoofing)
     try {
-      const decoded = JSON.parse(journalBytes.toString("utf8")) as Record<string, unknown>;
+      const decoded = JSON.parse(jsonToDecode.toString("utf8")) as Record<string, unknown>;
       if (decoded.piiFields !== 0) {
         return { ok: false, status: 400, code: "pii_forbidden", error: "Decoded journalHex violates piiFields === 0" };
       }
@@ -1704,8 +1789,9 @@ export function ingestPassportBatchSignals(params: {
   sybilLimiter: PublisherSybilLimiter;
   rawBody: unknown;
   nowSec: number;
+  clientIp?: string;
 }): { ok: boolean; status: number; payload: Record<string, unknown> } {
-  const { store, sybilLimiter, rawBody, nowSec } = params;
+  const { store, sybilLimiter, rawBody, nowSec, clientIp } = params;
   if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
     return { ok: false, status: 400, payload: { error: "invalid_batch", message: "Batch payload must be a JSON object" } };
   }
@@ -1926,6 +2012,18 @@ export function ingestPassportBatchSignals(params: {
     existing.topics[it.topic] = (existing.topics[it.topic] || 0) + it.count;
   }
 
+  const sybilGroupHash = computePassportSybilGroupHash(store, clientIp);
+  if (!ag.passportContributors) ag.passportContributors = {};
+  if (!ensurePassportContributorCapacity(ag.passportContributors, nodeId, 0)) {
+    return {
+      ok: false,
+      status: 429,
+      payload: {
+        error: "contributor_capacity_reached",
+        message: "Passport contributor registry is temporarily at capacity",
+      },
+    };
+  }
   for (const profile of targetProfiles) {
     if (!ag.signals[profile.id]) ag.signals[profile.id] = [];
     if (!ag.publisherSignalCounts[profile.id]) ag.publisherSignalCounts[profile.id] = {};
@@ -1941,13 +2039,17 @@ export function ingestPassportBatchSignals(params: {
         consentGranted: true,
         piiFields: 0,
         weight: it.count,
+        metadata: {
+          source: "fair_trade_passport_batch",
+          contributorIdHash,
+          selfAttested: true,
+          ...(sybilGroupHash ? { sybilGroupHash } : {}),
+        },
         receivedAt: nowSec,
       });
     }
 
-    if (ag.signals[profile.id].length > 5000) {
-      ag.signals[profile.id] = ag.signals[profile.id].slice(-5000);
-    }
+    capUnionSignals(ag.signals[profile.id], MAX_UNION_SIGNALS);
     ag.publisherSignalCounts[profile.id][anonymousPublisherSlug] =
       (ag.publisherSignalCounts[profile.id][anonymousPublisherSlug] || 0) + totalWeightPerUnion;
     profile.stats.signalCount += totalWeightPerUnion;
@@ -1958,7 +2060,6 @@ export function ingestPassportBatchSignals(params: {
   existing.signalsContributed += totalWeightPerUnion;
   existing.lastSignalAt = nowSec;
   ag.passportContributors[nodeId] = existing;
-  pruneAgenticMap(ag.passportContributors, 5000, (c) => c.lastSignalAt || c.firstSeenAt);
   if (!ag.lightNodeNetwork) {
     ag.lightNodeNetwork = { totalAttestations: 0, witnessLastSeen: {} };
   }

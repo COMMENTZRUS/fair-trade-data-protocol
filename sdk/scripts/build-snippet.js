@@ -12,14 +12,18 @@ fs.mkdirSync(outDir, { recursive: true });
 const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Compliance Proof Browser Snippet v1.7.0 (MIT) */
 (function (global) {
   var SNIPPET_VERSION = "1.7.0";
-  var BLOCKED_FIELD_RE = /pass(word|wd)?|pwd|secret|token|csrf|cvv|cvc|ccnum|card|cc[-_]|pan|exp(ir)?|pin|otp|2fa|mfa|session|api.?key|auth|bearer|user.?id|iban|routing|ssn|social.?sec|private.?key|mnemonic|seed.?phrase|recovery|bank.?account/i;
+  var BLOCKED_FIELD_RE = /pass(word|wd)?|pwd|secret|token|csrf|cvv|cvc|ccnum|card|cc[-_]|pan|exp(ir)?|pin|otp|2fa|mfa|session|api.?key|auth|bearer|user.?id|user.?name|iban|routing|ssn|social.?sec|private.?key|mnemonic|seed.?phrase|recovery|bank.?account/i;
   var BLOCKED_AUTOCOMPLETE_RE = /^(?:cc-|current-password|new-password|one-time-code|username)/i;
   var PII_FIELD_RE = /email|e-mail|phone|mobile|tel|first.?name|last.?name|full.?name|^name$|address|street|city|zip|postal|dob|birth/i;
   var BLOCKED_COOKIE_RE = /sess|token|jwt|auth|csrf|xsrf|sid|passwd|pass|pwd|secret|key|oauth|login|sso|privy|email|phone|ssn|card|cvv|stripe|paypal|checkout|cart|user.?id|account|uid|access|refresh|remember|admin|role|wallet/i;
-  var API_KEY_VALUE_RE = /\\b(?:sk-proj-[A-Za-z0-9_-]{12,}|sk-ant-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|xox[bp]-[0-9A-Za-z-]{16,}|[sp]k_live_[0-9A-Za-z]{16,}|hf_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|ya29\\.[0-9A-Za-z_-]{20,})/g;
+  var API_KEY_VALUE_RE = /\\b(?:sk-proj-[A-Za-z0-9_-]{12,}|sk-ant-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|xox[bp]-[0-9A-Za-z-]{16,}|[srp]k_(?:live|test)_[0-9A-Za-z]{12,}|ftdp_(?:agt|ctx|sync)_[A-Za-z0-9_-]{8,}|whsec_[A-Za-z0-9]{12,}|shpat_[A-Za-z0-9]{16,}|SG\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|ya29\\.[0-9A-Za-z_-]{20,})/g;
   var JWT_VALUE_RE = /\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}(?:\\.[A-Za-z0-9_-]{8,})?/g;
   var IPV4_VALUE_RE = /\\b(?:(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)\\b/g;
-  var IPV6_VALUE_RE = /\\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\\b/g;
+  var IPV6_VALUE_RE = /(^|[^0-9a-fA-F:])(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,7}:|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,5}(?::[0-9a-fA-F]{1,4}){1,2}|(?:[0-9a-fA-F]{1,4}:){1,4}(?::[0-9a-fA-F]{1,4}){1,3}|(?:[0-9a-fA-F]{1,4}:){1,3}(?::[0-9a-fA-F]{1,4}){1,4}|(?:[0-9a-fA-F]{1,4}:){1,2}(?::[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(?::[0-9a-fA-F]{1,4}){1,6}|::(?:[fF]{4}(?::0{1,4})?:)?(?:(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)|::(?:[0-9a-fA-F]{1,4}:){0,6}[0-9a-fA-F]{1,4})(?=$|[^0-9a-fA-F:])/g;
+  var FORBIDDEN_OBJ_KEYS = { "__proto__": true, "constructor": true, "prototype": true };
+  function isSafeObjectKey(k) {
+    return typeof k === "string" && k.length > 0 && !Object.prototype.hasOwnProperty.call(FORBIDDEN_OBJ_KEYS, k);
+  }
   var PRIOR_UTM_COOKIE_RE = /^(?:ftdp_)?(utm_source|utm_medium|utm_campaign|utm_term|utm_content|ref|referrer|initial_referrer|landing_source)$/i;
   var SAFE_PREF_COOKIE_RE = /^(preferred_topic|preferred_category|favorite_topic|category|section|interests|topics|theme|lang|locale|currency)$/i;
   var SEARCH_FIELD_RE = /^(q|query|search|s|keyword|keywords|search_query|term)$/i;
@@ -76,7 +80,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       .replace(EMAIL_VALUE_RE, "[redacted-email]")
       .replace(JWT_VALUE_RE, "[redacted-token]")
       .replace(IPV4_VALUE_RE, "[redacted-ip]")
-      .replace(IPV6_VALUE_RE, "[redacted-ip]")
+      .replace(IPV6_VALUE_RE, function (_m, pre) { return (pre || "") + "[redacted-ip]"; })
       .replace(SSN_VALUE_RE, "[redacted-ssn]")
       .replace(CARD_VALUE_RE, "[redacted-card]")
       .replace(PHONE_VALUE_RE, "[redacted-phone]")
@@ -316,17 +320,27 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
     return res;
   }
 
+  function safeDecodeOnce(input) {
+    try {
+      return decodeURIComponent(input);
+    } catch (_) {
+      return input.replace(/(?:%[0-9a-fA-F]{2})+/g, function (seq) {
+        try {
+          return decodeURIComponent(seq);
+        } catch (_2) {
+          return seq;
+        }
+      });
+    }
+  }
+
   function decodeUriMultiPass(rawVal, maxPasses) {
     var cur = String(rawVal || "");
     var limit = maxPasses || 3;
     for (var i = 0; i < limit; i++) {
-      try {
-        var next = decodeURIComponent(cur);
-        if (next === cur) break;
-        cur = next;
-      } catch (_) {
-        break;
-      }
+      var next = safeDecodeOnce(cur);
+      if (next === cur) break;
+      cur = next;
     }
     return cur;
   }
@@ -366,6 +380,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       if (f.ignore) continue;
       var type = String(f.type || "text").toLowerCase();
       var name = String(f.name);
+      if (!isSafeObjectKey(name)) continue;
       var nameLower = name.toLowerCase();
       var autoComp = String(f.autocomplete || "").toLowerCase().trim();
 
@@ -408,7 +423,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
         type === "email" ||
         type === "tel" ||
         PII_FIELD_RE.test(nameLower) ||
-        customPii[nameLower] ||
+        Object.prototype.hasOwnProperty.call(customPii, nameLower) ||
         EMAIL_VALUE_RE.test(valStr) ||
         PHONE_VALUE_RE.test(valStr) ||
         UNFORMATTED_PHONE_RE.test(valStr)
@@ -459,8 +474,8 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       if (idx === -1) continue;
       var key = pairs[i].slice(0, idx).trim();
       var val = pairs[i].slice(idx + 1).trim();
-      if (!key || BLOCKED_COOKIE_RE.test(key)) continue;
-      if (!allowSet[key]) continue;
+      if (!key || !isSafeObjectKey(key) || BLOCKED_COOKIE_RE.test(key)) continue;
+      if (!Object.prototype.hasOwnProperty.call(allowSet, key)) continue;
       result.presentKeys.push(key);
       var decoded = decodeUriMultiPass(val, 3);
       if (!hasSensitiveValue(decoded)) {
@@ -590,7 +605,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       }
 
       // 6. Safe preference / interest / publisher-whitelisted non-PII cookies
-      if (SAFE_PREF_COOKIE_RE.test(keyLower) || allowSet[keyLower]) {
+      if (isSafeObjectKey(key) && (SAFE_PREF_COOKIE_RE.test(keyLower) || Object.prototype.hasOwnProperty.call(allowSet, keyLower))) {
         var safePref = sanitizeText(decoded, 48);
         if (!safePref) continue;
         if (/topic|category|section|interest/i.test(keyLower)) {
@@ -1072,7 +1087,18 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
                 policyVersion: form.getAttribute("data-ftdp-policy-version") || state.compliance.policyVersion,
                 optInMethod: "checkbox_form",
                 legalBasis: "explicit_opt_in"
-              }).catch(function () {});
+              }).catch(function (err) {
+                try {
+                  if (typeof console !== "undefined" && typeof console.warn === "function") {
+                    console.warn("[FTDP] declarative recordOptIn failed:", err && err.message ? err.message : String(err));
+                  }
+                } catch (_) {}
+                try {
+                  if (typeof CustomEvent === "function" && form && typeof form.dispatchEvent === "function") {
+                    form.dispatchEvent(new CustomEvent("ftdp:optin-error", { detail: { error: err && err.message ? err.message : String(err) } }));
+                  }
+                } catch (_) {}
+              });
             }
           }
         }
@@ -1272,8 +1298,10 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
 
   function getLegalConsentText(jurisdiction, channel, purposes) {
     var raw = String(jurisdiction || "").trim().toUpperCase();
-    var jur = (raw && raw !== "AUTO" && REGIONAL_LEGAL_TEXTS[raw])
-      ? raw
+    var aliasMap = { "EU-GDPR": "GDPR", "EU_GDPR": "GDPR", "US-CA": "CCPA", "US-CPRA": "CCPA", "EU-AI-ACT": "EU_AI_ACT" };
+    var mapped = Object.prototype.hasOwnProperty.call(aliasMap, raw) ? aliasMap[raw] : raw;
+    var jur = (mapped && mapped !== "AUTO" && Object.prototype.hasOwnProperty.call(REGIONAL_LEGAL_TEXTS, mapped))
+      ? mapped
       : detectRegionJurisdiction(channel, purposes);
     var entry = REGIONAL_LEGAL_TEXTS[jur] || REGIONAL_LEGAL_TEXTS.GLOBAL;
     return {
@@ -1514,7 +1542,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       if (typeof o.reassignedNumberCheckedAt === "string" && o.reassignedNumberCheckedAt.trim()) {
         payload.reassignedNumberCheckedAt = o.reassignedNumberCheckedAt.trim();
       }
-      if (rawEmail || (typeof o.name === "string" && o.name.trim())) {
+      if (o.includeContact !== false && (rawEmail || (typeof o.name === "string" && o.name.trim()))) {
         payload.contactPayload = {};
         if (rawEmail) payload.contactPayload.email = rawEmail;
         if (typeof o.name === "string" && o.name.trim()) {
@@ -1585,6 +1613,9 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
         revocationTextSnapshot: typeof o.revocationTextSnapshot === "string" && o.revocationTextSnapshot.trim() ? sanitizeText(o.revocationTextSnapshot, 800) : revLegal.optOutText,
         revokedTimestampIso: new Date().toISOString()
       };
+      if (typeof o.listSlug === "string" && o.listSlug.trim()) {
+        payload.listSlug = normalizeTopicSlug(o.listSlug) || state.compliance.defaultListSlug;
+      }
       if (revokePurposes.length === 0 || revokePurposes.indexOf("*") !== -1) {
         state.consentFlags = "0";
       }

@@ -1,4 +1,5 @@
 # Pin base image digest in production releases, e.g. node:22-alpine@sha256:<digest>
+# Note: entrypoint drops root -> node via su-exec (needs CHOWN/SETUID/SETGID caps when cap_drop: ALL is set).
 FROM node:22-alpine AS builder
 WORKDIR /workspace
 COPY package.json package-lock.json* ./

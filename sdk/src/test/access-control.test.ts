@@ -226,6 +226,8 @@ test("X25519 sealed-envelope zero-operator sharing supports multi-recipient wrap
   // Wrong key or tampered context or bad envelope version fails closed
   assert.throws(() => openZeroOperatorEnvelope(expanded, "buyer2", intruder.privateKeyHex, context));
   assert.throws(() => openZeroOperatorEnvelope(expanded, "buyer1", buyer1.privateKeyHex, "tampered-ctx"));
+  assert.throws(() => openZeroOperatorEnvelope(expanded, "__proto__", buyer1.privateKeyHex, context));
+  assert.throws(() => addRecipientToSealedEnvelope(envelope, dekHex, "constructor", buyer2.publicKeyHex));
   assert.throws(() =>
     addRecipientToSealedEnvelope(
       { ...envelope, version: "ftdp-sealed-v0" as never },

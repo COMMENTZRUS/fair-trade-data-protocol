@@ -81,7 +81,7 @@ function ftdp_compliance_uninstall() {
     $wpdb->query("DROP TABLE IF EXISTS {$table}");
     $keys = [
         'ftdp_endpoint', 'ftdp_deployment_id', 'ftdp_write_token', 'ftdp_agent_key',
-        'ftdp_webhook_secret', 'ftdp_turnstile_secret', 'ftdp_wpforms_consent_field_id',
+        'ftdp_webhook_secret', 'ftdp_turnstile_site_key', 'ftdp_turnstile_secret', 'ftdp_snippet_sri', 'ftdp_wpforms_consent_field_id',
         'ftdp_policy_version', 'ftdp_policy_hash',
         'ftdp_default_list_slug', 'ftdp_default_jurisdiction', 'ftdp_enqueue_snippet',
         'ftdp_enable_woocommerce', 'ftdp_enable_cf7', 'ftdp_enable_wpforms',
@@ -119,9 +119,22 @@ add_action('wp_enqueue_scripts', function () {
     ]);
 
     if (get_option('ftdp_enqueue_snippet', '0') === '1') {
+        // Optional SRI pinning: set `ftdp_snippet_sri` option (e.g. sha384-...) to enforce Subresource Integrity
+        // against the hosted snippet URL; regenerate whenever upgrading past v1.7.0.
         wp_enqueue_script('ftdp-hosted-snippet', 'https://fairtradedata.org/sdk/ftdp-snippet.js', [], '1.7.0', true);
     }
 });
+
+add_filter('script_loader_tag', function ($tag, $handle, $src) {
+    if ($handle !== 'ftdp-hosted-snippet') {
+        return $tag;
+    }
+    $sri = trim((string) get_option('ftdp_snippet_sri', ''));
+    if ($sri !== '' && preg_match('/^sha(?:256|384|512)-[A-Za-z0-9+\/=]+$/', $sri)) {
+        return '<script src="' . esc_url($src) . '" integrity="' . esc_attr($sri) . '" crossorigin="anonymous" defer></script>' . "\n";
+    }
+    return $tag;
+}, 10, 3);
 
 /**
  * Optional settings quick-link on Plugins list screen.

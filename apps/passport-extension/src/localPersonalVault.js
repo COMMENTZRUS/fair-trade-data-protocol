@@ -13,6 +13,8 @@
  *   FHE scheme's public key on-device prior to any external compute.
  */
 
+import { scrubPiiPreservePunctuation, scrubSecretsAndPii } from "./firewall.js";
+
 export const PERSONAL_VAULT_FORMAT = "ftdp-personal-vault.v1";
 export const PERSONAL_VAULT_STORAGE_KEY = "encryptedPersonalVault";
 export const PERSONAL_VAULT_DEVICE_KEY_STORAGE = "personalVaultDeviceKeyB64";
@@ -58,7 +60,7 @@ const HARD_BLOCKED_AUTOCOMPLETE_RE =
   /(password|new-password|current-password|one-time-code|\botp\b|cc-|iban|webauthn|username)/i;
 
 const HARD_BLOCKED_LABEL_RE =
-  /(pass(word|wd)|pin\b|otp|2fa|mfa|totp|token|secret|api.?key|seed|mnemonic|private.?key|cvv|cvc|ccnum|card.?num|credit.?card|debit|expir|iban|routing|bank|account.?num|ssn|social.?sec|tax.?id|\btin\b|\bein\b|passport|driver|license|med(ical)?|health|diagnos|symptom|\brx\b|prescript|insurance|biometric|\bdob\b|birth)/i;
+  /(pass(word|wd|code)|pin\b|otp|2fa|mfa|totp|token|secret|api.?key|seed|mnemonic|private.?key|cvv|cvc|cvn|ccnum|card.?num|credit.?card|cardholder|\bcard\b|security.?code|verification.?code|auth.?code|debit|expir|iban|routing|bank|account.?num|ssn|social.?sec|tax.?id|\btin\b|\bein\b|passport|driver|license|med(ical)?|health|diagnos|symptom|\brx\b|prescript|insurance|biometric|\bdob\b|birth)/i;
 
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const SSN_RE = /\b\d{3}-\d{2}-\d{4}\b/g;
@@ -118,7 +120,7 @@ export function normalizeAllowedFormFieldKey(meta = {}) {
   if (/\be-?mail\b/.test(hint)) return "email";
   if (/\b(first\s*name|given\s*name)\b/.test(hint)) return "given-name";
   if (/\b(last\s*name|family\s*name|surname)\b/.test(hint)) return "family-name";
-  if (/\b(full\s*name|your\s*name|\bname\b)\b/.test(hint) && !/\b(user\s*name|file\s*name|domain|host|company|card)\b/.test(hint)) {
+  if (/\b(full\s*name|your\s*name|\bname\b)\b/.test(hint) && !/\b(user\s*name|file\s*name|domain|host|company|card|cardholder)\b/.test(hint)) {
     return "name";
   }
   if (/\b(phone|mobile|cell|telephone|\btel\b)\b/.test(hint)) return "phone";
@@ -207,10 +209,11 @@ export function sanitizePageContentExcerpt(rawText, maxChars = MAX_SITE_CONTENT_
   text = text.replace(/<script[\s\S]*?<\/script>/gi, " ");
   text = text.replace(/<style[\s\S]*?<\/style>/gi, " ");
   text = text.replace(/<[^>]+>/g, " ");
+  text = text.replace(SECRET_KV_RE, "$1=[redacted]");
+  text = scrubSecretsAndPii(text, Math.max(cap, text.length), "[redacted]");
   text = text.replace(EMAIL_RE, "[email]");
   text = text.replace(SSN_RE, "[redacted]");
   text = text.replace(JWT_RE, "[token]");
-  text = text.replace(SECRET_KV_RE, "$1=[redacted]");
   text = text.replace(CARD_RE, (m) => {
     const digits = m.replace(/\D/g, "");
     return digits.length >= 13 && digits.length <= 19 ? "[redacted]" : m;
@@ -272,6 +275,7 @@ export function mergeVaultEntry(vault, entry) {
     for (const [k, v] of Object.entries(entry.fields)) {
       const cleanKey = String(k || "").trim().toLowerCase().slice(0, 32);
       if (!cleanKey) continue;
+      if (HARD_BLOCKED_LABEL_RE.test(cleanKey)) continue;
       if (v === null || v === "") {
         delete base.profile[cleanKey];
       } else {
@@ -288,7 +292,7 @@ export function mergeVaultEntry(vault, entry) {
   } else if (entry.kind === "site_content") {
     const domain = String(entry.domain || "").toLowerCase().replace(/^www\./, "").slice(0, 120);
     const pathClean = String(entry.pathClean || "/").slice(0, 160);
-    const titleClean = String(entry.titleClean || domain).slice(0, 140);
+    const titleClean = scrubPiiPreservePunctuation(String(entry.titleClean || domain), 140, "[redacted]") || domain;
     const topic = String(entry.topic || "general-web").slice(0, 64);
     const excerpt = sanitizePageContentExcerpt(entry.excerpt || "");
     if (!domain || excerpt.length < 24) return base;
@@ -345,16 +349,31 @@ async function derivePassphraseKey(passphrase, saltBytes, iterations) {
 }
 
 function buildAadBytes(meta) {
-  return new TextEncoder().encode(
-    JSON.stringify({
-      format: meta.format,
-      mode: meta.mode,
-      kdf: meta.kdf || null,
-      iterations: meta.iterations || null,
-      saltB64: meta.saltB64 || null,
-      updatedAt: meta.updatedAt,
-    })
-  );
+  const aadObj = {
+    format: meta.format,
+    mode: meta.mode,
+    kdf: meta.kdf || null,
+    iterations: meta.iterations || null,
+    saltB64: meta.saltB64 || null,
+    updatedAt: meta.updatedAt,
+  };
+  if (typeof meta.sealPublicKeyDigestHex === "string" && meta.sealPublicKeyDigestHex) {
+    aadObj.sealPublicKeyDigestHex = meta.sealPublicKeyDigestHex;
+  }
+  return new TextEncoder().encode(JSON.stringify(aadObj));
+}
+
+async function computeSealPublicKeyDigestHex(publicKeyJwk) {
+  if (!publicKeyJwk || typeof publicKeyJwk !== "object" || !publicKeyJwk.n || !publicKeyJwk.e) {
+    return "";
+  }
+  const canonical = JSON.stringify({
+    e: String(publicKeyJwk.e),
+    kty: String(publicKeyJwk.kty || "RSA"),
+    n: String(publicKeyJwk.n),
+  });
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 export async function generateVaultSealKeypair() {
@@ -451,7 +470,11 @@ export async function decryptVaultWithDeviceKey(envelope, deviceKeyB64) {
   if (!envelope || envelope.format !== PERSONAL_VAULT_FORMAT || envelope.mode !== "device-key") {
     throw new Error("Unexpected device-key vault format.");
   }
-  const key = await importRawAesKey(base64ToBytes(deviceKeyB64));
+  const keyBytes = base64ToBytes(deviceKeyB64);
+  if (keyBytes.length !== 32) {
+    throw new Error("Invalid device vault key length.");
+  }
+  const key = await importRawAesKey(keyBytes);
   const pt = await crypto.subtle.decrypt(
     { name: "AES-GCM", iv: base64ToBytes(envelope.ivB64), additionalData: buildAadBytes(envelope) },
     key,
@@ -465,9 +488,10 @@ export async function encryptVaultWithPassphrase(payload, passphrase, opts = {})
   if (pw.length < 8) {
     throw new Error("Passphrase must be at least 8 characters.");
   }
+  const rawIter = Number(opts.iterations);
   const iterations = Math.max(
     MIN_PBKDF2_ITERATIONS,
-    Math.min(MAX_PBKDF2_ITERATIONS, Math.floor(Number(opts.iterations) || DEFAULT_PBKDF2_ITERATIONS))
+    Math.min(MAX_PBKDF2_ITERATIONS, Number.isInteger(rawIter) ? rawIter : DEFAULT_PBKDF2_ITERATIONS)
   );
   const salt = new Uint8Array(16);
   crypto.getRandomValues(salt);
@@ -475,6 +499,7 @@ export async function encryptVaultWithPassphrase(payload, passphrase, opts = {})
   crypto.getRandomValues(iv);
   const saltB64 = bytesToBase64(salt);
   const sealKeys = opts.sealKeypair || (await generateVaultSealKeypair());
+  const sealPublicKeyDigestHex = await computeSealPublicKeyDigestHex(sealKeys.publicKeyJwk);
 
   const inner = {
     vault: payload,
@@ -486,6 +511,7 @@ export async function encryptVaultWithPassphrase(payload, passphrase, opts = {})
     kdf: "PBKDF2-SHA256",
     iterations,
     saltB64,
+    sealPublicKeyDigestHex,
     updatedAt: Math.floor(Date.now() / 1000),
   };
   const key = await derivePassphraseKey(pw, salt, iterations);
@@ -508,7 +534,7 @@ export async function decryptVaultWithPassphrase(envelope, passphrase) {
     throw new Error("Unexpected passphrase vault format.");
   }
   const iterations = Number(envelope.iterations);
-  if (!Number.isFinite(iterations) || iterations < MIN_PBKDF2_ITERATIONS || iterations > MAX_PBKDF2_ITERATIONS) {
+  if (!Number.isInteger(iterations) || iterations < MIN_PBKDF2_ITERATIONS || iterations > MAX_PBKDF2_ITERATIONS) {
     throw new Error("Invalid PBKDF2 iteration count in vault metadata.");
   }
   const key = await derivePassphraseKey(passphrase, base64ToBytes(envelope.saltB64), iterations);
@@ -525,7 +551,25 @@ export async function decryptVaultWithPassphrase(envelope, passphrase) {
   const inner = JSON.parse(new TextDecoder().decode(new Uint8Array(pt)));
   let vault = inner?.vault || createEmptyVaultPayload();
   const privateKeyJwk = inner?.sealPrivateKeyJwk;
+  const outerPub = envelope.sealPublicKeyJwk;
+  const legacyNoSealDigest = !envelope.sealPublicKeyDigestHex;
+  if (privateKeyJwk && outerPub) {
+    if (
+      String(outerPub.kty || "") !== String(privateKeyJwk.kty || "") ||
+      String(outerPub.n || "") !== String(privateKeyJwk.n || "") ||
+      String(outerPub.e || "") !== String(privateKeyJwk.e || "")
+    ) {
+      throw new Error("Locked vault sealing public key mismatch — possible storage tampering.");
+    }
+    if (envelope.sealPublicKeyDigestHex) {
+      const actualDigest = await computeSealPublicKeyDigestHex(outerPub);
+      if (actualDigest !== String(envelope.sealPublicKeyDigestHex).toLowerCase()) {
+        throw new Error("Locked vault sealing public key digest mismatch — possible storage tampering.");
+      }
+    }
+  }
   const sealedList = Array.isArray(envelope.pendingSealedEntries) ? envelope.pendingSealedEntries : [];
+  const failedSealedEntries = [];
   let unsealedCount = 0;
   if (privateKeyJwk && sealedList.length > 0) {
     for (const sealed of sealedList) {
@@ -534,17 +578,20 @@ export async function decryptVaultWithPassphrase(envelope, passphrase) {
         vault = mergeVaultEntry(vault, entry);
         unsealedCount += 1;
       } catch {
-        // skip corrupted sealed item without failing unlock
+        // Preserve unreadable sealed entries instead of silently wiping them
+        failedSealedEntries.push(sealed);
       }
     }
   }
   return {
     vault,
     sealKeypair:
-      envelope.sealPublicKeyJwk && privateKeyJwk
-        ? { publicKeyJwk: envelope.sealPublicKeyJwk, privateKeyJwk }
+      outerPub && privateKeyJwk
+        ? { publicKeyJwk: outerPub, privateKeyJwk }
         : null,
     unsealedCount,
+    failedSealedEntries,
+    reSealRecommended: legacyNoSealDigest,
   };
 }
 

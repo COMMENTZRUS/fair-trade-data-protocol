@@ -595,6 +595,11 @@ export function buildAdminWithdrawInstruction(params: {
 
   const tokenProgram = params.tokenProgramId || SPL_TOKEN_PROGRAM_ID;
   assertSolanaPubkeyBytes(tokenProgram, "tokenProgramId");
+  if (tokenProgram === SPL_TOKEN_2022_PROGRAM_ID) {
+    throw new Error(
+      "admin-union payout vaults do not support Token-2022 (SPL_TOKEN_2022_PROGRAM_ID); use classic SPL_TOKEN_PROGRAM_ID"
+    );
+  }
   if (params.payoutMint) assertSolanaPubkeyBytes(params.payoutMint, "payoutMint");
   if (params.splitterVaultAta) assertSolanaPubkeyBytes(params.splitterVaultAta, "splitterVaultAta");
   if (params.userPayoutAta) assertSolanaPubkeyBytes(params.userPayoutAta, "userPayoutAta");

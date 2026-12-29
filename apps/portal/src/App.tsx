@@ -364,8 +364,20 @@ export default function App() {
   }, [api, nodeOnline, ownerIdentityKey, privyAuth.privyUserId, privyAuth.email, solanaWallet, evmWallet, authJwt]);
 
   // Sync Privy embedded Solana & Ethereum USDC wallets + exchange Privy JWT for FTDP Bearer JWT
+  const prevPrivyAuthenticatedRef = useRef(privyAuth.authenticated);
   useEffect(() => {
-    if (!privyAuth.authenticated) return;
+    const wasAuthenticated = prevPrivyAuthenticatedRef.current;
+    prevPrivyAuthenticatedRef.current = privyAuth.authenticated;
+    if (!privyAuth.authenticated) {
+      if (wasAuthenticated) {
+        setAuthJwt("");
+        setSolanaWallet("");
+        setEvmWallet("");
+        setMySiteIds([]);
+        setMeterResult(null);
+      }
+      return;
+    }
     if (privyAuth.solanaWallet) setSolanaWallet(privyAuth.solanaWallet);
     if (privyAuth.evmWallet) setEvmWallet(privyAuth.evmWallet);
 
@@ -530,17 +542,29 @@ export default function App() {
 
   // Sync Merkle root and domains for selected deployment
   useEffect(() => {
-    if (!nodeOnline || !selectedDepId) return;
+    setDomains([]);
+    setActiveDomain(null);
+    if (!nodeOnline || !selectedDepId) {
+      setMerkleRoot("Connect ftdp-node for live committed root");
+      return;
+    }
+    setMerkleRoot("Loading committed root...");
     let cancelled = false;
 
     api
       .getMerkleRoot(selectedDepId)
       .then((d) => {
-        if (!cancelled && d.merkleRoot) {
-          setMerkleRoot(`${d.merkleRoot} (${d.leafCount ?? 0} leaves)`);
+        if (!cancelled) {
+          setMerkleRoot(
+            d.merkleRoot
+              ? `${d.merkleRoot} (${d.leafCount ?? 0} leaves)`
+              : "No committed leaves yet"
+          );
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) setMerkleRoot("Unavailable for selected deployment");
+      });
 
     api
       .listDomains(selectedDepId)
@@ -727,8 +751,10 @@ export default function App() {
     try {
       const payload = await api.verifyDomain(depId, targetDomain);
       const rec = payload.data;
-      setDomains((prev) => prev.map((d) => (d.domain === rec.domain ? rec : d)));
-      setActiveDomain(rec);
+      if (depId === selectedDepId) {
+        setDomains((prev) => prev.map((d) => (d.domain === rec.domain ? rec : d)));
+        setActiveDomain(rec);
+      }
       notify(`Verified ${rec.domain} via ${payload.matchedHost || rec.txtHost}!`);
       return rec;
     } catch (err) {
@@ -989,6 +1015,7 @@ export default function App() {
       {view === "data-unions" && (
         <DataUnionsPage
           nodeUrl={nodeUrl}
+          allowCustomOriginJwt={allowCustomOriginJwt}
           isSignedIn={isSignedIn}
           authJwt={authJwt}
           onSignIn={handlePrimarySignIn}
@@ -1016,6 +1043,7 @@ export default function App() {
       {view === "living-history" && (
         <LivingHistoryPage
           nodeUrl={nodeUrl}
+          allowCustomOriginJwt={allowCustomOriginJwt}
           isSignedIn={isSignedIn}
           authJwt={authJwt}
           onSignIn={handlePrimarySignIn}
@@ -1054,6 +1082,7 @@ export default function App() {
       {view === "compliance" && (
         <ComplianceProofsPage
           nodeUrl={nodeUrl}
+          allowCustomOriginJwt={allowCustomOriginJwt}
           isSignedIn={isSignedIn}
           authJwt={authJwt}
           myDeployments={myDeployments}
@@ -1090,6 +1119,7 @@ export default function App() {
         <PublisherDashboard
           api={api}
           nodeUrl={nodeUrl}
+          allowCustomOriginJwt={allowCustomOriginJwt}
           nodeOnline={nodeOnline}
           defradbConnected={defradbConnected}
           authenticated={privyAuth.authenticated}

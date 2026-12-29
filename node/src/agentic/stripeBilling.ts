@@ -283,7 +283,7 @@ export function resolveSafePortalBaseUrl(originHeader?: string): string {
     allowedOrigins.add("https://www.fairtradedata.org");
     allowedOrigins.add("https://fairtradedata.xyz");
   }
-  const extraOrigins = (process.env.FTDP_CORS_ORIGIN || "")
+  const extraOrigins = (process.env.FTDP_STRIPE_REDIRECT_ORIGINS || "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
@@ -455,7 +455,13 @@ function pruneStripeCustomerIds(store: FtdpStore): void {
 }
 
 function isTerminalStripeStatus(status: string | undefined): boolean {
-  return status === "canceled" || status === "unpaid" || status === "incomplete_expired";
+  return (
+    status === "canceled" ||
+    status === "unpaid" ||
+    status === "incomplete_expired" ||
+    status === "refunded" ||
+    status === "disputed"
+  );
 }
 
 function activateSubscriptionFromStripe(params: {
@@ -563,7 +569,10 @@ function activateSubscriptionFromStripe(params: {
       return {
         activated: false,
         duplicate: true,
-        ignoredReason: "subscription_canceled",
+        ignoredReason:
+          existingBySub.stripeStatus === "refunded" || existingBySub.stripeStatus === "disputed"
+            ? "subscription_refunded_or_disputed"
+            : "subscription_canceled",
         subscription: existingBySub,
       };
     }
@@ -1227,14 +1236,16 @@ function findMatchingSubscriptionsForChargeEvent(
   const meta = nonEmptyMetadata(obj.metadata);
   const metaDepId = typeof meta?.deploymentId === "string" ? meta.deploymentId.trim() : "";
   const customerId = extractStringId(obj.customer);
-  if (customerId) {
-    const byCustomer = allSubs.filter(
+  // Require explicit deploymentId scoping when invoice/subscription IDs are absent
+  // so a refund/dispute on one deployment never pauses unrelated sibling deployments.
+  if (customerId && metaDepId) {
+    const byCustomerAndDep = allSubs.filter(
       (s) =>
         s.stripeCustomerId === customerId &&
-        (!metaDepId || s.deploymentId === metaDepId) &&
+        s.deploymentId === metaDepId &&
         (s.status === "active" || s.status === "past_due")
     );
-    if (byCustomer.length > 0) return byCustomer;
+    if (byCustomerAndDep.length > 0) return byCustomerAndDep;
   }
   if (metaDepId) {
     return allSubs.filter(
@@ -1420,6 +1431,18 @@ export function handleStripeWebhookEvent(params: {
     const matches = findAllSubscriptionsByStripeId(store, subId);
     if (matches.length > 0) {
       for (const rec of matches) {
+        const prevStripeStatus = rec.stripeStatus;
+        const isRefundedOrDisputed = prevStripeStatus === "refunded" || prevStripeStatus === "disputed";
+        const periodStrictlyNewer = Boolean(periodEnd && periodEnd > rec.expiresAt);
+        if (
+          eventType !== "customer.subscription.deleted" &&
+          isRefundedOrDisputed &&
+          (subStatus === "active" || subStatus === "trialing") &&
+          !periodStrictlyNewer
+        ) {
+          // Do not resurrect refunded/disputed subscriptions on stale active updates
+          continue;
+        }
         rec.stripeStatus = eventType === "customer.subscription.deleted" ? "canceled" : (subStatus || rec.stripeStatus);
         if (
           eventType === "customer.subscription.deleted" ||

@@ -38,9 +38,9 @@ DEFRADB_URL=http://127.0.0.1:9181 ./node/defradb/bootstrap-defradb.sh
 
 ## 2. GitHub Actions CI (Milestone 1 — Active)
 
-`.github/workflows/ci.yml` is already active and runs Solidity (`solc-js` + Hardhat via `npm ci`), 60-step EVM fuzz invariants, `@ftdp/da-anchor`, `@ftdp/agent-sdk`, `@ftdp/sdk`, `@ftdp/node`, cross-stack E2E, ecosystem examples, live smoke test, Portal build (via `npm ci` + `ftdp-snippet.js` parity check against `sdk/scripts/build-snippet.js`), Solana unit tests, Docker smoke test, non-blocking `security-audit`, and Rust LensVM WASM compilation (`wasm32-unknown-unknown`). Root `railway.json` pins `"dockerfilePath": "node/Dockerfile"`.
+`.github/workflows/ci.yml` is already active and runs Solidity (`solc-js` + Hardhat via `npm ci`), 60-step EVM fuzz invariants, `@ftdp/da-anchor`, `@ftdp/agent-sdk`, `@ftdp/sdk`, `@ftdp/node`, cross-stack E2E, ecosystem examples, live smoke test, Portal build (via `npm ci` + `ftdp-snippet.js` parity check against `sdk/scripts/build-snippet.js`), `extension-and-plugins` (Living History firewall, `@ftdp/import`, Shopify HMAC/App Proxy, connector syntax checks, plugin ZIP parity, and optional `php -l`), Solana unit tests & `sBPFv3` builds (`--tools-version v1.58 --arch v3`), `risc0-prover` (SHA-256 verified `rzup` installer via `vars.RZUP_INSTALLER_SHA256`, `--locked` build), Docker smoke test, `security-audit` gate (high/critical prod vulns), and Rust LensVM WASM compilation (`wasm32-unknown-unknown`). Root `railway.json` pins `"dockerfilePath": "node/Dockerfile"`.
 
-All GitHub Actions workflows pin third-party actions to immutable 40-char commit SHAs and enforce least-privilege `permissions: contents: read`.
+All GitHub Actions workflows pin third-party actions to immutable 40-char commit SHAs, set `persist-credentials: false` on every checkout, and enforce least-privilege `permissions: contents: read` (plus `id-token: write` only in `publish-sdk.yml`). Note: commit the root workspace `package-lock.json` so `ci.yml` and `publish-sdk.yml` run strictly under `npm ci`, and set the `RZUP_INSTALLER_SHA256` repository variable for `risc0-prover`.
 
 ---
 
@@ -73,14 +73,15 @@ node contracts/scripts/deploy-live-evm.js --network gnosisChiado --with-3tier-un
 
 ---
 
-## 4. Publish `@ftdp/sdk` to npm (Milestone 4)
+## 4. Publish `@ftdp/sdk`, `@ftdp/agent-sdk` & `@ftdp/da-anchor` to npm (Milestone 4)
+
+Commit the root workspace `package-lock.json` first so `.github/workflows/publish-sdk.yml` can run `npm ci --workspace=...` reproducibly. You can publish any of `sdk`, `packages/agent-sdk`, or `packages/da-anchor` via the **Publish `@ftdp/*` Packages to npm** workflow, or locally:
 
 ```bash
 npm login
-cd sdk
-npm run build
-npm pack --dry-run
-npm publish --access public
+npm run build --prefix sdk
+npm pack --dry-run --prefix sdk
+npm publish --access public --prefix sdk
 ```
 *(Note: If the `@ftdp` npm org isn't registered yet, create the `ftdp` organization on npmjs.com first or publish under `@fairtradedata/sdk`.)*
 

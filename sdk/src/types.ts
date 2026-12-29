@@ -37,6 +37,7 @@ export interface DeploymentConfig {
   ownerVerifiedWallet?: string;
   payoutRail?: UsdcPayoutRail;
   payoutWallet?: string;
+  autoEnrollUnions?: boolean;
   flags: OptInFlagDefinition[];
   createdAt: number;
 }

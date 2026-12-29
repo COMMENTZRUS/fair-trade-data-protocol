@@ -48,14 +48,16 @@ await comments.postRating({
     consentFlags: "3",
     compliance: {
       policyVersion: "2026-04", // Legal disclosure text version: "2026-04-v1"
-      jurisdiction: "US-EU",
+      jurisdiction: "AUTO", // "AUTO" | "GDPR" | "CCPA" | "TCPA" | "EU_AI_ACT" | "GLOBAL" (alias: "EU-GDPR" -> "GDPR")
       defaultListSlug: "newsletter"
     }
   });
 </script>
 ```
 
-Passwords, credit card / CVV inputs, SSNs, file inputs, and auth/session cookies are hard-blocked inside the browser before any request is sent.
+Passwords, credit card / CVV inputs, SSNs, file inputs, and auth/session cookies are hard-blocked inside the browser before any request is sent. Use a scoped `writeToken` (not an operator `apiKey`) for browser-side snippet initialization.
+
+> **`uidHash` note:** The browser snippet computes `uidHash` with WebCrypto `SHA-256` (`sha256Hex`) for zero-dependency browser compatibility, while `@ftdp/sdk`'s Node/EVM helper `hashUserId()` uses `keccak256`. Both produce 32-byte `0x`-prefixed digests accepted by `AccessPermissions.sol`.
 
 ## Compliance Proof-as-a-Service & Smart Contact Lists (`v1.7.0`)
 
@@ -77,15 +79,15 @@ await FTDP.recordOptIn({
   listSlug: "newsletter",
   purposes: ["newsletter", "ai_model_opt_in"],
   policyVersion: "2026-04", // Default matches LEGAL_TEXT_VERSION "2026-04-v1"
-  jurisdiction: "EU-GDPR",
-  includeContact: true // owner-only AES-256-GCM envelope
+  jurisdiction: "GDPR", // Alias "EU-GDPR" also maps to "GDPR"
+  includeContact: true // set false to omit contactPayload (only subjectHash + proof sent)
 });
 
 // Zero-email opt-out / GDPR Art. 17 erasure (POST /v1/compliance/revocations)
 // Hashes locally in browser — plaintext email is NEVER transmitted
 await FTDP.recordRevocation({
   email: "reader@example.com",
-  listSlug: "newsletter",
+  listSlug: "newsletter", // optional list scope forwarded to node
   reason: "user_opt_out"
 });
 ```

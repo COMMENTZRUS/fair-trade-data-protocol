@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { cleanBaseUrl } from "../lib/api";
+import { canAttachBearerToNode, cleanBaseUrl, safeNodeFetch } from "../lib/api";
 import {
   DEFAULT_NODE_URL,
   LIVE_ZK_VALIDIUM_PROOFS,
@@ -12,6 +12,7 @@ import { DataUnionChatHub } from "./DataUnionChatHub";
 
 interface DataUnionsPageProps {
   nodeUrl?: string;
+  allowCustomOriginJwt?: boolean;
   isSignedIn: boolean;
   authJwt?: string;
   onSignIn: () => void;
@@ -418,6 +419,7 @@ function CodeCard({
 
 export function DataUnionsPage({
   nodeUrl = DEFAULT_NODE_URL,
+  allowCustomOriginJwt = false,
   isSignedIn,
   authJwt = "",
   onSignIn,
@@ -510,11 +512,10 @@ export function DataUnionsPage({
   const [verifyManifestId, setVerifyManifestId] = useState<string>("");
   const [verifyResult, setVerifyResult] = useState<Record<string, unknown> | null>(null);
 
-  const authHeaders = useMemo<Record<string, string>>(() => {
-    const h: Record<string, string> = {};
-    if (authJwt) h.Authorization = `Bearer ${authJwt}`;
-    return h;
-  }, [authJwt]);
+  const effectiveAuthJwt = useMemo(
+    () => (canAttachBearerToNode(baseUrl, allowCustomOriginJwt) ? authJwt : ""),
+    [baseUrl, allowCustomOriginJwt, authJwt]
+  );
 
   const handleCopy = useCallback(
     (label: string, text: string) => {
@@ -602,12 +603,16 @@ export function DataUnionsPage({
   }, [baseUrl]);
 
   const loadMyPasses = useCallback(async () => {
-    if (!authJwt) {
+    if (!effectiveAuthJwt) {
       setMyPasses([]);
       return;
     }
     try {
-      const res = await fetchWithTimeout(`${baseUrl}/v1/subscriptions/passes`, { headers: authHeaders });
+      const res = await safeNodeFetch(baseUrl, "/v1/subscriptions/passes", {
+        bearerToken: effectiveAuthJwt,
+        allowCustomOriginJwt,
+        timeoutMs: 8_000,
+      });
       if (res.ok) {
         const j = (await res.json()) as { data?: SubscriptionPassItem[] };
         if (Array.isArray(j.data)) setMyPasses(j.data);
@@ -615,7 +620,7 @@ export function DataUnionsPage({
     } catch {
       // ignore offline
     }
-  }, [authJwt, authHeaders, baseUrl]);
+  }, [effectiveAuthJwt, allowCustomOriginJwt, baseUrl]);
 
   useEffect(() => {
     void loadLiveUnions();
@@ -744,9 +749,12 @@ export function DataUnionsPage({
     setPassBusy(true);
     setPassInvoice(null);
     try {
-      const res = await fetchWithTimeout(`${baseUrl}/v1/subscriptions/passes`, {
+      const res = await safeNodeFetch(baseUrl, "/v1/subscriptions/passes", {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders },
+        headers: { "Content-Type": "application/json" },
+        bearerToken: effectiveAuthJwt,
+        allowCustomOriginJwt,
+        timeoutMs: 8_000,
         body: JSON.stringify({ unionId, tier }),
       });
       const json = (await res.json()) as Record<string, unknown>;
@@ -763,9 +771,11 @@ export function DataUnionsPage({
   async function revokePass(passId: string) {
     if (!authJwt) return;
     try {
-      const res = await fetchWithTimeout(`${baseUrl}/v1/subscriptions/passes/${encodeURIComponent(passId)}`, {
+      const res = await safeNodeFetch(baseUrl, `/v1/subscriptions/passes/${encodeURIComponent(passId)}`, {
         method: "DELETE",
-        headers: authHeaders,
+        bearerToken: effectiveAuthJwt,
+        allowCustomOriginJwt,
+        timeoutMs: 8_000,
       });
       if (res.ok) {
         notify?.("Subscription pass revoked.");
@@ -783,11 +793,18 @@ export function DataUnionsPage({
     setAlgBusyId(algorithmId);
     setAlgRunOutput(null);
     try {
-      const res = await fetchWithTimeout(`${baseUrl}/v1/compute/algorithms/${encodeURIComponent(algorithmId)}/run`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders },
-        body: JSON.stringify({ unionId: selectedUnion.id, dryRun: true }),
-      });
+      const res = await safeNodeFetch(
+        baseUrl,
+        `/v1/compute/algorithms/${encodeURIComponent(algorithmId)}/run`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          bearerToken: effectiveAuthJwt,
+          allowCustomOriginJwt,
+          timeoutMs: 8_000,
+          body: JSON.stringify({ unionId: selectedUnion.id, dryRun: true }),
+        }
+      );
       const json = (await res.json()) as Record<string, unknown>;
       setAlgRunOutput(json);
       if (res.ok) notify?.("Dry-run Compute-to-Data algorithm executed (0 raw rows exposed)!");
@@ -807,9 +824,12 @@ export function DataUnionsPage({
     }
     setAlgBusyId("publish");
     try {
-      const res = await fetchWithTimeout(`${baseUrl}/v1/compute/algorithms`, {
+      const res = await safeNodeFetch(baseUrl, "/v1/compute/algorithms", {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders },
+        headers: { "Content-Type": "application/json" },
+        bearerToken: effectiveAuthJwt,
+        allowCustomOriginJwt,
+        timeoutMs: 8_000,
         body: JSON.stringify({
           name: newAlgName,
           description: newAlgDesc,
@@ -847,9 +867,12 @@ export function DataUnionsPage({
     setBountyBusy(true);
     setBountyEscrowResult(null);
     try {
-      const res = await fetchWithTimeout(`${baseUrl}/v1/bounties`, {
+      const res = await safeNodeFetch(baseUrl, "/v1/bounties", {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders },
+        headers: { "Content-Type": "application/json" },
+        bearerToken: effectiveAuthJwt,
+        allowCustomOriginJwt,
+        timeoutMs: 8_000,
         body: JSON.stringify({
           title: bountyTitle,
           topic: bountyTopic,
@@ -896,9 +919,12 @@ export function DataUnionsPage({
     }
     setLinBusy(true);
     try {
-      const res = await fetchWithTimeout(`${baseUrl}/v1/lineage/manifests`, {
+      const res = await safeNodeFetch(baseUrl, "/v1/lineage/manifests", {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders },
+        headers: { "Content-Type": "application/json" },
+        bearerToken: effectiveAuthJwt,
+        allowCustomOriginJwt,
+        timeoutMs: 8_000,
         body: JSON.stringify({
           modelName: linModelName,
           modelVersion: linModelVersion,

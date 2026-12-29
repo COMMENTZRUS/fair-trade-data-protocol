@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import "@openzeppelin/contracts/access/Ownable.sol";
+import "@openzeppelin/contracts/access/Ownable2Step.sol";
 import "@openzeppelin/contracts/utils/cryptography/MerkleProof.sol";
 import "../interfaces/IClientConfigManager.sol";
 import "../interfaces/IAccessPermissions.sol";
 
 /// @title AccessPermissions
 /// @notice FTDP / SLS on-chain permission registry and opt-in Merkle consent verifier.
-contract AccessPermissions is Ownable, IAccessPermissions {
+contract AccessPermissions is Ownable2Step, IAccessPermissions {
     IClientConfigManager public immutable clientConfig;
 
     // Authorized market contracts that can issue grants upon completed purchase

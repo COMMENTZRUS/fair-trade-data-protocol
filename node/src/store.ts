@@ -54,6 +54,8 @@ export interface NodeSnapshot {
   deploymentWriteTokens?: Record<string, string>;
   /** Persisted DefraDB Zanzibar ACP grants tracked by GrantExpirationReaper */
   acpGrants?: Record<string, import("./reaper").TrackedAcpGrant>;
+  /** Persisted DualChainMeteringWorker digests to avoid duplicate relay after restart */
+  meteringDigests?: { evm: Record<string, string>; solana: Record<string, string> };
   /** Agentic Data Economy state (x402, MCP keys, receipts, stewards, KYA, A2A RFDs, webhooks) */
   agentic?: Record<string, unknown>;
 }
@@ -118,6 +120,7 @@ export class FtdpStore {
   private readonly karmaByUid = new Map<string, KarmaBucket>();
   private readonly merkleCoalesceMs: number;
   private readonly merkleCoalesceThreshold: number;
+  private readonly maxMerkleCacheEntries: number;
   private piiDirty = false;
   public migratedFromLegacy = false;
 
@@ -128,6 +131,7 @@ export class FtdpStore {
       options?.merkleCoalesceMs ?? Math.max(0, Number(env.FTDP_MERKLE_COALESCE_MS ?? 250));
     this.merkleCoalesceThreshold =
       options?.merkleCoalesceThreshold ?? Math.max(1, Number(env.FTDP_MERKLE_COALESCE_THRESHOLD ?? 500));
+    this.maxMerkleCacheEntries = Math.max(16, Number(env.FTDP_MERKLE_CACHE_MAX ?? 512));
 
     this.state = {
       organizations: {},
@@ -165,6 +169,21 @@ export class FtdpStore {
     if (this.backend) {
       await this.backend.flush();
     }
+  }
+
+  /** Awaits backend durability ONLY for async write-queue drivers (e.g., Postgres); no-op for sync SQLite/file/memory. */
+  public async flushIfAsync(): Promise<void> {
+    if (this.backend?.hasAsyncWrites) {
+      await this.backend.flush();
+    }
+  }
+
+  public isStorageHealthy(): boolean {
+    return this.backend?.isHealthy ? this.backend.isHealthy() : true;
+  }
+
+  public async pingStorage(): Promise<boolean> {
+    return this.backend?.ping ? this.backend.ping() : true;
   }
 
   public close(): void {
@@ -387,6 +406,21 @@ export class FtdpStore {
     return true;
   }
 
+  private touchMerkleCache(deploymentId: string, entry: MerkleCacheEntry): void {
+    // Re-insert to maintain LRU ordering in JS Map
+    if (this.merkleCache.has(deploymentId)) {
+      this.merkleCache.delete(deploymentId);
+    } else if (this.merkleCache.size >= this.maxMerkleCacheEntries) {
+      const oldestKey = this.merkleCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        const oldest = this.merkleCache.get(oldestKey);
+        if (oldest?.rebuildTimer) clearTimeout(oldest.rebuildTimer);
+        this.merkleCache.delete(oldestKey);
+      }
+    }
+    this.merkleCache.set(deploymentId, entry);
+  }
+
   private buildFreshTree(deploymentId: string): ConsentMerkleTree {
     const map = this.state.userFlags[deploymentId] || {};
     const entries = Object.entries(map).map(([uidHash, flags]) => ({
@@ -398,7 +432,7 @@ export class FtdpStore {
     if (prev?.rebuildTimer) {
       clearTimeout(prev.rebuildTimer);
     }
-    this.merkleCache.set(deploymentId, {
+    this.touchMerkleCache(deploymentId, {
       tree,
       dirty: false,
       lastBuiltAtMs: Date.now(),
@@ -409,20 +443,21 @@ export class FtdpStore {
   buildConsentTree(deploymentId: string): ConsentMerkleTree {
     const cached = this.merkleCache.get(deploymentId);
     if (cached && !cached.dirty) {
+      this.touchMerkleCache(deploymentId, cached);
       return cached.tree;
     }
     return this.buildFreshTree(deploymentId);
   }
 
   /**
-   * Returns `{ root, leafCount, stale }` in O(1) when user consent flags haven't changed.
-   * For large deployments (`>= merkleCoalesceThreshold` leaves), coalesces rebuilds within
-   * `merkleCoalesceMs` so burst ingestion never blocks the event loop reconstructing full trees.
+   * Returns a cached ConsentMerkleTree, reusing a slightly stale tree within `merkleCoalesceMs`
+   * on large deployments (`>= merkleCoalesceThreshold`) so read bursts never stall the event loop.
    */
-  getMerkleSummary(deploymentId: string, opts?: { forceFresh?: boolean }): MerkleSummary {
+  getConsentTree(deploymentId: string, opts?: { forceFresh?: boolean }): { tree: ConsentMerkleTree; stale: boolean } {
     const cached = this.merkleCache.get(deploymentId);
     if (cached && !cached.dirty) {
-      return { root: cached.tree.root, leafCount: cached.tree.leaves.length, stale: false };
+      this.touchMerkleCache(deploymentId, cached);
+      return { tree: cached.tree, stale: false };
     }
     if (
       !opts?.forceFresh &&
@@ -443,10 +478,20 @@ export class FtdpStore {
         }, delay);
         cached.rebuildTimer.unref?.();
       }
-      return { root: cached.tree.root, leafCount: cached.tree.leaves.length, stale: true };
+      this.touchMerkleCache(deploymentId, cached);
+      return { tree: cached.tree, stale: true };
     }
-    const fresh = this.buildFreshTree(deploymentId);
-    return { root: fresh.root, leafCount: fresh.leaves.length, stale: false };
+    return { tree: this.buildFreshTree(deploymentId), stale: false };
+  }
+
+  /**
+   * Returns `{ root, leafCount, stale }` in O(1) when user consent flags haven't changed.
+   * For large deployments (`>= merkleCoalesceThreshold` leaves), coalesces rebuilds within
+   * `merkleCoalesceMs` so burst ingestion never blocks the event loop reconstructing full trees.
+   */
+  getMerkleSummary(deploymentId: string, opts?: { forceFresh?: boolean }): MerkleSummary {
+    const { tree, stale } = this.getConsentTree(deploymentId, opts);
+    return { root: tree.root, leafCount: tree.leaves.length, stale };
   }
 
   addRecord(
@@ -730,6 +775,10 @@ export class FtdpStore {
             delete contextTraitProofs[k];
           }
         }
+      }
+      const complianceManifests = ag.complianceManifests as Record<string, unknown> | undefined;
+      if (complianceManifests && Object.hasOwn(complianceManifests, deploymentId)) {
+        delete complianceManifests[deploymentId];
       }
       const computeEpochBudgets = ag.computeEpochBudgets as Record<string, unknown> | undefined;
       if (computeEpochBudgets) {

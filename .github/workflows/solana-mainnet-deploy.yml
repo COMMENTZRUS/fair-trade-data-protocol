@@ -71,6 +71,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
+          persist-credentials: false
 
       - name: Install Pinned Agave / Solana CLI & sBPFv3 Platform Tools (x86_64 Linux)
         env:
@@ -104,8 +105,10 @@ jobs:
             echo "Missing GitHub secret SOLANA_MAINNET_KEYPAIR_JSON"
             exit 1
           fi
+          umask 077
           mkdir -p ~/.config/solana
           printf '%s' "$SOLANA_MAINNET_KEYPAIR_JSON" > ~/.config/solana/id.json
+          chmod 600 ~/.config/solana/id.json
           RPC="${SOLANA_MAINNET_RPC_URL:-https://api.mainnet-beta.solana.com}"
           echo "SOLANA_RPC_RESOLVED=$RPC" >> "$GITHUB_ENV"
           solana config set --url "$RPC"
@@ -269,3 +272,8 @@ jobs:
             echo "- Upgrade Authority: \`$TARGET_AUTH\`" >> "$GITHUB_STEP_SUMMARY"
             echo "- Solscan: https://solscan.io/account/$SPL_PID" >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Cleanup Ephemeral Keypairs
+        if: always()
+        run: |
+          rm -f ~/.config/solana/id.json contracts-solana/admin-union/target/deploy/*-keypair.json contracts-solana/spl-union/target/deploy/*-keypair.json

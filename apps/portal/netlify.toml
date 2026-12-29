@@ -14,6 +14,11 @@
   status = 200
 
 [[redirects]]
+  from = "/boot-ftdp.js"
+  to = "/boot-ftdp.js"
+  status = 200
+
+[[redirects]]
   from = "/.well-known/*"
   to = "/.well-known/:splat"
   status = 200
@@ -83,7 +88,7 @@
   [headers.values]
     Strict-Transport-Security = "max-age=31536000; includeSubDomains"
     Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=(self \"https://js.stripe.com\")"
-    Content-Security-Policy-Report-Only = "default-src 'self'; script-src 'self' 'unsafe-inline' https://js.stripe.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://ftdp-node-production.up.railway.app https://api.fairtradedata.org https://auth.privy.io https://*.privy.io https://api.stripe.com https://checkout.stripe.com https://billing.stripe.com https://challenges.cloudflare.com https://*.walletconnect.com https://*.walletconnect.org wss://*.walletconnect.com wss://*.walletconnect.org https://*.solana.com https://arweave.net; frame-src 'self' https://auth.privy.io https://*.privy.io https://verify.walletconnect.com https://verify.walletconnect.org https://js.stripe.com https://checkout.stripe.com https://challenges.cloudflare.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self' https://checkout.stripe.com https://billing.stripe.com; frame-ancestors 'none'"
+    Content-Security-Policy = "default-src 'self'; script-src 'self' https://fairtradedata.org https://js.stripe.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://ftdp-node-production.up.railway.app https://api.fairtradedata.org https://auth.privy.io https://*.privy.io https://api.stripe.com https://checkout.stripe.com https://billing.stripe.com https://challenges.cloudflare.com https://*.walletconnect.com https://*.walletconnect.org wss://*.walletconnect.com wss://*.walletconnect.org https://*.solana.com https://arweave.net; frame-src 'self' https://auth.privy.io https://*.privy.io https://verify.walletconnect.com https://verify.walletconnect.org https://js.stripe.com https://checkout.stripe.com https://challenges.cloudflare.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self' https://checkout.stripe.com https://billing.stripe.com; frame-ancestors 'none'"
     X-Content-Type-Options = "nosniff"
     X-Frame-Options = "DENY"
     Referrer-Policy = "no-referrer"

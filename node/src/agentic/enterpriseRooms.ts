@@ -1263,7 +1263,11 @@ export function queryPrivateUnion(
 
     if (dpEnabled && topTopics.length > 0) {
       const stream = createDeterministicByteStream(getOrInitEpochNoiseSecret(store), `pdu:${union.id}:${epochId}`);
-      const sigmaSq = rhoToSigmaSquared(rhoSpent / Math.max(1, topTopics.length), MAX_PRIVATE_UNION_EVENTS_PER_USER_TOPIC);
+      // Apply Math.SQRT2 replace/swap adjacency factor (consistent with x402.ts & clean-room PSI jobs)
+      const sigmaSq = rhoToSigmaSquared(
+        rhoSpent / Math.max(1, topTopics.length),
+        MAX_PRIVATE_UNION_EVENTS_PER_USER_TOPIC * Math.SQRT2
+      );
       topTopics = topTopics
         .map((entry) => ({
           topic: entry.topic,
@@ -1507,7 +1511,7 @@ function materializeDeploymentDataset(store: FtdpStore, ds: CleanRoomDataset): H
       if (r.userPubkeyHash) revokedHashes.add(String(r.userPubkeyHash).toLowerCase());
     }
     const depUserFlags = store.state.userFlags[ds.deploymentId];
-    const recs = store.state.anonRecords[ds.deploymentId] || [];
+    const recs = (store.state.anonRecords[ds.deploymentId] || []).slice(-MAX_ROWS_PER_ROOM);
     const out: HashedCleanRoomRow[] = [];
     for (const r of recs) {
       const uidHashLower = String(r.meta.uidHash || "").toLowerCase();
@@ -2839,6 +2843,13 @@ export function runCleanRoomJob(
           error: `dp_downgrade_forbidden: dataset (${key.slice(0, 16)}) was previously queried under differential privacy and cannot be queried with differentialPrivacyEnabled=false.`,
         };
       }
+      if ((existing?.nonDpJobsRun || 0) >= MAX_NON_DP_JOBS_PER_ROOM) {
+        return {
+          ok: false,
+          status: 429,
+          error: `non_dp_query_limit_reached: dataset (${key.slice(0, 16)}) has reached the cross-room cap of ${MAX_NON_DP_JOBS_PER_ROOM} non-DP jobs.`,
+        };
+      }
     }
     for (const sKey of saltedKeySet) {
       const existingKeyEntry = Object.hasOwn(keyOdometer, sKey) ? keyOdometer[sKey] : undefined;
@@ -2970,13 +2981,23 @@ export function runCleanRoomJob(
       };
     }
   } else {
-    // Still track non-DP datasets/keys in odometer timestamps so audit history is complete
+    // Track cross-room non-DP job counts & odometer timestamps so creating new rooms cannot bypass the 10-job cap
     for (const key of datasetLedgerKeys) {
       const existing = readLedgerEntry(key);
       if (!existing) {
-        usage[key] = { spent: 0, maxBudget: room.maxEpsilonBudget, dpRequired: false, updatedAt: nowSec };
+        usage[key] = {
+          spent: 0,
+          maxBudget: room.maxEpsilonBudget,
+          dpRequired: false,
+          nonDpJobsRun: 1,
+          updatedAt: nowSec,
+        };
       } else {
-        usage[key] = { ...existing, updatedAt: nowSec };
+        usage[key] = {
+          ...existing,
+          nonDpJobsRun: (existing.nonDpJobsRun || 0) + 1,
+          updatedAt: nowSec,
+        };
       }
     }
     for (const sKey of saltedKeySet) {

@@ -43,7 +43,7 @@ export interface UnionMeteringOutput {
 export function meterUnionContributions(
   store: FtdpStore,
   union: DataUnionRecord,
-  options: { requiredFlags: bigint; weightPerRecord: bigint }
+  options: { requiredFlags: bigint; weightPerRecord: bigint; maxShareBpsPerDeployment?: number }
 ): UnionMeteringOutput {
   const { requiredFlags, weightPerRecord } = options;
   const evmTally = new Map<string, bigint>();
@@ -51,6 +51,15 @@ export function meterUnionContributions(
   const evmRecords = new Map<string, number>();
   const solRecords = new Map<string, number>();
   let totalConsentedRecords = 0;
+
+  const isDeploymentDomainVerified = (depId: string): boolean => {
+    const dep = store.state.deployments[depId] as
+      | (typeof store.state.deployments[string] & { payoutRequiresDomainVerification?: boolean })
+      | undefined;
+    if (!dep?.payoutRequiresDomainVerification) return true;
+    const doms = store.state.domains?.[depId] || [];
+    return doms.some((d) => d?.verified === true);
+  };
 
   const creditEvm = (addr: string, weight: bigint, recCount: number) => {
     const normalized = ethers.getAddress(addr);
@@ -65,6 +74,8 @@ export function meterUnionContributions(
   // Source A: Website snippet `anonRecords` across enrolled deployments
   for (const depId of union.deploymentIds) {
     const dep = store.state.deployments[depId];
+    // Self-enrolled deployments must complete DNS domain verification before receiving union payout credit
+    if (!isDeploymentDomainVerified(depId)) continue;
     const recs = store.state.anonRecords[depId] || [];
     const flagsByUid = store.state.userFlags[depId] || {};
 
@@ -120,6 +131,7 @@ export function meterUnionContributions(
     const registerDeployment = (depId: string) => {
       const dep = store.state.deployments[depId];
       if (!dep?.payoutWallet) return;
+      if (!isDeploymentDomainVerified(depId)) return;
       const isEvm = dep.payoutRail === "ethereum-usdc" && ethers.isAddress(dep.payoutWallet);
       const isSol = !isEvm && isValidSolanaPubkey(dep.payoutWallet);
       if (!isEvm && !isSol) return;
@@ -127,8 +139,8 @@ export function meterUnionContributions(
         wallet: isEvm ? ethers.getAddress(dep.payoutWallet) : dep.payoutWallet,
         rail: (isEvm ? "ethereum-usdc" : "solana-usdc") as "solana-usdc" | "ethereum-usdc",
       };
+      // Match strictly by deployment ID, DNS-verified domain, or payout wallet (never spoofable dep.name)
       pubLookup.set(dep.id.toLowerCase(), target);
-      if (dep.name) pubLookup.set(dep.name.trim().toLowerCase(), target);
       pubLookup.set(dep.payoutWallet.trim().toLowerCase(), target);
       for (const domRec of store.state.domains?.[dep.id] || []) {
         if (!domRec?.verified || !domRec?.domain) continue;
@@ -139,10 +151,7 @@ export function meterUnionContributions(
         }
       }
     };
-    // Index all deployments first, then enrolled union deployments overwrite with priority
-    for (const depId of Object.keys(store.state.deployments)) {
-      registerDeployment(depId);
-    }
+    // Index ONLY deployments enrolled in this union (prevents unenrolled deployments from intercepting signals)
     for (const depId of union.deploymentIds) {
       registerDeployment(depId);
     }

@@ -72,6 +72,7 @@ export class PiiEnvelopeCrypto {
   private readonly legacyMasterKey?: Buffer;
   private readonly keyRing = new Map<string, Buffer>();
   private readonly legacyKeyRing = new Map<string, Buffer>();
+  private warnedLegacyDecrypt = false;
   public readonly keyVersion: string;
   public readonly isEphemeralKey: boolean;
 
@@ -115,9 +116,10 @@ export class PiiEnvelopeCrypto {
   }
 
   private deriveDeploymentKey(deploymentId: string, version: string, useLegacy = false): Buffer {
-    const root = useLegacy
-      ? this.legacyKeyRing.get(version) ?? this.legacyMasterKey ?? this.masterKey
-      : this.keyRing.get(version) ?? this.masterKey;
+    const root = useLegacy ? this.legacyKeyRing.get(version) : this.keyRing.get(version);
+    if (!root) {
+      throw new Error(`Unknown PII KMS key version: "${version}"`);
+    }
     return deriveHkdfAesKey(
       root,
       "ftdp-pii-vault-v1",
@@ -243,15 +245,20 @@ export class PiiEnvelopeCrypto {
     }
     const envelope = this.parseEnvelopeParts(piiCiphertext, "v1");
     const primaryAad = this.buildAad(deploymentId, aadSuffix, binding);
-    const candidates: Array<{ useLegacyKey: boolean; aad: string }> = [{ useLegacyKey: false, aad: primaryAad }];
+    const allowLegacyFallback = process.env.FTDP_ALLOW_LEGACY_PII_DECRYPT !== "false";
+    const candidates: Array<{ useLegacyKey: boolean; aad: string; isLegacy: boolean }> = [
+      { useLegacyKey: false, aad: primaryAad, isLegacy: false },
+    ];
     // Backward-compatible fallback for legacy envelopes encrypted before recordId/uidHash AAD or HKDF master derivation
-    if (binding && (binding.recordId || binding.uidHash)) {
-      candidates.push({ useLegacyKey: false, aad: this.buildAad(deploymentId, aadSuffix) });
-    }
-    if (this.legacyKeyRing.has(kmsKeyVersion) || this.legacyMasterKey) {
-      candidates.push({ useLegacyKey: true, aad: primaryAad });
+    if (allowLegacyFallback) {
       if (binding && (binding.recordId || binding.uidHash)) {
-        candidates.push({ useLegacyKey: true, aad: this.buildAad(deploymentId, aadSuffix) });
+        candidates.push({ useLegacyKey: false, aad: this.buildAad(deploymentId, aadSuffix), isLegacy: true });
+      }
+      if (this.legacyKeyRing.has(kmsKeyVersion)) {
+        candidates.push({ useLegacyKey: true, aad: primaryAad, isLegacy: true });
+        if (binding && (binding.recordId || binding.uidHash)) {
+          candidates.push({ useLegacyKey: true, aad: this.buildAad(deploymentId, aadSuffix), isLegacy: true });
+        }
       }
     }
     let lastErr: unknown;
@@ -259,6 +266,10 @@ export class PiiEnvelopeCrypto {
       try {
         const key = this.deriveDeploymentKey(deploymentId, kmsKeyVersion, c.useLegacyKey);
         const decrypted = aes256GcmDecrypt(key, envelope, c.aad);
+        if (c.isLegacy && !this.warnedLegacyDecrypt) {
+          this.warnedLegacyDecrypt = true;
+          console.warn("[ftdp-node] Decrypted PII envelope using legacy key/AAD fallback; consider re-encrypting legacy vault records.");
+        }
         return JSON.parse(decrypted.toString("utf8")) as Record<string, unknown>;
       } catch (err) {
         lastErr = err;

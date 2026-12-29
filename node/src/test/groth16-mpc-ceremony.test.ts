@@ -147,3 +147,25 @@ test("Firefox moz-extension:// CORS is allowed ONLY on public read-only union ca
     else process.env.FTDP_ALLOWED_EXTENSION_ORIGINS = prevAllowed;
   }
 });
+
+test("Groth16 prover fails closed in production without ceremony key or explicit dev SRS opt-in", () => {
+  const prevEnv = process.env.NODE_ENV;
+  const prevPath = process.env.FTDP_ZK_CEREMONY_KEY_PATH;
+  const prevDev = process.env.FTDP_ALLOW_DEV_GROTH16_SRS;
+  process.env.NODE_ENV = "production";
+  delete process.env.FTDP_ZK_CEREMONY_KEY_PATH;
+  delete process.env.FTDP_ALLOW_DEV_GROTH16_SRS;
+  try {
+    assert.throws(() => getFtdpGroth16Keypair(), /FTDP_ZK_CEREMONY_KEY_PATH is required in production/);
+    process.env.FTDP_ALLOW_DEV_GROTH16_SRS = "true";
+    const kp = getFtdpGroth16Keypair();
+    assert.equal(kp.soundness, "dev-attestation-only");
+  } finally {
+    if (prevEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevEnv;
+    if (prevPath === undefined) delete process.env.FTDP_ZK_CEREMONY_KEY_PATH;
+    else process.env.FTDP_ZK_CEREMONY_KEY_PATH = prevPath;
+    if (prevDev === undefined) delete process.env.FTDP_ALLOW_DEV_GROTH16_SRS;
+    else process.env.FTDP_ALLOW_DEV_GROTH16_SRS = prevDev;
+  }
+});

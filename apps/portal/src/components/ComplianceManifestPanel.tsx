@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { safeNodeFetch } from "../lib/api";
 
 interface SubProcessor {
   id: string;
@@ -47,6 +48,7 @@ const PRESET_PROCESSORS: SubProcessor[] = [
 
 interface ComplianceManifestPanelProps {
   apiBase: string;
+  allowCustomOriginJwt?: boolean;
   isSignedIn: boolean;
   authJwt: string;
   selectedDepId: string;
@@ -60,6 +62,7 @@ interface ComplianceManifestPanelProps {
 
 export function ComplianceManifestPanel({
   apiBase,
+  allowCustomOriginJwt = false,
   isSignedIn,
   authJwt,
   selectedDepId,
@@ -92,9 +95,10 @@ export function ComplianceManifestPanel({
     setLoading(true);
     setLoadingCerts(true);
     try {
-      const mRes = await fetch(
-        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/manifest`,
-        { signal }
+      const mRes = await safeNodeFetch(
+        apiBase,
+        `/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/manifest`,
+        { signal, allowCustomOriginJwt }
       );
       if (signal?.aborted) return;
       if (mRes.ok) {
@@ -133,9 +137,10 @@ export function ComplianceManifestPanel({
       }
 
       if (authJwt) {
-        const cRes = await fetch(
-          `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/revocations`,
-          { headers: { Authorization: `Bearer ${authJwt}` }, signal }
+        const cRes = await safeNodeFetch(
+          apiBase,
+          `/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/revocations`,
+          { bearerToken: authJwt, allowCustomOriginJwt, signal }
         );
         if (signal?.aborted) return;
         if (cRes.ok) {
@@ -157,7 +162,7 @@ export function ComplianceManifestPanel({
         setLoadingCerts(false);
       }
     }
-  }, [apiBase, authJwt, selectedDepId, notify]);
+  }, [apiBase, allowCustomOriginJwt, authJwt, selectedDepId, notify]);
 
   useEffect(() => {
     setDomain("");
@@ -212,14 +217,14 @@ export function ComplianceManifestPanel({
     if (!authJwt || !selectedDepId) return;
     setSaving(true);
     try {
-      const res = await fetch(
-        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/manifest`,
+      const res = await safeNodeFetch(
+        apiBase,
+        `/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/manifest`,
         {
           method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${authJwt}`,
-          },
+          headers: { "Content-Type": "application/json" },
+          bearerToken: authJwt,
+          allowCustomOriginJwt,
           body: JSON.stringify({
             domain: domain.trim(),
             policyVersion: policyVersion.trim(),

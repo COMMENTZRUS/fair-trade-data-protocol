@@ -2,7 +2,7 @@
   "name": "@ftdp/node",
   "version": "1.0.0",
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.13.0"
   },
   "description": "Self-hostable Fair Trade Data Protocol (FTDP) reference node: Stream/Ingestion API, Segregated Record Store, Opt-In Merkle Service, Access Gate, and Data Union Metering",
   "license": "MIT",

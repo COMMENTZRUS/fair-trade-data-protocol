@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { safeNodeFetch } from "../lib/api";
 
 interface WebhookItem {
   id: string;
@@ -19,6 +20,7 @@ const COMPLIANCE_WEBHOOK_EVENTS = [
 
 interface ComplianceWebhooksPanelProps {
   apiBase: string;
+  allowCustomOriginJwt?: boolean;
   isSignedIn: boolean;
   authJwt: string;
   selectedDepId: string;
@@ -31,6 +33,7 @@ interface ComplianceWebhooksPanelProps {
 
 export function ComplianceWebhooksPanel({
   apiBase,
+  allowCustomOriginJwt = false,
   isSignedIn,
   authJwt,
   selectedDepId,
@@ -56,9 +59,10 @@ export function ComplianceWebhooksPanel({
     if (!authJwt || !selectedDepId) return;
     setLoading(true);
     try {
-      const res = await fetch(
-        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/webhooks`,
-        { headers: { Authorization: `Bearer ${authJwt}` }, signal }
+      const res = await safeNodeFetch(
+        apiBase,
+        `/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/webhooks`,
+        { bearerToken: authJwt, allowCustomOriginJwt, signal }
       );
       if (signal?.aborted) return;
       if (res.ok) {
@@ -76,7 +80,7 @@ export function ComplianceWebhooksPanel({
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [apiBase, authJwt, selectedDepId, notify]);
+  }, [apiBase, allowCustomOriginJwt, authJwt, selectedDepId, notify]);
 
   useEffect(() => {
     setWebhooks([]);
@@ -104,14 +108,14 @@ export function ComplianceWebhooksPanel({
     setCreating(true);
     setNewSecretBanner(null);
     try {
-      const res = await fetch(
-        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/webhooks`,
+      const res = await safeNodeFetch(
+        apiBase,
+        `/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/webhooks`,
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${authJwt}`,
-          },
+          headers: { "Content-Type": "application/json" },
+          bearerToken: authJwt,
+          allowCustomOriginJwt,
           body: JSON.stringify({ url: urlInput.trim(), events: selectedEvents }),
         }
       );
@@ -139,9 +143,10 @@ export function ComplianceWebhooksPanel({
   const handleDelete = async (id: string) => {
     if (!authJwt || !selectedDepId) return;
     try {
-      const res = await fetch(
-        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/webhooks/${encodeURIComponent(id)}`,
-        { method: "DELETE", headers: { Authorization: `Bearer ${authJwt}` } }
+      const res = await safeNodeFetch(
+        apiBase,
+        `/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/webhooks/${encodeURIComponent(id)}`,
+        { method: "DELETE", bearerToken: authJwt, allowCustomOriginJwt }
       );
       if (res.ok) {
         notify?.("Webhook removed.");
@@ -158,9 +163,10 @@ export function ComplianceWebhooksPanel({
     if (!authJwt || !selectedDepId) return;
     setTestingId(id);
     try {
-      const res = await fetch(
-        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/webhooks/${encodeURIComponent(id)}/test`,
-        { method: "POST", headers: { Authorization: `Bearer ${authJwt}` } }
+      const res = await safeNodeFetch(
+        apiBase,
+        `/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/webhooks/${encodeURIComponent(id)}/test`,
+        { method: "POST", bearerToken: authJwt, allowCustomOriginJwt }
       );
       const json = (await res.json().catch(() => ({}))) as {
         ok?: boolean;

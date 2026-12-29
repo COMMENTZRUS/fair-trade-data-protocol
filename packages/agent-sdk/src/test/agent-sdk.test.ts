@@ -16,7 +16,7 @@ test("@ftdp/agent-sdk decodes x402 headers, handles automatic 402->pay->retry, a
     scheme: "exact-solana-spl",
     network: "solana:mainnet-beta",
     mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-    recipient: "CRQJwDUwACWJLPNTn6aP14RyprA69jiEXUJuGxuUDQdH",
+    recipient: "8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui",
     amountUsdc: 0.01,
     amountRaw: "10000",
     amountBaseUnits: "10000",
@@ -149,7 +149,7 @@ test("H14: FtdpAgentClient.queryUnion rejects tampered amountBaseUnits/amountRaw
     scheme: "exact-solana-spl",
     network: "solana:mainnet-beta",
     mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-    recipient: "CRQJwDUwACWJLPNTn6aP14RyprA69jiEXUJuGxuUDQdH",
+    recipient: "8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui",
     amountUsdc: 0.29, // classic IEEE-754 drift case: 0.29 * 1e6 === 289999.99999999994
     amountRaw: "290000",
     amountBaseUnits: "290000",
@@ -173,6 +173,36 @@ test("H14: FtdpAgentClient.queryUnion rejects tampered amountBaseUnits/amountRaw
   const progRecipient = makeClient({ ...validBase, recipient: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" });
   await assert.rejects(() => progRecipient.client.queryUnion("du_test"), /recipient/i);
   assert.equal(progRecipient.wasPayCalled(), false);
+
+  // Off-curve PDA recipient rejected unless explicitly pinned
+  const offCurveRecipient = makeClient({ ...validBase, recipient: "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs" });
+  await assert.rejects(() => offCurveRecipient.client.queryUnion("du_test"), /recipient/i);
+  assert.equal(offCurveRecipient.wasPayCalled(), false);
+
+  // Explicit expectedRecipient pin allows a known non-program PDA treasury
+  let pinnedPaid = false;
+  const pinnedClient = new FtdpAgentClient({
+    baseUrl: "https://ftdp-node-production.up.railway.app",
+    maxPriceUsdc: 1.0,
+    expectedRecipient: "CRQJwDUwACWJLPNTn6aP14RyprA69jiEXUJuGxuUDQdH",
+    fetchImpl: async (_url, init) => {
+      const hdrs = (init?.headers || {}) as Record<string, string>;
+      if (!hdrs["X-Payment"]) {
+        return new Response(
+          JSON.stringify({ paymentRequirements: { ...validBase, recipient: "CRQJwDUwACWJLPNTn6aP14RyprA69jiEXUJuGxuUDQdH" } }),
+          { status: 402 }
+        );
+      }
+      return new Response(JSON.stringify({ settled: true }), { status: 200 });
+    },
+    x402Pay: async () => {
+      pinnedPaid = true;
+      return { nonce: validBase.nonce, txSignature: "sig" };
+    },
+  });
+  const pinnedRes = await pinnedClient.queryUnion("du_test");
+  assert.equal(pinnedPaid, true);
+  assert.equal(pinnedRes.settled, true);
 
   // Expired quote
   const expired = makeClient({ ...validBase, expiresAt: new Date(Date.now() - 10_000).toISOString() });

@@ -24,11 +24,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
       - name: Install @solana/web3.js & @solana/spl-token
-        run: npm install --no-save --no-audit --no-fund @solana/web3.js@1.98.4 @solana/spl-token@0.4.9
+        run: npm install --no-save --ignore-scripts --no-audit --no-fund @solana/web3.js@1.98.4 @solana/spl-token@0.4.9
       - name: Run live on-chain Solana Devnet E2E test against audited Admin Union
         env:
           SOLANA_DEVNET_KEYPAIR_JSON: ${{ secrets.SOLANA_DEVNET_KEYPAIR_JSON }}

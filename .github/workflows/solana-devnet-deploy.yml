@@ -28,6 +28,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
+          persist-credentials: false
 
       - name: Install Pinned Agave / Solana CLI & sBPFv3 Platform Tools (x86_64 Linux)
         env:
@@ -52,11 +53,14 @@ jobs:
           SOLANA_DEVNET_KEYPAIR_JSON: ${{ secrets.SOLANA_DEVNET_KEYPAIR_JSON }}
           RECLAIM_IDS: ${{ inputs.reclaim_program_ids }}
         run: |
+          umask 077
           mkdir -p ~/.config/solana
           if [ -n "$SOLANA_DEVNET_KEYPAIR_JSON" ]; then
             printf '%s' "$SOLANA_DEVNET_KEYPAIR_JSON" > ~/.config/solana/id.json
+            chmod 600 ~/.config/solana/id.json
           else
             solana-keygen new --no-bip39-passphrase --force -o ~/.config/solana/id.json
+            chmod 600 ~/.config/solana/id.json
             solana airdrop 2 --url devnet || true
           fi
           solana config set --url devnet
@@ -117,3 +121,9 @@ jobs:
           echo "### FTDP SPL Transfer-Hook Union (Devnet)" >> "$GITHUB_STEP_SUMMARY"
           echo "- Program ID: \`$SPL_PID\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Solscan: https://solscan.io/account/$SPL_PID?cluster=devnet" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Cleanup Ephemeral Keypairs
+        if: always()
+        run: |
+          # Note: ephemeral Devnet program keypairs generated during deploy are discarded here (non-upgradable unless persisted as a secret).
+          rm -f ~/.config/solana/id.json contracts-solana/admin-union/target/deploy/*-keypair.json contracts-solana/spl-union/target/deploy/*-keypair.json

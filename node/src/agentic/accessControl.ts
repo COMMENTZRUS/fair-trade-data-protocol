@@ -1419,7 +1419,12 @@ export async function lookupSolanaAccessGrant(params: {
     process.env.FTDP_SOLANA_ADMIN_UNION_PROGRAM_ID || SOLANA_MAINNET_PROGRAMS.adminUnion.programId
   ).trim();
   const envAdminPda = (process.env.FTDP_SOLANA_ADMIN_SPLITTER_PDA || "").trim();
-  const configuredCluster = (process.env.FTDP_SOLANA_CLUSTER || "").trim().toLowerCase();
+  const isProdCluster =
+    (process.env.NODE_ENV || "").toLowerCase() === "production" ||
+    Boolean(process.env.RAILWAY_ENVIRONMENT);
+  let configuredCluster = (process.env.FTDP_SOLANA_CLUSTER || "").trim().toLowerCase();
+  if (configuredCluster === "mainnet") configuredCluster = "mainnet-beta";
+  if (!configuredCluster && isProdCluster) configuredCluster = "mainnet-beta";
   const splitterPda = (
     storedUnion?.splitterAddress && isValidSolanaPubkey(storedUnion.splitterAddress)
       ? storedUnion.splitterAddress

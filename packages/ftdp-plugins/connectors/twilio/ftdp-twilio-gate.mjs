@@ -4,6 +4,7 @@
  * and 8 AM - 9 PM local quiet hours before dispatching via Twilio REST API.
  */
 import crypto from "node:crypto";
+import { assertValidFtdpEndpoint, safeFetch } from "../ftdp-http.mjs";
 
 function normalizeE164(raw) {
   const s = String(raw || "").trim();
@@ -28,9 +29,10 @@ export async function sendSmsWithFtdpGate({
 }) {
   const e164 = normalizeE164(toNumber);
   if (!e164) return { sent: false, blocked: true, reason: "invalid_e164_phone" };
+  const safeEndpoint = assertValidFtdpEndpoint(endpoint);
   const subjectHash = "0x" + crypto.createHash("sha256").update(`${deploymentId}:phone:${e164}`).digest("hex");
 
-  const gateRes = await fetch(`${endpoint.replace(/\/+$/, "")}/v1/compliance/check`, {
+  const gateRes = await safeFetch(`${safeEndpoint}/v1/compliance/check`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-ftdp-write-token": writeToken },
     body: JSON.stringify({
@@ -41,7 +43,7 @@ export async function sendSmsWithFtdpGate({
       subjectHashes: [subjectHash],
     }),
   });
-  const gate = await gateRes.json();
+  const gate = await gateRes.json().catch(() => ({}));
   const entry = gate?.results?.[0];
   if (!gateRes.ok || entry?.decision !== "allow") {
     return { sent: false, blocked: true, reason: entry?.reason || `gate_http_${gateRes.status}` };
@@ -49,7 +51,7 @@ export async function sendSmsWithFtdpGate({
 
   const form = new URLSearchParams({ From: fromNumber, To: e164, Body: body });
   const auth = Buffer.from(`${twilioAccountSid}:${twilioAuthToken}`).toString("base64");
-  const twRes = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(twilioAccountSid)}/Messages.json`, {
+  const twRes = await safeFetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(twilioAccountSid)}/Messages.json`, {
     method: "POST",
     headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/x-www-form-urlencoded" },
     body: form.toString(),

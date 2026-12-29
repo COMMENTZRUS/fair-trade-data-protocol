@@ -15,6 +15,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
@@ -34,12 +35,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
       - name: Install @ftdp/da-anchor, @ftdp/agent-sdk, @ftdp/sdk, and @ftdp/node workspace dependencies
-        # No committed root package-lock.json exists for these workspaces; keep npm install until a workspace lockfile is committed.
-        run: npm install --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --no-audit --no-fund
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --no-audit --no-fund
+          else
+            echo "::warning::Root package-lock.json is not committed yet; falling back to npm install until committed."
+            npm install --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --no-audit --no-fund
+          fi
       - name: Build & test @ftdp/da-anchor
         working-directory: packages/da-anchor
         run: |
@@ -98,6 +106,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
@@ -105,8 +114,12 @@ jobs:
         run: |
           npm ci --prefix contracts --no-audit --no-fund
           npm run compile:solc --prefix contracts
-          # No committed root package-lock.json exists for these workspaces; keep npm install until a workspace lockfile is committed.
-          npm install --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --no-audit --no-fund
+          if [ -f package-lock.json ]; then
+            npm ci --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --no-audit --no-fund
+          else
+            echo "::warning::Root package-lock.json is not committed yet; falling back to npm install until committed."
+            npm install --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --no-audit --no-fund
+          fi
           npm run build --prefix packages/da-anchor
           npm run build --prefix packages/agent-sdk
           npm run build --prefix sdk
@@ -125,6 +138,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Install wasm32 target & build/test FTDP LensVM crate
         working-directory: node/lenses/anon-v1-to-v1_1
         run: |
@@ -138,6 +153,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
+          persist-credentials: false
       - name: Check & unit-test standalone FTDP Solana Admin MultiSplitter (u128 RPS)
         working-directory: contracts-solana/admin-union
         run: cargo test --lib
@@ -157,15 +173,16 @@ jobs:
           echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
           solana --version
+          cargo build-sbf --tools-version v1.58 --install-only
           cargo build-sbf --version
-      - name: Build Solana SBF programs (admin-union & spl-union)
+      - name: Build Solana SBF programs (admin-union & spl-union, sBPFv3)
         run: |
           export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
           mkdir -p contracts-solana/admin-union/target/deploy contracts-solana/spl-union/target/deploy
-          cargo build-sbf \
+          cargo build-sbf --tools-version v1.58 --arch v3 \
             --manifest-path contracts-solana/admin-union/programs/multi-splitter-solana/Cargo.toml \
             --sbf-out-dir contracts-solana/admin-union/target/deploy
-          cargo build-sbf \
+          cargo build-sbf --tools-version v1.58 --arch v3 \
             --manifest-path contracts-solana/spl-union/programs/multi-splitter-solana/Cargo.toml \
             --sbf-out-dir contracts-solana/spl-union/target/deploy
           ls -lh contracts-solana/admin-union/target/deploy/*.so contracts-solana/spl-union/target/deploy/*.so
@@ -174,14 +191,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Install Rust 1.97.1 & native build deps
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev clang cmake build-essential
           rustup toolchain install 1.97.1 --profile minimal
           rustup default 1.97.1
-      - name: Install RISC Zero v3.2.0 toolchain (rust, cargo-risczero 3.2.0, r0vm 3.2.0)
+      - name: Install RISC Zero v3.2.0 toolchain (SHA-256 verified rzup installer)
+        env:
+          RZUP_INSTALLER_SHA256: ${{ vars.RZUP_INSTALLER_SHA256 }}
         run: |
-          curl -fsSL https://risczero.com/install | bash
+          if [ -z "$RZUP_INSTALLER_SHA256" ]; then
+            echo "ERROR: Repository variable RZUP_INSTALLER_SHA256 must be set to the verified SHA-256 of https://risczero.com/install (see zk/risc0-union-prover/Dockerfile)." >&2
+            exit 1
+          fi
+          INSTALLER=$(mktemp)
+          trap 'rm -f "$INSTALLER"' EXIT
+          curl -fsSL https://risczero.com/install -o "$INSTALLER"
+          printf '%s  %s\n' "$RZUP_INSTALLER_SHA256" "$INSTALLER" | sha256sum -c -
+          bash "$INSTALLER"
           echo "$HOME/.risc0/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.risc0/bin:$HOME/.cargo/bin:$PATH"
           "$HOME/.risc0/bin/rzup" install rust
@@ -189,25 +218,19 @@ jobs:
           "$HOME/.risc0/bin/rzup" install r0vm 3.2.0
           "$HOME/.risc0/bin/rzup" show
           ls -la "$HOME/.risc0/bin"
-      - name: Test & build ftdp-risc0-prover (v3.2.0)
+      - name: Test & build ftdp-risc0-prover (v3.2.0, locked)
         working-directory: zk/risc0-union-prover
         run: |
-          cargo test -p ftdp-risc0-core
-          cargo build --release --bin ftdp-risc0-prover
+          cargo test --locked -p ftdp-risc0-core
+          cargo build --release --locked --bin ftdp-risc0-prover
           ls -lh Cargo.lock target/release/ftdp-risc0-prover
-      - name: Upload generated Cargo.lock files
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: risc0-prover-cargo-lock
-          path: |
-            zk/risc0-union-prover/Cargo.lock
-            zk/risc0-union-prover/methods/guest/Cargo.lock
-          if-no-files-found: warn
 
   docker-smoke:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Build & smoke-test node/Dockerfile /health endpoint
         run: |
           docker build -f node/Dockerfile -t ftdp-node:ci .
@@ -234,6 +257,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
@@ -251,37 +276,100 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
       - name: Install & build node deps required by extension ZK verifier tests
         run: |
-          npm install --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --no-audit --no-fund
+          if [ -f package-lock.json ]; then
+            npm ci --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --no-audit --no-fund
+          else
+            echo "::warning::Root package-lock.json is not committed yet; falling back to npm install until committed."
+            npm install --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --no-audit --no-fund
+          fi
           npm run build --prefix packages/da-anchor
           npm run build --prefix sdk
           npm run build --prefix node
       - name: Run Living History extension firewall & security tests
         run: node --test apps/passport-extension/test/firewall.test.mjs
+      - name: Run @ftdp/import privacy firewall tests
+        run: node --test packages/ftdp-import/test/import.test.mjs
       - name: Run Shopify plugin HMAC, App Proxy & GDPR webhook tests
         run: node --test packages/ftdp-plugins/shopify/test/shopify-webhooks.test.mjs
+      - name: Syntax-check plugins, connectors & verify ZIP parity
+        run: |
+          node --check packages/ftdp-plugins/connectors/ftdp-http.mjs
+          node --check packages/ftdp-plugins/connectors/hubspot/ftdp-hubspot-sync.mjs
+          node --check packages/ftdp-plugins/connectors/klaviyo/ftdp-klaviyo-sync.mjs
+          node --check packages/ftdp-plugins/connectors/mailchimp/ftdp-mailchimp-sync.mjs
+          node --check packages/ftdp-plugins/connectors/sendgrid/ftdp-sendgrid-gate.mjs
+          node --check packages/ftdp-plugins/connectors/twilio/ftdp-twilio-gate.mjs
+          node --check packages/ftdp-plugins/shopify/app/server.mjs
+          node --check packages/ftdp-plugins/shopify/extensions/ftdp-web-pixel/src/index.js
+          node --check packages/ftdp-plugins/shopify/extensions/ftdp-consent-theme/assets/ftdp-shopify.js
+          node --check packages/ftdp-plugins/wordpress/ftdp-compliance/assets/ftdp-wp.js
+          if command -v php >/dev/null 2>&1; then
+            find packages/ftdp-plugins/wordpress -name '*.php' -exec php -l {} +
+          else
+            echo "::warning::php CLI not available; skipping php -l"
+          fi
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const crypto = require("crypto");
+            const { execFileSync } = require("child_process");
+            const sha = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
+            const checks = [
+              ["apps/portal/public/downloads/ftdp-wordpress-plugin.zip", "ftdp-compliance/", "packages/ftdp-plugins/wordpress/ftdp-compliance"],
+              ["apps/portal/public/downloads/ftdp-shopify-app.zip", "ftdp-shopify-compliance/", "packages/ftdp-plugins/shopify"],
+              ["apps/portal/public/downloads/ftdp-marketing-connectors.zip", "ftdp-marketing-connectors/", "packages/ftdp-plugins/connectors"],
+            ];
+            for (const [zipPath, prefix, srcRoot] of checks) {
+              const tmp = fs.mkdtempSync("/tmp/ftdp-zip-");
+              execFileSync("unzip", ["-q", zipPath, "-d", tmp]);
+              const base = path.join(tmp, prefix);
+              const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+                const full = path.join(dir, e.name);
+                return e.isDirectory() ? walk(full) : [full];
+              });
+              for (const file of walk(base)) {
+                const rel = path.relative(base, file);
+                if (/(^|\/)\.env($|\.)(?!example$)/.test(rel) || /\.test\./.test(rel)) {
+                  throw new Error("Forbidden file in " + zipPath + ": " + rel);
+                }
+                let src = path.join(srcRoot, rel);
+                if (zipPath.includes("connectors") && rel === "README.md") src = "packages/ftdp-plugins/README.md";
+                if (zipPath.includes("connectors") && rel.startsWith("zapier/")) src = path.join("packages/ftdp-plugins", rel);
+                if (!fs.existsSync(src) || sha(file) !== sha(src)) {
+                  throw new Error("ZIP drift in " + zipPath + ": " + rel);
+                }
+              }
+              fs.rmSync(tmp, { recursive: true, force: true });
+            }
+            console.log("Plugin ZIP parity OK");
+          '
 
   security-audit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
-      - name: Non-blocking npm audit (portal production dependencies)
+      - name: npm audit gate (portal production dependencies, high+)
         working-directory: apps/portal
-        continue-on-error: true
         run: npm audit --omit=dev --audit-level=high
-      - name: Non-blocking npm audit (contracts production dependencies)
+      - name: npm audit gate (contracts production dependencies, high+)
         working-directory: contracts
-        continue-on-error: true
         run: npm audit --omit=dev --audit-level=high
-      - name: Non-blocking npm audit (SDK & node workspaces)
-        continue-on-error: true
+      - name: npm audit gate (SDK & node workspaces, high+)
         run: |
-          npm install --package-lock-only --workspaces --ignore-scripts --no-audit --no-fund
+          if [ ! -f package-lock.json ]; then
+            echo "::warning::Root package-lock.json is not committed yet; generating temporary lockfile for audit."
+            npm install --package-lock-only --workspaces --ignore-scripts --no-audit --no-fund
+          fi
           npm audit --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --omit=dev --audit-level=high

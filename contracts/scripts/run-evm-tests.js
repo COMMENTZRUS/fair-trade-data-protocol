@@ -1782,13 +1782,92 @@ test("RiscZeroUnionSettlement: zero-PII proof verification, chunked Merkle share
   assert.strictEqual(await splitter.call("availableAllotment", pub2.address, usdc.address), ethers.parseUnits("300", 6));
   assert.strictEqual(await splitter.call("availableAllotment", pub3.address, usdc.address), ethers.parseUnits("200", 6));
 
-  // Irreversibly lock ZK-only settlement
+  // Irreversibly lock ZK-only settlement — first verify PendingSplitterTransfer guard (P2-1)
+  await settlement.tx(owner, "transferSplitterOwnership", [admin.address]);
+  await expectRevert(settlement.tx(owner, "setZkEnforced", [true]), "PendingSplitterTransfer", settlement.iface);
+  await settlement.tx(owner, "cancelSplitterOwnershipTransfer", []);
   await expectRevert(settlement.tx(owner, "setZkEnforced", [false]), "CannotDisableZkEnforcement", settlement.iface);
   await settlement.tx(owner, "setZkEnforced", [true]);
   await expectRevert(settlement.tx(owner, "setImageId", [ethers.keccak256(ethers.toUtf8Bytes("other"))]), "ZkEnforcementLocked", settlement.iface);
   await expectRevert(settlement.tx(owner, "setVerifier", [anyone.address]), "ZkEnforcementLocked", settlement.iface);
   await expectRevert(settlement.tx(owner, "transferSplitterOwnership", [admin.address]), "ZkEnforcementLocked", settlement.iface);
+  await expectRevert(settlement.tx(owner, "cancelSplitterOwnershipTransfer", []), "ZkEnforcementLocked", settlement.iface);
   await expectRevert(splitter.tx(admin, "setSharesMulti", [chunk0]), "NotOwner", splitter.iface);
+});
+
+test("Hardening pass (#160): fresh eth-splitter parity, Ownable2Step registries/escrows, and self-address guards", async () => {
+  const env = await createTestEnv(6);
+  const [owner, newOwner, outsider, minter, pendingMinter] = env.wallets;
+  const usdc = await env.deploy(owner, "MockERC20", ["USD Coin", "USDC", 6]);
+  const stray = await env.deploy(owner, "MockERC20", ["Stray", "STR", 18]);
+  await usdc.tx(owner, "mint", [owner.address, ethers.parseUnits("1000", 6)]);
+  await stray.tx(owner, "mint", [owner.address, ethers.parseEther("10")]);
+
+  const tokens = [ethers.ZeroAddress, usdc.address];
+  const factory = await env.deployDataUnionFactory(owner, tokens, owner.address);
+
+  // 1. Fresh FtdpAdminSplitter includes UPSTREAM_PULL_GAS + self-target guards on sweepUnallocated & recoverNonSplitToken
+  await factory.tx(owner, "createAdminDataUnion", ["hp-admin", "HP Admin", owner.address, tokens, ethers.ZeroAddress, 0n]);
+  const adminSplitterAddr = await factory.call("allUnions", 0);
+  const adminSplitter = env.bind(adminSplitterAddr, "FtdpAdminSplitter");
+  assert.strictEqual(await adminSplitter.call("UPSTREAM_PULL_GAS"), 500000n);
+  await usdc.tx(owner, "transfer", [adminSplitterAddr, ethers.parseUnits("100", 6)]);
+  await adminSplitter.tx(owner, "saveRPS", []);
+  await expectRevert(
+    adminSplitter.tx(owner, "sweepUnallocated", [usdc.address, adminSplitterAddr, ethers.parseUnits("10", 6)]),
+    "InvalidBeneficiary",
+    adminSplitter.iface
+  );
+  await stray.tx(owner, "transfer", [adminSplitterAddr, ethers.parseEther("1")]);
+  await expectRevert(
+    adminSplitter.tx(owner, "recoverNonSplitToken", [stray.address, adminSplitterAddr, ethers.parseEther("1")]),
+    "InvalidBeneficiary",
+    adminSplitter.iface
+  );
+
+  // 2. Fresh FtdpShareToken & VotesSplitterShare include cancelMinterTransfer()
+  await factory.tx(owner, "createERC20DataUnion", ["hp-erc20", "HP ERC20", "HPE", 100n, owner.address, minter.address, tokens, ethers.ZeroAddress, 0n]);
+  const erc20Info = await factory.call("unionInfo", await factory.call("allUnions", 1));
+  const shareTok = env.bind(erc20Info.sharesToken, "FtdpShareToken");
+  await shareTok.tx(minter, "proposeMinter", [pendingMinter.address]);
+  await shareTok.tx(minter, "cancelMinterTransfer", []);
+  await expectRevert(shareTok.tx(pendingMinter, "acceptMinter", []), "NotPendingMinter", shareTok.iface);
+
+  await factory.tx(owner, "createVotesDataUnion", ["hp-votes", "HP Votes", "HPV", 100n, owner.address, minter.address, tokens, ethers.ZeroAddress, 0n]);
+  const votesInfo = await factory.call("unionInfo", await factory.call("allUnions", 2));
+  const votesTok = env.bind(votesInfo.sharesToken, "VotesSplitterShare");
+  await votesTok.tx(minter, "proposeMinter", [pendingMinter.address]);
+  await votesTok.tx(minter, "cancelMinterTransfer", []);
+  await expectRevert(votesTok.tx(pendingMinter, "acceptMinter", []), "NotPendingMinter", votesTok.iface);
+
+  // 3. Ownable2Step across ClientConfigManager, AccessPermissions, ComputeToDataEscrow, DataCleanRoomEscrow + self-address guards
+  const clientConfig = await env.deploy(owner, "ClientConfigManager", [owner.address]);
+  const accessPermissions = await env.deploy(owner, "AccessPermissions", [clientConfig.address, owner.address]);
+  const c2d = await env.deploy(owner, "ComputeToDataEscrow", [clientConfig.address, accessPermissions.address, owner.address]);
+  const dcr = await env.deploy(owner, "DataCleanRoomEscrow", [owner.address]);
+
+  for (const c of [clientConfig, accessPermissions, c2d, dcr]) {
+    await c.tx(owner, "transferOwnership", [newOwner.address]);
+    assert.strictEqual(await c.call("owner"), owner.address);
+    assert.strictEqual(await c.call("pendingOwner"), newOwner.address);
+    await expectRevert(c.tx(outsider, "acceptOwnership", []), "OwnableUnauthorizedAccount", c.iface);
+    await c.tx(newOwner, "acceptOwnership", []);
+    assert.strictEqual(await c.call("owner"), newOwner.address);
+  }
+
+  const depId = ethers.keccak256(ethers.toUtf8Bytes("dep:self-guard"));
+  await clientConfig.tx(owner, "registerDeploymentWithSalt", [depId, owner.address, 0n]);
+  const predictedDep = await clientConfig.call("predictDeploymentId", owner.address, depId);
+  await expectRevert(
+    c2d.tx(owner, "setDeploymentBeneficiary", [predictedDep, c2d.address]),
+    "InvalidAddress",
+    c2d.iface
+  );
+  await expectRevert(
+    dcr.tx(owner, "createCleanRoom", [depId, dcr.address, usdc.address, 10n, 0n, ethers.ZeroHash]),
+    "InvalidSplitter",
+    dcr.iface
+  );
 });
 
 (async () => {

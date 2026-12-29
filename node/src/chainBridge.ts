@@ -24,9 +24,11 @@ export interface ChainBridge {
     merkleProof: string[];
   }): Promise<boolean>;
   commitOptInMerkleRoot(deploymentId: string, merkleRoot: string): Promise<{ txHash: string }>;
+  destroy?(): void;
 }
 
 export class EthersChainBridge implements ChainBridge {
+  private readonly provider: ethers.JsonRpcProvider;
   private readonly clientConfig: ethers.Contract;
   private readonly accessPermissions: ethers.Contract;
   private readonly accessPermissionsWriter?: ethers.Contract;
@@ -37,13 +39,17 @@ export class EthersChainBridge implements ChainBridge {
     accessPermissionsAddress: string;
     operatorPrivateKey?: string;
   }) {
-    const provider = new ethers.JsonRpcProvider(params.rpcUrl);
-    this.clientConfig = new ethers.Contract(params.clientConfigAddress, CLIENT_CONFIG_ABI, provider);
-    this.accessPermissions = new ethers.Contract(params.accessPermissionsAddress, ACCESS_PERMISSIONS_ABI, provider);
+    this.provider = new ethers.JsonRpcProvider(params.rpcUrl);
+    this.clientConfig = new ethers.Contract(params.clientConfigAddress, CLIENT_CONFIG_ABI, this.provider);
+    this.accessPermissions = new ethers.Contract(params.accessPermissionsAddress, ACCESS_PERMISSIONS_ABI, this.provider);
     if (params.operatorPrivateKey) {
-      const signer = new ethers.Wallet(params.operatorPrivateKey, provider);
+      const signer = new ethers.Wallet(params.operatorPrivateKey, this.provider);
       this.accessPermissionsWriter = this.accessPermissions.connect(signer) as ethers.Contract;
     }
+  }
+
+  destroy(): void {
+    this.provider.destroy();
   }
 
   async hasWriteRole(deploymentId: string, signer: string): Promise<boolean> {

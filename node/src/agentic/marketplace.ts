@@ -176,6 +176,7 @@ export interface ComputeAlgorithmRecord {
   status: "active" | "paused";
   createdAt: number;
   curated?: boolean;
+  artifactVerified?: boolean;
 }
 
 export interface PublicGoodDatasetRecord {
@@ -951,6 +952,7 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     maxEpsilonPerRun: 1.0,
     status: "active",
     curated: true,
+    artifactVerified: false,
   },
   {
     id: "alg_ftdp_rag_quality_v1",
@@ -971,6 +973,7 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     maxEpsilonPerRun: 1.0,
     status: "active",
     curated: true,
+    artifactVerified: false,
   },
   {
     id: "alg_ftdp_cohort_scorer_v1",
@@ -991,6 +994,7 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     maxEpsilonPerRun: 1.0,
     status: "active",
     curated: true,
+    artifactVerified: false,
   },
 ];
 
@@ -1033,6 +1037,9 @@ export function ensureDefaultComputeAlgorithms(store: FtdpStore): Record<string,
       }
       if (typeof existing.description === "string" && existing.description.includes("k>=10")) {
         existing.description = existing.description.replace(/k>=10/g, `k>=${X402_K_THRESHOLD}`);
+      }
+      if (existing.artifactSha256 === def.artifactSha256) {
+        existing.artifactVerified = false;
       }
     }
   }
@@ -1105,8 +1112,8 @@ export async function publishComputeAlgorithm(params: {
   const payoutRail: "solana-usdc" | "ethereum-usdc" =
     input.payoutRail === "ethereum-usdc" ? "ethereum-usdc" : "solana-usdc";
   const wallet = typeof input.authorPayoutWallet === "string" ? input.authorPayoutWallet.trim() : "";
-  if (payoutRail === "solana-usdc" && !SOLANA_PUBKEY_RE.test(wallet)) {
-    return { ok: false, status: 400, error: "authorPayoutWallet must be a valid Solana base58 public key" };
+  if (payoutRail === "solana-usdc" && (!SOLANA_PUBKEY_RE.test(wallet) || !isClaimableSolanaWallet(wallet))) {
+    return { ok: false, status: 400, error: "authorPayoutWallet must be a valid claimable Solana base58 wallet (not a program ID or system account)" };
   }
   if (payoutRail === "ethereum-usdc" && !ethers.isAddress(wallet)) {
     return { ok: false, status: 400, error: "authorPayoutWallet must be a valid Ethereum address" };
@@ -1129,6 +1136,11 @@ export async function publishComputeAlgorithm(params: {
       ? Math.min(4.0, Math.max(0.1, Number(input.maxEpsilonPerRun.toFixed(2))))
       : 1.0;
 
+  const MAX_COMPUTE_ALGORITHMS_PER_AUTHOR = 25;
+  const authorCount = Object.values(map).filter((a) => !a.curated && a.authorActorId === authorActorId).length;
+  if (authorCount >= MAX_COMPUTE_ALGORITHMS_PER_AUTHOR) {
+    return { ok: false, status: 429, error: `Maximum ${MAX_COMPUTE_ALGORITHMS_PER_AUTHOR} algorithms per author reached` };
+  }
   const id = `alg_${crypto.randomBytes(6).toString("hex")}`;
   const alg: ComputeAlgorithmRecord = {
     id,
@@ -1221,7 +1233,14 @@ export async function executeComputeAlgorithm(params: {
   if (!profile) return { status: 404, body: { error: "Data Union not found", unionId } };
 
   const dryRun = Boolean(input.dryRun);
-  const topicFilter = typeof input.topic === "string" && input.topic.trim() ? input.topic.trim() : undefined;
+  if (ag.killSwitch.active) {
+    return { status: 503, body: { error: "agentic_kill_switch_active" } };
+  }
+  const topicFilterRaw = typeof input.topic === "string" && input.topic.trim() ? input.topic.trim().toLowerCase() : undefined;
+  if (topicFilterRaw && !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(topicFilterRaw)) {
+    return { status: 400, body: { error: "invalid_topic_filter" } };
+  }
+  const topicFilter = topicFilterRaw;
   const regionNorm = normalizeRegionCohort(input.region);
   if (input.region !== undefined && regionNorm === null) {
     return { status: 400, body: { error: "invalid_region_filter" } };
@@ -1260,8 +1279,14 @@ export async function executeComputeAlgorithm(params: {
   } | null = null;
 
   if (!dryRun && alg.pricePerRunUsdc > 0) {
-    if (ag.killSwitch.active) {
-      return { status: 503, body: { error: "agentic_kill_switch_active" } };
+    if (alg.payoutRail === "solana-usdc" && (!alg.authorPayoutWallet || !isClaimableSolanaWallet(alg.authorPayoutWallet))) {
+      return {
+        status: 503,
+        body: {
+          error: "algorithm_payout_wallet_unconfigured",
+          message: "Configure FTDP_FOUNDATION_WALLET (or FTDP_PRIVY_ANCHOR_WALLET_ADDRESS) with a claimable Solana wallet before paid execution of this algorithm",
+        },
+      };
     }
     const proof = parseX402PaymentHeader(
       headers,
@@ -1786,6 +1811,11 @@ export function publishPublicGoodDataset(params: {
     return { ok: false, status: 400, error: "linkedUnionId must be a valid canonical Data Union" };
   }
 
+  const MAX_PUBLIC_GOOD_DATASETS_PER_AUTHOR = 20;
+  const authorDatasetCount = Object.values(map).filter((d) => !d.curated && d.publisherActorId === publisherActorId).length;
+  if (authorDatasetCount >= MAX_PUBLIC_GOOD_DATASETS_PER_AUTHOR) {
+    return { ok: false, status: 429, error: `Maximum ${MAX_PUBLIC_GOOD_DATASETS_PER_AUTHOR} public-good datasets per publisher reached` };
+  }
   const id = `pg_${crypto.randomBytes(6).toString("hex")}`;
   const dataset: PublicGoodDatasetRecord = {
     id,

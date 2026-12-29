@@ -121,10 +121,7 @@ export function isOriginAllowedForDeployment(
     const parsed = new URL(originHeader);
     const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
     const isProd = process.env.NODE_ENV === "production" || Boolean(process.env.RAILWAY_ENVIRONMENT);
-    const allowLocalhost =
-      !opts?.excludeLocalhost &&
-      !isProd &&
-      (process.env.NODE_ENV !== "production" || process.env.FTDP_ALLOW_LOCALHOST_ORIGINS === "true");
+    const allowLocalhost = !opts?.excludeLocalhost && !isProd;
     if (allowLocalhost && parsed.protocol === "http:" && (host === "localhost" || host === "127.0.0.1")) {
       return true;
     }
@@ -149,8 +146,9 @@ export function isVerifiedOriginAcrossDeployments(
   } catch {
     return false;
   }
-  const host = parsed.hostname.toLowerCase();
-  const isLocalHttp = parsed.protocol === "http:" && (host === "localhost" || host === "127.0.0.1");
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  const isProd = process.env.NODE_ENV === "production" || Boolean(process.env.RAILWAY_ENVIRONMENT);
+  const isLocalHttp = !isProd && parsed.protocol === "http:" && (host === "localhost" || host === "127.0.0.1");
   if (parsed.protocol !== "https:" && !isLocalHttp) {
     return false;
   }

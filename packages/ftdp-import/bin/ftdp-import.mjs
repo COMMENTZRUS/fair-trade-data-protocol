@@ -5,6 +5,42 @@ import readline from "node:readline";
 import { parseServerLogStreamToZeroPiiRows } from "../src/parser.mjs";
 
 const DEFAULT_NODE = "https://ftdp-node-production.up.railway.app";
+const MAX_RESPONSE_BYTES = 262_144;
+
+async function readBoundedResponseText(res, maxBytes = MAX_RESPONSE_BYTES) {
+  const declaredLen = Number(res.headers.get("content-length") || "0");
+  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`FTDP response exceeded ${maxBytes} byte limit`);
+  }
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error(`FTDP response exceeded ${maxBytes} byte limit`);
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8").decode(combined);
+}
 
 function parseArgs(argv) {
   const out = {
@@ -167,11 +203,12 @@ async function main() {
     const res = await fetch(endpoint, {
       method: "POST",
       headers,
-      body: JSON.stringify({ sourceFormat: "csv", rows: batch }),
+      // ftdp-node /import/historical accepts sourceFormat in {"ga4","plausible","shopify","csv"}; normalized log rows use "csv".
+      body: JSON.stringify({ sourceFormat: "csv", logFormat: args.format, rows: batch }),
       redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
-    const rawBody = await res.text();
+    const rawBody = await readBoundedResponseText(res);
     let json = {};
     try {
       json = rawBody ? JSON.parse(rawBody) : {};

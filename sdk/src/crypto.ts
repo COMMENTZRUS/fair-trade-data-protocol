@@ -314,6 +314,17 @@ export function unwrapDekForRecipient(
   return dek.toString("hex");
 }
 
+const FORBIDDEN_RECORD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function assertSafeRecipientId(recipientId: string): string {
+  const rid = String(recipientId ?? "").trim();
+  if (!rid) throw new Error("Recipient ID must be non-empty");
+  if (FORBIDDEN_RECORD_KEYS.has(rid)) {
+    throw new Error(`Forbidden recipient ID: '${rid}'`);
+  }
+  return rid;
+}
+
 /**
  * Encrypts `payload` once with a fresh random 256-bit DEK and wraps that DEK for each recipient.
  * Return `dekHex` so the data owner can grant additional recipients later without re-encrypting.
@@ -330,8 +341,7 @@ export function sealZeroOperatorEnvelope(
   const ciphertextEnvelope = encryptDatasetPayload(payload, dekHex, context);
   const wrappedKeys: Record<string, WrappedDekEnvelope> = {};
   for (const r of recipients) {
-    const rid = r.recipientId.trim();
-    if (!rid) throw new Error("Recipient ID must be non-empty");
+    const rid = assertSafeRecipientId(r.recipientId);
     wrappedKeys[rid] = wrapDekForRecipient(dekHex, r.publicKeyHex, context);
   }
   return {
@@ -357,8 +367,7 @@ export function addRecipientToSealedEnvelope(
   if (!envelope || envelope.version !== "ftdp-sealed-v1") {
     throw new Error("Unsupported FTDP sealed envelope version");
   }
-  const rid = recipientId.trim();
-  if (!rid) throw new Error("Recipient ID must be non-empty");
+  const rid = assertSafeRecipientId(recipientId);
   return {
     ...envelope,
     wrappedKeys: {
@@ -383,9 +392,13 @@ export function openZeroOperatorEnvelope<T = unknown>(
   if (envelope.context !== expectedContext) {
     throw new Error("Context mismatch on sealed FTDP envelope");
   }
-  const wrapped = envelope.wrappedKeys?.[recipientId];
+  const rid = assertSafeRecipientId(recipientId);
+  if (!envelope.wrappedKeys || !Object.prototype.hasOwnProperty.call(envelope.wrappedKeys, rid)) {
+    throw new Error(`No wrapped key found for recipient '${rid}'`);
+  }
+  const wrapped = envelope.wrappedKeys[rid];
   if (!wrapped) {
-    throw new Error(`No wrapped key found for recipient '${recipientId}'`);
+    throw new Error(`No wrapped key found for recipient '${rid}'`);
   }
   const dekHex = unwrapDekForRecipient(wrapped, recipientPrivateKeyHex, expectedContext);
   return decryptDatasetPayload<T>(envelope.ciphertextEnvelope, dekHex, expectedContext);

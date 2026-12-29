@@ -655,7 +655,12 @@ export async function clearA2aRfd(params: {
   }
 
   // Atomically register FTDP SLS v2 Market license offer + AccessPermissions grant ID
-  const marketAddr = (process.env.FTDP_MARKET_ADDRESS || "0x381cfafe120c0c2ffb35fdbb06791c4bfd61eeab").toLowerCase();
+  const existingMarkets = Object.keys(store.state.marketOffers);
+  const marketAddr = (
+    process.env.FTDP_MARKET_ADDRESS ||
+    existingMarkets[0] ||
+    "0x381cfafe120c0c2ffb35fdbb06791c4bfd61eeab"
+  ).trim().toLowerCase();
   const marketOfferId = `a2a-${rfd.id}`;
   const dataId = ethers.keccak256(ethers.toUtf8Bytes(`ftdp:rfd:${rfd.id}:${rfd.topic}`));
   const accessPermissionGrantId = ethers.keccak256(

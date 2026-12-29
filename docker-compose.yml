@@ -18,10 +18,10 @@ services:
     ports:
       # API bound strictly to loopback — never expose unauthenticated DefraDB admin API on 0.0.0.0
       - "127.0.0.1:9181:9181"
-      - "9171:9171"
+      - "${FTDP_P2P_BIND:-127.0.0.1}:9171:9171"
     environment:
       PORT: "9181"
-      NODE_ENV: "${NODE_ENV:-production}"
+      NODE_ENV: "${FTDP_NODE_ENV:-production}"
       DEFRADB_API_ADDR: "0.0.0.0:9181"
       DEFRADB_REQUIRE_ACP: "${DEFRADB_REQUIRE_ACP:-true}"
       DEFRA_KEYRING_SECRET: "${DEFRA_KEYRING_SECRET:?DEFRA_KEYRING_SECRET must be set}"
@@ -48,10 +48,10 @@ services:
           memory: 2G
     ports:
       - "127.0.0.1:9281:9181"
-      - "9271:9171"
+      - "${FTDP_P2P_BIND:-127.0.0.1}:9271:9171"
     environment:
       PORT: "9181"
-      NODE_ENV: "${NODE_ENV:-production}"
+      NODE_ENV: "${FTDP_NODE_ENV:-production}"
       DEFRADB_API_ADDR: "0.0.0.0:9181"
       DEFRADB_REQUIRE_ACP: "${DEFRADB_REQUIRE_ACP:-true}"
       DEFRA_KEYRING_SECRET: "${FTDP_REPLICA_DEFRA_KEYRING_SECRET:?FTDP_REPLICA_DEFRA_KEYRING_SECRET must be set}"
@@ -67,6 +67,7 @@ services:
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
+    cap_add: ["CHOWN", "SETUID", "SETGID"]
     read_only: true
     tmpfs: ["/tmp"]
     networks: ["ftdp_frontend", "ftdp_backend"]
@@ -79,9 +80,9 @@ services:
     environment:
       PORT: "4000"
       HOST: "0.0.0.0"
-      NODE_ENV: "${NODE_ENV:-production}"
+      NODE_ENV: "${FTDP_NODE_ENV:-production}"
       FTDP_STRICT_PROD_SECRETS: "true"
-      FTDP_STORAGE_DRIVER: "${FTDP_STORAGE_DRIVER:-file}"
+      FTDP_STORAGE_DRIVER: "${FTDP_STORAGE_DRIVER:-sqlite}"
       DEFRADB_URL: "${DEFRADB_URL:-}"
       DEFRADB_IDENTITY_TOKEN: "${DEFRADB_IDENTITY_TOKEN:-}"
       FTDP_DATA_DIR: "/data"
@@ -102,6 +103,7 @@ services:
       FTDP_ACCESS_PERMISSIONS_ADDRESS: "${FTDP_ACCESS_PERMISSIONS_ADDRESS:-}"
       FTDP_OPERATOR_PRIVATE_KEY: "${FTDP_OPERATOR_PRIVATE_KEY:-}"
       FTDP_ARWEAVE_DA_ENABLED: "${FTDP_ARWEAVE_DA_ENABLED:-}"
+      # Prefer mounting a keypair file via Docker secrets over passing private keys in env vars
       FTDP_ARWEAVE_SOLANA_KEYPAIR: "${FTDP_ARWEAVE_SOLANA_KEYPAIR:-}"
       FTDP_SOLANA_REVOKE_INBOX_ADDRESS: "${FTDP_SOLANA_REVOKE_INBOX_ADDRESS:-}"
     volumes:
@@ -117,6 +119,7 @@ services:
     profiles: ["federated-replica"]
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
+    cap_add: ["CHOWN", "SETUID", "SETGID"]
     read_only: true
     tmpfs: ["/tmp"]
     networks: ["ftdp_frontend", "ftdp_backend"]
@@ -131,7 +134,7 @@ services:
     environment:
       PORT: "4000"
       HOST: "0.0.0.0"
-      NODE_ENV: "${NODE_ENV:-production}"
+      NODE_ENV: "${FTDP_NODE_ENV:-production}"
       FTDP_STRICT_PROD_SECRETS: "true"
       FTDP_FEDERATED_MODE: "replica"
       FTDP_STORAGE_DRIVER: "defradb"
@@ -156,6 +159,8 @@ services:
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
+    read_only: true
+    tmpfs: ["/tmp", "/var/cache/nginx", "/var/run"]
     networks: ["ftdp_frontend"]
     deploy:
       resources:

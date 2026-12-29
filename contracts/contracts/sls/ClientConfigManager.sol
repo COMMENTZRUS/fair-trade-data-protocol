@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import "@openzeppelin/contracts/access/Ownable.sol";
+import "@openzeppelin/contracts/access/Ownable2Step.sol";
 import "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
 import "@openzeppelin/contracts/utils/cryptography/SignatureChecker.sol";
 import "@openzeppelin/contracts/utils/Nonces.sol";
@@ -9,7 +9,7 @@ import "../interfaces/IClientConfigManager.sol";
 
 /// @title ClientConfigManager
 /// @notice FTDP / SLS deployment key & bitmask role registry with EIP-712 meta-transactions.
-contract ClientConfigManager is Ownable, EIP712, Nonces, IClientConfigManager {
+contract ClientConfigManager is Ownable2Step, EIP712, Nonces, IClientConfigManager {
     uint256 public constant override ROLE_ADMIN = 1 << 0;
     uint256 public constant override ROLE_GRANT = 1 << 1;
     uint256 public constant override ROLE_READ = 1 << 2;

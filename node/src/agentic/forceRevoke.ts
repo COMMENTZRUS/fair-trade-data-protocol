@@ -657,6 +657,17 @@ export async function ingestForceRevoke(params: {
         error: `Force-revoke memo cluster "${c}" does not match configured cluster "${configuredCluster}"`,
       };
     }
+  } else if (
+    !isScanner &&
+    ((process.env.NODE_ENV || "").toLowerCase() === "production" || Boolean(process.env.RAILWAY_ENVIRONMENT)) &&
+    process.env.FTDP_REQUIRE_REVOKE_CLUSTER === "true"
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      code: "cluster_required",
+      error: "Force-revoke memo field c (cluster) is required in production when FTDP_REQUIRE_REVOKE_CLUSTER=true",
+    };
   }
 
   const ag = ensureAgenticState(store);
@@ -718,9 +729,25 @@ export async function ingestForceRevoke(params: {
   }
 
   // Never silently evict finalized Solana L1 revocations or prior (userPubkeyHash, nonce) entries!
-  // Cap API-ingested revocations tightly and apply a high heap-protection ceiling for L1 scanner records.
+  // Cap API-ingested revocations tightly (per-wallet and global) and apply a high heap-protection ceiling for L1 scanner records.
   if (!isScanner) {
-    const apiCount = ag.forcedRevocations.reduce((acc, r) => acc + (r.source === "api" ? 1 : 0), 0);
+    let apiCount = 0;
+    let walletApiCount = 0;
+    for (const r of ag.forcedRevocations) {
+      if (r.source === "api") {
+        apiCount += 1;
+        if (r.userPubkeyHash === userPubkeyHash) walletApiCount += 1;
+      }
+    }
+    const maxPerWallet = 25;
+    if (walletApiCount >= maxPerWallet) {
+      return {
+        ok: false,
+        status: 429,
+        code: "wallet_revocation_quota_exceeded",
+        error: `Per-wallet API revocation quota (${maxPerWallet}) reached; broadcast directly on Solana L1`,
+      };
+    }
     if (apiCount >= MAX_STORED_FORCE_REVOCATIONS) {
       return {
         ok: false,

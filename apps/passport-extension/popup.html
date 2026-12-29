@@ -104,7 +104,7 @@
             <span id="aiModelStatusPill" class="union-count-pill">Google Gemini</span>
           </div>
           <div class="setting-desc">
-            Uses Living History&apos;s Google Gemini model by default (free, zero setup). Optionally sign in via OpenRouter OAuth to chat with your own ChatGPT, Claude, Gemini, Grok, or DeepSeek model — your browsing session is added to its context window directly from your browser.
+            Uses Living History&apos;s Google Gemini model by default (free, zero setup) — sends the matched sanitized session snapshot to FTDP&apos;s server to relay to Gemini (never raw URLs/queries/sensitive sites). Optionally sign in via OpenRouter OAuth to send sessions directly from your browser to <code>openrouter.ai</code>.
           </div>
 
           <div class="chat-model-bar">
@@ -370,6 +370,14 @@
                 <div style="font-size: 10px; font-weight: 700; color: #cde6f2">Vault Encryption &amp; FHE Export</div>
                 <input
                   type="password"
+                  id="personalVaultCurrentPassphraseInput"
+                  class="input-sm"
+                  placeholder="Current passphrase (required to rotate)"
+                  autocomplete="off"
+                  hidden
+                />
+                <input
+                  type="password"
                   id="personalVaultPassphraseInput"
                   class="input-sm"
                   placeholder="Vault passphrase (8+ chars, PBKDF2-SHA256 600k)"
@@ -523,7 +531,7 @@
           title="This website publishes a verified /.well-known/ftdp-consent.json manifest — click to manage or revoke"
           style="background:rgba(16,185,129,0.16);border:1px solid rgba(52,211,153,0.45);color:#6ee7b7;border-radius:999px;padding:2px 7px;font-size:9px;font-weight:700;cursor:pointer"
         >🔒 Verified Permission</button>
-        <span class="footer-badge" id="defaultFooterBadge">✓ Private · 0 Personal Data Shared</span>
+        <span class="footer-badge" id="defaultFooterBadge">✓ Privacy Shield On · Zero-PII Unions</span>
         <div class="footer-right">
           <span id="footerStats">0 sessions saved</span>
           <button

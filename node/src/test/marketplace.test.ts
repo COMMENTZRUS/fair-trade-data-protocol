@@ -176,6 +176,22 @@ test("Ocean-Inspired USDC Marketplace: free k>=10 sample, SLA score, 1-click USD
   );
   assert.equal(badAlgRes.status, 400);
 
+  const progIdAlgRes = await call(
+    "POST",
+    "/v1/compute/algorithms",
+    {
+      name: "Program ID Payout Rejected",
+      description: "Program ID must not be allowed as author payout wallet.",
+      runtime: "wasm",
+      artifactUri: "oci://ghcr.io/acme/retail-lift:1.0.0",
+      artifactSha256: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      pricePerRunUsdc: 1.0,
+      authorPayoutWallet: "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK",
+    },
+    { Authorization: `Bearer ${buyerJwt}` }
+  );
+  assert.equal(progIdAlgRes.status, 400);
+
   const pubAlgRes = await call(
     "POST",
     "/v1/compute/algorithms",
@@ -186,7 +202,7 @@ test("Ocean-Inspired USDC Marketplace: free k>=10 sample, SLA score, 1-click USD
       artifactUri: "oci://ghcr.io/acme/retail-lift:1.0.0",
       artifactSha256: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       pricePerRunUsdc: 1.0,
-      authorPayoutWallet: "5wHkEuLUCebJJ99fTbCqDJsHd6sY2ydfabcUTSb1y8uK",
+      authorPayoutWallet: "8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui",
     },
     { Authorization: `Bearer ${buyerJwt}` }
   );
@@ -440,4 +456,5 @@ test("Pricing ladder & idempotent legacy default price migration preserve custom
   assert.equal(migratedAlgs.alg_ftdp_roas_lift_v1.pricePerRunUsdc, 5.0);
   assert.equal(migratedAlgs.alg_ftdp_rag_quality_v1.pricePerRunUsdc, 2.5);
   assert.equal(migratedAlgs.alg_ftdp_cohort_scorer_v1.pricePerRunUsdc, 0);
+  assert.equal(migratedAlgs.alg_ftdp_roas_lift_v1.artifactVerified, false);
 });

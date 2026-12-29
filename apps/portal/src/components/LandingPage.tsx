@@ -358,7 +358,11 @@ export function LandingPage({
                 <button type="button" className="v2-btn v2-btn-gold v2-btn-lg" onClick={onOpenOnboard}>
                   Connect Your Website →
                 </button>
-                <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenOnboard}>
+                <button
+                  type="button"
+                  className="v2-btn v2-btn-glass v2-btn-lg"
+                  onClick={onOpenComplianceProofs || onOpenOnboard}
+                >
                   Free Compliance Suite →
                 </button>
                 {onOpenDataUnions && (
@@ -465,7 +469,7 @@ export function LandingPage({
             <div className="v2-metric-tile">
               <div className="v2-metric-label">Live Data Unions</div>
               <div className="v2-metric-value">
-                {liveProofLinks.unionCount ? `${liveProofLinks.unionCount} Active` : "4 Core"}
+                {liveProofLinks.unionCount ? `${liveProofLinks.unionCount} Active` : "5 Core"}
               </div>
               <div className="v2-metric-sub">Open Co-Op Pools</div>
             </div>
@@ -1232,13 +1236,13 @@ export function LandingPage({
 
           <div className="v2-grid-3">
             <div className="v2-card">
-              <span className="v2-pill live" style={{ marginBottom: 10 }}>Security Audited</span>
+              <span className="v2-pill live" style={{ marginBottom: 10 }}>Internal Audit &amp; Test Suite</span>
               <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.06rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 8px" }}>
                 Exact Payout Math
               </h3>
               <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", marginBottom: 0 }}>
-                Our automated US Dollar splitters are independently reviewed and heavily tested so every website gets its
-                exact earned share with zero trapped funds.
+                Our automated US Dollar splitters are rigorously tested with an open internal audit brief
+                (independent external audit planned in M5–M6) so every website gets its exact earned share with zero trapped funds.
               </p>
             </div>
 
@@ -1392,7 +1396,11 @@ export function LandingPage({
               <button type="button" className="v2-btn v2-btn-gold v2-btn-lg" onClick={onOpenOnboard}>
                 Connect Website Now →
               </button>
-              <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenOnboard}>
+              <button
+                type="button"
+                className="v2-btn v2-btn-glass v2-btn-lg"
+                onClick={onOpenComplianceProofs || onOpenOnboard}
+              >
                 Free Compliance Suite →
               </button>
               {onOpenDataUnions && (

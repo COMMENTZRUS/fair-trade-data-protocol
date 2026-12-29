@@ -3,7 +3,7 @@ pragma solidity ^0.8.24;
 
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import "@openzeppelin/contracts/access/Ownable.sol";
+import "@openzeppelin/contracts/access/Ownable2Step.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "../interfaces/IClientConfigManager.sol";
 import "../interfaces/IAccessPermissions.sol";
@@ -14,7 +14,7 @@ import "../interfaces/IAccessPermissions.sol";
 ///         without exposing raw data, releasing payment directly to the Data Union MultiSplitter beneficiary.
 /// @dev Trust boundary: settlement relies on `authorizedWorkers[msg.sender]` to attest `resultCidHash`
 ///      and `attestationHash` honestly. Negative-rebasing ERC-20 tokens are unsupported in escrow.
-contract ComputeToDataEscrow is Ownable, ReentrancyGuard {
+contract ComputeToDataEscrow is Ownable2Step, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     enum JobStatus {
@@ -102,7 +102,7 @@ contract ComputeToDataEscrow is Ownable, ReentrancyGuard {
     /// @notice Register the canonical payout beneficiary (Data Union MultiSplitter) for a grantor deployment.
     function setDeploymentBeneficiary(bytes32 deploymentId, address beneficiary) external {
         if (deploymentId == bytes32(0)) revert InvalidParams();
-        if (beneficiary == address(0)) revert InvalidAddress();
+        if (beneficiary == address(0) || beneficiary == address(this)) revert InvalidAddress();
         bool isGrantorAdmin = clientConfig.hasRole(deploymentId, msg.sender, clientConfig.ROLE_ADMIN());
         if (!isGrantorAdmin && msg.sender != owner()) revert Unauthorized();
 

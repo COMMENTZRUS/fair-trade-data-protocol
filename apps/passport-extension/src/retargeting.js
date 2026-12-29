@@ -12,6 +12,8 @@
  *      restock alerts inside Quiet OfferBox (0 email, instant revoke kill switch).
  */
 
+import { PINNED_RETARGETING_CATALOG_PUBKEYS } from "./pinnedTrustAnchor.js";
+
 const HASH_64_RE = /^0x[0-9a-f]{64}$/i;
 const TOPIC_SLUG_RE = /^[a-z0-9][a-z0-9_-]{1,47}$/;
 const ALLOWED_STAGES = new Set([
@@ -119,17 +121,27 @@ export function canonicalizeOfferForVerify(offer) {
   });
 }
 
-export async function verifyOfferCatalogSignature(offer, expectedPubkeyHex) {
+export async function verifyOfferCatalogSignature(offer, expectedPubkeyHex, opts = {}) {
   const pubHex = String(expectedPubkeyHex || offer?.catalogPubkeyHex || "").trim().toLowerCase();
   const sigHex = String(offer?.catalogSignatureHex || "").trim().toLowerCase();
-  if (!pubHex || !sigHex) return { ok: false, reason: "missing_signature" };
+  if (!pubHex || !sigHex) return { ok: false, pinned: false, reason: "missing_signature" };
   if (offer?.catalogPubkeyHex && pubHex !== String(offer.catalogPubkeyHex).trim().toLowerCase()) {
-    return { ok: false, reason: "pubkey_mismatch" };
+    return { ok: false, pinned: false, reason: "pubkey_mismatch" };
+  }
+  const pinnedList = Array.isArray(opts.pinnedPubkeys)
+    ? opts.pinnedPubkeys
+    : PINNED_RETARGETING_CATALOG_PUBKEYS;
+  const normalizedPins = pinnedList
+    .map((k) => String(k || "").trim().toLowerCase())
+    .filter((k) => /^[0-9a-f]{64}$/.test(k));
+  const isPinned = normalizedPins.length > 0;
+  if (isPinned && !normalizedPins.includes(pubHex)) {
+    return { ok: false, pinned: false, reason: "unpinned_catalog_key" };
   }
   const pubBytes = hexToBytes(pubHex);
   const sigBytes = hexToBytes(sigHex);
   if (!pubBytes || pubBytes.length !== 32 || !sigBytes || sigBytes.length !== 64) {
-    return { ok: false, reason: "invalid_key_or_sig_length" };
+    return { ok: false, pinned: false, reason: "invalid_key_or_sig_length" };
   }
   const canonical =
     typeof offer.canonicalPayload === "string" && offer.canonicalPayload.length > 0
@@ -137,7 +149,7 @@ export async function verifyOfferCatalogSignature(offer, expectedPubkeyHex) {
       : canonicalizeOfferForVerify(offer);
   // Ensure canonical JSON matches the displayed offer fields (prevents payload substitution)
   if (canonical !== canonicalizeOfferForVerify(offer)) {
-    return { ok: false, reason: "payload_mismatch" };
+    return { ok: false, pinned: false, reason: "payload_mismatch" };
   }
   try {
     const key = await crypto.subtle.importKey("raw", pubBytes, { name: "Ed25519" }, false, ["verify"]);
@@ -147,10 +159,10 @@ export async function verifyOfferCatalogSignature(offer, expectedPubkeyHex) {
       sigBytes,
       new TextEncoder().encode(canonical)
     );
-    return valid ? { ok: true } : { ok: false, reason: "invalid_signature" };
+    return valid ? { ok: true, pinned: isPinned } : { ok: false, pinned: false, reason: "invalid_signature" };
   } catch {
     // Fail closed on any WebCrypto import/verify failure (never accept unverified offers)
-    return { ok: false, reason: "signature_verification_error" };
+    return { ok: false, pinned: false, reason: "signature_verification_error" };
   }
 }
 
@@ -355,7 +367,8 @@ export function matchOffersLocally({
   const matched = [];
   for (const o of Array.isArray(offers) ? offers : []) {
     if (!o || typeof o !== "object" || o.active === false) continue;
-    if (typeof o.expiresAt === "number" && o.expiresAt <= nowSec) continue;
+    if (typeof o.expiresAt !== "number" || !Number.isFinite(o.expiresAt) || o.expiresAt <= nowSec) continue;
+    if (o.catalogSignatureHex && o.catalogSignatureVerified === false) continue;
     const offerId = String(o.offerId || "").trim();
     if (!offerId || dismissed.has(offerId)) continue;
     const localNullifier = String(offerNullifiersById?.[offerId] || "").trim().toLowerCase();
@@ -442,6 +455,8 @@ export function matchOffersLocally({
       dwellScore: totalDwell,
       source: vaultMatched ? "local-vault-match" : "local-match",
       ...(vaultMatched ? { vaultEnriched: true } : {}),
+      catalogSignatureVerified: Boolean(o.catalogSignatureVerified),
+      catalogPinned: Boolean(o.catalogPinned),
       zeroPiiSent: true,
     });
   }

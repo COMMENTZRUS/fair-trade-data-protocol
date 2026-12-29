@@ -10,4 +10,11 @@ docs
 examples
 **/*.log
 .env
-.env.local
+.env.*
+!.env.example
+*.pem
+*.key
+*-keypair.json
+id.json
+ftdp-state.json
+ftdp-pii-vault.json

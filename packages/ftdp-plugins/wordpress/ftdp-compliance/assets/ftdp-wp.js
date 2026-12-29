@@ -27,6 +27,7 @@
             },
             body: JSON.stringify({
               email: String(fd.get("email") || "").trim(),
+              emailConsent: fd.get("emailConsent") === "on",
               phone: String(fd.get("phone") || "").trim(),
               smsConsent: fd.get("smsConsent") === "on",
               ftdp_hp: String(fd.get("ftdp_hp") || ""),

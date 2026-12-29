@@ -6,6 +6,7 @@ export interface PrivyClaims {
   aud: string;
   exp: number;
   iat?: number;
+  nbf?: number;
   sid?: string;
 }
 
@@ -77,16 +78,36 @@ export async function verifyPrivyAccessToken(
     };
     if (header.alg !== "ES256") return null;
 
+    const nowSec = Date.now() / 1000;
     const payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8")) as Partial<PrivyClaims>;
     if (payload.iss !== "privy.io") return null;
     if (payload.aud !== options.appId) return null;
     if (typeof payload.sub !== "string" || !payload.sub) return null;
-    if (typeof payload.exp !== "number" || Date.now() / 1000 >= payload.exp) return null;
+    if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp) || nowSec >= payload.exp) return null;
+    if (
+      payload.iat !== undefined &&
+      (typeof payload.iat !== "number" || !Number.isFinite(payload.iat) || nowSec + 60 < payload.iat)
+    ) {
+      return null;
+    }
+    if (
+      payload.nbf !== undefined &&
+      (typeof payload.nbf !== "number" || !Number.isFinite(payload.nbf) || nowSec + 60 < payload.nbf)
+    ) {
+      return null;
+    }
 
     const signingInput = Buffer.from(`${headerB64}.${payloadB64}`, "utf8");
     const sigBytes = Buffer.from(sigB64, "base64url");
 
+    const isEs256Key = (keyObj: crypto.KeyObject): boolean => {
+      if (keyObj.asymmetricKeyType !== "ec") return false;
+      const curve = keyObj.asymmetricKeyDetails?.namedCurve;
+      return curve === "prime256v1" || curve === "P-256";
+    };
+
     const verifyWithKey = (keyObj: crypto.KeyObject): boolean => {
+      if (!isEs256Key(keyObj)) return false;
       return crypto.verify(
         "sha256",
         signingInput,
@@ -109,7 +130,11 @@ export async function verifyPrivyAccessToken(
       keys = await fetchJwksKeys(jwksUrl, true);
       matching = keys.filter((k) => k.kid === header.kid);
     }
-    const candidates = matching.length > 0 ? matching : keys;
+    // Fail closed if the token explicitly specifies a kid that is not present in JWKS
+    if (header.kid && matching.length === 0) {
+      return null;
+    }
+    const candidates = matching;
 
     for (const jwk of candidates) {
       try {

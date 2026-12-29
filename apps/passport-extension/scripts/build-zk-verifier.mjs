@@ -67,6 +67,12 @@ export const PINNED_SOLANA_MAINNET = {
     "https://api.tatum.io/v3/blockchain/node/solana-mainnet",
   ],
 };
+
+// Optional pinned Ed25519 public key(s) (64-char hex) for Quiet OfferBox catalog verification.
+// ftdp-node derives its key per deployment via HKDF(epochNoiseSecret, "ftdp:retargeting-catalog:v1").
+// When populated, verifyOfferCatalogSignature fails closed on any unpinned key.
+// When empty, signatures are verified on-fetch (catalogPinned: false) rather than bricking OfferBox.
+export const PINNED_RETARGETING_CATALOG_PUBKEYS = [];
 `;
 
 const trustAnchorPath = path.join(extRoot, "src", "pinnedTrustAnchor.js");

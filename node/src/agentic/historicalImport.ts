@@ -25,6 +25,7 @@ const ALLOWED_ROW_KEYS = new Set([
   "destinationHost",
   "query",
   "piiFields",
+  "syntheticCohort",
 ]);
 
 const HASH_HEX_RE = /^(?:0x)?[0-9a-fA-F]{64}$/;
@@ -257,6 +258,8 @@ export function validateHistoricalImportBatch(
       row.uidHash,
       `${deploymentId}:historical:${rawFormat}:${i}:${timestamp}:${cleanPath}:${topic}`
     );
+    const isSyntheticCohort =
+      row.syntheticCohort === true || row.uidHash === undefined || row.uidHash === null || row.uidHash === "";
     if (!uidHash) {
       return {
         ok: false,
@@ -274,6 +277,7 @@ export function validateHistoricalImportBatch(
       path: cleanPath,
       importedFrom: rawFormat,
       piiFields: 0,
+      ...(isSyntheticCohort ? { syntheticCohort: true } : {}),
     };
 
     if (typeof row.title === "string" && row.title.trim()) {

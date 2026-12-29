@@ -22,6 +22,7 @@
   "rewrites": [
     { "source": "/api/witness-bundle", "destination": "https://ftdp-node-production.up.railway.app/v1/passport/witness-bundle" },
     { "source": "/sdk/(.*)", "destination": "/sdk/$1" },
+    { "source": "/boot-ftdp.js", "destination": "/boot-ftdp.js" },
     { "source": "/.well-known/(.*)", "destination": "/.well-known/$1" },
     { "source": "/llms.txt", "destination": "/llms.txt" },
     { "source": "/oauth/openrouter", "destination": "/oauth/openrouter.html" },
@@ -84,7 +85,7 @@
       "headers": [
         { "key": "Strict-Transport-Security", "value": "max-age=31536000; includeSubDomains" },
         { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=(), payment=(self \"https://js.stripe.com\")" },
-        { "key": "Content-Security-Policy-Report-Only", "value": "default-src 'self'; script-src 'self' 'unsafe-inline' https://fairtradedata.org https://js.stripe.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://ftdp-node-production.up.railway.app https://api.fairtradedata.org https://auth.privy.io https://*.privy.io https://api.stripe.com https://checkout.stripe.com https://billing.stripe.com https://challenges.cloudflare.com https://*.walletconnect.com https://*.walletconnect.org wss://*.walletconnect.com wss://*.walletconnect.org https://*.solana.com https://arweave.net; frame-src 'self' https://auth.privy.io https://*.privy.io https://verify.walletconnect.com https://verify.walletconnect.org https://js.stripe.com https://checkout.stripe.com https://challenges.cloudflare.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self' https://checkout.stripe.com https://billing.stripe.com; frame-ancestors 'none'" },
+        { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self' https://fairtradedata.org https://js.stripe.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://ftdp-node-production.up.railway.app https://api.fairtradedata.org https://auth.privy.io https://*.privy.io https://api.stripe.com https://checkout.stripe.com https://billing.stripe.com https://challenges.cloudflare.com https://*.walletconnect.com https://*.walletconnect.org wss://*.walletconnect.com wss://*.walletconnect.org https://*.solana.com https://arweave.net; frame-src 'self' https://auth.privy.io https://*.privy.io https://verify.walletconnect.com https://verify.walletconnect.org https://js.stripe.com https://checkout.stripe.com https://challenges.cloudflare.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self' https://checkout.stripe.com https://billing.stripe.com; frame-ancestors 'none'" },
         { "key": "X-Content-Type-Options", "value": "nosniff" },
         { "key": "X-Frame-Options", "value": "DENY" },
         { "key": "Referrer-Policy", "value": "no-referrer" }

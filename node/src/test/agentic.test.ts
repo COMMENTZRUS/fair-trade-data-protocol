@@ -1326,7 +1326,7 @@ test("Fair Trade Data Passport Extension API enforces zero-PII coarse topics, bl
   assert.equal(ok2.status, 201);
   assert.equal(ok2.headers["Access-Control-Allow-Origin"], "moz-extension://1234-5678-90ab");
 
-  // 3. Stats endpoint returns real live contributor totals & 96.5% / 3.5% split
+  // 3. Stats endpoint returns real live contributor totals & 96.5% / 3.5% split (redacts topTopics/lastSignalAt when unauthenticated)
   const statsRes = await callPassport("GET", `/v1/passport/stats?wallet=${encodeURIComponent(userSolWallet)}`);
   assert.equal(statsRes.status, 200);
   const stats = statsRes.json();
@@ -1335,7 +1335,9 @@ test("Fair Trade Data Passport Extension API enforces zero-PII coarse topics, bl
   assert.equal(stats.revenueSplit.contributorsPct, 96.5);
   assert.equal(stats.revenueSplit.protocolPct, 3.5);
   assert.equal(stats.piiFields, 0);
-  assert.equal(stats.topTopics.length, 2);
+  assert.equal(stats.detailsRedacted, true);
+  assert.equal(stats.topTopics.length, 0);
+  assert.equal(stats.lastSignalAt, null);
 });
 
 test("Automated Historical Backfill Connectors (Plausible, GA4 RS256 + OAuth, Shopify) enforce owner auth, SSRF guard, and zero-PII shredding", async () => {

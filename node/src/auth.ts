@@ -107,6 +107,16 @@ export function getAuthSession(
 }
 
 const ZERO_ADDRESS_LC = "0x0000000000000000000000000000000000000000";
+const EVM_ADDR_RE = /^0x[0-9a-fA-F]{40}$/;
+
+/** Compares EVM addresses case-insensitively and Solana Base58 public keys strictly case-sensitively. */
+export function walletsEqual(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b) return false;
+  if (EVM_ADDR_RE.test(a) && EVM_ADDR_RE.test(b)) {
+    return a.toLowerCase() === b.toLowerCase();
+  }
+  return a === b;
+}
 
 export function isDeploymentOwned(dep: DeploymentConfig): boolean {
   return Boolean(dep.ownerPrivyId || dep.ownerVerifiedWallet);
@@ -140,7 +150,7 @@ export function canManageDeployment(
       dep.ownerVerifiedWallet &&
       session.verifiedWallet &&
       dep.ownerVerifiedWallet.toLowerCase() !== ZERO_ADDRESS_LC &&
-      dep.ownerVerifiedWallet.toLowerCase() === session.verifiedWallet.toLowerCase()
+      walletsEqual(dep.ownerVerifiedWallet, session.verifiedWallet)
     ) {
       return { allowed: true };
     }
@@ -148,9 +158,9 @@ export function canManageDeployment(
   }
 
   if (apiKeyConfigured) {
-    const adminLc = (dep.adminAddress || "").toLowerCase();
-    const walletLc = (session?.verifiedWallet || "").toLowerCase();
-    if (walletLc && walletLc !== ZERO_ADDRESS_LC && adminLc && adminLc !== ZERO_ADDRESS_LC && adminLc === walletLc) {
+    const admin = dep.adminAddress || "";
+    const wallet = session?.verifiedWallet || "";
+    if (wallet && wallet.toLowerCase() !== ZERO_ADDRESS_LC && admin && admin.toLowerCase() !== ZERO_ADDRESS_LC && walletsEqual(admin, wallet)) {
       return { allowed: true };
     }
     return { allowed: false, status: 401, error: "Unauthorized" };

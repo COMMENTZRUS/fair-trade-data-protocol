@@ -68,7 +68,9 @@ test("Compliance v2: TCPA/SMS, Send-Gate, Zapier/Suppression, Plugins, Blind Rel
   const deliveredWebhooks: Array<{ event: string; bodyJson: string; sig: string; ts: number }> = [];
   const deliveredRelayPayloads: Array<Record<string, unknown>> = [];
   const prevRelayUrl = process.env.FTDP_BLIND_EMAIL_WEBHOOK_URL;
+  const prevRelaySecret = process.env.FTDP_BLIND_EMAIL_WEBHOOK_SECRET;
   process.env.FTDP_BLIND_EMAIL_WEBHOOK_URL = "https://relay.example.org/ftdp-blind";
+  process.env.FTDP_BLIND_EMAIL_WEBHOOK_SECRET = "relay_hmac_test_secret_123456";
 
   const mockOutboundOpts = {
     lookupAll: async () => [{ address: "93.184.216.34", family: 4 as const }],
@@ -76,6 +78,8 @@ test("Compliance v2: TCPA/SMS, Send-Gate, Zapier/Suppression, Plugins, Blind Rel
       const target = String(url);
       const rawBody = typeof init?.body === "string" ? init.body : "";
       if (target.includes("relay.example.org")) {
+        const hdrs = new Headers(init?.headers);
+        assert.match(hdrs.get("x-ftdp-signature") || "", /^sha256=[0-9a-f]{64}$/);
         deliveredRelayPayloads.push(JSON.parse(rawBody) as Record<string, unknown>);
         return new Response(JSON.stringify({ accepted: true }), { status: 202 });
       }
@@ -510,5 +514,7 @@ test("Compliance v2: TCPA/SMS, Send-Gate, Zapier/Suppression, Plugins, Blind Rel
   } finally {
     if (prevRelayUrl === undefined) delete process.env.FTDP_BLIND_EMAIL_WEBHOOK_URL;
     else process.env.FTDP_BLIND_EMAIL_WEBHOOK_URL = prevRelayUrl;
+    if (prevRelaySecret === undefined) delete process.env.FTDP_BLIND_EMAIL_WEBHOOK_SECRET;
+    else process.env.FTDP_BLIND_EMAIL_WEBHOOK_SECRET = prevRelaySecret;
   }
 });

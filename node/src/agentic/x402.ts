@@ -60,6 +60,44 @@ export const X402_CROSS_EPOCH_WINDOW_SEC = 7 * 86_400;
 export const X402_CROSS_EPOCH_MAX_EPSILON = 6.0;
 const MAX_CROSS_EPOCH_BUDGET_ENTRIES = 50_000;
 const MAX_TOPICS_PER_UNION_EPOCH = 20;
+let lastUnpaidChallengePersistMs = 0;
+
+function hasEpochTopicHeadroom(
+  store: FtdpStore,
+  unionId: string,
+  topicFilter: string | undefined,
+  regionFilter: string | undefined,
+  nowSec: number,
+  strictOverride?: boolean
+): { allowed: boolean; retryAfterSec: number } {
+  const strict = isAntiReconstructionStrict(strictOverride);
+  if (!strict) return { allowed: true, retryAfterSec: 0 };
+  const epochDur = X402_EPOCH_DURATION_SEC;
+  const epochId = Math.floor(nowSec / epochDur);
+  const ag = ensureAgenticState(store);
+  const budgetKey = `${unionId}:${epochId}`;
+  const budget =
+    ag.unionEpochTopicBudgets && Object.hasOwn(ag.unionEpochTopicBudgets, budgetKey)
+      ? ag.unionEpochTopicBudgets[budgetKey]
+      : undefined;
+  if (!budget || budget.topics.length < MAX_TOPICS_PER_UNION_EPOCH) {
+    return { allowed: true, retryAfterSec: 0 };
+  }
+  const filterNorm = normalizeExactTopicFilter(topicFilter);
+  const topicKey = filterNorm || "*";
+  const regionNorm = normalizeRegionCohort(regionFilter);
+  const resolvedRegion =
+    typeof regionNorm === "string"
+      ? resolveRegionCohortRollup(store, unionId, filterNorm || undefined, regionNorm, strict).resolvedRegion
+      : "GLOBAL";
+  const cacheDimensionKey =
+    typeof regionNorm === "string" && resolvedRegion !== "GLOBAL" ? `${topicKey}@${resolvedRegion}` : topicKey;
+  if (budget.topics.includes(cacheDimensionKey)) {
+    return { allowed: true, retryAfterSec: 0 };
+  }
+  const retryAfterSec = Math.max(60, (epochId + 1) * epochDur - nowSec);
+  return { allowed: false, retryAfterSec };
+}
 const MAX_CACHED_EPOCH_SNAPSHOTS = 500;
 const BASE58_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{64,96}$/;
 const MAX_X402_RPC_BYTES = 512_000;
@@ -575,23 +613,12 @@ export function checkAndConsumeCrossEpochBudget(
   const epochId = Math.floor(params.nowSec / epochDur);
   const filterNorm = normalizeExactTopicFilter(params.topicFilter);
   const topicNorm = filterNorm || "*";
-  const regionNorm = normalizeRegionCohort(params.regionFilter);
-  const resolved =
-    typeof regionNorm === "string"
-      ? resolveRegionCohortRollup(
-          store,
-          params.unionId,
-          filterNorm || undefined,
-          regionNorm,
-          strict
-        ).resolvedRegion
-      : "GLOBAL";
-  const dimensionKey =
-    typeof regionNorm === "string" && resolved !== "GLOBAL" ? `${topicNorm}@${resolved}` : topicNorm;
+  // Key cross-epoch budget on union+topic+buyer (independent of overlapping region filters)
+  // so querying GLOBAL, US, and US-CA cannot multiply the 7-day privacy budget for the same users.
   const secret = getOrInitEpochNoiseSecret(store);
   const ledgerKey = crypto
     .createHmac("sha256", secret)
-    .update(`${params.unionId}|${epochDur}|${dimensionKey}|${params.buyerKey}`, "utf8")
+    .update(`${params.unionId}|${epochDur}|${topicNorm}|${params.buyerKey}`, "utf8")
     .digest("hex")
     .slice(0, 32);
 
@@ -785,7 +812,9 @@ export function buildZeroPiiCohortPayload(
             ? normalizeRegionCohort(rec.anon.region) || undefined
             : undefined;
         if (activeRegion && !regionMatchesFilter(recReg, activeRegion)) continue;
-        const actorKey = uidHash ? `u:${uidHash}` : `d:${depId}:${rec.meta.timestamp}`;
+        // Never inflate k>=20 distinct actors with missing uidHash or synthetic cohort backfills
+        if (!uidHash || rec.anon.syntheticCohort === true) continue;
+        const actorKey = `u:${uidHash}`;
         const prior = userEventCounts.get(actorKey) || 0;
         if (prior >= MAX_USER_EVENTS_PER_UNION_EPOCH) continue;
         userEventCounts.set(actorKey, prior + 1);
@@ -823,12 +852,23 @@ export function buildZeroPiiCohortPayload(
 
     // 2. Include zero-PII aggregate signals from the 1-snippet Panorama bridge / Edge LDP nodes
     // Clamp per actor consistently with MAX_USER_EVENTS_PER_UNION_EPOCH and weight ALL maps uniformly (H8 / L2 sensitivity).
+    const requireSigForK = process.env.FTDP_PASSPORT_REQUIRE_SIGNATURE_FOR_K === "true";
     for (const sig of ag.signals[unionId] || []) {
       const cat = String(sig.category || "").trim().toLowerCase();
       if (filterNorm && cat !== filterNorm) continue;
       const sigReg = typeof sig.region === "string" && sig.region.trim() ? sig.region.trim().toUpperCase() : undefined;
       if (activeRegion && !regionMatchesFilter(sigReg, activeRegion)) continue;
-      const actorKey = sig.publisherId ? `p:${sig.publisherId}` : `s:${sig.signalId}`;
+      const meta = sig.metadata as Record<string, unknown> | undefined;
+      const contribHash = typeof meta?.contributorIdHash === "string" ? meta.contributorIdHash : undefined;
+      if (
+        (sig.publisherId && isConsentRevoked(store, { unionId, uidHash: sig.publisherId })) ||
+        (contribHash && isConsentRevoked(store, { unionId, uidHash: contribHash }))
+      ) {
+        continue;
+      }
+      if (requireSigForK && meta?.selfAttested === true) continue;
+      const sybilGroup = typeof meta?.sybilGroupHash === "string" && meta.sybilGroupHash ? meta.sybilGroupHash : undefined;
+      const actorKey = sybilGroup ? `sg:${sybilGroup}` : sig.publisherId ? `p:${sig.publisherId}` : `s:${sig.signalId}`;
       const prior = userEventCounts.get(actorKey) || 0;
       const remaining = MAX_USER_EVENTS_PER_UNION_EPOCH - prior;
       if (remaining <= 0) continue;
@@ -1505,6 +1545,19 @@ export async function handleX402UnionQuery(params: {
   const nowMs = nowSec * 1000;
 
   if (!proof) {
+    // Check epoch topic cap BEFORE issuing a 402 invoice so buyers never pay for a capped fallback snapshot
+    const preTopicCap = hasEpochTopicHeadroom(store, unionId, topicFilter, typeof regionNorm === "string" ? regionNorm : undefined, nowSec, params.antiReconstructionStrict);
+    if (!preTopicCap.allowed) {
+      return {
+        status: 429,
+        extraHeaders: { "Retry-After": String(preTopicCap.retryAfterSec) },
+        body: {
+          error: "union_epoch_topic_limit_reached",
+          message: "Hourly distinct-topic privacy cap reached for this Data Union; retry next epoch or query an already-cached topic.",
+        },
+      };
+    }
+
     // Check rolling 7-day cross-epoch DP budget BEFORE issuing a 402 invoice so buyers never pay for a blocked query
     const preInvoiceBudget = checkAndConsumeCrossEpochBudget(store, {
       unionId,
@@ -1528,7 +1581,7 @@ export async function handleX402UnionQuery(params: {
       };
     }
 
-    // Prune expired challenges and aged consumed tx signatures (> 7 days) to prevent unbounded state growth
+    // Prune expired challenges only; never evict live pending challenges under unauthenticated flood
     const challengeEntries = Object.entries(ag.x402Challenges);
     if (challengeEntries.length > 200) {
       for (const [k, c] of challengeEntries) {
@@ -1536,13 +1589,17 @@ export async function handleX402UnionQuery(params: {
           delete ag.x402Challenges[k];
         }
       }
-      const remainingKeys = Object.keys(ag.x402Challenges);
-      if (remainingKeys.length > 2000) {
-        remainingKeys
-          .sort((a, b) => (ag.x402Challenges[a]?.createdAtMs || 0) - (ag.x402Challenges[b]?.createdAtMs || 0))
-          .slice(0, remainingKeys.length - 2000)
-          .forEach((k) => delete ag.x402Challenges[k]);
-      }
+    }
+    const activeChallengeCount = Object.keys(ag.x402Challenges).length;
+    if (activeChallengeCount >= 2000) {
+      return {
+        status: 429,
+        extraHeaders: { "Retry-After": "60" },
+        body: {
+          error: "x402_challenge_capacity_reached",
+          message: "Too many active pending x402 payment challenges; retry shortly",
+        },
+      };
     }
     const consumedEntries = Object.entries(ag.x402ConsumedTxs);
     if (consumedEntries.length > 500) {
@@ -1575,7 +1632,11 @@ export async function handleX402UnionQuery(params: {
       resourceKind: "x402_query",
       resourceId: unionId,
     };
-    store.persist();
+    // Avoid synchronous fsync on every unpaid 402 GET under high challenge load
+    if (activeChallengeCount < 50 || nowMs - lastUnpaidChallengePersistMs >= 10_000) {
+      lastUnpaidChallengePersistMs = nowMs;
+      store.persist();
+    }
 
     const requirements: X402PaymentRequirements = {
       scheme: "exact-solana-spl",
@@ -1694,10 +1755,22 @@ export async function handleX402UnionQuery(params: {
     };
   }
 
-  // Check rolling 7-day cross-epoch budget BEFORE consuming nonce or txSignature (never burn a paid tx on 429)
+  // Check epoch topic cap and rolling 7-day cross-epoch budget BEFORE consuming nonce or txSignature (never burn a paid tx on 429)
   if (challenge.consumedAtMs || Object.hasOwn(ag.x402ConsumedTxs, proof.txSignature)) {
     refundReservedCeiling();
     return { status: 409, body: { error: "replay_detected", message: "Concurrent x402 payment replay blocked" } };
+  }
+  const topicCapPre = hasEpochTopicHeadroom(store, unionId, topicFilter, typeof regionNorm === "string" ? regionNorm : undefined, nowSec, params.antiReconstructionStrict);
+  if (!topicCapPre.allowed) {
+    refundReservedCeiling();
+    return {
+      status: 429,
+      extraHeaders: { "Retry-After": String(topicCapPre.retryAfterSec) },
+      body: {
+        error: "union_epoch_topic_limit_reached",
+        message: "Hourly distinct-topic privacy cap reached for this Data Union; refusing to settle payment so you are not served a fallback snapshot.",
+      },
+    };
   }
   const crossEpochPre = checkAndConsumeCrossEpochBudget(store, {
     unionId,

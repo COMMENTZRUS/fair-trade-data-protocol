@@ -12,12 +12,13 @@ FTDP runs a **Hybrid ZK Architecture** entirely inside Railway:
 - **Deterministic Production SRS (`FTDP_ZK_SRS_SEED`):** Set `FTDP_ZK_SRS_SEED` (64-hex random secret) on `ftdp-node` so the BLS12-381 Groth16 proving/verifying keypair stays pinned across Railway restarts.
 - **Server-Recomputed Public Inputs & Field Range Checks:** `publicInputs` are derived strictly from the server-recomputed `ReceiptClaim.splitClaim`, and `risc0Verifier.ts` fails closed on any field element `< 0` or `>= Fr.ORDER`.
 - **Authenticated STARK Attestation (`400 unverified_stark_flag`):** Bare `{ starkVerified: true }` flags are rejected. In succinct STARK mode (`sealHex` is empty), `ftdp-node` does **not** verify a raw STARK proof on-node — instead it verifies an HMAC-SHA256 `starkAttestation` over `ftdp:stark-attest:v1:<unionId>:<claimDigest>:<starkReceiptHash>` signed with the shared `FTDP_ZK_WORKER_SECRET` (matching `host/src/main.rs` and `node/src/agentic/passport.ts`). `POST /v1/zk/receipts` requires operator auth (`x-ftdp-api-key`, `FTDP_OPERATOR_SUBJECTS`, or `manage:union` agent key).
-- **Journal Schema Parity:** The guest commits camelCase `UnionEpochJournal` JSON containing `revocationRoot`, `recordsRoot`, `shareWeightsRoot`, and `totalShareUnits`. `ftdp-node` derives the `ReceiptClaim` digest from `journalHex` and binds those fields alongside live `consentRevocationRoot`.
-- **Fail-Closed Startup in Production:** The daemon runs as non-root user `risc0`, forbids plaintext `http://` `FTDP_NODE_URL` in production (strict exact-host parsing), and exits immediately if `FTDP_API_KEY`, `FTDP_ZK_WORKER_SECRET`, or `FTDP_ZK_RECORDS_JSON` (or `--records-file`) is unset. Public GET endpoints `/v1/passport/witness-bundle` and `/v1/consent/revocations` are fetched without sending `x-ftdp-api-key` (least privilege).
+- **Journal Byte Commitment & Schema Parity:** The guest commits `UnionEpochJournal` via `env::commit(&journal)`. `host/src/main.rs` exports those exact committed bytes as `journalHex` (`receipt.journal.bytes`) and derives `ReceiptClaim.output.journalDigest` and `starkAttestation` strictly from `receipt.journal.bytes` (never re-encoded JSON). Canonical camelCase JSON is exported separately as `journalJsonHex` for display/debugging. Note that `UnionEpochJournal` is distinct from EVM `RiscZeroUnionSettlement.SettlementJournal` (ABI-encoded with `chunksRoot`).
+- **Optional Fail-Closed Consent Merkle Verification:** `ConsentedZeroPiiRecord.consent_proof` (domain-separated SHA-256 sorted-pair branch over `(uid_hash, flags)`) is always verified against `consent_root` when present, and strictly required when `UnionEpochWitness.require_consent_proofs = true`.
+- **Fail-Closed Startup & Anti-Dev-Mode Guard in Production:** The daemon runs as non-root user `risc0`, forbids plaintext `http://` `FTDP_NODE_URL` in production, refuses `RISC0_DEV_MODE` / `InnerReceipt::Fake` (and never HMAC-signs fake receipts; consider also enabling `risc0-zkvm` feature `disable-dev-mode` when rebuilding lockfiles online), rejects malformed non-hex `consent_root`/`schema_hash`, detects duplicate/truncated revocation pages, and exits immediately if `FTDP_API_KEY`, `FTDP_ZK_WORKER_SECRET`, or `FTDP_ZK_RECORDS_JSON` (or `--records-file`) is unset. Public GET endpoints `/v1/passport/witness-bundle` and `/v1/consent/revocations` are fetched without sending `x-ftdp-api-key` (least privilege).
 
 ## Deploy the Rust RISC Zero STARK Worker on Railway (Optional Companion Service)
 
-1. Generate and commit a reproducible `Cargo.lock` + record the compiled `FTDP_UNION_GUEST_ID` (requires online Rust `1.97.1` + `rzup` toolchain; RISC Zero `v3.2.0` fixes the 3 soundness advisories affecting `<= 3.1.0` and uses Groth16 selector `0x2f34b762`):
+1. `Cargo.lock` and `methods/guest/Cargo.lock` are already committed for reproducible builds. Before deploying, build once or capture `FTDP_UNION_GUEST_ID` from the startup banner (requires online Rust `1.97.1` + `rzup` toolchain; RISC Zero `v3.2.0` fixes the 3 soundness advisories affecting `<= 3.1.0` and uses Groth16 selector `0x2f34b762`):
    ```bash
    cd zk/risc0-union-prover
    curl -fsSL https://risczero.com/install -o /tmp/risc0-install.sh
@@ -26,8 +27,8 @@ FTDP runs a **Hybrid ZK Architecture** entirely inside Railway:
    rzup install rust
    rzup install cargo-risczero 3.2.0
    rzup install r0vm 3.2.0
-   cargo build --release --bin ftdp-risc0-prover
-   # Commit the generated Cargo.lock and capture imageId from the startup banner
+   cargo build --release --locked --bin ftdp-risc0-prover
+   # Capture imageId from the startup banner (pin RUST_BASE_IMAGE/DEBIAN_BASE_IMAGE @sha256 digests in prod)
    ```
 2. In Railway, click **New Service → GitHub Repo → `fair-trade-data-protocol`**
 3. Set **Root Directory** to `zk/risc0-union-prover` (Railway detects `Dockerfile` + `railway.json` automatically; pass `RZUP_INSTALLER_SHA256` build arg, or `REQUIRE_RZUP_CHECKSUM=false` strictly for unverified dev builds)

@@ -15,7 +15,14 @@ class FTDP_Compliance_Client {
 
     public function __construct() {
         $raw_endpoint = rtrim((string) get_option('ftdp_endpoint', 'https://ftdp-node-production.up.railway.app'), '/');
-        $this->endpoint = self::validate_endpoint($raw_endpoint) ? $raw_endpoint : 'https://ftdp-node-production.up.railway.app';
+        if ($raw_endpoint === '') {
+            $this->endpoint = 'https://ftdp-node-production.up.railway.app';
+        } elseif (self::validate_endpoint($raw_endpoint)) {
+            $this->endpoint = $raw_endpoint;
+        } else {
+            // Fail closed on invalid stored endpoint instead of sending tenant credentials to the default host.
+            $this->endpoint = '';
+        }
         $this->deployment_id = trim((string) get_option('ftdp_deployment_id', ''));
         $this->write_token = trim((string) get_option('ftdp_write_token', ''));
         $this->agent_key = trim((string) get_option('ftdp_agent_key', ''));

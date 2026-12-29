@@ -51,6 +51,62 @@ export function isDefaultNodeOrigin(url: string): boolean {
   }
 }
 
+export function canAttachBearerToNode(
+  nodeUrl: string,
+  allowCustomOriginJwt?: boolean
+): boolean {
+  const cleaned = cleanBaseUrl(nodeUrl);
+  return isSafeNodeBaseUrl(cleaned) && (isDefaultNodeOrigin(cleaned) || Boolean(allowCustomOriginJwt));
+}
+
+export async function safeNodeFetch(
+  nodeUrl: string,
+  path: string,
+  init: RequestInit & {
+    bearerToken?: string;
+    allowCustomOriginJwt?: boolean;
+    timeoutMs?: number;
+  } = {}
+): Promise<Response> {
+  const baseUrl = cleanBaseUrl(nodeUrl);
+  if (!isSafeNodeBaseUrl(baseUrl)) {
+    throw new Error(
+      "Refusing request to invalid or insecure FTDP node URL. Use https:// (or http://localhost for local dev)."
+    );
+  }
+  if (!path.startsWith("/") || path.startsWith("//")) {
+    throw new Error("Refusing request with unexpected API path.");
+  }
+  const { bearerToken, allowCustomOriginJwt, timeoutMs, headers: initHeaders, signal: callerSignal, ...rest } = init;
+  const headers = new Headers(initHeaders);
+  if (bearerToken && canAttachBearerToNode(baseUrl, allowCustomOriginJwt)) {
+    headers.set("Authorization", `Bearer ${bearerToken}`);
+  } else if (headers.has("Authorization") && !canAttachBearerToNode(baseUrl, allowCustomOriginJwt)) {
+    headers.delete("Authorization");
+  }
+
+  let signal = callerSignal;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let controller: AbortController | undefined;
+  if (timeoutMs && timeoutMs > 0) {
+    controller = new AbortController();
+    const onCallerAbort = () => controller?.abort(callerSignal?.reason);
+    if (callerSignal) {
+      if (callerSignal.aborted) controller.abort(callerSignal.reason);
+      else callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+    timer = setTimeout(() => controller?.abort(), timeoutMs);
+    signal = controller.signal;
+    try {
+      return await fetch(`${baseUrl}${path}`, { ...rest, headers, signal });
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (callerSignal) callerSignal.removeEventListener("abort", onCallerAbort);
+    }
+  }
+  return fetch(`${baseUrl}${path}`, { ...rest, headers, signal });
+}
+
 export interface FtdpApiClient {
   baseUrl: string;
   getHealth(): Promise<{ status: string; defradbConnected?: boolean }>;

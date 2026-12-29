@@ -198,7 +198,13 @@ class FTDP_Compliance_Integrations {
         }
         status_header(200);
         nocache_headers();
-        echo '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Confirm Consent Revocation</title></head><body style="font-family:system-ui,sans-serif;max-width:480px;margin:48px auto;padding:24px;">';
+        if (!headers_sent()) {
+            header('Referrer-Policy: no-referrer');
+            header('X-Frame-Options: DENY');
+            header('X-Content-Type-Options: nosniff');
+            header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'");
+        }
+        echo '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Confirm Consent Revocation</title></head><body style="font-family:system-ui,sans-serif;max-width:480px;margin:48px auto;padding:24px;">';
         echo '<h1>Confirm Consent Revocation &amp; Erasure</h1>';
         echo '<p>Click below to permanently erase your encrypted FTDP contact record and broadcast a zero-PII suppression proof.</p>';
         echo '<form method="post" action="' . esc_url(home_url('/')) . '">';
@@ -253,10 +259,11 @@ class FTDP_Compliance_Integrations {
                 $name = sanitize_text_field((string) $req->get_param('name'));
                 $list = sanitize_title((string) ($req->get_param('listSlug') ?: get_option('ftdp_default_list_slug', 'wp-newsletter')));
                 $tz = sanitize_text_field((string) $req->get_param('quietHoursTimezone'));
-                $sms = (bool) $req->get_param('smsConsent');
+                $email_consent = filter_var($req->get_param('emailConsent'), FILTER_VALIDATE_BOOLEAN);
+                $sms = filter_var($req->get_param('smsConsent'), FILTER_VALIDATE_BOOLEAN);
 
                 $results = [];
-                if ($email) {
+                if ($email && $email_consent) {
                     $r = $client->record_opt_in([
                         'email' => $email,
                         'name' => $name,
@@ -287,7 +294,7 @@ class FTDP_Compliance_Integrations {
                     $results['sms'] = $r_sms;
                 }
                 if (empty($results)) {
-                    return new WP_REST_Response(['error' => 'Provide an email or opted-in SMS number.'], 400);
+                    return new WP_REST_Response(['error' => 'Provide an explicitly consented email or SMS number.'], 400);
                 }
                 $primary = $results['email'] ?? $results['sms'];
                 return new WP_REST_Response(array_merge(['ok' => true], $primary, ['channels' => $results]), 201);
@@ -428,6 +435,9 @@ class FTDP_Compliance_Integrations {
                     return new WP_REST_Response(['error' => 'Invalid webhook signature'], 401);
                 }
                 $body = json_decode($raw, true);
+                if (!is_array($body)) {
+                    return new WP_REST_Response(['error' => 'Invalid JSON payload'], 400);
+                }
                 $event = (string) ($body['event'] ?? '');
                 $data = is_array($body['data'] ?? null) ? $body['data'] : [];
                 if ($event === 'compliance.revoked' && !empty($data['subjectHash'])) {
@@ -563,7 +573,7 @@ class FTDP_Compliance_Integrations {
         ?>
         <form class="ftdp-wp-card ftdp-wp-revoke-form">
             <h4 class="ftdp-wp-title">Consent Revocation &amp; Erasure</h4>
-            <p class="ftdp-wp-note">Enter your email address to receive a one-time confirmation link (or revoke immediately if signed into your matching account). Raw emails are never sent on revocation.</p>
+            <p class="ftdp-wp-note">Enter your email address to receive a one-time confirmation link (or revoke immediately if signed into your matching account). Your site hashes the address locally — raw emails are never forwarded to FTDP on revocation.</p>
             <div class="ftdp-wp-field">
                 <label>Email Address</label>
                 <input type="email" name="identifier" required placeholder="you@example.com" />

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { canAttachBearerToNode, safeNodeFetch } from "../lib/api";
 import { DEFAULT_NODE_URL } from "../lib/constants";
 import { isSafeArweaveUrl, isSafeSolscanUrl } from "../lib/safeUrls";
 import { Deployment } from "../lib/types";
@@ -9,9 +10,12 @@ import { ComplianceWebhooksPanel } from "./ComplianceWebhooksPanel";
 
 interface ComplianceProofsPageProps {
   nodeUrl?: string;
+  allowCustomOriginJwt?: boolean;
   isSignedIn: boolean;
   authJwt: string;
   myDeployments: Deployment[];
+  selectedDepId?: string;
+  onSelectDeployment?: (depId: string) => void;
   onSignIn: () => void;
   onOpenDevelopers: () => void;
   copyText?: (label: string, text: string) => void;
@@ -152,6 +156,31 @@ function isSafeStripeRedirectUrl(raw: unknown): raw is string {
   }
 }
 
+function resolveSafeCertPath(raw: unknown, apiBase: string, revHash: string): string {
+  const fallbackPath = `/v1/compliance/revocations/${encodeURIComponent(revHash)}/certificate`;
+  if (typeof raw !== "string" || !raw.trim()) return fallbackPath;
+  try {
+    const parsed = new URL(raw, apiBase);
+    const base = new URL(apiBase);
+    const sameApiOrigin = parsed.origin === base.origin;
+    const samePageHttps =
+      typeof window !== "undefined" &&
+      parsed.protocol === "https:" &&
+      parsed.origin === window.location.origin;
+    if (
+      (sameApiOrigin || samePageHttps) &&
+      !parsed.username &&
+      !parsed.password &&
+      parsed.pathname.startsWith("/v1/compliance/revocations/")
+    ) {
+      return `${parsed.pathname}${parsed.search}`;
+    }
+  } catch {
+    // fall back to canonical path
+  }
+  return fallbackPath;
+}
+
 function hasStripeReturnQueryParam(): boolean {
   try {
     const sp = new URLSearchParams(window.location.search);
@@ -163,9 +192,12 @@ function hasStripeReturnQueryParam(): boolean {
 
 export function ComplianceProofsPage({
   nodeUrl = DEFAULT_NODE_URL,
+  allowCustomOriginJwt = false,
   isSignedIn,
   authJwt,
   myDeployments,
+  selectedDepId: controlledSelectedDepId,
+  onSelectDeployment,
   onSignIn,
   onOpenDevelopers,
   copyText,
@@ -174,6 +206,7 @@ export function ComplianceProofsPage({
   defaultTab = "simulator",
 }: ComplianceProofsPageProps) {
   const apiBase = (nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
+  const effectiveAuthJwt = canAttachBearerToNode(apiBase, allowCustomOriginJwt) ? authJwt : "";
   const [activeTab, setActiveTab] = useState<"simulator" | "studio" | "blind" | "manifest" | "webhooks" | "billing" | "verifier">(() =>
     embedded && hasStripeReturnQueryParam() ? "billing" : defaultTab
   );
@@ -199,7 +232,20 @@ export function ComplianceProofsPage({
   const [gateHour, setGateHour] = useState<number>(14);
 
   // Tab 2: Live Deployment Studio (signed in)
-  const [selectedDepId, setSelectedDepId] = useState(myDeployments[0]?.id || "");
+  const [internalSelectedDepId, setInternalSelectedDepId] = useState(myDeployments[0]?.id || "");
+  const isControlledDep = controlledSelectedDepId !== undefined;
+  const selectedDepId = isControlledDep ? controlledSelectedDepId : internalSelectedDepId;
+  const setSelectedDepId = useCallback(
+    (nextId: string) => {
+      if (onSelectDeployment) onSelectDeployment(nextId);
+      if (!isControlledDep) setInternalSelectedDepId(nextId);
+    },
+    [isControlledDep, onSelectDeployment]
+  );
+  const selectedDepIdRef = useRef(selectedDepId);
+  selectedDepIdRef.current = selectedDepId;
+  const planStatusReqIdRef = useRef(0);
+  const blindHistoryReqIdRef = useRef(0);
   const [overview, setOverview] = useState<ComplianceOverview | null>(null);
   const [contacts, setContacts] = useState<SmartContactRow[]>([]);
   const [loadingStudio, setLoadingStudio] = useState(false);
@@ -295,6 +341,10 @@ export function ComplianceProofsPage({
     }
   });
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [stripe503Fallback, setStripe503Fallback] = useState<{
+    planId: "growth-usdc" | "enterprise-usdc";
+    billingInterval: "month" | "year";
+  } | null>(null);
   const [checkoutInvoice, setCheckoutInvoice] = useState<{
     deploymentId: string;
     planId: "growth-usdc" | "enterprise-usdc";
@@ -356,6 +406,7 @@ export function ComplianceProofsPage({
     setCheckoutInvoice(null);
     setCheckoutActivated(null);
     setCheckoutError(null);
+    setStripe503Fallback(null);
     setCheckoutTxSig("");
     setLatestRevCert(null);
     setOverview(null);
@@ -381,7 +432,7 @@ export function ComplianceProofsPage({
 
   useEffect(() => {
     let active = true;
-    fetch(`${apiBase}/v1/compliance/tiers`)
+    safeNodeFetch(apiBase, "/v1/compliance/tiers", { allowCustomOriginJwt })
       .then((r) => (r.ok ? r.json() : null))
       .then((json: { relayProvider?: string; stripeEnabled?: boolean; stripeWebhookConfigured?: boolean } | null) => {
         if (!active || !json) return;
@@ -393,7 +444,7 @@ export function ComplianceProofsPage({
     return () => {
       active = false;
     };
-  }, [apiBase]);
+  }, [apiBase, allowCustomOriginJwt]);
 
   useEffect(() => {
     if (!stripeCanceledNotice) return;
@@ -408,45 +459,68 @@ export function ComplianceProofsPage({
 
   const fetchPlanStatus = useCallback(async (targetDepId?: string) => {
     const depToFetch = targetDepId || selectedDepId;
-    if (!authJwt || !depToFetch) {
+    const reqId = ++planStatusReqIdRef.current;
+    if (!effectiveAuthJwt || !depToFetch) {
       if (!targetDepId) setPlanStatus(null);
       return;
     }
     try {
-      const r = await fetch(
-        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(depToFetch)}/plan`,
-        { headers: { Authorization: `Bearer ${authJwt}` } }
+      const r = await safeNodeFetch(
+        apiBase,
+        `/v1/compliance/deployments/${encodeURIComponent(depToFetch)}/plan`,
+        { bearerToken: effectiveAuthJwt, allowCustomOriginJwt }
       );
+      if (reqId !== planStatusReqIdRef.current) return;
+      if (!targetDepId && selectedDepIdRef.current !== depToFetch) return;
       if (r.ok) {
-        setPlanStatus(await r.json());
+        const json = await r.json();
+        if (reqId === planStatusReqIdRef.current && (targetDepId || selectedDepIdRef.current === depToFetch)) {
+          setPlanStatus(json);
+        }
       }
     } catch {
       // ignore transient errors
     }
-  }, [apiBase, authJwt, selectedDepId]);
+  }, [apiBase, allowCustomOriginJwt, effectiveAuthJwt, selectedDepId]);
 
   useEffect(() => {
-    if (isSignedIn && authJwt && selectedDepId) {
+    if (isSignedIn && effectiveAuthJwt && selectedDepId) {
       void fetchPlanStatus();
     } else {
       setPlanStatus(null);
     }
-  }, [isSignedIn, authJwt, selectedDepId, fetchPlanStatus]);
+  }, [isSignedIn, effectiveAuthJwt, selectedDepId, fetchPlanStatus]);
 
   const fetchPlanStatusRef = useRef(fetchPlanStatus);
   fetchPlanStatusRef.current = fetchPlanStatus;
 
   useEffect(() => {
-    if (!pendingStripeSessionId || !authJwt) return;
+    if (!pendingStripeSessionId || !effectiveAuthJwt) return;
     if (confirmedStripeSessionRef.current === pendingStripeSessionId) return;
     if (inFlightStripeSessionRef.current === pendingStripeSessionId) return;
 
-    let depId = selectedDepId;
+    let savedDep: string | null = null;
     try {
-      const savedDep = window.localStorage.getItem("ftdp_pending_stripe_dep");
-      if (savedDep && myDeployments.some((d) => d.id === savedDep)) depId = savedDep;
+      savedDep = window.localStorage.getItem("ftdp_pending_stripe_dep");
     } catch {
       // ignore storage errors
+    }
+
+    let depId = "";
+    if (savedDep) {
+      if (myDeployments.some((d) => d.id === savedDep)) {
+        depId = savedDep;
+      } else {
+        if (myDeployments.length > 0) {
+          setCheckoutError(
+            "This Stripe checkout session belongs to a site not found in your currently loaded account. Switch to that account/site to confirm."
+          );
+          setStripeConfirmRetryable(false);
+        }
+        return;
+      }
+    } else {
+      depId = selectedDepId;
     }
     if (!depId) return;
 
@@ -472,14 +546,14 @@ export function ComplianceProofsPage({
     (async () => {
       let shouldClear = false;
       try {
-        const res = await fetch(
-          `${apiBase}/v1/compliance/deployments/${encodeURIComponent(depId)}/stripe/confirm`,
+        const res = await safeNodeFetch(
+          apiBase,
+          `/v1/compliance/deployments/${encodeURIComponent(depId)}/stripe/confirm`,
           {
             method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${authJwt}`,
-            },
+            headers: { "Content-Type": "application/json" },
+            bearerToken: effectiveAuthJwt,
+            allowCustomOriginJwt,
             body: JSON.stringify({ sessionId: pendingStripeSessionId }),
           }
         );
@@ -505,6 +579,7 @@ export function ComplianceProofsPage({
           });
           setStripeCanceledNotice(false);
           setCheckoutInvoice(null);
+          setStripe503Fallback(null);
           notifyRef.current?.(`Activated ${json.subscription.planId} via Stripe!`);
           await fetchPlanStatusRef.current(depId);
           if (!active) return;
@@ -526,10 +601,14 @@ export function ComplianceProofsPage({
             setSelectedDepId(depId);
           }
         } else {
-          const retryable = res.status >= 500 || res.status === 429 || res.status === 403;
+          const retryable = res.status >= 500 || res.status === 429;
           shouldClear = !retryable;
           setStripeConfirmRetryable(retryable);
-          setCheckoutError(json.message || json.error || `Could not confirm Stripe payment (HTTP ${res.status}).`);
+          setCheckoutError(
+            res.status === 403
+              ? "Signed-in account does not own the website for this Stripe session (HTTP 403). Sign in with the owning account."
+              : json.message || json.error || `Could not confirm Stripe payment (HTTP ${res.status}).`
+          );
         }
       } catch {
         if (active) {
@@ -551,10 +630,10 @@ export function ComplianceProofsPage({
     return () => {
       active = false;
     };
-  }, [pendingStripeSessionId, authJwt, selectedDepId, myDeployments, apiBase, stripeConfirmRetryCount]);
+  }, [pendingStripeSessionId, effectiveAuthJwt, allowCustomOriginJwt, selectedDepId, setSelectedDepId, myDeployments, apiBase, stripeConfirmRetryCount]);
 
   const startStripeCheckout = async (planId: "growth-usdc" | "enterprise-usdc", billingInterval: "month" | "year" = "month") => {
-    if (!isSignedIn || !authJwt) {
+    if (!isSignedIn || !effectiveAuthJwt) {
       onSignIn();
       return;
     }
@@ -562,22 +641,24 @@ export function ComplianceProofsPage({
       setCheckoutError("Register or select a website deployment first in your Site Owner Dashboard.");
       return;
     }
+    const targetDepId = selectedDepId;
     setCheckoutPlanId(planId);
     setCheckoutRail("stripe");
     setCheckoutBusy(true);
     setCheckoutError(null);
+    setStripe503Fallback(null);
     setCheckoutInvoice(null);
     setCheckoutActivated(null);
     setStripeCanceledNotice(false);
     try {
-      const res = await fetch(
-        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/stripe/checkout`,
+      const res = await safeNodeFetch(
+        apiBase,
+        `/v1/compliance/deployments/${encodeURIComponent(targetDepId)}/stripe/checkout`,
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${authJwt}`,
-          },
+          headers: { "Content-Type": "application/json" },
+          bearerToken: effectiveAuthJwt,
+          allowCustomOriginJwt,
           body: JSON.stringify({ planId, billingInterval }),
         }
       );
@@ -586,22 +667,31 @@ export function ComplianceProofsPage({
         error?: string;
         message?: string;
       };
+      if (selectedDepIdRef.current !== targetDepId) return;
       if (res.ok && json.checkoutUrl) {
         if (!isSafeStripeRedirectUrl(json.checkoutUrl)) {
           setCheckoutError("Received an unexpected checkout redirect URL from billing server.");
           return;
         }
         try {
-          window.localStorage.setItem("ftdp_pending_stripe_dep", selectedDepId);
+          window.localStorage.setItem("ftdp_pending_stripe_dep", targetDepId);
         } catch {
           // ignore storage errors
         }
         window.location.assign(json.checkoutUrl);
+      } else if (res.status === 503) {
+        setStripe503Fallback({ planId, billingInterval });
+        setCheckoutError(
+          json.message ||
+            "Stripe card checkout is temporarily unavailable (HTTP 503). You can switch directly to Solana USDC below."
+        );
       } else {
         setCheckoutError(json.message || json.error || `Could not open Stripe Checkout (HTTP ${res.status}).`);
       }
     } catch {
-      setCheckoutError("Network error starting Stripe checkout.");
+      if (selectedDepIdRef.current === targetDepId) {
+        setCheckoutError("Network error starting Stripe checkout.");
+      }
     } finally {
       setCheckoutBusy(false);
       setCheckoutRail(null);
@@ -609,15 +699,18 @@ export function ComplianceProofsPage({
   };
 
   const openStripePortal = async () => {
-    if (!authJwt || !selectedDepId) return;
+    if (!effectiveAuthJwt || !selectedDepId) return;
+    const targetDepId = selectedDepId;
     setStripePortalBusy(true);
     setCheckoutError(null);
     try {
-      const res = await fetch(
-        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/stripe/portal`,
+      const res = await safeNodeFetch(
+        apiBase,
+        `/v1/compliance/deployments/${encodeURIComponent(targetDepId)}/stripe/portal`,
         {
           method: "POST",
-          headers: { Authorization: `Bearer ${authJwt}` },
+          bearerToken: effectiveAuthJwt,
+          allowCustomOriginJwt,
         }
       );
       const json = (await res.json().catch(() => ({}))) as {
@@ -625,6 +718,7 @@ export function ComplianceProofsPage({
         error?: string;
         message?: string;
       };
+      if (selectedDepIdRef.current !== targetDepId) return;
       if (res.ok && json.portalUrl) {
         if (!isSafeStripeRedirectUrl(json.portalUrl)) {
           setCheckoutError("Received an unexpected Billing Portal redirect URL from billing server.");
@@ -635,14 +729,16 @@ export function ComplianceProofsPage({
         setCheckoutError(json.message || json.error || `Could not open Billing Portal (HTTP ${res.status}).`);
       }
     } catch {
-      setCheckoutError("Network error opening Stripe Billing Portal.");
+      if (selectedDepIdRef.current === targetDepId) {
+        setCheckoutError("Network error opening Stripe Billing Portal.");
+      }
     } finally {
       setStripePortalBusy(false);
     }
   };
 
   const requestComplianceInvoice = async (planId: "growth-usdc" | "enterprise-usdc", billingInterval: "month" | "year" = "month") => {
-    if (!isSignedIn || !authJwt) {
+    if (!isSignedIn || !effectiveAuthJwt) {
       onSignIn();
       return;
     }
@@ -650,22 +746,24 @@ export function ComplianceProofsPage({
       setCheckoutError("Register or select a website deployment first in your Site Owner Dashboard.");
       return;
     }
+    const targetDepId = selectedDepId;
     setCheckoutPlanId(planId);
     setCheckoutRail("usdc");
     setCheckoutBusy(true);
     setCheckoutError(null);
+    setStripe503Fallback(null);
     setCheckoutActivated(null);
     setCheckoutTxSig("");
     setStripeCanceledNotice(false);
     try {
-      const res = await fetch(
-        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/subscribe`,
+      const res = await safeNodeFetch(
+        apiBase,
+        `/v1/compliance/deployments/${encodeURIComponent(targetDepId)}/subscribe`,
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${authJwt}`,
-          },
+          headers: { "Content-Type": "application/json" },
+          bearerToken: effectiveAuthJwt,
+          allowCustomOriginJwt,
           body: JSON.stringify({ planId, billingInterval }),
         }
       );
@@ -683,9 +781,10 @@ export function ComplianceProofsPage({
           network: string;
         };
       };
+      if (selectedDepIdRef.current !== targetDepId) return;
       if (res.status === 402 && json.paymentRequirements) {
         setCheckoutInvoice({
-          deploymentId: selectedDepId,
+          deploymentId: targetDepId,
           planId,
           billingInterval,
           ...json.paymentRequirements,
@@ -694,7 +793,9 @@ export function ComplianceProofsPage({
         setCheckoutError(json.message || json.error || `Could not create invoice (HTTP ${res.status}).`);
       }
     } catch {
-      setCheckoutError("Network error requesting Solana USDC invoice.");
+      if (selectedDepIdRef.current === targetDepId) {
+        setCheckoutError("Network error requesting Solana USDC invoice.");
+      }
     } finally {
       setCheckoutBusy(false);
       setCheckoutRail(null);
@@ -702,7 +803,8 @@ export function ComplianceProofsPage({
   };
 
   const confirmCompliancePayment = async () => {
-    if (!checkoutInvoice || !authJwt) return;
+    if (!checkoutInvoice || !effectiveAuthJwt) return;
+    const invoiceDepId = checkoutInvoice.deploymentId;
     const txSignature = checkoutTxSig.trim();
     if (txSignature.length < 64) {
       setCheckoutError("Paste a valid finalized Solana transaction signature.");
@@ -711,14 +813,14 @@ export function ComplianceProofsPage({
     setCheckoutBusy(true);
     setCheckoutError(null);
     try {
-      const res = await fetch(
-        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(checkoutInvoice.deploymentId)}/subscribe`,
+      const res = await safeNodeFetch(
+        apiBase,
+        `/v1/compliance/deployments/${encodeURIComponent(invoiceDepId)}/subscribe`,
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${authJwt}`,
-          },
+          headers: { "Content-Type": "application/json" },
+          bearerToken: effectiveAuthJwt,
+          allowCustomOriginJwt,
           body: JSON.stringify({
             planId: checkoutInvoice.planId,
             billingInterval: checkoutInvoice.billingInterval,
@@ -735,17 +837,20 @@ export function ComplianceProofsPage({
         message?: string;
         subscription?: { subscriptionId: string; planId: string; expiresAtIso: string; txSignature: string };
       };
+      if (selectedDepIdRef.current !== invoiceDepId) return;
       if (res.ok && json.activated && json.subscription) {
         setCheckoutActivated(json.subscription);
         setCheckoutInvoice(null);
         setCheckoutTxSig("");
         notify?.(`Activated ${json.subscription.planId} for ${checkoutInvoice.billingInterval === "year" ? "365" : "30"} days!`);
-        await fetchPlanStatus();
+        await fetchPlanStatus(invoiceDepId);
       } else {
         setCheckoutError(json.message || json.error || `Payment verification failed (HTTP ${res.status}).`);
       }
     } catch {
-      setCheckoutError("Network error verifying Solana USDC payment.");
+      if (selectedDepIdRef.current === invoiceDepId) {
+        setCheckoutError("Network error verifying Solana USDC payment.");
+      }
     } finally {
       setCheckoutBusy(false);
     }
@@ -754,7 +859,7 @@ export function ComplianceProofsPage({
   useEffect(() => {
     if (embedded) return;
     let active = true;
-    fetch(`${apiBase}/v1/compliance/legal-text?jurisdiction=AUTO`)
+    safeNodeFetch(apiBase, "/v1/compliance/legal-text?jurisdiction=AUTO", { allowCustomOriginJwt })
       .then((r) => (r.ok ? r.json() : null))
       .then((json: { detected?: { jurisdiction?: string; country?: string }; all?: typeof legalTemplates } | null) => {
         if (!active || !json) return;
@@ -771,13 +876,13 @@ export function ComplianceProofsPage({
     return () => {
       active = false;
     };
-  }, [apiBase, embedded]);
+  }, [apiBase, allowCustomOriginJwt, embedded]);
 
   useEffect(() => {
     if (!selectedDepId && myDeployments.length > 0) {
       setSelectedDepId(myDeployments[0].id);
     }
-  }, [selectedDepId, myDeployments]);
+  }, [selectedDepId, setSelectedDepId, myDeployments]);
 
   const handleCopy = (label: string, text: string) => {
     if (copyText) {
@@ -793,23 +898,26 @@ export function ComplianceProofsPage({
   };
 
   const fetchStudioData = useCallback(async (signal?: AbortSignal) => {
-    if (!authJwt || !selectedDepId) return;
+    const depId = selectedDepId;
+    if (!effectiveAuthJwt || !depId) return;
     setLoadingStudio(true);
     try {
       const qs = new URLSearchParams();
       if (debouncedListFilter.trim()) qs.set("listSlug", debouncedListFilter.trim().toLowerCase());
       if (purposeFilter.trim()) qs.set("purpose", purposeFilter.trim().toLowerCase());
       const [ovRes, scRes] = await Promise.all([
-        fetch(`${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/overview`, {
-          headers: { Authorization: `Bearer ${authJwt}` },
-          signal,
-        }),
-        fetch(`${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/smart-contacts?${qs.toString()}`, {
-          headers: { Authorization: `Bearer ${authJwt}` },
-          signal,
-        }),
+        safeNodeFetch(
+          apiBase,
+          `/v1/compliance/deployments/${encodeURIComponent(depId)}/overview`,
+          { bearerToken: effectiveAuthJwt, allowCustomOriginJwt, signal }
+        ),
+        safeNodeFetch(
+          apiBase,
+          `/v1/compliance/deployments/${encodeURIComponent(depId)}/smart-contacts?${qs.toString()}`,
+          { bearerToken: effectiveAuthJwt, allowCustomOriginJwt, signal }
+        ),
       ]);
-      if (signal?.aborted) return;
+      if (signal?.aborted || selectedDepIdRef.current !== depId) return;
       const errors: string[] = [];
       if (ovRes.ok) {
         setOverview((await ovRes.json()) as ComplianceOverview);
@@ -835,16 +943,16 @@ export function ComplianceProofsPage({
     } finally {
       if (!signal?.aborted) setLoadingStudio(false);
     }
-  }, [apiBase, authJwt, selectedDepId, debouncedListFilter, purposeFilter]);
+  }, [apiBase, allowCustomOriginJwt, effectiveAuthJwt, selectedDepId, debouncedListFilter, purposeFilter]);
 
   useEffect(() => {
-    if (activeTab !== "studio" || !isSignedIn || !authJwt || !selectedDepId) return;
+    if (activeTab !== "studio" || !isSignedIn || !effectiveAuthJwt || !selectedDepId) return;
     const ctrl = new AbortController();
     void fetchStudioData(ctrl.signal);
     return () => {
       ctrl.abort();
     };
-  }, [activeTab, isSignedIn, authJwt, selectedDepId, fetchStudioData]);
+  }, [activeTab, isSignedIn, effectiveAuthJwt, selectedDepId, fetchStudioData]);
 
   async function handleAddSimOptIn(e: React.FormEvent) {
     e.preventDefault();
@@ -877,9 +985,10 @@ export function ComplianceProofsPage({
   async function handleRunSimulatorProof() {
     setSimProving(true);
     try {
-      const res = await fetch(`${apiBase}/v1/compliance/simulate`, {
+      const res = await safeNodeFetch(apiBase, "/v1/compliance/simulate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        allowCustomOriginJwt,
         body: JSON.stringify({
           jurisdiction: simJurisdiction,
           contacts: simContacts.map((c) => ({
@@ -904,20 +1013,26 @@ export function ComplianceProofsPage({
   }
 
   async function handleProveLiveEpoch() {
-    if (!authJwt || !selectedDepId) return;
+    if (!effectiveAuthJwt || !selectedDepId) return;
+    const targetDepId = selectedDepId;
     setProvingEpoch(true);
     try {
-      const res = await fetch(`${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/epochs/prove`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${authJwt}` },
-      });
+      const res = await safeNodeFetch(
+        apiBase,
+        `/v1/compliance/deployments/${encodeURIComponent(targetDepId)}/epochs/prove`,
+        {
+          method: "POST",
+          bearerToken: effectiveAuthJwt,
+          allowCustomOriginJwt,
+        }
+      );
       const json = (await res.json()) as { epoch?: { epochId: string }; error?: string };
       if (!res.ok) {
         notify?.(json.error || "Could not prove regulatory audit epoch", true);
         return;
       }
       notify?.(`Proved regulatory audit epoch ${json.epoch?.epochId || ""}!`);
-      void fetchStudioData();
+      if (selectedDepIdRef.current === targetDepId) void fetchStudioData();
     } catch (err) {
       notify?.(err instanceof Error ? err.message : "Failed to prove epoch", true);
     } finally {
@@ -925,49 +1040,59 @@ export function ComplianceProofsPage({
     }
   }
 
-  const fetchBlindHistory = useCallback(async () => {
-    if (!authJwt || !selectedDepId) return;
+  const fetchBlindHistory = useCallback(async (signal?: AbortSignal) => {
+    const depId = selectedDepId;
+    const reqId = ++blindHistoryReqIdRef.current;
+    if (!effectiveAuthJwt || !depId) return;
     setLoadingBlindHistory(true);
     try {
-      const res = await fetch(
-        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/blind-campaigns`,
-        { headers: { Authorization: `Bearer ${authJwt}` } }
+      const res = await safeNodeFetch(
+        apiBase,
+        `/v1/compliance/deployments/${encodeURIComponent(depId)}/blind-campaigns`,
+        { bearerToken: effectiveAuthJwt, allowCustomOriginJwt, signal }
       );
+      if (signal?.aborted || reqId !== blindHistoryReqIdRef.current || selectedDepIdRef.current !== depId) return;
       if (res.ok) {
         const json = (await res.json()) as { campaigns?: typeof blindHistory };
-        setBlindHistory(Array.isArray(json.campaigns) ? json.campaigns : []);
+        if (reqId === blindHistoryReqIdRef.current && selectedDepIdRef.current === depId) {
+          setBlindHistory(Array.isArray(json.campaigns) ? json.campaigns : []);
+        }
       } else {
         setBlindHistory([]);
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") return;
       // ignore transient errors
     } finally {
-      setLoadingBlindHistory(false);
+      if (!signal?.aborted && reqId === blindHistoryReqIdRef.current) setLoadingBlindHistory(false);
     }
-  }, [apiBase, authJwt, selectedDepId]);
+  }, [apiBase, allowCustomOriginJwt, effectiveAuthJwt, selectedDepId]);
 
   useEffect(() => {
-    if (activeTab === "blind" && isSignedIn && authJwt && selectedDepId) {
-      void fetchBlindHistory();
-    }
-  }, [activeTab, isSignedIn, authJwt, selectedDepId, fetchBlindHistory]);
+    if (activeTab !== "blind" || !isSignedIn || !effectiveAuthJwt || !selectedDepId) return;
+    const ctrl = new AbortController();
+    void fetchBlindHistory(ctrl.signal);
+    return () => {
+      ctrl.abort();
+    };
+  }, [activeTab, isSignedIn, effectiveAuthJwt, selectedDepId, fetchBlindHistory]);
 
   async function handleRevokeContact(subjectHash: string, label: string) {
-    if (!authJwt || !selectedDepId) return;
+    if (!effectiveAuthJwt || !selectedDepId) return;
+    const targetDepId = selectedDepId;
     const confirmed = window.confirm(
       `Revoke and erase consent for ${label}? This adds them to the Open-Loop Suppression list and generates a Chain-of-Custody Deletion Certificate.`
     );
     if (!confirmed) return;
     setRevokingHash(subjectHash);
     try {
-      const res = await fetch(`${apiBase}/v1/compliance/revocations`, {
+      const res = await safeNodeFetch(apiBase, "/v1/compliance/revocations", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${authJwt}`,
-        },
+        headers: { "Content-Type": "application/json" },
+        bearerToken: effectiveAuthJwt,
+        allowCustomOriginJwt,
         body: JSON.stringify({
-          deploymentId: selectedDepId,
+          deploymentId: targetDepId,
           subjectHash,
         }),
       });
@@ -980,11 +1105,12 @@ export function ComplianceProofsPage({
         notify?.(json.error || `Revocation failed (HTTP ${res.status})`, true);
         return;
       }
-      const certUrl = json.deletionCertificateUrl || `${apiBase}/v1/compliance/revocations/${json.revocationProofHash}/certificate`;
+      const safeCertPath = resolveSafeCertPath(json.deletionCertificateUrl, apiBase, json.revocationProofHash);
+      const certUrl = `${apiBase}${safeCertPath}`;
       let timeline: string[] = [];
       let status = "pending";
       try {
-        const cRes = await fetch(certUrl);
+        const cRes = await safeNodeFetch(apiBase, safeCertPath, { allowCustomOriginJwt });
         if (cRes.ok) {
           const cJson = (await cRes.json()) as { timeline?: string[]; certificateStatus?: string };
           if (Array.isArray(cJson.timeline)) timeline = cJson.timeline;
@@ -993,15 +1119,17 @@ export function ComplianceProofsPage({
       } catch {
         // certificate still accessible at URL
       }
-      setLatestRevCert({
-        revocationProofHash: json.revocationProofHash,
-        certificateStatus: status,
-        timeline,
-        url: certUrl,
-      });
-      setCertRefreshToken((n) => n + 1);
+      if (selectedDepIdRef.current === targetDepId) {
+        setLatestRevCert({
+          revocationProofHash: json.revocationProofHash,
+          certificateStatus: status,
+          timeline,
+          url: certUrl,
+        });
+        setCertRefreshToken((n) => n + 1);
+        await fetchStudioData();
+      }
       notify?.(`Revoked ${label} & generated Deletion Certificate!`);
-      await fetchStudioData();
     } catch {
       notify?.("Network error revoking contact.", true);
     } finally {
@@ -1010,14 +1138,15 @@ export function ComplianceProofsPage({
   }
 
   async function handleExportContacts(format: "csv" | "hubspot" | "klaviyo" | "mailchimp" | "zapier" | "suppression") {
-    if (!authJwt || !selectedDepId) return;
+    if (!effectiveAuthJwt || !selectedDepId) return;
     const qs = new URLSearchParams({ format });
     if (listFilter.trim()) qs.set("listSlug", listFilter.trim().toLowerCase());
     if (purposeFilter.trim()) qs.set("purpose", purposeFilter.trim().toLowerCase());
     try {
-      const res = await fetch(
-        `${apiBase}/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/smart-contacts?${qs.toString()}`,
-        { headers: { Authorization: `Bearer ${authJwt}` } }
+      const res = await safeNodeFetch(
+        apiBase,
+        `/v1/compliance/deployments/${encodeURIComponent(selectedDepId)}/smart-contacts?${qs.toString()}`,
+        { bearerToken: effectiveAuthJwt, allowCustomOriginJwt }
       );
       if (!res.ok) {
         notify?.(`Export failed (HTTP ${res.status})`, true);
@@ -1043,19 +1172,22 @@ export function ComplianceProofsPage({
 
   async function handleSendBlindCampaign(e: React.FormEvent) {
     e.preventDefault();
-    if (!authJwt || !selectedDepId) return;
+    if (!effectiveAuthJwt || !selectedDepId) return;
     if (!blindSponsor.trim() || !blindSubject.trim() || !blindBody.trim()) {
       notify?.("Fill in sender name, subject, and message first.", true);
       return;
     }
+    const targetDepId = selectedDepId;
     setBlindSending(true);
     setBlindResult(null);
     try {
-      const res = await fetch(`${apiBase}/v1/compliance/blind-campaigns`, {
+      const res = await safeNodeFetch(apiBase, "/v1/compliance/blind-campaigns", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${authJwt}` },
+        headers: { "Content-Type": "application/json" },
+        bearerToken: effectiveAuthJwt,
+        allowCustomOriginJwt,
         body: JSON.stringify({
-          deploymentId: selectedDepId,
+          deploymentId: targetDepId,
           ...(blindListSlug.trim() ? { listSlug: blindListSlug.trim().toLowerCase() } : {}),
           purpose: blindPurpose,
           kind: blindKind,
@@ -1074,7 +1206,10 @@ export function ComplianceProofsPage({
         error?: string;
       };
       if (res.ok && json.campaign) {
-        setBlindResult(json.campaign);
+        if (selectedDepIdRef.current === targetDepId) {
+          setBlindResult(json.campaign);
+          void fetchBlindHistory();
+        }
         if (json.campaign.deliveredViaRelay > 0) {
           notify?.(
             `Relayed to ${json.campaign.deliveredViaRelay} of ${json.campaign.recipientCount} opted-in recipients with 0 emails exposed!`
@@ -1084,7 +1219,6 @@ export function ComplianceProofsPage({
             `Queued for ${json.campaign.recipientCount} opted-in recipients in Quiet OfferBox (0 relayed via email, 0 emails exposed).`
           );
         }
-        void fetchBlindHistory();
       } else {
         notify?.(json.error || `Blind campaign failed (HTTP ${res.status})`, true);
         return;
@@ -1105,13 +1239,13 @@ export function ComplianceProofsPage({
     setVerifyResult(null);
     try {
       const isEpoch = q.startsWith("cmp_");
-      const url =
+      const path =
         verifyMode === "certificate"
-          ? `${apiBase}/v1/compliance/revocations/${encodeURIComponent(q)}/certificate`
+          ? `/v1/compliance/revocations/${encodeURIComponent(q)}/certificate`
           : isEpoch
-          ? `${apiBase}/v1/compliance/epochs/${encodeURIComponent(q)}/verify`
-          : `${apiBase}/v1/compliance/proofs/${encodeURIComponent(q)}/verify`;
-      const res = await fetch(url);
+          ? `/v1/compliance/epochs/${encodeURIComponent(q)}/verify`
+          : `/v1/compliance/proofs/${encodeURIComponent(q)}/verify`;
+      const res = await safeNodeFetch(apiBase, path, { allowCustomOriginJwt });
       const json = (await res.json()) as Record<string, unknown>;
       if (!res.ok) {
         setVerifyError(String(json.error || `Not found (HTTP ${res.status})`));
@@ -1132,9 +1266,10 @@ export function ComplianceProofsPage({
     setManifestChecking(true);
     setManifestResult(null);
     try {
-      const res = await fetch(`${apiBase}/v1/compliance/manifest/verify`, {
+      const res = await safeNodeFetch(apiBase, "/v1/compliance/manifest/verify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        allowCustomOriginJwt,
         body: JSON.stringify({ domain: dom }),
       });
       const json = (await res.json()) as Record<string, unknown>;
@@ -1586,16 +1721,28 @@ const res = await sendSmsWithFtdpGate({
           {checkoutError && (
             <div style={{ padding: 10, borderRadius: 8, background: "#fef2f2", border: "1px solid #fecaca", color: "#991b1b", fontSize: "0.82rem", marginBottom: 10, display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
               <span>{checkoutError}</span>
-              {stripeConfirmRetryable && pendingStripeSessionId && (
-                <button
-                  type="button"
-                  className="v2-btn v2-btn-outline v2-btn-sm"
-                  disabled={checkoutBusy}
-                  onClick={() => setStripeConfirmRetryCount((n) => n + 1)}
-                >
-                  Retry Confirm
-                </button>
-              )}
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {stripe503Fallback && (
+                  <button
+                    type="button"
+                    className="v2-btn v2-btn-primary v2-btn-sm"
+                    disabled={checkoutBusy}
+                    onClick={() => void requestComplianceInvoice(stripe503Fallback.planId, stripe503Fallback.billingInterval)}
+                  >
+                    Pay with Solana USDC instead →
+                  </button>
+                )}
+                {stripeConfirmRetryable && pendingStripeSessionId && (
+                  <button
+                    type="button"
+                    className="v2-btn v2-btn-outline v2-btn-sm"
+                    disabled={checkoutBusy}
+                    onClick={() => setStripeConfirmRetryCount((n) => n + 1)}
+                  >
+                    Retry Confirm
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -2217,7 +2364,7 @@ const res = await sendSmsWithFtdpGate({
 
           {activeTab === "studio" && (
             <div className="v2-card-dark" style={{ padding: 22 }}>
-              {!isSignedIn || !authJwt ? (
+              {!isSignedIn || !effectiveAuthJwt ? (
                 <div style={{ textAlign: "center", padding: "24px 12px" }}>
                   <h3 style={{ color: "#ffffff", marginBottom: 8 }}>Sign In to Manage Your Smart Contact Lists</h3>
                   <p style={{ color: "#b8d5e4", fontSize: "0.9rem", maxWidth: 560, margin: "0 auto 16px" }}>
@@ -2576,7 +2723,7 @@ const res = await sendSmsWithFtdpGate({
                   <strong>Quiet OfferBox</strong> campaigns work live right now with zero email exposure.
                 </div>
               )}
-              {!isSignedIn || !authJwt || myDeployments.length === 0 ? (
+              {!isSignedIn || !effectiveAuthJwt || myDeployments.length === 0 ? (
                 <div style={{ padding: "18px 14px", borderRadius: 12, background: "rgba(2,16,25,0.55)", border: "1px dashed rgba(104,199,189,0.35)" }}>
                   <p style={{ color: "#c8e0ed", fontSize: "0.88rem", margin: "0 0 12px" }}>
                     Sign in with a connected website deployment to dispatch a live zero-exposure Blind Email or OfferBox campaign.
@@ -2646,7 +2793,7 @@ const res = await sendSmsWithFtdpGate({
                 </form>
               )}
 
-              {isSignedIn && authJwt && myDeployments.length > 0 && (
+              {isSignedIn && effectiveAuthJwt && myDeployments.length > 0 && (
                 <div style={{ display: "grid", gap: 8, paddingTop: 10, borderTop: "1px solid rgba(104,199,189,0.2)" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                     <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "#fde68a" }}>
@@ -2698,8 +2845,9 @@ const res = await sendSmsWithFtdpGate({
           {activeTab === "manifest" && (
             <ComplianceManifestPanel
               apiBase={apiBase}
+              allowCustomOriginJwt={allowCustomOriginJwt}
               isSignedIn={isSignedIn}
-              authJwt={authJwt}
+              authJwt={effectiveAuthJwt}
               selectedDepId={selectedDepId}
               deployments={myDeployments.map((d) => ({ id: d.id, name: d.name }))}
               onSelectDeployment={setSelectedDepId}
@@ -2713,8 +2861,9 @@ const res = await sendSmsWithFtdpGate({
           {activeTab === "webhooks" && (
             <ComplianceWebhooksPanel
               apiBase={apiBase}
+              allowCustomOriginJwt={allowCustomOriginJwt}
               isSignedIn={isSignedIn}
-              authJwt={authJwt}
+              authJwt={effectiveAuthJwt}
               selectedDepId={selectedDepId}
               deployments={myDeployments.map((d) => ({ id: d.id, name: d.name }))}
               onSelectDeployment={setSelectedDepId}

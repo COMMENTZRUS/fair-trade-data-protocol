@@ -28,7 +28,7 @@ export function validateFtdpRecord(input: unknown, expectedDeploymentId: string)
     return { ok: false, error: "meta.dataId must be a valid bytes32 hex string when provided" };
   }
   if (meta.schemaVersion !== "1.0.0" && meta.schemaVersion !== "1.2.0") {
-    return { ok: false, error: 'meta.schemaVersion must equal "1.0.0"' };
+    return { ok: false, error: 'meta.schemaVersion must equal "1.0.0" or "1.2.0"' };
   }
   if (typeof meta.timestamp !== "number" || !Number.isInteger(meta.timestamp) || meta.timestamp < 0) {
     return { ok: false, error: "meta.timestamp must be a non-negative integer" };

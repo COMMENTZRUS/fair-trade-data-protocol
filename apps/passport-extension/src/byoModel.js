@@ -13,7 +13,7 @@
  * - Zero `eval`, `new Function`, or hardcoded secrets.
  */
 
-import { evaluateUrlFirewall } from "./firewall.js";
+import { evaluateUrlFirewall, scrubSecretsAndPii } from "./firewall.js";
 import { buildLocalHistoryProfile } from "./sessionStore.js";
 
 export const OPENROUTER_ORIGIN = "https://openrouter.ai";
@@ -226,16 +226,123 @@ export function neutralizePromptDelimiters(raw) {
 }
 
 export function scrubLocalChatText(raw, maxLen = 220) {
-  return neutralizePromptDelimiters(
-    String(raw || "")
-      .replace(EMAIL_RE, "[redacted-email]")
-      .replace(SSN_RE, "[redacted-id]")
-      .replace(JWT_RE, "[redacted-token]")
-      .replace(SECRET_PARAM_RE, "$1=[redacted]")
-      .replace(CARD_RE, (m) => (m.replace(/\D/g, "").length >= 13 ? "[redacted-number]" : m))
-      .replace(/\s+/g, " ")
-      .trim()
-  ).slice(0, maxLen);
+  const pre = String(raw || "")
+    .replace(EMAIL_RE, "[redacted-email]")
+    .replace(SSN_RE, "[redacted-id]")
+    .replace(JWT_RE, "[redacted-token]")
+    .replace(SECRET_PARAM_RE, "$1=[redacted]")
+    .replace(CARD_RE, (m) => (m.replace(/\D/g, "").length >= 13 ? "[redacted-number]" : m));
+  return neutralizePromptDelimiters(scrubSecretsAndPii(pre, Math.max(maxLen, pre.length), "[redacted]")).slice(0, maxLen);
+}
+
+export function sanitizeSessionsForChatPayload(selectedSessions = [], { nowSec = Math.floor(Date.now() / 1000) } = {}) {
+  const out = [];
+  for (const s of (Array.isArray(selectedSessions) ? selectedSessions : []).slice(0, 16)) {
+    if (!s || typeof s !== "object") continue;
+    const rawEntries = Array.isArray(s.entries) ? s.entries.slice(0, 12) : [];
+    const cleanEntries = [];
+    for (const e of rawEntries) {
+      if (!e || typeof e !== "object") continue;
+      const candidateUrl =
+        typeof e.cleanUrl === "string" && e.cleanUrl.startsWith("http")
+          ? e.cleanUrl
+          : e.host
+            ? `https://${String(e.host).replace(/^www\./, "")}${e.pathClean || "/"}`
+            : "";
+      if (!candidateUrl) continue;
+      const verdict = evaluateUrlFirewall(candidateUrl);
+      if (!verdict.allowed) continue;
+      const host = verdict.cleanHost.replace(/^www\./, "");
+      const pathClean = scrubLocalChatText(verdict.cleanPathname || "/", 140) || "/";
+      cleanEntries.push({
+        host,
+        pathClean,
+        cleanUrl: `https://${host}${pathClean.startsWith("/") ? pathClean : `/${pathClean}`}`,
+        titleClean: scrubLocalChatText(e.titleClean || host, 120) || host,
+        topic: scrubLocalChatText(e.topic || "general-web", 40) || "general-web",
+        intentChannel: typeof e.intentChannel === "string" ? e.intentChannel.trim().slice(0, 20) : "",
+        intentStage: typeof e.intentStage === "string" ? e.intentStage.trim().slice(0, 32) : "",
+        dwellSeconds: Math.max(1, Math.min(86_400, Math.floor(Number(e.dwellSeconds || 20)))),
+        ...(Number.isFinite(Number(e.visitedAt)) ? { visitedAt: Math.floor(Number(e.visitedAt)) } : {}),
+      });
+    }
+    if (rawEntries.length > 0 && cleanEntries.length === 0) continue;
+
+    const startedAtRaw = Number(s.startedAt || nowSec);
+    const startedAt = startedAtRaw > 1e12 ? Math.floor(startedAtRaw / 1000) : Math.floor(startedAtRaw);
+    const endedAtRaw = Number(s.endedAt || startedAt);
+    const endedAt = endedAtRaw > 1e12 ? Math.floor(endedAtRaw / 1000) : Math.floor(endedAtRaw);
+    const topics = Array.isArray(s.topics)
+      ? s.topics.map((t) => scrubLocalChatText(t, 40)).filter(Boolean).slice(0, 8)
+      : Array.from(new Set(cleanEntries.map((e) => e.topic))).slice(0, 8);
+    const title = scrubLocalChatText(s.title || topics.join(", ") || "Browsing Session", 100) || "Browsing Session";
+    const summary = scrubLocalChatText(s.summary || title, 320) || title;
+    const note = typeof s.note === "string" && s.note.trim() ? scrubLocalChatText(s.note, 400) : "";
+    const highlights = Array.isArray(s.highlights)
+      ? s.highlights.map((h) => scrubLocalChatText(h, 48)).filter(Boolean).slice(0, 4)
+      : [];
+    const maxScrollPct =
+      typeof s.maxScrollPct === "number" && Number.isFinite(s.maxScrollPct)
+        ? Math.max(0, Math.min(100, Math.round(s.maxScrollPct)))
+        : 0;
+    if (cleanEntries.length === 0 && !note && !summary) continue;
+
+    out.push({
+      ...(typeof s.sessionId === "string" && /^[a-zA-Z0-9_-]{2,64}$/.test(s.sessionId) ? { sessionId: s.sessionId } : {}),
+      startedAt,
+      endedAt: Math.max(startedAt, endedAt),
+      totalDwellSeconds: cleanEntries.reduce((sum, e) => sum + e.dwellSeconds, 0) || Math.max(1, Math.min(86_400, Math.floor(Number(s.totalDwellSeconds || 20)))),
+      primaryChannel: typeof s.primaryChannel === "string" ? s.primaryChannel.trim().slice(0, 24) : cleanEntries[0]?.intentChannel || "web",
+      title,
+      topics,
+      summary,
+      ...(note ? { note } : {}),
+      ...(highlights.length > 0 ? { highlights } : {}),
+      ...(maxScrollPct > 0 ? { maxScrollPct } : {}),
+      entries: cleanEntries,
+    });
+  }
+  return out;
+}
+
+export function filterAllowedSessionsForProfile(allSessions = []) {
+  return (Array.isArray(allSessions) ? allSessions : [])
+    .map((s) => {
+      if (!s || typeof s !== "object") return null;
+      const rawEntries = Array.isArray(s.entries) ? s.entries : [];
+      const allowedEntries = rawEntries
+        .filter((e) => {
+          if (!e || typeof e !== "object") return false;
+          const candidateUrl =
+            typeof e.cleanUrl === "string" && e.cleanUrl.startsWith("http")
+              ? e.cleanUrl
+              : e.host
+                ? `https://${String(e.host).replace(/^www\./, "")}${e.pathClean || "/"}`
+                : "";
+          return candidateUrl ? evaluateUrlFirewall(candidateUrl).allowed : false;
+        })
+        .map((e) => ({
+          ...e,
+          titleClean: scrubLocalChatText(e.titleClean || e.host || "", 120),
+          topic: scrubLocalChatText(e.topic || "general-web", 40),
+        }));
+      if (rawEntries.length > 0 && allowedEntries.length === 0) return null;
+      return {
+        ...s,
+        title: scrubLocalChatText(s.title || "Browsing Session", 100),
+        summary: scrubLocalChatText(s.summary || "", 220),
+        entries: allowedEntries,
+      };
+    })
+    .filter(Boolean);
+}
+
+export function sanitizeChatHistoryForPayload(history = []) {
+  return (Array.isArray(history) ? history : [])
+    .filter((t) => t && (t.role === "user" || t.role === "assistant") && typeof t.content === "string")
+    .slice(-6)
+    .map((t) => ({ role: t.role, content: scrubLocalChatText(t.content, 700) }))
+    .filter((t) => t.content.length > 0);
 }
 
 export function isReflectiveChatQuestion(question) {
@@ -404,7 +511,7 @@ function buildProtocolContextLines(protocolStatus) {
     "=== ABOUT LIVING HISTORY & FAIR TRADE DATA PROTOCOL (TRUSTED PRODUCT FACTS) ===",
     "- You are the built-in AI assistant inside the Living History App browser extension by Fair Trade Data Protocol (FTDP, fairtradedata.org), running with the user's connected OpenRouter model directly from their browser.",
     "- Keep these TWO separate pipelines strictly clear whenever asked about streaming, privacy, or Data Unions:",
-    "  1. Local Living History & This AI Chat: Full non-sensitive browsing sessions (titles, hosts, dwell times) live locally on the user's device. Only the matched sanitized session snapshot is attached to this prompt.",
+    "  1. Local Living History & This AI Chat: Full non-sensitive browsing sessions (titles, hosts, dwell times) live locally on the user's device. Only the matched sanitized session snapshot is attached to this prompt (directly browser -> openrouter.ai when OpenRouter is connected, or via FTDP's server -> Google Gemini on the default model).",
     "  2. Zero-PII Data Union Streaming (POST /v1/passport/batch-signals -> ftdp-node-production.up.railway.app): Separately from this chat, the extension batches ONLY coarse, zero-PII topic trend counts plus a coarse locale/timezone region cohort (e.g. US-ET, CA-ON, GB — no IP, GPS, or ZIP) (piiFields: 0 — zero URLs, zero page titles, zero search queries, zero keystrokes, zero banking/medical/auth/email/private sites) into the user's selected FTDP Data Unions.",
     "- The 5 core FTDP Data Unions: (1) Panorama Behavioral & Shopping Intent (ftdp-panorama-behavioral-ad-union), (2) E-Commerce & Shopping Intent (du_ecommerce_shopping_intent), (3) Verified AI Training & RAG (du_ai_training_verified), (4) News, Media & Crypto Pulse (du_topnews_crypto_pulse), (5) Creator & Community Trends (du_ugc_creator_trends).",
     `- ${unionSummary}`,

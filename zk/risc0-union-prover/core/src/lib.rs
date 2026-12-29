@@ -19,6 +19,11 @@ pub struct ConsentedZeroPiiRecord {
     pub consent_granted: bool,
     pub pii_fields: u32,
     pub weight: u64,
+    /// Optional domain-separated SHA-256 sorted-pair Merkle proof binding `(uid_hash, flags)`
+    /// to `UnionEpochWitness.consent_root`. Always verified when supplied; required when
+    /// `witness.require_consent_proofs` is `true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consent_proof: Option<Vec<String>>,
 }
 
 /// Private witness supplied by ftdp-node for one Data Union epoch proof.
@@ -34,6 +39,11 @@ pub struct UnionEpochWitness {
     /// and both hashes are 32-byte `0x`-prefixed hex strings).
     #[serde(default)]
     pub forced_revocations: Vec<String>,
+    /// When `true`, every included record MUST supply a valid `consent_proof` verifying under
+    /// `consent_root` (fail-closed mode). Defaults to `false` for compatibility with legacy
+    /// witness bundles that do not yet ship per-record Merkle branches.
+    #[serde(default)]
+    pub require_consent_proofs: bool,
 }
 
 /// Public journal committed by the RISC Zero zkVM guest and verified by ftdp-node + Browser Light Nodes.
@@ -48,7 +58,9 @@ pub struct UnionEpochWitness {
 ///   `record_id` (domain `"ftdp:records:v1\0"`), binding the exact record batch proven by the STARK.
 /// - Note: `node/src/agentic/passport.ts`'s `computeLiveUnionJournal` uses aggregate field names
 ///   (`consentRevocationRoot`, `signalCount`); verifiers checking a RISC Zero receipt MUST derive the
-///   `ReceiptClaim` digest directly from this serialized `UnionEpochJournal` (`journalHex`).
+///   `ReceiptClaim` digest directly from the exact committed `receipt.journal.bytes` (`journalHex`).
+///   This guest journal is distinct from EVM `RiscZeroUnionSettlement.SettlementJournal` (ABI-encoded
+///   with `chunksRoot`).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct UnionEpochJournal {
@@ -82,6 +94,70 @@ fn is_hex32(s: &str) -> bool {
     s.starts_with("0x") && s.len() == 66 && s[2..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn decode_hex32(s: &str) -> Result<[u8; 32], &'static str> {
+    if !is_hex32(s) {
+        return Err("invalid_hex32: expected 32-byte 0x-prefixed hex string");
+    }
+    let bytes = &s.as_bytes()[2..];
+    let mut out = [0u8; 32];
+    for i in 0..32 {
+        let hi = hex_nibble(bytes[i * 2]).ok_or("invalid_hex32: invalid high nibble")?;
+        let lo = hex_nibble(bytes[i * 2 + 1]).ok_or("invalid_hex32: invalid low nibble")?;
+        out[i] = (hi << 4) | lo;
+    }
+    Ok(out)
+}
+
+/// Computes the domain-separated SHA-256 leaf digest for `(uid_hash, flags)` consent proofs.
+pub fn compute_consent_leaf_hash(uid_hash: &str, flags: &str) -> Result<[u8; 32], &'static str> {
+    let uid_bytes = decode_hex32(uid_hash)?;
+    let flag_bytes = flags.as_bytes();
+    let mut hasher = Sha256::new();
+    hasher.update(b"ftdp:consent:leaf:v1\0");
+    hasher.update(uid_bytes);
+    hasher.update((flag_bytes.len() as u32).to_be_bytes());
+    hasher.update(flag_bytes);
+    let digest = hasher.finalize();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&digest);
+    Ok(out)
+}
+
+/// Verifies a domain-separated sorted-pair SHA-256 Merkle proof binding `(uid_hash, flags)` to `root_hex`.
+pub fn verify_consent_merkle_proof(
+    root_hex: &str,
+    uid_hash: &str,
+    flags: &str,
+    proof_hex: &[String],
+) -> Result<bool, &'static str> {
+    let expected_root = decode_hex32(root_hex)?;
+    let mut computed = compute_consent_leaf_hash(uid_hash, flags)?;
+    for sibling_hex in proof_hex {
+        let sibling = decode_hex32(sibling_hex)?;
+        let mut hasher = Sha256::new();
+        hasher.update(b"ftdp:consent:node:v1\0");
+        if computed <= sibling {
+            hasher.update(computed);
+            hasher.update(sibling);
+        } else {
+            hasher.update(sibling);
+            hasher.update(computed);
+        }
+        let next = hasher.finalize();
+        computed.copy_from_slice(&next);
+    }
+    Ok(computed == expected_root)
+}
+
 /// Formats a canonical lowercase revocation tuple matching `computeConsentRevocationRoot`
 /// in `node/src/agentic/forceRevoke.ts` byte-for-byte.
 pub fn format_revocation_tuple(
@@ -106,11 +182,12 @@ fn parse_revocation_tuple(raw: &str) -> Result<(String, String, String), &'stati
     let consent_hash = parts.next().unwrap_or("");
     if parts.next().is_some()
         || union_part.is_empty()
+        || (union_part != "*" && !is_valid_union_id(union_part))
         || !is_hex32(pubkey_hash)
         || !is_hex32(consent_hash)
     {
         return Err(
-            "invalid_revocation_entry: expected union_id:user_pubkey_hash:consent_hash with 32-byte hex hashes",
+            "invalid_revocation_entry: expected <union_id|*>:<user_pubkey_hash>:<consent_hash> with strict union slug and 32-byte hex hashes",
         );
     }
     Ok((
@@ -439,6 +516,17 @@ pub fn verify_and_aggregate_epoch(witness: &UnionEpochWitness) -> Result<UnionEp
         if rec.weight == 0 || rec.weight > MAX_RECORD_WEIGHT {
             return Err("invalid_weight: record weight must be in 1..=MAX_RECORD_WEIGHT");
         }
+        match &rec.consent_proof {
+            Some(proof) => {
+                if !verify_consent_merkle_proof(&witness.consent_root, &rec.uid_hash, &rec.flags, proof)? {
+                    return Err("invalid_consent_proof: record does not verify against consent_root");
+                }
+            }
+            None if witness.require_consent_proofs => {
+                return Err("consent_proof_required: missing Merkle proof binding record to consent_root");
+            }
+            None => {}
+        }
 
         // Exclude any user or contributor matching a union-scoped or wildcard ("*") forced revocation
         let uid_lower = rec.uid_hash.trim().to_ascii_lowercase();
@@ -505,6 +593,7 @@ mod tests {
                     consent_granted: true,
                     pii_fields,
                     weight: 1,
+                    consent_proof: None,
                 },
                 ConsentedZeroPiiRecord {
                     record_id: String::from("r2"),
@@ -515,9 +604,11 @@ mod tests {
                     consent_granted: true,
                     pii_fields: 0,
                     weight: 2,
+                    consent_proof: None,
                 },
             ],
             forced_revocations: vec![],
+            require_consent_proofs: false,
         }
     }
 
@@ -588,12 +679,52 @@ mod tests {
         assert_eq!(j_wild.revoked_excluded_count, 1);
         assert_eq!(j_wild.total_records, 1);
 
-        // Malformed revocation entry (raw hash without union_id:pubkey_hash:consent_hash) rejected
+        // Malformed revocation entry (raw hash or non-slug union_id) rejected
         let mut bad = sample_witness(0);
-        bad.forced_revocations = vec![pk_hash];
+        bad.forced_revocations = vec![pk_hash.clone()];
         assert!(verify_and_aggregate_epoch(&bad)
             .unwrap_err()
             .contains("invalid_revocation_entry"));
+        let mut bad_union_rev = sample_witness(0);
+        bad_union_rev.forced_revocations = vec![format_revocation_tuple("bad.union.com", &pk_hash, &consent_hash)];
+        assert!(verify_and_aggregate_epoch(&bad_union_rev)
+            .unwrap_err()
+            .contains("invalid_revocation_entry"));
+    }
+
+    #[test]
+    fn enforces_consent_merkle_proofs_when_present_or_required() {
+        let mut w = sample_witness(0);
+        let leaf0 = compute_consent_leaf_hash(&w.records[0].uid_hash, &w.records[0].flags).unwrap();
+        let leaf1 = compute_consent_leaf_hash(&w.records[1].uid_hash, &w.records[1].flags).unwrap();
+        let mut hasher = Sha256::new();
+        hasher.update(b"ftdp:consent:node:v1\0");
+        if leaf0 <= leaf1 {
+            hasher.update(leaf0);
+            hasher.update(leaf1);
+        } else {
+            hasher.update(leaf1);
+            hasher.update(leaf0);
+        }
+        let root_digest = hasher.finalize();
+        w.consent_root = to_hex_prefixed(&root_digest);
+        w.require_consent_proofs = true;
+
+        // Missing proofs fail closed when require_consent_proofs == true
+        assert!(verify_and_aggregate_epoch(&w)
+            .unwrap_err()
+            .contains("consent_proof_required"));
+
+        // Valid proofs pass
+        w.records[0].consent_proof = Some(vec![to_hex_prefixed(&leaf1)]);
+        w.records[1].consent_proof = Some(vec![to_hex_prefixed(&leaf0)]);
+        assert!(verify_and_aggregate_epoch(&w).is_ok());
+
+        // Tampered proof fails closed
+        w.records[0].consent_proof = Some(vec![format!("0x{}", "00".repeat(32))]);
+        assert!(verify_and_aggregate_epoch(&w)
+            .unwrap_err()
+            .contains("invalid_consent_proof"));
     }
 
     #[test]

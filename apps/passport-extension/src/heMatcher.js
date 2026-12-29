@@ -18,7 +18,8 @@
 
 import { CANONICAL_EDGE_TOPICS } from "./firewall.js";
 import { generateRandomKeys, PrivateKey, PublicKey } from "./paillierBundle.js";
-import { validateSafeHttpsOfferUrl } from "./retargeting.js";
+import { PINNED_RETARGETING_CATALOG_PUBKEYS } from "./pinnedTrustAnchor.js";
+import { validateSafeHttpsOfferUrl, verifyOfferCatalogSignature } from "./retargeting.js";
 
 export const HE_SCHEME_ID = "paillier-phe-2048";
 export const HE_STAGE_SLOTS = [
@@ -182,6 +183,21 @@ export function encryptHeFeatureVector({ publicKey, featureVector }) {
   };
 }
 
+export async function verifyAndAnnotateHeOffers(evaluatedOffers = [], { expectedPubkeyHex = "", pinnedPubkeys = PINNED_RETARGETING_CATALOG_PUBKEYS } = {}) {
+  const out = [];
+  for (const item of Array.isArray(evaluatedOffers) ? evaluatedOffers : []) {
+    if (!item || typeof item !== "object") continue;
+    if (item.catalogSignatureHex || item.catalogPubkeyHex) {
+      const check = await verifyOfferCatalogSignature(item, expectedPubkeyHex || item.catalogPubkeyHex, { pinnedPubkeys });
+      if (!check.ok) continue;
+      out.push({ ...item, catalogSignatureVerified: true, catalogPinned: Boolean(check.pinned) });
+    } else {
+      out.push({ ...item, catalogSignatureVerified: false, catalogPinned: false });
+    }
+  }
+  return out;
+}
+
 /**
  * Decrypts homomorphically computed offer relevance scores strictly on-device.
  */
@@ -193,6 +209,7 @@ export function decryptHeAuctionOffers({
   suppressedOfferIds = [],
   freqLedger = {},
   epochWeek = "",
+  nowSec = Math.floor(Date.now() / 1000),
 }) {
   const dismissed = new Set([
     ...(Array.isArray(dismissedOfferIds) ? dismissedOfferIds : []),
@@ -203,6 +220,8 @@ export function decryptHeAuctionOffers({
   const matched = [];
   for (const item of Array.isArray(evaluatedOffers) ? evaluatedOffers : []) {
     if (!item || typeof item !== "object" || !item.encryptedScoreHex || !item.offerId) continue;
+    if (item.catalogSignatureHex && item.catalogSignatureVerified === false) continue;
+    if (typeof item.expiresAt === "number" && (!Number.isFinite(item.expiresAt) || item.expiresAt <= nowSec)) continue;
     if (dismissed.has(item.offerId)) continue;
     const ctaUrl = validateSafeHttpsOfferUrl(item.ctaUrl);
     if (!ctaUrl) continue;
@@ -216,7 +235,7 @@ export function decryptHeAuctionOffers({
     } catch {
       continue;
     }
-    const score = rawDec > halfN ? 0 : Number(rawDec);
+    const score = rawDec > halfN ? 0 : rawDec > 1_000_000n ? 1_000_000 : Number(rawDec);
     if (!Number.isFinite(score) || score < minScore) continue;
     matched.push({
       offerId: String(item.offerId),
@@ -236,6 +255,8 @@ export function decryptHeAuctionOffers({
       dwellScore: score * 100,
       heScore: score,
       heVerified: true,
+      catalogSignatureVerified: Boolean(item.catalogSignatureVerified),
+      catalogPinned: Boolean(item.catalogPinned),
       source: "he-auction-match",
       zeroPiiSent: true,
     });

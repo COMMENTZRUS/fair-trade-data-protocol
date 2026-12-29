@@ -13,19 +13,20 @@ export const CANONICAL_OPEN_B2B_UNIONS = new Set<string>([
 ]);
 
 const NEWS_CRYPTO_RE =
-  /(news|media|crypto|web3|defi|\bnft|token|blockchain|\bsolana|ethereum|bitcoin|\bbtc\b|\beth\b|financ|trading|topnews|panorama|fairtrade|unstoppable|floorguard|\bmarkets?\b)/i;
+  /\b(news|media|crypto(?:currency|currencies)?|web3|defi|nfts?|tokens?|blockchains?|solana|ethereum|bitcoin|btc|eth|financ(?:e|es|ial|ing)|trading|topnews|panorama(?:protocol)?|fairtrade(?:data)?|unstoppable(?:code)?|floorguard(?:ians?)?|markets?)\b/i;
 
 const UGC_CREATOR_RE =
-  /(comment|stream|video|music|audio|podcast|film|cinema|ratemy|creator|\bugc\b|community|social|forum|review|\bclips?\b)/i;
+  /\b(comments?(?:protocol)?|stream(?:y|s|ing|er|ers)?|videos?|music|audio|podcasts?|films?|cinema|ratemy[a-z0-9]*|creators?|ugc|communit(?:y|ies)|social|forums?|reviews?|(?:video)?clips?)\b/i;
 
 const ECOMMERCE_SHOPPING_RE =
-  /(shop|store|\bcart\b|checkout|commerce|ecomm|merch|marketplace|pricing|\bprice|\bproduct|\bdeals?\b|retail|preorder|panorama|unstoppable|floorguard)/i;
+  /\b(shop(?:s|ping|per|pers|front)?|store(?:s|front)?|cart|checkout|commerce|ecomm(?:erce)?|merch(?:andise)?|marketplaces?|pric(?:e|es|ing)|products?|deals?|retail(?:er|ers)?|preorders?|panorama(?:protocol)?|unstoppable(?:code)?|floorguard(?:ians?)?)\b/i;
 
 export interface UnionRoutingHints {
   name?: string;
   domain?: string;
   namespace?: string;
   category?: string;
+  autoEnrollUnions?: boolean;
 }
 
 /**
@@ -70,6 +71,13 @@ export function enrollDeploymentInRelevantUnions(
   deploymentId: string,
   hints: UnionRoutingHints
 ): { enrolledUnionIds: string[]; changed: boolean } {
+  const dep = Object.hasOwn(store.state.deployments, deploymentId)
+    ? (store.state.deployments[deploymentId] as { autoEnrollUnions?: boolean } | undefined)
+    : undefined;
+  if (hints.autoEnrollUnions === false || dep?.autoEnrollUnions === false) {
+    return { enrolledUnionIds: [], changed: false };
+  }
+
   const targetUnions = inferRelevantUnionIds(hints);
   const enrolledUnionIds: string[] = [];
   let changed = false;

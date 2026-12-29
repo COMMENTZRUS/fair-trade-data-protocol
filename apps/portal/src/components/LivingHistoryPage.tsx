@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { canAttachBearerToNode, safeNodeFetch } from "../lib/api";
 import { BrowserDownloadButtons } from "./BrowserDownloadButtons";
 import { DEFAULT_NODE_URL, GITHUB_URL, LIVE_ZK_VALIDIUM_PROOFS } from "../lib/constants";
 import { fetchWithTimeout, isSafeArweaveUrl, isSafeSolscanUrl } from "../lib/safeUrls";
@@ -229,6 +230,7 @@ async function decryptPortalVaultBundle(
 
 interface LivingHistoryPageProps {
   nodeUrl?: string;
+  allowCustomOriginJwt?: boolean;
   isSignedIn: boolean;
   authJwt: string;
   onSignIn: () => void;
@@ -287,17 +289,37 @@ function renderSafeBoldText(text: string): React.ReactNode {
 }
 
 function isSafeHttpUrl(url: string): boolean {
-  return /^https?:\/\//i.test(url.trim());
+  try {
+    const parsed = new URL(url.trim());
+    return (
+      (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+      Boolean(parsed.hostname) &&
+      !parsed.username &&
+      !parsed.password
+    );
+  } catch {
+    return false;
+  }
+}
+
+function normalizeSafeHttpUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const hasScheme = /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(trimmed);
+  const candidate = hasScheme ? trimmed : `https://${trimmed}`;
+  return isSafeHttpUrl(candidate) ? candidate : null;
 }
 
 export function LivingHistoryPage({
   nodeUrl = DEFAULT_NODE_URL,
+  allowCustomOriginJwt = false,
   isSignedIn,
   authJwt,
   onSignIn,
   onNotify,
 }: LivingHistoryPageProps) {
   const apiBase = (nodeUrl || DEFAULT_NODE_URL).replace(/\/+$/, "");
+  const effectiveAuthJwt = canAttachBearerToNode(apiBase, allowCustomOriginJwt) ? authJwt : "";
 
   const [vaultData, setVaultData] = useState<LivingHistoryListResponse | null>(null);
   const [loadingVault, setLoadingVault] = useState(false);
@@ -417,8 +439,9 @@ export function LivingHistoryPage({
       if (presetObj?.monthsAgo) params.set("monthsAgo", String(presetObj.monthsAgo));
       params.set("limit", "60");
 
-      const res = await fetch(`${apiBase}/v1/living-history/sessions?${params.toString()}`, {
-        headers: { Authorization: `Bearer ${authJwt}` },
+      const res = await safeNodeFetch(apiBase, `/v1/living-history/sessions?${params.toString()}`, {
+        bearerToken: effectiveAuthJwt,
+        allowCustomOriginJwt,
       });
       const json = await res.json();
       if (!res.ok) {
@@ -431,21 +454,22 @@ export function LivingHistoryPage({
     } finally {
       setLoadingVault(false);
     }
-  }, [apiBase, authJwt, searchQuery, selectedTopic, activePreset]);
+  }, [apiBase, allowCustomOriginJwt, effectiveAuthJwt, searchQuery, selectedTopic, activePreset]);
 
   useEffect(() => {
     void fetchSessions();
   }, [fetchSessions]);
 
   const fetchByocGrants = useCallback(async () => {
-    if (!authJwt) {
+    if (!effectiveAuthJwt) {
       setContextGrants([]);
       return;
     }
     setLoadingGrants(true);
     try {
-      const res = await fetch(`${apiBase}/v1/living-history/context-grants`, {
-        headers: { Authorization: `Bearer ${authJwt}` },
+      const res = await safeNodeFetch(apiBase, "/v1/living-history/context-grants", {
+        bearerToken: effectiveAuthJwt,
+        allowCustomOriginJwt,
       });
       const json = (await res.json()) as { data?: ContextGrantView[] };
       if (res.ok && Array.isArray(json.data)) {
@@ -456,17 +480,18 @@ export function LivingHistoryPage({
     } finally {
       setLoadingGrants(false);
     }
-  }, [apiBase, authJwt]);
+  }, [apiBase, allowCustomOriginJwt, effectiveAuthJwt]);
 
   const fetchTraitProofs = useCallback(async () => {
-    if (!authJwt) {
+    if (!effectiveAuthJwt) {
       setTraitProofs([]);
       return;
     }
     setLoadingProofs(true);
     try {
-      const res = await fetch(`${apiBase}/v1/living-history/trait-proofs`, {
-        headers: { Authorization: `Bearer ${authJwt}` },
+      const res = await safeNodeFetch(apiBase, "/v1/living-history/trait-proofs", {
+        bearerToken: effectiveAuthJwt,
+        allowCustomOriginJwt,
       });
       const json = (await res.json()) as { data?: TraitProofView[] };
       if (res.ok && Array.isArray(json.data)) {
@@ -477,7 +502,7 @@ export function LivingHistoryPage({
     } finally {
       setLoadingProofs(false);
     }
-  }, [apiBase, authJwt]);
+  }, [apiBase, allowCustomOriginJwt, effectiveAuthJwt]);
 
   useEffect(() => {
     if (!isSignedIn || !authJwt) return;
@@ -503,12 +528,11 @@ export function LivingHistoryPage({
         .split(",")
         .map((t) => t.trim().toLowerCase())
         .filter(Boolean);
-      const res = await fetch(`${apiBase}/v1/living-history/context-grants`, {
+      const res = await safeNodeFetch(apiBase, "/v1/living-history/context-grants", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${authJwt}`,
-        },
+        headers: { "Content-Type": "application/json" },
+        bearerToken: effectiveAuthJwt,
+        allowCustomOriginJwt,
         body: JSON.stringify({
           appName: grantAppName.trim(),
           scope: grantScope,
@@ -541,10 +565,15 @@ export function LivingHistoryPage({
   async function handleRevokeGrant(grantId: string, appName: string) {
     if (!authJwt) return;
     try {
-      const res = await fetch(`${apiBase}/v1/living-history/context-grants/${encodeURIComponent(grantId)}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${authJwt}` },
-      });
+      const res = await safeNodeFetch(
+        apiBase,
+        `/v1/living-history/context-grants/${encodeURIComponent(grantId)}`,
+        {
+          method: "DELETE",
+          bearerToken: effectiveAuthJwt,
+          allowCustomOriginJwt,
+        }
+      );
       const json = await res.json();
       if (!res.ok) {
         onNotify?.(json.error || "Could not revoke context grant", true);
@@ -565,14 +594,14 @@ export function LivingHistoryPage({
       return;
     }
     try {
-      const res = await fetch(
-        `${apiBase}/v1/living-history/context-grants/${encodeURIComponent(grantId)}/kill-switch`,
+      const res = await safeNodeFetch(
+        apiBase,
+        `/v1/living-history/context-grants/${encodeURIComponent(grantId)}/kill-switch`,
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${authJwt}`,
-          },
+          headers: { "Content-Type": "application/json" },
+          bearerToken: effectiveAuthJwt,
+          allowCustomOriginJwt,
           body: JSON.stringify({ solanaPubkey: pubkey }),
         }
       );
@@ -604,12 +633,11 @@ export function LivingHistoryPage({
     }
     setGeneratingProof(true);
     try {
-      const res = await fetch(`${apiBase}/v1/living-history/trait-proofs`, {
+      const res = await safeNodeFetch(apiBase, "/v1/living-history/trait-proofs", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${authJwt}`,
-        },
+        headers: { "Content-Type": "application/json" },
+        bearerToken: effectiveAuthJwt,
+        allowCustomOriginJwt,
         body: JSON.stringify({
           topic: cleanTopic,
           ...(traitRegion.trim() ? { regionCohort: traitRegion.trim().toUpperCase() } : {}),
@@ -633,7 +661,11 @@ export function LivingHistoryPage({
   async function handleVerifyTraitProofLive(proofId: string) {
     setVerifyingProofId(proofId);
     try {
-      const res = await fetch(`${apiBase}/v1/living-history/trait-proofs/${encodeURIComponent(proofId)}/verify`);
+      const res = await safeNodeFetch(
+        apiBase,
+        `/v1/living-history/trait-proofs/${encodeURIComponent(proofId)}/verify`,
+        { allowCustomOriginJwt }
+      );
       const json = (await res.json()) as TraitVerifyResult & { error?: string };
       if (!res.ok) {
         onNotify?.(json.error || "Verification request failed", true);
@@ -656,8 +688,9 @@ export function LivingHistoryPage({
     }
     setExportingVault(true);
     try {
-      const res = await fetch(`${apiBase}/v1/living-history/sessions?limit=200`, {
-        headers: { Authorization: `Bearer ${authJwt}` },
+      const res = await safeNodeFetch(apiBase, "/v1/living-history/sessions?limit=200", {
+        bearerToken: effectiveAuthJwt,
+        allowCustomOriginJwt,
       });
       const json = (await res.json()) as LivingHistoryListResponse & { error?: string };
       if (!res.ok) {
@@ -706,12 +739,11 @@ export function LivingHistoryPage({
                 };
               })
           : [];
-        const saveRes = await fetch(`${apiBase}/v1/living-history/sessions`, {
+        const saveRes = await safeNodeFetch(apiBase, "/v1/living-history/sessions", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${authJwt}`,
-          },
+          headers: { "Content-Type": "application/json" },
+          bearerToken: effectiveAuthJwt,
+          allowCustomOriginJwt,
           body: JSON.stringify({
             startedAt: Number(s.startedAt || Math.floor(Date.now() / 1000)),
             endedAt: Number(s.endedAt || s.startedAt || Math.floor(Date.now() / 1000)),
@@ -737,9 +769,10 @@ export function LivingHistoryPage({
     if (!authJwt) return;
     setMintingKey(true);
     try {
-      const res = await fetch(`${apiBase}/v1/living-history/sync-key`, {
+      const res = await safeNodeFetch(apiBase, "/v1/living-history/sync-key", {
         method: "POST",
-        headers: { Authorization: `Bearer ${authJwt}` },
+        bearerToken: effectiveAuthJwt,
+        allowCustomOriginJwt,
       });
       const json = await res.json();
       if (!res.ok) {
@@ -773,11 +806,19 @@ export function LivingHistoryPage({
       const tsSec = noteDate
         ? Math.floor(new Date(`${noteDate}T12:00:00Z`).getTime() / 1000)
         : Math.floor(Date.now() / 1000);
-      const entries = noteUrl.trim()
+      let normalizedNoteUrl: string | null = null;
+      if (noteUrl.trim()) {
+        normalizedNoteUrl = normalizeSafeHttpUrl(noteUrl);
+        if (!normalizedNoteUrl) {
+          onNotify?.("Enter a valid http:// or https:// URL.", true);
+          return;
+        }
+      }
+      const entries = normalizedNoteUrl
         ? [
             {
-              url: noteUrl.trim().startsWith("http") ? noteUrl.trim() : `https://${noteUrl.trim()}`,
-              titleClean: noteText.trim().slice(0, 90) || noteUrl.trim(),
+              url: normalizedNoteUrl,
+              titleClean: noteText.trim().slice(0, 90) || normalizedNoteUrl,
               topic: noteTopic.trim() || "personal-reflection",
               dwellSeconds: 180,
               visitedAt: tsSec,
@@ -785,12 +826,11 @@ export function LivingHistoryPage({
           ]
         : [];
 
-      const res = await fetch(`${apiBase}/v1/living-history/sessions`, {
+      const res = await safeNodeFetch(apiBase, "/v1/living-history/sessions", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${authJwt}`,
-        },
+        headers: { "Content-Type": "application/json" },
+        bearerToken: effectiveAuthJwt,
+        allowCustomOriginJwt,
         body: JSON.stringify({
           startedAt: tsSec,
           endedAt: tsSec + 180,
@@ -822,10 +862,15 @@ export function LivingHistoryPage({
   async function handleDeleteSession(sessionId: string) {
     if (!authJwt) return;
     try {
-      const res = await fetch(`${apiBase}/v1/living-history/sessions/${encodeURIComponent(sessionId)}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${authJwt}` },
-      });
+      const res = await safeNodeFetch(
+        apiBase,
+        `/v1/living-history/sessions/${encodeURIComponent(sessionId)}`,
+        {
+          method: "DELETE",
+          bearerToken: effectiveAuthJwt,
+          allowCustomOriginJwt,
+        }
+      );
       if (res.ok) {
         onNotify?.("Permanently deleted session from your encrypted vault.");
         void fetchSessions();
@@ -845,12 +890,11 @@ export function LivingHistoryPage({
     setChatLoading(true);
 
     try {
-      const res = await fetch(`${apiBase}/v1/living-history/chat`, {
+      const res = await safeNodeFetch(apiBase, "/v1/living-history/chat", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${authJwt}`,
-        },
+        headers: { "Content-Type": "application/json" },
+        bearerToken: effectiveAuthJwt,
+        allowCustomOriginJwt,
         body: JSON.stringify({
           message: prompt,
           ...(focusedSessionId ? { sessionId: focusedSessionId } : {}),

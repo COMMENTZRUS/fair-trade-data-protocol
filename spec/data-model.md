@@ -24,10 +24,11 @@ Every record ingested through the FTDP Stream/Ingestion API MUST separate fields
 
 To let off-chain Access Servers and third-party verifiers prove user consent without putting raw user records on-chain:
 
-1. Each Deployment periodically builds a Merkle tree of active user consent states:
+1. Each Deployment periodically builds an OpenZeppelin sorted-pair Keccak-256 Merkle tree of active user consent states (double-hash leaf convention matching `AccessPermissions.sol` and `@ftdp/sdk` `ConsentMerkleTree`):
    ```text
-   leaf = keccak256(abi.encodePacked(uidHash, optInFlagsBitmask))
+   leaf = keccak256(bytes.concat(keccak256(abi.encode(uidHash, optInFlagsBitmask))))
    ```
+   *(Where `uidHash` is a 32-byte `0x`-prefixed digest: `keccak256(namespace:userId)` from `@ftdp/sdk` Node/EVM helpers or `sha256(namespace:userId)` from the zero-dependency browser WebCrypto snippet.)*
 2. A key holding `ROLE_ADMIN` or `ROLE_WRITE` commits the root via `AccessPermissions.setOptInMerkleRoot(deploymentId, merkleRoot)`.
 3. When a buyer or Access Server checks read authorization for a user record, it calls:
    ```solidity

@@ -62,9 +62,10 @@ import {
   generateHeKeypair,
   restoreHeKeypair,
   serializeHeKeypair,
+  verifyAndAnnotateHeOffers,
 } from "./heMatcher.js";
 import { verifyGroth16PairingProofBrowser } from "./bls12381Groth16.js";
-import { PINNED_GROTH16_VK, PINNED_RISC0_IMAGE_ID } from "./pinnedTrustAnchor.js";
+import { PINNED_GROTH16_VK, PINNED_RETARGETING_CATALOG_PUBKEYS, PINNED_RISC0_IMAGE_ID } from "./pinnedTrustAnchor.js";
 import { normalizeContentIntentEvent } from "./engagement.js";
 import {
   buildSafeArweaveUrl,
@@ -88,13 +89,18 @@ import {
   CURATED_OPENROUTER_MODELS,
   DEFAULT_OPENROUTER_MODEL,
   exchangeOpenRouterPkceCode,
+  filterAllowedSessionsForProfile,
   generatePkcePair,
+  isReflectiveChatQuestion,
   isValidOpenRouterModelId,
   maskApiKey,
   mergeLiveOpenRouterModels,
   OPENROUTER_ORIGIN,
   OPENROUTER_PERMISSION_PATTERN,
   parseOpenRouterCallbackUrl,
+  sanitizeChatHistoryForPayload,
+  sanitizeSessionsForChatPayload,
+  scrubLocalChatText,
 } from "./byoModel.js";
 
 const CDN_WITNESS_BUNDLE_URL = "https://fairtradedata.org/api/witness-bundle";
@@ -271,7 +277,7 @@ const MAX_AUDIT_LOG = 35;
 let storageLockChain = Promise.resolve();
 let isFlushingBatch = false;
 let revocationEpoch = 0;
-const completingOAuthCodeSet = new Set();
+const completingOAuthCodes = new Map();
 
 function withStorageLock(fn) {
   const next = storageLockChain.then(fn, fn);
@@ -417,10 +423,13 @@ async function refreshOpenRouterModels() {
 async function handleOpenRouterOAuthCallback(tabId, parsed) {
   const api = getBrowserApi();
   if (!parsed) return;
+  const nowPrune = Date.now();
+  for (const [k, ts] of completingOAuthCodes.entries()) {
+    if (nowPrune - ts > 30_000) completingOAuthCodes.delete(k);
+  }
   const dedupeKey = parsed.code || `err:${tabId}:${parsed.error}`;
-  if (completingOAuthCodeSet.has(dedupeKey)) return;
-  completingOAuthCodeSet.add(dedupeKey);
-  setTimeout(() => completingOAuthCodeSet.delete(dedupeKey), 30_000);
+  if (completingOAuthCodes.has(dedupeKey)) return;
+  completingOAuthCodes.set(dedupeKey, nowPrune);
 
   const pending = await withStorageLock(async () => {
     const p = await getPendingOpenRouterOAuth();
@@ -446,13 +455,12 @@ async function handleOpenRouterOAuthCallback(tabId, parsed) {
 
   const closeTabSoon = () => {
     if (typeof tabId === "number") {
-      setTimeout(() => {
-        try {
-          void api.tabs.remove(tabId).catch(() => {});
-        } catch {
-          // ignore
-        }
-      }, 700);
+      void getSessionStorageArea()
+        .set({ oauthTabToClose: tabId })
+        .then(() => {
+          api.alarms.create("lh-oauth-close-tab", { when: Date.now() + 1000 });
+        })
+        .catch(() => {});
     }
   };
 
@@ -638,7 +646,7 @@ async function appendToPersonalVault(entry, optionalPassphrase = "") {
         const merged = mergeVaultEntry(dec.vault, entry);
         const reEncrypted = await encryptVaultWithPassphrase(merged, optionalPassphrase, {
           sealKeypair: dec.sealKeypair || undefined,
-          pendingSealedEntries: [],
+          pendingSealedEntries: Array.isArray(dec.failedSealedEntries) ? dec.failedSealedEntries : [],
         });
         await api.storage.local.set({ [PERSONAL_VAULT_STORAGE_KEY]: reEncrypted });
         return;
@@ -659,11 +667,10 @@ async function appendToPersonalVault(entry, optionalPassphrase = "") {
     let deviceKeyB64 = data?.[PERSONAL_VAULT_DEVICE_KEY_STORAGE];
     let payload = createEmptyVaultPayload();
     if (env?.mode === "device-key" && deviceKeyB64) {
-      try {
-        payload = await decryptVaultWithDeviceKey(env, deviceKeyB64);
-      } catch {
-        payload = createEmptyVaultPayload();
-      }
+      // Fail closed on corruption instead of silently wiping existing encrypted vault data
+      payload = await decryptVaultWithDeviceKey(env, deviceKeyB64);
+    } else if (env?.mode === "device-key" && !deviceKeyB64) {
+      throw new Error("Device vault key missing — clear or reset your local vault to continue.");
     } else if (!deviceKeyB64) {
       deviceKeyB64 = generateDeviceKeyB64();
     }
@@ -682,28 +689,34 @@ async function readAndMaybeMergePersonalVault(passphrase = "") {
     const data = await api.storage.local.get([PERSONAL_VAULT_STORAGE_KEY, PERSONAL_VAULT_DEVICE_KEY_STORAGE]);
     const env = data?.[PERSONAL_VAULT_STORAGE_KEY] || null;
     if (!env) {
-      return { vault: createEmptyVaultPayload(), unsealedCount: 0 };
+      return { vault: createEmptyVaultPayload(), unsealedCount: 0, failedSealedCount: 0 };
     }
     if (env.mode === "passphrase") {
       if (!passphrase || passphrase.length < 8) {
         throw new Error("Enter your vault passphrase (8+ chars) to unlock.");
       }
       const dec = await decryptVaultWithPassphrase(env, passphrase);
-      if (dec.unsealedCount > 0 || (Array.isArray(env.pendingSealedEntries) && env.pendingSealedEntries.length > 0)) {
+      const remainingSealed = Array.isArray(dec.failedSealedEntries) ? dec.failedSealedEntries : [];
+      if (dec.unsealedCount > 0 || dec.reSealRecommended) {
         const reEncrypted = await encryptVaultWithPassphrase(dec.vault, passphrase, {
           sealKeypair: dec.sealKeypair || undefined,
-          pendingSealedEntries: [],
+          pendingSealedEntries: remainingSealed,
         });
         await api.storage.local.set({ [PERSONAL_VAULT_STORAGE_KEY]: reEncrypted });
       }
-      return { vault: dec.vault, unsealedCount: dec.unsealedCount };
+      return {
+        vault: dec.vault,
+        unsealedCount: dec.unsealedCount,
+        failedSealedCount: remainingSealed.length,
+        reSealed: Boolean(dec.reSealRecommended),
+      };
     }
     const deviceKeyB64 = data?.[PERSONAL_VAULT_DEVICE_KEY_STORAGE];
     if (!deviceKeyB64) {
-      return { vault: createEmptyVaultPayload(), unsealedCount: 0 };
+      return { vault: createEmptyVaultPayload(), unsealedCount: 0, failedSealedCount: 0 };
     }
     const vault = await decryptVaultWithDeviceKey(env, deviceKeyB64);
-    return { vault, unsealedCount: 0 };
+    return { vault, unsealedCount: 0, failedSealedCount: 0 };
   });
 }
 
@@ -783,8 +796,16 @@ async function syncRetargetingCatalog() {
     for (const o of rawOffers) {
       if (!o || typeof o !== "object") continue;
       if (!validateSafeHttpsOfferUrl(o.ctaUrl)) continue;
-      const sigCheck = await verifyOfferCatalogSignature(o, pubkeyHex);
-      if (sigCheck.ok) verifiedOffers.push(o);
+      const sigCheck = await verifyOfferCatalogSignature(o, pubkeyHex, {
+        pinnedPubkeys: PINNED_RETARGETING_CATALOG_PUBKEYS,
+      });
+      if (sigCheck.ok) {
+        verifiedOffers.push({
+          ...o,
+          catalogSignatureVerified: true,
+          catalogPinned: Boolean(sigCheck.pinned),
+        });
+      }
     }
     await api.storage.local.set({
       cachedRetargetingOffers: verifiedOffers,
@@ -1353,6 +1374,19 @@ browserApi.runtime.onStartup?.addListener(async () => {
 });
 
 browserApi.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === "lh-oauth-close-tab") {
+    const area = getSessionStorageArea();
+    const data = await area.get(["oauthTabToClose"]).catch(() => ({}));
+    await area.remove(["oauthTabToClose"]).catch(() => {});
+    if (typeof data?.oauthTabToClose === "number") {
+      try {
+        await browserApi.tabs.remove(data.oauthTabToClose).catch(() => {});
+      } catch {
+        // ignore closed tab
+      }
+    }
+    return;
+  }
   if (alarm.name === "lh-light-node") {
     await runLightNodeWitnessCycle(false);
     return;
@@ -1842,7 +1876,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             selectedUnionIds: nextSelectedUnionIds,
             ecommerceUnionMigrated: true,
             unionId:
-              typeof msg.unionId === "string" && msg.unionId.trim()
+              typeof msg.unionId === "string" && /^[a-z0-9_-]{3,64}$/i.test(msg.unionId.trim())
                 ? msg.unionId.trim()
                 : nextSelectedUnionIds[0] || settings.unionId,
             customBlockedDomains: Array.isArray(msg.customBlockedDomains)
@@ -1880,6 +1914,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg?.type === "CLEAR_LOCAL_SESSIONS") {
         await withStorageLock(async () => {
           const latest = await getStateUnlocked();
+          await api.storage.local.remove(["hePaillierKeypair"]).catch(() => {});
           await api.storage.local.set({
             localSessions: [],
             localCounts: { ...latest.localCounts, sessionsSaved: 0 },
@@ -1981,8 +2016,18 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           });
           return;
         }
-        // SECURITY (H-9): Always route Ask AI local session snippets to the official default FTDP node
+        // SECURITY (H-9 + P1): Always route Ask AI local session snippets to the official default FTDP node,
+        // applying the same firewall re-check, PII/secret scrubbing, and prompt-delimiter fencing as OpenRouter.
+        // Withhold derived historyProfile unless the query is actually reflective.
         const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
+        const safeQuestion = scrubLocalChatText(question, 1200);
+        const safeScopeLabel = scrubLocalChatText(scopeLabel, 80);
+        const safeSessions = sanitizeSessionsForChatPayload(selected);
+        const safeHistory = sanitizeChatHistoryForPayload(msg.history);
+        const includeProfile = !msg.focusedSessionId && isReflectiveChatQuestion(safeQuestion);
+        const safeProfile = includeProfile
+          ? buildLocalHistoryProfile(filterAllowedSessionsForProfile(localSessions))
+          : undefined;
         try {
           const res = await fetch(`${nodeBase}/v1/living-history/local-chat`, {
             method: "POST",
@@ -1990,13 +2035,13 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               nodeId: settings.attestNodeId,
-              message: question,
-              scopeLabel,
+              message: safeQuestion,
+              scopeLabel: safeScopeLabel,
               tzOffsetMinutes: new Date().getTimezoneOffset(),
-              historyProfile: msg.focusedSessionId ? undefined : buildLocalHistoryProfile(localSessions),
+              ...(safeProfile ? { historyProfile: safeProfile } : {}),
               protocolStatus,
-              history: Array.isArray(msg.history) ? msg.history.slice(-6) : [],
-              sessions: selected,
+              history: safeHistory,
+              sessions: safeSessions,
             }),
           });
           const json = await res.json();
@@ -2636,9 +2681,29 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const dropRes = await fetch(`${nodeBase}/v1/retargeting/drops?followHashes=${qs}`, { ...SAFE_FETCH_OPTS });
             if (dropRes.ok) {
               const dropJson = await dropRes.json().catch(() => ({}));
-              blindDrops = (Array.isArray(dropJson?.drops) ? dropJson.drops : []).filter((d) =>
-                Boolean(validateSafeHttpsOfferUrl(d?.ctaUrl))
-              );
+              const rawDrops = Array.isArray(dropJson?.drops) ? dropJson.drops : [];
+              const verifiedDrops = [];
+              for (const d of rawDrops) {
+                if (!d || typeof d !== "object" || !validateSafeHttpsOfferUrl(d?.ctaUrl)) continue;
+                if (d.catalogSignatureHex || d.catalogPubkeyHex) {
+                  const sig = await verifyOfferCatalogSignature(d, d.catalogPubkeyHex, {
+                    pinnedPubkeys: PINNED_RETARGETING_CATALOG_PUBKEYS,
+                  });
+                  if (!sig.ok) continue;
+                  verifiedDrops.push({
+                    ...d,
+                    catalogSignatureVerified: true,
+                    catalogPinned: Boolean(sig.pinned),
+                  });
+                } else {
+                  verifiedDrops.push({
+                    ...d,
+                    catalogSignatureVerified: false,
+                    catalogPinned: false,
+                  });
+                }
+              }
+              blindDrops = verifiedDrops;
             }
           } catch {
             blindDrops = [];
@@ -2821,14 +2886,19 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const env = data?.[PERSONAL_VAULT_STORAGE_KEY] || null;
           let payload = createEmptyVaultPayload();
           let sealKeypair = null;
+          let remainingSealed = [];
           if (env?.mode === "passphrase") {
             const dec = await decryptVaultWithPassphrase(env, currentPassphrase);
             payload = dec.vault;
             sealKeypair = dec.sealKeypair;
+            remainingSealed = Array.isArray(dec.failedSealedEntries) ? dec.failedSealedEntries : [];
           } else if (env?.mode === "device-key" && data?.[PERSONAL_VAULT_DEVICE_KEY_STORAGE]) {
             payload = await decryptVaultWithDeviceKey(env, data[PERSONAL_VAULT_DEVICE_KEY_STORAGE]);
           }
-          const sealed = await encryptVaultWithPassphrase(payload, nextPassphrase, sealKeypair ? { sealKeypair } : {});
+          const sealed = await encryptVaultWithPassphrase(payload, nextPassphrase, {
+            ...(sealKeypair ? { sealKeypair } : {}),
+            pendingSealedEntries: remainingSealed,
+          });
           await api.storage.local.set({ [PERSONAL_VAULT_STORAGE_KEY]: sealed });
           await api.storage.local.remove([PERSONAL_VAULT_DEVICE_KEY_STORAGE]).catch(() => {});
           return {
@@ -2853,6 +2923,7 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           ok: true,
           vault: unlocked.vault,
           unsealedCount: unlocked.unsealedCount,
+          failedSealedCount: unlocked.failedSealedCount || 0,
           status: await getPersonalVaultStatus(settings),
         });
         return;
@@ -2890,7 +2961,9 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
       if (msg?.type === "PERSONAL_VAULT_CLEAR") {
         await withStorageLock(async () => {
-          await api.storage.local.remove([PERSONAL_VAULT_STORAGE_KEY, PERSONAL_VAULT_DEVICE_KEY_STORAGE]).catch(() => {});
+          await api.storage.local
+            .remove([PERSONAL_VAULT_STORAGE_KEY, PERSONAL_VAULT_DEVICE_KEY_STORAGE, "hePaillierKeypair"])
+            .catch(() => {});
         });
         const { settings } = await getState();
         sendResponse({ ok: true, status: await getPersonalVaultStatus(settings) });
@@ -2955,9 +3028,13 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             sendResponse({ ok: false, error: json?.error || `HTTP ${res.status}` });
             return;
           }
+          const verifiedHeOffers = await verifyAndAnnotateHeOffers(json?.evaluatedOffers || [], {
+            expectedPubkeyHex: typeof json?.catalogPubkeyHex === "string" ? json.catalogPubkeyHex : "",
+            pinnedPubkeys: PINNED_RETARGETING_CATALOG_PUBKEYS,
+          });
           const matchedOffers = decryptHeAuctionOffers({
             privateKey: keys.privateKey,
-            evaluatedOffers: json?.evaluatedOffers || [],
+            evaluatedOffers: verifiedHeOffers,
             minScore: 3,
             dismissedOfferIds: stored?.dismissedRetargetingOfferIds || [],
             suppressedOfferIds: stored?.convertedRetargetingOfferIds || [],

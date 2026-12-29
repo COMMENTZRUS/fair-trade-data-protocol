@@ -354,10 +354,14 @@ async function main() {
   fs.writeFileSync(outFile, JSON.stringify(manifest, null, 2), "utf8");
 
   console.log("\nManifest saved to:", outFile);
-  if (multisig.toLowerCase() !== wallet.address.toLowerCase() && unions) {
-    console.log("\n=== Action Required: Accept 2-Step Splitter Ownership From Multisig ===");
-    for (const [label, addr] of Object.entries(unions)) {
-      console.log(`  ${label}: call acceptOwnership() on ${addr} from ${multisig}`);
+  if (multisig.toLowerCase() !== wallet.address.toLowerCase()) {
+    console.log("\n=== Action Required: Accept 2-Step Ownership (Ownable2Step) From Multisig ===");
+    console.log(`  clientConfigManager: call acceptOwnership() on ${clientConfig.address} from ${multisig}`);
+    console.log(`  accessPermissions:   call acceptOwnership() on ${accessPermissions.address} from ${multisig}`);
+    if (unions) {
+      for (const [label, addr] of Object.entries(unions)) {
+        console.log(`  ${label}: call acceptOwnership() on ${addr} from ${multisig}`);
+      }
     }
   }
   console.log("\n=== Next: Wire into Railway ftdp-node & Vercel Portal ===");

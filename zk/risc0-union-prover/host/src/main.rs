@@ -2,10 +2,10 @@ use ftdp_risc0_core::{
     format_revocation_tuple, ConsentedZeroPiiRecord, UnionEpochJournal, UnionEpochWitness,
 };
 use ftdp_risc0_methods::{FTDP_UNION_GUEST_ELF, FTDP_UNION_GUEST_ID};
-use risc0_zkvm::{default_prover, ExecutorEnv, ProverOpts};
+use risc0_zkvm::{default_prover, is_dev_mode, ExecutorEnv, InnerReceipt, ProverOpts};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::thread;
@@ -21,7 +21,11 @@ struct ExportedRisc0Receipt {
     epoch_id: u64,
     image_id: String,
     journal: UnionEpochJournal,
+    /// Exact raw bytes committed inside the zkVM (`receipt.journal.bytes`), hashed directly into
+    /// `ReceiptClaim.output.journalDigest` and bound by `stark_attestation`.
     journal_hex: String,
+    /// Informational canonical camelCase JSON encoding of `journal` (NOT hashed into ReceiptClaim).
+    journal_json_hex: String,
     proof_mode: &'static str,
     stark_verified: bool,
     stark_receipt_hash: String,
@@ -126,12 +130,13 @@ fn risc0_tagged_struct(tag: &str, down: &[[u8; 32]], data: &[u8]) -> [u8; 32] {
     bytes
 }
 
-/// Computes the exact RISC Zero v3.2 `ReceiptClaim` digest from `(image_id, canonical_journal_json)`,
-/// matching `submitVerifiedRisc0Receipt` (`node/src/agentic/passport.ts` + `risc0Verifier.ts`).
-fn compute_risc0_claim_digest_hex(image_id_words: [u32; 8], canonical_journal_json: &[u8]) -> String {
+/// Computes the exact RISC Zero v3.2 `ReceiptClaim` digest from `(image_id, committed_journal_bytes)`.
+/// `committed_journal_bytes` MUST be `receipt.journal.bytes` so the digest matches the zkVM receipt
+/// cryptographically (NOT re-encoded JSON).
+fn compute_risc0_claim_digest_hex(image_id_words: [u32; 8], committed_journal_bytes: &[u8]) -> String {
     let zero32 = [0u8; 32];
     let image_id_bytes = image_id_to_bytes(image_id_words);
-    let journal_digest_raw = Sha256::digest(canonical_journal_json);
+    let journal_digest_raw = Sha256::digest(committed_journal_bytes);
     let mut journal_digest = [0u8; 32];
     journal_digest.copy_from_slice(&journal_digest_raw);
 
@@ -145,14 +150,27 @@ fn compute_risc0_claim_digest_hex(image_id_words: [u32; 8], canonical_journal_js
     format!("0x{}", hex::encode(claim_digest))
 }
 
-fn normalize_hex32(hex_str: &str) -> String {
-    let clean = hex_str.trim().trim_start_matches("0x").to_lowercase();
-    if clean.len() == 64 && clean.chars().all(|c| c.is_ascii_hexdigit()) {
-        format!("0x{}", clean)
-    } else {
-        let digest = Sha256::digest(hex_str.as_bytes());
-        format!("0x{}", hex::encode(digest))
+fn parse_hex32_strict(field: &str, raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let hex_body = trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X")).unwrap_or(trimmed);
+    if hex_body.len() != 64 || !hex_body.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!(
+            "Invalid {} (expected 32-byte hex string, failing closed)",
+            field
+        ));
     }
+    Ok(format!("0x{}", hex_body.to_ascii_lowercase()))
+}
+
+fn is_dev_mode_requested() -> bool {
+    let env_enabled = env::var("RISC0_DEV_MODE")
+        .ok()
+        .map(|v| {
+            let norm = v.trim().to_ascii_lowercase();
+            !norm.is_empty() && norm != "0" && norm != "false" && norm != "no"
+        })
+        .unwrap_or(false);
+    is_dev_mode() || env_enabled
 }
 
 fn is_allowed_node_url(raw: &str) -> bool {
@@ -246,11 +264,13 @@ fn load_records_input(
 }
 
 /// Fetches ALL revocation pages from `/v1/consent/revocations`, failing closed on any HTTP, JSON,
-/// or pagination error (never silently defaulting to empty revocations).
+/// duplicate/ignored-offset, or pagination-truncation error (never silently defaulting to empty revocations).
 fn fetch_all_revocations(agent: &ureq::Agent, api_base: &str) -> Result<Vec<RevocationEntry>, String> {
     let mut all: Vec<RevocationEntry> = Vec::new();
+    let mut seen_tuples: BTreeSet<String> = BTreeSet::new();
     let mut offset: usize = 0;
     let mut expected_total: Option<u64> = None;
+    let mut last_page_len: usize = 0;
 
     for _page in 0..MAX_REVOCATION_PAGES {
         let rev_url = format!(
@@ -276,8 +296,7 @@ fn fetch_all_revocations(agent: &ureq::Agent, api_base: &str) -> Result<Vec<Revo
             expected_total = body.revoked_count;
         }
         let page_len = body.revocations.len();
-        all.extend(body.revocations);
-        offset += page_len;
+        last_page_len = page_len;
 
         if page_len == 0 {
             if let Some(total) = expected_total {
@@ -292,8 +311,39 @@ fn fetch_all_revocations(agent: &ureq::Agent, api_base: &str) -> Result<Vec<Revo
             return Ok(all);
         }
 
+        let mut added_on_page = 0usize;
+        for entry in body.revocations {
+            let tuple = format_revocation_tuple(
+                &entry.union_id,
+                &entry.user_pubkey_hash,
+                &entry.consent_hash,
+            );
+            if !seen_tuples.insert(tuple) {
+                return Err(format!(
+                    "Duplicate revocation tuple returned at offset {} (pagination offset ignored or unstable)",
+                    offset
+                ));
+            }
+            all.push(entry);
+            added_on_page += 1;
+        }
+        if added_on_page == 0 {
+            return Err(format!(
+                "Revocations pagination stalled at offset {} (no new entries)",
+                offset
+            ));
+        }
+        offset += page_len;
+
         if let Some(total) = expected_total {
             if (offset as u64) >= total {
+                if (all.len() as u64) < total {
+                    return Err(format!(
+                        "Incomplete revocations pagination: received {} of {} unique entries",
+                        all.len(),
+                        total
+                    ));
+                }
                 return Ok(all);
             }
         } else if page_len < REVOCATION_PAGE_LIMIT {
@@ -311,6 +361,13 @@ fn fetch_all_revocations(agent: &ureq::Agent, api_base: &str) -> Result<Vec<Revo
             ));
         }
     }
+    if last_page_len == REVOCATION_PAGE_LIMIT {
+        return Err(format!(
+            "Revocations hit pagination cap ({} pages) with a full final page ({} entries); refusing possible truncation",
+            MAX_REVOCATION_PAGES,
+            last_page_len
+        ));
+    }
     Ok(all)
 }
 
@@ -318,7 +375,15 @@ fn prove_witness(
     witness: &UnionEpochWitness,
     use_groth16: bool,
     worker_secret: Option<&str>,
+    allow_dev_receipts: bool,
 ) -> Result<ExportedRisc0Receipt, String> {
+    if is_dev_mode_requested() && (is_production_env() || !allow_dev_receipts) {
+        return Err(
+            "RISC0_DEV_MODE is forbidden (refusing unverified FakeReceipt; pass --allow-dev-receipts strictly outside production for local smoke tests)"
+                .to_string(),
+        );
+    }
+
     let exec_env = ExecutorEnv::builder()
         .write(witness)
         .map_err(|e| format!("Failed to serialize witness: {}", e))?
@@ -337,6 +402,14 @@ fn prove_witness(
         .map_err(|e| format!("RISC Zero proving failed: {}", e))?;
     let receipt = prove_info.receipt;
 
+    let is_fake = matches!(receipt.inner, InnerReceipt::Fake(_));
+    if is_fake && (is_production_env() || !allow_dev_receipts) {
+        return Err(
+            "Generated InnerReceipt::Fake rejected (refusing to attest unverified dev receipt)"
+                .to_string(),
+        );
+    }
+
     receipt
         .verify(FTDP_UNION_GUEST_ID)
         .map_err(|e| format!("Generated RISC Zero receipt failed self-verification: {}", e))?;
@@ -345,6 +418,7 @@ fn prove_witness(
         .journal
         .decode()
         .map_err(|e| format!("Failed to decode journal: {}", e))?;
+    let journal_bytes = &receipt.journal.bytes;
     let canonical_journal_json =
         serde_json::to_vec(&journal).map_err(|e| format!("Failed to encode journal JSON: {}", e))?;
     let serialized_receipt =
@@ -356,20 +430,24 @@ fn prove_witness(
         .map(|g| g.seal.clone())
         .unwrap_or_default();
 
-    // Sign the exact ReceiptClaim derived from (FTDP_UNION_GUEST_ID, canonical_journal_json),
-    // matching `submitVerifiedRisc0Receipt` in `node/src/agentic/passport.ts`.
-    let claim_digest = compute_risc0_claim_digest_hex(FTDP_UNION_GUEST_ID, &canonical_journal_json);
-    let stark_attestation = match worker_secret {
-        Some(secret) if !secret.is_empty() => {
-            let msg = format!(
-                "ftdp:stark-attest:v1:{}:{}:{}",
-                journal.union_id,
-                claim_digest.to_ascii_lowercase(),
-                stark_hash.to_ascii_lowercase()
-            );
-            Some(hmac_sha256_hex(secret.as_bytes(), msg.as_bytes()))
+    // Sign the exact ReceiptClaim derived from (FTDP_UNION_GUEST_ID, receipt.journal.bytes).
+    // Never sign HMAC attestations for FakeReceipt dev outputs.
+    let claim_digest = compute_risc0_claim_digest_hex(FTDP_UNION_GUEST_ID, journal_bytes);
+    let stark_attestation = if is_fake {
+        None
+    } else {
+        match worker_secret {
+            Some(secret) if !secret.is_empty() => {
+                let msg = format!(
+                    "ftdp:stark-attest:v1:{}:{}:{}",
+                    journal.union_id,
+                    claim_digest.to_ascii_lowercase(),
+                    stark_hash.to_ascii_lowercase()
+                );
+                Some(hmac_sha256_hex(secret.as_bytes(), msg.as_bytes()))
+            }
+            _ => None,
         }
-        _ => None,
     };
 
     let prover_host = env::var("RAILWAY_SERVICE_NAME")
@@ -381,13 +459,16 @@ fn prove_witness(
         epoch_id: journal.epoch_id,
         image_id: image_id_to_hex(FTDP_UNION_GUEST_ID),
         journal,
-        journal_hex: format!("0x{}", hex::encode(canonical_journal_json)),
-        proof_mode: if use_groth16 {
+        journal_hex: format!("0x{}", hex::encode(journal_bytes)),
+        journal_json_hex: format!("0x{}", hex::encode(&canonical_journal_json)),
+        proof_mode: if is_fake {
+            "risc0-dev-fake"
+        } else if use_groth16 {
             "risc0-groth16-verified"
         } else {
             "risc0-stark-verified"
         },
-        stark_verified: true,
+        stark_verified: !is_fake,
         stark_receipt_hash: stark_hash,
         stark_attestation,
         stark_prover_host: prover_host,
@@ -414,6 +495,12 @@ fn run_railway_daemon(args: &[String]) -> Result<(), String> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "FTDP_API_KEY env var is required in --daemon mode".to_string())?;
+    if is_dev_mode_requested() {
+        return Err(
+            "RISC0_DEV_MODE is forbidden in --daemon mode (refusing unverified FakeReceipt proving)"
+                .to_string(),
+        );
+    }
     let records_file = extract_flag_value(args, "--records-file");
     let allow_dev_synthetic_demo = args.iter().any(|a| a == "--allow-dev-synthetic-demo");
     let records_input = load_records_input(records_file.as_deref(), allow_dev_synthetic_demo)?;
@@ -454,10 +541,16 @@ fn run_railway_daemon(args: &[String]) -> Result<(), String> {
 
     let mut epoch_counter: u64 = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() / interval_sec.max(60))
+        .map(|d| d.as_secs())
         .unwrap_or(1);
 
     loop {
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(epoch_counter);
+        epoch_counter = now_secs.max(epoch_counter.saturating_add(1));
+
         // Reload records file on each cycle when supplied so updated epoch exports are picked up
         let cycle_records = match records_file.as_deref() {
             Some(path) => match load_records_input(Some(path), false) {
@@ -539,10 +632,11 @@ fn run_railway_daemon(args: &[String]) -> Result<(), String> {
                             }
                             None => {
                                 // Only reachable when explicit --allow-dev-synthetic-demo is passed outside production
-                                let uid_hash = normalize_hex32(&format!(
-                                    "dev-synthetic-demo:{}:{}",
-                                    u.union_id, epoch_counter
-                                ));
+                                let uid_digest = Sha256::digest(
+                                    format!("dev-synthetic-demo:{}:{}", u.union_id, epoch_counter)
+                                        .as_bytes(),
+                                );
+                                let uid_hash = format!("0x{}", hex::encode(uid_digest));
                                 vec![ConsentedZeroPiiRecord {
                                     record_id: format!("dev-demo-{}-{}", u.union_id, epoch_counter),
                                     uid_hash,
@@ -552,12 +646,25 @@ fn run_railway_daemon(args: &[String]) -> Result<(), String> {
                                     consent_granted: true,
                                     pii_fields: 0,
                                     weight: u.signal_count.clamp(1, 1_000_000),
+                                    consent_proof: None,
                                 }]
                             }
                         };
 
-                        let consent_root = normalize_hex32(&u.consent_root);
-                        let schema_hash = normalize_hex32(&u.schema_hash);
+                        let consent_root = match parse_hex32_strict("consent_root", &u.consent_root) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                eprintln!("FAIL-CLOSED {}: {}", u.union_id, e);
+                                continue;
+                            }
+                        };
+                        let schema_hash = match parse_hex32_strict("schema_hash", &u.schema_hash) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                eprintln!("FAIL-CLOSED {}: {}", u.union_id, e);
+                                continue;
+                            }
+                        };
                         let witness = UnionEpochWitness {
                             union_id: u.union_id.clone(),
                             epoch_id: epoch_counter,
@@ -565,6 +672,7 @@ fn run_railway_daemon(args: &[String]) -> Result<(), String> {
                             schema_hash,
                             records,
                             forced_revocations: forced_revocations.clone(),
+                            require_consent_proofs: false,
                         };
 
                         println!(
@@ -575,7 +683,7 @@ fn run_railway_daemon(args: &[String]) -> Result<(), String> {
                             witness.forced_revocations.len()
                         );
                         let exported =
-                            match prove_witness(&witness, false, worker_secret.as_deref()) {
+                            match prove_witness(&witness, false, worker_secret.as_deref(), false) {
                                 Ok(exp) => exp,
                                 Err(e) => {
                                     eprintln!("Proving failed for {}: {}", u.union_id, e);
@@ -615,7 +723,6 @@ fn run_railway_daemon(args: &[String]) -> Result<(), String> {
                             }
                         }
                     }
-                    epoch_counter += 1;
                 }
                 Err(e) => eprintln!("Failed parsing witness-bundle JSON: {}", e),
             },
@@ -637,6 +744,7 @@ fn main() {
     }
 
     let use_groth16 = args.iter().any(|a| a == "--groth16");
+    let allow_dev_receipts = args.iter().any(|a| a == "--allow-dev-receipts");
     let positional: Vec<&str> = args[1..]
         .iter()
         .filter(|a| !a.starts_with("--"))
@@ -645,9 +753,9 @@ fn main() {
 
     if positional.len() < 2 {
         eprintln!("Usage:");
-        eprintln!("  ftdp-risc0-prover --daemon --records-file <records.json>     (Railway STARK worker; or FTDP_ZK_RECORDS_JSON)");
-        eprintln!("  ftdp-risc0-prover --daemon --allow-dev-synthetic-demo        (Non-production smoke demo only)");
-        eprintln!("  ftdp-risc0-prover <witness.json> <receipt.json> [--groth16]  (Single-shot CLI prover)");
+        eprintln!("  ftdp-risc0-prover --daemon --records-file <records.json>                          (Railway STARK worker; or FTDP_ZK_RECORDS_JSON)");
+        eprintln!("  ftdp-risc0-prover --daemon --allow-dev-synthetic-demo                             (Non-production smoke demo only)");
+        eprintln!("  ftdp-risc0-prover <witness.json> <receipt.json> [--groth16] [--allow-dev-receipts] (Single-shot CLI prover)");
         std::process::exit(1);
     }
 
@@ -667,7 +775,7 @@ fn main() {
     };
     let worker_secret = env::var("FTDP_ZK_WORKER_SECRET").ok();
 
-    let exported = match prove_witness(&witness, use_groth16, worker_secret.as_deref()) {
+    let exported = match prove_witness(&witness, use_groth16, worker_secret.as_deref(), allow_dev_receipts) {
         Ok(e) => e,
         Err(e) => {
             eprintln!("{}", e);

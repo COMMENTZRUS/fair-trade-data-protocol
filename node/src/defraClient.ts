@@ -4,6 +4,7 @@ export interface DefraClientOptions {
   baseUrl: string;
   identityToken?: string;
   fetchImpl?: typeof fetch;
+  timeoutMs?: number;
 }
 
 export interface DefraAnonRow {
@@ -51,11 +52,18 @@ export class DefraClient {
   private readonly baseUrl: string;
   private readonly identityToken?: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly timeoutMs: number;
 
   constructor(options: DefraClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.identityToken = options.identityToken;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    this.timeoutMs = options.timeoutMs ?? 10_000;
+  }
+
+  private redactError(err: unknown): string {
+    const msg = err instanceof Error ? err.message : String(err);
+    return msg.replace(/https?:\/\/[^\s"'<>]+/gi, "[redacted-url]").slice(0, 240);
   }
 
   private headers(actorToken?: string): Record<string, string> {
@@ -67,7 +75,10 @@ export class DefraClient {
 
   async healthCheck(): Promise<boolean> {
     try {
-      const res = await this.fetchImpl(`${this.baseUrl}/health-check`, { method: "GET" });
+      const res = await this.fetchImpl(`${this.baseUrl}/health-check`, {
+        method: "GET",
+        signal: AbortSignal.timeout(Math.min(this.timeoutMs, 3_000)),
+      });
       return res.ok;
     } catch {
       return false;
@@ -79,11 +90,12 @@ export class DefraClient {
       method: "POST",
       headers: this.headers(actorToken),
       body: JSON.stringify({ query, variables }),
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
     const json = (await res.json().catch(() => ({}))) as { data?: T; errors?: Array<{ message: string }> };
     if (!res.ok || (json.errors && json.errors.length > 0)) {
       const errMsg = json.errors?.map((e) => e.message).join("; ") || `HTTP ${res.status}`;
-      throw new Error(`DefraDB GraphQL error: ${errMsg}`);
+      throw new Error(`DefraDB GraphQL error: ${this.redactError(errMsg)}`);
     }
     return ((json.data !== undefined ? json.data : json) as unknown) as T;
   }
@@ -193,12 +205,56 @@ export class DefraClient {
     return data.FtdpPiiVault || [];
   }
 
+  async queryConsentStates(
+    deploymentId: string,
+    actorToken?: string
+  ): Promise<Array<{ _docID: string; deploymentId?: string; uidHash?: string; flags?: string }>> {
+    const query = `
+      query QueryConsent($deploymentId: String!) {
+        FtdpConsentState(filter: { deploymentId: { _eq: $deploymentId } }) {
+          _docID
+          deploymentId
+          uidHash
+          flags
+        }
+      }
+    `;
+    const data = await this.graphql<{
+      FtdpConsentState?: Array<{ _docID: string; deploymentId?: string; uidHash?: string; flags?: string }>;
+    }>(query, { deploymentId }, actorToken);
+    return data.FtdpConsentState || [];
+  }
+
   async upsertConsentState(input: {
     deploymentId: string;
     uidHash: string;
     flags: string;
     updatedAt: number;
   }): Promise<void> {
+    let existingDocId: string | undefined;
+    try {
+      const existingRows = await this.queryConsentStates(input.deploymentId);
+      const match = existingRows.find(
+        (r) => r._docID && (r.uidHash || "").toLowerCase() === input.uidHash.toLowerCase()
+      );
+      existingDocId = match?._docID;
+    } catch {
+      // Older DefraDB schemas/mocks may not expose FtdpConsentState query; fall back to create
+    }
+    if (existingDocId) {
+      const updateMutation = `
+        mutation UpdateConsent($docID: String!, $input: FtdpConsentStateMutationInputArg!) {
+          update_FtdpConsentState(docID: $docID, input: $input) {
+            _docID
+          }
+        }
+      `;
+      await this.graphql(updateMutation, {
+        docID: existingDocId,
+        input: { flags: input.flags, updatedAt: input.updatedAt },
+      });
+      return;
+    }
     const mutation = `
       mutation UpsertConsent($input: [FtdpConsentStateMutationInputArg!]) {
         create_FtdpConsentState(input: $input) {
@@ -222,6 +278,7 @@ export class DefraClient {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify(params),
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
     if (!res.ok) throw new Error(`DefraDB ACP addDocumentRelation failed (HTTP ${res.status})`);
   }
@@ -239,6 +296,7 @@ export class DefraClient {
       method: "DELETE",
       headers: this.headers(),
       body: JSON.stringify(params),
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
     // Treat HTTP 404 as idempotent success so retries after partial reaper sweeps complete cleanly
     if (!res.ok && res.status !== 404) {
@@ -257,6 +315,7 @@ export class DefraClient {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify(params),
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
     if (!res.ok) throw new Error(`DefraDB addP2pReplicator failed (HTTP ${res.status})`);
   }
@@ -269,6 +328,7 @@ export class DefraClient {
       method: "DELETE",
       headers: this.headers(),
       body: JSON.stringify(params),
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
     // Treat HTTP 404 as idempotent success so retries after partial reaper sweeps complete cleanly
     if (!res.ok && res.status !== 404) {
@@ -298,9 +358,10 @@ export class DefraClient {
 
   async deleteDeploymentDocuments(
     deploymentId: string
-  ): Promise<{ anonDeleted: number; piiDeleted: number; errors?: string[] }> {
+  ): Promise<{ anonDeleted: number; piiDeleted: number; consentDeleted: number; errors?: string[] }> {
     let anonDeleted = 0;
     let piiDeleted = 0;
+    let consentDeleted = 0;
     const errors: string[] = [];
     try {
       const anonRows = await this.queryAnonRecords({ deploymentId });
@@ -310,7 +371,7 @@ export class DefraClient {
         anonDeleted += 1;
       }
     } catch (err) {
-      errors.push(`anon: ${err instanceof Error ? err.message : String(err)}`);
+      errors.push(`anon: ${this.redactError(err)}`);
     }
     try {
       const piiRows = await this.queryPiiVault(deploymentId);
@@ -320,8 +381,23 @@ export class DefraClient {
         piiDeleted += 1;
       }
     } catch (err) {
-      errors.push(`pii: ${err instanceof Error ? err.message : String(err)}`);
+      errors.push(`pii: ${this.redactError(err)}`);
     }
-    return errors.length > 0 ? { anonDeleted, piiDeleted, errors } : { anonDeleted, piiDeleted };
+    try {
+      const consentRows = await this.queryConsentStates(deploymentId);
+      for (const row of consentRows) {
+        if (!row._docID) continue;
+        await this.deleteDocument("FtdpConsentState", row._docID);
+        consentDeleted += 1;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!/HTTP 404|not found/i.test(msg)) {
+        errors.push(`consent: ${this.redactError(err)}`);
+      }
+    }
+    return errors.length > 0
+      ? { anonDeleted, piiDeleted, consentDeleted, errors }
+      : { anonDeleted, piiDeleted, consentDeleted };
   }
 }

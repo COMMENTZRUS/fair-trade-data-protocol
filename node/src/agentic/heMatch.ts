@@ -12,6 +12,17 @@ export const HE_MAX_OFFERS_EVALUATED = 60;
 const SLOT_KEY_RE = /^(?:[a-z0-9][a-z0-9_-]{1,47}|stage:[a-z-]{2,20}|region:[A-Z]{2})$/;
 const HEX_RE = /^[0-9a-f]+$/i;
 
+function gcdBigInt(a: bigint, b: bigint): bigint {
+  let x = a < 0n ? -a : a;
+  let y = b < 0n ? -b : b;
+  while (y !== 0n) {
+    const t = x % y;
+    x = y;
+    y = t;
+  }
+  return x;
+}
+
 function bigIntToHex(n: bigint): string {
   const hex = n.toString(16);
   return hex.length % 2 === 0 ? hex : `0${hex}`;
@@ -37,7 +48,8 @@ export interface HeAuctionMatchResult {
   scheme: string;
   fheRoadmapNote: string;
   evaluatedCount: number;
-  zeroPlaintextInterestsSeen: true;
+  zeroPlaintextInterestsSeen: boolean;
+  slotVocabPrivacyNote: string;
   evaluatedOffers: Array<{
     offerId: string;
     sponsorName: string;
@@ -94,9 +106,19 @@ export function evaluateEncryptedHeAuction(params: {
       error: `Paillier modulus must be between ${HE_MIN_MODULUS_BITS} and ${HE_MAX_MODULUS_BITS} bits`,
     };
   }
+  if (n % 2n !== 1n) {
+    return { ok: false, status: 400, error: "Paillier modulus n must be odd" };
+  }
+  // Reject trivially small prime factors (guards against smooth/primorial modulus randBetween/gcd DoS)
+  const smallPrimes = [3n, 5n, 7n, 11n, 13n, 17n, 19n, 23n, 29n, 31n, 37n, 41n, 43n, 47n, 53n, 59n, 61n, 67n, 71n, 73n, 79n, 83n, 89n, 97n];
+  for (const sp of smallPrimes) {
+    if (n % sp === 0n) {
+      return { ok: false, status: 400, error: "Paillier modulus n contains invalid small prime factors" };
+    }
+  }
   const n2 = n * n;
-  if (g <= 1n || g >= n2) {
-    return { ok: false, status: 400, error: "Invalid Paillier generator g" };
+  if (g <= 1n || g >= n2 || gcdBigInt(g, n2) !== 1n) {
+    return { ok: false, status: 400, error: "Invalid Paillier generator g (must satisfy 1 < g < n^2 and gcd(g, n^2) = 1)" };
   }
 
   const ctMapRaw =
@@ -132,13 +154,15 @@ export function evaluateEncryptedHeAuction(params: {
         ? resolveCanonicalUnionId(obj.unionId.trim())
         : "";
 
+  // Bound max offers evaluated more tightly for large moduli (>2048 bits) to keep synchronous event-loop work bounded
+  const maxOffersForModulus = nBits > 2048 ? Math.min(HE_MAX_OFFERS_EVALUATED, 15) : HE_MAX_OFFERS_EVALUATED;
   const activeOffers = Object.values(ag.retargetingOffers || {})
     .filter((o) => {
       if (!o || !o.active || o.expiresAt <= nowSec) return false;
       if (targetUnion && o.unionId !== targetUnion) return false;
       return Boolean(validateSafeHttpsCtaUrl(o.ctaUrl));
     })
-    .slice(0, HE_MAX_OFFERS_EVALUATED);
+    .slice(0, maxOffersForModulus);
 
   const evaluatedOffers: HeAuctionMatchResult["evaluatedOffers"] = [];
 
@@ -197,14 +221,18 @@ export function evaluateEncryptedHeAuction(params: {
     });
   }
 
+  const hasFullVocab = entries.length >= 20;
   return {
     ok: true,
     data: {
-      scheme: nBits >= 2048 ? HE_SCHEME_ID : `paillier-phe-${nBits}`,
+      scheme: `paillier-phe-${nBits}`,
       fheRoadmapNote:
         "Additive PHE (Paillier) evaluates encrypted linear/weighted predicates live with zero WASM; full ciphertext×ciphertext FHE (TFHE/BFV/CKKS) remains on the roadmap.",
       evaluatedCount: evaluatedOffers.length,
-      zeroPlaintextInterestsSeen: true,
+      zeroPlaintextInterestsSeen: hasFullVocab,
+      slotVocabPrivacyNote: hasFullVocab
+        ? "Ciphertext slot dictionary meets padded vocabulary threshold; individual weights remain Paillier-encrypted."
+        : "Sparse ciphertext dictionary reveals which canonical slot keys were sent (values remain encrypted). Send a fixed padded vocabulary (>=20 slots with E(0) dummies) to hide active slot membership.",
       evaluatedOffers,
     },
   };

@@ -512,6 +512,7 @@ export interface DatasetPrivacyLedgerEntry {
   spent: number;
   maxBudget: number;
   dpRequired: boolean;
+  nonDpJobsRun?: number;
   updatedAt: number;
 }
 
@@ -1184,6 +1185,12 @@ export function appendLedger(store: FtdpStore, entry: Omit<AgentLedgerEntry, "id
   return full;
 }
 
+function resolveNormalizedSolanaCluster(): string {
+  let cluster = (process.env.FTDP_SOLANA_CLUSTER || "").trim().toLowerCase();
+  if (cluster === "mainnet") cluster = "mainnet-beta";
+  return cluster;
+}
+
 export function resolvePrimaryTreasuryRecipient(store: FtdpStore, unionId: string): string {
   const u = store.state.unions[unionId];
   if (u?.solana?.splitterPda) return u.solana.splitterPda;
@@ -1191,9 +1198,13 @@ export function resolvePrimaryTreasuryRecipient(store: FtdpStore, unionId: strin
   if (canonical?.solana?.splitterPda) return canonical.solana.splitterPda;
   const envPda = (process.env.FTDP_SOLANA_ADMIN_SPLITTER_PDA || "").trim();
   if (envPda) return envPda;
-  if ((process.env.FTDP_SOLANA_CLUSTER || "").trim().toLowerCase() === "mainnet-beta") {
+  const isProd =
+    (process.env.NODE_ENV || "").toLowerCase() === "production" ||
+    Boolean(process.env.RAILWAY_ENVIRONMENT);
+  const cluster = resolveNormalizedSolanaCluster() || (isProd ? "mainnet-beta" : "");
+  if (cluster === "mainnet-beta" || isProd) {
     throw new Error(
-      "FTDP_SOLANA_ADMIN_SPLITTER_PDA is required when FTDP_SOLANA_CLUSTER=mainnet-beta (refusing hardcoded fallback PDA)"
+      "FTDP_SOLANA_ADMIN_SPLITTER_PDA is required on mainnet-beta / production (refusing hardcoded fallback PDA)"
     );
   }
   return "CRQJwDUwACWJLPNTn6aP14RyprA69jiEXUJuGxuUDQdH";
@@ -1205,8 +1216,10 @@ export function resolveUsdcMint(): string {
 
 export function getMainnetProgramsMetadata() {
   const envPda = (process.env.FTDP_SOLANA_ADMIN_SPLITTER_PDA || "").trim();
-  let cluster = (process.env.FTDP_SOLANA_CLUSTER || "").trim().toLowerCase();
-  if (cluster === "mainnet") cluster = "mainnet-beta";
+  const isProd =
+    (process.env.NODE_ENV || "").toLowerCase() === "production" ||
+    Boolean(process.env.RAILWAY_ENVIRONMENT);
+  const cluster = resolveNormalizedSolanaCluster() || (isProd ? "mainnet-beta" : "");
   return {
     adminUnionMainnet: SOLANA_MAINNET_PROGRAMS.adminUnion.programId,
     splUnionMainnet: SOLANA_MAINNET_PROGRAMS.splUnion.programId,

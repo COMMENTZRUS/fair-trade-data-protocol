@@ -114,6 +114,11 @@ function archiveLegacyFile(filePath: string): void {
     dest = `${filePath}.migrated.${Date.now()}.bak`;
   }
   fs.renameSync(filePath, dest);
+  try {
+    fs.chmodSync(dest, 0o600);
+  } catch {
+    // Ignore on platforms that do not enforce POSIX chmod
+  }
 }
 
 function loadLegacyJsonFiles(dataDir: string): {
@@ -146,6 +151,7 @@ function loadLegacyJsonFiles(dataDir: string): {
     snapshot.domains = loaded.domains || {};
     if (loaded.deploymentWriteTokens) snapshot.deploymentWriteTokens = loaded.deploymentWriteTokens;
     if (loaded.acpGrants) snapshot.acpGrants = loaded.acpGrants;
+    if (loaded.meteringDigests) snapshot.meteringDigests = loaded.meteringDigests;
     if (loaded.agentic) snapshot.agentic = loaded.agentic;
   }
   if (hasPii) {
@@ -245,6 +251,9 @@ export interface StorageBackend {
     sinceTimestamp?: number;
   }): StoredAnonRecord[] | null;
   getRecordCount?(deploymentId: string): number | null;
+  hasAsyncWrites?: boolean;
+  isHealthy?(): boolean;
+  ping?(): Promise<boolean>;
   flush(): Promise<void>;
   close(): void;
 }
@@ -254,6 +263,7 @@ const CONTROL_PLANE_KV_KEYS = [
   "domains",
   "deploymentWriteTokens",
   "acpGrants",
+  "meteringDigests",
   "agentic",
 ] as const;
 
@@ -509,6 +519,7 @@ export class SqliteStorageBackend implements StorageBackend {
       else if (k === "domains") state.domains = val as Record<string, DomainVerificationRecord[]>;
       else if (k === "deploymentWriteTokens") state.deploymentWriteTokens = val as Record<string, string>;
       else if (k === "acpGrants") state.acpGrants = val as NodeSnapshot["acpGrants"];
+      else if (k === "meteringDigests") state.meteringDigests = val as NodeSnapshot["meteringDigests"];
       else if (k === "agentic") state.agentic = val as Record<string, unknown>;
     }
 
@@ -520,7 +531,9 @@ export class SqliteStorageBackend implements StorageBackend {
       state.userFlags[depId][String(row.uid_hash)] = String(row.flags);
     }
 
-    // Hydrate anon_records
+    // Hydrate anon_records (warn when exceeding configurable in-memory ceiling)
+    const maxRamWarn = Number(process.env.FTDP_MAX_IN_MEMORY_RECORDS || 250_000);
+    let anonLoadedCount = 0;
     state.anonRecords = {};
     for (const row of this.mainDb.prepare(`SELECT deployment_id, flags, meta_json, anon_json FROM anon_records`).all()) {
       const depId = String(row.deployment_id);
@@ -530,6 +543,17 @@ export class SqliteStorageBackend implements StorageBackend {
         flags: String(row.flags),
         anon: JSON.parse(String(row.anon_json)),
       });
+      anonLoadedCount += 1;
+    }
+    if (Number.isFinite(maxRamWarn) && maxRamWarn > 0 && anonLoadedCount > maxRamWarn) {
+      console.warn(
+        JSON.stringify({
+          level: "warn",
+          msg: "Loaded anon_records exceeds FTDP_MAX_IN_MEMORY_RECORDS ceiling; consider scaling memory or sharding deployments",
+          loaded: anonLoadedCount,
+          ceiling: maxRamWarn,
+        })
+      );
     }
 
     // Hydrate physically segregated pii_records
@@ -631,7 +655,10 @@ export class SqliteStorageBackend implements StorageBackend {
       for (const entry of entries) {
         const rec = entry.anon;
         const anonObj = entry.indexOnly ? {} : rec.anon || {};
-        const { kind, targetUri } = extractCommentFields(rec.anon || {});
+        // When DefraDB owns full payloads (indexOnly), omit kind/target_uri so SQL comment thread counts never return empty bodies
+        const { kind, targetUri } = entry.indexOnly
+          ? { kind: null, targetUri: null }
+          : extractCommentFields(rec.anon || {});
         this.stmts.insertAnon.run(
           entry.deploymentId,
           rec.meta.recordId,
@@ -916,6 +943,21 @@ export class SqliteStorageBackend implements StorageBackend {
     return Number(row?.cnt ?? 0);
   }
 
+  isHealthy(): boolean {
+    return !this.closed;
+  }
+
+  async ping(): Promise<boolean> {
+    if (this.closed) return false;
+    try {
+      this.mainDb.prepare(`SELECT 1 AS ok`).get();
+      this.piiDb.prepare(`SELECT 1 AS ok`).get();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async flush(): Promise<void> {
     if (this.closed) return;
     try {
@@ -942,27 +984,77 @@ export class SqliteStorageBackend implements StorageBackend {
   }
 }
 
+interface PgClientLike {
+  query: (text: string, values?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>;
+  release: (err?: Error | boolean) => void;
+}
+
 interface PgPoolLike {
   query: (text: string, values?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>;
+  connect?: () => Promise<PgClientLike>;
+  on?: (event: "error", listener: (err: Error) => void) => void;
   end: () => Promise<void>;
 }
 
 function createPgPool(connectionString: string): PgPoolLike {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const pg = require("pg") as { Pool: new (cfg: { connectionString: string; max?: number }) => PgPoolLike };
-  return new pg.Pool({
+  const pg = require("pg") as { Pool: new (cfg: Record<string, unknown>) => PgPoolLike };
+  const wantsSsl =
+    process.env.FTDP_PG_SSL === "true" ||
+    process.env.PGSSLMODE === "require" ||
+    /[?&]sslmode=require\b/i.test(connectionString);
+  const rejectUnauthorized = process.env.FTDP_PG_SSL_REJECT_UNAUTHORIZED !== "false";
+  const connTimeout = Number(process.env.FTDP_PG_CONNECT_TIMEOUT_MS || 10_000);
+  const idleTimeout = Number(process.env.FTDP_PG_IDLE_TIMEOUT_MS || 30_000);
+  const stmtTimeout = Number(process.env.FTDP_PG_STATEMENT_TIMEOUT_MS || 30_000);
+  const pool = new pg.Pool({
     connectionString,
     max: Math.max(2, Math.min(20, Number(process.env.FTDP_PG_POOL_MAX || 10))),
+    connectionTimeoutMillis: Number.isFinite(connTimeout) && connTimeout > 0 ? connTimeout : 10_000,
+    idleTimeoutMillis: Number.isFinite(idleTimeout) && idleTimeout > 0 ? idleTimeout : 30_000,
+    statement_timeout: Number.isFinite(stmtTimeout) && stmtTimeout > 0 ? stmtTimeout : 30_000,
+    ...(wantsSsl ? { ssl: { rejectUnauthorized } } : {}),
   });
+  pool.on?.("error", (err) => {
+    console.error(JSON.stringify({ level: "error", msg: "postgres idle client error", error: String(err) }));
+  });
+  return pool;
+}
+
+async function runInPgTransaction(
+  pool: PgPoolLike,
+  fn: (q: (text: string, values?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>) => Promise<void>
+): Promise<void> {
+  if (!pool.connect) {
+    await fn((t, v) => pool.query(t, v));
+    return;
+  }
+  const client = await pool.connect();
+  let broken = false;
+  try {
+    await client.query("BEGIN");
+    await fn((t, v) => client.query(t, v));
+    await client.query("COMMIT");
+  } catch (err) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      broken = true;
+    }
+    throw err;
+  } finally {
+    client.release(broken ? true : undefined);
+  }
 }
 
 export class PostgresStorageBackend implements StorageBackend {
   public readonly driver: StorageDriver;
+  public readonly hasAsyncWrites = true;
   private readonly mainPool: PgPoolLike;
   private readonly piiPool: PgPoolLike;
   private readonly dataDir?: string;
   private writeQueue: Promise<void> = Promise.resolve();
-  private lastWriteError: Error | null = null;
+  private writeErrors: string[] = [];
   private closed = false;
 
   constructor(databaseUrl: string, opts?: { piiDatabaseUrl?: string; dataDir?: string; driver?: StorageDriver }) {
@@ -977,9 +1069,27 @@ export class PostgresStorageBackend implements StorageBackend {
     this.writeQueue = this.writeQueue
       .then(fn)
       .catch((err) => {
-        this.lastWriteError = err instanceof Error ? err : new Error(String(err));
+        const msg = `${label}: ${err instanceof Error ? err.message : String(err)}`;
+        if (this.writeErrors.length < 50) this.writeErrors.push(msg);
         console.error(JSON.stringify({ level: "error", msg: `postgres write failed (${label})`, error: String(err) }));
       });
+  }
+
+  isHealthy(): boolean {
+    return !this.closed && this.writeErrors.length === 0;
+  }
+
+  async ping(): Promise<boolean> {
+    if (this.closed) return false;
+    try {
+      await this.mainPool.query(`SELECT 1`);
+      if (this.piiPool !== this.mainPool) {
+        await this.piiPool.query(`SELECT 1`);
+      }
+      return this.writeErrors.length === 0;
+    } catch {
+      return false;
+    }
   }
 
   loadSync(_state: NodeSnapshot, _piiVault: PiiSnapshot): { migratedFromLegacy: boolean } {
@@ -1047,18 +1157,27 @@ export class PostgresStorageBackend implements StorageBackend {
     if (this.dataDir) {
       const legacy = loadLegacyJsonFiles(this.dataDir);
       if (legacy.hasLegacy) {
-        const check = await this.mainPool.query(
-          `SELECT 1 FROM (
-             SELECT 1 FROM organizations LIMIT 1
-             UNION ALL SELECT 1 FROM deployments LIMIT 1
-             UNION ALL SELECT 1 FROM unions LIMIT 1
-             UNION ALL SELECT 1 FROM kv_meta LIMIT 1
-             UNION ALL SELECT 1 FROM anon_records LIMIT 1
-             UNION ALL SELECT 1 FROM user_flags LIMIT 1
-           ) t LIMIT 1`
-        );
-        if (check.rows.length === 0) {
-          await this.migrateFromSnapshotAsync(legacy.snapshot, legacy.piiVault);
+        const [mainCheck, piiCheck] = await Promise.all([
+          this.mainPool.query(
+            `SELECT 1 FROM (
+               SELECT 1 FROM organizations LIMIT 1
+               UNION ALL SELECT 1 FROM deployments LIMIT 1
+               UNION ALL SELECT 1 FROM unions LIMIT 1
+               UNION ALL SELECT 1 FROM kv_meta LIMIT 1
+               UNION ALL SELECT 1 FROM anon_records LIMIT 1
+               UNION ALL SELECT 1 FROM user_flags LIMIT 1
+             ) t LIMIT 1`
+          ),
+          this.piiPool.query(`SELECT 1 FROM pii_records LIMIT 1`),
+        ]);
+        const hasLegacyPii = Object.keys(legacy.piiVault.piiRecords || {}).length > 0;
+        const needsMain = mainCheck.rows.length === 0;
+        const needsPii = hasLegacyPii && piiCheck.rows.length === 0;
+        if (needsMain || needsPii) {
+          await this.migrateFromSnapshotAsync(legacy.snapshot, legacy.piiVault, {
+            migrateMain: needsMain,
+            migratePii: needsPii,
+          });
           archiveLegacyFile(path.join(this.dataDir, "ftdp-state.json"));
           archiveLegacyFile(path.join(this.dataDir, "ftdp-pii-vault.json"));
           migratedFromLegacy = true;
@@ -1090,6 +1209,7 @@ export class PostgresStorageBackend implements StorageBackend {
       else if (k === "domains") state.domains = r.value_json as Record<string, DomainVerificationRecord[]>;
       else if (k === "deploymentWriteTokens") state.deploymentWriteTokens = r.value_json as Record<string, string>;
       else if (k === "acpGrants") state.acpGrants = r.value_json as NodeSnapshot["acpGrants"];
+      else if (k === "meteringDigests") state.meteringDigests = r.value_json as NodeSnapshot["meteringDigests"];
       else if (k === "agentic") state.agentic = r.value_json as Record<string, unknown>;
     }
     state.userFlags = {};
@@ -1098,6 +1218,7 @@ export class PostgresStorageBackend implements StorageBackend {
       if (!state.userFlags[depId]) state.userFlags[depId] = {};
       state.userFlags[depId][String(r.uid_hash)] = String(r.flags);
     }
+    const maxRamWarn = Number(process.env.FTDP_MAX_IN_MEMORY_RECORDS || 250_000);
     state.anonRecords = {};
     for (const r of anonRes.rows) {
       const depId = String(r.deployment_id);
@@ -1107,6 +1228,16 @@ export class PostgresStorageBackend implements StorageBackend {
         flags: String(r.flags),
         anon: r.anon_json as Record<string, unknown>,
       });
+    }
+    if (Number.isFinite(maxRamWarn) && maxRamWarn > 0 && anonRes.rows.length > maxRamWarn) {
+      console.warn(
+        JSON.stringify({
+          level: "warn",
+          msg: "Loaded Postgres anon_records exceeds FTDP_MAX_IN_MEMORY_RECORDS ceiling",
+          loaded: anonRes.rows.length,
+          ceiling: maxRamWarn,
+        })
+      );
     }
     piiVault.piiRecords = {};
     for (const r of piiRes.rows) {
@@ -1124,80 +1255,92 @@ export class PostgresStorageBackend implements StorageBackend {
     return { migratedFromLegacy };
   }
 
-  private async migrateFromSnapshotAsync(snapshot: NodeSnapshot, piiVault: PiiSnapshot): Promise<void> {
+  private async migrateFromSnapshotAsync(
+    snapshot: NodeSnapshot,
+    piiVault: PiiSnapshot,
+    opts: { migrateMain: boolean; migratePii: boolean } = { migrateMain: true, migratePii: true }
+  ): Promise<void> {
     const nowSec = Math.floor(Date.now() / 1000);
-    for (const [id, org] of Object.entries(snapshot.organizations || {})) {
-      await this.mainPool.query(
-        `INSERT INTO organizations (id, value_json) VALUES ($1, $2::jsonb)
-         ON CONFLICT (id) DO UPDATE SET value_json = EXCLUDED.value_json`,
-        [id, JSON.stringify(org)]
-      );
+    if (opts.migrateMain) {
+      await runInPgTransaction(this.mainPool, async (q) => {
+        for (const [id, org] of Object.entries(snapshot.organizations || {})) {
+          await q(
+            `INSERT INTO organizations (id, value_json) VALUES ($1, $2::jsonb)
+             ON CONFLICT (id) DO NOTHING`,
+            [id, JSON.stringify(org)]
+          );
+        }
+        for (const [id, dep] of Object.entries(snapshot.deployments || {})) {
+          await q(
+            `INSERT INTO deployments (id, value_json) VALUES ($1, $2::jsonb)
+             ON CONFLICT (id) DO NOTHING`,
+            [id, JSON.stringify(dep)]
+          );
+        }
+        for (const [id, union] of Object.entries(snapshot.unions || {})) {
+          await q(
+            `INSERT INTO unions (id, value_json) VALUES ($1, $2::jsonb)
+             ON CONFLICT (id) DO NOTHING`,
+            [id, JSON.stringify(union)]
+          );
+        }
+        for (const key of CONTROL_PLANE_KV_KEYS) {
+          const val = snapshot[key];
+          if (val !== undefined) {
+            await q(
+              `INSERT INTO kv_meta (key, value_json, updated_at) VALUES ($1, $2::jsonb, $3)
+               ON CONFLICT (key) DO NOTHING`,
+              [key, JSON.stringify(val), nowSec]
+            );
+          }
+        }
+        for (const [depId, flagsMap] of Object.entries(snapshot.userFlags || {})) {
+          for (const [uidHash, flags] of Object.entries(flagsMap || {})) {
+            await q(
+              `INSERT INTO user_flags (deployment_id, uid_hash, flags) VALUES ($1, $2, $3)
+               ON CONFLICT (deployment_id, uid_hash) DO NOTHING`,
+              [depId, uidHash.toLowerCase(), String(flags)]
+            );
+          }
+        }
+        for (const [depId, recs] of Object.entries(snapshot.anonRecords || {})) {
+          for (const rec of recs || []) {
+            const { kind, targetUri } = extractCommentFields(rec.anon || {});
+            await q(
+              `INSERT INTO anon_records
+                (deployment_id, record_id, uid_hash, data_id, timestamp, kind, target_uri, flags, meta_json, anon_json)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb)
+               ON CONFLICT (deployment_id, record_id) DO NOTHING`,
+              [
+                depId,
+                rec.meta.recordId,
+                rec.meta.uidHash.toLowerCase(),
+                (rec.meta.dataId || "").toLowerCase(),
+                rec.meta.timestamp,
+                kind,
+                targetUri,
+                rec.flags,
+                JSON.stringify(rec.meta),
+                JSON.stringify(rec.anon || {}),
+              ]
+            );
+          }
+        }
+      });
     }
-    for (const [id, dep] of Object.entries(snapshot.deployments || {})) {
-      await this.mainPool.query(
-        `INSERT INTO deployments (id, value_json) VALUES ($1, $2::jsonb)
-         ON CONFLICT (id) DO UPDATE SET value_json = EXCLUDED.value_json`,
-        [id, JSON.stringify(dep)]
-      );
-    }
-    for (const [id, union] of Object.entries(snapshot.unions || {})) {
-      await this.mainPool.query(
-        `INSERT INTO unions (id, value_json) VALUES ($1, $2::jsonb)
-         ON CONFLICT (id) DO UPDATE SET value_json = EXCLUDED.value_json`,
-        [id, JSON.stringify(union)]
-      );
-    }
-    for (const key of CONTROL_PLANE_KV_KEYS) {
-      const val = snapshot[key];
-      if (val !== undefined) {
-        await this.mainPool.query(
-          `INSERT INTO kv_meta (key, value_json, updated_at) VALUES ($1, $2::jsonb, $3)
-           ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = EXCLUDED.updated_at`,
-          [key, JSON.stringify(val), nowSec]
-        );
-      }
-    }
-    for (const [depId, flagsMap] of Object.entries(snapshot.userFlags || {})) {
-      for (const [uidHash, flags] of Object.entries(flagsMap || {})) {
-        await this.mainPool.query(
-          `INSERT INTO user_flags (deployment_id, uid_hash, flags) VALUES ($1, $2, $3)
-           ON CONFLICT (deployment_id, uid_hash) DO UPDATE SET flags = EXCLUDED.flags`,
-          [depId, uidHash.toLowerCase(), String(flags)]
-        );
-      }
-    }
-    for (const [depId, recs] of Object.entries(snapshot.anonRecords || {})) {
-      for (const rec of recs || []) {
-        const { kind, targetUri } = extractCommentFields(rec.anon || {});
-        await this.mainPool.query(
-          `INSERT INTO anon_records
-            (deployment_id, record_id, uid_hash, data_id, timestamp, kind, target_uri, flags, meta_json, anon_json)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb)
-           ON CONFLICT (deployment_id, record_id) DO NOTHING`,
-          [
-            depId,
-            rec.meta.recordId,
-            rec.meta.uidHash.toLowerCase(),
-            (rec.meta.dataId || "").toLowerCase(),
-            rec.meta.timestamp,
-            kind,
-            targetUri,
-            rec.flags,
-            JSON.stringify(rec.meta),
-            JSON.stringify(rec.anon || {}),
-          ]
-        );
-      }
-    }
-    for (const [depId, recs] of Object.entries(piiVault.piiRecords || {})) {
-      for (const rec of recs || []) {
-        await this.piiPool.query(
-          `INSERT INTO pii_records (deployment_id, record_id, uid_hash, pii_json, stored_at)
-           VALUES ($1, $2, $3, $4::jsonb, $5)
-           ON CONFLICT (deployment_id, record_id) DO NOTHING`,
-          [depId, rec.recordId, rec.uidHash.toLowerCase(), JSON.stringify(rec.pii || {}), rec.storedAt || nowSec]
-        );
-      }
+    if (opts.migratePii) {
+      await runInPgTransaction(this.piiPool, async (q) => {
+        for (const [depId, recs] of Object.entries(piiVault.piiRecords || {})) {
+          for (const rec of recs || []) {
+            await q(
+              `INSERT INTO pii_records (deployment_id, record_id, uid_hash, pii_json, stored_at)
+               VALUES ($1, $2, $3, $4::jsonb, $5)
+               ON CONFLICT (deployment_id, record_id) DO NOTHING`,
+              [depId, rec.recordId, rec.uidHash.toLowerCase(), JSON.stringify(rec.pii || {}), rec.storedAt || nowSec]
+            );
+          }
+        }
+      });
     }
   }
 
@@ -1205,73 +1348,82 @@ export class PostgresStorageBackend implements StorageBackend {
     if (entries.length === 0) return;
     const copy = entries.slice();
     this.enqueue("writeRecords", async () => {
-      for (let i = 0; i < copy.length; i += 200) {
-        const chunk = copy.slice(i, i + 200);
-        const params: unknown[] = [];
-        const placeholders: string[] = [];
-        let p = 1;
-        for (const e of chunk) {
-          const anonObj = e.indexOnly ? {} : e.anon.anon || {};
-          const { kind, targetUri } = extractCommentFields(e.anon.anon || {});
-          placeholders.push(`($${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++}::jsonb,$${p++}::jsonb)`);
-          params.push(
-            e.deploymentId,
-            e.anon.meta.recordId,
-            e.anon.meta.uidHash.toLowerCase(),
-            (e.anon.meta.dataId || "").toLowerCase(),
-            e.anon.meta.timestamp,
-            kind,
-            targetUri,
-            e.anon.flags,
-            JSON.stringify(e.anon.meta),
-            JSON.stringify(anonObj)
-          );
-        }
-        await this.mainPool.query(
-          `INSERT INTO anon_records
-            (deployment_id, record_id, uid_hash, data_id, timestamp, kind, target_uri, flags, meta_json, anon_json)
-           VALUES ${placeholders.join(",")}
-           ON CONFLICT (deployment_id, record_id) DO NOTHING`,
-          params
-        );
-
-        const flagChanges = chunk.filter((e) => e.flagsChanged);
-        if (flagChanges.length > 0) {
-          const dedup = new Map<string, { depId: string; uid: string; flags: string }>();
-          for (const e of flagChanges) {
-            const uid = e.anon.meta.uidHash.toLowerCase();
-            dedup.set(`${e.deploymentId}|${uid}`, { depId: e.deploymentId, uid, flags: e.anon.flags });
+      await runInPgTransaction(this.mainPool, async (q) => {
+        for (let i = 0; i < copy.length; i += 200) {
+          const chunk = copy.slice(i, i + 200);
+          const params: unknown[] = [];
+          const placeholders: string[] = [];
+          let p = 1;
+          for (const e of chunk) {
+            const anonObj = e.indexOnly ? {} : e.anon.anon || {};
+            const { kind, targetUri } = e.indexOnly
+              ? { kind: null, targetUri: null }
+              : extractCommentFields(e.anon.anon || {});
+            placeholders.push(`($${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++}::jsonb,$${p++}::jsonb)`);
+            params.push(
+              e.deploymentId,
+              e.anon.meta.recordId,
+              e.anon.meta.uidHash.toLowerCase(),
+              (e.anon.meta.dataId || "").toLowerCase(),
+              e.anon.meta.timestamp,
+              kind,
+              targetUri,
+              e.anon.flags,
+              JSON.stringify(e.anon.meta),
+              JSON.stringify(anonObj)
+            );
           }
-          const fp: unknown[] = [];
-          const fph: string[] = [];
-          let fpIdx = 1;
-          for (const row of dedup.values()) {
-            fph.push(`($${fpIdx++},$${fpIdx++},$${fpIdx++})`);
-            fp.push(row.depId, row.uid, row.flags);
-          }
-          await this.mainPool.query(
-            `INSERT INTO user_flags (deployment_id, uid_hash, flags) VALUES ${fph.join(",")}
-             ON CONFLICT (deployment_id, uid_hash) DO UPDATE SET flags = EXCLUDED.flags`,
-            fp
-          );
-        }
-
-        const piiItems = chunk.filter((e) => e.pii && !e.indexOnly).map((e) => e.pii!);
-        if (piiItems.length > 0) {
-          const pp: unknown[] = [];
-          const pph: string[] = [];
-          let ppIdx = 1;
-          for (const item of piiItems) {
-            pph.push(`($${ppIdx++},$${ppIdx++},$${ppIdx++},$${ppIdx++}::jsonb,$${ppIdx++})`);
-            pp.push(item.deploymentId, item.recordId, item.uidHash.toLowerCase(), JSON.stringify(item.pii), item.storedAt);
-          }
-          await this.piiPool.query(
-            `INSERT INTO pii_records (deployment_id, record_id, uid_hash, pii_json, stored_at)
-             VALUES ${pph.join(",")}
+          await q(
+            `INSERT INTO anon_records
+              (deployment_id, record_id, uid_hash, data_id, timestamp, kind, target_uri, flags, meta_json, anon_json)
+             VALUES ${placeholders.join(",")}
              ON CONFLICT (deployment_id, record_id) DO NOTHING`,
-            pp
+            params
           );
+
+          const flagChanges = chunk.filter((e) => e.flagsChanged);
+          if (flagChanges.length > 0) {
+            const dedup = new Map<string, { depId: string; uid: string; flags: string }>();
+            for (const e of flagChanges) {
+              const uid = e.anon.meta.uidHash.toLowerCase();
+              dedup.set(`${e.deploymentId}|${uid}`, { depId: e.deploymentId, uid, flags: e.anon.flags });
+            }
+            const fp: unknown[] = [];
+            const fph: string[] = [];
+            let fpIdx = 1;
+            for (const row of dedup.values()) {
+              fph.push(`($${fpIdx++},$${fpIdx++},$${fpIdx++})`);
+              fp.push(row.depId, row.uid, row.flags);
+            }
+            await q(
+              `INSERT INTO user_flags (deployment_id, uid_hash, flags) VALUES ${fph.join(",")}
+               ON CONFLICT (deployment_id, uid_hash) DO UPDATE SET flags = EXCLUDED.flags`,
+              fp
+            );
+          }
         }
+      });
+
+      const piiItems = copy.filter((e) => e.pii && !e.indexOnly).map((e) => e.pii!);
+      if (piiItems.length > 0) {
+        await runInPgTransaction(this.piiPool, async (q) => {
+          for (let i = 0; i < piiItems.length; i += 200) {
+            const chunk = piiItems.slice(i, i + 200);
+            const pp: unknown[] = [];
+            const pph: string[] = [];
+            let ppIdx = 1;
+            for (const item of chunk) {
+              pph.push(`($${ppIdx++},$${ppIdx++},$${ppIdx++},$${ppIdx++}::jsonb,$${ppIdx++})`);
+              pp.push(item.deploymentId, item.recordId, item.uidHash.toLowerCase(), JSON.stringify(item.pii), item.storedAt);
+            }
+            await q(
+              `INSERT INTO pii_records (deployment_id, record_id, uid_hash, pii_json, stored_at)
+               VALUES ${pph.join(",")}
+               ON CONFLICT (deployment_id, record_id) DO NOTHING`,
+              pp
+            );
+          }
+        });
       }
     });
   }
@@ -1291,6 +1443,9 @@ export class PostgresStorageBackend implements StorageBackend {
     const orgEntries = Object.entries(state.organizations || {}).map(([k, v]) => [k, JSON.stringify(v)] as const);
     const depEntries = Object.entries(state.deployments || {}).map(([k, v]) => [k, JSON.stringify(v)] as const);
     const unionEntries = Object.entries(state.unions || {}).map(([k, v]) => [k, JSON.stringify(v)] as const);
+    const orgIds = orgEntries.map(([k]) => k);
+    const depIds = depEntries.map(([k]) => k);
+    const unionIds = unionEntries.map(([k]) => k);
     const kvEntries: Array<[string, string]> = [];
     for (const key of CONTROL_PLANE_KV_KEYS) {
       const val = state[key];
@@ -1298,52 +1453,74 @@ export class PostgresStorageBackend implements StorageBackend {
     }
     const nowSec = Math.floor(Date.now() / 1000);
     this.enqueue("persistControlPlane", async () => {
-      for (const [id, json] of orgEntries) {
-        await this.mainPool.query(
-          `INSERT INTO organizations (id, value_json) VALUES ($1, $2::jsonb)
-           ON CONFLICT (id) DO UPDATE SET value_json = EXCLUDED.value_json`,
-          [id, json]
-        );
-      }
-      for (const [id, json] of depEntries) {
-        await this.mainPool.query(
-          `INSERT INTO deployments (id, value_json) VALUES ($1, $2::jsonb)
-           ON CONFLICT (id) DO UPDATE SET value_json = EXCLUDED.value_json`,
-          [id, json]
-        );
-      }
-      for (const [id, json] of unionEntries) {
-        await this.mainPool.query(
-          `INSERT INTO unions (id, value_json) VALUES ($1, $2::jsonb)
-           ON CONFLICT (id) DO UPDATE SET value_json = EXCLUDED.value_json`,
-          [id, json]
-        );
-      }
-      for (const [k, json] of kvEntries) {
-        await this.mainPool.query(
-          `INSERT INTO kv_meta (key, value_json, updated_at) VALUES ($1, $2::jsonb, $3)
-           ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = EXCLUDED.updated_at`,
-          [k, json, nowSec]
-        );
-      }
+      await runInPgTransaction(this.mainPool, async (q) => {
+        if (orgIds.length === 0) {
+          await q(`DELETE FROM organizations`);
+        } else {
+          await q(`DELETE FROM organizations WHERE NOT (id = ANY($1::text[]))`, [orgIds]);
+        }
+        for (const [id, json] of orgEntries) {
+          await q(
+            `INSERT INTO organizations (id, value_json) VALUES ($1, $2::jsonb)
+             ON CONFLICT (id) DO UPDATE SET value_json = EXCLUDED.value_json`,
+            [id, json]
+          );
+        }
+
+        if (depIds.length === 0) {
+          await q(`DELETE FROM deployments`);
+        } else {
+          await q(`DELETE FROM deployments WHERE NOT (id = ANY($1::text[]))`, [depIds]);
+        }
+        for (const [id, json] of depEntries) {
+          await q(
+            `INSERT INTO deployments (id, value_json) VALUES ($1, $2::jsonb)
+             ON CONFLICT (id) DO UPDATE SET value_json = EXCLUDED.value_json`,
+            [id, json]
+          );
+        }
+
+        if (unionIds.length === 0) {
+          await q(`DELETE FROM unions`);
+        } else {
+          await q(`DELETE FROM unions WHERE NOT (id = ANY($1::text[]))`, [unionIds]);
+        }
+        for (const [id, json] of unionEntries) {
+          await q(
+            `INSERT INTO unions (id, value_json) VALUES ($1, $2::jsonb)
+             ON CONFLICT (id) DO UPDATE SET value_json = EXCLUDED.value_json`,
+            [id, json]
+          );
+        }
+
+        for (const [k, json] of kvEntries) {
+          await q(
+            `INSERT INTO kv_meta (key, value_json, updated_at) VALUES ($1, $2::jsonb, $3)
+             ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = EXCLUDED.updated_at`,
+            [k, json, nowSec]
+          );
+        }
+      });
     });
   }
 
   deleteDeployment(deploymentId: string): void {
     this.enqueue("deleteDeployment", async () => {
-      await this.mainPool.query(`DELETE FROM anon_records WHERE deployment_id = $1`, [deploymentId]);
-      await this.mainPool.query(`DELETE FROM user_flags WHERE deployment_id = $1`, [deploymentId]);
-      await this.mainPool.query(`DELETE FROM deployments WHERE id = $1`, [deploymentId]);
+      await runInPgTransaction(this.mainPool, async (q) => {
+        await q(`DELETE FROM anon_records WHERE deployment_id = $1`, [deploymentId]);
+        await q(`DELETE FROM user_flags WHERE deployment_id = $1`, [deploymentId]);
+        await q(`DELETE FROM deployments WHERE id = $1`, [deploymentId]);
+      });
       await this.piiPool.query(`DELETE FROM pii_records WHERE deployment_id = $1`, [deploymentId]);
     });
   }
 
   async flush(): Promise<void> {
     await this.writeQueue;
-    if (this.lastWriteError) {
-      const err = this.lastWriteError;
-      this.lastWriteError = null;
-      throw err;
+    if (this.writeErrors.length > 0) {
+      const joined = this.writeErrors.join("; ");
+      this.writeErrors = [];
+      throw new Error(`Postgres write error(s): ${joined}`);
     }
   }
 
@@ -1387,6 +1564,7 @@ export class FileStorageBackend implements StorageBackend {
       state.domains = loaded.domains || {};
       if (loaded.deploymentWriteTokens) state.deploymentWriteTokens = loaded.deploymentWriteTokens;
       if (loaded.acpGrants) state.acpGrants = loaded.acpGrants;
+      if (loaded.meteringDigests) state.meteringDigests = loaded.meteringDigests;
       if (loaded.agentic) state.agentic = loaded.agentic;
     }
     if (fs.existsSync(this.piiPath)) {
@@ -1412,6 +1590,11 @@ export class FileStorageBackend implements StorageBackend {
     opts?: { piiDirty?: boolean; forceDirSync?: boolean }
   ): void {
     fs.mkdirSync(this.dataDir, { recursive: true, mode: 0o700 });
+    try {
+      fs.chmodSync(this.dataDir, 0o700);
+    } catch {
+      // Ignore on platforms that do not enforce POSIX chmod
+    }
     const tmpSuffix = `${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString("hex")}.tmp`;
     writeAtomicPrivateFile(this.statePath, JSON.stringify(state), tmpSuffix);
     // Only rewrite the physically segregated PII vault when PII actually changed

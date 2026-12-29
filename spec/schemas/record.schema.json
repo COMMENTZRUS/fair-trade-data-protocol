@@ -20,7 +20,7 @@
         "uidHash": {
           "type": "string",
           "pattern": "^0x[0-9a-fA-F]{64}$",
-          "description": "keccak256 pseudonymous user identifier used in opt-in Merkle leaves"
+          "description": "32-byte pseudonymous user identifier used in opt-in Merkle leaves (keccak256(namespace:userId) in @ftdp/sdk Node/EVM helpers; WebCrypto sha256(namespace:userId) in the browser snippet)"
         },
         "dataId": {
           "type": "string",

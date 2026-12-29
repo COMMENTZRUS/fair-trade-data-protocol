@@ -877,3 +877,99 @@ test("Stripe Compliance SaaS checkout, confirm, billing portal, and HMAC webhook
     else process.env.FTDP_WEB_URL = prevWebUrl;
   }
 });
+
+test("Stripe billing security: CORS origin ignored for redirects, refunded sub not resurrected, sibling deployment protected", async () => {
+  const { handleStripeWebhookEvent, resolveSafePortalBaseUrl } = await import("../agentic/stripeBilling");
+  const prevCors = process.env.FTDP_CORS_ORIGIN;
+  const prevRedirect = process.env.FTDP_STRIPE_REDIRECT_ORIGINS;
+  const prevWeb = process.env.FTDP_WEB_URL;
+  const prevWh = process.env.STRIPE_WEBHOOK_SECRET;
+  const whSecret = "whsec_sec_regression_123456";
+  process.env.FTDP_WEB_URL = "https://fairtradedata.org";
+  process.env.FTDP_CORS_ORIGIN = "https://partner-not-redirect.example";
+  delete process.env.FTDP_STRIPE_REDIRECT_ORIGINS;
+  process.env.STRIPE_WEBHOOK_SECRET = whSecret;
+  try {
+    assert.equal(resolveSafePortalBaseUrl("https://partner-not-redirect.example"), "https://fairtradedata.org");
+    process.env.FTDP_STRIPE_REDIRECT_ORIGINS = "https://billing.fairtradedata.org";
+    assert.equal(resolveSafePortalBaseUrl("https://billing.fairtradedata.org"), "https://billing.fairtradedata.org");
+
+    const store = new FtdpStore();
+    const ag = ensureAgenticState(store);
+    const nowSec = Math.floor(Date.now() / 1000);
+    ag.complianceSubscriptions = {
+      sub_a: {
+        subscriptionId: "sub_a",
+        deploymentId: "dep_a",
+        planId: "growth-usdc",
+        status: "active",
+        paymentRail: "stripe",
+        stripeCustomerId: "cus_shared",
+        stripeSubscriptionId: "sub_stripe_a",
+        stripeStatus: "active",
+        actorId: "a",
+        tenantId: "t",
+        amountUsd: 99,
+        receiptQuotaPerMonth: 100000,
+        expiresAt: nowSec + 86_400 * 30,
+        createdAt: nowSec,
+      } as any,
+      sub_b: {
+        subscriptionId: "sub_b",
+        deploymentId: "dep_b",
+        planId: "growth-usdc",
+        status: "active",
+        paymentRail: "stripe",
+        stripeCustomerId: "cus_shared",
+        stripeSubscriptionId: "sub_stripe_b",
+        stripeStatus: "active",
+        actorId: "b",
+        tenantId: "t",
+        amountUsd: 99,
+        receiptQuotaPerMonth: 100000,
+        expiresAt: nowSec + 86_400 * 30,
+        createdAt: nowSec,
+      } as any,
+    };
+
+    const sendEvent = (bodyObj: Record<string, unknown>) => {
+      const raw = JSON.stringify(bodyObj);
+      return handleStripeWebhookEvent({
+        store,
+        rawBody: raw,
+        headers: { "stripe-signature": signStripeWebhook(raw, whSecret, nowSec) },
+        nowSec,
+        signingSecret: "test-sign-secret",
+      });
+    };
+
+    // Unscoped charge refund without invoice/subscription/deploymentId must NOT pause sibling subs
+    sendEvent({ id: "evt_unscoped_ref", type: "charge.refunded", data: { object: { customer: "cus_shared", refunded: true } } });
+    assert.equal(ag.complianceSubscriptions.sub_a.status, "active");
+    assert.equal(ag.complianceSubscriptions.sub_b.status, "active");
+
+    // Scoped refund pauses ONLY sub_a
+    sendEvent({ id: "evt_scoped_ref", type: "charge.refunded", data: { object: { subscription: "sub_stripe_a", customer: "cus_shared", refunded: true } } });
+    assert.equal(ag.complianceSubscriptions.sub_a.status, "paused");
+    assert.equal(ag.complianceSubscriptions.sub_a.stripeStatus, "refunded");
+    assert.equal(ag.complianceSubscriptions.sub_b.status, "active");
+
+    // Stale active subscription.updated for same period must NOT resurrect refunded sub_a
+    sendEvent({
+      id: "evt_resurrect",
+      type: "customer.subscription.updated",
+      data: { object: { id: "sub_stripe_a", status: "active", current_period_end: nowSec + 86_400 * 15 } },
+    });
+    assert.equal(ag.complianceSubscriptions.sub_a.status, "paused");
+    assert.equal(ag.complianceSubscriptions.sub_a.stripeStatus, "refunded");
+  } finally {
+    if (prevCors === undefined) delete process.env.FTDP_CORS_ORIGIN;
+    else process.env.FTDP_CORS_ORIGIN = prevCors;
+    if (prevRedirect === undefined) delete process.env.FTDP_STRIPE_REDIRECT_ORIGINS;
+    else process.env.FTDP_STRIPE_REDIRECT_ORIGINS = prevRedirect;
+    if (prevWeb === undefined) delete process.env.FTDP_WEB_URL;
+    else process.env.FTDP_WEB_URL = prevWeb;
+    if (prevWh === undefined) delete process.env.STRIPE_WEBHOOK_SECRET;
+    else process.env.STRIPE_WEBHOOK_SECRET = prevWh;
+  }
+});

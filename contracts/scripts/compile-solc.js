@@ -31,9 +31,9 @@ function findImports(importPath) {
     const subPath = importPath.slice("@ftdp/eth-splitter/".length);
     const nmCandidate = path.join(nodeModulesDir, "@ftdp/eth-splitter", subPath);
     const pkgCandidate = path.join(ethSplitterPkgDir, subPath);
-    // Prefer installed tarball package in node_modules, fall back to submodule.
+    // Prefer local monorepo package when present to prevent stale tarball drift; fall back to node_modules.
     candidates.unshift(nmCandidate);
-    candidates.push(pkgCandidate);
+    candidates.unshift(pkgCandidate);
   }
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {

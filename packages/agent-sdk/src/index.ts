@@ -80,13 +80,46 @@ const KNOWN_SOLANA_PROGRAM_IDS: ReadonlySet<string> = new Set([
   "9xy7QDAj6mb7HNJScUhuFFGiiy5sEkiLXapXsX4bn3ue",
 ]);
 
-function isValidNonProgramSolanaRecipient(addr: unknown): boolean {
-  if (typeof addr !== "string" || !BASE58_PUBKEY_RE.test(addr)) return false;
-  if (KNOWN_SOLANA_PROGRAM_IDS.has(addr)) return false;
+const ED25519_P = (1n << 255n) - 19n;
+const ED25519_D = 37095705934669439343138083508754565189542113879843219016388785533085940283555n;
+const ED25519_EXP_LEGENDRE = (ED25519_P - 1n) >> 1n;
+const MAX_JSON_RESPONSE_BYTES = 1_048_576;
+
+function modPow(base: bigint, exp: bigint, mod: bigint): bigint {
+  let result = 1n;
+  let b = ((base % mod) + mod) % mod;
+  let e = exp;
+  while (e > 0n) {
+    if (e & 1n) result = (result * b) % mod;
+    b = (b * b) % mod;
+    e >>= 1n;
+  }
+  return result;
+}
+
+function isOnEd25519Curve(pubkeyBytes: Uint8Array): boolean {
+  if (pubkeyBytes.length !== 32) return false;
+  let y = 0n;
+  for (let i = 0; i < 32; i++) {
+    const byte = i === 31 ? pubkeyBytes[i] & 0x7f : pubkeyBytes[i];
+    y |= BigInt(byte) << BigInt(i * 8);
+  }
+  if (y >= ED25519_P) return false;
+  const y2 = (y * y) % ED25519_P;
+  const u = (y2 - 1n + ED25519_P) % ED25519_P;
+  const v = (ED25519_D * y2 + 1n) % ED25519_P;
+  const x2 = (u * modPow(v, ED25519_P - 2n, ED25519_P)) % ED25519_P;
+  if (x2 === 0n) {
+    return (pubkeyBytes[31] & 0x80) === 0;
+  }
+  return modPow(x2, ED25519_EXP_LEGENDRE, ED25519_P) === 1n;
+}
+
+function decodeBase58To32Bytes(addr: string): Uint8Array | null {
   let num = 0n;
   for (const ch of addr) {
     const digit = BASE58_MAP.get(ch);
-    if (digit === undefined) return false;
+    if (digit === undefined) return null;
     num = num * 58n + digit;
   }
   let leadingZeros = 0;
@@ -95,8 +128,25 @@ function isValidNonProgramSolanaRecipient(addr: unknown): boolean {
     else break;
   }
   const hex = num === 0n ? "" : num.toString(16);
-  const bodyBytes = hex ? Math.ceil(hex.length / 2) : 0;
-  return leadingZeros + bodyBytes === 32;
+  const paddedHex = hex.length % 2 === 1 ? "0" + hex : hex;
+  const bodyLen = paddedHex ? paddedHex.length / 2 : 0;
+  if (leadingZeros + bodyLen !== 32) return null;
+  const out = new Uint8Array(32);
+  for (let i = 0; i < bodyLen; i++) {
+    out[leadingZeros + i] = Number.parseInt(paddedHex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function isValidNonProgramSolanaRecipient(addr: unknown, opts?: { allowOffCurve?: boolean }): boolean {
+  if (typeof addr !== "string" || !BASE58_PUBKEY_RE.test(addr)) return false;
+  if (KNOWN_SOLANA_PROGRAM_IDS.has(addr)) return false;
+  const bytes = decodeBase58To32Bytes(addr);
+  if (!bytes) return false;
+  if (!opts?.allowOffCurve) {
+    return isOnEd25519Curve(bytes);
+  }
+  return true;
 }
 
 function decimalUsdcToBaseUnits(amountUsdc: number): bigint {
@@ -155,7 +205,10 @@ function requirementsMatch(a: X402PaymentRequirements, b: X402PaymentRequirement
     a.amountBaseUnits === b.amountBaseUnits &&
     a.nonce === b.nonce &&
     a.memo === b.memo &&
-    a.expiresAt === b.expiresAt
+    a.expiresAt === b.expiresAt &&
+    a.revenueSplit?.publishersPct === b.revenueSplit?.publishersPct &&
+    a.revenueSplit?.protocolPct === b.revenueSplit?.protocolPct &&
+    a.kyaDiscountPct === b.kyaDiscountPct
   );
 }
 
@@ -244,7 +297,40 @@ export class FtdpAgentClient {
   }
 
   private async parseJsonSafe<T = Record<string, unknown>>(res: Response): Promise<T> {
-    const text = await res.text();
+    const declaredLen = Number(res.headers.get("content-length") || "0");
+    if (Number.isFinite(declaredLen) && declaredLen > MAX_JSON_RESPONSE_BYTES) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error(`FTDP node response exceeded ${MAX_JSON_RESPONSE_BYTES} byte limit`);
+    }
+    let text = "";
+    if (res.body) {
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            total += value.byteLength;
+            if (total > MAX_JSON_RESPONSE_BYTES) {
+              await reader.cancel().catch(() => {});
+              throw new Error(`FTDP node response exceeded ${MAX_JSON_RESPONSE_BYTES} byte limit`);
+            }
+            chunks.push(value);
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      const combined = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        combined.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      text = new TextDecoder("utf-8").decode(combined);
+    }
     if (!text.trim()) return {} as T;
     try {
       return JSON.parse(text) as T;
@@ -375,15 +461,15 @@ export class FtdpAgentClient {
           `x402 amountRaw ("${String(requirements.amountRaw)}") does not match amountUsdc (${requirements.amountUsdc} => ${expectedBaseUnits.toString()})`
         );
       }
-      if (!isValidNonProgramSolanaRecipient(requirements.recipient)) {
-        throw new Error(`Invalid or executable program x402 recipient address: "${String(requirements.recipient)}"`);
-      }
       const pinnedRecipient =
         typeof opts.expectedRecipient === "string" && opts.expectedRecipient.trim()
           ? opts.expectedRecipient.trim()
           : this.expectedRecipient;
       if (pinnedRecipient && requirements.recipient !== pinnedRecipient) {
         throw new Error("x402 recipient does not match expectedRecipient pin");
+      }
+      if (!isValidNonProgramSolanaRecipient(requirements.recipient, { allowOffCurve: Boolean(pinnedRecipient && requirements.recipient === pinnedRecipient) })) {
+        throw new Error(`Invalid or executable program x402 recipient address: "${String(requirements.recipient)}"`);
       }
       if (typeof requirements.expiresAt !== "string" || !requirements.expiresAt.trim()) {
         throw new Error("x402 payment requirements missing expiresAt timestamp");

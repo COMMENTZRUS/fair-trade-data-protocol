@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { FtdpStore } from "../store";
 import { PiiEnvelopeCrypto } from "../piiCrypto";
-import { AuthSession } from "../auth";
+import { AuthSession, walletsEqual } from "../auth";
 import {
   AgentKeyScope,
   ALL_AGENT_SCOPES,
@@ -492,6 +492,9 @@ export async function tryHandleAgenticRoute(
 
   const x402QueryMatch = pathname.match(/^\/v1\/x402\/(?:unions|data-unions)\/([^/]+)\/query$/);
   if (x402QueryMatch && method === "GET") {
+    if (!consumeIpRouteLimit("x402_query", clientIp, 120, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limit_exceeded", message: "Too many x402 query requests from this IP" });
+    }
     const unionId = safeDecode(x402QueryMatch[1]);
     if (agentKey && !hasAgentScope(agentKey, "query:union")) {
       return jsonReply(403, { error: "Forbidden: agent key lacks query:union scope" });
@@ -728,6 +731,7 @@ export async function tryHandleAgenticRoute(
       sybilLimiter,
       rawBody: parseBody(),
       nowSec,
+      clientIp,
     });
     return jsonReply(result.status, result.payload);
   }
@@ -741,6 +745,7 @@ export async function tryHandleAgenticRoute(
       sybilLimiter,
       rawBody: parseBody(),
       nowSec,
+      clientIp,
     });
     return jsonReply(result.status, result.payload);
   }
@@ -750,7 +755,20 @@ export async function tryHandleAgenticRoute(
     if (!wallet || wallet.length < 20 || wallet.length > 64) {
       return jsonReply(400, { error: "Valid ?wallet=<solanaOrEvmWallet> query parameter is required" });
     }
-    return jsonReply(200, buildPassportContributorStats(store, wallet), {
+    const fullStats = buildPassportContributorStats(store, wallet);
+    const sessionWallet = typeof session?.verifiedWallet === "string" ? session.verifiedWallet.trim() : "";
+    const isAuthorizedOwner = Boolean(
+      isNodeOperator || (sessionWallet && walletsEqual(sessionWallet, wallet))
+    );
+    const responsePayload = isAuthorizedOwner
+      ? fullStats
+      : {
+          ...fullStats,
+          topTopics: [],
+          lastSignalAt: null,
+          detailsRedacted: true,
+        };
+    return jsonReply(200, responsePayload, {
       "Cache-Control": "no-store",
     });
   }
@@ -1600,7 +1618,15 @@ export async function tryHandleAgenticRoute(
 
   if (pathname === "/v1/agents/kill-switch" && method === "GET") {
     const ag = ensureAgenticState(store);
-    return jsonReply(200, { data: ag.killSwitch });
+    if (isNodeOperator) {
+      return jsonReply(200, { data: ag.killSwitch });
+    }
+    return jsonReply(200, {
+      data: {
+        active: ag.killSwitch.active,
+        ...(ag.killSwitch.activatedAt ? { activatedAt: ag.killSwitch.activatedAt } : {}),
+      },
+    });
   }
 
   if (pathname === "/v1/agents/kill-switch" && method === "POST") {
@@ -1631,7 +1657,23 @@ export async function tryHandleAgenticRoute(
   const kyaMatch = pathname.match(/^\/v1\/kya\/([^/]+)$/);
   if (kyaMatch && method === "GET") {
     const targetActor = safeDecode(kyaMatch[1]);
-    return jsonReply(200, { data: evaluateKyaReputation(store, targetActor, nowSec) });
+    const kya = evaluateKyaReputation(store, targetActor, nowSec);
+    const isSelf = Boolean(
+      (agentKey || session) && (actorId === targetActor || agentKey?.tenantId === targetActor)
+    );
+    if (isNodeOperator || isSelf) {
+      return jsonReply(200, { data: kya });
+    }
+    return jsonReply(200, {
+      data: {
+        actorId: `actor_${crypto.createHmac("sha256", getOrInitEpochNoiseSecret(store)).update(String(targetActor || ""), "utf8").digest("hex").slice(0, 8)}`,
+        score: kya.score,
+        tier: kya.tier,
+        discountPct: kya.discountPct,
+        rateLimitPerMinute: kya.rateLimitPerMinute,
+        metricsRedacted: true,
+      },
+    });
   }
 
   const pseudoPublicActor = (raw: string) =>
@@ -3401,6 +3443,9 @@ export async function tryHandleAgenticRoute(
   }
 
   if (pathname === "/v1/lineage/manifests" && method === "POST") {
+    if (!consumeIpRouteLimit("lineage_manifest_create", clientIp, 10, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limit_exceeded", message: "Too many lineage manifest proving requests; retry shortly" });
+    }
     if (!agentKey && !session && !isNodeOperator) {
       return jsonReply(401, { error: "Unauthorized: sign in to register an EU AI Act training lineage manifest" });
     }

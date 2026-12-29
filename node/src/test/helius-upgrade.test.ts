@@ -693,3 +693,83 @@ test("Audit remediations: cluster RPC defaults, webhook 503 retry, scanner HTTP 
   assert.equal(xAg.x402Challenges[chNonce].consumedAtMs, undefined);
   assert.equal(Object.hasOwn(xAg.x402ConsumedTxs, txSigUnburned), false);
 });
+
+test("Audit fixes: RPC path/userinfo redaction, SSRF literal guard, cluster PDA fail-closed & x402 challenge cap", async () => {
+  const { assertSafeExternalUrl } = await import("../agentic/solanaAnchor");
+  const { resolvePrimaryTreasuryRecipient } = await import("../agentic/agenticStore");
+
+  // Alchemy/Infura/QuickNode path secret & unparseable userinfo redaction
+  assert.equal(
+    redactRpcUrl("https://solana-mainnet.g.alchemy.com/v2/SUPER_SECRET_ALCHEMY_KEY"),
+    "https://solana-mainnet.g.alchemy.com/v2/[REDACTED]"
+  );
+  assert.equal(
+    redactRpcUrl("https://mainnet.infura.io/v3/INFURA_SECRET_123456"),
+    "https://mainnet.infura.io/v3/[REDACTED]"
+  );
+  assert.equal(
+    redactRpcUrl("https://my-ep.solana-mainnet.quiknode.pro/abcdef1234567890abcdef/"),
+    "https://my-ep.solana-mainnet.quiknode.pro/[REDACTED]/"
+  );
+  assert.ok(!redactRpcUrl("not a url https://user:secretpass@bad host/key").includes("secretpass"));
+
+  // solanaAnchor.assertSafeExternalUrl rejects creds, private IPs, and non-443 ports
+  assert.throws(() => assertSafeExternalUrl("https://user:pass@example.com/rpc", "RPC"), /credentials/i);
+  assert.throws(() => assertSafeExternalUrl("https://169.254.169.254/latest", "RPC"), /private|reserved/i);
+  assert.throws(() => assertSafeExternalUrl("https://example.com:8443/rpc", "RPC"), /port/i);
+
+  // Cluster normalization & prod fail-closed when PDA missing
+  const prevCluster = process.env.FTDP_SOLANA_CLUSTER;
+  const prevPda = process.env.FTDP_SOLANA_ADMIN_SPLITTER_PDA;
+  const prevEnv = process.env.NODE_ENV;
+  try {
+    const emptyStore = new FtdpStore();
+    delete process.env.FTDP_SOLANA_ADMIN_SPLITTER_PDA;
+    process.env.FTDP_SOLANA_CLUSTER = "mainnet";
+    assert.throws(() => resolvePrimaryTreasuryRecipient(emptyStore, "du_topnews_crypto_pulse"), /FTDP_SOLANA_ADMIN_SPLITTER_PDA/);
+    delete process.env.FTDP_SOLANA_CLUSTER;
+    process.env.NODE_ENV = "production";
+    assert.throws(() => resolvePrimaryTreasuryRecipient(emptyStore, "du_topnews_crypto_pulse"), /FTDP_SOLANA_ADMIN_SPLITTER_PDA/);
+  } finally {
+    if (prevCluster === undefined) delete process.env.FTDP_SOLANA_CLUSTER;
+    else process.env.FTDP_SOLANA_CLUSTER = prevCluster;
+    if (prevPda === undefined) delete process.env.FTDP_SOLANA_ADMIN_SPLITTER_PDA;
+    else process.env.FTDP_SOLANA_ADMIN_SPLITTER_PDA = prevPda;
+    if (prevEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevEnv;
+  }
+
+  // x402 challenge cap returns 429 instead of evicting live unexpired challenges
+  const capStore = new FtdpStore();
+  const capAg = ensureAgenticState(capStore);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const nowMs = nowSec * 1000;
+  for (let i = 0; i < 2000; i++) {
+    capAg.x402Challenges[`live_${i}`] = {
+      nonce: `live_${i}`,
+      unionId: "du_topnews_crypto_pulse",
+      recipient: "8myj3W7BjTHfT4UYbHDCsoWvwQhpLHZEgMu5FchzPSui",
+      mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      amountUsdc: 0.25,
+      amountBaseUnits: "250000",
+      memo: `ftdp:x402:live_${i}`,
+      expiresAtMs: nowMs + 600_000,
+      createdAtMs: nowMs,
+      buyerActorId: "buyer-a",
+      resourceKind: "x402_query",
+      resourceId: "du_topnews_crypto_pulse",
+    };
+  }
+  const capRes = await handleX402UnionQuery({
+    store: capStore,
+    unionId: "du_topnews_crypto_pulse",
+    headers: {},
+    agentKey: null,
+    actorId: "flooder",
+    nowSec,
+    signingSecret: "cap-test-secret",
+  });
+  assert.equal(capRes.status, 429);
+  assert.equal(capRes.body.error, "x402_challenge_capacity_reached");
+  assert.ok(capAg.x402Challenges.live_0, "Existing live challenge must NOT be evicted");
+});

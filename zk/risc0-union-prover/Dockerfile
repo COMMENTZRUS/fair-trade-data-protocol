@@ -1,11 +1,15 @@
 # Self-Hosted Railway RISC Zero zkVM STARK Worker (Zero Boundless / Zero Bonsai / Zero GPU)
-# Pin base image digests in production builds (e.g. rust:1.97.1-bookworm@sha256:<digest>).
-# Before production deploys, commit Cargo.lock (generated via `cargo build --release --bin ftdp-risc0-prover`)
-# and pass the verified installer SHA-256 from https://risczero.com/install:
+# Pin base image digests in production builds via --build-arg:
+#   --build-arg RUST_BASE_IMAGE=rust:1.97.1-bookworm@sha256:<verified-digest>
+#   --build-arg DEBIAN_BASE_IMAGE=debian:bookworm-slim@sha256:<verified-digest>
+# Cargo.lock and methods/guest/Cargo.lock are committed for reproducible FTDP_UNION_GUEST_ID builds.
+# Pass the verified installer SHA-256 from https://risczero.com/install:
 #   curl -fsSL https://risczero.com/install | sha256sum
 #   docker build --build-arg RZUP_INSTALLER_SHA256=<sha256> ...
 # For unverified local dev builds ONLY, explicitly pass: --build-arg REQUIRE_RZUP_CHECKSUM=false
-FROM rust:1.97.1-bookworm AS builder
+ARG RUST_BASE_IMAGE=rust:1.97.1-bookworm
+ARG DEBIAN_BASE_IMAGE=debian:bookworm-slim
+FROM ${RUST_BASE_IMAGE} AS builder
 
 ARG RISC0_VERSION=3.2.0
 ARG RZUP_INSTALLER_SHA256=""
@@ -45,7 +49,7 @@ RUN if [ -f Cargo.lock ]; then \
       cargo build --release --bin ftdp-risc0-prover; \
     fi
 
-FROM debian:bookworm-slim
+FROM ${DEBIAN_BASE_IMAGE}
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libssl3 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -r risc0 && useradd -r -g risc0 -d /nonexistent -s /sbin/nologin risc0

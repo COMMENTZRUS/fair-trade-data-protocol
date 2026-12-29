@@ -245,11 +245,16 @@ export function getFtdpGroth16Keypair(seedOverride?: string): FtdpGroth16Keypair
 
   const isProduction =
     process.env.NODE_ENV === "production" || Boolean(process.env.RAILWAY_ENVIRONMENT);
+  const optedInDevSrs = process.env.FTDP_ALLOW_DEV_GROTH16_SRS === "true";
+  if (!seedOverride && isProduction && !optedInDevSrs) {
+    throw new Error(
+      "FTDP_ZK_CEREMONY_KEY_PATH is required in production (refusing public deterministic dev SRS seed; set FTDP_ALLOW_DEV_GROTH16_SRS=true only to explicitly acknowledge dev-attestation-only mode)"
+    );
+  }
   if (!seedOverride && isProduction && !warnedDefaultSeed) {
     warnedDefaultSeed = true;
-    const optedIn = process.env.FTDP_ALLOW_DEV_GROTH16_SRS === "true";
     console.error(
-      `[FTDP ZK] CRITICAL: FTDP_ZK_CEREMONY_KEY_PATH is not set in production${optedIn ? " (FTDP_ALLOW_DEV_GROTH16_SRS=true opt-in active)" : ""}! Running with srsMode=${srsMode} (soundness=dev-attestation-only; R1CS binds claimDigest c0*c1=claimProd & piiFields=0 only, not full STARK trace). Set FTDP_ZK_CEREMONY_KEY_PATH + FTDP_ZK_STRICT_CEREMONY=true for ceremony-grade soundness.`
+      `[FTDP ZK] CRITICAL: FTDP_ZK_CEREMONY_KEY_PATH is not set in production (FTDP_ALLOW_DEV_GROTH16_SRS=true opt-in active)! Running with srsMode=${srsMode} (soundness=dev-attestation-only; R1CS binds claimDigest c0*c1=claimProd & piiFields=0 only, not full STARK trace). Set FTDP_ZK_CEREMONY_KEY_PATH + FTDP_ZK_STRICT_CEREMONY=true for ceremony-grade soundness.`
     );
   }
   const seed = (seedOverride || envSeed || "ftdp:bls12-381:groth16:epoch-v2:fairtradedata.org").trim();

@@ -16,4 +16,7 @@ The **Fair Trade Data Protocol (FTDP)** breaks out the shared consent, access-co
 ## 2. Specification Documents
 - [Data Model & Consent Verification](./data-model.md)
 - [Data Unions & Constant-Time MultiSplitters](./data-unions.md)
+- [Dual-Chain Architecture (EVM + Solana)](./dual-chain.md)
+- [Comment Protocol v1](./comment-protocol.md)
 - [Record JSON Schema](./schemas/record.schema.json)
+- [Comment JSON Schema](./schemas/comment.schema.json)

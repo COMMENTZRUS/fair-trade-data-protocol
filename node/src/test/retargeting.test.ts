@@ -800,9 +800,28 @@ test("Abandonments ?unionId= filter & live Paillier PHE encrypted auction matchi
   const heRes1 = await call("POST", "/v1/retargeting/he-match?unionId=du_ecommerce_shopping_intent", {}, ctPayload);
   assert.equal(heRes1.status, 200, heRes1.body);
   const heJson1 = JSON.parse(heRes1.body);
-  assert.equal(heJson1.zeroPlaintextInterestsSeen, true);
+  // Sparse 6-slot dict discloses active slot keys, so zeroPlaintextInterestsSeen must be false
+  assert.equal(heJson1.zeroPlaintextInterestsSeen, false);
+  assert.match(heJson1.slotVocabPrivacyNote, /padded vocabulary/i);
   assert.equal(heJson1.evaluatedCount, 2);
   assert.match(heJson1.fheRoadmapNote, /TFHE/i);
+
+  // Even modulus, small-prime-factor modulus, and non-coprime g must be rejected (400)
+  const evenN = (keys.publicKey.n & ~1n).toString(16);
+  const badEvenRes = await call("POST", "/v1/retargeting/he-match", {}, { ...ctPayload, publicKey: { nHex: evenN, gHex: pubHex.gHex } });
+  assert.equal(badEvenRes.status, 400);
+  const smoothN = (keys.publicKey.n * 3n).toString(16);
+  const badSmoothRes = await call("POST", "/v1/retargeting/he-match", {}, { ...ctPayload, publicKey: { nHex: smoothN, gHex: pubHex.gHex } });
+  assert.equal(badSmoothRes.status, 400);
+  const badGRes = await call("POST", "/v1/retargeting/he-match", {}, { ...ctPayload, publicKey: { nHex: pubHex.nHex, gHex: keys.publicKey.n.toString(16) } });
+  assert.equal(badGRes.status, 400);
+
+  // Padded >=20 slot dictionary sets zeroPlaintextInterestsSeen: true
+  const paddedCt: Record<string, string> = { ...ctPayload.ciphertexts };
+  for (let i = 0; i < 16; i++) paddedCt[`pad-topic-${i}`] = keys.publicKey.encrypt(0n).toString(16);
+  const paddedRes = await call("POST", "/v1/retargeting/he-match?unionId=du_ecommerce_shopping_intent", {}, { publicKey: pubHex, ciphertexts: paddedCt });
+  assert.equal(paddedRes.status, 200);
+  assert.equal(JSON.parse(paddedRes.body).zeroPlaintextInterestsSeen, true);
 
   const heRes2 = await call("POST", "/v1/retargeting/he-match?unionId=du_ecommerce_shopping_intent", {}, ctPayload);
   const heJson2 = JSON.parse(heRes2.body);

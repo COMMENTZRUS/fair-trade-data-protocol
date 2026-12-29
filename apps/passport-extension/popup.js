@@ -104,6 +104,7 @@ const vaultLocationInput = document.getElementById("vaultLocationInput");
 const vaultProfileKeyInput = document.getElementById("vaultProfileKeyInput");
 const vaultProfileValInput = document.getElementById("vaultProfileValInput");
 const vaultSaveProfileBtn = document.getElementById("vaultSaveProfileBtn");
+const personalVaultCurrentPassphraseInput = document.getElementById("personalVaultCurrentPassphraseInput");
 const personalVaultPassphraseInput = document.getElementById("personalVaultPassphraseInput");
 const vaultSetPassphraseBtn = document.getElementById("vaultSetPassphraseBtn");
 const vaultUnlockBtn = document.getElementById("vaultUnlockBtn");
@@ -855,7 +856,7 @@ async function sendChatMessage(overrideText) {
     } else {
       metaParts.push("Google Gemini (Default)");
       if (res.data.timeWindowLabel) metaParts.push(res.data.timeWindowLabel);
-      metaParts.push("Private & Ephemeral");
+      metaParts.push("Via FTDP → Gemini (Ephemeral)");
     }
     chatHistory.push({
       role: "assistant",
@@ -1072,6 +1073,9 @@ function renderPersonalVaultStatus() {
       personalVaultModePill.textContent = "LOCAL";
     }
   }
+  if (personalVaultCurrentPassphraseInput) {
+    personalVaultCurrentPassphraseInput.hidden = st.mode !== "passphrase";
+  }
   if (personalVaultSealedHint) {
     const sealedCount = Number(st.sealedInboxCount || 0);
     if (sealedCount > 0) {
@@ -1196,6 +1200,7 @@ vaultSaveProfileBtn?.addEventListener("click", async () => {
     if (vaultProfileKeyInput) vaultProfileKeyInput.value = "";
     if (vaultProfileValInput) vaultProfileValInput.value = "";
     if (vaultLocationInput) vaultLocationInput.value = "";
+    if (personalVaultPassphraseInput) personalVaultPassphraseInput.value = "";
     renderPersonalVaultStatus();
     showToast("Saved encrypted inside local vault (0 bytes left device)");
   } else {
@@ -1205,8 +1210,14 @@ vaultSaveProfileBtn?.addEventListener("click", async () => {
 
 vaultSetPassphraseBtn?.addEventListener("click", async () => {
   const pw = String(personalVaultPassphraseInput?.value || "");
+  const isRotating = appState.personalVaultStatus?.mode === "passphrase";
+  const currentPw = isRotating ? String(personalVaultCurrentPassphraseInput?.value || "") : pw;
   if (pw.length < 8) {
     showToast("Vault passphrase must be at least 8 characters.", true);
+    return;
+  }
+  if (isRotating && currentPw.length < 8) {
+    showToast("Enter your current vault passphrase above to rotate it.", true);
     return;
   }
   vaultSetPassphraseBtn.disabled = true;
@@ -1214,10 +1225,12 @@ vaultSetPassphraseBtn?.addEventListener("click", async () => {
     const res = await api.runtime.sendMessage({
       type: "PERSONAL_VAULT_SET_PASSPHRASE",
       passphrase: pw,
-      currentPassphrase: pw,
+      currentPassphrase: currentPw,
     });
     if (res?.ok) {
       if (res.status) appState.personalVaultStatus = res.status;
+      if (personalVaultPassphraseInput) personalVaultPassphraseInput.value = "";
+      if (personalVaultCurrentPassphraseInput) personalVaultCurrentPassphraseInput.value = "";
       renderPersonalVaultStatus();
       showToast("Vault encrypted with PBKDF2-SHA256 (600k) + AES-256-GCM");
     } else {
@@ -1238,10 +1251,12 @@ vaultUnlockBtn?.addEventListener("click", async () => {
     if (res?.ok) {
       unlockedPersonalVault = res.vault || null;
       if (res.status) appState.personalVaultStatus = res.status;
+      if (personalVaultPassphraseInput) personalVaultPassphraseInput.value = "";
       renderPersonalVaultStatus();
       renderUnlockedPersonalVaultEntries();
       const extra = res.unsealedCount > 0 ? ` (${res.unsealedCount} sealed merged)` : "";
-      showToast(`Local vault unlocked${extra}`);
+      const warn = res.failedSealedCount > 0 ? ` · ${res.failedSealedCount} sealed item(s) preserved (unreadable)` : "";
+      showToast(`Local vault unlocked${extra}${warn}`, res.failedSealedCount > 0);
     } else {
       showToast(res?.error || "Could not unlock vault", true);
     }
@@ -1261,6 +1276,7 @@ vaultExportFheBtn?.addEventListener("click", async () => {
     showToast(res?.error || "Unlock vault to export FHE-ready schema", true);
     return;
   }
+  if (personalVaultPassphraseInput) personalVaultPassphraseInput.value = "";
   const blob = new Blob([JSON.stringify(res.exportPayload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -1277,6 +1293,7 @@ vaultClearBtn?.addEventListener("click", async () => {
     unlockedPersonalVault = null;
     if (res.status) appState.personalVaultStatus = res.status;
     if (personalVaultPassphraseInput) personalVaultPassphraseInput.value = "";
+    if (personalVaultCurrentPassphraseInput) personalVaultCurrentPassphraseInput.value = "";
     renderPersonalVaultStatus();
     renderUnlockedPersonalVaultEntries();
     showToast("Cleared local encrypted vault");
@@ -1938,8 +1955,19 @@ let activeVerifiedSiteDomain = "";
 
 function isSafeHttpsUrlLocal(raw) {
   try {
-    const u = new URL(String(raw || ""));
-    return u.protocol === "https:";
+    const u = new URL(String(raw || "").trim());
+    if (u.protocol !== "https:") return false;
+    if (u.username || u.password) return false;
+    const h = u.hostname.toLowerCase();
+    if (!h || !h.includes(".") || h.includes(":")) return false;
+    if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return false;
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) {
+      const [a, b] = h.split(".").map(Number);
+      if (a === 10 || a === 127 || a === 0 || (a === 169 && b === 254)) return false;
+      if ((a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return false;
+      if (a === 100 && b >= 64 && b <= 127) return false;
+    }
+    return true;
   } catch {
     return false;
   }
@@ -1978,8 +2006,8 @@ function renderBlindFollowCard() {
   blindFollowDomainEl.textContent = cleanHost;
   if (blindFollowSubEl) {
     blindFollowSubEl.textContent = isFollowing
-      ? "✓ Price-drop & restock alerts active (0 email)"
-      : "Verified permission site · 0 email · instant revoke";
+      ? "✓ Alerts active (domain shared on subscribe · 0 email)"
+      : "Verified site · domain shared on subscribe · 0 email";
   }
   toggleBlindFollowBtn.textContent = isFollowing ? "Unfollow" : "🔔 Notify me (0 email)";
 }
@@ -2169,7 +2197,10 @@ function renderOfferBox() {
         : offer.vaultEnriched
           ? "Vault-Matched"
           : "Local Match";
-      tag.textContent = `${matchPrefix} (${offer.topic}${regionLabel})${tierLabel} · 0 PII sent · ${offer.remainingImpressionsThisWeek}/${offer.maxImpressionsPerWeek} left`;
+      const sigNote = offer.catalogSignatureVerified
+        ? (offer.catalogPinned ? " · sig pinned" : " · sig unpinned")
+        : " · unsigned";
+      tag.textContent = `${matchPrefix} (${offer.topic}${regionLabel})${tierLabel}${sigNote} · 0 PII sent · ${offer.remainingImpressionsThisWeek}/${offer.maxImpressionsPerWeek} left`;
       const body = document.createElement("div");
       body.className = "offerbox-card-body";
       body.textContent = offer.bodyText || "";
