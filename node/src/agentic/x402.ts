@@ -1197,26 +1197,56 @@ export function buildZeroPiiCohortPayload(
   return payload;
 }
 
+function computeUnionDeploymentTelemetry(
+  store: FtdpStore,
+  unionId: string
+): { depEventCount: number; latestDepTs: number } {
+  const union = store.state.unions[unionId];
+  const depIds = union?.deploymentIds || [];
+  let depEventCount = 0;
+  let latestDepTs = 0;
+  for (const depId of depIds) {
+    const recs = store.state.anonRecords[depId] || [];
+    for (const rec of recs) {
+      if (isConsentRevoked(store, { unionId, uidHash: rec.meta.uidHash })) continue;
+      depEventCount += 1;
+      const ts = Number(rec.meta.timestamp || 0);
+      const tsSec = ts > 1e12 ? Math.floor(ts / 1000) : ts;
+      if (tsSec > latestDepTs) latestDepTs = tsSec;
+    }
+  }
+  return { depEventCount, latestDepTs };
+}
+
 export function listX402Catalog(store: FtdpStore, nowSec = Math.floor(Date.now() / 1000)) {
   const ag = ensureAgenticState(store);
-  return Object.values(ag.unionCatalog).map((u: UnionCatalogProfile) => ({
-    id: u.id,
-    name: u.name,
-    category: u.category,
-    pricePerQueryUsdc: u.pricePerQueryUsdc,
-    splitBps: u.splitBps,
-    description: u.description,
-    zeroPiiGuaranteed: true,
-    piiFields: 0,
-    contributorCount: getContributorCountForUnion(store, u.id),
-    freshnessTimestamp: u.stats.lastSignalAt,
-    schema: u.schema,
-    schemaHash: computeSchemaHash(u.schema),
-    stats: u.stats,
-    sampleUrl: `/v1/x402/unions/${encodeURIComponent(u.id)}/sample`,
-    qualitySla: computeUnionQualitySla(store, u.id, nowSec),
-    subscriptionPlans: buildSubscriptionPlansForUnion(u),
-  }));
+  return Object.values(ag.unionCatalog).map((u: UnionCatalogProfile) => {
+    const { depEventCount, latestDepTs } = computeUnionDeploymentTelemetry(store, u.id);
+    const combinedSignalCount = Math.max(u.stats.signalCount || 0, 0) + depEventCount;
+    const combinedLastSignalAt = Math.max(u.stats.lastSignalAt || 0, latestDepTs);
+    return {
+      id: u.id,
+      name: u.name,
+      category: u.category,
+      pricePerQueryUsdc: u.pricePerQueryUsdc,
+      splitBps: u.splitBps,
+      description: u.description,
+      zeroPiiGuaranteed: true,
+      piiFields: 0,
+      contributorCount: getContributorCountForUnion(store, u.id),
+      freshnessTimestamp: combinedLastSignalAt,
+      schema: u.schema,
+      schemaHash: computeSchemaHash(u.schema),
+      stats: {
+        ...u.stats,
+        signalCount: combinedSignalCount,
+        lastSignalAt: combinedLastSignalAt,
+      },
+      sampleUrl: `/v1/x402/unions/${encodeURIComponent(u.id)}/sample`,
+      qualitySla: computeUnionQualitySla(store, u.id, nowSec),
+      subscriptionPlans: buildSubscriptionPlansForUnion(u),
+    };
+  });
 }
 
 export async function handleX402UnionQuery(params: {

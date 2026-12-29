@@ -288,6 +288,17 @@ function generateDeploymentWriteToken(): { writeToken: string; writeTokenHash: s
   return { writeToken, writeTokenHash };
 }
 
+function isZeroPiiWebSdkPayload(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const obj = raw as Record<string, unknown>;
+  const meta = obj.meta;
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return false;
+  if ((meta as Record<string, unknown>).source !== "webSdk") return false;
+  const pii = obj.pii;
+  if (pii === undefined || pii === null) return true;
+  return typeof pii === "object" && !Array.isArray(pii) && Object.keys(pii as Record<string, unknown>).length === 0;
+}
+
 const MAX_NONCE_WALLETS = 10_000;
 const MAX_NONCES_PER_WALLET = 5;
 const MAX_RATE_BUCKETS = 10_000;
@@ -366,6 +377,10 @@ export function createFtdpServer(options: FtdpServerOptions) {
   const authedRateLimitPerMinute =
     options.authedRateLimitPerMinute ??
     Math.max(600, Number(process.env.FTDP_AUTHED_RATE_LIMIT_PER_MIN || 60_000));
+  const publicWebSdkRateLimitPerMinute = Math.max(
+    10,
+    Number(process.env.FTDP_PUBLIC_WEBSDK_RATE_LIMIT_PER_MIN || 120)
+  );
   const currentNowSec = options.nowSec ?? (() => Math.floor(Date.now() / 1000));
 
   let draining = false;
@@ -375,6 +390,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
   const nonces = new Map<string, Array<{ nonce: string; expiresAt: number }>>();
   const rateBuckets = new Map<string, { count: number; resetAt: number }>();
   const authedRateBuckets = new Map<string, { count: number; resetAt: number }>();
+  const publicWebSdkRateBuckets = new Map<string, { count: number; resetAt: number }>();
   const domainVerifyBuckets = new Map<string, { count: number; resetAt: number }>();
   const usedEip191Nonces = new Map<string, number>();
   const vaultBalanceCache = new Map<string, { balanceUsdc: number; verified: boolean; checkedAt: number }>();
@@ -606,6 +622,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
     }
     for (const [k, v] of authedRateBuckets.entries()) {
       if (nowMs >= v.resetAt) authedRateBuckets.delete(k);
+    }
+    for (const [k, v] of publicWebSdkRateBuckets.entries()) {
+      if (nowMs >= v.resetAt) publicWebSdkRateBuckets.delete(k);
     }
     for (const [k, v] of domainVerifyBuckets.entries()) {
       if (nowMs >= v.resetAt) domainVerifyBuckets.delete(k);
@@ -1066,6 +1085,35 @@ export function createFtdpServer(options: FtdpServerOptions) {
       }
     };
 
+    const enforcePublicWebSdkRateLimit = (deploymentId: string): boolean => {
+      const key = `${deploymentId}:${clientIp}`;
+      let wb = publicWebSdkRateBuckets.get(key);
+      if (!wb || nowMs >= wb.resetAt) {
+        wb = { count: 0, resetAt: nowMs + 60_000 };
+        setBoundedMap(publicWebSdkRateBuckets, key, wb, MAX_RATE_BUCKETS, (v) => nowMs >= v.resetAt);
+      }
+      wb.count += 1;
+      return wb.count <= publicWebSdkRateLimitPerMinute;
+    };
+
+    const ensureDeploymentEnrolledInRelevantUnions = (deploymentId: string): void => {
+      const dep = store.state.deployments[deploymentId];
+      if (!dep) return;
+      const depDomains = store.state.domains?.[deploymentId] || [];
+      const primaryDomain = depDomains.find((d) => d.verified)?.domain || depDomains[0]?.domain;
+      const enrolled = enrollDeploymentInRelevantUnions(store, deploymentId, {
+        name: dep.name,
+        domain: primaryDomain,
+        autoEnrollUnions: dep.autoEnrollUnions,
+      });
+      if (enrolled.changed) {
+        for (const uid of enrolled.enrolledUnionIds) {
+          const union = store.state.unions[uid];
+          if (union) store.saveUnion(union);
+        }
+      }
+    };
+
     const ingestValidatedRecord = async (expectedDeploymentId: string, rawPayload: unknown) => {
       const origin = typeof headers.origin === "string" ? headers.origin : undefined;
       const dep = store.state.deployments[expectedDeploymentId];
@@ -1073,18 +1121,35 @@ export function createFtdpServer(options: FtdpServerOptions) {
       const writeTokenValid = hasValidWriteToken(expectedDeploymentId);
       const allowLegacyOriginIngest = process.env.FTDP_ALLOW_LEGACY_ORIGIN_INGEST === "true";
 
+      const hasVerifiedDomainMatch = Boolean(
+        dep &&
+          origin &&
+          depDomains.some((d) => d.verified) &&
+          isOriginAllowedForDeployment(origin, depDomains, {
+            excludeLocalhost: isProductionRuntime,
+            requireOrigin: true,
+            requireVerifiedDomain: true,
+          })
+      );
+      const publicWebSdkAllowed = Boolean(hasVerifiedDomainMatch && isZeroPiiWebSdkPayload(rawPayload));
+
       const ownerBypassesOrigin = Boolean(
         hasValidApiKey ||
           writeTokenValid ||
           (dep && session && canManageDeployment(dep, session, hasValidApiKey, true).allowed)
       );
+      let usedPublicWebSdkPath = false;
       if (!ownerBypassesOrigin) {
-        if (isProductionRuntime && !allowLegacyOriginIngest) {
+        if (publicWebSdkAllowed && !allowLegacyOriginIngest) {
+          if (!enforcePublicWebSdkRateLimit(expectedDeploymentId)) {
+            return reply(429, { error: "Public webSdk telemetry rate limit exceeded" });
+          }
+          usedPublicWebSdkPath = true;
+        } else if (isProductionRuntime && !allowLegacyOriginIngest) {
           return reply(401, {
             error: "Authentication required: provide per-deployment x-ftdp-write-token, owner Bearer JWT, or API key",
           });
-        }
-        if (
+        } else if (
           !isOriginAllowedForDeployment(origin, depDomains, {
             excludeLocalhost: isProductionRuntime,
             requireOrigin: isProductionRuntime,
@@ -1100,6 +1165,26 @@ export function createFtdpServer(options: FtdpServerOptions) {
       const validated = validateFtdpRecord(rawPayload, expectedDeploymentId);
       if (!validated.ok) return reply(400, { error: validated.error });
       const rec = validated.record;
+
+      // Extra defense-in-depth on unauthenticated public webSdk telemetry:
+      // ensure zero PII and prevent redirecting payout credit away from dep.payoutWallet.
+      if (usedPublicWebSdkPath) {
+        if (rec.meta.source !== "webSdk" || (rec.pii && Object.keys(rec.pii).length > 0)) {
+          return reply(401, {
+            error: "Authentication required: unauthenticated webSdk ingest only permits zero-PII webSdk telemetry",
+          });
+        }
+        if (dep?.payoutWallet) {
+          const evmWallet = rec.anon.contributorWallet;
+          const solWallet = rec.anon.contributorSolanaWallet;
+          if (evmWallet !== undefined && (typeof evmWallet !== "string" || !walletsEqual(evmWallet, dep.payoutWallet))) {
+            return reply(403, { error: "contributorWallet does not match verified deployment payoutWallet" });
+          }
+          if (solWallet !== undefined && (typeof solWallet !== "string" || !walletsEqual(solWallet, dep.payoutWallet))) {
+            return reply(403, { error: "contributorSolanaWallet does not match verified deployment payoutWallet" });
+          }
+        }
+      }
 
       // Optional / enforced EIP-191 writer role check against ClientConfigManager (with replay protection)
       const sig = typeof headers["x-ftdp-signature"] === "string" ? headers["x-ftdp-signature"] : undefined;
@@ -1189,6 +1274,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
         },
         { indexOnly: Boolean(defraClient) }
       );
+      ensureDeploymentEnrolledInRelevantUnions(rec.meta.deploymentId);
       await store.flushIfAsync();
       metrics.ingestedRecords += 1;
       const merkle = store.getMerkleSummary(rec.meta.deploymentId);
@@ -1355,6 +1441,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
       }
 
       const batchOutcome = store.addRecordsBatch(bodyDepId, toInsert, { indexOnly: Boolean(defraClient) });
+      if (batchOutcome.added > 0) {
+        ensureDeploymentEnrolledInRelevantUnions(bodyDepId);
+      }
       await store.flushIfAsync();
       // Reconcile intra-batch duplicates detected atomically by addRecordsBatch
       const acceptedById = new Map(batchOutcome.results.map((r) => [r.recordId, r.status]));
@@ -3252,8 +3341,10 @@ export function createFtdpServer(options: FtdpServerOptions) {
         const legacyOriginAllowed = Boolean(
           process.env.FTDP_ALLOW_LEGACY_ORIGIN_INGEST === "true" && hasVerifiedDomainMatch
         );
-        // Allow operator API key, per-deployment x-ftdp-write-token, or authenticated deployment owner JWT.
-        // In production, Origin-only ingestion is disabled unless FTDP_ALLOW_LEGACY_ORIGIN_INGEST=true is set explicitly.
+        const publicWebSdkAllowed = Boolean(hasVerifiedDomainMatch && isZeroPiiWebSdkPayload(raw));
+        // Allow operator API key, per-deployment x-ftdp-write-token, authenticated deployment owner JWT,
+        // or strictly zero-PII `webSdk` telemetry originating from a DNS-verified HTTPS domain (rate-limited).
+        // PII-bearing writes, non-webSdk sources, unverified origins, and batch ingest still require auth in production.
         const ownerAllowed = Boolean(dep && session && canManageDeployment(dep, session, hasValidApiKey, true).allowed);
         const nonProdBrowserAllowed = Boolean(
           !isProductionRuntime &&
@@ -3265,6 +3356,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
           !writeTokenAllowed &&
           !ownerAllowed &&
           !legacyOriginAllowed &&
+          !publicWebSdkAllowed &&
           !nonProdBrowserAllowed &&
           apiKeyConfigured
         ) {
