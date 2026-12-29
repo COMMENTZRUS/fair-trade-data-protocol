@@ -8,7 +8,6 @@ import {
 } from "../lib/constants";
 import { slugify, truncateAddress } from "../lib/format";
 import { buildSnippetCode } from "../lib/snippet";
-import { SiteOwnerGuideBar } from "./SiteOwnerGuideBar";
 import {
   AnalyticsPayload,
   ConsentFlagDefinition,
@@ -421,10 +420,6 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
               </button>
             </div>
           </section>
-
-          <div style={{ marginTop: "1.25em" }}>
-            <SiteOwnerGuideBar variant="inline" />
-          </div>
         </div>
       </main>
     );
@@ -554,8 +549,6 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                 </div>
               </div>
             </section>
-
-            <SiteOwnerGuideBar variant="inline" />
 
             {gate2Tab === "setup" && (
               <>
@@ -794,8 +787,6 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
             </div>
           </div>
         </section>
-
-        <SiteOwnerGuideBar variant="inline" />
 
         {/* ==================== ANALYTICS ERROR BANNER ==================== */}
         {analyticsError && (

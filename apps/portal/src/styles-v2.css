@@ -2462,7 +2462,8 @@ pre code {
   flex-shrink: 0;
 }
 
-.v2-guide-showcase-title {
+.v2-guide-showcase h2.v2-guide-showcase-title,
+.ftd-section-light .v2-guide-showcase h2.v2-guide-showcase-title {
   margin: 0 0 5px;
   font-family: var(--ftd-font-display);
   font-size: clamp(1.16rem, 1.95vw, 1.46rem);
