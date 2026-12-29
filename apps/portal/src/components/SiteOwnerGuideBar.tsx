@@ -59,7 +59,7 @@ export function SiteOwnerGuideBar({ variant = "band" }: SiteOwnerGuideBarProps) 
                 strokeLinejoin="round"
               />
             </svg>
-            Download Free Playbook (PDF)
+            Download Free Compliance Playbook
           </a>
           <a
             className="v2-guide-showcase-secondary"
