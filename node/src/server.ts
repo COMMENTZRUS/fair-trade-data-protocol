@@ -49,6 +49,10 @@ import {
   resolveCanonicalUnionId,
 } from "./agentic/agenticStore";
 import {
+  CANONICAL_OPEN_B2B_UNIONS,
+  enrollDeploymentInRelevantUnions,
+} from "./agentic/unionRouting";
+import {
   createDeterministicByteStream,
   DEFAULT_DP_DELTA,
   epsilonDeltaToRho,
@@ -277,14 +281,6 @@ const MAX_VAULT_CACHE_ENTRIES = 2_000;
 const MAX_EIP191_NONCES = 10_000;
 const MAX_DOMAINS_PER_DEPLOYMENT = 20;
 const MAX_DEPLOYMENTS_PER_OWNER = 50;
-
-const CANONICAL_OPEN_B2B_UNIONS = new Set([
-  "ftdp-panorama-behavioral-ad-union",
-  "du_ecommerce_shopping_intent",
-  "du_ai_training_verified",
-  "du_topnews_crypto_pulse",
-  "du_ugc_creator_trends",
-]);
 
 function sanitizeDeploymentForCaller(
   dep: DeploymentConfig,
@@ -1632,7 +1628,10 @@ export function createFtdpServer(options: FtdpServerOptions) {
         store.state.deployments[dep.id] = dep;
         store.setDeploymentWriteToken(dep.id, writeTokenHash);
 
-        // Optional B2B auto-enrollment: attach this website deployment directly to one or more Data Unions
+        // B2B union enrollment: honor explicit unionId/unionIds when provided, otherwise auto-enroll into relevant canonical open B2B unions
+        const hasExplicitUnions =
+          (typeof body.unionId === "string" && body.unionId.trim().length > 0) ||
+          Array.isArray(body.unionIds);
         const requestedUnions: string[] = [];
         if (typeof body.unionId === "string" && body.unionId.trim()) {
           requestedUnions.push(body.unionId.trim());
@@ -1643,19 +1642,29 @@ export function createFtdpServer(options: FtdpServerOptions) {
           }
         }
         const enrolledUnionIds: string[] = [];
-        for (const uid of requestedUnions) {
-          const union = store.state.unions[uid];
-          if (union) {
-            const isRestrictedAdminUnion =
-              union.kind === "ADMIN_CONTROLLED" && !CANONICAL_OPEN_B2B_UNIONS.has(union.id);
-            if (isRestrictedAdminUnion && apiKeyConfigured && !hasValidApiKey) {
-              continue;
+        if (hasExplicitUnions) {
+          for (const uid of requestedUnions) {
+            const union = store.state.unions[uid];
+            if (union) {
+              const isRestrictedAdminUnion =
+                union.kind === "ADMIN_CONTROLLED" && !CANONICAL_OPEN_B2B_UNIONS.has(union.id);
+              if (isRestrictedAdminUnion && apiKeyConfigured && !hasValidApiKey) {
+                continue;
+              }
+              if (!union.deploymentIds.includes(dep.id)) {
+                union.deploymentIds.push(dep.id);
+              }
+              enrolledUnionIds.push(uid);
             }
-            if (!union.deploymentIds.includes(dep.id)) {
-              union.deploymentIds.push(dep.id);
-            }
-            enrolledUnionIds.push(uid);
           }
+        } else if (body.autoEnrollUnions !== false) {
+          const auto = enrollDeploymentInRelevantUnions(store, dep.id, {
+            name: dep.name,
+            domain: typeof body.domain === "string" ? body.domain : undefined,
+            namespace: typeof body.namespace === "string" ? body.namespace : undefined,
+            category: typeof body.category === "string" ? body.category : undefined,
+          });
+          enrolledUnionIds.push(...auto.enrolledUnionIds);
         }
 
         store.persist();
@@ -2956,12 +2965,17 @@ export function createFtdpServer(options: FtdpServerOptions) {
             apiBaseUrl: apiBaseForManifest,
           });
         }
+        const autoUnions = enrollDeploymentInRelevantUnions(store, deploymentId, {
+          name: store.state.deployments[deploymentId]?.name,
+          domain: record.domain,
+        });
         const planStatus = getCompliancePlanStatus(store, deploymentId, verifyNowSec);
         store.persist();
         return reply(200, {
           verified: true,
           matchedHost: check.matchedHost,
           data: record,
+          enrolledUnionIds: autoUnions.enrolledUnionIds,
           complianceSuite: {
             enrolled: true,
             planId: planStatus.activePlan.id,
