@@ -361,7 +361,7 @@ export function LandingPage({
                 <button
                   type="button"
                   className="v2-btn v2-btn-glass v2-btn-lg"
-                  onClick={onOpenComplianceProofs || onOpenOnboard}
+                  onClick={onOpenOnboard}
                 >
                   Free Compliance Suite →
                 </button>
@@ -1338,8 +1338,7 @@ export function LandingPage({
             gridId="home-pricing"
             stripeEnabled={stripeEnabled}
             onSelectFree={() => {
-              if (onOpenComplianceProofs) onOpenComplianceProofs();
-              else onOpenOnboard();
+              onOpenOnboard();
             }}
             onSelectPaid={() => {
               if (onOpenComplianceProofs) onOpenComplianceProofs();
@@ -1399,7 +1398,7 @@ export function LandingPage({
               <button
                 type="button"
                 className="v2-btn v2-btn-glass v2-btn-lg"
-                onClick={onOpenComplianceProofs || onOpenOnboard}
+                onClick={onOpenOnboard}
               >
                 Free Compliance Suite →
               </button>
