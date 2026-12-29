@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { canAttachBearerToNode, cleanBaseUrl, safeNodeFetch } from "../lib/api";
 import {
   DEFAULT_NODE_URL,
@@ -441,7 +441,9 @@ export function DataUnionsPage({
   const [unions, setUnions] = useState<LiveUnionItem[]>(FALLBACK_UNIONS);
   const [liveSource, setLiveSource] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
+  const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
   const [lastSyncedAt, setLastSyncedAt] = useState<string>("");
+  const pollInFlightRef = useRef<boolean>(false);
 
   const [zkMap, setZkMap] = useState<Record<string, ZkReceiptItem>>({});
   const [globalArweaveUrl, setGlobalArweaveUrl] = useState<string>("");
@@ -531,8 +533,35 @@ export function DataUnionsPage({
     [copyText, notify]
   );
 
-  const loadLiveUnions = useCallback(async () => {
-    setLoading(true);
+  const formatSyncClock = () =>
+    new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+  const refreshUnionMetricsOnly = useCallback(async () => {
+    if (pollInFlightRef.current) return;
+    pollInFlightRef.current = true;
+    try {
+      const unionsRes = await fetchWithTimeout(`${baseUrl}/v1/x402/unions`);
+      if (unionsRes.ok) {
+        const json = (await unionsRes.json()) as { data?: LiveUnionItem[]; unions?: LiveUnionItem[] };
+        const liveList = Array.isArray(json.data) ? json.data : Array.isArray(json.unions) ? json.unions : [];
+        if (liveList.length > 0) {
+          setUnions(liveList);
+          setLiveSource(true);
+          setLastSyncedAt(formatSyncClock());
+          setSelectedUnionId((prev) => (liveList.some((u) => u.id === prev) ? prev : liveList[0].id));
+        }
+      }
+    } catch {
+      // Keep last known live data on transient polling glitches
+    } finally {
+      pollInFlightRef.current = false;
+    }
+  }, [baseUrl]);
+
+  const loadLiveUnions = useCallback(async (opts?: { silent?: boolean }) => {
+    if (opts?.silent && pollInFlightRef.current) return;
+    pollInFlightRef.current = true;
+    if (!opts?.silent) setLoading(true);
     try {
       const [unionsRes, zkRes, dailyRes, algRes, bountyRes, pgRes, linRes] = await Promise.allSettled([
         fetchWithTimeout(`${baseUrl}/v1/x402/unions`),
@@ -550,12 +579,12 @@ export function DataUnionsPage({
         if (liveList.length > 0) {
           setUnions(liveList);
           setLiveSource(true);
-          setLastSyncedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+          setLastSyncedAt(formatSyncClock());
           setSelectedUnionId((prev) => (liveList.some((u) => u.id === prev) ? prev : liveList[0].id));
-        } else {
+        } else if (!opts?.silent) {
           setLiveSource(false);
         }
-      } else {
+      } else if (!opts?.silent) {
         setLiveSource(false);
       }
 
@@ -598,9 +627,10 @@ export function DataUnionsPage({
         if (Array.isArray(j.data)) setManifests(j.data);
       }
     } catch {
-      setLiveSource(false);
+      if (!opts?.silent) setLiveSource(false);
     } finally {
-      setLoading(false);
+      pollInFlightRef.current = false;
+      if (!opts?.silent) setLoading(false);
     }
   }, [baseUrl]);
 
@@ -627,6 +657,26 @@ export function DataUnionsPage({
   useEffect(() => {
     void loadLiveUnions();
   }, [loadLiveUnions]);
+
+  // Real-time auto-polling: refresh union metrics every 15s (4 req/min) + full quiet sync on tab focus
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refreshUnionMetricsOnly();
+      }
+    }, 15_000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void loadLiveUnions({ silent: true });
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [autoRefresh, refreshUnionMetricsOnly, loadLiveUnions]);
 
   useEffect(() => {
     void loadMyPasses();
@@ -1046,14 +1096,29 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
         <div className="v2-container">
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 14 }}>
             <span className="v2-eyebrow dark" style={{ marginBottom: 0 }}>
-              <span className="v2-live-dot" style={{ background: liveSource ? "#4ade80" : "#fbbf24" }} />
+              <span
+                className="v2-live-dot"
+                style={{
+                  background: !liveSource ? "#fbbf24" : autoRefresh ? "#4ade80" : "#94a3b8",
+                  animation: liveSource && autoRefresh ? undefined : "none",
+                }}
+              />
               {liveSource
-                ? `Live from ftdp-node${lastSyncedAt ? ` · Synced ${lastSyncedAt}` : ""}`
+                ? `${autoRefresh ? "Live · Updates every 15s" : "Live (paused)"}${lastSyncedAt ? ` · ${lastSyncedAt}` : ""}`
                 : loading
                 ? "Syncing Live Data Unions..."
                 : "Cached Catalog (node unreachable)"}
             </span>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <button
+                type="button"
+                className="v2-btn v2-btn-glass v2-btn-sm"
+                aria-pressed={autoRefresh}
+                onClick={() => setAutoRefresh((prev) => !prev)}
+                title={autoRefresh ? "Pause 15-second auto-refresh" : "Resume 15-second auto-refresh"}
+              >
+                {autoRefresh ? "⏸ Pause Live" : "▶ Resume Live"}
+              </button>
               <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={() => void loadLiveUnions()} disabled={loading}>
                 {loading ? "Refreshing..." : "↻ Refresh Live Data"}
               </button>

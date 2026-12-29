@@ -96,6 +96,12 @@ export function resolveSolanaRpcUrl(
   throw new Error(`Unsupported FTDP_SOLANA_CLUSTER: "${cluster}"`);
 }
 
+/** Compute safe CU limit for SPL Memo v3 (352-byte epoch memo consumed 138,633 CU on mainnet). */
+export function computeSolanaEpochMemoCuLimit(memo: string): number {
+  const bytes = Buffer.byteLength(memo || "", "utf8");
+  return Math.min(400_000, Math.max(200_000, bytes * 500 + 25_000));
+}
+
 export function buildSetComputeUnitLimitInstruction(units: number): SolanaTransactionInstruction {
   if (typeof units !== "number" || !Number.isFinite(units)) {
     throw new Error("Compute unit limit must be a finite number");
@@ -873,6 +879,8 @@ export async function publishSolanaEpochAnchor(params: {
         signerAddress = base58Encode(parseAnchorKeypair(localKeypairRaw).pubkeyBytes);
       }
 
+      const memoCuLimit = computeSolanaEpochMemoCuLimit(memo);
+
       // Preflight balance check (best-effort if RPC supports getBalance)
       const sponsorGas = (process.env.FTDP_PRIVY_SPONSOR_GAS || "").trim().toLowerCase() === "true";
       if (!sponsorGas) {
@@ -896,7 +904,6 @@ export async function publishSolanaEpochAnchor(params: {
           );
           if (balRes.ok) {
             const lamports = balJson?.result?.value;
-            const memoCuLimit = 50_000;
             const minRequiredLamports =
               50_000 + Math.ceil((memoCuLimit * DEFAULT_MAX_PRIORITY_FEE_MICRO_LAMPORTS) / 1_000_000);
             if (typeof lamports === "number" && lamports < minRequiredLamports && existingAnchor) {
@@ -955,7 +962,7 @@ export async function publishSolanaEpochAnchor(params: {
             payerPubkeyBase58: signerAddress,
             recentBlockhash,
             instructions: [
-              buildSetComputeUnitLimitInstruction(50_000),
+              buildSetComputeUnitLimitInstruction(memoCuLimit),
               buildSetComputeUnitPriceInstruction(priorityFeeMicroLamports),
               buildSolanaMemoInstruction(memo, signerAddress),
             ],
@@ -1026,7 +1033,7 @@ export async function publishSolanaEpochAnchor(params: {
             secretKeyRaw: localKeypairRaw,
             recentBlockhash,
             instructions: [
-              buildSetComputeUnitLimitInstruction(50_000),
+              buildSetComputeUnitLimitInstruction(memoCuLimit),
               buildSetComputeUnitPriceInstruction(priorityFeeMicroLamports),
               buildSolanaMemoInstruction(memo, signerAddress),
             ],

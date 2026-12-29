@@ -10,6 +10,7 @@ import {
   broadcastSolanaModifySharesChunks,
   buildSetComputeUnitLimitInstruction,
   buildSetComputeUnitPriceInstruction,
+  computeSolanaEpochMemoCuLimit,
   DEFAULT_SOLANA_MAINNET_RPC,
   fetchHeliusPriorityFeeMicroLamports,
   fetchJsonWithCap,
@@ -198,6 +199,14 @@ test("ComputeBudget builders, Helius priority fee fallback, epoch anchor & chunk
     // ComputeBudget program pubkey bytes must be embedded inside the serialized message
     const cbKeyBytes = Buffer.from("0306466fe5211732ffecadba72c39be7bc8ce5bbc5f7126b2c439b3a40000000", "hex");
     assert.ok(anchorWire.includes(cbKeyBytes), "Expected ComputeBudget program key in anchored memo tx");
+    // Ensure epoch memo CU limit gives plenty of headroom above mainnet 352-byte SPL Memo consumption (138,633 CU)
+    const memoCu = computeSolanaEpochMemoCuLimit("x".repeat(352));
+    assert.ok(memoCu >= 200_000 && memoCu <= 400_000, `Expected epoch memo CU limit in [200k,400k], got ${memoCu}`);
+    const expectedLimitBytes = buildSetComputeUnitLimitInstruction(200_000).data;
+    assert.ok(
+      anchorWire.includes(expectedLimitBytes),
+      "Expected epoch anchor tx to set safe >=200k compute unit limit for SPL Memo"
+    );
 
     // broadcastSolanaModifySharesChunks keeps every chunk <= 1,232 B with priority fees even when oversized maxInstructionsPerTx requested
     const programId = makeEd25519SolanaKeypair().pubkeyBase58;

@@ -371,6 +371,7 @@ export interface DailyEpochSnapshotRecord {
   arweaveTxId?: string | null;
   arweaveUrl?: string | null;
   anchorStatus?: "anchored" | "failed" | "unconfigured";
+  anchorError?: string | null;
   unions: DailyEpochUnionSnapshot[];
 }
 

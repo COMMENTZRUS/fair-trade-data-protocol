@@ -18,6 +18,7 @@ import {
   broadcastSolanaModifySharesChunks,
   isSolanaAnchorConfigured,
   publishSolanaEpochAnchor,
+  redactUrlsInText,
 } from "./solanaAnchor";
 
 export const DEFAULT_DAILY_SNAPSHOT_TZ = "America/New_York";
@@ -293,6 +294,7 @@ export async function runDailyEpochSnapshotAndSettle(params: {
   let arweaveTxId: string | null = anchorConfigured ? null : ag.solanaEpochAnchor?.arweaveTxId || null;
   let arweaveUrl: string | null = anchorConfigured ? null : ag.solanaEpochAnchor?.arweaveUrl || null;
   let anchorStatus: DailyEpochSnapshotRecord["anchorStatus"] = "unconfigured";
+  let anchorError: string | null = null;
 
   if (anchorConfigured) {
     const baseReceipt = buildPublicEpochReceiptPayload(bundle, revSummary);
@@ -328,14 +330,17 @@ export async function runDailyEpochSnapshotAndSettle(params: {
       idempotencyDayKey: wc.dayKey,
       force: trigger === "manual" && Boolean(params.force),
       fetchImpl,
-    }).catch(() => null);
+    }).catch((err) => ({
+      ok: false as const,
+      status: 500,
+      error: redactUrlsInText(err instanceof Error ? err.message : String(err)),
+    }));
     const isMatchingSkippedAnchor =
-      anchorRes !== null &&
       anchorRes.ok &&
       Boolean(anchorRes.skipped) &&
       !anchorRes.reason &&
       anchorRes.anchor.networkDigest.toLowerCase() === bundle.networkDigest.toLowerCase();
-    if (anchorRes !== null && anchorRes.ok && (!anchorRes.skipped || isMatchingSkippedAnchor)) {
+    if (anchorRes.ok && (!anchorRes.skipped || isMatchingSkippedAnchor)) {
       anchorTx = anchorRes.anchor.txSignature;
       anchorExplorerUrl = anchorRes.anchor.explorerUrl;
       arweaveTxId = anchorRes.anchor.arweaveTxId || null;
@@ -343,6 +348,19 @@ export async function runDailyEpochSnapshotAndSettle(params: {
       anchorStatus = "anchored";
     } else {
       anchorStatus = "failed";
+      anchorError = redactUrlsInText(
+        !anchorRes.ok
+          ? anchorRes.error
+          : anchorRes.reason || "anchor_skipped_digest_mismatch"
+      ).slice(0, 400);
+      console.error(
+        JSON.stringify({
+          level: "error",
+          msg: "Daily epoch anchor failed",
+          dayKey: wc.dayKey,
+          reason: anchorError,
+        })
+      );
     }
   }
 
@@ -362,6 +380,7 @@ export async function runDailyEpochSnapshotAndSettle(params: {
     arweaveTxId,
     arweaveUrl,
     anchorStatus,
+    ...(anchorError ? { anchorError } : {}),
     unions: unionSnapshots,
   };
 
