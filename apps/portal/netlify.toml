@@ -9,6 +9,11 @@
   force = true
 
 [[redirects]]
+  from = "/downloads/*"
+  to = "/downloads/:splat"
+  status = 200
+
+[[redirects]]
   from = "/sdk/*"
   to = "/sdk/:splat"
   status = 200
@@ -54,6 +59,13 @@
   [headers.values]
     Access-Control-Allow-Origin = "*"
     Cache-Control = "public, max-age=30, s-maxage=30, stale-while-revalidate=60"
+    X-Content-Type-Options = "nosniff"
+
+[[headers]]
+  for = "/downloads/*.pdf"
+  [headers.values]
+    Content-Type = "application/pdf"
+    Cache-Control = "public, max-age=3600"
     X-Content-Type-Options = "nosniff"
 
 [[headers]]

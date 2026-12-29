@@ -2364,3 +2364,164 @@ pre code {
     animation: none !important;
   }
 }
+
+/* ==================== SITE OWNER GUIDE PDF CTA BAR ==================== */
+.v2-guide-cta-wrap {
+  background: linear-gradient(180deg, #fffcf5 0%, #f6f0e4 100%);
+  padding: 28px 0 36px;
+  border-top: 1px solid var(--v2-border);
+}
+
+.v2-guide-cta-bar {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  background: linear-gradient(135deg, #071926 0%, #0d3247 64%, #0e5a5f 100%);
+  color: #ffffff;
+  border-radius: 18px;
+  padding: 24px 28px;
+  border: 1px solid rgba(104, 199, 189, 0.28);
+  box-shadow: 0 18px 42px -20px rgba(7, 25, 38, 0.55);
+}
+
+.v2-guide-cta-bar::after {
+  content: "";
+  position: absolute;
+  right: -70px;
+  top: -85px;
+  width: 240px;
+  height: 240px;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(228, 156, 48, 0.22) 0%, rgba(228, 156, 48, 0) 70%);
+  pointer-events: none;
+}
+
+.v2-guide-cta-left {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+  position: relative;
+  z-index: 1;
+}
+
+.v2-guide-pdf-icon {
+  flex-shrink: 0;
+  width: 54px;
+  height: 62px;
+  border-radius: 12px;
+  background: rgba(255, 252, 245, 0.1);
+  border: 1px solid rgba(228, 156, 48, 0.42);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.v2-guide-pdf-icon span {
+  font-family: var(--v2-mono);
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #fde68a;
+  line-height: 1;
+}
+
+.v2-guide-cta-copy {
+  min-width: 0;
+}
+
+.v2-guide-cta-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--v2-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: #fde68a;
+  margin-bottom: 5px;
+}
+
+.v2-guide-cta-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #e49c30;
+  display: inline-block;
+}
+
+.v2-guide-cta-title {
+  margin: 0 0 5px;
+  font-family: var(--ftd-font-display);
+  font-size: clamp(1.12rem, 2vw, 1.38rem);
+  font-weight: 600;
+  line-height: 1.22;
+  color: #ffffff;
+}
+
+.v2-guide-cta-desc {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: rgba(235, 245, 250, 0.84);
+  max-width: 600px;
+}
+
+.v2-guide-cta-desc strong {
+  color: #fde68a;
+}
+
+.v2-guide-cta-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 1;
+}
+
+.v2-guide-cta-btn {
+  white-space: nowrap;
+  padding: 11px 20px;
+}
+
+.v2-guide-cta-preview {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #8ee0d6;
+  text-decoration: none;
+  transition: color 150ms ease;
+}
+
+.v2-guide-cta-preview:hover {
+  color: #fde68a;
+  text-decoration: underline;
+}
+
+@media (max-width: 780px) {
+  .v2-guide-cta-bar {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 20px;
+    gap: 16px;
+  }
+
+  .v2-guide-cta-left {
+    align-items: flex-start;
+  }
+
+  .v2-guide-cta-actions {
+    width: 100%;
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 14px;
+  }
+}

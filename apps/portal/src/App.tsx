@@ -27,6 +27,7 @@ import { LegalPages, LegalTopic } from "./components/LegalPages";
 import { useFtdpAuth } from "./components/PrivyAuthProvider";
 import { Navbar } from "./components/Navbar";
 import { Footer } from "./components/Footer";
+import { SiteOwnerGuideBar } from "./components/SiteOwnerGuideBar";
 import { LandingPage } from "./components/LandingPage";
 import { DataUnionsPage } from "./components/DataUnionsPage";
 import { UseCasesPage } from "./components/UseCasesPage";
@@ -1214,6 +1215,13 @@ export default function App() {
           githubUrl={GITHUB_URL}
         />
       )}
+
+      {(view === "home" ||
+        view === "compliance" ||
+        view === "onboard" ||
+        view === "dashboard" ||
+        view === "data-unions" ||
+        view === "private-unions") && <SiteOwnerGuideBar />}
 
       <Footer
         githubUrl={GITHUB_URL}
