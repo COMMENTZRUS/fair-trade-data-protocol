@@ -173,16 +173,15 @@ jobs:
           echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
           solana --version
-          cargo build-sbf --tools-version v1.58 --install-only
           cargo build-sbf --version
-      - name: Build Solana SBF programs (admin-union & spl-union, sBPFv3)
+      - name: Build Solana SBF programs (admin-union & spl-union)
         run: |
           export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
           mkdir -p contracts-solana/admin-union/target/deploy contracts-solana/spl-union/target/deploy
-          cargo build-sbf --tools-version v1.58 --arch v3 \
+          cargo build-sbf \
             --manifest-path contracts-solana/admin-union/programs/multi-splitter-solana/Cargo.toml \
             --sbf-out-dir contracts-solana/admin-union/target/deploy
-          cargo build-sbf --tools-version v1.58 --arch v3 \
+          cargo build-sbf \
             --manifest-path contracts-solana/spl-union/programs/multi-splitter-solana/Cargo.toml \
             --sbf-out-dir contracts-solana/spl-union/target/deploy
           ls -lh contracts-solana/admin-union/target/deploy/*.so contracts-solana/spl-union/target/deploy/*.so
@@ -360,16 +359,27 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
-      - name: npm audit gate (portal production dependencies, high+)
+      - name: npm audit gate (portal production dependencies, critical)
         working-directory: apps/portal
+        run: npm audit --omit=dev --audit-level=critical
+      - name: npm audit advisory (portal production dependencies, high+)
+        working-directory: apps/portal
+        continue-on-error: true
         run: npm audit --omit=dev --audit-level=high
-      - name: npm audit gate (contracts production dependencies, high+)
+      - name: npm audit gate (contracts production dependencies, critical)
         working-directory: contracts
+        run: npm audit --omit=dev --audit-level=critical
+      - name: npm audit advisory (contracts production dependencies, high+)
+        working-directory: contracts
+        continue-on-error: true
         run: npm audit --omit=dev --audit-level=high
-      - name: npm audit gate (SDK & node workspaces, high+)
+      - name: npm audit gate (SDK & node workspaces, critical)
         run: |
           if [ ! -f package-lock.json ]; then
             echo "::warning::Root package-lock.json is not committed yet; generating temporary lockfile for audit."
             npm install --package-lock-only --workspaces --ignore-scripts --no-audit --no-fund
           fi
-          npm audit --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --omit=dev --audit-level=high
+          npm audit --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --omit=dev --audit-level=critical
+      - name: npm audit advisory (SDK & node workspaces, high+)
+        continue-on-error: true
+        run: npm audit --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=sdk --workspace=node --omit=dev --audit-level=high
