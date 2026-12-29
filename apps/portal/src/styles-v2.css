@@ -2569,7 +2569,30 @@ pre code {
   margin-top: 2px;
 }
 
-@media (max-width: 860px) {
+@media (max-width: 920px) and (min-width: 581px) {
+  .v2-guide-showcase-content,
+  .v2-guide-showcase.is-inline .v2-guide-showcase-content {
+    max-width: 72%;
+    padding: 14px 20px;
+  }
+
+  .v2-guide-showcase-scrim {
+    background: linear-gradient(
+      96deg,
+      rgba(6, 25, 38, 0.96) 0%,
+      rgba(7, 32, 46, 0.93) 56%,
+      rgba(8, 43, 52, 0.54) 76%,
+      rgba(10, 52, 60, 0.16) 100%
+    );
+  }
+
+  .v2-guide-showcase h2.v2-guide-showcase-title,
+  .ftd-section-light .v2-guide-showcase h2.v2-guide-showcase-title {
+    font-size: clamp(1.06rem, 2vw, 1.24rem);
+  }
+}
+
+@media (max-width: 580px) {
   .v2-guide-showcase {
     flex-direction: column;
     align-items: stretch;
@@ -2578,7 +2601,7 @@ pre code {
 
   .v2-guide-showcase-art {
     position: relative;
-    height: 185px;
+    height: 130px;
     width: 100%;
     order: -1;
   }
@@ -2591,8 +2614,8 @@ pre code {
     background: linear-gradient(
       180deg,
       rgba(6, 25, 38, 0.05) 0%,
-      rgba(6, 25, 38, 0.18) 140px,
-      rgba(6, 25, 38, 0.96) 190px,
+      rgba(6, 25, 38, 0.2) 96px,
+      rgba(6, 25, 38, 0.96) 134px,
       rgba(7, 30, 44, 1) 100%
     );
   }
@@ -2600,18 +2623,18 @@ pre code {
   .v2-guide-showcase-content,
   .v2-guide-showcase.is-inline .v2-guide-showcase-content {
     max-width: 100%;
-    padding: 8px 22px 24px;
+    padding: 6px 18px 18px;
   }
 
   .v2-guide-showcase-badge {
-    top: 14px;
-    right: 14px;
-    width: 48px;
-    height: 48px;
+    top: 10px;
+    right: 10px;
+    width: 42px;
+    height: 42px;
   }
 
   .v2-guide-showcase-badge strong {
-    font-size: 1.15rem;
+    font-size: 1rem;
   }
 }
 
