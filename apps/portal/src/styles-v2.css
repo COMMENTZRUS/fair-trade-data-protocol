@@ -2368,29 +2368,29 @@ pre code {
 /* ==================== SITE OWNER GUIDE PDF SHOWCASE BANNER ==================== */
 .v2-guide-band-wrap {
   background: linear-gradient(180deg, #f6f0e4 0%, #fffcf5 100%);
-  padding: 26px 0 18px;
+  padding: 14px 0 12px;
   border-bottom: 1px solid var(--v2-border);
 }
 
 .v2-guide-inline-wrap {
-  margin: 0 0 1.25em;
+  margin: 0 0 1em;
 }
 
 .v2-guide-showcase {
   position: relative;
   overflow: hidden;
-  border-radius: 22px;
+  border-radius: 18px;
   background: linear-gradient(135deg, #071e2d 0%, #0d3b46 58%, #0f4c54 100%);
   border: 1px solid rgba(104, 199, 189, 0.34);
-  box-shadow: 0 24px 52px -22px rgba(7, 25, 38, 0.6);
-  min-height: 256px;
+  box-shadow: 0 18px 40px -20px rgba(7, 25, 38, 0.58);
+  min-height: 168px;
   display: flex;
   align-items: center;
 }
 
 .v2-guide-showcase.is-inline {
-  min-height: 228px;
-  border-radius: 18px;
+  min-height: 156px;
+  border-radius: 16px;
 }
 
 .v2-guide-showcase-art {
@@ -2404,7 +2404,7 @@ pre code {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: right center;
+  object-position: right 52%;
   display: block;
 }
 
@@ -2416,45 +2416,45 @@ pre code {
   background: linear-gradient(
     96deg,
     rgba(6, 25, 38, 0.96) 0%,
-    rgba(7, 32, 46, 0.92) 44%,
-    rgba(8, 43, 52, 0.56) 66%,
-    rgba(10, 52, 60, 0.1) 100%
+    rgba(7, 32, 46, 0.92) 48%,
+    rgba(8, 43, 52, 0.52) 69%,
+    rgba(10, 52, 60, 0.08) 100%
   );
 }
 
 .v2-guide-showcase-content {
   position: relative;
   z-index: 2;
-  max-width: 610px;
-  padding: 28px 34px;
+  max-width: 720px;
+  padding: 15px 26px;
   color: #ffffff;
 }
 
 .v2-guide-showcase.is-inline .v2-guide-showcase-content {
-  max-width: 560px;
-  padding: 24px 28px;
+  max-width: 680px;
+  padding: 14px 22px;
 }
 
 .v2-guide-showcase-eyebrow {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   font-family: var(--v2-mono);
-  font-size: 0.69rem;
+  font-size: 0.62rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: #fde68a;
   background: rgba(228, 156, 48, 0.16);
   border: 1px solid rgba(228, 156, 48, 0.4);
-  padding: 5px 12px;
+  padding: 3px 10px;
   border-radius: 999px;
-  margin-bottom: 12px;
+  margin-bottom: 7px;
 }
 
 .v2-guide-showcase-dot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: #f5b947;
   box-shadow: 0 0 8px rgba(245, 185, 71, 0.9);
@@ -2463,11 +2463,11 @@ pre code {
 }
 
 .v2-guide-showcase-title {
-  margin: 0 0 10px;
+  margin: 0 0 5px;
   font-family: var(--ftd-font-display);
-  font-size: clamp(1.36rem, 2.5vw, 1.92rem);
+  font-size: clamp(1.16rem, 1.95vw, 1.46rem);
   font-weight: 700;
-  line-height: 1.15;
+  line-height: 1.18;
   letter-spacing: -0.02em;
   color: #ffffff;
 }
@@ -2477,11 +2477,11 @@ pre code {
 }
 
 .v2-guide-showcase-desc {
-  margin: 0 0 14px;
-  font-size: 0.94rem;
-  line-height: 1.56;
+  margin: 0 0 8px;
+  font-size: 0.84rem;
+  line-height: 1.42;
   color: rgba(235, 245, 250, 0.88);
-  max-width: 540px;
+  max-width: 600px;
 }
 
 .v2-guide-showcase-desc strong {
@@ -2491,9 +2491,9 @@ pre code {
 .v2-guide-showcase-perks {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 14px;
-  margin-bottom: 18px;
-  font-size: 0.8rem;
+  gap: 5px 12px;
+  margin-bottom: 10px;
+  font-size: 0.74rem;
   font-weight: 700;
   color: #8ee0d6;
 }
@@ -2502,22 +2502,22 @@ pre code {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
 
 .v2-guide-showcase-primary {
-  padding: 12px 22px;
-  font-size: 0.94rem;
-  box-shadow: 0 12px 28px -8px rgba(228, 156, 48, 0.65);
+  padding: 8px 16px;
+  font-size: 0.85rem;
+  box-shadow: 0 10px 24px -8px rgba(228, 156, 48, 0.65);
   white-space: nowrap;
 }
 
 .v2-guide-showcase-secondary {
   display: inline-flex;
   align-items: center;
-  padding: 10px 16px;
-  border-radius: 10px;
-  font-size: 0.86rem;
+  padding: 7px 13px;
+  border-radius: 9px;
+  font-size: 0.8rem;
   font-weight: 600;
   color: #e6f7f5;
   background: rgba(255, 255, 255, 0.08);
@@ -2535,12 +2535,12 @@ pre code {
 
 .v2-guide-showcase-badge {
   position: absolute;
-  top: 18px;
-  right: 20px;
+  top: 12px;
+  right: 14px;
   z-index: 2;
-  width: 58px;
-  height: 58px;
-  border-radius: 14px;
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
   background: rgba(255, 252, 245, 0.12);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
@@ -2555,14 +2555,14 @@ pre code {
 
 .v2-guide-showcase-badge strong {
   font-family: var(--ftd-font-display);
-  font-size: 1.38rem;
+  font-size: 1.12rem;
   font-weight: 700;
   color: #ffffff;
 }
 
 .v2-guide-showcase-badge span {
   font-family: var(--v2-mono);
-  font-size: 0.56rem;
+  font-size: 0.5rem;
   font-weight: 700;
   letter-spacing: 0.09em;
   margin-top: 2px;
