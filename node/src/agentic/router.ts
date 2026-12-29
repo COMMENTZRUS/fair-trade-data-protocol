@@ -142,6 +142,12 @@ import {
 } from "./retargeting";
 import { evaluateEncryptedHeAuction } from "./heMatch";
 import { buildUnionAudienceBrief, syncAudienceBriefsToWebhooks } from "./audienceBriefSync";
+import {
+  addPrivateUnionPixel,
+  getPrivateUnionPixelsForCaller,
+  importDecoupledPixelDataToPublicUnion,
+  removePrivateUnionPixel,
+} from "./pixelBridge";
 import { verifyConsentReceipt } from "./receipts";
 import { assertSafeExternalUrl, SafeFetchOptions } from "./ssrfGuard";
 import {
@@ -1984,6 +1990,100 @@ export async function tryHandleAgenticRoute(
     const res = queryPrivateUnion(store, safeDecode(pduQueryMatch[1]), caller, signingSecret, nowSec);
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, { data: res.payload, receipt: res.receipt });
+  }
+
+  // 10B. Consent-Gated Pixel IDs attached to a Private Data Union (zero PII; visible to approved members & owner)
+  const pduPixelsMatch = pathname.match(/^\/v1\/private-unions\/([^/]+)\/pixels$/);
+  if (pduPixelsMatch && method === "GET") {
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Authentication required to view Private Data Union pixels." });
+    const denied = checkEnterpriseScope("read:catalog");
+    if (denied) return denied;
+    const res = getPrivateUnionPixelsForCaller(store, safeDecode(pduPixelsMatch[1]), caller);
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { data: res }, { "Cache-Control": "no-store" });
+  }
+  if (pduPixelsMatch && method === "POST") {
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Authentication required to add Pixel IDs." });
+    const denied = checkEnterpriseScope("manage:union");
+    if (denied) return denied;
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = addPrivateUnionPixel(store, safeDecode(pduPixelsMatch[1]), caller, parsed.body, nowSec);
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(201, { data: res }, { "Cache-Control": "no-store" });
+  }
+  const pduPixelItemMatch = pathname.match(/^\/v1\/private-unions\/([^/]+)\/pixels\/([^/]+)$/);
+  if (pduPixelItemMatch && method === "DELETE") {
+    const caller = resolveEnterpriseCaller();
+    if (!caller) return jsonReply(401, { error: "Authentication required to remove Pixel IDs." });
+    const denied = checkEnterpriseScope("manage:union");
+    if (denied) return denied;
+    const res = removePrivateUnionPixel(
+      store,
+      safeDecode(pduPixelItemMatch[1]),
+      safeDecode(pduPixelItemMatch[2]),
+      caller,
+      nowSec
+    );
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { data: res }, { "Cache-Control": "no-store" });
+  }
+
+  // 10C. Public Data Union PII-Decoupled Pixel Data Import (shreds emails/phones/IPs/fbclid/gclid/fbp/fbc)
+  const publicPixelImportMatch = pathname.match(/^\/v1\/unions\/([^/]+)\/pixel-import$/);
+  if (publicPixelImportMatch && method === "POST") {
+    if (!consumeIpRouteLimit("union_pixel_import", clientIp, 30, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited" });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const rawWriteToken =
+      typeof headers["x-ftdp-write-token"] === "string" ? headers["x-ftdp-write-token"].trim() : "";
+    const claimedDepId =
+      typeof parsed.body.deploymentId === "string" ? parsed.body.deploymentId.trim() : "";
+    const verifiedWriteDepId =
+      claimedDepId && rawWriteToken && store.verifyDeploymentWriteToken(claimedDepId, rawWriteToken)
+        ? claimedDepId
+        : "";
+    if (agentKey && !hasAgentScope(agentKey, "write:signals") && !hasAgentScope(agentKey, "manage:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks write:signals or manage:union scope" });
+    }
+    const callerPublisherId = verifiedWriteDepId
+      ? verifiedWriteDepId
+      : isNodeOperator
+        ? "operator"
+        : agentKey
+          ? `tenant:${agentKey.tenantId.trim().toLowerCase()}`
+          : session
+            ? session.subject
+            : "";
+    if (!callerPublisherId) {
+      return jsonReply(401, {
+        error: "Unauthorized: sign in or provide operator key, write:signals key, or x-ftdp-write-token",
+      });
+    }
+    const sybilCap = sybilLimiter.consume("pixel-import", callerPublisherId, nowSec * 1000);
+    if (!sybilCap.allowed) {
+      return jsonReply(429, { error: "sybil_rate_cap_exceeded" });
+    }
+    const unionId = safeDecode(publicPixelImportMatch[1]);
+    const res = importDecoupledPixelDataToPublicUnion({
+      store,
+      unionId,
+      callerPublisherId,
+      rawBody: parsed.body,
+      nowSec,
+    });
+    if (!res.ok) {
+      if (res.error.startsWith("pii_forbidden:")) {
+        recordKyaEvent(store, callerPublisherId, { policyViolations: 1 }, nowSec);
+        store.persist();
+      }
+      return jsonReply(res.status, { error: res.error });
+    }
+    return jsonReply(201, res, { "Cache-Control": "no-store" });
   }
 
   // ==================== 11. ENTERPRISE DATA CLEAN ROOMS ====================

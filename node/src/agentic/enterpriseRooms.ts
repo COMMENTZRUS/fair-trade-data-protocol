@@ -140,6 +140,8 @@ export interface PrivateDataUnionRecord {
   approvedMembers: string[];
   approvedBuyers: string[];
   deploymentIds: string[];
+  /** Optional consent-gated ad-network Pixel IDs (visible to approved members & owner only) */
+  pixelConfigs?: import("./pixelBridge").PrivateUnionPixelConfig[];
   invites: EnterpriseInvite[];
   policyHash: string;
   onChainPlan: {
@@ -657,11 +659,14 @@ export function sanitizePrivateUnionForCaller(
     memberCount: union.approvedMembers.length,
     buyerCount: union.approvedBuyers.length,
     deploymentCount: union.deploymentIds.length,
+    pixelCount: union.pixelConfigs?.length || 0,
+    pixelNetworks: Array.from(new Set((union.pixelConfigs || []).map((p) => p.network))),
     myRole: isOwner ? "owner" : isMember && isBuyer ? "both" : isMember ? "member" : isBuyer ? "buyer" : "none",
     onChainPlan: isOwner ? union.onChainPlan : publicOnChainPlan,
     stats: union.stats,
     createdAt: union.createdAt,
     updatedAt: union.updatedAt,
+    ...(isMember ? { pixelConfigs: union.pixelConfigs || [] } : {}),
     ...(isOwner
       ? {
           ownerId: union.ownerId,

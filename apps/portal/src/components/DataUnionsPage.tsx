@@ -9,6 +9,7 @@ import {
 import { truncateAddress } from "../lib/format";
 import { fetchWithTimeout, isSafeArweaveUrl, isSafeSolscanUrl } from "../lib/safeUrls";
 import { DataUnionChatHub } from "./DataUnionChatHub";
+import { PixelImportCard } from "./PixelImportCard";
 
 interface DataUnionsPageProps {
   nodeUrl?: string;
@@ -1824,6 +1825,16 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
               </div>
             ))}
           </div>
+
+          <PixelImportCard
+            nodeUrl={nodeUrl}
+            allowCustomOriginJwt={allowCustomOriginJwt}
+            isSignedIn={isSignedIn}
+            authJwt={authJwt}
+            onSignIn={onSignIn}
+            copyText={copyText}
+            notify={notify}
+          />
         </div>
       </section>
     </main>

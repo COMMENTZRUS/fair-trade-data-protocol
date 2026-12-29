@@ -27,6 +27,16 @@ interface PrivateInviteView {
   usedBy: string | null;
 }
 
+interface PrivatePixelView {
+  id: string;
+  network: string;
+  pixelId: string;
+  label?: string;
+  consentGateBit: number;
+  piiDecoupled: boolean;
+  addedAt: number;
+}
+
 interface PrivateUnionView {
   id: string;
   name: string;
@@ -47,6 +57,9 @@ interface PrivateUnionView {
   memberCount: number;
   buyerCount: number;
   deploymentCount: number;
+  pixelCount?: number;
+  pixelNetworks?: string[];
+  pixelConfigs?: PrivatePixelView[];
   myRole: string;
   approvedMembers?: string[];
   approvedBuyers?: string[];
@@ -111,6 +124,12 @@ export function PrivateUnionsPage({
   const [selectedDepToLink, setSelectedDepToLink] = useState("");
   const [queryResult, setQueryResult] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Private Union Pixel IDs state
+  const [pixelNetwork, setPixelNetwork] = useState("meta");
+  const [pixelIdInput, setPixelIdInput] = useState("");
+  const [pixelLabelInput, setPixelLabelInput] = useState("");
+  const [pixelSnippet, setPixelSnippet] = useState<string>("");
 
   const loadUnions = useCallback(async () => {
     if (!isSignedIn) {
@@ -268,6 +287,71 @@ export function PrivateUnionsPage({
       notify(err instanceof Error ? err.message : "Query blocked or failed.", true);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleAddPixel(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeUnion || !pixelIdInput.trim()) return;
+    setBusy(true);
+    try {
+      const res = await api.agenticRequest<{ data: { consentSnippet?: string } }>(
+        `/v1/private-unions/${encodeURIComponent(activeUnion.id)}/pixels`,
+        {
+          method: "POST",
+          body: {
+            network: pixelNetwork,
+            pixelId: pixelIdInput.trim(),
+            ...(pixelLabelInput.trim() ? { label: pixelLabelInput.trim() } : {}),
+            consentGateBit: 8,
+          },
+        }
+      );
+      setPixelIdInput("");
+      setPixelLabelInput("");
+      if (res.data?.consentSnippet) setPixelSnippet(res.data.consentSnippet);
+      notify(`Attached ${pixelNetwork} Pixel ID (consent-gated behind FTDP bit 8).`);
+      await loadUnions();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not attach Pixel ID.", true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRemovePixel(pixelEntryId: string) {
+    if (!activeUnion) return;
+    setBusy(true);
+    try {
+      const res = await api.agenticRequest<{ data: { consentSnippet?: string } }>(
+        `/v1/private-unions/${encodeURIComponent(activeUnion.id)}/pixels/${encodeURIComponent(pixelEntryId)}`,
+        { method: "DELETE" }
+      );
+      if (res.data?.consentSnippet !== undefined) setPixelSnippet(res.data.consentSnippet);
+      notify("Pixel ID removed from private union.");
+      await loadUnions();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not remove Pixel ID.", true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCopyPixelSnippet() {
+    if (!activeUnion) return;
+    try {
+      if (pixelSnippet) {
+        copyText("Private Union Consent-Gated Pixel Snippet", pixelSnippet);
+        return;
+      }
+      const res = await api.agenticRequest<{ data: { consentSnippet: string } }>(
+        `/v1/private-unions/${encodeURIComponent(activeUnion.id)}/pixels`,
+        { method: "GET" }
+      );
+      setPixelSnippet(res.data.consentSnippet);
+      copyText("Private Union Consent-Gated Pixel Snippet", res.data.consentSnippet);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not load pixel snippet.", true);
     }
   }
 
@@ -682,6 +766,7 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                         onClick={() => {
                           setSelectedId(u.id);
                           setQueryResult(null);
+                          setPixelSnippet("");
                         }}
                       >
                         {u.paused ? "⏸ " : "● "}
@@ -942,6 +1027,103 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                               </div>
                             )}
                           </div>
+                        </div>
+                      )}
+
+                      {activeUnion && (isOwner || activeUnion.myRole === "member" || activeUnion.myRole === "both") && (
+                        <div style={{ padding: 14, borderRadius: 10, background: "var(--v2-sand)", border: "1px solid var(--v2-border)", display: "grid", gap: 10 }}>
+                          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                            <div>
+                              <div style={{ fontWeight: 700, fontSize: "0.9rem" }}>
+                                Attached Pixel IDs ({activeUnion.pixelConfigs?.length ?? activeUnion.pixelCount ?? 0}) · Consent-Gated
+                              </div>
+                              <div style={{ fontSize: "0.78rem", color: "var(--v2-slate)" }}>
+                                Visible strictly to approved members &amp; owner. Fires only after visitor consent bit <code>8</code> (<code>FTDP.onConsent(8, ...)</code>) — zero raw PII enters union queries.
+                              </div>
+                            </div>
+                            {(activeUnion.pixelConfigs?.length ?? 0) > 0 && (
+                              <button
+                                type="button"
+                                className="v2-btn v2-btn-outline v2-btn-sm"
+                                disabled={busy}
+                                onClick={() => void handleCopyPixelSnippet()}
+                              >
+                                Copy Consent-Gated Snippet
+                              </button>
+                            )}
+                          </div>
+
+                          {(activeUnion.pixelConfigs?.length ?? 0) > 0 && (
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                              {activeUnion.pixelConfigs?.map((px) => (
+                                <span
+                                  key={px.id}
+                                  className="v2-pill aqua"
+                                  style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "0.75rem" }}
+                                >
+                                  <strong>{px.network}</strong>
+                                  <code>{px.pixelId}</code>
+                                  {px.label ? <span>({px.label})</span> : null}
+                                  <span style={{ opacity: 0.75 }}>bit {px.consentGateBit}</span>
+                                  {isOwner && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      aria-label={`Remove ${px.network} pixel ${px.pixelId}`}
+                                      onClick={() => void handleRemovePixel(px.id)}
+                                      style={{ background: "none", border: "none", color: "inherit", cursor: busy ? "not-allowed" : "pointer", padding: 0, fontWeight: 700, lineHeight: 1 }}
+                                    >
+                                      ×
+                                    </button>
+                                  )}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          {isOwner && (
+                            <form onSubmit={(e) => void handleAddPixel(e)} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                              <select
+                                className="ftd-input"
+                                aria-label="Pixel network"
+                                value={pixelNetwork}
+                                onChange={(e) => setPixelNetwork(e.target.value)}
+                                disabled={busy}
+                              >
+                                <option value="meta">Meta / Instagram</option>
+                                <option value="google_ads">Google Ads (AW-...)</option>
+                                <option value="ga4">GA4 (G-...)</option>
+                                <option value="x">X (Twitter)</option>
+                                <option value="tiktok">TikTok</option>
+                                <option value="reddit">Reddit</option>
+                                <option value="snap">Snap</option>
+                                <option value="linkedin">LinkedIn</option>
+                              </select>
+                              <input
+                                type="text"
+                                className="ftd-input"
+                                aria-label="Pixel ID"
+                                placeholder="Pixel / Tag ID (e.g. 123456789012345 or AW-123456)"
+                                value={pixelIdInput}
+                                onChange={(e) => setPixelIdInput(e.target.value)}
+                                disabled={busy}
+                                style={{ flex: 1, minWidth: 180 }}
+                              />
+                              <input
+                                type="text"
+                                className="ftd-input"
+                                aria-label="Optional label"
+                                placeholder="Label (optional, no PII)"
+                                value={pixelLabelInput}
+                                onChange={(e) => setPixelLabelInput(e.target.value)}
+                                disabled={busy}
+                                style={{ width: 170 }}
+                              />
+                              <button type="submit" className="v2-btn v2-btn-primary v2-btn-sm" disabled={busy || !pixelIdInput.trim()}>
+                                Add Pixel ID
+                              </button>
+                            </form>
+                          )}
                         </div>
                       )}
 
