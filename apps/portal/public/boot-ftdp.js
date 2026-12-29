@@ -7,7 +7,7 @@
     consentFlags: "0",
     payoutRail: "solana-usdc",
     contributorSolanaWallet: "dga7yi2pqYoMghGa21GrikdGiHNXZirx9gKSHfGRFmr",
-    autoCapture: { pageViews: true, clicks: true, scrollDepth: true, forms: false, cookies: false },
+    autoCapture: { pageViews: true, clicks: true, scrollDepth: true, forms: false, cookies: false, ecommerce: true },
     compliance: {
       plan: "free-community",
       policyVersion: "2026-04",

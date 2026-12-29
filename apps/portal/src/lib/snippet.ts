@@ -9,6 +9,7 @@ export const DEFAULT_AUTO_CAPTURE: AutoCaptureConfig = {
   scrollDepth: true,
   forms: true,
   cookies: true,
+  ecommerce: true,
 };
 
 export function getSnippetHost(): string {
@@ -80,7 +81,8 @@ ${walletLine}
       clicks: ${auto.clicks},
       scrollDepth: ${auto.scrollDepth},
       forms: ${auto.forms},
-      cookies: ${auto.cookies}
+      cookies: ${auto.cookies},
+      ecommerce: ${auto.ecommerce !== false}
     }${allowedCookiesLine}${complianceLine}
   });
 </script>`;

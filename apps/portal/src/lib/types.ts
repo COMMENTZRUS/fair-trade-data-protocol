@@ -75,6 +75,7 @@ export interface AutoCaptureConfig {
   clicks: boolean;
   cookies: boolean;
   scrollDepth: boolean;
+  ecommerce?: boolean;
 }
 
 export interface AnalyticsPayload {

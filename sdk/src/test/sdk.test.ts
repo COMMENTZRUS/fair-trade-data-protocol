@@ -1172,3 +1172,160 @@ test("Snippet FTDP.hasConsent & FTDP.onConsent(8, fn) gate ad pixels strictly be
   assert.equal(immediateFired, true);
   assert.ok(dispatchedEvents.some((e) => e.type === "ftdp:consent-change"));
 });
+
+test("ftdp-snippet.js auto-mirrors zero-PII GA4/dataLayer ecommerce funnel events, hashes order IDs, and deduplicates explicit calls", async () => {
+  const snippetPath = path.resolve(__dirname, "..", "ftdp-snippet.js");
+  const source = fs.readFileSync(snippetPath, "utf8");
+  const posted: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const dataLayer: unknown[] = [];
+  const mockGtag = (...args: unknown[]) => {
+    dataLayer.push(args);
+  };
+  const listeners = new Map<string, Array<(ev: unknown) => void>>();
+  const sandbox: Record<string, unknown> = {
+    crypto: nodeCrypto.webcrypto,
+    TextEncoder,
+    URL,
+    URLSearchParams,
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    location: { href: "https://unstoppablecode.com/shop/", hostname: "unstoppablecode.com", pathname: "/shop/", search: "", origin: "https://unstoppablecode.com" },
+    document: {
+      title: "Shop — Unstoppable Code",
+      referrer: "",
+      cookie: "",
+      visibilityState: "visible",
+      documentElement: { scrollHeight: 1200 },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener: (type: string, fn: (ev: unknown) => void) => {
+        const list = listeners.get(type) || [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+    },
+    history: { pushState: () => {}, replaceState: () => {} },
+    innerWidth: 1280,
+    innerHeight: 800,
+    scrollY: 0,
+    dataLayer,
+    gtag: mockGtag,
+    addEventListener: () => {},
+    fetch: async (url: string, init?: { body?: string }) => {
+      posted.push({ url, body: init?.body ? JSON.parse(init.body) : {} });
+      return { ok: true, status: 201, json: async () => ({ accepted: true }) };
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(source, sandbox);
+
+  const FTDP = sandbox.FTDP as {
+    init: (cfg: Record<string, unknown>) => unknown;
+    trackEcommerce: (eventName: string, payload?: Record<string, unknown>) => Promise<unknown>;
+    track: (eventName: string, payload?: Record<string, unknown>) => Promise<unknown>;
+  };
+  FTDP.init({
+    endpoint: "https://ftdp-node-production.up.railway.app",
+    deploymentId: "0x" + "aa".repeat(32),
+    namespace: "unstoppablecode.com",
+    consentFlags: "11",
+    autoCapture: { pageViews: false, clicks: false, scrollDepth: false, forms: false, cookies: false, ecommerce: true },
+  });
+
+  // 1. GA4 gtag view_item auto-mirrors cleanly
+  (sandbox.gtag as (...a: unknown[]) => void)("event", "view_item", {
+    currency: "USD",
+    value: 69,
+    items: [{ item_id: "uc-tee", item_name: "Vintage Tee", item_category: "apparel", price: 69, quantity: 1 }],
+  });
+
+  // 2. Duplicate explicit FTDP.trackEcommerce for the same event is deduped
+  const dupRes = (await FTDP.trackEcommerce("view_item", {
+    currency: "USD",
+    value: 69,
+    items: [{ item_id: "uc-tee", item_name: "Vintage Tee", item_category: "apparel", price: 69, quantity: 1 }],
+  })) as { skipped?: boolean; reason?: string };
+  assert.equal(dupRes.skipped, true);
+  assert.equal(dupRes.reason, "duplicate_commerce_event");
+
+  // 3. GTM dataLayer object push for add_to_cart auto-mirrors
+  (sandbox.dataLayer as unknown[]).push({
+    event: "add_to_cart",
+    ecommerce: {
+      currency: "USD",
+      value: 138,
+      coupon: "SECRET20",
+      items: [{ item_id: "uc-tee", item_name: "Vintage Tee", item_variant: "L", price: 69, quantity: 2 }],
+    },
+  });
+
+  // 4. Purchase strips ALL PII (_suppressEmail, email, printful_order_id, raw transaction_id) and hashes orderHash
+  (sandbox.gtag as (...a: unknown[]) => void)("event", "purchase", {
+    transaction_id: "ORD-987654",
+    printful_order_id: "PF-123456",
+    _suppressEmail: "buyer@example.com",
+    email: "buyer@example.com",
+    shipping_address: "123 Secret St",
+    currency: "USD",
+    value: 74,
+    shipping: 5,
+    payment_type: "card_stripe",
+    items: [{ item_id: "uc-tee", item_name: "Vintage Tee", price: 69, quantity: 1 }],
+  });
+
+  // 5. Explicit FTDP.track('begin_checkout', ...) routes through zero-PII commerce sanitizer
+  await FTDP.track("begin_checkout", {
+    currency: "USD",
+    value: 69,
+    payment_tab: "usdc",
+    email: "must-be-dropped@example.com",
+    items: [{ item_id: "ebook-1", item_name: "Infinite Greed", price: 69, quantity: 1 }],
+  });
+
+  await new Promise((r) => setTimeout(r, 40));
+
+  const anons = posted.map((p) => p.body.anon as Record<string, unknown>);
+  assert.equal(anons.length, 4, `Expected 4 unique commerce events, got ${anons.length}: ${JSON.stringify(anons.map((a) => a.event))}`);
+  assert.deepEqual(
+    anons.map((a) => a.event).sort(),
+    ["add_to_cart", "begin_checkout", "purchase", "view_item"]
+  );
+
+  const addEvt = anons.find((a) => a.event === "add_to_cart")!;
+  assert.equal(addEvt.funnel, "ecommerce");
+  assert.equal(addEvt.item_count, 2);
+  assert.equal(addEvt.coupon_applied, true);
+  assert.equal(addEvt.coupon, undefined);
+
+  const buyEvt = anons.find((a) => a.event === "purchase")!;
+  assert.equal(buyEvt.value, 74);
+  assert.equal(buyEvt.shipping, 5);
+  assert.equal(buyEvt.payment_type, "card_stripe");
+  assert.match(String(buyEvt.orderHash || ""), /^ord_[0-9a-f]{16}$/);
+  const buyJson = JSON.stringify(buyEvt);
+  assert.equal(buyJson.includes("buyer@example.com"), false);
+  assert.equal(buyJson.includes("ORD-987654"), false);
+  assert.equal(buyJson.includes("PF-123456"), false);
+  assert.equal(buyJson.includes("123 Secret St"), false);
+
+  const chkEvt = anons.find((a) => a.event === "begin_checkout")!;
+  assert.equal(chkEvt.payment_type, "usdc");
+  assert.equal(JSON.stringify(chkEvt).includes("must-be-dropped@example.com"), false);
+
+  // 6. Disabling autoCapture.ecommerce stops mirroring new gtag pushes
+  const countBeforeDisable = posted.length;
+  FTDP.init({
+    endpoint: "https://ftdp-node-production.up.railway.app",
+    deploymentId: "0x" + "aa".repeat(32),
+    namespace: "unstoppablecode.com",
+    consentFlags: "11",
+    autoCapture: { ecommerce: false },
+  });
+  (sandbox.gtag as (...a: unknown[]) => void)("event", "view_cart", { currency: "USD", value: 69 });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(posted.length, countBeforeDisable);
+});

@@ -742,6 +742,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       clicks: false,
       cookies: false,
       scrollDepth: false,
+      ecommerce: true,
       spaRoutes: true,
       articleMeta: true,
       outboundClicks: true,
@@ -753,6 +754,10 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
     allowedCookies: [],
     listenersAttached: false,
     historyPatched: false,
+    dataLayerPatched: false,
+    gtagPatched: false,
+    inCommerceMirror: false,
+    recentEcommerce: {},
     pageViewSent: false,
     currentPath: "/",
     currentTopic: "general",
@@ -1083,8 +1088,259 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
     window.addEventListener("popstate", handleSpaRouteChange);
   }
 
+  var ECOMMERCE_EVENTS = {
+    view_item_list: true,
+    view_item: true,
+    select_item: true,
+    add_to_cart: true,
+    remove_from_cart: true,
+    view_cart: true,
+    begin_checkout: true,
+    add_shipping_info: true,
+    add_payment_info: true,
+    purchase: true
+  };
+
+  function safeCommerceNumber(raw, isInt) {
+    var n = Number(raw);
+    if (!isFinite(n) || n < 0) return undefined;
+    return isInt ? Math.floor(n) : Math.round(n * 100) / 100;
+  }
+
+  function safeCommerceText(raw, maxLen) {
+    if (typeof raw !== "string") return undefined;
+    var clean = sanitizeText(raw, maxLen);
+    if (!clean || /\\[redacted-/i.test(clean)) return undefined;
+    return clean;
+  }
+
+  function safeCommerceSlug(raw, maxLen) {
+    if (typeof raw !== "string") return undefined;
+    var clean = safeCommerceText(raw, maxLen || 64);
+    if (!clean) return undefined;
+    var slug = clean.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, maxLen || 64);
+    if (!slug || /^redacted-/.test(slug)) return undefined;
+    return slug;
+  }
+
+  function sanitizeEcommerceItem(item) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+    var out = {};
+    var id = safeCommerceSlug(item.item_id || item.sku || item.id, 64);
+    var name = safeCommerceText(item.item_name || item.name, 80);
+    var brand = safeCommerceText(item.item_brand || item.brand, 48);
+    var cat = safeCommerceSlug(item.item_category || item.category, 48);
+    var cat2 = safeCommerceSlug(item.item_category2, 48);
+    var variant = safeCommerceText(item.item_variant || item.variant, 40);
+    var price = safeCommerceNumber(item.price, false);
+    var qty = safeCommerceNumber(item.quantity, true);
+    var idx = safeCommerceNumber(item.index, true);
+    if (id) out.item_id = id;
+    if (name) out.item_name = name;
+    if (brand) out.item_brand = brand;
+    if (cat) out.item_category = cat;
+    if (cat2) out.item_category2 = cat2;
+    if (variant) out.item_variant = variant;
+    if (price !== undefined) out.price = price;
+    if (qty !== undefined && qty > 0) out.quantity = qty;
+    if (idx !== undefined) out.index = idx;
+    return Object.keys(out).length > 0 ? out : null;
+  }
+
+  function sanitizeEcommercePayload(raw) {
+    var src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+    var out = {};
+    if (typeof src.currency === "string" && /^[a-zA-Z]{3,4}$/.test(src.currency.trim())) {
+      out.currency = src.currency.trim().toUpperCase();
+    }
+    var val = safeCommerceNumber(src.value, false);
+    if (val !== undefined) out.value = val;
+    var ship = safeCommerceNumber(src.shipping, false);
+    if (ship !== undefined) out.shipping = ship;
+    var tax = safeCommerceNumber(src.tax, false);
+    if (tax !== undefined) out.tax = tax;
+    var disc = safeCommerceNumber(src.discount, false);
+    if (disc !== undefined) out.discount = disc;
+
+    var itemId = safeCommerceSlug(src.item_id || src.sku, 64);
+    if (itemId) out.item_id = itemId;
+    var itemName = safeCommerceText(src.item_name, 80);
+    if (itemName) out.item_name = itemName;
+    var itemBrand = safeCommerceText(src.item_brand, 48);
+    if (itemBrand) out.item_brand = itemBrand;
+    var itemCat = safeCommerceSlug(src.item_category, 48);
+    if (itemCat) out.item_category = itemCat;
+    var itemVar = safeCommerceText(src.item_variant || src.variant, 40);
+    if (itemVar) out.item_variant = itemVar;
+    var listId = safeCommerceSlug(src.item_list_id, 64);
+    if (listId) out.item_list_id = listId;
+    var listName = safeCommerceText(src.item_list_name, 80);
+    if (listName) out.item_list_name = listName;
+    var payType = safeCommerceSlug(src.payment_type || src.payment_tab || src.mode, 32);
+    if (payType) out.payment_type = payType;
+    var sourceTag = safeCommerceSlug(src.source, 32);
+    if (sourceTag) out.source = sourceTag;
+    if (typeof src.coupon === "string" && src.coupon.trim()) {
+      out.coupon_applied = true;
+    } else if (typeof src.coupon_applied === "boolean") {
+      out.coupon_applied = src.coupon_applied;
+    }
+
+    var rawItems = Array.isArray(src.items) ? src.items : [];
+    var cleanItems = [];
+    var computedCount = 0;
+    for (var i = 0; i < rawItems.length && cleanItems.length < 10; i++) {
+      var ci = sanitizeEcommerceItem(rawItems[i]);
+      if (ci) {
+        cleanItems.push(ci);
+        computedCount += ci.quantity || 1;
+      }
+    }
+    if (cleanItems.length > 0) {
+      out.items = cleanItems;
+      out.item_count = computedCount;
+    } else {
+      var explicitCount = safeCommerceNumber(src.item_count !== undefined ? src.item_count : src.quantity, true);
+      if (explicitCount !== undefined && explicitCount > 0) out.item_count = explicitCount;
+    }
+
+    var rawTxId =
+      typeof src.transaction_id === "string" && src.transaction_id.trim()
+        ? src.transaction_id.trim()
+        : typeof src.order_id === "string" && src.order_id.trim()
+        ? src.order_id.trim()
+        : "";
+    return { sanitized: out, rawOrderId: rawTxId };
+  }
+
+  function shouldDedupeEcommerce(eventName, sanitized, rawOrderId) {
+    var now = Date.now();
+    var map = state.recentEcommerce || (state.recentEcommerce = {});
+    for (var k in map) {
+      if (Object.prototype.hasOwnProperty.call(map, k) && now - map[k] > 5000) {
+        delete map[k];
+      }
+    }
+    var sig = "";
+    try {
+      sig = eventName + "|" + (rawOrderId || "") + "|" + JSON.stringify(sanitized);
+    } catch (_) {
+      sig = eventName + "|" + (rawOrderId || "");
+    }
+    var prev = map[sig];
+    if (prev && now - prev < 1500) {
+      return true;
+    }
+    map[sig] = now;
+    return false;
+  }
+
+  function emitEcommerceEvent(eventName, rawPayload, dataId) {
+    if (!hasConsent()) {
+      return Promise.resolve({ accepted: false, skipped: true, reason: "no_consent" });
+    }
+    var normName = safeCommerceSlug(eventName, 40) || "view_item";
+    var prep = sanitizeEcommercePayload(rawPayload);
+    if (shouldDedupeEcommerce(normName, prep.sanitized, prep.rawOrderId)) {
+      return Promise.resolve({ accepted: false, skipped: true, reason: "duplicate_commerce_event" });
+    }
+    var ctx = extractArticleContext();
+    var payload = Object.assign(
+      {
+        topic: ctx.topic,
+        path: typeof location !== "undefined" ? location.pathname : "/",
+        funnel: "ecommerce",
+        snippetVersion: SNIPPET_VERSION
+      },
+      prep.sanitized
+    );
+    var sendWithOrderHash = function () {
+      if (!prep.rawOrderId) {
+        return sendRecord(normName, payload, undefined, dataId);
+      }
+      return sha256Hex("ftdp:order:" + String(state.deploymentId || "") + ":" + prep.rawOrderId)
+        .then(function (digest) {
+          payload.orderHash = "ord_" + digest.slice(2, 18);
+          return sendRecord(normName, payload, undefined, dataId);
+        })
+        .catch(function () {
+          return sendRecord(normName, payload, undefined, dataId);
+        });
+    };
+    return sendWithOrderHash();
+  }
+
+  function handlePotentialCommerceCall(argsLike) {
+    if (state.inCommerceMirror || !argsLike || !hasConsent()) return;
+    if (state.autoCapture.ecommerce === false) return;
+    state.inCommerceMirror = true;
+    try {
+      // Shape 1: GA4 gtag('event', eventName, params)
+      if (argsLike.length >= 2 && argsLike[0] === "event" && typeof argsLike[1] === "string") {
+        var evName = argsLike[1].trim().toLowerCase();
+        if (ECOMMERCE_EVENTS[evName]) {
+          emitEcommerceEvent(evName, argsLike[2]).catch(function () {});
+        }
+        return;
+      }
+      // Shape 2: GTM dataLayer.push({ event: 'add_to_cart', ecommerce: { ... } })
+      var first = argsLike[0];
+      if (first && typeof first === "object" && !Array.isArray(first) && typeof first.event === "string") {
+        var gtmName = first.event.trim().toLowerCase();
+        if (ECOMMERCE_EVENTS[gtmName]) {
+          var merged = Object.assign(
+            {},
+            first,
+            first.ecommerce && typeof first.ecommerce === "object" ? first.ecommerce : {}
+          );
+          emitEcommerceEvent(gtmName, merged).catch(function () {});
+        }
+      }
+    } finally {
+      state.inCommerceMirror = false;
+    }
+  }
+
+  function attachEcommerceAutoCapture() {
+    if (typeof window === "undefined" || state.autoCapture.ecommerce === false) return;
+    if (!state.gtagPatched && typeof window.gtag === "function") {
+      var origGtag = window.gtag;
+      if (!origGtag.__ftdpCommerceWrapped) {
+        var wrappedGtag = function () {
+          var ret = origGtag.apply(this, arguments);
+          handlePotentialCommerceCall(arguments);
+          return ret;
+        };
+        wrappedGtag.__ftdpCommerceWrapped = true;
+        window.gtag = wrappedGtag;
+      }
+      state.gtagPatched = true;
+    }
+    if (!state.dataLayerPatched && Array.isArray(window.dataLayer) && typeof window.dataLayer.push === "function") {
+      var origPush = window.dataLayer.push;
+      if (!origPush.__ftdpCommerceWrapped) {
+        var wrappedPush = function () {
+          var ret = origPush.apply(this, arguments);
+          for (var i = 0; i < arguments.length; i++) {
+            var entry = arguments[i];
+            if (entry && typeof entry === "object" && typeof entry.length === "number" && !Array.isArray(entry)) {
+              handlePotentialCommerceCall(entry);
+            } else {
+              handlePotentialCommerceCall([entry]);
+            }
+          }
+          return ret;
+        };
+        wrappedPush.__ftdpCommerceWrapped = true;
+        window.dataLayer.push = wrappedPush;
+      }
+      state.dataLayerPatched = true;
+    }
+  }
+
   function attachBrowserAutoCapture() {
     emitInitialPageView();
+    attachEcommerceAutoCapture();
     if (state.listenersAttached || typeof document === "undefined") return;
     state.listenersAttached = true;
 
@@ -1432,6 +1688,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
           clicks: true,
           cookies: true,
           scrollDepth: true,
+          ecommerce: true,
           spaRoutes: true,
           articleMeta: true,
           outboundClicks: true,
@@ -1447,6 +1704,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
             clicks: false,
             cookies: false,
             scrollDepth: false,
+            ecommerce: true,
             spaRoutes: true,
             articleMeta: true,
             outboundClicks: true,
@@ -1524,7 +1782,13 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       if (!hasConsent()) {
         return Promise.resolve({ accepted: false, skipped: true, reason: "no_consent" });
       }
+      if (!piiPayload && typeof eventName === "string" && ECOMMERCE_EVENTS[eventName.trim().toLowerCase()]) {
+        return emitEcommerceEvent(eventName, anonPayload, dataId);
+      }
       return sendRecord(eventName, anonPayload, piiPayload, dataId);
+    },
+    trackEcommerce: function (eventName, payload, dataId) {
+      return emitEcommerceEvent(eventName, payload, dataId);
     },
     trackStoryAction: function (actionName, payload, dataId) {
       if (!hasConsent()) {
