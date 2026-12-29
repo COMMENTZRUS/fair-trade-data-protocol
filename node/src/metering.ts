@@ -46,6 +46,13 @@ export function meterUnionContributions(
   options: { requiredFlags: bigint; weightPerRecord: bigint; maxShareBpsPerDeployment?: number }
 ): UnionMeteringOutput {
   const { requiredFlags, weightPerRecord } = options;
+  const envCapRaw = Number(process.env.FTDP_MAX_SHARE_BPS_PER_DEPLOYMENT || "");
+  const effectiveMaxShareBps =
+    options.maxShareBpsPerDeployment !== undefined
+      ? options.maxShareBpsPerDeployment
+      : Number.isFinite(envCapRaw) && envCapRaw >= 1 && envCapRaw <= 10_000
+        ? Math.floor(envCapRaw)
+        : undefined;
   const evmTally = new Map<string, bigint>();
   const solTally = new Map<string, bigint>();
   const evmRecords = new Map<string, number>();
@@ -179,6 +186,26 @@ export function meterUnionContributions(
       } else if (isValidSolanaPubkey(rawPubId.trim())) {
         creditSol(rawPubId.trim(), weight, count);
         totalConsentedRecords += count;
+      }
+    }
+  }
+
+  // Apply optional per-shareholder Sybil cap when configured (via options or FTDP_MAX_SHARE_BPS_PER_DEPLOYMENT)
+  // and at least 2 shareholders are present so a single-publisher pool is never zeroed.
+  const allEntries: Array<{ key: string; rail: "evm" | "sol"; shares: bigint }> = [
+    ...Array.from(evmTally.entries()).map(([key, shares]) => ({ key, rail: "evm" as const, shares })),
+    ...Array.from(solTally.entries()).map(([key, shares]) => ({ key, rail: "sol" as const, shares })),
+  ];
+  if (effectiveMaxShareBps && effectiveMaxShareBps < 10_000 && allEntries.length >= 2) {
+    let rawTotal = 0n;
+    for (const e of allEntries) rawTotal += e.shares;
+    const maxSingle = (rawTotal * BigInt(effectiveMaxShareBps)) / 10_000n;
+    if (maxSingle > 0n) {
+      for (const e of allEntries) {
+        if (e.shares > maxSingle) {
+          if (e.rail === "evm") evmTally.set(e.key, maxSingle);
+          else solTally.set(e.key, maxSingle);
+        }
       }
     }
   }

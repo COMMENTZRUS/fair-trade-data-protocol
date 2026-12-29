@@ -1291,13 +1291,27 @@ export function listBlindDropsForFollowHashes(params: {
   store: FtdpStore;
   followHashes: string[];
   nowSec: number;
-}): Array<Omit<StoredBlindMerchantDrop, "ownerKey"> & { followHash: string }> {
+}): Array<
+  Omit<StoredBlindMerchantDrop, "ownerKey"> & {
+    followHash: string;
+    offerId: string;
+    sponsorName: string;
+    unionId: string;
+    topic: string;
+    intentStages: string[];
+    maxImpressionsPerWeek: number;
+    canonicalPayload: string;
+    catalogSignatureHex: string;
+    catalogPubkeyHex: string;
+  }
+> {
   const { store, followHashes, nowSec } = params;
   const validHashes = new Set(
     followHashes.map((h) => String(h || "").trim().toLowerCase()).filter((h) => HASH_64_RE.test(h)).slice(0, 30)
   );
   if (validHashes.size === 0) return [];
   const ag = ensureAgenticState(store);
+  const { privateKey, publicKeyHex } = getCatalogSigningKeypair(store);
   const activeByDomain = new Map<string, StoredBlindFollow[]>();
   for (const f of Object.values(ag.blindFollows || {})) {
     if (f.revokedAt || !validHashes.has(f.followHash)) continue;
@@ -1305,7 +1319,20 @@ export function listBlindDropsForFollowHashes(params: {
     arr.push(f);
     activeByDomain.set(f.domain, arr);
   }
-  const out: Array<Omit<StoredBlindMerchantDrop, "ownerKey"> & { followHash: string }> = [];
+  const out: Array<
+    Omit<StoredBlindMerchantDrop, "ownerKey"> & {
+      followHash: string;
+      offerId: string;
+      sponsorName: string;
+      unionId: string;
+      topic: string;
+      intentStages: string[];
+      maxImpressionsPerWeek: number;
+      canonicalPayload: string;
+      catalogSignatureHex: string;
+      catalogPubkeyHex: string;
+    }
+  > = [];
   for (const d of Object.values(ag.blindDrops || {})) {
     if (d.expiresAt <= nowSec) continue;
     const matches = activeByDomain.get(d.domain);
@@ -1313,7 +1340,30 @@ export function listBlindDropsForFollowHashes(params: {
     for (const f of matches) {
       if (!f.alertTypes.includes(d.alertType)) continue;
       const { ownerKey: _omitted, ...publicDrop } = d;
-      out.push({ ...publicDrop, followHash: f.followHash });
+      const signFields = {
+        offerId: d.dropId,
+        sponsorName: d.domain,
+        unionId: "blind-follow",
+        domain: d.domain,
+        topic: d.alertType,
+        intentStages: [] as string[],
+        headline: d.headline,
+        bodyText: d.bodyText,
+        offerUsdc: d.offerUsdc,
+        ctaUrl: d.ctaUrl,
+        maxImpressionsPerWeek: 1,
+        expiresAt: d.expiresAt,
+      };
+      const canonicalPayload = canonicalizeOfferSigningPayload(signFields);
+      const catalogSignatureHex = crypto.sign(null, Buffer.from(canonicalPayload, "utf8"), privateKey).toString("hex");
+      out.push({
+        ...publicDrop,
+        followHash: f.followHash,
+        ...signFields,
+        canonicalPayload,
+        catalogSignatureHex,
+        catalogPubkeyHex: publicKeyHex,
+      });
       break;
     }
   }

@@ -1,6 +1,6 @@
 # Pin base image digest in production releases, e.g. node:22-alpine@sha256:<digest>
 # Note: entrypoint drops root -> node via su-exec (needs CHOWN/SETUID/SETGID caps when cap_drop: ALL is set).
-FROM node:22-alpine AS builder
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS builder
 WORKDIR /workspace
 COPY package.json package-lock.json* ./
 COPY sdk/ ./sdk/
@@ -18,7 +18,7 @@ RUN npm prune --omit=dev --workspace=sdk --workspace=packages/da-anchor --worksp
 RUN mkdir -p /workspace/sdk/node_modules /workspace/packages/da-anchor/node_modules /workspace/packages/agent-sdk/node_modules /workspace/node/node_modules
 
 # Pin base image digest in production releases, e.g. node:22-alpine@sha256:<digest>
-FROM node:22-alpine
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=4000

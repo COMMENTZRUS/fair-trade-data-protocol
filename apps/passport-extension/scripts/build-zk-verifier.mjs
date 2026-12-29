@@ -72,7 +72,9 @@ export const PINNED_SOLANA_MAINNET = {
 // ftdp-node derives its key per deployment via HKDF(epochNoiseSecret, "ftdp:retargeting-catalog:v1").
 // When populated, verifyOfferCatalogSignature fails closed on any unpinned key.
 // When empty, signatures are verified on-fetch (catalogPinned: false) rather than bricking OfferBox.
-export const PINNED_RETARGETING_CATALOG_PUBKEYS = [];
+export const PINNED_RETARGETING_CATALOG_PUBKEYS = [
+  "560655bad9f4841677a83375abefd5c8590f8096acef1d20bc7f2e07fa4e8beb",
+];
 `;
 
 const trustAnchorPath = path.join(extRoot, "src", "pinnedTrustAnchor.js");

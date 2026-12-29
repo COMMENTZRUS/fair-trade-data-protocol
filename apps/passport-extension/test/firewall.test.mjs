@@ -1607,8 +1607,8 @@ test("Web3 Privacy-Preserving Retargeting (v3.8.0): local matching, cohort pass,
   const canonicalPayload = canonicalizeOfferForVerify(offerBase);
   const catalogSignatureHex = nodeCrypto.sign(null, Buffer.from(canonicalPayload, "utf8"), kp.privateKey).toString("hex");
   const signedOffer = { ...offerBase, canonicalPayload, catalogSignatureHex, catalogPubkeyHex: pubHex };
-  assert.equal((await verifyOfferCatalogSignature(signedOffer, pubHex)).ok, true);
-  assert.equal((await verifyOfferCatalogSignature({ ...signedOffer, offerUsdc: 999 }, pubHex)).ok, false);
+  assert.equal((await verifyOfferCatalogSignature(signedOffer, pubHex, { pinnedPubkeys: [pubHex] })).ok, true);
+  assert.equal((await verifyOfferCatalogSignature({ ...signedOffer, offerUsdc: 999 }, pubHex, { pinnedPubkeys: [pubHex] })).ok, false);
 
   // 3. On-device matcher respects topic/stage, dismiss list & weekly cap
   const matched = matchOffersLocally({ offers: [signedOffer], localSessions: sessions, nowMs });
@@ -1727,8 +1727,8 @@ test("Relative regionCohorts auto-bucketing & local Quiet OfferBox matching (zer
   const usOffer = makeOffer("rto_region_us", ["US"]);
   const ptOffer = makeOffer("rto_region_pt", ["US-PT"]);
   const globalOffer = makeOffer("rto_region_gl", undefined);
-  assert.equal((await verifyOfferCatalogSignature(usOffer, pubHex)).ok, true);
-  assert.equal((await verifyOfferCatalogSignature({ ...usOffer, regionCohorts: ["CA"] }, pubHex)).ok, false);
+  assert.equal((await verifyOfferCatalogSignature(usOffer, pubHex, { pinnedPubkeys: [pubHex] })).ok, true);
+  assert.equal((await verifyOfferCatalogSignature({ ...usOffer, regionCohorts: ["CA"] }, pubHex, { pinnedPubkeys: [pubHex] })).ok, false);
 
   // US-ET matches country US + global, rejects US-PT
   const etMatches = matchOffersLocally({ offers: [usOffer, ptOffer, globalOffer], localSessions: sessions, userRegion: "US-ET", nowMs });

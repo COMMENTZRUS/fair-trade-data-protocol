@@ -62,6 +62,11 @@ export interface HeAuctionMatchResult {
     ctaUrl: string;
     maxImpressionsPerWeek: number;
     expiresAt: number;
+    intentStages: string[];
+    regionCohorts?: string[];
+    catalogPubkeyHex: string;
+    catalogSignatureHex: string;
+    canonicalPayload: string;
     encryptedScoreHex: string;
     maxPossibleScore: number;
   }>;
@@ -216,6 +221,11 @@ export function evaluateEncryptedHeAuction(params: {
       ctaUrl: offer.ctaUrl,
       maxImpressionsPerWeek: offer.maxImpressionsPerWeek,
       expiresAt: offer.expiresAt,
+      intentStages: offer.intentStages,
+      ...(offer.regionCohorts ? { regionCohorts: offer.regionCohorts } : {}),
+      catalogPubkeyHex: offer.catalogPubkeyHex,
+      catalogSignatureHex: offer.catalogSignatureHex,
+      canonicalPayload: offer.canonicalPayload,
       encryptedScoreHex: bigIntToHex(acc),
       maxPossibleScore,
     });
