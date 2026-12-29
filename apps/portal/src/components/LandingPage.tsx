@@ -1174,7 +1174,25 @@ export function LandingPage({
         </div>
       </section>
 
-      {/* ==================== BAND 6: FOUR SIMPLE SAFEGUARDS & OPEN PROOF ==================== */}
+      {/* ==================== BAND 6: COMPLIANCE SUITE PRICING ==================== */}
+      <section id="compliance-pricing" className="v2-band v2-band-sand">
+        <div className="v2-container">
+          <CompliancePricingSection
+            mode="preview"
+            gridId="home-pricing"
+            stripeEnabled={stripeEnabled}
+            onSelectFree={() => {
+              onOpenOnboard();
+            }}
+            onSelectPaid={() => {
+              if (onOpenComplianceProofs) onOpenComplianceProofs();
+              else onOpenOnboard();
+            }}
+          />
+        </div>
+      </section>
+
+      {/* ==================== BAND 7: FOUR SIMPLE SAFEGUARDS & OPEN PROOF ==================== */}
       <section className="v2-band v2-band-cream">
         <div className="v2-container">
           <span className="v2-eyebrow">Built for Trust · Open Source</span>
@@ -1355,26 +1373,8 @@ export function LandingPage({
         </div>
       </section>
 
-      {/* ==================== BAND 7: COMPLIANCE SUITE PRICING ==================== */}
-      <section id="compliance-pricing" className="v2-band v2-band-sand">
-        <div className="v2-container">
-          <CompliancePricingSection
-            mode="preview"
-            gridId="home-pricing"
-            stripeEnabled={stripeEnabled}
-            onSelectFree={() => {
-              onOpenOnboard();
-            }}
-            onSelectPaid={() => {
-              if (onOpenComplianceProofs) onOpenComplianceProofs();
-              else onOpenOnboard();
-            }}
-          />
-        </div>
-      </section>
-
       {/* ==================== BAND 8: TOP 5 FAQs & FINAL CTA ==================== */}
-      <section className="v2-band v2-band-cream">
+      <section className="v2-band v2-band-sand">
         <div className="v2-container">
           <div style={{ maxWidth: 820, margin: "0 auto" }}>
             <div style={{ textAlign: "center", marginBottom: 24 }}>
