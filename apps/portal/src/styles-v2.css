@@ -2525,3 +2525,85 @@ pre code {
     gap: 14px;
   }
 }
+
+/* ==================== WITHOUT VS WITH FTDP COMPARISON ==================== */
+.v2-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.v2-compare-card {
+  background: #ffffff;
+  border: 1px solid var(--v2-border);
+  border-radius: 16px;
+  padding: 22px 24px;
+  box-shadow: var(--v2-shadow-sm);
+}
+
+.v2-compare-card.with {
+  border-color: rgba(4, 120, 87, 0.24);
+}
+
+.v2-compare-title {
+  font-family: var(--ftd-font-body);
+  font-size: 1.12rem;
+  font-weight: 700;
+  margin: 0 0 12px;
+  letter-spacing: -0.01em;
+}
+
+.v2-compare-title.without {
+  color: #b45309;
+}
+
+.v2-compare-title.with {
+  color: #047857;
+}
+
+.v2-compare-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.v2-compare-list li {
+  position: relative;
+  padding-left: 24px;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: #2f4354;
+}
+
+.v2-compare-list.without li::before {
+  content: "×";
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-weight: 800;
+  font-size: 1rem;
+  line-height: 1.38;
+  color: #c2410c;
+}
+
+.v2-compare-list.with li::before {
+  content: "✓";
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-weight: 800;
+  font-size: 0.95rem;
+  line-height: 1.42;
+  color: #059669;
+}
+
+@media (max-width: 720px) {
+  .v2-compare-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .v2-compare-card {
+    padding: 18px 20px;
+  }
+}

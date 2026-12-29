@@ -585,6 +585,31 @@ export function LandingPage({
               </div>
             ))}
           </div>
+
+          {/* Without FTDP vs With FTDP Comparison Cards */}
+          <div className="v2-compare-grid" style={{ marginTop: 22 }}>
+            <div className="v2-compare-card">
+              <h3 className="v2-compare-title without">Without FTDP</h3>
+              <ul className="v2-compare-list without">
+                <li>Spreadsheets of emails with no timestamped proof of consent</li>
+                <li>Hard to honor GDPR, CCPA, or SMS opt-out requests quickly</li>
+                <li>Big tech ad trackers harvest your audience for free</li>
+                <li>Unwanted ad pixels fire before visitors say yes</li>
+              </ul>
+            </div>
+
+            <div className="v2-compare-card with">
+              <h3 className="v2-compare-title with">With FTDP</h3>
+              <ul className="v2-compare-list with">
+                <li>Tamper-proof &ldquo;yes / no&rdquo; receipt for every form &amp; signup</li>
+                <li>One-click opt-out updates your connected email &amp; SMS tools</li>
+                <li>
+                  You earn <strong>96.5%</strong> of Data Union sales in US dollars (USDC)
+                </li>
+                <li>Optional marketing pixels wait politely for visitor permission</li>
+              </ul>
+            </div>
+          </div>
         </div>
       </section>
 
