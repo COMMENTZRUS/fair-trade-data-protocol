@@ -218,6 +218,7 @@ export interface A2aRfdRecord {
 export type WebhookEventName =
   | "union.query_settled"
   | "union.epoch_distributed"
+  | "union.audience_brief_updated"
   | "rfd.cleared"
   | "compliance.opt_in_recorded"
   | "compliance.revoked"
@@ -496,6 +497,8 @@ export interface AgenticState {
   warmCategoryPools?: Record<string, import("./retargeting").StoredWarmCategoryPool>;
   /** Aggregate lookalike cohort receipt logs (never stores raw seed buyer hashes) */
   retargetingLookalikes?: Array<import("./retargeting").StoredLookalikeReceipt>;
+  /** unionId:region => last delivered k>=20 audience brief hash (dedupes unchanged webhook syncs) */
+  lastAudienceBriefHashes?: Record<string, string>;
   /** Paid Compliance SaaS subscriptions (USDC x402 or Stripe) */
   complianceSubscriptions?: Record<string, import("./complianceBilling").ComplianceSubscriptionRecord>;
   /** Per-deployment monthly/annual compliance receipt & managed blind email usage counters */

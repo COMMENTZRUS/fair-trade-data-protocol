@@ -40,6 +40,186 @@ export function hashPhone(deploymentId, phone) {
   return "0x" + crypto.createHash("sha256").update(`${deploymentId}:phone:${e164}`).digest("hex");
 }
 
+export function hashPostPurchaseSuppression(deploymentId, email) {
+  const clean = String(email || "").trim().toLowerCase();
+  if (!clean) return "";
+  return "0x" + crypto.createHash("sha256").update(`${deploymentId}:post_purchase:${clean}`).digest("hex");
+}
+
+const PUBLIC_DOMAIN_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+const PRODUCT_HANDLE_RE = /^[a-z0-9][a-z0-9_-]{0,120}$/i;
+const MAX_RETARGETING_CACHE_ENTRIES = 5000;
+
+function normalizePublicDomain(raw) {
+  const clean = String(raw || "").trim().toLowerCase().replace(/^https?:\/\//, "").split("/")[0].replace(/^www\./, "").replace(/\.+$/, "");
+  if (!PUBLIC_DOMAIN_RE.test(clean)) return "";
+  if (clean.endsWith(".localhost") || clean.endsWith(".local") || clean.endsWith(".internal")) return "";
+  return clean;
+}
+
+function setBoundedMap(map, key, val) {
+  if (!map.has(key) && map.size >= MAX_RETARGETING_CACHE_ENTRIES) {
+    const first = map.keys().next().value;
+    if (first !== undefined) map.delete(first);
+  }
+  map.set(key, val);
+}
+
+function sanitizeDropText(raw, maxLen) {
+  return String(raw || "").replace(/\s+/g, " ").trim().slice(0, maxLen);
+}
+
+export async function handleOrderPaidSuppression(payload, config, headers = {}) {
+  if (config.enableRetargetingHooks === false) {
+    return { skipped: true, reason: "retargeting_hooks_disabled" };
+  }
+  const email = String(payload?.customer?.email || payload?.email || "").trim().toLowerCase();
+  const suppressionHash = email ? hashPostPurchaseSuppression(config.deploymentId, email) : "";
+  if (!suppressionHash) {
+    return { skipped: true, reason: "no_customer_email" };
+  }
+  const domain = normalizePublicDomain(config.retargetingDomain || config.shopDomain || headers["x-shopify-shop-domain"] || "");
+  if (!domain) {
+    return { skipped: true, reason: "no_valid_public_domain" };
+  }
+  const ttlHoursRaw = Number(config.suppressionTtlHours ?? 720);
+  const ttlHours = Number.isFinite(ttlHoursRaw) ? Math.max(1, Math.min(2160, Math.floor(ttlHoursRaw))) : 720;
+  const out = await ftdpPost(config, "/v1/retargeting/suppressions", {
+    domain,
+    suppressedHashes: [suppressionHash],
+    ttlHours,
+  });
+  return {
+    action: "post_purchase_suppression",
+    ok: out.ok,
+    status: out.status,
+    domain,
+    suppressedHash: suppressionHash,
+    ...(out.ok ? { suppressionId: out.data?.suppressionId } : { error: out.data?.error || "suppression_failed" }),
+  };
+}
+
+export async function handleRestockOrPriceDrop(topic, payload, config, headers = {}, caches = {}) {
+  if (config.enableRetargetingHooks === false) {
+    return [];
+  }
+  const domain = normalizePublicDomain(config.retargetingDomain || config.shopDomain || headers["x-shopify-shop-domain"] || "");
+  if (!domain) {
+    return [];
+  }
+  const ttlHoursRaw = Number(config.retargetingTtlHours ?? 168);
+  const ttlHours = Number.isFinite(ttlHoursRaw) ? Math.max(1, Math.min(720, Math.floor(ttlHoursRaw))) : 168;
+  const variantCache = caches.variantState instanceof Map ? caches.variantState : new Map();
+  const inventoryCache = caches.inventoryState instanceof Map ? caches.inventoryState : new Map();
+  const actions = [];
+
+  if (topic === "products/update") {
+    const title = sanitizeDropText(payload?.title || "Product Update", 80);
+    const rawHandle = String(payload?.handle || "").trim();
+    const ctaUrl = PRODUCT_HANDLE_RE.test(rawHandle)
+      ? `https://${domain}/products/${encodeURIComponent(rawHandle)}`
+      : `https://${domain}/`;
+    const variants = Array.isArray(payload?.variants) ? payload.variants.slice(0, 20) : [];
+    let emittedRestock = false;
+    let emittedPriceDrop = false;
+
+    for (const v of variants) {
+      const vid = String(v?.id || "").trim();
+      if (!vid) continue;
+      const curPrice = Number(v?.price);
+      const compareAt = Number(v?.compare_at_price);
+      const hasQty = typeof v?.inventory_quantity === "number" && Number.isFinite(v.inventory_quantity);
+      const curQty = hasQty ? v.inventory_quantity : undefined;
+      const prev = variantCache.get(vid);
+
+      const isPriceDropFromCache =
+        prev &&
+        Number.isFinite(prev.price) &&
+        Number.isFinite(curPrice) &&
+        curPrice > 0 &&
+        curPrice <= prev.price - 0.01;
+      const isPriceDropFromCompareAt =
+        !prev &&
+        Number.isFinite(compareAt) &&
+        Number.isFinite(curPrice) &&
+        curPrice > 0 &&
+        compareAt > curPrice + 0.01;
+
+      if (!emittedPriceDrop && (isPriceDropFromCache || isPriceDropFromCompareAt)) {
+        emittedPriceDrop = true;
+        const fromPrice = isPriceDropFromCache ? prev.price : compareAt;
+        const out = await ftdpPost(config, "/v1/retargeting/drops", {
+          domain,
+          alertType: "price_drop",
+          headline: sanitizeDropText(`Price Drop: ${title}`, 120),
+          bodyText: sanitizeDropText(
+            `Now $${curPrice.toFixed(2)} (was $${fromPrice.toFixed(2)}) — zero email, private OfferBox alert.`,
+            280
+          ),
+          offerUsdc: 0,
+          ctaUrl,
+          ttlHours,
+        });
+        actions.push({ action: "blind_drop", alertType: "price_drop", ok: out.ok, status: out.status, dropId: out.data?.drop?.dropId });
+      }
+
+      if (!emittedRestock && prev && typeof prev.inventoryQty === "number" && prev.inventoryQty <= 0 && typeof curQty === "number" && curQty > 0) {
+        emittedRestock = true;
+        const out = await ftdpPost(config, "/v1/retargeting/drops", {
+          domain,
+          alertType: "restock",
+          headline: sanitizeDropText(`Back in Stock: ${title}`, 120),
+          bodyText: sanitizeDropText(`${title} is available again — zero email, private OfferBox alert.`, 280),
+          offerUsdc: 0,
+          ctaUrl,
+          ttlHours,
+        });
+        actions.push({ action: "blind_drop", alertType: "restock", ok: out.ok, status: out.status, dropId: out.data?.drop?.dropId });
+      }
+
+      setBoundedMap(variantCache, vid, {
+        price: Number.isFinite(curPrice) ? curPrice : prev?.price,
+        inventoryQty: curQty !== undefined ? curQty : prev?.inventoryQty,
+      });
+    }
+  } else if (topic === "inventory_levels/update") {
+    const itemId = String(payload?.inventory_item_id || "").trim();
+    const locId = String(payload?.location_id || "default").trim();
+    const available = Number(payload?.available);
+    if (itemId && Number.isFinite(available)) {
+      const cacheKey = `${itemId}:${locId}`;
+      const prevQty = inventoryCache.get(cacheKey);
+      if (typeof prevQty === "number" && prevQty <= 0 && available > 0) {
+        let meta = null;
+        if (typeof config.resolveProductDropMeta === "function") {
+          meta = await config.resolveProductDropMeta({ inventoryItemId: itemId, locationId: locId, available }).catch(() => null);
+        }
+        const title = sanitizeDropText(meta?.title || "Restocked Item", 80);
+        const rawHandle = String(meta?.handle || "").trim();
+        const ctaUrl =
+          typeof meta?.ctaUrl === "string" && meta.ctaUrl.startsWith(`https://${domain}/`)
+            ? meta.ctaUrl
+            : PRODUCT_HANDLE_RE.test(rawHandle)
+              ? `https://${domain}/products/${encodeURIComponent(rawHandle)}`
+              : `https://${domain}/`;
+        const out = await ftdpPost(config, "/v1/retargeting/drops", {
+          domain,
+          alertType: "restock",
+          headline: sanitizeDropText(`Back in Stock: ${title}`, 120),
+          bodyText: sanitizeDropText(`${title} is back in stock — zero email, private OfferBox alert.`, 280),
+          offerUsdc: 0,
+          ctaUrl,
+          ttlHours,
+        });
+        actions.push({ action: "blind_drop", alertType: "restock", ok: out.ok, status: out.status, dropId: out.data?.drop?.dropId });
+      }
+      setBoundedMap(inventoryCache, cacheKey, available);
+    }
+  }
+
+  return actions;
+}
+
 function isBlockedIpv4(ip) {
   const parts = ip.split(".").map(Number);
   if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
@@ -477,6 +657,8 @@ function sendJson(res, status, obj, extraHeaders = {}) {
 
 export function createShopifyComplianceServer(config) {
   const consumedRevokeTokens = new Map();
+  const variantState = new Map();
+  const inventoryState = new Map();
   const revokeSecret = config.revokeTokenSecret || config.shopifyApiSecret;
 
   return http.createServer(async (req, res) => {
@@ -554,11 +736,18 @@ export function createShopifyComplianceServer(config) {
           return sendJson(res, 200, { ok: true, topic, actions });
         }
         if (topic === "orders/paid") {
+          const actions = [];
           if (payload?.customer && (payload.customer.email_marketing_consent || payload.customer.sms_marketing_consent)) {
-            const actions = await handleCustomerConsentSync(payload.customer, config, req.headers);
-            return sendJson(res, 200, { ok: true, topic, actions });
+            const consentActions = await handleCustomerConsentSync(payload.customer, config, req.headers);
+            actions.push(...consentActions);
           }
-          return sendJson(res, 200, { ok: true, topic, handled: true, actions: [] });
+          const suppression = await handleOrderPaidSuppression(payload, config, req.headers);
+          if (!suppression.skipped) actions.push(suppression);
+          return sendJson(res, 200, { ok: true, topic, handled: true, actions });
+        }
+        if (topic === "products/update" || topic === "inventory_levels/update") {
+          const actions = await handleRestockOrPriceDrop(topic, payload, config, req.headers, { variantState, inventoryState });
+          return sendJson(res, 200, { ok: true, topic, handled: true, actions });
         }
         if (topic === "customers/redact") {
           const actions = await handleCustomerRedact(payload, config, req.headers);
@@ -583,6 +772,8 @@ export function createShopifyComplianceServer(config) {
         }
         if (topic === "shop/redact") {
           consumedRevokeTokens.clear();
+          variantState.clear();
+          inventoryState.clear();
           return sendJson(res, 200, {
             ok: true,
             topic,
@@ -799,6 +990,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
     policyVersion: process.env.FTDP_POLICY_VERSION || "2026-04",
     defaultListSlug: process.env.FTDP_DEFAULT_LIST_SLUG || "shopify-buyers",
     defaultJurisdiction: process.env.FTDP_DEFAULT_JURISDICTION || "AUTO",
+    retargetingDomain: process.env.FTDP_RETARGETING_DOMAIN || "",
+    enableRetargetingHooks: process.env.FTDP_ENABLE_RETARGETING_HOOKS !== "false",
+    retargetingTtlHours: Number(process.env.FTDP_RETARGETING_TTL_HOURS || "168"),
+    suppressionTtlHours: Number(process.env.FTDP_SUPPRESSION_TTL_HOURS || "720"),
   });
   srv.listen(port, () => console.log(`FTDP Shopify Compliance server listening on :${port}`));
 }

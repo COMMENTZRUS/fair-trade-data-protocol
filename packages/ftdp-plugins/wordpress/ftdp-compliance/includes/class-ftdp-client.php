@@ -150,6 +150,137 @@ class FTDP_Compliance_Client {
         return '0x' . hash('sha256', $this->deployment_id . ':phone:' . $e164);
     }
 
+    public function hash_post_purchase_suppression($email) {
+        $clean = strtolower(trim((string) $email));
+        if ($clean === '') {
+            return '';
+        }
+        return '0x' . hash('sha256', $this->deployment_id . ':post_purchase:' . $clean);
+    }
+
+    public function get_site_domain() {
+        $host = strtolower(trim((string) (wp_parse_url(home_url(), PHP_URL_HOST) ?: '')));
+        $host = preg_replace('/^www\./', '', rtrim($host, '.'));
+        if (!$host || !preg_match('/^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/', $host)) {
+            return '';
+        }
+        if (preg_match('/\.(localhost|local|internal)$/', $host)) {
+            return '';
+        }
+        return $host;
+    }
+
+    /**
+     * Publish a zero-PII restock, price_drop, or offer Blind Drop alert to followers' OfferBox.
+     */
+    public function publish_blind_drop(array $args) {
+        if (!$this->is_configured()) {
+            return new WP_Error('ftdp_unconfigured', 'FTDP credentials missing.');
+        }
+        if (!self::validate_endpoint($this->endpoint)) {
+            return new WP_Error('ftdp_invalid_endpoint', 'FTDP endpoint must be a valid public https:// URL.');
+        }
+        $domain = !empty($args['domain']) ? strtolower(preg_replace('/^www\./', '', trim((string) $args['domain']))) : $this->get_site_domain();
+        if (!$domain) {
+            return new WP_Error('ftdp_invalid_domain', 'A valid public site domain is required for Blind Drops.');
+        }
+        $alert_type = strtolower(trim((string) ($args['alertType'] ?? 'offer')));
+        if (!in_array($alert_type, ['price_drop', 'restock', 'offer'], true)) {
+            $alert_type = 'offer';
+        }
+        $cta_url = esc_url_raw(trim((string) ($args['ctaUrl'] ?? home_url('/'))), ['https']);
+        if (!$cta_url || !self::validate_endpoint($cta_url)) {
+            $cta_url = 'https://' . $domain . '/';
+        }
+        $headline = substr(sanitize_text_field((string) ($args['headline'] ?? '')), 0, 120);
+        $body_text = substr(sanitize_text_field((string) ($args['bodyText'] ?? '')), 0, 280);
+        if (!$headline || !$body_text) {
+            return new WP_Error('ftdp_invalid_drop', 'headline and bodyText are required.');
+        }
+        $ttl_hours = isset($args['ttlHours']) ? max(1, min(720, (int) $args['ttlHours'])) : 168;
+        $payload = [
+            'domain' => $domain,
+            'alertType' => $alert_type,
+            'headline' => $headline,
+            'bodyText' => $body_text,
+            'offerUsdc' => isset($args['offerUsdc']) ? max(0, min(1000, round((float) $args['offerUsdc'], 2))) : 0,
+            'ctaUrl' => $cta_url,
+            'ttlHours' => $ttl_hours,
+        ];
+        $resp = wp_safe_remote_post($this->endpoint . '/v1/retargeting/drops', [
+            'headers' => $this->write_headers(),
+            'body' => wp_json_encode($payload),
+            'timeout' => 12,
+            'redirection' => 0,
+        ]);
+        if (is_wp_error($resp)) {
+            return $resp;
+        }
+        $code = (int) wp_remote_retrieve_response_code($resp);
+        $data = json_decode((string) wp_remote_retrieve_body($resp), true);
+        if ($code < 200 || $code >= 300) {
+            return new WP_Error('ftdp_http_' . $code, (string) ($data['error'] ?? ('FTDP returned HTTP ' . $code)));
+        }
+        return is_array($data) ? $data : ['ok' => true];
+    }
+
+    /**
+     * Publish a zero-PII salted post-purchase suppression hash so recent buyers stop seeing retargeting ads.
+     * Raw email addresses NEVER leave WordPress.
+     */
+    public function publish_blind_suppression(array $args) {
+        if (!$this->is_configured()) {
+            return new WP_Error('ftdp_unconfigured', 'FTDP credentials missing.');
+        }
+        if (!self::validate_endpoint($this->endpoint)) {
+            return new WP_Error('ftdp_invalid_endpoint', 'FTDP endpoint must be a valid public https:// URL.');
+        }
+        $domain = !empty($args['domain']) ? strtolower(preg_replace('/^www\./', '', trim((string) $args['domain']))) : $this->get_site_domain();
+        if (!$domain) {
+            return new WP_Error('ftdp_invalid_domain', 'A valid public site domain is required for suppressions.');
+        }
+        $hashes = [];
+        if (!empty($args['suppressedHashes']) && is_array($args['suppressedHashes'])) {
+            foreach ($args['suppressedHashes'] as $h) {
+                $clean = strtolower(trim((string) $h));
+                if (preg_match('/^0x[0-9a-f]{64}$/', $clean)) {
+                    $hashes[] = $clean;
+                }
+            }
+        }
+        if (!empty($args['email'])) {
+            $computed = $this->hash_post_purchase_suppression((string) $args['email']);
+            if ($computed) {
+                $hashes[] = $computed;
+            }
+        }
+        $hashes = array_values(array_unique($hashes));
+        if (empty($hashes)) {
+            return new WP_Error('ftdp_invalid_suppression', 'Provide an email or 0x SHA-256 suppression hash.');
+        }
+        $ttl_hours = isset($args['ttlHours']) ? max(1, min(2160, (int) $args['ttlHours'])) : 720;
+        $payload = [
+            'domain' => $domain,
+            'suppressedHashes' => array_slice($hashes, 0, 5000),
+            'ttlHours' => $ttl_hours,
+        ];
+        $resp = wp_safe_remote_post($this->endpoint . '/v1/retargeting/suppressions', [
+            'headers' => $this->write_headers(),
+            'body' => wp_json_encode($payload),
+            'timeout' => 12,
+            'redirection' => 0,
+        ]);
+        if (is_wp_error($resp)) {
+            return $resp;
+        }
+        $code = (int) wp_remote_retrieve_response_code($resp);
+        $data = json_decode((string) wp_remote_retrieve_body($resp), true);
+        if ($code < 200 || $code >= 300) {
+            return new WP_Error('ftdp_http_' . $code, (string) ($data['error'] ?? ('FTDP returned HTTP ' . $code)));
+        }
+        return is_array($data) ? $data : ['ok' => true];
+    }
+
     private function write_headers() {
         $headers = ['Content-Type' => 'application/json'];
         if (!empty($this->write_token)) {

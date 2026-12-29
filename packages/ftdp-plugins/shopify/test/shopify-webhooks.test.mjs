@@ -7,8 +7,11 @@ import {
   detectJurisdictionFromRequest,
   handleCustomerConsentSync,
   handleCustomerRedact,
+  handleOrderPaidSuppression,
+  handleRestockOrPriceDrop,
   hashEmail,
   hashPhone,
+  hashPostPurchaseSuppression,
   validateFtdpEndpoint,
   validateShopDomain,
   verifyShopifyAppProxySignature,
@@ -348,6 +351,127 @@ test("Shopify SSRF endpoint validation, dead shop domain fallback, 503 missing c
       body: JSON.stringify({ confirmToken: token }),
     });
     assert.equal(replay.status, 403);
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+  }
+});
+
+test("Shopify zero-PII retargeting auto-hooks: orders/paid suppression + restock & price-drop blind drops", async () => {
+  const calls = [];
+  const config = {
+    shopifyApiSecret: SECRET,
+    shopDomain: "demo.myshopify.com",
+    retargetingDomain: "shop.example",
+    endpoint: "https://ftdp.example",
+    deploymentId: DEP_ID,
+    writeToken: "wt_test",
+    enableRetargetingHooks: true,
+    fetchImpl: async (url, init) => {
+      calls.push({ url, body: JSON.parse(init.body) });
+      if (url.endsWith("/v1/retargeting/suppressions")) {
+        return new Response(JSON.stringify({ ok: true, suppressionId: "rts_1", count: 1 }), { status: 201 });
+      }
+      if (url.endsWith("/v1/retargeting/drops")) {
+        return new Response(JSON.stringify({ ok: true, drop: { dropId: "rtd_1" } }), { status: 201 });
+      }
+      return new Response(JSON.stringify({ saved: true }), { status: 200 });
+    },
+  };
+
+  // Unit check: post-purchase suppression sends salted 0x64hex hash, NEVER raw email
+  const supOut = await handleOrderPaidSuppression({ customer: { email: "Buyer@Shop.Example" } }, config);
+  assert.equal(supOut.ok, true);
+  assert.equal(supOut.suppressedHash, hashPostPurchaseSuppression(DEP_ID, "buyer@shop.example"));
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].url.endsWith("/v1/retargeting/suppressions"));
+  assert.ok(!JSON.stringify(calls[0].body).includes("buyer@shop.example"));
+  assert.equal(calls[0].body.domain, "shop.example");
+
+  // Server webhook integration tests (HMAC-verified)
+  const srv = createShopifyComplianceServer(config);
+  await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  try {
+    const port = srv.address().port;
+    const sendHook = async (topic, payload) => {
+      const raw = Buffer.from(JSON.stringify(payload));
+      const hmac = crypto.createHmac("sha256", SECRET).update(raw).digest("base64");
+      return fetch(`http://127.0.0.1:${port}/webhooks/shopify`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Shopify-Topic": topic,
+          "X-Shopify-Hmac-Sha256": hmac,
+        },
+        body: raw,
+      });
+    };
+
+    // 1. orders/paid webhook fires suppression
+    const paidRes = await sendHook("orders/paid", {
+      id: 1001,
+      customer: { email: "OrderBuyer@Example.com" },
+    });
+    assert.equal(paidRes.status, 200);
+    const paidJson = await paidRes.json();
+    assert.equal(paidJson.actions[0].action, "post_purchase_suppression");
+    assert.ok(!JSON.stringify(calls[1].body).includes("orderbuyer@example.com"));
+
+    // 2. products/update first event seeds out-of-stock baseline; second event restocks & drops price
+    const p1 = await sendHook("products/update", {
+      title: "Studio Crewneck",
+      handle: "studio-crewneck",
+      variants: [{ id: 55, price: "80.00", inventory_quantity: 0 }],
+    });
+    assert.equal(p1.status, 200);
+    assert.equal((await p1.json()).actions.length, 0);
+
+    const p2 = await sendHook("products/update", {
+      title: "Studio Crewneck",
+      handle: "studio-crewneck",
+      variants: [{ id: 55, price: "69.00", inventory_quantity: 12 }],
+    });
+    assert.equal(p2.status, 200);
+    const p2Actions = (await p2.json()).actions;
+    assert.equal(p2Actions.length, 2);
+    assert.ok(p2Actions.some((a) => a.alertType === "price_drop"));
+    assert.ok(p2Actions.some((a) => a.alertType === "restock"));
+    const dropBodies = calls.slice(-2);
+    assert.equal(dropBodies[0].body.ctaUrl, "https://shop.example/products/studio-crewneck");
+
+    // 3. Repeated identical webhook does NOT spam duplicate drops
+    const p3 = await sendHook("products/update", {
+      title: "Studio Crewneck",
+      handle: "studio-crewneck",
+      variants: [{ id: 55, price: "69.00", inventory_quantity: 12 }],
+    });
+    assert.equal(p3.status, 200);
+    assert.equal((await p3.json()).actions.length, 0);
+
+    // 4. inventory_levels/update detects 0 -> 5 restock
+    await sendHook("inventory_levels/update", { inventory_item_id: 901, location_id: 1, available: 0 });
+    const inv2 = await sendHook("inventory_levels/update", { inventory_item_id: 901, location_id: 1, available: 5 });
+    assert.equal(inv2.status, 200);
+    const inv2Json = await inv2.json();
+    assert.equal(inv2Json.actions.length, 1);
+    assert.equal(inv2Json.actions[0].alertType, "restock");
+
+    // Direct helper check: compare_at_price triggers price_drop on first sighting
+    const directDrop = await handleRestockOrPriceDrop(
+      "products/update",
+      {
+        title: "AI Tee",
+        handle: "ai-tee",
+        variants: [{ id: 99, price: "50.00", compare_at_price: "69.00", inventory_quantity: 4 }],
+      },
+      config
+    );
+    assert.equal(directDrop.length, 1);
+    assert.equal(directDrop[0].alertType, "price_drop");
+
+    // 5. shop/redact clears variant/inventory caches
+    const sr = await sendHook("shop/redact", { shop_domain: "demo.myshopify.com" });
+    assert.equal(sr.status, 200);
+    assert.equal((await sr.json()).clearedLocalState, true);
   } finally {
     await new Promise((resolve) => srv.close(resolve));
   }

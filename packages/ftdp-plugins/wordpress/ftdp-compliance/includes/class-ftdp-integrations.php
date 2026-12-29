@@ -10,10 +10,16 @@ class FTDP_Compliance_Integrations {
         add_action('rest_api_init', [__CLASS__, 'register_rest_routes']);
         add_action('init', [__CLASS__, 'register_shortcodes_and_block']);
 
-        // WooCommerce Checkout opt-in checkboxes + order meta
+        // WooCommerce Checkout opt-in checkboxes + order meta + zero-PII retargeting hooks
         if (get_option('ftdp_enable_woocommerce', '1') === '1') {
             add_action('woocommerce_review_order_before_submit', [__CLASS__, 'wc_render_checkboxes']);
             add_action('woocommerce_checkout_order_processed', [__CLASS__, 'wc_process_order'], 20, 3);
+        }
+        if (get_option('ftdp_enable_retargeting_hooks', '1') === '1') {
+            add_action('woocommerce_payment_complete', [__CLASS__, 'wc_handle_post_purchase_suppression'], 20, 1);
+            add_action('woocommerce_order_status_completed', [__CLASS__, 'wc_handle_post_purchase_suppression'], 20, 1);
+            add_action('woocommerce_product_set_stock_status', [__CLASS__, 'wc_handle_stock_status_change'], 20, 3);
+            add_action('woocommerce_update_product', [__CLASS__, 'wc_handle_product_price_update'], 20, 2);
         }
 
         // Contact Form 7 & WPForms auto-capture
@@ -649,6 +655,125 @@ class FTDP_Compliance_Integrations {
                 'listSlug' => 'woocommerce-sms',
                 'sourceHook' => 'woocommerce',
             ]);
+        }
+    }
+
+    /**
+     * Zero-PII post-purchase suppression hook: sends salted SHA-256 hash once per paid order
+     * so recent buyers stop seeing retargeting ads without exposing their email.
+     */
+    public static function wc_handle_post_purchase_suppression($order_id) {
+        if (!function_exists('wc_get_order')) {
+            return;
+        }
+        $order = wc_get_order($order_id);
+        if (!$order || !is_object($order)) {
+            return;
+        }
+        if ($order->get_meta('_ftdp_suppression_sent', true) === '1') {
+            return;
+        }
+        $email = method_exists($order, 'get_billing_email') ? (string) $order->get_billing_email() : '';
+        if (!$email) {
+            return;
+        }
+        $client = new FTDP_Compliance_Client();
+        $res = $client->publish_blind_suppression([
+            'email' => $email,
+            'ttlHours' => 720,
+        ]);
+        if (!is_wp_error($res)) {
+            $order->update_meta_data('_ftdp_suppression_sent', '1');
+            $order->save();
+        }
+    }
+
+    /**
+     * WooCommerce restock Blind Drop hook (outofstock -> instock transition only).
+     */
+    public static function wc_handle_stock_status_change($product_id, $stock_status, $product = null) {
+        $pid = (int) $product_id;
+        if ($pid <= 0) {
+            return;
+        }
+        $prev = (string) get_post_meta($pid, '_ftdp_last_stock_status', true);
+        $next = strtolower(trim((string) $stock_status));
+        update_post_meta($pid, '_ftdp_last_stock_status', $next);
+        if ($prev !== 'outofstock' || $next !== 'instock') {
+            return;
+        }
+        $cd_key = 'ftdp_drop_cd_' . $pid . '_restock';
+        if (get_transient($cd_key)) {
+            return;
+        }
+        if (!$product && function_exists('wc_get_product')) {
+            $product = wc_get_product($pid);
+        }
+        $title = ($product && is_object($product) && method_exists($product, 'get_name'))
+            ? (string) $product->get_name()
+            : get_the_title($pid);
+        $title = sanitize_text_field($title ?: 'Product');
+        $permalink = get_permalink($pid) ?: home_url('/');
+        $client = new FTDP_Compliance_Client();
+        $res = $client->publish_blind_drop([
+            'alertType' => 'restock',
+            'headline' => 'Back in Stock: ' . $title,
+            'bodyText' => $title . ' is available again — zero email, private OfferBox alert.',
+            'ctaUrl' => $permalink,
+            'offerUsdc' => 0,
+            'ttlHours' => 168,
+        ]);
+        if (!is_wp_error($res)) {
+            set_transient($cd_key, '1', 60);
+        }
+    }
+
+    /**
+     * WooCommerce price-drop Blind Drop hook (triggers when saved price drops by >= $0.01).
+     */
+    public static function wc_handle_product_price_update($product_id, $product = null) {
+        $pid = (int) $product_id;
+        if ($pid <= 0) {
+            return;
+        }
+        if (!$product && function_exists('wc_get_product')) {
+            $product = wc_get_product($pid);
+        }
+        if (!$product || !is_object($product) || !method_exists($product, 'get_price')) {
+            return;
+        }
+        $raw_price = $product->get_price();
+        if ($raw_price === '' || !is_numeric($raw_price)) {
+            return;
+        }
+        $cur_price = (float) $raw_price;
+        $prev_raw = get_post_meta($pid, '_ftdp_last_price', true);
+        update_post_meta($pid, '_ftdp_last_price', (string) $cur_price);
+        if ($prev_raw === '' || !is_numeric($prev_raw)) {
+            return;
+        }
+        $prev_price = (float) $prev_raw;
+        if ($prev_price <= 0 || $cur_price <= 0 || $cur_price > ($prev_price - 0.01)) {
+            return;
+        }
+        $cd_key = 'ftdp_drop_cd_' . $pid . '_price_drop';
+        if (get_transient($cd_key)) {
+            return;
+        }
+        $title = method_exists($product, 'get_name') ? (string) $product->get_name() : get_the_title($pid);
+        $title = sanitize_text_field($title ?: 'Product');
+        $permalink = get_permalink($pid) ?: home_url('/');
+        $client = new FTDP_Compliance_Client();
+        $res = $client->publish_blind_drop([
+            'alertType' => 'price_drop',
+            'headline' => 'Price Drop: ' . $title,
+            'bodyText' => sprintf('Now $%.2f (was $%.2f) — zero email, private OfferBox alert.', $cur_price, $prev_price),
+            'ctaUrl' => $permalink,
+            'offerUsdc' => 0,
+            'ttlHours' => 168,
+        ]);
+        if (!is_wp_error($res)) {
+            set_transient($cd_key, '1', 60);
         }
     }
 

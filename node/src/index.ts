@@ -19,6 +19,7 @@ import { DailyEpochSnapshotWorker } from "./agentic/dailySnapshot";
 import { LEGACY_UNION_ALIASES } from "./agentic/agenticStore";
 import { enrollDeploymentInRelevantUnions } from "./agentic/unionRouting";
 import { SolanaForceRevokeWorker } from "./agentic/forceRevoke";
+import { AudienceBriefSyncWorker } from "./agentic/audienceBriefSync";
 import { resolveSolanaUnionConfig } from "./solanaConfig";
 
 function ensureCanonicalSolanaUnions(store: FtdpStore) {
@@ -540,6 +541,14 @@ const forceRevokeWorker =
   !isReplicaMode && revokeInboxAddress && process.env.FTDP_SOLANA_REVOKE_SCANNER !== "false"
     ? new SolanaForceRevokeWorker(store, revokeInboxAddress)
     : null;
+const audienceBriefSyncWorker =
+  !isReplicaMode && process.env.FTDP_AUDIENCE_BRIEF_SYNC !== "false"
+    ? new AudienceBriefSyncWorker(store, {
+        piiCrypto,
+        directWebhookUrl: process.env.FTDP_PANORAMA_BRIEF_WEBHOOK_URL || undefined,
+        directWebhookSecret: process.env.FTDP_PANORAMA_BRIEF_WEBHOOK_SECRET || undefined,
+      })
+    : null;
 if (
   isProdRuntime &&
   !isReplicaMode &&
@@ -597,6 +606,10 @@ async function bootstrap() {
           : parseIntervalEnv("FTDP_SOLANA_REVOKE_INTERVAL_MS", 300_000);
         forceRevokeWorker.start(revokePollMs);
       }
+      if (audienceBriefSyncWorker) {
+        const briefSyncMs = parseIntervalEnv("FTDP_AUDIENCE_BRIEF_SYNC_MS", 3_600_000);
+        audienceBriefSyncWorker.start(briefSyncMs);
+      }
     });
   });
 
@@ -612,6 +625,7 @@ async function bootstrap() {
     meteringWorker?.stop();
     dailySnapshotWorker?.stop();
     forceRevokeWorker?.stop();
+    audienceBriefSyncWorker?.stop();
 
     const forceExitTimer = setTimeout(() => {
       console.error(JSON.stringify({ level: "error", msg: "graceful shutdown timed out; forcing exit" }));

@@ -6,13 +6,13 @@ embedded = false
 handle = "ftdp-compliance"
 
 [access_scopes]
-scopes = "read_customers,read_orders,write_pixels"
+scopes = "read_customers,read_orders,read_products,read_inventory,write_pixels"
 
 [webhooks]
 api_version = "2025-01"
 
   [[webhooks.subscriptions]]
-  topics = ["customers/create", "customers/update", "orders/paid"]
+  topics = ["customers/create", "customers/update", "orders/paid", "products/update", "inventory_levels/update"]
   uri = "/webhooks/shopify"
 
   [[webhooks.subscriptions]]

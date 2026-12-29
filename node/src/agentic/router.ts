@@ -141,6 +141,7 @@ import {
   RETARGETING_COHORT_K_THRESHOLD,
 } from "./retargeting";
 import { evaluateEncryptedHeAuction } from "./heMatch";
+import { buildUnionAudienceBrief, syncAudienceBriefsToWebhooks } from "./audienceBriefSync";
 import { verifyConsentReceipt } from "./receipts";
 import { assertSafeExternalUrl, SafeFetchOptions } from "./ssrfGuard";
 import {
@@ -263,6 +264,7 @@ export interface AgenticResponseOutput {
 const VALID_WEBHOOK_EVENTS = new Set<WebhookEventName>([
   "union.query_settled",
   "union.epoch_distributed",
+  "union.audience_brief_updated",
   "rfd.cleared",
   "compliance.opt_in_recorded",
   "compliance.revoked",
@@ -4108,6 +4110,51 @@ export async function tryHandleAgenticRoute(
     });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, res.data, { "Cache-Control": "no-store" });
+  }
+
+  // 15G. Automated Union -> Panorama k>=20 Audience-Brief Sync (zero PII, zCDP noise, HMAC-signed webhooks)
+  if (pathname === "/v1/retargeting/audience-brief" && method === "GET") {
+    if (!consumeIpRouteLimit("retargeting_audience_brief", clientIp, 60, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited" });
+    }
+    const unionId = (url.searchParams.get("unionId") || "ftdp-panorama-behavioral-ad-union").trim();
+    const region = url.searchParams.get("region") || undefined;
+    if (region !== undefined && normalizeRegionCohort(region) === null) {
+      return jsonReply(400, {
+        error: "invalid_region_filter",
+        message: "Expected ISO-2 country or country-subregion (e.g. US, US-CA)",
+      });
+    }
+    const res = buildUnionAudienceBrief({ store, unionId, region, nowSec });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, res.brief, { "Cache-Control": "public, max-age=60" });
+  }
+
+  if (pathname === "/v1/retargeting/audience-brief/sync" && method === "POST") {
+    if (!requireNodeOperator()) return operatorDenied();
+    const parsed = parsePlainObjectBody(parseBody);
+    const body = parsed.ok ? (parsed.body as Record<string, unknown>) : {};
+    const unionId = typeof body.unionId === "string" && body.unionId.trim() ? body.unionId.trim() : undefined;
+    const region = typeof body.region === "string" && body.region.trim() ? body.region.trim() : undefined;
+    if (region !== undefined && normalizeRegionCohort(region) === null) {
+      return jsonReply(400, {
+        error: "invalid_region_filter",
+        message: "Expected ISO-2 country or country-subregion (e.g. US, US-CA)",
+      });
+    }
+    const force = body.force === true;
+    const out = await syncAudienceBriefsToWebhooks({
+      store,
+      ...(unionId ? { unionIds: [unionId] } : {}),
+      region,
+      force,
+      nowSec,
+      piiCrypto,
+      fetchOpts: ctx.outboundFetchOpts,
+      directWebhookUrl: process.env.FTDP_PANORAMA_BRIEF_WEBHOOK_URL || undefined,
+      directWebhookSecret: process.env.FTDP_PANORAMA_BRIEF_WEBHOOK_SECRET || undefined,
+    });
+    return jsonReply(200, { ok: true, ...out }, { "Cache-Control": "no-store" });
   }
 
   return null;

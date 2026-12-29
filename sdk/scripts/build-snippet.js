@@ -767,11 +767,56 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       policyHash: "",
       jurisdiction: "GLOBAL",
       defaultListSlug: "default-contacts"
-    }
+    },
+    consentListeners: []
   };
 
-  function hasConsent() {
-    try { return BigInt(state.consentFlags || "0") > 0n; } catch (_) { return false; }
+  function parseMaskBigInt(raw) {
+    try {
+      var s = String(raw === undefined || raw === null ? "0" : raw).trim();
+      if (!s) return 0n;
+      var v = BigInt(s);
+      return v > 0n ? v : 0n;
+    } catch (_) {
+      return 0n;
+    }
+  }
+
+  function hasConsent(requiredMask) {
+    var current = parseMaskBigInt(state.consentFlags);
+    if (requiredMask === undefined || requiredMask === null) {
+      return current > 0n;
+    }
+    var req = parseMaskBigInt(requiredMask);
+    if (req <= 0n) return false;
+    return (current & req) === req;
+  }
+
+  function notifyConsentListeners() {
+    var currentStr = String(state.consentFlags || "0");
+    var list = state.consentListeners.slice();
+    for (var i = 0; i < list.length; i++) {
+      var entry = list[i];
+      if (!entry || entry.removed) continue;
+      var granted = hasConsent(entry.mask);
+      var wasGranted = entry.lastGranted;
+      entry.lastGranted = granted;
+      if (granted && (!entry.fired || (entry.repeat && !wasGranted))) {
+        entry.fired = true;
+        try {
+          entry.fn({ consentFlags: currentStr, requiredMask: entry.mask.toString() });
+        } catch (_) {}
+      } else if (!granted && wasGranted && typeof entry.onRevoke === "function") {
+        try {
+          entry.onRevoke({ consentFlags: currentStr, requiredMask: entry.mask.toString() });
+        } catch (_) {}
+      }
+    }
+    try {
+      if (typeof CustomEvent === "function" && typeof global.dispatchEvent === "function") {
+        global.dispatchEvent(new CustomEvent("ftdp:consent-change", { detail: { consentFlags: currentStr } }));
+      }
+    } catch (_) {}
   }
 
   function startActiveTimer() {
@@ -1413,7 +1458,49 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
         );
       }
       attachBrowserAutoCapture();
+      notifyConsentListeners();
       return FTDP;
+    },
+    hasConsent: function (requiredMask) {
+      return hasConsent(requiredMask);
+    },
+    /**
+     * Gate third-party marketing/retargeting pixels (e.g., Google Ads, Meta, X, Reddit, TikTok)
+     * behind an explicit FTDP consent bitmask — e.g. bit \`8\` (\`AD_PERSONALIZATION\`).
+     * Fires immediately if already granted, or once when consent is later granted.
+     * Returns an unsubscribe function.
+     */
+    onConsent: function (requiredMask, callback, opts) {
+      if (typeof callback !== "function") {
+        return function () {};
+      }
+      var mask = parseMaskBigInt(requiredMask);
+      if (mask <= 0n) {
+        return function () {};
+      }
+      var options = opts && typeof opts === "object" ? opts : {};
+      var entry = {
+        mask: mask,
+        fn: callback,
+        onRevoke: typeof options.onRevoke === "function" ? options.onRevoke : null,
+        repeat: options.repeat === true,
+        fired: false,
+        lastGranted: false,
+        removed: false
+      };
+      state.consentListeners.push(entry);
+      if (hasConsent(mask)) {
+        entry.lastGranted = true;
+        entry.fired = true;
+        try {
+          callback({ consentFlags: String(state.consentFlags || "0"), requiredMask: mask.toString() });
+        } catch (_) {}
+      }
+      return function () {
+        entry.removed = true;
+        var idx = state.consentListeners.indexOf(entry);
+        if (idx !== -1) state.consentListeners.splice(idx, 1);
+      };
     },
     setConsent: function (flagsBitmask) {
       state.consentFlags = String(flagsBitmask);
@@ -1425,6 +1512,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
         state.isReturningReader = anonSession.isReturningReader;
       }
       emitInitialPageView();
+      notifyConsentListeners();
       return FTDP;
     },
     setContributorWallet: function (walletAddress, solanaAddress) {
@@ -1559,6 +1647,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
           state.isReturningReader = anonSession.isReturningReader;
         }
         emitInitialPageView();
+        notifyConsentListeners();
       }
       var headers = { "Content-Type": "application/json" };
       if (state.apiKey) headers["x-ftdp-api-key"] = state.apiKey;
@@ -1618,6 +1707,7 @@ const snippetSource = `/* Fair Trade Data Protocol (FTDP) Auto-Capture & Complia
       }
       if (revokePurposes.length === 0 || revokePurposes.indexOf("*") !== -1) {
         state.consentFlags = "0";
+        notifyConsentListeners();
       }
       var headers = { "Content-Type": "application/json" };
       if (state.apiKey) headers["x-ftdp-api-key"] = state.apiKey;

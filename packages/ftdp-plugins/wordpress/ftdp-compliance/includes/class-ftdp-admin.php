@@ -66,7 +66,7 @@ class FTDP_Compliance_Admin {
         register_setting('ftdp_compliance', 'ftdp_default_list_slug', ['sanitize_callback' => 'sanitize_title']);
 
         $bool_opts = [
-            'ftdp_enqueue_snippet', 'ftdp_enable_woocommerce', 'ftdp_enable_cf7',
+            'ftdp_enqueue_snippet', 'ftdp_enable_woocommerce', 'ftdp_enable_retargeting_hooks', 'ftdp_enable_cf7',
             'ftdp_enable_wpforms', 'ftdp_enable_cron_sync', 'ftdp_purge_on_uninstall',
         ];
         foreach ($bool_opts as $opt) {
@@ -265,7 +265,8 @@ class FTDP_Compliance_Admin {
                         <tr>
                             <th>WooCommerce Checkout</th>
                             <td>
-                                <label><input type="checkbox" name="ftdp_enable_woocommerce" value="1" <?php checked(get_option('ftdp_enable_woocommerce', '1'), '1'); ?> /> Add Email &amp; TCPA SMS consent checkboxes to WooCommerce checkout &amp; attach proof hash to order meta</label>
+                                <label><input type="checkbox" name="ftdp_enable_woocommerce" value="1" <?php checked(get_option('ftdp_enable_woocommerce', '1'), '1'); ?> /> Add Email &amp; TCPA SMS consent checkboxes to WooCommerce checkout &amp; attach proof hash to order meta</label><br/>
+                                <label><input type="checkbox" name="ftdp_enable_retargeting_hooks" value="1" <?php checked(get_option('ftdp_enable_retargeting_hooks', '1'), '1'); ?> /> Auto-publish zero-PII restock &amp; price-drop Blind Drops (<code>/v1/retargeting/drops</code>) and post-purchase suppression hashes (<code>/v1/retargeting/suppressions</code>)</label>
                             </td>
                         </tr>
                         <tr>

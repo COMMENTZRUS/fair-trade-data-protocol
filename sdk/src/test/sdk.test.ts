@@ -1059,3 +1059,116 @@ test("Hardening regressions: merkle input validation, Token-2022 reject on admin
   assert.equal(captured[1].body.listSlug, "eu-news");
   assert.ok(!JSON.stringify(captured[1].body).includes("alice@example.com"));
 });
+
+test("Snippet FTDP.hasConsent & FTDP.onConsent(8, fn) gate ad pixels strictly behind AD_PERSONALIZATION bit", async () => {
+  const snippetPath = path.resolve(__dirname, "..", "ftdp-snippet.js");
+  const source = fs.readFileSync(snippetPath, "utf8");
+  const dispatchedEvents: Array<{ type: string; detail?: unknown }> = [];
+  const sandbox: Record<string, unknown> = {
+    crypto: globalThis.crypto,
+    TextEncoder,
+    URLSearchParams,
+    CustomEvent: class MockCustomEvent {
+      type: string;
+      detail: unknown;
+      constructor(type: string, init?: { detail?: unknown }) {
+        this.type = type;
+        this.detail = init?.detail;
+      }
+    },
+    dispatchEvent: (ev: { type: string; detail?: unknown }) => {
+      dispatchedEvents.push({ type: ev.type, detail: ev.detail });
+      return true;
+    },
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }),
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(source, sandbox);
+
+  const FTDP = sandbox.FTDP as {
+    init: (cfg: Record<string, unknown>) => unknown;
+    setConsent: (flags: string | number) => unknown;
+    hasConsent: (mask?: string | number) => boolean;
+    onConsent: (
+      mask: string | number,
+      cb: (info: { consentFlags: string; requiredMask: string }) => void,
+      opts?: { onRevoke?: (info: { consentFlags: string; requiredMask: string }) => void; repeat?: boolean }
+    ) => () => void;
+    recordRevocation: (opts: Record<string, unknown>) => Promise<unknown>;
+  };
+
+  FTDP.init({ endpoint: "https://node.fairtradedata.org", deploymentId: "0x" + "22".repeat(32), consentFlags: "0" });
+  assert.equal(FTDP.hasConsent(), false);
+  assert.equal(FTDP.hasConsent(8), false);
+
+  let adFired = 0;
+  let adRevoked = 0;
+  let repeatFired = 0;
+  let throwingFired = 0;
+  const unsubAd = FTDP.onConsent(
+    8,
+    () => {
+      adFired += 1;
+    },
+    {
+      onRevoke: () => {
+        adRevoked += 1;
+      },
+    }
+  );
+  FTDP.onConsent(8, () => {
+    throwingFired += 1;
+    throw new Error("pixel failed");
+  });
+  FTDP.onConsent(
+    1 | 8,
+    () => {
+      repeatFired += 1;
+    },
+    { repeat: true }
+  );
+  const unsubEarly = FTDP.onConsent(8, () => {
+    throw new Error("should never fire after unsubscribe");
+  });
+  unsubEarly();
+
+  // Analytics + Data Union (1 | 2 = 3) must NOT fire bit-8 ad pixel listeners
+  FTDP.setConsent("3");
+  assert.equal(FTDP.hasConsent(), true);
+  assert.equal(FTDP.hasConsent(1), true);
+  assert.equal(FTDP.hasConsent(8), false);
+  assert.equal(adFired, 0);
+  assert.equal(repeatFired, 0);
+
+  // Grant bit 8 (1 | 2 | 8 = 11) -> fires once, throwing listener is isolated
+  FTDP.setConsent("11");
+  assert.equal(FTDP.hasConsent(8), true);
+  assert.equal(FTDP.hasConsent(1 | 8), true);
+  assert.equal(adFired, 1);
+  assert.equal(throwingFired, 1);
+  assert.equal(repeatFired, 1);
+
+  // Calling setConsent("11") again does not double-fire
+  FTDP.setConsent("11");
+  assert.equal(adFired, 1);
+  assert.equal(repeatFired, 1);
+
+  // Full revocation triggers onRevoke and clears consent
+  await FTDP.recordRevocation({ email: "bob@example.com" });
+  assert.equal(FTDP.hasConsent(8), false);
+  assert.equal(adRevoked, 1);
+
+  // Re-granting fires repeat listener but NOT default one-shot pixel listener
+  FTDP.setConsent("9");
+  assert.equal(adFired, 1);
+  assert.equal(repeatFired, 2);
+
+  unsubAd();
+  // Late registration when already granted fires immediately
+  let immediateFired = false;
+  FTDP.onConsent(8, () => {
+    immediateFired = true;
+  });
+  assert.equal(immediateFired, true);
+  assert.ok(dispatchedEvents.some((e) => e.type === "ftdp:consent-change"));
+});
