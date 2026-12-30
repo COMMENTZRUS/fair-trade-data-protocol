@@ -19,7 +19,7 @@ import {
   SOLANA_MAINNET_USDC_MINT,
   UsdcPayoutRail,
 } from "@ftdp/sdk";
-import { FtdpStore } from "./store";
+import { FtdpStore, type DefraOutboxPayload } from "./store";
 import { validateFtdpRecord } from "./validation";
 import { DefraClient } from "./defraClient";
 import { isEncryptedPiiEnvelope, isHighEntropyClientVaultKey, PiiEnvelopeCrypto } from "./piiCrypto";
@@ -42,7 +42,7 @@ import {
   signJwt,
   walletsEqual,
 } from "./auth";
-import { meterUnionContributions } from "./metering";
+import { meterUnionContributionsAsync } from "./metering";
 import {
   ensureAgenticState,
   getOrInitEpochNoiseSecret,
@@ -62,7 +62,7 @@ import {
   sampleDiscreteGaussian,
 } from "./agentic/privacyMath";
 import { pruneAllExpiredCleanRoomDatasets } from "./agentic/enterpriseRooms";
-import { PublisherSybilLimiter } from "./agentic/piiGuard";
+import { PublisherSybilLimiter, scanForRawPii } from "./agentic/piiGuard";
 import { tryHandleAgenticRoute } from "./agentic/router";
 import {
   extractHeliusWebhookSignatures,
@@ -649,8 +649,101 @@ export function createFtdpServer(options: FtdpServerOptions) {
 
   const piiCrypto = options.piiCrypto ?? new PiiEnvelopeCrypto(process.env.FTDP_PII_MASTER_KEY);
   const defraClient = options.defraClient;
+  const defraSyncMode: "inline" | "outbox" =
+    (process.env.FTDP_DEFRADB_SYNC_MODE || "inline").trim().toLowerCase() === "outbox" ? "outbox" : "inline";
+  const keepLocalPiiCache = process.env.FTDP_LOCAL_PII_CACHE === "true";
   const chainBridge = options.chainBridge;
   const reaper = options.reaper ?? new GrantExpirationReaper(defraClient, store);
+
+  async function syncDefraRecord(
+    rec: { meta: FtdpRecord["meta"]; flags: string; anon: Record<string, unknown> },
+    encryptedPiiEnvelope?: { piiCiphertext: string; kmsKeyVersion: string }
+  ): Promise<{ docId: string; cid?: string }> {
+    if (!defraClient) throw new Error("DefraDB client not configured");
+    const created = await defraClient.createAnonRecord({
+      meta: rec.meta,
+      flags: rec.flags,
+      anon: rec.anon,
+    });
+    let defraPiiDocId: string | undefined;
+    try {
+      if (encryptedPiiEnvelope) {
+        const piiCreated = await defraClient.createPiiVaultRecord({
+          recordId: rec.meta.recordId,
+          deploymentId: rec.meta.deploymentId,
+          uidHash: rec.meta.uidHash,
+          piiCiphertext: encryptedPiiEnvelope.piiCiphertext,
+          kmsKeyVersion: encryptedPiiEnvelope.kmsKeyVersion,
+          timestamp: rec.meta.timestamp,
+        });
+        defraPiiDocId = piiCreated.docId;
+      }
+      await defraClient.upsertConsentState({
+        deploymentId: rec.meta.deploymentId,
+        uidHash: rec.meta.uidHash,
+        flags: rec.flags,
+        updatedAt: rec.meta.timestamp,
+      });
+    } catch (dualWriteErr) {
+      // Best-effort compensating rollback of BOTH FtdpPiiVault and FtdpAnonRecord if secondary write fails
+      if (defraPiiDocId) {
+        await defraClient.deleteDocument("FtdpPiiVault", defraPiiDocId).catch(() => {});
+      }
+      await defraClient.deleteDocument("FtdpAnonRecord", created.docId).catch(() => {});
+      throw dualWriteErr;
+    }
+    return created;
+  }
+
+  let outboxDraining: Promise<{ drained: number; failed: number }> | null = null;
+  let outboxClosed = false;
+  let outboxTimer: ReturnType<typeof setInterval> | null = null;
+
+  const drainDefraOutboxOnce = async (): Promise<{ drained: number; failed: number }> => {
+    if (!defraClient || outboxClosed) return { drained: 0, failed: 0 };
+    if (outboxDraining) return outboxDraining;
+    outboxDraining = (async () => {
+      let drained = 0;
+      let failed = 0;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const due = await store.listDueDefraOutboxAsync(nowSec, 50);
+      const ackIds: string[] = [];
+      for (const item of due) {
+        if (outboxClosed) break;
+        try {
+          await syncDefraRecord(item.payload.record, item.payload.encryptedPiiEnvelope);
+          ackIds.push(item.id);
+          drained += 1;
+        } catch (err) {
+          failed += 1;
+          const backoffSec = Math.min(60, Math.pow(2, Math.min(item.attempts, 6)));
+          const errMsg = err instanceof Error ? err.message : String(err);
+          await store.nackDefraOutboxAsync(item.id, Math.floor(Date.now() / 1000) + backoffSec, errMsg);
+        }
+      }
+      if (ackIds.length > 0) {
+        await store.ackDefraOutboxAsync(ackIds);
+      }
+      return { drained, failed };
+    })().finally(() => {
+      outboxDraining = null;
+    });
+    return outboxDraining;
+  };
+
+  const scheduleDefraOutboxDrain = () => {
+    if (!defraClient || defraSyncMode !== "outbox" || outboxClosed) return;
+    setImmediate(() => {
+      void drainDefraOutboxOnce().catch(() => {});
+    });
+  };
+
+  if (defraClient && defraSyncMode === "outbox") {
+    outboxTimer = setInterval(() => {
+      void drainDefraOutboxOnce().catch(() => {});
+    }, 250);
+    outboxTimer.unref?.();
+  }
 
   const buildDeploymentTree = (deploymentId: string): ConsentMerkleTree =>
     store.getConsentTree(deploymentId).tree;
@@ -678,6 +771,20 @@ export function createFtdpServer(options: FtdpServerOptions) {
       );
     });
 
+  function isAnonPiiClean(anon: Record<string, unknown>): boolean {
+    const anonForPiiScan: Record<string, unknown> = { ...anon };
+    if (typeof anonForPiiScan.contributorWallet === "string" && ethers.isAddress(anonForPiiScan.contributorWallet)) {
+      delete anonForPiiScan.contributorWallet;
+    }
+    if (
+      typeof anonForPiiScan.contributorSolanaWallet === "string" &&
+      isValidSolanaPubkey(anonForPiiScan.contributorSolanaWallet)
+    ) {
+      delete anonForPiiScan.contributorSolanaWallet;
+    }
+    return !scanForRawPii(anonForPiiScan, "ingest.anon");
+  }
+
   /**
    * Shared permissioned anon-record filter & verifier used across
    * `/api/v1/deployments/:id/records/read`, `/v1/query/anon`, and `/v1/compute/jobs`.
@@ -689,6 +796,8 @@ export function createFtdpServer(options: FtdpServerOptions) {
     requiredFlags?: bigint;
     sinceTimestamp?: number;
     useDefra?: boolean;
+    limit?: number;
+    cursor?: string;
   }): Promise<{
     tree: ConsentMerkleTree;
     records: Array<{
@@ -734,10 +843,12 @@ export function createFtdpServer(options: FtdpServerOptions) {
         });
       }
     } else {
-      const matched = store.queryAnonCandidates({
+      const matched = await store.queryAnonCandidatesAsync({
         deploymentId: params.deploymentId,
         dataId: params.dataId,
         sinceTimestamp: params.sinceTimestamp,
+        limit: params.limit,
+        cursor: params.cursor,
       });
       for (const rec of matched) {
         candidates.push({ meta: rec.meta, anon: rec.anon });
@@ -1207,7 +1318,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
         }
       }
 
-      if (store.hasRecordId(rec.meta.deploymentId, rec.meta.recordId)) {
+      if (await store.hasRecordIdAsync(rec.meta.deploymentId, rec.meta.recordId)) {
         return reply(409, { error: "Duplicate recordId", recordId: rec.meta.recordId });
       }
 
@@ -1233,49 +1344,38 @@ export function createFtdpServer(options: FtdpServerOptions) {
 
       let defraDocId: string | undefined;
       let defraCid: string | undefined;
-      let defraPiiDocId: string | undefined;
+      let defraOutboxPayload: DefraOutboxPayload | undefined;
       if (defraClient) {
-        const created = await defraClient.createAnonRecord(rec);
-        defraDocId = created.docId;
-        defraCid = created.cid;
-        try {
-          if (encryptedPiiEnvelope) {
-            const piiCreated = await defraClient.createPiiVaultRecord({
-              recordId: rec.meta.recordId,
-              deploymentId: rec.meta.deploymentId,
-              uidHash: rec.meta.uidHash,
-              piiCiphertext: encryptedPiiEnvelope.piiCiphertext,
-              kmsKeyVersion: encryptedPiiEnvelope.kmsKeyVersion,
-              timestamp: rec.meta.timestamp,
-            });
-            defraPiiDocId = piiCreated.docId;
-          }
-          await defraClient.upsertConsentState({
-            deploymentId: rec.meta.deploymentId,
-            uidHash: rec.meta.uidHash,
-            flags: rec.flags,
-            updatedAt: rec.meta.timestamp,
-          });
-        } catch (dualWriteErr) {
-          // Best-effort compensating rollback of BOTH FtdpPiiVault and FtdpAnonRecord if secondary write fails
-          if (defraPiiDocId) {
-            await defraClient.deleteDocument("FtdpPiiVault", defraPiiDocId).catch(() => {});
-          }
-          await defraClient.deleteDocument("FtdpAnonRecord", defraDocId).catch(() => {});
-          throw dualWriteErr;
+        if (defraSyncMode === "inline") {
+          const created = await syncDefraRecord(rec, encryptedPiiEnvelope);
+          defraDocId = created.docId;
+          defraCid = created.cid;
+        } else {
+          // Outbox stores ONLY zero-PII anon payload + already-encrypted AES-256-GCM envelope
+          defraOutboxPayload = {
+            record: { meta: rec.meta, flags: rec.flags, anon: rec.anon },
+            ...(encryptedPiiEnvelope ? { encryptedPiiEnvelope } : {}),
+          };
         }
       }
 
-      store.addRecord(
+      const writeOutcome = await store.addRecordAsync(
         rec.meta.deploymentId,
         {
           ...rec,
           ...(encryptedPiiEnvelope ? { pii: encryptedPiiEnvelope as unknown as Record<string, unknown> } : {}),
         },
-        { indexOnly: Boolean(defraClient) }
+        {
+          skipLocalPii: Boolean(defraClient && !keepLocalPiiCache),
+          piiClean: isAnonPiiClean(rec.anon),
+          ...(defraOutboxPayload ? { defraOutboxPayload } : {}),
+        }
       );
+      if (writeOutcome.duplicate) {
+        return reply(409, { error: "Duplicate recordId", recordId: rec.meta.recordId });
+      }
+      if (defraOutboxPayload) scheduleDefraOutboxDrain();
       ensureDeploymentEnrolledInRelevantUnions(rec.meta.deploymentId);
-      await store.flushIfAsync();
       metrics.ingestedRecords += 1;
       const merkle = store.getMerkleSummary(rec.meta.deploymentId);
       return reply(201, {
@@ -1287,6 +1387,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
         ...(encryptedPiiEnvelope ? { piiVaultMode: encryptedPiiEnvelope.kmsKeyVersion } : {}),
         ...(defraDocId ? { defraDocId } : {}),
         ...(defraCid ? { defraCid } : {}),
+        ...(defraOutboxPayload ? { defradbSyncQueued: true } : {}),
       });
     };
 
@@ -1381,6 +1482,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
 
       const toInsert: FtdpRecord[] = [];
       const seenBatchIds = new Set<string>();
+      const defraOutboxPayloads = defraClient && defraSyncMode === "outbox" ? new Map<string, DefraOutboxPayload>() : undefined;
       const results: Array<{ index: number; recordId?: string; status: "accepted" | "duplicate" | "invalid"; error?: string }> = [];
       let invalidCount = 0;
 
@@ -1392,7 +1494,10 @@ export function createFtdpServer(options: FtdpServerOptions) {
           continue;
         }
         const rec = validated.record;
-        if (seenBatchIds.has(rec.meta.recordId) || store.hasRecordId(rec.meta.deploymentId, rec.meta.recordId)) {
+        if (
+          seenBatchIds.has(rec.meta.recordId) ||
+          (await store.hasRecordIdAsync(rec.meta.deploymentId, rec.meta.recordId))
+        ) {
           results.push({ index: i, recordId: rec.meta.recordId, status: "duplicate" });
           continue;
         }
@@ -1405,32 +1510,13 @@ export function createFtdpServer(options: FtdpServerOptions) {
             : piiCrypto.encrypt(rec.meta.deploymentId, rec.pii, undefined, piiAadBinding);
         }
         if (defraClient) {
-          const created = await defraClient.createAnonRecord(rec);
-          let defraPiiDocId: string | undefined;
-          try {
-            if (encryptedPiiEnvelope) {
-              const piiCreated = await defraClient.createPiiVaultRecord({
-                recordId: rec.meta.recordId,
-                deploymentId: rec.meta.deploymentId,
-                uidHash: rec.meta.uidHash,
-                piiCiphertext: encryptedPiiEnvelope.piiCiphertext,
-                kmsKeyVersion: encryptedPiiEnvelope.kmsKeyVersion,
-                timestamp: rec.meta.timestamp,
-              });
-              defraPiiDocId = piiCreated.docId;
-            }
-            await defraClient.upsertConsentState({
-              deploymentId: rec.meta.deploymentId,
-              uidHash: rec.meta.uidHash,
-              flags: rec.flags,
-              updatedAt: rec.meta.timestamp,
+          if (defraSyncMode === "inline") {
+            await syncDefraRecord(rec, encryptedPiiEnvelope);
+          } else if (defraOutboxPayloads) {
+            defraOutboxPayloads.set(rec.meta.recordId, {
+              record: { meta: rec.meta, flags: rec.flags, anon: rec.anon },
+              ...(encryptedPiiEnvelope ? { encryptedPiiEnvelope } : {}),
             });
-          } catch (dualWriteErr) {
-            if (defraPiiDocId) {
-              await defraClient.deleteDocument("FtdpPiiVault", defraPiiDocId).catch(() => {});
-            }
-            await defraClient.deleteDocument("FtdpAnonRecord", created.docId).catch(() => {});
-            throw dualWriteErr;
           }
         }
         toInsert.push({
@@ -1440,12 +1526,15 @@ export function createFtdpServer(options: FtdpServerOptions) {
         results.push({ index: i, recordId: rec.meta.recordId, status: "accepted" });
       }
 
-      const batchOutcome = store.addRecordsBatch(bodyDepId, toInsert, { indexOnly: Boolean(defraClient) });
+      const batchOutcome = await store.addRecordsBatchAsync(bodyDepId, toInsert, {
+        skipLocalPii: Boolean(defraClient && !keepLocalPiiCache),
+        ...(defraOutboxPayloads && defraOutboxPayloads.size > 0 ? { defraOutboxPayloads } : {}),
+      });
       if (batchOutcome.added > 0) {
+        if (defraOutboxPayloads && defraOutboxPayloads.size > 0) scheduleDefraOutboxDrain();
         ensureDeploymentEnrolledInRelevantUnions(bodyDepId);
       }
-      await store.flushIfAsync();
-      // Reconcile intra-batch duplicates detected atomically by addRecordsBatch
+      // Reconcile intra-batch duplicates detected atomically by addRecordsBatchAsync
       const acceptedById = new Map(batchOutcome.results.map((r) => [r.recordId, r.status]));
       for (const r of results) {
         if (r.status === "accepted" && r.recordId && acceptedById.get(r.recordId) === "duplicate") {
@@ -1627,6 +1716,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
       if (method === "GET" && pathname === "/health") {
         const defradbConnected = defraClient ? await defraClient.healthCheck() : false;
         const storageHealthy = store.isStorageHealthy();
+        const defradbOutboxDepth = defraClient && defraSyncMode === "outbox" ? await store.getDefraOutboxDepthAsync() : 0;
         const isOk = !draining && storageHealthy && (!defraClient || defradbConnected);
         const solanaUsdcMint = process.env.FTDP_SOLANA_USDC_MINT || SOLANA_MAINNET_USDC_MINT;
         return reply(isOk ? 200 : 503, {
@@ -1636,6 +1726,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
           storageDriver: defraClient ? "defradb" : store.getStorageDriver(),
           storageHealthy,
           defradbConnected,
+          ...(defraClient ? { defradbSyncMode: defraSyncMode, defradbOutboxDepth } : {}),
           settlementCurrency: "USDC",
           settlementMint: solanaUsdcMint,
           settlementRails: {
@@ -2086,7 +2177,8 @@ export function createFtdpServer(options: FtdpServerOptions) {
         const authz = canManageDeployment(dep, session, hasValidApiKey, apiKeyConfigured);
         if (!authz.allowed) return reply(authz.status, { error: authz.error });
 
-        const recs = store.state.anonRecords[deploymentId] || [];
+        const totalEvents = await store.getRecordCountAsync(deploymentId);
+        const recs = await store.getRecentAnonRecordsAsync(deploymentId, { limit: 10_000 });
         const domains = store.state.domains?.[deploymentId] || [];
         const tree = buildDeploymentTree(deploymentId);
         const enrolledUnions = Object.values(store.state.unions)
@@ -2268,14 +2360,13 @@ export function createFtdpServer(options: FtdpServerOptions) {
           }
         }
 
-        const totalEvents = recs.length;
         const byEventType = Array.from(eventCounts.entries())
           .sort((a, b) => b[1] - a[1])
           .slice(0, 8)
           .map(([event, count]) => ({
             event,
             count,
-            pct: totalEvents > 0 ? Math.round((count / totalEvents) * 100) : 0,
+            pct: recs.length > 0 ? Math.round((count / recs.length) * 100) : 0,
           }));
 
         const byTopic = Array.from(topicCounts.entries())
@@ -2375,8 +2466,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
         }
 
         const recentEvents = recs
-          .slice(-14)
-          .reverse()
+          .slice(0, 14)
           .map((r) => {
             const evName =
               typeof r.anon.event === "string" && r.anon.event.trim() ? r.anon.event.trim() : "behavioral_signal";
@@ -2408,7 +2498,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
             };
           });
 
-        const piiVaultCount = (store.piiVault.piiRecords[deploymentId] || []).length;
+        const piiVaultCount = await store.getPiiCountAsync(deploymentId);
         const unionShareUnits = totalEvents * 100;
 
         // Read REAL on-chain USDC balance from the enrolled Solana Mainnet splitter PDA (zero synthetic/dummy estimates)
@@ -2428,10 +2518,10 @@ export function createFtdpServer(options: FtdpServerOptions) {
           onChainVerified = liveVault.verified;
           if (vaultBalanceUsdc > 0 && unionShareUnits > 0) {
             // Sum total metered units across all deployments in this union to compute exact real 96.5% proportional share
-            const totalUnionEvents = primarySolanaUnion.deploymentIds.reduce(
-              (acc, did) => acc + (store.state.anonRecords[did]?.length || 0),
-              0
-            );
+            let totalUnionEvents = 0;
+            for (const did of primarySolanaUnion.deploymentIds) {
+              totalUnionEvents += await store.getRecordCountAsync(did);
+            }
             const totalUnionUnits = totalUnionEvents * 100;
             if (totalUnionUnits > 0) {
               claimableUsdc = Number(((vaultBalanceUsdc * 0.965 * unionShareUnits) / totalUnionUnits).toFixed(2));
@@ -2486,13 +2576,6 @@ export function createFtdpServer(options: FtdpServerOptions) {
         const authz = canManageDeployment(dep, session, hasValidApiKey, apiKeyConfigured);
         if (!authz.allowed) return reply(authz.status, { error: authz.error });
 
-        const recs = store.state.anonRecords[deploymentId] || [];
-        const piiRecs = store.piiVault.piiRecords[deploymentId] || [];
-        const piiByRecordId = new Map<string, Record<string, unknown>>();
-        for (const p of piiRecs) {
-          piiByRecordId.set(p.recordId, p.pii);
-        }
-
         const csvEscape = (val: unknown): string => {
           let s = val === null || val === undefined ? "" : String(val);
           // Neutralize Excel / Sheets CSV formula injection
@@ -2522,84 +2605,93 @@ export function createFtdpServer(options: FtdpServerOptions) {
           "anon_payload_json",
         ].join(",");
 
-        const rows = recs.map((r) => {
-          const piiObj = piiByRecordId.get(r.meta.recordId);
-          // Decrypt AES-256-GCM envelope in memory and hash canonical plaintext deterministically — NEVER export raw PII
-          let deterministicPiiInput: string | null = null;
-          let isClientWrapped = false;
-          let decryptFailed = false;
-          if (piiObj) {
-            if (isEncryptedPiiEnvelope(piiObj)) {
-              if (piiObj.piiCiphertext.startsWith("v1-client:") || piiObj.kmsKeyVersion === "client-wrapped-v1") {
-                isClientWrapped = true;
-              } else {
-                try {
-                  const decrypted = piiCrypto.decrypt(
-                    deploymentId,
-                    piiObj.piiCiphertext,
-                    piiObj.kmsKeyVersion,
-                    undefined,
-                    { recordId: r.meta.recordId, uidHash: r.meta.uidHash }
-                  );
-                  deterministicPiiInput = canonicalJson(decrypted);
-                } catch {
-                  decryptFailed = true;
-                }
-              }
-            } else {
-              deterministicPiiInput = canonicalJson(piiObj);
-            }
-          }
-          const piiHash = isClientWrapped
-            ? "client_wrapped_unreadable"
-            : decryptFailed
-            ? "decrypt_failed"
-            : deterministicPiiInput
-            ? `sha256:${crypto
-                .createHmac("sha256", csvExportPepper)
-                .update(`${deploymentId}:${r.meta.uidHash}:${deterministicPiiInput}`)
-                .digest("hex")}`
-            : `sha256:${crypto
-                .createHmac("sha256", csvExportPepper)
-                .update(`${deploymentId}:${r.meta.uidHash}:no-pii`)
-                .digest("hex")}`;
-          const piiStatus = isClientWrapped
-            ? "client_wrapped_unreadable"
-            : decryptFailed
-            ? "decrypt_failed"
-            : piiObj
-            ? "hashed_from_aes256_vault"
-            : "none_collected";
-          const payoutRail =
-            typeof r.anon.payoutRail === "string"
-              ? r.anon.payoutRail
-              : dep.payoutRail || "solana-usdc";
-          const payoutWallet =
-            typeof r.anon.contributorSolanaWallet === "string"
-              ? r.anon.contributorSolanaWallet
-              : typeof r.anon.contributorWallet === "string"
-              ? r.anon.contributorWallet
-              : dep.payoutWallet || dep.adminAddress;
-
-          return [
-            r.meta.recordId,
-            new Date(r.meta.timestamp * 1000).toISOString(),
-            r.meta.timestamp,
+        const rows: string[] = [];
+        for await (const chunk of store.iterateAnonRecordsAsync(deploymentId, { batchSize: 1000 })) {
+          const piiMap = await store.getPiiByRecordIdsAsync(
             deploymentId,
-            r.meta.uidHash,
-            piiHash,
-            piiStatus,
-            r.flags,
-            r.meta.source || "webSdk",
-            typeof r.anon.event === "string" && r.anon.event.trim() ? r.anon.event.trim() : "behavioral_signal",
-            typeof r.anon.topic === "string" && r.anon.topic.trim() ? r.anon.topic.trim() : "general",
-            payoutRail,
-            payoutWallet,
-            JSON.stringify(r.anon),
-          ]
-            .map(csvEscape)
-            .join(",");
-        });
+            chunk.map((r) => r.meta.recordId)
+          );
+          for (const r of chunk) {
+            const piiObj = piiMap.get(r.meta.recordId)?.pii;
+            // Decrypt AES-256-GCM envelope in memory and hash canonical plaintext deterministically — NEVER export raw PII
+            let deterministicPiiInput: string | null = null;
+            let isClientWrapped = false;
+            let decryptFailed = false;
+            if (piiObj) {
+              if (isEncryptedPiiEnvelope(piiObj)) {
+                if (piiObj.piiCiphertext.startsWith("v1-client:") || piiObj.kmsKeyVersion === "client-wrapped-v1") {
+                  isClientWrapped = true;
+                } else {
+                  try {
+                    const decrypted = piiCrypto.decrypt(
+                      deploymentId,
+                      piiObj.piiCiphertext,
+                      piiObj.kmsKeyVersion,
+                      undefined,
+                      { recordId: r.meta.recordId, uidHash: r.meta.uidHash }
+                    );
+                    deterministicPiiInput = canonicalJson(decrypted);
+                  } catch {
+                    decryptFailed = true;
+                  }
+                }
+              } else {
+                deterministicPiiInput = canonicalJson(piiObj);
+              }
+            }
+            const piiHash = isClientWrapped
+              ? "client_wrapped_unreadable"
+              : decryptFailed
+              ? "decrypt_failed"
+              : deterministicPiiInput
+              ? `sha256:${crypto
+                  .createHmac("sha256", csvExportPepper)
+                  .update(`${deploymentId}:${r.meta.uidHash}:${deterministicPiiInput}`)
+                  .digest("hex")}`
+              : `sha256:${crypto
+                  .createHmac("sha256", csvExportPepper)
+                  .update(`${deploymentId}:${r.meta.uidHash}:no-pii`)
+                  .digest("hex")}`;
+            const piiStatus = isClientWrapped
+              ? "client_wrapped_unreadable"
+              : decryptFailed
+              ? "decrypt_failed"
+              : piiObj
+              ? "hashed_from_aes256_vault"
+              : "none_collected";
+            const payoutRail =
+              typeof r.anon.payoutRail === "string"
+                ? r.anon.payoutRail
+                : dep.payoutRail || "solana-usdc";
+            const payoutWallet =
+              typeof r.anon.contributorSolanaWallet === "string"
+                ? r.anon.contributorSolanaWallet
+                : typeof r.anon.contributorWallet === "string"
+                ? r.anon.contributorWallet
+                : dep.payoutWallet || dep.adminAddress;
+
+            rows.push(
+              [
+                r.meta.recordId,
+                new Date(r.meta.timestamp * 1000).toISOString(),
+                r.meta.timestamp,
+                deploymentId,
+                r.meta.uidHash,
+                piiHash,
+                piiStatus,
+                r.flags,
+                r.meta.source || "webSdk",
+                typeof r.anon.event === "string" && r.anon.event.trim() ? r.anon.event.trim() : "behavioral_signal",
+                typeof r.anon.topic === "string" && r.anon.topic.trim() ? r.anon.topic.trim() : "general",
+                payoutRail,
+                payoutWallet,
+                JSON.stringify(r.anon),
+              ]
+                .map(csvEscape)
+                .join(",")
+            );
+          }
+        }
 
         const slug =
           dep.name
@@ -2782,6 +2874,8 @@ export function createFtdpServer(options: FtdpServerOptions) {
           granteeAddress?: string;
           dataId?: string;
           requiredFlags?: string;
+          limit?: number;
+          cursor?: string;
         };
         const sig = typeof headers["x-ftdp-signature"] === "string" ? headers["x-ftdp-signature"] : undefined;
         const msg = typeof headers["x-ftdp-message"] === "string" ? headers["x-ftdp-message"] : undefined;
@@ -2824,11 +2918,18 @@ export function createFtdpServer(options: FtdpServerOptions) {
         }
 
         const requiredFlags = safeParseBigInt(body.requiredFlags, "requiredFlags", 0n);
+        const readLimit =
+          typeof body.limit === "number" && Number.isFinite(body.limit) && body.limit > 0
+            ? Math.min(10_000, Math.floor(body.limit))
+            : undefined;
+        const readCursor = typeof body.cursor === "string" && body.cursor.trim() ? body.cursor.trim() : undefined;
         const { tree, records } = await collectPermittedAnonRecords({
           deploymentId,
           grantee,
           dataId: body.dataId,
           requiredFlags,
+          limit: readLimit,
+          cursor: readCursor,
         });
 
         metrics.readsServed += 1;
@@ -2938,7 +3039,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
         }
 
         const { totalConsentedRecords, totalShares, contributorCount, shareTable, evmUpdates, solanaUpdates } =
-          meterUnionContributions(store, union, {
+          await meterUnionContributionsAsync(store, union, {
             requiredFlags,
             weightPerRecord,
           });
@@ -3499,14 +3600,14 @@ export function createFtdpServer(options: FtdpServerOptions) {
             ? Number(limitRaw)
             : undefined;
         const cursor = url.searchParams.get("cursor") || undefined;
-        const thread = store.queryCommentThread(targetUri, { limit, cursor });
+        const thread = await store.queryCommentThreadAsync(targetUri, { limit, cursor });
         return reply(200, thread);
       }
 
       const karmaMatch = pathname.match(/^\/api\/v1\/comments\/karma\/([^/]+)$/);
       if (karmaMatch && method === "GET") {
         const uidHash = safeDecodeParam(karmaMatch[1]).toLowerCase();
-        return reply(200, store.queryKarmaByUid(uidHash));
+        return reply(200, await store.queryKarmaByUidAsync(uidHash));
       }
 
       // =========================================================================
@@ -3876,7 +3977,27 @@ export function createFtdpServer(options: FtdpServerOptions) {
     }
   }, 15 * 60 * 1000);
   cleanRoomRetentionTimer.unref?.();
-  server.on("close", () => clearInterval(cleanRoomRetentionTimer));
+  server.on("close", () => {
+    clearInterval(cleanRoomRetentionTimer);
+    outboxClosed = true;
+    if (outboxTimer) {
+      clearInterval(outboxTimer);
+      outboxTimer = null;
+    }
+  });
 
-  return { server, fetchImpl, handleRequest, buildDeploymentTree, reaper, piiCrypto, setDraining };
+  return {
+    server,
+    fetchImpl,
+    handleRequest,
+    buildDeploymentTree,
+    reaper,
+    piiCrypto,
+    setDraining,
+    defraOutbox: {
+      mode: defraSyncMode,
+      drainOnce: drainDefraOutboxOnce,
+      getDepth: () => store.getDefraOutboxDepthAsync(),
+    },
+  };
 }

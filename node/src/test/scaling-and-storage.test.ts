@@ -130,10 +130,12 @@ test("1. Auto-migration from legacy ftdp-state.json & ftdp-pii-vault.json preser
     assert.equal(store.buildConsentTree(depId).root, expectedRoot);
 
     // Physically segregated PII envelope decrypts cleanly with zero PII in anon_records
-    const storedPii = store.piiVault.piiRecords[depId]?.[0]?.pii as { piiCiphertext: string; kmsKeyVersion: string };
+    const storedPii = store.getPiiRecordsByUid(depId, uid1)[0]?.pii as { piiCiphertext: string; kmsKeyVersion: string };
     const decrypted = piiCrypto.decrypt(depId, storedPii.piiCiphertext, storedPii.kmsKeyVersion, undefined, { recordId: "leg_r1", uidHash: uid1 });
     assert.deepEqual(decrypted, { email: "alice@example.com" });
-    assert.equal(JSON.stringify(store.state.anonRecords[depId]).includes("alice@example.com"), false);
+    assert.equal(Object.keys(store.state.anonRecords).length, 0);
+    assert.equal(Object.keys(store.piiVault.piiRecords).length, 0);
+    assert.equal(JSON.stringify(store.getRecentAnonRecords(depId, { limit: 10 })).includes("alice@example.com"), false);
 
     // Indexed thread & karma queries match legacy records
     const thread = store.queryCommentThread("https://example.com/p/1");
@@ -142,14 +144,16 @@ test("1. Auto-migration from legacy ftdp-state.json & ftdp-pii-vault.json preser
     assert.equal(thread.averageRating, 5);
     assert.equal(store.queryKarmaByUid(uid1).totalKarma, 5);
 
-    // Verify reload from SQLite without touching .migrated.bak preserves everything
+    // Verify reload from SQLite without touching .migrated.bak preserves everything (zero-RAM hydration)
     store.close();
     const reloaded = new FtdpStore(dataDir, { env: { FTDP_STORAGE_DRIVER: "sqlite" } });
     try {
       assert.equal(reloaded.migratedFromLegacy, false);
       assert.equal(reloaded.buildConsentTree(depId).root, expectedRoot);
-      assert.equal(reloaded.state.anonRecords[depId].length, 2);
-      assert.equal(reloaded.piiVault.piiRecords[depId].length, 1);
+      assert.equal(Object.keys(reloaded.state.anonRecords).length, 0);
+      assert.equal(Object.keys(reloaded.piiVault.piiRecords).length, 0);
+      assert.equal(reloaded.getRecordCount(depId), 2);
+      assert.equal(reloaded.getPiiCount(depId), 1);
     } finally {
       reloaded.close();
     }
@@ -450,8 +454,14 @@ test("3. POST /v1/records/batch, intra-batch dedup, DefraDB index-only skip, and
       const reopened = new FtdpStore(defraDir, { env: { FTDP_STORAGE_DRIVER: "sqlite" } });
       try {
         assert.equal(reopened.hasRecordId(depId, "df_1"), true);
-        assert.equal(JSON.stringify(reopened.state.anonRecords[depId][0].anon), "{}");
-        assert.equal((reopened.piiVault.piiRecords[depId] || []).length, 0);
+        assert.equal(Object.keys(reopened.state.anonRecords).length, 0);
+        assert.equal(Object.keys(reopened.piiVault.piiRecords).length, 0);
+        assert.equal(
+          (reopened.getRecentAnonRecords(depId, { limit: 1 })[0].anon as { secretPayloadNotDuplicated?: string })
+            .secretPayloadNotDuplicated,
+          "hello-defra"
+        );
+        assert.equal(reopened.getPiiCount(depId), 0);
       } finally {
         reopened.close();
       }

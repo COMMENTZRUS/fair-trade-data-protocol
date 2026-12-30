@@ -17,7 +17,9 @@ interface DataUnionsPageProps {
   allowCustomOriginJwt?: boolean;
   isSignedIn: boolean;
   authJwt?: string;
+  initialSection?: DataUnionsSection;
   onSignIn: () => void;
+  onOpenCheckout?: (unionId: string, tier: "24h" | "30d" | "annual") => void;
   onOpenOnboard: () => void;
   onOpenDashboard: () => void;
   onOpenPrivateUnions: () => void;
@@ -50,7 +52,7 @@ interface QualitySla {
   };
 }
 
-interface SubscriptionPlan {
+export interface SubscriptionPlan {
   tier: "24h" | "30d" | "annual";
   label: string;
   durationSec: number;
@@ -61,7 +63,7 @@ interface SubscriptionPlan {
   splitBps: { publishers: number; protocol: number };
 }
 
-interface LiveUnionItem {
+export interface LiveUnionItem {
   id: string;
   name: string;
   category: string;
@@ -207,10 +209,10 @@ interface LineageManifestSummary {
   createdAt: number;
 }
 
-type DataUnionsSection = "unions" | "passes" | "algorithms" | "bounties" | "public-goods";
+export type DataUnionsSection = "unions" | "passes" | "algorithms" | "bounties" | "public-goods";
 type WorkbenchTab = "live-sample" | "x402" | "subscribe" | "compute" | "chat";
 
-const FALLBACK_UNIONS: LiveUnionItem[] = [
+export const FALLBACK_UNIONS: LiveUnionItem[] = [
   {
     id: "ftdp-panorama-behavioral-ad-union",
     name: "Panorama Behavioral & Shopping Intent",
@@ -325,7 +327,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   "ugc-creator": "Creators & UGC",
 };
 
-function defaultPlans(basePrice: number): SubscriptionPlan[] {
+export function defaultPlans(basePrice: number): SubscriptionPlan[] {
   return [
     {
       tier: "24h",
@@ -424,7 +426,9 @@ export function DataUnionsPage({
   allowCustomOriginJwt = false,
   isSignedIn,
   authJwt = "",
+  initialSection = "unions",
   onSignIn,
+  onOpenCheckout,
   onOpenOnboard,
   onOpenDashboard,
   onOpenPrivateUnions,
@@ -437,7 +441,11 @@ export function DataUnionsPage({
 }: DataUnionsPageProps) {
   const baseUrl = cleanBaseUrl(nodeUrl || DEFAULT_NODE_URL);
 
-  const [activeSection, setActiveSection] = useState<DataUnionsSection>("unions");
+  const [activeSection, setActiveSection] = useState<DataUnionsSection>(initialSection);
+
+  useEffect(() => {
+    setActiveSection(initialSection);
+  }, [initialSection]);
   const [unions, setUnions] = useState<LiveUnionItem[]>(FALLBACK_UNIONS);
   const [liveSource, setLiveSource] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
@@ -791,6 +799,14 @@ export function DataUnionsPage({
     } finally {
       setTestingInvoice(false);
     }
+  }
+
+  function goToCheckout(unionId: string, tier: "24h" | "30d" | "annual") {
+    if (onOpenCheckout) {
+      onOpenCheckout(unionId, tier);
+      return;
+    }
+    void requestSubscriptionPassInvoice(unionId, tier);
   }
 
   async function requestSubscriptionPassInvoice(unionId: string, tier: "24h" | "30d" | "annual") {
@@ -1305,10 +1321,11 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
                       )}
 
                       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: "auto", paddingTop: 4 }}>
-                        <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" style={{ flex: "1 1 160px" }} onClick={() => selectAndScroll(u.id, "live-sample")}>
-                          Free Sample &amp; Subscribe →
+                        <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" style={{ flex: "1 1 130px" }} onClick={() => goToCheckout(u.id, "30d")}>
+                          Subscribe →
                         </button>
-                        <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => selectAndScroll(u.id, "chat")}>Live Chat</button>
+                        <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => selectAndScroll(u.id, "live-sample")}>Free Sample</button>
+                        <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => selectAndScroll(u.id, "chat")}>Chat</button>
                       </div>
                     </article>
                   );
@@ -1485,8 +1502,8 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
                           <div style={{ fontSize: "0.8rem", color: "var(--v2-slate)" }}>
                             {plan.queryQuota.toLocaleString()} queries · 96.5% sites / 3.5% FTDF · Zero tokens
                           </div>
-                          <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" disabled={passBusy} onClick={() => void requestSubscriptionPassInvoice(selectedUnion.id, plan.tier)}>
-                            {isSignedIn ? "Generate 1-Click USDC Invoice →" : "Sign In for Pass"}
+                          <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" disabled={passBusy} onClick={() => goToCheckout(selectedUnion.id, plan.tier)}>
+                            {`Subscribe (${plan.tier.toUpperCase()}) →`}
                           </button>
                         </div>
                       ))}
@@ -1599,8 +1616,8 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
                             <strong style={{ fontSize: "1.05rem", color: "var(--v2-navy)" }}>{formatWholeOrCents(p.priceUsdc)}</strong>
                             <span style={{ fontSize: "0.68rem", color: "var(--v2-slate)" }}>{p.queryQuota.toLocaleString()} queries</span>
                             <span style={{ fontSize: "0.64rem", color: "#156d65", fontWeight: 600 }}>{savingsHint}</span>
-                            <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" style={{ padding: "4px 6px", fontSize: "0.7rem", marginTop: "auto" }} disabled={passBusy} onClick={() => void requestSubscriptionPassInvoice(u.id, p.tier)}>
-                              Get Pass
+                            <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" style={{ padding: "4px 6px", fontSize: "0.7rem", marginTop: "auto" }} disabled={passBusy} onClick={() => goToCheckout(u.id, p.tier)}>
+                              Checkout →
                             </button>
                           </div>
                         );

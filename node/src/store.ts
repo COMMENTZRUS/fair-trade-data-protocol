@@ -1,21 +1,41 @@
 import crypto from "crypto";
+import fs from "fs";
+import path from "path";
+import { Worker } from "node:worker_threads";
 import { ConsentMerkleTree, DataUnionRecord, DeploymentConfig, FtdpRecord, MarketOfferSummary } from "@ftdp/sdk";
 import { DomainVerificationRecord } from "./domains";
 import {
+  AnonQueryOptions,
   CommentQueryOptions,
   CommentThreadEntry,
   CommentThreadResult,
   createStorageBackend,
+  DefraOutboxItem,
+  DefraOutboxPayload,
   encodeCommentCursor,
+  IterateAnonOptions,
   KarmaResult,
+  MeteringTallyRow,
   parseCommentCursor,
   RatingThreadEntry,
+  RecentAnonOptions,
   RecordWriteEntry,
   StorageBackend,
   StorageDriver,
 } from "./storageBackend";
 
-export type { CommentQueryOptions, CommentThreadResult, KarmaResult, StorageDriver };
+export type {
+  AnonQueryOptions,
+  CommentQueryOptions,
+  CommentThreadResult,
+  DefraOutboxItem,
+  DefraOutboxPayload,
+  IterateAnonOptions,
+  KarmaResult,
+  MeteringTallyRow,
+  RecentAnonOptions,
+  StorageDriver,
+};
 
 export interface OrganizationRecord {
   id: string;
@@ -69,6 +89,9 @@ interface MerkleCacheEntry {
   tree: ConsentMerkleTree;
   dirty: boolean;
   lastBuiltAtMs: number;
+  version: number;
+  builtVersion: number;
+  inFlightVersion?: number;
   rebuildTimer?: NodeJS.Timeout;
 }
 
@@ -87,8 +110,15 @@ interface KarmaBucket {
 }
 
 export interface AddRecordOptions {
-  /** When true (e.g., DefraDB owns full record payloads), skip persisting full blobs to local DB/JSON. */
+  /** Legacy flag; keeps indexed `anon_records` intact and skips local `pii_records` duplication. */
   indexOnly?: boolean;
+  /** When true (e.g. DefraDB owns `FtdpPiiVault` and `FTDP_LOCAL_PII_CACHE!=true`), skip persisting `pii_records` locally. */
+  skipLocalPii?: boolean;
+  /** Optional encrypted-only DefraDB outbox payload (keyed by recordId for batches) enqueued atomically with writes. */
+  defraOutboxPayload?: DefraOutboxPayload;
+  defraOutboxPayloads?: Map<string, DefraOutboxPayload>;
+  /** Precomputed zero-PII firewall status stored in indexed `pii_clean` column for incremental metering. */
+  piiClean?: boolean;
 }
 
 export interface BatchInsertResult {
@@ -107,7 +137,10 @@ export interface FtdpStoreOptions {
   env?: NodeJS.ProcessEnv;
   merkleCoalesceMs?: number;
   merkleCoalesceThreshold?: number;
+  merkleWorkerThreshold?: number;
 }
+
+const MAX_RECENT_ID_CACHE = 50_000;
 
 export class FtdpStore {
   public state: NodeSnapshot;
@@ -115,13 +148,20 @@ export class FtdpStore {
   private readonly dataDir?: string;
   private readonly backend: StorageBackend | null;
   private readonly recordIdIndex = new Map<string, Set<string>>();
+  private readonly recentRecordIds = new Map<string, true>();
   private readonly merkleCache = new Map<string, MerkleCacheEntry>();
+  private readonly merkleWaiters = new Map<string, Array<() => void>>();
   private readonly commentsByTarget = new Map<string, TargetThreadBucket>();
   private readonly karmaByUid = new Map<string, KarmaBucket>();
   private readonly merkleCoalesceMs: number;
   private readonly merkleCoalesceThreshold: number;
+  private readonly merkleWorkerThreshold: number;
   private readonly maxMerkleCacheEntries: number;
+  private merkleWorker: Worker | null = null;
+  private merkleWorkerDisabled = false;
+  private merkleJobSeq = 0;
   private piiDirty = false;
+  private readonly memDefraOutbox = new Map<string, DefraOutboxItem>();
   public migratedFromLegacy = false;
 
   constructor(dataDir?: string, options?: FtdpStoreOptions) {
@@ -131,6 +171,8 @@ export class FtdpStore {
       options?.merkleCoalesceMs ?? Math.max(0, Number(env.FTDP_MERKLE_COALESCE_MS ?? 250));
     this.merkleCoalesceThreshold =
       options?.merkleCoalesceThreshold ?? Math.max(1, Number(env.FTDP_MERKLE_COALESCE_THRESHOLD ?? 500));
+    this.merkleWorkerThreshold =
+      options?.merkleWorkerThreshold ?? Math.max(1, Number(env.FTDP_MERKLE_WORKER_THRESHOLD ?? 10_000));
     this.maxMerkleCacheEntries = Math.max(16, Number(env.FTDP_MERKLE_CACHE_MAX ?? 512));
 
     this.state = {
@@ -154,6 +196,29 @@ export class FtdpStore {
 
   public getStorageDriver(): StorageDriver {
     return this.backend?.driver ?? "memory";
+  }
+
+  /** True when anon_records and pii_records live strictly in SQL (SQLite / Postgres / DefraDB) with zero V8 RAM mirror. */
+  public usesSqlBackedRecords(): boolean {
+    return Boolean(this.backend?.zeroRamRecords);
+  }
+
+  private rememberRecentRecordId(deploymentId: string, recordId: string): void {
+    const key = `${deploymentId}|${recordId}`;
+    if (this.recentRecordIds.has(key)) {
+      this.recentRecordIds.delete(key);
+    } else if (this.recentRecordIds.size >= MAX_RECENT_ID_CACHE) {
+      const oldest = this.recentRecordIds.keys().next().value;
+      if (oldest !== undefined) this.recentRecordIds.delete(oldest);
+    }
+    this.recentRecordIds.set(key, true);
+  }
+
+  private forgetDeploymentRecentIds(deploymentId: string): void {
+    const prefix = `${deploymentId}|`;
+    for (const key of this.recentRecordIds.keys()) {
+      if (key.startsWith(prefix)) this.recentRecordIds.delete(key);
+    }
   }
 
   /** Must be awaited before `server.listen()` when `FTDP_STORAGE_DRIVER=postgres` (no-op for SQLite/file/memory). */
@@ -193,22 +258,25 @@ export class FtdpStore {
         entry.rebuildTimer = undefined;
       }
     }
+    if (this.merkleWorker) {
+      void this.merkleWorker.terminate().catch(() => {});
+      this.merkleWorker = null;
+    }
     this.backend?.close();
   }
 
   private rebuildInMemoryIndexes(): void {
     this.recordIdIndex.clear();
+    this.recentRecordIds.clear();
     this.commentsByTarget.clear();
     this.karmaByUid.clear();
     this.merkleCache.clear();
-    const useSqlCommentIndex = this.backend?.driver === "sqlite" || (this.backend?.driver === "defradb" && Boolean(this.backend?.queryCommentThread));
+    if (this.usesSqlBackedRecords()) return;
     for (const [depId, recs] of Object.entries(this.state.anonRecords || {})) {
       const idSet = new Set<string>();
       for (const rec of recs || []) {
         idSet.add(rec.meta.recordId);
-        if (!useSqlCommentIndex) {
-          this.indexCommentRecord(depId, rec);
-        }
+        this.indexCommentRecord(depId, rec);
       }
       this.recordIdIndex.set(depId, idSet);
     }
@@ -278,6 +346,10 @@ export class FtdpStore {
   }
 
   public registerRecordId(deploymentId: string, recordId: string): void {
+    if (this.usesSqlBackedRecords()) {
+      this.rememberRecentRecordId(deploymentId, recordId);
+      return;
+    }
     this.getOrCreateRecordIdSet(deploymentId).add(recordId);
   }
 
@@ -353,6 +425,15 @@ export class FtdpStore {
   }
 
   hasRecordId(deploymentId: string, recordId: string): boolean {
+    if (this.usesSqlBackedRecords()) {
+      if (this.recentRecordIds.has(`${deploymentId}|${recordId}`)) return true;
+      const sqlHas = this.backend?.hasRecordId?.(deploymentId, recordId);
+      if (sqlHas !== null && sqlHas !== undefined) {
+        if (sqlHas) this.rememberRecentRecordId(deploymentId, recordId);
+        return sqlHas;
+      }
+      return false;
+    }
     const set = this.recordIdIndex.get(deploymentId);
     if (set) return set.has(recordId);
     const recs = this.state.anonRecords[deploymentId];
@@ -360,38 +441,224 @@ export class FtdpStore {
     return this.getOrCreateRecordIdSet(deploymentId).has(recordId);
   }
 
-  getRecordCount(deploymentId: string): number {
-    const cachedArr = this.state.anonRecords[deploymentId];
-    if (cachedArr) return cachedArr.length;
-    const sqlCount = this.backend?.getRecordCount?.(deploymentId);
-    return sqlCount ?? 0;
+  async hasRecordIdAsync(deploymentId: string, recordId: string): Promise<boolean> {
+    if (this.usesSqlBackedRecords()) {
+      if (this.recentRecordIds.has(`${deploymentId}|${recordId}`)) return true;
+      if (this.backend?.hasRecordIdAsync) {
+        const exists = await this.backend.hasRecordIdAsync(deploymentId, recordId);
+        if (exists) this.rememberRecentRecordId(deploymentId, recordId);
+        return exists;
+      }
+      return this.hasRecordId(deploymentId, recordId);
+    }
+    return this.hasRecordId(deploymentId, recordId);
   }
 
-  queryAnonCandidates(params: {
-    deploymentId: string;
-    dataId?: string;
-    sinceTimestamp?: number;
-  }): StoredAnonRecord[] {
-    if (this.backend?.driver === "sqlite" && this.backend.queryAnonCandidates && (params.dataId || params.sinceTimestamp !== undefined)) {
-      const sqlRows = this.backend.queryAnonCandidates(params);
-      if (sqlRows) return sqlRows;
+  getRecordCount(deploymentId: string): number {
+    if (this.usesSqlBackedRecords()) {
+      const sqlCount = this.backend?.getRecordCount?.(deploymentId);
+      return sqlCount ?? 0;
     }
-    const recs = this.state.anonRecords[params.deploymentId] || [];
-    if (!params.dataId && params.sinceTimestamp === undefined) return recs;
-    const dataIdLower = params.dataId?.toLowerCase();
-    const out: StoredAnonRecord[] = [];
-    for (const rec of recs) {
-      if (dataIdLower && (rec.meta.dataId || "").toLowerCase() !== dataIdLower) continue;
-      if (params.sinceTimestamp !== undefined && rec.meta.timestamp < params.sinceTimestamp) continue;
-      out.push(rec);
+    const cachedArr = this.state.anonRecords[deploymentId];
+    return cachedArr ? cachedArr.length : 0;
+  }
+
+  async getRecordCountAsync(deploymentId: string): Promise<number> {
+    if (this.usesSqlBackedRecords() && this.backend?.getRecordCountAsync) {
+      return this.backend.getRecordCountAsync(deploymentId);
+    }
+    return this.getRecordCount(deploymentId);
+  }
+
+  getPiiCount(deploymentId: string): number {
+    if (this.usesSqlBackedRecords()) {
+      const sqlCount = this.backend?.getPiiCount?.(deploymentId);
+      return sqlCount ?? 0;
+    }
+    return this.piiVault.piiRecords[deploymentId]?.length ?? 0;
+  }
+
+  async getPiiCountAsync(deploymentId: string): Promise<number> {
+    if (this.usesSqlBackedRecords() && this.backend?.getPiiCountAsync) {
+      return this.backend.getPiiCountAsync(deploymentId);
+    }
+    return this.getPiiCount(deploymentId);
+  }
+
+  getRecentAnonRecords(deploymentId: string, opts: RecentAnonOptions): StoredAnonRecord[] {
+    if (this.usesSqlBackedRecords()) {
+      return this.backend?.getRecentAnonRecords?.(deploymentId, opts) ?? [];
+    }
+    const recs = this.state.anonRecords[deploymentId] || [];
+    const dataIdLower = opts.dataId?.toLowerCase();
+    const filtered = recs.filter((rec) => {
+      if (dataIdLower && (rec.meta.dataId || "").toLowerCase() !== dataIdLower) return false;
+      if (opts.sinceTimestamp !== undefined && rec.meta.timestamp < opts.sinceTimestamp) return false;
+      return true;
+    });
+    return filtered
+      .slice()
+      .sort((a, b) => b.meta.timestamp - a.meta.timestamp || (a.meta.recordId < b.meta.recordId ? 1 : -1))
+      .slice(0, Math.max(1, opts.limit));
+  }
+
+  async getRecentAnonRecordsAsync(deploymentId: string, opts: RecentAnonOptions): Promise<StoredAnonRecord[]> {
+    if (this.usesSqlBackedRecords() && this.backend?.getRecentAnonRecordsAsync) {
+      return this.backend.getRecentAnonRecordsAsync(deploymentId, opts);
+    }
+    return this.getRecentAnonRecords(deploymentId, opts);
+  }
+
+  getLatestTimestamp(deploymentId: string): number {
+    const latest = this.getRecentAnonRecords(deploymentId, { limit: 1 });
+    return latest.length > 0 ? Number(latest[0].meta.timestamp || 0) : 0;
+  }
+
+  getAnonRecordsByUid(deploymentId: string, uidHash: string, opts?: { limit?: number }): StoredAnonRecord[] {
+    if (this.usesSqlBackedRecords()) {
+      return this.backend?.getAnonRecordsByUid?.(deploymentId, uidHash, opts) ?? [];
+    }
+    const uidLower = uidHash.toLowerCase();
+    const limit = Math.max(1, opts?.limit ?? 1000);
+    return (this.state.anonRecords[deploymentId] || [])
+      .filter((r) => r.meta.uidHash.toLowerCase() === uidLower)
+      .slice()
+      .sort((a, b) => b.meta.timestamp - a.meta.timestamp)
+      .slice(0, limit);
+  }
+
+  async getAnonRecordsByUidAsync(
+    deploymentId: string,
+    uidHash: string,
+    opts?: { limit?: number }
+  ): Promise<StoredAnonRecord[]> {
+    if (this.usesSqlBackedRecords() && this.backend?.getAnonRecordsByUidAsync) {
+      return this.backend.getAnonRecordsByUidAsync(deploymentId, uidHash, opts);
+    }
+    return this.getAnonRecordsByUid(deploymentId, uidHash, opts);
+  }
+
+  getPiiRecordsByUid(deploymentId: string, uidHash: string): StoredPiiRecord[] {
+    if (this.usesSqlBackedRecords()) {
+      return this.backend?.getPiiRecordsByUid?.(deploymentId, uidHash) ?? [];
+    }
+    const uidLower = uidHash.toLowerCase();
+    return (this.piiVault.piiRecords[deploymentId] || []).filter(
+      (r) => r.uidHash.toLowerCase() === uidLower
+    );
+  }
+
+  async getPiiRecordsByUidAsync(deploymentId: string, uidHash: string): Promise<StoredPiiRecord[]> {
+    if (this.usesSqlBackedRecords() && this.backend?.getPiiRecordsByUidAsync) {
+      return this.backend.getPiiRecordsByUidAsync(deploymentId, uidHash);
+    }
+    return this.getPiiRecordsByUid(deploymentId, uidHash);
+  }
+
+  getPiiByRecordIds(deploymentId: string, recordIds: string[]): Map<string, StoredPiiRecord> {
+    if (this.usesSqlBackedRecords()) {
+      return this.backend?.getPiiByRecordIds?.(deploymentId, recordIds) ?? new Map<string, StoredPiiRecord>();
+    }
+    const wanted = new Set(recordIds);
+    const out = new Map<string, StoredPiiRecord>();
+    for (const p of this.piiVault.piiRecords[deploymentId] || []) {
+      if (wanted.has(p.recordId)) out.set(p.recordId, p);
     }
     return out;
+  }
+
+  async getPiiByRecordIdsAsync(deploymentId: string, recordIds: string[]): Promise<Map<string, StoredPiiRecord>> {
+    if (this.usesSqlBackedRecords() && this.backend?.getPiiByRecordIdsAsync) {
+      return this.backend.getPiiByRecordIdsAsync(deploymentId, recordIds);
+    }
+    return this.getPiiByRecordIds(deploymentId, recordIds);
+  }
+
+  *iterateAnonRecords(deploymentId: string, opts?: IterateAnonOptions): Iterable<StoredAnonRecord[]> {
+    if (this.usesSqlBackedRecords() && this.backend?.iterateAnonRecords) {
+      yield* this.backend.iterateAnonRecords(deploymentId, opts);
+      return;
+    }
+    const recs = this.state.anonRecords[deploymentId] || [];
+    const batchSize = Math.max(100, Math.min(5000, Math.floor(opts?.batchSize ?? 1000)));
+    const filtered =
+      opts?.sinceTimestamp !== undefined
+        ? recs.filter((r) => r.meta.timestamp >= opts.sinceTimestamp!)
+        : recs;
+    for (let i = 0; i < filtered.length; i += batchSize) {
+      yield filtered.slice(i, i + batchSize);
+    }
+  }
+
+  async *iterateAnonRecordsAsync(
+    deploymentId: string,
+    opts?: IterateAnonOptions
+  ): AsyncIterable<StoredAnonRecord[]> {
+    if (this.usesSqlBackedRecords() && this.backend?.iterateAnonRecordsAsync) {
+      yield* this.backend.iterateAnonRecordsAsync(deploymentId, opts);
+      return;
+    }
+    for (const chunk of this.iterateAnonRecords(deploymentId, opts)) {
+      yield chunk;
+    }
+  }
+
+  queryMeteringTallies(deploymentId: string): MeteringTallyRow[] | null {
+    if (this.usesSqlBackedRecords() && this.backend?.queryMeteringTallies) {
+      return this.backend.queryMeteringTallies(deploymentId);
+    }
+    return null;
+  }
+
+  async queryMeteringTalliesAsync(deploymentId: string): Promise<MeteringTallyRow[] | null> {
+    if (this.usesSqlBackedRecords() && this.backend?.queryMeteringTalliesAsync) {
+      return this.backend.queryMeteringTalliesAsync(deploymentId);
+    }
+    return this.queryMeteringTallies(deploymentId);
+  }
+
+  queryAnonCandidates(params: AnonQueryOptions): StoredAnonRecord[] {
+    if (this.usesSqlBackedRecords()) {
+      return this.backend?.queryAnonCandidates?.(params) ?? [];
+    }
+    const recs = this.state.anonRecords[params.deploymentId] || [];
+    const dataIdLower = params.dataId?.toLowerCase();
+    const cursor = parseCommentCursor(params.cursor);
+    let out: StoredAnonRecord[];
+    if (!params.dataId && params.sinceTimestamp === undefined && !cursor) {
+      out = recs;
+    } else {
+      out = [];
+      for (const rec of recs) {
+        if (dataIdLower && (rec.meta.dataId || "").toLowerCase() !== dataIdLower) continue;
+        if (params.sinceTimestamp !== undefined && rec.meta.timestamp < params.sinceTimestamp) continue;
+        if (
+          cursor &&
+          !(rec.meta.timestamp > cursor.timestamp || (rec.meta.timestamp === cursor.timestamp && rec.meta.recordId > cursor.recordId))
+        ) {
+          continue;
+        }
+        out.push(rec);
+      }
+    }
+    if (typeof params.limit === "number" && Number.isFinite(params.limit) && params.limit > 0) {
+      return out.slice(0, Math.floor(params.limit));
+    }
+    return out;
+  }
+
+  async queryAnonCandidatesAsync(params: AnonQueryOptions): Promise<StoredAnonRecord[]> {
+    if (this.usesSqlBackedRecords() && this.backend?.queryAnonCandidatesAsync) {
+      return this.backend.queryAnonCandidatesAsync(params);
+    }
+    return this.queryAnonCandidates(params);
   }
 
   invalidateMerkleCache(deploymentId: string): void {
     const cached = this.merkleCache.get(deploymentId);
     if (cached) {
       cached.dirty = true;
+      cached.version += 1;
     }
   }
 
@@ -421,6 +688,108 @@ export class FtdpStore {
     this.merkleCache.set(deploymentId, entry);
   }
 
+  private ensureMerkleWorker(): Worker | null {
+    if (this.merkleWorkerDisabled) return null;
+    if (this.merkleWorker) return this.merkleWorker;
+    const workerPath = path.join(__dirname, "merkleWorker.js");
+    if (!fs.existsSync(workerPath)) {
+      this.merkleWorkerDisabled = true;
+      return null;
+    }
+    try {
+      const worker = new Worker(workerPath);
+      worker.unref?.();
+      worker.on("message", (msg: {
+        ok: boolean;
+        jobId: number;
+        deploymentId: string;
+        entries?: Array<[string, string]>;
+        leaves?: string[];
+        layers?: string[][];
+        root?: string;
+        error?: string;
+      }) => {
+        const entry = this.merkleCache.get(msg.deploymentId);
+        if (!entry) {
+          this.resolveMerkleWaiters(msg.deploymentId);
+          return;
+        }
+        const completedVersion = entry.inFlightVersion ?? 0;
+        entry.inFlightVersion = undefined;
+        if (msg.ok && msg.entries && msg.leaves && msg.layers && msg.root && completedVersion >= entry.builtVersion) {
+          entry.tree = ConsentMerkleTree.fromPrebuilt({
+            entries: msg.entries.map(([uidHash, flags]) => ({ uidHash, flags: BigInt(flags) })),
+            leaves: msg.leaves,
+            layers: msg.layers,
+            root: msg.root,
+          });
+          entry.builtVersion = completedVersion;
+          entry.lastBuiltAtMs = Date.now();
+          if (completedVersion === entry.version) {
+            entry.dirty = false;
+          } else {
+            // Newer flag mutations arrived during the worker run — schedule follow-up rebuild off-thread
+            this.dispatchMerkleWorker(msg.deploymentId, entry);
+          }
+        }
+        if (!entry.inFlightVersion) {
+          this.resolveMerkleWaiters(msg.deploymentId);
+        }
+      });
+      worker.on("error", () => {
+        this.merkleWorkerDisabled = true;
+        this.merkleWorker = null;
+        for (const depId of Array.from(this.merkleWaiters.keys())) {
+          this.resolveMerkleWaiters(depId);
+        }
+      });
+      worker.on("exit", () => {
+        if (this.merkleWorker === worker) this.merkleWorker = null;
+      });
+      this.merkleWorker = worker;
+      return worker;
+    } catch {
+      this.merkleWorkerDisabled = true;
+      return null;
+    }
+  }
+
+  private resolveMerkleWaiters(deploymentId: string): void {
+    const waiters = this.merkleWaiters.get(deploymentId);
+    if (!waiters || waiters.length === 0) return;
+    this.merkleWaiters.delete(deploymentId);
+    for (const w of waiters) w();
+  }
+
+  private dispatchMerkleWorker(deploymentId: string, entry: MerkleCacheEntry): boolean {
+    const worker = this.ensureMerkleWorker();
+    if (!worker) return false;
+    if (entry.inFlightVersion !== undefined) return true;
+    const version = entry.version;
+    entry.inFlightVersion = version;
+    const entries = Object.entries(this.state.userFlags[deploymentId] || {});
+    const jobId = ++this.merkleJobSeq;
+    worker.postMessage({ jobId, deploymentId, entries });
+    return true;
+  }
+
+  public async waitForMerkleIdle(deploymentId?: string): Promise<void> {
+    if (deploymentId) {
+      const entry = this.merkleCache.get(deploymentId);
+      if (!entry || entry.inFlightVersion === undefined) return;
+      await new Promise<void>((resolve) => {
+        const list = this.merkleWaiters.get(deploymentId) || [];
+        list.push(resolve);
+        this.merkleWaiters.set(deploymentId, list);
+      });
+      return;
+    }
+    const deps = Array.from(this.merkleCache.entries())
+      .filter(([, e]) => e.inFlightVersion !== undefined)
+      .map(([d]) => d);
+    await Promise.all(deps.map((d) => this.waitForMerkleIdle(d)));
+  }
+
   private buildFreshTree(deploymentId: string): ConsentMerkleTree {
     const map = this.state.userFlags[deploymentId] || {};
     const entries = Object.entries(map).map(([uidHash, flags]) => ({
@@ -432,10 +801,13 @@ export class FtdpStore {
     if (prev?.rebuildTimer) {
       clearTimeout(prev.rebuildTimer);
     }
+    const version = prev?.version ?? 1;
     this.touchMerkleCache(deploymentId, {
       tree,
       dirty: false,
       lastBuiltAtMs: Date.now(),
+      version,
+      builtVersion: version,
     });
     return tree;
   }
@@ -451,13 +823,21 @@ export class FtdpStore {
 
   /**
    * Returns a cached ConsentMerkleTree, reusing a slightly stale tree within `merkleCoalesceMs`
-   * on large deployments (`>= merkleCoalesceThreshold`) so read bursts never stall the event loop.
+   * on large deployments (`>= merkleCoalesceThreshold`) and offloading rebuilds of `>= merkleWorkerThreshold`
+   * unique users onto a background `worker_threads` worker so `/health` never stalls.
    */
   getConsentTree(deploymentId: string, opts?: { forceFresh?: boolean }): { tree: ConsentMerkleTree; stale: boolean } {
     const cached = this.merkleCache.get(deploymentId);
     if (cached && !cached.dirty) {
       this.touchMerkleCache(deploymentId, cached);
       return { tree: cached.tree, stale: false };
+    }
+    const userCount = cached ? Math.max(cached.tree.leaves.length, Object.keys(this.state.userFlags[deploymentId] || {}).length) : Object.keys(this.state.userFlags[deploymentId] || {}).length;
+    if (!opts?.forceFresh && cached && cached.dirty && userCount >= this.merkleWorkerThreshold) {
+      if (this.dispatchMerkleWorker(deploymentId, cached)) {
+        this.touchMerkleCache(deploymentId, cached);
+        return { tree: cached.tree, stale: true };
+      }
     }
     if (
       !opts?.forceFresh &&
@@ -473,6 +853,10 @@ export class FtdpStore {
           const cur = this.merkleCache.get(deploymentId);
           if (cur) cur.rebuildTimer = undefined;
           if (cur?.dirty) {
+            const curUsers = Object.keys(this.state.userFlags[deploymentId] || {}).length;
+            if (curUsers >= this.merkleWorkerThreshold && this.dispatchMerkleWorker(deploymentId, cur)) {
+              return;
+            }
             this.buildFreshTree(deploymentId);
           }
         }, delay);
@@ -503,27 +887,120 @@ export class FtdpStore {
     return { added: batch.added === 1, duplicate: batch.duplicate === 1 };
   }
 
+  async addRecordAsync(
+    deploymentId: string,
+    record: FtdpRecord,
+    opts?: AddRecordOptions
+  ): Promise<{ added: boolean; duplicate: boolean }> {
+    const batch = await this.addRecordsBatchAsync(deploymentId, [record], opts);
+    return { added: batch.added === 1, duplicate: batch.duplicate === 1 };
+  }
+
   addRecordsBatch(
     deploymentId: string,
     records: FtdpRecord[],
     opts?: AddRecordOptions
   ): BatchInsertResult {
-    if (!this.state.anonRecords[deploymentId]) this.state.anonRecords[deploymentId] = [];
     if (!this.state.userFlags[deploymentId]) this.state.userFlags[deploymentId] = {};
+    const flagsMap = this.state.userFlags[deploymentId];
+    const nowSec = Math.floor(Date.now() / 1000);
 
+    // Zero-RAM SQL path (SQLite / Postgres / DefraDB): never push anonRecords / piiRecords into V8 RAM
+    if (this.usesSqlBackedRecords()) {
+      const seenBatch = new Set<string>();
+      const writeEntries: RecordWriteEntry[] = [];
+      const prelimResults: Array<{ recordId: string; status: "accepted" | "duplicate" }> = [];
+      let prelimDup = 0;
+
+      for (const record of records) {
+        const recordId = record.meta.recordId;
+        if (seenBatch.has(recordId)) {
+          prelimDup += 1;
+          prelimResults.push({ recordId, status: "duplicate" });
+          continue;
+        }
+        seenBatch.add(recordId);
+        const anonRec: StoredAnonRecord = {
+          meta: record.meta,
+          flags: record.flags,
+          anon: record.anon,
+        };
+        const uidLower = record.meta.uidHash.toLowerCase();
+        const flagsChanged = flagsMap[uidLower] !== record.flags;
+        let piiRec: StoredPiiRecord | undefined;
+        if (record.pii && Object.keys(record.pii).length > 0) {
+          piiRec = {
+            recordId,
+            deploymentId,
+            uidHash: record.meta.uidHash,
+            pii: record.pii,
+            storedAt: nowSec,
+          };
+        }
+        writeEntries.push({
+          deploymentId,
+          anon: anonRec,
+          pii: piiRec,
+          flagsChanged,
+          indexOnly: opts?.indexOnly,
+          skipLocalPii: opts?.skipLocalPii,
+          defraOutboxPayload: opts?.defraOutboxPayloads?.get(recordId) ?? opts?.defraOutboxPayload,
+          piiClean: opts?.piiClean,
+        });
+        prelimResults.push({ recordId, status: "accepted" });
+      }
+
+      if (writeEntries.length === 0) {
+        return { added: 0, duplicate: prelimDup, results: prelimResults };
+      }
+
+      if (this.backend?.writeRecordsSync) {
+        const outcome = this.backend.writeRecordsSync(writeEntries);
+        const statusById = new Map(outcome.results.map((r) => [r.recordId, r.status]));
+        let anyFlagChanged = false;
+        for (const entry of writeEntries) {
+          const rid = entry.anon.meta.recordId;
+          const st = statusById.get(rid);
+          if (st === "accepted") {
+            this.rememberRecentRecordId(deploymentId, rid);
+            if (entry.flagsChanged) {
+              flagsMap[entry.anon.meta.uidHash.toLowerCase()] = entry.anon.flags;
+              anyFlagChanged = true;
+            }
+          }
+        }
+        if (anyFlagChanged) this.invalidateMerkleCache(deploymentId);
+        for (const r of prelimResults) {
+          const st = statusById.get(r.recordId);
+          if (st) r.status = st;
+        }
+        return { added: outcome.added, duplicate: prelimDup + outcome.duplicate, results: prelimResults };
+      }
+
+      // Sync wrapper for async Postgres backend (callers needing atomic multi-replica 409 should use addRecordsBatchAsync)
+      let anyFlagChanged = false;
+      for (const entry of writeEntries) {
+        this.rememberRecentRecordId(deploymentId, entry.anon.meta.recordId);
+        if (entry.flagsChanged) {
+          flagsMap[entry.anon.meta.uidHash.toLowerCase()] = entry.anon.flags;
+          anyFlagChanged = true;
+        }
+      }
+      if (anyFlagChanged) this.invalidateMerkleCache(deploymentId);
+      this.backend?.writeRecords(writeEntries);
+      return { added: writeEntries.length, duplicate: prelimDup, results: prelimResults };
+    }
+
+    // Legacy `memory` / `file` path: keep RAM arrays for standalone unit tests & fallback driver
+    if (!this.state.anonRecords[deploymentId]) this.state.anonRecords[deploymentId] = [];
     const idSet = this.getOrCreateRecordIdSet(deploymentId);
     const anonList = this.state.anonRecords[deploymentId];
-    const flagsMap = this.state.userFlags[deploymentId];
     const writeEntries: RecordWriteEntry[] = [];
     const results: Array<{ recordId: string; status: "accepted" | "duplicate" }> = [];
     let added = 0;
     let duplicate = 0;
     let anyFlagChanged = false;
     let anyPiiAdded = false;
-    const nowSec = Math.floor(Date.now() / 1000);
-    const useSqlCommentIndex =
-      this.backend?.driver === "sqlite" ||
-      (this.backend?.driver === "defradb" && Boolean(this.backend?.queryCommentThread));
 
     for (const record of records) {
       const recordId = record.meta.recordId;
@@ -540,9 +1017,7 @@ export class FtdpStore {
         anon: record.anon,
       };
       anonList.push(anonRec);
-      if (!useSqlCommentIndex) {
-        this.indexCommentRecord(deploymentId, anonRec);
-      }
+      this.indexCommentRecord(deploymentId, anonRec);
 
       const uidLower = record.meta.uidHash.toLowerCase();
       const flagsChanged = flagsMap[uidLower] !== record.flags;
@@ -552,7 +1027,7 @@ export class FtdpStore {
       }
 
       let piiRec: StoredPiiRecord | undefined;
-      if (record.pii && Object.keys(record.pii).length > 0) {
+      if (record.pii && Object.keys(record.pii).length > 0 && !opts?.skipLocalPii) {
         if (!this.piiVault.piiRecords[deploymentId]) this.piiVault.piiRecords[deploymentId] = [];
         piiRec = {
           recordId,
@@ -566,12 +1041,32 @@ export class FtdpStore {
         this.piiDirty = true;
       }
 
+      const outboxPayload = opts?.defraOutboxPayloads?.get(recordId) ?? opts?.defraOutboxPayload;
+      if (outboxPayload && (!this.backend || this.backend.driver === "file")) {
+        const oid = `${deploymentId}|${recordId}`;
+        if (!this.memDefraOutbox.has(oid)) {
+          this.memDefraOutbox.set(oid, {
+            id: oid,
+            deploymentId,
+            recordId,
+            payload: outboxPayload,
+            attempts: 0,
+            nextAttemptAt: 0,
+            lastError: null,
+            createdAt: nowSec,
+          });
+        }
+      }
+
       writeEntries.push({
         deploymentId,
         anon: anonRec,
         pii: piiRec,
         flagsChanged,
         indexOnly: opts?.indexOnly,
+        skipLocalPii: opts?.skipLocalPii,
+        defraOutboxPayload: outboxPayload,
+        piiClean: opts?.piiClean,
       });
       added += 1;
       results.push({ recordId, status: "accepted" });
@@ -583,7 +1078,6 @@ export class FtdpStore {
 
     if (writeEntries.length > 0 && this.backend) {
       if (this.backend.driver === "file") {
-        // Legacy file fallback: only rewrite PII vault when PII actually changed; skip dirFd fsync on hot record writes
         if (!opts?.indexOnly) {
           this.persist({ piiDirty: anyPiiAdded, forceDirSync: false });
         }
@@ -593,6 +1087,144 @@ export class FtdpStore {
     }
 
     return { added, duplicate, results };
+  }
+
+  async addRecordsBatchAsync(
+    deploymentId: string,
+    records: FtdpRecord[],
+    opts?: AddRecordOptions
+  ): Promise<BatchInsertResult> {
+    if (!this.usesSqlBackedRecords() || !this.backend?.writeRecordsAsync) {
+      return this.addRecordsBatch(deploymentId, records, opts);
+    }
+    if (!this.state.userFlags[deploymentId]) this.state.userFlags[deploymentId] = {};
+    const flagsMap = this.state.userFlags[deploymentId];
+    const nowSec = Math.floor(Date.now() / 1000);
+    const seenBatch = new Set<string>();
+    const writeEntries: RecordWriteEntry[] = [];
+    const prelimResults: Array<{ recordId: string; status: "accepted" | "duplicate" }> = [];
+    let prelimDup = 0;
+
+    for (const record of records) {
+      const recordId = record.meta.recordId;
+      if (seenBatch.has(recordId)) {
+        prelimDup += 1;
+        prelimResults.push({ recordId, status: "duplicate" });
+        continue;
+      }
+      seenBatch.add(recordId);
+      const anonRec: StoredAnonRecord = { meta: record.meta, flags: record.flags, anon: record.anon };
+      const uidLower = record.meta.uidHash.toLowerCase();
+      const flagsChanged = flagsMap[uidLower] !== record.flags;
+      let piiRec: StoredPiiRecord | undefined;
+      if (record.pii && Object.keys(record.pii).length > 0) {
+        piiRec = { recordId, deploymentId, uidHash: record.meta.uidHash, pii: record.pii, storedAt: nowSec };
+      }
+      writeEntries.push({
+        deploymentId,
+        anon: anonRec,
+        pii: piiRec,
+        flagsChanged,
+        indexOnly: opts?.indexOnly,
+        skipLocalPii: opts?.skipLocalPii,
+        defraOutboxPayload: opts?.defraOutboxPayloads?.get(recordId) ?? opts?.defraOutboxPayload,
+        piiClean: opts?.piiClean,
+      });
+      prelimResults.push({ recordId, status: "accepted" });
+    }
+
+    if (writeEntries.length === 0) {
+      return { added: 0, duplicate: prelimDup, results: prelimResults };
+    }
+
+    const outcome = await this.backend.writeRecordsAsync(writeEntries);
+    const statusById = new Map(outcome.results.map((r) => [r.recordId, r.status]));
+    let anyFlagChanged = false;
+    for (const entry of writeEntries) {
+      const rid = entry.anon.meta.recordId;
+      if (statusById.get(rid) === "accepted") {
+        this.rememberRecentRecordId(deploymentId, rid);
+        if (entry.flagsChanged) {
+          flagsMap[entry.anon.meta.uidHash.toLowerCase()] = entry.anon.flags;
+          anyFlagChanged = true;
+        }
+      }
+    }
+    if (anyFlagChanged) this.invalidateMerkleCache(deploymentId);
+    for (const r of prelimResults) {
+      const st = statusById.get(r.recordId);
+      if (st) r.status = st;
+    }
+    return { added: outcome.added, duplicate: prelimDup + outcome.duplicate, results: prelimResults };
+  }
+
+  async listDueDefraOutboxAsync(nowSec: number, limit = 50): Promise<DefraOutboxItem[]> {
+    if (this.backend?.listDueDefraOutboxAsync) {
+      return this.backend.listDueDefraOutboxAsync(nowSec, limit);
+    }
+    if (this.backend?.listDueDefraOutbox) {
+      return this.backend.listDueDefraOutbox(nowSec, limit);
+    }
+    const out: DefraOutboxItem[] = [];
+    for (const item of this.memDefraOutbox.values()) {
+      if (item.nextAttemptAt <= nowSec) out.push(item);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  async ackDefraOutboxAsync(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    if (this.backend?.ackDefraOutboxAsync) {
+      await this.backend.ackDefraOutboxAsync(ids);
+      return;
+    }
+    if (this.backend?.ackDefraOutbox) {
+      this.backend.ackDefraOutbox(ids);
+      return;
+    }
+    for (const id of ids) this.memDefraOutbox.delete(id);
+  }
+
+  async nackDefraOutboxAsync(id: string, nextAttemptAt: number, lastError: string): Promise<void> {
+    if (this.backend?.nackDefraOutboxAsync) {
+      await this.backend.nackDefraOutboxAsync(id, nextAttemptAt, lastError);
+      return;
+    }
+    if (this.backend?.nackDefraOutbox) {
+      this.backend.nackDefraOutbox(id, nextAttemptAt, lastError);
+      return;
+    }
+    const item = this.memDefraOutbox.get(id);
+    if (item) {
+      item.attempts += 1;
+      item.nextAttemptAt = nextAttemptAt;
+      item.lastError = lastError.slice(0, 300);
+    }
+  }
+
+  async getDefraOutboxDepthAsync(): Promise<number> {
+    if (this.backend?.getDefraOutboxDepthAsync) {
+      return this.backend.getDefraOutboxDepthAsync();
+    }
+    if (this.backend?.getDefraOutboxDepth) {
+      return this.backend.getDefraOutboxDepth();
+    }
+    return this.memDefraOutbox.size;
+  }
+
+  async queryCommentThreadAsync(targetUri: string, opts?: CommentQueryOptions): Promise<CommentThreadResult> {
+    if (this.backend?.queryCommentThreadAsync) {
+      return this.backend.queryCommentThreadAsync(targetUri, opts);
+    }
+    return this.queryCommentThread(targetUri, opts);
+  }
+
+  async queryKarmaByUidAsync(uidHash: string): Promise<KarmaResult> {
+    if (this.backend?.queryKarmaByUidAsync) {
+      return this.backend.queryKarmaByUidAsync(uidHash);
+    }
+    return this.queryKarmaByUid(uidHash);
   }
 
   queryCommentThread(targetUri: string, opts?: CommentQueryOptions): CommentThreadResult {
@@ -684,11 +1316,15 @@ export class FtdpStore {
     delete this.state.deployments[deploymentId];
     if (this.state.deploymentWriteTokens) delete this.state.deploymentWriteTokens[deploymentId];
     if (this.state.domains) delete this.state.domains[deploymentId];
-    const hadPii = Boolean(this.piiVault.piiRecords[deploymentId]?.length);
+    const hadPii = this.getPiiCount(deploymentId) > 0;
     delete this.state.anonRecords[deploymentId];
     delete this.state.userFlags[deploymentId];
     delete this.piiVault.piiRecords[deploymentId];
     this.recordIdIndex.delete(deploymentId);
+    this.forgetDeploymentRecentIds(deploymentId);
+    for (const [k, item] of this.memDefraOutbox.entries()) {
+      if (item.deploymentId === deploymentId) this.memDefraOutbox.delete(k);
+    }
     const cached = this.merkleCache.get(deploymentId);
     if (cached?.rebuildTimer) clearTimeout(cached.rebuildTimer);
     this.merkleCache.delete(deploymentId);

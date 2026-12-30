@@ -412,7 +412,7 @@ export function buildPassportContributorStats(store: FtdpStore, wallet: string):
     const myCount = unionCounts[pubKey] || 0;
     const unionDeployments = store.state.unions[uid]?.deploymentIds || [];
     const deploymentEvents = unionDeployments.reduce(
-      (sum, did) => sum + (store.state.anonRecords[did]?.length || 0),
+      (sum, did) => sum + store.getRecordCount(did),
       0
     );
     const totalUnionSignals = Math.max(profile.stats.signalCount, 0) + deploymentEvents;
@@ -760,18 +760,21 @@ export function computeLiveUnionJournal(
   let revokedExcludedCount = 0;
   let piiQuarantinedCount = 0;
   for (const did of deploymentIds) {
-    for (const rec of store.state.anonRecords[did] || []) {
-      if (isConsentRevoked(store, { unionId: profile.id, uidHash: rec.meta.uidHash })) {
-        revokedExcludedCount += 1;
-        continue;
+    // Stream in bounded chunks (zero full-table RAM hydration on SQL backends)
+    for (const chunk of store.iterateAnonRecords(did, { batchSize: 1000 })) {
+      for (const rec of chunk) {
+        if (isConsentRevoked(store, { unionId: profile.id, uidHash: rec.meta.uidHash })) {
+          revokedExcludedCount += 1;
+          continue;
+        }
+        const piiHit = scanForRawPii(rec.anon, `union.${profile.id}.anon`);
+        if (piiHit) {
+          // Quarantine offending legacy anon record instead of 500-crashing all Data Unions
+          piiQuarantinedCount += 1;
+          continue;
+        }
+        depEventCount += 1;
       }
-      const piiHit = scanForRawPii(rec.anon, `union.${profile.id}.anon`);
-      if (piiHit) {
-        // Quarantine offending legacy anon record instead of 500-crashing all Data Unions
-        piiQuarantinedCount += 1;
-        continue;
-      }
-      depEventCount += 1;
     }
   }
   const unionSignals = ag.signals[profile.id] || [];

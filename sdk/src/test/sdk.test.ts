@@ -483,7 +483,7 @@ test("ftdp-snippet.js v1.2.0 auto-extracts news topics, scrubs PII, tracks SPA r
     trackStoryAction: (action: string, payload?: Record<string, unknown>) => Promise<unknown>;
   };
 
-  assert.equal(FTDP.version, "1.7.0");
+  assert.equal(FTDP.version, "1.8.0");
 
   // 1b. Zero-PII First-Party Prior-Cookie Importer (v1.3.0)
   const importedCookies = FTDP._importPriorFirstPartyCookies(
@@ -547,7 +547,7 @@ test("ftdp-snippet.js v1.2.0 auto-extracts news topics, scrubs PII, tracks SPA r
   assert.equal(pvAnon.deviceClass, "desktop");
   assert.equal(pvAnon.trafficChannel, "social");
   assert.equal(pvAnon.language, "en-US");
-  assert.equal(pvAnon.snippetVersion, "1.7.0");
+  assert.equal(pvAnon.snippetVersion, "1.8.0");
   assert.equal(pvAnon.cookieBridgeMatched, true);
   assert.equal(pvAnon.cookieBridgeProvider, "ga4");
   const priorAnon = capturedRequests[1].body.anon as Record<string, unknown>;
@@ -896,7 +896,7 @@ test("ftdp-snippet.js v1.6.0 records timestamped compliance opt-in proofs, TCPA 
     track: (eventName: string) => Promise<{ skipped?: boolean }>;
   };
 
-  assert.equal(FTDP.version, "1.7.0");
+  assert.equal(FTDP.version, "1.8.0");
   const depId = "0x" + "ef".repeat(32);
   FTDP.init({
     endpoint: "https://node.fairtradedata.org/",
@@ -1328,4 +1328,138 @@ test("ftdp-snippet.js auto-mirrors zero-PII GA4/dataLayer ecommerce funnel event
   (sandbox.gtag as (...a: unknown[]) => void)("event", "view_cart", { currency: "USD", value: 69 });
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(posted.length, countBeforeDisable);
+});
+
+test("ftdp-snippet.js v1.8.0 captures video/audio milestones, zero-content copy_code, downloads, shares, rage clicks, exit_intent, sessionDepth & numeric web_vitals", async () => {
+  const snippetPath = path.resolve(__dirname, "..", "ftdp-snippet.js");
+  const source = fs.readFileSync(snippetPath, "utf8");
+  const posted: Array<Record<string, unknown>> = [];
+  const docListeners = new Map<string, Array<(ev: unknown) => void>>();
+  const winListeners = new Map<string, Array<(ev: unknown) => void>>();
+  const addTo = (map: Map<string, Array<(ev: unknown) => void>>, name: string, fn: (ev: unknown) => void) => {
+    const arr = map.get(name) || [];
+    arr.push(fn);
+    map.set(name, arr);
+  };
+  const fire = (map: Map<string, Array<(ev: unknown) => void>>, name: string, ev: unknown) => {
+    for (const fn of map.get(name) || []) fn(ev);
+  };
+
+  class MockPerfObserver {
+    private cb: (list: { getEntries: () => unknown[] }) => void;
+    constructor(cb: (list: { getEntries: () => unknown[] }) => void) {
+      this.cb = cb;
+    }
+    observe(opts: { type: string }) {
+      if (opts.type === "largest-contentful-paint") this.cb({ getEntries: () => [{ startTime: 1234.6 }] });
+      if (opts.type === "layout-shift") this.cb({ getEntries: () => [{ value: 0.042, hadRecentInput: false }] });
+      if (opts.type === "event") this.cb({ getEntries: () => [{ duration: 64 }] });
+    }
+  }
+
+  const sandbox: Record<string, unknown> = {
+    crypto: nodeCrypto.webcrypto,
+    TextEncoder,
+    URL,
+    URLSearchParams,
+    WeakMap,
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    PerformanceObserver: MockPerfObserver,
+    location: { href: "https://example.com/guide/", hostname: "example.com", pathname: "/guide/", search: "", origin: "https://example.com" },
+    navigator: { language: "en-US" },
+    document: {
+      title: "FTDP v1.8.0 Guide",
+      referrer: "",
+      cookie: "",
+      visibilityState: "visible",
+      documentElement: { scrollHeight: 2000 },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener: (name: string, fn: (ev: unknown) => void) => addTo(docListeners, name, fn),
+    },
+    window: null,
+    addEventListener: (name: string, fn: (ev: unknown) => void) => addTo(winListeners, name, fn),
+    getSelection: () => ({ toString: () => "SUPER_SECRET_CLIPBOARD_TEXT" }),
+    fetch: async (_url: string, init: { body?: string }) => {
+      if (init?.body) posted.push(JSON.parse(init.body));
+      return { ok: true, status: 201, json: async () => ({ accepted: true }) };
+    },
+  };
+  sandbox.window = sandbox;
+  vm.runInNewContext(source, sandbox);
+
+  const FTDP = sandbox.FTDP as { version: string; init: (cfg: Record<string, unknown>) => void };
+  assert.equal(FTDP.version, "1.8.0");
+  FTDP.init({
+    endpoint: "https://ftdp-node-production.up.railway.app",
+    deploymentId: "0x" + "bb".repeat(32),
+    consentFlags: "3",
+    autoCapture: { pageViews: true, clicks: true, scrollDepth: false, forms: false, cookies: false },
+  });
+
+  // Video lifecycle (play -> 25/50/75 -> ended)
+  const videoEl = { tagName: "VIDEO", muted: false, duration: 100, currentTime: 0 };
+  fire(docListeners, "play", { target: videoEl });
+  videoEl.currentTime = 55;
+  fire(docListeners, "timeupdate", { target: videoEl });
+  fire(docListeners, "ended", { target: videoEl });
+
+  // Zero-content copy_code
+  fire(docListeners, "copy", {
+    target: { closest: (sel: string) => (sel.includes("code") ? {} : null) },
+  });
+
+  // Micro-conversion: share + download + 3-click rage click on same button
+  const btn = {
+    tagName: "A",
+    id: "dl-btn",
+    textContent: "Download PDF",
+    closest: () => btn,
+    hasAttribute: (attr: string) => attr === "download",
+    getAttribute: (attr: string) => {
+      if (attr === "href") return "/assets/guide.pdf?token=secret";
+      if (attr === "data-ftdp-share") return "x";
+      return null;
+    },
+  };
+  fire(docListeners, "click", { target: btn });
+  fire(docListeners, "click", { target: btn });
+  fire(docListeners, "click", { target: btn });
+
+  // Desktop exit-intent + JS error + web_vitals flush
+  fire(docListeners, "mouseleave", { clientY: 0 });
+  fire(winListeners, "error", { message: "sensitive error detail" });
+  fire(winListeners, "pagehide", {});
+
+  await new Promise((r) => setTimeout(r, 40));
+
+  const events = posted.map((p) => (p.anon as Record<string, unknown>).event);
+  assert.ok(events.includes("page_view"));
+  assert.ok(events.includes("video_start"));
+  assert.ok(events.includes("video_progress"));
+  assert.ok(events.includes("video_complete"));
+  assert.ok(events.includes("copy_code"));
+  assert.ok(events.includes("social_share"));
+  assert.ok(events.includes("download_click"));
+  assert.ok(events.includes("rage_click"));
+  assert.ok(events.includes("exit_intent"));
+  assert.ok(events.includes("web_vitals"));
+
+  const pv = posted.find((p) => (p.anon as Record<string, unknown>).event === "page_view")!.anon as Record<string, unknown>;
+  assert.equal(pv.sessionDepth, 1);
+
+  const rawAll = JSON.stringify(posted);
+  assert.equal(rawAll.includes("SUPER_SECRET_CLIPBOARD_TEXT"), false, "Copied text must never leave browser");
+  assert.equal(rawAll.includes("sensitive error detail"), false, "Error messages/stacks must never leave browser");
+  assert.equal(rawAll.includes("token=secret"), false, "Query strings must be stripped");
+
+  const vitals = posted.find((p) => (p.anon as Record<string, unknown>).event === "web_vitals")!.anon as Record<string, unknown>;
+  assert.equal(vitals.lcpMs, 1235);
+  assert.equal(vitals.cls, 0.042);
+  assert.equal(vitals.inpMs, 64);
+  assert.equal(vitals.jsErrorCount, 1);
 });

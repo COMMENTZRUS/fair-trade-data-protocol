@@ -401,7 +401,7 @@ test("dataId filter excludes untagged records, B2B payoutWallet fallback meters 
     // Reload FtdpStore from disk and verify full persistence
     const reloaded = new FtdpStore(tmpDir);
     assert.equal(reloaded.state.deployments[depId]?.name, "B2B Publisher");
-    assert.equal(reloaded.state.anonRecords[depId]?.length, 2);
+    assert.equal(reloaded.getRecordCount(depId), 2);
     reloaded.close();
     store.close();
   } finally {

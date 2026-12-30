@@ -28,7 +28,8 @@ import { useFtdpAuth } from "./components/PrivyAuthProvider";
 import { Navbar } from "./components/Navbar";
 import { Footer } from "./components/Footer";
 import { LandingPage } from "./components/LandingPage";
-import { DataUnionsPage } from "./components/DataUnionsPage";
+import { DataUnionsPage, type DataUnionsSection } from "./components/DataUnionsPage";
+import { DataUnionCheckoutPage, type CheckoutTier } from "./components/DataUnionCheckoutPage";
 import { UseCasesPage } from "./components/UseCasesPage";
 import { LivingHistoryPage } from "./components/LivingHistoryPage";
 import { PrivateUnionsPage } from "./components/PrivateUnionsPage";
@@ -49,6 +50,8 @@ export default function App() {
   const [view, setView] = useState<ViewMode>("home");
   const [learnTopic, setLearnTopic] = useState<LearnTopic>("how-it-works");
   const [legalTopic, setLegalTopic] = useState<LegalTopic>("privacy");
+  const [dataUnionsSection, setDataUnionsSection] = useState<DataUnionsSection>("unions");
+  const [checkoutTarget, setCheckoutTarget] = useState<{ unionId?: string; tier: CheckoutTier }>({ tier: "30d" });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ text: string; isError?: boolean } | null>(null);
 
@@ -182,6 +185,23 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  function openUnionCheckout(unionId: string, tier: CheckoutTier = "30d") {
+    setCheckoutTarget({ unionId, tier });
+    setView("union-checkout");
+    setMobileMenuOpen(false);
+    const params = new URLSearchParams({ union: unionId, tier });
+    pushHash(`union-checkout?${params.toString()}`);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function openDataUnionsSection(section: DataUnionsSection = "unions") {
+    setDataUnionsSection(section);
+    setView("data-unions");
+    setMobileMenuOpen(false);
+    pushHash(section === "passes" ? "data-unions?tab=passes" : "data-unions");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   function openUseCases() {
     setView("use-cases");
     setMobileMenuOpen(false);
@@ -228,10 +248,28 @@ export default function App() {
   useEffect(() => {
     const syncHash = () => {
       const qView = new URLSearchParams(window.location.search).get("view")?.toLowerCase() || "";
-      const h = (window.location.hash || "").replace(/^#/, "").toLowerCase() || qView;
+      const rawHash = (window.location.hash || "").replace(/^#/, "");
+      const [hashPathRaw, hashQueryRaw] = rawHash.split("?");
+      const hashParams = new URLSearchParams(hashQueryRaw || "");
+      const h = (hashPathRaw || "").toLowerCase() || qView;
       if (!h || h === "home") {
         setView("home");
+      } else if (h === "union-checkout" || h === "checkout" || h === "subscribe") {
+        const rawTier = (hashParams.get("tier") || "30d").toLowerCase();
+        const tier: CheckoutTier = rawTier === "24h" || rawTier === "annual" ? rawTier : "30d";
+        const unionId = hashParams.get("union") || hashParams.get("unionId") || undefined;
+        setCheckoutTarget({ unionId: unionId || undefined, tier });
+        setView("union-checkout");
       } else if (h === "data-unions" || h === "unions" || h === "live-unions" || h === "marketplace") {
+        const tabParam = (hashParams.get("tab") || "").toLowerCase();
+        setDataUnionsSection(
+          tabParam === "passes" ||
+            tabParam === "algorithms" ||
+            tabParam === "bounties" ||
+            tabParam === "public-goods"
+            ? tabParam
+            : "unions"
+        );
         setView("data-unions");
       } else if (h === "data-unions-guide") {
         setLearnTopic("data-unions");
@@ -1018,13 +1056,31 @@ export default function App() {
           allowCustomOriginJwt={allowCustomOriginJwt}
           isSignedIn={isSignedIn}
           authJwt={authJwt}
+          initialSection={dataUnionsSection}
           onSignIn={handlePrimarySignIn}
+          onOpenCheckout={openUnionCheckout}
           onOpenOnboard={openOnboard}
           onOpenDashboard={() => openDashboard()}
           onOpenPrivateUnions={openPrivateUnions}
           onOpenCleanRooms={openCleanRooms}
           onOpenLivingHistory={openLivingHistory}
           onOpenComplianceProofs={openComplianceProofs}
+          onOpenDevelopers={openDevelopers}
+          copyText={copyText}
+          notify={notify}
+        />
+      )}
+
+      {view === "union-checkout" && (
+        <DataUnionCheckoutPage
+          nodeUrl={nodeUrl}
+          allowCustomOriginJwt={allowCustomOriginJwt}
+          isSignedIn={isSignedIn}
+          authJwt={authJwt}
+          initialUnionId={checkoutTarget.unionId}
+          initialTier={checkoutTarget.tier}
+          onSignIn={handlePrimarySignIn}
+          onBackToUnions={(section) => openDataUnionsSection(section || "passes")}
           onOpenDevelopers={openDevelopers}
           copyText={copyText}
           notify={notify}

@@ -683,59 +683,112 @@ Value: ftdp-site-verification=<your-unique-token>`}
 
                 <h3>Step 3: What <code>ftdp-snippet.js v1.7.0</code> Auto-Captures (Zero PII)</h3>
                 <p>
-                  Once installed, the snippet automatically streams rich, privacy-safe audience signals
-                  to your Data Union and live Dashboard — including full React/Next.js SPA navigation
-                  support — with zero extra code required:
+                  Once installed, <code>ftdp-snippet.js</code> v1.8.0 automatically streams rich,
+                  privacy-safe audience, commerce, media, UX, and compliance signals to your Data
+                  Union and live Dashboard — including full React/Next.js SPA navigation support —
+                  with zero extra code required:
                 </p>
                 <div style={{ overflowX: "auto", margin: "12px 0 18px" }}>
                   <table className="v2-table">
                     <thead>
                       <tr>
-                        <th>Event</th>
+                        <th style={{ minWidth: 230, whiteSpace: "nowrap" }}>Event / Helper</th>
                         <th>Auto-Captured Fields (Zero PII)</th>
                       </tr>
                     </thead>
                     <tbody>
                       <tr>
-                        <td className="mono">page_view</td>
+                        <td className="mono" style={{ whiteSpace: "nowrap" }}>page_view</td>
                         <td>
-                          <code>topic</code> &amp; <code>topics[]</code> (auto-extracted from OpenGraph, JSON-LD <code>NewsArticle</code>, &amp; URL categories), <code>contentType</code>, <code>title</code>, <code>isReturningReader</code>, <code>visitCount</code>, <code>deviceClass</code>, <code>language</code>, <code>trafficChannel</code>, <code>timeOfDayBucket</code>, <code>isSpaNavigation</code>
+                          <code>topic</code> &amp; <code>topics[]</code> (auto-extracted from OpenGraph, JSON-LD <code>NewsArticle</code>, &amp; URL categories), <code>contentType</code>, <code>title</code>, <code>isReturningReader</code>, <code>visitCount</code>, <code>sessionDepth</code>, <code>deviceClass</code>, <code>language</code>, <code>regionCohort</code> (locale/tz, zero IP), <code>trafficChannel</code>, <code>timeOfDayBucket</code>, <code>isSpaNavigation</code>
                         </td>
                       </tr>
                       <tr>
-                        <td className="mono">article_read_complete</td>
+                        <td className="mono" style={{ whiteSpace: "nowrap" }}>article_read_complete</td>
                         <td>
                           Fires once per article when <code>maxScrollPct &gt;= 75</code> and <code>activeReadSeconds &gt;= 15</code> (pauses automatically in background tabs)
                         </td>
                       </tr>
                       <tr>
-                        <td className="mono">scroll_depth</td>
+                        <td className="mono" style={{ whiteSpace: "nowrap" }}>scroll_depth</td>
                         <td>
                           Emitted on page exit or SPA route change with <code>maxScrollPct</code>, <code>activeReadSeconds</code>, and <code>topic</code>
                         </td>
                       </tr>
                       <tr>
-                        <td className="mono">outbound_click</td>
+                        <td className="mono" style={{ whiteSpace: "nowrap" }}>outbound_click</td>
                         <td>
                           Curated external story clicks with <code>destinationHost</code>, <code>destinationPath</code> (query string stripped), sanitized <code>label</code>, and <code>topic</code>
                         </td>
                       </tr>
                       <tr>
-                        <td className="mono">search_query</td>
+                        <td className="mono" style={{ whiteSpace: "nowrap" }}>search_query</td>
                         <td>
                           On-site search submissions auto-scrubbed of emails, phones, SSNs, and card numbers before leaving the browser
                         </td>
                       </tr>
                       <tr>
-                        <td className="mono">ui_click / form_submit</td>
+                        <td className="mono" style={{ whiteSpace: "nowrap" }}>ui_click / form_submit</td>
                         <td>
                           Internal CTA clicks and consent-segregated form submissions (passwords, CVV/cards, SSNs, files, and auth cookies are hard-blocked)
                         </td>
                       </tr>
                       <tr>
-                        <td className="mono">compliance_opt_in / compliance_revocation</td>
+                        <td className="mono" style={{ whiteSpace: "nowrap" }}>
+                          view_item / add_to_cart<br />begin_checkout / purchase
+                        </td>
+                        <td>
+                          Auto-mirrored from GA4 / GTM <code>dataLayer</code> (plus <code>view_item_list</code>, <code>select_item</code>, <code>remove_from_cart</code>, <code>view_cart</code>, <code>add_shipping_info</code>, <code>add_payment_info</code>) with sanitized category/brand/price/qty and hashed order IDs
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="mono" style={{ whiteSpace: "nowrap" }}>
+                          video_start / video_progress<br />video_complete
+                        </td>
+                        <td>
+                          HTML5 <code>&lt;video&gt;</code> &amp; <code>&lt;audio&gt;</code> engagement with <code>mediaType</code>, 25/50/75% milestones, <code>watchSeconds</code>, <code>durationSec</code>, and <code>muted</code> (zero media URLs or filenames)
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="mono" style={{ whiteSpace: "nowrap" }}>
+                          social_share / download_click<br />copy_code / pricing_view / exit_intent
+                        </td>
+                        <td>
+                          High-intent micro-conversions via <code>[data-ftdp-share]</code>, <code>[data-ftdp-wishlist]</code> (<code>wishlist_toggle</code>), <code>[data-ftdp-pricing]</code>/<code>#pricing</code>, file-extension-only downloads, desktop exit-intent, and length-only copy events (zero copied text)
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="mono" style={{ whiteSpace: "nowrap" }}>web_vitals / rage_click</td>
+                        <td>
+                          Core Web Vitals (<code>lcpMs</code>, <code>cls</code>, <code>inpMs</code>) + numeric <code>jsErrorCount</code> on exit (zero stack traces/messages), plus 3-in-750ms non-form <code>rage_click</code> friction alerts
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="mono" style={{ whiteSpace: "nowrap" }}>ad_viewable</td>
+                        <td>
+                          IAB-style ad viewability on <code>[data-ftdp-ad-slot]</code> when <code>&gt;= 50%</code> visible for <code>&gt;= 1000ms</code> (slot slug + <code>viewableMs</code> only)
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="mono" style={{ whiteSpace: "nowrap" }}>prior_cookie_import</td>
+                        <td>
+                          Opt-in (<code>autoCapture.cookies</code>) zero-PII import of prior UTM/attribution &amp; whitelisted preference cookies (auth, session, secret, and PII cookies are hard-blocked)
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="mono" style={{ whiteSpace: "nowrap" }}>
+                          compliance_opt_in<br />compliance_revocation
+                        </td>
                         <td>
                           Declarative <code>&lt;form data-ftdp-compliance-list=&quot;...&quot;&gt;</code> + <code>[data-ftdp-consent-checkbox]</code> capture, <code>FTDP.recordOptIn()</code>, and zero-email local-hash <code>FTDP.recordRevocation()</code> (works even before analytics consent)
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="mono" style={{ whiteSpace: "nowrap" }}>
+                          hasConsent / onConsent<br />checkSendGate / getContextSlot
+                        </td>
+                        <td>
+                          Consent-gate Meta/X/Google/TikTok pixels behind bit <code>8</code> (<code>AD_PERSONALIZATION</code>), check TCPA quiet-hours + opt-outs, and fetch cookie-free contextual ad auction slots
                         </td>
                       </tr>
                     </tbody>

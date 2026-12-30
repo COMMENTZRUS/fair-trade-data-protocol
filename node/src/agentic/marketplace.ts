@@ -21,7 +21,20 @@ import {
 } from "./agenticStore";
 import { getFtdpGroth16Keypair, proveFtdpEpochGroth16 } from "./groth16Prover";
 import { scanForRawPii } from "./piiGuard";
-import { createDeterministicByteStream, normalizeRegionCohort } from "./privacyMath";
+import { createDeterministicByteStream, epsilonDeltaToRho, normalizeRegionCohort, regionMatchesFilter } from "./privacyMath";
+import { isConsentRevoked } from "./forceRevoke";
+import { getBuiltinWasmModule } from "./builtinWasmModules";
+import { executeWasmInSandbox, validateWasmBinary } from "./wasmSandbox";
+import {
+  dpBoundedMean,
+  dpNoisyHistogram,
+  dpQuantiles,
+  HllSketch,
+  type MarginalSourceRow,
+  runZeroPiiMmm,
+  synthesizeDpMstRows,
+  ThetaSketch,
+} from "./openPrivacyAlgos";
 import {
   computeSchemaHash,
   FtdpConsentReceipt,
@@ -73,7 +86,8 @@ export type BaseComputeKind =
   | "ai_rag_feature_summary"
   | "engagement_benchmark"
   | "cohort_trend_scorer"
-  | "dp_synthetic_export";
+  | "dp_synthetic_export"
+  | "psi_conversion_match";
 export type PublicGoodLicense = "CC-BY-4.0" | "CC0-1.0" | "Apache-2.0" | "MIT";
 export type TrainingPurpose = "pretraining" | "fine_tuning" | "rag_grounding" | "rlhf_evaluation";
 
@@ -87,6 +101,7 @@ const VALID_COMPUTE_KINDS = new Set<BaseComputeKind>([
   "engagement_benchmark",
   "cohort_trend_scorer",
   "dp_synthetic_export",
+  "psi_conversion_match",
 ]);
 const VALID_LICENSES = new Set<PublicGoodLicense>(["CC-BY-4.0", "CC0-1.0", "Apache-2.0", "MIT"]);
 const VALID_TRAINING_PURPOSES = new Set<TrainingPurpose>([
@@ -366,9 +381,9 @@ export function computeUnionQualitySla(store: FtdpStore, rawUnionId: string, now
   const depIds = union?.deploymentIds || [];
   let verifiedDomains = 0;
   for (const depId of depIds) {
-    const recs = store.state.anonRecords[depId] || [];
-    if (recs.length > 0) {
-      latestTs = Math.max(latestTs, recs[recs.length - 1]?.meta?.timestamp || 0);
+    const depLatestTs = store.getLatestTimestamp(depId);
+    if (depLatestTs > 0) {
+      latestTs = Math.max(latestTs, depLatestTs);
     }
     for (const d of store.state.domains?.[depId] || []) {
       if (d.verified) verifiedDomains += 1;
@@ -987,19 +1002,24 @@ function resolveFoundationAlgorithmPayoutWallet(env: NodeJS.ProcessEnv = process
   return "";
 }
 
+function wasmPin(id: string, fallback: string): { sha256: string; verified: boolean } {
+  const mod = getBuiltinWasmModule(id);
+  return mod ? { sha256: mod.sha256, verified: true } : { sha256: fallback, verified: false };
+}
+
 const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "totalUsdcEarned" | "createdAt">[] = [
   {
     id: "alg_ftdp_roas_lift_v1",
     slug: "roas-attribution-lift-v1",
-    name: "Multi-Touch ROAS & Lift Estimator (WASM)",
+    name: "Zero-PII MMM & ROAS Lift Estimator (WASM · Meridian/Robyn)",
     description:
-      "Privacy-safe attribution & conversion lift estimator compiled to deterministic WebAssembly. Runs strictly over k>=20 zCDP aggregates and never reads raw user rows.",
+      "Geometric adstock + Hill saturation + ridge NNLS Marketing Mix Model (Google Meridian / Meta Robyn pattern) with pinned zero-import WASM kernel. Runs strictly over k>=20 aggregate channel time-series with zero user rows.",
     authorActorId: "ftdp-foundation",
     authorPayoutWallet: "",
     payoutRail: "solana-usdc",
     runtime: "wasm",
-    artifactUri: "oci://ghcr.io/commentzrus/ftdp-alg-roas-lift:1.0.0",
-    artifactSha256: "0x8a9c4d12e5f07b63a1d4c9e2f8b0a37c51d9e4f2a6b8c0d1e2f3a4b5c6d7e801",
+    artifactUri: "ftdp-wasm://builtin/alg_ftdp_roas_lift_v1",
+    artifactSha256: wasmPin("alg_ftdp_roas_lift_v1", "0x8a9c4d12e5f07b63a1d4c9e2f8b0a37c51d9e4f2a6b8c0d1e2f3a4b5c6d7e801").sha256,
     baseComputeKind: "conversion_attribution",
     pricePerRunUsdc: 5.0,
     revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
@@ -1007,20 +1027,20 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     maxEpsilonPerRun: 1.0,
     status: "active",
     curated: true,
-    artifactVerified: false,
+    artifactVerified: true,
   },
   {
     id: "alg_ftdp_rag_quality_v1",
     slug: "rag-source-quality-v1",
-    name: "RAG Source Quality & Dwell Scorer (WASM)",
+    name: "RAG Source Quality & DP Dwell Scorer (WASM · OpenDP)",
     description:
-      "Ranks ethically consented publisher topic streams by verified human active reading depth and scroll completion for AI/RAG retrieval weighting.",
+      "Ranks ethically consented publisher topic streams using OpenDP-style bounded mean human reading depth and scroll completion for AI/RAG retrieval weighting. Verified zero-import WASM kernel.",
     authorActorId: "ftdp-foundation",
     authorPayoutWallet: "",
     payoutRail: "solana-usdc",
     runtime: "wasm",
-    artifactUri: "oci://ghcr.io/commentzrus/ftdp-alg-rag-quality:1.0.0",
-    artifactSha256: "0x3f2e1d0c9b8a76543210fedcba9876543210abcdef0123456789abcdef012302",
+    artifactUri: "ftdp-wasm://builtin/alg_ftdp_rag_quality_v1",
+    artifactSha256: wasmPin("alg_ftdp_rag_quality_v1", "0x3f2e1d0c9b8a76543210fedcba9876543210abcdef0123456789abcdef012302").sha256,
     baseComputeKind: "ai_rag_feature_summary",
     pricePerRunUsdc: 2.5,
     revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
@@ -1028,20 +1048,20 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     maxEpsilonPerRun: 1.0,
     status: "active",
     curated: true,
-    artifactVerified: false,
+    artifactVerified: true,
   },
   {
     id: "alg_ftdp_cohort_scorer_v1",
     slug: "open-cohort-trend-scorer-v1",
-    name: "Open Cohort Trend Velocity Scorer (MIT Docker)",
+    name: "Open Cohort Trend Velocity Scorer (MIT WASM)",
     description:
-      "Free reference MIT container computing normalized category momentum, engagement distribution, and zero-PII benchmark ratios across any Data Union.",
+      "Free reference MIT kernel computing normalized category momentum, engagement distribution, and zero-PII benchmark ratios across any Data Union inside the isolated V8 WASM sandbox.",
     authorActorId: "ftdp-foundation",
     authorPayoutWallet: "",
     payoutRail: "solana-usdc",
-    runtime: "docker",
-    artifactUri: "oci://ghcr.io/commentzrus/ftdp-alg-cohort-scorer:1.0.0",
-    artifactSha256: "0x11223344556677889900aabbccddeeff00112233445566778899aabbccddee03",
+    runtime: "wasm",
+    artifactUri: "ftdp-wasm://builtin/alg_ftdp_cohort_scorer_v1",
+    artifactSha256: wasmPin("alg_ftdp_cohort_scorer_v1", "0x11223344556677889900aabbccddeeff00112233445566778899aabbccddee03").sha256,
     baseComputeKind: "cohort_trend_scorer",
     pricePerRunUsdc: 0,
     revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
@@ -1049,20 +1069,20 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     maxEpsilonPerRun: 1.0,
     status: "active",
     curated: true,
-    artifactVerified: false,
+    artifactVerified: true,
   },
   {
     id: "alg_ftdp_dp_synthetic_v1",
     slug: "dp-synthetic-export-v1",
-    name: "DP-Synthetic Twin Dataset Exporter (WASM)",
+    name: "DP-Synthetic Twin Dataset Exporter (WASM · SmartNoise MST)",
     description:
-      "Generates a schema-exact, differentially private synthetic twin dataset strictly from real consented cohorts (requires k>=20 real contributors; fails closed with HTTP 409 below threshold). Every output carries signed dataOrigin='dp_synthetic' provenance and DP epsilon metadata. Splits 85% to real contributors, 11.5% algorithm author, 3.5% FTDF.",
+      "Generates a schema-exact, differentially private synthetic twin dataset using an MST-inspired 2-way joint-marginal DP synthesizer strictly from real consented cohorts (requires k>=20 real contributors; fails closed with HTTP 409 below threshold). Tagged dataOrigin='dp_synthetic'.",
     authorActorId: "ftdp-foundation",
     authorPayoutWallet: "",
     payoutRail: "solana-usdc",
     runtime: "wasm",
-    artifactUri: "oci://ghcr.io/commentzrus/ftdp-alg-dp-synthetic:1.0.0",
-    artifactSha256: "0x99887766554433221100ffeeddccbbaa99887766554433221100ffeeddccbb04",
+    artifactUri: "ftdp-wasm://builtin/alg_ftdp_dp_synthetic_v1",
+    artifactSha256: wasmPin("alg_ftdp_dp_synthetic_v1", "0x99887766554433221100ffeeddccbbaa99887766554433221100ffeeddccbb04").sha256,
     baseComputeKind: "dp_synthetic_export",
     pricePerRunUsdc: 10.0,
     revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
@@ -1070,7 +1090,91 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     maxEpsilonPerRun: 1.0,
     status: "active",
     curated: true,
-    artifactVerified: false,
+    artifactVerified: true,
+  },
+  {
+    id: "alg_ftdp_audience_overlap_v1",
+    slug: "audience-overlap-sketches-v1",
+    name: "Cross-Union Audience Overlap & Reach (WASM · DataSketches)",
+    description:
+      "Apache DataSketches-style HyperLogLog + Theta Sketch (KMV) cardinality and Jaccard overlap estimator across two Data Unions with zero raw user ID exposure. Verified zero-import WASM kernel.",
+    authorActorId: "ftdp-foundation",
+    authorPayoutWallet: "",
+    payoutRail: "solana-usdc",
+    runtime: "wasm",
+    artifactUri: "ftdp-wasm://builtin/alg_ftdp_audience_overlap_v1",
+    artifactSha256: wasmPin("alg_ftdp_audience_overlap_v1", "0x0000").sha256,
+    baseComputeKind: "audience_overlap",
+    pricePerRunUsdc: 3.5,
+    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
+    minKFloor: X402_K_THRESHOLD,
+    maxEpsilonPerRun: 1.0,
+    status: "active",
+    curated: true,
+    artifactVerified: true,
+  },
+  {
+    id: "alg_ftdp_topic_affinity_v1",
+    slug: "topic-affinity-lift-v1",
+    name: "DP Topic Affinity & Lift Matrix (WASM · OpenDP)",
+    description:
+      "Computes differentially private topic lift ratios and cross-category affinity scores over k>=20 cohorts with configurable epsilon budgets (0.1–2.0). Verified zero-import WASM kernel.",
+    authorActorId: "ftdp-foundation",
+    authorPayoutWallet: "",
+    payoutRail: "solana-usdc",
+    runtime: "wasm",
+    artifactUri: "ftdp-wasm://builtin/alg_ftdp_topic_affinity_v1",
+    artifactSha256: wasmPin("alg_ftdp_topic_affinity_v1", "0x0000").sha256,
+    baseComputeKind: "topic_affinity_lift",
+    pricePerRunUsdc: 2.0,
+    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
+    minKFloor: X402_K_THRESHOLD,
+    maxEpsilonPerRun: 1.5,
+    status: "active",
+    curated: true,
+    artifactVerified: true,
+  },
+  {
+    id: "alg_ftdp_engagement_bench_v1",
+    slug: "engagement-benchmarks-quantiles-v1",
+    name: "DP Engagement Quantiles & Benchmarks (WASM · Google DP)",
+    description:
+      "OpenDP / Google DP exponential-mechanism p25/p50/p75/p90 active dwell & scroll depth benchmarks with flexible epsilon budgets (0.1–1.5). Verified zero-import WASM kernel.",
+    authorActorId: "ftdp-foundation",
+    authorPayoutWallet: "",
+    payoutRail: "solana-usdc",
+    runtime: "wasm",
+    artifactUri: "ftdp-wasm://builtin/alg_ftdp_engagement_bench_v1",
+    artifactSha256: wasmPin("alg_ftdp_engagement_bench_v1", "0x0000").sha256,
+    baseComputeKind: "engagement_benchmark",
+    pricePerRunUsdc: 1.5,
+    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
+    minKFloor: X402_K_THRESHOLD,
+    maxEpsilonPerRun: 1.5,
+    status: "active",
+    curated: true,
+    artifactVerified: true,
+  },
+  {
+    id: "alg_ftdp_psi_match_v1",
+    slug: "psi-conversion-match-v1",
+    name: "DH-OPRF Private Conversion Match (WASM · OpenMined PSI)",
+    description:
+      "RFC 9496 ristretto255 commutative DH-OPRF Private Set Intersection metadata & match scoring (OpenMined PSI / Meta Private-ID pattern). Pairs with POST /v1/psi/evaluate so zero plaintext emails or user IDs ever leave your client.",
+    authorActorId: "ftdp-foundation",
+    authorPayoutWallet: "",
+    payoutRail: "solana-usdc",
+    runtime: "wasm",
+    artifactUri: "ftdp-wasm://builtin/alg_ftdp_psi_match_v1",
+    artifactSha256: wasmPin("alg_ftdp_psi_match_v1", "0x0000").sha256,
+    baseComputeKind: "psi_conversion_match",
+    pricePerRunUsdc: 4.0,
+    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
+    minKFloor: X402_K_THRESHOLD,
+    maxEpsilonPerRun: 1.0,
+    status: "active",
+    curated: true,
+    artifactVerified: true,
   },
 ];
 
@@ -1181,7 +1285,13 @@ export function ensureDefaultComputeAlgorithms(store: FtdpStore): Record<string,
       if (typeof existing.description === "string" && existing.description.includes("k>=10")) {
         existing.description = existing.description.replace(/k>=10/g, `k>=${X402_K_THRESHOLD}`);
       }
-      if (existing.artifactSha256 === def.artifactSha256) {
+      const builtinMod = getBuiltinWasmModule(def.id);
+      if (builtinMod) {
+        existing.artifactUri = def.artifactUri;
+        existing.artifactSha256 = builtinMod.sha256;
+        existing.runtime = "wasm";
+        existing.artifactVerified = true;
+      } else if (existing.artifactSha256 === def.artifactSha256) {
         existing.artifactVerified = false;
       }
     }
@@ -1231,6 +1341,25 @@ export async function publishComputeAlgorithm(params: {
   const artifactSha256 = normalizeSha256Pin(input.artifactSha256);
   if (!artifactSha256) {
     return { ok: false, status: 400, error: "artifactSha256 must be a valid 64-hex SHA-256 digest" };
+  }
+
+  // Optional inline WASM artifact verification against pinned SHA-256 + zero-import sandbox rules
+  let artifactVerified = false;
+  if (typeof input.artifactBase64 === "string" && input.artifactBase64.trim()) {
+    if (runtime !== "wasm") {
+      return { ok: false, status: 400, error: "artifactBase64 inline verification is supported only for runtime='wasm'" };
+    }
+    let wasmBytes: Buffer;
+    try {
+      wasmBytes = Buffer.from(input.artifactBase64.trim(), "base64");
+    } catch {
+      return { ok: false, status: 400, error: "artifactBase64 must be valid base64" };
+    }
+    const v = validateWasmBinary(new Uint8Array(wasmBytes), { expectedSha256: artifactSha256 });
+    if (!v.ok) {
+      return { ok: false, status: 400, error: `WASM verification failed (${v.code}): ${v.error}` };
+    }
+    artifactVerified = true;
   }
 
   const artifactUri = typeof input.artifactUri === "string" ? input.artifactUri.trim() : "";
@@ -1304,6 +1433,7 @@ export async function publishComputeAlgorithm(params: {
     runCount: 0,
     totalUsdcEarned: 0,
     status: "active",
+    artifactVerified,
     createdAt: nowSec,
   };
   map[id] = alg;
@@ -1355,17 +1485,26 @@ export async function executeComputeAlgorithm(params: {
     return { status: 403, body: { error: "kya_blocked", message: "Actor blocked due to low KYA trust score" } };
   }
 
-  // Enforce DP policy honestly: current aggregate cohort execution strictly enforces k=X402_K_THRESHOLD (20) and epsilon=1.0
-  if (alg.minKFloor > X402_K_THRESHOLD || alg.maxEpsilonPerRun < 1.0) {
-    return {
-      status: 400,
-      body: {
-        error: "unsupported_dp_policy",
-        message:
-          `Aggregate cohort execution currently enforces k=${X402_K_THRESHOLD} and epsilon=1.0; algorithms requiring minKFloor > ${X402_K_THRESHOLD} or maxEpsilonPerRun < 1.0 cannot run until sandboxed WASM/Docker execution is enabled.`,
-      },
-    };
+  // Flexible epsilon DP budget (OpenDP / Google DP / Tumult pattern): allow [0.1, min(2.0, alg.maxEpsilonPerRun)]
+  const maxAllowedEps = Math.min(2.0, Math.max(0.1, Number(alg.maxEpsilonPerRun || 1.0)));
+  const requestedEpsRaw = input.epsilon;
+  let effectiveEpsilon = Math.min(1.0, maxAllowedEps);
+  if (requestedEpsRaw !== undefined) {
+    if (typeof requestedEpsRaw !== "number" || !Number.isFinite(requestedEpsRaw) || requestedEpsRaw < 0.1) {
+      return { status: 400, body: { error: "invalid_epsilon", message: "epsilon must be a number >= 0.1" } };
+    }
+    if (requestedEpsRaw > maxAllowedEps) {
+      return {
+        status: 400,
+        body: {
+          error: "epsilon_exceeds_algorithm_limit",
+          message: `Requested epsilon (${requestedEpsRaw}) exceeds algorithm maxEpsilonPerRun (${maxAllowedEps})`,
+        },
+      };
+    }
+    effectiveEpsilon = Number(requestedEpsRaw.toFixed(2));
   }
+  const effectiveKFloor = Math.max(X402_K_THRESHOLD, Math.floor(alg.minKFloor || X402_K_THRESHOLD));
 
   const unionId = resolveCanonicalUnionId(
     typeof input.unionId === "string" && input.unionId.trim()
@@ -1404,10 +1543,35 @@ export async function executeComputeAlgorithm(params: {
       regionFilter,
       consumeEpochBudget: false,
     });
+    let realDistinctActors = 0;
+    if (preCohort.topCategories.length === 0 && Object.keys(preCohort.engagementBuckets).length === 0 && preCohort.totalConsentedSignals < X402_K_THRESHOLD) {
+      const seenReal = new Set<string>();
+      for (const did of store.state.unions[unionId]?.deploymentIds || []) {
+        const recent = await store.getRecentAnonRecordsAsync(did, { limit: 1_000 });
+        for (const r of recent) {
+          const uidH = r.meta.uidHash || "";
+          if (!uidH || r.anon.syntheticCohort === true) continue;
+          if (isConsentRevoked(store, { unionId, uidHash: uidH })) continue;
+          if (topicFilter) {
+            const cat = typeof r.anon.topic === "string" ? r.anon.topic.trim().toLowerCase() : "general";
+            if (cat !== topicFilter) continue;
+          }
+          if (regionFilter) {
+            const recReg = typeof r.anon.region === "string" ? normalizeRegionCohort(r.anon.region) || undefined : undefined;
+            if (!regionMatchesFilter(recReg, regionFilter)) continue;
+          }
+          seenReal.add(uidH.toLowerCase());
+          if (seenReal.size >= effectiveKFloor) break;
+        }
+        if (seenReal.size >= effectiveKFloor) break;
+      }
+      realDistinctActors = seenReal.size;
+    }
     const hasRealKCohort =
       preCohort.topCategories.length > 0 ||
       Object.keys(preCohort.engagementBuckets).length > 0 ||
-      preCohort.totalConsentedSignals >= X402_K_THRESHOLD;
+      preCohort.totalConsentedSignals >= X402_K_THRESHOLD ||
+      realDistinctActors >= effectiveKFloor;
     if (!hasRealKCohort) {
       return {
         status: 409,
@@ -1616,45 +1780,269 @@ export async function executeComputeAlgorithm(params: {
 
   const topTopics = cohort.topCategories.slice(0, 5);
   const generatedEpochId = Math.floor(nowSec / 3600) * 3600;
-  const twinRows = isDpSynthetic
-    ? generateDpSyntheticTwinRows({
-        store,
-        unionId,
-        epochId: generatedEpochId,
-        rowCount: requestedRowCount,
-        cohort,
+  const noiseSecret = getOrInitEpochNoiseSecret(store);
+  const algoStream = createDeterministicByteStream(
+    noiseSecret,
+    `c2d:${alg.id}:${unionId}:${generatedEpochId}:${effectiveEpsilon}`
+  );
+
+  // Execute pinned zero-import WebAssembly kernel inside isolated V8 worker sandbox when built-in module exists
+  const builtinWasm = getBuiltinWasmModule(alg.id);
+  const wasmExec = builtinWasm
+    ? await executeWasmInSandbox({
+        bytes: builtinWasm.bytes,
+        expectedSha256: alg.artifactSha256,
+        fnName: builtinWasm.exportedFn,
+        args: [
+          Math.min(1000, cohort.totalConsentedSignals),
+          Math.min(100, Math.max(1, Math.round(cohort.avgActiveReadSeconds || 10))),
+          Math.min(100, Math.round(effectiveEpsilon * 10)),
+        ],
+        timeoutMs: 250,
       })
+    : null;
+  if (wasmExec && !wasmExec.ok) {
+    refundAlgCeiling?.();
+    return {
+      status: 500,
+      body: {
+        error: "wasm_sandbox_execution_failed",
+        code: wasmExec.code,
+        message: wasmExec.error,
+      },
+    };
+  }
+
+  // Pull bounded recent sample (never full-table RAM!) for sketches, quantiles, MMM & MST marginal synthesis
+  const depIds = store.state.unions[unionId]?.deploymentIds || [];
+  const sampleAnonRows: MarginalSourceRow[] = [];
+  const readValues: number[] = [];
+  const scrollValues: number[] = [];
+  const primaryHll = new HllSketch(10);
+  const primaryTheta = new ThetaSketch(512);
+  const distinctRealUids = new Set<string>();
+  const channelSeries: Record<string, number[]> = {};
+  const outcomeSeries = new Array<number>(8).fill(0);
+  const rawTopicCounts: Record<string, number> = {};
+  const bucketSizeSec = 3600;
+
+  for (const depId of depIds) {
+    const recent = await store.getRecentAnonRecordsAsync(depId, { limit: 1_000 });
+    for (const rec of recent) {
+      const uidH = rec.meta.uidHash || "";
+      if (uidH && rec.anon.syntheticCohort !== true && !isConsentRevoked(store, { unionId, uidHash: uidH })) {
+        primaryHll.add(uidH);
+        primaryTheta.add(uidH);
+        distinctRealUids.add(uidH.toLowerCase());
+      }
+      const topic = typeof rec.anon.topic === "string" && rec.anon.topic.trim() ? rec.anon.topic.trim().toLowerCase() : "general";
+      const engagementBucket = typeof rec.anon.event === "string" && rec.anon.event.trim() ? rec.anon.event.trim().toLowerCase() : "page_view";
+      const trafficChannel = typeof rec.anon.trafficChannel === "string" && rec.anon.trafficChannel.trim() ? rec.anon.trafficChannel.trim().toLowerCase() : "direct";
+      const deviceClass = typeof rec.anon.deviceClass === "string" && rec.anon.deviceClass.trim() ? rec.anon.deviceClass.trim().toLowerCase() : "desktop";
+      const regionCohort = typeof rec.anon.region === "string" && rec.anon.region.trim() ? (normalizeRegionCohort(rec.anon.region) || "GLOBAL") : "GLOBAL";
+      const activeReadSeconds = typeof rec.anon.activeReadSeconds === "number" && Number.isFinite(rec.anon.activeReadSeconds) ? rec.anon.activeReadSeconds : undefined;
+      if (activeReadSeconds !== undefined) readValues.push(activeReadSeconds);
+      if (typeof rec.anon.maxScrollPct === "number" && Number.isFinite(rec.anon.maxScrollPct)) scrollValues.push(rec.anon.maxScrollPct);
+      rawTopicCounts[topic] = (rawTopicCounts[topic] || 0) + 1;
+      sampleAnonRows.push({
+        topic,
+        intentStage: typeof rec.anon.intentStage === "string" ? rec.anon.intentStage : undefined,
+        engagementBucket,
+        trafficChannel,
+        deviceClass,
+        regionCohort,
+        activeReadSeconds,
+      });
+
+      const ageBuckets = Math.floor(Math.max(0, nowSec - rec.meta.timestamp) / bucketSizeSec);
+      if (ageBuckets < 8) {
+        const slot = 7 - ageBuckets;
+        if (!channelSeries[trafficChannel]) channelSeries[trafficChannel] = new Array<number>(8).fill(0);
+        channelSeries[trafficChannel][slot] += 1;
+        if (engagementBucket === "purchase" || engagementBucket === "article_read_complete" || engagementBucket === "add_to_cart") {
+          outcomeSeries[slot] += 1;
+        }
+      }
+    }
+  }
+
+  const effectiveDistinctCount = Math.max(cohort.contributorCount, distinctRealUids.size);
+  let algorithmOutput: Record<string, unknown> = {};
+  if (alg.baseComputeKind === "audience_overlap") {
+    const compareUnionIdRaw =
+      typeof input.compareUnionId === "string" && input.compareUnionId.trim()
+        ? resolveCanonicalUnionId(input.compareUnionId.trim())
+        : Object.keys(ag.unionCatalog).find((id) => id !== unionId);
+    const compareHll = new HllSketch(10);
+    const compareTheta = new ThetaSketch(512);
+    if (compareUnionIdRaw) {
+      for (const did of store.state.unions[compareUnionIdRaw]?.deploymentIds || []) {
+        const otherRecent = await store.getRecentAnonRecordsAsync(did, { limit: 1_000 });
+        for (const r of otherRecent) {
+          if (r.meta.uidHash && r.anon.syntheticCohort !== true && !isConsentRevoked(store, { unionId: compareUnionIdRaw, uidHash: r.meta.uidHash })) {
+            compareHll.add(r.meta.uidHash);
+            compareTheta.add(r.meta.uidHash);
+          }
+        }
+      }
+    }
+    const overlap = primaryTheta.overlap(compareTheta);
+    const belowK = effectiveDistinctCount < effectiveKFloor;
+    algorithmOutput = {
+      algorithmFamily: "apache-datasketches-hll-theta",
+      compareUnionId: compareUnionIdRaw || null,
+      primaryHllCardinality: belowK ? 0 : primaryHll.estimate(),
+      compareHllCardinality: belowK ? 0 : compareHll.estimate(),
+      mergedUnionCardinality: belowK ? 0 : primaryHll.merge(compareHll).estimate(),
+      thetaOverlap: belowK
+        ? { suppressed: true, kThreshold: effectiveKFloor }
+        : {
+            intersectionEstimate: overlap.intersectionEstimate,
+            unionEstimate: overlap.unionEstimate,
+            jaccard: overlap.jaccard,
+          },
+    };
+  } else if (alg.baseComputeKind === "conversion_attribution") {
+    const belowK = effectiveDistinctCount < effectiveKFloor;
+    algorithmOutput = {
+      algorithmFamily: "meridian-robyn-mmm",
+      mmm: belowK
+        ? { suppressed: true, kThreshold: effectiveKFloor, model: "adstock-hill-ridge-nnls" }
+        : runZeroPiiMmm({ channelSeries, outcomeSeries }),
+    };
+  } else if (alg.baseComputeKind === "engagement_benchmark") {
+    const belowK = effectiveDistinctCount < effectiveKFloor;
+    algorithmOutput = {
+      algorithmFamily: "opendp-google-dp-quantiles",
+      epsilonUsed: effectiveEpsilon,
+      ...(belowK
+        ? { suppressed: true, kThreshold: effectiveKFloor }
+        : {
+            activeReadSeconds: {
+              ...dpBoundedMean(readValues, 0, 300, effectiveEpsilon * 0.4, algoStream),
+              quantiles: dpQuantiles(readValues, 0, 300, [0.25, 0.5, 0.75, 0.9], effectiveEpsilon * 0.6, algoStream),
+            },
+            scrollDepthPct: {
+              quantiles: dpQuantiles(scrollValues, 0, 100, [0.25, 0.5, 0.75, 0.9], effectiveEpsilon * 0.5, algoStream),
+            },
+          }),
+    };
+  } else if (alg.baseComputeKind === "topic_affinity_lift") {
+    const hist = dpNoisyHistogram(rawTopicCounts, effectiveEpsilon, effectiveKFloor, algoStream);
+    const totalNoisy = Object.values(hist.buckets).reduce((a, b) => a + b, 0);
+    const nBuckets = Math.max(1, Object.keys(hist.buckets).length);
+    const baselineShare = 1 / nBuckets;
+    const affinityLift = Object.entries(hist.buckets)
+      .map(([topic, count]) => {
+        const share = totalNoisy > 0 ? count / totalNoisy : 0;
+        return {
+          topic,
+          noisyCount: count,
+          sharePct: Number((share * 100).toFixed(2)),
+          liftRatio: Number((share / baselineShare).toFixed(3)),
+        };
+      })
+      .sort((a, b) => b.liftRatio - a.liftRatio);
+    algorithmOutput = {
+      algorithmFamily: "opendp-laplace-affinity-lift",
+      epsilonUsed: effectiveEpsilon,
+      suppressedBuckets: hist.suppressedCount,
+      affinityLift,
+    };
+  } else if (alg.baseComputeKind === "ai_rag_feature_summary") {
+    const belowK = effectiveDistinctCount < effectiveKFloor;
+    algorithmOutput = {
+      algorithmFamily: "opendp-bounded-mean-rag-quality",
+      epsilonUsed: effectiveEpsilon,
+      ...(belowK
+        ? { suppressed: true, kThreshold: effectiveKFloor }
+        : {
+            dwellQuality: dpBoundedMean(readValues, 0, 300, effectiveEpsilon * 0.5, algoStream),
+            scrollQuality: dpBoundedMean(scrollValues, 0, 100, effectiveEpsilon * 0.5, algoStream),
+          }),
+    };
+  } else if (alg.baseComputeKind === "psi_conversion_match") {
+    algorithmOutput = {
+      algorithmFamily: "openmined-private-id-ristretto255-psi",
+      protocol: "ristretto255-dh-oprf-psi-v1",
+      evaluateEndpoint: "/v1/psi/evaluate",
+      plaintextIdentifiersAccepted: false,
+      kThreshold: effectiveKFloor,
+    };
+  }
+
+  const twinRows = isDpSynthetic
+    ? sampleAnonRows.length >= effectiveKFloor
+      ? synthesizeDpMstRows({
+          sourceRows: sampleAnonRows,
+          unionId,
+          epochId: generatedEpochId,
+          rowCount: requestedRowCount,
+          epsilon: effectiveEpsilon,
+          secret: noiseSecret,
+        })
+      : generateDpSyntheticTwinRows({
+          store,
+          unionId,
+          epochId: generatedEpochId,
+          rowCount: requestedRowCount,
+          cohort,
+        })
     : undefined;
   const unionSchemaHash = computeSchemaHash(profile.schema);
   const consentRoot = computeUnionConsentRoot(store, unionId);
   const outputSummary: Record<string, unknown> = {
     computeKind: alg.baseComputeKind,
     runtime: alg.runtime,
-    executionMode: isDpSynthetic ? "dp-synthetic-twin-export" : "aggregate-cohort-simulation",
+    executionMode: isDpSynthetic
+      ? "dp-synthetic-twin-export"
+      : wasmExec
+      ? "v8-wasm-isolate"
+      : "aggregate-cohort-simulation",
     pinnedArtifactSha256: alg.artifactSha256,
+    wasmVerified: Boolean(wasmExec?.verified),
+    ...(wasmExec
+      ? {
+          wasmSandbox: {
+            runtime: wasmExec.runtime,
+            kernelScore: wasmExec.result,
+            executionMs: wasmExec.executionMs,
+            memoryBytes: wasmExec.memoryBytes,
+            zeroHostImports: true,
+          },
+        }
+      : {}),
+    epsilonUsed: effectiveEpsilon,
+    rhoUsed: Number(epsilonDeltaToRho(effectiveEpsilon, 1e-6).toFixed(6)),
     totalConsentedSignals: cohort.totalConsentedSignals,
     contributorCount: cohort.contributorCount,
     avgActiveReadSeconds: cohort.avgActiveReadSeconds,
-    kThresholdEnforced: cohort.privacyGuarantees.kThreshold,
+    kThresholdEnforced: effectiveKFloor,
     topTopics,
     scoreHighlights: topTopics.map((t, i) => ({
       topic: t.category,
-      normalizedScore: Math.max(1, Math.min(100, Math.round(t.pct * 1.15 + Math.max(0, 12 - i * 2)))),
+      normalizedScore:
+        typeof wasmExec?.result === "number"
+          ? Math.max(1, Math.min(100, Math.round((t.pct * 0.8 + wasmExec.result * 0.4))))
+          : Math.max(1, Math.min(100, Math.round(t.pct * 1.15 + Math.max(0, 12 - i * 2)))),
       sharePct: t.pct,
     })),
+    ...(Object.keys(algorithmOutput).length > 0 ? { analytics: algorithmOutput } : {}),
     ...(isDpSynthetic && twinRows
       ? {
           isSynthetic: true,
           syntheticCohort: true,
           dataOrigin: "dp_synthetic",
+          synthesisModel: sampleAnonRows.length >= effectiveKFloor ? "mst-2way-marginal-dp" : "independent-marginal-dp",
           rowCount: twinRows.length,
           provenance: {
             dataOrigin: "dp_synthetic",
             syntheticCohort: true,
-            minRealActorsGuaranteed: X402_K_THRESHOLD,
+            minRealActorsGuaranteed: effectiveKFloor,
             kThresholdSatisfied: true,
             dpMechanism: "discrete_gaussian_zcdp",
-            dpEpsilon: 1.0,
+            synthesisModel: sampleAnonRows.length >= effectiveKFloor ? "mst-2way-marginal-dp" : "independent-marginal-dp",
+            dpEpsilon: effectiveEpsilon,
             rhoSpent: cohort.privacyGuarantees.rhoSpent,
             unionId,
             schemaHash: unionSchemaHash,

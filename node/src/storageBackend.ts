@@ -1,8 +1,10 @@
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import type { DataUnionRecord, DeploymentConfig, MarketOfferSummary } from "@ftdp/sdk";
+import { ethers } from "ethers";
+import { isValidSolanaPubkey, type DataUnionRecord, type DeploymentConfig, type MarketOfferSummary } from "@ftdp/sdk";
 import type { DomainVerificationRecord } from "./domains";
+import { scanForRawPii } from "./agentic/piiGuard";
 import type { NodeSnapshot, OrganizationRecord, PiiSnapshot, StoredAnonRecord, StoredPiiRecord } from "./store";
 
 export type StorageDriver = "sqlite" | "postgres" | "defradb" | "file" | "memory";
@@ -52,18 +54,80 @@ export interface CommentQueryOptions {
   cursor?: string;
 }
 
+export interface DefraOutboxPayload {
+  record: {
+    meta: StoredAnonRecord["meta"];
+    flags: string;
+    anon: Record<string, unknown>;
+  };
+  encryptedPiiEnvelope?: {
+    piiCiphertext: string;
+    kmsKeyVersion: string;
+  };
+}
+
+export interface DefraOutboxItem {
+  id: string;
+  deploymentId: string;
+  recordId: string;
+  payload: DefraOutboxPayload;
+  attempts: number;
+  nextAttemptAt: number;
+  lastError?: string | null;
+  createdAt: number;
+}
+
 export interface RecordWriteEntry {
   deploymentId: string;
   anon: StoredAnonRecord;
   pii?: StoredPiiRecord;
   flagsChanged: boolean;
-  /** When true (e.g. DefraDB owns full payloads), persist lightweight dedup/consent index only. */
+  /** Legacy flag; now keeps indexed `anon_records` intact and only skips local `pii_records` duplication. */
   indexOnly?: boolean;
+  /** When true (e.g. DefraDB owns `FtdpPiiVault` and `FTDP_LOCAL_PII_CACHE!=true`), skip persisting `pii_records` locally. */
+  skipLocalPii?: boolean;
+  /** Optional encrypted-only DefraDB outbox item enqueued atomically in the same SQL transaction as `anon_records`. */
+  defraOutboxPayload?: DefraOutboxPayload;
+  /** Set at ingest time after zero-PII firewall check (defaults to scanned result). */
+  piiClean?: boolean;
+}
+
+export interface MeteringTallyRow {
+  uidHash: string;
+  contributorEvm: string | null;
+  contributorSol: string | null;
+  flags: string;
+  count: number;
+}
+
+export interface AnonQueryOptions {
+  deploymentId: string;
+  dataId?: string;
+  sinceTimestamp?: number;
+  limit?: number;
+  cursor?: string;
+}
+
+export interface RecentAnonOptions {
+  limit: number;
+  dataId?: string;
+  sinceTimestamp?: number;
+}
+
+export interface IterateAnonOptions {
+  sinceTimestamp?: number;
+  batchSize?: number;
+}
+
+export interface BatchWriteOutcome {
+  added: number;
+  duplicate: number;
+  results: Array<{ recordId: string; status: "accepted" | "duplicate" }>;
 }
 
 /** Minimal structural type for Node's built-in `node:sqlite` (`DatabaseSync` / `StatementSync`). */
 interface SqliteStatementLike {
-  run: (...params: unknown[]) => unknown;
+  run: (...params: unknown[]) => { changes?: number | bigint } | unknown;
   get: (...params: unknown[]) => Record<string, unknown> | undefined;
   all: (...params: unknown[]) => Array<Record<string, unknown>>;
 }
@@ -95,6 +159,46 @@ function extractCommentFields(anon: Record<string, unknown>): {
   const kind = typeof anon.kind === "string" && anon.kind.length <= 64 ? anon.kind : null;
   const targetUri = typeof anon.targetUri === "string" && anon.targetUri.length <= 1024 ? anon.targetUri : null;
   return { kind, targetUri };
+}
+
+function extractAnonIndexFields(anon: Record<string, unknown>, piiCleanOverride?: boolean): {
+  kind: string | null;
+  targetUri: string | null;
+  piiClean: number;
+  contributorEvm: string | null;
+  contributorSol: string | null;
+} {
+  const { kind, targetUri } = extractCommentFields(anon);
+  const rawEvm = anon.contributorWallet;
+  let contributorEvm: string | null = null;
+  if (typeof rawEvm === "string" && ethers.isAddress(rawEvm)) {
+    try {
+      contributorEvm = ethers.getAddress(rawEvm);
+    } catch {
+      contributorEvm = null;
+    }
+  }
+  const rawSol = anon.contributorSolanaWallet;
+  const contributorSol =
+    typeof rawSol === "string" && isValidSolanaPubkey(rawSol) ? rawSol : null;
+  let piiClean = 1;
+  if (piiCleanOverride !== undefined) {
+    piiClean = piiCleanOverride ? 1 : 0;
+  } else if (Object.keys(anon).length > 0) {
+    const anonForPiiScan: Record<string, unknown> = { ...anon };
+    if (contributorEvm) delete anonForPiiScan.contributorWallet;
+    if (contributorSol) delete anonForPiiScan.contributorSolanaWallet;
+    if (scanForRawPii(anonForPiiScan, "ingest.anon")) {
+      piiClean = 0;
+    }
+  }
+  return {
+    kind,
+    targetUri,
+    piiClean,
+    contributorEvm,
+    contributorSol,
+  };
 }
 
 function chmodPrivateBestEffort(filePath: string) {
@@ -233,9 +337,12 @@ export function encodeCommentCursor(timestamp: number, recordId: string): string
 
 export interface StorageBackend {
   readonly driver: StorageDriver;
+  readonly zeroRamRecords?: boolean;
   loadSync(state: NodeSnapshot, piiVault: PiiSnapshot): { migratedFromLegacy: boolean };
   initAsync?(state: NodeSnapshot, piiVault: PiiSnapshot): Promise<{ migratedFromLegacy: boolean }>;
   writeRecords(entries: RecordWriteEntry[]): void;
+  writeRecordsSync?(entries: RecordWriteEntry[]): BatchWriteOutcome;
+  writeRecordsAsync?(entries: RecordWriteEntry[]): Promise<BatchWriteOutcome>;
   persistControlPlane(state: NodeSnapshot, piiVault: PiiSnapshot, opts?: { piiDirty?: boolean; forceDirSync?: boolean }): void;
   saveOrganization?(org: OrganizationRecord): void;
   saveDeployment?(dep: DeploymentConfig): void;
@@ -243,14 +350,38 @@ export interface StorageBackend {
   saveKvMeta?(key: string, value: unknown): void;
   setUserFlag(deploymentId: string, uidHash: string, flags: string): void;
   deleteDeployment(deploymentId: string): void;
+  hasRecordId?(deploymentId: string, recordId: string): boolean | null;
+  hasRecordIdAsync?(deploymentId: string, recordId: string): Promise<boolean>;
   queryCommentThread?(targetUri: string, opts?: CommentQueryOptions): CommentThreadResult | null;
+  queryCommentThreadAsync?(targetUri: string, opts?: CommentQueryOptions): Promise<CommentThreadResult>;
   queryKarmaByUid?(uidHash: string): KarmaResult | null;
-  queryAnonCandidates?(params: {
-    deploymentId: string;
-    dataId?: string;
-    sinceTimestamp?: number;
-  }): StoredAnonRecord[] | null;
+  queryKarmaByUidAsync?(uidHash: string): Promise<KarmaResult>;
+  queryAnonCandidates?(params: AnonQueryOptions): StoredAnonRecord[] | null;
+  queryAnonCandidatesAsync?(params: AnonQueryOptions): Promise<StoredAnonRecord[]>;
+  getRecentAnonRecords?(deploymentId: string, opts: RecentAnonOptions): StoredAnonRecord[] | null;
+  getRecentAnonRecordsAsync?(deploymentId: string, opts: RecentAnonOptions): Promise<StoredAnonRecord[]>;
+  getAnonRecordsByUid?(deploymentId: string, uidHash: string, opts?: { limit?: number }): StoredAnonRecord[] | null;
+  getAnonRecordsByUidAsync?(deploymentId: string, uidHash: string, opts?: { limit?: number }): Promise<StoredAnonRecord[]>;
+  getPiiRecordsByUid?(deploymentId: string, uidHash: string): StoredPiiRecord[] | null;
+  getPiiRecordsByUidAsync?(deploymentId: string, uidHash: string): Promise<StoredPiiRecord[]>;
+  getPiiByRecordIds?(deploymentId: string, recordIds: string[]): Map<string, StoredPiiRecord> | null;
+  getPiiByRecordIdsAsync?(deploymentId: string, recordIds: string[]): Promise<Map<string, StoredPiiRecord>>;
+  iterateAnonRecords?(deploymentId: string, opts?: IterateAnonOptions): Iterable<StoredAnonRecord[]>;
+  iterateAnonRecordsAsync?(deploymentId: string, opts?: IterateAnonOptions): AsyncIterable<StoredAnonRecord[]>;
+  queryMeteringTallies?(deploymentId: string): MeteringTallyRow[] | null;
+  queryMeteringTalliesAsync?(deploymentId: string): Promise<MeteringTallyRow[]>;
   getRecordCount?(deploymentId: string): number | null;
+  getRecordCountAsync?(deploymentId: string): Promise<number>;
+  getPiiCount?(deploymentId: string): number | null;
+  getPiiCountAsync?(deploymentId: string): Promise<number>;
+  listDueDefraOutbox?(nowSec: number, limit: number): DefraOutboxItem[];
+  listDueDefraOutboxAsync?(nowSec: number, limit: number): Promise<DefraOutboxItem[]>;
+  ackDefraOutbox?(ids: string[]): void;
+  ackDefraOutboxAsync?(ids: string[]): Promise<void>;
+  nackDefraOutbox?(id: string, nextAttemptAt: number, lastError: string): void;
+  nackDefraOutboxAsync?(id: string, nextAttemptAt: number, lastError: string): Promise<void>;
+  getDefraOutboxDepth?(): number;
+  getDefraOutboxDepthAsync?(): Promise<number>;
   hasAsyncWrites?: boolean;
   isHealthy?(): boolean;
   ping?(): Promise<boolean>;
@@ -269,6 +400,7 @@ const CONTROL_PLANE_KV_KEYS = [
 
 export class SqliteStorageBackend implements StorageBackend {
   public readonly driver: StorageDriver;
+  public readonly zeroRamRecords = true;
   private readonly mainDb: SqliteDatabaseLike;
   private readonly piiDb: SqliteDatabaseLike;
   private readonly mainDbPath: string;
@@ -276,8 +408,17 @@ export class SqliteStorageBackend implements StorageBackend {
   private readonly dataDir: string;
   private readonly stmts: {
     insertAnon: SqliteStatementLike;
+    hasAnonId: SqliteStatementLike;
+    bumpAnonCount: SqliteStatementLike;
+    getAnonCountRow: SqliteStatementLike;
+    setAnonCountRow: SqliteStatementLike;
+    delAnonCountRow: SqliteStatementLike;
     upsertFlag: SqliteStatementLike;
     insertPii: SqliteStatementLike;
+    bumpPiiCount: SqliteStatementLike;
+    getPiiCountRow: SqliteStatementLike;
+    setPiiCountRow: SqliteStatementLike;
+    delPiiCountRow: SqliteStatementLike;
     upsertOrg: SqliteStatementLike;
     deleteOrg: SqliteStatementLike;
     upsertDep: SqliteStatementLike;
@@ -286,6 +427,7 @@ export class SqliteStorageBackend implements StorageBackend {
     deleteUnion: SqliteStatementLike;
     upsertKv: SqliteStatementLike;
     countAnonByDep: SqliteStatementLike;
+    countPiiByDep: SqliteStatementLike;
     delAnonByDep: SqliteStatementLike;
     delFlagsByDep: SqliteStatementLike;
     delPiiByDep: SqliteStatementLike;
@@ -301,6 +443,17 @@ export class SqliteStorageBackend implements StorageBackend {
     anonByDepData: SqliteStatementLike;
     anonByDepSince: SqliteStatementLike;
     anonByDepDataSince: SqliteStatementLike;
+    anonByDepUidLimit: SqliteStatementLike;
+    piiByDepUid: SqliteStatementLike;
+    meteringByDep: SqliteStatementLike;
+    iterAnonAll: SqliteStatementLike;
+    iterAnonCursor: SqliteStatementLike;
+    enqueueDefraOutbox: SqliteStatementLike;
+    listDueDefraOutbox: SqliteStatementLike;
+    ackDefraOutbox: SqliteStatementLike;
+    nackDefraOutbox: SqliteStatementLike;
+    countDefraOutbox: SqliteStatementLike;
+    delDefraOutboxByDep: SqliteStatementLike;
   };
   private closed = false;
 
@@ -335,12 +488,15 @@ export class SqliteStorageBackend implements StorageBackend {
         flags TEXT NOT NULL,
         meta_json TEXT NOT NULL,
         anon_json TEXT NOT NULL,
+        pii_clean INTEGER NOT NULL DEFAULT 1,
+        contributor_evm TEXT,
+        contributor_sol TEXT,
         PRIMARY KEY (deployment_id, record_id)
       );
-      CREATE INDEX IF NOT EXISTS idx_anon_dep_data_ts ON anon_records (deployment_id, data_id, timestamp);
-      CREATE INDEX IF NOT EXISTS idx_anon_dep_uid ON anon_records (deployment_id, uid_hash);
-      CREATE INDEX IF NOT EXISTS idx_anon_target_ts ON anon_records (target_uri, timestamp, record_id);
-      CREATE INDEX IF NOT EXISTS idx_anon_uid_kind ON anon_records (uid_hash, kind);
+      CREATE TABLE IF NOT EXISTS deployment_counts (
+        deployment_id TEXT PRIMARY KEY,
+        anon_count INTEGER NOT NULL DEFAULT 0
+      );
       CREATE TABLE IF NOT EXISTS user_flags (
         deployment_id TEXT NOT NULL,
         uid_hash TEXT NOT NULL,
@@ -364,6 +520,40 @@ export class SqliteStorageBackend implements StorageBackend {
         value_json TEXT NOT NULL,
         updated_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS defra_outbox (
+        id TEXT PRIMARY KEY,
+        deployment_id TEXT NOT NULL,
+        record_id TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_attempt_at INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_defra_outbox_due ON defra_outbox (next_attempt_at, created_at);
+    `);
+
+    // Idempotent column migration for existing SQLite databases created before pii_clean / wallet index columns
+    const existingCols = new Set(
+      this.mainDb.prepare(`PRAGMA table_info(anon_records)`).all().map((c) => String(c.name))
+    );
+    if (!existingCols.has("pii_clean")) {
+      this.mainDb.exec(`ALTER TABLE anon_records ADD COLUMN pii_clean INTEGER NOT NULL DEFAULT 1`);
+    }
+    if (!existingCols.has("contributor_evm")) {
+      this.mainDb.exec(`ALTER TABLE anon_records ADD COLUMN contributor_evm TEXT`);
+    }
+    if (!existingCols.has("contributor_sol")) {
+      this.mainDb.exec(`ALTER TABLE anon_records ADD COLUMN contributor_sol TEXT`);
+    }
+
+    this.mainDb.exec(`
+      CREATE INDEX IF NOT EXISTS idx_anon_dep_data_ts ON anon_records (deployment_id, data_id, timestamp);
+      CREATE INDEX IF NOT EXISTS idx_anon_dep_uid ON anon_records (deployment_id, uid_hash);
+      CREATE INDEX IF NOT EXISTS idx_anon_dep_ts ON anon_records (deployment_id, timestamp DESC, record_id);
+      CREATE INDEX IF NOT EXISTS idx_anon_dep_meter ON anon_records (deployment_id, pii_clean, contributor_evm, contributor_sol);
+      CREATE INDEX IF NOT EXISTS idx_anon_target_ts ON anon_records (target_uri, timestamp, record_id);
+      CREATE INDEX IF NOT EXISTS idx_anon_uid_kind ON anon_records (uid_hash, kind);
     `);
 
     // Physically segregated PII vault database file
@@ -380,6 +570,10 @@ export class SqliteStorageBackend implements StorageBackend {
         stored_at INTEGER NOT NULL,
         PRIMARY KEY (deployment_id, record_id)
       );
+      CREATE TABLE IF NOT EXISTS pii_counts (
+        deployment_id TEXT PRIMARY KEY,
+        pii_count INTEGER NOT NULL DEFAULT 0
+      );
       CREATE INDEX IF NOT EXISTS idx_pii_dep_uid ON pii_records (deployment_id, uid_hash);
     `);
 
@@ -389,9 +583,22 @@ export class SqliteStorageBackend implements StorageBackend {
     this.stmts = {
       insertAnon: this.mainDb.prepare(
         `INSERT OR IGNORE INTO anon_records
-          (deployment_id, record_id, uid_hash, data_id, timestamp, kind, target_uri, flags, meta_json, anon_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          (deployment_id, record_id, uid_hash, data_id, timestamp, kind, target_uri, flags, meta_json, anon_json, pii_clean, contributor_evm, contributor_sol)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ),
+      hasAnonId: this.mainDb.prepare(
+        `SELECT 1 AS ok FROM anon_records WHERE deployment_id = ? AND record_id = ? LIMIT 1`
+      ),
+      bumpAnonCount: this.mainDb.prepare(
+        `INSERT INTO deployment_counts (deployment_id, anon_count) VALUES (?, ?)
+         ON CONFLICT(deployment_id) DO UPDATE SET anon_count = anon_count + excluded.anon_count`
+      ),
+      getAnonCountRow: this.mainDb.prepare(`SELECT anon_count FROM deployment_counts WHERE deployment_id = ?`),
+      setAnonCountRow: this.mainDb.prepare(
+        `INSERT INTO deployment_counts (deployment_id, anon_count) VALUES (?, ?)
+         ON CONFLICT(deployment_id) DO UPDATE SET anon_count = excluded.anon_count`
+      ),
+      delAnonCountRow: this.mainDb.prepare(`DELETE FROM deployment_counts WHERE deployment_id = ?`),
       upsertFlag: this.mainDb.prepare(
         `INSERT INTO user_flags (deployment_id, uid_hash, flags) VALUES (?, ?, ?)
          ON CONFLICT(deployment_id, uid_hash) DO UPDATE SET flags = excluded.flags`
@@ -400,6 +607,16 @@ export class SqliteStorageBackend implements StorageBackend {
         `INSERT OR IGNORE INTO pii_records (deployment_id, record_id, uid_hash, pii_json, stored_at)
          VALUES (?, ?, ?, ?, ?)`
       ),
+      bumpPiiCount: this.piiDb.prepare(
+        `INSERT INTO pii_counts (deployment_id, pii_count) VALUES (?, ?)
+         ON CONFLICT(deployment_id) DO UPDATE SET pii_count = pii_count + excluded.pii_count`
+      ),
+      getPiiCountRow: this.piiDb.prepare(`SELECT pii_count FROM pii_counts WHERE deployment_id = ?`),
+      setPiiCountRow: this.piiDb.prepare(
+        `INSERT INTO pii_counts (deployment_id, pii_count) VALUES (?, ?)
+         ON CONFLICT(deployment_id) DO UPDATE SET pii_count = excluded.pii_count`
+      ),
+      delPiiCountRow: this.piiDb.prepare(`DELETE FROM pii_counts WHERE deployment_id = ?`),
       upsertOrg: this.mainDb.prepare(
         `INSERT INTO organizations (id, value_json) VALUES (?, ?)
          ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json`
@@ -420,6 +637,7 @@ export class SqliteStorageBackend implements StorageBackend {
          ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
       ),
       countAnonByDep: this.mainDb.prepare(`SELECT COUNT(*) AS cnt FROM anon_records WHERE deployment_id = ?`),
+      countPiiByDep: this.piiDb.prepare(`SELECT COUNT(*) AS cnt FROM pii_records WHERE deployment_id = ?`),
       delAnonByDep: this.mainDb.prepare(`DELETE FROM anon_records WHERE deployment_id = ?`),
       delFlagsByDep: this.mainDb.prepare(`DELETE FROM user_flags WHERE deployment_id = ?`),
       delPiiByDep: this.piiDb.prepare(`DELETE FROM pii_records WHERE deployment_id = ?`),
@@ -474,6 +692,48 @@ export class SqliteStorageBackend implements StorageBackend {
       anonByDepDataSince: this.mainDb.prepare(
         `SELECT meta_json, flags, anon_json FROM anon_records WHERE deployment_id = ? AND data_id = ? AND timestamp >= ?`
       ),
+      anonByDepUidLimit: this.mainDb.prepare(
+        `SELECT meta_json, flags, anon_json FROM anon_records
+         WHERE deployment_id = ? AND uid_hash = ?
+         ORDER BY timestamp DESC, record_id DESC LIMIT ?`
+      ),
+      piiByDepUid: this.piiDb.prepare(
+        `SELECT deployment_id, record_id, uid_hash, pii_json, stored_at FROM pii_records
+         WHERE deployment_id = ? AND uid_hash = ?`
+      ),
+      meteringByDep: this.mainDb.prepare(
+        `SELECT uid_hash, contributor_evm, contributor_sol, flags, COUNT(*) AS cnt
+         FROM anon_records
+         WHERE deployment_id = ? AND pii_clean = 1
+         GROUP BY uid_hash, contributor_evm, contributor_sol, flags`
+      ),
+      iterAnonAll: this.mainDb.prepare(
+        `SELECT record_id, timestamp, meta_json, flags, anon_json FROM anon_records
+         WHERE deployment_id = ? AND timestamp >= ?
+         ORDER BY timestamp ASC, record_id ASC LIMIT ?`
+      ),
+      iterAnonCursor: this.mainDb.prepare(
+        `SELECT record_id, timestamp, meta_json, flags, anon_json FROM anon_records
+         WHERE deployment_id = ? AND (timestamp > ? OR (timestamp = ? AND record_id > ?))
+         ORDER BY timestamp ASC, record_id ASC LIMIT ?`
+      ),
+      enqueueDefraOutbox: this.mainDb.prepare(
+        `INSERT OR IGNORE INTO defra_outbox
+         (id, deployment_id, record_id, payload_json, attempts, next_attempt_at, last_error, created_at)
+         VALUES (?, ?, ?, ?, 0, ?, NULL, ?)`
+      ),
+      listDueDefraOutbox: this.mainDb.prepare(
+        `SELECT id, deployment_id, record_id, payload_json, attempts, next_attempt_at, last_error, created_at
+         FROM defra_outbox
+         WHERE next_attempt_at <= ?
+         ORDER BY created_at ASC LIMIT ?`
+      ),
+      ackDefraOutbox: this.mainDb.prepare(`DELETE FROM defra_outbox WHERE id = ?`),
+      nackDefraOutbox: this.mainDb.prepare(
+        `UPDATE defra_outbox SET attempts = attempts + 1, next_attempt_at = ?, last_error = ? WHERE id = ?`
+      ),
+      countDefraOutbox: this.mainDb.prepare(`SELECT COUNT(*) AS cnt FROM defra_outbox`),
+      delDefraOutboxByDep: this.mainDb.prepare(`DELETE FROM defra_outbox WHERE deployment_id = ?`),
     };
   }
 
@@ -497,7 +757,7 @@ export class SqliteStorageBackend implements StorageBackend {
       migratedFromLegacy = true;
     }
 
-    // Hydrate control-plane tables
+    // Hydrate strictly small control-plane tables + user_flags (zero anon_records / pii_records loaded into V8 RAM)
     state.organizations = {};
     for (const row of this.mainDb.prepare(`SELECT id, value_json FROM organizations`).all()) {
       state.organizations[String(row.id)] = JSON.parse(String(row.value_json)) as OrganizationRecord;
@@ -523,7 +783,7 @@ export class SqliteStorageBackend implements StorageBackend {
       else if (k === "agentic") state.agentic = val as Record<string, unknown>;
     }
 
-    // Hydrate user_flags
+    // Hydrate user_flags (compact map needed for Merkle tree root computation)
     state.userFlags = {};
     for (const row of this.mainDb.prepare(`SELECT deployment_id, uid_hash, flags FROM user_flags`).all()) {
       const depId = String(row.deployment_id);
@@ -531,46 +791,8 @@ export class SqliteStorageBackend implements StorageBackend {
       state.userFlags[depId][String(row.uid_hash)] = String(row.flags);
     }
 
-    // Hydrate anon_records (warn when exceeding configurable in-memory ceiling)
-    const maxRamWarn = Number(process.env.FTDP_MAX_IN_MEMORY_RECORDS || 250_000);
-    let anonLoadedCount = 0;
     state.anonRecords = {};
-    for (const row of this.mainDb.prepare(`SELECT deployment_id, flags, meta_json, anon_json FROM anon_records`).all()) {
-      const depId = String(row.deployment_id);
-      if (!state.anonRecords[depId]) state.anonRecords[depId] = [];
-      state.anonRecords[depId].push({
-        meta: JSON.parse(String(row.meta_json)),
-        flags: String(row.flags),
-        anon: JSON.parse(String(row.anon_json)),
-      });
-      anonLoadedCount += 1;
-    }
-    if (Number.isFinite(maxRamWarn) && maxRamWarn > 0 && anonLoadedCount > maxRamWarn) {
-      console.warn(
-        JSON.stringify({
-          level: "warn",
-          msg: "Loaded anon_records exceeds FTDP_MAX_IN_MEMORY_RECORDS ceiling; consider scaling memory or sharding deployments",
-          loaded: anonLoadedCount,
-          ceiling: maxRamWarn,
-        })
-      );
-    }
-
-    // Hydrate physically segregated pii_records
     piiVault.piiRecords = {};
-    for (const row of this.piiDb
-      .prepare(`SELECT deployment_id, record_id, uid_hash, pii_json, stored_at FROM pii_records`)
-      .all()) {
-      const depId = String(row.deployment_id);
-      if (!piiVault.piiRecords[depId]) piiVault.piiRecords[depId] = [];
-      piiVault.piiRecords[depId].push({
-        recordId: String(row.record_id),
-        deploymentId: depId,
-        uidHash: String(row.uid_hash),
-        pii: JSON.parse(String(row.pii_json)),
-        storedAt: Number(row.stored_at),
-      });
-    }
 
     return { migratedFromLegacy };
   }
@@ -600,20 +822,28 @@ export class SqliteStorageBackend implements StorageBackend {
         }
       }
       for (const [depId, recs] of Object.entries(snapshot.anonRecords || {})) {
+        let added = 0;
         for (const rec of recs || []) {
-          const { kind, targetUri } = extractCommentFields(rec.anon || {});
-          this.stmts.insertAnon.run(
+          const idx = extractAnonIndexFields(rec.anon || {});
+          const info = this.stmts.insertAnon.run(
             depId,
             rec.meta.recordId,
             rec.meta.uidHash.toLowerCase(),
             (rec.meta.dataId || "").toLowerCase(),
             rec.meta.timestamp,
-            kind,
-            targetUri,
+            idx.kind,
+            idx.targetUri,
             rec.flags,
             JSON.stringify(rec.meta),
-            JSON.stringify(rec.anon || {})
-          );
+            JSON.stringify(rec.anon || {}),
+            idx.piiClean,
+            idx.contributorEvm,
+            idx.contributorSol
+          ) as { changes?: number | bigint } | undefined;
+          if (Number(info?.changes ?? 0) > 0) added += 1;
+        }
+        if (added > 0) {
+          this.stmts.bumpAnonCount.run(depId, added);
         }
       }
       this.mainDb.exec("COMMIT");
@@ -627,14 +857,19 @@ export class SqliteStorageBackend implements StorageBackend {
       this.piiDb.exec("BEGIN IMMEDIATE");
       try {
         for (const [depId, recs] of piiEntries) {
+          let added = 0;
           for (const rec of recs || []) {
-            this.stmts.insertPii.run(
+            const info = this.stmts.insertPii.run(
               depId,
               rec.recordId,
               rec.uidHash.toLowerCase(),
               JSON.stringify(rec.pii || {}),
               rec.storedAt || nowSec
-            );
+            ) as { changes?: number | bigint } | undefined;
+            if (Number(info?.changes ?? 0) > 0) added += 1;
+          }
+          if (added > 0) {
+            this.stmts.bumpPiiCount.run(depId, added);
           }
         }
         this.piiDb.exec("COMMIT");
@@ -645,38 +880,69 @@ export class SqliteStorageBackend implements StorageBackend {
     }
   }
 
-  writeRecords(entries: RecordWriteEntry[]): void {
-    if (this.closed || entries.length === 0) return;
+  writeRecordsSync(entries: RecordWriteEntry[]): BatchWriteOutcome {
+    if (this.closed || entries.length === 0) {
+      return { added: 0, duplicate: 0, results: [] };
+    }
     const piiBatch: StoredPiiRecord[] = [];
+    const results: Array<{ recordId: string; status: "accepted" | "duplicate" }> = [];
+    const addedByDep = new Map<string, number>();
+    let added = 0;
+    let duplicate = 0;
     const wrapTx = entries.length > 1;
 
     if (wrapTx) this.mainDb.exec("BEGIN IMMEDIATE");
     try {
       for (const entry of entries) {
         const rec = entry.anon;
-        const anonObj = entry.indexOnly ? {} : rec.anon || {};
-        // When DefraDB owns full payloads (indexOnly), omit kind/target_uri so SQL comment thread counts never return empty bodies
-        const { kind, targetUri } = entry.indexOnly
-          ? { kind: null, targetUri: null }
-          : extractCommentFields(rec.anon || {});
-        this.stmts.insertAnon.run(
+        // Keep zero-PII `anon_records` fully populated & indexed as the fast SQL query/metering/comment layer even when DefraDB is active
+        const anonObj = rec.anon || {};
+        const idx = extractAnonIndexFields(anonObj, entry.piiClean);
+        const info = this.stmts.insertAnon.run(
           entry.deploymentId,
           rec.meta.recordId,
           rec.meta.uidHash.toLowerCase(),
           (rec.meta.dataId || "").toLowerCase(),
           rec.meta.timestamp,
-          kind,
-          targetUri,
+          idx.kind,
+          idx.targetUri,
           rec.flags,
           JSON.stringify(rec.meta),
-          JSON.stringify(anonObj)
-        );
+          JSON.stringify(anonObj),
+          idx.piiClean,
+          idx.contributorEvm,
+          idx.contributorSol
+        ) as { changes?: number | bigint } | undefined;
+        const inserted = Number(info?.changes ?? 0) > 0;
+        if (!inserted) {
+          duplicate += 1;
+          results.push({ recordId: rec.meta.recordId, status: "duplicate" });
+          continue;
+        }
+        added += 1;
+        addedByDep.set(entry.deploymentId, (addedByDep.get(entry.deploymentId) || 0) + 1);
+        results.push({ recordId: rec.meta.recordId, status: "accepted" });
         if (entry.flagsChanged) {
           this.stmts.upsertFlag.run(entry.deploymentId, rec.meta.uidHash.toLowerCase(), rec.flags);
         }
-        if (entry.pii && !entry.indexOnly) {
+        if (entry.defraOutboxPayload) {
+          const nowSec = Math.floor(Date.now() / 1000);
+          this.stmts.enqueueDefraOutbox.run(
+            `${entry.deploymentId}|${rec.meta.recordId}`,
+            entry.deploymentId,
+            rec.meta.recordId,
+            JSON.stringify(entry.defraOutboxPayload),
+            0,
+            nowSec
+          );
+        }
+        // Skip local PII duplication when DefraDB owns `FtdpPiiVault` (unless FTDP_LOCAL_PII_CACHE=true)
+        if (entry.pii && !entry.skipLocalPii && !entry.indexOnly) {
           piiBatch.push(entry.pii);
         }
+      }
+      for (const [depId, delta] of addedByDep.entries()) {
+        this.stmts.bumpAnonCount.run(depId, delta);
       }
       if (wrapTx) this.mainDb.exec("COMMIT");
     } catch (err) {
@@ -685,17 +951,24 @@ export class SqliteStorageBackend implements StorageBackend {
     }
 
     if (piiBatch.length > 0) {
+      const piiByDep = new Map<string, number>();
       const wrapPii = piiBatch.length > 1;
       if (wrapPii) this.piiDb.exec("BEGIN IMMEDIATE");
       try {
         for (const p of piiBatch) {
-          this.stmts.insertPii.run(
+          const info = this.stmts.insertPii.run(
             p.deploymentId,
             p.recordId,
             p.uidHash.toLowerCase(),
             JSON.stringify(p.pii),
             p.storedAt
-          );
+          ) as { changes?: number | bigint } | undefined;
+          if (Number(info?.changes ?? 0) > 0) {
+            piiByDep.set(p.deploymentId, (piiByDep.get(p.deploymentId) || 0) + 1);
+          }
+        }
+        for (const [depId, delta] of piiByDep.entries()) {
+          this.stmts.bumpPiiCount.run(depId, delta);
         }
         if (wrapPii) this.piiDb.exec("COMMIT");
       } catch (err) {
@@ -703,6 +976,18 @@ export class SqliteStorageBackend implements StorageBackend {
         throw err;
       }
     }
+
+    return { added, duplicate, results };
+  }
+
+  writeRecords(entries: RecordWriteEntry[]): void {
+    this.writeRecordsSync(entries);
+  }
+
+  hasRecordId(deploymentId: string, recordId: string): boolean | null {
+    if (this.closed) return null;
+    const row = this.stmts.hasAnonId.get(deploymentId, recordId);
+    return Boolean(row);
   }
 
   saveOrganization(org: OrganizationRecord): void {
@@ -781,7 +1066,9 @@ export class SqliteStorageBackend implements StorageBackend {
     this.mainDb.exec("BEGIN IMMEDIATE");
     try {
       this.stmts.delAnonByDep.run(deploymentId);
+      this.stmts.delAnonCountRow.run(deploymentId);
       this.stmts.delFlagsByDep.run(deploymentId);
+      this.stmts.delDefraOutboxByDep.run(deploymentId);
       this.stmts.deleteDep.run(deploymentId);
       this.mainDb.exec("COMMIT");
     } catch (err) {
@@ -791,11 +1078,52 @@ export class SqliteStorageBackend implements StorageBackend {
     this.piiDb.exec("BEGIN IMMEDIATE");
     try {
       this.stmts.delPiiByDep.run(deploymentId);
+      this.stmts.delPiiCountRow.run(deploymentId);
       this.piiDb.exec("COMMIT");
     } catch (err) {
       this.piiDb.exec("ROLLBACK");
       throw err;
     }
+  }
+
+  listDueDefraOutbox(nowSec: number, limit: number): DefraOutboxItem[] {
+    if (this.closed) return [];
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+    const rows = this.stmts.listDueDefraOutbox.all(nowSec, safeLimit);
+    return rows.map((r) => ({
+      id: String(r.id),
+      deploymentId: String(r.deployment_id),
+      recordId: String(r.record_id),
+      payload: JSON.parse(String(r.payload_json)) as DefraOutboxPayload,
+      attempts: Number(r.attempts || 0),
+      nextAttemptAt: Number(r.next_attempt_at || 0),
+      lastError: r.last_error === null || r.last_error === undefined ? null : String(r.last_error),
+      createdAt: Number(r.created_at || 0),
+    }));
+  }
+
+  ackDefraOutbox(ids: string[]): void {
+    if (this.closed || ids.length === 0) return;
+    const wrap = ids.length > 1;
+    if (wrap) this.mainDb.exec("BEGIN IMMEDIATE");
+    try {
+      for (const id of ids) this.stmts.ackDefraOutbox.run(id);
+      if (wrap) this.mainDb.exec("COMMIT");
+    } catch (err) {
+      if (wrap) this.mainDb.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
+  nackDefraOutbox(id: string, nextAttemptAt: number, lastError: string): void {
+    if (this.closed) return;
+    this.stmts.nackDefraOutbox.run(nextAttemptAt, lastError.slice(0, 300), id);
+  }
+
+  getDefraOutboxDepth(): number {
+    if (this.closed) return 0;
+    const row = this.stmts.countDefraOutbox.get();
+    return Number(row?.cnt ?? 0);
   }
 
   queryCommentThread(targetUri: string, opts?: CommentQueryOptions): CommentThreadResult | null {
@@ -915,13 +1243,41 @@ export class SqliteStorageBackend implements StorageBackend {
     };
   }
 
-  queryAnonCandidates(params: {
-    deploymentId: string;
-    dataId?: string;
-    sinceTimestamp?: number;
-  }): StoredAnonRecord[] | null {
+  queryAnonCandidates(params: AnonQueryOptions): StoredAnonRecord[] | null {
     if (this.closed) return null;
     const dataId = params.dataId?.toLowerCase();
+    const limit =
+      typeof params.limit === "number" && Number.isFinite(params.limit) && params.limit > 0
+        ? Math.floor(params.limit)
+        : undefined;
+    const cursor = parseCommentCursor(params.cursor);
+    if (limit !== undefined || cursor) {
+      const clauses = ["deployment_id = ?"];
+      const args: unknown[] = [params.deploymentId];
+      if (dataId) {
+        clauses.push("data_id = ?");
+        args.push(dataId);
+      }
+      if (params.sinceTimestamp !== undefined) {
+        clauses.push("timestamp >= ?");
+        args.push(params.sinceTimestamp);
+      }
+      if (cursor) {
+        clauses.push("(timestamp > ? OR (timestamp = ? AND record_id > ?))");
+        args.push(cursor.timestamp, cursor.timestamp, cursor.recordId);
+      }
+      let sql = `SELECT meta_json, flags, anon_json FROM anon_records WHERE ${clauses.join(" AND ")} ORDER BY timestamp ASC, record_id ASC`;
+      if (limit !== undefined) {
+        sql += " LIMIT ?";
+        args.push(limit);
+      }
+      const rows = this.mainDb.prepare(sql).all(...args);
+      return rows.map((row) => ({
+        meta: JSON.parse(String(row.meta_json)),
+        flags: String(row.flags),
+        anon: JSON.parse(String(row.anon_json)),
+      }));
+    }
     const rows =
       dataId && params.sinceTimestamp !== undefined
         ? this.stmts.anonByDepDataSince.all(params.deploymentId, dataId, params.sinceTimestamp)
@@ -937,10 +1293,144 @@ export class SqliteStorageBackend implements StorageBackend {
     }));
   }
 
+  getRecentAnonRecords(deploymentId: string, opts: RecentAnonOptions): StoredAnonRecord[] | null {
+    if (this.closed) return null;
+    const limit = Math.max(1, Math.min(50_000, Math.floor(opts.limit)));
+    const clauses = ["deployment_id = ?"];
+    const args: unknown[] = [deploymentId];
+    if (opts.dataId) {
+      clauses.push("data_id = ?");
+      args.push(opts.dataId.toLowerCase());
+    }
+    if (opts.sinceTimestamp !== undefined) {
+      clauses.push("timestamp >= ?");
+      args.push(opts.sinceTimestamp);
+    }
+    args.push(limit);
+    const rows = this.mainDb
+      .prepare(
+        `SELECT meta_json, flags, anon_json FROM anon_records
+         WHERE ${clauses.join(" AND ")}
+         ORDER BY timestamp DESC, record_id DESC LIMIT ?`
+      )
+      .all(...args);
+    return rows.map((row) => ({
+      meta: JSON.parse(String(row.meta_json)),
+      flags: String(row.flags),
+      anon: JSON.parse(String(row.anon_json)),
+    }));
+  }
+
+  getAnonRecordsByUid(deploymentId: string, uidHash: string, opts?: { limit?: number }): StoredAnonRecord[] | null {
+    if (this.closed) return null;
+    const limit = Math.max(1, Math.min(50_000, Math.floor(opts?.limit ?? 1000)));
+    const rows = this.stmts.anonByDepUidLimit.all(deploymentId, uidHash.toLowerCase(), limit);
+    return rows.map((row) => ({
+      meta: JSON.parse(String(row.meta_json)),
+      flags: String(row.flags),
+      anon: JSON.parse(String(row.anon_json)),
+    }));
+  }
+
+  getPiiRecordsByUid(deploymentId: string, uidHash: string): StoredPiiRecord[] | null {
+    if (this.closed) return null;
+    const rows = this.stmts.piiByDepUid.all(deploymentId, uidHash.toLowerCase());
+    return rows.map((row) => ({
+      recordId: String(row.record_id),
+      deploymentId: String(row.deployment_id),
+      uidHash: String(row.uid_hash),
+      pii: JSON.parse(String(row.pii_json)),
+      storedAt: Number(row.stored_at),
+    }));
+  }
+
+  getPiiByRecordIds(deploymentId: string, recordIds: string[]): Map<string, StoredPiiRecord> | null {
+    if (this.closed) return null;
+    const out = new Map<string, StoredPiiRecord>();
+    if (recordIds.length === 0) return out;
+    for (let i = 0; i < recordIds.length; i += 400) {
+      const chunk = recordIds.slice(i, i + 400);
+      const placeholders = chunk.map(() => "?").join(",");
+      const rows = this.piiDb
+        .prepare(
+          `SELECT deployment_id, record_id, uid_hash, pii_json, stored_at FROM pii_records
+           WHERE deployment_id = ? AND record_id IN (${placeholders})`
+        )
+        .all(deploymentId, ...chunk);
+      for (const row of rows) {
+        const rec: StoredPiiRecord = {
+          recordId: String(row.record_id),
+          deploymentId: String(row.deployment_id),
+          uidHash: String(row.uid_hash),
+          pii: JSON.parse(String(row.pii_json)),
+          storedAt: Number(row.stored_at),
+        };
+        out.set(rec.recordId, rec);
+      }
+    }
+    return out;
+  }
+
+  *iterateAnonRecords(deploymentId: string, opts?: IterateAnonOptions): Iterable<StoredAnonRecord[]> {
+    if (this.closed) return;
+    const batchSize = Math.max(100, Math.min(5000, Math.floor(opts?.batchSize ?? 1000)));
+    let lastTs: number | null = null;
+    let lastId: string | null = null;
+    const sinceTs = opts?.sinceTimestamp ?? 0;
+
+    while (!this.closed) {
+      const rows: Array<Record<string, unknown>> =
+        lastTs === null || lastId === null
+          ? this.stmts.iterAnonAll.all(deploymentId, sinceTs, batchSize)
+          : this.stmts.iterAnonCursor.all(deploymentId, lastTs, lastTs, lastId, batchSize);
+      if (rows.length === 0) break;
+      const chunk: StoredAnonRecord[] = rows.map((row) => ({
+        meta: JSON.parse(String(row.meta_json)),
+        flags: String(row.flags),
+        anon: JSON.parse(String(row.anon_json)),
+      }));
+      const tail = rows[rows.length - 1];
+      lastTs = Number(tail.timestamp);
+      lastId = String(tail.record_id);
+      yield chunk;
+      if (rows.length < batchSize) break;
+    }
+  }
+
+  queryMeteringTallies(deploymentId: string): MeteringTallyRow[] | null {
+    if (this.closed) return null;
+    const rows = this.stmts.meteringByDep.all(deploymentId);
+    return rows.map((row) => ({
+      uidHash: String(row.uid_hash),
+      contributorEvm: row.contributor_evm ? String(row.contributor_evm) : null,
+      contributorSol: row.contributor_sol ? String(row.contributor_sol) : null,
+      flags: String(row.flags),
+      count: Number(row.cnt || 0),
+    }));
+  }
+
   getRecordCount(deploymentId: string): number | null {
     if (this.closed) return null;
+    const counterRow = this.stmts.getAnonCountRow.get(deploymentId);
+    if (counterRow && counterRow.anon_count !== undefined && counterRow.anon_count !== null) {
+      return Number(counterRow.anon_count);
+    }
     const row = this.stmts.countAnonByDep.get(deploymentId);
-    return Number(row?.cnt ?? 0);
+    const cnt = Number(row?.cnt ?? 0);
+    if (cnt > 0) this.stmts.setAnonCountRow.run(deploymentId, cnt);
+    return cnt;
+  }
+
+  getPiiCount(deploymentId: string): number | null {
+    if (this.closed) return null;
+    const counterRow = this.stmts.getPiiCountRow.get(deploymentId);
+    if (counterRow && counterRow.pii_count !== undefined && counterRow.pii_count !== null) {
+      return Number(counterRow.pii_count);
+    }
+    const row = this.stmts.countPiiByDep.get(deploymentId);
+    const cnt = Number(row?.cnt ?? 0);
+    if (cnt > 0) this.stmts.setPiiCountRow.run(deploymentId, cnt);
+    return cnt;
   }
 
   isHealthy(): boolean {
@@ -1049,11 +1539,12 @@ async function runInPgTransaction(
 
 export class PostgresStorageBackend implements StorageBackend {
   public readonly driver: StorageDriver;
+  public readonly zeroRamRecords = true;
   public readonly hasAsyncWrites = true;
   private readonly mainPool: PgPoolLike;
   private readonly piiPool: PgPoolLike;
   private readonly dataDir?: string;
-  private writeQueue: Promise<void> = Promise.resolve();
+  private readonly inFlight = new Set<Promise<void>>();
   private writeErrors: string[] = [];
   private closed = false;
 
@@ -1064,15 +1555,18 @@ export class PostgresStorageBackend implements StorageBackend {
     this.piiPool = opts?.piiDatabaseUrl && opts.piiDatabaseUrl.trim() ? createPgPool(opts.piiDatabaseUrl.trim()) : this.mainPool;
   }
 
-  private enqueue(label: string, fn: () => Promise<void>): void {
-    if (this.closed) return;
-    this.writeQueue = this.writeQueue
-      .then(fn)
-      .catch((err) => {
-        const msg = `${label}: ${err instanceof Error ? err.message : String(err)}`;
-        if (this.writeErrors.length < 50) this.writeErrors.push(msg);
-        console.error(JSON.stringify({ level: "error", msg: `postgres write failed (${label})`, error: String(err) }));
-      });
+  private track(label: string, fn: () => Promise<void>): Promise<void> {
+    if (this.closed) return Promise.resolve();
+    const p = fn().catch((err) => {
+      const msg = `${label}: ${err instanceof Error ? err.message : String(err)}`;
+      if (this.writeErrors.length < 50) this.writeErrors.push(msg);
+      console.error(JSON.stringify({ level: "error", msg: `postgres write failed (${label})`, error: String(err) }));
+    });
+    this.inFlight.add(p);
+    void p.finally(() => {
+      this.inFlight.delete(p);
+    });
+    return p;
   }
 
   isHealthy(): boolean {
@@ -1110,10 +1604,18 @@ export class PostgresStorageBackend implements StorageBackend {
         flags TEXT NOT NULL,
         meta_json JSONB NOT NULL,
         anon_json JSONB NOT NULL,
+        pii_clean INTEGER NOT NULL DEFAULT 1,
+        contributor_evm TEXT,
+        contributor_sol TEXT,
         PRIMARY KEY (deployment_id, record_id)
       );
+      ALTER TABLE anon_records ADD COLUMN IF NOT EXISTS pii_clean INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE anon_records ADD COLUMN IF NOT EXISTS contributor_evm TEXT;
+      ALTER TABLE anon_records ADD COLUMN IF NOT EXISTS contributor_sol TEXT;
       CREATE INDEX IF NOT EXISTS idx_anon_dep_data_ts ON anon_records (deployment_id, data_id, timestamp);
       CREATE INDEX IF NOT EXISTS idx_anon_dep_uid ON anon_records (deployment_id, uid_hash);
+      CREATE INDEX IF NOT EXISTS idx_anon_dep_ts ON anon_records (deployment_id, timestamp DESC, record_id);
+      CREATE INDEX IF NOT EXISTS idx_anon_dep_meter ON anon_records (deployment_id, pii_clean, contributor_evm, contributor_sol);
       CREATE INDEX IF NOT EXISTS idx_anon_target_ts ON anon_records (target_uri, timestamp, record_id);
       CREATE INDEX IF NOT EXISTS idx_anon_uid_kind ON anon_records (uid_hash, kind);
       CREATE TABLE IF NOT EXISTS user_flags (
@@ -1139,6 +1641,17 @@ export class PostgresStorageBackend implements StorageBackend {
         value_json JSONB NOT NULL,
         updated_at BIGINT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS defra_outbox (
+        id TEXT PRIMARY KEY,
+        deployment_id TEXT NOT NULL,
+        record_id TEXT NOT NULL,
+        payload_json JSONB NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_attempt_at BIGINT NOT NULL DEFAULT 0,
+        last_error TEXT,
+        created_at BIGINT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_defra_outbox_due ON defra_outbox (next_attempt_at, created_at);
     `);
 
     await this.piiPool.query(`
@@ -1185,14 +1698,13 @@ export class PostgresStorageBackend implements StorageBackend {
       }
     }
 
-    const [orgsRes, depsRes, unionsRes, kvRes, flagsRes, anonRes, piiRes] = await Promise.all([
+    // Hydrate strictly control-plane tables + user_flags (NEVER SELECT * FROM anon_records / pii_records)
+    const [orgsRes, depsRes, unionsRes, kvRes, flagsRes] = await Promise.all([
       this.mainPool.query(`SELECT id, value_json FROM organizations`),
       this.mainPool.query(`SELECT id, value_json FROM deployments`),
       this.mainPool.query(`SELECT id, value_json FROM unions`),
       this.mainPool.query(`SELECT key, value_json FROM kv_meta`),
       this.mainPool.query(`SELECT deployment_id, uid_hash, flags FROM user_flags`),
-      this.mainPool.query(`SELECT deployment_id, flags, meta_json, anon_json FROM anon_records`),
-      this.piiPool.query(`SELECT deployment_id, record_id, uid_hash, pii_json, stored_at FROM pii_records`),
     ]);
 
     state.organizations = {};
@@ -1218,39 +1730,8 @@ export class PostgresStorageBackend implements StorageBackend {
       if (!state.userFlags[depId]) state.userFlags[depId] = {};
       state.userFlags[depId][String(r.uid_hash)] = String(r.flags);
     }
-    const maxRamWarn = Number(process.env.FTDP_MAX_IN_MEMORY_RECORDS || 250_000);
     state.anonRecords = {};
-    for (const r of anonRes.rows) {
-      const depId = String(r.deployment_id);
-      if (!state.anonRecords[depId]) state.anonRecords[depId] = [];
-      state.anonRecords[depId].push({
-        meta: r.meta_json as StoredAnonRecord["meta"],
-        flags: String(r.flags),
-        anon: r.anon_json as Record<string, unknown>,
-      });
-    }
-    if (Number.isFinite(maxRamWarn) && maxRamWarn > 0 && anonRes.rows.length > maxRamWarn) {
-      console.warn(
-        JSON.stringify({
-          level: "warn",
-          msg: "Loaded Postgres anon_records exceeds FTDP_MAX_IN_MEMORY_RECORDS ceiling",
-          loaded: anonRes.rows.length,
-          ceiling: maxRamWarn,
-        })
-      );
-    }
     piiVault.piiRecords = {};
-    for (const r of piiRes.rows) {
-      const depId = String(r.deployment_id);
-      if (!piiVault.piiRecords[depId]) piiVault.piiRecords[depId] = [];
-      piiVault.piiRecords[depId].push({
-        recordId: String(r.record_id),
-        deploymentId: depId,
-        uidHash: String(r.uid_hash),
-        pii: r.pii_json as Record<string, unknown>,
-        storedAt: Number(r.stored_at),
-      });
-    }
 
     return { migratedFromLegacy };
   }
@@ -1305,11 +1786,11 @@ export class PostgresStorageBackend implements StorageBackend {
         }
         for (const [depId, recs] of Object.entries(snapshot.anonRecords || {})) {
           for (const rec of recs || []) {
-            const { kind, targetUri } = extractCommentFields(rec.anon || {});
+            const idx = extractAnonIndexFields(rec.anon || {});
             await q(
               `INSERT INTO anon_records
-                (deployment_id, record_id, uid_hash, data_id, timestamp, kind, target_uri, flags, meta_json, anon_json)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb)
+                (deployment_id, record_id, uid_hash, data_id, timestamp, kind, target_uri, flags, meta_json, anon_json, pii_clean, contributor_evm, contributor_sol)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13)
                ON CONFLICT (deployment_id, record_id) DO NOTHING`,
               [
                 depId,
@@ -1317,11 +1798,14 @@ export class PostgresStorageBackend implements StorageBackend {
                 rec.meta.uidHash.toLowerCase(),
                 (rec.meta.dataId || "").toLowerCase(),
                 rec.meta.timestamp,
-                kind,
-                targetUri,
+                idx.kind,
+                idx.targetUri,
                 rec.flags,
                 JSON.stringify(rec.meta),
                 JSON.stringify(rec.anon || {}),
+                idx.piiClean,
+                idx.contributorEvm,
+                idx.contributorSol,
               ]
             );
           }
@@ -1344,93 +1828,512 @@ export class PostgresStorageBackend implements StorageBackend {
     }
   }
 
-  writeRecords(entries: RecordWriteEntry[]): void {
-    if (entries.length === 0) return;
-    const copy = entries.slice();
-    this.enqueue("writeRecords", async () => {
-      await runInPgTransaction(this.mainPool, async (q) => {
-        for (let i = 0; i < copy.length; i += 200) {
-          const chunk = copy.slice(i, i + 200);
-          const params: unknown[] = [];
-          const placeholders: string[] = [];
-          let p = 1;
+  async writeRecordsAsync(entries: RecordWriteEntry[]): Promise<BatchWriteOutcome> {
+    if (this.closed || entries.length === 0) {
+      return { added: 0, duplicate: 0, results: [] };
+    }
+    const acceptedIds = new Set<string>();
+    const insertedFlags = new Map<string, { depId: string; uid: string; flags: string }>();
+
+    await runInPgTransaction(this.mainPool, async (q) => {
+      for (let i = 0; i < entries.length; i += 200) {
+        const chunk = entries.slice(i, i + 200);
+        const params: unknown[] = [];
+        const placeholders: string[] = [];
+        let p = 1;
+        for (const e of chunk) {
+          // Keep zero-PII `anon_records` fully populated & indexed as the fast SQL query/metering/comment layer even when DefraDB is active
+          const anonObj = e.anon.anon || {};
+          const idx = extractAnonIndexFields(anonObj, e.piiClean);
+          placeholders.push(
+            `($${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++}::jsonb,$${p++}::jsonb,$${p++},$${p++},$${p++})`
+          );
+          params.push(
+            e.deploymentId,
+            e.anon.meta.recordId,
+            e.anon.meta.uidHash.toLowerCase(),
+            (e.anon.meta.dataId || "").toLowerCase(),
+            e.anon.meta.timestamp,
+            idx.kind,
+            idx.targetUri,
+            e.anon.flags,
+            JSON.stringify(e.anon.meta),
+            JSON.stringify(anonObj),
+            idx.piiClean,
+            idx.contributorEvm,
+            idx.contributorSol
+          );
+        }
+        const insertedRes = await q(
+          `INSERT INTO anon_records
+            (deployment_id, record_id, uid_hash, data_id, timestamp, kind, target_uri, flags, meta_json, anon_json, pii_clean, contributor_evm, contributor_sol)
+           VALUES ${placeholders.join(",")}
+           ON CONFLICT (deployment_id, record_id) DO NOTHING
+           RETURNING deployment_id, record_id`,
+          params
+        );
+        for (const row of insertedRes.rows) {
+          acceptedIds.add(`${String(row.deployment_id)}|${String(row.record_id)}`);
+        }
+
+        for (const e of chunk) {
+          const key = `${e.deploymentId}|${e.anon.meta.recordId}`;
+          if (e.flagsChanged && (insertedRes.rows.length === 0 ? false : acceptedIds.has(key))) {
+            const uid = e.anon.meta.uidHash.toLowerCase();
+            insertedFlags.set(`${e.deploymentId}|${uid}`, { depId: e.deploymentId, uid, flags: e.anon.flags });
+          }
+        }
+      }
+
+      if (insertedFlags.size > 0) {
+        const fp: unknown[] = [];
+        const fph: string[] = [];
+        let fpIdx = 1;
+        for (const row of insertedFlags.values()) {
+          fph.push(`($${fpIdx++},$${fpIdx++},$${fpIdx++})`);
+          fp.push(row.depId, row.uid, row.flags);
+        }
+        await q(
+          `INSERT INTO user_flags (deployment_id, uid_hash, flags) VALUES ${fph.join(",")}
+           ON CONFLICT (deployment_id, uid_hash) DO UPDATE SET flags = EXCLUDED.flags`,
+          fp
+        );
+      }
+
+      const outboxItems = entries.filter(
+        (e) => e.defraOutboxPayload && acceptedIds.has(`${e.deploymentId}|${e.anon.meta.recordId}`)
+      );
+      if (outboxItems.length > 0) {
+        const nowSec = Math.floor(Date.now() / 1000);
+        for (let i = 0; i < outboxItems.length; i += 200) {
+          const chunk = outboxItems.slice(i, i + 200);
+          const op: unknown[] = [];
+          const oph: string[] = [];
+          let oIdx = 1;
           for (const e of chunk) {
-            const anonObj = e.indexOnly ? {} : e.anon.anon || {};
-            const { kind, targetUri } = e.indexOnly
-              ? { kind: null, targetUri: null }
-              : extractCommentFields(e.anon.anon || {});
-            placeholders.push(`($${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++}::jsonb,$${p++}::jsonb)`);
-            params.push(
+            oph.push(`($${oIdx++},$${oIdx++},$${oIdx++},$${oIdx++}::jsonb,0,0,NULL,$${oIdx++})`);
+            op.push(
+              `${e.deploymentId}|${e.anon.meta.recordId}`,
               e.deploymentId,
               e.anon.meta.recordId,
-              e.anon.meta.uidHash.toLowerCase(),
-              (e.anon.meta.dataId || "").toLowerCase(),
-              e.anon.meta.timestamp,
-              kind,
-              targetUri,
-              e.anon.flags,
-              JSON.stringify(e.anon.meta),
-              JSON.stringify(anonObj)
+              JSON.stringify(e.defraOutboxPayload),
+              nowSec
             );
           }
           await q(
-            `INSERT INTO anon_records
-              (deployment_id, record_id, uid_hash, data_id, timestamp, kind, target_uri, flags, meta_json, anon_json)
-             VALUES ${placeholders.join(",")}
-             ON CONFLICT (deployment_id, record_id) DO NOTHING`,
-            params
+            `INSERT INTO defra_outbox
+               (id, deployment_id, record_id, payload_json, attempts, next_attempt_at, last_error, created_at)
+             VALUES ${oph.join(",")}
+             ON CONFLICT (id) DO NOTHING`,
+            op
           );
-
-          const flagChanges = chunk.filter((e) => e.flagsChanged);
-          if (flagChanges.length > 0) {
-            const dedup = new Map<string, { depId: string; uid: string; flags: string }>();
-            for (const e of flagChanges) {
-              const uid = e.anon.meta.uidHash.toLowerCase();
-              dedup.set(`${e.deploymentId}|${uid}`, { depId: e.deploymentId, uid, flags: e.anon.flags });
-            }
-            const fp: unknown[] = [];
-            const fph: string[] = [];
-            let fpIdx = 1;
-            for (const row of dedup.values()) {
-              fph.push(`($${fpIdx++},$${fpIdx++},$${fpIdx++})`);
-              fp.push(row.depId, row.uid, row.flags);
-            }
-            await q(
-              `INSERT INTO user_flags (deployment_id, uid_hash, flags) VALUES ${fph.join(",")}
-               ON CONFLICT (deployment_id, uid_hash) DO UPDATE SET flags = EXCLUDED.flags`,
-              fp
-            );
-          }
         }
-      });
-
-      const piiItems = copy.filter((e) => e.pii && !e.indexOnly).map((e) => e.pii!);
-      if (piiItems.length > 0) {
-        await runInPgTransaction(this.piiPool, async (q) => {
-          for (let i = 0; i < piiItems.length; i += 200) {
-            const chunk = piiItems.slice(i, i + 200);
-            const pp: unknown[] = [];
-            const pph: string[] = [];
-            let ppIdx = 1;
-            for (const item of chunk) {
-              pph.push(`($${ppIdx++},$${ppIdx++},$${ppIdx++},$${ppIdx++}::jsonb,$${ppIdx++})`);
-              pp.push(item.deploymentId, item.recordId, item.uidHash.toLowerCase(), JSON.stringify(item.pii), item.storedAt);
-            }
-            await q(
-              `INSERT INTO pii_records (deployment_id, record_id, uid_hash, pii_json, stored_at)
-               VALUES ${pph.join(",")}
-               ON CONFLICT (deployment_id, record_id) DO NOTHING`,
-              pp
-            );
-          }
-        });
       }
     });
+
+    const piiItems = entries
+      .filter((e) => e.pii && !e.skipLocalPii && !e.indexOnly && acceptedIds.has(`${e.deploymentId}|${e.anon.meta.recordId}`))
+      .map((e) => e.pii!);
+    if (piiItems.length > 0) {
+      await runInPgTransaction(this.piiPool, async (q) => {
+        for (let i = 0; i < piiItems.length; i += 200) {
+          const chunk = piiItems.slice(i, i + 200);
+          const pp: unknown[] = [];
+          const pph: string[] = [];
+          let ppIdx = 1;
+          for (const item of chunk) {
+            pph.push(`($${ppIdx++},$${ppIdx++},$${ppIdx++},$${ppIdx++}::jsonb,$${ppIdx++})`);
+            pp.push(item.deploymentId, item.recordId, item.uidHash.toLowerCase(), JSON.stringify(item.pii), item.storedAt);
+          }
+          await q(
+            `INSERT INTO pii_records (deployment_id, record_id, uid_hash, pii_json, stored_at)
+             VALUES ${pph.join(",")}
+             ON CONFLICT (deployment_id, record_id) DO NOTHING`,
+            pp
+          );
+        }
+      });
+    }
+
+    let added = 0;
+    let duplicate = 0;
+    const results: Array<{ recordId: string; status: "accepted" | "duplicate" }> = [];
+    for (const e of entries) {
+      const ok = acceptedIds.has(`${e.deploymentId}|${e.anon.meta.recordId}`);
+      if (ok) {
+        added += 1;
+        results.push({ recordId: e.anon.meta.recordId, status: "accepted" });
+      } else {
+        duplicate += 1;
+        results.push({ recordId: e.anon.meta.recordId, status: "duplicate" });
+      }
+    }
+    return { added, duplicate, results };
+  }
+
+  writeRecords(entries: RecordWriteEntry[]): void {
+    if (entries.length === 0) return;
+    const copy = entries.slice();
+    void this.track("writeRecords", async () => {
+      await this.writeRecordsAsync(copy);
+    });
+  }
+
+  async hasRecordIdAsync(deploymentId: string, recordId: string): Promise<boolean> {
+    if (this.closed) return false;
+    const res = await this.mainPool.query(
+      `SELECT 1 FROM anon_records WHERE deployment_id = $1 AND record_id = $2 LIMIT 1`,
+      [deploymentId, recordId]
+    );
+    return res.rows.length > 0;
+  }
+
+  async getRecordCountAsync(deploymentId: string): Promise<number> {
+    if (this.closed) return 0;
+    const res = await this.mainPool.query(
+      `SELECT COUNT(*)::bigint AS cnt FROM anon_records WHERE deployment_id = $1`,
+      [deploymentId]
+    );
+    return Number(res.rows[0]?.cnt ?? 0);
+  }
+
+  async getPiiCountAsync(deploymentId: string): Promise<number> {
+    if (this.closed) return 0;
+    const res = await this.piiPool.query(
+      `SELECT COUNT(*)::bigint AS cnt FROM pii_records WHERE deployment_id = $1`,
+      [deploymentId]
+    );
+    return Number(res.rows[0]?.cnt ?? 0);
+  }
+
+  async getRecentAnonRecordsAsync(deploymentId: string, opts: RecentAnonOptions): Promise<StoredAnonRecord[]> {
+    if (this.closed) return [];
+    const limit = Math.max(1, Math.min(50_000, Math.floor(opts.limit)));
+    const clauses = ["deployment_id = $1"];
+    const args: unknown[] = [deploymentId];
+    let p = 2;
+    if (opts.dataId) {
+      clauses.push(`data_id = $${p++}`);
+      args.push(opts.dataId.toLowerCase());
+    }
+    if (opts.sinceTimestamp !== undefined) {
+      clauses.push(`timestamp >= $${p++}`);
+      args.push(opts.sinceTimestamp);
+    }
+    args.push(limit);
+    const res = await this.mainPool.query(
+      `SELECT meta_json, flags, anon_json FROM anon_records
+       WHERE ${clauses.join(" AND ")}
+       ORDER BY timestamp DESC, record_id DESC LIMIT $${p}`,
+      args
+    );
+    return res.rows.map((r) => ({
+      meta: r.meta_json as StoredAnonRecord["meta"],
+      flags: String(r.flags),
+      anon: r.anon_json as Record<string, unknown>,
+    }));
+  }
+
+  async getAnonRecordsByUidAsync(
+    deploymentId: string,
+    uidHash: string,
+    opts?: { limit?: number }
+  ): Promise<StoredAnonRecord[]> {
+    if (this.closed) return [];
+    const limit = Math.max(1, Math.min(50_000, Math.floor(opts?.limit ?? 1000)));
+    const res = await this.mainPool.query(
+      `SELECT meta_json, flags, anon_json FROM anon_records
+       WHERE deployment_id = $1 AND uid_hash = $2
+       ORDER BY timestamp DESC, record_id DESC LIMIT $3`,
+      [deploymentId, uidHash.toLowerCase(), limit]
+    );
+    return res.rows.map((r) => ({
+      meta: r.meta_json as StoredAnonRecord["meta"],
+      flags: String(r.flags),
+      anon: r.anon_json as Record<string, unknown>,
+    }));
+  }
+
+  async getPiiRecordsByUidAsync(deploymentId: string, uidHash: string): Promise<StoredPiiRecord[]> {
+    if (this.closed) return [];
+    const res = await this.piiPool.query(
+      `SELECT deployment_id, record_id, uid_hash, pii_json, stored_at FROM pii_records
+       WHERE deployment_id = $1 AND uid_hash = $2`,
+      [deploymentId, uidHash.toLowerCase()]
+    );
+    return res.rows.map((r) => ({
+      recordId: String(r.record_id),
+      deploymentId: String(r.deployment_id),
+      uidHash: String(r.uid_hash),
+      pii: r.pii_json as Record<string, unknown>,
+      storedAt: Number(r.stored_at),
+    }));
+  }
+
+  async getPiiByRecordIdsAsync(deploymentId: string, recordIds: string[]): Promise<Map<string, StoredPiiRecord>> {
+    const out = new Map<string, StoredPiiRecord>();
+    if (this.closed || recordIds.length === 0) return out;
+    for (let i = 0; i < recordIds.length; i += 500) {
+      const chunk = recordIds.slice(i, i + 500);
+      const res = await this.piiPool.query(
+        `SELECT deployment_id, record_id, uid_hash, pii_json, stored_at FROM pii_records
+         WHERE deployment_id = $1 AND record_id = ANY($2::text[])`,
+        [deploymentId, chunk]
+      );
+      for (const r of res.rows) {
+        const rec: StoredPiiRecord = {
+          recordId: String(r.record_id),
+          deploymentId: String(r.deployment_id),
+          uidHash: String(r.uid_hash),
+          pii: r.pii_json as Record<string, unknown>,
+          storedAt: Number(r.stored_at),
+        };
+        out.set(rec.recordId, rec);
+      }
+    }
+    return out;
+  }
+
+  async *iterateAnonRecordsAsync(
+    deploymentId: string,
+    opts?: IterateAnonOptions
+  ): AsyncIterable<StoredAnonRecord[]> {
+    if (this.closed) return;
+    const batchSize = Math.max(100, Math.min(5000, Math.floor(opts?.batchSize ?? 1000)));
+    let lastTs: number | null = null;
+    let lastId: string | null = null;
+    const sinceTs = opts?.sinceTimestamp ?? 0;
+
+    while (!this.closed) {
+      const res: { rows: Array<Record<string, unknown>> } =
+        lastTs === null || lastId === null
+          ? await this.mainPool.query(
+              `SELECT record_id, timestamp, meta_json, flags, anon_json FROM anon_records
+               WHERE deployment_id = $1 AND timestamp >= $2
+               ORDER BY timestamp ASC, record_id ASC LIMIT $3`,
+              [deploymentId, sinceTs, batchSize]
+            )
+          : await this.mainPool.query(
+              `SELECT record_id, timestamp, meta_json, flags, anon_json FROM anon_records
+               WHERE deployment_id = $1 AND (timestamp > $2 OR (timestamp = $2 AND record_id > $3))
+               ORDER BY timestamp ASC, record_id ASC LIMIT $4`,
+              [deploymentId, lastTs, lastId, batchSize]
+            );
+      if (res.rows.length === 0) break;
+      const chunk: StoredAnonRecord[] = res.rows.map((r) => ({
+        meta: r.meta_json as StoredAnonRecord["meta"],
+        flags: String(r.flags),
+        anon: r.anon_json as Record<string, unknown>,
+      }));
+      const tail = res.rows[res.rows.length - 1];
+      lastTs = Number(tail.timestamp);
+      lastId = String(tail.record_id);
+      yield chunk;
+      if (res.rows.length < batchSize) break;
+    }
+  }
+
+  async queryAnonCandidatesAsync(params: AnonQueryOptions): Promise<StoredAnonRecord[]> {
+    if (this.closed) return [];
+    const clauses = ["deployment_id = $1"];
+    const args: unknown[] = [params.deploymentId];
+    let p = 2;
+    if (params.dataId) {
+      clauses.push(`data_id = $${p++}`);
+      args.push(params.dataId.toLowerCase());
+    }
+    if (params.sinceTimestamp !== undefined) {
+      clauses.push(`timestamp >= $${p++}`);
+      args.push(params.sinceTimestamp);
+    }
+    const cursor = parseCommentCursor(params.cursor);
+    if (cursor) {
+      clauses.push(`(timestamp > $${p} OR (timestamp = $${p} AND record_id > $${p + 1}))`);
+      args.push(cursor.timestamp, cursor.recordId);
+      p += 2;
+    }
+    let sql = `SELECT meta_json, flags, anon_json FROM anon_records WHERE ${clauses.join(" AND ")} ORDER BY timestamp ASC, record_id ASC`;
+    if (typeof params.limit === "number" && Number.isFinite(params.limit) && params.limit > 0) {
+      sql += ` LIMIT $${p}`;
+      args.push(Math.floor(params.limit));
+    }
+    const res = await this.mainPool.query(sql, args);
+    return res.rows.map((r) => ({
+      meta: r.meta_json as StoredAnonRecord["meta"],
+      flags: String(r.flags),
+      anon: r.anon_json as Record<string, unknown>,
+    }));
+  }
+
+  async queryCommentThreadAsync(targetUri: string, opts?: CommentQueryOptions): Promise<CommentThreadResult> {
+    const rawLimit = opts?.limit;
+    const limit =
+      typeof rawLimit === "number" && Number.isFinite(rawLimit) && rawLimit > 0
+        ? Math.min(500, Math.floor(rawLimit))
+        : 500;
+    const fetchLimit = limit + 1;
+    const cursor = parseCommentCursor(opts?.cursor);
+
+    const [commentRes, ratingRes, countRes, ratingStatsRes, voteRes] = await Promise.all([
+      cursor
+        ? this.mainPool.query(
+            `SELECT record_id, deployment_id, uid_hash, timestamp, anon_json
+             FROM anon_records WHERE target_uri = $1 AND kind = 'comment'
+               AND (timestamp > $2 OR (timestamp = $2 AND record_id > $3))
+             ORDER BY timestamp ASC, record_id ASC LIMIT $4`,
+            [targetUri, cursor.timestamp, cursor.recordId, fetchLimit]
+          )
+        : this.mainPool.query(
+            `SELECT record_id, deployment_id, uid_hash, timestamp, anon_json
+             FROM anon_records WHERE target_uri = $1 AND kind = 'comment'
+             ORDER BY timestamp ASC, record_id ASC LIMIT $2`,
+            [targetUri, fetchLimit]
+          ),
+      cursor
+        ? this.mainPool.query(
+            `SELECT record_id, deployment_id, uid_hash, timestamp, anon_json
+             FROM anon_records WHERE target_uri = $1 AND kind = 'rating'
+               AND (timestamp > $2 OR (timestamp = $2 AND record_id > $3))
+             ORDER BY timestamp ASC, record_id ASC LIMIT $4`,
+            [targetUri, cursor.timestamp, cursor.recordId, fetchLimit]
+          )
+        : this.mainPool.query(
+            `SELECT record_id, deployment_id, uid_hash, timestamp, anon_json
+             FROM anon_records WHERE target_uri = $1 AND kind = 'rating'
+             ORDER BY timestamp ASC, record_id ASC LIMIT $2`,
+            [targetUri, fetchLimit]
+          ),
+      this.mainPool.query(
+        `SELECT COUNT(*)::bigint AS cnt FROM anon_records WHERE target_uri = $1 AND kind = 'comment'`,
+        [targetUri]
+      ),
+      this.mainPool.query(
+        `SELECT COUNT(*)::bigint AS cnt, AVG((anon_json->>'score')::double precision) AS avg_score
+         FROM anon_records WHERE target_uri = $1 AND kind = 'rating' AND jsonb_typeof(anon_json->'score') = 'number'`,
+        [targetUri]
+      ),
+      this.mainPool.query(
+        `SELECT COALESCE(SUM((anon_json->>'direction')::int), 0)::bigint AS score
+         FROM anon_records WHERE target_uri = $1 AND kind = 'vote' AND (anon_json->>'direction') IN ('1', '-1')`,
+        [targetUri]
+      ),
+    ]);
+
+    const hasMoreComments = commentRes.rows.length > limit;
+    const hasMoreRatings = ratingRes.rows.length > limit;
+    const hasMore = hasMoreComments || hasMoreRatings;
+    const slicedComments = hasMoreComments ? commentRes.rows.slice(0, limit) : commentRes.rows;
+    const slicedRatings = hasMoreRatings ? ratingRes.rows.slice(0, limit) : ratingRes.rows;
+
+    const comments: CommentThreadEntry[] = [];
+    for (const row of slicedComments) {
+      const anon = row.anon_json as Record<string, unknown>;
+      if (typeof anon.body !== "string") continue;
+      comments.push({
+        recordId: String(row.record_id),
+        deploymentId: String(row.deployment_id),
+        uidHash: String(row.uid_hash),
+        parentId: typeof anon.parentId === "string" ? anon.parentId : undefined,
+        body: anon.body,
+        timestamp: Number(row.timestamp),
+      });
+    }
+    const ratings: RatingThreadEntry[] = [];
+    for (const row of slicedRatings) {
+      const anon = row.anon_json as Record<string, unknown>;
+      if (typeof anon.score !== "number") continue;
+      ratings.push({
+        recordId: String(row.record_id),
+        deploymentId: String(row.deployment_id),
+        uidHash: String(row.uid_hash),
+        score: anon.score,
+        maxScore: typeof anon.maxScore === "number" ? anon.maxScore : 5,
+        review: typeof anon.review === "string" ? anon.review : undefined,
+        timestamp: Number(row.timestamp),
+      });
+    }
+
+    const totalCommentCount = Number(countRes.rows[0]?.cnt ?? comments.length);
+    const totalRatingCount = Number(ratingStatsRes.rows[0]?.cnt ?? ratings.length);
+    const avgRaw = ratingStatsRes.rows[0]?.avg_score;
+    const averageRating =
+      avgRaw !== null && avgRaw !== undefined && Number.isFinite(Number(avgRaw))
+        ? Number(Number(avgRaw).toFixed(2))
+        : null;
+    const voteScore = Number(voteRes.rows[0]?.score ?? 0);
+
+    let nextCursor: string | undefined;
+    if (hasMore) {
+      const lastC = comments[comments.length - 1];
+      const lastR = ratings[ratings.length - 1];
+      const pivot = hasMoreComments && lastC ? lastC : hasMoreRatings && lastR ? lastR : undefined;
+      if (pivot) nextCursor = encodeCommentCursor(pivot.timestamp, pivot.recordId);
+    }
+
+    return {
+      targetUri,
+      commentCount: totalCommentCount,
+      ratingCount: totalRatingCount,
+      averageRating,
+      voteScore,
+      comments,
+      ratings,
+      ...(opts?.limit !== undefined || opts?.cursor !== undefined ? { hasMore, ...(nextCursor ? { nextCursor } : {}) } : {}),
+    };
+  }
+
+  async queryKarmaByUidAsync(uidHash: string): Promise<KarmaResult> {
+    const normalized = uidHash.toLowerCase();
+    const res = await this.mainPool.query(
+      `SELECT deployment_id, kind, COUNT(*)::bigint AS cnt
+       FROM anon_records WHERE uid_hash = $1 AND kind IN ('comment', 'rating', 'vote')
+       GROUP BY deployment_id, kind`,
+      [normalized]
+    );
+    let commentCount = 0;
+    let ratingCount = 0;
+    let voteCount = 0;
+    const deployments = new Set<string>();
+    for (const row of res.rows) {
+      const cnt = Number(row.cnt || 0);
+      if (cnt <= 0) continue;
+      const kind = String(row.kind);
+      if (kind === "comment") commentCount += cnt;
+      else if (kind === "rating") ratingCount += cnt;
+      else if (kind === "vote") voteCount += cnt;
+      deployments.add(String(row.deployment_id));
+    }
+    return {
+      uidHash: normalized,
+      totalKarma: commentCount * 5 + ratingCount * 3 + voteCount * 1,
+      commentCount,
+      ratingCount,
+      voteCount,
+      deployments: Array.from(deployments),
+    };
+  }
+
+  async queryMeteringTalliesAsync(deploymentId: string): Promise<MeteringTallyRow[]> {
+    if (this.closed) return [];
+    const res = await this.mainPool.query(
+      `SELECT uid_hash, contributor_evm, contributor_sol, flags, COUNT(*)::bigint AS cnt
+       FROM anon_records
+       WHERE deployment_id = $1 AND pii_clean = 1
+       GROUP BY uid_hash, contributor_evm, contributor_sol, flags`,
+      [deploymentId]
+    );
+    return res.rows.map((r) => ({
+      uidHash: String(r.uid_hash),
+      contributorEvm: r.contributor_evm ? String(r.contributor_evm) : null,
+      contributorSol: r.contributor_sol ? String(r.contributor_sol) : null,
+      flags: String(r.flags),
+      count: Number(r.cnt || 0),
+    }));
   }
 
   setUserFlag(deploymentId: string, uidHash: string, flags: string): void {
     const uid = uidHash.toLowerCase();
-    this.enqueue("setUserFlag", async () => {
+    void this.track("setUserFlag", async () => {
       await this.mainPool.query(
         `INSERT INTO user_flags (deployment_id, uid_hash, flags) VALUES ($1, $2, $3)
          ON CONFLICT (deployment_id, uid_hash) DO UPDATE SET flags = EXCLUDED.flags`,
@@ -1452,7 +2355,7 @@ export class PostgresStorageBackend implements StorageBackend {
       if (val !== undefined) kvEntries.push([key, JSON.stringify(val)]);
     }
     const nowSec = Math.floor(Date.now() / 1000);
-    this.enqueue("persistControlPlane", async () => {
+    void this.track("persistControlPlane", async () => {
       await runInPgTransaction(this.mainPool, async (q) => {
         if (orgIds.length === 0) {
           await q(`DELETE FROM organizations`);
@@ -1505,18 +2408,62 @@ export class PostgresStorageBackend implements StorageBackend {
   }
 
   deleteDeployment(deploymentId: string): void {
-    this.enqueue("deleteDeployment", async () => {
+    void this.track("deleteDeployment", async () => {
       await runInPgTransaction(this.mainPool, async (q) => {
         await q(`DELETE FROM anon_records WHERE deployment_id = $1`, [deploymentId]);
         await q(`DELETE FROM user_flags WHERE deployment_id = $1`, [deploymentId]);
+        await q(`DELETE FROM defra_outbox WHERE deployment_id = $1`, [deploymentId]);
         await q(`DELETE FROM deployments WHERE id = $1`, [deploymentId]);
       });
       await this.piiPool.query(`DELETE FROM pii_records WHERE deployment_id = $1`, [deploymentId]);
     });
   }
 
+  async listDueDefraOutboxAsync(nowSec: number, limit: number): Promise<DefraOutboxItem[]> {
+    if (this.closed) return [];
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+    const res = await this.mainPool.query(
+      `SELECT id, deployment_id, record_id, payload_json, attempts, next_attempt_at, last_error, created_at
+       FROM defra_outbox
+       WHERE next_attempt_at <= $1
+       ORDER BY created_at ASC LIMIT $2`,
+      [nowSec, safeLimit]
+    );
+    return res.rows.map((r) => ({
+      id: String(r.id),
+      deploymentId: String(r.deployment_id),
+      recordId: String(r.record_id),
+      payload: r.payload_json as DefraOutboxPayload,
+      attempts: Number(r.attempts || 0),
+      nextAttemptAt: Number(r.next_attempt_at || 0),
+      lastError: r.last_error === null || r.last_error === undefined ? null : String(r.last_error),
+      createdAt: Number(r.created_at || 0),
+    }));
+  }
+
+  async ackDefraOutboxAsync(ids: string[]): Promise<void> {
+    if (this.closed || ids.length === 0) return;
+    await this.mainPool.query(`DELETE FROM defra_outbox WHERE id = ANY($1::text[])`, [ids]);
+  }
+
+  async nackDefraOutboxAsync(id: string, nextAttemptAt: number, lastError: string): Promise<void> {
+    if (this.closed) return;
+    await this.mainPool.query(
+      `UPDATE defra_outbox SET attempts = attempts + 1, next_attempt_at = $1, last_error = $2 WHERE id = $3`,
+      [nextAttemptAt, lastError.slice(0, 300), id]
+    );
+  }
+
+  async getDefraOutboxDepthAsync(): Promise<number> {
+    if (this.closed) return 0;
+    const res = await this.mainPool.query(`SELECT COUNT(*)::bigint AS cnt FROM defra_outbox`);
+    return Number(res.rows[0]?.cnt ?? 0);
+  }
+
   async flush(): Promise<void> {
-    await this.writeQueue;
+    while (this.inFlight.size > 0) {
+      await Promise.allSettled(Array.from(this.inFlight));
+    }
     if (this.writeErrors.length > 0) {
       const joined = this.writeErrors.join("; ");
       this.writeErrors = [];

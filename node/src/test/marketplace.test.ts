@@ -456,5 +456,6 @@ test("Pricing ladder & idempotent legacy default price migration preserve custom
   assert.equal(migratedAlgs.alg_ftdp_roas_lift_v1.pricePerRunUsdc, 5.0);
   assert.equal(migratedAlgs.alg_ftdp_rag_quality_v1.pricePerRunUsdc, 2.5);
   assert.equal(migratedAlgs.alg_ftdp_cohort_scorer_v1.pricePerRunUsdc, 0);
-  assert.equal(migratedAlgs.alg_ftdp_roas_lift_v1.artifactVerified, false);
+  assert.equal(migratedAlgs.alg_ftdp_roas_lift_v1.artifactVerified, true);
+  assert.ok(Object.keys(migratedAlgs).length >= 8);
 });

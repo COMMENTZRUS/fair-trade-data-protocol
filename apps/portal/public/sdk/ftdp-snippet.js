@@ -1,6 +1,6 @@
-/* Fair Trade Data Protocol (FTDP) Auto-Capture & Compliance Proof Browser Snippet v1.7.0 (MIT) */
+/* Fair Trade Data Protocol (FTDP) Auto-Capture & Compliance Proof Browser Snippet v1.8.0 (MIT) */
 (function (global) {
-  var SNIPPET_VERSION = "1.7.0";
+  var SNIPPET_VERSION = "1.8.0";
   var BLOCKED_FIELD_RE = /pass(word|wd)?|pwd|secret|token|csrf|cvv|cvc|ccnum|card|cc[-_]|pan|exp(ir)?|pin|otp|2fa|mfa|session|api.?key|auth|bearer|user.?id|user.?name|iban|routing|ssn|social.?sec|private.?key|mnemonic|seed.?phrase|recovery|bank.?account/i;
   var BLOCKED_AUTOCOMPLETE_RE = /^(?:cc-|current-password|new-password|one-time-code|username)/i;
   var PII_FIELD_RE = /email|e-mail|phone|mobile|tel|first.?name|last.?name|full.?name|^name$|address|street|city|zip|postal|dob|birth/i;
@@ -756,6 +756,16 @@
     activeStartMs: null,
     readCompleteSent: false,
     readCheckTimer: null,
+    sessionDepth: 0,
+    jsErrorCount: 0,
+    vitalsSent: false,
+    pricingViewSent: false,
+    exitIntentSent: false,
+    lcpMs: 0,
+    clsValue: 0,
+    inpMs: 0,
+    lastClickEl: null,
+    lastClickTimes: [],
     compliance: {
       policyVersion: "2026-04",
       policyHash: "",
@@ -927,6 +937,7 @@
     if (state.autoCapture.sessionContext !== false) {
       payload.isReturningReader = state.isReturningReader;
       payload.visitCount = state.visitCount;
+      payload.sessionDepth = bumpSessionDepth();
       payload.deviceClass = getDeviceClass();
       payload.trafficChannel = classifyTrafficChannel(doc.referrer || "", utm, loc.hostname);
       payload.timeOfDayBucket = getTimeOfDayBucket();
@@ -939,6 +950,261 @@
       payload.cookies = extractSafeCookies(doc.cookie, state.allowedCookies);
     }
     return payload;
+  }
+
+  function bumpSessionDepth() {
+    var key = "ftdp_sess_depth_" + String(state.deploymentId || "default").slice(0, 16);
+    var next = (state.sessionDepth || 0) + 1;
+    try {
+      if (typeof global.sessionStorage !== "undefined") {
+        var stored = parseInt(global.sessionStorage.getItem(key) || "0", 10);
+        if (isFinite(stored) && stored >= 0) next = stored + 1;
+        global.sessionStorage.setItem(key, String(next));
+      }
+    } catch (_) {}
+    state.sessionDepth = next;
+    return next;
+  }
+
+  function emitVitalsOnce() {
+    if (state.vitalsSent || state.autoCapture.webVitals === false || !hasConsent()) return;
+    if (!state.lcpMs && !state.clsValue && !state.inpMs && !state.jsErrorCount) return;
+    state.vitalsSent = true;
+    var vPayload = {
+      topic: state.currentTopic || "general",
+      path: state.currentPath || "/",
+      jsErrorCount: state.jsErrorCount || 0,
+      snippetVersion: SNIPPET_VERSION
+    };
+    if (state.lcpMs > 0) vPayload.lcpMs = Math.round(state.lcpMs);
+    if (state.clsValue > 0) vPayload.cls = Math.round(state.clsValue * 1000) / 1000;
+    if (state.inpMs > 0) vPayload.inpMs = Math.round(state.inpMs);
+    sendRecord("web_vitals", vPayload).catch(function () {});
+  }
+
+  function attachExtendedZeroPiiCapture() {
+    if (typeof document === "undefined" || typeof window === "undefined") return;
+
+    // 1. Video & Audio engagement (start, 25/50/75% progress, complete — zero media URLs or filenames)
+    if (state.autoCapture.media !== false) {
+      var mediaProgress = typeof WeakMap === "function" ? new WeakMap() : null;
+      var getMediaState = function (el) {
+        if (!mediaProgress) return { started: false, marks: {}, watchMs: 0, lastAt: 0 };
+        var st = mediaProgress.get(el);
+        if (!st) {
+          st = { started: false, marks: {}, watchMs: 0, lastAt: 0 };
+          mediaProgress.set(el, st);
+        }
+        return st;
+      };
+      var isMediaEl = function (el) {
+        if (!el || !el.tagName) return false;
+        var tag = el.tagName.toLowerCase();
+        return tag === "video" || tag === "audio";
+      };
+      document.addEventListener("play", function (ev) {
+        var el = ev && ev.target;
+        if (!isMediaEl(el) || !hasConsent()) return;
+        var st = getMediaState(el);
+        st.lastAt = Date.now();
+        if (!st.started) {
+          st.started = true;
+          sendRecord("video_start", {
+            mediaType: el.tagName.toLowerCase(),
+            muted: Boolean(el.muted),
+            durationSec: isFinite(el.duration) && el.duration > 0 ? Math.round(el.duration) : 0,
+            topic: state.currentTopic || "general",
+            path: state.currentPath || "/"
+          }).catch(function () {});
+        }
+      }, true);
+      document.addEventListener("timeupdate", function (ev) {
+        var el = ev && ev.target;
+        if (!isMediaEl(el) || !hasConsent()) return;
+        var st = getMediaState(el);
+        var now = Date.now();
+        if (st.lastAt > 0 && now > st.lastAt) {
+          st.watchMs += Math.min(5000, now - st.lastAt);
+        }
+        st.lastAt = now;
+        if (!isFinite(el.duration) || el.duration <= 0) return;
+        var pct = Math.floor((el.currentTime / el.duration) * 100);
+        var milestones = [25, 50, 75];
+        for (var i = 0; i < milestones.length; i++) {
+          var m = milestones[i];
+          if (pct >= m && !st.marks[m]) {
+            st.marks[m] = true;
+            sendRecord("video_progress", {
+              mediaType: el.tagName.toLowerCase(),
+              milestonePct: m,
+              muted: Boolean(el.muted),
+              watchSeconds: Math.round(st.watchMs / 1000),
+              topic: state.currentTopic || "general",
+              path: state.currentPath || "/"
+            }).catch(function () {});
+          }
+        }
+      }, true);
+      document.addEventListener("pause", function (ev) {
+        var el = ev && ev.target;
+        if (!isMediaEl(el)) return;
+        var st = getMediaState(el);
+        st.lastAt = 0;
+      }, true);
+      document.addEventListener("ended", function (ev) {
+        var el = ev && ev.target;
+        if (!isMediaEl(el) || !hasConsent()) return;
+        var st = getMediaState(el);
+        st.lastAt = 0;
+        sendRecord("video_complete", {
+          mediaType: el.tagName.toLowerCase(),
+          muted: Boolean(el.muted),
+          watchSeconds: Math.round(st.watchMs / 1000),
+          durationSec: isFinite(el.duration) && el.duration > 0 ? Math.round(el.duration) : 0,
+          topic: state.currentTopic || "general",
+          path: state.currentPath || "/"
+        }).catch(function () {});
+      }, true);
+    }
+
+    // 2. Zero-content copy event (length + code-block boolean ONLY — never reads copied text!)
+    if (state.autoCapture.microConversions !== false) {
+      document.addEventListener("copy", function (ev) {
+        if (!hasConsent()) return;
+        var selLen = 0;
+        var isCode = false;
+        try {
+          var sel = typeof window.getSelection === "function" ? window.getSelection() : null;
+          selLen = sel ? String(sel.toString() || "").length : 0;
+          var tgt = ev && ev.target;
+          isCode = Boolean(tgt && tgt.closest && tgt.closest("pre, code"));
+        } catch (_) {}
+        if (selLen <= 0) return;
+        sendRecord(isCode ? "copy_code" : "text_copy", {
+          copiedLength: Math.min(10000, selLen),
+          isCodeBlock: isCode,
+          topic: state.currentTopic || "general",
+          path: state.currentPath || "/"
+        }).catch(function () {});
+      }, true);
+
+      // Desktop exit-intent once per session
+      document.addEventListener("mouseleave", function (ev) {
+        if (state.exitIntentSent || !hasConsent()) return;
+        if (ev && typeof ev.clientY === "number" && ev.clientY <= 0) {
+          state.exitIntentSent = true;
+          sendRecord("exit_intent", {
+            topic: state.currentTopic || "general",
+            path: state.currentPath || "/",
+            activeReadSeconds: Math.round((state.activeReadMs || 0) / 1000),
+            maxScrollPct: state.maxScrollPct || 0
+          }).catch(function () {});
+        }
+      });
+
+      // Pricing section view & ad-slot viewability (IAB >=50% in viewport for >=1000ms)
+      if (typeof global.IntersectionObserver === "function") {
+        try {
+          var pricingTargets = document.querySelectorAll ? document.querySelectorAll("[data-ftdp-pricing], #pricing") : [];
+          if (pricingTargets && pricingTargets.length > 0) {
+            var pObs = new global.IntersectionObserver(function (entries) {
+              for (var i = 0; i < entries.length; i++) {
+                if (entries[i].isIntersecting && !state.pricingViewSent && hasConsent()) {
+                  state.pricingViewSent = true;
+                  sendRecord("pricing_view", {
+                    topic: state.currentTopic || "general",
+                    path: state.currentPath || "/"
+                  }).catch(function () {});
+                  pObs.disconnect();
+                }
+              }
+            }, { threshold: 0.25 });
+            for (var pi = 0; pi < pricingTargets.length; pi++) pObs.observe(pricingTargets[pi]);
+          }
+        } catch (_) {}
+
+        try {
+          var adSlots = document.querySelectorAll ? document.querySelectorAll("[data-ftdp-ad-slot]") : [];
+          if (adSlots && adSlots.length > 0 && typeof setTimeout === "function") {
+            var slotTimers = typeof WeakMap === "function" ? new WeakMap() : null;
+            var slotDone = typeof WeakMap === "function" ? new WeakMap() : null;
+            var adObs = new global.IntersectionObserver(function (entries) {
+              for (var i = 0; i < entries.length; i++) {
+                var entry = entries[i];
+                var el = entry.target;
+                if (slotDone && slotDone.get(el)) continue;
+                if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
+                  if (slotTimers && !slotTimers.get(el)) {
+                    (function (node) {
+                      var t = setTimeout(function () {
+                        if (slotDone) slotDone.set(node, true);
+                        if (hasConsent()) {
+                          var rawSlot = (node.getAttribute && node.getAttribute("data-ftdp-ad-slot")) || "slot";
+                          sendRecord("ad_viewable", {
+                            slotId: normalizeTopicSlug(rawSlot) || "slot",
+                            viewableMs: 1000,
+                            topic: state.currentTopic || "general",
+                            path: state.currentPath || "/"
+                          }).catch(function () {});
+                        }
+                      }, 1000);
+                      slotTimers.set(node, t);
+                    })(el);
+                  }
+                } else if (slotTimers && slotTimers.get(el)) {
+                  clearTimeout(slotTimers.get(el));
+                  slotTimers.delete(el);
+                }
+              }
+            }, { threshold: [0.5] });
+            for (var ai = 0; ai < adSlots.length; ai++) adObs.observe(adSlots[ai]);
+          }
+        } catch (_) {}
+      }
+    }
+
+    // 3. Core Web Vitals & JS error count (numeric only — zero stack traces or error messages)
+    if (state.autoCapture.webVitals !== false) {
+      window.addEventListener("error", function () {
+        state.jsErrorCount = (state.jsErrorCount || 0) + 1;
+      });
+      if (typeof global.PerformanceObserver === "function") {
+        try {
+          var lcpObs = new global.PerformanceObserver(function (list) {
+            var entries = list.getEntries();
+            if (entries && entries.length > 0) {
+              state.lcpMs = entries[entries.length - 1].startTime || state.lcpMs;
+            }
+          });
+          lcpObs.observe({ type: "largest-contentful-paint", buffered: true });
+        } catch (_) {}
+        try {
+          var clsObs = new global.PerformanceObserver(function (list) {
+            var entries = list.getEntries() || [];
+            for (var ci = 0; ci < entries.length; ci++) {
+              if (!entries[ci].hadRecentInput) {
+                state.clsValue += Number(entries[ci].value || 0);
+              }
+            }
+          });
+          clsObs.observe({ type: "layout-shift", buffered: true });
+        } catch (_) {}
+        try {
+          var inpObs = new global.PerformanceObserver(function (list) {
+            var entries = list.getEntries() || [];
+            for (var ii = 0; ii < entries.length; ii++) {
+              var dur = Number(entries[ii].duration || 0);
+              if (dur > state.inpMs) state.inpMs = dur;
+            }
+          });
+          inpObs.observe({ type: "event", buffered: true });
+        } catch (_) {}
+      }
+      window.addEventListener("pagehide", emitVitalsOnce);
+      document.addEventListener("visibilitychange", function () {
+        if (document.visibilityState === "hidden") emitVitalsOnce();
+      });
+    }
   }
 
   function emitPriorCookieImportOnce() {
@@ -1499,6 +1765,60 @@
         var safeHref = /^(mailto|tel|javascript|sms|data):/i.test(href.trim())
           ? ""
           : href.split("?")[0].split("#")[0].slice(0, 160);
+
+        // Micro-conversion detection: social share, wishlist toggle, download click
+        if (state.autoCapture.microConversions !== false) {
+          var shareAttr = target.getAttribute && target.getAttribute("data-ftdp-share");
+          if (shareAttr) {
+            sendRecord("social_share", {
+              network: normalizeTopicSlug(shareAttr) || "share",
+              label: cleanLabel,
+              topic: ctx.topic,
+              path: currentPath
+            }).catch(function () {});
+          }
+          if (target.hasAttribute && target.hasAttribute("data-ftdp-wishlist")) {
+            sendRecord("wishlist_toggle", {
+              label: cleanLabel,
+              topic: ctx.topic,
+              path: currentPath
+            }).catch(function () {});
+          }
+          var dlMatch = safeHref.match(/\.(pdf|csv|zip|json|md|epub|xlsx|docx)$/i);
+          if ((target.hasAttribute && target.hasAttribute("download")) || dlMatch) {
+            sendRecord("download_click", {
+              fileExt: dlMatch ? dlMatch[1].toLowerCase() : "file",
+              label: cleanLabel,
+              topic: ctx.topic,
+              path: currentPath
+            }).catch(function () {});
+          }
+        }
+
+        // Rage-click detection (3+ rapid clicks on same non-form element within 750ms)
+        if (state.autoCapture.webVitals !== false) {
+          var nowClickMs = Date.now();
+          if (state.lastClickEl === target) {
+            state.lastClickTimes = state.lastClickTimes.filter(function (t) { return nowClickMs - t <= 750; });
+            state.lastClickTimes.push(nowClickMs);
+            if (state.lastClickTimes.length === 3) {
+              var ct = target.tagName.toLowerCase();
+              if (ct !== "input" && ct !== "textarea" && ct !== "select") {
+                sendRecord("rage_click", {
+                  tag: ct,
+                  label: cleanLabel,
+                  clickCount: 3,
+                  topic: ctx.topic,
+                  path: currentPath
+                }).catch(function () {});
+              }
+            }
+          } else {
+            state.lastClickEl = target;
+            state.lastClickTimes = [nowClickMs];
+          }
+        }
+
         sendRecord("ui_click", {
           tag: target.tagName.toLowerCase(),
           id: target.id || "",
@@ -1509,6 +1829,8 @@
         }).catch(function () {});
       }, true);
     }
+
+    attachExtendedZeroPiiCapture();
 
     if (state.autoCapture.scrollDepth && typeof window !== "undefined") {
       startActiveTimer();
@@ -1678,6 +2000,9 @@
           cookies: true,
           scrollDepth: true,
           ecommerce: true,
+          media: true,
+          microConversions: true,
+          webVitals: true,
           spaRoutes: true,
           articleMeta: true,
           outboundClicks: true,
@@ -1694,6 +2019,9 @@
             cookies: false,
             scrollDepth: false,
             ecommerce: true,
+            media: true,
+            microConversions: true,
+            webVitals: true,
             spaRoutes: true,
             articleMeta: true,
             outboundClicks: true,

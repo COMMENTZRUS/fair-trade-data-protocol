@@ -169,10 +169,10 @@ export function buildDeploymentOwnerSnapshot(
   const dep = store.state.deployments[deploymentId];
   if (!dep) return null;
 
-  const recs = store.state.anonRecords[deploymentId] || [];
+  const recs = store.getRecentAnonRecords(deploymentId, { limit: 10_000 });
   const domains = store.state.domains?.[deploymentId] || [];
   const tree = store.buildConsentTree(deploymentId);
-  const piiVaultCount = (store.piiVault.piiRecords?.[deploymentId] || []).length;
+  const piiVaultCount = store.getPiiCount(deploymentId);
   const ag = ensureAgenticState(store);
 
   const uniqueUids = new Set<string>();
@@ -387,7 +387,7 @@ export function buildDeploymentOwnerSnapshot(
       const steward = ag.stewards[u.id];
       let unionTotalEvents = 0;
       for (const did of u.deploymentIds) {
-        unionTotalEvents += (store.state.anonRecords[did] || []).length;
+        unionTotalEvents += store.getRecordCount(did);
       }
       let estimatedSharePct = unionTotalEvents > 0 ? Math.round((total / unionTotalEvents) * 1000) / 10 : 0;
       try {
@@ -440,14 +440,14 @@ export function buildDeploymentOwnerSnapshot(
       return false;
     })
     .map((d) => {
-      const dRecs = store.state.anonRecords[d.id] || [];
-      const dUids = new Set(dRecs.map((x) => x.meta.uidHash));
+      const dCount = store.getRecordCount(d.id);
+      const dUniqueVisitors = Object.keys(store.state.userFlags[d.id] || {}).length;
       const dDomains = (store.state.domains?.[d.id] || []).filter((dm) => dm.verified).length;
       return {
         deploymentId: d.id,
         siteName: d.name,
-        totalEvents: dRecs.length,
-        uniqueVisitors: dUids.size,
+        totalEvents: dCount,
+        uniqueVisitors: dUniqueVisitors,
         verifiedDomains: dDomains,
         isCurrent: d.id === deploymentId,
       };

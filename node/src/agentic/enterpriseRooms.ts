@@ -1201,31 +1201,32 @@ export function queryPrivateUnion(
       if (!dep) continue;
       depRoots.push(store.buildConsentTree(depId).root);
       const depUserFlags = store.state.userFlags[depId];
-      const recs = store.state.anonRecords[depId] || [];
-      for (const r of recs) {
-        const uidHashLower = String(r.meta.uidHash || "").trim().toLowerCase();
-        if (!uidHashLower) continue; // Never substitute recordId/timestamp (prevents empty-uidHash k inflation)
-        if (revokedHashes.has(uidHashLower)) continue;
-        if (isRevokedConsentFlags(r.flags)) continue;
-        if (depUserFlags && Object.hasOwn(depUserFlags, uidHashLower) && isRevokedConsentFlags(depUserFlags[uidHashLower])) {
-          continue;
-        }
-        const topic = typeof r.anon.topic === "string" && r.anon.topic.trim() ? r.anon.topic.trim() : "general";
-        const actorKey = uidHashLower;
-        const utKey = `${actorKey}:${topic}`;
-        const priorUt = userTopicCounts.get(utKey) || 0;
-        if (priorUt >= MAX_PRIVATE_UNION_EVENTS_PER_USER_TOPIC) continue;
-        userTopicCounts.set(utKey, priorUt + 1);
+      for (const chunk of store.iterateAnonRecords(depId, { batchSize: 1000 })) {
+        for (const r of chunk) {
+          const uidHashLower = String(r.meta.uidHash || "").trim().toLowerCase();
+          if (!uidHashLower) continue; // Never substitute recordId/timestamp (prevents empty-uidHash k inflation)
+          if (revokedHashes.has(uidHashLower)) continue;
+          if (isRevokedConsentFlags(r.flags)) continue;
+          if (depUserFlags && Object.hasOwn(depUserFlags, uidHashLower) && isRevokedConsentFlags(depUserFlags[uidHashLower])) {
+            continue;
+          }
+          const topic = typeof r.anon.topic === "string" && r.anon.topic.trim() ? r.anon.topic.trim() : "general";
+          const actorKey = uidHashLower;
+          const utKey = `${actorKey}:${topic}`;
+          const priorUt = userTopicCounts.get(utKey) || 0;
+          if (priorUt >= MAX_PRIVATE_UNION_EVENTS_PER_USER_TOPIC) continue;
+          userTopicCounts.set(utKey, priorUt + 1);
 
-        totalEvents += 1;
-        allUsers.add(actorKey);
-        topicCounts[topic] = (topicCounts[topic] || 0) + 1;
-        let uSet = topicUsers.get(topic);
-        if (!uSet) {
-          uSet = new Set<string>();
-          topicUsers.set(topic, uSet);
+          totalEvents += 1;
+          allUsers.add(actorKey);
+          topicCounts[topic] = (topicCounts[topic] || 0) + 1;
+          let uSet = topicUsers.get(topic);
+          if (!uSet) {
+            uSet = new Set<string>();
+            topicUsers.set(topic, uSet);
+          }
+          uSet.add(actorKey);
         }
-        uSet.add(actorKey);
       }
     }
 
@@ -1516,7 +1517,7 @@ function materializeDeploymentDataset(store: FtdpStore, ds: CleanRoomDataset): H
       if (r.userPubkeyHash) revokedHashes.add(String(r.userPubkeyHash).toLowerCase());
     }
     const depUserFlags = store.state.userFlags[ds.deploymentId];
-    const recs = (store.state.anonRecords[ds.deploymentId] || []).slice(-MAX_ROWS_PER_ROOM);
+    const recs = store.getRecentAnonRecords(ds.deploymentId, { limit: MAX_ROWS_PER_ROOM });
     const out: HashedCleanRoomRow[] = [];
     for (const r of recs) {
       const uidHashLower = String(r.meta.uidHash || "").toLowerCase();
@@ -2377,15 +2378,16 @@ export function addCleanRoomDataset(
     if (!dep || !callerCanManageDeployment(dep, caller)) {
       return { ok: false, status: 404, error: "Referenced FTDP deployment not found or not accessible." };
     }
-    const recs = store.state.anonRecords[depId] || [];
+    const depCount = store.getRecordCount(depId);
     const existingRows = room.datasets.reduce((acc, d) => acc + (d.hashedRows?.length ?? d.rowCount ?? 0), 0);
-    if (existingRows + recs.length > MAX_ROWS_PER_ROOM) {
+    if (existingRows + depCount > MAX_ROWS_PER_ROOM) {
       return {
         ok: false,
         status: 400,
         error: `Room row capacity (${MAX_ROWS_PER_ROOM}) exceeded. Remove old datasets first.`,
       };
     }
+    const recs = store.getRecentAnonRecords(depId, { limit: MAX_ROWS_PER_ROOM });
     const keys = new Set(recs.map((r) => r.meta.uidHash.toLowerCase()));
     const topics = Array.from(
       new Set(recs.map((r) => (typeof r.anon.topic === "string" ? r.anon.topic : "general")))
@@ -2397,7 +2399,7 @@ export function addCleanRoomDataset(
       partnerLabel,
       kind: "deployment",
       deploymentId: depId,
-      rowCount: recs.length,
+      rowCount: depCount,
       distinctKeys: keys.size,
       topics,
       uploadedAt: nowSec,

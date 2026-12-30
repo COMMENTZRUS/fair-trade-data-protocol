@@ -568,7 +568,7 @@ export async function runAnalyticsConnectorBackfill(params: {
         sourceFormat: req.connector,
         importedCount: 0,
         skippedDuplicates: 0,
-        totalDeploymentRecords: (store.state.anonRecords[deploymentId] || []).length,
+        totalDeploymentRecords: store.getRecordCount(deploymentId),
         merkleRoot: store.buildConsentTree(deploymentId).root,
         leafCount: store.buildConsentTree(deploymentId).leaves.length,
         enrolledUnionIds: Object.values(store.state.unions)

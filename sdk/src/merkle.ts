@@ -88,6 +88,35 @@ export class ConsentMerkleTree {
     this.root = layers[layers.length - 1][0];
   }
 
+  /**
+   * Reconstructs a ConsentMerkleTree instance from precomputed worker-thread arrays
+   * without re-hashing leaves or interior layers on the main event loop.
+   */
+  static fromPrebuilt(data: {
+    entries: ConsentLeafInput[];
+    leaves: string[];
+    layers: string[][];
+    root: string;
+  }): ConsentMerkleTree {
+    const inst = Object.create(ConsentMerkleTree.prototype) as {
+      entries: ConsentLeafInput[];
+      leaves: string[];
+      layers: string[][];
+      root: string;
+      uidToIndex: Map<string, number>;
+    };
+    inst.entries = data.entries;
+    inst.leaves = data.leaves;
+    inst.layers = data.layers;
+    inst.root = data.root;
+    const idxMap = new Map<string, number>();
+    for (let i = 0; i < data.entries.length; i++) {
+      idxMap.set(data.entries[i].uidHash, i);
+    }
+    inst.uidToIndex = idxMap;
+    return inst as unknown as ConsentMerkleTree;
+  }
+
   getProof(uidHash: string): { leaf: string; flags: bigint; proof: string[] } | null {
     const idx = this.uidToIndex.get(normalizeUidHash(uidHash));
     if (idx === undefined) return null;

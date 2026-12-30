@@ -492,18 +492,20 @@ function collectDistinctActorsForRegion(
   const union = store.state.unions[unionId];
   const depIds = union ? union.deploymentIds : Object.keys(store.state.deployments);
   for (const depId of depIds) {
-    for (const rec of store.state.anonRecords[depId] || []) {
-      const uidHash = rec.meta.uidHash || "";
-      if (isConsentRevoked(store, { unionId, uidHash })) continue;
-      const cat = typeof rec.anon.topic === "string" && rec.anon.topic.trim() ? rec.anon.topic.trim().toLowerCase() : "general";
-      if (filterNorm && cat !== filterNorm) continue;
-      const recReg =
-        typeof rec.anon.region === "string" && rec.anon.region.trim()
-          ? normalizeRegionCohort(rec.anon.region) || undefined
-          : undefined;
-      if (activeRegion && !regionMatchesFilter(recReg, activeRegion)) continue;
-      distinctActors.add(uidHash ? `u:${uidHash}` : `d:${depId}:${rec.meta.timestamp}`);
-      if (stopAt !== undefined && distinctActors.size >= stopAt) return distinctActors;
+    for (const chunk of store.iterateAnonRecords(depId, { batchSize: 1000 })) {
+      for (const rec of chunk) {
+        const uidHash = rec.meta.uidHash || "";
+        if (isConsentRevoked(store, { unionId, uidHash })) continue;
+        const cat = typeof rec.anon.topic === "string" && rec.anon.topic.trim() ? rec.anon.topic.trim().toLowerCase() : "general";
+        if (filterNorm && cat !== filterNorm) continue;
+        const recReg =
+          typeof rec.anon.region === "string" && rec.anon.region.trim()
+            ? normalizeRegionCohort(rec.anon.region) || undefined
+            : undefined;
+        if (activeRegion && !regionMatchesFilter(recReg, activeRegion)) continue;
+        distinctActors.add(uidHash ? `u:${uidHash}` : `d:${depId}:${rec.meta.timestamp}`);
+        if (stopAt !== undefined && distinctActors.size >= stopAt) return distinctActors;
+      }
     }
   }
   for (const sig of ag.signals[unionId] || []) {
@@ -802,50 +804,52 @@ export function buildZeroPiiCohortPayload(
     const union = store.state.unions[unionId];
     const depIds = union ? union.deploymentIds : Object.keys(store.state.deployments);
     for (const depId of depIds) {
-      for (const rec of store.state.anonRecords[depId] || []) {
-        const uidHash = rec.meta.uidHash || "";
-        if (isConsentRevoked(store, { unionId, uidHash })) continue;
-        const cat = typeof rec.anon.topic === "string" && rec.anon.topic.trim() ? rec.anon.topic.trim().toLowerCase() : "general";
-        if (filterNorm && cat !== filterNorm) continue;
-        const recReg =
-          typeof rec.anon.region === "string" && rec.anon.region.trim()
-            ? normalizeRegionCohort(rec.anon.region) || undefined
-            : undefined;
-        if (activeRegion && !regionMatchesFilter(recReg, activeRegion)) continue;
-        // Never inflate k>=20 distinct actors with missing uidHash or synthetic cohort backfills
-        if (!uidHash || rec.anon.syntheticCohort === true) continue;
-        const actorKey = `u:${uidHash}`;
-        const prior = userEventCounts.get(actorKey) || 0;
-        if (prior >= MAX_USER_EVENTS_PER_UNION_EPOCH) continue;
-        userEventCounts.set(actorKey, prior + 1);
-        distinctActors.add(actorKey);
+      for (const chunk of store.iterateAnonRecords(depId, { batchSize: 1000 })) {
+        for (const rec of chunk) {
+          const uidHash = rec.meta.uidHash || "";
+          if (isConsentRevoked(store, { unionId, uidHash })) continue;
+          const cat = typeof rec.anon.topic === "string" && rec.anon.topic.trim() ? rec.anon.topic.trim().toLowerCase() : "general";
+          if (filterNorm && cat !== filterNorm) continue;
+          const recReg =
+            typeof rec.anon.region === "string" && rec.anon.region.trim()
+              ? normalizeRegionCohort(rec.anon.region) || undefined
+              : undefined;
+          if (activeRegion && !regionMatchesFilter(recReg, activeRegion)) continue;
+          // Never inflate k>=20 distinct actors with missing uidHash or synthetic cohort backfills
+          if (!uidHash || rec.anon.syntheticCohort === true) continue;
+          const actorKey = `u:${uidHash}`;
+          const prior = userEventCounts.get(actorKey) || 0;
+          if (prior >= MAX_USER_EVENTS_PER_UNION_EPOCH) continue;
+          userEventCounts.set(actorKey, prior + 1);
+          distinctActors.add(actorKey);
 
-        totalSignals += 1;
-        if (rec.meta.timestamp > freshness) freshness = rec.meta.timestamp;
-        catCounts.set(cat, (catCounts.get(cat) || 0) + 1);
-        addActor(catActors, cat, actorKey);
-        const ev = typeof rec.anon.event === "string" && rec.anon.event.trim() ? rec.anon.event.trim().toLowerCase() : "page_view";
-        engCounts.set(ev, (engCounts.get(ev) || 0) + 1);
-        addActor(engActors, ev, actorKey);
-        if (typeof rec.anon.trafficChannel === "string" && rec.anon.trafficChannel.trim()) {
-          const ch = rec.anon.trafficChannel.trim().toLowerCase();
-          chCounts.set(ch, (chCounts.get(ch) || 0) + 1);
-          addActor(chActors, ch, actorKey);
-        }
-        if (typeof rec.anon.deviceClass === "string" && rec.anon.deviceClass.trim() && rec.anon.deviceClass !== "unknown") {
-          const dev = rec.anon.deviceClass.trim().toLowerCase();
-          devCounts.set(dev, (devCounts.get(dev) || 0) + 1);
-          addActor(devActors, dev, actorKey);
-        }
-        if (recReg) {
-          regCounts.set(recReg, (regCounts.get(recReg) || 0) + 1);
-          addActor(regActors, recReg, actorKey);
-        }
-        if (typeof rec.anon.activeReadSeconds === "number" && Number.isFinite(rec.anon.activeReadSeconds)) {
-          const clampedSec = Math.max(0, Math.min(300, rec.anon.activeReadSeconds));
-          readSecSum += clampedSec;
-          readSecCount += 1;
-          readSecActors.add(actorKey);
+          totalSignals += 1;
+          if (rec.meta.timestamp > freshness) freshness = rec.meta.timestamp;
+          catCounts.set(cat, (catCounts.get(cat) || 0) + 1);
+          addActor(catActors, cat, actorKey);
+          const ev = typeof rec.anon.event === "string" && rec.anon.event.trim() ? rec.anon.event.trim().toLowerCase() : "page_view";
+          engCounts.set(ev, (engCounts.get(ev) || 0) + 1);
+          addActor(engActors, ev, actorKey);
+          if (typeof rec.anon.trafficChannel === "string" && rec.anon.trafficChannel.trim()) {
+            const ch = rec.anon.trafficChannel.trim().toLowerCase();
+            chCounts.set(ch, (chCounts.get(ch) || 0) + 1);
+            addActor(chActors, ch, actorKey);
+          }
+          if (typeof rec.anon.deviceClass === "string" && rec.anon.deviceClass.trim() && rec.anon.deviceClass !== "unknown") {
+            const dev = rec.anon.deviceClass.trim().toLowerCase();
+            devCounts.set(dev, (devCounts.get(dev) || 0) + 1);
+            addActor(devActors, dev, actorKey);
+          }
+          if (recReg) {
+            regCounts.set(recReg, (regCounts.get(recReg) || 0) + 1);
+            addActor(regActors, recReg, actorKey);
+          }
+          if (typeof rec.anon.activeReadSeconds === "number" && Number.isFinite(rec.anon.activeReadSeconds)) {
+            const clampedSec = Math.max(0, Math.min(300, rec.anon.activeReadSeconds));
+            readSecSum += clampedSec;
+            readSecCount += 1;
+            readSecActors.add(actorKey);
+          }
         }
       }
     }
@@ -1206,13 +1210,22 @@ function computeUnionDeploymentTelemetry(
   let depEventCount = 0;
   let latestDepTs = 0;
   for (const depId of depIds) {
-    const recs = store.state.anonRecords[depId] || [];
-    for (const rec of recs) {
-      if (isConsentRevoked(store, { unionId, uidHash: rec.meta.uidHash })) continue;
-      depEventCount += 1;
-      const ts = Number(rec.meta.timestamp || 0);
-      const tsSec = ts > 1e12 ? Math.floor(ts / 1000) : ts;
+    // O(1) SQL counter + O(log N) latest timestamp on SQL-backed stores (zero RAM hydration!)
+    if (store.usesSqlBackedRecords()) {
+      depEventCount += store.getRecordCount(depId);
+      const depLatest = store.getLatestTimestamp(depId);
+      const tsSec = depLatest > 1e12 ? Math.floor(depLatest / 1000) : depLatest;
       if (tsSec > latestDepTs) latestDepTs = tsSec;
+      continue;
+    }
+    for (const chunk of store.iterateAnonRecords(depId, { batchSize: 1000 })) {
+      for (const rec of chunk) {
+        if (isConsentRevoked(store, { unionId, uidHash: rec.meta.uidHash })) continue;
+        depEventCount += 1;
+        const ts = Number(rec.meta.timestamp || 0);
+        const tsSec = ts > 1e12 ? Math.floor(ts / 1000) : ts;
+        if (tsSec > latestDepTs) latestDepTs = tsSec;
+      }
     }
   }
   return { depEventCount, latestDepTs };

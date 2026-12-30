@@ -77,7 +77,6 @@ export function Navbar({
   solanaWallet,
   evmWallet,
   hasBearerJwt,
-  nodeOnline = true,
   onGoHome,
   onOpenDataUnions,
   onOpenUseCases,
@@ -189,10 +188,6 @@ export function Navbar({
             <img src="/images/hero-logo.png" alt="Fair Trade Data Protocol" className="v2-brand-logo" />
             <span className="v2-brand-text">
               <span className="v2-brand-title">Fair Trade Data</span>
-              <span className="v2-brand-sub">
-                <span className="v2-live-dot" />
-                {nodeOnline ? "Live · 100% US Dollars (USDC)" : "100% US Dollars (USDC)"}
-              </span>
             </span>
           </button>
 

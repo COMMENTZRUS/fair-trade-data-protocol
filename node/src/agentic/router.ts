@@ -215,6 +215,9 @@ import {
   revokeSubscriptionPass,
   verifyModelLineageManifestPublic,
 } from "./marketplace";
+import { listBuiltinWasmModules } from "./builtinWasmModules";
+import { getWasmSandboxStatus } from "./wasmSandbox";
+import { evaluatePsiBlindSet } from "./privateSetIntersection";
 import {
   delegateCapabilityFromApi,
   getNodeCapabilityIssuer,
@@ -3334,6 +3337,57 @@ export async function tryHandleAgenticRoute(
   }
 
   // 13B. Compute-to-Data Algorithm Marketplace (pinned SHA-256 WASM/Docker)
+  if (pathname === "/v1/compute/sandbox/status" && method === "GET") {
+    return jsonReply(200, getWasmSandboxStatus(listBuiltinWasmModules().length), {
+      "Cache-Control": "public, max-age=30",
+    });
+  }
+
+  // RFC 9496 ristretto255 commutative DH-OPRF Private Set Intersection (zero plaintext IDs)
+  if (pathname === "/v1/psi/evaluate" && method === "POST") {
+    if (!agentKey && !session && !isNodeOperator) {
+      return jsonReply(401, { error: "Unauthorized: sign in or provide an agent key for PSI evaluation" });
+    }
+    if (agentKey && !hasAgentScope(agentKey, "query:union")) {
+      return jsonReply(403, { error: "Forbidden: agent key lacks query:union scope" });
+    }
+    if (!consumeIpRouteLimit("psi_evaluate", clientIp, 30, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited" });
+    }
+    const parsedBody = parsePlainObjectBody(parseBody);
+    if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
+    const body = parsedBody.body;
+    const unionId = resolveCanonicalUnionId(
+      typeof body.unionId === "string" && body.unionId.trim()
+        ? body.unionId.trim()
+        : "ftdp-panorama-behavioral-ad-union"
+    );
+    const union = store.state.unions[unionId];
+    if (!union) return jsonReply(404, { error: "Data Union not found", unionId });
+    const blindedHexes = Array.isArray(body.blindedHexes) ? (body.blindedHexes as string[]) : [];
+    const serverItems: string[] = [];
+    for (const did of union.deploymentIds) {
+      const recent = await store.getRecentAnonRecordsAsync(did, { limit: 1_000 });
+      for (const rec of recent) {
+        if (rec.meta.uidHash) serverItems.push(rec.meta.uidHash.toLowerCase());
+      }
+    }
+    const noiseSecret = getOrInitEpochNoiseSecret(store);
+    const serverSecret = `${noiseSecret}:psi:${unionId}`;
+    const epsRaw = typeof body.epsilon === "number" && Number.isFinite(body.epsilon) ? body.epsilon : 1.0;
+    const res = evaluatePsiBlindSet({
+      blindedHexes,
+      serverItems,
+      serverSecret,
+      mode: body.mode === "full_set" && isNodeOperator ? "full_set" : "cardinality_only",
+      kThreshold: 20,
+      epsilon: epsRaw,
+      noiseSecret,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, { unionId, ...res }, { "Cache-Control": "no-store" });
+  }
+
   if (pathname === "/v1/compute/algorithms" && method === "GET") {
     return jsonReply(200, { data: listComputeAlgorithms(store) }, { "Cache-Control": "public, max-age=30" });
   }
