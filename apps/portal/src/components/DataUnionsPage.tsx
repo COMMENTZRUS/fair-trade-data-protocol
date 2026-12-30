@@ -502,6 +502,28 @@ export function DataUnionsPage({
   const [newAlgPrice, setNewAlgPrice] = useState<string>("2.50");
   const [newAlgWallet, setNewAlgWallet] = useState<string>("");
 
+  // Live Zero-PII Sentiment Lab state
+  const [sentimentInput, setSentimentInput] = useState<string>(
+    [
+      "Love the fast checkout and fair, transparent pricing! ⭐",
+      "Super confusing interface and slow loading on mobile.",
+      "Package arrived on Tuesday as scheduled.",
+      "Trustworthy privacy shield — contact test@example.com or 555-867-5309!",
+    ].join("\n")
+  );
+  const [sentimentBusy, setSentimentBusy] = useState<boolean>(false);
+  const [sentimentError, setSentimentError] = useState<string>("");
+  const [sentimentResult, setSentimentResult] = useState<{
+    itemCount: number;
+    polarityCounts: { positive: number; neutral: number; negative: number };
+    polaritySharesPct: { positive: number; neutral: number; negative: number };
+    meanSentiment: number;
+    netSentimentScore: number;
+    aspectBreakdown: Record<string, { total: number; positive: number; neutral: number; negative: number; meanScore: number }>;
+    emotionCounts: Record<string, number>;
+    items: Array<{ index: number; score: number; polarity: string; aspects: string[]; emotions: string[]; piiDetectedAndDiscarded: boolean }>;
+  } | null>(null);
+
   // (3) Escrowed Data Bounties state
   const [bounties, setBounties] = useState<BountyItem[]>([]);
   const [bountyTitle, setBountyTitle] = useState<string>("");
@@ -881,6 +903,39 @@ export function DataUnionsPage({
       notify?.("Algorithm dry-run failed", true);
     } finally {
       setAlgBusyId("");
+    }
+  }
+
+  async function runLiveSentimentLab() {
+    const items = sentimentInput
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .slice(0, 100);
+    if (items.length === 0) {
+      setSentimentError("Enter at least one comment or review line.");
+      return;
+    }
+    setSentimentBusy(true);
+    setSentimentError("");
+    try {
+      const res = await safeNodeFetch(baseUrl, "/v1/sentiment/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        timeoutMs: 8_000,
+        body: JSON.stringify({ items }),
+      });
+      const json = (await res.json()) as Record<string, unknown>;
+      if (!res.ok) {
+        setSentimentError(String(json.error || `Request failed (HTTP ${res.status})`));
+        return;
+      }
+      setSentimentResult(json as typeof sentimentResult);
+      notify?.("Zero-PII sentiment analyzed ephemerally (0 raw text stored or returned).");
+    } catch {
+      setSentimentError("Could not reach the sentiment analyzer endpoint.");
+    } finally {
+      setSentimentBusy(false);
     }
   }
 
@@ -1725,6 +1780,113 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
             {algRunOutput && (
               <CodeCard title="Compute-to-Data Execution Output (Dry-Run · 0 Raw Rows)" badge="piiFields: 0" code={JSON.stringify(algRunOutput, null, 2)} copyLabel="C2D Run Output" onCopy={handleCopy} />
             )}
+
+            {/* Interactive Zero-PII Sentiment Lab */}
+            <div className="v2-card" style={{ padding: 22, display: "flex", flexDirection: "column", gap: 14 }}>
+              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
+                <div>
+                  <h3 style={{ margin: "0 0 4px", color: "var(--v2-navy)", fontSize: "1.12rem" }}>
+                    Live Zero-PII Sentiment Lab
+                  </h3>
+                  <p style={{ margin: 0, fontSize: "0.86rem", color: "var(--v2-slate)", maxWidth: 720, lineHeight: 1.55 }}>
+                    Paste sample comments, reviews, or survey lines (one per line) to test{" "}
+                    <code>POST /v1/sentiment/analyze</code>. Scoring runs ephemerally — emails, phone numbers, and raw text are{" "}
+                    <strong>never stored or echoed back</strong>. On live Data Unions, run{" "}
+                    <code>alg_ftdp_sentiment_pulse_v1</code> for user-level differentially private rollups (<code>k&gt;=20</code>).
+                  </p>
+                </div>
+                <span className="v2-pill live">piiFields: 0 · Ephemeral</span>
+              </div>
+
+              <textarea
+                aria-label="Sample comments or reviews for zero-PII sentiment analysis"
+                rows={4}
+                value={sentimentInput}
+                onChange={(e) => setSentimentInput(e.target.value)}
+                style={{
+                  width: "100%",
+                  padding: "10px 12px",
+                  borderRadius: 10,
+                  border: "1px solid var(--v2-border-strong)",
+                  fontFamily: "var(--ftd-font-body)",
+                  fontSize: "0.88rem",
+                  lineHeight: 1.5,
+                  resize: "vertical",
+                }}
+              />
+              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+                <button
+                  type="button"
+                  className="v2-btn v2-btn-primary v2-btn-sm"
+                  disabled={sentimentBusy}
+                  onClick={() => void runLiveSentimentLab()}
+                >
+                  {sentimentBusy ? "Analyzing..." : "Analyze Sentiment (Zero-PII) →"}
+                </button>
+                <span style={{ fontSize: "0.78rem", color: "var(--v2-slate)" }}>
+                  Detects polarity, negation, intensifiers, emojis, 8 aspects &amp; 6 emotions
+                </span>
+              </div>
+
+              {sentimentError && (
+                <div style={{ color: "#991b1b", fontSize: "0.84rem", fontWeight: 600 }}>{sentimentError}</div>
+              )}
+
+              {sentimentResult && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 14, borderTop: "1px solid var(--v2-border)", paddingTop: 14 }}>
+                  <div className="v2-grid-4" style={{ gap: 10 }}>
+                    <div style={{ background: "var(--v2-sand)", borderRadius: 10, padding: "10px 12px" }}>
+                      <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--v2-slate)", textTransform: "uppercase" }}>Net Sentiment</div>
+                      <div style={{ fontSize: "1.25rem", fontWeight: 800, color: sentimentResult.netSentimentScore >= 0 ? "#065f46" : "#991b1b" }}>
+                        {sentimentResult.netSentimentScore >= 0 ? "+" : ""}{sentimentResult.netSentimentScore}
+                      </div>
+                    </div>
+                    <div style={{ background: "#ecfdf5", borderRadius: 10, padding: "10px 12px" }}>
+                      <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "#065f46", textTransform: "uppercase" }}>Positive</div>
+                      <div style={{ fontSize: "1.25rem", fontWeight: 800, color: "#065f46" }}>
+                        {sentimentResult.polaritySharesPct.positive}% <span style={{ fontSize: "0.78rem", fontWeight: 600 }}>({sentimentResult.polarityCounts.positive})</span>
+                      </div>
+                    </div>
+                    <div style={{ background: "#f1f5f9", borderRadius: 10, padding: "10px 12px" }}>
+                      <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "#334155", textTransform: "uppercase" }}>Neutral</div>
+                      <div style={{ fontSize: "1.25rem", fontWeight: 800, color: "#334155" }}>
+                        {sentimentResult.polaritySharesPct.neutral}% <span style={{ fontSize: "0.78rem", fontWeight: 600 }}>({sentimentResult.polarityCounts.neutral})</span>
+                      </div>
+                    </div>
+                    <div style={{ background: "#fef2f2", borderRadius: 10, padding: "10px 12px" }}>
+                      <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "#991b1b", textTransform: "uppercase" }}>Negative</div>
+                      <div style={{ fontSize: "1.25rem", fontWeight: 800, color: "#991b1b" }}>
+                        {sentimentResult.polaritySharesPct.negative}% <span style={{ fontSize: "0.78rem", fontWeight: 600 }}>({sentimentResult.polarityCounts.negative})</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ height: 10, borderRadius: 999, overflow: "hidden", display: "flex", background: "#e2e8f0" }} aria-hidden="true">
+                    <div style={{ width: `${sentimentResult.polaritySharesPct.positive}%`, background: "#10b981" }} />
+                    <div style={{ width: `${sentimentResult.polaritySharesPct.neutral}%`, background: "#94a3b8" }} />
+                    <div style={{ width: `${sentimentResult.polaritySharesPct.negative}%`, background: "#ef4444" }} />
+                  </div>
+
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    {Object.entries(sentimentResult.aspectBreakdown).map(([asp, stats]) => (
+                      <span key={asp} className="v2-pill aqua">
+                        {asp}: {stats.meanScore >= 0 ? "+" : ""}{stats.meanScore} ({stats.total})
+                      </span>
+                    ))}
+                    {Object.entries(sentimentResult.emotionCounts).map(([em, count]) => (
+                      <span key={em} className="v2-pill gold">
+                        {em}: {count}
+                      </span>
+                    ))}
+                    {sentimentResult.items.some((it) => it.piiDetectedAndDiscarded) && (
+                      <span className="v2-pill live">
+                        PII hints detected &amp; discarded (0 returned)
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
 
             <form className="v2-card" style={{ padding: 22 }} onSubmit={(e) => void handlePublishAlgorithm(e)}>
               <h3 style={{ margin: "0 0 12px", color: "var(--v2-navy)" }}>Publish Your Pinned-SHA-256 Algorithm (Earn 11.5% USDC Per Run)</h3>

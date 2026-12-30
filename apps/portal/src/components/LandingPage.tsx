@@ -228,6 +228,10 @@ const FAQ_ITEMS = [
     a: "Websites pool anonymous topic trends (like 'high interest in trail running shoes') into a Data Union. Ethical advertisers on Panorama Protocol and AI apps pay in digital US Dollars (USDC) to reach or query those anonymous groups — either per query, via 1-click passes, or through data bounties — and 96.5% splits automatically to participating websites. Owners also get spend bounds and a 1-click pause switch.",
   },
   {
+    q: "Can websites and brands measure sentiment without exposing raw comments or customer PII?",
+    a: "Yes. FTDP includes ephemeral zero-PII sentiment analysis (POST /v1/sentiment/analyze) and the curated DP Sentiment & Aspect Pulse WASM kernel (alg_ftdp_sentiment_pulse_v1). It returns only noisy polarity shares (positive / neutral / negative), Net Sentiment Score (-100 to +100), coarse aspect tags (price, quality, ux, trust, support, content, speed, security), and emotions over k>=20 cohorts — raw comments, emails, and quotes are never stored or returned.",
+  },
+  {
     q: "Does personal data ever go on a public blockchain, and can people opt out anytime?",
     a: "Never. Raw browsing logs and personal details stay strictly off-chain in private, deletable storage. Only tiny public math receipts proving zero personal info was shared are saved on Arweave and timestamped on Solana. Anyone can pause sharing, export their history, or publish an opt-out directly on Solana at any time.",
   },

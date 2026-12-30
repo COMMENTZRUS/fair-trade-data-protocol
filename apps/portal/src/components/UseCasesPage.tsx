@@ -282,7 +282,7 @@ const USE_CASES: UseCaseProfile[] = [
     ],
     samplePayload: {
       endpoint: "GET /v1/compliance/deployments/:id/smart-contacts?format=hubspot",
-      snippetVersion: "1.7.0",
+      snippetVersion: "1.8.0",
       consentProof: {
         policyVersion: "2026-04",
         consentTextVersion: "2026-04-v1",
@@ -295,6 +295,44 @@ const USE_CASES: UseCaseProfile[] = [
         revokedExcludedCount: 14,
         verifyTool: "ftdp_verify_compliance_epoch",
       },
+    },
+  },
+  {
+    id: "sentiment",
+    tag: "Reviews · Brand Pulse",
+    shortTitle: "Sentiment Analysis",
+    headline: "Zero-PII Audience Sentiment, Aspect Tags & Brand Pulse",
+    recommendedUnion: "DP Sentiment & Aspect Pulse · alg_ftdp_sentiment_pulse_v1 (WASM · OpenDP)",
+    unionBadge: "Live · k>=20 · Zero Raw Text",
+    challenge:
+      "Newsrooms, e-commerce stores, and AI teams want to know how audiences feel about products, prices, checkout UX, and stories — without uploading raw customer comments, support emails, or identifiable reviews to third-party sentiment SaaS vendors.",
+    solution:
+      "FTDP scores feedback ephemerally with zero raw text stored or echoed back. Run POST /v1/sentiment/analyze for instant batch scoring (polarity, negation, intensifiers, emojis, 8 aspects & 6 emotions) or execute the curated alg_ftdp_sentiment_pulse_v1 V8-WASM kernel on any live Data Union for user-level differentially private Net Sentiment Scores (-100 to +100) across k>=20 cohorts.",
+    metrics: [
+      { label: "Raw Text Returned", value: "0 Bytes" },
+      { label: "Aspect & Emotion Tags", value: "8 Aspects · 6 Emotions" },
+      { label: "Privacy Floor", value: "k>=20 · 1 Clamped User" },
+    ],
+    signalsStreamed: [
+      "User-level DP Net Sentiment Score (-100 to +100) and positive / neutral / negative shares",
+      "Coarse aspect tags (price, quality, ux, trust, support, content, speed, security) & emotion histograms",
+      "Signed FTDP_CONSENT_V1 execution receipts verifying zero raw text or PII leaked",
+    ],
+    neverShared: [
+      "Raw comment bodies, quotes, product review text, usernames, or customer support transcripts",
+      "Email addresses, phone numbers, or SSN hints embedded inside text (auto-detected & discarded)",
+      "Single-user spam or Sybil floods (clamped to 1 averaged sentiment contribution per unique user)",
+    ],
+    samplePayload: {
+      endpoint: "POST /v1/compute/algorithms/alg_ftdp_sentiment_pulse_v1/run",
+      algorithmFamily: "opendp-user-level-sentiment-pulse",
+      kThreshold: 20,
+      meanSentiment: 0.64,
+      netSentimentScore: 58.2,
+      polaritySharesPct: { positive: 71.4, neutral: 15.4, negative: 13.2 },
+      aspectCounts: { speed: 28, price: 24, security: 22 },
+      piiFields: 0,
+      rawTextIncluded: false,
     },
   },
 ];

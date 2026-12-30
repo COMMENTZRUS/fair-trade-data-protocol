@@ -28,7 +28,7 @@ import { listComputeAlgorithms, publishComputeAlgorithm } from "../agentic/marke
 
 test("1. Built-in V8 WASM sandbox verifies SHA-256, executes pure kernels, blocks host imports, rejects tampered digests & terminates infinite loops", async () => {
   const mods = listBuiltinWasmModules();
-  assert.equal(mods.length, 8);
+  assert.equal(mods.length, 9);
   for (const mod of mods) {
     const exec = await executeWasmInSandbox({
       bytes: mod.bytes,
@@ -195,7 +195,7 @@ test("3. RFC 9496 ristretto255 commutative DH-OPRF Private Set Intersection matc
   assert.equal(badRes.ok, false);
 });
 
-test("4. Marketplace exposes 8 verified built-in WASM algorithms, supports flexible epsilon, community WASM verify, sandbox status & /v1/psi/evaluate", async () => {
+test("4. Marketplace exposes 9 verified built-in WASM algorithms, supports flexible epsilon, community WASM verify, sandbox status & /v1/psi/evaluate", async () => {
   const store = new FtdpStore();
   const apiKey = "ftdp_open_algos_test_key_123456";
   const nowSec = Math.floor(Date.now() / 1000);
@@ -233,7 +233,7 @@ test("4. Marketplace exposes 8 verified built-in WASM algorithms, supports flexi
   }
 
   const algos = listComputeAlgorithms(store);
-  assert.equal(algos.length, 8);
+  assert.equal(algos.length, 9);
   assert.equal(algos.every((a) => a.artifactVerified === true && a.runtime === "wasm"), true);
 
   // Community WASM publish verifies exact SHA-256 + rejects mismatch
@@ -281,7 +281,7 @@ test("4. Marketplace exposes 8 verified built-in WASM algorithms, supports flexi
     assert.equal(sbRes.status, 200);
     const sb = JSON.parse(sbRes.body);
     assert.equal(sb.runtime, "v8-wasm-isolate");
-    assert.equal(sb.verifiedBuiltinModules, 8);
+    assert.equal(sb.verifiedBuiltinModules, 9);
 
     // Run flexible-epsilon DP engagement benchmark inside WASM sandbox
     const runRes = await app.handleRequest(

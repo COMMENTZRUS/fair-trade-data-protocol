@@ -148,6 +148,7 @@ import {
   importDecoupledPixelDataToPublicUnion,
   removePrivateUnionPixel,
 } from "./pixelBridge";
+import { analyzeSentimentBatchZeroPii } from "./sentiment";
 import { verifyConsentReceipt } from "./receipts";
 import { assertSafeExternalUrl, SafeFetchOptions } from "./ssrfGuard";
 import {
@@ -3330,6 +3331,26 @@ export async function tryHandleAgenticRoute(
   }
 
   // RFC 9496 ristretto255 commutative DH-OPRF Private Set Intersection (zero plaintext IDs)
+  if (pathname === "/v1/sentiment/analyze" && method === "POST") {
+    if (!consumeIpRouteLimit("sentiment_analyze", clientIp, 60, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited" });
+    }
+    const parsedBody = parsePlainObjectBody(parseBody);
+    if (!parsedBody.ok) return jsonReply(400, { error: parsedBody.error });
+    const body = parsedBody.body;
+    const rawItems = Array.isArray(body.items)
+      ? body.items
+      : typeof body.text === "string"
+      ? [body.text]
+      : [];
+    const analyzed = analyzeSentimentBatchZeroPii(rawItems);
+    if (!analyzed.ok) return jsonReply(400, { error: analyzed.error });
+    return jsonReply(200, {
+      mode: "ephemeral-zero-pii-sentiment",
+      ...analyzed.result,
+    });
+  }
+
   if (pathname === "/v1/psi/evaluate" && method === "POST") {
     if (!agentKey && !session && !isNodeOperator) {
       return jsonReply(401, { error: "Unauthorized: sign in or provide an agent key for PSI evaluation" });

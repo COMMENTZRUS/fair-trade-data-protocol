@@ -36,6 +36,11 @@ import {
   ThetaSketch,
 } from "./openPrivacyAlgos";
 import {
+  computeDpSentimentRollup,
+  extractSentimentObservationFromAnon,
+  type SentimentObservation,
+} from "./sentiment";
+import {
   computeSchemaHash,
   FtdpConsentReceipt,
   issueConsentReceipt,
@@ -88,7 +93,8 @@ export type BaseComputeKind =
   | "engagement_benchmark"
   | "cohort_trend_scorer"
   | "dp_synthetic_export"
-  | "psi_conversion_match";
+  | "psi_conversion_match"
+  | "sentiment_analysis";
 export type PublicGoodLicense = "CC-BY-4.0" | "CC0-1.0" | "Apache-2.0" | "MIT";
 export type TrainingPurpose = "pretraining" | "fine_tuning" | "rag_grounding" | "rlhf_evaluation";
 
@@ -103,6 +109,7 @@ const VALID_COMPUTE_KINDS = new Set<BaseComputeKind>([
   "cohort_trend_scorer",
   "dp_synthetic_export",
   "psi_conversion_match",
+  "sentiment_analysis",
 ]);
 const VALID_LICENSES = new Set<PublicGoodLicense>(["CC-BY-4.0", "CC0-1.0", "Apache-2.0", "MIT"]);
 const VALID_TRAINING_PURPOSES = new Set<TrainingPurpose>([
@@ -1165,6 +1172,27 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     curated: true,
     artifactVerified: true,
   },
+  {
+    id: "alg_ftdp_sentiment_pulse_v1",
+    slug: "dp-sentiment-pulse-v1",
+    name: "DP Sentiment & Aspect Pulse (WASM · OpenDP)",
+    description:
+      "User-level differentially private polarity (positive/neutral/negative), Net Sentiment Score (-100 to +100), aspect tags, and emotion histograms over k>=20 cohorts. Scores ephemerally with zero raw text or PII ever stored or returned.",
+    authorActorId: "ftdp-foundation",
+    authorPayoutWallet: "",
+    payoutRail: "solana-usdc",
+    runtime: "wasm",
+    artifactUri: "ftdp-wasm://builtin/alg_ftdp_sentiment_pulse_v1",
+    artifactSha256: wasmPin("alg_ftdp_sentiment_pulse_v1", "0x0000").sha256,
+    baseComputeKind: "sentiment_analysis",
+    pricePerRunUsdc: 2.5,
+    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
+    minKFloor: X402_K_THRESHOLD,
+    maxEpsilonPerRun: 1.5,
+    status: "active",
+    curated: true,
+    artifactVerified: true,
+  },
 ];
 
 function sampleWeightedKey(
@@ -1813,16 +1841,20 @@ export async function executeComputeAlgorithm(params: {
   const channelSeries: Record<string, number[]> = {};
   const outcomeSeries = new Array<number>(8).fill(0);
   const rawTopicCounts: Record<string, number> = {};
+  const sentimentObservations: SentimentObservation[] = [];
   const bucketSizeSec = 3600;
 
   for (const depId of depIds) {
     const recent = await store.getRecentAnonRecordsAsync(depId, { limit: 1_000 });
     for (const rec of recent) {
       const uidH = rec.meta.uidHash || "";
-      if (uidH && rec.anon.syntheticCohort !== true && !isConsentRevoked(store, { unionId, uidHash: uidH })) {
+      const isRevoked = Boolean(uidH && isConsentRevoked(store, { unionId, uidHash: uidH }));
+      if (uidH && rec.anon.syntheticCohort !== true && !isRevoked) {
         primaryHll.add(uidH);
         primaryTheta.add(uidH);
         distinctRealUids.add(uidH.toLowerCase());
+        const sentObs = extractSentimentObservationFromAnon(uidH, rec.anon);
+        if (sentObs) sentimentObservations.push(sentObs);
       }
       const topic = typeof rec.anon.topic === "string" && rec.anon.topic.trim() ? rec.anon.topic.trim().toLowerCase() : "general";
       const engagementBucket = typeof rec.anon.event === "string" && rec.anon.event.trim() ? rec.anon.event.trim().toLowerCase() : "page_view";
@@ -1958,6 +1990,15 @@ export async function executeComputeAlgorithm(params: {
       plaintextIdentifiersAccepted: false,
       kThreshold: effectiveKFloor,
     };
+  } else if (alg.baseComputeKind === "sentiment_analysis") {
+    algorithmOutput = computeDpSentimentRollup({
+      observations: sentimentObservations,
+      kThreshold: effectiveKFloor,
+      epsilon: effectiveEpsilon,
+      seedSecret: noiseSecret,
+      epochId: generatedEpochId,
+      unionId,
+    });
   }
 
   const twinRows = isDpSynthetic

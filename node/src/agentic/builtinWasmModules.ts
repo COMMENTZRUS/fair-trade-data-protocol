@@ -151,6 +151,7 @@ const MODULE_SPECS: Array<{
   { id: "alg_ftdp_topic_affinity_v1", mulFactor: 8, bias: 6, shift: 1, minOut: 1, maxOut: 100 },
   { id: "alg_ftdp_engagement_bench_v1", mulFactor: 5, bias: 10, shift: 1, minOut: 1, maxOut: 100 },
   { id: "alg_ftdp_psi_match_v1", mulFactor: 9, bias: 4, shift: 1, minOut: 0, maxOut: 100 },
+  { id: "alg_ftdp_sentiment_pulse_v1", mulFactor: 6, bias: 14, shift: 1, minOut: 0, maxOut: 100 },
 ];
 
 const ARTIFACT_CACHE = new Map<string, BuiltinWasmArtifact>();
