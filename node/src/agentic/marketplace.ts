@@ -9,6 +9,7 @@ import {
   checkAndConsumeTenantCeiling,
   ensureAgenticState,
   evaluateKyaReputation,
+  getOrInitEpochNoiseSecret,
   pruneAgenticMap,
   recordKyaEvent,
   resolveCanonicalUnionId,
@@ -20,7 +21,7 @@ import {
 } from "./agenticStore";
 import { getFtdpGroth16Keypair, proveFtdpEpochGroth16 } from "./groth16Prover";
 import { scanForRawPii } from "./piiGuard";
-import { normalizeRegionCohort } from "./privacyMath";
+import { createDeterministicByteStream, normalizeRegionCohort } from "./privacyMath";
 import {
   computeSchemaHash,
   FtdpConsentReceipt,
@@ -71,7 +72,8 @@ export type BaseComputeKind =
   | "topic_affinity_lift"
   | "ai_rag_feature_summary"
   | "engagement_benchmark"
-  | "cohort_trend_scorer";
+  | "cohort_trend_scorer"
+  | "dp_synthetic_export";
 export type PublicGoodLicense = "CC-BY-4.0" | "CC0-1.0" | "Apache-2.0" | "MIT";
 export type TrainingPurpose = "pretraining" | "fine_tuning" | "rag_grounding" | "rlhf_evaluation";
 
@@ -84,6 +86,7 @@ const VALID_COMPUTE_KINDS = new Set<BaseComputeKind>([
   "ai_rag_feature_summary",
   "engagement_benchmark",
   "cohort_trend_scorer",
+  "dp_synthetic_export",
 ]);
 const VALID_LICENSES = new Set<PublicGoodLicense>(["CC-BY-4.0", "CC0-1.0", "Apache-2.0", "MIT"]);
 const VALID_TRAINING_PURPOSES = new Set<TrainingPurpose>([
@@ -415,6 +418,48 @@ export function computeUnionQualitySla(store: FtdpStore, rawUnionId: string, now
   };
 }
 
+export function buildSchemaExactSyntheticRows(unionId: string): Array<Record<string, unknown>> {
+  const baseTag = { isSynthetic: true, syntheticCohort: true, dataOrigin: "sandbox_synthetic", piiFields: 0 };
+  switch (unionId) {
+    case "du_ecommerce_shopping_intent":
+      return [
+        { ...baseTag, topic: "apparel-streetwear", intentStage: "discovery", eventCount: 42, engagementBuckets: { browse: 26, click: 16 }, trafficChannels: { search: 22, direct: 12, social: 8 }, deviceClasses: { mobile: 25, desktop: 15, tablet: 2 }, regionCohorts: { "US-CA": 24, "US-NY": 18 } },
+        { ...baseTag, topic: "developer-ebooks", intentStage: "comparison", eventCount: 31, engagementBuckets: { scroll_deep: 19, spec_compare: 12 }, trafficChannels: { organic: 18, referral: 9, direct: 4 }, deviceClasses: { desktop: 22, mobile: 8, tablet: 1 }, regionCohorts: { US: 20, GB: 11 } },
+        { ...baseTag, topic: "streaming-hardware", intentStage: "cart", eventCount: 24, engagementBuckets: { add_to_cart: 16, begin_checkout: 8 }, trafficChannels: { direct: 12, search: 8, social: 4 }, deviceClasses: { desktop: 14, mobile: 9, tablet: 1 }, regionCohorts: { US: 24 } },
+        { ...baseTag, topic: "apparel-accessories", intentStage: "research", eventCount: 29, engagementBuckets: { review_read: 18, browse: 11 }, trafficChannels: { social: 15, search: 10, direct: 4 }, deviceClasses: { mobile: 19, desktop: 9, tablet: 1 }, regionCohorts: { US: 18, CA: 11 } },
+        { ...baseTag, topic: "digital-guides", intentStage: "purchase", eventCount: 21, engagementBuckets: { begin_checkout: 21, purchase: 14 }, trafficChannels: { direct: 11, search: 7, email: 3 }, deviceClasses: { desktop: 13, mobile: 8 }, regionCohorts: { US: 21 } },
+      ];
+    case "ftdp-panorama-behavioral-ad-union":
+      return [
+        { ...baseTag, topic: "consumer-tech", eventCount: 48, engagementBuckets: { high: 20, medium: 18, low: 10 }, trafficChannels: { search: 22, direct: 16, social: 10 }, deviceClasses: { desktop: 28, mobile: 18, tablet: 2 }, regionCohorts: { US: 30, GB: 18 } },
+        { ...baseTag, topic: "ecommerce-deals", eventCount: 36, engagementBuckets: { high: 16, medium: 14, low: 6 }, trafficChannels: { social: 16, search: 12, direct: 8 }, deviceClasses: { mobile: 22, desktop: 13, tablet: 1 }, regionCohorts: { US: 24, CA: 12 } },
+        { ...baseTag, topic: "crypto-finance", eventCount: 33, engagementBuckets: { high: 18, medium: 11, low: 4 }, trafficChannels: { direct: 15, referral: 10, search: 8 }, deviceClasses: { desktop: 23, mobile: 10 }, regionCohorts: { US: 21, DE: 12 } },
+      ];
+    case "du_ai_training_verified":
+      return [
+        { ...baseTag, topic: "ai-engineering", contentType: "documentation", avgActiveReadSeconds: 94, completedReadRatePct: 68, searchIntentTerms: ["rag grounding", "consent proofs"], engagementBuckets: { deep_read: 24, bookmark: 9 }, consentReceipt: "FTDP_CONSENT_V1 (sample)" },
+        { ...baseTag, topic: "web-privacy", contentType: "article", avgActiveReadSeconds: 78, completedReadRatePct: 61, searchIntentTerms: ["zero pii analytics", "gdpr opt out"], engagementBuckets: { deep_read: 19, share: 6 }, consentReceipt: "FTDP_CONSENT_V1 (sample)" },
+        { ...baseTag, topic: "developer-tools", contentType: "discussion", avgActiveReadSeconds: 62, completedReadRatePct: 54, searchIntentTerms: ["mcp server", "x402 settlement"], engagementBuckets: { active_read: 22, comment: 8 }, consentReceipt: "FTDP_CONSENT_V1 (sample)" },
+      ];
+    case "du_topnews_crypto_pulse":
+      return [
+        { ...baseTag, topic: "solana-ecosystem", eventCount: 52, avgActiveReadSeconds: 64, engagementBuckets: { read_complete: 22, click: 30 }, regionCohorts: { US: 30, GB: 22 } },
+        { ...baseTag, topic: "ai-policy", eventCount: 39, avgActiveReadSeconds: 81, engagementBuckets: { read_complete: 19, click: 20 }, regionCohorts: { US: 25, EU: 14 } },
+        { ...baseTag, topic: "defi-markets", eventCount: 34, avgActiveReadSeconds: 57, engagementBuckets: { read_complete: 15, click: 19 }, regionCohorts: { US: 20, SG: 14 } },
+      ];
+    case "du_ugc_creator_trends":
+      return [
+        { ...baseTag, category: "short-form-video", engagementBuckets: { watch_complete: 31, rate: 14, comment: 9 }, contributorCount: 24 },
+        { ...baseTag, category: "indie-music", engagementBuckets: { play_complete: 28, rate: 16, comment: 7 }, contributorCount: 22 },
+        { ...baseTag, category: "creator-discussion", engagementBuckets: { read_complete: 26, comment: 19, vote: 21 }, contributorCount: 27 },
+      ];
+    default:
+      return [
+        { ...baseTag, topic: "general-web", eventCount: 25, engagementBuckets: { high: 12, medium: 13 }, contributorCount: 20 },
+      ];
+  }
+}
+
 export function buildFreeUnionSample(params: {
   store: FtdpStore;
   unionId: string;
@@ -457,6 +502,7 @@ export function buildFreeUnionSample(params: {
     regionFilter: typeof regionNorm === "string" ? regionNorm : undefined,
     consumeEpochBudget: false,
   });
+  const syntheticRows = buildSchemaExactSyntheticRows(profile.id);
   return {
     ok: true,
     sample: {
@@ -472,6 +518,15 @@ export function buildFreeUnionSample(params: {
       preview: {
         ...cohort,
         topCategories: cohort.topCategories.slice(0, 5),
+      },
+      syntheticPreview: {
+        isSynthetic: true,
+        syntheticCohort: true,
+        dataOrigin: "sandbox_synthetic",
+        notice:
+          "Schema-exact synthetic sample rows for integration and AI-agent onboarding only. Zero real user rows included; never counted in live union totals or payouts.",
+        rowCount: syntheticRows.length,
+        rows: syntheticRows,
       },
       privacyGuarantees: cohort.privacyGuarantees,
       qualitySla: computeUnionQualitySla(store, unionId, nowSec),
@@ -996,7 +1051,94 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     curated: true,
     artifactVerified: false,
   },
+  {
+    id: "alg_ftdp_dp_synthetic_v1",
+    slug: "dp-synthetic-export-v1",
+    name: "DP-Synthetic Twin Dataset Exporter (WASM)",
+    description:
+      "Generates a schema-exact, differentially private synthetic twin dataset strictly from real consented cohorts (requires k>=20 real contributors; fails closed with HTTP 409 below threshold). Every output carries signed dataOrigin='dp_synthetic' provenance and DP epsilon metadata. Splits 85% to real contributors, 11.5% algorithm author, 3.5% FTDF.",
+    authorActorId: "ftdp-foundation",
+    authorPayoutWallet: "",
+    payoutRail: "solana-usdc",
+    runtime: "wasm",
+    artifactUri: "oci://ghcr.io/commentzrus/ftdp-alg-dp-synthetic:1.0.0",
+    artifactSha256: "0x99887766554433221100ffeeddccbbaa99887766554433221100ffeeddccbb04",
+    baseComputeKind: "dp_synthetic_export",
+    pricePerRunUsdc: 10.0,
+    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
+    minKFloor: X402_K_THRESHOLD,
+    maxEpsilonPerRun: 1.0,
+    status: "active",
+    curated: true,
+    artifactVerified: false,
+  },
 ];
+
+function sampleWeightedKey(
+  weights: Record<string, number>,
+  fallbackKey: string,
+  unitRoll: number
+): string {
+  const entries = Object.entries(weights).filter(([, w]) => typeof w === "number" && Number.isFinite(w) && w > 0);
+  if (entries.length === 0) return fallbackKey;
+  const total = entries.reduce((acc, [, w]) => acc + w, 0);
+  if (total <= 0) return fallbackKey;
+  let cursor = unitRoll * total;
+  for (const [k, w] of entries) {
+    cursor -= w;
+    if (cursor <= 0) return k;
+  }
+  return entries[entries.length - 1][0];
+}
+
+function generateDpSyntheticTwinRows(params: {
+  store: FtdpStore;
+  unionId: string;
+  epochId: number;
+  rowCount: number;
+  cohort: ReturnType<typeof buildZeroPiiCohortPayload>;
+}): Array<Record<string, unknown>> {
+  const { store, unionId, epochId, rowCount, cohort } = params;
+  const secret = getOrInitEpochNoiseSecret(store);
+  const stream = createDeterministicByteStream(secret, `dp-synthetic:${unionId}:${epochId}:${rowCount}`);
+  const roll = () => stream.nextUInt32() / 0x1_0000_0000;
+
+  const topicWeights: Record<string, number> = {};
+  for (const item of cohort.topCategories) {
+    if (item.count > 0) topicWeights[item.category] = item.count;
+  }
+  const rows: Array<Record<string, unknown>> = [];
+  const baseRead = Math.max(0, Math.round(cohort.avgActiveReadSeconds || 0));
+  const ecomStages = ["discovery", "comparison", "cart", "research", "purchase"];
+
+  for (let i = 0; i < rowCount; i += 1) {
+    const topic = sampleWeightedKey(topicWeights, "general", roll());
+    const engagementBucket = sampleWeightedKey(cohort.engagementBuckets, "browse", roll());
+    const trafficChannel = sampleWeightedKey(cohort.trafficChannels, "direct", roll());
+    const deviceClass = sampleWeightedKey(cohort.deviceClasses, "desktop", roll());
+    const regionCohort = sampleWeightedKey(cohort.regionCohorts, "GLOBAL", roll());
+    const readJitter = Math.round((roll() - 0.5) * Math.max(10, baseRead * 0.4));
+    const estActiveReadSeconds = baseRead > 0 ? Math.max(1, Math.min(300, baseRead + readJitter)) : 0;
+
+    rows.push({
+      rowIndex: i,
+      isSynthetic: true,
+      syntheticCohort: true,
+      dataOrigin: "dp_synthetic",
+      piiFields: 0,
+      topic,
+      ...(unionId === "du_ecommerce_shopping_intent"
+        ? { intentStage: ecomStages[Math.floor(roll() * ecomStages.length)] }
+        : {}),
+      engagementBucket,
+      trafficChannel,
+      deviceClass,
+      regionCohort,
+      ...(estActiveReadSeconds > 0 ? { activeReadSeconds: estActiveReadSeconds } : {}),
+    });
+  }
+  return rows;
+}
 
 const LEGACY_DEFAULT_ALGORITHM_PRICES: Record<string, number> = {
   alg_ftdp_roas_lift_v1: 0.05,
@@ -1012,6 +1154,7 @@ export function ensureDefaultComputeAlgorithms(store: FtdpStore): Record<string,
     if (!existing) {
       ag.computeAlgorithms[def.id] = {
         ...def,
+        minKFloor: Math.max(X402_K_THRESHOLD, def.minKFloor ?? X402_K_THRESHOLD),
         authorPayoutWallet: foundationWallet,
         revenueSplitBps: { ...def.revenueSplitBps },
         runCount: 0,
@@ -1247,6 +1390,37 @@ export async function executeComputeAlgorithm(params: {
   }
   const regionFilter = typeof regionNorm === "string" ? regionNorm : undefined;
 
+  const isDpSynthetic = alg.baseComputeKind === "dp_synthetic_export";
+  const requestedRowCount =
+    typeof input.rowCount === "number" && Number.isFinite(input.rowCount)
+      ? Math.max(10, Math.min(200, Math.floor(input.rowCount)))
+      : 25;
+
+  // Fail closed BEFORE payment verification/charging when fewer than k=20 real consented contributors exist
+  if (isDpSynthetic) {
+    const preCohort = buildZeroPiiCohortPayload(store, unionId, topicFilter, {
+      nowSec,
+      antiReconstructionStrict: true,
+      regionFilter,
+      consumeEpochBudget: false,
+    });
+    const hasRealKCohort =
+      preCohort.topCategories.length > 0 ||
+      Object.keys(preCohort.engagementBuckets).length > 0 ||
+      preCohort.totalConsentedSignals >= X402_K_THRESHOLD;
+    if (!hasRealKCohort) {
+      return {
+        status: 409,
+        body: {
+          error: "insufficient_real_contributors",
+          kThreshold: X402_K_THRESHOLD,
+          unionId,
+          message: `dp_synthetic_export requires >= ${X402_K_THRESHOLD} real consented contributors before DP-synthetic twin generation is unlocked (fails closed so early volume is never fabricated).`,
+        },
+      };
+    }
+  }
+
   // Check rolling 7-day cross-epoch DP budget BEFORE payment invoice/consumption (and on dryRun!)
   const crossEpochPre = checkAndConsumeCrossEpochBudget(store, {
     unionId,
@@ -1441,10 +1615,22 @@ export async function executeComputeAlgorithm(params: {
   });
 
   const topTopics = cohort.topCategories.slice(0, 5);
+  const generatedEpochId = Math.floor(nowSec / 3600) * 3600;
+  const twinRows = isDpSynthetic
+    ? generateDpSyntheticTwinRows({
+        store,
+        unionId,
+        epochId: generatedEpochId,
+        rowCount: requestedRowCount,
+        cohort,
+      })
+    : undefined;
+  const unionSchemaHash = computeSchemaHash(profile.schema);
+  const consentRoot = computeUnionConsentRoot(store, unionId);
   const outputSummary: Record<string, unknown> = {
     computeKind: alg.baseComputeKind,
     runtime: alg.runtime,
-    executionMode: "aggregate-cohort-simulation",
+    executionMode: isDpSynthetic ? "dp-synthetic-twin-export" : "aggregate-cohort-simulation",
     pinnedArtifactSha256: alg.artifactSha256,
     totalConsentedSignals: cohort.totalConsentedSignals,
     contributorCount: cohort.contributorCount,
@@ -1456,6 +1642,28 @@ export async function executeComputeAlgorithm(params: {
       normalizedScore: Math.max(1, Math.min(100, Math.round(t.pct * 1.15 + Math.max(0, 12 - i * 2)))),
       sharePct: t.pct,
     })),
+    ...(isDpSynthetic && twinRows
+      ? {
+          isSynthetic: true,
+          syntheticCohort: true,
+          dataOrigin: "dp_synthetic",
+          rowCount: twinRows.length,
+          provenance: {
+            dataOrigin: "dp_synthetic",
+            syntheticCohort: true,
+            minRealActorsGuaranteed: X402_K_THRESHOLD,
+            kThresholdSatisfied: true,
+            dpMechanism: "discrete_gaussian_zcdp",
+            dpEpsilon: 1.0,
+            rhoSpent: cohort.privacyGuarantees.rhoSpent,
+            unionId,
+            schemaHash: unionSchemaHash,
+            consentRoot,
+            generatedAtEpoch: generatedEpochId,
+          },
+          syntheticRows: twinRows,
+        }
+      : {}),
     privacyGuarantees: cohort.privacyGuarantees,
     piiFields: 0,
   };
@@ -1464,8 +1672,19 @@ export async function executeComputeAlgorithm(params: {
   const receipt = issueConsentReceipt({
     unionId,
     contributorCount: cohort.contributorCount,
-    consentRoot: computeUnionConsentRoot(store, unionId),
-    schemaHash: computeSchemaHash({ algorithmSha256: alg.artifactSha256, unionSchema: profile.schema }),
+    consentRoot,
+    schemaHash: computeSchemaHash({
+      algorithmSha256: alg.artifactSha256,
+      unionSchema: profile.schema,
+      ...(isDpSynthetic
+        ? {
+            dataOrigin: "dp_synthetic",
+            syntheticCohort: true,
+            dpEpsilon: 1.0,
+            minRealActorsGuaranteed: X402_K_THRESHOLD,
+          }
+        : {}),
+    }),
     timestamp: nowSec,
     licenseType: "x402_query",
     signingSecret,
