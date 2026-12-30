@@ -314,13 +314,43 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
             </p>
 
             <h3>4. Disclaimer of Warranties &amp; Limitation of Liability</h3>
-            <p style={{ marginBottom: 0 }}>
+            <p>
               The website, hosted reference node, SDKs, and smart contracts are provided{" "}
               <strong>&ldquo;AS IS&rdquo;</strong> and <strong>&ldquo;AS AVAILABLE&rdquo;</strong>{" "}
               without warranties of any kind, express or implied. To the fullest extent permitted by
               law, Fair Trade Data Foundation and its contributors shall not be liable for any
               indirect, incidental, special, consequential, or smart-contract losses arising from
               your use of the protocol.
+            </p>
+
+            <h3>5. Governing Law, Jurisdiction &amp; Dispute Resolution</h3>
+            <p>
+              Before initiating any formal legal proceeding, you agree to contact the Foundation
+              in writing (via the repository notice channel at{" "}
+              <a
+                href="https://github.com/COMMENTZRUS/fair-trade-data-protocol/issues"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                github.com/COMMENTZRUS/fair-trade-data-protocol
+              </a>
+              ) and provide at least <strong>30 days</strong> to attempt good-faith informal
+              resolution of the dispute.
+            </p>
+            <p>
+              Subject to mandatory consumer-protection and data-privacy laws in your home
+              jurisdiction (including EEA/UK GDPR and California CCPA/CPRA, which these Terms do
+              not waive), any unresolved dispute arising out of or relating to the hosted site or
+              reference services shall be governed by the laws of the jurisdiction in which the
+              Fair Trade Data Foundation entity is organized and resolved before a court of
+              competent jurisdiction or mutually agreed neutral arbitrator seated there (excluding
+              conflict-of-laws rules).
+            </p>
+            <p style={{ marginBottom: 0 }}>
+              <strong>Note on Entity Venue (Guarded Beta):</strong> While the protocol operates in
+              guarded beta, the specific incorporation jurisdiction, registered agent address, and
+              binding arbitration rules will be published in this section upon final FTDF legal
+              entity handover.
             </p>
           </article>
         )}

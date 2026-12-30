@@ -357,12 +357,19 @@ export function AntiReconstructionPage({
             >
               Data Attacks — And How FTDP Stops Them
             </h1>
-            <p style={{ fontSize: "1.06rem", lineHeight: 1.65, color: "rgba(235, 245, 250, 0.86)", marginBottom: 22 }}>
+            <p style={{ fontSize: "1.06rem", lineHeight: 1.65, color: "rgba(235, 245, 250, 0.86)", marginBottom: 14 }}>
               Removing names, emails, and IP addresses is only half the job. Clever attackers can still
               piece together private facts by subtracting overlapping summaries, averaging repeated
               queries, or exploiting computer rounding quirks. FTDP stacks <strong>six layers of
               exact mathematical defense</strong> across the browser extension, Data Unions,
               Compute-to-Data, and Enterprise Data Clean Rooms.
+            </p>
+            <p style={{ fontSize: "0.86rem", lineHeight: 1.55, color: "rgba(186, 224, 232, 0.88)", marginBottom: 22, padding: "10px 14px", borderRadius: 10, background: "rgba(15, 23, 42, 0.5)", border: "1px solid rgba(142, 224, 214, 0.24)" }}>
+              <strong style={{ color: "#8ee0d6" }}>Current Trust Model (Guarded Beta):</strong>{" "}
+              Noise, suppression, <code>k ≥ 20</code> floors, and ρ-ledger caps are{" "}
+              <strong>enforced today server-side in open-source MIT code</strong> (<code>ftdp-node</code>)
+              alongside live BLS12-381 Groth16 epoch proofs. Proving those privacy guardrails directly
+              inside the RISC Zero zkVM is scheduled on our next-milestone roadmap.
             </p>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
               <button type="button" className="v2-btn v2-btn-gold v2-btn-lg" onClick={scrollToSimulator}>

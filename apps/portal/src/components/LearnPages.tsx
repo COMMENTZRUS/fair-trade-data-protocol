@@ -936,7 +936,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                   items: [
                     "MIT / Apache-2.0 monorepo published on GitHub (COMMENTZRUS/fair-trade-data-protocol).",
                     "All 6 GitHub Actions CI jobs green (Solidity + 60-step fuzz, SDK, Node 8/8, Cross-stack E2E + Examples, Rust LensVM WASM, Solana Anchor check, Portal build).",
-                    "All 9 external security audit findings remediated across EVM and Solana programs (checked u128 RPS with ceiling accounting, pre-funded unallocated parking, program-owner checks, self-signed withdraws).",
+                    "All 9 internal pre-audit review findings (FTDP-H3/H4, M1, L2/L3, and EVM invariants) remediated across EVM and Solana programs (checked u128 RPS with ceiling accounting, pre-funded unallocated parking, program-owner checks, self-signed withdraws). Independent 3rd-party firm audit report is scheduled in M5.",
                   ],
                 },
                 {
@@ -957,6 +957,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                     `Mainnet Admin USDC MultiSplitter (Anchor 0.30.1, checked u128 RPS): ${SOLANA_MAINNET_PROGRAMS.adminUnion.programId}`,
                     `Mainnet Solana USDC Transfer-Hook Union (Anchor 0.32.1 + on-chain IDL): ${SOLANA_MAINNET_PROGRAMS.splUnion.programId}`,
                     `Devnet E2E Verified on hardened ${SOLANA_DEVNET_PROGRAMS.adminUnion.programId} (0 retroactive dilution, 0 dust, exact pro-rata payouts).`,
+                    `Guarded-beta custody disclosure: Mainnet-Beta program upgrade authority is currently held by a single-signer key (${SOLANA_MAINNET_PROGRAMS.upgradeAuthority}, distinct from deployer ${SOLANA_MAINNET_PROGRAMS.deployer}) pending transfer to FTDF Squads v4 Multisig in M6.`,
                   ],
                 },
                 {
@@ -1002,10 +1003,10 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                 {
                   badge: "NEXT MILESTONES",
                   live: false,
-                  title: "M5–M6: External Audit, Squads v4 Handover & npm Publish",
+                  title: "M5–M6: 3rd-Party External Audit, Squads v4 Handover & npm Publish",
                   items: [
-                    "Independent External Security Audit: Publish 3rd-party audit report covering Solana programs & privacy firewall (docs/SECURITY-AUDIT-BRIEF.md).",
-                    "Squads v4 Multisig Handover: Transition program upgrade authority from single-signer guarded beta to FTDF Squads v4 Multisig.",
+                    "Independent Third-Party Security Audit (M5): Commission and publish a public external firm audit report covering Solana programs & privacy firewall (docs/SECURITY-AUDIT-BRIEF.md) prior to large-scale TVL.",
+                    "Squads v4 Multisig Handover (M6): Transition program upgrade authority from current single-signer guarded beta to FTDF Squads v4 Multisig.",
                     "Publish @ftdp/sdk@1.0.0 to npm registry via automated .github/workflows/publish-sdk.yml alongside the hosted CDN snippet.",
                   ],
                 },
