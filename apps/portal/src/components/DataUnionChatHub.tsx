@@ -191,6 +191,7 @@ export function DataUnionChatHub({
   );
   const [contextPack, setContextPack] = useState<ContextPackPayload | null>(null);
   const [loadingPack, setLoadingPack] = useState<boolean>(false);
+  const [packError, setPackError] = useState<string>("");
   const [contextFormat, setContextFormat] = useState<"markdown" | "compactJson" | "mcpConfig">("markdown");
   const [copiedBanner, setCopiedBanner] = useState<string>("");
 
@@ -231,6 +232,7 @@ export function DataUnionChatHub({
   // Load live zero-PII context pack whenever selected union changes
   const fetchContextPack = useCallback(async (unionId: string) => {
     setLoadingPack(true);
+    setPackError("");
     try {
       const res = await fetch(`${baseUrl}/v1/unions/${encodeURIComponent(unionId)}/context-pack`);
       if (res.ok) {
@@ -247,9 +249,13 @@ export function DataUnionChatHub({
             timestamp: Date.now(),
           },
         ]);
+      } else {
+        setContextPack(null);
+        setPackError(`Live context pack temporarily unavailable (HTTP ${res.status}).`);
       }
     } catch {
-      // Leave previous state or show subtle retry
+      setContextPack(null);
+      setPackError("Unable to reach ftdp-node for the live context pack.");
     } finally {
       setLoadingPack(false);
     }
@@ -781,8 +787,25 @@ export function DataUnionChatHub({
               lineHeight: 1.48,
             }}
           >
-            {loadingPack ? "Loading live zero-PII Data Union context pack..." : activeContextText}
+            {loadingPack
+              ? "Loading live zero-PII Data Union context pack..."
+              : packError
+              ? `${packError} Click Retry below to reload.`
+              : activeContextText}
           </pre>
+
+          {packError && !loadingPack && (
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 10, padding: "7px 10px", borderRadius: 8, background: "rgba(239,68,68,0.14)", border: "1px solid rgba(248,113,113,0.35)", fontSize: "0.76rem", color: "#fecaca" }}>
+              <span>{packError}</span>
+              <button
+                type="button"
+                className="v2-btn v2-btn-glass v2-btn-sm"
+                onClick={() => void fetchContextPack(selectedUnionId)}
+              >
+                Retry
+              </button>
+            </div>
+          )}
 
           {/* 1-Click Action Buttons */}
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>

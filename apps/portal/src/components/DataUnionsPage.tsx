@@ -1174,9 +1174,15 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
               <div style={{ fontSize: "0.74rem", color: "rgba(220,238,248,0.72)" }}>{zkMeta.proofModel || "RISC Zero + BLS12-381 Groth16"}</div>
             </div>
             <div className="v2-card-dark" style={{ padding: 14 }}>
-              <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", textTransform: "uppercase", color: "#8ee0d6" }}>Analytics Algos &amp; Bounties</div>
+              <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.68rem", textTransform: "uppercase", color: "#8ee0d6" }}>
+                {bounties.length > 0 ? "Analytics Algos & Bounties" : "Verified WASM Algos"}
+              </div>
               <div style={{ fontSize: "1.55rem", fontWeight: 800, color: "#ffffff" }}>
-                {liveSource ? `${algorithms.length} · ${bounties.length}` : "—"}
+                {liveSource
+                  ? bounties.length > 0
+                    ? `${algorithms.length} · ${bounties.length}`
+                    : `${algorithms.length} Verified`
+                  : "—"}
               </div>
               <div style={{ fontSize: "0.74rem", color: "rgba(220,238,248,0.72)" }}>{dailyScheduleLabel}</div>
             </div>
@@ -1308,8 +1314,18 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
                           <div style={{ fontSize: "0.93rem", fontWeight: 800, color: "var(--v2-navy)" }}>{liveSource ? signalCount.toLocaleString() : "—"}</div>
                         </div>
                         <div>
-                          <div style={{ fontSize: "0.62rem", fontFamily: "var(--v2-mono)", textTransform: "uppercase", color: "var(--v2-slate)" }}>Queries</div>
-                          <div style={{ fontSize: "0.93rem", fontWeight: 800, color: "var(--v2-navy)" }}>{liveSource ? queriesCount.toLocaleString() : "—"}</div>
+                          <div style={{ fontSize: "0.62rem", fontFamily: "var(--v2-mono)", textTransform: "uppercase", color: "var(--v2-slate)" }}>
+                            {queriesCount > 0 ? "Queries" : "Quality SLA"}
+                          </div>
+                          <div style={{ fontSize: "0.93rem", fontWeight: 800, color: "var(--v2-navy)" }}>
+                            {!liveSource
+                              ? "—"
+                              : queriesCount > 0
+                              ? queriesCount.toLocaleString()
+                              : sla
+                              ? `${sla.grade} · ${sla.score}/100`
+                              : "—"}
+                          </div>
                         </div>
                       </div>
 
@@ -1439,13 +1455,22 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
                     </div>
 
                     {sampleResult && (
-                      <CodeCard
-                        title={`Free Sample Response ($0.00 USDC) · GET /v1/x402/unions/${selectedUnion.id}/sample`}
-                        badge="k>=20 zCDP Preview"
-                        code={JSON.stringify(sampleResult, null, 2)}
-                        copyLabel="Free Sample JSON"
-                        onCopy={handleCopy}
-                      />
+                      <>
+                        <div style={{ fontSize: "0.79rem", color: "var(--v2-slate)", background: "#f2f7f8", border: "1px solid var(--v2-border)", borderRadius: 10, padding: "10px 12px" }}>
+                          <strong>Why preview counts are smaller than total union signals:</strong> The free{" "}
+                          <code>k &gt;= 20</code> DP preview clamps each user to at most <strong>3 events per epoch</strong>,
+                          excludes imported <code>syntheticCohort</code> backfill rows from privacy counts, and rolls
+                          sparse topics below <code>k = 20</code> distinct actors into <code>other_suppressed</code>.
+                          Labeled <code>syntheticPreview.rows</code> demonstrate the full schema cleanly without mixing fake data into live totals.
+                        </div>
+                        <CodeCard
+                          title={`Free Sample Response ($0.00 USDC) · GET /v1/x402/unions/${selectedUnion.id}/sample`}
+                          badge="k>=20 zCDP Preview"
+                          code={JSON.stringify(sampleResult, null, 2)}
+                          copyLabel="Free Sample JSON"
+                          onCopy={handleCopy}
+                        />
+                      </>
                     )}
 
                     <div style={{ padding: 18, borderRadius: 12, background: "#0b2232", color: "#e6f2f8", border: "1px solid rgba(104,199,189,0.28)" }}>

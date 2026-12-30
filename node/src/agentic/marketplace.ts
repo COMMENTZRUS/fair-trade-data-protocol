@@ -63,6 +63,7 @@ import {
   getContributorCountForUnion,
   parseX402PaymentHeader,
   usdcToBaseUnits,
+  X402_COARSE_DAILY_EPOCH_SEC,
   verifySolanaSplX402Payment,
   X402_K_THRESHOLD,
   X402PaymentRequirements,
@@ -483,7 +484,7 @@ export function buildFreeUnionSample(params: {
   buyerKey?: string;
   nowSec?: number;
 }): { ok: true; sample: Record<string, unknown> } | { ok: false; status: number; error: string } {
-  const { store, topicFilter, regionFilter, buyerKey } = params;
+  const { store, topicFilter, regionFilter } = params;
   const nowSec = params.nowSec ?? Math.floor(Date.now() / 1000);
   const unionId = resolveCanonicalUnionId(params.unionId);
   const ag = ensureAgenticState(store);
@@ -495,25 +496,13 @@ export function buildFreeUnionSample(params: {
   if (regionFilter !== undefined && regionNorm === null) {
     return { ok: false, status: 400, error: "invalid_region_filter" };
   }
-  if (buyerKey) {
-    const budget = checkAndConsumeCrossEpochBudget(store, {
-      unionId,
-      topicFilter,
-      regionFilter: typeof regionNorm === "string" ? regionNorm : undefined,
-      buyerKey,
-      nowSec,
-      strict: true,
-      dryRun: false,
-    });
-    if (!budget.allowed) {
-      return { ok: false, status: 429, error: budget.error || "cross_epoch_privacy_budget_exhausted" };
-    }
-  }
-  // Always enforce strict anti-reconstruction (k>=20 + Discrete Gaussian zCDP) on free samples
-  // WITHOUT mutating the shared paid unionEpochTopicBudgets pool.
+  // Serve free k>=20 samples from a single globally frozen daily (24h UTC) snapshot so
+  // every caller receives identical noise per day (zero cross-hour averaging, zero collision
+  // with paid hourly x402/query cross-epoch budgets, and zero 4-day lockout on public demos).
   const cohort = buildZeroPiiCohortPayload(store, unionId, topicFilter, {
     nowSec,
     antiReconstructionStrict: true,
+    epochDurationSec: X402_COARSE_DAILY_EPOCH_SEC,
     regionFilter: typeof regionNorm === "string" ? regionNorm : undefined,
     consumeEpochBudget: false,
   });

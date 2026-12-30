@@ -562,3 +562,50 @@ test("Passport batch-signals tracks edge-ldp-krr privacyMode and validates edgeE
   const health = buildLightNodeNetworkHealth(store, nowSec);
   assert.equal(health.edgeDpProtectedBatches, 1);
 });
+
+test("Public context-pack, chat, and free sample use frozen daily snapshots without triggering cross-epoch 429 lockout", async () => {
+  const store = new FtdpStore();
+  let mockNowSec = Math.floor(1798502400 / 86_400) * 86_400 + 3600; // 01:00 UTC
+  const srv = createFtdpServer({
+    store,
+    apiKey: "ftdp_op_public_daily",
+    jwtSecret: "jwt-public-daily",
+    antiReconstructionStrict: true,
+    nowSec: () => mockNowSec,
+  });
+
+  let firstSampleSnapshot: unknown;
+  for (let hour = 0; hour < 10; hour++) {
+    mockNowSec = Math.floor(1798502400 / 86_400) * 86_400 + (hour + 1) * 3600;
+    const packRes = await srv.handleRequest(
+      "GET",
+      "/v1/unions/ftdp-panorama-behavioral-ad-union/context-pack",
+      { host: "ftdp-node-production.up.railway.app" },
+      "",
+      "203.0.113.42"
+    );
+    assert.equal(packRes.status, 200, `context-pack must never 429 at hour ${hour}`);
+
+    const sampleRes = await srv.handleRequest(
+      "GET",
+      "/v1/x402/unions/ftdp-panorama-behavioral-ad-union/sample",
+      { host: "ftdp-node-production.up.railway.app" },
+      "",
+      "203.0.113.42"
+    );
+    assert.equal(sampleRes.status, 200, `free sample must never 429 at hour ${hour}`);
+    const sampleJson = JSON.parse(sampleRes.body) as { preview: { privacyGuarantees: { epochDurationSec: number } } };
+    assert.equal(sampleJson.preview.privacyGuarantees.epochDurationSec, 86_400);
+    if (hour === 0) firstSampleSnapshot = sampleJson.preview;
+    else assert.deepEqual(sampleJson.preview, firstSampleSnapshot, "Same UTC day must serve identical frozen sample snapshot");
+
+    const chatRes = await srv.handleRequest(
+      "POST",
+      "/v1/unions/ftdp-panorama-behavioral-ad-union/chat",
+      { host: "ftdp-node-production.up.railway.app", "content-type": "application/json" },
+      JSON.stringify({ message: "What is inside this union?" }),
+      "203.0.113.42"
+    );
+    assert.equal(chatRes.status, 200, `public chat must never cross-epoch 429 at hour ${hour}`);
+  }
+});

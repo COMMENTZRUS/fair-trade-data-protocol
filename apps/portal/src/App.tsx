@@ -68,6 +68,7 @@ export default function App() {
   authJwtRef.current = authJwt;
 
   const [deployments, setDeployments] = useState<Deployment[]>(DEMO_DEPLOYMENTS);
+  const [deploymentsLoaded, setDeploymentsLoaded] = useState(false);
   const [mySiteIds, setMySiteIds] = useState<string[]>([]);
   const [wizardSessionKey, setWizardSessionKey] = useState(0);
   const [unions, setUnions] = useState<DataUnion[]>(DEMO_UNIONS);
@@ -346,6 +347,7 @@ export default function App() {
       ]);
       if (depList.length > 0) {
         setDeployments(depList);
+        setDeploymentsLoaded(true);
         // Preserve current selectedDepId if still present
         setSelectedDepId((prev) =>
           prev && depList.some((d) => d.id === prev) ? prev : depList[0].id
@@ -578,12 +580,16 @@ export default function App() {
     }
   }
 
-  // Sync Merkle root and domains for selected deployment
+  // Sync Merkle root and domains only on developer/dashboard views with a real loaded deployment
+  // (avoids 404s on placeholder DEMO_DEPLOYMENTS IDs and 401s on unauthenticated homepage visits)
   useEffect(() => {
     setDomains([]);
     setActiveDomain(null);
-    if (!nodeOnline || !selectedDepId) {
+    if (!nodeOnline || !deploymentsLoaded || !selectedDepId) {
       setMerkleRoot("Connect ftdp-node for live committed root");
+      return;
+    }
+    if (view !== "developers" && view !== "dashboard") {
       return;
     }
     setMerkleRoot("Loading committed root...");
@@ -604,20 +610,22 @@ export default function App() {
         if (!cancelled) setMerkleRoot("Unavailable for selected deployment");
       });
 
-    api
-      .listDomains(selectedDepId)
-      .then((list) => {
-        if (!cancelled) {
-          setDomains(list);
-          setActiveDomain(list[0] || null);
-        }
-      })
-      .catch(() => {});
+    if (authJwt) {
+      api
+        .listDomains(selectedDepId)
+        .then((list) => {
+          if (!cancelled) {
+            setDomains(list);
+            setActiveDomain(list[0] || null);
+          }
+        })
+        .catch(() => {});
+    }
 
     return () => {
       cancelled = true;
     };
-  }, [api, nodeOnline, selectedDepId]);
+  }, [api, authJwt, deploymentsLoaded, nodeOnline, selectedDepId, view]);
 
   async function copyText(label: string, text: string) {
     try {

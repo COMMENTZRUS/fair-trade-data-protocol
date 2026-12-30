@@ -6,7 +6,7 @@ import {
 } from "./agenticStore";
 import { computeSchemaHash } from "./receipts";
 import { safeOutboundFetch, SafeFetchOptions } from "./ssrfGuard";
-import { buildZeroPiiCohortPayload, computeUnionConsentRoot } from "./x402";
+import { buildZeroPiiCohortPayload, computeUnionConsentRoot, X402_COARSE_DAILY_EPOCH_SEC } from "./x402";
 
 export interface UnionChatTurn {
   role: "user" | "assistant";
@@ -405,7 +405,7 @@ export function buildUnionContextPack(
   unionId: string,
   apiBaseUrl: string,
   nowSec = Math.floor(Date.now() / 1000),
-  opts?: { antiReconstructionStrict?: boolean }
+  opts?: { antiReconstructionStrict?: boolean; epochDurationSec?: number }
 ): UnionContextPack | null {
   const ag = ensureAgenticState(store);
   const profile = ag.unionCatalog[unionId];
@@ -417,6 +417,7 @@ export function buildUnionContextPack(
   const cohort = buildZeroPiiCohortPayload(store, unionId, undefined, {
     nowSec,
     antiReconstructionStrict: opts?.antiReconstructionStrict,
+    epochDurationSec: opts?.epochDurationSec,
     consumeEpochBudget: false,
   });
   const consentRoot = computeUnionConsentRoot(store, unionId);
@@ -842,6 +843,7 @@ export async function handleUnionChat(params: {
 
   const pack = buildUnionContextPack(store, unionId, apiBaseUrl, nowSec, {
     antiReconstructionStrict: params.antiReconstructionStrict,
+    epochDurationSec: X402_COARSE_DAILY_EPOCH_SEC,
   });
   if (!pack) {
     return { ok: false, status: 404, error: `Unknown Data Union: ${unionId}` };

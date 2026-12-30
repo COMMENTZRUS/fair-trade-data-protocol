@@ -189,7 +189,13 @@ import {
   toggleCleanRoomStatus,
   updatePrivateUnionAllowlist,
 } from "./enterpriseRooms";
-import { checkAndConsumeCrossEpochBudget, handleX402UnionQuery, listX402Catalog, X402PaymentVerifier } from "./x402";
+import {
+  checkAndConsumeCrossEpochBudget,
+  handleX402UnionQuery,
+  listX402Catalog,
+  X402_COARSE_DAILY_EPOCH_SEC,
+  X402PaymentVerifier,
+} from "./x402";
 import { normalizeRegionCohort } from "./privacyMath";
 import {
   authenticateSubscriptionPass,
@@ -1359,21 +1365,12 @@ export async function tryHandleAgenticRoute(
     if (!Object.hasOwn(agPack.unionCatalog, unionId)) {
       return jsonReply(404, { error: "Data Union not found", unionId });
     }
-    const packBudget = checkAndConsumeCrossEpochBudget(store, {
-      unionId,
-      buyerKey: agentKey?.tenantId || session?.privyUserId || session?.verifiedWallet || `ip:${anonIpHash}`,
-      nowSec,
-      strict: ctx.antiReconstructionStrict,
-      dryRun: false,
-    });
-    if (!packBudget.allowed) {
-      return jsonReply(429, {
-        error: packBudget.error || "cross_epoch_privacy_budget_exhausted",
-        retryAfterSec: packBudget.retryAfterSec,
-      });
-    }
+    // Serve a single globally frozen daily (24h UTC) snapshot for the public context pack
+    // (same bytes/noise for every visitor per day -> zero cross-hour averaging, zero 4-day lockout
+    // on the public homepage widget, zero collision with paid hourly x402/query budgets).
     const pack = buildUnionContextPack(store, unionId, apiBaseUrl, nowSec, {
       antiReconstructionStrict: ctx.antiReconstructionStrict,
+      epochDurationSec: X402_COARSE_DAILY_EPOCH_SEC,
     });
     if (!pack) {
       return jsonReply(404, { error: "Data Union not found", unionId });
@@ -1385,13 +1382,13 @@ export async function tryHandleAgenticRoute(
         headers: {
           ...baseHeaders,
           "Content-Type": "text/markdown; charset=utf-8",
-          "Cache-Control": "public, max-age=60",
+          "Cache-Control": "public, max-age=300",
         },
         body: pack.formats.markdown,
       };
     }
     return jsonReply(200, pack, {
-      "Cache-Control": "public, max-age=60",
+      "Cache-Control": "public, max-age=300",
     });
   }
 
@@ -1414,19 +1411,8 @@ export async function tryHandleAgenticRoute(
     if (!Object.hasOwn(agChat.unionCatalog, unionId)) {
       return jsonReply(404, { error: `Unknown Data Union: ${unionId}` });
     }
-    const chatBudget = checkAndConsumeCrossEpochBudget(store, {
-      unionId,
-      buyerKey: agentKey?.tenantId || session?.privyUserId || session?.verifiedWallet || `ip:${anonIpHash}`,
-      nowSec,
-      strict: ctx.antiReconstructionStrict,
-      dryRun: false,
-    });
-    if (!chatBudget.allowed) {
-      return jsonReply(429, {
-        error: chatBudget.error || "cross_epoch_privacy_budget_exhausted",
-        retryAfterSec: chatBudget.retryAfterSec,
-      });
-    }
+    // Public union chat reads the same globally frozen daily (24h UTC) context-pack snapshot
+    // and is DoS-capped by `chatLimiter` above, so evaluators never collide with hourly x402 DP budgets.
     const body = parseBody() as { message?: string; history?: UnionChatTurn[] };
     const result = await handleUnionChat({
       store,
