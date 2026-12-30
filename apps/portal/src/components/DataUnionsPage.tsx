@@ -1111,7 +1111,7 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
       <section className="v2-docs-banner">
         <div className="v2-container">
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 14 }}>
-            <span className="v2-eyebrow dark" style={{ marginBottom: 0 }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontFamily: "var(--v2-mono)", fontSize: "0.75rem", fontWeight: 600, letterSpacing: "0.04em", textTransform: "uppercase", color: "#cde6ef" }}>
               <span
                 className="v2-live-dot"
                 style={{
@@ -1223,7 +1223,6 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
             <div className="v2-container">
               <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 14, marginBottom: 18 }}>
                 <div>
-                  <span className="v2-eyebrow">Live Data Unions Directory</span>
                   <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>Browse &amp; Filter Live Data Unions</h2>
                   <p style={{ color: "var(--v2-slate)", marginBottom: 0, maxWidth: 680, fontSize: "0.93rem" }}>
                     Every card shows a live <strong>Quality &amp; Freshness score (0–100)</strong>, what safe fields are
@@ -1356,7 +1355,6 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
               <div className="v2-card" style={{ padding: 24 }}>
                 <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-start", gap: 14, marginBottom: 14 }}>
                   <div>
-                    <span className="v2-eyebrow">Query &amp; Subscribe Workbench</span>
                     <h2 className="v2-section-h2" style={{ fontSize: "clamp(1.35rem, 2.4vw, 1.85rem)", marginBottom: 4 }}>{selectedUnion.name}</h2>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", fontSize: "0.82rem", color: "var(--v2-slate)" }}>
                       <code style={{ fontFamily: "var(--v2-mono)", background: "var(--v2-sand)", padding: "2px 7px", borderRadius: 6 }}>{selectedUnion.id}</code>
@@ -1615,7 +1613,6 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
         <section className="v2-band v2-band-cream">
           <div className="v2-container" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <div>
-              <span className="v2-eyebrow">Prepaid Access · Digital US Dollars (USDC) Only</span>
               <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>1-Click USDC Passes (24h, 30d &amp; Annual)</h2>
               <p style={{ color: "var(--v2-slate)", maxWidth: 740, margin: 0 }}>
                 Skip monthly contract back-and-forth with simple prepaid passes paid in US Dollars (USDC) — no special tokens
@@ -1693,7 +1690,6 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
         <section className="v2-band v2-band-cream">
           <div className="v2-container" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <div>
-              <span className="v2-eyebrow">Privacy-Safe Analytics · Verified Code</span>
               <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>Compute-to-Data Algorithms</h2>
               <p style={{ color: "var(--v2-slate)", maxWidth: 760, margin: 0 }}>
                 Instead of downloading raw data, bring verified analytics programs directly to the data. Every run stays
@@ -1757,7 +1753,6 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
         <section className="v2-band v2-band-cream">
           <div className="v2-container" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <div>
-              <span className="v2-eyebrow">Sponsored Data Requests · Escrowed USDC</span>
               <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>Public Data Bounties Board</h2>
               <p style={{ color: "var(--v2-slate)", maxWidth: 740, margin: 0 }}>
                 Brands and AI teams can post upfront US Dollar bounties for specific anonymous topic trends — giving
@@ -1813,7 +1808,6 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
         <section className="v2-band v2-band-cream">
           <div className="v2-container" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <div>
-              <span className="v2-eyebrow">Free Open Datasets &amp; EU AI Act Proof</span>
               <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>Free Public-Goods Data &amp; AI Training Lineage</h2>
               <p style={{ color: "var(--v2-slate)", maxWidth: 780, margin: 0 }}>
                 Researchers and public-interest teams can query free (<code>$0.00</code>) anonymous datasets anytime

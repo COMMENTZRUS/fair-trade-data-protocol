@@ -306,7 +306,6 @@ export function DecentralizedAccessStudio({
     <section className="v2-band v2-band-sand" id="decentralized-access-control">
       <div className="v2-container">
         <div style={{ marginBottom: 18 }}>
-          <span className="v2-eyebrow">No Lit Protocol · No SourceHub · 100% USDC</span>
           <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>
             Decentralized Access Control Studio
           </h2>

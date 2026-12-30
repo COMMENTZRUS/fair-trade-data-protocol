@@ -382,10 +382,6 @@ PrivateDataUnionRegistry.registerPrivateUnion(
       <section className="v2-hero" style={{ paddingTop: 64, paddingBottom: 56 }}>
         <div className="v2-container">
           <div style={{ maxWidth: 880 }}>
-            <span className="v2-eyebrow dark" style={{ marginBottom: 14 }}>
-              <span className="v2-live-dot" />
-              Enterprise Marketplace · PrivateDataUnionRegistry.sol
-            </span>
             <h1 className="v2-hero-title" style={{ fontSize: "clamp(2rem, 4.2vw, 3.3rem)", marginBottom: 14 }}>
               Private Data Unions:{" "}
               <span className="v2-gradient-text">Invite-Only Data Co-Ops</span>{" "}
@@ -448,7 +444,6 @@ PrivateDataUnionRegistry.registerPrivateUnion(
       {/* ==================== COMPARISON VS OCEAN PROTOCOL ==================== */}
       <section className="v2-band v2-band-sand">
         <div className="v2-container">
-          <span className="v2-eyebrow">Why American Enterprises Switch</span>
           <h2 className="v2-section-h2" style={{ marginBottom: 8 }}>
             More Intuitive Than Ocean Protocol. Safer Than Data Brokers.
           </h2>
@@ -504,7 +499,6 @@ PrivateDataUnionRegistry.registerPrivateUnion(
         <div className="v2-container">
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 14, marginBottom: 22 }}>
             <div>
-              <span className="v2-eyebrow">Interactive Builder</span>
               <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>
                 Private Data Union Studio
               </h2>

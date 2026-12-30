@@ -310,48 +310,6 @@ pre code {
   color: #ffffff;
 }
 
-.v2-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  font-family: var(--v2-mono);
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  padding: 4px 11px;
-  border-radius: 999px;
-  background: rgba(18, 78, 115, 0.08);
-  color: var(--v2-navy);
-  border: 1px solid rgba(18, 78, 115, 0.18);
-  margin-bottom: 10px;
-  max-width: 100%;
-  line-height: 1.3;
-}
-
-.v2-eyebrow.dark {
-  background: rgba(104, 199, 189, 0.12);
-  color: #9ae8df;
-  border-color: rgba(104, 199, 189, 0.34);
-}
-
-.v2-eyebrow.gold {
-  background: rgba(217, 132, 16, 0.14);
-  color: #7c4400;
-  border-color: rgba(180, 95, 6, 0.36);
-}
-
-.v2-band-dark .v2-eyebrow.gold,
-.v2-hero .v2-eyebrow.gold,
-.v2-card-dark .v2-eyebrow.gold,
-.v2-stack-detail .v2-eyebrow.gold,
-.v2-cta-banner .v2-eyebrow.gold {
-  background: rgba(228, 156, 48, 0.18);
-  color: #fde09b;
-  border-color: rgba(228, 156, 48, 0.45);
-}
-
 .v2-section-h2 {
   font-family: var(--ftd-font-display);
   font-size: clamp(1.55rem, 2.3vw, 2rem);

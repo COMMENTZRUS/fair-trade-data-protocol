@@ -355,7 +355,6 @@ export function DataUnionCheckoutPage({
           </div>
 
           <div>
-            <span className="v2-eyebrow" style={{ color: "#8ee0d6" }}>Data Union Subscription Checkout</span>
             <h1 className="v2-h1" style={{ fontSize: "clamp(1.65rem, 3.2vw, 2.3rem)", margin: "6px 0 8px", color: "#fff" }}>
               Subscribe to {selectedUnion.name}
             </h1>
@@ -866,7 +865,6 @@ export function DataUnionCheckoutPage({
           {/* RIGHT: Order Summary */}
           <aside className="v2-card" style={{ padding: 22, display: "flex", flexDirection: "column", gap: 14 }}>
             <div>
-              <span className="v2-eyebrow">Order Summary</span>
               <h2 style={{ margin: "4px 0 2px", fontSize: "1.18rem", color: "var(--v2-navy)" }}>
                 {selectedUnion.name}
               </h2>

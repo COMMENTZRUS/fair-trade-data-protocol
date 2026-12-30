@@ -339,9 +339,6 @@ export function TalkToYourDataTab({
         }}
       >
         <div>
-          <span className="v2-eyebrow gold" style={{ marginBottom: 6 }}>
-            Owner-Authenticated · Rich Site + Data Union Intelligence
-          </span>
           <h2
             style={{
               fontFamily: "var(--ftd-font-display)",

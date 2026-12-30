@@ -1838,10 +1838,6 @@ const res = await sendSmsWithFtdpGate({
       >
         <div className="v2-container">
           <div style={{ maxWidth: 840 }}>
-            <div className="v2-eyebrow dark" style={{ marginBottom: 14 }}>
-              <span className="v2-live-dot" />
-              COMPLIANCE · POST-SSL DATA TRANSPORT LAYER · SNIPPET v1.8.0
-            </div>
             <h1 style={{ fontSize: "clamp(1.95rem, 3.8vw, 2.95rem)", lineHeight: 1.12, color: "#ffffff", margin: "0 0 14px" }}>
               Compliance — SSL for <span style={{ color: "#fde68a" }}>After</span> the Form
             </h1>
@@ -1885,7 +1881,6 @@ const res = await sendSmsWithFtdpGate({
       <section className="v2-band v2-band-cream">
         <div className="v2-container">
           <div style={{ maxWidth: 740, marginBottom: 20 }}>
-            <span className="v2-eyebrow">Why This Is Like SSL for the Rest of the Web</span>
             <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>
               SSL Locks the Pipe. FTDP Locks the Permission.
             </h2>
@@ -1934,7 +1929,6 @@ const res = await sendSmsWithFtdpGate({
         <div className="v2-container">
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 16, marginBottom: 20 }}>
             <div>
-              <span className="v2-eyebrow">Merchant Plugins &amp; Smart Contact List Connectors · Free &amp; Open Source</span>
               <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>
                 Install on Your Store, CMS &amp; Marketing Stack
               </h2>
@@ -2153,7 +2147,6 @@ const res = await sendSmsWithFtdpGate({
         <div className="v2-container">
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 16, marginBottom: 20 }}>
             <div>
-              <span className="v2-eyebrow gold">Interactive Compliance Workbench</span>
               <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 6 }}>
                 Smart Contact Lists &amp; Exclusion Proof Studio
               </h2>
@@ -3145,7 +3138,6 @@ X-FTDP-Manifest: 0x8a3f9d2c...
       {/* ==================== SNIPPET v1.8.0 INTEGRATION ==================== */}
       <section className="v2-band v2-band-cream">
         <div className="v2-container">
-          <span className="v2-eyebrow">Snippet v1.8.0 · Drop-In Compliance</span>
           <h2 className="v2-section-h2" style={{ marginBottom: 8 }}>
             Auto-Compliant Smart Contact Lists in 3 Lines of HTML
           </h2>

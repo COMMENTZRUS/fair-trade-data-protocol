@@ -599,9 +599,6 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                   }}
                 >
                   <div style={{ marginBottom: 14 }}>
-                    <span className="v2-eyebrow gold" style={{ marginBottom: 6 }}>
-                      Talk to Your Data Unions
-                    </span>
                     <h2
                       style={{
                         fontFamily: "var(--ftd-font-display)",
@@ -632,9 +629,6 @@ export function PublisherDashboard(props: PublisherDashboardProps) {
                 }}
               >
                 <div style={{ marginBottom: 14 }}>
-                  <span className="v2-eyebrow gold" style={{ marginBottom: 6 }}>
-                    Talk to Your Data Unions
-                  </span>
                   <h2
                     style={{
                       fontFamily: "var(--ftd-font-display)",

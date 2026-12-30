@@ -79,7 +79,6 @@ export function CompliancePricingSection({
         }}
       >
         <div style={{ maxWidth: 680 }}>
-          <span className="v2-eyebrow">Simple Pricing · Free Forever to Start · Zero Utility Tokens</span>
           <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>
             Free &ldquo;Let&rsquo;s Encrypt&rdquo; Tier for Every Website
           </h2>

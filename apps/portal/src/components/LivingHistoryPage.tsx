@@ -953,10 +953,6 @@ export function LivingHistoryPage({
             }}
           >
             <div style={{ minWidth: 0 }}>
-              <div className="v2-eyebrow dark" style={{ marginBottom: 14 }}>
-                <span className="v2-live-dot" />
-                JOIN THE LIGHT NODE PROGRAM · LIVING HISTORY APP v3.13.0 · INDEPENDENT PRIVACY VERIFIER
-              </div>
               <h1
                 style={{
                   fontSize: "clamp(1.9rem, 3.4vw, 2.75rem)",
@@ -1256,9 +1252,6 @@ export function LivingHistoryPage({
       <section style={{ padding: "48px 0 42px", background: "#061b29", color: "#ffffff" }}>
         <div className="v2-container">
           <div style={{ textAlign: "center", maxWidth: 740, margin: "0 auto 34px" }}>
-            <div className="v2-eyebrow dark" style={{ marginBottom: 10 }}>
-              LIVING HISTORY APP v3.13.0 · REAL EXTENSION SCREENSHOTS
-            </div>
             <h2
               style={{
                 fontSize: "clamp(1.55rem, 2.6vw, 2.15rem)",
@@ -2524,9 +2517,6 @@ export function LivingHistoryPage({
               boxShadow: "0 18px 42px rgba(0, 0, 0, 0.28)",
             }}
           >
-            <div className="v2-eyebrow dark" style={{ marginBottom: 12 }}>
-              📱 MOBILE LIGHT NODE &amp; LIVING HISTORY
-            </div>
             <h2
               style={{
                 fontSize: "clamp(1.5rem, 2.6vw, 2.1rem)",

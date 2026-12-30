@@ -351,7 +351,6 @@ export function UseCasesPage({
       {/* Top Hero */}
       <section className="v2-docs-banner">
         <div className="v2-container">
-          <span className="v2-eyebrow dark">Real-World Use Cases &amp; Earnings</span>
           <h1 className="v2-hero-title" style={{ fontSize: "clamp(1.9rem, 3.4vw, 2.75rem)", marginBottom: 12 }}>
             Built for Websites, Publishers, AI Agents &amp; Privacy-First Advertisers
           </h1>
@@ -608,7 +607,6 @@ export function UseCasesPage({
       <section className="v2-band v2-band-sand">
         <div className="v2-container">
           <div style={{ marginBottom: 22 }}>
-            <span className="v2-eyebrow">Plain-English Visual Walkthrough</span>
             <h2 className="v2-section-h2" style={{ marginBottom: 8 }}>
               How Fair Trade Data &amp; Panorama Work Together Privately
             </h2>
@@ -787,7 +785,6 @@ export function UseCasesPage({
         <div className="v2-container">
           <div className="v2-grid-2" style={{ alignItems: "center" }}>
             <div>
-              <span className="v2-eyebrow gold">Interactive Economics Calculator</span>
               <h2 className="v2-section-h2" style={{ color: "#ffffff" }}>
                 Estimate Your Monthly USDC Data Union Yield
               </h2>
@@ -896,7 +893,6 @@ export function UseCasesPage({
       {/* Legacy Ad-Tech vs FTDP Comparison Table */}
       <section className="v2-band v2-band-sand">
         <div className="v2-container">
-          <span className="v2-eyebrow">Why Switch?</span>
           <h2 className="v2-section-h2">Legacy Data Brokers vs. Fair Trade Data Protocol</h2>
           <p className="v2-section-lead">
             Compare opaque Web2 surveillance brokers against open-source, cryptographic, USDC-native

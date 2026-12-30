@@ -600,10 +600,6 @@ export function CleanRoomsPage({
       <section className="v2-hero" style={{ paddingTop: 64, paddingBottom: 56 }}>
         <div className="v2-container">
           <div style={{ maxWidth: 900 }}>
-            <span className="v2-eyebrow dark" style={{ marginBottom: 14 }}>
-              <span className="v2-live-dot" />
-              Enterprise Clean Rooms · DataCleanRoomEscrow.sol
-            </span>
             <h1 className="v2-hero-title" style={{ fontSize: "clamp(2rem, 4.2vw, 3.3rem)", marginBottom: 14 }}>
               Collaborate on Customer Overlap &amp; AI{" "}
               <span className="v2-gradient-text">Without Sharing Customer Lists.</span>
@@ -663,7 +659,6 @@ export function CleanRoomsPage({
       {/* ==================== 4 ENTERPRISE BLUEPRINTS ==================== */}
       <section className="v2-band v2-band-sand">
         <div className="v2-container">
-          <span className="v2-eyebrow">Pick a Ready-Made Blueprint</span>
           <h2 className="v2-section-h2" style={{ marginBottom: 8 }}>
             Four Enterprise Clean-Room Use Cases
           </h2>
@@ -711,7 +706,6 @@ export function CleanRoomsPage({
         <div className="v2-container">
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 14, marginBottom: 20 }}>
             <div>
-              <span className="v2-eyebrow gold">Interactive · No Login Required</span>
               <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 6 }}>
                 Live Data Clean-Room Simulator
               </h2>
@@ -953,7 +947,6 @@ export function CleanRoomsPage({
         <div className="v2-container">
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 14, marginBottom: 20 }}>
             <div>
-              <span className="v2-eyebrow">Enterprise Workspace</span>
               <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>
                 Create &amp; Run a Real Data Clean Room
               </h2>

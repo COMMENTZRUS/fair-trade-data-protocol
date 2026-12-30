@@ -343,9 +343,6 @@ export function AntiReconstructionPage({
       <section className="v2-band v2-band-dark" style={{ paddingTop: 56, paddingBottom: 56 }}>
         <div className="v2-container">
           <div style={{ maxWidth: 820, marginBottom: 28 }}>
-            <span className="v2-eyebrow gold">
-              DATA ATTACKS &amp; PRIVACY DEFENSE · FTDP v3.13.0
-            </span>
             <h1
               style={{
                 fontFamily: "var(--ftd-font-display)",
@@ -431,7 +428,6 @@ export function AntiReconstructionPage({
       <section className="v2-band">
         <div className="v2-container">
           <div style={{ maxWidth: 780, marginBottom: 24 }}>
-            <span className="v2-eyebrow">Plain-English Primer</span>
             <h2 className="v2-section-h2">What Is a Reconstruction Attack?</h2>
             <p style={{ fontSize: "1rem", color: "var(--v2-slate)", lineHeight: 1.62 }}>
               Even when a dataset shares <strong>zero names and zero emails</strong>, basic arithmetic
@@ -490,7 +486,6 @@ export function AntiReconstructionPage({
       <section id="attack-simulator" className="v2-band v2-band-dark">
         <div className="v2-container">
           <div style={{ maxWidth: 820, marginBottom: 22 }}>
-            <span className="v2-eyebrow gold">Interactive Lab · 6 Real-World Threats</span>
             <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 8 }}>
               Attack vs. FTDP Defense Simulator
             </h2>
@@ -685,7 +680,6 @@ export function AntiReconstructionPage({
       <section className="v2-band">
         <div className="v2-container">
           <div style={{ maxWidth: 760, marginBottom: 24 }}>
-            <span className="v2-eyebrow">Defense-in-Depth Architecture</span>
             <h2 className="v2-section-h2">Protected at Every Layer of the Protocol</h2>
             <p style={{ fontSize: "0.96rem", color: "var(--v2-slate)", lineHeight: 1.6 }}>
               No single trick stops every attack. FTDP applies anti-reconstruction controls at the edge,
@@ -746,7 +740,6 @@ export function AntiReconstructionPage({
       <section className="v2-band" style={{ background: "var(--v2-sand)" }}>
         <div className="v2-container">
           <div style={{ maxWidth: 760, marginBottom: 20 }}>
-            <span className="v2-eyebrow">Audit Reference</span>
             <h2 className="v2-section-h2">Threat-to-Control Reference Matrix</h2>
           </div>
           <div className="v2-card" style={{ padding: 0, overflowX: "auto" }}>
@@ -799,7 +792,6 @@ export function AntiReconstructionPage({
         </div>
 
         <div className="v2-container" style={{ textAlign: "center", maxWidth: 760 }}>
-          <span className="v2-eyebrow gold">MIT Open Source · Independently Auditable</span>
           <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 10 }}>
             Don&apos;t Take Our Word for It — Verify the Math
           </h2>

@@ -532,9 +532,6 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
           }}
         >
           <div>
-            <span className="v2-eyebrow gold" style={{ marginBottom: 6 }}>
-              Automatic · ftdp-snippet.js v1.8.0
-            </span>
             <h2
               style={{
                 fontFamily: "var(--ftd-font-display)",
@@ -954,9 +951,6 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
           }}
         >
           <div>
-            <span className="v2-eyebrow gold" style={{ marginBottom: 6 }}>
-              Living History App · Chrome · Brave · Firefox (Desktop &amp; Android 142+ · v3.13.0 · Zero Wallet Setup)
-            </span>
             <h2
               style={{
                 fontFamily: "var(--ftd-font-display)",

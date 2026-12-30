@@ -539,7 +539,6 @@ export function LandingPage({
             </div>
           </div>
 
-          <span className="v2-eyebrow">The Big Idea · Credit-Card-Grade Care</span>
           <h2 className="v2-section-h2">Why Fair Trade Data?</h2>
           <p className="v2-section-lead" style={{ maxWidth: 780 }}>
             You would never hand a shopper&apos;s credit card number to a random tracking pixel — so why
@@ -631,9 +630,6 @@ export function LandingPage({
             }}
           >
             <div>
-              <span className="v2-eyebrow gold" style={{ marginBottom: 10 }}>
-                Living History App · Free Browser Sidebar · Zero Setup
-              </span>
               <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 10 }}>
                 Your Private AI Browsing Memory — Right in Your Browser
               </h2>
@@ -758,7 +754,6 @@ export function LandingPage({
       <section id="enterprise-marketplace" className="v2-band v2-band-sand">
         <div className="v2-container">
           <div style={{ marginBottom: 20 }}>
-            <span className="v2-eyebrow gold">One Simple Platform</span>
             <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>
               Everything You Need — Organized Simply
             </h2>
@@ -992,7 +987,6 @@ export function LandingPage({
         <div className="v2-container">
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", justifyContent: "space-between", gap: 16, marginBottom: 18 }}>
             <div>
-              <span className="v2-eyebrow gold">Interactive · Try It Yourself</span>
               <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 6 }}>
                 Try Fair Trade Data Live
               </h2>
@@ -1201,7 +1195,6 @@ export function LandingPage({
       {/* ==================== BAND 7: FOUR SIMPLE SAFEGUARDS & OPEN PROOF ==================== */}
       <section className="v2-band v2-band-cream">
         <div className="v2-container">
-          <span className="v2-eyebrow">Built for Trust · Open Source</span>
           <h2 className="v2-section-h2">Four Simple Safeguards. Zero Black Boxes.</h2>
           <p className="v2-section-lead">
             Click any step below to see how personal details are stopped inside the browser and how every US Dollar
@@ -1260,10 +1253,7 @@ export function LandingPage({
             </div>
 
             <div className="v2-stack-detail">
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 10 }}>
-                <span className="v2-eyebrow gold" style={{ marginBottom: 0 }}>
-                  Step {currentLayer.num} · {currentLayer.tag}
-                </span>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 10, marginBottom: 10 }}>
                 <button type="button" className="v2-copy-btn" onClick={onOpenDevelopers}>
                   Developer Docs →
                 </button>
@@ -1393,7 +1383,6 @@ export function LandingPage({
         <div className="v2-container">
           <div style={{ maxWidth: 820, margin: "0 auto" }}>
             <div style={{ textAlign: "center", marginBottom: 24 }}>
-              <span className="v2-eyebrow">Plain-English Answers</span>
               <h2 className="v2-section-h2">Frequently Asked Questions</h2>
             </div>
 
@@ -1420,9 +1409,6 @@ export function LandingPage({
 
           <div className="v2-band-dark v2-cta-banner">
             <div style={{ maxWidth: 620 }}>
-              <span className="v2-eyebrow gold" style={{ marginBottom: 10 }}>
-                Ready in Under 5 Minutes · Paid in US Dollars (USDC)
-              </span>
               <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 8 }}>
                 Protect Visitor Privacy — Keep 96.5% of Every Payout
               </h2>
