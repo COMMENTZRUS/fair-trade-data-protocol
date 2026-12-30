@@ -1512,6 +1512,123 @@ test("Automated Historical Backfill Connectors (Plausible, GA4 RS256 + OAuth, Sh
   assert.equal((store.piiVault.piiRecords[depId] || []).length, 0);
 });
 
+test("GA4 connector paginates limit:10000/offset beyond 400 rows, chunks 500-row imports, and honors FTDP_CONNECTOR_MAX_ROWS", async () => {
+  const { signJwt } = await import("../auth");
+  const store = new FtdpStore();
+  const depId = "0x" + "fa".repeat(32);
+  const ownerWallet = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
+  const jwtSecret = "ga4-page-jwt-secret";
+  store.state.deployments[depId] = {
+    id: depId,
+    organizationId: "org-ga4-page",
+    name: "GA4 Paginated Site",
+    adminAddress: ownerWallet,
+    payoutWallet: ownerWallet,
+    ownerVerifiedWallet: ownerWallet,
+    payoutRail: "solana-usdc",
+    flags: [
+      { bit: 0, mask: "1", name: "Analytics", description: "a" },
+      { bit: 1, mask: "2", name: "Unions", description: "b" },
+    ],
+    createdAt: 1797600000,
+  };
+  store.state.unions["du_topnews_crypto_pulse"] = {
+    id: "du_topnews_crypto_pulse",
+    name: "News Pulse",
+    kind: "ADMIN_CONTROLLED",
+    deploymentIds: [depId],
+    createdAt: 1797600000,
+  };
+
+  const makeGa4Row = (idx: number) => ({
+    dimensionValues: [
+      { value: `/crypto/article-${idx}` },
+      { value: "Organic Search" },
+      { value: idx % 2 === 0 ? "desktop" : "mobile" },
+      { value: "US" },
+      { value: "20261115" },
+    ],
+    metricValues: [{ value: "2" }, { value: "120" }],
+  });
+
+  const seenRequests: Array<{ limit: number; offset: number }> = [];
+  const srv = createFtdpServer({
+    store,
+    apiKey: "admin-ga4-page",
+    jwtSecret,
+    nowSec: () => 1798500000,
+    outboundFetchOpts: {
+      lookupAll: async () => [{ address: "142.250.80.10", family: 4 }],
+      fetchImpl: (async (_url: string | URL | Request, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body || "{}")) as { limit: number; offset: number };
+        seenRequests.push({ limit: body.limit, offset: body.offset });
+        const totalDataset = 10_250;
+        const count = Math.max(0, Math.min(body.limit, totalDataset - body.offset));
+        const rows = Array.from({ length: count }, (_, i) => makeGa4Row(body.offset + i));
+        return new Response(JSON.stringify({ rowCount: totalDataset, rows }), { status: 200 });
+      }) as unknown as typeof fetch,
+    },
+  });
+
+  const ownerJwt = signJwt({ chain: "solana", publicKey: ownerWallet, exp: Math.floor(Date.now() / 1000) + 3600 }, jwtSecret);
+  const res = await srv.handleRequest(
+    "POST",
+    `/api/v1/deployments/${depId}/import/connector`,
+    { host: "api.fairtradedata.org", "content-type": "application/json", authorization: `Bearer ${ownerJwt}` },
+    JSON.stringify({ connector: "ga4", propertyId: "987654321", accessToken: "ya29.mock", dateRangeDays: 365 }),
+    "127.0.0.1"
+  );
+  assert.equal(res.status, 201);
+  const json = JSON.parse(res.body) as { importedCount: number; rowsFetched: number; totalDeploymentRecords: number; skippedDuplicates: number };
+  assert.deepEqual(seenRequests, [
+    { limit: 10_000, offset: 0 },
+    { limit: 10_000, offset: 10_000 },
+  ]);
+  assert.equal(json.rowsFetched, 10_250);
+  assert.equal(json.importedCount, 10_250);
+  assert.equal(json.skippedDuplicates, 0);
+  assert.equal(json.totalDeploymentRecords, 10_250);
+
+  // Verify FTDP_CONNECTOR_MAX_ROWS cap stops at configured limit (750 -> 2 chunks of 500 + 250)
+  const capRequests: Array<{ limit: number; offset: number }> = [];
+  const prevMax = process.env.FTDP_CONNECTOR_MAX_ROWS;
+  process.env.FTDP_CONNECTOR_MAX_ROWS = "750";
+  try {
+    const capStore = new FtdpStore();
+    capStore.state.deployments[depId] = { ...store.state.deployments[depId] };
+    const srvCapped = createFtdpServer({
+      store: capStore,
+      apiKey: "admin-ga4-cap",
+      jwtSecret,
+      nowSec: () => 1798500000,
+      outboundFetchOpts: {
+        lookupAll: async () => [{ address: "142.250.80.10", family: 4 }],
+        fetchImpl: (async (_url: string | URL | Request, init?: RequestInit) => {
+          const body = JSON.parse(String(init?.body || "{}")) as { limit: number; offset: number };
+          capRequests.push({ limit: body.limit, offset: body.offset });
+          const rows = Array.from({ length: body.limit }, (_, i) => makeGa4Row(body.offset + i));
+          return new Response(JSON.stringify({ rowCount: 50_000, rows }), { status: 200 });
+        }) as unknown as typeof fetch,
+      },
+    });
+    const capRes = await srvCapped.handleRequest(
+      "POST",
+      `/api/v1/deployments/${depId}/import/connector`,
+      { host: "api.fairtradedata.org", "content-type": "application/json", authorization: `Bearer ${ownerJwt}` },
+      JSON.stringify({ connector: "ga4", propertyId: "987654321", accessToken: "ya29.mock", dateRangeDays: 365 }),
+      "127.0.0.1"
+    );
+    assert.equal(capRes.status, 201);
+    const capJson = JSON.parse(capRes.body) as { importedCount: number; rowsFetched: number };
+    assert.deepEqual(capRequests, [{ limit: 750, offset: 0 }]);
+    assert.equal(capJson.rowsFetched, 750);
+    assert.equal(capJson.importedCount, 750);
+  } finally {
+    if (prevMax === undefined) delete process.env.FTDP_CONNECTOR_MAX_ROWS;
+    else process.env.FTDP_CONNECTOR_MAX_ROWS = prevMax;
+  }
+});
+
 test("Browser Light Verification Node witness bundle, cryptographic attestation, anti-Sybil cooldown, and live network health", async () => {
   const store = new FtdpStore();
   let mockNowSec = 1797670000;

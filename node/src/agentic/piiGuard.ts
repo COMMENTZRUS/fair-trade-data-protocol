@@ -116,6 +116,7 @@ function scanStringForPii(
   const trimmed = val.trim();
   if (/^(?:0x)?[0-9a-fA-F]{64}$/.test(trimmed)) return null;
   if (/^node_[0-9a-fA-F]{12,48}$/.test(trimmed)) return null;
+  if (/(?:^|\.)recordId$/.test(path) && /^(?:ga4|plaus|shop|hist)-[0-9a-f]{22}$/.test(trimmed)) return null;
   if (EMAIL_RE.test(val)) return { field: path, reason: "Raw email address detected" };
   if (IPV4_RE.test(val) || IPV6_RE.test(val)) return { field: path, reason: "Raw IP address detected" };
   if (QUERY_URL_RE.test(val)) return { field: path, reason: "Full URL with query string is forbidden" };

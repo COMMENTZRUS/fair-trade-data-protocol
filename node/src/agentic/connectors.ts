@@ -44,6 +44,18 @@ export interface ConnectorBackfillError {
 }
 
 const GENERIC_PATH_SEG_RE = /^(en|us|uk|www|blog|posts|articles|pages?|index|home|products?|collections?|\d{4})$/i;
+const GA4_PAGE_LIMIT = 10_000;
+const IMPORT_CHUNK_SIZE = 500;
+const DEFAULT_CONNECTOR_MAX_ROWS = 25_000;
+const MAX_CONNECTOR_ROWS_CAP = 250_000;
+
+function resolveConnectorMaxRows(): number {
+  const raw = process.env.FTDP_CONNECTOR_MAX_ROWS;
+  if (!raw || !raw.trim()) return DEFAULT_CONNECTOR_MAX_ROWS;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_CONNECTOR_MAX_ROWS;
+  return Math.max(1, Math.min(MAX_CONNECTOR_ROWS_CAP, Math.floor(parsed)));
+}
 
 function saltedVisitorHash(deploymentId: string, rawVisitorId: string): string {
   const normalized = rawVisitorId.trim().replace(/^GA\d+\.\d+\./i, "");
@@ -327,85 +339,101 @@ async function pullGa4Rows(
   }
 
   const days = clampDays(req.dateRangeDays, 90);
+  const maxRows = resolveConnectorMaxRows();
   const endpoint = `https://analyticsdata.googleapis.com/v1beta/properties/${rawProp}:runReport`;
-  const reportBody = {
-    dateRanges: [{ startDate: `${days}daysAgo`, endDate: "today" }],
-    dimensions: [
-      { name: "pagePath" },
-      { name: "sessionDefaultChannelGroup" },
-      { name: "deviceCategory" },
-      { name: "countryId" },
-      { name: "date" },
-    ],
-    metrics: [{ name: "screenPageViews" }, { name: "userEngagementDuration" }],
-    limit: 400,
-  };
-
-  const res = await safeOutboundFetch(endpoint, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${bearerToken}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(reportBody),
-    timeoutMs: fetchOpts?.timeoutMs ?? 12_000,
-    lookupAll: fetchOpts?.lookupAll,
-    fetchImpl: fetchOpts?.fetchImpl,
-  });
-
-  if (!res.ok) {
-    throw new Error(`GA4 Data API returned HTTP ${res.status}`);
-  }
-
-  const data = (await res.json()) as {
-    rows?: Array<{
-      dimensionValues?: Array<{ value?: string }>;
-      metricValues?: Array<{ value?: string }>;
-    }>;
-  };
-  const apiRows = Array.isArray(data.rows) ? data.rows : [];
   const rows: Array<Record<string, unknown>> = [];
+  let offset = 0;
 
-  for (let i = 0; i < apiRows.length && rows.length < 400; i++) {
-    const r = apiRows[i];
-    const dims = r.dimensionValues || [];
-    const mets = r.metricValues || [];
-    const cleanPath = cleanPathNoQuery(dims[0]?.value || "/");
-    const channel = mapChannel(dims[1]?.value);
-    const device = mapDevice(dims[2]?.value);
-    const countryRaw = (dims[3]?.value || "").trim().toUpperCase();
-    const region = /^[A-Z]{2}$/.test(countryRaw) ? countryRaw : undefined;
-    const yyyymmdd = (dims[4]?.value || "").trim();
-    let ts = nowSec - i * 3600;
-    if (/^\d{8}$/.test(yyyymmdd)) {
-      const iso = `${yyyymmdd.slice(0, 4)}-${yyyymmdd.slice(4, 6)}-${yyyymmdd.slice(6, 8)}T12:00:00Z`;
-      const parsed = Date.parse(iso);
-      if (Number.isFinite(parsed)) ts = Math.floor(parsed / 1000);
+  while (rows.length < maxRows) {
+    const pageLimit = Math.min(GA4_PAGE_LIMIT, maxRows - rows.length);
+    const reportBody = {
+      dateRanges: [{ startDate: `${days}daysAgo`, endDate: "today" }],
+      dimensions: [
+        { name: "pagePath" },
+        { name: "sessionDefaultChannelGroup" },
+        { name: "deviceCategory" },
+        { name: "countryId" },
+        { name: "date" },
+      ],
+      metrics: [{ name: "screenPageViews" }, { name: "userEngagementDuration" }],
+      limit: pageLimit,
+      offset,
+    };
+
+    const res = await safeOutboundFetch(endpoint, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${bearerToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(reportBody),
+      timeoutMs: fetchOpts?.timeoutMs ?? 12_000,
+      lookupAll: fetchOpts?.lookupAll,
+      fetchImpl: fetchOpts?.fetchImpl,
+    });
+
+    if (!res.ok) {
+      throw new Error(`GA4 Data API returned HTTP ${res.status}`);
     }
 
-    const views = Math.max(1, Number(mets[0]?.value || 1));
-    const totalDur = Number(mets[1]?.value || 0);
-    const avgReadSeconds = Number.isFinite(totalDur) && totalDur > 0 ? Math.min(7200, Math.round(totalDur / views)) : undefined;
-    const topic = inferTopicFromPathOrLabel(cleanPath);
+    const data = (await res.json()) as {
+      rowCount?: number;
+      rows?: Array<{
+        dimensionValues?: Array<{ value?: string }>;
+        metricValues?: Array<{ value?: string }>;
+      }>;
+    };
+    const apiRows = Array.isArray(data.rows) ? data.rows : [];
+    if (apiRows.length === 0) break;
 
-    rows.push({
-      recordId: `ga4-${crypto
-        .createHash("sha256")
-        .update(`${deploymentId}:ga4:${rawProp}:${yyyymmdd}:${cleanPath}:${channel || ""}:${device || ""}:${region || ""}:${i}`)
-        .digest("hex")
-        .slice(0, 22)}`,
-      uidHash: saltedVisitorHash(deploymentId, `ga4-cohort:${rawProp}:${yyyymmdd}:${cleanPath}:${i}`),
-      syntheticCohort: true,
-      timestamp: ts,
-      event: avgReadSeconds && avgReadSeconds >= 45 ? "article_read_complete" : "page_view",
-      topic,
-      path: cleanPath,
-      ...(channel ? { trafficChannel: channel } : {}),
-      ...(device ? { deviceClass: device } : {}),
-      ...(region ? { region } : {}),
-      ...(avgReadSeconds !== undefined ? { activeReadSeconds: avgReadSeconds } : {}),
-      piiFields: 0,
-    });
+    for (let i = 0; i < apiRows.length && rows.length < maxRows; i++) {
+      const globalIdx = rows.length;
+      const r = apiRows[i];
+      const dims = r.dimensionValues || [];
+      const mets = r.metricValues || [];
+      const cleanPath = cleanPathNoQuery(dims[0]?.value || "/");
+      const channel = mapChannel(dims[1]?.value);
+      const device = mapDevice(dims[2]?.value);
+      const countryRaw = (dims[3]?.value || "").trim().toUpperCase();
+      const region = /^[A-Z]{2}$/.test(countryRaw) ? countryRaw : undefined;
+      const yyyymmdd = (dims[4]?.value || "").trim();
+      let ts = nowSec - globalIdx * 3600;
+      if (/^\d{8}$/.test(yyyymmdd)) {
+        const iso = `${yyyymmdd.slice(0, 4)}-${yyyymmdd.slice(4, 6)}-${yyyymmdd.slice(6, 8)}T12:00:00Z`;
+        const parsed = Date.parse(iso);
+        if (Number.isFinite(parsed)) ts = Math.floor(parsed / 1000);
+      }
+
+      const views = Math.max(1, Number(mets[0]?.value || 1));
+      const totalDur = Number(mets[1]?.value || 0);
+      const avgReadSeconds = Number.isFinite(totalDur) && totalDur > 0 ? Math.min(7200, Math.round(totalDur / views)) : undefined;
+      const topic = inferTopicFromPathOrLabel(cleanPath);
+
+      rows.push({
+        recordId: `ga4-${crypto
+          .createHash("sha256")
+          .update(`${deploymentId}:ga4:${rawProp}:${yyyymmdd}:${cleanPath}:${channel || ""}:${device || ""}:${region || ""}:${globalIdx}`)
+          .digest("hex")
+          .slice(0, 22)}`,
+        uidHash: saltedVisitorHash(deploymentId, `ga4-cohort:${rawProp}:${yyyymmdd}:${cleanPath}:${globalIdx}`),
+        syntheticCohort: true,
+        timestamp: ts,
+        event: avgReadSeconds && avgReadSeconds >= 45 ? "article_read_complete" : "page_view",
+        topic,
+        path: cleanPath,
+        ...(channel ? { trafficChannel: channel } : {}),
+        ...(device ? { deviceClass: device } : {}),
+        ...(region ? { region } : {}),
+        ...(avgReadSeconds !== undefined ? { activeReadSeconds: avgReadSeconds } : {}),
+        piiFields: 0,
+      });
+    }
+
+    offset += apiRows.length;
+    if (apiRows.length < pageLimit) break;
+    if (typeof data.rowCount === "number" && Number.isFinite(data.rowCount) && offset >= data.rowCount) {
+      break;
+    }
   }
 
   return rows;
@@ -580,22 +608,41 @@ export async function runAnalyticsConnectorBackfill(params: {
   }
 
   const activeFlagsMask = computeActiveFlagsMask(dep.flags);
-  const validated = validateHistoricalImportBatch(
-    { sourceFormat: req.connector, rows },
-    deploymentId,
-    activeFlagsMask,
-    nowSec
-  );
-  if (!validated.ok) {
-    return {
-      ok: false,
-      status: 400,
-      code: validated.code,
-      error: validated.error,
-    };
+  const validatedBatches: Array<ReturnType<typeof validateHistoricalImportBatch> & { ok: true }> = [];
+  for (let start = 0; start < rows.length; start += IMPORT_CHUNK_SIZE) {
+    const chunk = rows.slice(start, start + IMPORT_CHUNK_SIZE);
+    const validated = validateHistoricalImportBatch(
+      { sourceFormat: req.connector, rows: chunk },
+      deploymentId,
+      activeFlagsMask,
+      nowSec
+    );
+    if (!validated.ok) {
+      return {
+        ok: false,
+        status: 400,
+        code: validated.code,
+        error: validated.error,
+      };
+    }
+    validatedBatches.push(validated);
   }
 
-  const summary = applyHistoricalImportBatch(store, deploymentId, validated.records, req.connector);
+  let totalImported = 0;
+  let totalSkipped = 0;
+  let lastSummary: HistoricalImportSummary | undefined;
+  for (const batch of validatedBatches) {
+    const chunkSummary = applyHistoricalImportBatch(store, deploymentId, batch.records, req.connector);
+    totalImported += chunkSummary.importedCount;
+    totalSkipped += chunkSummary.skippedDuplicates;
+    lastSummary = chunkSummary;
+  }
+
+  const summary: HistoricalImportSummary = {
+    ...(lastSummary as HistoricalImportSummary),
+    importedCount: totalImported,
+    skippedDuplicates: totalSkipped,
+  };
   return {
     ok: true,
     connector: req.connector,
