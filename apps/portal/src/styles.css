@@ -857,6 +857,63 @@ pre,
   margin: 0.75em 0 0;
 }
 
+.ftd-consent-banner {
+  position: fixed;
+  bottom: 20px;
+  left: 20px;
+  z-index: 95;
+  max-width: min(520px, calc(100vw - 40px));
+  background: #0d222b;
+  color: #f4f7f8;
+  border: 1px solid rgba(45, 212, 191, 0.35);
+  border-radius: 12px;
+  padding: 14px 18px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.32);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ftd-consent-banner-copy strong {
+  display: block;
+  font-size: 0.94rem;
+  color: #ffffff;
+  margin-bottom: 4px;
+}
+
+.ftd-consent-banner-copy p {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: rgba(244, 247, 248, 0.84);
+}
+
+.ftd-consent-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: #5eead4;
+  text-decoration: underline;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ftd-consent-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+  .ftd-consent-banner {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    max-width: none;
+  }
+}
+
 .ftd-status-toast {
   position: fixed;
   bottom: 22px;

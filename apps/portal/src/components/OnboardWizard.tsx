@@ -531,6 +531,27 @@ export function OnboardWizard(props: OnboardWizardProps) {
                   </p>
                 </div>
 
+                <div className="ftd-sub-box" style={{ background: "#FAF7F0", marginBottom: "1.1em" }}>
+                  <div style={{ fontSize: "0.84rem", fontWeight: 700, color: "var(--ftd-heading-light)", marginBottom: "0.4em" }}>
+                    Alternative (60-second setup for WordPress / Shopify / Webflow): HTML Meta Tag
+                  </div>
+                  <div className="mono" style={{ fontSize: "0.78rem", wordBreak: "break-all", marginBottom: "0.5em" }}>
+                    {`<meta name="ftdp-verify" content="${domainRecord.txtValue}">`}
+                  </div>
+                  <button
+                    type="button"
+                    className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                    onClick={() =>
+                      props.copyText(
+                        "HTML Meta Tag",
+                        `<meta name="ftdp-verify" content="${domainRecord.txtValue}">`
+                      )
+                    }
+                  >
+                    Copy Meta Tag
+                  </button>
+                </div>
+
                 <div className="ftd-btn-group">
                   <button
                     type="button"
@@ -539,10 +560,10 @@ export function OnboardWizard(props: OnboardWizardProps) {
                     onClick={handleVerifyClick}
                   >
                     {busy
-                      ? "Checking Live DNS..."
+                      ? "Checking DNS / Meta Tag..."
                       : domainRecord.verified
                       ? "✓ Verified! Continue to Step 3: Code Snippet →"
-                      : "I Added It — Verify DNS Now"}
+                      : "I Added It — Verify Now (DNS or Meta)"}
                   </button>
                   <button
                     type="button"

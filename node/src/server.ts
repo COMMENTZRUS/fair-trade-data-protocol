@@ -26,11 +26,13 @@ import { isEncryptedPiiEnvelope, isHighEntropyClientVaultKey, PiiEnvelopeCrypto 
 import { ChainBridge } from "./chainBridge";
 import { GrantExpirationReaper } from "./reaper";
 import {
+  buildMetaVerificationTag,
   createDomainChallenge,
   isOriginAllowedForDeployment,
   isVerifiedOriginAcrossDeployments,
   normalizeDomain,
   TxtResolver,
+  verifyDomainHtmlMeta,
   verifyDomainTxtRecord,
 } from "./domains";
 import { verifySolanaEd25519Signature } from "./solanaAuth";
@@ -3300,9 +3302,11 @@ export function createFtdpServer(options: FtdpServerOptions) {
           list.push(challenge);
           store.state.domains[deploymentId] = list;
           store.persist();
+          const metaTag = buildMetaVerificationTag(challenge);
           return reply(201, {
             data: challenge,
-            instructions: `Add a DNS TXT record at ${challenge.txtHost} (or ${challenge.domain}) with value: ${challenge.txtValue}`,
+            metaTag,
+            instructions: `Add a DNS TXT record at ${challenge.txtHost} (or ${challenge.domain}) with value: ${challenge.txtValue} — OR paste ${metaTag} into your homepage <head>.`,
           });
         }
       }
@@ -3314,10 +3318,12 @@ export function createFtdpServer(options: FtdpServerOptions) {
         if (!dep) return reply(404, { error: "Deployment not found" });
         const authz = canManageDeployment(dep, session, hasValidApiKey, apiKeyConfigured);
         if (!authz.allowed) return reply(authz.status, { error: authz.error });
-        const body = parseBody() as { domain?: string };
+        const body = parseBody() as { domain?: string; method?: string };
         if (typeof body.domain !== "string" || !body.domain.trim()) {
           return reply(400, { error: "domain is required" });
         }
+        const verifyMethod =
+          body.method === "dns" || body.method === "meta" ? body.method : "auto";
         const domRateKey = `${deploymentId}:${clientIp}`;
         const domBucket = domainVerifyBuckets.get(domRateKey);
         const verifyNowMs = Date.now();
@@ -3340,19 +3346,43 @@ export function createFtdpServer(options: FtdpServerOptions) {
         const record = list.find((d) => d.domain === normalized);
         if (!record) return reply(404, { error: "Domain challenge not found; register domain first" });
 
-        const check = await verifyDomainTxtRecord(record, options.txtResolver);
-        if (!check.verified) {
+        let verified = false;
+        let matchedHost: string | undefined;
+        let matchedUrl: string | undefined;
+        let verifiedVia: "dns-txt" | "html-meta" | undefined;
+
+        if (verifyMethod === "auto" || verifyMethod === "dns") {
+          const txtCheck = await verifyDomainTxtRecord(record, options.txtResolver);
+          if (txtCheck.verified) {
+            verified = true;
+            matchedHost = txtCheck.matchedHost;
+            verifiedVia = "dns-txt";
+          }
+        }
+        if (!verified && (verifyMethod === "auto" || verifyMethod === "meta")) {
+          const metaCheck = await verifyDomainHtmlMeta(record, options.outboundFetchOpts);
+          if (metaCheck.verified) {
+            verified = true;
+            matchedHost = metaCheck.matchedHost;
+            matchedUrl = metaCheck.matchedUrl;
+            verifiedVia = "html-meta";
+          }
+        }
+
+        if (!verified || !verifiedVia) {
           return reply(400, {
             verified: false,
             domain: record.domain,
             expectedTxtHost: record.txtHost,
             expectedTxtValue: record.txtValue,
-            error: "Matching DNS TXT record not found yet",
+            expectedMetaTag: buildMetaVerificationTag(record),
+            error: "Matching DNS TXT record or HTML <meta name=\"ftdp-verify\"> tag not found yet",
           });
         }
         record.verified = true;
+        record.verifiedVia = verifiedVia;
         record.verifiedAt = currentNowSec();
-        // Auto-enroll DNS-verified websites into the Community Free Compliance Suite manifest if not yet customized
+        // Auto-enroll DNS- or HTML-meta-verified websites into the Community Free Compliance Suite manifest if not yet customized
         const verifyNowSec = currentNowSec();
         const ag = ensureAgenticState(store);
         const apiBaseForManifest = apiBaseUrl;
@@ -3374,7 +3404,10 @@ export function createFtdpServer(options: FtdpServerOptions) {
         await store.flushIfAsync();
         return reply(200, {
           verified: true,
-          matchedHost: check.matchedHost,
+          method: verifiedVia,
+          verifiedVia,
+          matchedHost,
+          ...(matchedUrl ? { matchedUrl } : {}),
           data: record,
           enrolledUnionIds: autoUnions.enrolledUnionIds,
           complianceSuite: {

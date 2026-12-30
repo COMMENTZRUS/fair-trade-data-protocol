@@ -67,6 +67,7 @@ export interface DomainRecord {
   txtHost: string;
   txtValue: string;
   verified: boolean;
+  verifiedVia?: "dns-txt" | "html-meta";
   verifiedAt?: number;
 }
 

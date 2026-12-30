@@ -189,3 +189,117 @@ test("DNS TXT domain verification & Origin spoof enforcement protect website sni
     });
     assert.equal(okServer.status, 201);
 });
+
+test("HTML meta-tag domain verification handles attribute order, comments, www fallback, and SSRF", async () => {
+  const store = new FtdpStore();
+  const dnsZone = new Map<string, string[][]>();
+  const htmlPages = new Map<string, string>();
+  const resolvedIps = new Map<string, Array<{ address: string; family: number }>>([
+    ["meta-site.example", [{ address: "93.184.216.34", family: 4 }]],
+    ["www.meta-site.example", [{ address: "93.184.216.34", family: 4 }]],
+    ["private-target.example", [{ address: "127.0.0.1", family: 4 }]],
+    ["www.private-target.example", [{ address: "169.254.169.254", family: 4 }]],
+  ]);
+
+  const { fetchImpl } = createFtdpServer({
+    store,
+    txtResolver: async (hostname) => {
+      const entries = dnsZone.get(hostname.toLowerCase());
+      if (!entries) throw new Error(`ENOTFOUND ${hostname}`);
+      return entries;
+    },
+    outboundFetchOpts: {
+      lookupAll: async (hostname) => {
+        const recs = resolvedIps.get(hostname.toLowerCase());
+        if (!recs) throw new Error(`ENOTFOUND ${hostname}`);
+        return recs;
+      },
+      fetchImpl: (async (input: string | URL | Request) => {
+        const url = String(input);
+        const body = htmlPages.get(url);
+        if (body === undefined) return new Response("not found", { status: 404 });
+        return new Response(body, { status: 200, headers: { "content-type": "text/html" } });
+      }) as typeof fetch,
+    },
+  });
+
+  const base = "http://ftdp.local";
+  const depId = ethers.keccak256(ethers.toUtf8Bytes("meta-site-dep"));
+  assert.equal(
+    (
+      await fetchImpl(`${base}/api/v1/deployments`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: depId,
+          organizationId: "org-meta",
+          name: "Meta Site",
+          adminAddress: ethers.ZeroAddress,
+        }),
+      })
+    ).status,
+    201
+  );
+
+  // Register meta-site.example and confirm metaTag is returned
+  const regRes = await fetchImpl(`${base}/api/v1/deployments/${depId}/domains`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ domain: "meta-site.example" }),
+  });
+  assert.equal(regRes.status, 201);
+  const regJson = (await regRes.json()) as { data: { txtValue: string }; metaTag: string };
+  assert.equal(regJson.metaTag, `<meta name="ftdp-verify" content="${regJson.data.txtValue}">`);
+
+  // Commented-out tag or wrong token must NOT verify
+  htmlPages.set(
+    "https://meta-site.example/",
+    `<html><head><!-- ${regJson.metaTag} --><meta name="ftdp-verify" content="${regJson.data.txtValue}extra"></head></html>`
+  );
+  const failRes = await fetchImpl(`${base}/api/v1/deployments/${depId}/domains/verify`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ domain: "meta-site.example" }),
+  });
+  assert.equal(failRes.status, 400);
+
+  // Valid reversed-attribute single-quoted tag on www. fallback succeeds
+  htmlPages.set(
+    "https://www.meta-site.example/",
+    `<html><head><META content='${regJson.data.txtValue}' NAME='ftdp-verify' /></head></html>`
+  );
+  const okRes = await fetchImpl(`${base}/api/v1/deployments/${depId}/domains/verify`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ domain: "meta-site.example" }),
+  });
+  assert.equal(okRes.status, 200);
+  const okJson = (await okRes.json()) as {
+    verified: boolean;
+    verifiedVia: string;
+    matchedHost: string;
+    matchedUrl: string;
+  };
+  assert.equal(okJson.verified, true);
+  assert.equal(okJson.verifiedVia, "html-meta");
+  assert.equal(okJson.matchedHost, "www.meta-site.example");
+  assert.equal(okJson.matchedUrl, "https://www.meta-site.example/");
+
+  // SSRF guard blocks private/metadata IPs even when HTML contains exact token
+  const privReg = await fetchImpl(`${base}/api/v1/deployments/${depId}/domains`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ domain: "private-target.example" }),
+  });
+  const privJson = (await privReg.json()) as { data: { txtValue: string } };
+  htmlPages.set(
+    "https://private-target.example/",
+    `<meta name="ftdp-verify" content="${privJson.data.txtValue}">`
+  );
+  const ssrfRes = await fetchImpl(`${base}/api/v1/deployments/${depId}/domains/verify`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ domain: "private-target.example", method: "meta" }),
+  });
+  assert.equal(ssrfRes.status, 400);
+});

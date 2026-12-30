@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import dns from "dns";
 import { normalizeDomainInput } from "@ftdp/sdk";
+import { safeOutboundFetch, SafeFetchOptions } from "./agentic/ssrfGuard";
 
 export interface DomainVerificationRecord {
   domain: string;
@@ -8,6 +9,7 @@ export interface DomainVerificationRecord {
   txtHost: string;
   txtValue: string;
   verified: boolean;
+  verifiedVia?: "dns-txt" | "html-meta";
   createdAt: number;
   verifiedAt?: number;
 }
@@ -94,6 +96,82 @@ export async function verifyDomainTxtRecord(
       }
     } catch {
       // NXDOMAIN / ENODATA on one candidate host — try fallback
+    }
+  }
+  return { verified: false };
+}
+
+const MAX_META_HTML_BYTES = 128 * 1024; // 128 KiB — <head> meta tag sits near top of document
+
+export function buildMetaVerificationTag(record: DomainVerificationRecord): string {
+  return `<meta name="ftdp-verify" content="${record.txtValue}">`;
+}
+
+/**
+ * Extracts exact `content` values from `<meta name="ftdp-verify" content="...">` tags
+ * while stripping HTML comments and supporting either attribute ordering or quote style.
+ */
+export function extractFtdpMetaValues(rawHtml: string): string[] {
+  const html = rawHtml.slice(0, MAX_META_HTML_BYTES).replace(/<!--[\s\S]*?-->/g, "");
+  const values: string[] = [];
+  const metaTagRe = /<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+  const attrRe = /\b([a-zA-Z_:][-a-zA-Z0-9_.:]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+  let tagMatch: RegExpExecArray | null;
+  while ((tagMatch = metaTagRe.exec(html)) !== null) {
+    const tag = tagMatch[0];
+    let nameVal = "";
+    let contentVal: string | null = null;
+    attrRe.lastIndex = 0;
+    let attrMatch: RegExpExecArray | null;
+    while ((attrMatch = attrRe.exec(tag)) !== null) {
+      const k = attrMatch[1].toLowerCase();
+      const v = attrMatch[2] ?? attrMatch[3] ?? attrMatch[4] ?? "";
+      if (k === "name") nameVal = v.trim().toLowerCase();
+      else if (k === "content") contentVal = v.trim();
+    }
+    if (nameVal === "ftdp-verify" && contentVal !== null) {
+      values.push(contentVal);
+    }
+  }
+  return values;
+}
+
+/**
+ * Verifies domain ownership by fetching `https://<domain>/` (and `https://www.<domain>/` fallback)
+ * through `safeOutboundFetch` (SSRF-guarded, DNS-pinned, HTTPS-only, no redirects) and checking
+ * for an exact `<meta name="ftdp-verify" content="ftdp-verify=...">` match.
+ */
+export async function verifyDomainHtmlMeta(
+  record: DomainVerificationRecord,
+  fetchOpts?: Pick<SafeFetchOptions, "lookupAll" | "fetchImpl" | "timeoutMs">
+): Promise<{ verified: boolean; matchedHost?: string; matchedUrl?: string }> {
+  if (!record.domain || isSharedPublicSuffix(record.domain)) {
+    return { verified: false };
+  }
+  const hostsToCheck = record.domain.startsWith("www.")
+    ? [record.domain]
+    : [record.domain, `www.${record.domain}`];
+  for (const host of hostsToCheck) {
+    const url = `https://${host}/`;
+    try {
+      const res = await safeOutboundFetch(url, {
+        method: "GET",
+        headers: {
+          Accept: "text/html,application/xhtml+xml",
+          "User-Agent": "FTDP-Domain-Verifier/1.0",
+        },
+        timeoutMs: Math.min(fetchOpts?.timeoutMs ?? 5000, 8000),
+        lookupAll: fetchOpts?.lookupAll,
+        fetchImpl: fetchOpts?.fetchImpl,
+      });
+      if (!res.ok) continue;
+      const bodyText = await res.text();
+      const metaValues = extractFtdpMetaValues(bodyText);
+      if (metaValues.includes(record.txtValue)) {
+        return { verified: true, matchedHost: host, matchedUrl: url };
+      }
+    } catch {
+      // Unreachable / SSRF-blocked / redirect rejected — try next candidate host
     }
   }
   return { verified: false };

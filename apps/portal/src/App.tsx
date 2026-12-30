@@ -24,6 +24,7 @@ import { DeveloperHub } from "./components/DeveloperHub";
 import { OnboardWizard } from "./components/OnboardWizard";
 import { PublisherDashboard } from "./components/PublisherDashboard";
 import { LegalPages, LegalTopic } from "./components/LegalPages";
+import { ConsentBanner } from "./components/ConsentBanner";
 import { useFtdpAuth } from "./components/PrivyAuthProvider";
 import { Navbar } from "./components/Navbar";
 import { Footer } from "./components/Footer";
@@ -793,13 +794,17 @@ export default function App() {
         setDomains((prev) => prev.map((d) => (d.domain === rec.domain ? rec : d)));
         setActiveDomain(rec);
       }
-      notify(`Verified ${rec.domain} via ${payload.matchedHost || rec.txtHost}!`);
+      notify(
+        payload.matchedHost
+          ? `Verified ${rec.domain} via ${payload.matchedHost}!`
+          : `Verified ${rec.domain}!`
+      );
       return rec;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       notify(
-        msg.toLowerCase().includes("txt")
-          ? "We didn't see the TXT record on DNS yet — wait 1–2 minutes after saving at your domain host and click Verify again."
+        msg.toLowerCase().includes("txt") || msg.toLowerCase().includes("meta")
+          ? "We didn't see the DNS TXT record or HTML <meta name=\"ftdp-verify\"> tag yet — wait 1–2 minutes after saving and click Verify again."
           : msg,
         true
       );
@@ -1287,6 +1292,8 @@ export default function App() {
         onOpenDevelopers={openDevelopers}
         onOpenLegal={openLegal}
       />
+
+      <ConsentBanner onOpenPrivacy={() => openLegal("privacy")} />
 
       {statusMsg && (
         <div

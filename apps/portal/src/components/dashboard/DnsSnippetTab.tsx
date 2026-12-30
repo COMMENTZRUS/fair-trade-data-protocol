@@ -94,8 +94,12 @@ export function DnsSnippetTab({
                   <div style={{ marginTop: "0.25em" }}>
                     <strong>Value:</strong> {dom.txtValue}
                   </div>
+                  <div style={{ marginTop: "0.35em" }}>
+                    <strong>Or HTML &lt;head&gt; Meta:</strong>{" "}
+                    {`<meta name="ftdp-verify" content="${dom.txtValue}">`}
+                  </div>
                 </div>
-                <div className="ftd-row" style={{ gap: "0.45em" }}>
+                <div className="ftd-row" style={{ gap: "0.45em", flexWrap: "wrap" }}>
                   <button
                     type="button"
                     className="ftd-btn ftd-btn-outline ftd-btn-sm"
@@ -110,6 +114,18 @@ export function DnsSnippetTab({
                   >
                     Copy Value
                   </button>
+                  <button
+                    type="button"
+                    className="ftd-btn ftd-btn-outline ftd-btn-sm"
+                    onClick={() =>
+                      onCopy(
+                        "HTML Meta Tag",
+                        `<meta name="ftdp-verify" content="${dom.txtValue}">`
+                      )
+                    }
+                  >
+                    Copy Meta Tag
+                  </button>
                   {!dom.verified && (
                     <button
                       type="button"
@@ -117,7 +133,7 @@ export function DnsSnippetTab({
                       className="ftd-btn ftd-btn-primary ftd-btn-sm"
                       onClick={() => void onVerifyDomain(dom.domain)}
                     >
-                      {dnsBusy ? "Checking..." : "Verify DNS Now"}
+                      {dnsBusy ? "Checking..." : "Verify Now (DNS or Meta)"}
                     </button>
                   )}
                 </div>
