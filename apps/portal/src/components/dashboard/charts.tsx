@@ -307,7 +307,7 @@ export function SignalMixDonut({
               onMouseLeave={() => setHoveredSlice(null)}
             />
           ))}
-          <text x="78" y="72" textAnchor="middle" fontFamily="MuseoModerno, sans-serif" fontSize="22" fontWeight="600" fill="#124E73">
+          <text x="78" y="72" textAnchor="middle" fontFamily="Plus Jakarta Sans, sans-serif" fontSize="22" fontWeight="600" fill="#124E73">
             {activeSlice ? `${activeSlice.pct}%` : totalEvents}
           </text>
           <text x="78" y="90" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#64748B">

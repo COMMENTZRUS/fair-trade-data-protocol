@@ -172,7 +172,10 @@ const HERO_TABS = [
     deploymentId: "your-verified-site-id",
     consentFlags: "11",
     payoutRail: "solana-usdc",
-    autoCapture: { pageViews: true, clicks: true, scrollDepth: true, forms: true, cookies: true },
+    autoCapture: {
+      pageViews: true, clicks: true, scrollDepth: true,
+      forms: true, cookies: true, ecommerce: true,
+    },
     compliance: { policyVersion: "2026-04", defaultListSlug: "newsletter" }
   });
 </script>`,
@@ -1220,10 +1223,11 @@ export function LandingPage({
                       style={{
                         fontFamily: "var(--v2-mono)",
                         fontSize: "0.68rem",
+                        fontWeight: 700,
                         textTransform: "uppercase",
                         letterSpacing: "0.06em",
-                        opacity: activeLayer === idx ? 0.85 : 0.65,
-                        color: activeLayer === idx ? "#8ee0d6" : "var(--v2-navy)",
+                        opacity: 1,
+                        color: activeLayer === idx ? "#8ee0d6" : "#0b544d",
                       }}
                     >
                       {layer.tag}
@@ -1235,11 +1239,19 @@ export function LandingPage({
                         fontWeight: 700,
                         letterSpacing: "-0.015em",
                         margin: "3px 0 4px",
+                        color: activeLayer === idx ? "#ffffff" : "#0f293b",
                       }}
                     >
                       {layer.title}
                     </div>
-                    <div style={{ fontSize: "0.84rem", opacity: 0.82, lineHeight: 1.42 }}>
+                    <div
+                      style={{
+                        fontSize: "0.84rem",
+                        opacity: 1,
+                        lineHeight: 1.42,
+                        color: activeLayer === idx ? "rgba(230,242,249,0.9)" : "#334e62",
+                      }}
+                    >
                       {layer.subtitle}
                     </div>
                   </div>

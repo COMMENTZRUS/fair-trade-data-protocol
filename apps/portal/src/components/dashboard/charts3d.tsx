@@ -499,7 +499,7 @@ export function SignalMix3DDonut({
             x={cx}
             y={cy - 2}
             textAnchor="middle"
-            fontFamily="MuseoModerno, sans-serif"
+            fontFamily="Plus Jakarta Sans, sans-serif"
             fontSize="24"
             fontWeight="600"
             fill="#FFFFFF"
@@ -1067,7 +1067,7 @@ function Radial3DGauge({
           transform="rotate(-90 46 46)"
           style={{ filter: `drop-shadow(0 0 6px ${glow})` }}
         />
-        <text x="46" y="50" textAnchor="middle" fontFamily="MuseoModerno, sans-serif" fontSize="16" fontWeight="600" fill="#FFFFFF">
+        <text x="46" y="50" textAnchor="middle" fontFamily="Plus Jakarta Sans, sans-serif" fontSize="16" fontWeight="600" fill="#FFFFFF">
           {valueText}
         </text>
       </svg>

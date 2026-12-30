@@ -209,7 +209,7 @@ export function AnalyticsTab({
               <rect x={node.x} y="14" width="180" height="100" rx="10" fill="rgba(15, 29, 40, 0.58)" stroke={node.accent} strokeOpacity="0.55" strokeWidth="1.5" />
               <rect x={node.x + 12} y="24" width="6" height="6" rx="3" fill={node.accent} />
               <text x={node.x + 24} y="31" fill={node.accent} fontSize="9.5" fontWeight="700" letterSpacing="0.06em">{node.badge}</text>
-              <text x={node.x + 12} y="62" fill="#FFFFFF" fontFamily="MuseoModerno, sans-serif" fontSize="14.5" fontWeight="500">{node.title}</text>
+              <text x={node.x + 12} y="62" fill="#FFFFFF" fontFamily="Plus Jakarta Sans, sans-serif" fontSize="14.5" fontWeight="500">{node.title}</text>
               <text x={node.x + 12} y="92" fill="rgba(255,255,255,0.78)" fontSize="11.5">{node.metric}</text>
             </g>
           ))}

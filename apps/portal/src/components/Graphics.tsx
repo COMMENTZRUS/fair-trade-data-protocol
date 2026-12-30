@@ -109,14 +109,14 @@ export function ProtocolFlowDiagram({ dark = true }: { dark?: boolean }) {
             stroke={cardStroke}
             strokeWidth="1.5"
           />
-          <rect x={s.x + 14} y="28" width="136" height="22" rx="11" fill={pillFill} />
+          <rect x={s.x + 14} y="28" width={s.badge.length > 18 ? 172 : 138} height="22" rx="11" fill={pillFill} />
           <text
             x={s.x + 24}
             y="43"
             fill={accent}
-            fontFamily="Source Sans 3, sans-serif"
+            fontFamily="Inter, Source Sans 3, sans-serif"
             fontSize="10.5"
-            fontWeight="600"
+            fontWeight="700"
             letterSpacing="0.5"
           >
             {s.badge}
@@ -125,7 +125,7 @@ export function ProtocolFlowDiagram({ dark = true }: { dark?: boolean }) {
             x={s.x + 14}
             y="78"
             fill={heading}
-            fontFamily="MuseoModerno, sans-serif"
+            fontFamily="Plus Jakarta Sans, sans-serif"
             fontSize="19"
             fontWeight="500"
           >
@@ -187,7 +187,7 @@ export function DataUnionCoopDiagram() {
       ].map((b) => (
         <g key={b.title}>
           <rect x={b.x} y="34" width="220" height="70" rx="5" fill="#FFFFFF" stroke="#D9D4C9" strokeWidth="1.5" />
-          <text x={b.x + 14} y="62" fill="#124E73" fontFamily="MuseoModerno, sans-serif" fontSize="15.5" fontWeight="500">
+          <text x={b.x + 14} y="62" fill="#124E73" fontFamily="Plus Jakarta Sans, sans-serif" fontSize="15.5" fontWeight="500">
             {b.title}
           </text>
           <text x={b.x + 14} y="85" fill="#2B4150" fontFamily="Source Sans 3, sans-serif" fontSize="12.5">
@@ -199,7 +199,7 @@ export function DataUnionCoopDiagram() {
 
       {/* Middle Band: Privacy Firewall + Source Network DefraDB */}
       <rect x="16" y="144" width="928" height="74" rx="6" fill="#2B4150" />
-      <text x="36" y="174" fill="#FFFFFF" fontFamily="MuseoModerno, sans-serif" fontSize="18" fontWeight="500">
+      <text x="36" y="174" fill="#FFFFFF" fontFamily="Plus Jakarta Sans, sans-serif" fontSize="18" fontWeight="500">
         FTDP Reference Node + Source Network defradb.rs (Apache-2.0 / MIT)
       </text>
       <text x="36" y="200" fill="#92BAD3" fontFamily="Source Sans 3, sans-serif" fontSize="13.5">
@@ -212,7 +212,7 @@ export function DataUnionCoopDiagram() {
 
       {/* Bottom Row: Solana MultiSplitter Data Unions + Buyers */}
       <rect x="16" y="260" width="452" height="86" rx="6" fill="#F3EEE3" stroke="#325F7B" strokeWidth="1.5" />
-      <text x="34" y="288" fill="#124E73" fontFamily="MuseoModerno, sans-serif" fontSize="17" fontWeight="500">
+      <text x="34" y="288" fill="#124E73" fontFamily="Plus Jakarta Sans, sans-serif" fontSize="17" fontWeight="500">
         Solana O(1) MultiSplitter Data Unions (Live on Mainnet-Beta)
       </text>
       <text x="34" y="312" fill="#2B4150" fontFamily="Source Sans 3, sans-serif" fontSize="13">
@@ -223,7 +223,7 @@ export function DataUnionCoopDiagram() {
       </text>
 
       <rect x="492" y="260" width="452" height="86" rx="6" fill="#FFFFFF" stroke="#D9D4C9" strokeWidth="1.5" />
-      <text x="510" y="288" fill="#124E73" fontFamily="MuseoModerno, sans-serif" fontSize="17" fontWeight="500">
+      <text x="510" y="288" fill="#124E73" fontFamily="Plus Jakarta Sans, sans-serif" fontSize="17" fontWeight="500">
         Ethical Data Buyers (AI Labs, Advertisers, Agents)
       </text>
       <text x="510" y="312" fill="#2B4150" fontFamily="Source Sans 3, sans-serif" fontSize="13">
@@ -293,7 +293,7 @@ export function RoadmapTimelineDiagram() {
           <text x={n.x + 12} y="82" fill="#92BAD3" fontFamily="Source Sans 3, sans-serif" fontSize="10.5" fontWeight="600" letterSpacing="0.5">
             {n.phase} • {n.status}
           </text>
-          <text x={n.x + 12} y="108" fill="#FFFFFF" fontFamily="MuseoModerno, sans-serif" fontSize="16" fontWeight="500">
+          <text x={n.x + 12} y="108" fill="#FFFFFF" fontFamily="Plus Jakarta Sans, sans-serif" fontSize="16" fontWeight="500">
             {n.title}
           </text>
           <text x={n.x + 12} y="134" fill="rgba(255,255,255,0.82)" fontFamily="Source Sans 3, sans-serif" fontSize="12.2">
@@ -406,7 +406,7 @@ export function UserJourneyDiagram({
               y="110"
               textAnchor="middle"
               fill={isActive ? "#124E73" : "#FFFFFF"}
-              fontFamily="MuseoModerno, sans-serif"
+              fontFamily="Plus Jakarta Sans, sans-serif"
               fontSize="16"
               fontWeight="500"
             >

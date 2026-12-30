@@ -332,9 +332,19 @@ pre code {
 }
 
 .v2-eyebrow.gold {
-  background: rgba(228, 156, 48, 0.16);
-  color: #f8cc7c;
-  border-color: rgba(228, 156, 48, 0.42);
+  background: rgba(217, 132, 16, 0.14);
+  color: #7c4400;
+  border-color: rgba(180, 95, 6, 0.36);
+}
+
+.v2-band-dark .v2-eyebrow.gold,
+.v2-hero .v2-eyebrow.gold,
+.v2-card-dark .v2-eyebrow.gold,
+.v2-stack-detail .v2-eyebrow.gold,
+.v2-cta-banner .v2-eyebrow.gold {
+  background: rgba(228, 156, 48, 0.18);
+  color: #fde09b;
+  border-color: rgba(228, 156, 48, 0.45);
 }
 
 .v2-section-h2 {
@@ -435,9 +445,10 @@ pre code {
 }
 
 .v2-hero-actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+  max-width: 510px;
   margin-bottom: 13px;
 }
 
@@ -555,6 +566,8 @@ pre code {
   line-height: 1.5;
   color: #d8ecf7;
   max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
 }
@@ -670,6 +683,7 @@ pre code {
   border-radius: 10px;
   border: 1px solid var(--v2-border);
   background: #ffffff;
+  color: #0f293b;
   cursor: pointer;
   transition: all 180ms ease;
 }
@@ -740,15 +754,15 @@ pre code {
 }
 
 .v2-pill.gold {
-  background: rgba(228, 156, 48, 0.16);
-  color: #9a5d08;
-  border-color: rgba(228, 156, 48, 0.4);
+  background: rgba(217, 132, 16, 0.15);
+  color: #784200;
+  border-color: rgba(180, 95, 6, 0.38);
 }
 
 .v2-pill.aqua {
-  background: rgba(104, 199, 189, 0.16);
-  color: #0f6860;
-  border-color: rgba(104, 199, 189, 0.42);
+  background: rgba(15, 118, 110, 0.12);
+  color: #0b544d;
+  border-color: rgba(15, 118, 110, 0.34);
 }
 
 .v2-pill.demo {
@@ -1000,10 +1014,15 @@ pre code {
 
 /* ==================== USE CASES & SIMULATOR ==================== */
 .v2-usecase-selector {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 10px;
   margin-bottom: 24px;
+}
+
+.v2-usecase-selector > .v2-usecase-tab {
+  flex: 0 1 calc(25% - 8px);
 }
 
 .v2-usecase-tab {
@@ -1533,8 +1552,8 @@ pre code {
     padding: 5px 8px;
     font-size: 0.84rem;
   }
-  .v2-usecase-selector {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+  .v2-usecase-selector > .v2-usecase-tab {
+    flex: 0 1 calc(33.333% - 7px);
   }
   .v2-grid-4 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1663,9 +1682,11 @@ pre code {
   .v2-telemetry-bar > :last-child {
     grid-column: 1 / -1;
   }
-  .v2-usecase-selector,
   .v2-footer-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .v2-usecase-selector > .v2-usecase-tab {
+    flex: 0 1 calc(50% - 5px);
   }
   .v2-docs-article {
     padding: 20px 16px;
@@ -1716,7 +1737,8 @@ pre code {
     margin-bottom: 20px;
   }
   .v2-hero-actions {
-    flex-direction: column;
+    grid-template-columns: minmax(0, 1fr);
+    max-width: none;
     gap: 10px;
   }
   .v2-hero-actions .v2-btn {
@@ -1801,8 +1823,10 @@ pre code {
     min-height: 44px;
   }
   .v2-usecase-selector {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
+  }
+  .v2-usecase-selector > .v2-usecase-tab {
+    flex: 0 1 calc(50% - 4px);
   }
   .v2-usecase-tab {
     padding: 11px 12px;

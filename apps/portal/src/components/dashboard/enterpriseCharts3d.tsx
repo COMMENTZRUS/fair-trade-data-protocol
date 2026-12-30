@@ -468,7 +468,7 @@ export function PrivateUnionVault3D({
                 strokeWidth="0.9"
               />
             ))}
-            <text x="120" y="90" textAnchor="middle" fontFamily="MuseoModerno, sans-serif" fontSize="22" fontWeight="600" fill="#FFFFFF">
+            <text x="120" y="90" textAnchor="middle" fontFamily="Plus Jakarta Sans, sans-serif" fontSize="22" fontWeight="600" fill="#FFFFFF">
               {pubPct}%
             </text>
             <text x="120" y="106" textAnchor="middle" fontSize="9" fontWeight="700" fill="#FDE08B">
@@ -598,7 +598,7 @@ export function CleanRoomOverlap3D({
               <text x="150" y="132" textAnchor="middle" fontSize="10" fontWeight="700" fill="#7CE5DA">
                 PARTNER A
               </text>
-              <text x="150" y="152" textAnchor="middle" fontFamily="MuseoModerno, sans-serif" fontSize="22" fontWeight="600" fill="#FFFFFF">
+              <text x="150" y="152" textAnchor="middle" fontFamily="Plus Jakarta Sans, sans-serif" fontSize="22" fontWeight="600" fill="#FFFFFF">
                 {totalA.toLocaleString()}
               </text>
             </g>
@@ -623,7 +623,7 @@ export function CleanRoomOverlap3D({
               <text x="410" y="132" textAnchor="middle" fontSize="10" fontWeight="700" fill="#FDE08B">
                 PARTNER B
               </text>
-              <text x="410" y="152" textAnchor="middle" fontFamily="MuseoModerno, sans-serif" fontSize="22" fontWeight="600" fill="#FFFFFF">
+              <text x="410" y="152" textAnchor="middle" fontFamily="Plus Jakarta Sans, sans-serif" fontSize="22" fontWeight="600" fill="#FFFFFF">
                 {totalB.toLocaleString()}
               </text>
             </g>
@@ -643,7 +643,7 @@ export function CleanRoomOverlap3D({
             >
               <ellipse cx="280" cy="136" rx="46" ry="30" fill="rgba(34, 197, 94, 0.35)" filter={`url(#dcrOverlapGlow-${uid})`} />
               {isoPrism(280, 148, 56, 68, 16, -11, { top: "#BBF7D0", front: "#16A34A", side: "#14532D" }, "#FFFFFF")}
-              <text x="280" y="108" textAnchor="middle" fontFamily="MuseoModerno, sans-serif" fontSize="20" fontWeight="700" fill="#FFFFFF">
+              <text x="280" y="108" textAnchor="middle" fontFamily="Plus Jakarta Sans, sans-serif" fontSize="20" fontWeight="700" fill="#FFFFFF">
                 {overlap.toLocaleString()}
               </text>
               <text x="280" y="124" textAnchor="middle" fontSize="8.8" fontWeight="700" fill="#DCFCE7" letterSpacing="0.06em">
@@ -780,7 +780,7 @@ export function PrivacyBudget3DGauge({
             {remainingFrac > 0 && (
               <path d={ringArcPath(84, 72, 58, 40, 36, 25, startA, remEnd, 0)} fill={budgetColor.front} stroke="rgba(255,255,255,0.35)" strokeWidth="0.8" />
             )}
-            <text x="84" y="70" textAnchor="middle" fontFamily="MuseoModerno, sans-serif" fontSize="18" fontWeight="600" fill="#FFFFFF">
+            <text x="84" y="70" textAnchor="middle" fontFamily="Plus Jakarta Sans, sans-serif" fontSize="18" fontWeight="600" fill="#FFFFFF">
               {dpEnabled ? remaining.toFixed(1) : `k≥${safeK}`}
             </text>
             <text x="84" y="84" textAnchor="middle" fontSize="8" fontWeight="700" fill={budgetColor.top}>
@@ -816,7 +816,7 @@ export function PrivacyBudget3DGauge({
                 strokeWidth="0.8"
               />
             ))}
-            <text x="84" y="70" textAnchor="middle" fontFamily="MuseoModerno, sans-serif" fontSize="18" fontWeight="600" fill="#FFFFFF">
+            <text x="84" y="70" textAnchor="middle" fontFamily="Plus Jakarta Sans, sans-serif" fontSize="18" fontWeight="600" fill="#FFFFFF">
               {partners.length > 0 ? `${totalPartnerPct}%` : "—"}
             </text>
             <text x="84" y="84" textAnchor="middle" fontSize="8" fontWeight="700" fill="#FDE08B">
