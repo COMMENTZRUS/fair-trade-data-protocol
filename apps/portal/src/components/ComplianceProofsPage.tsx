@@ -1979,22 +1979,13 @@ const res = await sendSmsWithFtdpGate({
               const p = pluginConfigs[id];
               const isSelected = activePlugin === id;
               return (
-                <div
+                <article
                   key={id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => setActivePlugin(id)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setActivePlugin(id);
-                    }
-                  }}
+                  aria-label={`${p.name} integration`}
                   style={{
                     textAlign: "left",
                     padding: "16px",
                     borderRadius: 14,
-                    cursor: "pointer",
                     display: "flex",
                     flexDirection: "column",
                     gap: 10,
@@ -2005,13 +1996,30 @@ const res = await sendSmsWithFtdpGate({
                     transition: "transform 0.12s ease, box-shadow 0.12s ease",
                   }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <button
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => setActivePlugin(id)}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 10,
+                      width: "100%",
+                      background: "transparent",
+                      border: 0,
+                      padding: 0,
+                      color: "inherit",
+                      font: "inherit",
+                      textAlign: "left",
+                      cursor: "pointer",
+                    }}
+                  >
                     <PluginLogo id={id} size={36} />
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: "1.02rem", fontWeight: 800, lineHeight: 1.15 }}>{p.name}</div>
-                      <div style={{ fontSize: "0.72rem", opacity: isSelected ? 0.85 : 0.68 }}>{p.badge}</div>
-                    </div>
-                  </div>
+                    <span style={{ minWidth: 0, display: "block" }}>
+                      <span style={{ display: "block", fontSize: "1.02rem", fontWeight: 800, lineHeight: 1.15 }}>{p.name}</span>
+                      <span style={{ display: "block", fontSize: "0.72rem", opacity: isSelected ? 0.85 : 0.68 }}>{p.badge}</span>
+                    </span>
+                  </button>
                   <div
                     style={{
                       marginTop: "auto",
@@ -2024,10 +2032,7 @@ const res = await sendSmsWithFtdpGate({
                     <a
                       href={p.downloadUrl}
                       download={p.downloadFilename}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setActivePlugin(id);
-                      }}
+                      onClick={() => setActivePlugin(id)}
                       style={{
                         fontSize: "0.74rem",
                         fontWeight: 700,
@@ -2038,18 +2043,26 @@ const res = await sendSmsWithFtdpGate({
                     >
                       ↓ {p.ctaLabel}
                     </a>
-                    <span
-                      aria-hidden="true"
+                    <button
+                      type="button"
+                      aria-pressed={isSelected}
+                      aria-label={isSelected ? `${p.name} details shown` : `View ${p.name} setup details`}
+                      onClick={() => setActivePlugin(id)}
                       style={{
+                        background: "transparent",
+                        border: 0,
+                        padding: 0,
+                        font: "inherit",
                         fontSize: "0.74rem",
                         fontWeight: 700,
                         color: isSelected ? "#fde68a" : "#0d7377",
+                        cursor: "pointer",
                       }}
                     >
                       {isSelected ? "Active" : "Details →"}
-                    </span>
+                    </button>
                   </div>
-                </div>
+                </article>
               );
             })}
           </div>

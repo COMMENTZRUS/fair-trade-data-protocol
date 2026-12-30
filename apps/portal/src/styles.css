@@ -279,6 +279,7 @@ pre,
 }
 
 .ftd-mobile-link {
+  display: block;
   width: 100%;
   text-align: left;
   background: transparent;
@@ -289,6 +290,7 @@ pre,
   color: var(--ftd-text-light);
   padding: 10px 12px;
   border-radius: 4px;
+  text-decoration: none;
   cursor: pointer;
   transition: background-color 150ms ease, color 150ms ease;
 }
@@ -936,11 +938,13 @@ pre,
 }
 
 .ftd-dropdown-item {
+  display: block;
   background: transparent;
   border: 0;
   text-align: left;
   padding: 8px 12px;
   border-radius: 4px;
+  text-decoration: none;
   cursor: pointer;
   font-family: var(--ftd-font-body);
   color: var(--ftd-text-light);

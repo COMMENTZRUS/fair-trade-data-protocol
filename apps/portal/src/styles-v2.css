@@ -89,6 +89,8 @@ pre code {
   padding: 0;
   cursor: pointer;
   text-align: left;
+  text-decoration: none;
+  color: inherit;
 }
 
 .v2-brand-logo {
@@ -155,6 +157,8 @@ pre code {
 }
 
 .v2-nav-item {
+  display: inline-flex;
+  align-items: center;
   background: transparent;
   border: 0;
   font-family: var(--ftd-font-body);
@@ -163,6 +167,7 @@ pre code {
   color: var(--v2-slate);
   padding: 7px 10px;
   border-radius: 8px;
+  text-decoration: none;
   cursor: pointer;
   transition: background 160ms ease, color 160ms ease;
   white-space: nowrap;

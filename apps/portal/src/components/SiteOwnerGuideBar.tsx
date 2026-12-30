@@ -16,6 +16,8 @@ export function SiteOwnerGuideBar({ variant = "band" }: SiteOwnerGuideBarProps) 
         <img
           src={SITE_OWNER_GUIDE_BANNER_IMG}
           alt=""
+          aria-hidden="true"
+          decoding="async"
           loading="lazy"
         />
       </div>

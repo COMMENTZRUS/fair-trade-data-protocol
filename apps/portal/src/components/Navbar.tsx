@@ -108,14 +108,28 @@ export function Navbar({
     setMobileMenuOpen(false);
   };
 
+  const learnTopicHash = (topic: LearnTopic): string =>
+    topic === "roadmap" ? "#roadmap" : topic === "data-unions" ? "#data-unions-guide" : `#${topic}`;
+
+  const handleNavAnchorClick =
+    (onNavigate: () => void) => (e: React.MouseEvent<HTMLAnchorElement>) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+        closeAllMenus();
+        return;
+      }
+      e.preventDefault();
+      closeAllMenus();
+      onNavigate();
+    };
+
   const toggleMenu = (menu: Exclude<OpenMenu, null>) => {
     setOpenMenu((prev) => (prev === menu ? null : menu));
   };
 
   const handleMenuArrowKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+    const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'));
     if (items.length === 0) return;
-    const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+    const idx = items.indexOf(document.activeElement as HTMLElement);
     if (e.key === "ArrowDown") {
       e.preventDefault();
       items[(idx + 1 + items.length) % items.length]?.focus();
@@ -179,17 +193,17 @@ export function Navbar({
     <>
       <header className="v2-navbar">
         <div className="v2-navbar-inner">
-          <button
-            type="button"
+          <a
+            href="#home"
             className="v2-brand"
             aria-label="Fair Trade Data Protocol Home"
-            onClick={() => { closeAllMenus(); onGoHome(); }}
+            onClick={handleNavAnchorClick(onGoHome)}
           >
             <img src="/images/hero-logo.png" alt="Fair Trade Data Protocol" className="v2-brand-logo" />
             <span className="v2-brand-text">
               <span className="v2-brand-title">Fair Trade Data</span>
             </span>
-          </button>
+          </a>
 
           <nav className="v2-nav-links" aria-label="Primary navigation">
             <div className="ftd-dropdown" ref={productsRef}>
@@ -205,79 +219,87 @@ export function Navbar({
               </button>
               {openMenu === "products" && (
                 <div className="ftd-dropdown-menu" role="menu" onKeyDown={handleMenuArrowKey}>
-                  <button
-                    type="button"
+                  <a
+                    href="#compliance"
                     role="menuitem"
+                    aria-current={view === "compliance" ? "page" : undefined}
                     className="ftd-dropdown-item"
-                    onClick={() => { closeAllMenus(); onOpenComplianceProofs(); }}
+                    onClick={handleNavAnchorClick(onOpenComplianceProofs)}
                   >
                     <strong>Compliance Suite</strong>
                     <span>GDPR/CCPA/TCPA consent proofs, plugins, Blind Relay &amp; USDC plans</span>
-                  </button>
-                  <button
-                    type="button"
+                  </a>
+                  <a
+                    href="#data-unions"
                     role="menuitem"
+                    aria-current={view === "data-unions" ? "page" : undefined}
                     className="ftd-dropdown-item"
-                    onClick={() => { closeAllMenus(); onOpenDataUnions(); }}
+                    onClick={handleNavAnchorClick(onOpenDataUnions)}
                   >
                     <strong>Live Data Unions</strong>
                     <span>Browse live data pools, free previews, USDC passes &amp; bounties</span>
-                  </button>
-                  <button
-                    type="button"
+                  </a>
+                  <a
+                    href="#private-unions"
                     role="menuitem"
+                    aria-current={view === "private-unions" ? "page" : undefined}
                     className="ftd-dropdown-item"
-                    onClick={() => { closeAllMenus(); onOpenPrivateUnions(); }}
+                    onClick={handleNavAnchorClick(onOpenPrivateUnions)}
                   >
                     <strong>Private Data Unions</strong>
                     <span>Invite-only data co-ops for vetted partners &amp; alliances</span>
-                  </button>
-                  <button
-                    type="button"
+                  </a>
+                  <a
+                    href="#clean-rooms"
                     role="menuitem"
+                    aria-current={view === "clean-rooms" ? "page" : undefined}
                     className="ftd-dropdown-item"
-                    onClick={() => { closeAllMenus(); onOpenCleanRooms(); }}
+                    onClick={handleNavAnchorClick(onOpenCleanRooms)}
                   >
                     <strong>Data Clean Rooms</strong>
                     <span>Compare audience overlap &amp; ad results without sharing raw lists</span>
-                  </button>
-                  <button
-                    type="button"
+                  </a>
+                  <a
+                    href="#living-history"
                     role="menuitem"
+                    aria-current={view === "living-history" ? "page" : undefined}
                     className="ftd-dropdown-item"
-                    onClick={() => { closeAllMenus(); onOpenLivingHistory(); }}
+                    onClick={handleNavAnchorClick(onOpenLivingHistory)}
                   >
                     <strong>Living History App</strong>
                     <span>Free browser sidebar to search &amp; chat with your browsing history</span>
-                  </button>
-                  <button
-                    type="button"
+                  </a>
+                  <a
+                    href="#dashboard"
                     role="menuitem"
+                    aria-current={view === "dashboard" ? "page" : undefined}
                     className="ftd-dropdown-item"
-                    onClick={() => { closeAllMenus(); onOpenDashboard(); }}
+                    onClick={handleNavAnchorClick(onOpenDashboard)}
                   >
                     <strong>Site Owner Dashboard</strong>
                     <span>Manage your websites, Compliance Suite, analytics &amp; USDC payouts</span>
-                  </button>
+                  </a>
                 </div>
               )}
             </div>
 
-            <button
-              type="button"
+            <a
+              href="#data-attacks"
               className={`v2-nav-item ${view === "anti-reconstruction" ? "active" : ""}`}
-              onClick={() => { closeAllMenus(); onOpenAntiReconstruction(); }}
+              aria-current={view === "anti-reconstruction" ? "page" : undefined}
+              onClick={handleNavAnchorClick(onOpenAntiReconstruction)}
             >
               Data Attacks
-            </button>
+            </a>
 
-            <button
-              type="button"
+            <a
+              href="#use-cases"
               className={`v2-nav-item ${view === "use-cases" ? "active" : ""}`}
-              onClick={() => { closeAllMenus(); onOpenUseCases(); }}
+              aria-current={view === "use-cases" ? "page" : undefined}
+              onClick={handleNavAnchorClick(onOpenUseCases)}
             >
               Use Cases
-            </button>
+            </a>
 
             <div className="ftd-dropdown" ref={docsRef}>
               <button
@@ -292,26 +314,28 @@ export function Navbar({
               </button>
               {openMenu === "docs" && (
                 <div className="ftd-dropdown-menu" role="menu" onKeyDown={handleMenuArrowKey}>
-                  <button
-                    type="button"
+                  <a
+                    href="#developers"
                     role="menuitem"
+                    aria-current={view === "developers" ? "page" : undefined}
                     className="ftd-dropdown-item"
-                    onClick={() => { closeAllMenus(); onOpenDevelopers(); }}
+                    onClick={handleNavAnchorClick(onOpenDevelopers)}
                   >
                     <strong>Developer Docs &amp; Sandbox</strong>
                     <span>Code snippets, APIs, MCP tools &amp; interactive test console</span>
-                  </button>
+                  </a>
                   {LEARN_DROPDOWN_ITEMS.map((item) => (
-                    <button
+                    <a
                       key={item.topic}
-                      type="button"
+                      href={learnTopicHash(item.topic)}
                       role="menuitem"
+                      aria-current={view === "learn" && learnTopic === item.topic ? "page" : undefined}
                       className="ftd-dropdown-item"
-                      onClick={() => { closeAllMenus(); onOpenLearn(item.topic); }}
+                      onClick={handleNavAnchorClick(() => onOpenLearn(item.topic))}
                     >
                       <strong>{item.title}</strong>
                       <span>{item.subtitle}</span>
-                    </button>
+                    </a>
                   ))}
                 </div>
               )}
@@ -319,24 +343,24 @@ export function Navbar({
           </nav>
 
           <div className="v2-nav-cta-group">
-            <button
-              type="button"
+            <a
+              href="#onboard"
               className="v2-btn v2-btn-outline v2-btn-sm"
-              onClick={() => { closeAllMenus(); onOpenOnboard(); }}
+              onClick={handleNavAnchorClick(onOpenOnboard)}
             >
               Connect Site
-            </button>
+            </a>
 
             {isSignedIn ? (
               <>
-                <button
-                  type="button"
+                <a
+                  href="#dashboard"
                   className="v2-btn v2-btn-primary v2-btn-sm"
-                  onClick={() => { closeAllMenus(); onOpenDashboard(); }}
+                  onClick={handleNavAnchorClick(onOpenDashboard)}
                   title="Open your Live Data Union Dashboard"
                 >
                   {accountLabel}
-                </button>
+                </a>
                 <button
                   type="button"
                   className="v2-nav-item"
@@ -360,9 +384,13 @@ export function Navbar({
 
           <div className="ftd-mobile-header-actions">
             {isSignedIn ? (
-              <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={() => { closeAllMenus(); onOpenDashboard(); }}>
+              <a
+                href="#dashboard"
+                className="v2-btn v2-btn-primary v2-btn-sm"
+                onClick={handleNavAnchorClick(onOpenDashboard)}
+              >
                 Dashboard
-              </button>
+              </a>
             ) : (
               <button
                 type="button"
@@ -402,101 +430,112 @@ export function Navbar({
 
       <nav id="ftd-mobile-drawer" className={`ftd-mobile-drawer ${mobileMenuOpen ? "is-open" : ""}`} aria-label="Mobile navigation">
         <div className="ftd-mobile-drawer-list">
-          <button
-            type="button"
+          <a
+            href="#home"
+            aria-current={view === "home" ? "page" : undefined}
             className={`ftd-mobile-link ${view === "home" ? "active" : ""}`}
-            onClick={() => { closeAllMenus(); onGoHome(); }}
+            onClick={handleNavAnchorClick(onGoHome)}
           >
             Protocol Home
-          </button>
+          </a>
 
           <div className="ftd-mobile-section-label">Products</div>
-          <button
-            type="button"
+          <a
+            href="#compliance"
+            aria-current={view === "compliance" ? "page" : undefined}
             className={`ftd-mobile-link sub ${view === "compliance" ? "active" : ""}`}
-            onClick={() => { closeAllMenus(); onOpenComplianceProofs(); }}
+            onClick={handleNavAnchorClick(onOpenComplianceProofs)}
           >
             Compliance Suite
-          </button>
-          <button
-            type="button"
+          </a>
+          <a
+            href="#data-unions"
+            aria-current={view === "data-unions" ? "page" : undefined}
             className={`ftd-mobile-link sub ${view === "data-unions" ? "active" : ""}`}
-            onClick={() => { closeAllMenus(); onOpenDataUnions(); }}
+            onClick={handleNavAnchorClick(onOpenDataUnions)}
           >
             Live Data Unions
-          </button>
-          <button
-            type="button"
+          </a>
+          <a
+            href="#private-unions"
+            aria-current={view === "private-unions" ? "page" : undefined}
             className={`ftd-mobile-link sub ${view === "private-unions" ? "active" : ""}`}
-            onClick={() => { closeAllMenus(); onOpenPrivateUnions(); }}
+            onClick={handleNavAnchorClick(onOpenPrivateUnions)}
           >
             Private Data Unions
-          </button>
-          <button
-            type="button"
+          </a>
+          <a
+            href="#clean-rooms"
+            aria-current={view === "clean-rooms" ? "page" : undefined}
             className={`ftd-mobile-link sub ${view === "clean-rooms" ? "active" : ""}`}
-            onClick={() => { closeAllMenus(); onOpenCleanRooms(); }}
+            onClick={handleNavAnchorClick(onOpenCleanRooms)}
           >
             Data Clean Rooms
-          </button>
-          <button
-            type="button"
+          </a>
+          <a
+            href="#living-history"
+            aria-current={view === "living-history" ? "page" : undefined}
             className={`ftd-mobile-link sub ${view === "living-history" ? "active" : ""}`}
-            onClick={() => { closeAllMenus(); onOpenLivingHistory(); }}
+            onClick={handleNavAnchorClick(onOpenLivingHistory)}
           >
             Living History App
-          </button>
-          <button
-            type="button"
+          </a>
+          <a
+            href="#dashboard"
+            aria-current={view === "dashboard" ? "page" : undefined}
             className={`ftd-mobile-link sub ${view === "dashboard" ? "active" : ""}`}
-            onClick={() => { closeAllMenus(); onOpenDashboard(); }}
+            onClick={handleNavAnchorClick(onOpenDashboard)}
           >
             Site Owner Dashboard
-          </button>
+          </a>
 
-          <button
-            type="button"
+          <a
+            href="#data-attacks"
+            aria-current={view === "anti-reconstruction" ? "page" : undefined}
             className={`ftd-mobile-link ${view === "anti-reconstruction" ? "active" : ""}`}
-            onClick={() => { closeAllMenus(); onOpenAntiReconstruction(); }}
+            onClick={handleNavAnchorClick(onOpenAntiReconstruction)}
           >
             Data Attacks
-          </button>
-          <button
-            type="button"
+          </a>
+          <a
+            href="#use-cases"
+            aria-current={view === "use-cases" ? "page" : undefined}
             className={`ftd-mobile-link ${view === "use-cases" ? "active" : ""}`}
-            onClick={() => { closeAllMenus(); onOpenUseCases(); }}
+            onClick={handleNavAnchorClick(onOpenUseCases)}
           >
             Use Cases &amp; Earnings Calculator
-          </button>
+          </a>
 
           <div className="ftd-mobile-section-label">Docs &amp; Guides</div>
-          <button
-            type="button"
+          <a
+            href="#developers"
+            aria-current={view === "developers" ? "page" : undefined}
             className={`ftd-mobile-link sub ${view === "developers" ? "active" : ""}`}
-            onClick={() => { closeAllMenus(); onOpenDevelopers(); }}
+            onClick={handleNavAnchorClick(onOpenDevelopers)}
           >
             Developer Docs &amp; Sandbox
-          </button>
+          </a>
           {LEARN_DROPDOWN_ITEMS.map((item) => (
-            <button
+            <a
               key={item.topic}
-              type="button"
+              href={learnTopicHash(item.topic)}
+              aria-current={view === "learn" && learnTopic === item.topic ? "page" : undefined}
               className={`ftd-mobile-link sub ${view === "learn" && learnTopic === item.topic ? "active" : ""}`}
-              onClick={() => { closeAllMenus(); onOpenLearn(item.topic); }}
+              onClick={handleNavAnchorClick(() => onOpenLearn(item.topic))}
             >
               {item.mobileLabel}
-            </button>
+            </a>
           ))}
 
           <div style={{ marginTop: "12px", display: "flex", gap: "8px", flexWrap: "wrap" }}>
-            <button
-              type="button"
+            <a
+              href="#onboard"
               className="v2-btn v2-btn-gold v2-btn-sm"
               style={{ flex: 1 }}
-              onClick={() => { closeAllMenus(); onOpenOnboard(); }}
+              onClick={handleNavAnchorClick(onOpenOnboard)}
             >
               Connect Website
-            </button>
+            </a>
             {isSignedIn ? (
               <button
                 type="button"
