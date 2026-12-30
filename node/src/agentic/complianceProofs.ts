@@ -1914,6 +1914,7 @@ export function lookupCrossSiteOptIns(params: {
     items.push({
       consentId: c.consentId,
       deploymentId: c.deploymentId,
+      subjectHash: c.subjectHash,
       siteName: dep?.name || c.deploymentId,
       listSlug: c.listSlug,
       purposes: c.purposes,

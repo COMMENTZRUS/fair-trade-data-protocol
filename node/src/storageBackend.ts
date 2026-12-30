@@ -75,6 +75,8 @@ export interface DefraOutboxItem {
   nextAttemptAt: number;
   lastError?: string | null;
   createdAt: number;
+  leaseUntil?: number;
+  deadLetter?: boolean;
 }
 
 export interface RecordWriteEntry {
@@ -376,12 +378,18 @@ export interface StorageBackend {
   getPiiCountAsync?(deploymentId: string): Promise<number>;
   listDueDefraOutbox?(nowSec: number, limit: number): DefraOutboxItem[];
   listDueDefraOutboxAsync?(nowSec: number, limit: number): Promise<DefraOutboxItem[]>;
+  claimDueDefraOutbox?(nowSec: number, limit: number, leaseSec?: number): DefraOutboxItem[];
+  claimDueDefraOutboxAsync?(nowSec: number, limit: number, leaseSec?: number): Promise<DefraOutboxItem[]>;
   ackDefraOutbox?(ids: string[]): void;
   ackDefraOutboxAsync?(ids: string[]): Promise<void>;
-  nackDefraOutbox?(id: string, nextAttemptAt: number, lastError: string): void;
-  nackDefraOutboxAsync?(id: string, nextAttemptAt: number, lastError: string): Promise<void>;
+  nackDefraOutbox?(id: string, nextAttemptAt: number, lastError: string, maxAttempts?: number): void;
+  nackDefraOutboxAsync?(id: string, nextAttemptAt: number, lastError: string, maxAttempts?: number): Promise<void>;
   getDefraOutboxDepth?(): number;
   getDefraOutboxDepthAsync?(): Promise<number>;
+  getDefraOutboxDeadLetterDepth?(): number;
+  getDefraOutboxDeadLetterDepthAsync?(): Promise<number>;
+  refreshUserFlagsAsync?(): Promise<Record<string, Record<string, string>>>;
+  getLastWritePromise?(): Promise<void> | null;
   hasAsyncWrites?: boolean;
   isHealthy?(): boolean;
   ping?(): Promise<boolean>;
@@ -450,9 +458,11 @@ export class SqliteStorageBackend implements StorageBackend {
     iterAnonCursor: SqliteStatementLike;
     enqueueDefraOutbox: SqliteStatementLike;
     listDueDefraOutbox: SqliteStatementLike;
+    leaseDefraOutbox: SqliteStatementLike;
     ackDefraOutbox: SqliteStatementLike;
     nackDefraOutbox: SqliteStatementLike;
     countDefraOutbox: SqliteStatementLike;
+    countDefraOutboxDeadLetter: SqliteStatementLike;
     delDefraOutboxByDep: SqliteStatementLike;
   };
   private closed = false;
@@ -528,12 +538,23 @@ export class SqliteStorageBackend implements StorageBackend {
         attempts INTEGER NOT NULL DEFAULT 0,
         next_attempt_at INTEGER NOT NULL DEFAULT 0,
         last_error TEXT,
-        created_at INTEGER NOT NULL
+        created_at INTEGER NOT NULL,
+        lease_until INTEGER NOT NULL DEFAULT 0,
+        dead_letter INTEGER NOT NULL DEFAULT 0
       );
-      CREATE INDEX IF NOT EXISTS idx_defra_outbox_due ON defra_outbox (next_attempt_at, created_at);
+      CREATE INDEX IF NOT EXISTS idx_defra_outbox_due ON defra_outbox (dead_letter, next_attempt_at, created_at);
     `);
 
-    // Idempotent column migration for existing SQLite databases created before pii_clean / wallet index columns
+    // Idempotent column migration for existing SQLite databases created before pii_clean / wallet index / outbox DLQ columns
+    const outboxCols = new Set(
+      this.mainDb.prepare(`PRAGMA table_info(defra_outbox)`).all().map((c) => String(c.name))
+    );
+    if (!outboxCols.has("lease_until")) {
+      this.mainDb.exec(`ALTER TABLE defra_outbox ADD COLUMN lease_until INTEGER NOT NULL DEFAULT 0`);
+    }
+    if (!outboxCols.has("dead_letter")) {
+      this.mainDb.exec(`ALTER TABLE defra_outbox ADD COLUMN dead_letter INTEGER NOT NULL DEFAULT 0`);
+    }
     const existingCols = new Set(
       this.mainDb.prepare(`PRAGMA table_info(anon_records)`).all().map((c) => String(c.name))
     );
@@ -719,20 +740,30 @@ export class SqliteStorageBackend implements StorageBackend {
       ),
       enqueueDefraOutbox: this.mainDb.prepare(
         `INSERT OR IGNORE INTO defra_outbox
-         (id, deployment_id, record_id, payload_json, attempts, next_attempt_at, last_error, created_at)
-         VALUES (?, ?, ?, ?, 0, ?, NULL, ?)`
+         (id, deployment_id, record_id, payload_json, attempts, next_attempt_at, last_error, created_at, lease_until, dead_letter)
+         VALUES (?, ?, ?, ?, 0, ?, NULL, ?, 0, 0)`
       ),
       listDueDefraOutbox: this.mainDb.prepare(
-        `SELECT id, deployment_id, record_id, payload_json, attempts, next_attempt_at, last_error, created_at
+        `SELECT id, deployment_id, record_id, payload_json, attempts, next_attempt_at, last_error, created_at, lease_until, dead_letter
          FROM defra_outbox
-         WHERE next_attempt_at <= ?
+         WHERE dead_letter = 0 AND next_attempt_at <= ? AND lease_until <= ?
          ORDER BY created_at ASC LIMIT ?`
+      ),
+      leaseDefraOutbox: this.mainDb.prepare(
+        `UPDATE defra_outbox SET lease_until = ? WHERE id = ?`
       ),
       ackDefraOutbox: this.mainDb.prepare(`DELETE FROM defra_outbox WHERE id = ?`),
       nackDefraOutbox: this.mainDb.prepare(
-        `UPDATE defra_outbox SET attempts = attempts + 1, next_attempt_at = ?, last_error = ? WHERE id = ?`
+        `UPDATE defra_outbox
+         SET attempts = attempts + 1,
+             next_attempt_at = ?,
+             last_error = ?,
+             lease_until = 0,
+             dead_letter = CASE WHEN attempts + 1 >= ? THEN 1 ELSE 0 END
+         WHERE id = ?`
       ),
-      countDefraOutbox: this.mainDb.prepare(`SELECT COUNT(*) AS cnt FROM defra_outbox`),
+      countDefraOutbox: this.mainDb.prepare(`SELECT COUNT(*) AS cnt FROM defra_outbox WHERE dead_letter = 0`),
+      countDefraOutboxDeadLetter: this.mainDb.prepare(`SELECT COUNT(*) AS cnt FROM defra_outbox WHERE dead_letter = 1`),
       delDefraOutboxByDep: this.mainDb.prepare(`DELETE FROM defra_outbox WHERE deployment_id = ?`),
     };
   }
@@ -1089,7 +1120,7 @@ export class SqliteStorageBackend implements StorageBackend {
   listDueDefraOutbox(nowSec: number, limit: number): DefraOutboxItem[] {
     if (this.closed) return [];
     const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
-    const rows = this.stmts.listDueDefraOutbox.all(nowSec, safeLimit);
+    const rows = this.stmts.listDueDefraOutbox.all(nowSec, nowSec, safeLimit);
     return rows.map((r) => ({
       id: String(r.id),
       deploymentId: String(r.deployment_id),
@@ -1099,7 +1130,38 @@ export class SqliteStorageBackend implements StorageBackend {
       nextAttemptAt: Number(r.next_attempt_at || 0),
       lastError: r.last_error === null || r.last_error === undefined ? null : String(r.last_error),
       createdAt: Number(r.created_at || 0),
+      leaseUntil: Number(r.lease_until || 0),
+      deadLetter: Number(r.dead_letter || 0) === 1,
     }));
+  }
+
+  claimDueDefraOutbox(nowSec: number, limit: number, leaseSec = 30): DefraOutboxItem[] {
+    if (this.closed) return [];
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+    const leaseUntil = nowSec + Math.max(5, Math.floor(leaseSec));
+    this.mainDb.exec("BEGIN IMMEDIATE");
+    try {
+      const rows = this.stmts.listDueDefraOutbox.all(nowSec, nowSec, safeLimit);
+      for (const r of rows) {
+        this.stmts.leaseDefraOutbox.run(leaseUntil, String(r.id));
+      }
+      this.mainDb.exec("COMMIT");
+      return rows.map((r) => ({
+        id: String(r.id),
+        deploymentId: String(r.deployment_id),
+        recordId: String(r.record_id),
+        payload: JSON.parse(String(r.payload_json)) as DefraOutboxPayload,
+        attempts: Number(r.attempts || 0),
+        nextAttemptAt: Number(r.next_attempt_at || 0),
+        lastError: r.last_error === null || r.last_error === undefined ? null : String(r.last_error),
+        createdAt: Number(r.created_at || 0),
+        leaseUntil,
+        deadLetter: Number(r.dead_letter || 0) === 1,
+      }));
+    } catch (err) {
+      this.mainDb.exec("ROLLBACK");
+      throw err;
+    }
   }
 
   ackDefraOutbox(ids: string[]): void {
@@ -1115,14 +1177,21 @@ export class SqliteStorageBackend implements StorageBackend {
     }
   }
 
-  nackDefraOutbox(id: string, nextAttemptAt: number, lastError: string): void {
+  nackDefraOutbox(id: string, nextAttemptAt: number, lastError: string, maxAttempts = 10): void {
     if (this.closed) return;
-    this.stmts.nackDefraOutbox.run(nextAttemptAt, lastError.slice(0, 300), id);
+    const safeMax = Math.max(1, Math.floor(maxAttempts));
+    this.stmts.nackDefraOutbox.run(nextAttemptAt, lastError.slice(0, 300), safeMax, id);
   }
 
   getDefraOutboxDepth(): number {
     if (this.closed) return 0;
     const row = this.stmts.countDefraOutbox.get();
+    return Number(row?.cnt ?? 0);
+  }
+
+  getDefraOutboxDeadLetterDepth(): number {
+    if (this.closed) return 0;
+    const row = this.stmts.countDefraOutboxDeadLetter.get();
     return Number(row?.cnt ?? 0);
   }
 
@@ -1545,6 +1614,9 @@ export class PostgresStorageBackend implements StorageBackend {
   private readonly piiPool: PgPoolLike;
   private readonly dataDir?: string;
   private readonly inFlight = new Set<Promise<void>>();
+  private readonly writeErrorWindowMs = 30_000;
+  private lastWriteErrorAtMs = 0;
+  private lastWritePromise: Promise<void> | null = null;
   private writeErrors: string[] = [];
   private closed = false;
 
@@ -1557,20 +1629,35 @@ export class PostgresStorageBackend implements StorageBackend {
 
   private track(label: string, fn: () => Promise<void>): Promise<void> {
     if (this.closed) return Promise.resolve();
-    const p = fn().catch((err) => {
+    let opErr: string | undefined;
+    const rawOp = fn().catch((err) => {
       const msg = `${label}: ${err instanceof Error ? err.message : String(err)}`;
+      opErr = msg;
+      this.lastWriteErrorAtMs = Date.now();
       if (this.writeErrors.length < 50) this.writeErrors.push(msg);
       console.error(JSON.stringify({ level: "error", msg: `postgres write failed (${label})`, error: String(err) }));
     });
-    this.inFlight.add(p);
-    void p.finally(() => {
-      this.inFlight.delete(p);
+    const tracked = rawOp.then(() => {
+      if (opErr) throw new Error(`Postgres write error(s): ${opErr}`);
     });
-    return p;
+    // Retain rejection handler on lastWritePromise so unawaited fire-and-forget writes never trigger unhandledRejection
+    tracked.catch(() => {});
+    this.lastWritePromise = tracked;
+    this.inFlight.add(rawOp);
+    void rawOp.finally(() => {
+      this.inFlight.delete(rawOp);
+    });
+    return rawOp;
+  }
+
+  getLastWritePromise(): Promise<void> | null {
+    return this.lastWritePromise;
   }
 
   isHealthy(): boolean {
-    return !this.closed && this.writeErrors.length === 0;
+    if (this.closed) return false;
+    if (this.lastWriteErrorAtMs === 0) return true;
+    return Date.now() - this.lastWriteErrorAtMs > this.writeErrorWindowMs;
   }
 
   async ping(): Promise<boolean> {
@@ -1580,8 +1667,10 @@ export class PostgresStorageBackend implements StorageBackend {
       if (this.piiPool !== this.mainPool) {
         await this.piiPool.query(`SELECT 1`);
       }
-      return this.writeErrors.length === 0;
+      this.lastWriteErrorAtMs = 0;
+      return true;
     } catch {
+      this.lastWriteErrorAtMs = Date.now();
       return false;
     }
   }
@@ -1641,6 +1730,10 @@ export class PostgresStorageBackend implements StorageBackend {
         value_json JSONB NOT NULL,
         updated_at BIGINT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS deployment_counts (
+        deployment_id TEXT PRIMARY KEY,
+        anon_count BIGINT NOT NULL DEFAULT 0
+      );
       CREATE TABLE IF NOT EXISTS defra_outbox (
         id TEXT PRIMARY KEY,
         deployment_id TEXT NOT NULL,
@@ -1649,9 +1742,13 @@ export class PostgresStorageBackend implements StorageBackend {
         attempts INTEGER NOT NULL DEFAULT 0,
         next_attempt_at BIGINT NOT NULL DEFAULT 0,
         last_error TEXT,
-        created_at BIGINT NOT NULL
+        created_at BIGINT NOT NULL,
+        lease_until BIGINT NOT NULL DEFAULT 0,
+        dead_letter INTEGER NOT NULL DEFAULT 0
       );
-      CREATE INDEX IF NOT EXISTS idx_defra_outbox_due ON defra_outbox (next_attempt_at, created_at);
+      ALTER TABLE defra_outbox ADD COLUMN IF NOT EXISTS lease_until BIGINT NOT NULL DEFAULT 0;
+      ALTER TABLE defra_outbox ADD COLUMN IF NOT EXISTS dead_letter INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX IF NOT EXISTS idx_defra_outbox_due ON defra_outbox (dead_letter, next_attempt_at, created_at);
     `);
 
     await this.piiPool.query(`
@@ -1834,110 +1931,19 @@ export class PostgresStorageBackend implements StorageBackend {
     }
     const acceptedIds = new Set<string>();
     const insertedFlags = new Map<string, { depId: string; uid: string; flags: string }>();
-
-    await runInPgTransaction(this.mainPool, async (q) => {
-      for (let i = 0; i < entries.length; i += 200) {
-        const chunk = entries.slice(i, i + 200);
-        const params: unknown[] = [];
-        const placeholders: string[] = [];
-        let p = 1;
-        for (const e of chunk) {
-          // Keep zero-PII `anon_records` fully populated & indexed as the fast SQL query/metering/comment layer even when DefraDB is active
-          const anonObj = e.anon.anon || {};
-          const idx = extractAnonIndexFields(anonObj, e.piiClean);
-          placeholders.push(
-            `($${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++}::jsonb,$${p++}::jsonb,$${p++},$${p++},$${p++})`
-          );
-          params.push(
-            e.deploymentId,
-            e.anon.meta.recordId,
-            e.anon.meta.uidHash.toLowerCase(),
-            (e.anon.meta.dataId || "").toLowerCase(),
-            e.anon.meta.timestamp,
-            idx.kind,
-            idx.targetUri,
-            e.anon.flags,
-            JSON.stringify(e.anon.meta),
-            JSON.stringify(anonObj),
-            idx.piiClean,
-            idx.contributorEvm,
-            idx.contributorSol
-          );
-        }
-        const insertedRes = await q(
-          `INSERT INTO anon_records
-            (deployment_id, record_id, uid_hash, data_id, timestamp, kind, target_uri, flags, meta_json, anon_json, pii_clean, contributor_evm, contributor_sol)
-           VALUES ${placeholders.join(",")}
-           ON CONFLICT (deployment_id, record_id) DO NOTHING
-           RETURNING deployment_id, record_id`,
-          params
-        );
-        for (const row of insertedRes.rows) {
-          acceptedIds.add(`${String(row.deployment_id)}|${String(row.record_id)}`);
-        }
-
-        for (const e of chunk) {
-          const key = `${e.deploymentId}|${e.anon.meta.recordId}`;
-          if (e.flagsChanged && (insertedRes.rows.length === 0 ? false : acceptedIds.has(key))) {
-            const uid = e.anon.meta.uidHash.toLowerCase();
-            insertedFlags.set(`${e.deploymentId}|${uid}`, { depId: e.deploymentId, uid, flags: e.anon.flags });
-          }
-        }
-      }
-
-      if (insertedFlags.size > 0) {
-        const fp: unknown[] = [];
-        const fph: string[] = [];
-        let fpIdx = 1;
-        for (const row of insertedFlags.values()) {
-          fph.push(`($${fpIdx++},$${fpIdx++},$${fpIdx++})`);
-          fp.push(row.depId, row.uid, row.flags);
-        }
-        await q(
-          `INSERT INTO user_flags (deployment_id, uid_hash, flags) VALUES ${fph.join(",")}
-           ON CONFLICT (deployment_id, uid_hash) DO UPDATE SET flags = EXCLUDED.flags`,
-          fp
-        );
-      }
-
-      const outboxItems = entries.filter(
-        (e) => e.defraOutboxPayload && acceptedIds.has(`${e.deploymentId}|${e.anon.meta.recordId}`)
-      );
-      if (outboxItems.length > 0) {
-        const nowSec = Math.floor(Date.now() / 1000);
-        for (let i = 0; i < outboxItems.length; i += 200) {
-          const chunk = outboxItems.slice(i, i + 200);
-          const op: unknown[] = [];
-          const oph: string[] = [];
-          let oIdx = 1;
-          for (const e of chunk) {
-            oph.push(`($${oIdx++},$${oIdx++},$${oIdx++},$${oIdx++}::jsonb,0,0,NULL,$${oIdx++})`);
-            op.push(
-              `${e.deploymentId}|${e.anon.meta.recordId}`,
-              e.deploymentId,
-              e.anon.meta.recordId,
-              JSON.stringify(e.defraOutboxPayload),
-              nowSec
-            );
-          }
-          await q(
-            `INSERT INTO defra_outbox
-               (id, deployment_id, record_id, payload_json, attempts, next_attempt_at, last_error, created_at)
-             VALUES ${oph.join(",")}
-             ON CONFLICT (id) DO NOTHING`,
-            op
-          );
-        }
-      }
-    });
-
-    const piiItems = entries
-      .filter((e) => e.pii && !e.skipLocalPii && !e.indexOnly && acceptedIds.has(`${e.deploymentId}|${e.anon.meta.recordId}`))
+    const acceptedCountsByDep = new Map<string, number>();
+    const piiCandidates = entries
+      .filter((e) => e.pii && !e.skipLocalPii && !e.indexOnly)
       .map((e) => e.pii!);
-    if (piiItems.length > 0) {
+    const samePool = this.piiPool === this.mainPool;
+
+    // When PII lives on a separate Postgres database, write PII FIRST so a piiPool outage
+    // never leaves orphaned anon_records / user_flags / defra_outbox rows committed on mainPool.
+    const preInsertedPii: Array<{ deploymentId: string; recordId: string }> = [];
+    if (!samePool && piiCandidates.length > 0) {
       await runInPgTransaction(this.piiPool, async (q) => {
-        for (let i = 0; i < piiItems.length; i += 200) {
-          const chunk = piiItems.slice(i, i + 200);
+        for (let i = 0; i < piiCandidates.length; i += 200) {
+          const chunk = piiCandidates.slice(i, i + 200);
           const pp: unknown[] = [];
           const pph: string[] = [];
           let ppIdx = 1;
@@ -1945,14 +1951,182 @@ export class PostgresStorageBackend implements StorageBackend {
             pph.push(`($${ppIdx++},$${ppIdx++},$${ppIdx++},$${ppIdx++}::jsonb,$${ppIdx++})`);
             pp.push(item.deploymentId, item.recordId, item.uidHash.toLowerCase(), JSON.stringify(item.pii), item.storedAt);
           }
-          await q(
+          const res = await q(
             `INSERT INTO pii_records (deployment_id, record_id, uid_hash, pii_json, stored_at)
              VALUES ${pph.join(",")}
-             ON CONFLICT (deployment_id, record_id) DO NOTHING`,
+             ON CONFLICT (deployment_id, record_id) DO NOTHING
+             RETURNING deployment_id, record_id`,
             pp
           );
+          for (const row of res.rows) {
+            preInsertedPii.push({ deploymentId: String(row.deployment_id), recordId: String(row.record_id) });
+          }
         }
       });
+    }
+
+    const rollbackPiiKeys = async (keys: Array<{ deploymentId: string; recordId: string }>) => {
+      if (keys.length === 0) return;
+      const byDep = new Map<string, string[]>();
+      for (const k of keys) {
+        const list = byDep.get(k.deploymentId) || [];
+        list.push(k.recordId);
+        byDep.set(k.deploymentId, list);
+      }
+      for (const [depId, rids] of byDep.entries()) {
+        try {
+          await this.piiPool.query(
+            `DELETE FROM pii_records WHERE deployment_id = $1 AND record_id = ANY($2::text[])`,
+            [depId, rids]
+          );
+        } catch (cleanupErr) {
+          console.error(JSON.stringify({ level: "error", msg: "postgres PII compensation cleanup failed", deploymentId: depId, error: String(cleanupErr) }));
+        }
+      }
+    };
+
+    try {
+      await runInPgTransaction(this.mainPool, async (q) => {
+        for (let i = 0; i < entries.length; i += 200) {
+          const chunk = entries.slice(i, i + 200);
+          const params: unknown[] = [];
+          const placeholders: string[] = [];
+          let p = 1;
+          for (const e of chunk) {
+            // Keep zero-PII `anon_records` fully populated & indexed as the fast SQL query/metering/comment layer even when DefraDB is active
+            const anonObj = e.anon.anon || {};
+            const idx = extractAnonIndexFields(anonObj, e.piiClean);
+            placeholders.push(
+              `($${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++}::jsonb,$${p++}::jsonb,$${p++},$${p++},$${p++})`
+            );
+            params.push(
+              e.deploymentId,
+              e.anon.meta.recordId,
+              e.anon.meta.uidHash.toLowerCase(),
+              (e.anon.meta.dataId || "").toLowerCase(),
+              e.anon.meta.timestamp,
+              idx.kind,
+              idx.targetUri,
+              e.anon.flags,
+              JSON.stringify(e.anon.meta),
+              JSON.stringify(anonObj),
+              idx.piiClean,
+              idx.contributorEvm,
+              idx.contributorSol
+            );
+          }
+          const insertedRes = await q(
+            `INSERT INTO anon_records
+              (deployment_id, record_id, uid_hash, data_id, timestamp, kind, target_uri, flags, meta_json, anon_json, pii_clean, contributor_evm, contributor_sol)
+             VALUES ${placeholders.join(",")}
+             ON CONFLICT (deployment_id, record_id) DO NOTHING
+             RETURNING deployment_id, record_id`,
+            params
+          );
+          for (const row of insertedRes.rows) {
+            const dId = String(row.deployment_id);
+            const rId = String(row.record_id);
+            acceptedIds.add(`${dId}|${rId}`);
+            acceptedCountsByDep.set(dId, (acceptedCountsByDep.get(dId) || 0) + 1);
+          }
+
+          for (const e of chunk) {
+            const key = `${e.deploymentId}|${e.anon.meta.recordId}`;
+            if (e.flagsChanged && acceptedIds.has(key)) {
+              const uid = e.anon.meta.uidHash.toLowerCase();
+              insertedFlags.set(`${e.deploymentId}|${uid}`, { depId: e.deploymentId, uid, flags: e.anon.flags });
+            }
+          }
+        }
+
+        for (const [depId, delta] of acceptedCountsByDep.entries()) {
+          if (delta <= 0) continue;
+          await q(
+            `INSERT INTO deployment_counts (deployment_id, anon_count) VALUES ($1, $2)
+             ON CONFLICT (deployment_id) DO UPDATE SET anon_count = deployment_counts.anon_count + EXCLUDED.anon_count`,
+            [depId, delta]
+          );
+        }
+
+        if (insertedFlags.size > 0) {
+          const fp: unknown[] = [];
+          const fph: string[] = [];
+          let fpIdx = 1;
+          for (const row of insertedFlags.values()) {
+            fph.push(`($${fpIdx++},$${fpIdx++},$${fpIdx++})`);
+            fp.push(row.depId, row.uid, row.flags);
+          }
+          await q(
+            `INSERT INTO user_flags (deployment_id, uid_hash, flags) VALUES ${fph.join(",")}
+             ON CONFLICT (deployment_id, uid_hash) DO UPDATE SET flags = EXCLUDED.flags`,
+            fp
+          );
+        }
+
+        const outboxItems = entries.filter(
+          (e) => e.defraOutboxPayload && acceptedIds.has(`${e.deploymentId}|${e.anon.meta.recordId}`)
+        );
+        if (outboxItems.length > 0) {
+          const nowSec = Math.floor(Date.now() / 1000);
+          for (let i = 0; i < outboxItems.length; i += 200) {
+            const chunk = outboxItems.slice(i, i + 200);
+            const op: unknown[] = [];
+            const oph: string[] = [];
+            let oIdx = 1;
+            for (const e of chunk) {
+              oph.push(`($${oIdx++},$${oIdx++},$${oIdx++},$${oIdx++}::jsonb,0,0,NULL,$${oIdx++},0,0)`);
+              op.push(
+                `${e.deploymentId}|${e.anon.meta.recordId}`,
+                e.deploymentId,
+                e.anon.meta.recordId,
+                JSON.stringify(e.defraOutboxPayload),
+                nowSec
+              );
+            }
+            await q(
+              `INSERT INTO defra_outbox
+                 (id, deployment_id, record_id, payload_json, attempts, next_attempt_at, last_error, created_at, lease_until, dead_letter)
+               VALUES ${oph.join(",")}
+               ON CONFLICT (id) DO NOTHING`,
+              op
+            );
+          }
+        }
+
+        // Single-DB Postgres: insert PII inside the exact same transaction for true atomicity
+        if (samePool && piiCandidates.length > 0) {
+          const acceptedPii = piiCandidates.filter((item) => acceptedIds.has(`${item.deploymentId}|${item.recordId}`));
+          for (let i = 0; i < acceptedPii.length; i += 200) {
+            const chunk = acceptedPii.slice(i, i + 200);
+            const pp: unknown[] = [];
+            const pph: string[] = [];
+            let ppIdx = 1;
+            for (const item of chunk) {
+              pph.push(`($${ppIdx++},$${ppIdx++},$${ppIdx++},$${ppIdx++}::jsonb,$${ppIdx++})`);
+              pp.push(item.deploymentId, item.recordId, item.uidHash.toLowerCase(), JSON.stringify(item.pii), item.storedAt);
+            }
+            await q(
+              `INSERT INTO pii_records (deployment_id, record_id, uid_hash, pii_json, stored_at)
+               VALUES ${pph.join(",")}
+               ON CONFLICT (deployment_id, record_id) DO NOTHING`,
+              pp
+            );
+          }
+        }
+      });
+    } catch (mainErr) {
+      if (preInsertedPii.length > 0) {
+        await rollbackPiiKeys(preInsertedPii);
+      }
+      throw mainErr;
+    }
+
+    // Remove any pre-inserted PII rows whose corresponding anon_records conflicted as duplicates
+    if (!samePool && preInsertedPii.length > 0) {
+      const dupPii = preInsertedPii.filter((k) => !acceptedIds.has(`${k.deploymentId}|${k.recordId}`));
+      if (dupPii.length > 0) {
+        await rollbackPiiKeys(dupPii);
+      }
     }
 
     let added = 0;
@@ -1990,11 +2164,26 @@ export class PostgresStorageBackend implements StorageBackend {
 
   async getRecordCountAsync(deploymentId: string): Promise<number> {
     if (this.closed) return 0;
+    const cached = await this.mainPool.query(
+      `SELECT anon_count FROM deployment_counts WHERE deployment_id = $1`,
+      [deploymentId]
+    );
+    if (cached.rows.length > 0) {
+      return Number(cached.rows[0]?.anon_count ?? 0);
+    }
     const res = await this.mainPool.query(
       `SELECT COUNT(*)::bigint AS cnt FROM anon_records WHERE deployment_id = $1`,
       [deploymentId]
     );
-    return Number(res.rows[0]?.cnt ?? 0);
+    const cnt = Number(res.rows[0]?.cnt ?? 0);
+    if (cnt > 0) {
+      await this.mainPool.query(
+        `INSERT INTO deployment_counts (deployment_id, anon_count) VALUES ($1, $2)
+         ON CONFLICT (deployment_id) DO NOTHING`,
+        [deploymentId, cnt]
+      );
+    }
+    return cnt;
   }
 
   async getPiiCountAsync(deploymentId: string): Promise<number> {
@@ -2342,26 +2531,78 @@ export class PostgresStorageBackend implements StorageBackend {
     });
   }
 
+  saveOrganization(org: OrganizationRecord): void {
+    const json = JSON.stringify(org);
+    void this.track("saveOrganization", async () => {
+      await this.mainPool.query(
+        `INSERT INTO organizations (id, value_json) VALUES ($1, $2::jsonb)
+         ON CONFLICT (id) DO UPDATE SET value_json = EXCLUDED.value_json`,
+        [org.id, json]
+      );
+    });
+  }
+
+  saveDeployment(dep: DeploymentConfig): void {
+    const json = JSON.stringify(dep);
+    void this.track("saveDeployment", async () => {
+      await this.mainPool.query(
+        `INSERT INTO deployments (id, value_json) VALUES ($1, $2::jsonb)
+         ON CONFLICT (id) DO UPDATE SET value_json = EXCLUDED.value_json`,
+        [dep.id, json]
+      );
+    });
+  }
+
+  saveUnion(union: DataUnionRecord): void {
+    const json = JSON.stringify(union);
+    void this.track("saveUnion", async () => {
+      await this.mainPool.query(
+        `INSERT INTO unions (id, value_json) VALUES ($1, $2::jsonb)
+         ON CONFLICT (id) DO UPDATE SET value_json = EXCLUDED.value_json`,
+        [union.id, json]
+      );
+    });
+  }
+
+  saveKvMeta(key: string, value: unknown): void {
+    const json = JSON.stringify(value);
+    const nowSec = Math.floor(Date.now() / 1000);
+    void this.track("saveKvMeta", async () => {
+      await this.mainPool.query(
+        `INSERT INTO kv_meta (key, value_json, updated_at) VALUES ($1, $2::jsonb, $3)
+         ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = EXCLUDED.updated_at`,
+        [key, json, nowSec]
+      );
+    });
+  }
+
+  async refreshUserFlagsAsync(): Promise<Record<string, Record<string, string>>> {
+    if (this.closed) return {};
+    const flagsRes = await this.mainPool.query(`SELECT deployment_id, uid_hash, flags FROM user_flags`);
+    const nextFlags: Record<string, Record<string, string>> = {};
+    for (const r of flagsRes.rows) {
+      const depId = String(r.deployment_id);
+      if (!nextFlags[depId]) nextFlags[depId] = {};
+      nextFlags[depId][String(r.uid_hash)] = String(r.flags);
+    }
+    return nextFlags;
+  }
+
   persistControlPlane(state: NodeSnapshot): void {
     const orgEntries = Object.entries(state.organizations || {}).map(([k, v]) => [k, JSON.stringify(v)] as const);
     const depEntries = Object.entries(state.deployments || {}).map(([k, v]) => [k, JSON.stringify(v)] as const);
     const unionEntries = Object.entries(state.unions || {}).map(([k, v]) => [k, JSON.stringify(v)] as const);
-    const orgIds = orgEntries.map(([k]) => k);
-    const depIds = depEntries.map(([k]) => k);
-    const unionIds = unionEntries.map(([k]) => k);
     const kvEntries: Array<[string, string]> = [];
     for (const key of CONTROL_PLANE_KV_KEYS) {
       const val = state[key];
       if (val !== undefined) kvEntries.push([key, JSON.stringify(val)]);
     }
     const nowSec = Math.floor(Date.now() / 1000);
+    // Row-level upserts only (never table-wide DELETE ... WHERE NOT id = ANY(...))
+    // so concurrent replicas cannot silently wipe each other's newly created orgs/deployments/unions.
+    // Explicit removals go through deleteDeployment().
     void this.track("persistControlPlane", async () => {
       await runInPgTransaction(this.mainPool, async (q) => {
-        if (orgIds.length === 0) {
-          await q(`DELETE FROM organizations`);
-        } else {
-          await q(`DELETE FROM organizations WHERE NOT (id = ANY($1::text[]))`, [orgIds]);
-        }
         for (const [id, json] of orgEntries) {
           await q(
             `INSERT INTO organizations (id, value_json) VALUES ($1, $2::jsonb)
@@ -2370,11 +2611,6 @@ export class PostgresStorageBackend implements StorageBackend {
           );
         }
 
-        if (depIds.length === 0) {
-          await q(`DELETE FROM deployments`);
-        } else {
-          await q(`DELETE FROM deployments WHERE NOT (id = ANY($1::text[]))`, [depIds]);
-        }
         for (const [id, json] of depEntries) {
           await q(
             `INSERT INTO deployments (id, value_json) VALUES ($1, $2::jsonb)
@@ -2383,11 +2619,6 @@ export class PostgresStorageBackend implements StorageBackend {
           );
         }
 
-        if (unionIds.length === 0) {
-          await q(`DELETE FROM unions`);
-        } else {
-          await q(`DELETE FROM unions WHERE NOT (id = ANY($1::text[]))`, [unionIds]);
-        }
         for (const [id, json] of unionEntries) {
           await q(
             `INSERT INTO unions (id, value_json) VALUES ($1, $2::jsonb)
@@ -2411,6 +2642,7 @@ export class PostgresStorageBackend implements StorageBackend {
     void this.track("deleteDeployment", async () => {
       await runInPgTransaction(this.mainPool, async (q) => {
         await q(`DELETE FROM anon_records WHERE deployment_id = $1`, [deploymentId]);
+        await q(`DELETE FROM deployment_counts WHERE deployment_id = $1`, [deploymentId]);
         await q(`DELETE FROM user_flags WHERE deployment_id = $1`, [deploymentId]);
         await q(`DELETE FROM defra_outbox WHERE deployment_id = $1`, [deploymentId]);
         await q(`DELETE FROM deployments WHERE id = $1`, [deploymentId]);
@@ -2423,9 +2655,9 @@ export class PostgresStorageBackend implements StorageBackend {
     if (this.closed) return [];
     const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
     const res = await this.mainPool.query(
-      `SELECT id, deployment_id, record_id, payload_json, attempts, next_attempt_at, last_error, created_at
+      `SELECT id, deployment_id, record_id, payload_json, attempts, next_attempt_at, last_error, created_at, lease_until, dead_letter
        FROM defra_outbox
-       WHERE next_attempt_at <= $1
+       WHERE dead_letter = 0 AND next_attempt_at <= $1 AND lease_until <= $1
        ORDER BY created_at ASC LIMIT $2`,
       [nowSec, safeLimit]
     );
@@ -2438,6 +2670,39 @@ export class PostgresStorageBackend implements StorageBackend {
       nextAttemptAt: Number(r.next_attempt_at || 0),
       lastError: r.last_error === null || r.last_error === undefined ? null : String(r.last_error),
       createdAt: Number(r.created_at || 0),
+      leaseUntil: Number(r.lease_until || 0),
+      deadLetter: Number(r.dead_letter || 0) === 1,
+    }));
+  }
+
+  async claimDueDefraOutboxAsync(nowSec: number, limit: number, leaseSec = 30): Promise<DefraOutboxItem[]> {
+    if (this.closed) return [];
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+    const leaseUntil = nowSec + Math.max(5, Math.floor(leaseSec));
+    const res = await this.mainPool.query(
+      `UPDATE defra_outbox
+       SET lease_until = $2
+       WHERE id IN (
+         SELECT id FROM defra_outbox
+         WHERE dead_letter = 0 AND next_attempt_at <= $1 AND lease_until <= $1
+         ORDER BY created_at ASC
+         LIMIT $3
+         FOR UPDATE SKIP LOCKED
+       )
+       RETURNING id, deployment_id, record_id, payload_json, attempts, next_attempt_at, last_error, created_at, lease_until, dead_letter`,
+      [nowSec, leaseUntil, safeLimit]
+    );
+    return res.rows.map((r) => ({
+      id: String(r.id),
+      deploymentId: String(r.deployment_id),
+      recordId: String(r.record_id),
+      payload: r.payload_json as DefraOutboxPayload,
+      attempts: Number(r.attempts || 0),
+      nextAttemptAt: Number(r.next_attempt_at || 0),
+      lastError: r.last_error === null || r.last_error === undefined ? null : String(r.last_error),
+      createdAt: Number(r.created_at || 0),
+      leaseUntil: Number(r.lease_until || leaseUntil),
+      deadLetter: Number(r.dead_letter || 0) === 1,
     }));
   }
 
@@ -2446,17 +2711,30 @@ export class PostgresStorageBackend implements StorageBackend {
     await this.mainPool.query(`DELETE FROM defra_outbox WHERE id = ANY($1::text[])`, [ids]);
   }
 
-  async nackDefraOutboxAsync(id: string, nextAttemptAt: number, lastError: string): Promise<void> {
+  async nackDefraOutboxAsync(id: string, nextAttemptAt: number, lastError: string, maxAttempts = 10): Promise<void> {
     if (this.closed) return;
+    const safeMax = Math.max(1, Math.floor(maxAttempts));
     await this.mainPool.query(
-      `UPDATE defra_outbox SET attempts = attempts + 1, next_attempt_at = $1, last_error = $2 WHERE id = $3`,
-      [nextAttemptAt, lastError.slice(0, 300), id]
+      `UPDATE defra_outbox
+       SET attempts = attempts + 1,
+           next_attempt_at = $1,
+           last_error = $2,
+           lease_until = 0,
+           dead_letter = CASE WHEN attempts + 1 >= $4 THEN 1 ELSE 0 END
+       WHERE id = $3`,
+      [nextAttemptAt, lastError.slice(0, 300), id, safeMax]
     );
   }
 
   async getDefraOutboxDepthAsync(): Promise<number> {
     if (this.closed) return 0;
-    const res = await this.mainPool.query(`SELECT COUNT(*)::bigint AS cnt FROM defra_outbox`);
+    const res = await this.mainPool.query(`SELECT COUNT(*)::bigint AS cnt FROM defra_outbox WHERE dead_letter = 0`);
+    return Number(res.rows[0]?.cnt ?? 0);
+  }
+
+  async getDefraOutboxDeadLetterDepthAsync(): Promise<number> {
+    if (this.closed) return 0;
+    const res = await this.mainPool.query(`SELECT COUNT(*)::bigint AS cnt FROM defra_outbox WHERE dead_letter = 1`);
     return Number(res.rows[0]?.cnt ?? 0);
   }
 

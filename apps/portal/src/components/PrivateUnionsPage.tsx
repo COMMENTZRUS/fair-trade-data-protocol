@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { FtdpApiClient } from "../lib/api";
 import { Deployment } from "../lib/types";
 import { SOLANA_MAINNET_PROGRAMS } from "../lib/constants";
@@ -99,6 +99,8 @@ export function PrivateUnionsPage({
   const [unions, setUnions] = useState<PrivateUnionView[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [loading, setLoading] = useState(false);
+  const loadUnionsReqIdRef = useRef(0);
+  const activeUnionIdRef = useRef("");
 
   // Create form state
   const [name, setName] = useState("US Retail Media Private Union");
@@ -136,31 +138,43 @@ export function PrivateUnionsPage({
   const [pixelSnippet, setPixelSnippet] = useState<string>("");
 
   const loadUnions = useCallback(async () => {
+    const reqId = ++loadUnionsReqIdRef.current;
     if (!isSignedIn) {
       setUnions([]);
+      setSelectedId("");
+      setLatestInviteCode(null);
+      setQueryResult(null);
+      setPixelSnippet("");
       setLoadError(null);
+      setLoading(false);
       return;
     }
     setLoading(true);
     setLoadError(null);
     try {
       const res = await api.agenticRequest<{ data: PrivateUnionView[] }>("/v1/private-unions");
+      if (reqId !== loadUnionsReqIdRef.current) return;
       const list = Array.isArray(res.data) ? res.data : [];
       setUnions(list);
       setSelectedId((prev) => (prev && list.some((u) => u.id === prev) ? prev : list[0]?.id || ""));
     } catch (err) {
+      if (reqId !== loadUnionsReqIdRef.current) return;
       setUnions([]);
       setLoadError(err instanceof Error ? err.message : "Could not load Private Data Unions. Please retry.");
     } finally {
-      setLoading(false);
+      if (reqId === loadUnionsReqIdRef.current) setLoading(false);
     }
   }, [api, isSignedIn, hasBearerJwt]);
 
   useEffect(() => {
     void loadUnions();
+    return () => {
+      loadUnionsReqIdRef.current += 1;
+    };
   }, [loadUnions]);
 
   const activeUnion = unions.find((u) => u.id === selectedId) || unions[0] || null;
+  activeUnionIdRef.current = activeUnion?.id || "";
   const isOwner = activeUnion?.myRole === "owner";
 
   const previewUnionSummary: PrivateUnion3DSummary = {
@@ -259,8 +273,8 @@ export function PrivateUnionsPage({
     }
   }
 
-  async function handleAllowlistUpdate(body: Record<string, unknown>, successMsg: string) {
-    if (!activeUnion) return;
+  async function handleAllowlistUpdate(body: Record<string, unknown>, successMsg: string): Promise<boolean> {
+    if (!activeUnion) return false;
     setBusy(true);
     try {
       await api.agenticRequest(`/v1/private-unions/${encodeURIComponent(activeUnion.id)}/allowlist`, {
@@ -269,8 +283,10 @@ export function PrivateUnionsPage({
       });
       notify(successMsg);
       await loadUnions();
+      return true;
     } catch (err) {
       notify(err instanceof Error ? err.message : "Update failed.", true);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -297,10 +313,11 @@ export function PrivateUnionsPage({
   async function handleAddPixel(e: React.FormEvent) {
     e.preventDefault();
     if (!activeUnion || !pixelIdInput.trim()) return;
+    const targetUnionId = activeUnion.id;
     setBusy(true);
     try {
       const res = await api.agenticRequest<{ data: { consentSnippet?: string } }>(
-        `/v1/private-unions/${encodeURIComponent(activeUnion.id)}/pixels`,
+        `/v1/private-unions/${encodeURIComponent(targetUnionId)}/pixels`,
         {
           method: "POST",
           body: {
@@ -313,7 +330,9 @@ export function PrivateUnionsPage({
       );
       setPixelIdInput("");
       setPixelLabelInput("");
-      if (res.data?.consentSnippet) setPixelSnippet(res.data.consentSnippet);
+      if (res.data?.consentSnippet && activeUnionIdRef.current === targetUnionId) {
+        setPixelSnippet(res.data.consentSnippet);
+      }
       notify(`Attached ${pixelNetwork} Pixel ID (consent-gated behind FTDP bit 8).`);
       await loadUnions();
     } catch (err) {
@@ -325,13 +344,16 @@ export function PrivateUnionsPage({
 
   async function handleRemovePixel(pixelEntryId: string) {
     if (!activeUnion) return;
+    const targetUnionId = activeUnion.id;
     setBusy(true);
     try {
       const res = await api.agenticRequest<{ data: { consentSnippet?: string } }>(
-        `/v1/private-unions/${encodeURIComponent(activeUnion.id)}/pixels/${encodeURIComponent(pixelEntryId)}`,
+        `/v1/private-unions/${encodeURIComponent(targetUnionId)}/pixels/${encodeURIComponent(pixelEntryId)}`,
         { method: "DELETE" }
       );
-      if (res.data?.consentSnippet !== undefined) setPixelSnippet(res.data.consentSnippet);
+      if (res.data?.consentSnippet !== undefined && activeUnionIdRef.current === targetUnionId) {
+        setPixelSnippet(res.data.consentSnippet);
+      }
       notify("Pixel ID removed from private union.");
       await loadUnions();
     } catch (err) {
@@ -343,16 +365,19 @@ export function PrivateUnionsPage({
 
   async function handleCopyPixelSnippet() {
     if (!activeUnion) return;
+    const targetUnionId = activeUnion.id;
     try {
       if (pixelSnippet) {
         copyText("Private Union Consent-Gated Pixel Snippet", pixelSnippet);
         return;
       }
       const res = await api.agenticRequest<{ data: { consentSnippet: string } }>(
-        `/v1/private-unions/${encodeURIComponent(activeUnion.id)}/pixels`,
+        `/v1/private-unions/${encodeURIComponent(targetUnionId)}/pixels`,
         { method: "GET" }
       );
-      setPixelSnippet(res.data.consentSnippet);
+      if (activeUnionIdRef.current === targetUnionId) {
+        setPixelSnippet(res.data.consentSnippet);
+      }
       copyText("Private Union Consent-Gated Pixel Snippet", res.data.consentSnippet);
     } catch (err) {
       notify(err instanceof Error ? err.message : "Could not load pixel snippet.", true);
@@ -391,7 +416,7 @@ PrivateDataUnionRegistry.registerPrivateUnion(
               Settled in US Dollars.
             </h1>
             <p className="v2-hero-sub" style={{ maxWidth: 760, marginBottom: 22 }}>
-              Spin up a closed, permissioned Data Union in 60 seconds using our audited{" "}
+              Spin up a closed, permissioned Data Union in 60 seconds using our internally audited{" "}
               <strong style={{ color: "#ffffff" }}>PrivateDataUnionRegistry</strong> and{" "}
               <strong style={{ color: "#ffffff" }}>FtdpAdminSplitter</strong> contracts. Approve exactly
               which websites can contribute and which buyers can query — with{" "}
@@ -833,6 +858,7 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
                               <select
                                 className="ftd-input"
+                                aria-label="Invite role"
                                 value={inviteRole}
                                 onChange={(e) => setInviteRole(e.target.value as "member" | "buyer" | "both")}
                               >
@@ -886,9 +912,11 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                                 className="v2-btn v2-btn-outline v2-btn-sm"
                                 disabled={busy || !newMemberInput.trim()}
                                 onClick={() => {
-                                  if (!newMemberInput.trim()) return;
-                                  void handleAllowlistUpdate({ addMember: newMemberInput.trim() }, "Member added.");
-                                  setNewMemberInput("");
+                                  const val = newMemberInput.trim();
+                                  if (!val) return;
+                                  void handleAllowlistUpdate({ addMember: val }, "Member added.").then((ok) => {
+                                    if (ok) setNewMemberInput("");
+                                  });
                                 }}
                               >
                                 Add
@@ -938,9 +966,11 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                                 className="v2-btn v2-btn-outline v2-btn-sm"
                                 disabled={busy || !newBuyerInput.trim()}
                                 onClick={() => {
-                                  if (!newBuyerInput.trim()) return;
-                                  void handleAllowlistUpdate({ addBuyer: newBuyerInput.trim() }, "Buyer added.");
-                                  setNewBuyerInput("");
+                                  const val = newBuyerInput.trim();
+                                  if (!val) return;
+                                  void handleAllowlistUpdate({ addBuyer: val }, "Buyer added.").then((ok) => {
+                                    if (ok) setNewBuyerInput("");
+                                  });
                                 }}
                               >
                                 Add
@@ -994,9 +1024,11 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                                   className="v2-btn v2-btn-outline v2-btn-sm"
                                   disabled={busy || !selectedDepToLink}
                                   onClick={() => {
-                                    if (!selectedDepToLink) return;
-                                    void handleAllowlistUpdate({ addDeploymentId: selectedDepToLink }, "Website linked to private union.");
-                                    setSelectedDepToLink("");
+                                    const val = selectedDepToLink;
+                                    if (!val) return;
+                                    void handleAllowlistUpdate({ addDeploymentId: val }, "Website linked to private union.").then((ok) => {
+                                      if (ok) setSelectedDepToLink("");
+                                    });
                                   }}
                                 >
                                   Link

@@ -320,7 +320,10 @@ function containsRawPiiHint(text: string): boolean {
   return (
     /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i.test(text) ||
     /(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}\b/.test(text) ||
-    /\b\d{3}-\d{2}-\d{4}\b/.test(text)
+    /\b\d{3}-\d{2}-\d{4}\b/.test(text) ||
+    /\b(?:\d{1,3}\.){3}\d{1,3}\b/.test(text) ||
+    /\b(?:\d[ -]*?){13,19}\b/.test(text) ||
+    /\b(?:bearer\s+[a-z0-9._~+/-]+=*|sk-[a-z0-9_-]{16,}|ghp_[a-z0-9]{20,}|ftdp_(?:agt|lh)_[a-z0-9]{16,})\b/i.test(text)
   );
 }
 
@@ -613,31 +616,49 @@ export function computeDpSentimentRollup(params: {
   const rawAspects: Record<string, number> = {};
   const rawEmotions: Record<string, number> = {};
 
+  const MAX_TOPICS_PER_USER = 3;
+  const MAX_ASPECTS_PER_USER = 3;
+  const MAX_EMOTIONS_PER_USER = 2;
+
   for (const u of byUser.values()) {
     const avg = u.scoreSum / u.count;
     userScores.push(avg);
     rawPolarity[classifyPolarity(avg)] += 1;
+    let tc = 0;
     for (const t of u.topics) {
+      if (tc >= MAX_TOPICS_PER_USER) break;
+      tc += 1;
       rawTopics[t] = (rawTopics[t] || 0) + 1;
       const ts = topicScoreSums.get(t) || { sum: 0, count: 0 };
       ts.sum += avg;
       ts.count += 1;
       topicScoreSums.set(t, ts);
     }
-    for (const a of u.aspects) rawAspects[a] = (rawAspects[a] || 0) + 1;
-    for (const e of u.emotions) rawEmotions[e] = (rawEmotions[e] || 0) + 1;
+    let ac = 0;
+    for (const a of u.aspects) {
+      if (ac >= MAX_ASPECTS_PER_USER) break;
+      ac += 1;
+      rawAspects[a] = (rawAspects[a] || 0) + 1;
+    }
+    let ec = 0;
+    for (const e of u.emotions) {
+      if (ec >= MAX_EMOTIONS_PER_USER) break;
+      ec += 1;
+      rawEmotions[e] = (rawEmotions[e] || 0) + 1;
+    }
   }
 
-  // Split privacy budget cleanly across mean, polarity counts, and histograms
-  const meanStats = dpBoundedMean(userScores, -1, 1, safeEps * 0.35, stream);
-  const noisyPositive = Math.max(0, Math.round(rawPolarity.positive + dpLaplaceNoise(1, safeEps * 0.25, stream)));
-  const noisyNeutral = Math.max(0, Math.round(rawPolarity.neutral + dpLaplaceNoise(1, safeEps * 0.25, stream)));
-  const noisyNegative = Math.max(0, Math.round(rawPolarity.negative + dpLaplaceNoise(1, safeEps * 0.25, stream)));
+  // Split privacy budget so sequential composition sums strictly to 1.00 * safeEps:
+  // 0.25 (mean) + 0.20 (disjoint polarity) + 0.20 (topics) + 0.10 (aspects) + 0.10 (emotions) + 0.15 (byTopic means) = 1.00
+  const meanStats = dpBoundedMean(userScores, -1, 1, safeEps * 0.25, stream);
+  const noisyPositive = Math.max(0, Math.round(rawPolarity.positive + dpLaplaceNoise(1, safeEps * 0.2, stream)));
+  const noisyNeutral = Math.max(0, Math.round(rawPolarity.neutral + dpLaplaceNoise(1, safeEps * 0.2, stream)));
+  const noisyNegative = Math.max(0, Math.round(rawPolarity.negative + dpLaplaceNoise(1, safeEps * 0.2, stream)));
   const noisyTotal = Math.max(1, noisyPositive + noisyNeutral + noisyNegative);
 
-  const topicHist = dpNoisyHistogram(rawTopics, safeEps * 0.2, kThreshold, stream);
-  const aspectHist = dpNoisyHistogram(rawAspects, safeEps * 0.1, kThreshold, stream);
-  const emotionHist = dpNoisyHistogram(rawEmotions, safeEps * 0.1, kThreshold, stream);
+  const topicHist = dpNoisyHistogram(rawTopics, safeEps * 0.2, kThreshold, stream, MAX_TOPICS_PER_USER);
+  const aspectHist = dpNoisyHistogram(rawAspects, safeEps * 0.1, kThreshold, stream, MAX_ASPECTS_PER_USER);
+  const emotionHist = dpNoisyHistogram(rawEmotions, safeEps * 0.1, kThreshold, stream, MAX_EMOTIONS_PER_USER);
 
   const byTopic = Object.entries(topicHist.buckets)
     .map(([topic, noisyUsers]) => {
@@ -645,7 +666,15 @@ export function computeDpSentimentRollup(params: {
       const rawMean = ts && ts.count > 0 ? ts.sum / ts.count : 0;
       const noisyMean = Math.max(
         -1,
-        Math.min(1, rawMean + dpLaplaceNoise(2 / Math.max(kThreshold, ts?.count || kThreshold), safeEps * 0.15, stream))
+        Math.min(
+          1,
+          rawMean +
+            dpLaplaceNoise(
+              (2 * MAX_TOPICS_PER_USER) / Math.max(kThreshold, ts?.count || kThreshold),
+              safeEps * 0.15,
+              stream
+            )
+        )
       );
       return {
         topic,

@@ -13,6 +13,7 @@ import {
 } from "./retargeting";
 import { emitSignedWebhookEvent, signWebhookPayload, WebhookDispatchResult } from "./webhooks";
 import { safeOutboundFetch, SafeFetchOptions } from "./ssrfGuard";
+import { stableJson } from "./receipts";
 
 export interface UnionAudienceBrief {
   schema: "ftdp-audience-brief.v1";
@@ -103,7 +104,7 @@ export function buildUnionAudienceBrief(params: {
   };
   const briefHash = `0x${crypto
     .createHash("sha256")
-    .update(JSON.stringify(hashPayload), "utf8")
+    .update(stableJson(hashPayload), "utf8")
     .digest("hex")}`;
 
   const brief: UnionAudienceBrief = {
@@ -277,7 +278,7 @@ export async function syncAudienceBriefsToWebhooks(params: {
     const anyDelivered =
       webhookDeliveries.some((d) => d.delivered) ||
       Boolean(directPanoramaDelivery?.delivered);
-    if (anyDelivered || (!trimmedDirectUrl && webhookDeliveries.length === 0)) {
+    if (anyDelivered) {
       ag.lastAudienceBriefHashes[dedupeKey] = brief.briefHash;
       hashesChanged = true;
     }

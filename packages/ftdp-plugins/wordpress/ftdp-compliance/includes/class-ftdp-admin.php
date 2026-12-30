@@ -206,7 +206,7 @@ class FTDP_Compliance_Admin {
                         <tr>
                             <th>Global Snippet &amp; Sync</th>
                             <td>
-                                <label><input type="checkbox" name="ftdp_enqueue_snippet" value="1" <?php checked(get_option('ftdp_enqueue_snippet', '0'), '1'); ?> /> Auto-load hosted <code>ftdp-snippet.js v1.7.0</code> on public pages</label><br/>
+                                <label><input type="checkbox" name="ftdp_enqueue_snippet" value="1" <?php checked(get_option('ftdp_enqueue_snippet', '0'), '1'); ?> /> Auto-load hosted <code>ftdp-snippet.js v1.8.0</code> on public pages</label><br/>
                                 <label><input type="checkbox" name="ftdp_enable_cron_sync" value="1" <?php checked(get_option('ftdp_enable_cron_sync', '0'), '1'); ?> /> Hourly WP-Cron Open-Loop Suppression sync</label><br/>
                                 <label><input type="checkbox" name="ftdp_purge_on_uninstall" value="1" <?php checked(get_option('ftdp_purge_on_uninstall', '0'), '1'); ?> /> Purge local zero-PII proof table if plugin is uninstalled</label>
                             </td>

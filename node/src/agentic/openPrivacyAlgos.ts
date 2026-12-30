@@ -13,8 +13,52 @@ import { createDeterministicByteStream } from "./privacyMath";
 // 1. OpenDP / Google DP / Tumult Analytics — Flexible-Epsilon DP Primitives
 // =========================================================================
 
+const EPOCH_EPSILON_LOCKS = new WeakMap<object, Map<string, { epochId: number; epsilon: number }>>();
+const MAX_EPOCH_EPSILON_LOCKS = 5_000;
+
+/**
+ * Locks a single caller-selected epsilon per `(store, scopeKey, epochId)` so callers cannot sweep
+ * multiple epsilons inside one frozen hourly epoch to average independent Laplace noise draws
+ * or subtract differently scaled draws sharing the same PRNG uniform quantiles.
+ */
+export function lockEpochEpsilon(
+  store: object,
+  scopeKey: string,
+  epochId: number,
+  requestedEpsilon: number
+): { ok: true; epsilon: number } | { ok: false; lockedEpsilon: number } {
+  const normEps = Number(requestedEpsilon.toFixed(2));
+  let map = EPOCH_EPSILON_LOCKS.get(store);
+  if (!map) {
+    map = new Map();
+    EPOCH_EPSILON_LOCKS.set(store, map);
+  }
+  const existing = map.get(scopeKey);
+  if (existing && existing.epochId === epochId) {
+    if (Math.abs(existing.epsilon - normEps) > 1e-9) {
+      return { ok: false, lockedEpsilon: existing.epsilon };
+    }
+    return { ok: true, epsilon: existing.epsilon };
+  }
+  if (map.size >= MAX_EPOCH_EPSILON_LOCKS) {
+    // Evict stale epoch entries first, then oldest inserted
+    for (const [k, v] of map.entries()) {
+      if (v.epochId < epochId) map.delete(k);
+    }
+    if (map.size >= MAX_EPOCH_EPSILON_LOCKS) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey !== undefined) map.delete(oldestKey);
+    }
+  }
+  map.set(scopeKey, { epochId, epsilon: normEps });
+  return { ok: true, epsilon: normEps };
+}
+
 function unitFloat(stream: { nextUInt32: () => number }): number {
-  return (stream.nextUInt32() + 0.5) / 0x1_0000_0000;
+  // 53-bit IEEE-754 uniform float in (0, 1) to avoid 32-bit tail/LSB artifacts in Laplace inverse-CDF
+  const hi = stream.nextUInt32() >>> 5; // 27 bits
+  const lo = stream.nextUInt32() >>> 6; // 26 bits
+  return (hi * 0x4000000 + lo + 0.5) / 0x20000000000000;
 }
 
 export function dpLaplaceNoise(
@@ -123,13 +167,15 @@ export function dpNoisyHistogram(
   counts: Record<string, number>,
   epsilon: number,
   kThreshold: number,
-  stream: { nextUInt32: () => number }
+  stream: { nextUInt32: () => number },
+  sensitivity = 1
 ): { buckets: Record<string, number>; suppressedCount: number } {
   const safeEps = Math.max(0.05, Math.min(4.0, epsilon));
+  const safeSens = Math.max(1, sensitivity);
   const out: Record<string, number> = {};
   let suppressedCount = 0;
   for (const [k, raw] of Object.entries(counts)) {
-    const noisy = Math.round(raw + dpLaplaceNoise(1, safeEps, stream));
+    const noisy = Math.round(raw + dpLaplaceNoise(safeSens, safeEps, stream));
     if (raw < kThreshold || noisy < kThreshold) {
       suppressedCount += 1;
       continue;
@@ -299,15 +345,20 @@ function sampleFromWeights(
   return entries[entries.length - 1][0];
 }
 
-function addNoiseAndClamp(
+function addNoiseSuppressAndClamp(
   table: Record<string, number>,
   epsilon: number,
-  stream: { nextUInt32: () => number }
+  kThreshold: number,
+  stream: { nextUInt32: () => number },
+  sensitivity = 1
 ): Record<string, number> {
   const out: Record<string, number> = {};
+  const safeK = Math.max(1, Math.floor(kThreshold));
   for (const [k, v] of Object.entries(table)) {
-    const noisy = Math.max(0.25, v + dpLaplaceNoise(1, epsilon, stream));
-    out[k] = noisy;
+    if (v < safeK) continue;
+    const noisy = v + dpLaplaceNoise(sensitivity, epsilon, stream);
+    if (noisy < safeK) continue;
+    out[k] = Math.max(0.25, noisy);
   }
   return out;
 }
@@ -315,8 +366,8 @@ function addNoiseAndClamp(
 /**
  * MST-inspired DP 1-way + 2-way joint-marginal synthesizer:
  * Splits `epsilon` across the root 1-way `topic` marginal and 2-way conditional marginals
- * rooted on `topic` (forming a star spanning tree over schema attributes), clamping negative
- * counts and sampling correlated synthetic twin rows without storing or outputting raw rows.
+ * rooted on `topic` (forming a star spanning tree over schema attributes), suppressing buckets
+ * below `kThreshold` and sampling correlated synthetic twin rows without storing or outputting raw rows.
  */
 export function synthesizeDpMstRows(params: {
   sourceRows: MarginalSourceRow[];
@@ -325,11 +376,15 @@ export function synthesizeDpMstRows(params: {
   rowCount: number;
   epsilon: number;
   secret: string;
+  kThreshold?: number;
+  sensitivity?: number;
 }): Array<Record<string, unknown>> {
   const { sourceRows, unionId, epochId, rowCount, secret } = params;
+  const kThreshold = Math.max(20, Math.floor(params.kThreshold ?? 20));
+  const sensitivity = Math.max(1, Math.floor(params.sensitivity ?? 1));
   const safeEps = Math.max(0.1, Math.min(2.0, params.epsilon));
-  const stream = createDeterministicByteStream(secret, `dp-mst:${unionId}:${epochId}:${rowCount}:${safeEps}`);
-  if (sourceRows.length === 0) return [];
+  const stream = createDeterministicByteStream(secret, `dp-mst:${unionId}:${epochId}:${safeEps.toFixed(2)}`);
+  if (sourceRows.length < kThreshold) return [];
 
   // Allocate budget: 20% root topic marginal, 15% each across 5 conditional edges + 5% mean dwell
   const epsTopic = safeEps * 0.2;
@@ -363,7 +418,8 @@ export function synthesizeDpMstRows(params: {
     }
   }
 
-  const dpTopics = addNoiseAndClamp(topicCounts, epsTopic, stream);
+  const dpTopics = addNoiseSuppressAndClamp(topicCounts, epsTopic, kThreshold, stream, sensitivity);
+  if (Object.keys(dpTopics).length === 0) return [];
   const dpEng: Record<string, Record<string, number>> = {};
   const dpCh: Record<string, Record<string, number>> = {};
   const dpDev: Record<string, Record<string, number>> = {};
@@ -372,14 +428,14 @@ export function synthesizeDpMstRows(params: {
   const dpReadMean: Record<string, number> = {};
 
   for (const t of Object.keys(dpTopics)) {
-    dpEng[t] = addNoiseAndClamp(engByTopic[t] || { browse: 1 }, epsEdge, stream);
-    dpCh[t] = addNoiseAndClamp(chByTopic[t] || { direct: 1 }, epsEdge, stream);
-    dpDev[t] = addNoiseAndClamp(devByTopic[t] || { desktop: 1 }, epsEdge, stream);
-    dpReg[t] = addNoiseAndClamp(regByTopic[t] || { GLOBAL: 1 }, epsEdge, stream);
+    dpEng[t] = addNoiseSuppressAndClamp(engByTopic[t] || {}, epsEdge, kThreshold, stream, sensitivity);
+    dpCh[t] = addNoiseSuppressAndClamp(chByTopic[t] || {}, epsEdge, kThreshold, stream, sensitivity);
+    dpDev[t] = addNoiseSuppressAndClamp(devByTopic[t] || {}, epsEdge, kThreshold, stream, sensitivity);
+    dpReg[t] = addNoiseSuppressAndClamp(regByTopic[t] || {}, epsEdge, kThreshold, stream, sensitivity);
     if (stageByTopic[t]) {
-      dpStage[t] = addNoiseAndClamp(stageByTopic[t], epsEdge, stream);
+      dpStage[t] = addNoiseSuppressAndClamp(stageByTopic[t], epsEdge, kThreshold, stream, sensitivity);
     }
-    if (readByTopic[t]?.length) {
+    if ((readByTopic[t]?.length || 0) >= kThreshold) {
       dpReadMean[t] = dpBoundedMean(readByTopic[t], 0, 300, epsRead, stream).mean;
     }
   }

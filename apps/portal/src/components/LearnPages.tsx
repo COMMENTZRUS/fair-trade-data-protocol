@@ -935,7 +935,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                   title: "M1: Open-Source Protocol Suite & Automated CI",
                   items: [
                     "MIT / Apache-2.0 monorepo published on GitHub (COMMENTZRUS/fair-trade-data-protocol).",
-                    "All 6 GitHub Actions CI jobs green (Solidity + 60-step fuzz, SDK, Node 8/8, Cross-stack E2E + Examples, Rust LensVM WASM, Solana Anchor check, Portal build).",
+                    "Automated GitHub Actions CI across Solidity + 60-step fuzz, SDK, Node 106/106, Cross-stack E2E + Examples, Rust LensVM WASM, Solana Anchor check, and Portal build.",
                     "All 9 internal pre-audit review findings (FTDP-H3/H4, M1, L2/L3, and EVM invariants) remediated across EVM and Solana programs (checked u128 RPS with ceiling accounting, pre-funded unallocated parking, program-owner checks, self-signed withdraws). Independent 3rd-party firm audit report is scheduled in M5.",
                   ],
                 },
@@ -944,8 +944,8 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                   live: true,
                   title: "M2: Hardened Node, Source defradb.rs, Account Login & USDC Portal",
                   items: [
-                    "Self-hosted Source Network defradb.rs v0.20.0 (Apache-2.0/MIT — zero Source account required) + ftdp-node live on Railway with persistent volumes (/data/defradb & /data).",
-                    "One-click Email, Google, and Wallet login with automatic embedded Solana & Ethereum USDC payout wallets, native Solana Ed25519 auth, strict multi-origin CORS, DNS TXT domain lock, and live /sdk/ftdp-snippet.js.",
+                    "Self-hosted Source Network defradb.rs v0.20.0 (Apache-2.0/MIT — zero Source account required) + Zero-RAM SQLite/Postgres/DefraDB outbox & incremental Merkle worker live on Railway with persistent volumes (/data/defradb & /data).",
+                    "One-click Email, Google, and Wallet login with automatic embedded Solana & Ethereum USDC payout wallets, native Solana Ed25519 auth, strict multi-origin CORS, DNS TXT & HTML meta domain verification, auto-created Private Data Unions (included free on every tier), and live /sdk/ftdp-snippet.js.",
                     "100% USDC-native portal live on Vercel at fairtradedata.org.",
                   ],
                 },
@@ -961,12 +961,12 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                   ],
                 },
                 {
-                  badge: "LIVE NOW · NEW",
+                  badge: "LIVE NOW",
                   live: true,
                   title: "M4.5: Agentic Data Economy (x402, Remote MCP, Receipts & Kill Switch)",
                   items: [
                     "Machine-readable /.well-known/agent.json, /llms.txt, /openapi.json, HTTP 402 (x402) pay-per-query USDC licensing, and hosted Streamable-HTTP Remote MCP (/mcp) with 13 scoped tools & @ftdp/agent-sdk.",
-                    "Cryptographic FTDP_CONSENT_V1 provenance receipts (GET /v1/receipts/:id), fail-closed zero-PII Panorama signal bridge (400 pii_forbidden + Sybil caps), and signed HMAC webhooks.",
+                    "Cryptographic FTDP_CONSENT_V1 provenance receipts (GET /v1/receipts/:id), 9 open-privacy WASM Compute-to-Data kernels (including zero-PII sentiment analysis), fail-closed Panorama signal bridge (400 pii_forbidden + Sybil caps), and signed HMAC webhooks.",
                     "Autonomous Steward Agents (quant + AES-256-GCM BYO LLM), KYA (0–100) buyer trust scores, A2A Request-for-Data (RFD) deal rooms, daily spend ceilings, and 1-click Emergency Kill Switch in the Site Owner Dashboard.",
                   ],
                 },
@@ -976,7 +976,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                   title: "M4.6: ZK-Validium Decentralization Suite & Living History Light Node",
                   items: [
                     "Permanent $0 Arweave receipts dual-anchored inside Solana Mainnet-Beta Memos (zero raw user data or PII ever uploaded to Arweave or Solana).",
-                    "Living History v3.13.0 Chrome/Brave/Firefox (Desktop & Android 142+) extension verifies BLS12-381 Groth16 proofs fail-closed right in your browser against pinned VK, imageId, and anchor signer(s).",
+                    "Living History v3.13.0 Chrome/Brave/Firefox (Desktop & Android 142+) extension verifies BLS12-381 Groth16 proofs, permanent Arweave epoch receipts (<= 100 KB), and multi-replica federated watchtower cross-checks fail-closed right in your browser against pinned VK, imageId, and anchor signer(s).",
                     "Permissionless Solana L1 Force-Revoke Escape Hatch, 1-command read-only federated zero-PII DefraDB replicas (FtdpPiiVault never synced), and optional client-wrapped v1-client: PII vaults.",
                   ],
                 },
@@ -985,13 +985,13 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                   live: true,
                   title: "M4.7–M4.8: Post-SSL Compliance Backbone, Regional Legal Text & Quiet OfferBox",
                   items: [
-                    "ftdp-snippet.js v1.8.0, WordPress/WooCommerce plugin, and Shopify App Proxy auto-detect region (AUTO: GDPR, CCPA, TCPA, EU AI Act, Global), snapshot versioned 2026-04-v1 opt-in/opt-out legal wording + hashes, and serve /.well-known/ftdp-consent.json manifests.",
-                    "Post-SSL outbound headers (X-FTDP-Consent-Proof, X-FTDP-Receipt, X-FTDP-Manifest), Chain-of-Custody Deletion Certificates, and isolated per-compliance-epoch Arweave Turbo + Solana Memo anchors replicating across federated DefraDB peers.",
-                    "Living History adds the ambient Verified Permission padlock, dedicated Settings → Opt-In Consent lookup (hashed locally), and a bottom-right Gift Box icon for the Quiet OfferBox alongside BYOC AI memory vaults.",
+                    "ftdp-snippet.js v1.8.0, WordPress/WooCommerce plugin, Shopify App Proxy, and 6 standalone CRM/ESP connector ZIPs (HubSpot, Klaviyo, Mailchimp, SendGrid, Twilio, Zapier) auto-detect region (AUTO: GDPR, CCPA, TCPA, EU AI Act, Global), snapshot versioned 2026-04-v1 legal wording + hashes, and serve /.well-known/ftdp-consent.json manifests.",
+                    "Post-SSL outbound headers (X-FTDP-Consent-Proof, X-FTDP-Receipt, X-FTDP-Manifest), paginated GA4 backfill (up to 25k rows), Chain-of-Custody Deletion Certificates, and isolated per-compliance-epoch Arweave Turbo + Solana Memo anchors replicating across federated DefraDB peers.",
+                    "Living History adds the ambient Verified Permission padlock, dedicated Revocation Center & Opt-In Consent lookup (hashed locally), and a bottom-right Gift Box icon for the Quiet OfferBox alongside BYOC AI memory vaults.",
                   ],
                 },
                 {
-                  badge: "LIVE NOW · NEW",
+                  badge: "LIVE NOW",
                   live: true,
                   title: "M4.9: Zero-PII Web3 Retargeting, Attention Tiers & Relative Region Cohorts (v3.13.0)",
                   items: [
@@ -1003,8 +1003,9 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                 {
                   badge: "NEXT MILESTONES",
                   live: false,
-                  title: "M5–M6: 3rd-Party External Audit, Squads v4 Handover & npm Publish",
+                  title: "M5–M6: Live MPC Ceremony, 3rd-Party Audit, Squads v4 Handover & npm Publish",
                   items: [
+                    "Live 3+ Party Groth16 MPC Ceremony (M5): Execute the public BLS12-381 trusted-setup ceremony (node/scripts/groth16-mpc-ceremony.mjs, docs/GROTH16-CEREMONY.md), publish the verified transcript hash, and pin the ceremony VK across node and extension verifiers.",
                     "Independent Third-Party Security Audit (M5): Commission and publish a public external firm audit report covering Solana programs & privacy firewall (docs/SECURITY-AUDIT-BRIEF.md) prior to large-scale TVL.",
                     "Squads v4 Multisig Handover (M6): Transition program upgrade authority from current single-signer guarded beta to FTDF Squads v4 Multisig.",
                     "Publish @ftdp/sdk@1.0.0 to npm registry via automated .github/workflows/publish-sdk.yml alongside the hosted CDN snippet.",
@@ -1085,41 +1086,53 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
             </h2>
             <p style={{ fontSize: "0.98rem", color: "var(--ftd-text-light-muted)", maxWidth: 840, marginBottom: "1.1em" }}>
               FTDP launches on Mainnet-Beta with a sovereign, self-hosted Source Network{" "}
-              <code>defradb.rs</code> node (requiring zero third-party SaaS accounts). After Mainnet
-              launch, the protocol scales progressively toward full multi-operator decentralization:
+              <code>defradb.rs</code> node (requiring zero third-party SaaS accounts). Phase 2
+              progressively removes every remaining single-operator dependency — moving proving to{" "}
+              <strong>Boundless</strong>, custody to threshold multisigs, storage to federated P2P
+              peers, compute to staked WASM workers, and hosting to IPFS/ENS:
             </p>
 
             <div className="ftd-grid-2">
               {[
                 {
                   tag: "UPGRADE 1 · STORAGE & P2P (PROFILE LIVE)",
-                  title: "Multi-Node Self-Hosted defradb.rs P2P Mesh",
-                  desc: "The 1-command federated-replica Docker profile is now live for community operators (FTDP_DEFRADB_PEERS). Anonymized datasets (FtdpAnonRecord, CommentRecord, RatingRecord, VoteRecord) sync across peers while FtdpPiiVault remains strictly local-only and hard-blocked from P2P sync.",
+                  title: "Multi-Node Self-Hosted defradb.rs P2P Mesh & Watchtowers",
+                  desc: "The 1-command federated-replica Docker profile and browser watchtower cross-checks are live for community operators (FTDP_DEFRADB_PEERS). Anonymized datasets (FtdpAnonRecord, CommentRecord, RatingRecord, VoteRecord) replicate across independent peers while FtdpPiiVault stays strictly local-only and hard-blocked from P2P sync.",
                 },
                 {
-                  tag: "UPGRADE 2 · DECENTRALIZED KMS & ACP",
+                  tag: "UPGRADE 2 · DECENTRALIZED ZK PROVING (PLANNED)",
+                  title: "Boundless (RISC Zero) Permissionless Proving Marketplace",
+                  desc: "Move nightly 3:00 AM ET and per-epoch zkVM proving off single-host workers onto Boundless, RISC Zero's decentralized proving marketplace. Independent GPU provers compete in open auctions to generate verifiable STARK-to-Groth16 epoch proofs checked against pinned imageId & VK on-chain and in browser light nodes — removing single-operator prover trust and throughput limits, with optional multi-prover verification later.",
+                },
+                {
+                  tag: "UPGRADE 3 · TRUSTLESS SETTLEMENT (PROOFS LIVE)",
+                  title: "Permissionless Relay & On-Chain ZK-Gated MultiSplitter",
+                  desc: "BLS12-381 Groth16 + permanent Arweave/Solana ZK-Validium receipts are live today, and RiscZeroUnionSettlement is verified in EVM tests. Next: replace single-signer epoch anchoring with threshold/MPC signing and ship Solana ZK-gated settlement adapters so any permissionless relayer can submit valid proofs to update Data Union share weights without admin keys.",
+                },
+                {
+                  tag: "UPGRADE 4 · DECENTRALIZED KMS & ACP",
                   title: "Optional SourceHub L1 & Orbis Threshold KMS",
-                  desc: "Gradual, opt-in upgrade path from single-operator KMS + local Zanzibar ACP to Source Network's validator-backed SourceHub L1 for on-chain ACP anchoring and Orbis decentralized threshold key management — eliminating single-operator key custody without breaking existing apps.",
+                  desc: "Gradual, opt-in upgrade path from single-operator KMS + local Zanzibar ACP to Source Network's validator-backed SourceHub L1 for on-chain ACP anchoring and Orbis decentralized threshold key management — eliminating single-operator key custody without breaking existing apps or requiring token lock-in.",
                 },
                 {
-                  tag: "UPGRADE 3 · SCHEMA EVOLUTION",
+                  tag: "UPGRADE 5 · DECENTRALIZED COMPUTE-TO-DATA",
+                  title: "Staked Wasmtime / Extism Compute Network & Open WASM Algos",
+                  desc: "Expand from FTDP's single-node V8 WASM isolate (9 verified built-in kernels live today) to a permissionless pool of staked Wasmtime/Extism worker nodes executing community-submitted DP, MMM, and PSI algorithms — with verifiable execution receipts, automatic USDC escrow settlement, and zero raw record exposure.",
+                },
+                {
+                  tag: "UPGRADE 6 · SCHEMA EVOLUTION",
                   title: "LensVM Zero-Downtime WASM Schema Migrations",
-                  desc: "Deploy FTDP's 20 KB Rust LensVM WebAssembly transforms (1.0.0 ↔ 1.1.0 ↔ 2.0.0) directly inside live defradb.rs peers so apps and AI buyers can evolve data schemas on the fly without re-indexing historical datasets or halting ingestion.",
+                  desc: "Deploy FTDP's 20 KB Rust LensVM WebAssembly transforms (1.0.0 ↔ 1.1.0 ↔ 2.0.0) directly inside live defradb.rs peers so publishers, unions, and AI buyers can evolve schemas on the fly without re-indexing historical datasets or halting ingestion.",
                 },
                 {
-                  tag: "UPGRADE 4 · COMPUTE & ECOSYSTEM UNIONS",
-                  title: "Decentralized Compute-to-Data Workers & Flagship Unions",
-                  desc: "Expand live Solana USDC Data Unions across Panorama Protocol Behavioral Ads, Streamy Video & Ethical Ads, and Top News / TTN Web3 Discussion Boards, paired with permissionless Compute-to-Data worker nodes settled automatically in USDC via on-chain escrow.",
+                  tag: "UPGRADE 7 · CENSORSHIP-RESISTANT INFRA",
+                  title: "IPFS / ENS Portal Hosting, Multi-RPC Quorum & Open Gateways",
+                  desc: "Publish reproducible builds of fairtradedata.org and ftdp-snippet.js to IPFS/Arweave with ENS/IPNS content addressing, expand multi-provider Solana/EVM RPC quorum (building on the extension's dual-RPC cross-check), and support community-run API gateways so no single PaaS host (Railway or Vercel) can halt access.",
                 },
                 {
-                  tag: "UPGRADE 5 · ZK SETTLEMENT (PROOFS LIVE)",
-                  title: "On-Chain ZK-Gated MultiSplitter Settlement (Next)",
-                  desc: "BLS12-381 Groth16 + permanent Arweave/Solana ZK-Validium receipts are live today with zero-PII proof checks right inside the browser. Next up: optional Devnet-verified smart contract adapters that let ZK proofs update Data Union share weights automatically without any admin signer.",
-                },
-                {
-                  tag: "UPGRADE 6 · FOUNDATION GOVERNANCE",
-                  title: "Squads v4 Multisig → Decentralized FTDF Governance",
-                  desc: "Progressive handover from the FTDF Squads v4 Multisig to community-governed protocol parameters, transparent 3.5% public-goods treasury accounting, and open grants for independent Data Union builders.",
+                  tag: "UPGRADE 8 · FOUNDATION GOVERNANCE",
+                  title: "Squads v4 Multisig → Timelocked FTDF Decentralized Governance",
+                  desc: "Progressive handover from guarded-beta single-signer custody to FTDF Squads v4 Multisig with public on-chain timelocks, transparent 3.5% public-goods treasury accounting, open grants for independent Data Union & prover builders, and community-governed protocol parameters & circuit upgrades.",
                 },
               ].map((u) => (
                 <div key={u.title} className="ftd-card-box">

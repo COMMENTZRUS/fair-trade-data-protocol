@@ -1,6 +1,7 @@
 import {
   buildZeroPiiPassportSignal,
   CANONICAL_EDGE_TOPICS,
+  classifyCoarseTopic,
   DEFAULT_DATA_UNIONS,
   DEFAULT_NODE_URL,
   DEFAULT_SELECTED_UNION_IDS,
@@ -65,7 +66,12 @@ import {
   verifyAndAnnotateHeOffers,
 } from "./heMatcher.js";
 import { verifyGroth16PairingProofBrowser } from "./bls12381Groth16.js";
-import { PINNED_GROTH16_VK, PINNED_RETARGETING_CATALOG_PUBKEYS, PINNED_RISC0_IMAGE_ID } from "./pinnedTrustAnchor.js";
+import {
+  PINNED_FEDERATED_WATCHTOWER_NODES,
+  PINNED_GROTH16_VK,
+  PINNED_RETARGETING_CATALOG_PUBKEYS,
+  PINNED_RISC0_IMAGE_ID,
+} from "./pinnedTrustAnchor.js";
 import { normalizeContentIntentEvent } from "./engagement.js";
 import {
   buildSafeArweaveUrl,
@@ -73,16 +79,21 @@ import {
   computeRisc0ReceiptClaimWebCrypto,
   sha256HexWebCrypto,
   validateCustomNodeUrl,
+  verifyArweaveEpochReceipt,
+  verifyFederatedNodeCrossCheck,
   verifySolanaMainnetCrossCheck,
   verifyWitnessBundle,
 } from "./lightNode.js";
 import {
   attachSessionEngagement,
   buildLocalHistoryProfile,
+  pinSessionHighlight,
+  removeSessionHighlight,
   selectSessionsForChat,
   upsertLocalSessionEntry,
 } from "./sessionStore.js";
 import {
+  buildAskPageContextMessages,
   buildLivingHistoryContextMessages,
   buildOpenRouterAuthUrl,
   callOpenRouterChat,
@@ -95,6 +106,7 @@ import {
   isValidOpenRouterModelId,
   maskApiKey,
   mergeLiveOpenRouterModels,
+  neutralizePromptDelimiters,
   OPENROUTER_ORIGIN,
   OPENROUTER_PERMISSION_PATTERN,
   parseOpenRouterCallbackUrl,
@@ -265,6 +277,7 @@ const DEFAULT_SETTINGS = {
   selectedUnionIds: [...DEFAULT_SELECTED_UNION_IDS], // All 5 core Data Unions auto-selected on fresh install (empty = local-only)
   ecommerceUnionMigrated: true, // Prevents re-adding if user later unchecks du_ecommerce_shopping_intent
   nodeUrl: DEFAULT_NODE_URL,
+  watchtowerUrls: [], // Optional user-added federated ftdp-node watchtower replica URLs (max 5)
   customBlockedDomains: [],
   pausedUntilMs: 0,
   captureSiteContent: false, // Opt-in local-only sanitized main-article excerpts (never sent to Data Unions)
@@ -535,6 +548,7 @@ async function getStateUnlocked() {
     "lastOAuthStatus",
     "localTraitProofs",
     "savedOptInSubjectHashes",
+    "localOptInReceipts",
   ]);
   const storedSettings = data.settings || {};
   const merged = { ...DEFAULT_SETTINGS, ...storedSettings };
@@ -600,6 +614,9 @@ async function getStateUnlocked() {
           .map((h) => String(h || "").trim().toLowerCase())
           .filter((h) => /^0x[0-9a-f]{64}$/.test(h))
           .slice(0, 20)
+      : [],
+    localOptInReceipts: Array.isArray(data.localOptInReceipts)
+      ? data.localOptInReceipts.slice(0, 100)
       : [],
     availableUnions: mergeAvailableUnions(data.cachedDataUnions),
     aiAuth: buildSafeAiAuthSummary(data.aiCredentials, data.lastOAuthStatus),
@@ -991,42 +1008,131 @@ async function runLightNodeWitnessCycle(manual = false) {
       return { ok: false, error: fetched.verified.reason };
     }
 
-    // Cross-check FTDP's pinned Solana Mainnet-Beta programs (& optional Memo epoch anchor) across 2 independent RPCs
-    const solanaCheck = await verifySolanaMainnetCrossCheck(fetched.bundle);
-    if (!solanaCheck.valid && solanaCheck.hardFailure) {
-      await appendAuditEntry({
-        kind: "blocked",
-        summary: `Solana Cross-Check Alert: ${solanaCheck.reason}`,
-      });
-      return { ok: false, error: solanaCheck.reason };
-    }
+    const api = getBrowserApi();
+    const verifyAuxiliaryChecks = async (targetBundle, targetVerified) => {
+      // Cross-check FTDP's pinned Solana Mainnet-Beta programs (& optional Memo epoch anchor) across 2 independent RPCs
+      const solanaCheck = await verifySolanaMainnetCrossCheck(targetBundle);
+      if (!solanaCheck.valid && solanaCheck.hardFailure) {
+        await appendAuditEntry({
+          kind: "blocked",
+          summary: `Solana Cross-Check Alert: ${solanaCheck.reason}`,
+        });
+        return { ok: false, error: solanaCheck.reason };
+      }
 
-    const lastLightNodeProof = {
-      verifiedAt: Date.now(),
-      unionsVerified: fetched.verified.unionsVerified,
-      groth16PairingVerifiedCount: fetched.verified.groth16PairingVerifiedCount || 0,
-      pairingLatencyMs: fetched.verified.pairingLatencyMs || 0,
-      pinnedTrustAnchorVerified: Boolean(fetched.verified.pinnedTrustAnchorVerified),
-      solanaRpcVerified: Boolean(solanaCheck.verified),
-      solanaRpcsReached: solanaCheck.rpcsReached || 0,
-      solanaRpcsQueried: solanaCheck.rpcsQueried || 2,
-      solanaSlot: solanaCheck.slot || 0,
-      solanaEpochMemoVerified: Boolean(solanaCheck.epochMemoVerified),
-      epochMatchesLive: Boolean(solanaCheck.epochMatchesLive),
-      solanaStatus: solanaCheck.status || "offline",
-      solanaTxSignature: fetched.bundle?.solanaAnchor?.latestEpochAnchor?.txSignature || null,
-      solanaExplorerUrl:
-        buildSafeSolscanTxUrl(fetched.bundle?.solanaAnchor?.latestEpochAnchor?.txSignature) || null,
-      arweaveTxId: fetched.verified.arweaveTxId || null,
-      arweaveUrl: buildSafeArweaveUrl(fetched.verified.arweaveTxId) || null,
-      consentRevocationRoot: fetched.verified.consentRevocationRoot || null,
-      revokedCount: fetched.verified.revokedCount || 0,
-      srsMode: fetched.verified.srsMode || "deterministic-dev-default",
-      ceremonyVerified: Boolean(fetched.verified.ceremonyVerified),
+      // Direct Arweave Epoch Receipt DA verification (<= 100 KB, hard-fail on tampered content, soft-pass on indexing/offline)
+      const arweaveTxId = targetVerified.arweaveTxId || targetBundle?.solanaAnchor?.latestEpochAnchor?.arweaveTxId || "";
+      const arweaveCheck = await verifyArweaveEpochReceipt(arweaveTxId, {
+        networkDigest:
+          targetBundle?.solanaAnchor?.latestEpochAnchor?.networkDigest || targetBundle?.networkDigest,
+        consentRevocationRoot:
+          solanaCheck.anchoredRevocationRoot ||
+          targetBundle?.solanaAnchor?.latestEpochAnchor?.consentRevocationRoot ||
+          undefined,
+        bundleUnions: targetBundle?.unions,
+      });
+      if (!arweaveCheck.valid && arweaveCheck.hardFailure) {
+        await appendAuditEntry({
+          kind: "blocked",
+          summary: `Arweave DA Alert: ${arweaveCheck.reason}`,
+        });
+        return { ok: false, error: arweaveCheck.reason };
+      }
+
+      // Multi-replica federated watchtower cross-check (zero WebRTC / zero P2P IP leaks)
+      const watchtowerList = [
+        ...(Array.isArray(PINNED_FEDERATED_WATCHTOWER_NODES) ? PINNED_FEDERATED_WATCHTOWER_NODES : []),
+        ...(Array.isArray(settings.watchtowerUrls) ? settings.watchtowerUrls : []),
+      ];
+      const watchtowerCheck = await verifyFederatedNodeCrossCheck(targetBundle, watchtowerList, {
+        primaryOrigin: nodeBase,
+      });
+      if (!watchtowerCheck.valid && watchtowerCheck.hardFailure) {
+        await appendAuditEntry({
+          kind: "blocked",
+          summary: `Equivocation Alert: ${watchtowerCheck.reason}`,
+        });
+        const alertProof = {
+          verifiedAt: Date.now(),
+          unionsVerified: targetVerified.unionsVerified,
+          groth16PairingVerifiedCount: targetVerified.groth16PairingVerifiedCount || 0,
+          pairingLatencyMs: targetVerified.pairingLatencyMs || 0,
+          pinnedTrustAnchorVerified: Boolean(targetVerified.pinnedTrustAnchorVerified),
+          solanaRpcVerified: Boolean(solanaCheck.verified),
+          solanaRpcsReached: solanaCheck.rpcsReached || 0,
+          solanaRpcsQueried: solanaCheck.rpcsQueried || 2,
+          solanaSlot: solanaCheck.slot || 0,
+          solanaEpochMemoVerified: Boolean(solanaCheck.epochMemoVerified),
+          epochMatchesLive: Boolean(solanaCheck.epochMatchesLive),
+          solanaStatus: solanaCheck.status || "offline",
+          solanaTxSignature: targetBundle?.solanaAnchor?.latestEpochAnchor?.txSignature || null,
+          solanaExplorerUrl:
+            buildSafeSolscanTxUrl(targetBundle?.solanaAnchor?.latestEpochAnchor?.txSignature) || null,
+          arweaveTxId: targetVerified.arweaveTxId || null,
+          arweaveUrl: buildSafeArweaveUrl(targetVerified.arweaveTxId) || null,
+          arweaveReceiptVerified: Boolean(arweaveCheck.arweaveReceiptVerified),
+          arweaveReceiptStatus: arweaveCheck.arweaveReceiptStatus || "not-anchored",
+          arweaveGateway: arweaveCheck.gateway || null,
+          replicaConsensus: "equivocation-alert",
+          replicasAgreed: watchtowerCheck.replicasAgreed || 1,
+          replicasQueried: watchtowerCheck.replicasQueried || 1,
+          equivocationDetected: true,
+          equivocationReason: watchtowerCheck.reason || "Conflicting replica witness bundle detected",
+          consentRevocationRoot: targetVerified.consentRevocationRoot || null,
+          revokedCount: targetVerified.revokedCount || 0,
+          srsMode: targetVerified.srsMode || "deterministic-dev-default",
+          soundness: targetVerified.soundness || "dev-attestation-only",
+          transcriptHash: targetVerified.transcriptHash || null,
+          contributorCount: targetVerified.contributorCount || 0,
+          ceremonyVerified: Boolean(targetVerified.ceremonyVerified),
+        };
+        await api.storage.local.set({ lastLightNodeProof: alertProof });
+        return { ok: false, error: watchtowerCheck.reason, equivocationDetected: true };
+      }
+
+      const proofObj = {
+        verifiedAt: Date.now(),
+        unionsVerified: targetVerified.unionsVerified,
+        groth16PairingVerifiedCount: targetVerified.groth16PairingVerifiedCount || 0,
+        pairingLatencyMs: targetVerified.pairingLatencyMs || 0,
+        pinnedTrustAnchorVerified: Boolean(targetVerified.pinnedTrustAnchorVerified),
+        solanaRpcVerified: Boolean(solanaCheck.verified),
+        solanaRpcsReached: solanaCheck.rpcsReached || 0,
+        solanaRpcsQueried: solanaCheck.rpcsQueried || 2,
+        solanaSlot: solanaCheck.slot || 0,
+        solanaEpochMemoVerified: Boolean(solanaCheck.epochMemoVerified),
+        epochMatchesLive: Boolean(solanaCheck.epochMatchesLive),
+        solanaStatus: solanaCheck.status || "offline",
+        solanaTxSignature: targetBundle?.solanaAnchor?.latestEpochAnchor?.txSignature || null,
+        solanaExplorerUrl:
+          buildSafeSolscanTxUrl(targetBundle?.solanaAnchor?.latestEpochAnchor?.txSignature) || null,
+        arweaveTxId: targetVerified.arweaveTxId || null,
+        arweaveUrl: buildSafeArweaveUrl(targetVerified.arweaveTxId) || null,
+        arweaveReceiptVerified: Boolean(arweaveCheck.arweaveReceiptVerified),
+        arweaveReceiptStatus: arweaveCheck.arweaveReceiptStatus || "not-anchored",
+        arweaveGateway: arweaveCheck.gateway || null,
+        replicaConsensus: watchtowerCheck.replicaConsensus || "single-node",
+        replicasAgreed: watchtowerCheck.replicasAgreed || 1,
+        replicasQueried: watchtowerCheck.replicasQueried || 1,
+        equivocationDetected: false,
+        consentRevocationRoot: targetVerified.consentRevocationRoot || null,
+        revokedCount: targetVerified.revokedCount || 0,
+        srsMode: targetVerified.srsMode || "deterministic-dev-default",
+        soundness: targetVerified.soundness || "dev-attestation-only",
+        transcriptHash: targetVerified.transcriptHash || null,
+        contributorCount: targetVerified.contributorCount || 0,
+        ceremonyVerified: Boolean(targetVerified.ceremonyVerified),
+      };
+      return { ok: true, solanaCheck, arweaveCheck, watchtowerCheck, proofObj };
     };
 
+    const aux = await verifyAuxiliaryChecks(fetched.bundle, fetched.verified);
+    if (!aux.ok) {
+      return { ok: false, error: aux.error };
+    }
+    let lastLightNodeProof = aux.proofObj;
+
     // Only cache verified Data Union list & proof telemetry AFTER cryptographic verification succeeds
-    const api = getBrowserApi();
     await api.storage.local.set({
       lastLightNodeProof,
       ...(Array.isArray(fetched.bundle?.unions) && fetched.bundle.unions.length > 0
@@ -1034,7 +1140,7 @@ async function runLightNodeWitnessCycle(manual = false) {
         : {}),
     });
 
-    const submitAttestation = async (verified) => {
+    const submitAttestation = async (verified, proof) => {
       const latencyMs = Math.max(1, Date.now() - t0);
       const res = await fetch(`${nodeBase}/v1/passport/attest`, {
         method: "POST",
@@ -1047,8 +1153,10 @@ async function runLightNodeWitnessCycle(manual = false) {
           zeroPiiVerified: true,
           schemaIntegrityVerified: true,
           groth16PairingVerifiedCount: verified.groth16PairingVerifiedCount || 0,
-          solanaRpcVerified: Boolean(solanaCheck.verified),
-          solanaAnchorVerified: Boolean(solanaCheck.epochMemoVerified),
+          solanaRpcVerified: Boolean(proof.solanaRpcVerified),
+          solanaAnchorVerified: Boolean(proof.solanaEpochMemoVerified),
+          arweaveReceiptVerified: Boolean(proof.arweaveReceiptVerified),
+          replicaConsensus: proof.replicaConsensus || "single-node",
           pairingLatencyMs: verified.pairingLatencyMs || 0,
           latencyMs,
           extensionVersion: EXTENSION_VERSION,
@@ -1058,46 +1166,24 @@ async function runLightNodeWitnessCycle(manual = false) {
       return { res, json };
     };
 
-    let { res: attestRes, json: attestJson } = await submitAttestation(fetched.verified);
+    let { res: attestRes, json: attestJson } = await submitAttestation(fetched.verified, lastLightNodeProof);
 
     // If Edge CDN snapshot was slightly stale (new signal arrived during 30-90s cache window), retry once from origin
     if (usedCdn && attestRes.status === 400 && attestJson?.error === "digest_mismatch") {
       const fresh = await fetchAndVerifyBundle(originUrl);
       if (fresh.ok && fresh.verified.valid) {
-        const freshSolana = await verifySolanaMainnetCrossCheck(fresh.bundle);
-        if (!freshSolana.valid && freshSolana.hardFailure) {
-          await appendAuditEntry({
-            kind: "blocked",
-            summary: `Solana Cross-Check Alert: ${freshSolana.reason}`,
-          });
-          return { ok: false, error: freshSolana.reason };
+        const freshAux = await verifyAuxiliaryChecks(fresh.bundle, fresh.verified);
+        if (!freshAux.ok) {
+          return { ok: false, error: freshAux.error };
         }
+        lastLightNodeProof = freshAux.proofObj;
         await api.storage.local.set({
-          lastLightNodeProof: {
-            ...lastLightNodeProof,
-            verifiedAt: Date.now(),
-            unionsVerified: fresh.verified.unionsVerified,
-            groth16PairingVerifiedCount: fresh.verified.groth16PairingVerifiedCount || 0,
-            pairingLatencyMs: fresh.verified.pairingLatencyMs || 0,
-            solanaRpcVerified: Boolean(freshSolana.verified),
-            solanaRpcsReached: freshSolana.rpcsReached || 0,
-            solanaSlot: freshSolana.slot || 0,
-            solanaEpochMemoVerified: Boolean(freshSolana.epochMemoVerified),
-            epochMatchesLive: Boolean(freshSolana.epochMatchesLive),
-            solanaStatus: freshSolana.status || "offline",
-            solanaTxSignature: fresh.bundle?.solanaAnchor?.latestEpochAnchor?.txSignature || null,
-            solanaExplorerUrl:
-              buildSafeSolscanTxUrl(fresh.bundle?.solanaAnchor?.latestEpochAnchor?.txSignature) || null,
-            arweaveTxId: fresh.verified.arweaveTxId || null,
-            arweaveUrl: buildSafeArweaveUrl(fresh.verified.arweaveTxId) || null,
-            srsMode: fresh.verified.srsMode || "deterministic-dev-default",
-            ceremonyVerified: Boolean(fresh.verified.ceremonyVerified),
-          },
+          lastLightNodeProof,
           ...(Array.isArray(fresh.bundle?.unions) && fresh.bundle.unions.length > 0
             ? { cachedDataUnions: fresh.bundle.unions }
             : {}),
         });
-        ({ res: attestRes, json: attestJson } = await submitAttestation(fresh.verified));
+        ({ res: attestRes, json: attestJson } = await submitAttestation(fresh.verified, lastLightNodeProof));
       }
     }
 
@@ -1126,13 +1212,18 @@ async function runLightNodeWitnessCycle(manual = false) {
     const solanaNote = lastLightNodeProof.solanaRpcVerified
       ? ` · Solana Mainnet (${lastLightNodeProof.solanaRpcsReached}/${lastLightNodeProof.solanaRpcsQueried} RPCs)`
       : "";
+    const arweaveNote = lastLightNodeProof.arweaveReceiptVerified ? " · Arweave DA ✓" : "";
+    const watchtowerNote =
+      lastLightNodeProof.replicaConsensus === "multi-replica-consensus"
+        ? ` · ${lastLightNodeProof.replicasAgreed} replicas agree`
+        : "";
     const srsNote = lastLightNodeProof.ceremonyVerified
       ? " · SRS: ceremony"
       : ` · SRS: ${lastLightNodeProof.srsMode}`;
     await appendAuditEntry(
       {
         kind: "witness",
-        summary: `Verified ${attestJson.unionsVerified} unions locally (${pairingNote}${solanaNote}${srsNote})`,
+        summary: `Verified ${attestJson.unionsVerified} unions locally (${pairingNote}${solanaNote}${arweaveNote}${watchtowerNote}${srsNote})`,
       },
       "attested"
     );
@@ -1487,6 +1578,89 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           captureSiteContent: Boolean(allowed && settings.captureSiteContent),
           captureFormSubmit: Boolean(allowed && settings.captureFormSubmit),
         });
+        return;
+      }
+
+      if (msg?.type === "RECORD_LOCAL_COMPLIANCE_OPTIN") {
+        const tab = sender?.tab;
+        if (!tab?.url || tab.incognito) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const { settings } = await getState();
+        const verdict = evaluateUrlFirewall(tab.url, {
+          incognito: Boolean(tab.incognito),
+          customBlockedDomains: settings.customBlockedDomains || [],
+        });
+        if (!verdict.allowed) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const domain = verdict.cleanHost.replace(/^www\./, "");
+        const listSlug = String(msg.listSlug || "default-contacts")
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]/g, "-")
+          .slice(0, 64) || "default-contacts";
+        const deploymentId = /^0x[0-9a-f]{64}$/i.test(String(msg.deploymentId || "").trim())
+          ? String(msg.deploymentId).trim().toLowerCase()
+          : "";
+        const jurisdiction = String(msg.jurisdiction || "AUTO")
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-Z0-9_-]/g, "")
+          .slice(0, 20) || "AUTO";
+        const purposes = Array.isArray(msg.purposes)
+          ? msg.purposes
+              .map((p) => String(p || "").trim().slice(0, 40))
+              .filter(Boolean)
+              .slice(0, 6)
+          : [];
+        const siteName = scrubPiiPreservePunctuation(String(msg.title || domain), 80, "[redacted]") || domain;
+        const parsedPath = (() => {
+          try {
+            return new URL(tab.url).pathname || "/";
+          } catch {
+            return "/";
+          }
+        })();
+        const pathClean = scrubLocalPath(parsedPath, 140);
+        const nowIso = new Date().toISOString();
+        const receiptId = `rcp_${deploymentId || domain}_${listSlug}`.slice(0, 120);
+        await withStorageLock(async () => {
+          const stored = await api.storage.local.get(["localOptInReceipts"]);
+          const prev = Array.isArray(stored?.localOptInReceipts) ? stored.localOptInReceipts : [];
+          const idx = prev.findIndex((r) => r && r.id === receiptId);
+          const nextEntry = {
+            id: receiptId,
+            deploymentId,
+            domain,
+            pathClean,
+            siteName,
+            listSlug,
+            purposes,
+            jurisdiction,
+            channel: "web",
+            status: "active",
+            consentTimestampIso: nowIso,
+            revokedTimestampIso: null,
+            consentProofHash: "",
+            revocationProofHash: "",
+            subjectHash: "",
+            verifyUrl: "",
+            needsForceRevoke: false,
+            source: "local_form",
+          };
+          const next = idx >= 0
+            ? [{ ...prev[idx], ...nextEntry, consentProofHash: prev[idx].consentProofHash || "", subjectHash: prev[idx].subjectHash || "" }, ...prev.filter((_, i) => i !== idx)]
+            : [nextEntry, ...prev];
+          await api.storage.local.set({ localOptInReceipts: next.slice(0, 100) });
+        });
+        await appendAuditEntry({
+          kind: "consent",
+          summary: `Logged opt-in consent receipt for ${domain} (${listSlug})`,
+        });
+        sendResponse({ ok: true });
         return;
       }
 
@@ -1853,23 +2027,54 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               nextNodeUrl = check.origin;
             }
           }
-          // Revoke superseded custom host permission when changing or resetting nodeUrl (H-10)
-          if (
-            prevNodeUrl.toLowerCase() !== DEFAULT_NODE_URL.replace(/\/+$/, "").toLowerCase() &&
-            prevNodeUrl.toLowerCase() !== nextNodeUrl.toLowerCase() &&
-            api.permissions?.remove
-          ) {
-            try {
-              const oldParsed = new URL(prevNodeUrl);
-              const oldPattern = `${oldParsed.protocol}//${oldParsed.hostname.toLowerCase()}/*`;
-              await api.permissions.remove({ origins: [oldPattern] }).catch(() => {});
-            } catch {
-              // ignore malformed legacy URL
+          const prevWatchtowers = Array.isArray(settings.watchtowerUrls) ? settings.watchtowerUrls : [];
+          let nextWatchtowers = prevWatchtowers;
+          if (Array.isArray(msg.watchtowerUrls)) {
+            const seenWt = new Set();
+            const cleanedWt = [];
+            for (const rawWt of msg.watchtowerUrls) {
+              if (typeof rawWt !== "string") continue;
+              const trimmedWt = rawWt.trim().replace(/\/+$/, "");
+              if (!trimmedWt) continue;
+              const checkWt = validateCustomNodeUrl(trimmedWt, false);
+              if (!checkWt.ok) {
+                return { ok: false, error: checkWt.error || `Invalid watchtower URL: ${trimmedWt}` };
+              }
+              const keyWt = checkWt.origin.toLowerCase();
+              if (seenWt.has(keyWt)) continue;
+              seenWt.add(keyWt);
+              cleanedWt.push(checkWt.origin);
+              if (cleanedWt.length >= 5) break;
+            }
+            nextWatchtowers = cleanedWt;
+          }
+          // Revoke superseded custom host permissions when changing nodeUrl or watchtowerUrls (H-10)
+          const pinnedKeepSet = new Set([
+            DEFAULT_NODE_URL.replace(/\/+$/, "").toLowerCase(),
+            ...(Array.isArray(PINNED_FEDERATED_WATCHTOWER_NODES)
+              ? PINNED_FEDERATED_WATCHTOWER_NODES.map((u) => String(u).replace(/\/+$/, "").toLowerCase())
+              : []),
+            nextNodeUrl.toLowerCase(),
+            ...nextWatchtowers.map((u) => u.toLowerCase()),
+          ]);
+          const possiblyRemoved = [prevNodeUrl, ...prevWatchtowers];
+          if (api.permissions?.remove) {
+            for (const oldUrl of possiblyRemoved) {
+              const oldKey = String(oldUrl || "").replace(/\/+$/, "").toLowerCase();
+              if (!oldKey || pinnedKeepSet.has(oldKey)) continue;
+              try {
+                const oldParsed = new URL(oldUrl);
+                const oldPattern = `${oldParsed.protocol}//${oldParsed.hostname.toLowerCase()}/*`;
+                await api.permissions.remove({ origins: [oldPattern] }).catch(() => {});
+              } catch {
+                // ignore malformed legacy URL
+              }
             }
           }
           const next = {
             ...settings,
             nodeUrl: nextNodeUrl,
+            watchtowerUrls: nextWatchtowers,
             livingHistorySyncKey: syncKey,
             aiProvider: nextAiProvider,
             openRouterModel: nextOpenRouterModel,
@@ -2053,6 +2258,360 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         } catch (err) {
           sendResponse({ ok: false, error: err instanceof Error ? err.message : "Could not reach AI assistant" });
         }
+        return;
+      }
+
+      if (msg?.type === "EXTRACT_ACTIVE_PAGE") {
+        const { settings } = await getState();
+        let tab = null;
+        try {
+          const tabs = await api.tabs.query({ active: true, currentWindow: true });
+          tab = Array.isArray(tabs) && tabs.length > 0 ? tabs[0] : null;
+        } catch {
+          tab = null;
+        }
+        if (!tab || !tab.url || typeof tab.id !== "number") {
+          sendResponse({ ok: false, error: "No active browser tab found." });
+          return;
+        }
+        const verdict = evaluateUrlFirewall(tab.url, {
+          incognito: Boolean(tab.incognito),
+          customBlockedDomains: settings.customBlockedDomains || [],
+        });
+        if (!verdict.allowed) {
+          sendResponse({
+            ok: false,
+            blocked: true,
+            category: verdict.category || "Protected Site",
+            error: `Privacy Shield skipped this page (${verdict.category || "protected"}).`,
+          });
+          return;
+        }
+        let extracted = null;
+        try {
+          extracted = await api.tabs.sendMessage(tab.id, { type: "FTDP_EXTRACT_ACTIVE_PAGE" });
+        } catch {
+          extracted = null;
+        }
+        if (extracted && extracted.blocked) {
+          sendResponse({ ok: false, blocked: true, error: extracted.reason || "Page skipped by Privacy Shield." });
+          return;
+        }
+        const cleanHost = verdict.cleanHost.replace(/^www\./, "");
+        const parsedPath = (() => {
+          try {
+            return new URL(tab.url).pathname || "/";
+          } catch {
+            return "/";
+          }
+        })();
+        const pathClean = scrubLocalPath(parsedPath, 140);
+        const rawTitle = extracted?.title || tab.title || cleanHost;
+        const title = scrubPiiPreservePunctuation(String(rawTitle || cleanHost), 140, "[redacted]") || cleanHost;
+        const topic = classifyCoarseTopic(cleanHost, pathClean, title) || "general-web";
+        const excerpt = sanitizePageContentExcerpt(extracted?.excerpt || "", 2500);
+        const selection = sanitizePageContentExcerpt(extracted?.selection || "", 600);
+        const nowSec = Math.floor(Date.now() / 1000);
+        sendResponse({
+          ok: true,
+          page: {
+            url: `https://${cleanHost}${pathClean}`,
+            host: cleanHost,
+            pathClean,
+            title,
+            topic,
+            excerpt,
+            selection,
+            sessionId: `lh_${Math.floor(nowSec / 7200)}`,
+            contentScriptUnavailable: !extracted,
+          },
+        });
+        return;
+      }
+
+      if (msg?.type === "ASK_THIS_PAGE") {
+        const { settings } = await getState();
+        const page = msg.page && typeof msg.page === "object" ? msg.page : null;
+        const candidateUrl = String(page?.url || "");
+        const verdict = evaluateUrlFirewall(candidateUrl, {
+          customBlockedDomains: settings.customBlockedDomains || [],
+        });
+        if (!page || !candidateUrl || !verdict.allowed) {
+          sendResponse({ ok: false, error: "This page is excluded by Privacy Shield." });
+          return;
+        }
+        const cleanHost = verdict.cleanHost.replace(/^www\./, "");
+        const pathClean = scrubLocalPath(String(page.pathClean || "/"), 140);
+        const titleClean = scrubPiiPreservePunctuation(String(page.title || cleanHost), 140, "[redacted]") || cleanHost;
+        const topic = String(page.topic || classifyCoarseTopic(cleanHost, pathClean, titleClean) || "general-web").slice(0, 48);
+        const excerpt = sanitizePageContentExcerpt(page.excerpt || "", 2500);
+        const selection = sanitizePageContentExcerpt(page.selection || "", 600);
+        const safeHost = scrubLocalChatText(cleanHost, 100) || cleanHost;
+        const safePathClean = neutralizePromptDelimiters(pathClean).slice(0, 140);
+        const safeTitleClean = scrubLocalChatText(titleClean, 140) || safeHost;
+        const safeTopic = scrubLocalChatText(topic, 48) || "general-web";
+        const safeExcerpt = scrubLocalChatText(excerpt, 2500);
+        const safeSelection = scrubLocalChatText(selection, 600);
+        const question =
+          scrubLocalChatText(String(msg.message || ""), 1200) ||
+          "Summarize this page and extract 3-5 concise key takeaways.";
+
+        const edgeEpsNum = Number(settings.edgeDpEpsilon ?? EDGE_DP_DEFAULT_EPSILON);
+        const protocolStatus = {
+          recordingEnabled: Boolean(settings.enabled),
+          lightNodeEnabled: Boolean(settings.lightNodeEnabled),
+          edgeDpEnabled: settings.edgeDpEnabled !== false,
+          edgeEpsilon: Number.isFinite(edgeEpsNum)
+            ? Math.min(10, Math.max(0.5, Math.round(edgeEpsNum * 10) / 10))
+            : EDGE_DP_DEFAULT_EPSILON,
+          ephemeralNodeRotation: settings.ephemeralNodeRotation !== false,
+          selectedUnionIds: normalizeUnionIdList(settings.selectedUnionIds),
+          extensionVersion: EXTENSION_VERSION,
+        };
+        const safePage = {
+          url: `https://${cleanHost}${pathClean}`,
+          host: safeHost,
+          pathClean: safePathClean,
+          title: safeTitleClean,
+          titleClean: safeTitleClean,
+          topic: safeTopic,
+          excerpt: safeExcerpt,
+          selection: safeSelection,
+        };
+
+        const useOpenRouter = settings.aiProvider === "openrouter";
+        const openRouterKey = useOpenRouter ? await getRawOpenRouterKey() : "";
+        if (useOpenRouter && openRouterKey) {
+          const activeModel = isValidOpenRouterModelId(settings.openRouterModel)
+            ? settings.openRouterModel
+            : DEFAULT_OPENROUTER_MODEL;
+          const built = buildAskPageContextMessages({
+            question,
+            pageContext: safePage,
+            history: Array.isArray(msg.history) ? msg.history.slice(-6) : [],
+            tzOffsetMinutes: new Date().getTimezoneOffset(),
+            protocolStatus,
+          });
+          if (!built) {
+            sendResponse({ ok: false, error: "This page is excluded by Privacy Shield." });
+            return;
+          }
+          const chatRes = await callOpenRouterChat({
+            apiKey: openRouterKey,
+            model: activeModel,
+            messages: built.messages,
+          });
+          if (!chatRes.ok) {
+            sendResponse({ ok: false, error: chatRes.error });
+            return;
+          }
+          sendResponse({
+            ok: true,
+            data: {
+              reply: chatRes.reply,
+              mode: "oauth_openrouter",
+              provider: "openrouter",
+              model: chatRes.model || activeModel,
+              timeWindowLabel: built.effectiveScopeLabel,
+              ephemeral: true,
+            },
+          });
+          return;
+        }
+
+        // Default Google Gemini path (ephemeral, scrubbed) — include both pageContext AND compact single-page session fallback
+        const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
+        const nowSec = Math.floor(Date.now() / 1000);
+        const safeHistory = sanitizeChatHistoryForPayload(msg.history);
+        const fallbackSummary = scrubLocalChatText(safeSelection || safeExcerpt || safeTitleClean, 320);
+        const fallbackNote = scrubLocalChatText(safeExcerpt ? safeExcerpt.slice(0, 400) : safeSelection.slice(0, 400), 400);
+        try {
+          const res = await fetch(`${nodeBase}/v1/living-history/local-chat`, {
+            method: "POST",
+            ...SAFE_FETCH_OPTS,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              nodeId: settings.attestNodeId,
+              message: question,
+              scopeLabel: scrubLocalChatText(`Page: ${safeTitleClean}`, 80),
+              tzOffsetMinutes: new Date().getTimezoneOffset(),
+              protocolStatus,
+              history: safeHistory,
+              pageContext: {
+                host: safeHost,
+                titleClean: safeTitleClean,
+                topic: safeTopic,
+                excerpt: safeExcerpt,
+                selection: safeSelection,
+              },
+              sessions: [
+                {
+                  sessionId: `page_${nowSec}`,
+                  startedAt: nowSec,
+                  title: safeTitleClean.slice(0, 100),
+                  topics: [safeTopic],
+                  summary: fallbackSummary,
+                  ...(fallbackNote ? { note: fallbackNote } : {}),
+                  entries: [
+                    {
+                      host: safeHost,
+                      pathClean: safePathClean,
+                      titleClean: safeTitleClean.slice(0, 120),
+                      topic: safeTopic,
+                      intentChannel: "reading",
+                      dwellSeconds: 60,
+                    },
+                  ],
+                },
+              ],
+            }),
+          });
+          const json = await res.json();
+          if (!res.ok) {
+            sendResponse({ ok: false, error: json.message || json.error || `HTTP ${res.status}` });
+            return;
+          }
+          sendResponse({ ok: true, data: json });
+        } catch (err) {
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : "Could not reach AI assistant" });
+        }
+        return;
+      }
+
+      if (msg?.type === "PIN_PAGE_HIGHLIGHT") {
+        const { settings } = await getState();
+        const candidateUrl = String(msg.url || "");
+        const verdict = evaluateUrlFirewall(candidateUrl, {
+          customBlockedDomains: settings.customBlockedDomains || [],
+        });
+        if (!candidateUrl || !verdict.allowed) {
+          sendResponse({ ok: false, error: "This page is excluded by Privacy Shield." });
+          return;
+        }
+        const cleanHost = verdict.cleanHost.replace(/^www\./, "");
+        const parsedPath = (() => {
+          try {
+            return new URL(candidateUrl).pathname || "/";
+          } catch {
+            return "/";
+          }
+        })();
+        const pathClean = scrubLocalPath(String(msg.pathClean || parsedPath), 140);
+        const titleClean = scrubPiiPreservePunctuation(String(msg.title || cleanHost), 140, "[redacted]") || cleanHost;
+        const topic = String(msg.topic || classifyCoarseTopic(cleanHost, pathClean, titleClean) || "general-web").slice(0, 48);
+        const cleanText = sanitizePageContentExcerpt(msg.text || "", 600);
+        if (cleanText.length < 8) {
+          sendResponse({ ok: false, error: "Highlight text was empty or too short after privacy scrubbing." });
+          return;
+        }
+        const kind = msg.kind === "takeaway" || msg.kind === "summary" ? msg.kind : "highlight";
+        const nowSec = Math.floor(Date.now() / 1000);
+        const requestedSessionId =
+          typeof msg.sessionId === "string" && SESSION_ID_RE.test(msg.sessionId.trim())
+            ? msg.sessionId.trim()
+            : `lh_${Math.floor(nowSec / 7200)}`;
+
+        const pinResult = await withStorageLock(async () => {
+          const vaultData = await api.storage.local.get([PERSONAL_VAULT_STORAGE_KEY]);
+          const isPassphraseLocked = vaultData?.[PERSONAL_VAULT_STORAGE_KEY]?.mode === "passphrase";
+          if (isPassphraseLocked) {
+            return { skippedPlaintext: true, sessionId: requestedSessionId, sessions: null, pinned: null };
+          }
+          const latest = await getStateUnlocked();
+          let sessions = Array.isArray(latest.localSessions) ? latest.localSessions : [];
+          if (!sessions.some((s) => s.sessionId === requestedSessionId)) {
+            sessions = upsertLocalSessionEntry(sessions, {
+              host: cleanHost,
+              pathClean,
+              titleClean,
+              topic,
+              intentChannel: "reading",
+              dwellSeconds: 15,
+              visitedAt: nowSec,
+            });
+          }
+          const resolvedSessionId = sessions.some((s) => s.sessionId === requestedSessionId)
+            ? requestedSessionId
+            : `lh_${Math.floor(nowSec / 7200)}`;
+          const res = pinSessionHighlight(sessions, {
+            sessionId: resolvedSessionId,
+            text: cleanText,
+            domain: cleanHost,
+            pathClean,
+            titleClean,
+            kind,
+            pinnedAt: nowSec,
+          });
+          await api.storage.local.set({ localSessions: res.sessions });
+          return { skippedPlaintext: false, sessions: res.sessions, pinned: res.pinned, sessionId: resolvedSessionId };
+        });
+
+        let vaultSaved = false;
+        let vaultError = "";
+        try {
+          await appendToPersonalVault({
+            kind: "page_highlight",
+            domain: cleanHost,
+            pathClean,
+            titleClean,
+            topic,
+            sessionId: pinResult.sessionId,
+            highlightKind: kind,
+            text: cleanText,
+            capturedAt: nowSec,
+          });
+          vaultSaved = true;
+        } catch (err) {
+          vaultError = err instanceof Error ? err.message : "Could not save into encrypted vault";
+        }
+        if (pinResult.skippedPlaintext) {
+          sendResponse(
+            vaultSaved
+              ? {
+                  ok: true,
+                  vaultOnly: true,
+                  vaultLocked: true,
+                  sessionPinned: false,
+                  sessionId: pinResult.sessionId,
+                  vaultSaved: true,
+                }
+              : {
+                  ok: false,
+                  vaultLocked: true,
+                  sessionPinned: false,
+                  vaultSaved: false,
+                  error: vaultError || "Personal Vault is locked — unlock with your passphrase to save highlights.",
+                }
+          );
+          return;
+        }
+        sendResponse({
+          ok: true,
+          localSessions: pinResult.sessions,
+          sessionId: pinResult.sessionId,
+          highlight: pinResult.pinned,
+          vaultSaved,
+          vaultLocked: false,
+          sessionPinned: true,
+          ...(vaultError ? { vaultError } : {}),
+        });
+        return;
+      }
+
+      if (msg?.type === "REMOVE_SESSION_HIGHLIGHT") {
+        const sessionId = String(msg.sessionId || "").trim();
+        const highlightId = String(msg.highlightId || "").trim();
+        if (!sessionId || !highlightId) {
+          sendResponse({ ok: false, error: "Missing sessionId or highlightId." });
+          return;
+        }
+        const nextSessions = await withStorageLock(async () => {
+          const latest = await getStateUnlocked();
+          const updated = removeSessionHighlight(latest.localSessions, sessionId, highlightId);
+          await api.storage.local.set({ localSessions: updated });
+          return updated;
+        });
+        sendResponse({ ok: true, localSessions: nextSessions });
         return;
       }
 
@@ -2482,9 +3041,61 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             savedOptInSubjectHashes = Array.from(new Set([...hashes, ...prev])).slice(0, 20);
             await api.storage.local.set({ savedOptInSubjectHashes });
           }
+          const serverItems = Array.isArray(optJson.items) ? optJson.items : [];
+          let localOptInReceipts = [];
+          await withStorageLock(async () => {
+            const cur = await api.storage.local.get(["localOptInReceipts"]);
+            const merged = Array.isArray(cur?.localOptInReceipts) ? [...cur.localOptInReceipts] : [];
+            for (const item of serverItems) {
+              if (!item || typeof item !== "object") continue;
+              const depId = String(item.deploymentId || "").trim().toLowerCase();
+              const slug = String(item.listSlug || "default-contacts").trim().slice(0, 64);
+              const sh = /^0x[0-9a-f]{64}$/i.test(String(item.subjectHash || ""))
+                ? String(item.subjectHash).toLowerCase()
+                : "";
+              const id = `rcp_${item.consentId || `${depId}_${slug}_${sh.slice(0, 12)}`}`.slice(0, 120);
+              const existingIdx = merged.findIndex(
+                (r) =>
+                  r &&
+                  (r.id === id ||
+                    (item.consentProofHash && r.consentProofHash === item.consentProofHash) ||
+                    (depId && sh && r.deploymentId === depId && r.subjectHash === sh && r.listSlug === slug))
+              );
+              const normalized = {
+                id,
+                deploymentId: depId,
+                domain: String(item.domain || "").slice(0, 120),
+                pathClean: "/",
+                siteName: String(item.siteName || depId || "Site").slice(0, 100),
+                listSlug: slug,
+                purposes: Array.isArray(item.purposes) ? item.purposes.slice(0, 6) : [],
+                jurisdiction: String(item.jurisdiction || "AUTO").slice(0, 20),
+                channel: String(item.channel || "web").slice(0, 20),
+                status: item.status === "revoked" ? "revoked" : "active",
+                consentTimestampIso: String(item.consentTimestampIso || new Date().toISOString()),
+                revokedTimestampIso: item.revokedTimestampIso || null,
+                consentProofHash: String(item.consentProofHash || ""),
+                revocationProofHash: String(item.revocationProofHash || ""),
+                subjectHash: sh,
+                verifyUrl: validateSafeHttpsOfferUrl(item.verifyUrl),
+                consentTextVersion: String(item.consentTextVersion || ""),
+                revocationTextVersion: String(item.revocationTextVersion || ""),
+                needsForceRevoke: false,
+                source: "server_lookup",
+              };
+              if (existingIdx >= 0) {
+                merged[existingIdx] = { ...merged[existingIdx], ...normalized };
+              } else {
+                merged.unshift(normalized);
+              }
+            }
+            localOptInReceipts = merged.slice(0, 100);
+            await api.storage.local.set({ localOptInReceipts });
+          });
           sendResponse({
             ok: true,
-            items: Array.isArray(optJson.items) ? optJson.items : [],
+            items: serverItems,
+            localOptInReceipts,
             offers: offerRes.ok && Array.isArray(offerJson.offers) ? offerJson.offers : [],
             ...(msg.persistHashes !== false ? { savedOptInSubjectHashes } : {}),
           });
@@ -2494,9 +3105,134 @@ browserApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
 
+      if (msg?.type === "REVOKE_COMPLIANCE_OPTIN" || msg?.type === "REVOKE_ALL_COMPLIANCE_OPTINS") {
+        const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
+        const isBulk = msg.type === "REVOKE_ALL_COMPLIANCE_OPTINS";
+        const targetId = String(msg.receiptId || "").trim();
+        const stored = await api.storage.local.get(["localOptInReceipts"]);
+        const receipts = Array.isArray(stored?.localOptInReceipts) ? [...stored.localOptInReceipts] : [];
+        const targets = isBulk
+          ? receipts.filter((r) => r && r.status !== "revoked")
+          : receipts.filter((r) => r && r.id === targetId);
+        if (targets.length === 0) {
+          sendResponse({ ok: false, error: "No matching active opt-in receipt found." });
+          return;
+        }
+        let apiRevokedCount = 0;
+        let forceRevokeNeededCount = 0;
+        let directApiAttemptedCount = 0;
+        let metadataOnlyCount = 0;
+        let lastError = "";
+        const nowIso = new Date().toISOString();
+        const updatedById = new Map();
+
+        for (const r of targets) {
+          const canHitRevokeApi =
+            /^0x[0-9a-f]{64}$/i.test(String(r.deploymentId || "")) &&
+            /^0x[0-9a-f]{64}$/i.test(String(r.subjectHash || ""));
+          let revokeNote = "";
+          if (canHitRevokeApi) {
+            directApiAttemptedCount += 1;
+            try {
+              const revRes = await fetch(`${nodeBase}/v1/compliance/revocations`, {
+                method: "POST",
+                ...SAFE_FETCH_OPTS,
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  deploymentId: r.deploymentId,
+                  subjectHash: r.subjectHash,
+                  jurisdiction: r.jurisdiction || "AUTO",
+                  channel: r.channel || "web",
+                }),
+              });
+              const revJson = await revRes.json().catch(() => ({}));
+              if (revRes.ok && revJson.revocationRecorded) {
+                apiRevokedCount += 1;
+                updatedById.set(r.id, {
+                  ...r,
+                  status: "revoked",
+                  revokedTimestampIso: revJson.revokedTimestampIso || nowIso,
+                  revocationProofHash: String(revJson.revocationProofHash || ""),
+                  revokeNote: "",
+                  needsForceRevoke: false,
+                });
+                continue;
+              }
+              lastError = revJson.error || `HTTP ${revRes.status}`;
+              revokeNote =
+                revRes.status === 401 || revRes.status === 403
+                  ? "Direct API requires site/owner auth — use Solana Force-Revoke for a signed override."
+                  : `Direct API did not confirm (${lastError}) — use Solana Force-Revoke.`;
+            } catch (err) {
+              lastError = err instanceof Error ? err.message : "Network error";
+              revokeNote = `Direct API unreachable (${lastError}) — use Solana Force-Revoke.`;
+            }
+          } else {
+            metadataOnlyCount += 1;
+            revokeNote =
+              "Local form receipt has no subjectHash — look up with your email/phone below or use Solana Force-Revoke.";
+          }
+          forceRevokeNeededCount += 1;
+          updatedById.set(r.id, {
+            ...r,
+            status: "revoke_requested",
+            revokedRequestedAtIso: nowIso,
+            revokeNote,
+            needsForceRevoke: true,
+          });
+        }
+
+        const nextReceipts = receipts.map((r) => (r && updatedById.has(r.id) ? updatedById.get(r.id) : r));
+        await api.storage.local.set({ localOptInReceipts: nextReceipts });
+        await appendAuditEntry({
+          kind: "blocked",
+          summary: isBulk
+            ? `Bulk opt-out request: ${apiRevokedCount} confirmed via API, ${forceRevokeNeededCount} marked for Solana Force-Revoke`
+            : apiRevokedCount > 0
+              ? `Direct revoke confirmed for ${targets[0].siteName || targets[0].domain}`
+              : `Marked opt-out requested for ${targets[0].siteName || targets[0].domain} (use Solana Force-Revoke for signed override)`,
+        });
+        sendResponse({
+          ok: true,
+          mode: forceRevokeNeededCount === 0 ? "api_revoked" : apiRevokedCount > 0 ? "partial" : "force_revoke_recommended",
+          apiRevokedCount,
+          forceRevokeNeededCount,
+          directApiAttemptedCount,
+          metadataOnlyCount,
+          ...(lastError ? { detail: lastError } : {}),
+          localOptInReceipts: nextReceipts,
+        });
+        return;
+      }
+
+      if (msg?.type === "DELETE_LOCAL_OPTIN_RECEIPT") {
+        const targetId = String(msg.receiptId || "").trim();
+        const stored = await api.storage.local.get(["localOptInReceipts"]);
+        const next = (Array.isArray(stored?.localOptInReceipts) ? stored.localOptInReceipts : []).filter(
+          (r) => r && r.id !== targetId
+        );
+        await api.storage.local.set({ localOptInReceipts: next });
+        sendResponse({ ok: true, localOptInReceipts: next });
+        return;
+      }
+
+      if (msg?.type === "CLEAR_LOCAL_OPTIN_RECEIPTS") {
+        await api.storage.local.set({ localOptInReceipts: [] });
+        sendResponse({ ok: true, localOptInReceipts: [] });
+        return;
+      }
+
       if (msg?.type === "FORGET_OPTIN_HASHES") {
-        await api.storage.local.set({ savedOptInSubjectHashes: [] });
-        sendResponse({ ok: true, savedOptInSubjectHashes: [] });
+        const clearReceipts = msg.clearReceipts !== false;
+        await api.storage.local.set({
+          savedOptInSubjectHashes: [],
+          ...(clearReceipts ? { localOptInReceipts: [] } : {}),
+        });
+        sendResponse({
+          ok: true,
+          savedOptInSubjectHashes: [],
+          ...(clearReceipts ? { localOptInReceipts: [] } : {}),
+        });
         return;
       }
 

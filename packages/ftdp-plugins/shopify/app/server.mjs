@@ -69,6 +69,27 @@ function sanitizeDropText(raw, maxLen) {
   return String(raw || "").replace(/\s+/g, " ").trim().slice(0, maxLen);
 }
 
+function normalizeShopKey(rawShop, fallbackShop = "") {
+  const candidate = String(rawShop || fallbackShop || "").trim().toLowerCase().replace(/\.+$/, "");
+  if (MYSHOPIFY_DOMAIN_RE.test(candidate)) return candidate;
+  return "__default__";
+}
+
+function getShopMap(buckets, shopKey) {
+  let m = buckets.get(shopKey);
+  if (!m) {
+    m = new Map();
+    buckets.set(shopKey, m);
+  }
+  return m;
+}
+
+function resolveRetargetingDomain(config, headers = {}) {
+  return normalizePublicDomain(
+    config.storefrontDomain || config.retargetingDomain || config.shopDomain || headers["x-shopify-shop-domain"] || ""
+  );
+}
+
 export async function handleOrderPaidSuppression(payload, config, headers = {}) {
   if (config.enableRetargetingHooks === false) {
     return { skipped: true, reason: "retargeting_hooks_disabled" };
@@ -78,7 +99,7 @@ export async function handleOrderPaidSuppression(payload, config, headers = {}) 
   if (!suppressionHash) {
     return { skipped: true, reason: "no_customer_email" };
   }
-  const domain = normalizePublicDomain(config.retargetingDomain || config.shopDomain || headers["x-shopify-shop-domain"] || "");
+  const domain = resolveRetargetingDomain(config, headers);
   if (!domain) {
     return { skipped: true, reason: "no_valid_public_domain" };
   }
@@ -103,7 +124,7 @@ export async function handleRestockOrPriceDrop(topic, payload, config, headers =
   if (config.enableRetargetingHooks === false) {
     return [];
   }
-  const domain = normalizePublicDomain(config.retargetingDomain || config.shopDomain || headers["x-shopify-shop-domain"] || "");
+  const domain = resolveRetargetingDomain(config, headers);
   if (!domain) {
     return [];
   }
@@ -138,16 +159,10 @@ export async function handleRestockOrPriceDrop(topic, payload, config, headers =
         Number.isFinite(curPrice) &&
         curPrice > 0 &&
         curPrice <= prev.price - 0.01;
-      const isPriceDropFromCompareAt =
-        !prev &&
-        Number.isFinite(compareAt) &&
-        Number.isFinite(curPrice) &&
-        curPrice > 0 &&
-        compareAt > curPrice + 0.01;
 
-      if (!emittedPriceDrop && (isPriceDropFromCache || isPriceDropFromCompareAt)) {
+      if (!emittedPriceDrop && isPriceDropFromCache) {
         emittedPriceDrop = true;
-        const fromPrice = isPriceDropFromCache ? prev.price : compareAt;
+        const fromPrice = prev.price;
         const out = await ftdpPost(config, "/v1/retargeting/drops", {
           domain,
           alertType: "price_drop",
@@ -545,7 +560,7 @@ export async function handleCustomerConsentSync(customer, config, headers = {}) 
       policyVersion,
       listSlug,
       optInMethod: "checkbox_form",
-      snippetVersion: "1.7.0",
+      snippetVersion: "1.8.0",
       contactPayload: { email, ...(name ? { name } : {}) },
     });
     actions.push({ channel: "email", action: "opt_in", jurisdiction: emailGeo.jurisdiction, ok: out.ok, subjectHash, consentProofHash: out.data?.consent?.consentProofHash });
@@ -572,7 +587,7 @@ export async function handleCustomerConsentSync(customer, config, headers = {}) 
       policyVersion,
       listSlug: `${listSlug}-sms`,
       optInMethod: "checkbox_form",
-      snippetVersion: "1.7.0",
+      snippetVersion: "1.8.0",
       contactPayload: { phone },
     });
     actions.push({ channel: "sms", action: "opt_in", jurisdiction: smsGeo.jurisdiction, ok: out.ok, subjectHash, consentProofHash: out.data?.consent?.consentProofHash });
@@ -656,9 +671,9 @@ function sendJson(res, status, obj, extraHeaders = {}) {
 }
 
 export function createShopifyComplianceServer(config) {
-  const consumedRevokeTokens = new Map();
-  const variantState = new Map();
-  const inventoryState = new Map();
+  const consumedRevokeTokensByShop = new Map();
+  const variantStateByShop = new Map();
+  const inventoryStateByShop = new Map();
   const revokeSecret = config.revokeTokenSecret || config.shopifyApiSecret;
 
   return http.createServer(async (req, res) => {
@@ -746,7 +761,11 @@ export function createShopifyComplianceServer(config) {
           return sendJson(res, 200, { ok: true, topic, handled: true, actions });
         }
         if (topic === "products/update" || topic === "inventory_levels/update") {
-          const actions = await handleRestockOrPriceDrop(topic, payload, config, req.headers, { variantState, inventoryState });
+          const shopKey = normalizeShopKey(req.headers["x-shopify-shop-domain"], config.shopDomain);
+          const actions = await handleRestockOrPriceDrop(topic, payload, config, req.headers, {
+            variantState: getShopMap(variantStateByShop, shopKey),
+            inventoryState: getShopMap(inventoryStateByShop, shopKey),
+          });
           return sendJson(res, 200, { ok: true, topic, handled: true, actions });
         }
         if (topic === "customers/redact") {
@@ -771,14 +790,19 @@ export function createShopifyComplianceServer(config) {
           });
         }
         if (topic === "shop/redact") {
-          consumedRevokeTokens.clear();
-          variantState.clear();
-          inventoryState.clear();
+          const shopKey = normalizeShopKey(req.headers["x-shopify-shop-domain"] || payload?.shop_domain, config.shopDomain);
+          const shouldClear =
+            !config.shopDomain || shopKey === normalizeShopKey(config.shopDomain);
+          if (shouldClear) {
+            consumedRevokeTokensByShop.delete(shopKey);
+            variantStateByShop.delete(shopKey);
+            inventoryStateByShop.delete(shopKey);
+          }
           return sendJson(res, 200, {
             ok: true,
             topic,
             handled: true,
-            clearedLocalState: true,
+            clearedLocalState: shouldClear,
             localPiiStored: false,
           });
         }
@@ -844,7 +868,7 @@ export function createShopifyComplianceServer(config) {
               policyVersion: body.policyVersion || config.policyVersion || "2026-04",
               listSlug: body.listSlug || config.defaultListSlug || "shopify-buyers",
               optInMethod: "checkbox_form",
-              snippetVersion: "1.7.0",
+              snippetVersion: "1.8.0",
               contactPayload: { email: String(body.email).trim().toLowerCase() },
             });
             if (!out.ok) return sendJson(res, out.status || 502, out.data);
@@ -864,7 +888,7 @@ export function createShopifyComplianceServer(config) {
                 policyVersion: body.policyVersion || config.policyVersion || "2026-04",
                 listSlug: `${body.listSlug || config.defaultListSlug || "shopify-buyers"}-sms`,
                 optInMethod: "checkbox_form",
-                snippetVersion: "1.7.0",
+                snippetVersion: "1.8.0",
                 contactPayload: { phone: e164 },
               });
               if (!out.ok) return sendJson(res, out.status || 502, out.data);
@@ -889,6 +913,8 @@ export function createShopifyComplianceServer(config) {
             explicit: body.jurisdiction || config.defaultJurisdiction || "AUTO",
           });
           if (body.confirmToken) {
+            const shopKey = normalizeShopKey(url.searchParams.get("shop"), config.shopDomain);
+            const consumedRevokeTokens = getShopMap(consumedRevokeTokensByShop, shopKey);
             const check = verifyRevokeConfirmationToken(String(body.confirmToken), revokeSecret, {
               nowSec: config.nowSec,
               consumedSet: consumedRevokeTokens,
@@ -979,6 +1005,11 @@ if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
     console.warn("[ftdp-shopify] Warning: FTDP_REVOKE_TOKEN_SECRET is unset; falling back to SHOPIFY_API_SECRET for revoke confirmation tokens.");
   }
   console.warn("[ftdp-shopify] Warning: onRevokeConfirmationRequested callback is not configured in standalone mode; unconfirmed POST /proxy/revoke requests will return HTTP 503.");
+  const enableRetargetingHooks = process.env.FTDP_ENABLE_RETARGETING_HOOKS !== "false";
+  const storefrontDomain = process.env.FTDP_STOREFRONT_DOMAIN || process.env.FTDP_RETARGETING_DOMAIN || "";
+  if (enableRetargetingHooks && !storefrontDomain) {
+    console.warn("[ftdp-shopify] Warning: FTDP_STOREFRONT_DOMAIN / FTDP_RETARGETING_DOMAIN is unset; retargeting hooks will fall back to *.myshopify.com which may not match a custom storefront domain.");
+  }
   const srv = createShopifyComplianceServer({
     shopifyApiSecret: process.env.SHOPIFY_API_SECRET || "",
     revokeTokenSecret: process.env.FTDP_REVOKE_TOKEN_SECRET || "",
@@ -990,8 +1021,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
     policyVersion: process.env.FTDP_POLICY_VERSION || "2026-04",
     defaultListSlug: process.env.FTDP_DEFAULT_LIST_SLUG || "shopify-buyers",
     defaultJurisdiction: process.env.FTDP_DEFAULT_JURISDICTION || "AUTO",
+    storefrontDomain,
     retargetingDomain: process.env.FTDP_RETARGETING_DOMAIN || "",
-    enableRetargetingHooks: process.env.FTDP_ENABLE_RETARGETING_HOOKS !== "false",
+    enableRetargetingHooks,
     retargetingTtlHours: Number(process.env.FTDP_RETARGETING_TTL_HOURS || "168"),
     suppressionTtlHours: Number(process.env.FTDP_SUPPRESSION_TTL_HOURS || "720"),
   });

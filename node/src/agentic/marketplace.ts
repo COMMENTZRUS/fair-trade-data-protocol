@@ -30,6 +30,7 @@ import {
   dpNoisyHistogram,
   dpQuantiles,
   HllSketch,
+  lockEpochEpsilon,
   type MarginalSourceRow,
   runZeroPiiMmm,
   synthesizeDpMstRows,
@@ -1748,6 +1749,55 @@ export async function executeComputeAlgorithm(params: {
     pendingPaidCommit = { challenge, txSig: proof.txSignature, nowMs };
   }
 
+  // Consume cross-epoch budget + commit paid x402 tx ONLY AFTER WASM sandbox executes cleanly
+  const generatedEpochId = Math.floor(nowSec / 3600) * 3600;
+  const epsLock = lockEpochEpsilon(store, `c2d:${unionId}:${alg.id}`, generatedEpochId, effectiveEpsilon);
+  if (!epsLock.ok) {
+    refundAlgCeiling?.();
+    return {
+      status: 409,
+      body: {
+        error: "epsilon_locked_for_epoch",
+        lockedEpsilon: epsLock.lockedEpsilon,
+        message: `Epsilon is locked to ${epsLock.lockedEpsilon} for this union/algorithm in the current hourly epoch to prevent intra-hour averaging or subtraction attacks.`,
+      },
+    };
+  }
+
+  const preCohort = buildZeroPiiCohortPayload(store, unionId, topicFilter, {
+    nowSec,
+    antiReconstructionStrict: true,
+    regionFilter,
+    consumeEpochBudget: false,
+  });
+
+  // Execute pinned zero-import WebAssembly kernel inside isolated V8 worker sandbox BEFORE charging payment/budget
+  const builtinWasm = getBuiltinWasmModule(alg.id);
+  const wasmExec = builtinWasm
+    ? await executeWasmInSandbox({
+        bytes: builtinWasm.bytes,
+        expectedSha256: alg.artifactSha256,
+        fnName: builtinWasm.exportedFn,
+        args: [
+          Math.min(1000, preCohort.totalConsentedSignals),
+          Math.min(100, Math.max(1, Math.round(preCohort.avgActiveReadSeconds || 10))),
+          Math.min(100, Math.round(effectiveEpsilon * 10)),
+        ],
+        timeoutMs: 1_500,
+      })
+    : null;
+  if (wasmExec && !wasmExec.ok) {
+    refundAlgCeiling?.();
+    return {
+      status: 500,
+      body: {
+        error: "wasm_sandbox_execution_failed",
+        code: wasmExec.code,
+        message: wasmExec.error,
+      },
+    };
+  }
+
   // Consume cross-epoch budget BEFORE mutating nonce/txSignature or crediting revenue so 429 never burns paid txs
   const crossEpochCharged = checkAndConsumeCrossEpochBudget(store, {
     unionId,
@@ -1796,39 +1846,11 @@ export async function executeComputeAlgorithm(params: {
   });
 
   const topTopics = cohort.topCategories.slice(0, 5);
-  const generatedEpochId = Math.floor(nowSec / 3600) * 3600;
   const noiseSecret = getOrInitEpochNoiseSecret(store);
   const algoStream = createDeterministicByteStream(
     noiseSecret,
-    `c2d:${alg.id}:${unionId}:${generatedEpochId}:${effectiveEpsilon}`
+    `c2d:${alg.id}:${unionId}:${generatedEpochId}:${effectiveEpsilon.toFixed(2)}`
   );
-
-  // Execute pinned zero-import WebAssembly kernel inside isolated V8 worker sandbox when built-in module exists
-  const builtinWasm = getBuiltinWasmModule(alg.id);
-  const wasmExec = builtinWasm
-    ? await executeWasmInSandbox({
-        bytes: builtinWasm.bytes,
-        expectedSha256: alg.artifactSha256,
-        fnName: builtinWasm.exportedFn,
-        args: [
-          Math.min(1000, cohort.totalConsentedSignals),
-          Math.min(100, Math.max(1, Math.round(cohort.avgActiveReadSeconds || 10))),
-          Math.min(100, Math.round(effectiveEpsilon * 10)),
-        ],
-        timeoutMs: 250,
-      })
-    : null;
-  if (wasmExec && !wasmExec.ok) {
-    refundAlgCeiling?.();
-    return {
-      status: 500,
-      body: {
-        error: "wasm_sandbox_execution_failed",
-        code: wasmExec.code,
-        message: wasmExec.error,
-      },
-    };
-  }
 
   // Pull bounded recent sample (never full-table RAM!) for sketches, quantiles, MMM & MST marginal synthesis
   const depIds = store.state.unions[unionId]?.deploymentIds || [];
@@ -1844,26 +1866,56 @@ export async function executeComputeAlgorithm(params: {
   const sentimentObservations: SentimentObservation[] = [];
   const bucketSizeSec = 3600;
 
+  const MAX_C2D_ROWS_PER_USER = 3;
+  const perUserRowCounts = new Map<string, number>();
+  const perUserReadStats = new Map<string, { sum: number; count: number }>();
+  const perUserScrollStats = new Map<string, { sum: number; count: number }>();
+
   for (const depId of depIds) {
     const recent = await store.getRecentAnonRecordsAsync(depId, { limit: 1_000 });
     for (const rec of recent) {
       const uidH = rec.meta.uidHash || "";
-      const isRevoked = Boolean(uidH && isConsentRevoked(store, { unionId, uidHash: uidH }));
-      if (uidH && rec.anon.syntheticCohort !== true && !isRevoked) {
-        primaryHll.add(uidH);
-        primaryTheta.add(uidH);
-        distinctRealUids.add(uidH.toLowerCase());
-        const sentObs = extractSentimentObservationFromAnon(uidH, rec.anon);
-        if (sentObs) sentimentObservations.push(sentObs);
-      }
+      if (!uidH || rec.anon.syntheticCohort === true) continue;
+      if (isConsentRevoked(store, { unionId, uidHash: uidH })) continue;
+
       const topic = typeof rec.anon.topic === "string" && rec.anon.topic.trim() ? rec.anon.topic.trim().toLowerCase() : "general";
+      if (topicFilter && topic !== topicFilter) continue;
+      const recRegRaw =
+        typeof rec.anon.region === "string" && rec.anon.region.trim()
+          ? normalizeRegionCohort(rec.anon.region) || undefined
+          : undefined;
+      if (regionFilter && !regionMatchesFilter(recRegRaw, regionFilter)) continue;
+
+      const uidKey = uidH.toLowerCase();
+      primaryHll.add(uidH);
+      primaryTheta.add(uidH);
+      distinctRealUids.add(uidKey);
+      const sentObs = extractSentimentObservationFromAnon(uidH, rec.anon);
+      if (sentObs) sentimentObservations.push(sentObs);
+
       const engagementBucket = typeof rec.anon.event === "string" && rec.anon.event.trim() ? rec.anon.event.trim().toLowerCase() : "page_view";
       const trafficChannel = typeof rec.anon.trafficChannel === "string" && rec.anon.trafficChannel.trim() ? rec.anon.trafficChannel.trim().toLowerCase() : "direct";
       const deviceClass = typeof rec.anon.deviceClass === "string" && rec.anon.deviceClass.trim() ? rec.anon.deviceClass.trim().toLowerCase() : "desktop";
-      const regionCohort = typeof rec.anon.region === "string" && rec.anon.region.trim() ? (normalizeRegionCohort(rec.anon.region) || "GLOBAL") : "GLOBAL";
+      const regionCohort = recRegRaw || "GLOBAL";
       const activeReadSeconds = typeof rec.anon.activeReadSeconds === "number" && Number.isFinite(rec.anon.activeReadSeconds) ? rec.anon.activeReadSeconds : undefined;
-      if (activeReadSeconds !== undefined) readValues.push(activeReadSeconds);
-      if (typeof rec.anon.maxScrollPct === "number" && Number.isFinite(rec.anon.maxScrollPct)) scrollValues.push(rec.anon.maxScrollPct);
+      if (activeReadSeconds !== undefined) {
+        const rs = perUserReadStats.get(uidKey) || { sum: 0, count: 0 };
+        rs.sum += Math.max(0, Math.min(300, activeReadSeconds));
+        rs.count += 1;
+        perUserReadStats.set(uidKey, rs);
+      }
+      if (typeof rec.anon.maxScrollPct === "number" && Number.isFinite(rec.anon.maxScrollPct)) {
+        const ss = perUserScrollStats.get(uidKey) || { sum: 0, count: 0 };
+        ss.sum += Math.max(0, Math.min(100, rec.anon.maxScrollPct));
+        ss.count += 1;
+        perUserScrollStats.set(uidKey, ss);
+      }
+
+      // Enforce per-user contribution bound for histograms, MMM series, and MST synthesis
+      const usedRows = perUserRowCounts.get(uidKey) || 0;
+      if (usedRows >= MAX_C2D_ROWS_PER_USER) continue;
+      perUserRowCounts.set(uidKey, usedRows + 1);
+
       rawTopicCounts[topic] = (rawTopicCounts[topic] || 0) + 1;
       sampleAnonRows.push({
         topic,
@@ -1886,8 +1938,10 @@ export async function executeComputeAlgorithm(params: {
       }
     }
   }
+  for (const rs of perUserReadStats.values()) readValues.push(rs.sum / rs.count);
+  for (const ss of perUserScrollStats.values()) scrollValues.push(ss.sum / ss.count);
 
-  const effectiveDistinctCount = Math.max(cohort.contributorCount, distinctRealUids.size);
+  const effectiveDistinctCount = distinctRealUids.size;
   let algorithmOutput: Record<string, unknown> = {};
   if (alg.baseComputeKind === "audience_overlap") {
     const compareUnionIdRaw =
@@ -1940,16 +1994,19 @@ export async function executeComputeAlgorithm(params: {
         ? { suppressed: true, kThreshold: effectiveKFloor }
         : {
             activeReadSeconds: {
-              ...dpBoundedMean(readValues, 0, 300, effectiveEpsilon * 0.4, algoStream),
-              quantiles: dpQuantiles(readValues, 0, 300, [0.25, 0.5, 0.75, 0.9], effectiveEpsilon * 0.6, algoStream),
+              ...dpBoundedMean(readValues, 0, 300, effectiveEpsilon * 0.25, algoStream),
+              quantiles: dpQuantiles(readValues, 0, 300, [0.25, 0.5, 0.75, 0.9], effectiveEpsilon * 0.35, algoStream),
             },
             scrollDepthPct: {
-              quantiles: dpQuantiles(scrollValues, 0, 100, [0.25, 0.5, 0.75, 0.9], effectiveEpsilon * 0.5, algoStream),
+              quantiles: dpQuantiles(scrollValues, 0, 100, [0.25, 0.5, 0.75, 0.9], effectiveEpsilon * 0.4, algoStream),
             },
           }),
     };
   } else if (alg.baseComputeKind === "topic_affinity_lift") {
-    const hist = dpNoisyHistogram(rawTopicCounts, effectiveEpsilon, effectiveKFloor, algoStream);
+    const belowK = effectiveDistinctCount < effectiveKFloor;
+    const hist = belowK
+      ? { buckets: {} as Record<string, number>, suppressedCount: Object.keys(rawTopicCounts).length }
+      : dpNoisyHistogram(rawTopicCounts, effectiveEpsilon, effectiveKFloor, algoStream, MAX_C2D_ROWS_PER_USER);
     const totalNoisy = Object.values(hist.buckets).reduce((a, b) => a + b, 0);
     const nBuckets = Math.max(1, Object.keys(hist.buckets).length);
     const baselineShare = 1 / nBuckets;
@@ -1967,6 +2024,7 @@ export async function executeComputeAlgorithm(params: {
     algorithmOutput = {
       algorithmFamily: "opendp-laplace-affinity-lift",
       epsilonUsed: effectiveEpsilon,
+      ...(belowK ? { suppressed: true, kThreshold: effectiveKFloor } : {}),
       suppressedBuckets: hist.suppressedCount,
       affinityLift,
     };
@@ -2001,8 +2059,8 @@ export async function executeComputeAlgorithm(params: {
     });
   }
 
-  const twinRows = isDpSynthetic
-    ? sampleAnonRows.length >= effectiveKFloor
+  const mstRows =
+    isDpSynthetic && effectiveDistinctCount >= effectiveKFloor
       ? synthesizeDpMstRows({
           sourceRows: sampleAnonRows,
           unionId,
@@ -2010,7 +2068,13 @@ export async function executeComputeAlgorithm(params: {
           rowCount: requestedRowCount,
           epsilon: effectiveEpsilon,
           secret: noiseSecret,
+          kThreshold: effectiveKFloor,
+          sensitivity: MAX_C2D_ROWS_PER_USER,
         })
+      : [];
+  const twinRows = isDpSynthetic
+    ? mstRows.length > 0
+      ? mstRows
       : generateDpSyntheticTwinRows({
           store,
           unionId,

@@ -192,8 +192,10 @@ class FTDP_Compliance_Client {
         if (!$cta_url || !self::validate_endpoint($cta_url)) {
             $cta_url = 'https://' . $domain . '/';
         }
-        $headline = substr(sanitize_text_field((string) ($args['headline'] ?? '')), 0, 120);
-        $body_text = substr(sanitize_text_field((string) ($args['bodyText'] ?? '')), 0, 280);
+        $raw_headline = sanitize_text_field((string) ($args['headline'] ?? ''));
+        $raw_body_text = sanitize_text_field((string) ($args['bodyText'] ?? ''));
+        $headline = function_exists('mb_substr') ? mb_substr($raw_headline, 0, 120, 'UTF-8') : substr($raw_headline, 0, 120);
+        $body_text = function_exists('mb_substr') ? mb_substr($raw_body_text, 0, 280, 'UTF-8') : substr($raw_body_text, 0, 280);
         if (!$headline || !$body_text) {
             return new WP_Error('ftdp_invalid_drop', 'headline and bodyText are required.');
         }
@@ -430,7 +432,7 @@ class FTDP_Compliance_Client {
             'consentTimestampIso' => $iso,
             'consentTimestampSec' => time(),
             'consentProofHash' => $proof_hash,
-            'snippetVersion' => '1.7.0',
+            'snippetVersion' => '1.8.0',
         ];
         if (!empty($args['quietHoursTimezone'])) {
             $payload['quietHoursTimezone'] = sanitize_text_field((string) $args['quietHoursTimezone']);

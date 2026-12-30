@@ -2,8 +2,10 @@ import crypto from "crypto";
 import { FtdpStore } from "../store";
 import {
   ensureAgenticState,
+  getOrInitEpochNoiseSecret,
   resolveCanonicalUnionId,
 } from "./agenticStore";
+import { capUnionSignals, MAX_UNION_SIGNALS } from "./passport";
 import { scanForRawPii } from "./piiGuard";
 import { normalizeRegionCohort } from "./privacyMath";
 import { RETARGETING_ALLOWED_INTENT_STAGES } from "./retargeting";
@@ -244,11 +246,17 @@ export function buildPrivateUnionPixelSnippet(pixels: PrivateUnionPixelConfig[])
     consentGateBit: p.consentGateBit,
     ...(p.label ? { label: p.label } : {}),
   }));
+  const serializedCfg = JSON.stringify(safeCfg)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
   return [
     "<!-- FTDP Private Union Consent-Gated Pixel Config (fires ONLY after visitor consent) -->",
     "<script>",
     "  (function () {",
-    `    var pixels = ${JSON.stringify(safeCfg)};`,
+    `    var pixels = ${serializedCfg};`,
     "    function bootPixel(p) {",
     '      window.dispatchEvent(new CustomEvent("ftdp:pixel-ready", { detail: p }));',
     '      if (p.network === "ga4" && typeof window.gtag === "function") {',
@@ -349,6 +357,9 @@ export function addPrivateUnionPixel(
   let label: string | undefined;
   if (typeof rawBody.label === "string" && rawBody.label.trim()) {
     const cleanLabel = rawBody.label.replace(/\s+/g, " ").trim().slice(0, 64);
+    if (!/^[a-zA-Z0-9 .,_:()\-/#+&']+$/.test(cleanLabel)) {
+      return { ok: false, status: 400, error: "Invalid characters in pixel label" };
+    }
     const piiHit = scanForRawPii({ label: cleanLabel }, "pixel_label");
     if (piiHit) {
       return { ok: false, status: 400, error: `pii_forbidden: ${piiHit.reason} in label` };
@@ -543,6 +554,7 @@ export function importDecoupledPixelDataToPublicUnion(params: {
   if (!Object.hasOwn(ag.signals, canonicalUnionId)) ag.signals[canonicalUnionId] = [];
   if (!Object.hasOwn(ag.publisherSignalCounts, canonicalUnionId)) ag.publisherSignalCounts[canonicalUnionId] = {};
 
+  const pixelHashSecret = getOrInitEpochNoiseSecret(store);
   for (const row of rawRows) {
     let rawTopic = "";
     let rawEvent = "";
@@ -623,7 +635,7 @@ export function importDecoupledPixelDataToPublicUnion(params: {
 
     const contributorIdHash = visitorHashSeed
       ? `0x${crypto
-          .createHash("sha256")
+          .createHmac("sha256", pixelHashSecret)
           .update(`${canonicalUnionId}:pixel_visitor:${visitorHashSeed}`, "utf8")
           .digest("hex")}`
       : undefined;
@@ -664,9 +676,7 @@ export function importDecoupledPixelDataToPublicUnion(params: {
     };
   }
 
-  if (ag.signals[canonicalUnionId].length > 5000) {
-    ag.signals[canonicalUnionId] = ag.signals[canonicalUnionId].slice(-5000);
-  }
+  capUnionSignals(ag.signals[canonicalUnionId], MAX_UNION_SIGNALS);
   const pubCounts = ag.publisherSignalCounts[canonicalUnionId];
   pubCounts[callerPublisherId] =
     (Object.hasOwn(pubCounts, callerPublisherId) ? pubCounts[callerPublisherId] : 0) + totalWeightAdded;

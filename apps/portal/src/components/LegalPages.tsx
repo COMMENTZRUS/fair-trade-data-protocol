@@ -73,7 +73,11 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
               </li>
               <li>
                 <strong>No Third-Party Ad Trackers on fairtradedata.org:</strong> This website does
-                not load third-party cross-site advertising pixels or sell visitor profiles.
+                not load third-party cross-site advertising pixels, set tracking cookies, or sell
+                visitor profiles. First-party page/click/scroll telemetry runs with{" "}
+                <code>cookies: false</code> and Ad Personalization (bit <code>3</code>) off by
+                default, and drops to <code>consentFlags: &quot;0&quot;</code> whenever Global
+                Privacy Control (GPC) is enabled.
               </li>
             </ul>
 
@@ -365,10 +369,14 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
 
             <h3>1. Cookies on fairtradedata.org</h3>
             <p>
-              <strong>fairtradedata.org</strong> does not use third-party advertising cookies,
-              cross-site retargeting pixels, or behavioral tracking scripts. Strictly functional
-              browser state (such as your connected wallet session or active onboarding wizard step)
-              remains local to your browser.
+              <strong>fairtradedata.org</strong> does not use third-party advertising cookies or
+              cross-site retargeting pixels. Our first-party snippet runs strictly with{" "}
+              <code>cookies: false</code> and <code>forms: false</code>, leaves Ad Personalization
+              (bit <code>3</code>) off by default (<code>consentFlags: &quot;3&quot;</code> for
+              first-party Analytics &amp; News Data Union signals only), and honors browser Global
+              Privacy Control (GPC) by dropping immediately to <code>&quot;0&quot;</code>. Strictly
+              functional browser state (such as your connected wallet session or active onboarding
+              wizard step) remains local to your browser.
             </p>
 
             <h3>2. How <code>ftdp-snippet.js v1.8.0</code> Handles Cookies &amp; Cookie Bridge on Partner Websites</h3>
@@ -435,7 +443,7 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
               </div>
             </div>
 
-            <h3>2. Audited Hardening, ZK-Validium Proofs &amp; Public Audit Brief</h3>
+            <h3>2. Internal Audit Hardening, ZK-Validium Proofs &amp; Public Audit Brief</h3>
             <p>
               Both Solana USDC programs use checked <code>u128</code> fixed-point RPS precision (
               <code>1e18</code>), strict program-owner verification, multi-ATA transfer-hook

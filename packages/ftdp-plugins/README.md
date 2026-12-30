@@ -5,7 +5,13 @@ Installable, zero-dependency plugins turning **Fair Trade Data Protocol** into y
 ## Direct Downloads (Hosted at `https://fairtradedata.org/downloads/...`)
 - **WordPress + WooCommerce Plugin:** [`ftdp-wordpress-plugin.zip`](https://fairtradedata.org/downloads/ftdp-wordpress-plugin.zip) (`wordpress/ftdp-compliance/`)
 - **Shopify App, Theme Extension & Web Pixel:** [`ftdp-shopify-app.zip`](https://fairtradedata.org/downloads/ftdp-shopify-app.zip) (`shopify/`)
-- **CRM / ESP / SMS Connectors Bundle:** [`ftdp-marketing-connectors.zip`](https://fairtradedata.org/downloads/ftdp-marketing-connectors.zip) (`connectors/` + `zapier/`)
+- **HubSpot Standalone Connector:** [`ftdp-hubspot-connector.zip`](https://fairtradedata.org/downloads/ftdp-hubspot-connector.zip) (`connectors/hubspot/` + `ftdp-http.mjs`)
+- **Klaviyo Standalone Connector:** [`ftdp-klaviyo-connector.zip`](https://fairtradedata.org/downloads/ftdp-klaviyo-connector.zip) (`connectors/klaviyo/` + `ftdp-http.mjs`)
+- **Mailchimp Standalone Connector:** [`ftdp-mailchimp-connector.zip`](https://fairtradedata.org/downloads/ftdp-mailchimp-connector.zip) (`connectors/mailchimp/` + `ftdp-http.mjs`)
+- **SendGrid Standalone Connector:** [`ftdp-sendgrid-connector.zip`](https://fairtradedata.org/downloads/ftdp-sendgrid-connector.zip) (`connectors/sendgrid/` + `ftdp-http.mjs`)
+- **Twilio Standalone Connector:** [`ftdp-twilio-connector.zip`](https://fairtradedata.org/downloads/ftdp-twilio-connector.zip) (`connectors/twilio/` + `ftdp-http.mjs`)
+- **Zapier Blueprint Recipes:** [`ftdp-zapier-blueprint.zip`](https://fairtradedata.org/downloads/ftdp-zapier-blueprint.zip) (`zapier/`)
+- **CRM / ESP / SMS Connectors Bundle (all 6):** [`ftdp-marketing-connectors.zip`](https://fairtradedata.org/downloads/ftdp-marketing-connectors.zip) (`connectors/` + `zapier/`)
 
 | Integration | Mode | Source Path |
 | --- | --- | --- |

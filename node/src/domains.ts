@@ -109,10 +109,17 @@ export function buildMetaVerificationTag(record: DomainVerificationRecord): stri
 
 /**
  * Extracts exact `content` values from `<meta name="ftdp-verify" content="...">` tags
- * while stripping HTML comments and supporting either attribute ordering or quote style.
+ * strictly inside `<head>...</head>` after stripping comments and inert/script elements
+ * (`<script>`, `<style>`, `<textarea>`, `<noscript>`), preventing body/UGC HTML injection.
  */
 export function extractFtdpMetaValues(rawHtml: string): string[] {
-  const html = rawHtml.slice(0, MAX_META_HTML_BYTES).replace(/<!--[\s\S]*?-->/g, "");
+  const sanitized = rawHtml
+    .slice(0, MAX_META_HTML_BYTES)
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(script|style|textarea|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, "");
+  const headMatch = /<head\b[^>]*>([\s\S]*?)(?:<\/head>|$)/i.exec(sanitized);
+  if (!headMatch) return [];
+  const html = headMatch[1];
   const values: string[] = [];
   const metaTagRe = /<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
   const attrRe = /\b([a-zA-Z_:][-a-zA-Z0-9_.:]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;

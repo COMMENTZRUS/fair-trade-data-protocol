@@ -72,6 +72,18 @@ test("Private Union Pixel IDs: validates formats, gates raw IDs behind member AC
     ).status,
     400
   );
+  // Reject XSS script breakout characters in pixel label
+  assert.equal(
+    (
+      await call(
+        "POST",
+        `/v1/private-unions/${unionId}/pixels`,
+        { authorization: `Bearer ${ownerJwt}` },
+        { network: "meta", pixelId: "123456789012345", label: "</script><script>alert(1)</script>" }
+      )
+    ).status,
+    400
+  );
 
   // Non-owner cannot add pixel IDs
   assert.equal(

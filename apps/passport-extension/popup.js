@@ -39,6 +39,8 @@ const footerStats = document.getElementById("footerStats");
 const chatScopeBar = document.getElementById("chatScopeBar");
 const chatScopeLabel = document.getElementById("chatScopeLabel");
 const resetScopeBtn = document.getElementById("resetScopeBtn");
+const askThisPageBtn = document.getElementById("askThisPageBtn");
+const pinSelectionBtn = document.getElementById("pinSelectionBtn");
 const chatModelContextBadge = document.getElementById("chatModelContextBadge");
 const chatModelQuickSelect = document.getElementById("chatModelQuickSelect");
 const chatMessagesEl = document.getElementById("chatMessages");
@@ -85,6 +87,9 @@ const zkAnchorLinksEl = document.getElementById("zkAnchorLinks");
 const customNodeUrlInput = document.getElementById("customNodeUrlInput");
 const saveCustomNodeBtn = document.getElementById("saveCustomNodeBtn");
 const resetCustomNodeBtn = document.getElementById("resetCustomNodeBtn");
+const watchtowerUrlInput = document.getElementById("watchtowerUrlInput");
+const addWatchtowerBtn = document.getElementById("addWatchtowerBtn");
+const watchtowerChips = document.getElementById("watchtowerChips");
 const forceRevokePubkeyInput = document.getElementById("forceRevokePubkeyInput");
 const forceRevokeBtn = document.getElementById("forceRevokeBtn");
 const forceRevokeOutputEl = document.getElementById("forceRevokeOutput");
@@ -127,8 +132,12 @@ const optInIdentifierInput = document.getElementById("optInIdentifierInput");
 const checkOptInsBtn = document.getElementById("checkOptInsBtn");
 const savedOptInHashesRow = document.getElementById("savedOptInHashesRow");
 const savedOptInHashesText = document.getElementById("savedOptInHashesText");
+const clearOptInInboxBtn = document.getElementById("clearOptInInboxBtn");
 const forgetOptInHashesBtn = document.getElementById("forgetOptInHashesBtn");
 const optInResultsListEl = document.getElementById("optInResultsList");
+const optInSummaryRow = document.getElementById("optInSummaryRow");
+const optInSummaryText = document.getElementById("optInSummaryText");
+const revokeAllOptInsBtn = document.getElementById("revokeAllOptInsBtn");
 const offerBoxBtn = document.getElementById("offerBoxBtn");
 const offerBoxBadge = document.getElementById("offerBoxBadge");
 const offerBoxDrawer = document.getElementById("offerBoxDrawer");
@@ -193,6 +202,7 @@ let appState = {
   localCounts: { blocked: 0, attested: 0, sent: 0 },
   localTraitProofs: [],
   savedOptInSubjectHashes: [],
+  localOptInReceipts: [],
   contextGrants: [],
   cachedNetworkHealth: null,
 };
@@ -204,6 +214,7 @@ let offerBoxLastError = "";
 let activePreset = "all";
 let expandedSessionId = null;
 let focusedSessionId = "";
+let focusedPageContext = null;
 let chatSending = false;
 let chatHistory = [
   {
@@ -319,6 +330,7 @@ function renderLookingBack() {
   lbChatBtn.className = "btn-chat-session";
   lbChatBtn.textContent = "💬 Chat About This";
   lbChatBtn.addEventListener("click", () => {
+    focusedPageContext = null;
     focusedSessionId = session.sessionId;
     chatHistory = [
       {
@@ -400,14 +412,21 @@ function renderSessions() {
 
     topInner.append(titleEl, metaEl);
 
-    if (Array.isArray(s.highlights) && s.highlights.length > 0) {
+    const pinnedHighlights = Array.isArray(s.pinnedHighlights) ? s.pinnedHighlights : [];
+    if ((Array.isArray(s.highlights) && s.highlights.length > 0) || pinnedHighlights.length > 0) {
       const badgesWrap = document.createElement("div");
       badgesWrap.className = "session-badges";
-      for (const h of s.highlights.slice(0, 4)) {
+      for (const h of (s.highlights || []).slice(0, 4)) {
         const b = document.createElement("span");
         b.className = "intent-badge";
         b.textContent = String(h);
         badgesWrap.appendChild(b);
+      }
+      if (pinnedHighlights.length > 0) {
+        const pinBadge = document.createElement("span");
+        pinBadge.className = "intent-badge";
+        pinBadge.textContent = `📌 ${pinnedHighlights.length} pinned`;
+        badgesWrap.appendChild(pinBadge);
       }
       topInner.appendChild(badgesWrap);
     }
@@ -423,6 +442,7 @@ function renderSessions() {
     chatBtn.className = "btn-chat-session";
     chatBtn.textContent = "💬 Chat";
     chatBtn.addEventListener("click", () => {
+      focusedPageContext = null;
       focusedSessionId = s.sessionId;
       chatHistory = [
         {
@@ -518,6 +538,43 @@ function renderSessions() {
         pagesWrap.appendChild(a);
       }
       card.appendChild(pagesWrap);
+    }
+
+    if (isExpanded && pinnedHighlights.length > 0) {
+      const hlWrap = document.createElement("div");
+      hlWrap.className = "session-highlights";
+      for (const hl of pinnedHighlights.slice(0, 12)) {
+        const row = document.createElement("div");
+        row.className = "pinned-highlight-item";
+        const body = document.createElement("div");
+        const meta = document.createElement("span");
+        meta.className = "pinned-highlight-meta";
+        const labelKind = hl.kind === "takeaway" ? "AI Takeaway" : hl.kind === "summary" ? "Summary" : "Highlight";
+        meta.textContent = `📌 ${labelKind} · ${hl.domain || ""}`;
+        const txt = document.createElement("span");
+        txt.textContent = String(hl.text || "");
+        body.append(meta, txt);
+
+        const rmBtn = document.createElement("button");
+        rmBtn.type = "button";
+        rmBtn.className = "btn-danger-soft";
+        rmBtn.textContent = "×";
+        rmBtn.title = "Unpin highlight from session";
+        rmBtn.addEventListener("click", async () => {
+          const res = await api.runtime.sendMessage({
+            type: "REMOVE_SESSION_HIGHLIGHT",
+            sessionId: s.sessionId,
+            highlightId: hl.id,
+          });
+          if (res?.ok && Array.isArray(res.localSessions)) {
+            appState.localSessions = res.localSessions;
+            renderSessions();
+          }
+        });
+        row.append(body, rmBtn);
+        hlWrap.appendChild(row);
+      }
+      card.appendChild(hlWrap);
     }
 
     sessionListEl.appendChild(card);
@@ -689,9 +746,18 @@ function renderChat() {
     ? appState.localSessions.find((s) => s.sessionId === focusedSessionId)
     : null;
 
+  if (pinSelectionBtn) {
+    pinSelectionBtn.hidden = !(focusedPageContext && focusedPageContext.selection);
+  }
+
   chatScopeLabel.replaceChildren();
   const strongScope = document.createElement("strong");
-  if (focused) {
+  if (focusedPageContext) {
+    strongScope.textContent = focusedPageContext.title || focusedPageContext.host || "Active Page";
+    chatScopeLabel.append(document.createTextNode("📄 Page: "), strongScope);
+    if (chatScopeBar) chatScopeBar.hidden = false;
+    resetScopeBtn.hidden = false;
+  } else if (focused) {
     strongScope.textContent = focused.title || "Session";
     chatScopeLabel.append(document.createTextNode("📌 Session: "), strongScope);
     if (chatScopeBar) chatScopeBar.hidden = false;
@@ -716,17 +782,72 @@ function renderChat() {
     const body = document.createElement("div");
     appendFormattedChatText(body, m.content);
     div.appendChild(body);
+    if (m.role === "assistant" && m.pageContext && m.content) {
+      const foot = document.createElement("div");
+      foot.className = "bubble-actions";
+      const pinBtn = document.createElement("button");
+      pinBtn.type = "button";
+      pinBtn.className = "btn-pin-inline";
+      pinBtn.textContent = m.pinned ? "✓ Pinned to Vault" : "📌 Pin to Session Vault";
+      pinBtn.disabled = Boolean(m.pinned);
+      pinBtn.addEventListener("click", async () => {
+        pinBtn.disabled = true;
+        pinBtn.textContent = "Pinning...";
+        const res = await api.runtime.sendMessage({
+          type: "PIN_PAGE_HIGHLIGHT",
+          url: m.pageContext.url,
+          pathClean: m.pageContext.pathClean,
+          title: m.pageContext.title,
+          topic: m.pageContext.topic,
+          sessionId: m.pageContext.sessionId,
+          kind: "takeaway",
+          text: m.content,
+        });
+        if (res?.ok) {
+          m.pinned = true;
+          if (Array.isArray(res.localSessions)) {
+            appState.localSessions = res.localSessions;
+            renderSessions();
+          }
+          if (res.vaultOnly) {
+            pinBtn.textContent = "🔒 Sealed to Vault";
+            showToast("Personal Vault is locked — sealed to encrypted vault inbox only (no plaintext saved to session)");
+          } else {
+            pinBtn.textContent = res.vaultSaved ? "✓ Pinned to Vault" : "✓ Pinned to Session";
+            if (!res.vaultSaved && res.vaultError) {
+              showToast(`Pinned to session (vault warning: ${res.vaultError})`, true);
+            } else {
+              showToast("Pinned takeaway to session & encrypted local vault");
+            }
+          }
+        } else {
+          pinBtn.disabled = false;
+          pinBtn.textContent = "📌 Pin to Session Vault";
+          showToast(res?.error || "Could not pin takeaway", true);
+        }
+      });
+      foot.appendChild(pinBtn);
+      div.appendChild(foot);
+    }
     chatMessagesEl.appendChild(div);
   }
   if (chatSending) {
     const thinking = document.createElement("div");
     thinking.className = "bubble ai";
-    thinking.textContent = "Looking through your memories...";
+    thinking.textContent = focusedPageContext
+      ? "Reading and summarizing this page..."
+      : "Looking through your memories...";
     chatMessagesEl.appendChild(thinking);
   }
   chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
 
-  const prompts = focused
+  const prompts = focusedPageContext
+    ? [
+        "Summarize this page and extract 3-5 concise key takeaways.",
+        "What are the main pros, cons, or caveats here?",
+        "Explain the key idea in plain English.",
+      ]
+    : focused
     ? [
         "Summarize this session",
         "What were the main ideas here?",
@@ -827,13 +948,23 @@ async function sendChatMessage(overrideText) {
   renderChat();
 
   let res = null;
+  const activePageRef = focusedPageContext ? { ...focusedPageContext } : null;
   try {
-    res = await api.runtime.sendMessage({
-      type: "CHAT_WITH_HISTORY",
-      message: text,
-      focusedSessionId,
-      history: prevHistory,
-    });
+    res = await api.runtime.sendMessage(
+      activePageRef
+        ? {
+            type: "ASK_THIS_PAGE",
+            message: text,
+            page: activePageRef,
+            history: prevHistory,
+          }
+        : {
+            type: "CHAT_WITH_HISTORY",
+            message: text,
+            focusedSessionId,
+            history: prevHistory,
+          }
+    );
   } catch (err) {
     res = { ok: false, error: err instanceof Error ? err.message : "Could not reach AI assistant." };
   } finally {
@@ -850,9 +981,13 @@ async function sendChatMessage(overrideText) {
     let metaParts = [];
     if (res.data.mode === "oauth_openrouter") {
       const mLabel = formatModelShortLabel("openrouter", res.data.model, getActiveModelCatalog());
-      const ctxCount = Number(res.data.contextSessionCount || 0);
       metaParts.push(`${mLabel} (OpenRouter OAuth)`);
-      metaParts.push(`${ctxCount} session${ctxCount === 1 ? "" : "s"} in context`);
+      if (activePageRef) {
+        metaParts.push(`Page: ${activePageRef.host}`);
+      } else {
+        const ctxCount = Number(res.data.contextSessionCount || 0);
+        metaParts.push(`${ctxCount} session${ctxCount === 1 ? "" : "s"} in context`);
+      }
     } else {
       metaParts.push("Google Gemini (Default)");
       if (res.data.timeWindowLabel) metaParts.push(res.data.timeWindowLabel);
@@ -862,6 +997,7 @@ async function sendChatMessage(overrideText) {
       role: "assistant",
       content: res.data.reply,
       meta: metaParts.join(" · "),
+      ...(activePageRef ? { pageContext: activePageRef } : {}),
     });
   }
   renderChat();
@@ -957,7 +1093,12 @@ function renderSettings() {
   }
   if (zkLocalProofStatusEl) {
     const lp = appState.lastLightNodeProof;
-    if (lp && lp.verifiedAt) {
+    if (lp && lp.equivocationDetected) {
+      zkLocalProofStatusEl.style.color = "#fca5a5";
+      zkLocalProofStatusEl.textContent =
+        `⚠️ EQUIVOCATION ALERT: ${lp.equivocationReason || "Federated watchtower replicas disagree on finalized epoch digest."}`;
+    } else if (lp && lp.verifiedAt) {
+      zkLocalProofStatusEl.style.color = "#86efac";
       const pairPart =
         lp.groth16PairingVerifiedCount > 0
           ? `✓ ${lp.groth16PairingVerifiedCount}/${lp.unionsVerified} Groth16 pairings verified locally (${lp.pairingLatencyMs}ms)`
@@ -970,16 +1111,36 @@ function renderSettings() {
       const solPart = lp.solanaRpcVerified
         ? ` · Solana Mainnet ${lp.solanaRpcsReached}/${lp.solanaRpcsQueried} RPCs${memoLabel}`
         : " · Solana RPC pending";
+      const arPart = lp.arweaveReceiptVerified
+        ? " · Arweave DA ✓"
+        : lp.arweaveReceiptStatus === "pending-or-unreachable"
+          ? " · Arweave DA pending/offline"
+          : lp.arweaveTxId
+            ? " · Arweave DA unverified"
+            : "";
+      const wtPart =
+        lp.replicaConsensus === "multi-replica-consensus"
+          ? ` · Watchtower: multi-replica-consensus (${lp.replicasAgreed || 2}/${lp.replicasQueried || 2})`
+          : " · Watchtower: single-node";
+      const soundnessLabel =
+        lp.soundness === "ceremony-groth16" || lp.srsMode === "ceremony"
+          ? "ceremony-groth16"
+          : "dev-attestation-only";
       const srsPart =
         lp.srsMode === "ceremony"
-          ? " · SRS: ceremony"
+          ? ` · SRS: ceremony (${soundnessLabel})`
           : lp.srsMode === "operator-seeded"
-            ? " · SRS: operator-seeded"
-            : " · SRS: dev-default";
-      zkLocalProofStatusEl.textContent = `${pairPart}${solPart}${srsPart}`;
+            ? ` · SRS: operator-seeded (${soundnessLabel})`
+            : ` · SRS: dev-default (${soundnessLabel})`;
+      const txPart =
+        typeof lp.transcriptHash === "string" && lp.transcriptHash.length >= 14
+          ? ` · Transcript: ${lp.transcriptHash.slice(0, 12)}…`
+          : "";
+      zkLocalProofStatusEl.textContent = `${pairPart}${solPart}${arPart}${wtPart}${srsPart}${txPart}`;
     } else {
+      zkLocalProofStatusEl.style.color = "#86efac";
       zkLocalProofStatusEl.textContent =
-        "Pinned VK & RISC Zero ImageID active · Tap Check Now to run local BLS12-381 pairings & Solana cross-check";
+        "Pinned VK & RISC Zero ImageID active · Tap Check Now to run local BLS12-381 pairings, Arweave DA & Solana cross-check";
     }
   }
   if (zkAnchorLinksEl) {
@@ -1005,6 +1166,27 @@ function renderSettings() {
   }
   if (customNodeUrlInput && document.activeElement !== customNodeUrlInput) {
     customNodeUrlInput.value = appState.settings.nodeUrl || "";
+  }
+  if (watchtowerChips) {
+    watchtowerChips.replaceChildren();
+    for (const wtUrl of appState.settings.watchtowerUrls || []) {
+      const chip = document.createElement("span");
+      chip.className = "chip";
+      chip.textContent = wtUrl;
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.textContent = "×";
+      rm.addEventListener("click", async () => {
+        const next = (appState.settings.watchtowerUrls || []).filter((u) => u !== wtUrl);
+        const res = await api.runtime.sendMessage({ type: "SAVE_SETTINGS", watchtowerUrls: next });
+        if (res?.ok) {
+          appState.settings = res.settings;
+          renderSettings();
+        }
+      });
+      chip.appendChild(rm);
+      watchtowerChips.appendChild(chip);
+    }
   }
 
   blockedChips.replaceChildren();
@@ -1101,7 +1283,8 @@ function renderUnlockedPersonalVaultEntries() {
   const loc = unlockedPersonalVault.location;
   const contentEntries = Array.isArray(unlockedPersonalVault.siteContent) ? unlockedPersonalVault.siteContent : [];
   const formEntries = Array.isArray(unlockedPersonalVault.formEntries) ? unlockedPersonalVault.formEntries : [];
-  personalVaultStatsText.textContent = `${profileEntries.length} trait(s) · ${loc ? "1 location" : "0 location"} · ${contentEntries.length} page excerpt(s) · ${formEntries.length} form item(s)`;
+  const highlightEntries = Array.isArray(unlockedPersonalVault.highlights) ? unlockedPersonalVault.highlights : [];
+  personalVaultStatsText.textContent = `${profileEntries.length} trait(s) · ${loc ? "1 location" : "0 location"} · ${highlightEntries.length} highlight(s) · ${contentEntries.length} page excerpt(s) · ${formEntries.length} form item(s)`;
 
   const rows = [];
   if (loc) {
@@ -1120,6 +1303,16 @@ function renderUnlockedPersonalVaultEntries() {
     const text = `${f.domain} ${f.fieldKey} ${f.value}`;
     if (!q || text.toLowerCase().includes(q)) {
       rows.push({ badge: "FORM", title: `${f.fieldKey} (${f.domain})`, detail: String(f.value) });
+    }
+  }
+  for (const h of highlightEntries) {
+    const text = `${h.domain} ${h.titleClean} ${h.topic} ${h.text}`;
+    if (!q || text.toLowerCase().includes(q)) {
+      rows.push({
+        badge: "HIGHLIGHT",
+        title: `${h.titleClean || h.domain} · ${h.domain}`,
+        detail: String(h.text || "").slice(0, 200),
+      });
     }
   }
   for (const c of contentEntries) {
@@ -1323,6 +1516,7 @@ for (const pill of timePills) {
 
 resetScopeBtn.addEventListener("click", () => {
   focusedSessionId = "";
+  focusedPageContext = null;
   chatHistory = [
     {
       role: "assistant",
@@ -1330,6 +1524,75 @@ resetScopeBtn.addEventListener("click", () => {
     },
   ];
   renderChat();
+});
+
+askThisPageBtn?.addEventListener("click", async () => {
+  if (chatSending) return;
+  askThisPageBtn.disabled = true;
+  askThisPageBtn.textContent = "Reading...";
+  try {
+    const res = await api.runtime.sendMessage({ type: "EXTRACT_ACTIVE_PAGE" });
+    if (!res?.ok || !res.page) {
+      showToast(res?.error || "Could not read this page (Privacy Shield may exclude it).", true);
+      chatHistory.push({
+        role: "assistant",
+        content: res?.error || "Privacy Shield couldn't read this tab (protected or internal browser page).",
+      });
+      renderChat();
+      return;
+    }
+    focusedSessionId = "";
+    focusedPageContext = res.page;
+    chatHistory = [
+      {
+        role: "assistant",
+        content: res.page.contentScriptUnavailable
+          ? `Loaded "${res.page.title}" (${res.page.host}). Refresh this tab once if you'd like full article text extracted too.`
+          : `Loaded "${res.page.title}" (${res.page.host})${res.page.selection ? " — including your selected text!" : "."}`,
+      },
+    ];
+    renderChat();
+    await sendChatMessage("Summarize this page and extract 3-5 concise key takeaways.");
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : "Could not read active tab", true);
+  } finally {
+    askThisPageBtn.disabled = false;
+    askThisPageBtn.textContent = "📄 Ask This Page";
+  }
+});
+
+pinSelectionBtn?.addEventListener("click", async () => {
+  if (!focusedPageContext?.selection) return;
+  pinSelectionBtn.disabled = true;
+  try {
+    const res = await api.runtime.sendMessage({
+      type: "PIN_PAGE_HIGHLIGHT",
+      url: focusedPageContext.url,
+      pathClean: focusedPageContext.pathClean,
+      title: focusedPageContext.title,
+      topic: focusedPageContext.topic,
+      sessionId: focusedPageContext.sessionId,
+      kind: "highlight",
+      text: focusedPageContext.selection,
+    });
+    if (res?.ok) {
+      if (Array.isArray(res.localSessions)) {
+        appState.localSessions = res.localSessions;
+        renderSessions();
+      }
+      showToast(
+        res.vaultOnly
+          ? "Personal Vault is locked — sealed selection to encrypted vault inbox only"
+          : res.vaultSaved
+            ? "Pinned selection to session & encrypted local vault"
+            : `Pinned to session (vault warning: ${res.vaultError || "unlock to sync"})`
+      );
+    } else {
+      showToast(res?.error || "Could not pin selection", true);
+    }
+  } finally {
+    pinSelectionBtn.disabled = false;
+  }
 });
 
 chatForm.addEventListener("submit", (e) => {
@@ -1560,6 +1823,48 @@ resetCustomNodeBtn?.addEventListener("click", async () => {
   }
 });
 
+addWatchtowerBtn?.addEventListener("click", async () => {
+  const raw = (watchtowerUrlInput?.value || "").trim().replace(/\/+$/, "");
+  if (!raw) return;
+  const check = validateCustomNodeUrl(raw, false);
+  if (!check.ok) {
+    showToast(check.error || "Invalid watchtower URL", true);
+    return;
+  }
+  const current = Array.isArray(appState.settings.watchtowerUrls) ? appState.settings.watchtowerUrls : [];
+  if (current.some((u) => u.toLowerCase() === check.origin.toLowerCase())) {
+    if (watchtowerUrlInput) watchtowerUrlInput.value = "";
+    showToast("Watchtower replica already added");
+    return;
+  }
+  if (current.length >= 5) {
+    showToast("Maximum of 5 secondary watchtower replicas reached", true);
+    return;
+  }
+  if (api.permissions?.request && check.permissionPattern) {
+    // Call permissions.request directly in click handler so Firefox/GeckoView preserves user gesture
+    const granted = await api.permissions
+      .request({ origins: [check.permissionPattern] })
+      .catch(() => false);
+    if (!granted) {
+      showToast("Host permission denied — try adding from full-tab view ⤢", true);
+      return;
+    }
+  }
+  const res = await api.runtime.sendMessage({
+    type: "SAVE_SETTINGS",
+    watchtowerUrls: [...current, check.origin],
+  });
+  if (!res?.ok) {
+    showToast(res?.error || "Could not save watchtower URL", true);
+    return;
+  }
+  appState.settings = res.settings;
+  if (watchtowerUrlInput) watchtowerUrlInput.value = "";
+  renderSettings();
+  showToast(`Added watchtower replica: ${check.host}`);
+});
+
 forceRevokeBtn?.addEventListener("click", async () => {
   forceRevokeBtn.disabled = true;
   forceRevokeBtn.textContent = "Pausing...";
@@ -1649,6 +1954,7 @@ async function loadAll() {
     renderChat();
     renderSettings();
     renderSavedOptInHashes();
+    renderOptInResults();
     renderOfferBox();
     void loadContextGrants();
     if (
@@ -2083,39 +2389,183 @@ function renderSavedOptInHashes() {
       : `${count} local SHA-256 hashes saved for OfferBox alerts`;
 }
 
+function openSolanaForceRevokePanel(siteHint = "") {
+  const details = forceRevokePubkeyInput?.closest("details");
+  if (details) details.open = true;
+  forceRevokePubkeyInput?.scrollIntoView({ behavior: "smooth", block: "center" });
+  forceRevokePubkeyInput?.focus();
+  if (siteHint) {
+    showToast(`Site requires signed override — enter your Solana pubkey to force-revoke ${siteHint}`);
+  }
+}
+
+function getUnifiedOptInReceipts() {
+  const stored = Array.isArray(appState.localOptInReceipts) ? appState.localOptInReceipts : [];
+  if (stored.length > 0) return stored;
+  return Array.isArray(currentOptInItems)
+    ? currentOptInItems.map((it) => ({
+        ...it,
+        id: it.id || `rcp_${it.consentId || it.deploymentId || it.consentProofHash || Math.random()}`,
+      }))
+    : [];
+}
+
 function renderOptInResults() {
   if (!optInResultsListEl) return;
   optInResultsListEl.replaceChildren();
-  if (!optInChecked) return;
-  const hdr = document.createElement("div");
-  hdr.style.fontWeight = "700";
-  hdr.style.color = "#cde6f2";
-  hdr.textContent = `Opt-In Receipts (${currentOptInItems.length})`;
-  optInResultsListEl.appendChild(hdr);
-  if (currentOptInItems.length === 0) {
+  const items = getUnifiedOptInReceipts();
+  const activeCount = items.filter((i) => i.status !== "revoked").length;
+  const revokedCount = items.filter((i) => i.status === "revoked").length;
+
+  if (optInSummaryRow && optInSummaryText) {
+    optInSummaryRow.hidden = items.length === 0;
+    optInSummaryText.textContent = `${activeCount} active · ${revokedCount} revoked`;
+  }
+  if (revokeAllOptInsBtn) {
+    revokeAllOptInsBtn.hidden = activeCount === 0;
+    revokeAllOptInsBtn.disabled = false;
+  }
+
+  if (items.length === 0) {
     const empty = document.createElement("div");
     empty.className = "setting-desc";
-    empty.textContent = "No matching opt-in proofs found for this hash.";
+    empty.textContent = optInChecked
+      ? "No matching opt-in proofs found for this hash."
+      : "No saved opt-in receipts yet. Sites using data-ftdp-compliance-list forms appear here automatically when you opt in.";
     optInResultsListEl.appendChild(empty);
     return;
   }
-  for (const item of currentOptInItems) {
+
+  for (const item of items) {
     const row = document.createElement("div");
     row.style.cssText =
-      "padding:6px 8px;border-radius:8px;background:rgba(2,16,25,0.6);border:1px solid rgba(104,199,189,0.25);display:flex;flex-direction:column;gap:3px";
+      "padding:7px 8px;border-radius:8px;background:rgba(2,16,25,0.65);border:1px solid rgba(104,199,189,0.25);display:flex;flex-direction:column;gap:4px";
+
+    const headRow = document.createElement("div");
+    headRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px";
     const title = document.createElement("div");
     title.style.fontWeight = "700";
-    title.style.color = item.status === "revoked" ? "#fca5a5" : "#86efac";
-    title.textContent = `${item.siteName || item.deploymentId} · ${String(item.status || "active").toUpperCase()} (${item.channel || "web"})`;
+    title.style.color =
+      item.status === "revoked"
+        ? "#fca5a5"
+        : item.status === "revoke_requested"
+          ? "#fcd34d"
+          : "#86efac";
+    const statusLabel =
+      item.status === "revoked"
+        ? "REVOKED"
+        : item.status === "revoke_requested"
+          ? "REVOKE REQUESTED"
+          : "ACTIVE";
+    title.textContent = `${item.siteName || item.domain || item.deploymentId} · ${statusLabel}`;
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn-link";
+    delBtn.textContent = "×";
+    delBtn.title = "Remove from local inbox";
+    delBtn.addEventListener("click", async () => {
+      const res = await api.runtime.sendMessage({ type: "DELETE_LOCAL_OPTIN_RECEIPT", receiptId: item.id });
+      if (res?.ok && Array.isArray(res.localOptInReceipts)) {
+        appState.localOptInReceipts = res.localOptInReceipts;
+        renderOptInResults();
+      }
+    });
+    headRow.append(title, delBtn);
+
     const meta = document.createElement("div");
     meta.style.color = "#9ec0d4";
+    meta.style.fontSize = "8.8px";
     const metaParts = [];
-    if (Array.isArray(item.purposes) && item.purposes.length > 0) metaParts.push(item.purposes.join(", "));
+    if (item.consentTimestampIso) {
+      const dt = new Date(item.consentTimestampIso);
+      if (!Number.isNaN(dt.getTime())) metaParts.push(dt.toLocaleDateString());
+    }
     if (item.jurisdiction) metaParts.push(item.jurisdiction);
+    if (item.listSlug) metaParts.push(item.listSlug);
+    if (Array.isArray(item.purposes) && item.purposes.length > 0) metaParts.push(item.purposes.join(", "));
     const legalVer = item.status === "revoked" ? item.revocationTextVersion : item.consentTextVersion;
     if (legalVer) metaParts.push(`text ${legalVer}`);
     meta.textContent = metaParts.join(" · ");
-    row.append(title, meta);
+
+    row.append(headRow, meta);
+
+    const proofHash = item.status === "revoked" ? item.revocationProofHash || item.consentProofHash : item.consentProofHash;
+    if (proofHash) {
+      const hashLine = document.createElement("div");
+      hashLine.style.cssText = "font-size:8.4px;color:#7fb2c8;font-family:monospace;word-break:break-all";
+      hashLine.textContent = `Proof: ${String(proofHash).slice(0, 18)}…`;
+      if (isSafeHttpsUrlLocal(item.verifyUrl)) {
+        const verifyLink = document.createElement("a");
+        verifyLink.href = item.verifyUrl;
+        verifyLink.target = "_blank";
+        verifyLink.rel = "noopener noreferrer";
+        verifyLink.textContent = " Verify ↗";
+        verifyLink.style.cssText = "color:#67e8f9;font-family:sans-serif;text-decoration:underline";
+        hashLine.appendChild(verifyLink);
+      }
+      row.appendChild(hashLine);
+    }
+
+    if (item.revokeNote && item.status === "revoke_requested") {
+      const noteLine = document.createElement("div");
+      noteLine.style.cssText = "font-size:8.4px;color:#fcd34d";
+      noteLine.textContent = String(item.revokeNote).slice(0, 180);
+      row.appendChild(noteLine);
+    }
+
+    if (item.status !== "revoked") {
+      const btnRow = document.createElement("div");
+      btnRow.style.cssText = "display:flex;flex-wrap:wrap;gap:5px;margin-top:2px";
+      const revokeBtn = document.createElement("button");
+      revokeBtn.type = "button";
+      revokeBtn.className = "btn-danger-soft";
+      revokeBtn.style.marginLeft = "0";
+      revokeBtn.textContent = item.status === "revoke_requested" ? "Retry Direct Revoke" : "Request Revoke";
+      revokeBtn.addEventListener("click", async () => {
+        revokeBtn.disabled = true;
+        revokeBtn.textContent = "Requesting...";
+        const res = await api.runtime.sendMessage({
+          type: "REVOKE_COMPLIANCE_OPTIN",
+          receiptId: item.id,
+        });
+        if (res?.ok && Array.isArray(res.localOptInReceipts)) {
+          appState.localOptInReceipts = res.localOptInReceipts;
+          renderOptInResults();
+          if (res.mode === "api_revoked") {
+            showToast(`Direct revoke confirmed on ${item.siteName || item.domain}`);
+          } else if (res.metadataOnlyCount > 0 && res.directApiAttemptedCount === 0) {
+            showToast(
+              `Local receipt has no subjectHash — look up with email/phone below or use ⚡ Solana Force-Revoke.`,
+              true
+            );
+          } else {
+            showToast(
+              `Marked opt-out requested (direct API requires site auth: ${res.detail || "401/403"}). Use ⚡ Solana Force-Revoke.`,
+              true
+            );
+          }
+        } else {
+          revokeBtn.disabled = false;
+          revokeBtn.textContent = "Request Revoke";
+          showToast(res?.error || "Could not request opt-out", true);
+        }
+      });
+      btnRow.appendChild(revokeBtn);
+
+      if (item.needsForceRevoke || item.status === "revoke_requested") {
+        const forceBtn = document.createElement("button");
+        forceBtn.type = "button";
+        forceBtn.className = "btn-soft";
+        forceBtn.textContent = "⚡ Solana Force-Revoke";
+        forceBtn.addEventListener("click", () => {
+          openSolanaForceRevokePanel(item.siteName || item.domain || "this site");
+        });
+        btnRow.appendChild(forceBtn);
+      }
+      row.appendChild(btnRow);
+    }
+
     optInResultsListEl.appendChild(row);
   }
 }
@@ -2373,6 +2823,9 @@ async function runComplianceLookup(hashes, { quiet = false, persistHashes = true
   if (Array.isArray(res.savedOptInSubjectHashes)) {
     appState.savedOptInSubjectHashes = res.savedOptInSubjectHashes;
   }
+  if (Array.isArray(res.localOptInReceipts)) {
+    appState.localOptInReceipts = res.localOptInReceipts;
+  }
   renderSavedOptInHashes();
   renderOptInResults();
   renderOfferBox();
@@ -2414,10 +2867,46 @@ offerBoxCheckBtn?.addEventListener("click", async () => {
   }
 });
 
+revokeAllOptInsBtn?.addEventListener("click", async () => {
+  revokeAllOptInsBtn.disabled = true;
+  revokeAllOptInsBtn.textContent = "Requesting...";
+  try {
+    const res = await api.runtime.sendMessage({ type: "REVOKE_ALL_COMPLIANCE_OPTINS" });
+    if (res?.ok && Array.isArray(res.localOptInReceipts)) {
+      appState.localOptInReceipts = res.localOptInReceipts;
+      renderOptInResults();
+      if (res.forceRevokeNeededCount > 0) {
+        showToast(
+          `${res.apiRevokedCount} confirmed via API · ${res.forceRevokeNeededCount} marked requested (use ⚡ Solana Force-Revoke)`,
+          true
+        );
+      } else {
+        showToast(`Direct revoke confirmed for ${res.apiRevokedCount} opt-in receipt(s)`);
+      }
+    } else {
+      showToast(res?.error || "Could not request opt-out", true);
+    }
+  } finally {
+    revokeAllOptInsBtn.disabled = false;
+    revokeAllOptInsBtn.textContent = "Request All";
+  }
+});
+
+clearOptInInboxBtn?.addEventListener("click", async () => {
+  const res = await api.runtime.sendMessage({ type: "CLEAR_LOCAL_OPTIN_RECEIPTS" });
+  if (res?.ok) {
+    appState.localOptInReceipts = [];
+    currentOptInItems = [];
+    renderOptInResults();
+    showToast("Cleared local opt-in receipt inbox");
+  }
+});
+
 forgetOptInHashesBtn?.addEventListener("click", async () => {
-  const res = await api.runtime.sendMessage({ type: "FORGET_OPTIN_HASHES" });
+  const res = await api.runtime.sendMessage({ type: "FORGET_OPTIN_HASHES", clearReceipts: true });
   if (res?.ok) {
     appState.savedOptInSubjectHashes = [];
+    appState.localOptInReceipts = [];
     currentOptInItems = [];
     currentOfferBoxOffers = [];
     optInChecked = false;
@@ -2425,7 +2914,7 @@ forgetOptInHashesBtn?.addEventListener("click", async () => {
     renderSavedOptInHashes();
     renderOptInResults();
     renderOfferBox();
-    showToast("Cleared saved local consent hashes");
+    showToast("Cleared saved consent hashes & local receipt inbox");
   }
 });
 
@@ -2585,6 +3074,10 @@ api.storage?.onChanged?.addListener((changes, areaName) => {
   if (Array.isArray(changes.localTraitProofs?.newValue)) {
     appState.localTraitProofs = changes.localTraitProofs.newValue;
     settingsDirty = true;
+  }
+  if (Array.isArray(changes.localOptInReceipts?.newValue)) {
+    appState.localOptInReceipts = changes.localOptInReceipts.newValue;
+    renderOptInResults();
   }
   if (changes.cachedNetworkHealth?.newValue) {
     appState.cachedNetworkHealth = changes.cachedNetworkHealth.newValue;

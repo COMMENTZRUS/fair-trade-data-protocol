@@ -98,6 +98,9 @@ export class ConsentMerkleTree {
     layers: string[][];
     root: string;
   }): ConsentMerkleTree {
+    if (data.entries.length !== data.leaves.length) {
+      throw new Error("Invalid prebuilt ConsentMerkleTree: entries and leaves length mismatch");
+    }
     const inst = Object.create(ConsentMerkleTree.prototype) as {
       entries: ConsentLeafInput[];
       leaves: string[];
@@ -105,14 +108,20 @@ export class ConsentMerkleTree {
       root: string;
       uidToIndex: Map<string, number>;
     };
-    inst.entries = data.entries;
+    const normalizedEntries: ConsentLeafInput[] = new Array(data.entries.length);
+    const idxMap = new Map<string, number>();
+    for (let i = 0; i < data.entries.length; i++) {
+      const normalizedUid = normalizeUidHash(data.entries[i].uidHash);
+      if (idxMap.has(normalizedUid)) {
+        throw new Error(`Duplicate uidHash in ConsentMerkleTree: ${normalizedUid}`);
+      }
+      normalizedEntries[i] = { uidHash: normalizedUid, flags: data.entries[i].flags };
+      idxMap.set(normalizedUid, i);
+    }
+    inst.entries = normalizedEntries;
     inst.leaves = data.leaves;
     inst.layers = data.layers;
     inst.root = data.root;
-    const idxMap = new Map<string, number>();
-    for (let i = 0; i < data.entries.length; i++) {
-      idxMap.set(data.entries[i].uidHash, i);
-    }
     inst.uidToIndex = idxMap;
     return inst as unknown as ConsentMerkleTree;
   }

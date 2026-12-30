@@ -10,7 +10,7 @@ import { FtdpStore } from "./store";
 import { ChainBridge } from "./chainBridge";
 import { GrantExpirationReaper } from "./reaper";
 import { IntervalRunner } from "./interval";
-import { meterUnionContributions } from "./metering";
+import { meterUnionContributionsAsync } from "./metering";
 
 export interface MerkleWorkerRunResult {
   checkedDeployments: number;
@@ -145,7 +145,7 @@ export class DualChainMeteringWorker {
     let skippedUnchanged = 0;
 
     for (const union of unions) {
-      const { evmUpdates, solanaUpdates } = meterUnionContributions(this.opts.store, union, {
+      const { evmUpdates, solanaUpdates } = await meterUnionContributionsAsync(this.opts.store, union, {
         requiredFlags,
         weightPerRecord,
       });

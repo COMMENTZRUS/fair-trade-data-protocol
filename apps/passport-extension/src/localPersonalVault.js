@@ -24,6 +24,7 @@ export const MAX_PBKDF2_ITERATIONS = 2_000_000;
 export const MAX_SITE_CONTENT_EXCERPT_CHARS = 2500;
 export const MAX_SITE_CONTENT_ENTRIES = 120;
 export const MAX_FORM_ENTRIES = 100;
+export const MAX_VAULT_HIGHLIGHTS = 250;
 export const MAX_SEALED_INBOX_ENTRIES = 150;
 
 const ALLOWED_FORM_FIELD_KEYS = new Set([
@@ -251,6 +252,7 @@ export function createEmptyVaultPayload(nowSec = Math.floor(Date.now() / 1000)) 
     location: null,
     siteContent: [],
     formEntries: [],
+    highlights: [],
   };
 }
 
@@ -264,6 +266,7 @@ export function mergeVaultEntry(vault, entry) {
           location: vault.location && typeof vault.location === "object" ? { ...vault.location } : null,
           siteContent: Array.isArray(vault.siteContent) ? [...vault.siteContent] : [],
           formEntries: Array.isArray(vault.formEntries) ? [...vault.formEntries] : [],
+          highlights: Array.isArray(vault.highlights) ? [...vault.highlights] : [],
         }
       : createEmptyVaultPayload();
 
@@ -320,6 +323,38 @@ export function mergeVaultEntry(vault, entry) {
       }
     }
     base.formEntries = base.formEntries.slice(0, MAX_FORM_ENTRIES);
+  } else if (entry.kind === "page_highlight") {
+    const domain = String(entry.domain || "").toLowerCase().replace(/^www\./, "").slice(0, 120);
+    const pathClean = String(entry.pathClean || "/").slice(0, 160);
+    const titleClean = scrubPiiPreservePunctuation(String(entry.titleClean || domain), 140, "[redacted]") || domain;
+    const topic = String(entry.topic || "general-web").slice(0, 64);
+    const sessionId = String(entry.sessionId || "").slice(0, 64);
+    const highlightKind =
+      entry.highlightKind === "takeaway" || entry.highlightKind === "summary"
+        ? entry.highlightKind
+        : "highlight";
+    const text = sanitizePageContentExcerpt(entry.text || "", 600);
+    if (!domain || text.length < 8) return base;
+    const key = text.toLowerCase();
+    const dedupeIdx = base.highlights.findIndex(
+      (x) => x.domain === domain && x.pathClean === pathClean && String(x.text || "").toLowerCase() === key
+    );
+    const record = {
+      domain,
+      pathClean,
+      titleClean,
+      topic,
+      sessionId,
+      highlightKind,
+      text,
+      capturedAt: nowSec,
+    };
+    if (dedupeIdx >= 0) {
+      base.highlights[dedupeIdx] = record;
+    } else {
+      base.highlights.unshift(record);
+      base.highlights = base.highlights.slice(0, MAX_VAULT_HIGHLIGHTS);
+    }
   }
   return base;
 }
@@ -642,6 +677,17 @@ export function buildFheReadyExport(vaultPayload, scheme = "tfhe") {
       updatedAt: Number(f.capturedAt || 0),
     });
   }
+  for (const h of Array.isArray(v.highlights) ? v.highlights : []) {
+    typedRecords.push({
+      category: "page_highlight",
+      fieldKey: h.highlightKind || "highlight",
+      encoding: "utf8",
+      domain: h.domain,
+      titleClean: h.titleClean,
+      text: h.text,
+      updatedAt: Number(h.capturedAt || 0),
+    });
+  }
 
   return {
     format: "ftdp-fhe-ready-schema.v1",
@@ -659,6 +705,7 @@ export function buildFheReadyExport(vaultPayload, scheme = "tfhe") {
       hasLocationBucket: Boolean(v.location),
       siteContentCount: Array.isArray(v.siteContent) ? v.siteContent.length : 0,
       formEntryCount: Array.isArray(v.formEntries) ? v.formEntries.length : 0,
+      highlightCount: Array.isArray(v.highlights) ? v.highlights.length : 0,
     },
     typedRecords,
   };

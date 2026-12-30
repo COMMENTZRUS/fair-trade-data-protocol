@@ -395,6 +395,38 @@
       { passive: true, capture: true }
     );
 
+    // Passive metadata-only listener for declarative FTDP compliance consent forms (zero input values read)
+    document.addEventListener(
+      "submit",
+      (ev) => {
+        if (syncRouteIfChanged()) return;
+        if (!pageAllowed) return;
+        const form = ev.target;
+        if (!form || typeof form.getAttribute !== "function") return;
+        const listSlug = String(form.getAttribute("data-ftdp-compliance-list") || "").trim();
+        const purposesAttr = String(form.getAttribute("data-ftdp-purposes") || "").trim();
+        if (!listSlug && !purposesAttr) return;
+        const checkbox = form.querySelector?.("[data-ftdp-consent-checkbox]");
+        if (!checkbox || checkbox.checked !== true) return;
+        const purposes = purposesAttr
+          ? purposesAttr
+              .split(",")
+              .map((p) => p.trim())
+              .filter(Boolean)
+              .slice(0, 6)
+          : [];
+        void sendRuntimeMessage({
+          type: "RECORD_LOCAL_COMPLIANCE_OPTIN",
+          listSlug: (listSlug || "default-contacts").slice(0, 64),
+          purposes,
+          jurisdiction: String(form.getAttribute("data-ftdp-jurisdiction") || "").trim().slice(0, 24),
+          deploymentId: String(form.getAttribute("data-ftdp-deployment-id") || "").trim().slice(0, 80),
+          title: String(document.title || "").slice(0, 120),
+        });
+      },
+      { passive: true, capture: true }
+    );
+
     window.addEventListener("popstate", () => {
       lastUrl = location.href;
       recheckCurrentRoute();
@@ -418,6 +450,46 @@
         maybeCaptureSiteContent();
       }
     }, 3000);
+  }
+
+  function extractActivePageSnapshot() {
+    syncRouteIfChanged();
+    if (!pageAllowed) {
+      return { ok: false, blocked: true, reason: "This page is excluded by Privacy Shield." };
+    }
+    const root = document.querySelector("article, main, [role='main']") || document.body;
+    let excerpt = "";
+    if (root && typeof root.cloneNode === "function") {
+      const clone = root.cloneNode(true);
+      const removeSel =
+        "script, style, noscript, iframe, svg, canvas, nav, header, footer, aside, form, input, textarea, select, button, [aria-hidden='true'], [hidden]";
+      clone.querySelectorAll?.(removeSel).forEach((n) => n.remove());
+      excerpt = scrubExcerptLocal(clone.textContent || "");
+    }
+    let selection = "";
+    try {
+      const rawSel = typeof window.getSelection === "function" ? String(window.getSelection() || "") : "";
+      selection = rawSel ? scrubExcerptLocal(rawSel).slice(0, 600) : "";
+    } catch {
+      selection = "";
+    }
+    return {
+      ok: true,
+      url: location.href,
+      title: String(document.title || "").slice(0, 140),
+      excerpt,
+      selection,
+    };
+  }
+
+  if (api?.runtime?.onMessage?.addListener) {
+    api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+      if (msg?.type === "FTDP_EXTRACT_ACTIVE_PAGE") {
+        sendResponse(extractActivePageSnapshot());
+        return false;
+      }
+      return false;
+    });
   }
 
   recheckCurrentRoute();

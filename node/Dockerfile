@@ -1,4 +1,3 @@
-# Pin base image digest in production releases, e.g. node:22-alpine@sha256:<digest>
 # Note: entrypoint drops root -> node via su-exec (needs CHOWN/SETUID/SETGID caps when cap_drop: ALL is set).
 FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS builder
 WORKDIR /workspace
@@ -17,7 +16,6 @@ RUN rm -rf /workspace/sdk/dist/test /workspace/packages/da-anchor/dist/test /wor
 RUN npm prune --omit=dev --workspace=sdk --workspace=packages/da-anchor --workspace=packages/agent-sdk --workspace=node
 RUN mkdir -p /workspace/sdk/node_modules /workspace/packages/da-anchor/node_modules /workspace/packages/agent-sdk/node_modules /workspace/node/node_modules
 
-# Pin base image digest in production releases, e.g. node:22-alpine@sha256:<digest>
 FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
 WORKDIR /app
 ENV NODE_ENV=production
@@ -42,6 +40,6 @@ COPY node/entrypoint.sh /app/entrypoint.sh
 RUN sed -i 's/\r$//' /app/entrypoint.sh && chmod 755 /app/entrypoint.sh && mkdir -p /data && chown node:node /data
 WORKDIR /app/node
 EXPOSE 4000
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD sh -c 'wget -qO- "http://127.0.0.1:${PORT:-4000}/health" || exit 1'
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD sh -c 'wget -qO- "http://127.0.0.1:${PORT:-4000}/ready" || exit 1'
 ENTRYPOINT ["/app/entrypoint.sh"]
 CMD ["node", "dist/index.js"]

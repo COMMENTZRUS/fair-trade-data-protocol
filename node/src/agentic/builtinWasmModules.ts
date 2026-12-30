@@ -5,8 +5,10 @@ import crypto from "node:crypto";
  * Emits minimal, zero-import, memory-bounded `.wasm` modules that pass `WebAssembly.validate()`
  * on every Node 22+ / V8 runtime without requiring Rust/Emscripten/WASI toolchains in Docker.
  *
- * Each exported `score(value: i32, weight: i32, param: i32) -> i32` function computes a pure
- * deterministic integer kernel inside the isolated WASM linear memory sandbox (1 page initial, 4 max).
+ * Each exported `score(value: i32, weight: i32, param: i32) -> i32` function computes a compact
+ * deterministic arithmetic kernel `((v * w) + (p * mulFactor)) >> shift + bias` inside the
+ * isolated WASM linear memory sandbox (1 page initial, 4 max), blended into `scoreHighlights`.
+ * Statistical DP/sketch/MMM/sentiment/PSI math executes in Node TypeScript outside the kernel.
  */
 
 function encodeUleb128(n: number): number[] {

@@ -1398,7 +1398,16 @@ test("ftdp-snippet.js v1.8.0 captures video/audio milestones, zero-content copy_
     endpoint: "https://ftdp-node-production.up.railway.app",
     deploymentId: "0x" + "bb".repeat(32),
     consentFlags: "3",
-    autoCapture: { pageViews: true, clicks: true, scrollDepth: false, forms: false, cookies: false },
+    autoCapture: {
+      pageViews: true,
+      clicks: true,
+      scrollDepth: false,
+      forms: false,
+      cookies: false,
+      media: true,
+      microConversions: true,
+      webVitals: true,
+    },
   });
 
   // Video lifecycle (play -> 25/50/75 -> ended)
@@ -1462,4 +1471,225 @@ test("ftdp-snippet.js v1.8.0 captures video/audio milestones, zero-content copy_
   assert.equal(vitals.cls, 0.042);
   assert.equal(vitals.inpMs, 64);
   assert.equal(vitals.jsErrorCount, 1);
+});
+
+test("Dec 30 audit regressions: opt-in defaults, declarative forms when forms:false, exit_intent live read seconds, orderHash fallback, and Merkle fromPrebuilt normalization", async () => {
+  // 1. ConsentMerkleTree.fromPrebuilt normalizes uppercase/unprefixed uidHash
+  const u1 = hashUserId("ns", "charlie");
+  const baseTree = new ConsentMerkleTree([{ uidHash: u1, flags: 5n }]);
+  const rebuilt = ConsentMerkleTree.fromPrebuilt({
+    entries: [{ uidHash: u1.slice(2).toUpperCase(), flags: 5n }],
+    leaves: baseTree.leaves,
+    layers: baseTree.layers,
+    root: baseTree.root,
+  });
+  const proof = rebuilt.getProof(u1);
+  assert.ok(proof);
+  assert.equal(ConsentMerkleTree.verify(proof!.proof, rebuilt.root, u1, 5n), true);
+
+  // 2. Snippet defaults ecommerce/media/microConversions/webVitals to false when omitted
+  const snippetPath = path.resolve(__dirname, "..", "ftdp-snippet.js");
+  const source = fs.readFileSync(snippetPath, "utf8");
+  const posted: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const docListeners = new Map<string, Array<(ev: unknown) => void>>();
+  const dataLayer: unknown[] = [];
+  const rawGtag = (...args: unknown[]) => {
+    dataLayer.push(args);
+  };
+  const sandbox: Record<string, unknown> = {
+    crypto: nodeCrypto.webcrypto,
+    TextEncoder,
+    URL,
+    URLSearchParams,
+    console: { warn: () => {}, log: () => {}, error: () => {} },
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    location: { href: "https://example.com/", hostname: "example.com", pathname: "/", search: "", origin: "https://example.com" },
+    document: {
+      title: "Privacy First",
+      referrer: "",
+      cookie: "",
+      visibilityState: "visible",
+      documentElement: { scrollHeight: 1000 },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener: (name: string, fn: (ev: unknown) => void) => {
+        const arr = docListeners.get(name) || [];
+        arr.push(fn);
+        docListeners.set(name, arr);
+      },
+    },
+    addEventListener: () => {},
+    getSelection: () => ({ toString: () => "copied" }),
+    dataLayer,
+    gtag: rawGtag,
+    fetch: async (url: string, init?: { body?: string }) => {
+      posted.push({ url, body: init?.body ? JSON.parse(init.body) : {} });
+      return { ok: true, status: 201, json: async () => ({ accepted: true }) };
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(source, sandbox);
+
+  const FTDP = sandbox.FTDP as {
+    init: (cfg: Record<string, unknown>) => unknown;
+    attachEcommerceAutoCapture: () => void;
+    trackEcommerce: (name: string, payload?: Record<string, unknown>) => Promise<unknown>;
+  };
+  FTDP.init({
+    endpoint: "https://ftdp-node-production.up.railway.app",
+    deploymentId: "0x" + "cc".repeat(32),
+    consentFlags: "3",
+    userId: "existing-user-id",
+    autoCapture: { pageViews: false, forms: false, clicks: false, scrollDepth: false, cookies: false },
+  });
+  assert.equal(sandbox.gtag, rawGtag, "gtag must not be wrapped unless autoCapture.ecommerce is opted in");
+  assert.equal(
+    (docListeners.get("play") || []).length,
+    0,
+    "media listeners must not attach unless autoCapture.media is opted in"
+  );
+  assert.equal(
+    (docListeners.get("copy") || []).length,
+    0,
+    "microConversions listeners must not attach unless opted in"
+  );
+
+  // 3. Declarative compliance form works with forms:false AND ignores empty email even if userId is set
+  const submitHandlers = docListeners.get("submit") || [];
+  assert.equal(submitHandlers.length, 1);
+  const makeForm = (emailVal: string) => ({
+    hasAttribute: (attr: string) => attr === "data-ftdp-compliance-list",
+    getAttribute: (attr: string) => (attr === "data-ftdp-compliance-list" ? "newsletter" : null),
+    querySelector: (sel: string) => (sel === "[data-ftdp-consent-checkbox]" ? { checked: true } : null),
+    elements: [{ type: "email", name: "email", value: emailVal, hasAttribute: () => false }],
+  });
+  for (const fn of submitHandlers) fn({ target: makeForm("") });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(posted.length, 0, "Empty email must not trigger declarative recordOptIn via userId");
+
+  for (const fn of submitHandlers) fn({ target: makeForm("optin@example.com") });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].url, "https://ftdp-node-production.up.railway.app/v1/compliance/opt-ins");
+
+  // 4. WebCrypto failure marks orderHashUnavailable instead of silently omitting orderHash
+  const warnMsgs: string[] = [];
+  sandbox.console = { warn: (m: string) => warnMsgs.push(String(m)) };
+  sandbox.crypto = {
+    subtle: {
+      digest: async (alg: string, data: ArrayBuffer | ArrayBufferView) => {
+        const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+        const text = new TextDecoder().decode(bytes);
+        if (text.startsWith("ftdp:order:")) throw new Error("crypto disabled");
+        return nodeCrypto.webcrypto.subtle.digest(alg, data);
+      },
+    },
+    getRandomValues: (arr: Uint8Array) => nodeCrypto.webcrypto.getRandomValues(arr),
+  };
+  await FTDP.trackEcommerce("purchase", { transaction_id: "ORD-FAIL-1", currency: "USD", value: 42 });
+  assert.equal(warnMsgs.length, 1);
+  const buyAnon = posted[1].body.anon as Record<string, unknown>;
+  assert.equal(buyAnon.orderHashUnavailable, true);
+  assert.equal(JSON.stringify(buyAnon).includes("ORD-FAIL-1"), false);
+
+  // 5. exit_intent uses live active read seconds (not stale state.activeReadMs)
+  const docListeners2 = new Map<string, Array<(ev: unknown) => void>>();
+  const posted2: Array<Record<string, unknown>> = [];
+  const origNow = Date.now;
+  let fakeNow = 1_700_000_000_000;
+  Date.now = () => fakeNow;
+  try {
+    const sb2: Record<string, unknown> = {
+      crypto: nodeCrypto.webcrypto,
+      Date,
+      TextEncoder,
+      URL,
+      URLSearchParams,
+      console,
+      setTimeout,
+      clearTimeout,
+      setInterval: () => 1,
+      clearInterval: () => {},
+      location: { href: "https://example.com/read", hostname: "example.com", pathname: "/read", search: "", origin: "https://example.com" },
+      document: {
+        title: "Read",
+        referrer: "",
+        cookie: "",
+        visibilityState: "visible",
+        documentElement: { scrollHeight: 2000 },
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener: (name: string, fn: (ev: unknown) => void) => {
+          const arr = docListeners2.get(name) || [];
+          arr.push(fn);
+          docListeners2.set(name, arr);
+        },
+      },
+      addEventListener: () => {},
+      fetch: async (_url: string, init?: { body?: string }) => {
+        posted2.push(init?.body ? JSON.parse(init.body) : {});
+        return { ok: true, status: 201, json: async () => ({ accepted: true }) };
+      },
+    };
+    sb2.window = sb2;
+    sb2.globalThis = sb2;
+    vm.runInNewContext(source, sb2);
+    (sb2.FTDP as { init: (cfg: Record<string, unknown>) => void }).init({
+      endpoint: "https://ftdp-node-production.up.railway.app",
+      deploymentId: "0x" + "dd".repeat(32),
+      consentFlags: "3",
+      autoCapture: { pageViews: false, scrollDepth: true, microConversions: true, forms: false, clicks: false, cookies: false },
+    });
+    fakeNow += 12_000;
+    for (const fn of docListeners2.get("mouseleave") || []) fn({ clientY: 0 });
+    await new Promise((r) => setTimeout(r, 20));
+    const exitEvt = posted2.find((p) => (p.anon as Record<string, unknown>).event === "exit_intent")!.anon as Record<string, unknown>;
+    assert.equal(exitEvt.activeReadSeconds, 12);
+  } finally {
+    Date.now = origNow;
+  }
+
+  // 6. Late-loaded gtag hooks cleanly when attachEcommerceAutoCapture() is called
+  const sb3: Record<string, unknown> = {
+    crypto: nodeCrypto.webcrypto,
+    TextEncoder,
+    URL,
+    URLSearchParams,
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    location: { href: "https://example.com/shop", hostname: "example.com", pathname: "/shop", search: "", origin: "https://example.com" },
+    document: {
+      title: "Shop",
+      referrer: "",
+      cookie: "",
+      visibilityState: "visible",
+      documentElement: { scrollHeight: 1000 },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener: () => {},
+    },
+    addEventListener: () => {},
+    fetch: async () => ({ ok: true, status: 201, json: async () => ({ accepted: true }) }),
+  };
+  sb3.window = sb3;
+  sb3.globalThis = sb3;
+  vm.runInNewContext(source, sb3);
+  const f3 = sb3.FTDP as { init: (cfg: Record<string, unknown>) => void; attachEcommerceAutoCapture: () => void };
+  f3.init({
+    endpoint: "https://ftdp-node-production.up.railway.app",
+    deploymentId: "0x" + "ee".repeat(32),
+    consentFlags: "3",
+    autoCapture: { ecommerce: true },
+  });
+  const lateGtag = () => {};
+  sb3.gtag = lateGtag;
+  f3.attachEcommerceAutoCapture();
+  assert.notEqual(sb3.gtag, lateGtag, "Late-loaded gtag should be wrapped after attachEcommerceAutoCapture()");
 });

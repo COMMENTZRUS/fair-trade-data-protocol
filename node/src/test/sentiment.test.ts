@@ -248,6 +248,19 @@ test("POST /v1/sentiment/analyze and alg_ftdp_sentiment_pulse_v1 dry-run leak ze
     assert.equal(algOut?.piiFields, 0);
     assert.equal(algOut?.rawTextIncluded, false);
     assert.equal(typeof algOut?.meanSentiment, "number");
+
+    // Verify broadened PII hint detection discards IPv4/API-token patterns without echoing raw text
+    const piiRes = await srv.fetchImpl("http://ftdp.local/v1/sentiment/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items: ["Great service from 203.0.113.42 with token sk-testsecretkey1234567890"] }),
+    });
+    assert.equal(piiRes.status, 200);
+    const piiText = await piiRes.text();
+    assert.equal(piiText.includes("203.0.113.42"), false);
+    assert.equal(piiText.includes("sk-testsecretkey1234567890"), false);
+    const piiJson = JSON.parse(piiText) as { items: Array<{ piiDetectedAndDiscarded: boolean }> };
+    assert.equal(piiJson.items[0].piiDetectedAndDiscarded, true);
   } finally {
     store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

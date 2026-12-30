@@ -14,7 +14,9 @@
     "https://ftdp-node-production.up.railway.app/*",
     "https://fairtradedata.org/*",
     "https://api.mainnet-beta.solana.com/*",
-    "https://api.tatum.io/*"
+    "https://api.tatum.io/*",
+    "https://arweave.net/*",
+    "https://ar-io.dev/*"
   ],
   "optional_host_permissions": [
     "https://*/*"

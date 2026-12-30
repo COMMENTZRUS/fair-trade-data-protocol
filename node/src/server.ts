@@ -84,7 +84,7 @@ import {
   handleDeploymentTalk,
 } from "./agentic/deploymentTalk";
 import {
-  applyHistoricalImportBatch,
+  applyHistoricalImportBatchAsync,
   computeActiveFlagsMask,
   validateHistoricalImportBatch,
 } from "./agentic/historicalImport";
@@ -293,6 +293,11 @@ function generateDeploymentWriteToken(): { writeToken: string; writeTokenHash: s
   const writeToken = `ftdp_wt_${crypto.randomBytes(24).toString("hex")}`;
   const writeTokenHash = crypto.createHash("sha256").update(writeToken, "utf8").digest("hex");
   return { writeToken, writeTokenHash };
+}
+
+function sanitizeErrorOrigin(origin: string | undefined): string {
+  if (!origin) return "(missing)";
+  return origin.replace(/[\r\n\t\x00-\x1f\x7f]/g, "").slice(0, 120);
 }
 
 function isZeroPiiWebSdkPayload(raw: unknown): boolean {
@@ -665,7 +670,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
   async function syncDefraRecord(
     rec: { meta: FtdpRecord["meta"]; flags: string; anon: Record<string, unknown> },
     encryptedPiiEnvelope?: { piiCiphertext: string; kmsKeyVersion: string }
-  ): Promise<{ docId: string; cid?: string }> {
+  ): Promise<{ docId: string; cid?: string; piiDocId?: string }> {
     if (!defraClient) throw new Error("DefraDB client not configured");
     const created = await defraClient.createAnonRecord({
       meta: rec.meta,
@@ -699,12 +704,25 @@ export function createFtdpServer(options: FtdpServerOptions) {
       await defraClient.deleteDocument("FtdpAnonRecord", created.docId).catch(() => {});
       throw dualWriteErr;
     }
-    return created;
+    return defraPiiDocId ? { ...created, piiDocId: defraPiiDocId } : created;
   }
 
   let outboxDraining: Promise<{ drained: number; failed: number }> | null = null;
   let outboxClosed = false;
   let outboxTimer: ReturnType<typeof setInterval> | null = null;
+
+  const defraOutboxMaxAttempts = Math.max(
+    1,
+    Math.min(100, Math.floor(Number(process.env.FTDP_DEFRA_OUTBOX_MAX_ATTEMPTS || 10)))
+  );
+  const defraOutboxLeaseSec = Math.max(
+    5,
+    Math.min(300, Math.floor(Number(process.env.FTDP_DEFRA_OUTBOX_LEASE_SEC || 30)))
+  );
+  const defraOutboxHealthyDepth = Math.max(
+    100,
+    Math.floor(Number(process.env.FTDP_DEFRA_OUTBOX_HEALTHY_DEPTH || 10_000))
+  );
 
   const drainDefraOutboxOnce = async (): Promise<{ drained: number; failed: number }> => {
     if (!defraClient || outboxClosed) return { drained: 0, failed: 0 };
@@ -713,19 +731,32 @@ export function createFtdpServer(options: FtdpServerOptions) {
       let drained = 0;
       let failed = 0;
       const nowSec = Math.floor(Date.now() / 1000);
-      const due = await store.listDueDefraOutboxAsync(nowSec, 50);
+      const due = await store.claimDueDefraOutboxAsync(nowSec, 50, defraOutboxLeaseSec);
       const ackIds: string[] = [];
       for (const item of due) {
         if (outboxClosed) break;
+        // Guard against delete race: if deployment was deleted after claim, drop instead of re-inserting into DefraDB
+        if (!store.state.deployments[item.deploymentId]) {
+          ackIds.push(item.id);
+          continue;
+        }
         try {
           await syncDefraRecord(item.payload.record, item.payload.encryptedPiiEnvelope);
+          if (!store.state.deployments[item.deploymentId]) {
+            await defraClient.deleteDeploymentDocuments(item.deploymentId).catch(() => {});
+          }
           ackIds.push(item.id);
           drained += 1;
         } catch (err) {
           failed += 1;
           const backoffSec = Math.min(60, Math.pow(2, Math.min(item.attempts, 6)));
           const errMsg = err instanceof Error ? err.message : String(err);
-          await store.nackDefraOutboxAsync(item.id, Math.floor(Date.now() / 1000) + backoffSec, errMsg);
+          await store.nackDefraOutboxAsync(
+            item.id,
+            Math.floor(Date.now() / 1000) + backoffSec,
+            errMsg,
+            defraOutboxMaxAttempts
+          );
         }
       }
       if (ackIds.length > 0) {
@@ -832,6 +863,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
         deploymentId: params.deploymentId,
         dataId: params.dataId,
         sinceTimestamp: params.sinceTimestamp,
+        limit: params.limit,
       });
       for (const row of rows) {
         candidates.push({
@@ -926,8 +958,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
     rawUrl: string,
     headers: Record<string, string | string[] | undefined>,
     rawBody: string,
-    remoteAddress: string
-  ): Promise<{ status: number; headers: Record<string, string>; body: string }> {
+    remoteAddress: string,
+    streamRes?: ServerResponse
+  ): Promise<{ status: number; headers: Record<string, string>; body: string; streamed?: boolean }> {
     metrics.totalRequests += 1;
 
     const rawHostHeader = typeof headers.host === "string" && headers.host.trim() ? headers.host.trim() : "localhost";
@@ -1214,11 +1247,11 @@ export function createFtdpServer(options: FtdpServerOptions) {
       return wb.count <= publicWebSdkRateLimitPerMinute;
     };
 
-    const ensureDeploymentEnrolledInRelevantUnions = (deploymentId: string): void => {
+    const ensureDeploymentEnrolledInRelevantUnions = async (deploymentId: string): Promise<void> => {
       const dep = store.state.deployments[deploymentId];
       if (!dep) return;
       const depDomains = store.state.domains?.[deploymentId] || [];
-      const primaryDomain = depDomains.find((d) => d.verified)?.domain || depDomains[0]?.domain;
+      const primaryDomain = depDomains.find((d) => d.verified)?.domain;
       const enrolled = enrollDeploymentInRelevantUnions(store, deploymentId, {
         name: dep.name,
         domain: primaryDomain,
@@ -1227,7 +1260,10 @@ export function createFtdpServer(options: FtdpServerOptions) {
       if (enrolled.changed) {
         for (const uid of enrolled.enrolledUnionIds) {
           const union = store.state.unions[uid];
-          if (union) store.saveUnion(union);
+          if (union) {
+            store.saveUnion(union);
+            await store.flushIfAsync();
+          }
         }
       }
     };
@@ -1275,7 +1311,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
           })
         ) {
           return reply(403, {
-            error: `Origin ${origin} is not a verified domain for deployment ${expectedDeploymentId}`,
+            error: `Origin ${sanitizeErrorOrigin(origin)} is not a verified domain for deployment ${expectedDeploymentId}`,
           });
         }
       }
@@ -1292,9 +1328,13 @@ export function createFtdpServer(options: FtdpServerOptions) {
             error: "Authentication required: unauthenticated webSdk ingest only permits zero-PII webSdk telemetry",
           });
         }
-        if (dep?.payoutWallet) {
-          const evmWallet = rec.anon.contributorWallet;
-          const solWallet = rec.anon.contributorSolanaWallet;
+        const evmWallet = rec.anon.contributorWallet;
+        const solWallet = rec.anon.contributorSolanaWallet;
+        if (!dep?.payoutWallet) {
+          if (evmWallet !== undefined || solWallet !== undefined) {
+            return reply(403, { error: "Unauthenticated webSdk cannot set contributor wallet when deployment payoutWallet is unset" });
+          }
+        } else {
           if (evmWallet !== undefined && (typeof evmWallet !== "string" || !walletsEqual(evmWallet, dep.payoutWallet))) {
             return reply(403, { error: "contributorWallet does not match verified deployment payoutWallet" });
           }
@@ -1382,7 +1422,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
         return reply(409, { error: "Duplicate recordId", recordId: rec.meta.recordId });
       }
       if (defraOutboxPayload) scheduleDefraOutboxDrain();
-      ensureDeploymentEnrolledInRelevantUnions(rec.meta.deploymentId);
+      await ensureDeploymentEnrolledInRelevantUnions(rec.meta.deploymentId);
       metrics.ingestedRecords += 1;
       const merkle = store.getMerkleSummary(rec.meta.deploymentId);
       return reply(201, {
@@ -1452,7 +1492,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
           })
         ) {
           return reply(403, {
-            error: `Origin ${origin} is not a verified domain for deployment ${bodyDepId}`,
+            error: `Origin ${sanitizeErrorOrigin(origin)} is not a verified domain for deployment ${bodyDepId}`,
           });
         }
       }
@@ -1489,6 +1529,8 @@ export function createFtdpServer(options: FtdpServerOptions) {
 
       const toInsert: FtdpRecord[] = [];
       const seenBatchIds = new Set<string>();
+      const piiCleanByRecordId = new Map<string, boolean>();
+      const syncedDefraDocs: Array<{ docId: string; piiDocId?: string }> = [];
       const defraOutboxPayloads = defraClient && defraSyncMode === "outbox" ? new Map<string, DefraOutboxPayload>() : undefined;
       const results: Array<{ index: number; recordId?: string; status: "accepted" | "duplicate" | "invalid"; error?: string }> = [];
       let invalidCount = 0;
@@ -1509,6 +1551,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
           continue;
         }
         seenBatchIds.add(rec.meta.recordId);
+        piiCleanByRecordId.set(rec.meta.recordId, isAnonPiiClean(rec.anon));
         const piiAadBinding = { recordId: rec.meta.recordId, uidHash: rec.meta.uidHash };
         let encryptedPiiEnvelope: { piiCiphertext: string; kmsKeyVersion: string } | undefined;
         if (rec.pii && Object.keys(rec.pii).length > 0) {
@@ -1518,7 +1561,17 @@ export function createFtdpServer(options: FtdpServerOptions) {
         }
         if (defraClient) {
           if (defraSyncMode === "inline") {
-            await syncDefraRecord(rec, encryptedPiiEnvelope);
+            try {
+              const synced = await syncDefraRecord(rec, encryptedPiiEnvelope);
+              syncedDefraDocs.push({ docId: synced.docId, piiDocId: synced.piiDocId });
+            } catch (inlineErr) {
+              // Best-effort compensating rollback of previously synced inline DefraDB records in this batch
+              for (const prev of syncedDefraDocs) {
+                if (prev.piiDocId) await defraClient.deleteDocument("FtdpPiiVault", prev.piiDocId).catch(() => {});
+                await defraClient.deleteDocument("FtdpAnonRecord", prev.docId).catch(() => {});
+              }
+              throw inlineErr;
+            }
           } else if (defraOutboxPayloads) {
             defraOutboxPayloads.set(rec.meta.recordId, {
               record: { meta: rec.meta, flags: rec.flags, anon: rec.anon },
@@ -1535,11 +1588,12 @@ export function createFtdpServer(options: FtdpServerOptions) {
 
       const batchOutcome = await store.addRecordsBatchAsync(bodyDepId, toInsert, {
         skipLocalPii: Boolean(defraClient && !keepLocalPiiCache),
+        piiCleanByRecordId,
         ...(defraOutboxPayloads && defraOutboxPayloads.size > 0 ? { defraOutboxPayloads } : {}),
       });
       if (batchOutcome.added > 0) {
         if (defraOutboxPayloads && defraOutboxPayloads.size > 0) scheduleDefraOutboxDrain();
-        ensureDeploymentEnrolledInRelevantUnions(bodyDepId);
+        await ensureDeploymentEnrolledInRelevantUnions(bodyDepId);
       }
       // Reconcile intra-batch duplicates detected atomically by addRecordsBatchAsync
       const acceptedById = new Map(batchOutcome.results.map((r) => [r.recordId, r.status]));
@@ -1724,7 +1778,13 @@ export function createFtdpServer(options: FtdpServerOptions) {
         const defradbConnected = defraClient ? await defraClient.healthCheck() : false;
         const storageHealthy = store.isStorageHealthy();
         const defradbOutboxDepth = defraClient && defraSyncMode === "outbox" ? await store.getDefraOutboxDepthAsync() : 0;
-        const isOk = !draining && storageHealthy && (!defraClient || defradbConnected);
+        const defradbOutboxDeadLetterDepth =
+          defraClient && defraSyncMode === "outbox" ? await store.getDefraOutboxDeadLetterDepthAsync() : 0;
+        const defraHealthy =
+          !defraClient ||
+          defradbConnected ||
+          (defraSyncMode === "outbox" && defradbOutboxDepth < defraOutboxHealthyDepth);
+        const isOk = !draining && storageHealthy && defraHealthy;
         const solanaUsdcMint = process.env.FTDP_SOLANA_USDC_MINT || SOLANA_MAINNET_USDC_MINT;
         return reply(isOk ? 200 : 503, {
           status: isOk ? "ok" : draining ? "draining" : "degraded",
@@ -1733,7 +1793,13 @@ export function createFtdpServer(options: FtdpServerOptions) {
           storageDriver: defraClient ? "defradb" : store.getStorageDriver(),
           storageHealthy,
           defradbConnected,
-          ...(defraClient ? { defradbSyncMode: defraSyncMode, defradbOutboxDepth } : {}),
+          ...(defraClient
+            ? {
+                defradbSyncMode: defraSyncMode,
+                defradbOutboxDepth,
+                defradbOutboxDeadLetterDepth,
+              }
+            : {}),
           settlementCurrency: "USDC",
           settlementMint: solanaUsdcMint,
           settlementRails: {
@@ -1803,10 +1869,11 @@ export function createFtdpServer(options: FtdpServerOptions) {
       // Deployments (supports ?owner=<single> or ?owners=<comma-separated email,solWallet,evmWallet,privyDid>)
       if (method === "GET" && pathname === "/api/v1/deployments") {
         const ownersRaw = url.searchParams.get("owners") || url.searchParams.get("owner") || "";
-        const ownerKeys = ownersRaw
+        const rawOwnerKeys = ownersRaw
           .split(",")
-          .map((s) => s.trim().toLowerCase())
+          .map((s) => s.trim())
           .filter(Boolean);
+        const ownerKeys = rawOwnerKeys.map((s) => s.toLowerCase());
         if (apiKeyConfigured && !hasValidApiKey && !session && ownerKeys.length > 0) {
           return reply(401, { error: "Authentication required for owner-filtered deployment queries" });
         }
@@ -1819,11 +1886,8 @@ export function createFtdpServer(options: FtdpServerOptions) {
             ? all.filter((d) => {
                 const privAllowed = canViewDepPrivate(d);
                 if (apiKeyConfigured && !hasValidApiKey && !privAllowed) return false;
-                const admin = (d.adminAddress || "").toLowerCase();
-                const payout = (d.payoutWallet || "").toLowerCase();
                 const email = privAllowed ? (d.ownerEmail || "").toLowerCase() : "";
                 const privy = privAllowed ? (d.ownerPrivyId || "").toLowerCase() : "";
-                const verifiedWallet = (d.ownerVerifiedWallet || "").toLowerCase();
                 if (
                   session?.privyUserId &&
                   d.ownerPrivyId &&
@@ -1831,12 +1895,15 @@ export function createFtdpServer(options: FtdpServerOptions) {
                 ) {
                   return true;
                 }
-                return ownerKeys.some(
-                  (k) =>
-                    (privAllowed && (k === admin || k === payout || (email && k === email) || (privy && k === privy))) ||
-                    (privAllowed && verifiedWallet && k === verifiedWallet) ||
-                    (!apiKeyConfigured && (k === admin || k === payout || (verifiedWallet && k === verifiedWallet)))
-                );
+                return rawOwnerKeys.some((rawKey, idx) => {
+                  const k = ownerKeys[idx];
+                  const walletMatch =
+                    walletsEqual(rawKey, d.adminAddress) ||
+                    walletsEqual(rawKey, d.payoutWallet) ||
+                    (d.ownerVerifiedWallet ? walletsEqual(rawKey, d.ownerVerifiedWallet) : false);
+                  if (privAllowed && (walletMatch || (email && k === email) || (privy && k === privy))) return true;
+                  return !apiKeyConfigured && walletMatch;
+                });
               })
             : apiKeyConfigured && !hasValidApiKey && session
             ? all.filter((d) => canViewDepPrivate(d))
@@ -2203,8 +2270,10 @@ export function createFtdpServer(options: FtdpServerOptions) {
         const authz = canManageDeployment(dep, session, hasValidApiKey, apiKeyConfigured);
         if (!authz.allowed) return reply(authz.status, { error: authz.error });
 
+        const analyticsSampleLimit = 10_000;
         const totalEvents = await store.getRecordCountAsync(deploymentId);
-        const recs = await store.getRecentAnonRecordsAsync(deploymentId, { limit: 10_000 });
+        const recs = await store.getRecentAnonRecordsAsync(deploymentId, { limit: analyticsSampleLimit });
+        const truncated = totalEvents > recs.length;
         const domains = store.state.domains?.[deploymentId] || [];
         const tree = buildDeploymentTree(deploymentId);
         const enrolledUnions = Object.values(store.state.unions)
@@ -2568,6 +2637,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
           enrolledUnions,
           totals: {
             totalEvents,
+            sampled: truncated,
+            truncated,
+            sampleSize: recs.length,
             uniqueSessions: uniqueSessionsCount,
             merkleLeaves: tree.leaves.length,
             merkleRoot: tree.root,
@@ -2631,12 +2703,37 @@ export function createFtdpServer(options: FtdpServerOptions) {
           "anon_payload_json",
         ].join(",");
 
+        const slug =
+          dep.name
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-|-$/g, "") || "ftdp";
+        const filename = `ftdp-${slug}-behavioral-hashed-pii.csv`;
+        const csvHeaders = {
+          ...baseHeaders,
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": `attachment; filename="${filename}"`,
+          "Cache-Control": "no-store",
+        };
+        const writeStreamChunk = async (chunkStr: string) => {
+          if (!streamRes) return;
+          if (!streamRes.write(chunkStr)) {
+            await new Promise<void>((resolve) => {
+              streamRes.once("drain", resolve);
+            });
+          }
+        };
         const rows: string[] = [];
+        if (streamRes) {
+          streamRes.writeHead(200, csvHeaders);
+          await writeStreamChunk(header + "\r\n");
+        }
         for await (const chunk of store.iterateAnonRecordsAsync(deploymentId, { batchSize: 1000 })) {
           const piiMap = await store.getPiiByRecordIdsAsync(
             deploymentId,
             chunk.map((r) => r.meta.recordId)
           );
+          const batchLines: string[] = [];
           for (const r of chunk) {
             const piiObj = piiMap.get(r.meta.recordId)?.pii;
             // Decrypt AES-256-GCM envelope in memory and hash canonical plaintext deterministically — NEVER export raw PII
@@ -2696,44 +2793,38 @@ export function createFtdpServer(options: FtdpServerOptions) {
                 ? r.anon.contributorWallet
                 : dep.payoutWallet || dep.adminAddress;
 
-            rows.push(
-              [
-                r.meta.recordId,
-                new Date(r.meta.timestamp * 1000).toISOString(),
-                r.meta.timestamp,
-                deploymentId,
-                r.meta.uidHash,
-                piiHash,
-                piiStatus,
-                r.flags,
-                r.meta.source || "webSdk",
-                typeof r.anon.event === "string" && r.anon.event.trim() ? r.anon.event.trim() : "behavioral_signal",
-                typeof r.anon.topic === "string" && r.anon.topic.trim() ? r.anon.topic.trim() : "general",
-                payoutRail,
-                payoutWallet,
-                JSON.stringify(r.anon),
-              ]
-                .map(csvEscape)
-                .join(",")
-            );
+            const line = [
+              r.meta.recordId,
+              new Date(r.meta.timestamp * 1000).toISOString(),
+              r.meta.timestamp,
+              deploymentId,
+              r.meta.uidHash,
+              piiHash,
+              piiStatus,
+              r.flags,
+              r.meta.source || "webSdk",
+              typeof r.anon.event === "string" && r.anon.event.trim() ? r.anon.event.trim() : "behavioral_signal",
+              typeof r.anon.topic === "string" && r.anon.topic.trim() ? r.anon.topic.trim() : "general",
+              payoutRail,
+              payoutWallet,
+              JSON.stringify(r.anon),
+            ]
+              .map(csvEscape)
+              .join(",");
+            if (streamRes) batchLines.push(line);
+            else rows.push(line);
+          }
+          if (streamRes && batchLines.length > 0) {
+            await writeStreamChunk(batchLines.join("\r\n") + "\r\n");
           }
         }
-
-        const slug =
-          dep.name
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, "-")
-            .replace(/^-|-$/g, "") || "ftdp";
-        const filename = `ftdp-${slug}-behavioral-hashed-pii.csv`;
-
+        if (streamRes) {
+          streamRes.end();
+          return { status: 200, headers: csvHeaders, body: "", streamed: true };
+        }
         return {
           status: 200,
-          headers: {
-            ...baseHeaders,
-            "Content-Type": "text/csv; charset=utf-8",
-            "Content-Disposition": `attachment; filename="${filename}"`,
-            "Cache-Control": "no-store",
-          },
+          headers: csvHeaders,
           body: [header, ...rows].join("\r\n") + "\r\n",
         };
       }
@@ -2763,7 +2854,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
           });
         }
 
-        const summary = applyHistoricalImportBatch(
+        const summary = await applyHistoricalImportBatchAsync(
           store,
           deploymentId,
           validation.records,
@@ -3289,6 +3380,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
         if (!store.state.marketOffers[marketAddr]) store.state.marketOffers[marketAddr] = [];
         store.state.marketOffers[marketAddr].push(offer);
         store.persist();
+        await store.flushIfAsync();
         return reply(201, { data: offer, postedBy: session?.subject || "operator" });
       }
 
@@ -3331,6 +3423,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
             nowSec: currentNowSec(),
           });
           store.persist();
+          await store.flushIfAsync();
           const metaTag = buildMetaVerificationTag(challenge);
           return reply(201, {
             data: challenge,
@@ -3561,6 +3654,8 @@ export function createFtdpServer(options: FtdpServerOptions) {
           dataId?: string;
           sinceTimestamp?: number;
           granteeAddress?: string;
+          limit?: number;
+          cursor?: string;
         };
 
         // Authenticate buyer strictly via EIP-191 signature, valid API key, or deployment owner session
@@ -3622,11 +3717,17 @@ export function createFtdpServer(options: FtdpServerOptions) {
           }
         }
 
+        const queryLimit =
+          typeof body.limit === "number" && Number.isFinite(body.limit) && body.limit > 0
+            ? Math.min(5000, Math.floor(body.limit))
+            : 1000;
         const { tree, records } = await collectPermittedAnonRecords({
           deploymentId: body.deploymentId,
           grantee,
           dataId: body.dataId,
           sinceTimestamp: body.sinceTimestamp,
+          limit: queryLimit,
+          cursor: typeof body.cursor === "string" ? body.cursor : undefined,
           useDefra: true,
         });
 
@@ -3840,6 +3941,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
           ag.computeEpochBudgets[budgetKey] = existingBudget;
           pruneAgenticMap(ag.computeEpochBudgets, 10_000, (b) => b.updatedAt);
           store.persist();
+          await store.flushIfAsync();
 
           const seed = `compute:${body.deploymentId}:${epochId}:${body.dataId || "*"}:${requiredFlags.toString()}:${algorithm}`;
           const stream = createDeterministicByteStream(getOrInitEpochNoiseSecret(store), seed);
@@ -4020,10 +4122,13 @@ export function createFtdpServer(options: FtdpServerOptions) {
         req.url || "/",
         normalizedHeaders,
         rawBody,
-        req.socket.remoteAddress || "local"
+        req.socket.remoteAddress || "local",
+        res
       );
-      res.writeHead(out.status, out.headers);
-      res.end(out.body);
+      if (!out.streamed) {
+        res.writeHead(out.status, out.headers);
+        res.end(out.body);
+      }
     } catch (err: unknown) {
       const status = err instanceof HttpError ? err.status : 500;
       const msg = status === 500 ? "Internal server error" : err instanceof Error ? err.message : "Request error";

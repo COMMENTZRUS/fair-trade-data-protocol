@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { FtdpStore } from "../store";
 import {
-  applyHistoricalImportBatch,
+  applyHistoricalImportBatchAsync,
   computeActiveFlagsMask,
   HistoricalImportSummary,
   validateHistoricalImportBatch,
@@ -356,6 +356,13 @@ async function pullGa4Rows(
         { name: "date" },
       ],
       metrics: [{ name: "screenPageViews" }, { name: "userEngagementDuration" }],
+      orderBys: [
+        { dimension: { dimensionName: "date" } },
+        { dimension: { dimensionName: "pagePath" } },
+        { dimension: { dimensionName: "sessionDefaultChannelGroup" } },
+        { dimension: { dimensionName: "deviceCategory" } },
+        { dimension: { dimensionName: "countryId" } },
+      ],
       limit: pageLimit,
       offset,
     };
@@ -584,6 +591,7 @@ export async function runAnalyticsConnectorBackfill(params: {
   }
 
   if (rows.length === 0) {
+    const merkle = store.getMerkleSummary(deploymentId);
     return {
       ok: true,
       connector: req.connector,
@@ -596,9 +604,9 @@ export async function runAnalyticsConnectorBackfill(params: {
         sourceFormat: req.connector,
         importedCount: 0,
         skippedDuplicates: 0,
-        totalDeploymentRecords: store.getRecordCount(deploymentId),
-        merkleRoot: store.buildConsentTree(deploymentId).root,
-        leafCount: store.buildConsentTree(deploymentId).leaves.length,
+        totalDeploymentRecords: await store.getRecordCountAsync(deploymentId),
+        merkleRoot: merkle.root,
+        leafCount: merkle.leafCount,
         enrolledUnionIds: Object.values(store.state.unions)
           .filter((u) => u.deploymentIds.includes(deploymentId))
           .map((u) => u.id),
@@ -632,7 +640,7 @@ export async function runAnalyticsConnectorBackfill(params: {
   let totalSkipped = 0;
   let lastSummary: HistoricalImportSummary | undefined;
   for (const batch of validatedBatches) {
-    const chunkSummary = applyHistoricalImportBatch(store, deploymentId, batch.records, req.connector);
+    const chunkSummary = await applyHistoricalImportBatchAsync(store, deploymentId, batch.records, req.connector);
     totalImported += chunkSummary.importedCount;
     totalSkipped += chunkSummary.skippedDuplicates;
     lastSummary = chunkSummary;

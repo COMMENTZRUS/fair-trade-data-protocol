@@ -119,6 +119,8 @@ export interface AddRecordOptions {
   defraOutboxPayloads?: Map<string, DefraOutboxPayload>;
   /** Precomputed zero-PII firewall status stored in indexed `pii_clean` column for incremental metering. */
   piiClean?: boolean;
+  /** Per-record precomputed zero-PII status for batch inserts (avoids rescanning inside DB transaction). */
+  piiCleanByRecordId?: Map<string, boolean>;
 }
 
 export interface BatchInsertResult {
@@ -236,11 +238,28 @@ export class FtdpStore {
     }
   }
 
-  /** Awaits backend durability ONLY for async write-queue drivers (e.g., Postgres); no-op for sync SQLite/file/memory. */
+  /** Awaits backend durability ONLY for async write-queue drivers (e.g., Postgres); no-op for sync SQLite/file/memory.
+   * When `this.backend.getLastWritePromise` is available, awaits only this caller's last queued op
+   * so concurrent requests never leak or steal each other's errors. */
   public async flushIfAsync(): Promise<void> {
-    if (this.backend?.hasAsyncWrites) {
-      await this.backend.flush();
+    if (!this.backend?.hasAsyncWrites) return;
+    const lastOp = this.backend.getLastWritePromise?.();
+    if (lastOp) {
+      await lastOp;
+      return;
     }
+    await this.backend.flush();
+  }
+
+  /** Refreshes `userFlags` from the backing Postgres database (multi-replica invalidation helper). */
+  public async refreshUserFlagsAsync(): Promise<boolean> {
+    if (!this.backend?.refreshUserFlagsAsync) return false;
+    const nextFlags = await this.backend.refreshUserFlagsAsync();
+    this.state.userFlags = nextFlags;
+    for (const depId of this.merkleCache.keys()) {
+      this.invalidateMerkleCache(depId);
+    }
+    return true;
   }
 
   public isStorageHealthy(): boolean {
@@ -698,7 +717,6 @@ export class FtdpStore {
     }
     try {
       const worker = new Worker(workerPath);
-      worker.unref?.();
       worker.on("message", (msg: {
         ok: boolean;
         jobId: number;
@@ -745,7 +763,17 @@ export class FtdpStore {
       });
       worker.on("exit", () => {
         if (this.merkleWorker === worker) this.merkleWorker = null;
+        for (const entry of this.merkleCache.values()) {
+          if (entry.inFlightVersion !== undefined) {
+            entry.inFlightVersion = undefined;
+          }
+        }
+        for (const depId of Array.from(this.merkleWaiters.keys())) {
+          this.resolveMerkleWaiters(depId);
+        }
       });
+      // Unref AFTER attaching "message" listener (Node.js re-refs the MessagePort on listener registration)
+      worker.unref?.();
       this.merkleWorker = worker;
       return worker;
     } catch {
@@ -945,7 +973,7 @@ export class FtdpStore {
           indexOnly: opts?.indexOnly,
           skipLocalPii: opts?.skipLocalPii,
           defraOutboxPayload: opts?.defraOutboxPayloads?.get(recordId) ?? opts?.defraOutboxPayload,
-          piiClean: opts?.piiClean,
+          piiClean: opts?.piiCleanByRecordId?.get(recordId) ?? opts?.piiClean,
         });
         prelimResults.push({ recordId, status: "accepted" });
       }
@@ -1128,7 +1156,7 @@ export class FtdpStore {
         indexOnly: opts?.indexOnly,
         skipLocalPii: opts?.skipLocalPii,
         defraOutboxPayload: opts?.defraOutboxPayloads?.get(recordId) ?? opts?.defraOutboxPayload,
-        piiClean: opts?.piiClean,
+        piiClean: opts?.piiCleanByRecordId?.get(recordId) ?? opts?.piiClean,
       });
       prelimResults.push({ recordId, status: "accepted" });
     }
@@ -1173,6 +1201,25 @@ export class FtdpStore {
     return out;
   }
 
+  async claimDueDefraOutboxAsync(nowSec: number, limit = 50, leaseSec = 30): Promise<DefraOutboxItem[]> {
+    if (this.backend?.claimDueDefraOutboxAsync) {
+      return this.backend.claimDueDefraOutboxAsync(nowSec, limit, leaseSec);
+    }
+    if (this.backend?.claimDueDefraOutbox) {
+      return this.backend.claimDueDefraOutbox(nowSec, limit, leaseSec);
+    }
+    const leaseUntil = nowSec + Math.max(5, Math.floor(leaseSec));
+    const out: DefraOutboxItem[] = [];
+    for (const item of this.memDefraOutbox.values()) {
+      if (!item.deadLetter && item.nextAttemptAt <= nowSec && (item.leaseUntil ?? 0) <= nowSec) {
+        item.leaseUntil = leaseUntil;
+        out.push(item);
+      }
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
   async ackDefraOutboxAsync(ids: string[]): Promise<void> {
     if (ids.length === 0) return;
     if (this.backend?.ackDefraOutboxAsync) {
@@ -1186,20 +1233,22 @@ export class FtdpStore {
     for (const id of ids) this.memDefraOutbox.delete(id);
   }
 
-  async nackDefraOutboxAsync(id: string, nextAttemptAt: number, lastError: string): Promise<void> {
+  async nackDefraOutboxAsync(id: string, nextAttemptAt: number, lastError: string, maxAttempts = 10): Promise<void> {
     if (this.backend?.nackDefraOutboxAsync) {
-      await this.backend.nackDefraOutboxAsync(id, nextAttemptAt, lastError);
+      await this.backend.nackDefraOutboxAsync(id, nextAttemptAt, lastError, maxAttempts);
       return;
     }
     if (this.backend?.nackDefraOutbox) {
-      this.backend.nackDefraOutbox(id, nextAttemptAt, lastError);
+      this.backend.nackDefraOutbox(id, nextAttemptAt, lastError, maxAttempts);
       return;
     }
     const item = this.memDefraOutbox.get(id);
     if (item) {
       item.attempts += 1;
       item.nextAttemptAt = nextAttemptAt;
+      item.leaseUntil = 0;
       item.lastError = lastError.slice(0, 300);
+      if (item.attempts >= maxAttempts) item.deadLetter = true;
     }
   }
 
@@ -1210,7 +1259,25 @@ export class FtdpStore {
     if (this.backend?.getDefraOutboxDepth) {
       return this.backend.getDefraOutboxDepth();
     }
-    return this.memDefraOutbox.size;
+    let active = 0;
+    for (const item of this.memDefraOutbox.values()) {
+      if (!item.deadLetter) active += 1;
+    }
+    return active;
+  }
+
+  async getDefraOutboxDeadLetterDepthAsync(): Promise<number> {
+    if (this.backend?.getDefraOutboxDeadLetterDepthAsync) {
+      return this.backend.getDefraOutboxDeadLetterDepthAsync();
+    }
+    if (this.backend?.getDefraOutboxDeadLetterDepth) {
+      return this.backend.getDefraOutboxDeadLetterDepth();
+    }
+    let dl = 0;
+    for (const item of this.memDefraOutbox.values()) {
+      if (item.deadLetter) dl += 1;
+    }
+    return dl;
   }
 
   async queryCommentThreadAsync(targetUri: string, opts?: CommentQueryOptions): Promise<CommentThreadResult> {
@@ -1315,9 +1382,10 @@ export class FtdpStore {
   deleteDeploymentData(deploymentId: string) {
     const existingDep = this.state.deployments[deploymentId];
     const ownerKeys = new Set(
-      [existingDep?.ownerPrivyId, existingDep?.ownerVerifiedWallet, existingDep?.adminAddress, "operator"]
+      [existingDep?.ownerPrivyId, existingDep?.ownerVerifiedWallet, existingDep?.adminAddress]
         .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
         .map((v) => v.trim().toLowerCase())
+        .filter((v) => v !== "0x0000000000000000000000000000000000000000")
     );
     delete this.state.deployments[deploymentId];
     if (this.state.deploymentWriteTokens) delete this.state.deploymentWriteTokens[deploymentId];

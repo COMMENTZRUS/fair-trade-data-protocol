@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { cleanBaseUrl, isDefaultNodeOrigin, isSafeNodeBaseUrl } from "../lib/api";
+import { cleanBaseUrl, isDefaultNodeOrigin, isSafeNodeBaseUrl, safeNodeFetch } from "../lib/api";
 import {
   computeFlagMask,
   DEVNET_E2E_PAYOUT_TX_URL,
@@ -350,7 +350,11 @@ export function DeveloperHub(props: DeveloperHubProps) {
   async function pingHealth() {
     setProbing(true);
     try {
-      const res = await fetch(`${cleanNodeUrl}/health`);
+      if (!isSafeNodeBaseUrl(cleanNodeUrl)) {
+        setHealthProbe(`// Blocked: node URL must use https:// (or http://localhost for local dev).`);
+        return;
+      }
+      const res = await safeNodeFetch(cleanNodeUrl, "/health", { timeoutMs: 8_000 });
       const json = await res.json();
       setHealthProbe(JSON.stringify(json, null, 2));
     } catch (err) {
@@ -1814,7 +1818,7 @@ curl -X POST ${cleanNodeUrl}/v1/retargeting/suppressions \\
             {/* 6. SOLANA MAINNET CONTRACTS */}
             {section === "solana-contracts" && (
               <>
-                <span className="v2-pill live" style={{ marginBottom: 10 }}>Audited &amp; Live on Mainnet-Beta</span>
+                <span className="v2-pill live" style={{ marginBottom: 10 }}>Internally Audited &amp; Live on Mainnet-Beta</span>
                 <h2>Solana Mainnet-Beta Smart Contracts</h2>
                 <p>
                   All production Data Unions settle in canonical Solana USDC using constant-time{" "}
@@ -1965,11 +1969,13 @@ export FTDP_SOLANA_SPL_SPLITTER_PDA="<YOUR_INITIALIZED_SPL_SPLITTER_PDA>"
 export FTDP_JWT_SECRET="$(openssl rand -hex 32)"
 export FTDP_PII_MASTER_KEY="$(openssl rand -hex 32)"
 
-# Production fail-closed operator auth & trapdoor-free Groth16 ceremony keys
+# Production fail-closed operator auth & multi-party Groth16 MPC ceremony keys
 export FTDP_API_KEY="$(openssl rand -hex 32)"
 export FTDP_ZK_WORKER_SECRET="$(openssl rand -hex 32)"         # Dedicated secret for STARK prover attestations
 export FTDP_OPERATOR_SUBJECTS="did:privy:YOUR_OPERATOR_SUBJECT" # Optional Privy operator allowlist
-export FTDP_ZK_CEREMONY_KEY_PATH="/secrets/groth16-ceremony.json" # Generate via node/scripts/generate-groth16-ceremony.mjs
+# Run 3+ party MPC ceremony per docs/GROTH16-CEREMONY.md using node/scripts/groth16-mpc-ceremony.mjs
+# (verify dry-run with node/scripts/verify-ceremony-dry-run.mjs; generate-groth16-ceremony.mjs is dev/single-party only)
+export FTDP_ZK_CEREMONY_KEY_PATH="/secrets/groth16-ceremony.json"
 export FTDP_ZK_STRICT_CEREMONY="true"                           # Fails closed unless srsMode === "ceremony"
 export FTDP_STRICT_PROD_SECRETS="true"                          # Rejects missing/placeholder secrets
 export FTDP_TRUST_PROXY="true"                                  # Uses rightmost proxy hop for client IP rate limits

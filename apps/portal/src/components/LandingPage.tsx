@@ -629,20 +629,28 @@ export function LandingPage({
             style={{
               display: "grid",
               gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 340px), 1fr))",
-              gap: 32,
-              alignItems: "center",
+              gap: 40,
+              alignItems: "start",
             }}
           >
-            <div>
-              <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 10 }}>
-                Your Private AI Browsing Memory — Right in Your Browser
+            <div style={{ maxWidth: 490, width: "100%", paddingTop: 4 }}>
+              <h2
+                className="v2-section-h2"
+                style={{
+                  color: "#ffffff",
+                  fontSize: "clamp(2rem, 3.2vw, 2.7rem)",
+                  lineHeight: 1.12,
+                  marginBottom: 18,
+                }}
+              >
+                Your Private Browsing Memory — Right in Your Browser
               </h2>
               <p
                 style={{
-                  color: "rgba(235, 245, 250, 0.86)",
-                  fontSize: "0.96rem",
-                  lineHeight: 1.62,
-                  marginBottom: 18,
+                  color: "rgba(235, 245, 250, 0.88)",
+                  fontSize: "1.12rem",
+                  lineHeight: 1.65,
+                  marginBottom: 24,
                 }}
               >
                 Press <strong style={{ color: "#fde09b" }}>Alt+X</strong> in Chrome, Brave, or Firefox to open your
@@ -653,26 +661,26 @@ export function LandingPage({
                 privacy proofs in the background.
               </p>
 
-              <div style={{ display: "grid", gap: 10, marginBottom: 20 }}>
-                <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
-                  <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
-                  <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
+              <div style={{ display: "grid", gap: 16, marginBottom: 28 }}>
+                <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
+                  <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1.18rem", lineHeight: 1.35 }}>✓</span>
+                  <div style={{ fontSize: "1.02rem", color: "#dcebf3", lineHeight: 1.55 }}>
                     <strong style={{ color: "#ffffff" }}>Chat With Your Own Browsing History:</strong>{" "}
                     Ask everyday questions like <em>&ldquo;What was I comparing last month?&rdquo;</em>, reopen a whole
                     session&apos;s tabs in one click, or bring your own AI model.
                   </div>
                 </div>
-                <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
-                  <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
-                  <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
+                <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
+                  <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1.18rem", lineHeight: 1.35 }}>✓</span>
+                  <div style={{ fontSize: "1.02rem", color: "#dcebf3", lineHeight: 1.55 }}>
                     <strong style={{ color: "#ffffff" }}>Automatic Privacy Check on Your Device:</strong>{" "}
                     Quietly verifies mathematical privacy receipts right inside your browser so you never have to just
                     &ldquo;take a server&apos;s word for it.&rdquo;
                   </div>
                 </div>
-                <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
-                  <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1rem", lineHeight: 1.35 }}>✓</span>
-                  <div style={{ fontSize: "0.88rem", color: "#dcebf3", lineHeight: 1.5 }}>
+                <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
+                  <span style={{ color: "#34d399", fontWeight: 800, fontSize: "1.18rem", lineHeight: 1.35 }}>✓</span>
+                  <div style={{ fontSize: "1.02rem", color: "#dcebf3", lineHeight: 1.55 }}>
                     <strong style={{ color: "#ffffff" }}>You Stay in Complete Control:</strong>{" "}
                     Choose which anonymous Data Unions to support (or pause sharing completely in one click), or export
                     and revoke anytime.
@@ -680,11 +688,11 @@ export function LandingPage({
                 </div>
               </div>
 
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
                 {onOpenLivingHistory && (
                   <button
                     type="button"
-                    className="v2-btn v2-btn-primary v2-btn-sm"
+                    className="v2-btn v2-btn-primary"
                     onClick={onOpenLivingHistory}
                   >
                     Explore Living History &amp; Screenshots →
@@ -694,7 +702,7 @@ export function LandingPage({
                   href={`${GITHUB_URL}/tree/main/apps/passport-extension`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="v2-btn v2-btn-glass v2-btn-sm"
+                  className="v2-btn v2-btn-glass"
                   style={{ textDecoration: "none" }}
                 >
                   View Open-Source Code ↗

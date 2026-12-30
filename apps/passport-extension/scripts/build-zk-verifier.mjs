@@ -47,6 +47,10 @@ export const PINNED_RISC0_GROTH16_SELECTOR = ${JSON.stringify(RISC0_GROTH16_SELE
 export const PINNED_RISC0_IMAGE_ID = ${JSON.stringify(pinnedImageId)};
 export const PINNED_GROTH16_CIRCUIT_ID = ${JSON.stringify(kp.circuitId)};
 export const PINNED_GROTH16_VK_DIGEST = ${JSON.stringify(vkDigest)};
+export const PINNED_GROTH16_SRS_MODE = ${JSON.stringify(kp.srsMode)};
+export const PINNED_GROTH16_SOUNDNESS = ${JSON.stringify(kp.soundness)};
+export const PINNED_GROTH16_TRANSCRIPT_HASH = ${JSON.stringify(kp.transcriptHash || null)};
+export const PINNED_GROTH16_CONTRIBUTOR_COUNT = ${JSON.stringify(typeof kp.contributorCount === "number" ? kp.contributorCount : 0)};
 
 export const PINNED_GROTH16_VK = ${JSON.stringify(kp.vk, null, 2)};
 
@@ -75,11 +79,18 @@ export const PINNED_SOLANA_MAINNET = {
 export const PINNED_RETARGETING_CATALOG_PUBKEYS = [
   "560655bad9f4841677a83375abefd5c8590f8096acef1d20bc7f2e07fa4e8beb",
 ];
+
+// Independent federated ftdp-node / defradb.rs watchtower endpoints cross-checked by the
+// Light Verification Node (no WebRTC/P2P gossip; zero user-to-user IP exposure).
+// Add verified independent community replica origins here as they come online.
+export const PINNED_FEDERATED_WATCHTOWER_NODES = [
+  "https://ftdp-node-production.up.railway.app",
+];
 `;
 
 const trustAnchorPath = path.join(extRoot, "src", "pinnedTrustAnchor.js");
 fs.writeFileSync(trustAnchorPath, trustAnchorSource, "utf8");
-console.log(`Wrote ${trustAnchorPath} (VK digest: ${vkDigest})`);
+console.log(\`Wrote \${trustAnchorPath} (VK digest: \${vkDigest}, srsMode: \${kp.srsMode})\`);
 
 // 2. Bundle @noble/curves/bls12-381 + verifyGroth16PairingProofBrowser into clean unminified ESM
 const entrySource = `

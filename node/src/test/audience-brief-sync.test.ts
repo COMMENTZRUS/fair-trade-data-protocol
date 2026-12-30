@@ -158,4 +158,61 @@ test("Audience-Brief Sync: enforces k>=20 floor, signs HMAC webhooks, dedupes br
   });
   assert.equal(ssrfOut.results[0].directPanoramaDelivery?.delivered, false);
   assert.match(String(ssrfOut.results[0].directPanoramaDelivery?.error), /safety policy/i);
+
+  // 8. Zero-delivery sync must NOT cache briefHash so later-added subscribers still receive the brief
+  const store2 = new FtdpStore();
+  const srv2 = createFtdpServer({ store: store2, apiKey: "brief-op-key", jwtSecret: "brief-jwt-secret", piiCrypto });
+  try {
+    for (let i = 1; i <= 22; i++) {
+      const nodeId = `node_ad${i.toString(16).padStart(14, "0")}`;
+      const unionIds = ["ftdp-panorama-behavioral-ad-union"];
+      const items = [{ topic: "streetwear", count: 2, intentChannel: "ecommerce", intentStage: "comparison" }];
+      const batchCommitment = `0x${crypto
+        .createHash("sha256")
+        .update(JSON.stringify({ nodeId, unionIds, items }), "utf8")
+        .digest("hex")}`;
+      const r = await srv2.handleRequest(
+        "POST",
+        "/v1/passport/batch-signals",
+        { host: "api.fairtradedata.org", "content-type": "application/json" },
+        JSON.stringify({
+          nodeId,
+          unionId: unionIds[0],
+          unionIds,
+          batchCommitment,
+          consentGranted: true,
+          piiFields: 0,
+          extensionVersion: "3.13.0",
+          privacyMode: "standard",
+          items,
+        }),
+        `198.51.100.${i}`
+      );
+      assert.equal(r.status, 201);
+    }
+    const zeroDeliv = await syncAudienceBriefsToWebhooks({
+      store: store2,
+      unionIds: ["ftdp-panorama-behavioral-ad-union"],
+      nowSec: Math.floor(Date.now() / 1000),
+      piiCrypto,
+      fetchOpts: { lookupAll: publicLookup, fetchImpl: mockFetch },
+    });
+    assert.equal(zeroDeliv.results[0].webhookDeliveries.length, 0);
+    const directDeliveredCount = delivered.length;
+    const afterSub = await syncAudienceBriefsToWebhooks({
+      store: store2,
+      unionIds: ["ftdp-panorama-behavioral-ad-union"],
+      nowSec: Math.floor(Date.now() / 1000),
+      piiCrypto,
+      directWebhookUrl: "https://panorama.example/webhooks/later-added",
+      directWebhookSecret: "direct_secret_at_least_16_chars",
+      fetchOpts: { lookupAll: publicLookup, fetchImpl: mockFetch },
+    });
+    assert.equal(afterSub.results[0].skippedReason, undefined);
+    assert.equal(afterSub.results[0].directPanoramaDelivery?.delivered, true);
+    assert.equal(delivered.length, directDeliveredCount + 1);
+  } finally {
+    srv2.server.close();
+    store2.close();
+  }
 });

@@ -54,7 +54,10 @@ export function isSafeNodeBaseUrl(url: unknown): url is string {
   try {
     const parsed = new URL(url);
     if (parsed.username || parsed.password) return false;
-    const isLocal = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+    const isLocal =
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "[::1]";
     return parsed.protocol === "https:" || (parsed.protocol === "http:" && isLocal);
   } catch {
     return false;
@@ -66,6 +69,10 @@ export async function fetchWithTimeout(
   init: RequestInit = {},
   timeoutMs = 8_000
 ): Promise<Response> {
+  const isRelativePath = url.startsWith("/") && !url.startsWith("//");
+  if (!isRelativePath && !isSafeNodeBaseUrl(url)) {
+    throw new Error("Refusing request to invalid or insecure URL.");
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {

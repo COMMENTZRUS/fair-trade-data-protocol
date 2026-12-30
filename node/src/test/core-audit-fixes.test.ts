@@ -394,19 +394,79 @@ test("Core Audit P2/P3: Solana case-sensitive auth, EIP-191 strict fields, kmsKe
   assert.equal(delRes.status, 207);
   assert.equal(delRes.body.includes("secret-internal-defra.local"), false);
 
-  // 10. PostgresStorageBackend persistControlPlane deletes removed unions & surfaces write errors via isHealthy/flush
+  // 10. PostgresStorageBackend persistControlPlane uses row-level upserts (no table-wide DELETE prune) & surfaces write errors via flush
   const pgBackend = new PostgresStorageBackend("postgres://user:pass@localhost/db") as unknown as {
     mainPool: { query: (sql: string, values?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }> };
     piiPool: { query: (sql: string, values?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }> };
     persistControlPlane: (s: unknown) => void;
     flush: () => Promise<void>;
     isHealthy: () => boolean;
+    ping: () => Promise<boolean>;
+    writeRecordsAsync: (entries: unknown[]) => Promise<{ added: number; duplicate: number }>;
+    claimDueDefraOutboxAsync: (nowSec: number, limit: number, leaseSec?: number) => Promise<unknown[]>;
+    nackDefraOutboxAsync: (id: string, nextAttemptAt: number, lastError: string, maxAttempts?: number) => Promise<void>;
   };
   const executedSql: Array<{ sql: string; values?: unknown[] }> = [];
   pgBackend.mainPool = {
     async query(sql, values) {
       executedSql.push({ sql, values });
       return { rows: [] };
+    },
+  };
+  pgBackend.piiPool = pgBackend.mainPool;
+  pgBackend.persistControlPlane({
+    organizations: { org1: { id: "org1", name: "Org 1", adminAddress: ethers.ZeroAddress, createdAt: 1 } },
+    deployments: {},
+    unions: {},
+    userFlags: {},
+    anonRecords: {},
+    marketOffers: {},
+  });
+  await pgBackend.flush();
+  assert.equal(executedSql.some((e) => /DELETE FROM unions/i.test(e.sql)), false);
+  assert.equal(executedSql.some((e) => /DELETE FROM organizations/i.test(e.sql)), false);
+  assert.equal(executedSql.some((e) => /INSERT INTO organizations/i.test(e.sql)), true);
+
+  // Verify SKIP LOCKED lease claiming & DLQ maxAttempts in SQL
+  await pgBackend.claimDueDefraOutboxAsync(1700000000, 10, 30);
+  await pgBackend.nackDefraOutboxAsync("id1", 1700000060, "boom", 5);
+  assert.equal(executedSql.some((e) => /FOR UPDATE SKIP LOCKED/i.test(e.sql)), true);
+  assert.equal(executedSql.some((e) => /dead_letter\s*=\s*CASE/i.test(e.sql)), true);
+
+  // Separate piiPool outage must leave mainPool untouched (zero orphaned anon_records)
+  let mainInsertedAfterPiiFail = false;
+  pgBackend.mainPool = {
+    async query(sql) {
+      if (/INSERT INTO anon_records/i.test(sql)) mainInsertedAfterPiiFail = true;
+      return { rows: [] };
+    },
+  };
+  pgBackend.piiPool = {
+    async query() {
+      throw new Error("pii pool unavailable");
+    },
+  };
+  await assert.rejects(
+    () =>
+      pgBackend.writeRecordsAsync([
+        {
+          deploymentId: "dep_x",
+          anon: {
+            meta: { recordId: "r1", deploymentId: "dep_x", uidHash: "0x" + "11".repeat(32), timestamp: 1700000000, schemaVersion: "1.0.0" },
+            flags: "1",
+            anon: { event: "page_view" },
+          },
+          pii: { recordId: "r1", deploymentId: "dep_x", uidHash: "0x" + "11".repeat(32), pii: { piiCiphertext: "v1:ct", kmsKeyVersion: "kms-v1" }, storedAt: 1700000000 },
+          flagsChanged: false,
+        },
+      ]),
+    /pii pool unavailable/
+  );
+  assert.equal(mainInsertedAfterPiiFail, false);
+
+  pgBackend.mainPool = {
+    async query() {
+      throw new Error("pg disk full");
     },
   };
   pgBackend.piiPool = pgBackend.mainPool;
@@ -418,21 +478,107 @@ test("Core Audit P2/P3: Solana case-sensitive auth, EIP-191 strict fields, kmsKe
     anonRecords: {},
     marketOffers: {},
   });
-  await pgBackend.flush();
-  assert.equal(executedSql.some((e) => e.sql.includes("DELETE FROM unions")), true);
-  assert.equal(executedSql.some((e) => e.sql.includes("DELETE FROM organizations")), true);
-  pgBackend.mainPool = {
-    async query() {
-      throw new Error("pg disk full");
+  await assert.rejects(() => pgBackend.flush(), /pg disk full/);
+  assert.equal(pgBackend.isHealthy(), false);
+  pgBackend.mainPool = { async query() { return { rows: [] }; } };
+  pgBackend.piiPool = pgBackend.mainPool;
+  assert.equal(await pgBackend.ping(), true);
+  assert.equal(pgBackend.isHealthy(), true);
+});
+
+test("Dec 30 Audit Fixes: metering water-fill cap, unmapped wallet block, head-only meta verify, DualChainMeteringWorker async Postgres, and public webSdk wallet guard", async () => {
+  // 1. HTML meta extraction ignores <body>, <script>, <textarea>, <noscript>
+  const { extractFtdpMetaValues } = await import("../domains");
+  const evilHtml = `<html><head><noscript><meta name="ftdp-verify" content="ftdp-verify=ns"></noscript></head><body><meta name="ftdp-verify" content="ftdp-verify=body"><script>const s = '<meta name="ftdp-verify" content="ftdp-verify=script">';</script><textarea><meta name="ftdp-verify" content="ftdp-verify=ta"></textarea></body></html>`;
+  assert.deepEqual(extractFtdpMetaValues(evilHtml), []);
+  const goodHtml = `<html><head><meta name="ftdp-verify" content="ftdp-verify=ok"></head><body><meta name="ftdp-verify" content="ftdp-verify=bad"></body></html>`;
+  assert.deepEqual(extractFtdpMetaValues(goodHtml), ["ftdp-verify=ok"]);
+
+  // 2. Metering blocks unmapped raw wallets and water-fills Sybil cap (80/20 capped at 50% -> 50%/50%)
+  const store = new FtdpStore();
+  const wA = "0x1111111111111111111111111111111111111111";
+  const wB = "0x2222222222222222222222222222222222222222";
+  const wUnmapped = "0x3333333333333333333333333333333333333333";
+  const dA = "0x" + "aa".repeat(32);
+  const dB = "0x" + "bb".repeat(32);
+  store.state.deployments[dA] = { id: dA, organizationId: "o", name: "A", adminAddress: wA, payoutRail: "ethereum-usdc", payoutWallet: wA, flags: [], createdAt: 1 };
+  store.state.deployments[dB] = { id: dB, organizationId: "o", name: "B", adminAddress: wB, payoutRail: "ethereum-usdc", payoutWallet: wB, flags: [], createdAt: 1 };
+  store.state.agentic = {
+    publisherSignalCounts: {
+      u_wf: { [dA]: 80, [dB]: 20, [wUnmapped]: 999 },
     },
   };
-  pgBackend.persistControlPlane({
-    organizations: {},
-    deployments: {},
-    unions: {},
-    userFlags: {},
-    anonRecords: {},
-    marketOffers: {},
+  const wfUnion = { id: "u_wf", name: "WF", chainMode: "evm" as const, kind: "ADMIN_CONTROLLED" as const, deploymentIds: [dA, dB], createdAt: 1 };
+  const metered = meterUnionContributions(store, wfUnion, { requiredFlags: 0n, weightPerRecord: 100n, maxShareBpsPerDeployment: 5000 });
+  assert.equal(metered.contributorCount, 2);
+  assert.equal(metered.shareTable.find((e) => e.shareholder === wUnmapped), undefined);
+  const shareA = metered.shareTable.find((e) => e.shareholder === wA);
+  const shareB = metered.shareTable.find((e) => e.shareholder === wB);
+  assert.equal(shareA?.shareBps, 5000);
+  assert.equal(shareB?.shareBps, 5000);
+  assert.equal(shareA?.recordsContributed, 50);
+
+  // 3. DualChainMeteringWorker uses async queryMeteringTalliesAsync (zero-RAM Postgres path)
+  const pgStore = new FtdpStore();
+  (pgStore as unknown as { backend: Record<string, unknown> }).backend = {
+    driver: "postgres",
+    zeroRamRecords: true,
+    hasAsyncWrites: true,
+    loadSync: () => ({ migratedFromLegacy: false }),
+    writeRecords: () => {},
+    persistControlPlane: () => {},
+    setUserFlag: () => {},
+    deleteDeployment: () => {},
+    flush: async () => {},
+    close: () => {},
+    queryMeteringTalliesAsync: async () => [
+      { uidHash: "0x" + "44".repeat(32), contributorEvm: wA, contributorSol: null, flags: "1", count: 7 },
+    ],
+  };
+  pgStore.state.unions.u_pg = {
+    id: "u_pg",
+    name: "PG Union",
+    chainMode: "evm",
+    kind: "ADMIN_CONTROLLED",
+    splitterAddress: "0x0000000000000000000000000000000000001234",
+    evm: { chainId: 100, splitterAddress: "0x0000000000000000000000000000000000001234" },
+    deploymentIds: [dA],
+    createdAt: 1,
+  };
+  let relayedShares = 0n;
+  const pgWorker = new DualChainMeteringWorker({
+    store: pgStore,
+    evmSigner: Wallet.createRandom(),
+    evmChainId: 100n,
+    getEvmNonce: async () => 0n,
+    onEvmRelay: async (payload) => {
+      relayedShares = payload.updates.reduce((acc, u) => acc + u.shares, 0n);
+      return true;
+    },
   });
-  await assert.rejects(() => pgBackend.flush(), /pg disk full/);
+  const pgRun = await pgWorker.runOnce(1700000000);
+  assert.equal(pgRun.evmRelayed, 1);
+  assert.equal(relayedShares, 700n);
+
+  // 4. Public webSdk rejects contributorWallet when dep.payoutWallet is unset
+  const pubStore = new FtdpStore();
+  const dPub = "0x" + "cc".repeat(32);
+  pubStore.state.deployments[dPub] = { id: dPub, organizationId: "o", name: "NoWalletSite", adminAddress: ethers.ZeroAddress, flags: [], createdAt: 1 };
+  pubStore.state.domains = {
+    [dPub]: [{ domain: "nowallet.example", deploymentId: dPub, txtHost: "_ftdp-verify.nowallet.example", txtValue: "ftdp-verify=x", verified: true, createdAt: 1 }],
+  };
+  const pubSrv = createFtdpServer({ store: pubStore, apiKey: "op-key-1234567890" });
+  const spoofRes = await pubSrv.handleRequest(
+    "POST",
+    "/v1/records",
+    { "content-type": "application/json", origin: "https://nowallet.example" },
+    JSON.stringify({
+      meta: { recordId: "pub-1", deploymentId: dPub, uidHash: "0x" + "55".repeat(32), schemaVersion: "1.0.0", timestamp: Math.floor(Date.now() / 1000), source: "webSdk" },
+      flags: "1",
+      anon: { event: "page_view", contributorWallet: wUnmapped },
+    }),
+    "203.0.113.5"
+  );
+  assert.equal(spoofRes.status, 403);
+  pubSrv.server.close();
 });

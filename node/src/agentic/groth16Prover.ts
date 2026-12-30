@@ -21,7 +21,7 @@ import {
   computeLiveUnionJournal,
 } from "./passport";
 import { buildPublicRevocationRootArtifact, getConsentRevocationSummary } from "./forceRevoke";
-import { isSolanaAnchorConfigured, publishSolanaEpochAnchor } from "./solanaAnchor";
+import { computeVerifyingKeyDigest, isSolanaAnchorConfigured, publishSolanaEpochAnchor } from "./solanaAnchor";
 
 const Fr = bls12_381.fields.Fr;
 const R = Fr.ORDER;
@@ -111,6 +111,8 @@ export interface FtdpGroth16Keypair {
   curve: "bls12-381";
   srsMode: Groth16SrsMode;
   soundness: Groth16SoundnessLevel;
+  transcriptHash?: string;
+  contributorCount?: number;
   vk: Groth16VerifyingKey;
   pk: {
     alphaG1: InstanceType<typeof G1>;
@@ -159,9 +161,40 @@ function coordsToG2(c: Groth16G2Coords, allowZero = false): InstanceType<typeof 
   return pt;
 }
 
-function loadCeremonyKeypairFromFile(filePath: string): FtdpGroth16Keypair {
+const EXPECTED_CIRCUIT_ID = "ftdp-risc0-claim-zero-pii-v2";
+
+function isProductionZkEnv(): boolean {
+  return (
+    process.env.NODE_ENV === "production" ||
+    process.env.FTDP_ENV === "production" ||
+    Boolean(process.env.RAILWAY_ENVIRONMENT)
+  );
+}
+
+function resolveMinCeremonyContributors(): number {
+  const raw = (process.env.FTDP_ZK_MIN_CONTRIBUTORS || "").trim();
+  if (!raw) return 2;
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(`Invalid FTDP_ZK_MIN_CONTRIBUTORS "${raw}" (expected positive integer)`);
+  }
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    throw new Error(`Invalid FTDP_ZK_MIN_CONTRIBUTORS "${raw}" (expected integer >= 1)`);
+  }
+  return parsed;
+}
+
+function loadCeremonyKeypairFromFile(
+  filePath: string,
+  strictCeremony = false,
+  minContributors = 2
+): FtdpGroth16Keypair {
   const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as {
     circuitId?: string;
+    srsMode?: string;
+    vkDigest?: string;
+    transcriptHash?: string;
+    contributorCount?: number;
     vk: Groth16VerifyingKey;
     pk: {
       alphaG1: Groth16G1Coords;
@@ -176,14 +209,30 @@ function loadCeremonyKeypairFromFile(filePath: string): FtdpGroth16Keypair {
       hG1: Groth16G1Coords;
     };
   };
-  if (!raw?.vk || !raw?.pk || !Array.isArray(raw.vk.ic) || raw.vk.ic.length !== 4) {
+  if (!raw || typeof raw !== "object" || !raw.vk || !raw.pk || !Array.isArray(raw.vk.ic) || raw.vk.ic.length !== 4) {
     throw new Error("Invalid ceremony keypair file: expected vk.ic length 4 and pk group elements");
-  }
-  if (raw.vk.curve && raw.vk.curve !== "bls12-381") {
-    throw new Error(`Invalid ceremony keypair curve "${String(raw.vk.curve)}" (expected "bls12-381")`);
   }
   if (!raw.vk.curve) {
     throw new Error("Invalid ceremony keypair file: missing vk.curve (expected \"bls12-381\")");
+  }
+  if (raw.vk.curve !== "bls12-381") {
+    throw new Error(`Invalid ceremony keypair curve "${String(raw.vk.curve)}" (expected "bls12-381")`);
+  }
+  if (raw.circuitId !== undefined && raw.circuitId !== EXPECTED_CIRCUIT_ID) {
+    throw new Error(
+      `Invalid ceremony keypair circuitId "${String(raw.circuitId)}" (expected "${EXPECTED_CIRCUIT_ID}")`
+    );
+  }
+  if (strictCeremony && raw.circuitId !== EXPECTED_CIRCUIT_ID) {
+    throw new Error(
+      `Strict ceremony mode requires circuitId="${EXPECTED_CIRCUIT_ID}" in ceremony keypair file`
+    );
+  }
+  if (raw.srsMode !== undefined && raw.srsMode !== "ceremony") {
+    throw new Error(`Invalid ceremony keypair srsMode "${String(raw.srsMode)}" (expected "ceremony")`);
+  }
+  if (strictCeremony && raw.srsMode !== "ceremony") {
+    throw new Error("Strict ceremony mode requires srsMode=\"ceremony\" in ceremony keypair file");
   }
   if (
     !Array.isArray(raw.pk.uG1) || raw.pk.uG1.length !== 5 ||
@@ -195,11 +244,59 @@ function loadCeremonyKeypairFromFile(filePath: string): FtdpGroth16Keypair {
       "Invalid ceremony keypair file: expected pk vector lengths uG1=5, vG1=5, vG2=5, lG1=1"
     );
   }
+
+  let transcriptHash: string | undefined;
+  if (raw.transcriptHash !== undefined) {
+    if (typeof raw.transcriptHash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(raw.transcriptHash.trim())) {
+      throw new Error("Invalid ceremony keypair transcriptHash (expected 0x-prefixed 32-byte hex digest)");
+    }
+    transcriptHash = raw.transcriptHash.trim().toLowerCase();
+  } else if (strictCeremony) {
+    throw new Error("Strict ceremony mode requires transcriptHash in ceremony keypair file");
+  }
+
+  let contributorCount: number | undefined;
+  if (raw.contributorCount !== undefined) {
+    if (
+      typeof raw.contributorCount !== "number" ||
+      !Number.isInteger(raw.contributorCount) ||
+      raw.contributorCount < 1
+    ) {
+      throw new Error("Invalid ceremony keypair contributorCount (expected positive integer)");
+    }
+    contributorCount = raw.contributorCount;
+  }
+  if (strictCeremony && (contributorCount === undefined || contributorCount < minContributors)) {
+    throw new Error(
+      `Strict ceremony mode requires contributorCount >= ${minContributors}; got ${contributorCount ?? "missing"}`
+    );
+  }
+
+  // Validate VK group elements are valid non-infinity curve points before computing/verifying digest
+  coordsToG1(raw.vk.alpha, false);
+  coordsToG2(raw.vk.beta, false);
+  coordsToG2(raw.vk.gamma, false);
+  coordsToG2(raw.vk.delta, false);
+  for (const pt of raw.vk.ic) {
+    coordsToG1(pt, false);
+  }
+
+  const computedVkDigest = computeVerifyingKeyDigest(raw.vk).toLowerCase();
+  if (raw.vkDigest !== undefined) {
+    if (typeof raw.vkDigest !== "string" || raw.vkDigest.trim().toLowerCase() !== computedVkDigest) {
+      throw new Error("Invalid ceremony keypair vkDigest (does not match computed verifying key digest)");
+    }
+  } else if (strictCeremony) {
+    throw new Error("Strict ceremony mode requires vkDigest in ceremony keypair file");
+  }
+
   return {
-    circuitId: raw.circuitId || "ftdp-risc0-claim-zero-pii-v2",
+    circuitId: EXPECTED_CIRCUIT_ID,
     curve: "bls12-381",
     srsMode: "ceremony",
     soundness: "ceremony-groth16",
+    ...(transcriptHash ? { transcriptHash } : {}),
+    ...(contributorCount !== undefined ? { contributorCount } : {}),
     vk: raw.vk,
     pk: {
       alphaG1: coordsToG1(raw.pk.alphaG1),
@@ -217,11 +314,14 @@ function loadCeremonyKeypairFromFile(filePath: string): FtdpGroth16Keypair {
 }
 
 export function getFtdpGroth16Keypair(seedOverride?: string): FtdpGroth16Keypair {
+  const strictCeremony = !seedOverride && process.env.FTDP_ZK_STRICT_CEREMONY === "true";
   const ceremonyPath = !seedOverride ? (process.env.FTDP_ZK_CEREMONY_KEY_PATH || "").trim() : "";
   if (ceremonyPath) {
-    const key = `ceremony:${ceremonyPath}`;
+    const minContributors = resolveMinCeremonyContributors();
+    const stat = fs.statSync(ceremonyPath);
+    const key = `ceremony:${ceremonyPath}:${stat.mtimeMs}:${stat.size}:${strictCeremony}:${minContributors}`;
     if (cachedKeypair && cachedCacheKey === key) return cachedKeypair;
-    const kp = loadCeremonyKeypairFromFile(ceremonyPath);
+    const kp = loadCeremonyKeypairFromFile(ceremonyPath, strictCeremony, minContributors);
     cachedKeypair = kp;
     cachedCacheKey = key;
     return kp;
@@ -232,7 +332,7 @@ export function getFtdpGroth16Keypair(seedOverride?: string): FtdpGroth16Keypair
   const soundness: Groth16SoundnessLevel = "dev-attestation-only";
 
   // Fail closed when operator enforces strict ceremony keypair or disallows dev default seed
-  if (!seedOverride && process.env.FTDP_ZK_STRICT_CEREMONY === "true") {
+  if (strictCeremony) {
     throw new Error(
       "FTDP_ZK_STRICT_CEREMONY=true requires FTDP_ZK_CEREMONY_KEY_PATH pointing to a trapdoor-free ceremony keypair"
     );
@@ -243,8 +343,7 @@ export function getFtdpGroth16Keypair(seedOverride?: string): FtdpGroth16Keypair
     );
   }
 
-  const isProduction =
-    process.env.NODE_ENV === "production" || Boolean(process.env.RAILWAY_ENVIRONMENT);
+  const isProduction = isProductionZkEnv();
   const optedInDevSrs = process.env.FTDP_ALLOW_DEV_GROTH16_SRS === "true";
   if (!seedOverride && isProduction && !optedInDevSrs) {
     throw new Error(
@@ -490,6 +589,8 @@ export function proveAllUnionsEpochGroth16(params: {
       !force &&
       existing &&
       existing.groth16Verified &&
+      existing.srsMode === kp.srsMode &&
+      existing.soundness === kp.soundness &&
       existing.claimDigest.toLowerCase() === currentClaim.claimDigest.toLowerCase() &&
       existing.groth16Proof &&
       Array.isArray(existing.groth16PublicInputs) &&
@@ -704,6 +805,9 @@ export class RailwayGroth16EpochWorker {
           error: err instanceof Error ? err.message : String(err),
         })
       );
+      if (process.env.FTDP_ZK_STRICT_CEREMONY === "true") {
+        throw err;
+      }
     }
 
     this.timer = setInterval(() => {

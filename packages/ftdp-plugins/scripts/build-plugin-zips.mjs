@@ -3,7 +3,13 @@
  * served from `apps/portal/public/downloads/`:
  *   1. ftdp-wordpress-plugin.zip     (installable directly in WP Admin -> Upload Plugin)
  *   2. ftdp-shopify-app.zip          (Shopify App CLI + Theme App Extension + Web Pixel + Webhook server)
- *   3. ftdp-marketing-connectors.zip (HubSpot, Klaviyo, Mailchimp, Zapier, SendGrid, Twilio)
+ *   3. ftdp-hubspot-connector.zip    (standalone HubSpot sync + custom properties + ftdp-http.mjs)
+ *   4. ftdp-klaviyo-connector.zip    (standalone Klaviyo bulk sync + ftdp-http.mjs)
+ *   5. ftdp-mailchimp-connector.zip  (standalone Mailchimp upsert sync + ftdp-http.mjs)
+ *   6. ftdp-zapier-blueprint.zip     (standalone Zapier Catch Hook / Schedule recipes)
+ *   7. ftdp-sendgrid-connector.zip   (standalone SendGrid suppression gate + ftdp-http.mjs)
+ *   8. ftdp-twilio-connector.zip     (standalone Twilio TCPA SMS/voice gate + ftdp-http.mjs)
+ *   9. ftdp-marketing-connectors.zip (all 6 connectors bundled together)
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -29,6 +35,8 @@ function makeZip(zipName, srcDir, wrapFolder = "") {
       }
       if (/\.test\.(?:m?js|cjs|ts)$/i.test(base)) return false;
       if (base === ".env" || (base.startsWith(".env.") && base !== ".env.example")) return false;
+      if (/\.(?:pem|key)$/i.test(base)) return false;
+      if (/-keypair\.json$/i.test(base) || /^(?:id|ftdp-state|ftdp-pii-vault)\.json$/i.test(base)) return false;
       return true;
     },
   });
@@ -61,6 +69,35 @@ $zip.Dispose()
 
 makeZip("ftdp-wordpress-plugin.zip", path.join(pluginsRoot, "wordpress", "ftdp-compliance"), "ftdp-compliance");
 makeZip("ftdp-shopify-app.zip", path.join(pluginsRoot, "shopify"), "ftdp-shopify-compliance");
+
+// Build individual standalone plugin ZIPs so each download is named after the actual plugin
+for (const name of ["hubspot", "klaviyo", "mailchimp", "sendgrid", "twilio"]) {
+  const pkgName = `ftdp-${name}-connector`;
+  const stage = path.join(pluginsRoot, `.tmp-${pkgName}`);
+  fs.rmSync(stage, { recursive: true, force: true });
+  fs.mkdirSync(path.join(stage, "connectors"), { recursive: true });
+  fs.copyFileSync(
+    path.join(pluginsRoot, "connectors", "ftdp-http.mjs"),
+    path.join(stage, "connectors", "ftdp-http.mjs")
+  );
+  fs.cpSync(path.join(pluginsRoot, "connectors", name), path.join(stage, "connectors", name), {
+    recursive: true,
+  });
+  fs.copyFileSync(path.join(pluginsRoot, "README.md"), path.join(stage, "README.md"));
+  makeZip(`${pkgName}.zip`, stage, pkgName);
+  fs.rmSync(stage, { recursive: true, force: true });
+}
+
+{
+  const pkgName = "ftdp-zapier-blueprint";
+  const stage = path.join(pluginsRoot, `.tmp-${pkgName}`);
+  fs.rmSync(stage, { recursive: true, force: true });
+  fs.mkdirSync(stage, { recursive: true });
+  fs.cpSync(path.join(pluginsRoot, "zapier"), path.join(stage, "zapier"), { recursive: true });
+  fs.copyFileSync(path.join(pluginsRoot, "README.md"), path.join(stage, "README.md"));
+  makeZip(`${pkgName}.zip`, stage, pkgName);
+  fs.rmSync(stage, { recursive: true, force: true });
+}
 
 // Bundle HubSpot, Klaviyo, Mailchimp, SendGrid, Twilio & Zapier into one clean ZIP
 const connStage = path.join(pluginsRoot, ".tmp-connectors-bundle");

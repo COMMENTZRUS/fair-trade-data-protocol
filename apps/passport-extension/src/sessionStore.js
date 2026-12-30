@@ -164,6 +164,94 @@ export function attachSessionEngagement(
   return list;
 }
 
+const MAX_PINNED_HIGHLIGHTS_PER_SESSION = 12;
+
+function generateHighlightSuffix() {
+  const bytes = new Uint8Array(4);
+  if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === "function") {
+    globalThis.crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  return Date.now().toString(36).slice(-8);
+}
+
+/**
+ * Pins a clean, PII-scrubbed highlight or AI takeaway directly onto a local session
+ * (stored separately from short engagement milestone badges so neither evicts the other).
+ */
+export function pinSessionHighlight(
+  existingSessions,
+  {
+    sessionId = "",
+    text = "",
+    domain = "",
+    pathClean = "/",
+    titleClean = "",
+    kind = "highlight",
+    pinnedAt = Math.floor(Date.now() / 1000),
+  } = {}
+) {
+  const cleanText = String(text || "").replace(/\s+/g, " ").trim().slice(0, 600);
+  if (cleanText.length < 8) {
+    return { sessions: Array.isArray(existingSessions) ? existingSessions : [], pinned: null };
+  }
+  const nowSec = Math.floor(Number(pinnedAt) || Date.now() / 1000);
+  const targetSessionId = sessionId || `lh_${Math.floor(nowSec / 7200)}`;
+  const list = Array.isArray(existingSessions)
+    ? existingSessions.map((s) => ({
+        ...s,
+        entries: [...(s.entries || [])],
+        pinnedHighlights: Array.isArray(s.pinnedHighlights) ? [...s.pinnedHighlights] : [],
+      }))
+    : [];
+  const target = list.find((s) => s.sessionId === targetSessionId);
+  if (!target) {
+    return { sessions: list, pinned: null };
+  }
+
+  const normalizedKey = cleanText.toLowerCase();
+  const existingIdx = target.pinnedHighlights.findIndex(
+    (h) => String(h.text || "").trim().toLowerCase() === normalizedKey
+  );
+  const highlightKind = kind === "takeaway" || kind === "summary" ? kind : "highlight";
+  const safeDomain = String(domain || "").toLowerCase().replace(/^www\./, "").slice(0, 120);
+  const safePath = scrubLocalPath(pathClean || "/", 140);
+  const record = {
+    id:
+      existingIdx >= 0 && target.pinnedHighlights[existingIdx]?.id
+        ? target.pinnedHighlights[existingIdx].id
+        : `hl_${nowSec}_${generateHighlightSuffix()}`,
+    text: cleanText,
+    domain: safeDomain,
+    pathClean: safePath,
+    titleClean: String(titleClean || safeDomain || "Saved page").slice(0, 120),
+    kind: highlightKind,
+    pinnedAt: nowSec,
+  };
+  if (existingIdx >= 0) {
+    target.pinnedHighlights[existingIdx] = record;
+  } else {
+    target.pinnedHighlights.unshift(record);
+    target.pinnedHighlights = target.pinnedHighlights.slice(0, MAX_PINNED_HIGHLIGHTS_PER_SESSION);
+  }
+  return { sessions: list, pinned: record, sessionId: targetSessionId };
+}
+
+/**
+ * Removes a pinned highlight from a local session by ID.
+ */
+export function removeSessionHighlight(existingSessions, sessionId, highlightId) {
+  const list = Array.isArray(existingSessions) ? existingSessions : [];
+  if (!sessionId || !highlightId) return list;
+  return list.map((s) => {
+    if (s.sessionId !== sessionId) return s;
+    const pinned = Array.isArray(s.pinnedHighlights)
+      ? s.pinnedHighlights.filter((h) => h.id !== highlightId)
+      : [];
+    return { ...s, pinnedHighlights: pinned };
+  });
+}
+
 /**
  * Filters local sessions 100% in the user's browser CPU by keyword and friendly time preset.
  */

@@ -261,6 +261,7 @@ export interface LightNodeNetworkState {
   totalAttestations: number;
   groth16PairingVerifiedAttestations?: number;
   solanaRpcVerifiedAttestations?: number;
+  arweaveReceiptVerifiedAttestations?: number;
   edgeDpProtectedBatches?: number;
   totalBatchUploads?: number;
   totalUniqueLightNodesEver?: number;

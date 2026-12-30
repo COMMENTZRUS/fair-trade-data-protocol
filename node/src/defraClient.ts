@@ -136,12 +136,16 @@ export class DefraClient {
   }
 
   async queryAnonRecords(
-    filter: { deploymentId: string; dataId?: string; sinceTimestamp?: number },
+    filter: { deploymentId: string; dataId?: string; sinceTimestamp?: number; limit?: number },
     actorToken?: string
   ): Promise<DefraAnonRow[]> {
+    const safeLimit =
+      typeof filter.limit === "number" && Number.isFinite(filter.limit) && filter.limit > 0
+        ? Math.min(5000, Math.floor(filter.limit))
+        : 1000;
     const query = `
-      query QueryAnon($deploymentId: String!) {
-        FtdpAnonRecord(filter: { deploymentId: { _eq: $deploymentId } }) {
+      query QueryAnon($deploymentId: String!, $limit: Int!) {
+        FtdpAnonRecord(filter: { deploymentId: { _eq: $deploymentId } }, limit: $limit) {
           _docID
           _cid
           recordId
@@ -156,17 +160,47 @@ export class DefraClient {
         }
       }
     `;
-    const data = await this.graphql<{ FtdpAnonRecord: DefraAnonRow[] }>(
-      query,
-      { deploymentId: filter.deploymentId },
-      actorToken
-    );
+    let data: { FtdpAnonRecord: DefraAnonRow[] };
+    try {
+      data = await this.graphql<{ FtdpAnonRecord: DefraAnonRow[] }>(
+        query,
+        { deploymentId: filter.deploymentId, limit: safeLimit },
+        actorToken
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!/unknown argument|limit/i.test(msg)) throw err;
+      // Compatibility fallback for older DefraDB schemas that do not accept `limit`
+      const legacyQuery = `
+        query QueryAnon($deploymentId: String!) {
+          FtdpAnonRecord(filter: { deploymentId: { _eq: $deploymentId } }) {
+            _docID
+            _cid
+            recordId
+            deploymentId
+            uidHash
+            dataId
+            schemaVersion
+            timestamp
+            source
+            flags
+            anonJson
+          }
+        }
+      `;
+      data = await this.graphql<{ FtdpAnonRecord: DefraAnonRow[] }>(
+        legacyQuery,
+        { deploymentId: filter.deploymentId },
+        actorToken
+      );
+    }
     const rows = data.FtdpAnonRecord || [];
-    return rows.filter((row) => {
+    const filtered = rows.filter((row) => {
       if (filter.dataId && (row.dataId || "").toLowerCase() !== filter.dataId.toLowerCase()) return false;
       if (filter.sinceTimestamp !== undefined && row.timestamp < filter.sinceTimestamp) return false;
       return true;
     });
+    return filtered.slice(0, safeLimit);
   }
 
   async createPiiVaultRecord(input: DefraPiiVaultInput): Promise<{ docId: string }> {

@@ -36,7 +36,7 @@ await comments.postRating({
 });
 ```
 
-## Drop-In Website Auto-Capture (`<head>`, `v1.7.0`)
+## Drop-In Website Auto-Capture (`<head>`, `v1.8.0`)
 
 ```html
 <script src="https://fairtradedata.org/sdk/ftdp-snippet.js"></script>
@@ -59,7 +59,7 @@ Passwords, credit card / CVV inputs, SSNs, file inputs, and auth/session cookies
 
 > **`uidHash` note:** The browser snippet computes `uidHash` with WebCrypto `SHA-256` (`sha256Hex`) for zero-dependency browser compatibility, while `@ftdp/sdk`'s Node/EVM helper `hashUserId()` uses `keccak256`. Both produce 32-byte `0x`-prefixed digests accepted by `AccessPermissions.sol`.
 
-## Compliance Proof-as-a-Service & Smart Contact Lists (`v1.7.0`)
+## Compliance Proof-as-a-Service & Smart Contact Lists (`v1.8.0`)
 
 Capture timestamped GDPR, CCPA/CPRA, and EU AI Act opt-in proofs with zero extra backend code:
 

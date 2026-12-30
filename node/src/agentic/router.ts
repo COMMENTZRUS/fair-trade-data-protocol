@@ -44,6 +44,7 @@ import {
   buildPublicRevocationRootArtifact,
   getConsentRevocationSummary,
   ingestForceRevoke,
+  isConsentRevoked,
   prepareForceRevokePayload,
 } from "./forceRevoke";
 import {
@@ -225,6 +226,7 @@ import {
 import { listBuiltinWasmModules } from "./builtinWasmModules";
 import { getWasmSandboxStatus } from "./wasmSandbox";
 import { evaluatePsiBlindSet } from "./privateSetIntersection";
+import { lockEpochEpsilon } from "./openPrivacyAlgos";
 import {
   delegateCapabilityFromApi,
   getNodeCapabilityIssuer,
@@ -3376,23 +3378,53 @@ export async function tryHandleAgenticRoute(
     for (const did of union.deploymentIds) {
       const recent = await store.getRecentAnonRecordsAsync(did, { limit: 1_000 });
       for (const rec of recent) {
-        if (rec.meta.uidHash) serverItems.push(rec.meta.uidHash.toLowerCase());
+        const uidH = rec.meta.uidHash || "";
+        if (!uidH || rec.anon.syntheticCohort === true) continue;
+        if (isConsentRevoked(store, { unionId, uidHash: uidH })) continue;
+        serverItems.push(uidH.toLowerCase());
       }
     }
     const noiseSecret = getOrInitEpochNoiseSecret(store);
-    const serverSecret = `${noiseSecret}:psi:${unionId}`;
-    const epsRaw = typeof body.epsilon === "number" && Number.isFinite(body.epsilon) ? body.epsilon : 1.0;
+    const epochId = Math.floor(nowSec / 3600) * 3600;
+    const serverSecret = `${noiseSecret}:psi:${unionId}:${epochId}`;
+    const epsRaw =
+      typeof body.epsilon === "number" && Number.isFinite(body.epsilon)
+        ? Math.max(0.1, Math.min(2.0, body.epsilon))
+        : 1.0;
+    const epsLock = lockEpochEpsilon(store, `psi:${unionId}`, epochId, epsRaw);
+    if (!epsLock.ok) {
+      return jsonReply(409, {
+        error: "epsilon_locked_for_epoch",
+        lockedEpsilon: epsLock.lockedEpsilon,
+        message: `Epsilon is locked to ${epsLock.lockedEpsilon} for PSI on this union in the current hourly epoch.`,
+      });
+    }
+    const psiBudget = checkAndConsumeCrossEpochBudget(store, {
+      unionId,
+      buyerKey: actorId,
+      nowSec,
+      strict: true,
+      dryRun: false,
+    });
+    if (!psiBudget.allowed) {
+      return jsonReply(429, {
+        error: psiBudget.error || "cross_epoch_privacy_budget_exhausted",
+        retryAfterSec: psiBudget.retryAfterSec,
+      });
+    }
     const res = evaluatePsiBlindSet({
       blindedHexes,
       serverItems,
       serverSecret,
       mode: body.mode === "full_set" && isNodeOperator ? "full_set" : "cardinality_only",
       kThreshold: 20,
-      epsilon: epsRaw,
+      epsilon: epsLock.epsilon,
       noiseSecret,
+      unionId,
+      epochId,
     });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
-    return jsonReply(200, { unionId, ...res }, { "Cache-Control": "no-store" });
+    return jsonReply(200, { unionId, epochId, ...res }, { "Cache-Control": "no-store" });
   }
 
   if (pathname === "/v1/compute/algorithms" && method === "GET") {

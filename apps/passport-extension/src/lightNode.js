@@ -13,11 +13,15 @@
 
 import { BLS12_381_FR_ORDER, verifyGroth16PairingProofBrowser } from "./bls12381Groth16.js";
 import {
+  PINNED_FEDERATED_WATCHTOWER_NODES,
   PINNED_GROTH16_VK,
   PINNED_GROTH16_VK_DIGEST,
   PINNED_RISC0_IMAGE_ID,
   PINNED_SOLANA_MAINNET,
 } from "./pinnedTrustAnchor.js";
+
+const ARWEAVE_RECEIPT_MAX_BYTES = 100 * 1024;
+const ARWEAVE_DEFAULT_GATEWAYS = ["https://arweave.net", "https://ar-io.dev"];
 
 const HEX32_RE = /^0x[0-9a-f]{64}$/i;
 const ARWEAVE_TX_ID_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -374,11 +378,24 @@ export async function verifyWitnessBundle(bundle, options = {}) {
     ? bundle.srsMode.trim()
     : "deterministic-dev-default";
   const ceremonyVerified = srsMode === "ceremony";
+  const soundness =
+    bundle.soundness === "ceremony-groth16" || ceremonyVerified
+      ? "ceremony-groth16"
+      : "dev-attestation-only";
+  const transcriptHash =
+    typeof bundle.transcriptHash === "string" && HEX32_RE.test(bundle.transcriptHash.trim())
+      ? bundle.transcriptHash.trim().toLowerCase()
+      : null;
+  const contributorCount =
+    typeof bundle.contributorCount === "number" && Number.isInteger(bundle.contributorCount) && bundle.contributorCount > 0
+      ? bundle.contributorCount
+      : 0;
   if (options.requireCeremony && !ceremonyVerified) {
     return {
       valid: false,
       ceremonyVerified: false,
       srsMode,
+      soundness,
       reason: `Untrusted Groth16 SRS mode "${srsMode}" — ceremony-verified SRS is required`,
     };
   }
@@ -399,6 +416,9 @@ export async function verifyWitnessBundle(bundle, options = {}) {
     schemaIntegrityVerified: true,
     risc0ClaimsVerified: true,
     srsMode,
+    soundness,
+    transcriptHash,
+    contributorCount,
     ceremonyVerified,
     arweaveTxId: safeArweaveId,
     arweaveUrl: buildSafeArweaveUrl(safeArweaveId),
@@ -641,6 +661,7 @@ export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
   let epochMemoVerified = false;
   let arweaveMemoVerified = false;
   let epochMatchesLive = false;
+  let anchoredRevocationRoot = null;
   if (latestEpochAnchor?.txSignature) {
     const txSig = String(latestEpochAnchor.txSignature).trim();
     if (!BASE58_SIG_RE.test(txSig)) {
@@ -720,10 +741,11 @@ export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
 
       let matchedMemo = false;
       let matchedAr = false;
+      let matchedRev = null;
       for (const memoStr of mc.memos) {
         const m = memoStr.trim().match(EPOCH_MEMO_STRICT_RE);
         if (!m) continue;
-        const [, memoNet, memoImg, memoVk, , , memoAr] = m;
+        const [, memoNet, memoImg, memoVk, memoRev, , memoAr] = m;
         const netOk = memoNet.toLowerCase() === anchoredDigestLower;
         const imgOk = expectedImgFull.startsWith(memoImg.toLowerCase());
         const vkOk = expectedVkFull.startsWith(memoVk.toLowerCase());
@@ -732,6 +754,7 @@ export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
             if (!memoAr || memoAr !== expectedArweaveId) continue;
             matchedAr = true;
           }
+          matchedRev = memoRev ? memoRev.toLowerCase() : null;
           matchedMemo = true;
           break;
         }
@@ -747,6 +770,7 @@ export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
         };
       }
       if (expectedArweaveId && matchedAr) arweaveMemoVerified = true;
+      if (matchedRev) anchoredRevocationRoot = matchedRev;
       epochMemoVerified = true;
     }
   }
@@ -766,9 +790,689 @@ export async function verifySolanaMainnetCrossCheck(bundle, options = {}) {
     epochMemoVerified,
     epochMatchesLive,
     arweaveMemoVerified,
+    anchoredRevocationRoot,
     solanaExplorerUrl: buildSafeSolscanTxUrl(latestEpochAnchor?.txSignature),
     arweaveUrl: buildSafeArweaveUrl(safeArId),
     status: healthy.length >= 2 ? "multi-rpc-consensus" : "single-rpc-verified",
+  };
+}
+
+/**
+ * Fetches a response body as UTF-8 text while enforcing a strict maximum byte length (`maxBytes`).
+ * Returns `{ oversized: true }` immediately if Content-Length or streamed bytes exceed `maxBytes`.
+ */
+async function readBoundedText(res, maxBytes) {
+  const contentLen = Number(res.headers?.get?.("content-length") || "0");
+  if (Number.isFinite(contentLen) && contentLen > maxBytes) {
+    return { oversized: true, byteLength: contentLen, text: "" };
+  }
+  if (res.body && typeof res.body.getReader === "function") {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+        total += chunk.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          return { oversized: true, byteLength: total, text: "" };
+        }
+        chunks.push(chunk);
+      }
+    } finally {
+      reader.releaseLock?.();
+    }
+    const merged = concatBytes(chunks);
+    return { oversized: false, byteLength: merged.byteLength, text: new TextDecoder().decode(merged) };
+  }
+  const text = await res.text();
+  const byteLength = new TextEncoder().encode(text).byteLength;
+  if (byteLength > maxBytes) {
+    return { oversized: true, byteLength, text: "" };
+  }
+  return { oversized: false, byteLength, text };
+}
+
+function isAllowedArweaveRedirectUrl(rawLocation, baseGatewayOrigin, allowedGatewayOrigins, allowLocalDev = false) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawLocation || ""), baseGatewayOrigin);
+  } catch {
+    return "";
+  }
+  if (parsed.username || parsed.password) return "";
+  const check = validateCustomNodeUrl(parsed.origin, allowLocalDev);
+  if (!check.ok || !check.origin) return "";
+  if (allowedGatewayOrigins.has(check.origin.toLowerCase())) {
+    return parsed.toString();
+  }
+  try {
+    const baseHost = new URL(baseGatewayOrigin).hostname.toLowerCase();
+    const host = parsed.hostname.toLowerCase();
+    if (
+      (baseHost === "arweave.net" && host.endsWith(".arweave.net")) ||
+      (baseHost === "ar-io.dev" && host.endsWith(".ar-io.dev"))
+    ) {
+      return parsed.toString();
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+/**
+ * Directly fetches and cryptographically verifies a permanent Arweave epoch receipt
+ * (`ftdp-union-epoch-receipt.v1`, <= 100 KB) against pinned trust anchors and Solana Memo digests.
+ *
+ * Distinguishes:
+ * - Hard failure (`valid: false, hardFailure: true`): downloaded receipt tampered, oversized, wrong schema/PII/VK/digest/rev.
+ * - Soft unavailability (`valid: true, hardFailure: false, arweaveReceiptStatus: "pending-or-unreachable"`): gateway down/404/timeout.
+ */
+export async function verifyArweaveEpochReceipt(arweaveTxId, expected = {}, options = {}) {
+  const txId = String(arweaveTxId || "").trim();
+  if (!txId) {
+    return {
+      valid: true,
+      hardFailure: false,
+      arweaveReceiptVerified: false,
+      arweaveReceiptStatus: "not-anchored",
+      reason: "No Arweave transaction ID present on epoch anchor",
+    };
+  }
+  if (!ARWEAVE_TX_ID_RE.test(txId)) {
+    return {
+      valid: false,
+      hardFailure: true,
+      arweaveReceiptVerified: false,
+      arweaveReceiptStatus: "invalid-tx-id",
+      reason: "Invalid Arweave transaction ID format",
+    };
+  }
+
+  const fetchImpl = options.fetchImpl || fetch;
+  const allowLocalDev = Boolean(options.allowLocalDev);
+  const rawGateways =
+    Array.isArray(options.gateways) && options.gateways.length > 0
+      ? options.gateways
+      : ARWEAVE_DEFAULT_GATEWAYS;
+  const gateways = [];
+  for (const raw of rawGateways) {
+    const check = validateCustomNodeUrl(raw, allowLocalDev);
+    if (check.ok && check.origin && !gateways.includes(check.origin)) {
+      gateways.push(check.origin);
+    }
+  }
+  if (gateways.length === 0) {
+    return {
+      valid: false,
+      hardFailure: true,
+      arweaveReceiptVerified: false,
+      arweaveReceiptStatus: "invalid-gateway",
+      reason: "No valid HTTPS Arweave gateways available",
+    };
+  }
+  const allowedGatewayOrigins = new Set(gateways.map((g) => g.toLowerCase()));
+  const maxBytes = Number.isFinite(options.maxBytes) ? options.maxBytes : ARWEAVE_RECEIPT_MAX_BYTES;
+  const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : 6000;
+  const expectedImageId = String(options.pinnedImageId || PINNED_RISC0_IMAGE_ID).trim().toLowerCase();
+  const expectedVkDigest = String(options.pinnedVkDigest || PINNED_GROTH16_VK_DIGEST).trim().toLowerCase();
+  const expectedNetworkDigest = expected.networkDigest ? String(expected.networkDigest).trim().toLowerCase() : null;
+  const expectedRevRoot = expected.consentRevocationRoot
+    ? String(expected.consentRevocationRoot).trim().toLowerCase()
+    : null;
+
+  let receipt = null;
+  let byteLength = 0;
+  let usedGateway = null;
+  let lastMalformedGateway = null;
+  let lastMalformedReason = "";
+  let lastMalformedStatus = "";
+  const gatewaysTried = [];
+
+  for (const gw of gateways) {
+    gatewaysTried.push(gw);
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      // Use redirect: "manual" so redirects are validated strictly against trusted gateway origins
+      // (avoiding blind SSRF redirects on custom gateways while allowing Arweave subdomain redirects).
+      let currentUrl = `${gw}/${txId}`;
+      let res = null;
+      for (let hop = 0; hop <= 2; hop += 1) {
+        res = await fetchImpl(currentUrl, {
+          method: "GET",
+          credentials: "omit",
+          redirect: "manual",
+          headers: { Accept: "application/json" },
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+        if (!res || res.type === "opaqueredirect") {
+          res = null;
+          break;
+        }
+        if (res.status >= 300 && res.status < 400) {
+          const loc = res.headers?.get?.("location") || "";
+          const nextUrl = isAllowedArweaveRedirectUrl(loc, gw, allowedGatewayOrigins, allowLocalDev);
+          if (!nextUrl || hop === 2) {
+            res = null;
+            break;
+          }
+          currentUrl = nextUrl;
+          continue;
+        }
+        break;
+      }
+      if (!res || !res.ok) {
+        continue;
+      }
+      const bounded = await readBoundedText(res, maxBytes);
+      if (bounded.oversized) {
+        return {
+          valid: false,
+          hardFailure: true,
+          arweaveReceiptVerified: false,
+          arweaveReceiptStatus: "oversized",
+          gateway: gw,
+          byteLength: bounded.byteLength,
+          reason: `Arweave epoch receipt exceeded ${maxBytes}-byte safety cap`,
+        };
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(bounded.text);
+      } catch {
+        // Fall through to backup gateway in case gateway 1 returned HTML/error text
+        lastMalformedGateway = gw;
+        lastMalformedStatus = "malformed-json";
+        lastMalformedReason = "Arweave epoch receipt was not valid JSON";
+        continue;
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        lastMalformedGateway = gw;
+        lastMalformedStatus = "invalid-schema";
+        lastMalformedReason = "Arweave epoch receipt must be a JSON object";
+        continue;
+      }
+      receipt = parsed;
+      byteLength = bounded.byteLength;
+      usedGateway = gw;
+      break;
+    } catch {
+      // Gateway timeout / unreachable — fall through to backup gateway
+      continue;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  if (!receipt) {
+    if (lastMalformedGateway) {
+      return {
+        valid: false,
+        hardFailure: true,
+        arweaveReceiptVerified: false,
+        arweaveReceiptStatus: lastMalformedStatus || "malformed-json",
+        gateway: lastMalformedGateway,
+        gatewaysTried,
+        reason: lastMalformedReason || "Arweave epoch receipt was not valid JSON",
+      };
+    }
+    return {
+      valid: true,
+      hardFailure: false,
+      arweaveReceiptVerified: false,
+      arweaveReceiptStatus: "pending-or-unreachable",
+      arweaveTxId: txId,
+      arweaveUrl: buildSafeArweaveUrl(txId),
+      gatewaysTried,
+    };
+  }
+
+  if (receipt.schema !== "ftdp-union-epoch-receipt.v1") {
+    return {
+      valid: false,
+      hardFailure: true,
+      arweaveReceiptVerified: false,
+      arweaveReceiptStatus: "invalid-schema",
+      gateway: usedGateway,
+      reason: `Unexpected Arweave receipt schema "${String(receipt.schema || "")}"`,
+    };
+  }
+  if (receipt.piiFields !== 0 || receipt.zeroPiiGuaranteed !== true) {
+    return {
+      valid: false,
+      hardFailure: true,
+      arweaveReceiptVerified: false,
+      arweaveReceiptStatus: "pii-invariant-failed",
+      gateway: usedGateway,
+      reason: "Arweave epoch receipt failed zero-PII invariant (piiFields must be 0 and zeroPiiGuaranteed true)",
+    };
+  }
+  if (typeof receipt.networkDigest !== "string" || !HEX32_RE.test(receipt.networkDigest)) {
+    return {
+      valid: false,
+      hardFailure: true,
+      arweaveReceiptVerified: false,
+      arweaveReceiptStatus: "invalid-network-digest",
+      gateway: usedGateway,
+      reason: "Arweave epoch receipt missing valid networkDigest",
+    };
+  }
+  if (expectedNetworkDigest && receipt.networkDigest.toLowerCase() !== expectedNetworkDigest) {
+    return {
+      valid: false,
+      hardFailure: true,
+      arweaveReceiptVerified: false,
+      arweaveReceiptStatus: "digest-mismatch",
+      gateway: usedGateway,
+      reason: "Arweave epoch receipt networkDigest does not match Solana-anchored networkDigest",
+    };
+  }
+  if (typeof receipt.pinnedImageId !== "string" || receipt.pinnedImageId.toLowerCase() !== expectedImageId) {
+    return {
+      valid: false,
+      hardFailure: true,
+      arweaveReceiptVerified: false,
+      arweaveReceiptStatus: "image-id-mismatch",
+      gateway: usedGateway,
+      reason: "Arweave epoch receipt pinnedImageId does not match hardcoded extension anchor",
+    };
+  }
+  if (typeof receipt.groth16VkDigest !== "string" || receipt.groth16VkDigest.toLowerCase() !== expectedVkDigest) {
+    return {
+      valid: false,
+      hardFailure: true,
+      arweaveReceiptVerified: false,
+      arweaveReceiptStatus: "vk-digest-mismatch",
+      gateway: usedGateway,
+      reason: "Arweave epoch receipt groth16VkDigest does not match hardcoded extension VK",
+    };
+  }
+  if (expectedRevRoot) {
+    const receiptRev = typeof receipt.consentRevocationRoot === "string"
+      ? receipt.consentRevocationRoot.trim().toLowerCase()
+      : "";
+    if (!receiptRev || !HEX32_RE.test(receiptRev) || !receiptRev.startsWith(expectedRevRoot)) {
+      return {
+        valid: false,
+        hardFailure: true,
+        arweaveReceiptVerified: false,
+        arweaveReceiptStatus: "revocation-root-mismatch",
+        gateway: usedGateway,
+        reason: "Arweave epoch receipt consentRevocationRoot does not match Solana Memo rev= commitment",
+      };
+    }
+    if (expectedRevRoot.length === 66 && receiptRev !== expectedRevRoot) {
+      return {
+        valid: false,
+        hardFailure: true,
+        arweaveReceiptVerified: false,
+        arweaveReceiptStatus: "revocation-root-mismatch",
+        gateway: usedGateway,
+        reason: "Arweave epoch receipt consentRevocationRoot does not match Solana Memo rev= commitment",
+      };
+    }
+  }
+
+  if (!Array.isArray(receipt.unions) || receipt.unions.length === 0) {
+    return {
+      valid: false,
+      hardFailure: true,
+      arweaveReceiptVerified: false,
+      arweaveReceiptStatus: "missing-unions",
+      gateway: usedGateway,
+      reason: "Arweave epoch receipt missing non-empty unions[] array",
+    };
+  }
+
+  const bundleUnionMap = new Map();
+  if (Array.isArray(expected.bundleUnions)) {
+    for (const bu of expected.bundleUnions) {
+      if (bu && typeof bu.unionId === "string") bundleUnionMap.set(bu.unionId, bu);
+    }
+  }
+
+  const normalizedForDigest = [];
+  for (const u of receipt.unions) {
+    if (!u || typeof u !== "object" || Array.isArray(u)) {
+      return {
+        valid: false,
+        hardFailure: true,
+        arweaveReceiptVerified: false,
+        arweaveReceiptStatus: "invalid-union-entry",
+        gateway: usedGateway,
+        reason: "Malformed union entry in Arweave epoch receipt",
+      };
+    }
+    if (u.piiFields !== 0) {
+      return {
+        valid: false,
+        hardFailure: true,
+        arweaveReceiptVerified: false,
+        arweaveReceiptStatus: "pii-invariant-failed",
+        gateway: usedGateway,
+        reason: `Arweave epoch receipt union "${u.unionId || "unknown"}" reported non-zero piiFields`,
+      };
+    }
+    if (
+      typeof u.unionId !== "string" ||
+      !u.unionId.trim() ||
+      typeof u.schemaHash !== "string" ||
+      !HEX32_RE.test(u.schemaHash) ||
+      typeof u.consentRoot !== "string" ||
+      !HEX32_RE.test(u.consentRoot) ||
+      typeof u.claimDigest !== "string" ||
+      !HEX32_RE.test(u.claimDigest) ||
+      typeof u.journalDigest !== "string" ||
+      !HEX32_RE.test(u.journalDigest) ||
+      typeof u.imageId !== "string" ||
+      !HEX32_RE.test(u.imageId)
+    ) {
+      return {
+        valid: false,
+        hardFailure: true,
+        arweaveReceiptVerified: false,
+        arweaveReceiptStatus: "invalid-union-digests",
+        gateway: usedGateway,
+        reason: `Arweave epoch receipt union "${u.unionId || "unknown"}" has invalid digests`,
+      };
+    }
+    if (u.imageId.toLowerCase() !== expectedImageId) {
+      return {
+        valid: false,
+        hardFailure: true,
+        arweaveReceiptVerified: false,
+        arweaveReceiptStatus: "image-id-mismatch",
+        gateway: usedGateway,
+        reason: `Arweave epoch receipt union "${u.unionId}" imageId does not match pinned anchor`,
+      };
+    }
+    const matchingBundleUnion = bundleUnionMap.get(u.unionId);
+    normalizedForDigest.push({
+      unionId: u.unionId,
+      schemaHash: u.schemaHash,
+      piiFields: 0,
+      zeroPiiGuaranteed: true,
+      signalCount: u.signalCount,
+      consentRoot: u.consentRoot,
+      latestReceiptId: matchingBundleUnion?.latestReceiptId || u.latestReceiptId || "",
+      latestJournalDigest: u.journalDigest,
+      zkClaim: {
+        imageId: u.imageId,
+        claimDigest: u.claimDigest,
+      },
+    });
+  }
+
+  const recomputedDigest = await computeWitnessBundleDigest(normalizedForDigest);
+  if (recomputedDigest.toLowerCase() !== receipt.networkDigest.toLowerCase()) {
+    // Live receipts built via buildPublicEpochReceiptPayload omit latestReceiptId; allow exact match only if receiptId-stripped digest matches
+    const bareNormalized = normalizedForDigest.map((u) => ({
+      ...u,
+      latestReceiptId: "",
+      latestJournalDigest: u.latestJournalDigest,
+    }));
+    const bareDigest = await computeWitnessBundleDigest(bareNormalized);
+    if (bareDigest.toLowerCase() !== receipt.networkDigest.toLowerCase()) {
+      return {
+        valid: false,
+        hardFailure: true,
+        arweaveReceiptVerified: false,
+        arweaveReceiptStatus: "digest-mismatch",
+        gateway: usedGateway,
+        reason: "Arweave epoch receipt unions[] do not recompute to networkDigest",
+        computedDigest: recomputedDigest,
+        expectedDigest: receipt.networkDigest,
+      };
+    }
+  }
+
+  return {
+    valid: true,
+    hardFailure: false,
+    arweaveReceiptVerified: true,
+    arweaveReceiptStatus: "verified",
+    gateway: usedGateway,
+    gatewaysTried,
+    arweaveTxId: txId,
+    arweaveUrl: buildSafeArweaveUrl(txId),
+    byteLength,
+    unionCount: receipt.unions.length,
+    networkDigest: receipt.networkDigest,
+    consentRevocationRoot: receipt.consentRevocationRoot || null,
+    srsMode: typeof receipt.srsMode === "string" ? receipt.srsMode : null,
+  };
+}
+
+/**
+ * Cross-checks 2+ independent federated `ftdp-node` / `defradb.rs` watchtower endpoints
+ * against the primary verified witness bundle with zero user-to-user WebRTC IP leaks.
+ */
+export async function verifyFederatedNodeCrossCheck(primaryBundle, replicaUrls = [], options = {}) {
+  const fetchImpl = options.fetchImpl || fetch;
+  const allowLocalDev = Boolean(options.allowLocalDev);
+  const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : 6000;
+  const primaryOrigin = options.primaryOrigin
+    ? String(options.primaryOrigin).trim().replace(/\/+$/, "").toLowerCase()
+    : "";
+
+  const rawList = Array.isArray(replicaUrls) && replicaUrls.length > 0
+    ? replicaUrls
+    : PINNED_FEDERATED_WATCHTOWER_NODES || [];
+  const seen = new Set(primaryOrigin ? [primaryOrigin] : []);
+  const targets = [];
+  for (const raw of rawList) {
+    const check = validateCustomNodeUrl(raw, allowLocalDev);
+    if (!check.ok || !check.origin) continue;
+    const key = check.origin.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    targets.push(check.origin);
+    if (targets.length >= 5) break;
+  }
+
+  if (targets.length === 0) {
+    return {
+      valid: true,
+      hardFailure: false,
+      equivocationDetected: false,
+      replicaConsensus: "single-node",
+      replicasQueried: 1,
+      replicasReached: 1,
+      replicasAgreed: 1,
+      unreachableReplicas: [],
+    };
+  }
+
+  const primaryAnchor = primaryBundle?.solanaAnchor?.latestEpochAnchor || null;
+  const primaryTxSig = typeof primaryAnchor?.txSignature === "string" ? primaryAnchor.txSignature.trim() : "";
+  const primaryAnchoredDigest = typeof primaryAnchor?.networkDigest === "string"
+    ? primaryAnchor.networkDigest.trim().toLowerCase()
+    : "";
+  const primaryRevRoot = typeof primaryBundle?.consentRevocationRoot === "string"
+    ? primaryBundle.consentRevocationRoot.trim().toLowerCase()
+    : "";
+
+  let agreedCount = 0;
+  const unreachableReplicas = [];
+
+  for (const origin of targets) {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    let secBundle = null;
+    try {
+      const res = await fetchImpl(`${origin}/v1/passport/witness-bundle`, {
+        method: "GET",
+        credentials: "omit",
+        redirect: "error",
+        headers: { Accept: "application/json" },
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+      if (!res.ok) {
+        unreachableReplicas.push(origin);
+        continue;
+      }
+      const bounded = await readBoundedText(res, ARWEAVE_RECEIPT_MAX_BYTES);
+      if (bounded.oversized) {
+        unreachableReplicas.push(origin);
+        continue;
+      }
+      let parsed = null;
+      try {
+        parsed = JSON.parse(bounded.text);
+      } catch {
+        // Captive portal / HTML error page / malformed JSON — treat as unreachable instead of false equivocation
+        unreachableReplicas.push(origin);
+        continue;
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        unreachableReplicas.push(origin);
+        continue;
+      }
+      secBundle = parsed;
+    } catch {
+      unreachableReplicas.push(origin);
+      continue;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+
+    const secVerified = await verifyWitnessBundle(secBundle, {
+      pinnedImageId: options.pinnedImageId,
+      pinnedVk: options.pinnedVk,
+      pinnedVkDigest: options.pinnedVkDigest,
+      requireCeremony: options.requireCeremony,
+      nowMs: options.nowMs,
+    });
+    if (!secVerified.valid) {
+      return {
+        valid: false,
+        hardFailure: true,
+        equivocationDetected: true,
+        replicaConsensus: "equivocation-alert",
+        failedReplica: origin,
+        reason: `Secondary watchtower ${origin} returned an invalid witness bundle: ${secVerified.reason}`,
+        replicasQueried: 1 + targets.length,
+        replicasReached: 1 + agreedCount + 1,
+        replicasAgreed: 1 + agreedCount,
+        unreachableReplicas,
+      };
+    }
+
+    const secAnchor = secBundle?.solanaAnchor?.latestEpochAnchor || null;
+    const secTxSig = typeof secAnchor?.txSignature === "string" ? secAnchor.txSignature.trim() : "";
+    const secAnchoredDigest = typeof secAnchor?.networkDigest === "string"
+      ? secAnchor.networkDigest.trim().toLowerCase()
+      : "";
+    const secRevRoot = typeof secBundle?.consentRevocationRoot === "string"
+      ? secBundle.consentRevocationRoot.trim().toLowerCase()
+      : "";
+
+    // Conflict 1: Same anchored Solana txSignature maps to different networkDigest
+    if (primaryTxSig && secTxSig && primaryTxSig === secTxSig && primaryAnchoredDigest && secAnchoredDigest) {
+      if (primaryAnchoredDigest !== secAnchoredDigest) {
+        return {
+          valid: false,
+          hardFailure: true,
+          equivocationDetected: true,
+          replicaConsensus: "equivocation-alert",
+          failedReplica: origin,
+          reason: `Equivocation detected: ${origin} disagrees on networkDigest for Solana anchor ${primaryTxSig.slice(0, 12)}...`,
+          replicasQueried: 1 + targets.length,
+          replicasReached: 1 + agreedCount + 1,
+          replicasAgreed: 1 + agreedCount,
+          unreachableReplicas,
+        };
+      }
+    }
+
+    // Conflict 2: Different finalized anchor txSignatures reported for the exact same anchoredAt timestamp or same finalized epoch day
+    if (
+      primaryTxSig &&
+      secTxSig &&
+      primaryTxSig !== secTxSig &&
+      primaryAnchor?.anchoredAt &&
+      secAnchor?.anchoredAt &&
+      primaryAnchor.anchoredAt === secAnchor.anchoredAt
+    ) {
+      return {
+        valid: false,
+        hardFailure: true,
+        equivocationDetected: true,
+        replicaConsensus: "equivocation-alert",
+        failedReplica: origin,
+        reason: `Equivocation detected: conflicting Solana epoch anchor txSignatures at timestamp ${primaryAnchor.anchoredAt}`,
+        replicasQueried: 1 + targets.length,
+        replicasReached: 1 + agreedCount + 1,
+        replicasAgreed: 1 + agreedCount,
+        unreachableReplicas,
+      };
+    }
+
+    // Conflict 3: Same finalized epoch digest & timestamp disagree on consentRevocationRoot
+    if (
+      primaryTxSig &&
+      secTxSig &&
+      primaryTxSig === secTxSig &&
+      primaryRevRoot &&
+      secRevRoot &&
+      primaryBundle.networkDigest?.toLowerCase() === secBundle.networkDigest?.toLowerCase() &&
+      primaryRevRoot !== secRevRoot
+    ) {
+      return {
+        valid: false,
+        hardFailure: true,
+        equivocationDetected: true,
+        replicaConsensus: "equivocation-alert",
+        failedReplica: origin,
+        reason: `Equivocation detected: ${origin} disagrees on consentRevocationRoot for identical networkDigest`,
+        replicasQueried: 1 + targets.length,
+        replicasReached: 1 + agreedCount + 1,
+        replicasAgreed: 1 + agreedCount,
+        unreachableReplicas,
+      };
+    }
+
+    // Conflict 4: Same finalized anchored digest reported as different txSignatures (suspicious split view)
+    if (
+      primaryTxSig &&
+      secTxSig &&
+      primaryTxSig !== secTxSig &&
+      primaryAnchoredDigest &&
+      secAnchoredDigest &&
+      primaryAnchoredDigest !== secAnchoredDigest &&
+      Math.abs((primaryAnchor?.anchoredAt || 0) - (secAnchor?.anchoredAt || 0)) <= 60
+    ) {
+      return {
+        valid: false,
+        hardFailure: true,
+        equivocationDetected: true,
+        replicaConsensus: "equivocation-alert",
+        failedReplica: origin,
+        reason: `Equivocation detected: ${origin} reports conflicting finalized epoch digest within 60s window`,
+        replicasQueried: 1 + targets.length,
+        replicasReached: 1 + agreedCount + 1,
+        replicasAgreed: 1 + agreedCount,
+        unreachableReplicas,
+      };
+    }
+
+    agreedCount += 1;
+  }
+
+  return {
+    valid: true,
+    hardFailure: false,
+    equivocationDetected: false,
+    replicaConsensus: agreedCount >= 1 ? "multi-replica-consensus" : "single-node",
+    replicasQueried: 1 + targets.length,
+    replicasReached: 1 + agreedCount,
+    replicasAgreed: 1 + agreedCount,
+    unreachableReplicas,
   };
 }
 

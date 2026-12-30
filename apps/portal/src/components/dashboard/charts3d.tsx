@@ -1108,7 +1108,7 @@ export function ReaderEngagement3DSuite({ analytics }: { analytics: AnalyticsPay
     <section className="ftd-grid-2" style={{ gap: "1.25em", marginBottom: "1.35em" }}>
       {/* Card A: Reading Depth, Loyalty & 3D Daypart Prisms */}
       <div className="ftd-viz3d-card">
-        <div className="ftd-viz3d-eyebrow">ACTIVE ATTENTION &amp; LOYALTY · V1.7.0</div>
+        <div className="ftd-viz3d-eyebrow">ACTIVE ATTENTION &amp; LOYALTY · V1.8.0</div>
         <h3 className="ftd-viz3d-title">Reading Depth &amp; Daypart Rhythm</h3>
         <div className="ftd-viz3d-sub" style={{ marginBottom: "1em" }}>
           Tab-visible reading dwell time, scroll completion &amp; repeat reader loyalty

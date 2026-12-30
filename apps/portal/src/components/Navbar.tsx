@@ -3,7 +3,7 @@ import { LearnTopic } from "./LearnPages";
 import { ViewMode } from "../lib/types";
 import { truncateAddress } from "../lib/format";
 
-type OpenMenu = "products" | "docs" | null;
+type OpenMenu = "products" | "how-it-works" | null;
 
 interface NavbarProps {
   view: ViewMode;
@@ -95,10 +95,10 @@ export function Navbar({
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
 
   const productsRef = useRef<HTMLDivElement | null>(null);
-  const docsRef = useRef<HTMLDivElement | null>(null);
+  const howItWorksRef = useRef<HTMLDivElement | null>(null);
 
   const productsTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const docsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const howItWorksTriggerRef = useRef<HTMLButtonElement | null>(null);
   const mobileTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const isSignedIn = Boolean(authenticated || solanaWallet || evmWallet);
@@ -154,7 +154,7 @@ export function Navbar({
         setOpenMenu(null);
         setMobileMenuOpen(false);
         if (previousMenu === "products") productsTriggerRef.current?.focus();
-        else if (previousMenu === "docs") docsTriggerRef.current?.focus();
+        else if (previousMenu === "how-it-works") howItWorksTriggerRef.current?.focus();
         else if (returnToMobile) mobileTriggerRef.current?.focus();
       }
     }
@@ -162,7 +162,7 @@ export function Navbar({
       const target = e.target as Node;
       if (openMenu === "products" && productsRef.current && !productsRef.current.contains(target)) {
         setOpenMenu(null);
-      } else if (openMenu === "docs" && docsRef.current && !docsRef.current.contains(target)) {
+      } else if (openMenu === "how-it-works" && howItWorksRef.current && !howItWorksRef.current.contains(target)) {
         setOpenMenu(null);
       }
     }
@@ -187,7 +187,7 @@ export function Navbar({
     view === "living-history" ||
     view === "dashboard" ||
     view === "compliance";
-  const docsActive = view === "developers" || view === "learn";
+  const howItWorksActive = view === "learn";
 
   return (
     <>
@@ -301,29 +301,28 @@ export function Navbar({
               Use Cases
             </a>
 
-            <div className="ftd-dropdown" ref={docsRef}>
+            <a
+              href="#developers"
+              className={`v2-nav-item ${view === "developers" ? "active" : ""}`}
+              aria-current={view === "developers" ? "page" : undefined}
+              onClick={handleNavAnchorClick(onOpenDevelopers)}
+            >
+              Developers
+            </a>
+
+            <div className="ftd-dropdown" ref={howItWorksRef}>
               <button
-                ref={docsTriggerRef}
+                ref={howItWorksTriggerRef}
                 type="button"
-                className={`v2-nav-item ${docsActive ? "active" : ""}`}
-                aria-expanded={openMenu === "docs"}
+                className={`v2-nav-item ${howItWorksActive ? "active" : ""}`}
+                aria-expanded={openMenu === "how-it-works"}
                 aria-haspopup="menu"
-                onClick={() => toggleMenu("docs")}
+                onClick={() => toggleMenu("how-it-works")}
               >
-                Docs ▾
+                How It Works ▾
               </button>
-              {openMenu === "docs" && (
+              {openMenu === "how-it-works" && (
                 <div className="ftd-dropdown-menu" role="menu" onKeyDown={handleMenuArrowKey}>
-                  <a
-                    href="#developers"
-                    role="menuitem"
-                    aria-current={view === "developers" ? "page" : undefined}
-                    className="ftd-dropdown-item"
-                    onClick={handleNavAnchorClick(onOpenDevelopers)}
-                  >
-                    <strong>Developer Docs &amp; Sandbox</strong>
-                    <span>Code snippets, APIs, MCP tools &amp; interactive test console</span>
-                  </a>
                   {LEARN_DROPDOWN_ITEMS.map((item) => (
                     <a
                       key={item.topic}
@@ -506,15 +505,16 @@ export function Navbar({
             Use Cases &amp; Earnings Calculator
           </a>
 
-          <div className="ftd-mobile-section-label">Docs &amp; Guides</div>
           <a
             href="#developers"
             aria-current={view === "developers" ? "page" : undefined}
-            className={`ftd-mobile-link sub ${view === "developers" ? "active" : ""}`}
+            className={`ftd-mobile-link ${view === "developers" ? "active" : ""}`}
             onClick={handleNavAnchorClick(onOpenDevelopers)}
           >
-            Developer Docs &amp; Sandbox
+            Developers
           </a>
+
+          <div className="ftd-mobile-section-label">How It Works</div>
           {LEARN_DROPDOWN_ITEMS.map((item) => (
             <a
               key={item.topic}

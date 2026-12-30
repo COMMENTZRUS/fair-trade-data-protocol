@@ -653,10 +653,28 @@ async function bootstrap() {
     const closeHttp = new Promise<void>((resolve) => {
       server.close(() => resolve());
     });
+    const waitWorkerIdle = async (worker: unknown, timeoutMs = 5_000): Promise<void> => {
+      if (!worker || typeof worker !== "object") return;
+      const w = worker as { waitForIdle?: (ms?: number) => Promise<void>; running?: boolean };
+      if (typeof w.waitForIdle === "function") {
+        await w.waitForIdle(timeoutMs);
+        return;
+      }
+      const deadline = Date.now() + timeoutMs;
+      while (w.running === true && Date.now() < deadline) {
+        await new Promise<void>((resolve) => {
+          const t = setTimeout(resolve, 50);
+          t.unref?.();
+        });
+      }
+    };
     const waitWorkers = Promise.allSettled([
       reaper.waitForIdle(5_000),
       merkleWorker?.waitForIdle(5_000) ?? Promise.resolve(),
       meteringWorker?.waitForIdle(5_000) ?? Promise.resolve(),
+      waitWorkerIdle(dailySnapshotWorker, 5_000),
+      waitWorkerIdle(forceRevokeWorker, 5_000),
+      waitWorkerIdle(audienceBriefSyncWorker, 5_000),
     ]);
 
     void Promise.allSettled([closeHttp, waitWorkers])

@@ -93,6 +93,8 @@ export function evaluatePsiBlindSet(params: {
   kThreshold?: number;
   epsilon?: number;
   noiseSecret?: string;
+  unionId?: string;
+  epochId?: number;
 }): {
   ok: true;
   mode: "cardinality_only" | "full_set";
@@ -113,6 +115,13 @@ export function evaluatePsiBlindSet(params: {
   if (blindedHexes.length > MAX_PSI_ITEMS) {
     return { ok: false, status: 400, error: `blindedHexes exceeds maximum ${MAX_PSI_ITEMS} items` };
   }
+  if (mode === "cardinality_only" && blindedHexes.length < kThreshold) {
+    return {
+      ok: false,
+      status: 400,
+      error: `psi_batch_below_k_threshold: cardinality_only mode requires at least ${kThreshold} blindedHexes to prevent single-item membership probing`,
+    };
+  }
   if (serverItems.length > MAX_PSI_ITEMS) {
     return { ok: false, status: 400, error: `serverItems exceeds maximum ${MAX_PSI_ITEMS} items` };
   }
@@ -129,7 +138,9 @@ export function evaluatePsiBlindSet(params: {
       if (pt.equals(RistrettoPoint.ZERO)) {
         return { ok: false, status: 400, error: `Identity point rejected at index ${i}` };
       }
-      blindedEvaluations.push(pt.multiply(ks).toHex());
+      if (mode === "full_set") {
+        blindedEvaluations.push(pt.multiply(ks).toHex());
+      }
     } catch {
       return { ok: false, status: 400, error: `Non-canonical Ristretto point encoding at index ${i}` };
     }
@@ -140,10 +151,14 @@ export function evaluatePsiBlindSet(params: {
     uniqueServerTokens.add(hashItemToPoint(item).multiply(ks).toHex());
   }
   const suppressed = uniqueServerTokens.size < kThreshold;
-  const eps = Math.max(0.1, Math.min(2.0, params.epsilon ?? 1.0));
+  const eps = Math.max(0.1, Math.min(2.0, Number((params.epsilon ?? 1.0).toFixed(2))));
+  const noiseSeedScope =
+    params.unionId !== undefined || params.epochId !== undefined
+      ? `psi-card:${params.unionId || "default"}:${params.epochId ?? 0}:${eps.toFixed(2)}`
+      : `psi-card:local:${eps.toFixed(2)}`;
   const noiseStream = createDeterministicByteStream(
     params.noiseSecret || serverSecret,
-    `psi-card:${uniqueServerTokens.size}:${eps}`
+    noiseSeedScope
   );
   const noisyServerSize = Math.max(0, Math.round(uniqueServerTokens.size + dpLaplaceNoise(1, eps, noiseStream)));
 
@@ -152,11 +167,24 @@ export function evaluatePsiBlindSet(params: {
       ok: true,
       mode,
       protocol: "ristretto255-dh-oprf-psi-v1",
-      evaluatedCount: blindedEvaluations.length,
+      evaluatedCount: blindedHexes.length,
       serverSetSize: 0,
       blindedEvaluations: [],
       kThreshold,
       suppressed: true,
+    };
+  }
+
+  if (mode === "cardinality_only") {
+    return {
+      ok: true,
+      mode,
+      protocol: "ristretto255-dh-oprf-psi-v1",
+      evaluatedCount: blindedHexes.length,
+      serverSetSize: noisyServerSize,
+      blindedEvaluations: [],
+      kThreshold,
+      suppressed: false,
     };
   }
 

@@ -495,6 +495,7 @@ function collectDistinctActorsForRegion(
     for (const chunk of store.iterateAnonRecords(depId, { batchSize: 1000 })) {
       for (const rec of chunk) {
         const uidHash = rec.meta.uidHash || "";
+        if (!uidHash || rec.anon.syntheticCohort === true) continue;
         if (isConsentRevoked(store, { unionId, uidHash })) continue;
         const cat = typeof rec.anon.topic === "string" && rec.anon.topic.trim() ? rec.anon.topic.trim().toLowerCase() : "general";
         if (filterNorm && cat !== filterNorm) continue;
@@ -503,7 +504,7 @@ function collectDistinctActorsForRegion(
             ? normalizeRegionCohort(rec.anon.region) || undefined
             : undefined;
         if (activeRegion && !regionMatchesFilter(recReg, activeRegion)) continue;
-        distinctActors.add(uidHash ? `u:${uidHash}` : `d:${depId}:${rec.meta.timestamp}`);
+        distinctActors.add(`u:${uidHash}`);
         if (stopAt !== undefined && distinctActors.size >= stopAt) return distinctActors;
       }
     }

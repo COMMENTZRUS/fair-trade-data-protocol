@@ -51,4 +51,4 @@ Publish `round-3.json` (contains only public group elements & transcript hashes)
    node apps/passport-extension/scripts/build-zips.mjs
    ```
 4. Upload the updated Living History ZIPs to Chrome Web Store and Mozilla Add-ons.
-5. Once live, set `FTDP_ZK_STRICT_CEREMONY=true` and `FTDP_ZK_DISALLOW_DEV_DEFAULT=true` on Railway to permanently fail closed if the ceremony file is ever missing.
+5. Set `FTDP_RISC0_IMAGE_ID=<0x... pinned 32-byte guest imageId>` (required whenever strict mode is enabled; see `risc0Verifier.ts`), and optionally `FTDP_ZK_MIN_CONTRIBUTORS=3`. Once live, set `FTDP_ZK_STRICT_CEREMONY=true` and `FTDP_ZK_DISALLOW_DEV_DEFAULT=true` on Railway to permanently fail closed if the ceremony file, metadata, or pinned imageId is ever missing.

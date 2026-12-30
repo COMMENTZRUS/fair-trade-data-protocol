@@ -930,7 +930,66 @@ export function DataUnionsPage({
         setSentimentError(String(json.error || `Request failed (HTTP ${res.status})`));
         return;
       }
-      setSentimentResult(json as typeof sentimentResult);
+      const counts = json.polarityCounts as Record<string, unknown> | undefined;
+      const shares = json.polaritySharesPct as Record<string, unknown> | undefined;
+      const isFiniteNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+      const isRecord = (v: unknown): v is Record<string, unknown> =>
+        Boolean(v) && typeof v === "object" && !Array.isArray(v);
+      if (
+        !isFiniteNum(json.itemCount) ||
+        !isFiniteNum(json.meanSentiment) ||
+        !isFiniteNum(json.netSentimentScore) ||
+        !isRecord(counts) ||
+        !isFiniteNum(counts.positive) ||
+        !isFiniteNum(counts.neutral) ||
+        !isFiniteNum(counts.negative) ||
+        !isRecord(shares) ||
+        !isFiniteNum(shares.positive) ||
+        !isFiniteNum(shares.neutral) ||
+        !isFiniteNum(shares.negative) ||
+        !isRecord(json.aspectBreakdown) ||
+        !isRecord(json.emotionCounts) ||
+        !Array.isArray(json.items)
+      ) {
+        setSentimentError("Sentiment analyzer returned an unexpected response payload.");
+        return;
+      }
+      const safeAspects: Record<string, { total: number; positive: number; neutral: number; negative: number; meanScore: number }> = {};
+      for (const [k, v] of Object.entries(json.aspectBreakdown)) {
+        if (isRecord(v) && isFiniteNum(v.total) && isFiniteNum(v.meanScore)) {
+          safeAspects[k] = {
+            total: v.total,
+            positive: isFiniteNum(v.positive) ? v.positive : 0,
+            neutral: isFiniteNum(v.neutral) ? v.neutral : 0,
+            negative: isFiniteNum(v.negative) ? v.negative : 0,
+            meanScore: v.meanScore,
+          };
+        }
+      }
+      const safeEmotions: Record<string, number> = {};
+      for (const [k, v] of Object.entries(json.emotionCounts)) {
+        if (isFiniteNum(v)) safeEmotions[k] = v;
+      }
+      const safeItems = json.items
+        .filter((it): it is Record<string, unknown> => isRecord(it))
+        .map((it, idx) => ({
+          index: isFiniteNum(it.index) ? it.index : idx,
+          score: isFiniteNum(it.score) ? it.score : 0,
+          polarity: typeof it.polarity === "string" ? it.polarity : "neutral",
+          aspects: Array.isArray(it.aspects) ? it.aspects.filter((a): a is string => typeof a === "string") : [],
+          emotions: Array.isArray(it.emotions) ? it.emotions.filter((e): e is string => typeof e === "string") : [],
+          piiDetectedAndDiscarded: Boolean(it.piiDetectedAndDiscarded),
+        }));
+      setSentimentResult({
+        itemCount: json.itemCount,
+        polarityCounts: { positive: counts.positive, neutral: counts.neutral, negative: counts.negative },
+        polaritySharesPct: { positive: shares.positive, neutral: shares.neutral, negative: shares.negative },
+        meanSentiment: json.meanSentiment,
+        netSentimentScore: json.netSentimentScore,
+        aspectBreakdown: safeAspects,
+        emotionCounts: safeEmotions,
+        items: safeItems,
+      });
       notify?.("Zero-PII sentiment analyzed ephemerally (0 raw text stored or returned).");
     } catch {
       setSentimentError("Could not reach the sentiment analyzer endpoint.");

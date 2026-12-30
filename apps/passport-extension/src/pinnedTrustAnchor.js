@@ -14,6 +14,10 @@ export const PINNED_RISC0_GROTH16_SELECTOR = "0x2f34b762";
 export const PINNED_RISC0_IMAGE_ID = "0x6dfa017c21b8745ed6bb58104babbaa325e42279e2b066e079060f65fb29e18c";
 export const PINNED_GROTH16_CIRCUIT_ID = "ftdp-risc0-claim-zero-pii-v2";
 export const PINNED_GROTH16_VK_DIGEST = "0x704c6c0a27c0280242d708777df2c1e2c29a9309b3ec74e2a788ffd59efb28b7";
+export const PINNED_GROTH16_SRS_MODE = "deterministic-dev-default";
+export const PINNED_GROTH16_SOUNDNESS = "dev-attestation-only";
+export const PINNED_GROTH16_TRANSCRIPT_HASH = null;
+export const PINNED_GROTH16_CONTRIBUTOR_COUNT = 0;
 
 export const PINNED_GROTH16_VK = {
   "curve": "bls12-381",
@@ -95,4 +99,11 @@ export const PINNED_SOLANA_MAINNET = {
 // When empty, signatures are verified on-fetch (catalogPinned: false) rather than bricking OfferBox.
 export const PINNED_RETARGETING_CATALOG_PUBKEYS = [
   "560655bad9f4841677a83375abefd5c8590f8096acef1d20bc7f2e07fa4e8beb",
+];
+
+// Independent federated ftdp-node / defradb.rs watchtower endpoints cross-checked by the
+// Light Verification Node (no WebRTC/P2P gossip; zero user-to-user IP exposure).
+// Add verified independent community replica origins here as they come online.
+export const PINNED_FEDERATED_WATCHTOWER_NODES = [
+  "https://ftdp-node-production.up.railway.app",
 ];

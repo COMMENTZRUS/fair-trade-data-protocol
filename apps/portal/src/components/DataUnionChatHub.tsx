@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { cleanBaseUrl } from "../lib/api";
+import { cleanBaseUrl, safeNodeFetch } from "../lib/api";
 import { DEFAULT_NODE_URL } from "../lib/constants";
 
 interface X402UnionItem {
@@ -201,6 +201,7 @@ export function DataUnionChatHub({
   const [chatError, setChatError] = useState<string>("");
   const [suggestedPrompts, setSuggestedPrompts] = useState<string[]>(DEFAULT_PROMPTS);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const contextPackReqIdRef = useRef(0);
 
   useEffect(() => {
     if (initialUnionId) {
@@ -213,7 +214,7 @@ export function DataUnionChatHub({
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch(`${baseUrl}/v1/x402/unions`);
+        const res = await safeNodeFetch(baseUrl, "/v1/x402/unions", { timeoutMs: 8_000 });
         if (!res.ok) return;
         const json = (await res.json()) as { data?: X402UnionItem[]; unions?: X402UnionItem[] };
         const liveList = Array.isArray(json.data) ? json.data : Array.isArray(json.unions) ? json.unions : [];
@@ -231,12 +232,19 @@ export function DataUnionChatHub({
 
   // Load live zero-PII context pack whenever selected union changes
   const fetchContextPack = useCallback(async (unionId: string) => {
+    const reqId = ++contextPackReqIdRef.current;
     setLoadingPack(true);
     setPackError("");
     try {
-      const res = await fetch(`${baseUrl}/v1/unions/${encodeURIComponent(unionId)}/context-pack`);
+      const res = await safeNodeFetch(
+        baseUrl,
+        `/v1/unions/${encodeURIComponent(unionId)}/context-pack`,
+        { timeoutMs: 8_000 }
+      );
+      if (reqId !== contextPackReqIdRef.current) return;
       if (res.ok) {
         const data = (await res.json()) as ContextPackPayload;
+        if (reqId !== contextPackReqIdRef.current) return;
         setContextPack(data);
         setMessages([
           {
@@ -254,16 +262,20 @@ export function DataUnionChatHub({
         setPackError(`Live context pack temporarily unavailable (HTTP ${res.status}).`);
       }
     } catch {
+      if (reqId !== contextPackReqIdRef.current) return;
       setContextPack(null);
       setPackError("Unable to reach ftdp-node for the live context pack.");
     } finally {
-      setLoadingPack(false);
+      if (reqId === contextPackReqIdRef.current) setLoadingPack(false);
     }
   }, [baseUrl]);
 
   useEffect(() => {
     void fetchContextPack(selectedUnionId);
     setChatError("");
+    return () => {
+      contextPackReqIdRef.current += 1;
+    };
   }, [selectedUnionId, fetchContextPack]);
 
   useEffect(() => {
@@ -326,14 +338,19 @@ export function DataUnionChatHub({
     setSending(true);
 
     try {
-      const res = await fetch(`${baseUrl}/v1/unions/${encodeURIComponent(selectedUnionId)}/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: text,
-          history: nextHistory.slice(-6).map((m) => ({ role: m.role, content: m.content })),
-        }),
-      });
+      const res = await safeNodeFetch(
+        baseUrl,
+        `/v1/unions/${encodeURIComponent(selectedUnionId)}/chat`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          timeoutMs: 15_000,
+          body: JSON.stringify({
+            message: text,
+            history: nextHistory.slice(-6).map((m) => ({ role: m.role, content: m.content })),
+          }),
+        }
+      );
       const json = (await res.json()) as {
         reply?: string;
         mode?: "hosted_llm" | "grounded_local";

@@ -38,6 +38,11 @@
 
       <!-- TAB 1: BUILT-IN GEMINI AI CHAT (All History OR Any Single Session) -->
       <section class="tab-panel chat-panel active" id="panel-chat">
+        <div class="chat-page-actions" id="chatPageActions">
+          <button type="button" id="askThisPageBtn" class="btn-soft btn-page-action" title="Summarize and ask questions about the current tab (Privacy Shield enforced)">📄 Ask This Page</button>
+          <button type="button" id="pinSelectionBtn" class="btn-soft btn-page-action" hidden title="Pin your selected text from this page straight into the encrypted local session vault">📌 Pin Selection</button>
+        </div>
+
         <div class="chat-scope-bar" id="chatScopeBar" hidden>
           <span id="chatScopeLabel">✨ Chatting with: <strong>All Your History</strong></span>
           <button type="button" id="resetScopeBtn" class="btn-soft" hidden>All History</button>
@@ -254,6 +259,22 @@
                 <button type="button" id="resetCustomNodeBtn" class="btn-link">Reset</button>
               </div>
               <div style="border-top: 1px solid rgba(148, 163, 184, 0.2); padding-top: 8px">
+                <div class="setting-desc" style="margin-bottom: 5px">
+                  <strong>Secondary Watchtower Replicas:</strong> Cross-check independent <code>ftdp-node</code> / <code>defradb.rs</code> endpoints (no WebRTC, zero P2P IP leaks) to detect epoch equivocation.
+                </div>
+                <div class="row-gap">
+                  <input
+                    type="url"
+                    id="watchtowerUrlInput"
+                    class="input-sm"
+                    placeholder="https://replica.example.com"
+                    spellcheck="false"
+                  />
+                  <button type="button" id="addWatchtowerBtn" class="btn-soft">Add</button>
+                </div>
+                <div id="watchtowerChips" class="chips" style="margin-top: 5px"></div>
+              </div>
+              <div style="border-top: 1px solid rgba(148, 163, 184, 0.2); padding-top: 8px">
                 <div class="setting-desc" style="margin-bottom: 6px">
                   <strong>Permissionless Solana Escape Hatch:</strong> Immediately pauses all Data Union sharing locally and prepares an <em>unsigned</em> SPL Memo v2 payload (<code>&le; 566 B</code>) for your Solana wallet to sign and broadcast on-chain.
                 </div>
@@ -412,35 +433,45 @@
           </details>
         </div>
 
-        <!-- Collapsible Cross-Site Opt-In Consent History (zero raw PII over wire) -->
+        <!-- Collapsible Unified "Sites I Opted Into" Revocation Center (zero raw PII over wire) -->
         <div class="setting-card">
           <details class="log-box" id="complianceOptInsDetails">
-            <summary>🧾 Opt-In Consent</summary>
+            <summary>🧾 Sites I Opted Into (Revocation Center)</summary>
             <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 8px">
               <div class="setting-desc">
-                Inspect timestamped opt-in &amp; opt-out consent receipts, active regional legal wording (GDPR, CCPA, TCPA, EU AI Act), and which sites hold your proof. Your email or phone is hashed locally on your device — never sent raw.
+                Unified inbox of every site where you checked a <code>data-ftdp-compliance-list</code> consent box (timestamp, jurisdiction, proof hash). <strong>Request Revoke</strong> attempts a direct API revoke (which normally requires site/owner auth unless enabled), otherwise marks your receipt requested and surfaces <strong>⚡ Solana Force-Revoke</strong> for a signed on-chain override. Emails &amp; phones are hashed strictly on-device.
               </div>
-              <input
-                type="text"
-                id="optInDepIdInput"
-                class="input-sm"
-                placeholder="Deployment ID (optional if pasting 0x hash)"
-                spellcheck="false"
-              />
-              <input
-                type="text"
-                id="optInIdentifierInput"
-                class="input-sm"
-                placeholder="Email, +1 phone, or 0x subjectHash"
-                spellcheck="false"
-                autocomplete="off"
-              />
-              <button type="button" id="checkOptInsBtn" class="btn-soft">Check My Opt-In Consent</button>
-              <div id="savedOptInHashesRow" hidden class="setting-row" style="font-size: 9px; color: #8cb2c6">
-                <span id="savedOptInHashesText">0 saved hashes</span>
-                <button type="button" id="forgetOptInHashesBtn" class="btn-link">Forget</button>
+              <div id="optInSummaryRow" class="setting-row" style="font-size: 9.5px; color: #cde6f2" hidden>
+                <span id="optInSummaryText">0 active · 0 revoked</span>
+                <div style="display: flex; align-items: center; gap: 8px">
+                  <button type="button" id="clearOptInInboxBtn" class="btn-link">Clear Inbox</button>
+                  <button type="button" id="revokeAllOptInsBtn" class="btn-danger-soft" style="margin-left: 0">Request All</button>
+                </div>
               </div>
               <div id="optInResultsList" style="display: flex; flex-direction: column; gap: 5px; font-size: 9.5px"></div>
+              <div style="border-top: 1px solid rgba(148, 163, 184, 0.18); padding-top: 8px; display: flex; flex-direction: column; gap: 6px">
+                <div class="setting-desc" style="font-size: 9px">Look up additional receipts by deployment ID &amp; email/phone (hashed locally):</div>
+                <input
+                  type="text"
+                  id="optInDepIdInput"
+                  class="input-sm"
+                  placeholder="Deployment ID (optional if pasting 0x hash)"
+                  spellcheck="false"
+                />
+                <input
+                  type="text"
+                  id="optInIdentifierInput"
+                  class="input-sm"
+                  placeholder="Email, +1 phone, or 0x subjectHash"
+                  spellcheck="false"
+                  autocomplete="off"
+                />
+                <button type="button" id="checkOptInsBtn" class="btn-soft">Check My Opt-In Consent</button>
+                <div id="savedOptInHashesRow" hidden class="setting-row" style="font-size: 9px; color: #8cb2c6">
+                  <span id="savedOptInHashesText">0 saved hashes</span>
+                  <button type="button" id="forgetOptInHashesBtn" class="btn-link">Forget Hashes &amp; Inbox</button>
+                </div>
+              </div>
             </div>
           </details>
         </div>

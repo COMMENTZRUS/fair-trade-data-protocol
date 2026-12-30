@@ -144,6 +144,8 @@ export interface LightNodeWitnessBundle {
   proverMode: "railway-hybrid-self-hosted";
   srsMode: "ceremony" | "operator-seeded" | "deterministic-dev-default";
   soundness?: "ceremony-groth16" | "dev-attestation-only";
+  transcriptHash?: string;
+  contributorCount?: number;
   proofModel: "risc0-stark-plus-bls12-381" | "bls12-381-epoch-attestation";
   boundlessRequired: false;
   pinnedImageId: string;
@@ -171,12 +173,17 @@ export interface LightNodeNetworkHealthView {
   totalWitnessAttestations: number;
   groth16PairingVerifiedAttestations: number;
   solanaRpcVerifiedAttestations: number;
+  arweaveReceiptVerifiedAttestations: number;
   edgeDpProtectedBatches: number;
   totalVerifiedUnions: number;
   groth16VerifiedUnions: number;
   starkVerifiedUnions: number;
   hybridVerifiedUnions: number;
   proverMode: "railway-hybrid-self-hosted";
+  srsMode: "ceremony" | "operator-seeded" | "deterministic-dev-default";
+  soundness: "ceremony-groth16" | "dev-attestation-only";
+  transcriptHash?: string;
+  contributorCount?: number;
   boundlessRequired: false;
   zkEngine: string;
   pinnedImageId: string;
@@ -460,7 +467,7 @@ export function buildPassportContributorStats(store: FtdpStore, wallet: string):
 }
 
 const MAX_PASSPORT_CONTRIBUTORS = 10_000;
-const MAX_UNION_SIGNALS = 5_000;
+export const MAX_UNION_SIGNALS = 5_000;
 
 function computePassportSybilGroupHash(store: FtdpStore, clientIp?: string): string | undefined {
   const clean = typeof clientIp === "string" ? clientIp.trim().toLowerCase() : "";
@@ -472,7 +479,7 @@ function computePassportSybilGroupHash(store: FtdpStore, clientIp?: string): str
     .slice(0, 16);
 }
 
-function capUnionSignals(signals: Array<{ publisherId?: string; metadata?: Record<string, unknown> }>, maxEntries = MAX_UNION_SIGNALS): void {
+export function capUnionSignals(signals: Array<{ publisherId?: string; metadata?: Record<string, unknown> }>, maxEntries = MAX_UNION_SIGNALS): void {
   if (signals.length <= maxEntries) return;
   let excess = signals.length - maxEntries;
   // Evict oldest self-attested / anonymous b2b-node signals first so authenticated publisher signals are preserved
@@ -938,6 +945,8 @@ export function buildLightNodeWitnessBundle(store: FtdpStore, nowSec: number): L
     proverMode: "railway-hybrid-self-hosted",
     srsMode: kp.srsMode,
     soundness: kp.soundness,
+    ...(kp.transcriptHash ? { transcriptHash: kp.transcriptHash } : {}),
+    ...(typeof kp.contributorCount === "number" ? { contributorCount: kp.contributorCount } : {}),
     proofModel: hasAnyStark ? "risc0-stark-plus-bls12-381" : "bls12-381-epoch-attestation",
     boundlessRequired: false,
     pinnedImageId,
@@ -1033,12 +1042,17 @@ export function buildLightNodeNetworkHealth(store: FtdpStore, nowSec: number): L
     totalWitnessAttestations: net.totalAttestations || 0,
     groth16PairingVerifiedAttestations: net.groth16PairingVerifiedAttestations || 0,
     solanaRpcVerifiedAttestations: net.solanaRpcVerifiedAttestations || 0,
+    arweaveReceiptVerifiedAttestations: net.arweaveReceiptVerifiedAttestations || 0,
     edgeDpProtectedBatches: net.edgeDpProtectedBatches || 0,
     totalVerifiedUnions: bundle.unionCount,
     groth16VerifiedUnions,
     starkVerifiedUnions,
     hybridVerifiedUnions,
     proverMode: "railway-hybrid-self-hosted",
+    srsMode: bundle.srsMode,
+    soundness: bundle.soundness || "dev-attestation-only",
+    ...(bundle.transcriptHash ? { transcriptHash: bundle.transcriptHash } : {}),
+    ...(typeof bundle.contributorCount === "number" ? { contributorCount: bundle.contributorCount } : {}),
     boundlessRequired: false,
     zkEngine: bundle.zkEngine,
     pinnedImageId: bundle.pinnedImageId,
@@ -1499,6 +1513,12 @@ export function submitVerifiedRisc0Receipt(params: {
   return { ok: true, status: 201, receipt: stored };
 }
 
+const ALLOWED_REPLICA_CONSENSUS = new Set([
+  "single-node",
+  "multi-replica-consensus",
+  "equivocation-alert",
+]);
+
 const ALLOWED_ATTEST_KEYS = new Set([
   "nodeId",
   "payoutWallet",
@@ -1510,6 +1530,8 @@ const ALLOWED_ATTEST_KEYS = new Set([
   "groth16PairingVerifiedCount",
   "solanaRpcVerified",
   "solanaAnchorVerified",
+  "arweaveReceiptVerified",
+  "replicaConsensus",
   "pairingLatencyMs",
   "latencyMs",
   "extensionVersion",
@@ -1605,6 +1627,18 @@ export function recordLightNodeAttestation(params: {
       },
     };
   }
+  if (obj.replicaConsensus !== undefined) {
+    if (typeof obj.replicaConsensus !== "string" || !ALLOWED_REPLICA_CONSENSUS.has(obj.replicaConsensus)) {
+      return {
+        ok: false,
+        status: 400,
+        payload: {
+          error: "invalid_replica_consensus",
+          message: "replicaConsensus must be one of: single-node, multi-replica-consensus, equivocation-alert",
+        },
+      };
+    }
+  }
 
   const providedDigest = typeof obj.verifiedNetworkDigest === "string" ? obj.verifiedNetworkDigest.trim().toLowerCase() : "";
   const liveBundle = buildLightNodeWitnessBundle(store, nowSec);
@@ -1696,19 +1730,20 @@ export function recordLightNodeAttestation(params: {
   if (!existing.unionIds.includes(DEFAULT_PASSPORT_UNION_ID)) {
     existing.unionIds.push(DEFAULT_PASSPORT_UNION_ID);
   }
-  ag.passportContributors[walletKey] = existing;
-  // Cap contributor map size to prevent unbounded growth from rotating anonymous node IDs
-  const contribKeys = Object.keys(ag.passportContributors);
-  if (contribKeys.length > 10_000) {
-    const sorted = contribKeys.sort(
-      (a, b) => (ag.passportContributors![a]?.lastSignalAt || 0) - (ag.passportContributors![b]?.lastSignalAt || 0)
-    );
-    for (let i = 0; i < sorted.length - 10_000; i++) {
-      delete ag.passportContributors[sorted[i]];
-    }
+  if (!ensurePassportContributorCapacity(ag.passportContributors, walletKey, awardedShares)) {
+    return {
+      ok: false,
+      status: 429,
+      payload: {
+        error: "contributor_capacity_reached",
+        message: "Passport contributor registry is temporarily at capacity",
+      },
+    };
   }
+  ag.passportContributors[walletKey] = existing;
 
   ag.lightNodeNetwork.totalAttestations += 1;
+  // Self-reported client verification telemetry (not server-challenged proofs)
   if (typeof obj.groth16PairingVerifiedCount === "number" && obj.groth16PairingVerifiedCount > 0) {
     ag.lightNodeNetwork.groth16PairingVerifiedAttestations =
       (ag.lightNodeNetwork.groth16PairingVerifiedAttestations || 0) + 1;
@@ -1716,6 +1751,10 @@ export function recordLightNodeAttestation(params: {
   if (obj.solanaRpcVerified === true) {
     ag.lightNodeNetwork.solanaRpcVerifiedAttestations =
       (ag.lightNodeNetwork.solanaRpcVerifiedAttestations || 0) + 1;
+  }
+  if (obj.arweaveReceiptVerified === true) {
+    ag.lightNodeNetwork.arweaveReceiptVerifiedAttestations =
+      (ag.lightNodeNetwork.arweaveReceiptVerifiedAttestations || 0) + 1;
   }
   const isNewWitness = !(contributorIdHash in ag.lightNodeNetwork.witnessLastSeen);
   ag.lightNodeNetwork.totalUniqueLightNodesEver = Math.max(

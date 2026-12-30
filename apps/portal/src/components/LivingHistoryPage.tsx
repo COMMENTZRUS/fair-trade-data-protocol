@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { canAttachBearerToNode, safeNodeFetch } from "../lib/api";
 import { BrowserDownloadButtons } from "./BrowserDownloadButtons";
 import { DEFAULT_NODE_URL, GITHUB_URL, LIVE_ZK_VALIDIUM_PROOFS } from "../lib/constants";
-import { fetchWithTimeout, isSafeArweaveUrl, isSafeSolscanUrl } from "../lib/safeUrls";
+import { isSafeArweaveUrl, isSafeSolscanUrl } from "../lib/safeUrls";
 
 interface LivingHistoryEntry {
   host: string;
@@ -333,12 +333,27 @@ export function LivingHistoryPage({
     solanaUrl: LIVE_ZK_VALIDIUM_PROOFS.solanaDualAnchorUrl,
     unionCount: null,
   });
+  const [networkZkState, setNetworkZkState] = useState<"loading" | "ready" | "error">("loading");
+  const [networkZkStatus, setNetworkZkStatus] = useState<{
+    srsMode: string;
+    soundness: string;
+    contributorCount: number | null;
+    transcriptHash: string | null;
+    groth16VkDigest: string | null;
+    arweaveReceiptVerifiedAttestations: number;
+    groth16PairingVerifiedAttestations: number;
+    activeLightNodes: number;
+  } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    setNetworkZkState("loading");
+    setNetworkZkStatus(null);
+    const toNonNegInt = (v: unknown): number =>
+      typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0;
     (async () => {
       try {
-        const res = await fetchWithTimeout(`${apiBase}/v1/zk/receipts`);
+        const res = await safeNodeFetch(apiBase, "/v1/zk/receipts", { timeoutMs: 8_000 });
         if (!res.ok) return;
         const json = (await res.json()) as {
           arweaveUrl?: unknown;
@@ -353,10 +368,46 @@ export function LivingHistoryPage({
           solanaUrl: isSafeSolscanUrl(json.solanaAnchor?.latestEpochAnchor?.explorerUrl)
             ? json.solanaAnchor!.latestEpochAnchor!.explorerUrl
             : LIVE_ZK_VALIDIUM_PROOFS.solanaDualAnchorUrl,
-          unionCount: typeof json.unionCount === "number" ? json.unionCount : null,
+          unionCount:
+            typeof json.unionCount === "number" && Number.isFinite(json.unionCount) && json.unionCount >= 0
+              ? Math.floor(json.unionCount)
+              : null,
         });
       } catch {
         // Keep verified fallback proof links
+      }
+    })();
+    (async () => {
+      try {
+        const res = await safeNodeFetch(apiBase, "/v1/passport/network", { timeoutMs: 8_000 });
+        if (!res.ok) {
+          if (!cancelled) setNetworkZkState("error");
+          return;
+        }
+        const json = (await res.json()) as Record<string, unknown>;
+        if (cancelled) return;
+        setNetworkZkStatus({
+          srsMode: typeof json.srsMode === "string" && json.srsMode.trim() ? json.srsMode.trim().slice(0, 64) : "deterministic-dev-default",
+          soundness: typeof json.soundness === "string" && json.soundness.trim() ? json.soundness.trim().slice(0, 64) : "dev-attestation-only",
+          contributorCount:
+            typeof json.contributorCount === "number" && Number.isFinite(json.contributorCount) && json.contributorCount >= 0
+              ? Math.floor(json.contributorCount)
+              : null,
+          transcriptHash:
+            typeof json.transcriptHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(json.transcriptHash)
+              ? json.transcriptHash
+              : null,
+          groth16VkDigest:
+            typeof json.groth16VkDigest === "string" && /^0x[0-9a-fA-F]{64}$/.test(json.groth16VkDigest)
+              ? json.groth16VkDigest
+              : null,
+          arweaveReceiptVerifiedAttestations: toNonNegInt(json.arweaveReceiptVerifiedAttestations),
+          groth16PairingVerifiedAttestations: toNonNegInt(json.groth16PairingVerifiedAttestations),
+          activeLightNodes: toNonNegInt(json.activeLightNodes),
+        });
+        setNetworkZkState("ready");
+      } catch {
+        if (!cancelled) setNetworkZkState("error");
       }
     })();
     return () => {
@@ -1243,6 +1294,147 @@ export function LivingHistoryPage({
               >
                 Solana Timestamp on Solscan ↗
               </a>
+            </div>
+          </div>
+
+          {/* ZK Verifier & MPC Ceremony Status Card */}
+          <div
+            className="v2-card"
+            style={{
+              marginTop: 14,
+              padding: "16px 22px",
+              background: "#ffffff",
+              border: "1px solid rgba(11, 41, 66, 0.12)",
+              borderRadius: 16,
+              display: "grid",
+              gap: 12,
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 10,
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontSize: "0.96rem", fontWeight: 800, color: "#0b2538" }}>
+                  ZK Verifier &amp; Groth16 MPC Ceremony Status
+                </h3>
+                <p style={{ margin: "3px 0 0", fontSize: "0.8rem", color: "#445c6e" }}>
+                  Live BLS12-381 trusted-setup transparency reported directly by the Light Node verifier endpoint.
+                </p>
+              </div>
+              <a
+                href={`${GITHUB_URL}/blob/main/docs/GROTH16-CEREMONY.md`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="v2-btn v2-btn-outline v2-btn-sm"
+                style={{ textDecoration: "none" }}
+              >
+                Ceremony Protocol &amp; Transcript Spec ↗
+              </a>
+            </div>
+
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
+                gap: 10,
+              }}
+            >
+              <div style={{ padding: "10px 12px", borderRadius: 10, background: "#f8fafc", border: "1px solid #e2e8f0" }}>
+                <div style={{ fontSize: "0.7rem", fontWeight: 700, color: "#475569", textTransform: "uppercase" }}>SRS Mode</div>
+                <div
+                  style={{
+                    marginTop: 3,
+                    fontSize: "0.86rem",
+                    fontWeight: 800,
+                    color:
+                      networkZkState === "loading"
+                        ? "#475569"
+                        : networkZkState === "error"
+                        ? "#991b1b"
+                        : networkZkStatus?.srsMode === "ceremony"
+                        ? "#0f766e"
+                        : "#92400e",
+                  }}
+                >
+                  {networkZkState === "ready" && networkZkStatus
+                    ? networkZkStatus.srsMode
+                    : networkZkState === "error"
+                    ? "Unavailable"
+                    : "loading…"}
+                </div>
+              </div>
+              <div style={{ padding: "10px 12px", borderRadius: 10, background: "#f8fafc", border: "1px solid #e2e8f0" }}>
+                <div style={{ fontSize: "0.7rem", fontWeight: 700, color: "#475569", textTransform: "uppercase" }}>Soundness</div>
+                <div
+                  style={{
+                    marginTop: 3,
+                    fontSize: "0.86rem",
+                    fontWeight: 800,
+                    color:
+                      networkZkState === "loading"
+                        ? "#475569"
+                        : networkZkState === "error"
+                        ? "#991b1b"
+                        : networkZkStatus?.soundness === "ceremony-groth16"
+                        ? "#0f766e"
+                        : "#92400e",
+                  }}
+                >
+                  {networkZkState === "ready" && networkZkStatus
+                    ? networkZkStatus.soundness
+                    : networkZkState === "error"
+                    ? "Unavailable"
+                    : "loading…"}
+                </div>
+              </div>
+              <div style={{ padding: "10px 12px", borderRadius: 10, background: "#f8fafc", border: "1px solid #e2e8f0" }}>
+                <div style={{ fontSize: "0.7rem", fontWeight: 700, color: "#475569", textTransform: "uppercase" }}>Ceremony Transcript</div>
+                <div style={{ marginTop: 3, fontSize: "0.78rem", fontWeight: 700, color: "#0b2538", fontFamily: "ui-monospace, SFMono-Regular, monospace" }}>
+                  {networkZkState === "error"
+                    ? "Unavailable"
+                    : networkZkStatus?.transcriptHash
+                    ? `${networkZkStatus.transcriptHash.slice(0, 14)}… (${networkZkStatus.contributorCount ?? 0} rounds)`
+                    : networkZkState === "ready"
+                    ? "Pending 3+ party MPC"
+                    : "—"}
+                </div>
+              </div>
+              <div style={{ padding: "10px 12px", borderRadius: 10, background: "#f8fafc", border: "1px solid #e2e8f0" }}>
+                <div style={{ fontSize: "0.7rem", fontWeight: 700, color: "#475569", textTransform: "uppercase" }}>Arweave DA Checks</div>
+                <div style={{ marginTop: 3, fontSize: "0.86rem", fontWeight: 800, color: "#0b2538" }}>
+                  {networkZkState === "ready" && networkZkStatus
+                    ? networkZkStatus.arweaveReceiptVerifiedAttestations.toLocaleString()
+                    : "—"}
+                </div>
+              </div>
+              <div style={{ padding: "10px 12px", borderRadius: 10, background: "#f8fafc", border: "1px solid #e2e8f0" }}>
+                <div style={{ fontSize: "0.7rem", fontWeight: 700, color: "#475569", textTransform: "uppercase" }}>Groth16 Pairings</div>
+                <div style={{ marginTop: 3, fontSize: "0.86rem", fontWeight: 800, color: "#0b2538" }}>
+                  {networkZkState === "ready" && networkZkStatus
+                    ? networkZkStatus.groth16PairingVerifiedAttestations.toLocaleString()
+                    : "—"}
+                </div>
+              </div>
+              <div style={{ padding: "10px 12px", borderRadius: 10, background: "#f8fafc", border: "1px solid #e2e8f0" }}>
+                <div style={{ fontSize: "0.7rem", fontWeight: 700, color: "#475569", textTransform: "uppercase" }}>Active Light Nodes</div>
+                <div style={{ marginTop: 3, fontSize: "0.86rem", fontWeight: 800, color: "#0b2538" }}>
+                  {networkZkState === "ready" && networkZkStatus
+                    ? networkZkStatus.activeLightNodes.toLocaleString()
+                    : "—"}
+                </div>
+              </div>
+              <div style={{ padding: "10px 12px", borderRadius: 10, background: "#f8fafc", border: "1px solid #e2e8f0" }}>
+                <div style={{ fontSize: "0.7rem", fontWeight: 700, color: "#475569", textTransform: "uppercase" }}>Pinned VK Digest</div>
+                <div style={{ marginTop: 3, fontSize: "0.78rem", fontWeight: 700, color: "#0b2538", fontFamily: "ui-monospace, SFMono-Regular, monospace" }}>
+                  {networkZkStatus?.groth16VkDigest ? `${networkZkStatus.groth16VkDigest.slice(0, 14)}…` : "—"}
+                </div>
+              </div>
             </div>
           </div>
         </div>

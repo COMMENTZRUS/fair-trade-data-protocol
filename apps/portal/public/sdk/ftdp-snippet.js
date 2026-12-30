@@ -731,7 +731,10 @@
       clicks: false,
       cookies: false,
       scrollDepth: false,
-      ecommerce: true,
+      ecommerce: false,
+      media: false,
+      microConversions: false,
+      webVitals: false,
       spaRoutes: true,
       articleMeta: true,
       outboundClicks: true,
@@ -742,9 +745,12 @@
     piiFieldNames: [],
     allowedCookies: [],
     listenersAttached: false,
+    complianceListenerAttached: false,
     historyPatched: false,
     dataLayerPatched: false,
     gtagPatched: false,
+    commerceRetryTimer: null,
+    commerceRetryCount: 0,
     inCommerceMirror: false,
     recentEcommerce: {},
     pageViewSent: false,
@@ -967,7 +973,7 @@
   }
 
   function emitVitalsOnce() {
-    if (state.vitalsSent || state.autoCapture.webVitals === false || !hasConsent()) return;
+    if (state.vitalsSent || !state.autoCapture.webVitals || !hasConsent()) return;
     if (!state.lcpMs && !state.clsValue && !state.inpMs && !state.jsErrorCount) return;
     state.vitalsSent = true;
     var vPayload = {
@@ -986,7 +992,7 @@
     if (typeof document === "undefined" || typeof window === "undefined") return;
 
     // 1. Video & Audio engagement (start, 25/50/75% progress, complete — zero media URLs or filenames)
-    if (state.autoCapture.media !== false) {
+    if (state.autoCapture.media) {
       var mediaProgress = typeof WeakMap === "function" ? new WeakMap() : null;
       var getMediaState = function (el) {
         if (!mediaProgress) return { started: false, marks: {}, watchMs: 0, lastAt: 0 };
@@ -1068,7 +1074,7 @@
     }
 
     // 2. Zero-content copy event (length + code-block boolean ONLY — never reads copied text!)
-    if (state.autoCapture.microConversions !== false) {
+    if (state.autoCapture.microConversions) {
       document.addEventListener("copy", function (ev) {
         if (!hasConsent()) return;
         var selLen = 0;
@@ -1096,7 +1102,7 @@
           sendRecord("exit_intent", {
             topic: state.currentTopic || "general",
             path: state.currentPath || "/",
-            activeReadSeconds: Math.round((state.activeReadMs || 0) / 1000),
+            activeReadSeconds: getActiveReadSeconds(),
             maxScrollPct: state.maxScrollPct || 0
           }).catch(function () {});
         }
@@ -1164,7 +1170,7 @@
     }
 
     // 3. Core Web Vitals & JS error count (numeric only — zero stack traces or error messages)
-    if (state.autoCapture.webVitals !== false) {
+    if (state.autoCapture.webVitals) {
       window.addEventListener("error", function () {
         state.jsErrorCount = (state.jsErrorCount || 0) + 1;
       });
@@ -1518,7 +1524,13 @@
           payload.orderHash = "ord_" + digest.slice(2, 18);
           return sendRecord(normName, payload, undefined, dataId);
         })
-        .catch(function () {
+        .catch(function (err) {
+          try {
+            if (typeof console !== "undefined" && typeof console.warn === "function") {
+              console.warn("[FTDP] orderHash generation failed; ecommerce dedup degraded:", err && err.message ? err.message : String(err));
+            }
+          } catch (_) {}
+          payload.orderHashUnavailable = true;
           return sendRecord(normName, payload, undefined, dataId);
         });
     };
@@ -1527,7 +1539,7 @@
 
   function handlePotentialCommerceCall(argsLike) {
     if (state.inCommerceMirror || !argsLike || !hasConsent()) return;
-    if (state.autoCapture.ecommerce === false) return;
+    if (!state.autoCapture.ecommerce) return;
     state.inCommerceMirror = true;
     try {
       // Shape 1: GA4 gtag('event', eventName, params)
@@ -1556,8 +1568,19 @@
     }
   }
 
+  function stopCommerceRetry() {
+    if (state.commerceRetryTimer && typeof clearInterval === "function") {
+      clearInterval(state.commerceRetryTimer);
+    }
+    state.commerceRetryTimer = null;
+    state.commerceRetryCount = 0;
+  }
+
   function attachEcommerceAutoCapture() {
-    if (typeof window === "undefined" || state.autoCapture.ecommerce === false) return;
+    if (typeof window === "undefined" || !state.autoCapture.ecommerce) {
+      stopCommerceRetry();
+      return;
+    }
     if (!state.gtagPatched && typeof window.gtag === "function") {
       var origGtag = window.gtag;
       if (!origGtag.__ftdpCommerceWrapped) {
@@ -1591,6 +1614,19 @@
       }
       state.dataLayerPatched = true;
     }
+    if (state.gtagPatched && state.dataLayerPatched) {
+      stopCommerceRetry();
+    } else if (!state.commerceRetryTimer && typeof setInterval === "function") {
+      state.commerceRetryCount = 0;
+      state.commerceRetryTimer = setInterval(function () {
+        state.commerceRetryCount += 1;
+        if (!state.autoCapture.ecommerce || (state.gtagPatched && state.dataLayerPatched) || state.commerceRetryCount >= 20) {
+          stopCommerceRetry();
+          return;
+        }
+        attachEcommerceAutoCapture();
+      }, 500);
+    }
   }
 
   function attachBrowserAutoCapture() {
@@ -1603,123 +1639,121 @@
       patchSpaHistory();
     }
 
-    if (state.autoCapture.forms) {
-      document.addEventListener("submit", function (ev) {
-        var form = ev.target;
-        if (!form || !form.elements || form.hasAttribute("data-ftdp-ignore")) return;
+    document.addEventListener("submit", function (ev) {
+      var form = ev.target;
+      if (!form || !form.elements || form.hasAttribute("data-ftdp-ignore")) return;
 
-        // Declarative zero-JS compliance opt-in capture (works even before analytics consent is granted)
+      // Declarative zero-JS compliance opt-in capture (works even before analytics consent and when forms: false)
+      if (
+        form.getAttribute &&
+        (form.hasAttribute("data-ftdp-compliance-list") || form.hasAttribute("data-ftdp-purposes"))
+      ) {
+        var consentBox = form.querySelector ? form.querySelector("[data-ftdp-consent-checkbox]") : null;
+        if (consentBox && consentBox.checked) {
+          var optEmail = "";
+          var optName = "";
+          for (var c = 0; c < form.elements.length; c++) {
+            var ce = form.elements[c];
+            if (!ce || (ce.hasAttribute && ce.hasAttribute("data-ftdp-ignore"))) continue;
+            var ct = String(ce.type || "").toLowerCase();
+            var cn = String(ce.name || "").toLowerCase();
+            if (!optEmail && (ct === "email" || /email|e-mail/.test(cn)) && ce.value) {
+              optEmail = String(ce.value).trim();
+            } else if (!optName && /full.?name|first.?name|^name$/.test(cn) && ce.value) {
+              optName = sanitizeText(ce.value, 80);
+            }
+          }
+          if (optEmail) {
+            var rawPurposes = form.getAttribute("data-ftdp-purposes") || "marketing_email";
+            var parsedPurposes = rawPurposes
+              .split(",")
+              .map(function (p) { return p.trim().toLowerCase(); })
+              .filter(Boolean);
+            FTDP.recordOptIn({
+              email: optEmail,
+              name: optName || undefined,
+              listSlug: form.getAttribute("data-ftdp-compliance-list") || state.compliance.defaultListSlug,
+              purposes: parsedPurposes.length > 0 ? parsedPurposes : ["marketing_email"],
+              jurisdiction: form.getAttribute("data-ftdp-jurisdiction") || state.compliance.jurisdiction,
+              policyVersion: form.getAttribute("data-ftdp-policy-version") || state.compliance.policyVersion,
+              optInMethod: "checkbox_form",
+              legalBasis: "explicit_opt_in"
+            }).catch(function (err) {
+              try {
+                if (typeof console !== "undefined" && typeof console.warn === "function") {
+                  console.warn("[FTDP] declarative recordOptIn failed:", err && err.message ? err.message : String(err));
+                }
+              } catch (_) {}
+              try {
+                if (typeof CustomEvent === "function" && form && typeof form.dispatchEvent === "function") {
+                  form.dispatchEvent(new CustomEvent("ftdp:optin-error", { detail: { error: err && err.message ? err.message : String(err) } }));
+                }
+              } catch (_) {}
+            });
+          }
+        }
+      }
+
+      if (!state.autoCapture.forms || !hasConsent()) return;
+      var ctx = extractArticleContext();
+      var rawFields = [];
+      var searchVal = "";
+      var isSearchForm =
+        (form.getAttribute && String(form.getAttribute("role") || "").toLowerCase() === "search");
+
+      for (var i = 0; i < form.elements.length; i++) {
+        var el = form.elements[i];
+        if (!el) continue;
+        if (el.hasAttribute && el.hasAttribute("data-ftdp-ignore")) continue;
+        var elType = String(el.type || "text").toLowerCase();
+        var elName = String(el.name || "");
+        var elAuto = String((el.getAttribute && el.getAttribute("autocomplete")) || el.autocomplete || "").toLowerCase().trim();
+        var isBlockedInput =
+          elType === "password" ||
+          elType === "hidden" ||
+          elType === "file" ||
+          elType === "email" ||
+          elType === "tel" ||
+          BLOCKED_FIELD_RE.test(elName) ||
+          PII_FIELD_RE.test(elName) ||
+          (elAuto && BLOCKED_AUTOCOMPLETE_RE.test(elAuto));
         if (
-          form.getAttribute &&
-          (form.hasAttribute("data-ftdp-compliance-list") || form.hasAttribute("data-ftdp-purposes"))
+          !isBlockedInput &&
+          state.autoCapture.searchQueries !== false &&
+          (elType === "search" || isSearchForm || SEARCH_FIELD_RE.test(elName)) &&
+          el.value &&
+          !searchVal
         ) {
-          var consentBox = form.querySelector ? form.querySelector("[data-ftdp-consent-checkbox]") : null;
-          if (consentBox && consentBox.checked) {
-            var optEmail = "";
-            var optName = "";
-            for (var c = 0; c < form.elements.length; c++) {
-              var ce = form.elements[c];
-              if (!ce || (ce.hasAttribute && ce.hasAttribute("data-ftdp-ignore"))) continue;
-              var ct = String(ce.type || "").toLowerCase();
-              var cn = String(ce.name || "").toLowerCase();
-              if (!optEmail && (ct === "email" || /email|e-mail/.test(cn)) && ce.value) {
-                optEmail = String(ce.value).trim();
-              } else if (!optName && /full.?name|first.?name|^name$/.test(cn) && ce.value) {
-                optName = sanitizeText(ce.value, 80);
-              }
-            }
-            if (optEmail || state.userId) {
-              var rawPurposes = form.getAttribute("data-ftdp-purposes") || "marketing_email";
-              var parsedPurposes = rawPurposes
-                .split(",")
-                .map(function (p) { return p.trim().toLowerCase(); })
-                .filter(Boolean);
-              FTDP.recordOptIn({
-                email: optEmail || undefined,
-                name: optName || undefined,
-                listSlug: form.getAttribute("data-ftdp-compliance-list") || state.compliance.defaultListSlug,
-                purposes: parsedPurposes.length > 0 ? parsedPurposes : ["marketing_email"],
-                jurisdiction: form.getAttribute("data-ftdp-jurisdiction") || state.compliance.jurisdiction,
-                policyVersion: form.getAttribute("data-ftdp-policy-version") || state.compliance.policyVersion,
-                optInMethod: "checkbox_form",
-                legalBasis: "explicit_opt_in"
-              }).catch(function (err) {
-                try {
-                  if (typeof console !== "undefined" && typeof console.warn === "function") {
-                    console.warn("[FTDP] declarative recordOptIn failed:", err && err.message ? err.message : String(err));
-                  }
-                } catch (_) {}
-                try {
-                  if (typeof CustomEvent === "function" && form && typeof form.dispatchEvent === "function") {
-                    form.dispatchEvent(new CustomEvent("ftdp:optin-error", { detail: { error: err && err.message ? err.message : String(err) } }));
-                  }
-                } catch (_) {}
-              });
-            }
-          }
+          searchVal = sanitizeText(el.value, 100);
         }
+        if (!elName) continue;
+        if ((elType === "checkbox" || elType === "radio") && !el.checked) continue;
+        rawFields.push({ name: elName, type: elType, value: el.value, autocomplete: elAuto, ignore: false });
+      }
 
-        if (!hasConsent()) return;
-        var ctx = extractArticleContext();
-        var rawFields = [];
-        var searchVal = "";
-        var isSearchForm =
-          (form.getAttribute && String(form.getAttribute("role") || "").toLowerCase() === "search");
-
-        for (var i = 0; i < form.elements.length; i++) {
-          var el = form.elements[i];
-          if (!el) continue;
-          if (el.hasAttribute && el.hasAttribute("data-ftdp-ignore")) continue;
-          var elType = String(el.type || "text").toLowerCase();
-          var elName = String(el.name || "");
-          var elAuto = String((el.getAttribute && el.getAttribute("autocomplete")) || el.autocomplete || "").toLowerCase().trim();
-          var isBlockedInput =
-            elType === "password" ||
-            elType === "hidden" ||
-            elType === "file" ||
-            elType === "email" ||
-            elType === "tel" ||
-            BLOCKED_FIELD_RE.test(elName) ||
-            PII_FIELD_RE.test(elName) ||
-            (elAuto && BLOCKED_AUTOCOMPLETE_RE.test(elAuto));
-          if (
-            !isBlockedInput &&
-            state.autoCapture.searchQueries !== false &&
-            (elType === "search" || isSearchForm || SEARCH_FIELD_RE.test(elName)) &&
-            el.value &&
-            !searchVal
-          ) {
-            searchVal = sanitizeText(el.value, 100);
-          }
-          if (!elName) continue;
-          if ((elType === "checkbox" || elType === "radio") && !el.checked) continue;
-          rawFields.push({ name: elName, type: elType, value: el.value, autocomplete: elAuto, ignore: false });
-        }
-
-        if (searchVal && state.autoCapture.searchQueries !== false) {
-          if (!/^(\[redacted-[a-z]+\]\s*)+$/i.test(searchVal)) {
-            sendRecord("search_query", {
-              query: searchVal,
-              topic: ctx.topic,
-              path: typeof location !== "undefined" ? location.pathname : "/"
-            }).catch(function () {});
-          }
-          return;
-        }
-
-        var classified = classifyFormFields(rawFields, state.piiFieldNames);
-        sendRecord(
-          "form_submit",
-          {
-            formId: form.id || form.getAttribute("name") || "unnamed-form",
+      if (searchVal && state.autoCapture.searchQueries !== false) {
+        if (!/^(\[redacted-[a-z]+\]\s*)+$/i.test(searchVal)) {
+          sendRecord("search_query", {
+            query: searchVal,
             topic: ctx.topic,
-            path: typeof location !== "undefined" ? location.pathname : "/",
-            fields: classified.anon
-          },
-          classified.pii
-        ).catch(function () {});
-      }, true);
-    }
+            path: typeof location !== "undefined" ? location.pathname : "/"
+          }).catch(function () {});
+        }
+        return;
+      }
+
+      var classified = classifyFormFields(rawFields, state.piiFieldNames);
+      sendRecord(
+        "form_submit",
+        {
+          formId: form.id || form.getAttribute("name") || "unnamed-form",
+          topic: ctx.topic,
+          path: typeof location !== "undefined" ? location.pathname : "/",
+          fields: classified.anon
+        },
+        classified.pii
+      ).catch(function () {});
+    }, true);
 
     if (state.autoCapture.clicks) {
       document.addEventListener("click", function (ev) {
@@ -1767,7 +1801,7 @@
           : href.split("?")[0].split("#")[0].slice(0, 160);
 
         // Micro-conversion detection: social share, wishlist toggle, download click
-        if (state.autoCapture.microConversions !== false) {
+        if (state.autoCapture.microConversions) {
           var shareAttr = target.getAttribute && target.getAttribute("data-ftdp-share");
           if (shareAttr) {
             sendRecord("social_share", {
@@ -1796,7 +1830,7 @@
         }
 
         // Rage-click detection (3+ rapid clicks on same non-form element within 750ms)
-        if (state.autoCapture.webVitals !== false) {
+        if (state.autoCapture.webVitals) {
           var nowClickMs = Date.now();
           if (state.lastClickEl === target) {
             state.lastClickTimes = state.lastClickTimes.filter(function (t) { return nowClickMs - t <= 750; });
@@ -1936,6 +1970,7 @@
     _sanitizeText: sanitizeText,
     _extractArticleContext: extractArticleContext,
     _classifyTrafficChannel: classifyTrafficChannel,
+    attachEcommerceAutoCapture: attachEcommerceAutoCapture,
     importPriorCookies: function () {
       if (typeof document === "undefined") return null;
       var imported = importPriorFirstPartyCookies(document.cookie || "", state.allowedCookies);
@@ -2018,10 +2053,10 @@
             clicks: false,
             cookies: false,
             scrollDepth: false,
-            ecommerce: true,
-            media: true,
-            microConversions: true,
-            webVitals: true,
+            ecommerce: false,
+            media: false,
+            microConversions: false,
+            webVitals: false,
             spaRoutes: true,
             articleMeta: true,
             outboundClicks: true,

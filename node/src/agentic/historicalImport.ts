@@ -375,7 +375,7 @@ export function applyHistoricalImportBatch(
   sourceFormat: HistoricalSourceFormat
 ): HistoricalImportSummary {
   const batchRes = store.addRecordsBatch(deploymentId, records);
-  const tree = store.buildConsentTree(deploymentId);
+  const merkle = store.getMerkleSummary(deploymentId);
   const enrolledUnionIds = Object.values(store.state.unions)
     .filter((u) => u.deploymentIds.includes(deploymentId))
     .map((u) => u.id);
@@ -387,8 +387,40 @@ export function applyHistoricalImportBatch(
     importedCount: batchRes.added,
     skippedDuplicates: batchRes.duplicate,
     totalDeploymentRecords: store.getRecordCount(deploymentId),
-    merkleRoot: tree.root,
-    leafCount: tree.leaves.length,
+    merkleRoot: merkle.root,
+    leafCount: merkle.leafCount,
+    enrolledUnionIds,
+    piiFields: 0,
+  };
+}
+
+/**
+ * Async variant for Postgres / zero-RAM backends: atomically awaits `addRecordsBatchAsync`
+ * and `flushIfAsync()` so duplicate counts and persistence are exact across replicas.
+ */
+export async function applyHistoricalImportBatchAsync(
+  store: FtdpStore,
+  deploymentId: string,
+  records: FtdpRecord[],
+  sourceFormat: HistoricalSourceFormat
+): Promise<HistoricalImportSummary> {
+  const batchRes = await store.addRecordsBatchAsync(deploymentId, records);
+  await store.flushIfAsync();
+  const totalDeploymentRecords = await store.getRecordCountAsync(deploymentId);
+  const merkle = store.getMerkleSummary(deploymentId);
+  const enrolledUnionIds = Object.values(store.state.unions)
+    .filter((u) => u.deploymentIds.includes(deploymentId))
+    .map((u) => u.id);
+
+  return {
+    accepted: true,
+    deploymentId,
+    sourceFormat,
+    importedCount: batchRes.added,
+    skippedDuplicates: batchRes.duplicate,
+    totalDeploymentRecords,
+    merkleRoot: merkle.root,
+    leafCount: merkle.leafCount,
     enrolledUnionIds,
     piiFields: 0,
   };

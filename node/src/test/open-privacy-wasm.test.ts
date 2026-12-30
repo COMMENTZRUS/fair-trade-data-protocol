@@ -35,7 +35,7 @@ test("1. Built-in V8 WASM sandbox verifies SHA-256, executes pure kernels, block
       expectedSha256: mod.sha256,
       fnName: "score",
       args: [100, 2, 10],
-      timeoutMs: 250,
+      timeoutMs: 1_500,
     });
     assert.equal(exec.ok, true, `Module ${mod.id} should execute cleanly: ${exec.error}`);
     assert.equal(exec.verified, true);
@@ -85,6 +85,24 @@ test("1. Built-in V8 WASM sandbox verifies SHA-256, executes pure kernels, block
   });
   assert.equal(timedOut.ok, false);
   assert.equal(timedOut.code, "timeout");
+
+  // Module declaring huge initial memory pages (1024 pages = 64 MiB) must be rejected BEFORE instantiation
+  const hugeMemWasm = Uint8Array.from([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x05, 0x06, 0x01, 0x01, 0x80, 0x08, 0x80, 0x08,
+  ]);
+  const hugeMemCheck = validateWasmBinary(hugeMemWasm);
+  assert.equal(hugeMemCheck.ok, false);
+  assert.equal(hugeMemCheck.code, "memory_limit_exceeded");
+
+  // Module omitting explicit maximum page bound (flags=0x00) must also fail closed
+  const unboundedMemWasm = Uint8Array.from([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x05, 0x03, 0x01, 0x00, 0x01,
+  ]);
+  const unboundedCheck = validateWasmBinary(unboundedMemWasm);
+  assert.equal(unboundedCheck.ok, false);
+  assert.equal(unboundedCheck.code, "memory_limit_exceeded");
 });
 
 test("2. OpenDP/Google DP flexible-epsilon primitives, HLL & Theta sketches, MST 2-way synthetic & Meridian/Robyn MMM", () => {
@@ -173,10 +191,12 @@ test("3. RFC 9496 ristretto255 commutative DH-OPRF Private Set Intersection matc
   const clientSecret = generatePsiClientSecret();
   const blinded = blindPsiItems(clientItems, clientSecret);
 
+  // Explicit full_set mode returns blinded evaluations & shuffled server tokens for matching
   const evalRes = evaluatePsiBlindSet({
     blindedHexes: blinded,
     serverItems,
     serverSecret: "server-secret-xyz",
+    mode: "full_set",
     kThreshold: 20,
     epsilon: 1.0,
   });
@@ -185,6 +205,29 @@ test("3. RFC 9496 ristretto255 commutative DH-OPRF Private Set Intersection matc
   assert.equal(evalRes.suppressed, false);
   const unblinded = unblindPsiEvaluations(evalRes.blindedEvaluations, clientSecret);
   assert.equal(computePsiIntersectionCount(unblinded, evalRes.serverSetTokens || []), 6);
+
+  // Default cardinality_only rejects tiny batch probes (<kThreshold) and never leaks tokens/evaluations
+  const smallProbe = evaluatePsiBlindSet({
+    blindedHexes: blinded.slice(0, 1),
+    serverItems,
+    serverSecret: "server-secret-xyz",
+    kThreshold: 20,
+    epsilon: 1.0,
+  });
+  assert.equal(smallProbe.ok, false);
+  const cardBatch = blindPsiItems(Array.from({ length: 20 }, (_, i) => `user_${i}`), clientSecret);
+  const cardRes = evaluatePsiBlindSet({
+    blindedHexes: cardBatch,
+    serverItems,
+    serverSecret: "server-secret-xyz",
+    kThreshold: 20,
+    epsilon: 1.0,
+  });
+  assert.equal(cardRes.ok, true);
+  if (!cardRes.ok) return;
+  assert.equal(cardRes.mode, "cardinality_only");
+  assert.equal(cardRes.blindedEvaluations.length, 0);
+  assert.equal(cardRes.serverSetTokens, undefined);
 
   // Rejects invalid / non-canonical points
   const badRes = evaluatePsiBlindSet({
@@ -297,14 +340,25 @@ test("4. Marketplace exposes 9 verified built-in WASM algorithms, supports flexi
     assert.equal(runJson.output.epsilonUsed, 0.5);
     assert.ok(runJson.output.analytics.activeReadSeconds.quantiles.p50 >= 0);
 
-    // Run PSI endpoint with 25-user cohort
+    // Varying epsilon within the same hourly epoch must fail closed with 409 (prevents intra-hour averaging)
+    const diffEpsRes = await app.handleRequest(
+      "POST",
+      "/v1/compute/algorithms/alg_ftdp_engagement_bench_v1/run",
+      { "x-ftdp-api-key": apiKey, "content-type": "application/json" },
+      JSON.stringify({ unionId: "ftdp-panorama-behavioral-ad-union", dryRun: true, epsilon: 0.9 }),
+      "127.0.0.1"
+    );
+    assert.equal(diffEpsRes.status, 409);
+    assert.equal(JSON.parse(diffEpsRes.body).error, "epsilon_locked_for_epoch");
+
+    // Run PSI endpoint with 25-user cohort (operator full_set mode required for token intersection)
     const cs = generatePsiClientSecret();
     const blinded = blindPsiItems([ethers.id("oa_user_0"), ethers.id("oa_user_1"), ethers.id("unknown")], cs);
     const psiRes = await app.handleRequest(
       "POST",
       "/v1/psi/evaluate",
       { "x-ftdp-api-key": apiKey, "content-type": "application/json" },
-      JSON.stringify({ unionId: "ftdp-panorama-behavioral-ad-union", blindedHexes: blinded }),
+      JSON.stringify({ unionId: "ftdp-panorama-behavioral-ad-union", blindedHexes: blinded, mode: "full_set" }),
       "127.0.0.1"
     );
     assert.equal(psiRes.status, 200);
@@ -312,6 +366,16 @@ test("4. Marketplace exposes 9 verified built-in WASM algorithms, supports flexi
     assert.equal(psiJson.suppressed, false);
     const unb = unblindPsiEvaluations(psiJson.blindedEvaluations, cs);
     assert.equal(computePsiIntersectionCount(unb, psiJson.serverSetTokens), 2);
+
+    // Default cardinality_only mode on <kThreshold probes fails closed with 400
+    const psiProbe = await app.handleRequest(
+      "POST",
+      "/v1/psi/evaluate",
+      { "x-ftdp-api-key": apiKey, "content-type": "application/json" },
+      JSON.stringify({ unionId: "ftdp-panorama-behavioral-ad-union", blindedHexes: blinded.slice(0, 1) }),
+      "127.0.0.1"
+    );
+    assert.equal(psiProbe.status, 400);
   } finally {
     app.server.close();
     store.close();

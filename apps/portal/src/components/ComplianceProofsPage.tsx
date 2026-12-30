@@ -1433,8 +1433,8 @@ npm test && npm start
       name: "HubSpot",
       badge: "CRM & Marketing Hub",
       ctaLabel: "Get Connector .zip",
-      downloadUrl: "/downloads/ftdp-marketing-connectors.zip",
-      downloadFilename: "ftdp-marketing-connectors.zip",
+      downloadUrl: "/downloads/ftdp-hubspot-connector.zip",
+      downloadFilename: "ftdp-hubspot-connector.zip",
       sourceUrl: `${GH_PLUGINS}/connectors/hubspot`,
       tagline: "Keep HubSpot lists 100% opt-in verified automatically — unsubscribes and Solana Force-Revokes sync in seconds with batch upsert.",
       modeLabel: "Closed-Loop Whitelist + Suppression",
@@ -1456,8 +1456,8 @@ node connectors/hubspot/ftdp-hubspot-sync.mjs`,
       name: "Klaviyo",
       badge: "Email & SMS Flows",
       ctaLabel: "Get Connector .zip",
-      downloadUrl: "/downloads/ftdp-marketing-connectors.zip",
-      downloadFilename: "ftdp-marketing-connectors.zip",
+      downloadUrl: "/downloads/ftdp-klaviyo-connector.zip",
+      downloadFilename: "ftdp-klaviyo-connector.zip",
       sourceUrl: `${GH_PLUGINS}/connectors/klaviyo`,
       tagline: "Feed Klaviyo with proof-backed email & TCPA SMS profiles while blocking quiet-hour texts automatically.",
       modeLabel: "Closed-Loop Whitelist + TCPA",
@@ -1480,8 +1480,8 @@ node connectors/klaviyo/ftdp-klaviyo-sync.mjs`,
       name: "Mailchimp",
       badge: "Newsletters & Audiences",
       ctaLabel: "Get Connector .zip",
-      downloadUrl: "/downloads/ftdp-marketing-connectors.zip",
-      downloadFilename: "ftdp-marketing-connectors.zip",
+      downloadUrl: "/downloads/ftdp-mailchimp-connector.zip",
+      downloadFilename: "ftdp-mailchimp-connector.zip",
       sourceUrl: `${GH_PLUGINS}/connectors/mailchimp`,
       tagline: "Only email subscribers who actually checked the box — with a permanent timestamped receipt attached to every member.",
       modeLabel: "Closed-Loop Whitelist + Tags",
@@ -1504,8 +1504,8 @@ node connectors/mailchimp/ftdp-mailchimp-sync.mjs`,
       name: "Zapier",
       badge: "No-Code · 7,000+ Apps",
       ctaLabel: "Get Blueprint .zip",
-      downloadUrl: "/downloads/ftdp-marketing-connectors.zip",
-      downloadFilename: "ftdp-marketing-connectors.zip",
+      downloadUrl: "/downloads/ftdp-zapier-blueprint.zip",
+      downloadFilename: "ftdp-zapier-blueprint.zip",
       sourceUrl: `${GH_PLUGINS}/zapier`,
       tagline: "Zero engineering needed. Connect FTDP Smart Contact Lists, instant revocations, and pre-send gates to 7,000+ apps in 5 minutes.",
       modeLabel: "Catch Hook + Hourly Sync + Gate",
@@ -1524,14 +1524,14 @@ node connectors/mailchimp/ftdp-mailchimp-sync.mjs`,
     "url": "https://hooks.zapier.com/hooks/catch/123456/abcdef/",
     "events": ["compliance.opt_in_recorded", "compliance.revoked", "compliance.blind_campaign_sent"]
   }'`,
-      webhookNote: "Includes all 3 ready-to-import Zap patterns inside ftdp-marketing-connectors.zip.",
+      webhookNote: "Includes all 3 ready-to-import Zap patterns inside ftdp-zapier-blueprint.zip.",
     },
     sendgrid: {
       name: "SendGrid",
       badge: "Open-Loop Suppression",
       ctaLabel: "Get Gate Helper .zip",
-      downloadUrl: "/downloads/ftdp-marketing-connectors.zip",
-      downloadFilename: "ftdp-marketing-connectors.zip",
+      downloadUrl: "/downloads/ftdp-sendgrid-connector.zip",
+      downloadFilename: "ftdp-sendgrid-connector.zip",
       sourceUrl: `${GH_PLUGINS}/connectors/sendgrid`,
       tagline: "Keep sending with SendGrid without replacing your database — block revoked & Solana Force-Revoked contacts and attach X-FTDP-Consent-Proof headers.",
       modeLabel: "Open-Loop Blacklist + Header Proof",
@@ -1561,8 +1561,8 @@ const res = await sendWithFtdpGate({
       name: "Twilio",
       badge: "TCPA SMS & Voice Gate",
       ctaLabel: "Get SMS Gate .zip",
-      downloadUrl: "/downloads/ftdp-marketing-connectors.zip",
-      downloadFilename: "ftdp-marketing-connectors.zip",
+      downloadUrl: "/downloads/ftdp-twilio-connector.zip",
+      downloadFilename: "ftdp-twilio-connector.zip",
       sourceUrl: `${GH_PLUGINS}/connectors/twilio`,
       tagline: "Protect every text and phone call against $500–$1,500 TCPA penalties: blocks quiet hours (9 PM–8 AM local) and reassigned numbers automatically.",
       modeLabel: "Closed-Loop TCPA Send-Gate",
@@ -2196,6 +2196,7 @@ const res = await sendSmsWithFtdpGate({
                     </h3>
                     <select
                       className="ftd-input"
+                      aria-label="Simulator jurisdiction"
                       value={simJurisdiction}
                       onChange={(e) => setSimJurisdiction(e.target.value as "GDPR" | "CCPA" | "TCPA" | "EU_AI_ACT" | "GLOBAL")}
                       style={{ width: "auto" }}
@@ -2348,6 +2349,7 @@ const res = await sendSmsWithFtdpGate({
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
                     <select
                       className="ftd-input"
+                      aria-label="Send-gate mode"
                       value={gateMode}
                       onChange={(e) => setGateMode(e.target.value as "whitelist" | "blacklist")}
                       style={{ width: "auto" }}
@@ -2357,6 +2359,7 @@ const res = await sendSmsWithFtdpGate({
                     </select>
                     <select
                       className="ftd-input"
+                      aria-label="Send-gate purpose"
                       value={gatePurpose}
                       onChange={(e) => setGatePurpose(e.target.value as "marketing_email" | "marketing_sms" | "voice_call")}
                       style={{ width: "auto" }}
@@ -2368,6 +2371,7 @@ const res = await sendSmsWithFtdpGate({
                     {(gatePurpose === "marketing_sms" || gatePurpose === "voice_call") && (
                       <select
                         className="ftd-input"
+                        aria-label="Recipient local hour"
                         value={gateHour}
                         onChange={(e) => setGateHour(Number(e.target.value))}
                         style={{ width: "auto" }}
@@ -2424,6 +2428,7 @@ const res = await sendSmsWithFtdpGate({
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
                       <select
                         className="ftd-input"
+                        aria-label="Deployment for contacts and lists"
                         value={selectedDepId}
                         onChange={(e) => setSelectedDepId(e.target.value)}
                       >
@@ -2441,6 +2446,7 @@ const res = await sendSmsWithFtdpGate({
                       />
                       <select
                         className="ftd-input"
+                        aria-label="Filter contacts by purpose"
                         value={purposeFilter}
                         onChange={(e) => setPurposeFilter(e.target.value)}
                       >
@@ -2776,17 +2782,17 @@ const res = await sendSmsWithFtdpGate({
               ) : (
                 <form onSubmit={(e) => void handleSendBlindCampaign(e)} style={{ display: "grid", gap: 12 }}>
                   <div className="v2-grid-3" style={{ gap: 10 }}>
-                    <select className="ftd-input" value={selectedDepId} onChange={(e) => setSelectedDepId(e.target.value)}>
+                    <select className="ftd-input" aria-label="Deployment for blind campaign" value={selectedDepId} onChange={(e) => setSelectedDepId(e.target.value)}>
                       {myDeployments.map((d) => (
                         <option key={d.id} value={d.id}>{d.name}</option>
                       ))}
                     </select>
-                    <select className="ftd-input" value={blindKind} onChange={(e) => setBlindKind(e.target.value as "blind_email" | "offerbox" | "survey")}>
+                    <select className="ftd-input" aria-label="Blind campaign type" value={blindKind} onChange={(e) => setBlindKind(e.target.value as "blind_email" | "offerbox" | "survey")}>
                       <option value="blind_email">Blind Email Relay</option>
                       <option value="offerbox">Quiet OfferBox Item</option>
                       <option value="survey">Opted-In Survey</option>
                     </select>
-                    <select className="ftd-input" value={blindPurpose} onChange={(e) => setBlindPurpose(e.target.value)}>
+                    <select className="ftd-input" aria-label="Blind campaign consent purpose" value={blindPurpose} onChange={(e) => setBlindPurpose(e.target.value)}>
                       <option value="marketing_email">marketing_email</option>
                       <option value="surveys">surveys</option>
                       <option value="product_updates">product_updates</option>
@@ -2926,6 +2932,7 @@ const res = await sendSmsWithFtdpGate({
               <form onSubmit={(e) => void handlePublicVerify(e)} style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                 <select
                   className="ftd-input"
+                  aria-label="Verification lookup mode"
                   value={verifyMode}
                   onChange={(e) => setVerifyMode(e.target.value as "proof" | "certificate")}
                   style={{ width: "auto" }}

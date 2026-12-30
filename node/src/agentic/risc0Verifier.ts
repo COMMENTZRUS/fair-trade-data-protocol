@@ -16,7 +16,9 @@ export function resolvePinnedImageId(opts?: { strict?: boolean }): string {
   if (/^0x[0-9a-f]{64}$/.test(envRaw)) return envRaw;
 
   const isProd =
-    process.env.NODE_ENV === "production" || Boolean(process.env.RAILWAY_ENVIRONMENT);
+    process.env.NODE_ENV === "production" ||
+    process.env.FTDP_ENV === "production" ||
+    Boolean(process.env.RAILWAY_ENVIRONMENT);
   const allowDevFallback = process.env.FTDP_ALLOW_DEV_GROTH16_SRS === "true";
   const strictCeremony = process.env.FTDP_ZK_STRICT_CEREMONY === "true";
   const mustFailClosed =
@@ -156,21 +158,36 @@ export interface Groth16Proof {
   c: Groth16G1Coords;
 }
 
-function parseG1(coords: Groth16G1Coords) {
-  const pt = bls12_381.G1.ProjectivePoint.fromAffine({
-    x: BigInt(coords.x),
-    y: BigInt(coords.y),
-  });
+function parseG1(coords: Groth16G1Coords, allowZero = false) {
+  const x = BigInt(coords.x);
+  const y = BigInt(coords.y);
+  if (!allowZero && x === 0n && y === 0n) {
+    throw new Error("Unexpected point at infinity in G1");
+  }
+  const pt = bls12_381.G1.ProjectivePoint.fromAffine({ x, y });
   pt.assertValidity();
+  if (!allowZero && pt.equals(bls12_381.G1.ProjectivePoint.ZERO)) {
+    throw new Error("Unexpected point at infinity in G1");
+  }
   return pt;
 }
 
-function parseG2(coords: Groth16G2Coords) {
+function parseG2(coords: Groth16G2Coords, allowZero = false) {
+  const x0 = BigInt(coords.x[0]);
+  const x1 = BigInt(coords.x[1]);
+  const y0 = BigInt(coords.y[0]);
+  const y1 = BigInt(coords.y[1]);
+  if (!allowZero && x0 === 0n && x1 === 0n && y0 === 0n && y1 === 0n) {
+    throw new Error("Unexpected point at infinity in G2");
+  }
   const pt = bls12_381.G2.ProjectivePoint.fromAffine({
-    x: { c0: BigInt(coords.x[0]), c1: BigInt(coords.x[1]) },
-    y: { c0: BigInt(coords.y[0]), c1: BigInt(coords.y[1]) },
+    x: { c0: x0, c1: x1 },
+    y: { c0: y0, c1: y1 },
   });
   pt.assertValidity();
+  if (!allowZero && pt.equals(bls12_381.G2.ProjectivePoint.ZERO)) {
+    throw new Error("Unexpected point at infinity in G2");
+  }
   return pt;
 }
 
@@ -201,7 +218,7 @@ export function verifyGroth16PairingProof(params: {
     const gamma = parseG2(vk.gamma);
     const delta = parseG2(vk.delta);
 
-    let vkX = parseG1(vk.ic[0]);
+    let vkX = parseG1(vk.ic[0], false);
     for (let i = 0; i < publicInputs.length; i++) {
       const scalar = publicInputs[i];
       if (scalar < 0n || scalar >= bls12_381.fields.Fr.ORDER) {
@@ -210,8 +227,10 @@ export function verifyGroth16PairingProof(params: {
           reason: `Public input[${i}] is out of BLS12-381 scalar field range [0, r)`,
         };
       }
+      // Validate every vk.ic point unconditionally even when publicInputs[i] === 0n
+      const icPt = parseG1(vk.ic[i + 1], false);
       if (scalar !== 0n) {
-        vkX = vkX.add(parseG1(vk.ic[i + 1]).multiply(scalar));
+        vkX = vkX.add(icPt.multiply(scalar));
       }
     }
 

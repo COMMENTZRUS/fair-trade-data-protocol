@@ -490,10 +490,24 @@ test("4. DualChainMeteringWorker chunks EVM setSharesMultiMeta (<=150/tx) & Sola
   };
   const ag = ensureAgenticState(store);
   ag.publisherSignalCounts.u_evm = {};
+  const depIds: string[] = [];
   for (let i = 0; i < 320; i += 1) {
     const addr = ethers.getAddress("0x" + (i + 1).toString(16).padStart(40, "0"));
+    const dId = `${depId}_${i}`;
+    depIds.push(dId);
+    store.state.deployments[dId] = {
+      id: dId,
+      organizationId: "org_chunk",
+      name: `Chunk Site ${i}`,
+      adminAddress: addr,
+      payoutRail: "ethereum-usdc",
+      payoutWallet: addr,
+      flags: [],
+      createdAt: 1700000000,
+    };
     ag.publisherSignalCounts.u_evm[addr] = 5;
   }
+  store.state.unions.u_evm.deploymentIds = depIds;
 
   const wallet = ethers.Wallet.createRandom();
   const chunks: number[] = [];

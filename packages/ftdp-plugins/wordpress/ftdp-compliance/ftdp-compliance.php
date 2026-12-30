@@ -120,8 +120,8 @@ add_action('wp_enqueue_scripts', function () {
 
     if (get_option('ftdp_enqueue_snippet', '0') === '1') {
         // Optional SRI pinning: set `ftdp_snippet_sri` option (e.g. sha384-...) to enforce Subresource Integrity
-        // against the hosted snippet URL; regenerate whenever upgrading past v1.7.0.
-        wp_enqueue_script('ftdp-hosted-snippet', 'https://fairtradedata.org/sdk/ftdp-snippet.js', [], '1.7.0', true);
+        // against the hosted snippet URL; regenerate whenever upgrading past v1.8.0.
+        wp_enqueue_script('ftdp-hosted-snippet', 'https://fairtradedata.org/sdk/ftdp-snippet.js', [], '1.8.0', true);
     }
 });
 

@@ -172,7 +172,7 @@ test("Shopify HMAC & App Proxy verification, consent sync, and zero-PII GDPR red
     assert.equal(proxyOptIn.status, 201);
     assert.equal(proxyOptIn.headers.get("x-ftdp-detected-region"), "GDPR");
     assert.equal(calls[beforeProxy].body.jurisdiction, "GDPR");
-    assert.equal(calls[beforeProxy].body.snippetVersion, "1.7.0");
+    assert.equal(calls[beforeProxy].body.snippetVersion, "1.8.0");
     assert.equal(calls[beforeProxy + 1].body.contactPayload?.phone, "+14155550199");
 
     // 9. /proxy/revoke requires ownership confirmation token (returns 202 without erasing; executes on valid single-use token)
@@ -455,23 +455,93 @@ test("Shopify zero-PII retargeting auto-hooks: orders/paid suppression + restock
     assert.equal(inv2Json.actions.length, 1);
     assert.equal(inv2Json.actions[0].alertType, "restock");
 
-    // Direct helper check: compare_at_price triggers price_drop on first sighting
-    const directDrop = await handleRestockOrPriceDrop(
+    // Direct helper check: cold-cache compare_at_price must NOT emit duplicate price_drop on first sighting
+    const sharedCaches = { variantState: new Map(), inventoryState: new Map() };
+    const firstSighting = await handleRestockOrPriceDrop(
       "products/update",
       {
         title: "AI Tee",
         handle: "ai-tee",
         variants: [{ id: 99, price: "50.00", compare_at_price: "69.00", inventory_quantity: 4 }],
       },
-      config
+      config,
+      {},
+      sharedCaches
     );
-    assert.equal(directDrop.length, 1);
-    assert.equal(directDrop[0].alertType, "price_drop");
+    assert.equal(firstSighting.length, 0);
+    const secondDrop = await handleRestockOrPriceDrop(
+      "products/update",
+      {
+        title: "AI Tee",
+        handle: "ai-tee",
+        variants: [{ id: 99, price: "40.00", compare_at_price: "69.00", inventory_quantity: 4 }],
+      },
+      config,
+      {},
+      sharedCaches
+    );
+    assert.equal(secondDrop.length, 1);
+    assert.equal(secondDrop[0].alertType, "price_drop");
 
     // 5. shop/redact clears variant/inventory caches
     const sr = await sendHook("shop/redact", { shop_domain: "demo.myshopify.com" });
     assert.equal(sr.status, 200);
     assert.equal((await sr.json()).clearedLocalState, true);
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+  }
+});
+
+test("Multi-shop shop/redact isolates consumed revoke tokens and caches per shop", async () => {
+  const srv = createShopifyComplianceServer({
+    shopifyApiSecret: SECRET,
+    revokeTokenSecret: "revoke-secret-multi",
+    endpoint: "https://ftdp.example",
+    deploymentId: DEP_ID,
+    writeToken: "wt_test",
+    fetchImpl: async () => new Response(JSON.stringify({ revoked: true, revocationProofHash: "0x" + "11".repeat(32) }), { status: 200 }),
+  });
+  await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  try {
+    const port = srv.address().port;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const signQuery = (shop) => {
+      const msg = `path_prefix=/apps/ftdp-complianceshop=${shop}timestamp=${nowSec}`;
+      const sig = crypto.createHmac("sha256", SECRET).update(msg).digest("hex");
+      return `shop=${encodeURIComponent(shop)}&timestamp=${nowSec}&path_prefix=${encodeURIComponent("/apps/ftdp-compliance")}&signature=${sig}`;
+    };
+    const tokenB = createRevokeConfirmationToken({ subjectHash: hashEmail(DEP_ID, "b@example.com"), secret: "revoke-secret-multi", nowSec });
+
+    // Consume token on shop-b
+    const use1 = await fetch(`http://127.0.0.1:${port}/proxy/revoke?${signQuery("shop-b.myshopify.com")}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirmToken: tokenB }),
+    });
+    assert.equal(use1.status, 200);
+
+    // shop-a sends shop/redact
+    const rawRedact = Buffer.from(JSON.stringify({ shop_domain: "shop-a.myshopify.com" }));
+    const hmacRedact = crypto.createHmac("sha256", SECRET).update(rawRedact).digest("base64");
+    const redactA = await fetch(`http://127.0.0.1:${port}/webhooks/shopify/compliance`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Shopify-Topic": "shop/redact",
+        "X-Shopify-Shop-Domain": "shop-a.myshopify.com",
+        "X-Shopify-Hmac-Sha256": hmacRedact,
+      },
+      body: rawRedact,
+    });
+    assert.equal(redactA.status, 200);
+
+    // Replay on shop-b must still be rejected with 403
+    const replayB = await fetch(`http://127.0.0.1:${port}/proxy/revoke?${signQuery("shop-b.myshopify.com")}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirmToken: tokenB }),
+    });
+    assert.equal(replayB.status, 403);
   } finally {
     await new Promise((resolve) => srv.close(resolve));
   }

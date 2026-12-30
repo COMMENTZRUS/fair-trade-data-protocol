@@ -153,7 +153,7 @@ const USE_CASES: UseCaseProfile[] = [
     challenge:
       "Multi-company data alliances, research consortia, and AI dataset collectives need enforceable, dilution-proof ownership splits where partners can transfer or restructure revenue rights without breaking dividend accounting.",
     solution:
-      "Launch on FTDP's audited Solana Token-2022 Transfer-Hook MultiSplitter (`7SnCic1...RmyFsw`). Share supply is locked at launch (mint authority revoked). Whenever a partner transfers or burns shares, the on-chain Transfer Hook automatically checkpoints accrued USDC rewards for the seller while routing future USDC payouts seamlessly to the new holder.",
+      "Launch on FTDP's internally audited Solana Token-2022 Transfer-Hook MultiSplitter (`7SnCic1...RmyFsw`). Share supply is locked at launch (mint authority revoked). Whenever a partner transfers or burns shares, the on-chain Transfer Hook automatically checkpoints accrued USDC rewards for the seller while routing future USDC payouts seamlessly to the new holder.",
     metrics: [
       { label: "Supply Integrity", value: "Immutable / Locked" },
       { label: "Transfer Accounting", value: "Automatic Hook" },
@@ -951,7 +951,7 @@ export function UseCasesPage({
                   <tr>
                     <td><strong>Publisher Revenue Share</strong></td>
                     <td>Opaque black-box take rates (35–60% lost to ad-tech middlemen)</td>
-                    <td><strong style={{ color: "#15803d" }}>96.5% Publisher / 3.5% Foundation</strong> enforced by audited smart contracts</td>
+                    <td><strong style={{ color: "#15803d" }}>96.5% Publisher / 3.5% Foundation</strong> enforced by internally audited smart contracts</td>
                   </tr>
                   <tr>
                     <td><strong>Settlement Asset &amp; Speed</strong></td>

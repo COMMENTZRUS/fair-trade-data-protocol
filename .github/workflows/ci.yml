@@ -175,6 +175,10 @@ jobs:
           solana --version
           cargo build-sbf --version
       - name: Build Solana SBF programs (admin-union & spl-union)
+        # NOTE: Agave v2.1.21 CI builds with default platform tools (see commits e57cef0 & 48520a8,
+        # which dropped `--tools-version v1.58 --arch v3` after GH Actions CI failures).
+        # Deploy workflows (`solana-devnet-deploy.yml`, `solana-mainnet-deploy.yml`) still pass
+        # `--tools-version v1.58 --arch v3`; validate on a live Agave runner before unifying.
         run: |
           export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
           mkdir -p contracts-solana/admin-union/target/deploy contracts-solana/spl-union/target/deploy
@@ -321,34 +325,89 @@ jobs:
             const crypto = require("crypto");
             const { execFileSync } = require("child_process");
             const sha = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
+            const forbidden = (rel) =>
+              /(^|\/)(\.env(?!\.example)|node_modules|\.git)(\/|$)|\.test\.|\.(?:pem|key)$|-keypair\.json$|(^|\/)(?:id|ftdp-state|ftdp-pii-vault)\.json$|\.DS_Store$/i.test(rel);
+            const includeSrc = (rel) => {
+              const parts = rel.split("/");
+              if (parts.some((p) => p === "test" || p === "tests" || p === "node_modules" || p === ".git" || p === ".DS_Store")) return false;
+              const base = parts[parts.length - 1];
+              if (/\.test\.(?:m?js|cjs|ts)$/i.test(base)) return false;
+              if (base === ".env" || (base.startsWith(".env.") && base !== ".env.example")) return false;
+              if (/\.(?:pem|key)$/i.test(base) || /-keypair\.json$/i.test(base) || /^(?:id|ftdp-state|ftdp-pii-vault)\.json$/i.test(base)) return false;
+              return true;
+            };
+            const walk = (dir, root = dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+              const full = path.join(dir, e.name);
+              return e.isDirectory() ? walk(full, root) : [full];
+            });
             const checks = [
-              ["apps/portal/public/downloads/ftdp-wordpress-plugin.zip", "ftdp-compliance/", "packages/ftdp-plugins/wordpress/ftdp-compliance"],
-              ["apps/portal/public/downloads/ftdp-shopify-app.zip", "ftdp-shopify-compliance/", "packages/ftdp-plugins/shopify"],
-              ["apps/portal/public/downloads/ftdp-marketing-connectors.zip", "ftdp-marketing-connectors/", "packages/ftdp-plugins/connectors"],
+              { zip: "apps/portal/public/downloads/ftdp-wordpress-plugin.zip", prefix: "ftdp-compliance", sources: [{ dir: "packages/ftdp-plugins/wordpress/ftdp-compliance", destPrefix: "" }] },
+              { zip: "apps/portal/public/downloads/ftdp-shopify-app.zip", prefix: "ftdp-shopify-compliance", sources: [{ dir: "packages/ftdp-plugins/shopify", destPrefix: "" }] },
+              ...["hubspot", "klaviyo", "mailchimp", "sendgrid", "twilio"].map((name) => ({
+                zip: `apps/portal/public/downloads/ftdp-${name}-connector.zip`,
+                prefix: `ftdp-${name}-connector`,
+                sources: [
+                  { file: "packages/ftdp-plugins/connectors/ftdp-http.mjs", dest: "connectors/ftdp-http.mjs" },
+                  { dir: `packages/ftdp-plugins/connectors/${name}`, destPrefix: `connectors/${name}` },
+                  { file: "packages/ftdp-plugins/README.md", dest: "README.md" },
+                ],
+              })),
+              {
+                zip: "apps/portal/public/downloads/ftdp-zapier-blueprint.zip",
+                prefix: "ftdp-zapier-blueprint",
+                sources: [
+                  { dir: "packages/ftdp-plugins/zapier", destPrefix: "zapier" },
+                  { file: "packages/ftdp-plugins/README.md", dest: "README.md" },
+                ],
+              },
+              {
+                zip: "apps/portal/public/downloads/ftdp-marketing-connectors.zip",
+                prefix: "ftdp-marketing-connectors",
+                sources: [
+                  { dir: "packages/ftdp-plugins/connectors", destPrefix: "" },
+                  { dir: "packages/ftdp-plugins/zapier", destPrefix: "zapier" },
+                  { file: "packages/ftdp-plugins/README.md", dest: "README.md" },
+                ],
+              },
             ];
-            for (const [zipPath, prefix, srcRoot] of checks) {
+            for (const { zip, prefix, sources } of checks) {
               const tmp = fs.mkdtempSync("/tmp/ftdp-zip-");
-              execFileSync("unzip", ["-q", zipPath, "-d", tmp]);
-              const base = path.join(tmp, prefix);
-              const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
-                const full = path.join(dir, e.name);
-                return e.isDirectory() ? walk(full) : [full];
-              });
-              for (const file of walk(base)) {
-                const rel = path.relative(base, file);
-                if (/(^|\/)\.env($|\.)(?!example$)/.test(rel) || /\.test\./.test(rel)) {
-                  throw new Error("Forbidden file in " + zipPath + ": " + rel);
+              try {
+                execFileSync("unzip", ["-q", zip, "-d", tmp]);
+                const base = path.join(tmp, prefix);
+                const expected = new Map();
+                for (const s of sources) {
+                  if (s.file) {
+                    expected.set(s.dest, sha(s.file));
+                  } else {
+                    for (const full of walk(s.dir)) {
+                      const rel = path.relative(s.dir, full).replace(/\\/g, "/");
+                      if (!includeSrc(rel)) continue;
+                      const dest = s.destPrefix ? `${s.destPrefix}/${rel}` : rel;
+                      expected.set(dest, sha(full));
+                    }
+                  }
                 }
-                let src = path.join(srcRoot, rel);
-                if (zipPath.includes("connectors") && rel === "README.md") src = "packages/ftdp-plugins/README.md";
-                if (zipPath.includes("connectors") && rel.startsWith("zapier/")) src = path.join("packages/ftdp-plugins", rel);
-                if (!fs.existsSync(src) || sha(file) !== sha(src)) {
-                  throw new Error("ZIP drift in " + zipPath + ": " + rel);
+                const actual = new Map();
+                for (const full of walk(base)) {
+                  const rel = path.relative(base, full).replace(/\\/g, "/");
+                  if (forbidden(rel)) {
+                    throw new Error("Forbidden file in " + zip + ": " + rel);
+                  }
+                  actual.set(rel, sha(full));
                 }
+                for (const [k, v] of expected) {
+                  if (!actual.has(k)) throw new Error("Missing file in " + zip + ": " + k);
+                  if (actual.get(k) !== v) throw new Error("ZIP drift in " + zip + ": " + k);
+                }
+                for (const k of actual.keys()) {
+                  if (!expected.has(k)) throw new Error("Extra file in " + zip + ": " + k);
+                }
+              } finally {
+                fs.rmSync(tmp, { recursive: true, force: true });
               }
-              fs.rmSync(tmp, { recursive: true, force: true });
             }
-            console.log("Plugin ZIP parity OK");
+            console.log("Plugin ZIP parity OK (9/9 archives, bidirectional + leak scan)");
           '
 
   security-audit:

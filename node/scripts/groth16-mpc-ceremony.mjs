@@ -37,10 +37,23 @@ const subR = (a, b) => modR(modR(a) - modR(b));
 const invR = (a) => Fr.inv(modR(a));
 
 function randScalar() {
+  // 384 random bits mod 255-bit Fr.ORDER yields negligible (< 2^-129) modulo bias
   while (true) {
-    const v = modR(BigInt(`0x${crypto.randomBytes(32).toString("hex")}`));
+    const v = modR(BigInt(`0x${crypto.randomBytes(48).toString("hex")}`));
     if (v !== 0n) return v;
   }
+}
+
+function validateLabel(label) {
+  if (typeof label !== "string") throw new Error("Contributor label must be a string");
+  const trimmed = label.trim();
+  if (!trimmed || trimmed.length > 80) {
+    throw new Error("Contributor label must be 1..80 non-empty characters");
+  }
+  if (trimmed.includes("|")) {
+    throw new Error("Contributor label must not contain '|'");
+  }
+  return trimmed;
 }
 
 function g1ToCoords(pt) {
@@ -123,7 +136,8 @@ function proveKnowledgeG1(scalar, domain, prevHash, label) {
 function verifyKnowledgeG1(proof, domain, prevHash, label) {
   const pk = coordsToG1(proof.pk);
   const rPt = coordsToG1(proof.r);
-  const z = modR(BigInt(proof.z));
+  const z = BigInt(proof.z);
+  if (z < 0n || z >= R) return false;
   const c = schnorrChallenge(domain, prevHash, label, proof.pk, proof.r);
   const lhs = mulG1(G1.BASE, z);
   const rhs = rPt.add(mulG1(pk, c));
@@ -190,9 +204,14 @@ export function initTranscript() {
 }
 
 export function contributeTranscript(transcript, labelRaw) {
-  const label = String(labelRaw || `contributor-${transcript.roundCount + 1}`).trim().slice(0, 80);
   if (transcript.schema !== TRANSCRIPT_SCHEMA || transcript.circuitId !== CIRCUIT_ID) {
     throw new Error("Unsupported ceremony transcript schema or circuitId");
+  }
+  const label = validateLabel(
+    labelRaw === undefined ? `contributor-${transcript.roundCount + 1}` : String(labelRaw)
+  );
+  if (transcript.rounds.some((r) => r.label === label)) {
+    throw new Error(`Duplicate contributor label "${label}" (labels must be unique across rounds)`);
   }
   const prevState = transcript.state;
   const prevHash = transcript.transcriptHash;
@@ -202,7 +221,7 @@ export function contributeTranscript(transcript, labelRaw) {
   const gamma = randScalar();
   const delta = randScalar();
   let tau = randScalar();
-  while (tau === 1n) tau = randScalar();
+  while (tau === 1n || tau === 2n) tau = randScalar();
 
   const tauSq = mulR(tau, tau);
   const invGamma = invR(gamma);
@@ -269,6 +288,13 @@ export function verifyTranscript(transcript) {
   if (!transcript || transcript.schema !== TRANSCRIPT_SCHEMA || transcript.circuitId !== CIRCUIT_ID) {
     return { ok: false, error: "Invalid transcript schema or circuitId" };
   }
+  if (!Array.isArray(transcript.rounds) || transcript.roundCount !== transcript.rounds.length) {
+    return { ok: false, error: "Transcript roundCount does not match rounds.length" };
+  }
+  const canonicalGenesis = initTranscript();
+  if (computeStateHash(transcript.initialState) !== computeStateHash(canonicalGenesis.initialState)) {
+    return { ok: false, error: "Initial state does not match canonical genesis state" };
+  }
   const expectedGenesis = computeStateHash({
     schema: TRANSCRIPT_SCHEMA,
     circuitId: CIRCUIT_ID,
@@ -280,10 +306,23 @@ export function verifyTranscript(transcript) {
 
   let prevState = transcript.initialState;
   let prevHash = expectedGenesis;
+  const seenLabels = new Set();
 
   for (let i = 0; i < transcript.rounds.length; i++) {
     const r = transcript.rounds[i];
     if (r.round !== i + 1) return { ok: false, error: `Unexpected round index at ${i}` };
+    try {
+      const checkedLabel = validateLabel(r.label);
+      if (checkedLabel !== r.label) {
+        return { ok: false, error: `Untrimmed contributor label at round ${r.round}` };
+      }
+    } catch (err) {
+      return { ok: false, error: `Invalid contributor label at round ${r.round}: ${err.message}` };
+    }
+    if (seenLabels.has(r.label)) {
+      return { ok: false, error: `Duplicate contributor label "${r.label}" at round ${r.round}` };
+    }
+    seenLabels.add(r.label);
     if (r.prevTranscriptHash !== prevHash) return { ok: false, error: `Broken hash chain at round ${r.round}` };
     if (r.roundHash !== computeRoundHash(r)) return { ok: false, error: `Tampered roundHash at round ${r.round}` };
     if (r.stateHash !== computeStateHash(r.stateAfter)) {
@@ -560,15 +599,25 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     } else if (cmd === "finalize") {
       const inFile = path.resolve(getArg(args, "--in") || "");
       const outFile = path.resolve(getArg(args, "--out") || "ftdp-groth16-ceremony-keypair.json");
-      const minC = Number(getArg(args, "--min-contributors") || "2");
+      const rawMinC = getArg(args, "--min-contributors");
+      let minC = 2;
+      if (rawMinC !== undefined) {
+        if (!/^\d+$/.test(rawMinC.trim())) {
+          throw new Error(`Invalid --min-contributors "${rawMinC}" (expected positive integer)`);
+        }
+        minC = Number(rawMinC.trim());
+        if (!Number.isSafeInteger(minC) || minC < 1) {
+          throw new Error(`Invalid --min-contributors "${rawMinC}" (expected integer >= 1)`);
+        }
+      }
       const t = JSON.parse(fs.readFileSync(inFile, "utf8"));
-      const keypair = finalizeTranscript(t, Number.isFinite(minC) && minC >= 1 ? minC : 2);
+      const keypair = finalizeTranscript(t, minC);
       fs.writeFileSync(outFile, JSON.stringify(keypair, null, 2) + "\n", { mode: 0o600 });
       console.log(`Finalized trapdoor-free keypair (${keypair.contributorCount} rounds) -> ${outFile}`);
       console.log(`vkDigest: ${keypair.vkDigest}`);
       console.log(`Next steps when ready to rotate live extensions:`);
-      console.log(`  1. Upload ${outFile} to a private volume on Railway and set FTDP_ZK_CEREMONY_KEY_PATH + FTDP_ZK_STRICT_CEREMONY=true`);
-      console.log(`  2. Re-run: node apps/passport-extension/scripts/build-zk-verifier.mjs`);
+      console.log(`  1. Upload ${outFile} to a private volume on Railway and set FTDP_ZK_CEREMONY_KEY_PATH + FTDP_RISC0_IMAGE_ID + FTDP_ZK_STRICT_CEREMONY=true`);
+      console.log(`  2. Re-run: FTDP_ZK_CEREMONY_KEY_PATH=${outFile} node apps/passport-extension/scripts/build-zk-verifier.mjs`);
       console.log(`  3. Re-package & publish Chrome Web Store / Mozilla AMO extension updates`);
     } else {
       console.log("Usage: node node/scripts/groth16-mpc-ceremony.mjs <init|contribute|verify|finalize> ...");
