@@ -28,7 +28,11 @@ interface OnboardWizardProps {
     payoutRail: UsdcPayoutRail;
     payoutWallet: string;
     unionId: string;
-  }) => Promise<{ deploymentId: string; domainRecord: DomainRecord } | null>;
+  }) => Promise<{
+    deploymentId: string;
+    domainRecord: DomainRecord;
+    privateUnion?: { id: string; name: string };
+  } | null>;
   onVerifyDomain: (deploymentId: string, domain: string) => Promise<DomainRecord | null>;
   onSendTestEvent: (
     deploymentId: string,
@@ -57,6 +61,7 @@ export function OnboardWizard(props: OnboardWizardProps) {
   const [busy, setBusy] = useState(false);
   const [deploymentId, setDeploymentId] = useState("");
   const [domainRecord, setDomainRecord] = useState<DomainRecord | null>(null);
+  const [createdPrivateUnion, setCreatedPrivateUnion] = useState<{ id: string; name: string } | null>(null);
   const [testSent, setTestSent] = useState(false);
   const [streamCount, setStreamCount] = useState(0);
 
@@ -133,6 +138,7 @@ export function OnboardWizard(props: OnboardWizardProps) {
         setDeploymentId(result.deploymentId);
         setDomainRecord(result.domainRecord);
         setDomain(result.domainRecord.domain);
+        if (result.privateUnion) setCreatedPrivateUnion(result.privateUnion);
       }
     } finally {
       setBusy(false);
@@ -176,6 +182,7 @@ export function OnboardWizard(props: OnboardWizardProps) {
     setFormError("");
     setDeploymentId("");
     setDomainRecord(null);
+    setCreatedPrivateUnion(null);
     setTestSent(false);
     setStreamCount(0);
     setStep(2);
@@ -551,6 +558,24 @@ export function OnboardWizard(props: OnboardWizardProps) {
                     Copy Meta Tag
                   </button>
                 </div>
+
+                {createdPrivateUnion && (
+                  <div
+                    className="ftd-sub-box"
+                    style={{ background: "#ECFDF5", borderColor: "rgba(5, 150, 105, 0.3)", marginBottom: "1.1em" }}
+                  >
+                    <strong style={{ color: "#065F46", fontSize: "0.9rem" }}>
+                      Private Data Union Ready (Included Free)
+                    </strong>
+                    <div style={{ fontSize: "0.84rem", color: "#064E3B", marginTop: 4 }}>
+                      We automatically created <strong>{createdPrivateUnion.name}</strong> (<code>{createdPrivateUnion.id}</code>)
+                      for this website — available on every plan, including the Free Community Tier.{" "}
+                      <a href="#private-unions" style={{ color: "#047857", fontWeight: 600 }}>
+                        Open Private Data Unions →
+                      </a>
+                    </div>
+                  </div>
+                )}
 
                 <div className="ftd-btn-group">
                   <button

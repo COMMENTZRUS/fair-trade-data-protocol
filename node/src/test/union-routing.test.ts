@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { inferRelevantUnionIds, enrollDeploymentInRelevantUnions } from "../agentic/unionRouting";
+import { ensureDeploymentPrivateUnion } from "../agentic/enterpriseRooms";
+import { signJwt } from "../auth";
 import { FtdpStore } from "../store";
 import { createFtdpServer } from "../server";
 
@@ -260,5 +262,182 @@ test("inferRelevantUnionIds avoids substring false positives", () => {
       ["du_ai_training_verified", "ftdp-panorama-behavioral-ad-union"],
       `Unexpected category union match for ${host}: ${got.join(", ")}`
     );
+  }
+});
+
+test("every website signup (including Free Tier & autoEnrollUnions:false) auto-creates a Private Data Union", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ftdp-auto-pdu-"));
+  const store = new FtdpStore(tmpDir);
+  try {
+    seedCanonicalUnions(store);
+    const jwtSecret = "auto-pdu-test-secret-0123456789abcdef";
+    const server = createFtdpServer({
+      store,
+      apiKey: "auto-pdu-admin-key",
+      jwtSecret,
+      txtResolver: async (_host) => [["ftdp-verify=ok"]],
+    });
+
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    const privyOwnerToken = signJwt(
+      { authProvider: "privy", privyUserId: "did:privy:owner-free-1", exp },
+      jwtSecret
+    );
+    const strangerToken = signJwt(
+      { authProvider: "privy", privyUserId: "did:privy:stranger-1", exp },
+      jwtSecret
+    );
+
+    // 1. Free-tier Privy email signup (zero wallet) with autoEnrollUnions:false STILL gets its own Private Data Union
+    const depId = "0x" + "aa".repeat(32);
+    const createRes = await server.fetchImpl("http://ftdp.local/api/v1/deployments", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${privyOwnerToken}`,
+      },
+      body: JSON.stringify({
+        id: depId,
+        organizationId: "org-free-bakery",
+        name: "Corner Bakery",
+        autoEnrollUnions: false,
+        flags: [],
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const createJson = (await createRes.json()) as {
+      enrolledUnionIds: string[];
+      privateUnion: {
+        id: string;
+        name: string;
+        myRole: string;
+        autoCreated: boolean;
+        autoCreatedForDeploymentId: string;
+        deploymentIds: string[];
+      };
+    };
+    assert.deepEqual(createJson.enrolledUnionIds, [], "public union opt-out stays respected");
+    assert.ok(createJson.privateUnion, "privateUnion must be auto-created on signup");
+    assert.equal(createJson.privateUnion.myRole, "owner");
+    assert.equal(createJson.privateUnion.autoCreated, true);
+    assert.equal(createJson.privateUnion.autoCreatedForDeploymentId, depId);
+    assert.deepEqual(createJson.privateUnion.deploymentIds, [depId]);
+    assert.equal(createJson.privateUnion.name, "Corner Bakery Private Data Union");
+
+    const pduId = createJson.privateUnion.id;
+
+    // 2. Owner sees it via GET /v1/private-unions and can add a Pixel ID; stranger is rejected (403)
+    const listOwner = (await (
+      await server.fetchImpl("http://ftdp.local/v1/private-unions", {
+        headers: { Authorization: `Bearer ${privyOwnerToken}` },
+      })
+    ).json()) as { data: Array<{ id: string; myRole: string; autoCreated: boolean }> };
+    assert.equal(listOwner.data.length, 1);
+    assert.equal(listOwner.data[0].id, pduId);
+    assert.equal(listOwner.data[0].myRole, "owner");
+    assert.equal(listOwner.data[0].autoCreated, true);
+
+    const strangerDetail = await server.fetchImpl(`http://ftdp.local/v1/private-unions/${pduId}`, {
+      headers: { Authorization: `Bearer ${strangerToken}` },
+    });
+    assert.equal(strangerDetail.status, 403);
+
+    const addPixel = await server.fetchImpl(`http://ftdp.local/v1/private-unions/${pduId}/pixels`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${privyOwnerToken}`,
+      },
+      body: JSON.stringify({
+        network: "meta",
+        pixelId: "123456789012345",
+        label: "Bakery Meta Pixel",
+      }),
+    });
+    assert.equal(addPixel.status, 201);
+
+    // 3. Registering a domain updates autoCreatedDomain without creating duplicates
+    const domRes = await server.fetchImpl(`http://ftdp.local/api/v1/deployments/${depId}/domains`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${privyOwnerToken}`,
+      },
+      body: JSON.stringify({ domain: "cornerbakery.example" }),
+    });
+    assert.equal(domRes.status, 201);
+    const domBody = (await domRes.json()) as { privateUnionId: string };
+    assert.equal(domBody.privateUnionId, pduId);
+
+    const listAfterDom = (await (
+      await server.fetchImpl("http://ftdp.local/v1/private-unions", {
+        headers: { Authorization: `Bearer ${privyOwnerToken}` },
+      })
+    ).json()) as { data: Array<{ id: string; autoCreatedDomain?: string }> };
+    assert.equal(listAfterDom.data.length, 1);
+    assert.equal(listAfterDom.data[0].autoCreatedDomain, "cornerbakery.example");
+
+    // 4. Explicit DELETE marks privateUnionAutoDeleted so ensureDeploymentPrivateUnion won't resurrect it
+    const delRes = await server.fetchImpl(`http://ftdp.local/v1/private-unions/${pduId}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${privyOwnerToken}` },
+    });
+    assert.equal(delRes.status, 200);
+    assert.equal(ensureDeploymentPrivateUnion(store, store.state.deployments[depId]), null);
+
+    // 5. Auto-created site unions do NOT consume the manual 50-union per-owner quota
+    const ag = store.state.agentic as { privateUnions: Record<string, unknown> };
+    for (let i = 0; i < 50; i++) {
+      const extraId = "0x" + (i + 1).toString(16).padStart(64, "0");
+      store.state.deployments[extraId] = {
+        id: extraId,
+        organizationId: `org-extra-${i}`,
+        name: `Extra Site ${i}`,
+        adminAddress: "0x0000000000000000000000000000000000000000",
+        ownerPrivyId: "did:privy:owner-free-1",
+        flags: [],
+        createdAt: 1700000000,
+      };
+      const ensured = ensureDeploymentPrivateUnion(store, store.state.deployments[extraId]);
+      assert.ok(ensured?.created);
+    }
+    assert.ok(Object.keys(ag.privateUnions).length >= 50);
+    const manualRes = await server.fetchImpl("http://ftdp.local/v1/private-unions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${privyOwnerToken}`,
+      },
+      body: JSON.stringify({ name: "Manual Partner Alliance" }),
+    });
+    assert.equal(manualRes.status, 201, "auto-created site unions must not exhaust manual quota");
+
+    // 6. Deleting an unused website deployment cleans up its auto-created Private Data Union
+    const cleanupDepId = "0x" + "bb".repeat(32);
+    const cleanupCreate = (await (
+      await server.fetchImpl("http://ftdp.local/api/v1/deployments", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${strangerToken}`,
+        },
+        body: JSON.stringify({
+          id: cleanupDepId,
+          organizationId: "org-temp-site",
+          name: "Temp Site",
+          flags: [],
+        }),
+      })
+    ).json()) as { privateUnion: { id: string } };
+    assert.ok(ag.privateUnions[cleanupCreate.privateUnion.id]);
+    const delDep = await server.fetchImpl(`http://ftdp.local/api/v1/deployments/${cleanupDepId}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${strangerToken}` },
+    });
+    assert.equal(delDep.status, 200);
+    assert.equal(ag.privateUnions[cleanupCreate.privateUnion.id], undefined);
+  } finally {
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

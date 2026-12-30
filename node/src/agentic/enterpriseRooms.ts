@@ -64,7 +64,7 @@ const CLEAN_ROOM_ROLE_RANK: Record<CleanRoomRole, number> = {
 };
 
 const MAX_PRIVATE_UNIONS_PER_OWNER = 50;
-const MAX_PRIVATE_UNIONS_GLOBAL = 500;
+const MAX_PRIVATE_UNIONS_GLOBAL = 5000;
 const MAX_CLEAN_ROOMS_PER_OWNER = 50;
 const MAX_CLEAN_ROOMS_GLOBAL = 500;
 const MAX_DATASETS_PER_ROOM = 10;
@@ -140,6 +140,9 @@ export interface PrivateDataUnionRecord {
   approvedMembers: string[];
   approvedBuyers: string[];
   deploymentIds: string[];
+  /** Set when automatically provisioned for a website signup (included free on every tier). */
+  autoCreatedForDeploymentId?: string;
+  autoCreatedDomain?: string;
   /** Optional consent-gated ad-network Pixel IDs (visible to approved members & owner only) */
   pixelConfigs?: import("./pixelBridge").PrivateUnionPixelConfig[];
   invites: EnterpriseInvite[];
@@ -664,12 +667,17 @@ export function sanitizePrivateUnionForCaller(
     myRole: isOwner ? "owner" : isMember && isBuyer ? "both" : isMember ? "member" : isBuyer ? "buyer" : "none",
     onChainPlan: isOwner ? union.onChainPlan : publicOnChainPlan,
     stats: union.stats,
+    autoCreated: Boolean(union.autoCreatedForDeploymentId),
     createdAt: union.createdAt,
     updatedAt: union.updatedAt,
     ...(isMember ? { pixelConfigs: union.pixelConfigs || [] } : {}),
     ...(isOwner
       ? {
           ownerId: union.ownerId,
+          ...(union.autoCreatedForDeploymentId
+            ? { autoCreatedForDeploymentId: union.autoCreatedForDeploymentId }
+            : {}),
+          ...(union.autoCreatedDomain ? { autoCreatedDomain: union.autoCreatedDomain } : {}),
           approvedMembers: union.approvedMembers,
           approvedBuyers: union.approvedBuyers,
           deploymentIds: union.deploymentIds,
@@ -710,7 +718,9 @@ export function createPrivateUnion(
   if (allUnions.length >= MAX_PRIVATE_UNIONS_GLOBAL) {
     return { ok: false, status: 429, error: "Global Private Data Union capacity reached." };
   }
-  const ownCount = allUnions.filter((u) => callerHasAccess(caller, u.ownerId)).length;
+  const ownCount = allUnions.filter(
+    (u) => !u.autoCreatedForDeploymentId && callerHasAccess(caller, u.ownerId)
+  ).length;
   if (!caller.isOperator && ownCount >= MAX_PRIVATE_UNIONS_PER_OWNER) {
     return { ok: false, status: 429, error: `Maximum ${MAX_PRIVATE_UNIONS_PER_OWNER} Private Data Unions per account.` };
   }
@@ -821,6 +831,187 @@ export function createPrivateUnion(
   ag.privateUnions![id] = union;
   store.persist();
   return { ok: true, union };
+}
+
+export interface AutoPrivateUnionOptions {
+  domain?: string;
+  category?: string;
+  session?: AuthSession | null;
+  nowSec?: number;
+}
+
+/**
+ * Idempotently provisions a dedicated, invite-only Private Data Union for a website deployment.
+ * Included on every tier (including Free Community Tier) with zero fees or utility tokens.
+ */
+export function ensureDeploymentPrivateUnion(
+  store: FtdpStore,
+  dep: {
+    id: string;
+    name: string;
+    organizationId?: string;
+    adminAddress?: string;
+    ownerPrivyId?: string;
+    ownerVerifiedWallet?: string;
+    payoutRail?: string;
+    privateUnionAutoDeleted?: boolean;
+  },
+  opts: AutoPrivateUnionOptions = {}
+): { union: PrivateDataUnionRecord; created: boolean; changed: boolean } | null {
+  if (!dep?.id || dep.privateUnionAutoDeleted) return null;
+  const ag = ensureAgenticState(store);
+  const allUnions = ag.privateUnions || {};
+
+  const cleanDomain =
+    typeof opts.domain === "string" && opts.domain.trim()
+      ? opts.domain.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "").slice(0, 120)
+      : undefined;
+  const safeDomain = cleanDomain && !scanForRawPii(cleanDomain, "domain") ? cleanDomain : undefined;
+
+  const existing = Object.values(allUnions).find((u) => u.autoCreatedForDeploymentId === dep.id);
+  if (existing) {
+    let changed = false;
+    if (!existing.deploymentIds.includes(dep.id)) {
+      existing.deploymentIds.push(dep.id);
+      changed = true;
+    }
+    if (safeDomain && !existing.autoCreatedDomain) {
+      existing.autoCreatedDomain = safeDomain;
+      changed = true;
+    }
+    if (changed) existing.updatedAt = opts.nowSec ?? Math.floor(Date.now() / 1000);
+    return { union: existing, created: false, changed };
+  }
+
+  if (Object.keys(allUnions).length >= MAX_PRIVATE_UNIONS_GLOBAL) {
+    return null;
+  }
+
+  const depHex = dep.id.toLowerCase().replace(/^0x/, "");
+  const shortId = `pdu_site_${depHex.slice(0, 16)}`;
+  const id = !Object.hasOwn(allUnions, shortId) ? shortId : `pdu_site_${depHex}`;
+  if (Object.hasOwn(allUnions, id)) {
+    return { union: allUnions[id], created: false, changed: false };
+  }
+
+  // Match extractCallerIdentities() priority so the owner immediately sees & controls the union
+  const session = opts.session ?? null;
+  const candidates: string[] = [];
+  const pushCandidate = (raw?: string | null) => {
+    if (!raw || typeof raw !== "string") return;
+    const norm = normalizeId(raw);
+    if (!isNonEmptyIdentity(norm) || norm === ZERO_EVM_ADDRESS) return;
+    if (!candidates.includes(norm)) candidates.push(norm);
+  };
+  pushCandidate(dep.ownerPrivyId);
+  pushCandidate(session?.privyUserId);
+  pushCandidate(dep.ownerVerifiedWallet);
+  pushCandidate(session?.verifiedWallet);
+  pushCandidate(dep.adminAddress);
+  pushCandidate(session?.subject);
+
+  const ownerId = candidates[0] || "operator";
+  const ownerWallet =
+    candidates.find((c) => ethers.isAddress(c)) ||
+    (dep.ownerVerifiedWallet && dep.ownerVerifiedWallet.toLowerCase() !== ZERO_EVM_ADDRESS
+      ? normalizeId(dep.ownerVerifiedWallet)
+      : undefined);
+  const ownerLabel = ownerWallet
+    ? ethers.isAddress(ownerWallet)
+      ? ethers.getAddress(ownerWallet)
+      : ownerWallet
+    : ownerId === "operator"
+    ? "Operator"
+    : pseudonymizeId(ownerId);
+
+  const approvedSet = new Set<string>([ownerId]);
+  if (ownerWallet) approvedSet.add(ownerWallet);
+  const approvedList = Array.from(approvedSet);
+
+  const rawSiteLabel = sanitizeLabel(dep.name, safeDomain || `Website ${depHex.slice(0, 8)}`, 72);
+  const siteLabel =
+    rawSiteLabel.length >= 2 && !scanForRawPii(rawSiteLabel, "name")
+      ? rawSiteLabel
+      : safeDomain || `Website ${depHex.slice(0, 8)}`;
+  const name = `${siteLabel} Private Data Union`.slice(0, 100);
+  const description = sanitizeLabel(
+    `Private, invite-only Data Union automatically created for ${siteLabel} (Free Community Tier included). Zero raw PII exposed; ready for consent-gated Pixel IDs and partner invites.`,
+    "Private, invite-only FTDP Data Union automatically provisioned for this website.",
+    360
+  );
+  const rawCategory = sanitizeLabel(opts.category, "website-private", 48);
+  const category = !scanForRawPii(rawCategory, "category") ? rawCategory : "website-private";
+
+  const complianceProfile: ComplianceProfile = "US-CCPA";
+  const visibility = "invite_only" as const;
+  const settlementRail: SettlementRail =
+    dep.payoutRail === "ethereum-usdc" ? "ethereum-usdc" : "solana-usdc";
+  const pricePerQueryUsdc = 5;
+  const publisherSplitBps = 9650;
+  const protocolFeeBps = 350;
+  const nowSec = opts.nowSec ?? Math.floor(Date.now() / 1000);
+
+  const salt = ethers.hexlify(crypto.randomBytes(32)).toLowerCase();
+  const creatorEvm = ownerWallet && ethers.isAddress(ownerWallet) ? ethers.getAddress(ownerWallet) : null;
+  const unionIdDerivedFromCreator = Boolean(creatorEvm);
+  const unionIdBytes32 = creatorEvm
+    ? ethers.solidityPackedKeccak256(["address", "bytes32"], [creatorEvm, salt])
+    : ethers.keccak256(ethers.toUtf8Bytes(`ftdp:private-union:${id}`));
+  const policyHash = computePrivateUnionPolicyHash({
+    id,
+    complianceProfile,
+    visibility,
+    settlementRail,
+    pricePerQueryUsdc,
+    requireMemberApproval: true,
+    requireBuyerApproval: true,
+    publisherSplitBps,
+    paused: false,
+  });
+
+  const safeSolName = escapeSolidityString(name);
+  const union: PrivateDataUnionRecord = {
+    id,
+    name,
+    description,
+    category,
+    complianceProfile,
+    visibility,
+    settlementRail,
+    pricePerQueryUsdc,
+    publisherSplitBps,
+    protocolFeeBps,
+    requireMemberApproval: true,
+    requireBuyerApproval: true,
+    differentialPrivacyEnabled: true,
+    epsilonPerQuery: 0.5,
+    paused: false,
+    ownerId,
+    ownerLabel,
+    approvedMembers: [...approvedList],
+    approvedBuyers: [...approvedList],
+    deploymentIds: [dep.id],
+    autoCreatedForDeploymentId: dep.id,
+    ...(safeDomain ? { autoCreatedDomain: safeDomain } : {}),
+    invites: [],
+    policyHash,
+    onChainPlan: {
+      evmFactoryCall: `DataUnionFactory.createAdminDataUnion("${id}", "${safeSolName}", admin, [address(0), USDC], address(0), 0)`,
+      evmRegistryCall: `PrivateDataUnionRegistry.registerPrivateUnion(${salt}, splitterAddr, ${policyHash}, true, true)`,
+      evmRegistryRoleMask: { member: 1, buyer: 2, both: 3 },
+      solanaProgramId: SOLANA_MAINNET_PROGRAMS.adminUnion.programId,
+      solanaSettlementMint: SOLANA_MAINNET_USDC_MINT,
+      unionIdBytes32,
+      salt,
+      unionIdDerivedFromCreator,
+    },
+    stats: { queriesCount: 0, unbilledQueriesCount: 0, totalUsdc: 0 },
+    createdAt: nowSec,
+    updatedAt: nowSec,
+  };
+
+  ag.privateUnions![id] = union;
+  return { union, created: true, changed: true };
 }
 
 export function listPrivateUnionsForCaller(
@@ -998,6 +1189,14 @@ export function deletePrivateUnion(
   if (!union) return { ok: false, status: 404, error: "Private Data Union not found" };
   if (!callerHasAccess(caller, union.ownerId)) {
     return { ok: false, status: 403, error: "Forbidden: only the union owner or operator can delete this union" };
+  }
+  if (union.autoCreatedForDeploymentId) {
+    const dep = safeGet(store.state.deployments, union.autoCreatedForDeploymentId) as
+      | (Record<string, unknown> & { privateUnionAutoDeleted?: boolean })
+      | undefined;
+    if (dep) {
+      dep.privateUnionAutoDeleted = true;
+    }
   }
   delete ag.privateUnions![unionId];
   store.persist();

@@ -643,7 +643,11 @@ export default function App() {
     payoutRail: UsdcPayoutRail;
     payoutWallet: string;
     unionId: string;
-  }): Promise<{ deploymentId: string; domainRecord: DomainRecord } | null> {
+  }): Promise<{
+    deploymentId: string;
+    domainRecord: DomainRecord;
+    privateUnion?: { id: string; name: string };
+  } | null> {
     const trimmedWallet = params.payoutWallet.trim();
     const fallbackWallet =
       params.payoutRail === "ethereum-usdc" ? evmWallet || "" : solanaWallet || "";
@@ -651,6 +655,7 @@ export default function App() {
 
     try {
       let activeDep: Deployment;
+      let createdPrivateUnion: { id: string; name: string } | undefined;
 
       if (params.existingDeploymentId) {
         // Reuse existing deployment on Step 2 re-submit instead of creating duplicate orphans
@@ -672,9 +677,11 @@ export default function App() {
           payoutRail: params.payoutRail,
           payoutWallet: resolvedWallet,
           unionId: params.unionId,
+          domain: params.domain,
           flags: STANDARD_CONSENT_FLAGS,
         });
         activeDep = created.data;
+        createdPrivateUnion = created.privateUnion;
         if (created.enrolledUnionIds.length > 0) {
           setUnions((prev) =>
             prev.map((u) =>
@@ -697,9 +704,15 @@ export default function App() {
       notify(
         params.existingDeploymentId
           ? `Updated ${activeDep.name} and refreshed DNS TXT record for ${rec.domain}.`
+          : createdPrivateUnion
+          ? `Account & Private Data Union created for ${params.siteName} (included free)! Now add the DNS TXT record in Step 2.`
           : `Account created for ${params.siteName}! Now add the DNS TXT record in Step 2.`
       );
-      return { deploymentId: activeDep.id, domainRecord: rec };
+      return {
+        deploymentId: activeDep.id,
+        domainRecord: rec,
+        ...(createdPrivateUnion ? { privateUnion: createdPrivateUnion } : {}),
+      };
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), true);
       return null;
@@ -882,7 +895,7 @@ export default function App() {
     const payoutWallet = payoutRail === "ethereum-usdc" ? evmWallet || undefined : solanaWallet || undefined;
 
     try {
-      const { data: created, enrolledUnionIds: enrolled } = await api.createDeployment({
+      const { data: created, enrolledUnionIds: enrolled, privateUnion } = await api.createDeployment({
         id: depId,
         organizationId,
         name: trimmedName,
@@ -911,7 +924,9 @@ export default function App() {
       setDomains([]);
       setActiveDomain(null);
       notify(
-        enrolled.length > 0
+        privateUnion
+          ? `Created "${created.name}" + Private Data Union (${privateUnion.id})${enrolled.length > 0 ? ` & enrolled in ${enrolled[0]}` : ""}!`
+          : enrolled.length > 0
           ? `Created "${created.name}" & enrolled in ${enrolled[0]}! Next: verify your domain DNS TXT.`
           : `Created your isolated FTDP deployment "${created.name}" (${truncateAddress(created.id, 10, 0)})!`
       );

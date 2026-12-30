@@ -1313,6 +1313,12 @@ export class FtdpStore {
   }
 
   deleteDeploymentData(deploymentId: string) {
+    const existingDep = this.state.deployments[deploymentId];
+    const ownerKeys = new Set(
+      [existingDep?.ownerPrivyId, existingDep?.ownerVerifiedWallet, existingDep?.adminAddress, "operator"]
+        .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+        .map((v) => v.trim().toLowerCase())
+    );
     delete this.state.deployments[deploymentId];
     if (this.state.deploymentWriteTokens) delete this.state.deploymentWriteTokens[deploymentId];
     if (this.state.domains) delete this.state.domains[deploymentId];
@@ -1346,11 +1352,37 @@ export class FtdpStore {
     }
     const ag = this.state.agentic as Record<string, unknown> | undefined;
     if (ag) {
-      const privateUnions = ag.privateUnions as Record<string, { deploymentIds?: string[] }> | undefined;
+      const privateUnions = ag.privateUnions as
+        | Record<
+            string,
+            {
+              ownerId?: string;
+              deploymentIds?: string[];
+              autoCreatedForDeploymentId?: string;
+              approvedMembers?: string[];
+              pixelConfigs?: unknown[];
+              invites?: unknown[];
+              stats?: { queriesCount?: number };
+            }
+          >
+        | undefined;
       if (privateUnions) {
-        for (const pu of Object.values(privateUnions)) {
+        for (const [puId, pu] of Object.entries(privateUnions)) {
           if (Array.isArray(pu.deploymentIds)) {
             pu.deploymentIds = pu.deploymentIds.filter((id: string) => id !== deploymentId);
+          }
+          const hasOnlyOwner = (pu.approvedMembers || []).every(
+            (m) => ownerKeys.has(m.toLowerCase()) || m.toLowerCase() === pu.ownerId?.toLowerCase()
+          );
+          if (
+            pu.autoCreatedForDeploymentId === deploymentId &&
+            (!pu.deploymentIds || pu.deploymentIds.length === 0) &&
+            (pu.stats?.queriesCount || 0) === 0 &&
+            (!pu.pixelConfigs || pu.pixelConfigs.length === 0) &&
+            (!pu.invites || pu.invites.length === 0) &&
+            hasOnlyOwner
+          ) {
+            delete privateUnions[puId];
           }
         }
       }

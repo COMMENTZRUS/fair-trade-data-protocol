@@ -63,7 +63,12 @@ import {
   rhoToSigmaSquared,
   sampleDiscreteGaussian,
 } from "./agentic/privacyMath";
-import { pruneAllExpiredCleanRoomDatasets } from "./agentic/enterpriseRooms";
+import {
+  ensureDeploymentPrivateUnion,
+  extractCallerIdentities,
+  pruneAllExpiredCleanRoomDatasets,
+  sanitizePrivateUnionForCaller,
+} from "./agentic/enterpriseRooms";
 import { PublisherSybilLimiter, scanForRawPii } from "./agentic/piiGuard";
 import { tryHandleAgenticRoute } from "./agentic/router";
 import {
@@ -2002,12 +2007,31 @@ export function createFtdpServer(options: FtdpServerOptions) {
           enrolledUnionIds.push(...auto.enrolledUnionIds);
         }
 
+        // Every website signup (including Free Community Tier) gets its own Private Data Union
+        const pduRes = ensureDeploymentPrivateUnion(store, dep, {
+          domain: typeof body.domain === "string" ? body.domain : undefined,
+          category: typeof body.category === "string" ? body.category : undefined,
+          session,
+          nowSec: currentNowSec(),
+        });
+        const privateUnion = pduRes
+          ? sanitizePrivateUnionForCaller(
+              pduRes.union,
+              extractCallerIdentities(session, hasValidApiKey, null, apiKeyConfigured)
+            )
+          : undefined;
+
         store.persist();
         await store.flushIfAsync();
         return {
           status: 201,
           headers: { ...baseHeaders, "Cache-Control": "no-store" },
-          body: JSON.stringify({ data: dep, enrolledUnionIds, writeToken }),
+          body: JSON.stringify({
+            data: dep,
+            enrolledUnionIds,
+            ...(privateUnion ? { privateUnion } : {}),
+            writeToken,
+          }),
         };
       }
 
@@ -3301,11 +3325,17 @@ export function createFtdpServer(options: FtdpServerOptions) {
           const challenge = createDomainChallenge(deploymentId, normalized);
           list.push(challenge);
           store.state.domains[deploymentId] = list;
+          const pduDomainRes = ensureDeploymentPrivateUnion(store, dep, {
+            domain: normalized,
+            session,
+            nowSec: currentNowSec(),
+          });
           store.persist();
           const metaTag = buildMetaVerificationTag(challenge);
           return reply(201, {
             data: challenge,
             metaTag,
+            ...(pduDomainRes ? { privateUnionId: pduDomainRes.union.id } : {}),
             instructions: `Add a DNS TXT record at ${challenge.txtHost} (or ${challenge.domain}) with value: ${challenge.txtValue} — OR paste ${metaTag} into your homepage <head>.`,
           });
         }
@@ -3399,6 +3429,11 @@ export function createFtdpServer(options: FtdpServerOptions) {
           name: store.state.deployments[deploymentId]?.name,
           domain: record.domain,
         });
+        const verifyPduRes = ensureDeploymentPrivateUnion(store, dep, {
+          domain: record.domain,
+          session,
+          nowSec: verifyNowSec,
+        });
         const planStatus = getCompliancePlanStatus(store, deploymentId, verifyNowSec);
         store.persist();
         await store.flushIfAsync();
@@ -3410,6 +3445,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
           ...(matchedUrl ? { matchedUrl } : {}),
           data: record,
           enrolledUnionIds: autoUnions.enrolledUnionIds,
+          ...(verifyPduRes ? { privateUnionId: verifyPduRes.union.id } : {}),
           complianceSuite: {
             enrolled: true,
             planId: planStatus.activePlan.id,

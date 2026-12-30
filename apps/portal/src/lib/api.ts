@@ -120,8 +120,13 @@ export interface FtdpApiClient {
     payoutRail: UsdcPayoutRail;
     payoutWallet?: string;
     unionId?: string;
+    domain?: string;
     flags: ConsentFlagDefinition[];
-  }): Promise<{ data: Deployment; enrolledUnionIds: string[] }>;
+  }): Promise<{
+    data: Deployment;
+    enrolledUnionIds: string[];
+    privateUnion?: { id: string; name: string; visibility: string; autoCreatedForDeploymentId?: string };
+  }>;
   updateDeployment(
     deploymentId: string,
     updates: { name: string; payoutRail: UsdcPayoutRail; payoutWallet: string }
@@ -139,7 +144,7 @@ export interface FtdpApiClient {
   verifyDomain(
     deploymentId: string,
     domain: string
-  ): Promise<{ verified: boolean; matchedHost?: string; data: DomainRecord }>;
+  ): Promise<{ verified: boolean; matchedHost?: string; privateUnionId?: string; data: DomainRecord }>;
   ingestRecord(record: {
     meta: {
       recordId: string;
@@ -249,13 +254,18 @@ export function createFtdpApi(
       return Array.isArray(payload.data) ? payload.data : [];
     },
     async createDeployment(body) {
-      const payload = await requestJson<{ data: Deployment; enrolledUnionIds?: string[] }>(
+      const payload = await requestJson<{
+        data: Deployment;
+        enrolledUnionIds?: string[];
+        privateUnion?: { id: string; name: string; visibility: string; autoCreatedForDeploymentId?: string };
+      }>(
         "/api/v1/deployments",
         { method: "POST", body }
       );
       return {
         data: payload.data,
         enrolledUnionIds: Array.isArray(payload.enrolledUnionIds) ? payload.enrolledUnionIds : [],
+        ...(payload.privateUnion ? { privateUnion: payload.privateUnion } : {}),
       };
     },
     async updateDeployment(deploymentId, updates) {

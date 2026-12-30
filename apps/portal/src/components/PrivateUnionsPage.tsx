@@ -54,6 +54,9 @@ interface PrivateUnionView {
   paused: boolean;
   ownerLabel: string;
   ownerId?: string;
+  autoCreated?: boolean;
+  autoCreatedForDeploymentId?: string;
+  autoCreatedDomain?: string;
   policyHash: string;
   memberCount: number;
   buyerCount: number;
@@ -790,6 +793,9 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                             <span className="v2-pill aqua">{activeUnion.complianceProfile}</span>
                             <span className="v2-pill gold">${activeUnion.pricePerQueryUsdc} USDC / query</span>
                             <span className="v2-pill">Role: {activeUnion.myRole}</span>
+                            {activeUnion.autoCreated && (
+                              <span className="v2-pill aqua">Auto-created for website</span>
+                            )}
                           </div>
                           <code style={{ fontSize: "0.78rem", color: "var(--v2-navy)" }}>ID: {activeUnion.id}</code>
                         </div>

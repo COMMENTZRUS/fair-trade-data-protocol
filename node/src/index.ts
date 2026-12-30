@@ -17,6 +17,7 @@ import { GrantExpirationReaper } from "./reaper";
 import { DualChainMeteringWorker, MerkleCommitWorker } from "./workers";
 import { DailyEpochSnapshotWorker } from "./agentic/dailySnapshot";
 import { LEGACY_UNION_ALIASES } from "./agentic/agenticStore";
+import { ensureDeploymentPrivateUnion } from "./agentic/enterpriseRooms";
 import { enrollDeploymentInRelevantUnions } from "./agentic/unionRouting";
 import { SolanaForceRevokeWorker } from "./agentic/forceRevoke";
 import { AudienceBriefSyncWorker } from "./agentic/audienceBriefSync";
@@ -135,6 +136,16 @@ function ensureCanonicalSolanaUnions(store: FtdpStore) {
       domain: domainHints,
     });
     if (res.changed) changed = true;
+  }
+
+  // Ensure every non-smoke/non-test deployment (including Free Community Tier) owns a Private Data Union
+  for (const dep of Object.values(store.state.deployments)) {
+    if (!dep?.id || /\b(smoke|test)\b/i.test(dep.name || "")) continue;
+    const firstDomain = (store.state.domains?.[dep.id] || [])
+      .map((d) => d.domain)
+      .find((d): d is string => typeof d === "string" && d.length > 0);
+    const pduRes = ensureDeploymentPrivateUnion(store, dep, { domain: firstDomain });
+    if (pduRes?.changed) changed = true;
   }
 
   // Only expose the optional SPL Token-2022 transfer-hook contract variant when explicitly opted in
