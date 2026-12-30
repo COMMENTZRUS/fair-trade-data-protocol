@@ -924,7 +924,7 @@ window.FTDP?.trackStoryAction("story_upvote", { storyId: "tn-2026-412", section:
                         <td>MIT</td>
                       </tr>
                       <tr>
-                        <td><code>Living History App (v3.13.0)</code></td>
+                        <td><code>Living History App (v3.14.0)</code></td>
                         <td>Chrome, Brave &amp; Firefox MV3/Gecko trustless ZK-Validium Light Node: local-first session memory, FTDP-aware AI chat with <code>?</code> starter popover, Privacy Shield, zero-IP relative <code>regionCohorts</code>, Quiet OfferBox local matching, in-browser BLS12-381 Groth16 verifier, Solana Mainnet cross-check, Arweave proof links &amp; L1 Escape Hatch</td>
                         <td>MIT</td>
                       </tr>
@@ -1701,7 +1701,7 @@ curl -s ${cleanNodeUrl}/v1/consent/revocations`}
                   onCopy={props.copyText}
                 />
 
-                <h3>3. True In-Browser Light Verification Node (Living History v3.13.0)</h3>
+                <h3>3. True In-Browser Light Verification Node (Living History v3.14.0)</h3>
                 <p style={{ fontSize: "0.9rem" }}>
                   Instead of trusting Railway or any API server to say &ldquo;trust us, it&apos;s
                   zero-PII&rdquo;, the Living History browser extension checks the math itself on
@@ -1806,7 +1806,7 @@ curl -X POST ${cleanNodeUrl}/v1/retargeting/suppressions \\
                   onCopy={props.copyText}
                 />
 
-                <h3>3. Local-Only Quiet OfferBox Matching (Living History v3.13.0)</h3>
+                <h3>3. Local-Only Quiet OfferBox Matching (Living History v3.14.0)</h3>
                 <ul style={{ fontSize: "0.9rem", lineHeight: 1.7 }}>
                   <li><strong>Zero Region Leakage:</strong> The extension derives <code>regionCohorts</code> locally via browser locale + IANA timezone (zero IP/GPS), never sends <code>?region=</code> when fetching offers, and filters <code>regionCohorts</code> on-device.</li>
                   <li><strong>Blind Frequency Capping &amp; Attribution:</strong> Per-campaign, per-week <code>HMAC-SHA256</code> nullifiers cap impressions locally and server-side (<code>429 frequency_cap_exceeded</code>) with no pixels.</li>

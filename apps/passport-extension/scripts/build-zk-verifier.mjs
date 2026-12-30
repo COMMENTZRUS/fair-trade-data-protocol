@@ -32,7 +32,7 @@ const pinnedImageId = resolvePinnedImageId();
 const progs = getMainnetProgramsMetadata();
 
 const trustAnchorSource = `/**
- * Hardcoded Cryptographic Trust Anchor for Living History App v3.13.0 (MIT)
+ * Hardcoded Cryptographic Trust Anchor for Living History App v3.14.0 (MIT)
  *
  * Pinned directly inside the signed browser extension so even a compromised API server
  * CANNOT forge a passing BLS12-381 Groth16 proof, substitute an untrusted verifying key,

@@ -1,5 +1,5 @@
 /**
- * Living History App — Local-Only Encrypted Personal Vault & FHE-Ready Schema (v3.13.0, MIT)
+ * Living History App — Local-Only Encrypted Personal Vault & FHE-Ready Schema (v3.14.0, MIT)
  *
  * Guarantees:
  * - 100% local in-browser storage (`chrome.storage.local` / `browser.storage.local`).

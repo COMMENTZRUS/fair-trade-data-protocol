@@ -1,4 +1,4 @@
-# Living History App (`v3.13.0`) — Trustless Solana + Arweave ZK-Validium Light Node & Local Encrypted Vault (MIT)
+# Living History App (`v3.14.0`) — Trustless Solana + Arweave ZK-Validium Light Node & Local Encrypted Vault (MIT)
 
 Your private, searchable **Living History** inside Chrome, Brave, and Firefox — with built-in AI memory chat, Privacy Shield, an optional **100% local AES-256-GCM Encrypted Personal Vault (FHE-ready)**, and a **true cryptographic Browser ZK-Validium Light Verification Node** (in-browser BLS12-381 Groth16 pairing verifier + pinned verifying key & RISC Zero `imageId` + Solana Mainnet-Beta multi-RPC cross-check + permanent Arweave DA proof links + federated custom node URL + 1-click Escape Hatch).
 

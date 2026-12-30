@@ -1,5 +1,5 @@
 /**
- * Living History App — Privacy-Preserving Web3 Retargeting Engine (v3.13.0, MIT)
+ * Living History App — Privacy-Preserving Web3 Retargeting Engine (v3.14.0, MIT)
  *
  * Implements the 4 zero-PII, Chrome/Firefox store-compliant alternatives to retargeting cookies:
  *   1. On-Device Intent Matching: matches signed Offer Catalog entries 100% locally against

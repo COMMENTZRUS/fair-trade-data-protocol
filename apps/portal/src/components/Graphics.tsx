@@ -244,7 +244,7 @@ export function RoadmapTimelineDiagram() {
   const nodes = [
     { x: 16, phase: "M1–M2", status: "LIVE", done: true, title: "Core + DefraDB", sub1: "Open-source CI green", sub2: "Zero-RAM SQL + DA" },
     { x: 204, phase: "M3", status: "E2E PASS", done: true, title: "Solana Devnet", sub1: "9 pre-audit fixes", sub2: "0 dust & 0 dilution" },
-    { x: 392, phase: "M4–M4.9", status: "LIVE NOW", done: true, title: "Mainnet + ZK", sub1: "Solana USDC + x402", sub2: "Arweave DA + v3.13" },
+    { x: 392, phase: "M4–M4.9", status: "LIVE NOW", done: true, title: "Mainnet + ZK", sub1: "Solana USDC + x402", sub2: "Arweave DA + v3.14" },
     { x: 580, phase: "M5–M6", status: "NEXT", done: false, title: "MPC & Squads", sub1: "3+ party MPC + Audit", sub2: "Squads v4 + npm 1.0" },
     { x: 768, phase: "PHASE 2", status: "DECENTRALIZE", done: false, title: "Boundless + P2P", sub1: "Boundless ZK proofs", sub2: "P2P, Orbis & IPFS" },
   ];
