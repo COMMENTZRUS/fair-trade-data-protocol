@@ -259,14 +259,14 @@ const USE_CASES: UseCaseProfile[] = [
     tag: "GDPR · CCPA · AI Act",
     shortTitle: "Compliance & CRM",
     headline: "Compliance Proof-as-a-Service & Auto-Compliant Smart Contact Lists",
-    recommendedUnion: "FTDP Compliance PaaS · ftdp-snippet.js v1.7.0 + Post-SSL Manifest & Groth16 Proofs",
+    recommendedUnion: "FTDP Compliance PaaS · ftdp-snippet.js v1.8.0 + Post-SSL Manifest & Groth16 Proofs",
     unionBadge: "Live · GDPR / CCPA / TCPA / EU AI Act",
     challenge:
       "Even SaaS apps, newsletters, and AI teams that never sell data face severe GDPR, CCPA/CPRA, TCPA, and EU AI Act fines if they cannot prove when a user opted in, what legal wording they saw, and that erased contacts were excluded from campaigns and model training.",
     solution:
-      "Drop 3 lines of HTML, our WordPress/WooCommerce plugin, or our Shopify App Proxy via ftdp-snippet.js v1.7.0. Visitor region (GDPR, CCPA, TCPA, EU AI Act, Global) is auto-detected from CDN/locale headers, embedding versioned 2026-04-v1 opt-in and opt-out wording plus SHA-256 hashes. Opt-outs erase encrypted contact envelopes permanently (GDPR Art. 17), emit cascading sub-processor deletion certificates, and anchor isolated compliance epochs to Arweave Turbo + Solana Memo v2.",
+      "Drop 3 lines of HTML, our WordPress/WooCommerce plugin, or our Shopify App Proxy via ftdp-snippet.js v1.8.0. Visitor region (GDPR, CCPA, TCPA, EU AI Act, Global) is auto-detected from CDN/locale headers, embedding versioned 2026-04-v1 opt-in and opt-out wording plus SHA-256 hashes. Opt-outs erase encrypted contact envelopes permanently (GDPR Art. 17), emit cascading sub-processor deletion certificates, and anchor isolated compliance epochs to Arweave Turbo + Solana Memo v2.",
     metrics: [
-      { label: "Snippet & Plugins", value: "v1.7.0 · WP & Shopify" },
+      { label: "Snippet & Plugins", value: "v1.8.0 · WP & Shopify" },
       { label: "Legal Wording", value: "2026-04-v1 Auto-Region" },
       { label: "Audit Proof", value: "196B Groth16 · 0 PII" },
     ],
@@ -507,7 +507,7 @@ export function UseCasesPage({
                     Start Free With the Compliance Suite (10,000 Records / Year)
                   </strong>
                   <span style={{ fontSize: "0.86rem", color: "var(--v2-slate)" }}>
-                    Copy the 3-line <code>v1.7.0</code> form snippet, grab WordPress/Shopify plugins, edit your <code>/.well-known/ftdp-consent.json</code> manifest, connect Zapier/HubSpot webhooks, and inspect live Deletion Certificates. Growth $99/mo · Enterprise $599/mo (15% off annual).
+                    Copy the 3-line <code>v1.8.0</code> form snippet, grab WordPress/Shopify plugins, edit your <code>/.well-known/ftdp-consent.json</code> manifest, connect Zapier/HubSpot webhooks, and inspect live Deletion Certificates. Growth $99/mo · Enterprise $599/mo (15% off annual).
                   </span>
                 </div>
                 <button type="button" className="v2-btn v2-btn-primary" onClick={onOpenComplianceProofs}>

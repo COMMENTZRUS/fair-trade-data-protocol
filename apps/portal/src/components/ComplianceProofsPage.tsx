@@ -1295,7 +1295,7 @@ export function ComplianceProofsPage({
   <button type="submit">Subscribe</button>
 </form>`;
 
-  const jsApiSnippet = `// 1. Initialize snippet v1.7.0 (AUTO region detection + versioned legal wording 2026-04-v1)
+  const jsApiSnippet = `// 1. Initialize snippet v1.8.0 (AUTO region detection + versioned legal wording 2026-04-v1)
 FTDP.init({
   endpoint: "${apiBase}",
   deploymentId: "${selectedDepId || "YOUR_DEPLOYMENT_ID"}",
@@ -1840,7 +1840,7 @@ const res = await sendSmsWithFtdpGate({
           <div style={{ maxWidth: 840 }}>
             <div className="v2-eyebrow dark" style={{ marginBottom: 14 }}>
               <span className="v2-live-dot" />
-              COMPLIANCE · POST-SSL DATA TRANSPORT LAYER · SNIPPET v1.7.0
+              COMPLIANCE · POST-SSL DATA TRANSPORT LAYER · SNIPPET v1.8.0
             </div>
             <h1 style={{ fontSize: "clamp(1.95rem, 3.8vw, 2.95rem)", lineHeight: 1.12, color: "#ffffff", margin: "0 0 14px" }}>
               Compliance — SSL for <span style={{ color: "#fde68a" }}>After</span> the Form
@@ -1979,10 +1979,17 @@ const res = await sendSmsWithFtdpGate({
               const p = pluginConfigs[id];
               const isSelected = activePlugin === id;
               return (
-                <button
+                <div
                   key={id}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   onClick={() => setActivePlugin(id)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setActivePlugin(id);
+                    }
+                  }}
                   style={{
                     textAlign: "left",
                     padding: "16px",
@@ -2008,18 +2015,41 @@ const res = await sendSmsWithFtdpGate({
                   <div
                     style={{
                       marginTop: "auto",
-                      fontSize: "0.74rem",
-                      fontWeight: 700,
-                      color: isSelected ? "#fde68a" : "#0d7377",
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "space-between",
+                      gap: 8,
                     }}
                   >
-                    <span>{p.ctaLabel}</span>
-                    <span aria-hidden="true">{isSelected ? "Active ↓" : "→"}</span>
+                    <a
+                      href={p.downloadUrl}
+                      download={p.downloadFilename}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActivePlugin(id);
+                      }}
+                      style={{
+                        fontSize: "0.74rem",
+                        fontWeight: 700,
+                        color: isSelected ? "#fde68a" : "#0d7377",
+                        textDecoration: "underline",
+                        textUnderlineOffset: 2,
+                      }}
+                    >
+                      ↓ {p.ctaLabel}
+                    </a>
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        fontSize: "0.74rem",
+                        fontWeight: 700,
+                        color: isSelected ? "#fde68a" : "#0d7377",
+                      }}
+                    >
+                      {isSelected ? "Active" : "Details →"}
+                    </span>
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -3099,10 +3129,10 @@ X-FTDP-Manifest: 0x8a3f9d2c...
         </div>
       </section>
 
-      {/* ==================== SNIPPET v1.7.0 INTEGRATION ==================== */}
+      {/* ==================== SNIPPET v1.8.0 INTEGRATION ==================== */}
       <section className="v2-band v2-band-cream">
         <div className="v2-container">
-          <span className="v2-eyebrow">Snippet v1.7.0 · Drop-In Compliance</span>
+          <span className="v2-eyebrow">Snippet v1.8.0 · Drop-In Compliance</span>
           <h2 className="v2-section-h2" style={{ marginBottom: 8 }}>
             Auto-Compliant Smart Contact Lists in 3 Lines of HTML
           </h2>
@@ -3129,10 +3159,10 @@ X-FTDP-Manifest: 0x8a3f9d2c...
 
             <div className="v2-code-card" style={{ margin: 0 }}>
               <div className="v2-code-header">
-                <span>2. Programmatic JS API (v1.7.0)</span>
+                <span>2. Programmatic JS API (v1.8.0)</span>
                 <button
                   type="button"
-                  onClick={() => handleCopy("FTDP v1.7.0 JS API", jsApiSnippet)}
+                  onClick={() => handleCopy("FTDP v1.8.0 JS API", jsApiSnippet)}
                   style={{ background: "none", border: "none", color: "#8ee0d6", fontWeight: 700, cursor: "pointer", fontSize: "0.74rem" }}
                 >
                   Copy

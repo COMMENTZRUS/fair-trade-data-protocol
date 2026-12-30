@@ -798,7 +798,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                   <li><strong>Hashed Pseudonym (<code>uidHash</code>)</strong>: one-way SHA-256 hash — cannot be reversed into your email or name.</li>
                   <li><strong>Non-PII Behavioral Signals</strong>: page path, UTM tags, topic selections, ratings, scroll depth, and allowlisted theme/locale cookies.</li>
                   <li><strong>Public Zero-PII Math Receipts (Solana + Arweave)</strong>: daily at 3:00 AM ET, proportional contributor shares and a proof showing <code>piiFields: 0</code> are snapshotted, proven with RISC Zero, timestamped on Solana, and archived permanently on Arweave — zero raw browsing data ever goes on-chain.</li>
-                  <li><strong>Compliance Proof-as-a-Service &amp; Smart Contact Lists (<code>v1.7.0</code>)</strong>: auto-region (<code>AUTO</code>) opt-in receipts with <code>2026-04-v1</code> legal wording hashes, <code>/.well-known/ftdp-consent.json</code> manifests, WordPress &amp; Shopify plugins, and 196B Groth16 exclusion proofs feed HubSpot, Klaviyo, Mailchimp, Zapier, and CSV lists that auto-exclude revoked users.</li>
+                  <li><strong>Compliance Proof-as-a-Service &amp; Smart Contact Lists (<code>v1.8.0</code>)</strong>: auto-region (<code>AUTO</code>) opt-in receipts with <code>2026-04-v1</code> legal wording hashes, <code>/.well-known/ftdp-consent.json</code> manifests, WordPress &amp; Shopify plugins, and 196B Groth16 exclusion proofs feed HubSpot, Klaviyo, Mailchimp, Zapier, and CSV lists that auto-exclude revoked users.</li>
                 </ul>
               </div>
               <div className="ftd-card-box">
@@ -984,7 +984,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                   live: true,
                   title: "M4.7–M4.8: Post-SSL Compliance Backbone, Regional Legal Text & Quiet OfferBox",
                   items: [
-                    "ftdp-snippet.js v1.7.0, WordPress/WooCommerce plugin, and Shopify App Proxy auto-detect region (AUTO: GDPR, CCPA, TCPA, EU AI Act, Global), snapshot versioned 2026-04-v1 opt-in/opt-out legal wording + hashes, and serve /.well-known/ftdp-consent.json manifests.",
+                    "ftdp-snippet.js v1.8.0, WordPress/WooCommerce plugin, and Shopify App Proxy auto-detect region (AUTO: GDPR, CCPA, TCPA, EU AI Act, Global), snapshot versioned 2026-04-v1 opt-in/opt-out legal wording + hashes, and serve /.well-known/ftdp-consent.json manifests.",
                     "Post-SSL outbound headers (X-FTDP-Consent-Proof, X-FTDP-Receipt, X-FTDP-Manifest), Chain-of-Custody Deletion Certificates, and isolated per-compliance-epoch Arweave Turbo + Solana Memo anchors replicating across federated DefraDB peers.",
                     "Living History adds the ambient Verified Permission padlock, dedicated Settings → Opt-In Consent lookup (hashed locally), and a bottom-right Gift Box icon for the Quiet OfferBox alongside BYOC AI memory vaults.",
                   ],

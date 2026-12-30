@@ -295,7 +295,7 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
         }
 
         // Hash any visitor/client/session ID column locally using WebCrypto SHA-256 (salted by deploymentId)
-        // Strip GA1.1. / GA1.2. prefix to guarantee 100% hash parity with ftdp-snippet.js v1.7.0 Cookie Bridge!
+        // Strip GA1.1. / GA1.2. prefix to guarantee 100% hash parity with ftdp-snippet.js v1.8.0 Cookie Bridge!
         const rawVisitorId = hashedIdColumns.map((c) => raw[c]).find((v) => v && v.length > 0) || "";
         const normalizedVisitorId = rawVisitorId.trim().replace(/^GA\d+\.\d+\./i, "");
         let uidHash: string;
@@ -511,7 +511,7 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "1.25em" }}>
-      {/* ==================== CARD 1: AUTOMATIC COOKIE BRIDGE & PRIOR-COOKIE IMPORTER (SNIPPET v1.7.0) ==================== */}
+      {/* ==================== CARD 1: AUTOMATIC COOKIE BRIDGE & PRIOR-COOKIE IMPORTER (SNIPPET v1.8.0) ==================== */}
       <section
         style={{
           background: "linear-gradient(155deg, #0d2536, #13394f)",
@@ -533,7 +533,7 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
         >
           <div>
             <span className="v2-eyebrow gold" style={{ marginBottom: 6 }}>
-              Automatic · ftdp-snippet.js v1.7.0
+              Automatic · ftdp-snippet.js v1.8.0
             </span>
             <h2
               style={{
@@ -546,7 +546,7 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
               Salted SHA-256 Cookie Bridge &amp; Prior-Cookie Importer (Live on Your Site Tag)
             </h2>
             <p style={{ color: "rgba(225, 240, 248, 0.82)", fontSize: "0.86rem", margin: 0, maxWidth: 740 }}>
-              When a consented visitor returns to <strong>{props.siteName}</strong>, FTDP v1.7.0 automatically
+              When a consented visitor returns to <strong>{props.siteName}</strong>, FTDP v1.8.0 automatically
               hashes their existing first-party <code>_ga</code> / <code>_shopify_y</code> /{" "}
               <code>ajs_anonymous_id</code> cookie locally via salted SHA-256 (stitching seamlessly to your
               backfilled GA4/Shopify cohorts) and imports safe prior UTM &amp; topic cookies — with{" "}

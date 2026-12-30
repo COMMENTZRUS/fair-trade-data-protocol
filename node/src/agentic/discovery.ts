@@ -377,7 +377,7 @@ ${MCP_TOOL_NAMES.map((t) => `- ${t}`).join("\n")}
 - Audit Log: GET ${cleanApi}/v1/clean-rooms/:id/audit
 
 ## Compliance Proof-as-a-Service & Auto-Compliant Smart Contact Lists (GDPR, CCPA, TCPA & EU AI Act)
-- Browser Snippet (v1.7.0): Declarative \`<form data-ftdp-compliance-list="..." data-ftdp-purposes="...">\` + \`[data-ftdp-consent-checkbox]\`, site \`policyVersion: "2026-04"\` vs regional legal-text \`consentPolicyVersion: "2026-04-v1"\`, E.164 SMS/Voice TCPA support, \`FTDP.recordOptIn()\`, zero-email local-hash \`FTDP.recordRevocation()\`, and \`FTDP.checkSendGate()\`
+- Browser Snippet (v1.8.0): Zero-PII behavioral, ecommerce, media, UX/Web Vitals + declarative \`<form data-ftdp-compliance-list="..." data-ftdp-purposes="...">\` + \`[data-ftdp-consent-checkbox]\`, site \`policyVersion: "2026-04"\` vs regional legal-text \`consentPolicyVersion: "2026-04-v1"\`, E.164 SMS/Voice TCPA support, \`FTDP.recordOptIn()\`, zero-email local-hash \`FTDP.recordRevocation()\`, and \`FTDP.checkSendGate()\`
 - Public Groth16 Exclusion Simulator (no auth): POST ${cleanApi}/v1/compliance/simulate
 - Record Timestamped Opt-In Proof: POST ${cleanApi}/v1/compliance/opt-ins (supports email, E.164 phone, channel=email|sms|voice|web, TCPA quietHoursTimezone; emits signed webhook \`compliance.opt_in_recorded\`)
 - Zero-Email Opt-Out / GDPR Art. 17 Erasure: POST ${cleanApi}/v1/compliance/revocations (accepts subjectHash [recommended], email, or E.164 phone; deletes encrypted contactEnvelope & writes zero-PII tombstone; emits signed webhook \`compliance.revoked\`)
@@ -401,7 +401,7 @@ ${MCP_TOOL_NAMES.map((t) => `- ${t}`).join("\n")}
 ## USDC-Only Marketplace Upgrades (Zero Utility Tokens, Zero Staking)
 - Free k>=20 Sample & Quality SLA Score (0-100): GET ${cleanApi}/v1/x402/unions/:id/sample (?topic=&region=)
 - 1-Click USDC Subscription Passes (24h / 30d / Annual): GET ${cleanApi}/v1/subscriptions/plans | POST ${cleanApi}/v1/subscriptions/passes | GET ${cleanApi}/v1/subscriptions/passes/:id/feed?format=sse
-- Compute-to-Data Algorithm Marketplace (pinned SHA-256 WASM/Docker, 85% data / 11.5% author / 3.5% FTDF): GET/POST ${cleanApi}/v1/compute/algorithms | POST ${cleanApi}/v1/compute/algorithms/:id/run
+- Compute-to-Data Algorithm Marketplace (pinned SHA-256 V8-WASM, 8 verified built-in kernels, 85% data / 11.5% author / 3.5% FTDF): GET/POST ${cleanApi}/v1/compute/algorithms | GET ${cleanApi}/v1/compute/sandbox/status | POST ${cleanApi}/v1/compute/algorithms/:id/run | POST ${cleanApi}/v1/psi/evaluate
 - Public Escrowed Data Bounties Board (over A2A RFDs): GET/POST ${cleanApi}/v1/bounties | POST ${cleanApi}/v1/bounties/:id/claim | POST ${cleanApi}/v1/bounties/:id/award
 - Free Public-Goods Tier ($0.00) & EU AI Act Art. 53 Training Lineage: GET/POST ${cleanApi}/v1/public-goods/datasets | GET ${cleanApi}/v1/public-goods/datasets/:id/query | GET/POST ${cleanApi}/v1/lineage/manifests | GET ${cleanApi}/v1/lineage/manifests/:id/verify
 

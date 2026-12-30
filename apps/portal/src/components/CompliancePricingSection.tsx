@@ -188,7 +188,7 @@ export function CompliancePricingSection({
                 <code>/.well-known/ftdp-consent.json</code> manifest
               </li>
               <li>Open-Loop Suppression blacklist feed</li>
-              <li>All 8 merchant plugins &amp; snippet v1.7.0</li>
+              <li>All 8 merchant plugins &amp; snippet v1.8.0</li>
               <li>Zero-email Quiet OfferBox campaigns</li>
             </ul>
           </div>

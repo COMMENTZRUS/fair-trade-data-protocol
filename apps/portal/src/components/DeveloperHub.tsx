@@ -86,7 +86,7 @@ const DOC_NAV_GROUPS: Array<{
       { id: "sdk", label: "TypeScript SDK (@ftdp/sdk)", badge: "Dual ESM/CJS", keywords: "solana pda anchor web3 evm client isClaimableSolanaWallet import cli vault key x-ftdp-user-vault-key arweave" },
       { id: "api", label: "REST API Reference", badge: "142 Routes", keywords: "http endpoints curl health records deployments csv analytics jwt x402 mcp kya rfd webhooks zk light node living history backfill chat arweave validium force-revoke vault key helius retargeting stripe" },
       { id: "privacy-spec", label: "Privacy Firewall & Consent", keywords: "pii vault aes-256-gcm merkle bitmask gdpr ccpa csv hashed autocomplete jwt referrer vault key x-ftdp-user-vault-key v1-client force-revoke" },
-      { id: "compliance", label: "Compliance PaaS & Smart Contacts", badge: "v1.7.0", keywords: "gdpr ccpa cpra tcpa eu ai act compliance opt-in revocation smart contact list hubspot klaviyo mailchimp shopify wordpress manifest ftdp-consent.json legal-text 2026-04-v1 deletion certificate tombstone groth16 risc0 ftdp_verify_compliance_epoch" },
+      { id: "compliance", label: "Compliance PaaS & Smart Contacts", badge: "v1.8.0", keywords: "gdpr ccpa cpra tcpa eu ai act compliance opt-in revocation smart contact list hubspot klaviyo mailchimp shopify wordpress manifest ftdp-consent.json legal-text 2026-04-v1 deletion certificate tombstone groth16 risc0 ftdp_verify_compliance_epoch" },
       { id: "zk-validium", label: "ZK-Validium, Arweave & Escape Hatch", badge: "v3.3", keywords: "zk validium arweave ans-104 turbo solana memo escape hatch force revoke revocation groth16 bls12-381 risc0 light node living history" },
       { id: "retargeting", label: "Zero-PII Retargeting & Region Cohorts", badge: "v3.13.0", keywords: "retargeting panorama quiet offerbox region regioncohorts us-et us-pt ca-on k>=20 auto-rollup lookalikes suppressions already bought abandonments context-slot getcontextslot attention tier nullifier blind follow" },
     ],
@@ -109,7 +109,7 @@ const DOC_NAV_GROUPS: Array<{
 
 const API_ENDPOINTS = [
   { group: "Health & SDK", method: "GET", path: "/health", desc: "Node health, storageDriver ('defradb' | 'local'), settlementRails, and live defradbConnected status" },
-  { group: "Health & SDK", method: "GET", path: "/sdk/ftdp-snippet.js", desc: "Hosted zero-dependency auto-capture & compliance <head> browser snippet (v1.7.0 — topics, SPA, Cookie Bridge, AUTO region detection, 2026-04-v1 legal wording snapshots & zero-email revocations)" },
+  { group: "Health & SDK", method: "GET", path: "/sdk/ftdp-snippet.js", desc: "Hosted zero-dependency auto-capture & compliance <head> browser snippet (v1.8.0 — topics, SPA, ecommerce, video/audio, UX/Web Vitals, Cookie Bridge, AUTO region detection & zero-email revocations)" },
   { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/simulate", desc: "Public no-login live Groth16 exclusion proof & Smart Contact List simulator" },
   { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/opt-ins", desc: "Ingest timestamped consent opt-in proof (SHA-256 subjectHash + policyHash; optional email encrypted via AES-256-GCM)" },
   { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/revocations", desc: "Ingest opt-out / GDPR Art. 17 erasure (permanently deletes encrypted contact envelope & records tombstone)" },
@@ -153,9 +153,10 @@ const API_ENDPOINTS = [
   { group: "Deployments", method: "PUT", path: "/api/v1/deployments/:id/flags", desc: "Read or update deployment opt-in consent flag definitions" },
   { group: "Analytics", method: "GET", path: "/api/v1/deployments/:id/analytics", desc: "Real-time zero-PII event velocity, topic cohorts, Merkle root, and USDC estimates" },
   { group: "Analytics", method: "GET", path: "/api/v1/deployments/:id/export/csv", desc: "Download behavioral CSV dataset with deterministic SHA-256 hashed PII (zero raw PII)" },
-  { group: "Domain Lock", method: "POST", path: "/api/v1/deployments/:id/domains", desc: "Generate _ftdp-verify.<domain> DNS TXT ownership challenge" },
-  { group: "Domain Lock", method: "POST", path: "/api/v1/deployments/:id/domains/verify", desc: "Verify DNS TXT (_ftdp-verify or apex) and enforce browser Origin lock" },
-  { group: "Ingestion", method: "POST", path: "/v1/records", desc: "Ingest consent-segregated record into defradb.rs (anon + AES-256-GCM PII vault; optional x-ftdp-user-vault-key for client-wrapped v1-client: zero-knowledge storage)" },
+  { group: "Domain Lock", method: "POST", path: "/api/v1/deployments/:id/domains", desc: "Generate _ftdp-verify.<domain> DNS TXT and <meta name=\"ftdp-verify\"> HTML ownership challenge" },
+  { group: "Domain Lock", method: "POST", path: "/api/v1/deployments/:id/domains/verify", desc: "Verify DNS TXT (_ftdp-verify or apex) or homepage <meta name=\"ftdp-verify\"> tag (method: auto | dns | meta)" },
+  { group: "Ingestion", method: "POST", path: "/v1/records", desc: "Ingest consent-segregated record into zero-RAM SQL + DefraDB (anon + AES-256-GCM PII vault; optional x-ftdp-user-vault-key for v1-client: zero-knowledge storage)" },
+  { group: "Ingestion", method: "POST", path: "/v1/records/batch", desc: "Batch-ingest up to 500 validated records in a single DB transaction (supports async DefraDB outbox via FTDP_DEFRADB_SYNC_MODE=outbox)" },
   { group: "Consent", method: "GET", path: "/api/v1/deployments/:id/merkle/root", desc: "Fetch latest opt-in consent Merkle root and leaf count" },
   { group: "Consent", method: "GET", path: "/api/v1/deployments/:id/merkle/proof/:uidHash", desc: "Fetch verifiable double-hashed Merkle inclusion proof for a user's consent bitmask" },
   { group: "Consent", method: "POST", path: "/v1/consent/force-revoke/prepare", desc: "Build a <=566B Solana SPL Memo v2 consent force-revoke payload for user Ed25519 signing" },
@@ -174,8 +175,10 @@ const API_ENDPOINTS = [
   { group: "Marketplace (USDC)", method: "GET", path: "/v1/subscriptions/plans", desc: "24h / 30d / Annual canonical USDC subscription plans (zero utility tokens, zero staking)" },
   { group: "Marketplace (USDC)", method: "POST", path: "/v1/subscriptions/passes", desc: "Mint 1-click USDC subscription pass (402 invoice -> 201 ftdp_sub_...; GET to list, DELETE /:id to revoke)" },
   { group: "Marketplace (USDC)", method: "GET", path: "/v1/subscriptions/passes/:id/feed", desc: "Pull subscription JSON or finite SSE feed snapshot (?format=sse)" },
-  { group: "Marketplace (USDC)", method: "GET/POST", path: "/v1/compute/algorithms", desc: "List or publish pinned-SHA-256 WASM/Docker C2D algorithms (85% data / 11.5% author / 3.5% FTDF)" },
+  { group: "Marketplace (USDC)", method: "GET/POST", path: "/v1/compute/algorithms", desc: "List or publish pinned-SHA-256 V8-WASM C2D algorithms (8 verified built-in kernels; 85% data / 11.5% author / 3.5% FTDF)" },
+  { group: "Marketplace (USDC)", method: "GET", path: "/v1/compute/sandbox/status", desc: "Inspect isolated V8 WASM sandbox runtime status, memory limits, and verified built-in modules" },
   { group: "Marketplace (USDC)", method: "POST", path: "/v1/compute/algorithms/:id/run", desc: "Execute C2D algorithm (dryRun: true free, or paid x402 USDC with k>=20 zCDP privacy)" },
+  { group: "Marketplace (USDC)", method: "POST", path: "/v1/psi/evaluate", desc: "RFC 9496 ristretto255 commutative DH-OPRF Private Set Intersection evaluation (zero plaintext overlap)" },
   { group: "Marketplace (USDC)", method: "GET/POST", path: "/v1/bounties", desc: "Public escrowed USDC Data Bounties board over A2A RFDs (POST /:id/claim & /:id/award)" },
   { group: "Marketplace (USDC)", method: "GET/POST", path: "/v1/public-goods/datasets", desc: "Free ($0.00) public-goods open datasets (GET /:id/query returns k>=20 snapshot + receipt)" },
   { group: "Marketplace (USDC)", method: "GET/POST", path: "/v1/lineage/manifests", desc: "EU AI Act Art. 53 model training lineage manifests (GET /:id/verify public Groth16 check)" },
@@ -186,7 +189,7 @@ const API_ENDPOINTS = [
   { group: "Union Chat & Context", method: "GET", path: "/v1/unions/:id/context-pack", desc: "Export zero-PII Markdown/JSON Data Union knowledge pack ready to paste into Claude, ChatGPT, or Cursor" },
   { group: "Union Chat & Context", method: "POST", path: "/v1/unions/:id/chat", desc: "IP-rate-limited direct AI chat grounded in live Data Union zero-PII signals, topics, and consent receipts" },
   { group: "Backfill", method: "POST", path: "/api/v1/deployments/:id/import/historical", desc: "Ingest client-shredded zero-PII historical cohorts (CSV or @ftdp/import CLI; owner auth required)" },
-  { group: "Backfill", method: "POST", path: "/api/v1/deployments/:id/import/connector", desc: "Zero-storage historical backfill via Plausible, GA4 Data API, or Shopify read-only APIs (SSRF-guarded)" },
+  { group: "Backfill", method: "POST", path: "/api/v1/deployments/:id/import/connector", desc: "Zero-storage historical backfill via Plausible, GA4 Data API (paginates 10k/page up to 25k rows via FTDP_CONNECTOR_MAX_ROWS), or Shopify (SSRF-guarded)" },
   { group: "ZK & Light Node", method: "GET", path: "/v1/zk/config", desc: "Public Hybrid ZK configuration (pinned RISC Zero imageId, Groth16 verifying key, curve & selector)" },
   { group: "ZK & Light Node", method: "GET", path: "/v1/zk/receipts", desc: "Public zero-PII epoch receipts with permanent Arweave DA URL and Solana Memo anchor links" },
   { group: "ZK & Light Node", method: "GET", path: "/v1/zk/receipts/:unionId", desc: "Single Data Union zero-PII ZK claim, Groth16 proof/VK, Arweave receipt, and Solscan anchor" },
@@ -637,17 +640,22 @@ curl -s -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
                   (96.5% Publishers / 3.5% Foundation).
                 </div>
 
-                <h3>Step 1: Verify Domain Ownership via DNS TXT</h3>
+                <h3>Step 1: Verify Domain Ownership (DNS TXT or HTML Meta Tag)</h3>
                 <p>
                   Sign in at <code>fairtradedata.org/#onboard</code> (or call{" "}
                   <code>POST /api/v1/deployments/:id/domains</code>) to generate a unique verification
-                  token. Publish one TXT record at your DNS host:
+                  token. Publish one TXT record at your DNS host — <strong>or</strong> paste the
+                  1-line HTML meta tag into your homepage <code>&lt;head&gt;</code>:
                 </p>
                 <CodeBlock
-                  title="DNS TXT Record (Cloudflare, Namecheap, GoDaddy, Route53)"
-                  code={`Type:  TXT
+                  title="Option A: DNS TXT Record (Cloudflare, Namecheap, GoDaddy, Route53) · Option B: HTML Meta Tag"
+                  code={`# Option A — DNS TXT
+Type:  TXT
 Host:  _ftdp-verify.yourdomain.com   (or @ apex domain)
-Value: ftdp-site-verification=<your-unique-token>`}
+Value: ftdp-verify=<your-unique-token>
+
+# Option B — Homepage <head> Meta Tag (WordPress / Shopify / Webflow)
+<meta name="ftdp-verify" content="ftdp-verify=<your-unique-token>">`}
                   onCopy={props.copyText}
                 />
                 <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)" }}>
@@ -681,7 +689,7 @@ Value: ftdp-site-verification=<your-unique-token>`}
                   onCopy={props.copyText}
                 />
 
-                <h3>Step 3: What <code>ftdp-snippet.js v1.7.0</code> Auto-Captures (Zero PII)</h3>
+                <h3>Step 3: What <code>ftdp-snippet.js v1.8.0</code> Auto-Captures (Zero PII)</h3>
                 <p>
                   Once installed, <code>ftdp-snippet.js</code> v1.8.0 automatically streams rich,
                   privacy-safe audience, commerce, media, UX, and compliance signals to your Data
@@ -1411,12 +1419,12 @@ await ftdp.ingestV1Record(record, { "x-ftdp-user-vault-key": userVaultKey });`}
             {/* 5A. COMPLIANCE PROOF-AS-A-SERVICE & SMART CONTACT LISTS */}
             {section === "compliance" && (
               <>
-                <span className="v2-pill gold" style={{ marginBottom: 10 }}>Compliance PaaS · Snippet v1.7.0</span>
+                <span className="v2-pill gold" style={{ marginBottom: 10 }}>Compliance PaaS · Snippet v1.8.0</span>
                 <h2>Compliance Proof-as-a-Service &amp; Auto-Compliant Smart Contact Lists</h2>
                 <div className="v2-callout green">
                   <strong>PDF Promises vs. Court-Verifiable Math:</strong> Even SaaS apps and
                   newsletters that never sell data face massive GDPR, CCPA/CPRA, TCPA, and EU AI Act audit
-                  risk. With <code>ftdp-snippet.js v1.7.0</code>, every opt-in auto-detects visitor
+                  risk. With <code>ftdp-snippet.js v1.8.0</code>, every opt-in auto-detects visitor
                   region and embeds versioned <code>2026-04-v1</code> legal wording + SHA-256 hashes,
                   every opt-out triggers permanent GDPR Art. 17 erasure with cascading sub-processor
                   deletion certificates, and your CRM pulls{" "}
@@ -1424,7 +1432,7 @@ await ftdp.ingestV1Record(record, { "x-ftdp-user-vault-key": userVaultKey });`}
                   Groth16 + RISC Zero exclusion proofs.
                 </div>
 
-                <h3>1. Declarative 3-Line HTML Opt-In Capture (<code>v1.7.0</code>)</h3>
+                <h3>1. Declarative 3-Line HTML Opt-In Capture (<code>v1.8.0</code>)</h3>
                 <p style={{ fontSize: "0.9rem" }}>
                   Add <code>data-ftdp-compliance-list</code>, <code>data-ftdp-purposes</code>, and{" "}
                   <code>data-ftdp-consent-checkbox</code> to any existing signup or waitlist form.
@@ -1476,7 +1484,7 @@ const proof = await window.FTDP.recordOptIn({
   listSlug: "newsletter",
   purposes: ["newsletter", "ai_model_opt_in"],
   policyVersion: "2026-04",
-  jurisdiction: "AUTO", // Server & snippet v1.7.0 snapshot exact regional wording (2026-04-v1)
+  jurisdiction: "AUTO", // Server & snippet v1.8.0 snapshot exact regional wording (2026-04-v1)
   includeContact: true // encrypted owner-only via AES-256-GCM
 });
 
@@ -1542,7 +1550,7 @@ curl -s -X POST "${cleanNodeUrl}/mcp" \\
 
                 <h3>5. Post-SSL Manifests, Regional Legal Wording &amp; Deletion Certificates</h3>
                 <p style={{ fontSize: "0.9rem" }}>
-                  <code>ftdp-snippet.js v1.7.0</code>, the WordPress plugin, and the Shopify App Proxy
+                  <code>ftdp-snippet.js v1.8.0</code>, the WordPress plugin, and the Shopify App Proxy
                   automatically detect visitor region (<code>AUTO</code>) and embed versioned{" "}
                   <code>2026-04-v1</code> opt-in and opt-out wording plus SHA-256 text hashes. Every
                   compliance epoch publishes an isolated zero-PII Arweave Turbo + Solana Memo anchor

@@ -100,7 +100,7 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
                 operator can decrypt the stored vault entry.
               </li>
               <li>
-                <strong>Compliance Proof-as-a-Service &amp; Smart Contact Lists (<code>v1.7.0</code>):</strong>{" "}
+                <strong>Compliance Proof-as-a-Service &amp; Smart Contact Lists (<code>v1.8.0</code>):</strong>{" "}
                 Optional opt-in contacts captured via <code>FTDP.recordOptIn()</code> or{" "}
                 <code>data-ftdp-compliance-list</code> forms embed versioned regional legal wording
                 (<code>2026-04-v1</code>) and seal contact info in owner-only AES-256-GCM{" "}
@@ -341,7 +341,7 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
               remains local to your browser.
             </p>
 
-            <h3>2. How <code>ftdp-snippet.js v1.7.0</code> Handles Cookies &amp; Cookie Bridge on Partner Websites</h3>
+            <h3>2. How <code>ftdp-snippet.js v1.8.0</code> Handles Cookies &amp; Cookie Bridge on Partner Websites</h3>
             <ul style={{ paddingLeft: "1.25em" }}>
               <li>
                 <strong>Hard-Blocked Sensitive Cookies:</strong> Any cookie matching authentication,
@@ -350,7 +350,7 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
               </li>
               <li>
                 <strong>First-Party Cookie Bridge (Enabled by Default When <code>cookies: true</code>):</strong>{" "}
-                On partner websites running the v1.7.0 snippet with default{" "}
+                On partner websites running the v1.8.0 snippet with default{" "}
                 <code>autoCapture.cookies: true</code>, the Cookie Bridge reads only sanitized
                 first-party attribution/UTM parameters and safe non-PII preference keys (it does{" "}
                 <strong>not</strong> read third-party cookies, <code>_gid</code>, auth/session
