@@ -24,7 +24,6 @@ import { DeveloperHub } from "./components/DeveloperHub";
 import { OnboardWizard } from "./components/OnboardWizard";
 import { PublisherDashboard } from "./components/PublisherDashboard";
 import { LegalPages, LegalTopic } from "./components/LegalPages";
-import { ConsentBanner } from "./components/ConsentBanner";
 import { useFtdpAuth } from "./components/PrivyAuthProvider";
 import { Navbar } from "./components/Navbar";
 import { Footer } from "./components/Footer";
@@ -1292,8 +1291,6 @@ export default function App() {
         onOpenDevelopers={openDevelopers}
         onOpenLegal={openLegal}
       />
-
-      <ConsentBanner onOpenPrivacy={() => openLegal("privacy")} />
 
       {statusMsg && (
         <div
