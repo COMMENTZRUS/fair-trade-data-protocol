@@ -1,167 +1,167 @@
 import React from "react";
 
-interface UnionFeedIconProps {
-  id: string;
-  category?: string;
-  name?: string;
-  size?: number;
+export function getUnionCoverSrc(id: string, category?: string): string {
+  if (id === "ftdp-panorama-behavioral-ad-union" || id.includes("panorama") || category === "behavioral-ads") {
+    return "/images/unions/panorama-cover.jpg";
+  }
+  if (id === "du_ecommerce_shopping_intent" || category === "ecommerce-shopping") {
+    return "/images/unions/ecommerce-cover.jpg";
+  }
+  if (id === "du_ai_training_verified" || category === "ai-training-rag") {
+    return "/images/unions/ai-training-cover.jpg";
+  }
+  if (id === "du_topnews_crypto_pulse" || category === "crypto-news") {
+    return "/images/unions/news-crypto-cover.jpg";
+  }
+  if (id === "du_ugc_creator_trends" || category === "ugc-creator") {
+    return "/images/unions/ugc-creator-cover.jpg";
+  }
+  return "/images/unions/panorama-cover.jpg";
 }
 
-export function UnionFeedIcon({ id, category, name, size = 44 }: UnionFeedIconProps) {
-  const radius = Math.round(size * 0.25);
-  const iconSize = Math.round(size * 0.56);
+interface UnionFeedCoverProps {
+  id: string;
+  category?: string;
+  name: string;
+  categoryLabel: string;
+  freshnessLabel?: string;
+}
 
-  // Official Panorama Protocol emblem (from panoramaprotocol.com/favicon.svg)
-  if (id === "ftdp-panorama-behavioral-ad-union" || id.includes("panorama")) {
-    return (
-      <span
-        style={{
-          width: size,
-          height: size,
-          borderRadius: radius,
-          overflow: "hidden",
-          flexShrink: 0,
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          background: "#0B1220",
-          border: "1px solid rgba(15, 23, 42, 0.16)",
-          boxShadow: "0 6px 14px -8px rgba(11, 18, 32, 0.55)",
-        }}
-      >
-        <img
-          src="/images/unions/panorama.svg"
-          alt={name ? `${name} logo` : "Panorama Protocol logo"}
-          width={size}
-          height={size}
-          style={{ width: "100%", height: "100%", display: "block", objectFit: "cover" }}
-        />
-      </span>
-    );
-  }
+export function UnionFeedCover({
+  id,
+  category,
+  name,
+  categoryLabel,
+  freshnessLabel,
+}: UnionFeedCoverProps) {
+  const src = getUnionCoverSrc(id, category);
+  const isPanorama = id === "ftdp-panorama-behavioral-ad-union" || id.includes("panorama");
 
-  // E-Commerce & Shopping Intent
-  if (id === "du_ecommerce_shopping_intent" || category === "ecommerce-shopping") {
-    return (
-      <span
-        aria-hidden="true"
-        style={{
-          width: size,
-          height: size,
-          borderRadius: radius,
-          flexShrink: 0,
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          background: "linear-gradient(135deg, #b45309 0%, #f59e0b 100%)",
-          boxShadow: "0 6px 14px -8px rgba(180, 83, 9, 0.65)",
-        }}
-      >
-        <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
-          <path d="M3 6h18" />
-          <path d="M16 10a4 4 0 0 1-8 0" />
-        </svg>
-      </span>
-    );
-  }
-
-  // Verified AI Training & RAG
-  if (id === "du_ai_training_verified" || category === "ai-training-rag") {
-    return (
-      <span
-        aria-hidden="true"
-        style={{
-          width: size,
-          height: size,
-          borderRadius: radius,
-          flexShrink: 0,
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          background: "linear-gradient(135deg, #312e81 0%, #6366f1 100%)",
-          boxShadow: "0 6px 14px -8px rgba(67, 56, 202, 0.65)",
-        }}
-      >
-        <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="6" y="6" width="12" height="12" rx="2.5" />
-          <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 15h3M1 9h3M1 15h3" />
-          <circle cx="12" cy="12" r="2.2" fill="#fde68a" stroke="none" />
-        </svg>
-      </span>
-    );
-  }
-
-  // News, Media & Crypto Pulse
-  if (id === "du_topnews_crypto_pulse" || category === "crypto-news") {
-    return (
-      <span
-        aria-hidden="true"
-        style={{
-          width: size,
-          height: size,
-          borderRadius: radius,
-          flexShrink: 0,
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          background: "linear-gradient(135deg, #075985 0%, #0ea5e9 100%)",
-          boxShadow: "0 6px 14px -8px rgba(3, 105, 161, 0.65)",
-        }}
-      >
-        <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M2 12h3.5l2.5-7 4 14 3-9 2 4H22" />
-        </svg>
-      </span>
-    );
-  }
-
-  // Creator & Community Trends
-  if (id === "du_ugc_creator_trends" || category === "ugc-creator") {
-    return (
-      <span
-        aria-hidden="true"
-        style={{
-          width: size,
-          height: size,
-          borderRadius: radius,
-          flexShrink: 0,
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          background: "linear-gradient(135deg, #0f766e 0%, #14b8a6 100%)",
-          boxShadow: "0 6px 14px -8px rgba(15, 118, 110, 0.65)",
-        }}
-      >
-        <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="2" y="4" width="20" height="16" rx="3.5" />
-          <polygon points="10 9 16 12 10 15 10 9" fill="#ffffff" stroke="none" />
-        </svg>
-      </span>
-    );
-  }
-
-  // Default fallback for custom/future Data Unions
   return (
-    <span
-      aria-hidden="true"
+    <div
       style={{
-        width: size,
-        height: size,
-        borderRadius: radius,
-        flexShrink: 0,
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        background: "linear-gradient(135deg, #0f293b 0%, #1e4b66 100%)",
-        boxShadow: "0 6px 14px -8px rgba(15, 41, 59, 0.6)",
+        position: "relative",
+        width: "100%",
+        height: 152,
+        overflow: "hidden",
+        background: "#071825",
+        borderBottom: "1px solid rgba(15, 23, 42, 0.12)",
       }}
     >
-      <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none" stroke="#8ee0d6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <ellipse cx="12" cy="5" rx="8" ry="3" />
-        <path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
-        <path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6" />
-      </svg>
-    </span>
+      <img
+        src={src}
+        alt=""
+        aria-hidden="true"
+        loading="lazy"
+        decoding="async"
+        style={{
+          width: "100%",
+          height: "100%",
+          objectFit: "cover",
+          objectPosition: "center",
+          display: "block",
+        }}
+      />
+      <div
+        aria-hidden="true"
+        style={{
+          position: "absolute",
+          inset: 0,
+          background:
+            "linear-gradient(180deg, rgba(4, 16, 26, 0.42) 0%, rgba(4, 16, 26, 0.08) 45%, rgba(4, 16, 26, 0.56) 100%)",
+          pointerEvents: "none",
+        }}
+      />
+
+      {/* Top metadata row */}
+      <div
+        style={{
+          position: "absolute",
+          top: 12,
+          left: 14,
+          right: 14,
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: 8,
+        }}
+      >
+        <span
+          style={{
+            fontFamily: "var(--v2-mono)",
+            fontSize: "0.66rem",
+            fontWeight: 700,
+            letterSpacing: "0.06em",
+            textTransform: "uppercase",
+            color: "#e6f6fa",
+            background: "rgba(6, 23, 36, 0.62)",
+            backdropFilter: "blur(8px)",
+            WebkitBackdropFilter: "blur(8px)",
+            border: "1px solid rgba(190, 232, 242, 0.24)",
+            borderRadius: 999,
+            padding: "4px 10px",
+          }}
+        >
+          {categoryLabel}
+        </span>
+        {freshnessLabel && (
+          <span
+            style={{
+              fontFamily: "var(--v2-mono)",
+              fontSize: "0.66rem",
+              fontWeight: 600,
+              color: "#e2f1f6",
+              background: "rgba(6, 23, 36, 0.58)",
+              backdropFilter: "blur(8px)",
+              WebkitBackdropFilter: "blur(8px)",
+              border: "1px solid rgba(190, 232, 242, 0.18)",
+              borderRadius: 999,
+              padding: "4px 9px",
+            }}
+          >
+            {freshnessLabel}
+          </span>
+        )}
+      </div>
+
+      {/* Subtle official Panorama Protocol brand mark on the Panorama feed cover */}
+      {isPanorama && (
+        <div
+          style={{
+            position: "absolute",
+            bottom: 12,
+            left: 14,
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 8,
+            background: "rgba(6, 18, 30, 0.62)",
+            backdropFilter: "blur(8px)",
+            WebkitBackdropFilter: "blur(8px)",
+            border: "1px solid rgba(255, 255, 255, 0.18)",
+            borderRadius: 10,
+            padding: "5px 10px 5px 6px",
+          }}
+        >
+          <img
+            src="/images/unions/panorama.svg"
+            alt={`${name} logo`}
+            width={24}
+            height={24}
+            style={{ width: 24, height: 24, borderRadius: 6, display: "block" }}
+          />
+          <span
+            style={{
+              fontFamily: "var(--v2-mono)",
+              fontSize: "0.68rem",
+              fontWeight: 700,
+              letterSpacing: "0.09em",
+              color: "#f8fafc",
+            }}
+          >
+            PANORAMA
+          </span>
+        </div>
+      )}
+    </div>
   );
 }

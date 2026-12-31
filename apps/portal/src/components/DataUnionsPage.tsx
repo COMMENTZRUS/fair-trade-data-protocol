@@ -11,7 +11,7 @@ import { fetchWithTimeout, isSafeArweaveUrl, isSafeSolscanUrl } from "../lib/saf
 import { DataUnionChatHub } from "./DataUnionChatHub";
 import { PixelImportCard } from "./PixelImportCard";
 import { SiteOwnerGuideBar } from "./SiteOwnerGuideBar";
-import { UnionFeedIcon } from "./UnionFeedIcon";
+import { UnionFeedCover } from "./UnionFeedIcon";
 
 interface DataUnionsPageProps {
   nodeUrl?: string;
@@ -1573,16 +1573,23 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
                       key={u.id}
                       className="v2-card"
                       style={{
-                        padding: 22,
+                        padding: 0,
+                        overflow: "hidden",
                         display: "flex",
                         flexDirection: "column",
-                        gap: 12,
                         borderColor: isSelected ? "rgba(31,138,126,0.72)" : undefined,
                       }}
                     >
-                      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                      <UnionFeedCover
+                        id={u.id}
+                        category={u.category}
+                        name={u.name}
+                        categoryLabel={CATEGORY_LABELS[u.category] || u.category}
+                        freshnessLabel={formatRelativeTs(u.freshnessTimestamp || u.stats?.lastSignalAt)}
+                      />
+
+                      <div style={{ padding: "18px 22px 22px", display: "flex", flexDirection: "column", gap: 12, flex: 1 }}>
                         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                          <span className="v2-pill aqua">{CATEGORY_LABELS[u.category] || u.category}</span>
                           <span className="v2-pill live">0 Raw PII</span>
                           {sla && (
                             <span
@@ -1594,66 +1601,60 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
                           )}
                           {zk?.zkClaim?.groth16Verified && <span className="v2-pill live">Groth16 Verified</span>}
                         </div>
-                        <span style={{ fontFamily: "var(--v2-mono)", fontSize: "0.72rem", color: "var(--v2-slate)" }}>
-                          {formatRelativeTs(u.freshnessTimestamp || u.stats?.lastSignalAt)}
-                        </span>
-                      </div>
 
-                      <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
-                        <UnionFeedIcon id={u.id} category={u.category} name={u.name} size={46} />
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                          <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.14rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 5px", lineHeight: 1.25 }}>{u.name}</h3>
+                        <div>
+                          <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.18rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 5px", lineHeight: 1.25 }}>{u.name}</h3>
                           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                             <code style={{ fontFamily: "var(--v2-mono)", fontSize: "0.73rem", color: "var(--v2-slate)", background: "var(--v2-sand)", padding: "2px 7px", borderRadius: 6 }}>{u.id}</code>
                             <button type="button" onClick={() => handleCopy("Union ID", u.id)} style={{ background: "none", border: "none", padding: 0, cursor: "pointer", fontSize: "0.73rem", fontWeight: 700, color: "#156d65" }}>Copy ID</button>
                           </div>
                         </div>
-                      </div>
 
-                      <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", lineHeight: 1.54, margin: 0 }}>{u.description}</p>
+                        <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", lineHeight: 1.54, margin: 0 }}>{u.description}</p>
 
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8, padding: "10px 12px", borderRadius: 10, background: "var(--v2-sand)", border: "1px solid var(--v2-border)" }}>
-                        <div>
-                          <div style={{ fontSize: "0.62rem", fontFamily: "var(--v2-mono)", textTransform: "uppercase", color: "var(--v2-slate)" }}>Price / Query</div>
-                          <div style={{ fontSize: "0.93rem", fontWeight: 800, color: "var(--v2-navy)" }}>{formatUsdc(u.pricePerQueryUsdc)}</div>
-                        </div>
-                        <div>
-                          <div style={{ fontSize: "0.62rem", fontFamily: "var(--v2-mono)", textTransform: "uppercase", color: "var(--v2-slate)" }}>Contributors</div>
-                          <div style={{ fontSize: "0.93rem", fontWeight: 800, color: "var(--v2-navy)" }}>{liveSource ? u.contributorCount.toLocaleString() : "—"}</div>
-                        </div>
-                        <div>
-                          <div style={{ fontSize: "0.62rem", fontFamily: "var(--v2-mono)", textTransform: "uppercase", color: "var(--v2-slate)" }}>Signals</div>
-                          <div style={{ fontSize: "0.93rem", fontWeight: 800, color: "var(--v2-navy)" }}>{liveSource ? signalCount.toLocaleString() : "—"}</div>
-                        </div>
-                        <div>
-                          <div style={{ fontSize: "0.62rem", fontFamily: "var(--v2-mono)", textTransform: "uppercase", color: "var(--v2-slate)" }}>
-                            {queriesCount > 0 ? "Queries" : "Quality SLA"}
+                        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8, padding: "10px 12px", borderRadius: 10, background: "var(--v2-sand)", border: "1px solid var(--v2-border)" }}>
+                          <div>
+                            <div style={{ fontSize: "0.62rem", fontFamily: "var(--v2-mono)", textTransform: "uppercase", color: "var(--v2-slate)" }}>Price / Query</div>
+                            <div style={{ fontSize: "0.93rem", fontWeight: 800, color: "var(--v2-navy)" }}>{formatUsdc(u.pricePerQueryUsdc)}</div>
                           </div>
-                          <div style={{ fontSize: "0.93rem", fontWeight: 800, color: "var(--v2-navy)" }}>
-                            {!liveSource
-                              ? "—"
-                              : queriesCount > 0
-                              ? queriesCount.toLocaleString()
-                              : sla
-                              ? `${sla.grade} · ${sla.score}/100`
-                              : "—"}
+                          <div>
+                            <div style={{ fontSize: "0.62rem", fontFamily: "var(--v2-mono)", textTransform: "uppercase", color: "var(--v2-slate)" }}>Contributors</div>
+                            <div style={{ fontSize: "0.93rem", fontWeight: 800, color: "var(--v2-navy)" }}>{liveSource ? u.contributorCount.toLocaleString() : "—"}</div>
+                          </div>
+                          <div>
+                            <div style={{ fontSize: "0.62rem", fontFamily: "var(--v2-mono)", textTransform: "uppercase", color: "var(--v2-slate)" }}>Signals</div>
+                            <div style={{ fontSize: "0.93rem", fontWeight: 800, color: "var(--v2-navy)" }}>{liveSource ? signalCount.toLocaleString() : "—"}</div>
+                          </div>
+                          <div>
+                            <div style={{ fontSize: "0.62rem", fontFamily: "var(--v2-mono)", textTransform: "uppercase", color: "var(--v2-slate)" }}>
+                              {queriesCount > 0 ? "Queries" : "Quality SLA"}
+                            </div>
+                            <div style={{ fontSize: "0.93rem", fontWeight: 800, color: "var(--v2-navy)" }}>
+                              {!liveSource
+                                ? "—"
+                                : queriesCount > 0
+                                ? queriesCount.toLocaleString()
+                                : sla
+                                ? `${sla.grade} · ${sla.score}/100`
+                                : "—"}
+                            </div>
                           </div>
                         </div>
-                      </div>
 
-                      {(arUrl || solUrl) && (
-                        <div style={{ display: "flex", gap: 12, fontSize: "0.75rem", fontWeight: 600 }}>
-                          {arUrl && <a href={arUrl} target="_blank" rel="noopener noreferrer" style={{ color: "#156d65" }}>Arweave Proof ↗</a>}
-                          {solUrl && <a href={solUrl} target="_blank" rel="noopener noreferrer" style={{ color: "#156d65" }}>Solscan Memo ↗</a>}
+                        {(arUrl || solUrl) && (
+                          <div style={{ display: "flex", gap: 12, fontSize: "0.75rem", fontWeight: 600 }}>
+                            {arUrl && <a href={arUrl} target="_blank" rel="noopener noreferrer" style={{ color: "#156d65" }}>Arweave Proof ↗</a>}
+                            {solUrl && <a href={solUrl} target="_blank" rel="noopener noreferrer" style={{ color: "#156d65" }}>Solscan Memo ↗</a>}
+                          </div>
+                        )}
+
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: "auto", paddingTop: 4 }}>
+                          <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" style={{ flex: "1 1 130px" }} onClick={() => goToCheckout(u.id, "30d")}>
+                            Subscribe →
+                          </button>
+                          <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => selectAndScroll(u.id, "live-sample")}>Free Sample</button>
+                          <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => selectAndScroll(u.id, "chat")}>Chat</button>
                         </div>
-                      )}
-
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: "auto", paddingTop: 4 }}>
-                        <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" style={{ flex: "1 1 130px" }} onClick={() => goToCheckout(u.id, "30d")}>
-                          Subscribe →
-                        </button>
-                        <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => selectAndScroll(u.id, "live-sample")}>Free Sample</button>
-                        <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => selectAndScroll(u.id, "chat")}>Chat</button>
                       </div>
                     </article>
                   );
@@ -1667,15 +1668,12 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
             <div className="v2-container">
               <div className="v2-card" style={{ padding: 24 }}>
                 <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-start", gap: 14, marginBottom: 14 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                    <UnionFeedIcon id={selectedUnion.id} category={selectedUnion.category} name={selectedUnion.name} size={44} />
-                    <div>
-                      <h2 className="v2-section-h2" style={{ fontSize: "clamp(1.35rem, 2.4vw, 1.85rem)", marginBottom: 4 }}>{selectedUnion.name}</h2>
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", fontSize: "0.82rem", color: "var(--v2-slate)" }}>
-                        <code style={{ fontFamily: "var(--v2-mono)", background: "var(--v2-sand)", padding: "2px 7px", borderRadius: 6 }}>{selectedUnion.id}</code>
-                        <strong style={{ color: "var(--v2-navy)" }}>{formatUsdc(selectedUnion.pricePerQueryUsdc)} USDC / query</strong>
-                        {selectedUnion.qualitySla && <span className="v2-pill gold">Quality SLA {selectedUnion.qualitySla.score}/100 ({selectedUnion.qualitySla.grade})</span>}
-                      </div>
+                  <div>
+                    <h2 className="v2-section-h2" style={{ fontSize: "clamp(1.35rem, 2.4vw, 1.85rem)", marginBottom: 4 }}>{selectedUnion.name}</h2>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", fontSize: "0.82rem", color: "var(--v2-slate)" }}>
+                      <code style={{ fontFamily: "var(--v2-mono)", background: "var(--v2-sand)", padding: "2px 7px", borderRadius: 6 }}>{selectedUnion.id}</code>
+                      <strong style={{ color: "var(--v2-navy)" }}>{formatUsdc(selectedUnion.pricePerQueryUsdc)} USDC / query</strong>
+                      {selectedUnion.qualitySla && <span className="v2-pill gold">Quality SLA {selectedUnion.qualitySla.score}/100 ({selectedUnion.qualitySla.grade})</span>}
                     </div>
                   </div>
                   <select
