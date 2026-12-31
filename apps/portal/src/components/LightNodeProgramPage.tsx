@@ -621,7 +621,23 @@ export function LightNodeProgramPage({
             </div>
           </div>
 
-          <HeroVisualSvg />
+          <figure
+            style={{
+              margin: "0 auto",
+              maxWidth: 560,
+              background: "#ffffff",
+              borderRadius: 14,
+              border: `1px solid ${ACCENTS.line}`,
+              overflow: "hidden",
+              padding: "0.5rem",
+            }}
+          >
+            <img
+              src="/images/light-node-hero.jpg"
+              alt="Illustration showing a user's browser linked to an encrypted local safe, sending only anonymous zero-PII tiles through a cryptographic proof crystal to independent browser light verification nodes."
+              style={{ width: "100%", height: "auto", display: "block", borderRadius: 10 }}
+            />
+          </figure>
 
           {/* Mental model callout */}
           <div
