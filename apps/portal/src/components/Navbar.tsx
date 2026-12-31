@@ -115,7 +115,7 @@ export function Navbar({
   };
 
   const learnTopicHash = (topic: LearnTopic): string =>
-    topic === "roadmap" ? "#roadmap" : topic === "data-unions" ? "#data-unions-guide" : `#${topic}`;
+    topic === "roadmap" ? "/roadmap" : topic === "data-unions" ? "/data-unions-guide" : `/${topic}`;
 
   const handleNavAnchorClick =
     (onNavigate: () => void) => (e: React.MouseEvent<HTMLAnchorElement>) => {
@@ -200,7 +200,7 @@ export function Navbar({
       <header className="v2-navbar">
         <div className="v2-navbar-inner">
           <a
-            href="#home"
+            href="/"
             className="v2-brand"
             aria-label="Fair Trade Data Protocol Home"
             onClick={handleNavAnchorClick(onGoHome)}
@@ -226,7 +226,7 @@ export function Navbar({
               {openMenu === "products" && (
                 <div className="ftd-dropdown-menu" role="menu" onKeyDown={handleMenuArrowKey}>
                   <a
-                    href="#compliance"
+                    href="/compliance"
                     role="menuitem"
                     aria-current={view === "compliance" ? "page" : undefined}
                     className="ftd-dropdown-item"
@@ -236,7 +236,7 @@ export function Navbar({
                     <span>GDPR/CCPA/TCPA consent proofs, plugins, Blind Relay &amp; USDC plans</span>
                   </a>
                   <a
-                    href="#data-unions"
+                    href="/data-unions"
                     role="menuitem"
                     aria-current={view === "data-unions" ? "page" : undefined}
                     className="ftd-dropdown-item"
@@ -246,7 +246,7 @@ export function Navbar({
                     <span>Browse live data pools, free previews, USDC passes &amp; bounties</span>
                   </a>
                   <a
-                    href="#private-unions"
+                    href="/private-unions"
                     role="menuitem"
                     aria-current={view === "private-unions" ? "page" : undefined}
                     className="ftd-dropdown-item"
@@ -256,7 +256,7 @@ export function Navbar({
                     <span>Invite-only data co-ops for vetted partners &amp; alliances</span>
                   </a>
                   <a
-                    href="#clean-rooms"
+                    href="/clean-rooms"
                     role="menuitem"
                     aria-current={view === "clean-rooms" ? "page" : undefined}
                     className="ftd-dropdown-item"
@@ -266,7 +266,7 @@ export function Navbar({
                     <span>Compare audience overlap &amp; ad results without sharing raw lists</span>
                   </a>
                   <a
-                    href="#living-history"
+                    href="/living-history"
                     role="menuitem"
                     aria-current={view === "living-history" ? "page" : undefined}
                     className="ftd-dropdown-item"
@@ -276,7 +276,7 @@ export function Navbar({
                     <span>Free browser sidebar to search &amp; chat with your browsing history</span>
                   </a>
                   <a
-                    href="#dashboard"
+                    href="/dashboard"
                     role="menuitem"
                     aria-current={view === "dashboard" ? "page" : undefined}
                     className="ftd-dropdown-item"
@@ -290,7 +290,7 @@ export function Navbar({
             </div>
 
             <a
-              href="#data-attacks"
+              href="/data-attacks"
               className={`v2-nav-item ${view === "anti-reconstruction" ? "active" : ""}`}
               aria-current={view === "anti-reconstruction" ? "page" : undefined}
               onClick={handleNavAnchorClick(onOpenAntiReconstruction)}
@@ -299,7 +299,7 @@ export function Navbar({
             </a>
 
             <a
-              href="#use-cases"
+              href="/use-cases"
               className={`v2-nav-item ${view === "use-cases" ? "active" : ""}`}
               aria-current={view === "use-cases" ? "page" : undefined}
               onClick={handleNavAnchorClick(onOpenUseCases)}
@@ -308,7 +308,7 @@ export function Navbar({
             </a>
 
             <a
-              href="#developers"
+              href="/developers"
               className={`v2-nav-item ${view === "developers" ? "active" : ""}`}
               aria-current={view === "developers" ? "page" : undefined}
               onClick={handleNavAnchorClick(onOpenDevelopers)}
@@ -349,7 +349,7 @@ export function Navbar({
 
           <div className="v2-nav-cta-group">
             <a
-              href="#onboard"
+              href="/onboard"
               aria-current={view === "onboard" ? "page" : undefined}
               className="v2-btn v2-btn-outline v2-btn-sm"
               onClick={handleNavAnchorClick(onOpenOnboard)}
@@ -360,7 +360,7 @@ export function Navbar({
             {isSignedIn ? (
               <>
                 <a
-                  href="#dashboard"
+                  href="/dashboard"
                   aria-current={view === "dashboard" ? "page" : undefined}
                   className="v2-btn v2-btn-primary v2-btn-sm"
                   onClick={handleNavAnchorClick(onOpenDashboard)}
@@ -392,7 +392,7 @@ export function Navbar({
           <div className="ftd-mobile-header-actions">
             {isSignedIn ? (
               <a
-                href="#dashboard"
+                href="/dashboard"
                 aria-current={view === "dashboard" ? "page" : undefined}
                 className="v2-btn v2-btn-primary v2-btn-sm"
                 onClick={handleNavAnchorClick(onOpenDashboard)}
@@ -439,7 +439,7 @@ export function Navbar({
       <nav id="ftd-mobile-drawer" className={`ftd-mobile-drawer ${mobileMenuOpen ? "is-open" : ""}`} aria-label="Mobile navigation">
         <div className="ftd-mobile-drawer-list">
           <a
-            href="#home"
+            href="/"
             aria-current={view === "home" ? "page" : undefined}
             className={`ftd-mobile-link ${view === "home" ? "active" : ""}`}
             onClick={handleNavAnchorClick(onGoHome)}
@@ -449,7 +449,7 @@ export function Navbar({
 
           <div className="ftd-mobile-section-label">Products</div>
           <a
-            href="#compliance"
+            href="/compliance"
             aria-current={view === "compliance" ? "page" : undefined}
             className={`ftd-mobile-link sub ${view === "compliance" ? "active" : ""}`}
             onClick={handleNavAnchorClick(onOpenComplianceProofs)}
@@ -457,7 +457,7 @@ export function Navbar({
             Compliance Suite
           </a>
           <a
-            href="#data-unions"
+            href="/data-unions"
             aria-current={view === "data-unions" ? "page" : undefined}
             className={`ftd-mobile-link sub ${view === "data-unions" ? "active" : ""}`}
             onClick={handleNavAnchorClick(onOpenDataUnions)}
@@ -465,7 +465,7 @@ export function Navbar({
             Live Data Unions
           </a>
           <a
-            href="#private-unions"
+            href="/private-unions"
             aria-current={view === "private-unions" ? "page" : undefined}
             className={`ftd-mobile-link sub ${view === "private-unions" ? "active" : ""}`}
             onClick={handleNavAnchorClick(onOpenPrivateUnions)}
@@ -473,7 +473,7 @@ export function Navbar({
             Private Data Unions
           </a>
           <a
-            href="#clean-rooms"
+            href="/clean-rooms"
             aria-current={view === "clean-rooms" ? "page" : undefined}
             className={`ftd-mobile-link sub ${view === "clean-rooms" ? "active" : ""}`}
             onClick={handleNavAnchorClick(onOpenCleanRooms)}
@@ -481,7 +481,7 @@ export function Navbar({
             Data Clean Rooms
           </a>
           <a
-            href="#living-history"
+            href="/living-history"
             aria-current={view === "living-history" ? "page" : undefined}
             className={`ftd-mobile-link sub ${view === "living-history" ? "active" : ""}`}
             onClick={handleNavAnchorClick(onOpenLivingHistory)}
@@ -489,7 +489,7 @@ export function Navbar({
             Living History App
           </a>
           <a
-            href="#dashboard"
+            href="/dashboard"
             aria-current={view === "dashboard" ? "page" : undefined}
             className={`ftd-mobile-link sub ${view === "dashboard" ? "active" : ""}`}
             onClick={handleNavAnchorClick(onOpenDashboard)}
@@ -498,7 +498,7 @@ export function Navbar({
           </a>
 
           <a
-            href="#data-attacks"
+            href="/data-attacks"
             aria-current={view === "anti-reconstruction" ? "page" : undefined}
             className={`ftd-mobile-link ${view === "anti-reconstruction" ? "active" : ""}`}
             onClick={handleNavAnchorClick(onOpenAntiReconstruction)}
@@ -506,7 +506,7 @@ export function Navbar({
             Data Attacks
           </a>
           <a
-            href="#use-cases"
+            href="/use-cases"
             aria-current={view === "use-cases" ? "page" : undefined}
             className={`ftd-mobile-link ${view === "use-cases" ? "active" : ""}`}
             onClick={handleNavAnchorClick(onOpenUseCases)}
@@ -515,7 +515,7 @@ export function Navbar({
           </a>
 
           <a
-            href="#developers"
+            href="/developers"
             aria-current={view === "developers" ? "page" : undefined}
             className={`ftd-mobile-link ${view === "developers" ? "active" : ""}`}
             onClick={handleNavAnchorClick(onOpenDevelopers)}
@@ -538,7 +538,7 @@ export function Navbar({
 
           <div style={{ marginTop: "12px", display: "flex", gap: "8px", flexWrap: "wrap" }}>
             <a
-              href="#onboard"
+              href="/onboard"
               aria-current={view === "onboard" ? "page" : undefined}
               className="v2-btn v2-btn-gold v2-btn-sm"
               style={{ flex: 1 }}

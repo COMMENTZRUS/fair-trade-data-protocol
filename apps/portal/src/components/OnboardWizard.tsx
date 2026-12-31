@@ -570,7 +570,7 @@ export function OnboardWizard(props: OnboardWizardProps) {
                     <div style={{ fontSize: "0.84rem", color: "#064E3B", marginTop: 4 }}>
                       We automatically created <strong>{createdPrivateUnion.name}</strong> (<code>{createdPrivateUnion.id}</code>)
                       for this website — available on every plan, including the Free Community Tier.{" "}
-                      <a href="#private-unions" style={{ color: "#047857", fontWeight: 600 }}>
+                      <a href="/private-unions" style={{ color: "#047857", fontWeight: 600 }}>
                         Open Private Data Unions →
                       </a>
                     </div>

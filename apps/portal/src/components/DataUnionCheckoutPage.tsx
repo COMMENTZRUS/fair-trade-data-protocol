@@ -400,8 +400,8 @@ export function DataUnionCheckoutPage({
         customerEmail: emailTrimmed,
       };
       if (hasHttpOrigin) {
-        payload.successUrl = `${origin}/#union-checkout?${queryBase}&stripe=success`;
-        payload.cancelUrl = `${origin}/#union-checkout?${queryBase}&stripe=cancel`;
+        payload.successUrl = `${origin}/union-checkout?${queryBase}&stripe=success`;
+        payload.cancelUrl = `${origin}/union-checkout?${queryBase}&stripe=cancel`;
       }
       const res = await safeNodeFetch(baseUrl, "/v1/billing/stripe/checkout", {
         method: "POST",

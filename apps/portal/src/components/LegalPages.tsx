@@ -340,7 +340,7 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
 
             <h3>3. Information Provided During B2B Website Onboarding</h3>
             <p>
-              When a business operator signs up at <code>fairtradedata.org/#onboard</code> using
+              When a business operator signs up at <code>fairtradedata.org/onboard</code> using
               email, Google, an embedded Solana/Ethereum wallet, or an external wallet
               (Phantom / MetaMask), we store only the account and business metadata needed to
               operate the integration: your account user identifier, optional contact email,

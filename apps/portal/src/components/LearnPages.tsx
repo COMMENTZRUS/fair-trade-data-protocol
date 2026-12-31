@@ -45,7 +45,7 @@ const JOURNEY_STEPS = [
     badge: "STEP 1 · PERMISSIONLESS B2B ONBOARDING",
     title: "A Website With a Live Data Stream Signs Up on fairtradedata.org",
     publisherSees:
-      "ApexSportsNews.com (a sports & fitness publisher with 250k monthly visitors) wants to monetize its behavioral audience signals ethically without handing user PII to ad-tech brokers. Their team visits fairtradedata.org/#onboard, signs in with Email or Google (or connects Phantom/MetaMask), picks USDC on Solana or USDC on Ethereum, and creates their deployment in under 2 minutes — zero sales calls or gatekeepers.",
+      "ApexSportsNews.com (a sports & fitness publisher with 250k monthly visitors) wants to monetize its behavioral audience signals ethically without handing user PII to ad-tech brokers. Their team visits fairtradedata.org/onboard, signs in with Email or Google (or connects Phantom/MetaMask), picks USDC on Solana or USDC on Ethereum, and creates their deployment in under 2 minutes — zero sales calls or gatekeepers.",
     underTheHood:
       "FTDP registers an isolated bytes32 deploymentId via POST /api/v1/deployments bound to the publisher's chosen USDC payout rail (canonical Solana USDC vault, with optional Ethereum USDC payout routing) and standard behavioral consent flags (Analytics, Ad Personalization, Data Union).",
     ledger: {

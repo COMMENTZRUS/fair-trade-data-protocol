@@ -1971,7 +1971,7 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
                   </div>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                     <a
-                      href={`#checkout?union=${encodeURIComponent(selectedUnion.id)}&tier=30d`}
+                      href={`/checkout?union=${encodeURIComponent(selectedUnion.id)}&tier=30d`}
                       className="v2-btn v2-btn-gold v2-btn-sm"
                       onClick={(e) => {
                         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;

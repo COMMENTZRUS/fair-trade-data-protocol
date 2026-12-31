@@ -519,7 +519,7 @@ export function LandingPage({
               </ul>
               <div style={{ marginTop: "auto", paddingTop: 4, display: "flex", flexDirection: "column", gap: 9 }}>
                 <a
-                  href="#onboard"
+                  href="/onboard"
                   className="v2-btn v2-btn-gold"
                   style={{ width: "100%", minHeight: 43, fontWeight: 800 }}
                   onClick={handleRouteClick(onOpenOnboard)}
@@ -527,7 +527,7 @@ export function LandingPage({
                   Install in 5 Min →
                 </a>
                 <a
-                  href="#compliance"
+                  href="/compliance"
                   style={{ textAlign: "center", fontSize: "0.8rem", fontWeight: 600, color: "#fde09b", textDecoration: "underline", textUnderlineOffset: 3 }}
                   onClick={handleRouteClick(onOpenComplianceProofs || onOpenOnboard)}
                 >
@@ -594,7 +594,7 @@ export function LandingPage({
               </ul>
               <div style={{ marginTop: "auto", paddingTop: 4, display: "flex", flexDirection: "column", gap: 9 }}>
                 <a
-                  href="#living-history"
+                  href="/living-history"
                   className="v2-btn ftd-door-cta-teal"
                   style={{ width: "100%", minHeight: 43, fontWeight: 800 }}
                   onClick={handleRouteClick(
@@ -670,7 +670,7 @@ export function LandingPage({
               </ul>
               <div style={{ marginTop: "auto", paddingTop: 4, display: "flex", flexDirection: "column", gap: 9 }}>
                 <a
-                  href="#data-unions"
+                  href="/data-unions"
                   className="v2-btn ftd-door-cta-blue"
                   style={{ width: "100%", minHeight: 43, fontWeight: 800 }}
                   onClick={handleRouteClick(
@@ -680,7 +680,7 @@ export function LandingPage({
                   View Feeds &amp; Pricing →
                 </a>
                 <a
-                  href="#developers"
+                  href="/developers"
                   style={{ textAlign: "center", fontSize: "0.8rem", fontWeight: 600, color: "#bae6fd", textDecoration: "underline", textUnderlineOffset: 3 }}
                   onClick={handleRouteClick(onOpenDevelopers)}
                 >
@@ -1739,21 +1739,21 @@ export function LandingPage({
 
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
                 <a
-                  href="#how-it-works"
+                  href="/how-it-works"
                   className="v2-btn v2-btn-outline v2-btn-sm"
                   onClick={handleRouteClick(() => onOpenLearn("how-it-works"))}
                 >
                   How It Works Guide →
                 </a>
                 <a
-                  href="#developers"
+                  href="/developers"
                   className="v2-btn v2-btn-outline v2-btn-sm"
                   onClick={handleRouteClick(onOpenDevelopers)}
                 >
                   Developer Docs &amp; API →
                 </a>
                 <a
-                  href="#roadmap"
+                  href="/roadmap"
                   className="v2-btn v2-btn-outline v2-btn-sm"
                   onClick={handleRouteClick(() => onOpenLearn("roadmap"))}
                 >
@@ -1761,7 +1761,7 @@ export function LandingPage({
                 </a>
                 {onOpenAntiReconstruction && (
                   <a
-                    href="#data-attacks"
+                    href="/data-attacks"
                     className="v2-btn v2-btn-outline v2-btn-sm"
                     onClick={handleRouteClick(onOpenAntiReconstruction)}
                   >

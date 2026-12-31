@@ -851,7 +851,7 @@ push_resp.raise_for_status()`,
 
                 <h3>Step 1: Verify Domain Ownership (DNS TXT or HTML Meta Tag)</h3>
                 <p>
-                  Sign in at <code>fairtradedata.org/#onboard</code> (or call{" "}
+                  Sign in at <code>fairtradedata.org/onboard</code> (or call{" "}
                   <code>POST /api/v1/deployments/:id/domains</code>) to generate a unique verification
                   token. Publish one TXT record at your DNS host — <strong>or</strong> paste the
                   1-line HTML meta tag into your homepage <code>&lt;head&gt;</code>:

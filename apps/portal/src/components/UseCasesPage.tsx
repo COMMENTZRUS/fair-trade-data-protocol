@@ -1012,7 +1012,7 @@ export function UseCasesPage({
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
               <a
-                href="#checkout?tier=30d"
+                href="/checkout?tier=30d"
                 className="v2-btn v2-btn-gold"
                 aria-label="Request a 30-day FTDP Data Union pilot"
               >

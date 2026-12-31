@@ -37,10 +37,11 @@ import { CleanRoomsPage } from "./components/CleanRoomsPage";
 import { ComplianceProofsPage } from "./components/ComplianceProofsPage";
 import { AntiReconstructionPage } from "./components/AntiReconstructionPage";
 
-function pushHash(hash: string) {
+function pushRoute(route: string) {
   if (typeof window === "undefined") return;
-  const target = hash ? `#${hash.replace(/^#/, "")}` : `${window.location.pathname}${window.location.search}`;
-  const current = hash ? window.location.hash : `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  const trimmed = route.replace(/^[/#]+/, "");
+  const target = trimmed ? `/${trimmed}` : "/";
+  const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   if (current !== target) {
     window.history.pushState(null, "", target);
   }
@@ -136,7 +137,7 @@ export default function App() {
   function goHome() {
     setView("home");
     setMobileMenuOpen(false);
-    pushHash("");
+    pushRoute("");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -144,14 +145,14 @@ export default function App() {
     setLearnTopic(topic);
     setView("learn");
     setMobileMenuOpen(false);
-    pushHash(topic === "roadmap" ? "roadmap" : topic === "data-unions" ? "data-unions-guide" : topic);
+    pushRoute(topic === "roadmap" ? "roadmap" : topic === "data-unions" ? "data-unions-guide" : topic);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function openDataUnions() {
     setView("data-unions");
     setMobileMenuOpen(false);
-    pushHash("data-unions");
+    pushRoute("data-unions");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -159,7 +160,7 @@ export default function App() {
     setWizardSessionKey((k) => k + 1);
     setView("onboard");
     setMobileMenuOpen(false);
-    pushHash("onboard");
+    pushRoute("onboard");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -167,7 +168,7 @@ export default function App() {
     if (targetDepId) setSelectedDepId(targetDepId);
     setView("dashboard");
     setMobileMenuOpen(false);
-    pushHash("dashboard");
+    pushRoute("dashboard");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -175,14 +176,14 @@ export default function App() {
     setLegalTopic(topic);
     setView("legal");
     setMobileMenuOpen(false);
-    pushHash(topic);
+    pushRoute(topic);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function openDevelopers() {
     setView("developers");
     setMobileMenuOpen(false);
-    pushHash("developers");
+    pushRoute("developers");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -191,7 +192,7 @@ export default function App() {
     setView("union-checkout");
     setMobileMenuOpen(false);
     const params = new URLSearchParams({ union: unionId, tier });
-    pushHash(`union-checkout?${params.toString()}`);
+    pushRoute(`union-checkout?${params.toString()}`);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -199,70 +200,90 @@ export default function App() {
     setDataUnionsSection(section);
     setView("data-unions");
     setMobileMenuOpen(false);
-    pushHash(section === "passes" ? "data-unions?tab=passes" : "data-unions");
+    pushRoute(section === "passes" ? "data-unions?tab=passes" : "data-unions");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function openUseCases() {
     setView("use-cases");
     setMobileMenuOpen(false);
-    pushHash("use-cases");
+    pushRoute("use-cases");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function openLivingHistory() {
     setView("living-history");
     setMobileMenuOpen(false);
-    pushHash("living-history");
+    pushRoute("living-history");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function openPrivateUnions() {
     setView("private-unions");
     setMobileMenuOpen(false);
-    pushHash("private-unions");
+    pushRoute("private-unions");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function openCleanRooms() {
     setView("clean-rooms");
     setMobileMenuOpen(false);
-    pushHash("clean-rooms");
+    pushRoute("clean-rooms");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function openComplianceProofs() {
     setView("compliance");
     setMobileMenuOpen(false);
-    pushHash("compliance");
+    pushRoute("compliance");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function openAntiReconstruction() {
     setView("anti-reconstruction");
     setMobileMenuOpen(false);
-    pushHash("data-attacks");
+    pushRoute("data-attacks");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  // Bidirectional URL hash + ?view= query param + browser Back/Forward synchronization
+  // Bidirectional clean pathname + ?query + legacy #hash backward compatibility + Back/Forward sync
   useEffect(() => {
-    const syncHash = () => {
-      const qView = new URLSearchParams(window.location.search).get("view")?.toLowerCase() || "";
+    const syncRoute = () => {
+      const searchParams = new URLSearchParams(window.location.search);
+      const qView = searchParams.get("view")?.toLowerCase() || "";
+      const cleanPath = (window.location.pathname || "/").replace(/^\/+|\/+$/g, "").toLowerCase();
       const rawHash = (window.location.hash || "").replace(/^#/, "");
       const [hashPathRaw, hashQueryRaw] = rawHash.split("?");
+      const hashPath = (hashPathRaw || "").toLowerCase();
       const hashParams = new URLSearchParams(hashQueryRaw || "");
-      const h = (hashPathRaw || "").toLowerCase() || qView;
+
+      const isKnownLegacyHashRoute =
+        !cleanPath &&
+        Boolean(hashPath) &&
+        hashPath !== "fair-trade-data-passport" &&
+        hashPath !== "talk-to-your-data-unions" &&
+        hashPath !== "contact" &&
+        !hashPath.startsWith("lnp-");
+
+      const h = cleanPath || (isKnownLegacyHashRoute ? hashPath : "") || qView;
+      const routeParams = isKnownLegacyHashRoute ? hashParams : searchParams;
+
+      if (isKnownLegacyHashRoute) {
+        const qs = hashQueryRaw ? `?${hashQueryRaw}` : window.location.search || "";
+        const upgraded = hashPath === "home" ? "/" : `/${hashPath}${qs}`;
+        window.history.replaceState(null, "", upgraded);
+      }
+
       if (!h || h === "home") {
         setView("home");
       } else if (h === "union-checkout" || h === "checkout" || h === "subscribe") {
-        const rawTier = (hashParams.get("tier") || "30d").toLowerCase();
+        const rawTier = (routeParams.get("tier") || "30d").toLowerCase();
         const tier: CheckoutTier = rawTier === "24h" || rawTier === "annual" ? rawTier : "30d";
-        const unionId = hashParams.get("union") || hashParams.get("unionId") || undefined;
+        const unionId = routeParams.get("union") || routeParams.get("unionId") || undefined;
         setCheckoutTarget({ unionId: unionId || undefined, tier });
         setView("union-checkout");
       } else if (h === "data-unions" || h === "unions" || h === "live-unions" || h === "marketplace") {
-        const tabParam = (hashParams.get("tab") || "").toLowerCase();
+        const tabParam = (routeParams.get("tab") || "").toLowerCase();
         setDataUnionsSection(
           tabParam === "passes" ||
             tabParam === "algorithms" ||
@@ -275,7 +296,7 @@ export default function App() {
       } else if (h === "data-unions-guide") {
         setLearnTopic("data-unions");
         setView("learn");
-      } else if (h === "living-history" || h === "light-node" || h === "light-node-program") {
+      } else if (h === "living-history" || h === "light-node") {
         setView("living-history");
       } else if (h === "private-unions" || h === "private-data-unions") {
         setView("private-unions");
@@ -329,12 +350,12 @@ export default function App() {
         setView("home");
       }
     };
-    syncHash();
-    window.addEventListener("hashchange", syncHash);
-    window.addEventListener("popstate", syncHash);
+    syncRoute();
+    window.addEventListener("hashchange", syncRoute);
+    window.addEventListener("popstate", syncRoute);
     return () => {
-      window.removeEventListener("hashchange", syncHash);
-      window.removeEventListener("popstate", syncHash);
+      window.removeEventListener("hashchange", syncRoute);
+      window.removeEventListener("popstate", syncRoute);
     };
   }, []);
 

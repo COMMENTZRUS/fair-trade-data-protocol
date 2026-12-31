@@ -84,32 +84,33 @@ export function Footer({
 
           <div>
             <div className="v2-footer-heading">Data Unions &amp; Products</div>
-            <a className="v2-footer-link" href="#home" onClick={handleFooterLinkClick(onGoHome)}>Home Overview</a>
+            <a className="v2-footer-link" href="/" onClick={handleFooterLinkClick(onGoHome)}>Home Overview</a>
             {onOpenDataUnions && (
-              <a className="v2-footer-link" href="#data-unions" onClick={handleFooterLinkClick(onOpenDataUnions)}>
+              <a className="v2-footer-link" href="/data-unions" onClick={handleFooterLinkClick(onOpenDataUnions)}>
                 Live Data Unions
               </a>
             )}
-            <a className="v2-footer-link" href="#private-unions" onClick={handleFooterLinkClick(onOpenPrivateUnions)}>Private Data Unions</a>
-            <a className="v2-footer-link" href="#clean-rooms" onClick={handleFooterLinkClick(onOpenCleanRooms)}>Data Clean Rooms</a>
-            <a className="v2-footer-link" href="#living-history" onClick={handleFooterLinkClick(onOpenLivingHistory)}>Living History App</a>
+            <a className="v2-footer-link" href="/private-unions" onClick={handleFooterLinkClick(onOpenPrivateUnions)}>Private Data Unions</a>
+            <a className="v2-footer-link" href="/clean-rooms" onClick={handleFooterLinkClick(onOpenCleanRooms)}>Data Clean Rooms</a>
+            <a className="v2-footer-link" href="/living-history" onClick={handleFooterLinkClick(onOpenLivingHistory)}>Living History App</a>
             {onOpenComplianceProofs && (
-              <a className="v2-footer-link" href="#compliance" onClick={handleFooterLinkClick(onOpenComplianceProofs)}>
+              <a className="v2-footer-link" href="/compliance" onClick={handleFooterLinkClick(onOpenComplianceProofs)}>
                 Compliance Suite (Free Tier)
               </a>
             )}
-            <a className="v2-footer-link" href="#onboard" onClick={handleFooterLinkClick(onOpenOnboard)}>Connect Your Website</a>
-            <a className="v2-footer-link" href="#dashboard" onClick={handleFooterLinkClick(onOpenDashboard)}>Site Owner Dashboard</a>
+            <a className="v2-footer-link" href="/onboard" onClick={handleFooterLinkClick(onOpenOnboard)}>Connect Your Website</a>
+            <a className="v2-footer-link" href="/dashboard" onClick={handleFooterLinkClick(onOpenDashboard)}>Site Owner Dashboard</a>
           </div>
 
           <div>
             <div className="v2-footer-heading">Learn &amp; Security</div>
-            <a className="v2-footer-link" href="#use-cases" onClick={handleFooterLinkClick(onOpenUseCases)}>Use Cases &amp; Calculator</a>
-            <a className="v2-footer-link" href="#data-attacks" onClick={handleFooterLinkClick(onOpenAntiReconstruction)}>Data Attacks</a>
-            <a className="v2-footer-link" href="#how-it-works" onClick={handleFooterLinkClick(() => onOpenLearn("how-it-works"))}>How It Works</a>
-            <a className="v2-footer-link" href="#data-unions-guide" onClick={handleFooterLinkClick(() => onOpenLearn("data-unions"))}>Data Unions Guide</a>
-            <a className="v2-footer-link" href="#privacy-defradb" onClick={handleFooterLinkClick(() => onOpenLearn("privacy-defradb"))}>Privacy &amp; Vault Storage</a>
-            <a className="v2-footer-link" href="#roadmap" onClick={handleFooterLinkClick(() => onOpenLearn("roadmap"))}>Protocol Roadmap</a>
+            <a className="v2-footer-link" href="/use-cases" onClick={handleFooterLinkClick(onOpenUseCases)}>Use Cases &amp; Calculator</a>
+            <a className="v2-footer-link" href="/data-attacks" onClick={handleFooterLinkClick(onOpenAntiReconstruction)}>Data Attacks</a>
+            <a className="v2-footer-link" href="/how-it-works" onClick={handleFooterLinkClick(() => onOpenLearn("how-it-works"))}>How It Works</a>
+            <a className="v2-footer-link" href="/light-nodes" onClick={handleFooterLinkClick(() => onOpenLearn("light-nodes"))}>Light Node Program</a>
+            <a className="v2-footer-link" href="/data-unions-guide" onClick={handleFooterLinkClick(() => onOpenLearn("data-unions"))}>Data Unions Guide</a>
+            <a className="v2-footer-link" href="/privacy-defradb" onClick={handleFooterLinkClick(() => onOpenLearn("privacy-defradb"))}>Privacy &amp; Vault Storage</a>
+            <a className="v2-footer-link" href="/roadmap" onClick={handleFooterLinkClick(() => onOpenLearn("roadmap"))}>Protocol Roadmap</a>
             <a className="v2-footer-link" href={CHROME_STORE_URL} target="_blank" rel="noopener noreferrer">
               Chrome / Brave Store ↗
             </a>
@@ -120,7 +121,7 @@ export function Footer({
 
           <div>
             <div className="v2-footer-heading">Developers &amp; Legal</div>
-            <a className="v2-footer-link" href="#developers" onClick={handleFooterLinkClick(onOpenDevelopers)}>Developer Docs &amp; Sandbox</a>
+            <a className="v2-footer-link" href="/developers" onClick={handleFooterLinkClick(onOpenDevelopers)}>Developer Docs &amp; Sandbox</a>
             <a className="v2-footer-link" href="/.well-known/agent.json" target="_blank" rel="noopener noreferrer">
               /.well-known/agent.json ↗
             </a>
@@ -133,17 +134,20 @@ export function Footer({
             <a className="v2-footer-link" href={SOLANA_MAINNET_PROGRAMS.adminUnion.solscanUrl} target="_blank" rel="noopener noreferrer">
               Solscan Mainnet ↗
             </a>
-            <a className="v2-footer-link" href="#privacy" onClick={handleFooterLinkClick(() => onOpenLegal("privacy"))}>
+            <a className="v2-footer-link" href="/privacy" onClick={handleFooterLinkClick(() => onOpenLegal("privacy"))}>
               Privacy Policy
             </a>
-            <a className="v2-footer-link" href="#terms" onClick={handleFooterLinkClick(() => onOpenLegal("terms"))}>
+            <a className="v2-footer-link" href="/terms" onClick={handleFooterLinkClick(() => onOpenLegal("terms"))}>
               Terms of Service
             </a>
-            <a className="v2-footer-link" href="#cookies" onClick={handleFooterLinkClick(() => onOpenLegal("cookies"))}>
+            <a className="v2-footer-link" href="/cookies" onClick={handleFooterLinkClick(() => onOpenLegal("cookies"))}>
               Cookie &amp; Data Notice
             </a>
-            <a className="v2-footer-link" href="#security" onClick={handleFooterLinkClick(() => onOpenLegal("security"))}>
+            <a className="v2-footer-link" href="/security" onClick={handleFooterLinkClick(() => onOpenLegal("security"))}>
               Security &amp; Audit Disclosure
+            </a>
+            <a className="v2-footer-link" href="/dpa" onClick={handleFooterLinkClick(() => onOpenLegal("dpa"))}>
+              Enterprise DPA &amp; Security Q&amp;A
             </a>
           </div>
         </div>

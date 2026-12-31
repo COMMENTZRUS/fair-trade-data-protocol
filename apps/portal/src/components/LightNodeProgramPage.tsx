@@ -1562,7 +1562,7 @@ export function LightNodeProgramPage({
             alignItems: "center",
           }}
         >
-          <a href="#living-history" className="ftd-btn ftd-btn-primary">
+          <a href="/living-history" className="ftd-btn ftd-btn-primary">
             Run a Light Node (Free Extension) →
           </a>
           <button type="button" className="ftd-btn ftd-btn-outline" onClick={onOpenOnboard}>
