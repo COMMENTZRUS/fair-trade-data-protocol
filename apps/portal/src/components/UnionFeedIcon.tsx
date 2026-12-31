@@ -67,7 +67,7 @@ export function UnionFeedCover({
       style={{
         position: "relative",
         width: "100%",
-        height: 152,
+        height: 164,
         overflow: "hidden",
         background: "#071825",
         borderBottom: "1px solid rgba(15, 23, 42, 0.12)",
@@ -83,7 +83,7 @@ export function UnionFeedCover({
           width: "100%",
           height: "100%",
           objectFit: "cover",
-          objectPosition: "center",
+          objectPosition: "center 44%",
           display: "block",
         }}
       />
@@ -149,42 +149,58 @@ export function UnionFeedCover({
         )}
       </div>
 
-      {/* Subtle official Panorama Protocol brand mark on the Panorama feed cover */}
+      {/* Prominent official Panorama Protocol logo overlay on the Panorama feed cover */}
       {isPanorama && (
         <div
           style={{
             position: "absolute",
-            bottom: 12,
-            left: 14,
+            bottom: 16,
+            left: 18,
             display: "inline-flex",
             alignItems: "center",
-            gap: 8,
-            background: "rgba(6, 18, 30, 0.62)",
-            backdropFilter: "blur(8px)",
-            WebkitBackdropFilter: "blur(8px)",
-            border: "1px solid rgba(255, 255, 255, 0.18)",
-            borderRadius: 10,
-            padding: "5px 10px 5px 6px",
+            gap: 11,
+            background: "rgba(6, 18, 30, 0.68)",
+            backdropFilter: "blur(10px)",
+            WebkitBackdropFilter: "blur(10px)",
+            border: "1px solid rgba(255, 255, 255, 0.22)",
+            borderRadius: 12,
+            padding: "8px 14px 8px 9px",
+            boxShadow: "0 10px 24px -10px rgba(0, 0, 0, 0.65)",
           }}
         >
           <img
             src="/images/unions/panorama.svg"
             alt={`${name} logo`}
-            width={24}
-            height={24}
-            style={{ width: 24, height: 24, borderRadius: 6, display: "block" }}
+            width={34}
+            height={34}
+            style={{ width: 34, height: 34, borderRadius: 8, display: "block" }}
           />
-          <span
-            style={{
-              fontFamily: "var(--v2-mono)",
-              fontSize: "0.68rem",
-              fontWeight: 700,
-              letterSpacing: "0.09em",
-              color: "#f8fafc",
-            }}
-          >
-            PANORAMA
-          </span>
+          <div style={{ display: "grid", gap: 1 }}>
+            <span
+              style={{
+                fontFamily: "var(--v2-mono)",
+                fontSize: "0.78rem",
+                fontWeight: 800,
+                letterSpacing: "0.1em",
+                color: "#ffffff",
+                lineHeight: 1.1,
+              }}
+            >
+              PANORAMA
+            </span>
+            <span
+              style={{
+                fontFamily: "var(--v2-mono)",
+                fontSize: "0.6rem",
+                fontWeight: 600,
+                letterSpacing: "0.08em",
+                color: "#99f6e4",
+                lineHeight: 1.1,
+              }}
+            >
+              PROTOCOL
+            </span>
+          </div>
         </div>
       )}
     </div>
