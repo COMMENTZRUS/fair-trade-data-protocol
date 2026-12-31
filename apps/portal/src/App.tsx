@@ -29,6 +29,7 @@ import { Navbar } from "./components/Navbar";
 import { Footer } from "./components/Footer";
 import { LandingPage } from "./components/LandingPage";
 import { DataUnionsPage, type DataUnionsSection } from "./components/DataUnionsPage";
+import { DataFeedsPricingPage } from "./components/DataFeedsPricingPage";
 import { DataUnionCheckoutPage, type CheckoutTier } from "./components/DataUnionCheckoutPage";
 import { UseCasesPage } from "./components/UseCasesPage";
 import { LivingHistoryPage } from "./components/LivingHistoryPage";
@@ -156,6 +157,13 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  function openDataFeedsPricing() {
+    setView("data-feeds-pricing");
+    setMobileMenuOpen(false);
+    pushRoute("data-feeds-pricing");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   function openOnboard() {
     setWizardSessionKey((k) => k + 1);
     setView("onboard");
@@ -276,6 +284,13 @@ export default function App() {
 
       if (!h || h === "home") {
         setView("home");
+      } else if (
+        h === "data-feeds-pricing" ||
+        h === "feeds-pricing" ||
+        h === "feed-pricing" ||
+        h === "data-pricing"
+      ) {
+        setView("data-feeds-pricing");
       } else if (h === "union-checkout" || h === "checkout" || h === "subscribe") {
         const rawTier = (routeParams.get("tier") || "30d").toLowerCase();
         const tier: CheckoutTier = rawTier === "24h" || rawTier === "annual" ? rawTier : "30d";
@@ -1089,6 +1104,7 @@ export default function App() {
           onOpenDashboard={() => openDashboard()}
           onOpenOnboard={openOnboard}
           onOpenDataUnions={openDataUnions}
+          onOpenDataFeedsPricing={openDataFeedsPricing}
           onOpenUseCases={openUseCases}
           onOpenLivingHistory={openLivingHistory}
           onOpenPrivateUnions={openPrivateUnions}
@@ -1119,6 +1135,19 @@ export default function App() {
           onOpenDevelopers={openDevelopers}
           copyText={copyText}
           notify={notify}
+        />
+      )}
+
+      {view === "data-feeds-pricing" && (
+        <DataFeedsPricingPage
+          nodeUrl={nodeUrl}
+          onOpenCheckout={openUnionCheckout}
+          onOpenDataUnions={openDataUnionsSection}
+          onOpenPrivateUnions={openPrivateUnions}
+          onOpenCleanRooms={openCleanRooms}
+          onOpenDevelopers={openDevelopers}
+          onOpenDpa={() => openLegal("dpa")}
+          onOpenDataAttacks={openAntiReconstruction}
         />
       )}
 
@@ -1326,6 +1355,7 @@ export default function App() {
         githubUrl={GITHUB_URL}
         onGoHome={goHome}
         onOpenDataUnions={openDataUnions}
+        onOpenDataFeedsPricing={openDataFeedsPricing}
         onOpenUseCases={openUseCases}
         onOpenLivingHistory={openLivingHistory}
         onOpenPrivateUnions={openPrivateUnions}

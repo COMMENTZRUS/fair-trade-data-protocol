@@ -25,6 +25,7 @@ interface LandingPageProps {
   onOpenDashboard: () => void;
   onOpenOnboard: () => void;
   onOpenDataUnions?: () => void;
+  onOpenDataFeedsPricing?: () => void;
   onOpenUseCases: () => void;
   onOpenLivingHistory?: () => void;
   onOpenPrivateUnions?: () => void;
@@ -246,6 +247,7 @@ export function LandingPage({
   onOpenDashboard,
   onOpenOnboard,
   onOpenDataUnions,
+  onOpenDataFeedsPricing,
   onOpenUseCases,
   onOpenLivingHistory,
   onOpenPrivateUnions,
@@ -661,11 +663,11 @@ export function LandingPage({
               </ul>
               <div style={{ marginTop: "auto", paddingTop: 4, display: "flex", flexDirection: "column", gap: 9 }}>
                 <a
-                  href="/data-unions"
+                  href="/data-feeds-pricing"
                   className="v2-btn ftd-door-cta-blue"
                   style={{ width: "100%", minHeight: 43, fontWeight: 800 }}
                   onClick={handleRouteClick(
-                    onOpenDataUnions || (() => scrollToSection("talk-to-your-data-unions"))
+                    onOpenDataFeedsPricing || onOpenDataUnions || (() => scrollToSection("talk-to-your-data-unions"))
                   )}
                 >
                   View Feeds &amp; Pricing →

@@ -5,6 +5,7 @@ export type PlatformGuide = "shopify" | "wordpress" | "custom";
 export type ViewMode =
   | "home"
   | "data-unions"
+  | "data-feeds-pricing"
   | "union-checkout"
   | "use-cases"
   | "living-history"

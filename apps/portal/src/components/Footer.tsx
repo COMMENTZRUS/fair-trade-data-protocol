@@ -8,6 +8,7 @@ interface FooterProps {
   githubUrl: string;
   onGoHome: () => void;
   onOpenDataUnions?: () => void;
+  onOpenDataFeedsPricing?: () => void;
   onOpenUseCases: () => void;
   onOpenLivingHistory: () => void;
   onOpenPrivateUnions: () => void;
@@ -25,6 +26,7 @@ export function Footer({
   githubUrl,
   onGoHome,
   onOpenDataUnions,
+  onOpenDataFeedsPricing,
   onOpenUseCases,
   onOpenLivingHistory,
   onOpenPrivateUnions,
@@ -88,6 +90,11 @@ export function Footer({
             {onOpenDataUnions && (
               <a className="v2-footer-link" href="/data-unions" onClick={handleFooterLinkClick(onOpenDataUnions)}>
                 Live Data Unions
+              </a>
+            )}
+            {onOpenDataFeedsPricing && (
+              <a className="v2-footer-link" href="/data-feeds-pricing" onClick={handleFooterLinkClick(onOpenDataFeedsPricing)}>
+                Data Feeds &amp; Pricing
               </a>
             )}
             <a className="v2-footer-link" href="/private-unions" onClick={handleFooterLinkClick(onOpenPrivateUnions)}>Private Data Unions</a>
