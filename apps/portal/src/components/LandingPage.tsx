@@ -126,9 +126,9 @@ const PROTOCOL_LAYERS = [
       "Box 1 (Safe Trends): Anonymous counts like 'visitor read a tech story' sync across verified community nodes",
       "Box 2 (Locked Private Vault): Any optional personal details stay bank-encrypted (AES-256) locally — never visible to advertisers, AI buyers, or other nodes",
       "Optional 'only-you-hold-the-key' mode lets people lock their own vault so not even a server operator can open it",
-      "Built on open-source Source Network defradb.rs so independent organizations can run their own verifying copy in one command",
+      "Built on open-source peer-to-peer storage so independent organizations can run their own verifying copy in one command",
     ],
-    codeTitle: "Two-Box Storage Isolation (Conceptual Summary — see node/defradb/schemas/)",
+    codeTitle: "Two-Box Storage Isolation (Conceptual Summary)",
     code: `// Conceptual summary of FtdpAnonRecord vs local-only FtdpPiiVault
 type FtdpAnonRecord {
   recordId: String @index(unique: true)
@@ -341,208 +341,386 @@ export function LandingPage({
     }
   }
 
+  function handleRouteClick(callback: () => void) {
+    return (e: React.MouseEvent<HTMLAnchorElement>) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      e.preventDefault();
+      callback();
+    };
+  }
+
+  function scrollToSection(id: string) {
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   return (
     <main>
-      {/* ==================== BAND 1: HERO + TELEMETRY ==================== */}
-      <section className="v2-hero">
-        <div className="v2-container">
-          <div className="v2-hero-grid">
-            <div>
-              <h1 className="v2-hero-title">
-                A Privacy-First{" "}
-                <span className="v2-gradient-text">Behavioral Data Layer</span>{" "}
-                for the Open Web.
-              </h1>
+      {/* ==================== BAND 1: HERO + 3 CLEAR BUYER DOORS ==================== */}
+      <section className="v2-hero" style={{ padding: "34px 0 28px" }}>
+        <div className="v2-container" style={{ position: "relative", zIndex: 2 }}>
+          <div style={{ maxWidth: 800, margin: "0 auto 26px", textAlign: "center" }}>
+            <h1
+              className="v2-hero-title"
+              style={{
+                fontSize: "clamp(2.05rem, 3.4vw, 2.95rem)",
+                lineHeight: 1.1,
+                marginBottom: 12,
+              }}
+            >
+              Keep Data Private.{" "}
+              <span className="v2-gradient-text">Get Paid Fairly.</span>
+            </h1>
 
-              <p className="v2-hero-sub">
-                Websites guard <strong style={{ color: "#ffffff" }}>credit card numbers</strong> like gold,
-                yet hidden ad trackers scoop up visitor behavior for pennies. Fair Trade Data puts that same
-                bank-level vault around browsing trends — so websites keep{" "}
-                <strong style={{ color: "#fde09b" }}>96.5% of every US Dollar payout</strong>, visitors stay
-                private, and ethical advertisers &amp; AI tools get clean, verified insights.
-              </p>
-
-              <div className="v2-hero-actions">
-                <button type="button" className="v2-btn v2-btn-gold v2-btn-lg" onClick={onOpenOnboard}>
-                  Connect Your Website →
-                </button>
-                <button
-                  type="button"
-                  className="v2-btn v2-btn-glass v2-btn-lg"
-                  onClick={onOpenOnboard}
-                >
-                  Free Compliance Suite →
-                </button>
-                {onOpenDataUnions && (
-                  <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenDataUnions}>
-                    Explore Data Unions
-                  </button>
-                )}
-                <button type="button" className="v2-btn v2-btn-glass v2-btn-lg" onClick={onOpenDevelopers}>
-                  Developer Docs
-                </button>
-              </div>
-
-              <div className="v2-hero-trust-row">
-                <span className="v2-hero-trust-item">✓ Credit-Card-Level Privacy</span>
-                <span className="v2-hero-trust-item">✓ Paid in Digital US Dollars (USDC)</span>
-                <span className="v2-hero-trust-item">✓ No Crypto Tokens Required</span>
-              </div>
-            </div>
-
-            {/* Interactive Protocol Console */}
-            <div className="v2-hero-console">
-              <div className="v2-console-topbar">
-                <div className="v2-console-dots" aria-hidden="true">
-                  <span />
-                  <span />
-                  <span />
-                </div>
-                <div className="v2-console-tabs">
-                  {HERO_TABS.map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      className={`v2-console-tab ${heroTab === t.id ? "active" : ""}`}
-                      onClick={() => setHeroTab(t.id)}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="v2-console-body">
-                <div className="v2-console-emblem-row">
-                  <img
-                    src="/images/hero-logo.png"
-                    alt="Fair Trade Data Protocol Emblem"
-                    className="v2-console-emblem"
-                  />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                      <strong style={{ fontFamily: "var(--ftd-font-body)", fontSize: "0.95rem", fontWeight: 700, color: "#ffffff" }}>
-                        FTDP Live Stack
-                      </strong>
-                      <span className="v2-pill dark-live">
-                        {nodeOnline ? "Online" : "Live"}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: "0.75rem", color: "#a8cadc", marginTop: 3 }}>
-                      Private Vault {defradbConnected ? "Synced" : "Ready"} · Direct US Dollar Payouts
-                    </div>
-                  </div>
-                </div>
-
-                <pre className="v2-console-code">{currentHeroTab.code}</pre>
-
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 12, gap: 10 }}>
-                  <span style={{ fontFamily: "var(--v2-mono)", fontSize: "0.7rem", color: "#8ee0d6" }}>
-                    {truncateAddress(SOLANA_MAINNET_PROGRAMS.adminUnion.programId, 10, 6)} · Solana Mainnet
-                  </span>
-                  <button
-                    type="button"
-                    className="v2-copy-btn"
-                    onClick={() => handleCopy(currentHeroTab.label, currentHeroTab.code)}
-                  >
-                    Copy Code
-                  </button>
-                </div>
-              </div>
-            </div>
+            <p
+              className="v2-hero-sub"
+              style={{
+                maxWidth: 680,
+                margin: "0 auto",
+                fontSize: "clamp(0.98rem, 1.35vw, 1.08rem)",
+                lineHeight: 1.56,
+                color: "rgba(235, 245, 250, 0.9)",
+              }}
+            >
+              Replace hidden trackers with browser-verified consent, private browsing memory,
+              and clean anonymous intent feeds that pay websites{" "}
+              <strong style={{ color: "#fde09b" }}>96.5% of every dollar</strong>.
+            </p>
           </div>
 
-          {/* Live Protocol Telemetry Strip */}
-          <div className="v2-telemetry-bar">
-            <div className="v2-metric-tile">
-              <div className="v2-metric-label">Website Share</div>
-              <div className="v2-metric-value">96.5% / 3.5%</div>
-              <div className="v2-metric-sub">96.5% Sites · 3.5% Foundation</div>
-            </div>
-            <div className="v2-metric-tile">
-              <div className="v2-metric-label">Paid In Dollars</div>
-              <div className="v2-metric-value">100% USDC</div>
-              <div className="v2-metric-sub">No Special Tokens Needed</div>
-            </div>
-            <div className="v2-metric-tile">
-              <div className="v2-metric-label">Transfer Fee</div>
-              <div className="v2-metric-value">&lt; $0.001</div>
-              <div className="v2-metric-sub">Fast Direct Payouts</div>
-            </div>
-            <div className="v2-metric-tile">
-              <div className="v2-metric-label">Personal Info Shared</div>
-              <div className="v2-metric-value">0 Bytes</div>
-              <div className="v2-metric-sub">Blocked Inside Browser</div>
-            </div>
-            <div className="v2-metric-tile">
-              <div className="v2-metric-label">Live Data Unions</div>
-              <div className="v2-metric-value">
-                {liveProofLinks.unionCount ? `${liveProofLinks.unionCount} Active` : "5 Core"}
+          {/* 3 Clear Doors */}
+          <div
+            className="v2-grid-3"
+            aria-label="Choose your starting point"
+            style={{ alignItems: "stretch", gap: 18 }}
+          >
+            {/* Door 1: Site Owners */}
+            <article
+              style={{
+                background: "#ffffff",
+                color: "#0f293b",
+                borderRadius: 16,
+                borderTop: "4px solid #e49c30",
+                padding: "22px 22px 20px",
+                boxShadow: "0 22px 46px -20px rgba(0, 0, 0, 0.48)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 11,
+              }}
+            >
+              <div
+                style={{
+                  fontFamily: "var(--v2-mono)",
+                  fontSize: "0.7rem",
+                  fontWeight: 700,
+                  letterSpacing: "0.08em",
+                  textTransform: "uppercase",
+                  color: "#7c4700",
+                }}
+              >
+                01 · Site Owners
               </div>
-              <div className="v2-metric-sub">Open Co-Op Pools</div>
-            </div>
+              <h2
+                style={{
+                  fontFamily: "var(--ftd-font-display)",
+                  fontSize: "1.28rem",
+                  fontWeight: 700,
+                  letterSpacing: "-0.015em",
+                  color: "#0c1d2a",
+                  margin: 0,
+                  lineHeight: 1.2,
+                }}
+              >
+                For Site Owners
+              </h2>
+              <p
+                style={{
+                  fontSize: "0.9rem",
+                  lineHeight: 1.52,
+                  color: "#2b4150",
+                  margin: 0,
+                }}
+              >
+                Free GDPR, CCPA &amp; TCPA compliance tag that stops tracker leaks — plus{" "}
+                <strong style={{ color: "#0c1d2a" }}>96.5%</strong> of ad and data revenue.
+              </p>
+              <ul
+                style={{
+                  listStyle: "none",
+                  padding: 0,
+                  margin: "2px 0 6px",
+                  display: "grid",
+                  gap: 6,
+                  fontSize: "0.84rem",
+                  color: "#1e3646",
+                }}
+              >
+                <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                  <span style={{ color: "#15803d", fontWeight: 800 }} aria-hidden="true">✓</span>
+                  <span>Free up to 10,000 consent records/year</span>
+                </li>
+                <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                  <span style={{ color: "#15803d", fontWeight: 800 }} aria-hidden="true">✓</span>
+                  <span>Works on WordPress, Shopify &amp; custom sites</span>
+                </li>
+                <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                  <span style={{ color: "#15803d", fontWeight: 800 }} aria-hidden="true">✓</span>
+                  <span>Keep 96.5% of every ad &amp; data payout</span>
+                </li>
+              </ul>
+              <div style={{ marginTop: "auto", paddingTop: 6, display: "flex", flexDirection: "column", gap: 8 }}>
+                <a
+                  href="#onboard"
+                  className="v2-btn v2-btn-gold"
+                  style={{ width: "100%", minHeight: 42 }}
+                  onClick={handleRouteClick(onOpenOnboard)}
+                >
+                  Install in 5 Min →
+                </a>
+                <a
+                  href="#compliance"
+                  style={{
+                    textAlign: "center",
+                    fontSize: "0.8rem",
+                    fontWeight: 600,
+                    color: "#124e73",
+                    textDecoration: "underline",
+                    textUnderlineOffset: 3,
+                  }}
+                  onClick={handleRouteClick(onOpenComplianceProofs || onOpenOnboard)}
+                >
+                  See Compliance Plans
+                </a>
+              </div>
+            </article>
+
+            {/* Door 2: Consumers */}
+            <article
+              style={{
+                background: "#ffffff",
+                color: "#0f293b",
+                borderRadius: 16,
+                borderTop: "4px solid #0f766e",
+                padding: "22px 22px 20px",
+                boxShadow: "0 22px 46px -20px rgba(0, 0, 0, 0.48)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 11,
+              }}
+            >
+              <div
+                style={{
+                  fontFamily: "var(--v2-mono)",
+                  fontSize: "0.7rem",
+                  fontWeight: 700,
+                  letterSpacing: "0.08em",
+                  textTransform: "uppercase",
+                  color: "#0b544d",
+                }}
+              >
+                02 · Consumers
+              </div>
+              <h2
+                style={{
+                  fontFamily: "var(--ftd-font-display)",
+                  fontSize: "1.28rem",
+                  fontWeight: 700,
+                  letterSpacing: "-0.015em",
+                  color: "#0c1d2a",
+                  margin: 0,
+                  lineHeight: 1.2,
+                }}
+              >
+                For Consumers
+              </h2>
+              <p
+                style={{
+                  fontSize: "0.9rem",
+                  lineHeight: 1.52,
+                  color: "#2b4150",
+                  margin: 0,
+                }}
+              >
+                Living History private browser memory that stays on your device — paired with
+                quiet OfferBox perks.
+              </p>
+              <ul
+                style={{
+                  listStyle: "none",
+                  padding: 0,
+                  margin: "2px 0 6px",
+                  display: "grid",
+                  gap: 6,
+                  fontSize: "0.84rem",
+                  color: "#1e3646",
+                }}
+              >
+                <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                  <span style={{ color: "#15803d", fontWeight: 800 }} aria-hidden="true">✓</span>
+                  <span>Search &amp; chat with past research locally</span>
+                </li>
+                <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                  <span style={{ color: "#15803d", fontWeight: 800 }} aria-hidden="true">✓</span>
+                  <span>Quiet OfferBox perks — zero pop-ups or spam</span>
+                </li>
+                <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                  <span style={{ color: "#15803d", fontWeight: 800 }} aria-hidden="true">✓</span>
+                  <span>Free sidebar with no account required</span>
+                </li>
+              </ul>
+              <div style={{ marginTop: "auto", paddingTop: 6, display: "flex", flexDirection: "column", gap: 8 }}>
+                <a
+                  href="#living-history"
+                  className="v2-btn v2-btn-primary"
+                  style={{ width: "100%", minHeight: 42 }}
+                  onClick={handleRouteClick(
+                    onOpenLivingHistory || (() => scrollToSection("fair-trade-data-passport"))
+                  )}
+                >
+                  Add Free Extension →
+                </a>
+                <a
+                  href="#fair-trade-data-passport"
+                  style={{
+                    textAlign: "center",
+                    fontSize: "0.8rem",
+                    fontWeight: 600,
+                    color: "#0b544d",
+                    textDecoration: "underline",
+                    textUnderlineOffset: 3,
+                  }}
+                  onClick={handleRouteClick(() => scrollToSection("fair-trade-data-passport"))}
+                >
+                  Preview Living History ↓
+                </a>
+              </div>
+            </article>
+
+            {/* Door 3: Data & AI Buyers */}
+            <article
+              style={{
+                background: "#ffffff",
+                color: "#0f293b",
+                borderRadius: 16,
+                borderTop: "4px solid #124e73",
+                padding: "22px 22px 20px",
+                boxShadow: "0 22px 46px -20px rgba(0, 0, 0, 0.48)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 11,
+              }}
+            >
+              <div
+                style={{
+                  fontFamily: "var(--v2-mono)",
+                  fontSize: "0.7rem",
+                  fontWeight: 700,
+                  letterSpacing: "0.08em",
+                  textTransform: "uppercase",
+                  color: "#124e73",
+                }}
+              >
+                03 · Data &amp; AI Buyers
+              </div>
+              <h2
+                style={{
+                  fontFamily: "var(--ftd-font-display)",
+                  fontSize: "1.28rem",
+                  fontWeight: 700,
+                  letterSpacing: "-0.015em",
+                  color: "#0c1d2a",
+                  margin: 0,
+                  lineHeight: 1.2,
+                }}
+              >
+                For Data &amp; AI Buyers
+              </h2>
+              <p
+                style={{
+                  fontSize: "0.9rem",
+                  lineHeight: 1.52,
+                  color: "#2b4150",
+                  margin: 0,
+                }}
+              >
+                Live zero-PII intent feeds for ads, Snowflake &amp; BigQuery pipelines, and AI
+                agents via API or MCP.
+              </p>
+              <ul
+                style={{
+                  listStyle: "none",
+                  padding: 0,
+                  margin: "2px 0 6px",
+                  display: "grid",
+                  gap: 6,
+                  fontSize: "0.84rem",
+                  color: "#1e3646",
+                }}
+              >
+                <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                  <span style={{ color: "#15803d", fontWeight: 800 }} aria-hidden="true">✓</span>
+                  <span>Verified consent with zero personal info</span>
+                </li>
+                <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                  <span style={{ color: "#15803d", fontWeight: 800 }} aria-hidden="true">✓</span>
+                  <span>Built for ads, Snowflake &amp; BigQuery</span>
+                </li>
+                <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                  <span style={{ color: "#15803d", fontWeight: 800 }} aria-hidden="true">✓</span>
+                  <span>Direct access via REST API or remote MCP</span>
+                </li>
+              </ul>
+              <div style={{ marginTop: "auto", paddingTop: 6, display: "flex", flexDirection: "column", gap: 8 }}>
+                <a
+                  href="#data-unions"
+                  className="v2-btn v2-btn-primary"
+                  style={{ width: "100%", minHeight: 42 }}
+                  onClick={handleRouteClick(
+                    onOpenDataUnions || (() => scrollToSection("talk-to-your-data-unions"))
+                  )}
+                >
+                  View Feeds &amp; Pricing →
+                </a>
+                <a
+                  href="#developers"
+                  style={{
+                    textAlign: "center",
+                    fontSize: "0.8rem",
+                    fontWeight: 600,
+                    color: "#124e73",
+                    textDecoration: "underline",
+                    textUnderlineOffset: 3,
+                  }}
+                  onClick={handleRouteClick(onOpenDevelopers)}
+                >
+                  API &amp; MCP Docs
+                </a>
+              </div>
+            </article>
+          </div>
+
+          <div
+            className="v2-hero-trust-row"
+            style={{
+              justifyContent: "center",
+              marginTop: 20,
+              color: "rgba(235, 245, 250, 0.88)",
+            }}
+          >
+            <span className="v2-hero-trust-item">✓ 96.5% to Websites · 3.5% Foundation</span>
+            <span className="v2-hero-trust-item">✓ 0 Bytes of Personal Info Shared</span>
+            <span className="v2-hero-trust-item">✓ Chrome, Brave &amp; Firefox</span>
+            <span className="v2-hero-trust-item">
+              ✓ {liveProofLinks.unionCount ? `${liveProofLinks.unionCount} Live Data Feeds` : "Live Data Feeds"} · Open Source
+            </span>
           </div>
         </div>
       </section>
 
       <SiteOwnerGuideBar />
 
-      {/* ==================== BAND 2: START WHERE YOU FIT + WHY FAIR TRADE DATA? ==================== */}
+      {/* ==================== BAND 2: WHY FAIR TRADE DATA? ==================== */}
       <section className="v2-band v2-band-cream">
         <div className="v2-container">
-          {/* Quick 3-Path Router */}
-          <div className="v2-grid-3" style={{ marginBottom: 40 }}>
-            <div className="v2-card" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 10 }}>
-              <span className="v2-pill gold" style={{ alignSelf: "flex-start" }}>Website &amp; Media Owners</span>
-              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.06rem", fontWeight: 700, color: "var(--v2-navy)", margin: 0 }}>
-                Earn From Your Audience Safely
-              </h3>
-              <p style={{ fontSize: "0.87rem", color: "var(--v2-slate)", lineHeight: 1.52, margin: 0 }}>
-                Add one lightweight tag, pool anonymous trends with other sites, keep 96.5% of every payout in digital US Dollars, or start free with the Compliance Suite (10,000 consent records/yr).
-              </p>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: "auto" }}>
-                <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={onOpenOnboard}>
-                  Connect Your Website →
-                </button>
-                {onOpenComplianceProofs && (
-                  <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={onOpenComplianceProofs}>
-                    Compliance Suite (Free)
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="v2-card" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 10 }}>
-              <span className="v2-pill aqua" style={{ alignSelf: "flex-start" }}>Brands, Buyers &amp; AI Teams</span>
-              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.06rem", fontWeight: 700, color: "var(--v2-navy)", margin: 0 }}>
-                Use Verified Zero-PII Insights
-              </h3>
-              <p style={{ fontSize: "0.87rem", color: "var(--v2-slate)", lineHeight: 1.52, margin: 0 }}>
-                Preview free anonymous samples, buy simple 1-click USDC passes, or match audiences inside private Data Clean Rooms.
-              </p>
-              {onOpenDataUnions && (
-                <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" style={{ marginTop: "auto", alignSelf: "flex-start" }} onClick={onOpenDataUnions}>
-                  Explore Data Unions →
-                </button>
-              )}
-            </div>
-
-            <div className="v2-card" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 10 }}>
-              <span className="v2-pill live" style={{ alignSelf: "flex-start" }}>Everyday Internet Users</span>
-              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.06rem", fontWeight: 700, color: "var(--v2-navy)", margin: 0 }}>
-                Own Your Browsing Memory
-              </h3>
-              <p style={{ fontSize: "0.87rem", color: "var(--v2-slate)", lineHeight: 1.52, margin: 0 }}>
-                Search and chat with past research privately using our free browser sidebar — with zero account or wallet setup.
-              </p>
-              {onOpenLivingHistory && (
-                <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" style={{ marginTop: "auto", alignSelf: "flex-start" }} onClick={onOpenLivingHistory}>
-                  Get Living History App →
-                </button>
-              )}
-            </div>
-          </div>
-
           <h2 className="v2-section-h2">Why Fair Trade Data?</h2>
           <p className="v2-section-lead" style={{ maxWidth: 780 }}>
             You would never hand a shopper&apos;s credit card number to a random tracking pixel — so why
@@ -1387,6 +1565,216 @@ export function LandingPage({
               )}
             </div>
           </div>
+
+          {/* Subtle Collapsed Technical & Cryptographic Architecture Strip */}
+          <details
+            style={{
+              marginTop: 18,
+              borderRadius: 12,
+              border: "1px solid rgba(18, 78, 115, 0.2)",
+              background: "#f8fafc",
+              overflow: "hidden",
+            }}
+          >
+            <summary
+              style={{
+                cursor: "pointer",
+                padding: "14px 18px",
+                color: "#0f293b",
+                fontWeight: 700,
+                fontSize: "0.9rem",
+              }}
+            >
+              <span>How It Works &amp; Cryptographic Architecture</span>{" "}
+              <span
+                style={{
+                  fontSize: "0.78rem",
+                  fontWeight: 500,
+                  color: "#334e62",
+                  marginLeft: 6,
+                }}
+              >
+                — Technical specs (BLS12-381, Groth16, R1CS, zCDP, DefraDB, Boundless) &amp; quickstart code
+              </span>
+            </summary>
+
+            <div
+              style={{
+                padding: "16px 18px 18px",
+                borderTop: "1px solid rgba(18, 78, 115, 0.14)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 16,
+              }}
+            >
+              <div className="v2-grid-3" style={{ gap: 12 }}>
+                <div className="v2-card" style={{ padding: 14 }}>
+                  <div
+                    style={{
+                      fontFamily: "var(--v2-mono)",
+                      fontSize: "0.68rem",
+                      fontWeight: 700,
+                      textTransform: "uppercase",
+                      letterSpacing: "0.06em",
+                      color: "#124e73",
+                      marginBottom: 4,
+                    }}
+                  >
+                    Zero-Knowledge Proofs
+                  </div>
+                  <div style={{ fontWeight: 700, fontSize: "0.92rem", color: "#0c1d2a", marginBottom: 4 }}>
+                    BLS12-381 · Groth16 · R1CS · Boundless
+                  </div>
+                  <p style={{ fontSize: "0.82rem", color: "#334e62", lineHeight: 1.5, margin: 0 }}>
+                    Compact 196-byte BLS12-381 Groth16 and R1CS proofs verify consent and exclusion
+                    claims without exposing raw user data. Decentralized proving via Boundless is
+                    planned in Roadmap Phase 2.
+                  </p>
+                </div>
+
+                <div className="v2-card" style={{ padding: 14 }}>
+                  <div
+                    style={{
+                      fontFamily: "var(--v2-mono)",
+                      fontSize: "0.68rem",
+                      fontWeight: 700,
+                      textTransform: "uppercase",
+                      letterSpacing: "0.06em",
+                      color: "#0b544d",
+                      marginBottom: 4,
+                    }}
+                  >
+                    Federated P2P Storage
+                  </div>
+                  <div style={{ fontWeight: 700, fontSize: "0.92rem", color: "#0c1d2a", marginBottom: 4 }}>
+                    Source Network DefraDB (defradb.rs)
+                  </div>
+                  <p style={{ fontSize: "0.82rem", color: "#334e62", lineHeight: 1.5, margin: 0 }}>
+                    Separates replicated anonymous trend records from encrypted local PII vaults so
+                    independent operators can run verifying read-only replicas with zero raw PII
+                    sync.
+                  </p>
+                </div>
+
+                <div className="v2-card" style={{ padding: 14 }}>
+                  <div
+                    style={{
+                      fontFamily: "var(--v2-mono)",
+                      fontSize: "0.68rem",
+                      fontWeight: 700,
+                      textTransform: "uppercase",
+                      letterSpacing: "0.06em",
+                      color: "#7c4700",
+                      marginBottom: 4,
+                    }}
+                  >
+                    Differential Privacy
+                  </div>
+                  <div style={{ fontWeight: 700, fontSize: "0.92rem", color: "#0c1d2a", marginBottom: 4 }}>
+                    zCDP Discrete Gaussian (k&gt;=20)
+                  </div>
+                  <p style={{ fontSize: "0.82rem", color: "#334e62", lineHeight: 1.5, margin: 0 }}>
+                    Exact integer CKS20 sampling enforces bounded hourly zCDP privacy budgets over
+                    k&gt;=20 cohorts, protecting aggregated insights against reconstruction attacks.
+                  </p>
+                </div>
+              </div>
+
+              {/* Developer Quickstart Console (tucked cleanly out of the hero) */}
+              <div className="v2-hero-console">
+                <div className="v2-console-topbar">
+                  <div className="v2-console-dots" aria-hidden="true">
+                    <span />
+                    <span />
+                    <span />
+                  </div>
+                  <div className="v2-console-tabs">
+                    {HERO_TABS.map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        className={`v2-console-tab ${heroTab === t.id ? "active" : ""}`}
+                        onClick={() => setHeroTab(t.id)}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="v2-console-body">
+                  <div className="v2-console-emblem-row">
+                    <img
+                      src="/images/hero-logo.png"
+                      alt="Fair Trade Data Protocol Emblem"
+                      className="v2-console-emblem"
+                    />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                        <strong style={{ fontFamily: "var(--ftd-font-body)", fontSize: "0.95rem", fontWeight: 700, color: "#ffffff" }}>
+                          FTDP Protocol Stack
+                        </strong>
+                        <span className="v2-pill dark-live">
+                          {nodeOnline ? "Online" : "Live"}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: "0.75rem", color: "#a8cadc", marginTop: 3 }}>
+                        DefraDB Vault {defradbConnected ? "Synced" : "Ready"} · Solana Mainnet USDC Settlement
+                      </div>
+                    </div>
+                  </div>
+
+                  <pre className="v2-console-code">{currentHeroTab.code}</pre>
+
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 12, gap: 10 }}>
+                    <span style={{ fontFamily: "var(--v2-mono)", fontSize: "0.7rem", color: "#8ee0d6" }}>
+                      {truncateAddress(SOLANA_MAINNET_PROGRAMS.adminUnion.programId, 10, 6)} · Solana Mainnet
+                    </span>
+                    <button
+                      type="button"
+                      className="v2-copy-btn"
+                      onClick={() => handleCopy(currentHeroTab.label, currentHeroTab.code)}
+                    >
+                      Copy Code
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                <a
+                  href="#how-it-works"
+                  className="v2-btn v2-btn-outline v2-btn-sm"
+                  onClick={handleRouteClick(() => onOpenLearn("how-it-works"))}
+                >
+                  How It Works Guide →
+                </a>
+                <a
+                  href="#developers"
+                  className="v2-btn v2-btn-outline v2-btn-sm"
+                  onClick={handleRouteClick(onOpenDevelopers)}
+                >
+                  Developer Docs &amp; API →
+                </a>
+                <a
+                  href="#roadmap"
+                  className="v2-btn v2-btn-outline v2-btn-sm"
+                  onClick={handleRouteClick(() => onOpenLearn("roadmap"))}
+                >
+                  Protocol Roadmap →
+                </a>
+                {onOpenAntiReconstruction && (
+                  <a
+                    href="#data-attacks"
+                    className="v2-btn v2-btn-outline v2-btn-sm"
+                    onClick={handleRouteClick(onOpenAntiReconstruction)}
+                  >
+                    Anti-Reconstruction Specs →
+                  </a>
+                )}
+              </div>
+            </div>
+          </details>
         </div>
       </section>
 

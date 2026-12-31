@@ -11,6 +11,7 @@
     "sidePanel"
   ],
   "host_permissions": [
+    "https://api.fairtradedata.org/*",
     "https://ftdp-node-production.up.railway.app/*",
     "https://fairtradedata.org/*",
     "https://api.mainnet-beta.solana.com/*",

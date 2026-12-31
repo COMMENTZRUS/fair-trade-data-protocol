@@ -10,6 +10,72 @@ import {
 } from "./DataUnionsPage";
 
 export type CheckoutTier = "24h" | "30d" | "annual";
+export type FiatCheckoutTier = CheckoutTier | "enterprise-invoice";
+type PaymentMethodTab = "fiat" | "usdc";
+
+interface StripePlanItem {
+  tier: FiatCheckoutTier;
+  label: string;
+  amountUsd: number;
+  queryQuota: number;
+  durationSec?: number;
+}
+
+interface StripeStatusState {
+  checked: boolean;
+  stripeEnabled: boolean;
+  stripeWebhookConfigured: boolean;
+  plans: StripePlanItem[];
+}
+
+const EMAIL_SIMPLE_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function isSafeStripeCheckoutUrl(raw: unknown): raw is string {
+  if (typeof raw !== "string" || !raw.trim()) return false;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password || parsed.port) return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === "checkout.stripe.com" ||
+      host === "billing.stripe.com" ||
+      host === "invoice.stripe.com" ||
+      host.endsWith(".stripe.com")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function parseStripeStatus(raw: unknown): Omit<StripeStatusState, "checked"> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const stripeEnabled = typeof obj.stripeEnabled === "boolean" ? obj.stripeEnabled : false;
+  const stripeWebhookConfigured =
+    typeof obj.stripeWebhookConfigured === "boolean" ? obj.stripeWebhookConfigured : false;
+  const rawPlans = Array.isArray(obj.plans) ? obj.plans : [];
+  const plans: StripePlanItem[] = [];
+  for (const p of rawPlans) {
+    if (!p || typeof p !== "object" || Array.isArray(p)) continue;
+    const item = p as Record<string, unknown>;
+    const tier = item.tier;
+    if (tier !== "24h" && tier !== "30d" && tier !== "annual" && tier !== "enterprise-invoice") {
+      continue;
+    }
+    const amountUsd = typeof item.amountUsd === "number" && Number.isFinite(item.amountUsd) ? item.amountUsd : null;
+    const queryQuota = typeof item.queryQuota === "number" && Number.isFinite(item.queryQuota) ? item.queryQuota : 0;
+    if (amountUsd === null) continue;
+    plans.push({
+      tier,
+      label: typeof item.label === "string" && item.label.trim() ? item.label : tier,
+      amountUsd,
+      queryQuota,
+      durationSec: typeof item.durationSec === "number" && Number.isFinite(item.durationSec) ? item.durationSec : undefined,
+    });
+  }
+  return { stripeEnabled, stripeWebhookConfigured, plans };
+}
 
 export interface DataUnionCheckoutPageProps {
   nodeUrl?: string;
@@ -105,6 +171,20 @@ export function DataUnionCheckoutPage({
     initialUnionId && initialUnionId.trim() ? initialUnionId.trim() : FALLBACK_UNIONS[0].id
   );
   const [selectedTier, setSelectedTier] = useState<CheckoutTier>(initialTier);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodTab>("usdc");
+  const [fiatTier, setFiatTier] = useState<FiatCheckoutTier>(initialTier);
+  const [customerEmail, setCustomerEmail] = useState("");
+  const [stripeStatus, setStripeStatus] = useState<StripeStatusState>({
+    checked: false,
+    stripeEnabled: false,
+    stripeWebhookConfigured: false,
+    plans: [],
+  });
+  const [fiatBusy, setFiatBusy] = useState(false);
+  const [fiatNotice, setFiatNotice] = useState<string | null>(null);
+  const [fiatError, setFiatError] = useState<string | null>(null);
+  const [stripeUnavailable, setStripeUnavailable] = useState(false);
+  const [stripeCheckoutUrl, setStripeCheckoutUrl] = useState<string | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [webhookUrl, setWebhookUrl] = useState("");
   const [holderPublicKey, setHolderPublicKey] = useState("");
@@ -133,7 +213,44 @@ export function DataUnionCheckoutPage({
 
   useEffect(() => {
     setSelectedTier(initialTier);
+    setFiatTier((prev) => (prev === "enterprise-invoice" ? prev : initialTier));
   }, [initialTier]);
+
+  // Safely check Stripe fiat checkout availability for the selected Data Union
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await safeNodeFetch(
+          baseUrl,
+          `/v1/billing/stripe/status?unionId=${encodeURIComponent(selectedUnionId)}`,
+          { timeoutMs: 8_000 }
+        );
+        if (!res.ok) {
+          if (!cancelled) {
+            setStripeStatus({ checked: true, stripeEnabled: false, stripeWebhookConfigured: false, plans: [] });
+          }
+          return;
+        }
+        const raw = (await res.json().catch(() => null)) as unknown;
+        const parsed = parseStripeStatus(raw);
+        if (!cancelled) {
+          setStripeStatus(
+            parsed
+              ? { checked: true, ...parsed }
+              : { checked: true, stripeEnabled: false, stripeWebhookConfigured: false, plans: [] }
+          );
+        }
+      } catch {
+        if (!cancelled) {
+          setStripeStatus({ checked: true, stripeEnabled: false, stripeWebhookConfigured: false, plans: [] });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [baseUrl, selectedUnionId]);
 
   // Clear stale invoice if union or tier changes
   const selectionKey = `${selectedUnionId}::${selectedTier}`;
@@ -143,6 +260,9 @@ export function DataUnionCheckoutPage({
       setCheckoutError(null);
       setTxSignature("");
       setMinted(null);
+      setFiatError(null);
+      setFiatNotice(null);
+      setStripeCheckoutUrl(null);
     }
     selectionKeyRef.current = selectionKey;
   }, [selectionKey]);
@@ -191,7 +311,36 @@ export function DataUnionCheckoutPage({
     [plans, selectedTier]
   );
 
-  const effectiveAmount = invoice?.requirements.amountUsdc ?? selectedPlan.priceUsdc;
+  const stripeReady = stripeStatus.stripeEnabled && stripeStatus.stripeWebhookConfigured;
+  const fiatPlanOptions: StripePlanItem[] = useMemo(() => {
+    if (stripeStatus.plans.length > 0) return stripeStatus.plans;
+    return [
+      ...plans.map((p) => ({
+        tier: p.tier as FiatCheckoutTier,
+        label: p.label,
+        amountUsd: p.priceUsdc,
+        queryQuota: p.queryQuota,
+        durationSec: p.durationSec,
+      })),
+      {
+        tier: "enterprise-invoice" as FiatCheckoutTier,
+        label: "Enterprise Invoice (Pilot / Annual)",
+        amountUsd: 0,
+        queryQuota: 0,
+      },
+    ];
+  }, [stripeStatus.plans, plans]);
+
+  const selectedFiatPlan = useMemo(
+    () => fiatPlanOptions.find((p) => p.tier === fiatTier) || fiatPlanOptions[0],
+    [fiatPlanOptions, fiatTier]
+  );
+
+  const effectiveAmount =
+    paymentMethod === "fiat" && selectedFiatPlan.amountUsd > 0
+      ? selectedFiatPlan.amountUsd
+      : invoice?.requirements.amountUsdc ?? selectedPlan.priceUsdc;
+  const isCustomEnterpriseInvoice = paymentMethod === "fiat" && fiatTier === "enterprise-invoice" && selectedFiatPlan.amountUsd <= 0;
   const pubPct = invoice?.requirements.revenueSplit?.publishersPct ?? selectedPlan.splitBps.publishers / 100;
   const protoPct = invoice?.requirements.revenueSplit?.protocolPct ?? selectedPlan.splitBps.protocol / 100;
   const pubAmount = Number(((effectiveAmount * pubPct) / 100).toFixed(2));
@@ -228,6 +377,80 @@ export function DataUnionCheckoutPage({
     if (pk) body.holderPublicKey = pk;
     return body;
   };
+
+  async function handleStartStripeCheckout(e: React.FormEvent) {
+    e.preventDefault();
+    const emailTrimmed = customerEmail.trim().toLowerCase();
+    if (!EMAIL_SIMPLE_RE.test(emailTrimmed)) {
+      setFiatError("Enter a valid work email address so we can deliver your receipt or invoice.");
+      return;
+    }
+    setFiatBusy(true);
+    setFiatError(null);
+    setFiatNotice(null);
+    setStripeUnavailable(false);
+    setStripeCheckoutUrl(null);
+    try {
+      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const hasHttpOrigin = origin.startsWith("https://") || origin.startsWith("http://localhost");
+      const queryBase = `union=${encodeURIComponent(selectedUnion.id)}&tier=${encodeURIComponent(selectedTier)}`;
+      const payload: Record<string, unknown> = {
+        unionId: selectedUnion.id,
+        tier: fiatTier,
+        customerEmail: emailTrimmed,
+      };
+      if (hasHttpOrigin) {
+        payload.successUrl = `${origin}/#union-checkout?${queryBase}&stripe=success`;
+        payload.cancelUrl = `${origin}/#union-checkout?${queryBase}&stripe=cancel`;
+      }
+      const res = await safeNodeFetch(baseUrl, "/v1/billing/stripe/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        bearerToken: effectiveJwt || undefined,
+        allowCustomOriginJwt,
+        timeoutMs: 12_000,
+        body: JSON.stringify(payload),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        message?: string;
+        checkoutUrl?: string;
+        mode?: string;
+      };
+      if (res.status === 503 && json.error === "stripe_not_configured") {
+        setStripeUnavailable(true);
+        setFiatNotice(
+          "Card/ACH Stripe checkout is being enabled — use Instant USDC right now or request an invoice for annual pilots."
+        );
+        return;
+      }
+      if (!res.ok) {
+        if (res.status === 503) {
+          setStripeUnavailable(true);
+          setFiatNotice(
+            "Card/ACH Stripe checkout is being enabled — use Instant USDC right now or request an invoice for annual pilots."
+          );
+          return;
+        }
+        setFiatError(json.message || json.error || `Could not start Stripe checkout (HTTP ${res.status}).`);
+        return;
+      }
+      if (!isSafeStripeCheckoutUrl(json.checkoutUrl)) {
+        setFiatError("Checkout endpoint returned an unexpected payment URL; redirect blocked for safety.");
+        return;
+      }
+      setStripeCheckoutUrl(json.checkoutUrl);
+      notify?.("Stripe checkout session created — redirecting securely...");
+      window.location.assign(json.checkoutUrl);
+    } catch {
+      setStripeUnavailable(true);
+      setFiatNotice(
+        "Card/ACH Stripe checkout is currently unreachable — use Instant USDC right now or request an invoice for annual pilots."
+      );
+    } finally {
+      setFiatBusy(false);
+    }
+  }
 
   async function handleGenerateInvoice() {
     if (!isSignedIn || !effectiveJwt) {
@@ -347,7 +570,7 @@ export function DataUnionCheckoutPage({
               ← Back to Data Unions
             </button>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-              <span className="v2-pill aqua">Solana Mainnet-Beta · USDC Only</span>
+              <span className="v2-pill aqua">Card / Invoice · Solana USDC</span>
               <span className="v2-pill" style={{ background: "rgba(255,255,255,0.08)", color: "#e2f1f8", border: "1px solid rgba(255,255,255,0.16)" }}>
                 Zero Tokens · Zero PII
               </span>
@@ -610,7 +833,10 @@ export function DataUnionCheckoutPage({
                       <button
                         key={p.tier}
                         type="button"
-                        onClick={() => setSelectedTier(p.tier)}
+                        onClick={() => {
+                          setSelectedTier(p.tier);
+                          setFiatTier(p.tier);
+                        }}
                         style={{
                           textAlign: "left",
                           padding: 14,
@@ -682,9 +908,275 @@ export function DataUnionCheckoutPage({
               </div>
             )}
 
-            {/* STEP 2 & 3: Sign In + Payment Instructions */}
+            {/* STEP 2 & 3: Payment Method Tabs (Enterprise Card/Invoice vs Instant USDC x402) */}
             {!minted && (
               <div className="v2-card" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 14 }}>
+                <div
+                  role="tablist"
+                  aria-label="Payment method"
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+                    gap: 8,
+                    padding: 4,
+                    borderRadius: 12,
+                    background: "var(--v2-sand)",
+                    border: "1px solid var(--v2-border)",
+                  }}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    id="checkout-tab-fiat"
+                    aria-selected={paymentMethod === "fiat"}
+                    aria-controls="checkout-panel-fiat"
+                    onClick={() => setPaymentMethod("fiat")}
+                    style={{
+                      padding: "10px 14px",
+                      borderRadius: 9,
+                      border: paymentMethod === "fiat" ? "2px solid var(--v2-navy)" : "1px solid transparent",
+                      background: paymentMethod === "fiat" ? "var(--v2-navy)" : "transparent",
+                      color: paymentMethod === "fiat" ? "#ffffff" : "var(--v2-navy)",
+                      fontWeight: 700,
+                      fontSize: "0.86rem",
+                      cursor: "pointer",
+                      textAlign: "center",
+                    }}
+                  >
+                    Card / Invoice (Enterprise)
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    id="checkout-tab-usdc"
+                    aria-selected={paymentMethod === "usdc"}
+                    aria-controls="checkout-panel-usdc"
+                    onClick={() => setPaymentMethod("usdc")}
+                    style={{
+                      padding: "10px 14px",
+                      borderRadius: 9,
+                      border: paymentMethod === "usdc" ? "2px solid #156d65" : "1px solid transparent",
+                      background: paymentMethod === "usdc" ? "#156d65" : "transparent",
+                      color: paymentMethod === "usdc" ? "#ffffff" : "var(--v2-navy)",
+                      fontWeight: 700,
+                      fontSize: "0.86rem",
+                      cursor: "pointer",
+                      textAlign: "center",
+                    }}
+                  >
+                    Instant USDC (x402 / Agent)
+                  </button>
+                </div>
+
+                {paymentMethod === "fiat" && (
+                  <div
+                    role="tabpanel"
+                    id="checkout-panel-fiat"
+                    aria-labelledby="checkout-tab-fiat"
+                    style={{ display: "flex", flexDirection: "column", gap: 14 }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <h2 style={{ margin: 0, fontSize: "1.1rem", color: "var(--v2-navy)" }}>
+                        2. Pay by Card, ACH, or Enterprise Invoice
+                      </h2>
+                      <span
+                        style={{
+                          fontSize: "0.72rem",
+                          fontFamily: "var(--v2-mono)",
+                          color: stripeStatus.checked
+                            ? stripeReady
+                              ? "#156d65"
+                              : "#92400e"
+                            : "var(--v2-slate)",
+                        }}
+                      >
+                        {stripeStatus.checked
+                          ? stripeReady
+                            ? "● Stripe Ready"
+                            : "○ Enabling Soon"
+                          : "Checking status..."}
+                      </span>
+                    </div>
+
+                    {(stripeUnavailable || (stripeStatus.checked && !stripeReady)) && (
+                      <div
+                        role="status"
+                        style={{
+                          padding: "12px 14px",
+                          borderRadius: 10,
+                          background: "#fffbeb",
+                          border: "1px solid #f59e0b",
+                          color: "#78350f",
+                          fontSize: "0.86rem",
+                          lineHeight: 1.5,
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 10,
+                        }}
+                      >
+                        <div>
+                          <strong>Card / Invoice rollout in progress:</strong>{" "}
+                          {fiatNotice ||
+                            "Card/ACH Stripe checkout is being enabled — use Instant USDC right now or request an invoice for annual pilots."}
+                        </div>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                          <button
+                            type="button"
+                            className="v2-btn v2-btn-primary v2-btn-sm"
+                            onClick={() => setPaymentMethod("usdc")}
+                          >
+                            Switch to Instant USDC →
+                          </button>
+                          <a
+                            href="https://github.com/COMMENTZRUS/fair-trade-data-protocol/issues/new?title=FTDP%20Enterprise%20Invoice%20Request"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="v2-btn v2-btn-outline v2-btn-sm"
+                          >
+                            Request Annual Pilot Invoice ↗
+                          </a>
+                        </div>
+                      </div>
+                    )}
+
+                    {fiatError && (
+                      <div
+                        role="alert"
+                        style={{
+                          padding: "10px 12px",
+                          borderRadius: 9,
+                          background: "#fef2f2",
+                          border: "1px solid #fecaca",
+                          color: "#991b1b",
+                          fontSize: "0.84rem",
+                        }}
+                      >
+                        {fiatError}
+                      </div>
+                    )}
+
+                    {stripeCheckoutUrl && (
+                      <div
+                        style={{
+                          padding: "12px 14px",
+                          borderRadius: 10,
+                          background: "#f0fdf4",
+                          border: "1px solid #10b981",
+                          color: "#064e3b",
+                          fontSize: "0.86rem",
+                          display: "flex",
+                          flexWrap: "wrap",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: 10,
+                        }}
+                      >
+                        <span>Your secure Stripe session is ready.</span>
+                        <a
+                          href={stripeCheckoutUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="v2-btn v2-btn-primary v2-btn-sm"
+                        >
+                          Open Stripe Checkout ↗
+                        </a>
+                      </div>
+                    )}
+
+                    <form onSubmit={(e) => void handleStartStripeCheckout(e)} style={{ display: "grid", gap: 12 }}>
+                      <fieldset style={{ border: "none", padding: 0, margin: 0 }}>
+                        <legend style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--v2-navy)", marginBottom: 8 }}>
+                          Select Billing Tier
+                        </legend>
+                        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))", gap: 8 }}>
+                          {fiatPlanOptions.map((opt) => {
+                            const active = opt.tier === fiatTier;
+                            const isInvoice = opt.tier === "enterprise-invoice";
+                            return (
+                              <button
+                                key={opt.tier}
+                                type="button"
+                                onClick={() => {
+                                  setFiatTier(opt.tier);
+                                  if (opt.tier === "24h" || opt.tier === "30d" || opt.tier === "annual") {
+                                    setSelectedTier(opt.tier);
+                                  }
+                                }}
+                                aria-pressed={active}
+                                style={{
+                                  textAlign: "left",
+                                  padding: 12,
+                                  borderRadius: 10,
+                                  cursor: "pointer",
+                                  background: active ? "#edf7f6" : "#ffffff",
+                                  border: active ? "2px solid #156d65" : "1px solid var(--v2-border)",
+                                  display: "flex",
+                                  flexDirection: "column",
+                                  gap: 4,
+                                }}
+                              >
+                                <span style={{ fontSize: "0.66rem", fontWeight: 800, color: "#156d65", textTransform: "uppercase" }}>
+                                  {opt.tier}
+                                </span>
+                                <strong style={{ fontSize: "1.08rem", color: "var(--v2-navy)" }}>
+                                  {isInvoice && opt.amountUsd <= 0
+                                    ? "Custom Invoice"
+                                    : `${formatUsdcExact(opt.amountUsd)} USD`}
+                                </strong>
+                                <span style={{ fontSize: "0.72rem", color: "var(--v2-slate)" }}>
+                                  {opt.queryQuota > 0
+                                    ? `${opt.queryQuota.toLocaleString()} queries`
+                                    : "Net-30 / Annual Pilot"}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </fieldset>
+
+                      <label style={{ display: "grid", gap: 5, fontSize: "0.82rem", fontWeight: 700, color: "var(--v2-navy)" }}>
+                        Work Email (for receipt / invoice)
+                        <input
+                          type="email"
+                          required
+                          autoComplete="email"
+                          value={customerEmail}
+                          onChange={(e) => setCustomerEmail(e.target.value)}
+                          placeholder="name@company.com"
+                          style={{
+                            padding: "10px 12px",
+                            borderRadius: 9,
+                            border: "1px solid var(--v2-border)",
+                            background: "#ffffff",
+                            color: "var(--v2-navy)",
+                            fontSize: "0.9rem",
+                          }}
+                        />
+                      </label>
+
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+                        <button type="submit" className="v2-btn v2-btn-primary" disabled={fiatBusy}>
+                          {fiatBusy
+                            ? "Connecting to Stripe..."
+                            : fiatTier === "enterprise-invoice"
+                            ? "Continue to Enterprise Invoice →"
+                            : "Continue to Card Checkout →"}
+                        </button>
+                        <span style={{ fontSize: "0.76rem", color: "var(--v2-slate)" }}>
+                          Hosted HTTPS Stripe Checkout · Same 96.5% publisher / 3.5% Foundation split
+                        </span>
+                      </div>
+                    </form>
+                  </div>
+                )}
+
+                {paymentMethod === "usdc" && (
+                  <div
+                    role="tabpanel"
+                    id="checkout-panel-usdc"
+                    aria-labelledby="checkout-tab-usdc"
+                    style={{ display: "flex", flexDirection: "column", gap: 14 }}
+                  >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   <h2 style={{ margin: 0, fontSize: "1.1rem", color: "var(--v2-navy)" }}>
                     2. Pay with Solana USDC (x402)
@@ -858,6 +1350,8 @@ export function DataUnionCheckoutPage({
                     </details>
                   </div>
                 )}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -874,20 +1368,38 @@ export function DataUnionCheckoutPage({
             <div style={{ display: "grid", gap: 8, paddingTop: 10, borderTop: "1px solid var(--v2-border)", fontSize: "0.86rem" }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
                 <span style={{ color: "var(--v2-slate)" }}>Plan</span>
-                <strong style={{ color: "var(--v2-navy)" }}>{selectedPlan.label}</strong>
+                <strong style={{ color: "var(--v2-navy)" }}>
+                  {paymentMethod === "fiat" ? selectedFiatPlan.label : selectedPlan.label}
+                </strong>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
                 <span style={{ color: "var(--v2-slate)" }}>Duration</span>
-                <strong style={{ color: "var(--v2-navy)" }}>{formatDuration(selectedPlan.durationSec)}</strong>
+                <strong style={{ color: "var(--v2-navy)" }}>
+                  {isCustomEnterpriseInvoice
+                    ? "Annual / Net-30"
+                    : formatDuration(
+                        (paymentMethod === "fiat" && selectedFiatPlan.durationSec) ||
+                          selectedPlan.durationSec
+                      )}
+                </strong>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
                 <span style={{ color: "var(--v2-slate)" }}>Included Queries</span>
-                <strong style={{ color: "var(--v2-navy)" }}>{selectedPlan.queryQuota.toLocaleString()}</strong>
+                <strong style={{ color: "var(--v2-navy)" }}>
+                  {isCustomEnterpriseInvoice
+                    ? "Custom SLA"
+                    : (paymentMethod === "fiat" && selectedFiatPlan.queryQuota > 0
+                        ? selectedFiatPlan.queryQuota
+                        : selectedPlan.queryQuota
+                      ).toLocaleString()}
+                </strong>
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-                <span style={{ color: "var(--v2-slate)" }}>Effective Rate</span>
-                <strong style={{ color: "#156d65" }}>${effectivePerQuery.toFixed(4)} / query</strong>
-              </div>
+              {!isCustomEnterpriseInvoice && (
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                  <span style={{ color: "var(--v2-slate)" }}>Effective Rate</span>
+                  <strong style={{ color: "#156d65" }}>${effectivePerQuery.toFixed(4)} / query</strong>
+                </div>
+              )}
               <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
                 <span style={{ color: "var(--v2-slate)" }}>Live Contributors</span>
                 <strong style={{ color: "var(--v2-navy)" }}>{selectedUnion.contributorCount.toLocaleString()}</strong>
@@ -902,18 +1414,35 @@ export function DataUnionCheckoutPage({
               <div style={{ fontWeight: 700, color: "var(--v2-navy)" }}>Transparent Fair Trade Split</div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span style={{ color: "var(--v2-slate)" }}>Verified Contributors ({pubPct}%)</span>
-                <strong style={{ color: "#156d65" }}>${pubAmount.toFixed(2)} USDC</strong>
+                <strong style={{ color: "#156d65" }}>
+                  {isCustomEnterpriseInvoice
+                    ? `${pubPct}% of invoice`
+                    : `$${pubAmount.toFixed(2)} ${paymentMethod === "fiat" ? "USD" : "USDC"}`}
+                </strong>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span style={{ color: "var(--v2-slate)" }}>Fair Trade Data Foundation ({protoPct}%)</span>
-                <strong style={{ color: "var(--v2-navy)" }}>${protoAmount.toFixed(2)} USDC</strong>
+                <strong style={{ color: "var(--v2-navy)" }}>
+                  {isCustomEnterpriseInvoice
+                    ? `${protoPct}% of invoice`
+                    : `$${protoAmount.toFixed(2)} ${paymentMethod === "fiat" ? "USD" : "USDC"}`}
+                </strong>
               </div>
             </div>
 
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", paddingTop: 10, borderTop: "2px solid var(--v2-border)" }}>
               <strong style={{ color: "var(--v2-navy)", fontSize: "0.95rem" }}>Total Due Today</strong>
-              <strong style={{ color: "var(--v2-navy)", fontSize: "1.55rem" }}>
-                {formatUsdcExact(effectiveAmount)} <span style={{ fontSize: "0.82rem", color: "var(--v2-slate)" }}>USDC</span>
+              <strong style={{ color: "var(--v2-navy)", fontSize: isCustomEnterpriseInvoice ? "1.15rem" : "1.55rem" }}>
+                {isCustomEnterpriseInvoice ? (
+                  "Custom Invoice"
+                ) : (
+                  <>
+                    {formatUsdcExact(effectiveAmount)}{" "}
+                    <span style={{ fontSize: "0.82rem", color: "var(--v2-slate)" }}>
+                      {paymentMethod === "fiat" ? "USD" : "USDC"}
+                    </span>
+                  </>
+                )}
               </strong>
             </div>
 

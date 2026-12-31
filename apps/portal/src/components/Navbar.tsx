@@ -344,6 +344,7 @@ export function Navbar({
           <div className="v2-nav-cta-group">
             <a
               href="#onboard"
+              aria-current={view === "onboard" ? "page" : undefined}
               className="v2-btn v2-btn-outline v2-btn-sm"
               onClick={handleNavAnchorClick(onOpenOnboard)}
             >
@@ -354,6 +355,7 @@ export function Navbar({
               <>
                 <a
                   href="#dashboard"
+                  aria-current={view === "dashboard" ? "page" : undefined}
                   className="v2-btn v2-btn-primary v2-btn-sm"
                   onClick={handleNavAnchorClick(onOpenDashboard)}
                   title="Open your Live Data Union Dashboard"
@@ -385,6 +387,7 @@ export function Navbar({
             {isSignedIn ? (
               <a
                 href="#dashboard"
+                aria-current={view === "dashboard" ? "page" : undefined}
                 className="v2-btn v2-btn-primary v2-btn-sm"
                 onClick={handleNavAnchorClick(onOpenDashboard)}
               >
@@ -530,11 +533,12 @@ export function Navbar({
           <div style={{ marginTop: "12px", display: "flex", gap: "8px", flexWrap: "wrap" }}>
             <a
               href="#onboard"
+              aria-current={view === "onboard" ? "page" : undefined}
               className="v2-btn v2-btn-gold v2-btn-sm"
               style={{ flex: 1 }}
               onClick={handleNavAnchorClick(onOpenOnboard)}
             >
-              Connect Website
+              Connect Site
             </a>
             {isSignedIn ? (
               <button

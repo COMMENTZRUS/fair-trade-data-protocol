@@ -243,6 +243,22 @@ import {
   verifyCapabilityFromApi,
 } from "./accessControl";
 import { CapabilityAction } from "@ftdp/sdk";
+import { detectMeteringAnomalies } from "../metering";
+import {
+  authenticateWarehouseExport,
+  buildWarehouseExportFile,
+  buildWarehouseExportManifest,
+  pushWarehouseExport,
+} from "./warehouseExports";
+import {
+  createUnionStripeCheckout,
+  getUnionStripeStatus,
+  handleUnionStripeWebhookEvent,
+} from "./stripeUnionBilling";
+import {
+  buildPilotAttributionSummary,
+  recordPilotObservation,
+} from "./pilotAttribution";
 
 export interface AgenticRouterContext {
   store: FtdpStore;
@@ -415,6 +431,7 @@ export async function tryHandleAgenticRoute(
       /^\/v1\/subscriptions\/passes\/[^/]+\/feed$/.test(pathname) ||
       /^\/v1\/unions\/[^/]+\/context-pack$/.test(pathname) ||
       /^\/v1\/public-goods\/datasets\/[^/]+\/query$/.test(pathname) ||
+      /^\/v1\/exports\/unions\/[^/]+\/data\.(?:ndjson|csv)$/.test(pathname) ||
       pathname === "/v1/retargeting/cohorts");
   if (
     isMutatingReplicaGet ||
@@ -4348,6 +4365,161 @@ export async function tryHandleAgenticRoute(
       directWebhookSecret: process.env.FTDP_PANORAMA_BRIEF_WEBHOOK_SECRET || undefined,
     });
     return jsonReply(200, { ok: true, ...out }, { "Cache-Control": "no-store" });
+  }
+
+  // ==================== 16. WAREHOUSE EXPORTS (SNOWFLAKE / BIGQUERY / DATABRICKS) ====================
+  const exportMatch = pathname.match(/^\/v1\/exports\/unions\/([^/]+)\/(manifest\.json|data\.ndjson|data\.csv|push)$/);
+  if (exportMatch) {
+    const unionId = safeDecode(exportMatch[1]);
+    const action = exportMatch[2];
+    const isPush = action === "push";
+    if ((isPush && method !== "POST") || (!isPush && method !== "GET")) {
+      return jsonReply(405, { error: "method_not_allowed" });
+    }
+    if (!consumeIpRouteLimit("warehouse_exports", clientIp, isPush ? 20 : 60, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited", message: "Too many export requests; retry shortly." });
+    }
+    const auth = authenticateWarehouseExport({
+      store,
+      unionId,
+      headers,
+      isNodeOperator,
+      agentKey,
+      session,
+      actorId,
+      nowSec,
+    });
+    if (!auth.ok) {
+      return jsonReply(auth.status, { error: auth.error, message: auth.message });
+    }
+    const ag = ensureAgenticState(store);
+    if (ag.killSwitch.active && action !== "manifest.json") {
+      return jsonReply(503, { error: "agentic_kill_switch_active", message: "Warehouse exports paused by operator kill switch" });
+    }
+
+    if (action === "manifest.json") {
+      const res = buildWarehouseExportManifest({
+        store,
+        unionId,
+        apiBaseUrl,
+        nowSec,
+        regionFilter: url.searchParams.get("region") || undefined,
+        antiReconstructionStrict: ctx.antiReconstructionStrict ?? true,
+      });
+      if (!res.ok) return jsonReply(res.status, { error: res.error, message: res.message });
+      return jsonReply(200, res.manifest, { "Cache-Control": "no-store" });
+    }
+
+    if (action === "data.ndjson" || action === "data.csv") {
+      const res = buildWarehouseExportFile({
+        store,
+        unionId,
+        format: action === "data.csv" ? "csv" : "ndjson",
+        sinceEpochParam: url.searchParams.get("sinceEpoch"),
+        regionParam: url.searchParams.get("region"),
+        limitParam: url.searchParams.get("limit"),
+        buyerKey: auth.buyerKey,
+        nowSec,
+        pass: auth.pass,
+        antiReconstructionStrict: ctx.antiReconstructionStrict ?? true,
+      });
+      if (!res.ok) {
+        return jsonReply(res.status, {
+          error: res.error,
+          message: res.message,
+          ...(res.retryAfterSec !== undefined ? { retryAfterSec: res.retryAfterSec } : {}),
+        });
+      }
+      return {
+        status: 200,
+        headers: { ...baseHeaders, ...res.headers },
+        body: res.body,
+      };
+    }
+
+    // POST /v1/exports/unions/:id/push
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = await pushWarehouseExport({
+      store,
+      unionId,
+      body: parsed.body,
+      buyerKey: auth.buyerKey,
+      signingSecret,
+      nowSec,
+      pass: auth.pass,
+      outboundFetchOpts: ctx.outboundFetchOpts,
+      antiReconstructionStrict: ctx.antiReconstructionStrict ?? true,
+    });
+    return jsonReply(res.status, res.body, { "Cache-Control": "no-store" });
+  }
+
+  // ==================== 17. STRIPE DATA UNION CARD / INVOICE BILLING ====================
+  if (pathname === "/v1/billing/stripe/status" && method === "GET") {
+    const unionId = url.searchParams.get("unionId") || undefined;
+    return jsonReply(200, getUnionStripeStatus(store, unionId), {
+      "Cache-Control": "public, max-age=60",
+    });
+  }
+
+  if (pathname === "/v1/billing/stripe/checkout" && method === "POST") {
+    if (!consumeIpRouteLimit("union_stripe_checkout", clientIp, 20, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "rate_limited", message: "Too many checkout requests; retry shortly." });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const isAuthenticatedUser = Boolean(isNodeOperator || session || agentKey);
+    const res = await createUnionStripeCheckout({
+      store,
+      input: parsed.body,
+      headers,
+      actorId,
+      tenantId: agentKey?.tenantId || actorId,
+      isAuthenticatedUser,
+      nowSec,
+      fetchImpl: ctx.outboundFetchOpts?.fetchImpl,
+    });
+    return jsonReply(res.status, res.body, { "Cache-Control": "no-store" });
+  }
+
+  if (pathname === "/v1/billing/stripe/webhook" && method === "POST") {
+    const res = handleUnionStripeWebhookEvent({
+      store,
+      rawBody: typeof rawBody === "string" ? rawBody : "",
+      headers,
+      nowSec,
+      signingSecret,
+    });
+    return jsonReply(res.status, res.body, { "Cache-Control": "no-store" });
+  }
+
+  // ==================== 18. PILOT ATTRIBUTION & TELEMETRY ====================
+  if (pathname === "/v1/pilots/attribution" && method === "GET") {
+    const unionId = url.searchParams.get("unionId") || undefined;
+    const res = buildPilotAttributionSummary({ store, unionId, nowSec });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(200, res.summary, { "Cache-Control": "public, max-age=60" });
+  }
+
+  if (pathname === "/v1/admin/pilots/observations" && method === "POST") {
+    if (!requireNodeOperator()) return operatorDenied();
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = recordPilotObservation({
+      store,
+      rawBody: parsed.body,
+      nowSec,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error, message: res.message });
+    return jsonReply(res.status, { accepted: true, observation: res.observation }, { "Cache-Control": "no-store" });
+  }
+
+  // ==================== 19. ADMIN SIGNAL QUALITY & METERING ANOMALIES ====================
+  if (pathname === "/v1/admin/metering/anomalies" && method === "GET") {
+    if (!requireNodeOperator()) return operatorDenied();
+    const unionId = url.searchParams.get("unionId") || undefined;
+    const report = detectMeteringAnomalies(store, { unionId, nowSec });
+    return jsonReply(200, report, { "Cache-Control": "no-store" });
   }
 
   return null;

@@ -101,9 +101,16 @@ export const PINNED_RETARGETING_CATALOG_PUBKEYS = [
   "560655bad9f4841677a83375abefd5c8590f8096acef1d20bc7f2e07fa4e8beb",
 ];
 
+// Canonical custom API domain (pre-authorized in manifest.json; ready once Railway custom domain + DNS CNAME are live)
+// and active legacy Railway backend URL kept as safe default/fallback until DNS cutover completes.
+export const CANONICAL_API_BASE_URL = "https://api.fairtradedata.org";
+export const LEGACY_RAILWAY_API_URL = "https://ftdp-node-production.up.railway.app";
+
 // Independent federated ftdp-node / defradb.rs watchtower endpoints cross-checked by the
 // Light Verification Node (no WebRTC/P2P gossip; zero user-to-user IP exposure).
 // Add verified independent community replica origins here as they come online.
+// Note: Do NOT add https://api.fairtradedata.org here once it aliases the Railway backend —
+// it is the same operator/origin alias, not an independent watchtower replica.
 export const PINNED_FEDERATED_WATCHTOWER_NODES = [
-  "https://ftdp-node-production.up.railway.app",
+  LEGACY_RAILWAY_API_URL,
 ];

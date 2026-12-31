@@ -3,8 +3,16 @@ import { ConsentFlagDefinition } from "./types";
 export const SOLANA_MAINNET_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 export const ETH_MAINNET_USDC_ADDRESS = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
 
+export const CANONICAL_API_DOMAIN_URL = "https://api.fairtradedata.org";
+export const LEGACY_RAILWAY_NODE_URL = "https://ftdp-node-production.up.railway.app";
+
 export const DEFAULT_NODE_URL =
-  (import.meta.env.VITE_FTDP_NODE_URL as string) || "https://ftdp-node-production.up.railway.app";
+  (import.meta.env.VITE_FTDP_API_URL as string) ||
+  (import.meta.env.VITE_FTDP_NODE_URL as string) ||
+  LEGACY_RAILWAY_NODE_URL;
+
+export const DOCS_API_BASE_URL =
+  (import.meta.env.VITE_FTDP_API_URL as string) || CANONICAL_API_DOMAIN_URL;
 
 export const GITHUB_URL =
   (import.meta.env.VITE_FTDP_GITHUB_URL as string) ||

@@ -210,7 +210,119 @@ interface LineageManifestSummary {
 }
 
 export type DataUnionsSection = "unions" | "passes" | "algorithms" | "bounties" | "public-goods";
-type WorkbenchTab = "live-sample" | "x402" | "subscribe" | "compute" | "chat";
+type WorkbenchTab = "live-sample" | "x402" | "subscribe" | "warehouse" | "compute" | "chat";
+type WarehouseTool = "snowflake" | "bigquery" | "databricks" | "pandas";
+
+interface PilotTelemetry {
+  freshnessLagSec: number | null;
+  totalSignals: number;
+  activeContributors: number;
+  kClearedUnions: number;
+  totalUnionsEvaluated?: number;
+  piiRejections: number;
+  botOrRateLimitRejections: number;
+}
+
+interface PilotMetricBucket {
+  ctr?: number | null;
+  cvr?: number | null;
+  cpaUsd?: number | null;
+}
+
+interface PilotObservationRow {
+  campaignLabel: string;
+  unionId: string;
+  cohortSize: number | null;
+  ftdpIntent?: PilotMetricBucket;
+  baselineContextual?: PilotMetricBucket;
+  lift?: {
+    ctrDeltaPct?: number | null;
+    cvrDeltaPct?: number | null;
+    cpaDeltaPct?: number | null;
+  };
+}
+
+interface PilotAttributionSummary {
+  dataStatus: "live_pilot_data" | "awaiting_pilot_data";
+  kThreshold: number;
+  telemetry: PilotTelemetry;
+  livePilotRows: PilotObservationRow[];
+}
+
+function asFiniteNumber(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+function parsePilotAttribution(raw: unknown): PilotAttributionSummary | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const telRaw = obj.telemetry;
+  if (!telRaw || typeof telRaw !== "object" || Array.isArray(telRaw)) return null;
+  const t = telRaw as Record<string, unknown>;
+  const totalSignals = asFiniteNumber(t.totalSignals);
+  const activeContributors = asFiniteNumber(t.activeContributors);
+  const kClearedUnions = asFiniteNumber(t.kClearedUnions);
+  const piiRejections = asFiniteNumber(t.piiRejections);
+  const botOrRateLimitRejections = asFiniteNumber(t.botOrRateLimitRejections);
+  if (
+    totalSignals === null ||
+    activeContributors === null ||
+    kClearedUnions === null ||
+    piiRejections === null ||
+    botOrRateLimitRejections === null
+  ) {
+    return null;
+  }
+  const rowsRaw = Array.isArray(obj.livePilotRows) ? obj.livePilotRows : [];
+  const livePilotRows: PilotObservationRow[] = [];
+  for (const item of rowsRaw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const r = item as Record<string, unknown>;
+    const ftdp = r.ftdpIntent && typeof r.ftdpIntent === "object" ? (r.ftdpIntent as Record<string, unknown>) : undefined;
+    const base = r.baselineContextual && typeof r.baselineContextual === "object" ? (r.baselineContextual as Record<string, unknown>) : undefined;
+    const lift = r.lift && typeof r.lift === "object" ? (r.lift as Record<string, unknown>) : undefined;
+    livePilotRows.push({
+      campaignLabel: typeof r.campaignLabel === "string" ? r.campaignLabel : "Verified Pilot",
+      unionId: typeof r.unionId === "string" ? r.unionId : "network",
+      cohortSize: asFiniteNumber(r.cohortSize),
+      ftdpIntent: ftdp ? { ctr: asFiniteNumber(ftdp.ctr), cvr: asFiniteNumber(ftdp.cvr), cpaUsd: asFiniteNumber(ftdp.cpaUsd) } : undefined,
+      baselineContextual: base ? { ctr: asFiniteNumber(base.ctr), cvr: asFiniteNumber(base.cvr), cpaUsd: asFiniteNumber(base.cpaUsd) } : undefined,
+      lift: lift
+        ? {
+            ctrDeltaPct: asFiniteNumber(lift.ctrDeltaPct),
+            cvrDeltaPct: asFiniteNumber(lift.cvrDeltaPct),
+            cpaDeltaPct: asFiniteNumber(lift.cpaDeltaPct),
+          }
+        : undefined,
+    });
+  }
+  const dataStatus =
+    obj.dataStatus === "live_pilot_data" && livePilotRows.length > 0
+      ? "live_pilot_data"
+      : "awaiting_pilot_data";
+  return {
+    dataStatus,
+    kThreshold: asFiniteNumber(obj.kThreshold) ?? 20,
+    telemetry: {
+      freshnessLagSec: asFiniteNumber(t.freshnessLagSec),
+      totalSignals,
+      activeContributors,
+      kClearedUnions,
+      totalUnionsEvaluated: asFiniteNumber(t.totalUnionsEvaluated) ?? undefined,
+      piiRejections,
+      botOrRateLimitRejections,
+    },
+    livePilotRows,
+  };
+}
+
+function formatLag(lagSec: number | null): string {
+  if (lagSec === null || !Number.isFinite(lagSec) || lagSec < 0) return "Awaiting";
+  if (lagSec < 60) return `${Math.round(lagSec)}s`;
+  if (lagSec < 3600) return `${Math.floor(lagSec / 60)}m ${Math.round(lagSec % 60)}s`;
+  if (lagSec < 86400) return `${Math.floor(lagSec / 3600)}h ${Math.floor((lagSec % 3600) / 60)}m`;
+  return `${Math.floor(lagSec / 86400)}d`;
+}
 
 export const FALLBACK_UNIONS: LiveUnionItem[] = [
   {
@@ -463,6 +575,9 @@ export function DataUnionsPage({
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [selectedUnionId, setSelectedUnionId] = useState<string>(FALLBACK_UNIONS[0].id);
   const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("live-sample");
+  const [warehouseTool, setWarehouseTool] = useState<WarehouseTool>("snowflake");
+  const [pilotAttribution, setPilotAttribution] = useState<PilotAttributionSummary | null>(null);
+  const [pilotAttrLoaded, setPilotAttrLoaded] = useState<boolean>(false);
 
   const [contextPack, setContextPack] = useState<ContextPackResponse | null>(null);
   const [loadingPack, setLoadingPack] = useState<boolean>(false);
@@ -593,7 +708,7 @@ export function DataUnionsPage({
     pollInFlightRef.current = true;
     if (!opts?.silent) setLoading(true);
     try {
-      const [unionsRes, zkRes, dailyRes, algRes, bountyRes, pgRes, linRes] = await Promise.allSettled([
+      const [unionsRes, zkRes, dailyRes, algRes, bountyRes, pgRes, linRes, pilotRes] = await Promise.allSettled([
         fetchWithTimeout(`${baseUrl}/v1/x402/unions`),
         fetchWithTimeout(`${baseUrl}/v1/zk/receipts`),
         fetchWithTimeout(`${baseUrl}/v1/epochs/daily?limit=1`),
@@ -601,6 +716,7 @@ export function DataUnionsPage({
         fetchWithTimeout(`${baseUrl}/v1/bounties`),
         fetchWithTimeout(`${baseUrl}/v1/public-goods/datasets`),
         fetchWithTimeout(`${baseUrl}/v1/lineage/manifests`),
+        safeNodeFetch(baseUrl, "/v1/pilots/attribution", { timeoutMs: 8_000 }),
       ]);
 
       if (unionsRes.status === "fulfilled" && unionsRes.value.ok) {
@@ -656,6 +772,12 @@ export function DataUnionsPage({
         const j = (await linRes.value.json()) as { data?: LineageManifestSummary[] };
         if (Array.isArray(j.data)) setManifests(j.data);
       }
+      if (pilotRes.status === "fulfilled" && pilotRes.value.ok) {
+        const rawPilot = (await pilotRes.value.json().catch(() => null)) as unknown;
+        const parsedPilot = parsePilotAttribution(rawPilot);
+        if (parsedPilot) setPilotAttribution(parsedPilot);
+      }
+      if (!opts?.silent) setPilotAttrLoaded(true);
     } catch {
       if (!opts?.silent) setLiveSource(false);
     } finally {
@@ -1216,6 +1338,113 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
   -H "Content-Type: application/json" \\
   -d '{"deploymentId":"<YOUR_DEPLOYMENT_ID>","granteeAddress":"0x<BUYER_EVM_ADDRESS>","requiredFlags":"8","algorithm":"engagement_summary"}'`;
 
+  const warehouseSnippets: Record<WarehouseTool, { title: string; badge: string; code: string }> = {
+    snowflake: {
+      title: "Snowflake · Stage, File Format & COPY INTO (NDJSON / CSV / Manifest)",
+      badge: "k>=20 · piiFields: 0",
+      code: `-- Stage manifest.json, data.ndjson, or data.csv from:
+--   GET ${baseUrl}/v1/exports/unions/${selectedUnion.id}/manifest.json
+--   GET ${baseUrl}/v1/exports/unions/${selectedUnion.id}/data.ndjson
+--   GET ${baseUrl}/v1/exports/unions/${selectedUnion.id}/data.csv
+-- Or push directly via POST ${baseUrl}/v1/exports/unions/${selectedUnion.id}/push
+
+CREATE OR REPLACE FILE FORMAT ftdp_ndjson_fmt TYPE = JSON;
+CREATE OR REPLACE FILE FORMAT ftdp_csv_fmt
+  TYPE = CSV SKIP_HEADER = 1 FIELD_OPTIONALLY_ENCLOSED_BY = '"';
+
+CREATE OR REPLACE STAGE ftdp_union_stage
+  URL = 's3://your-bucket/ftdp/${selectedUnion.id}/'
+  STORAGE_INTEGRATION = your_s3_integration;
+
+CREATE TABLE IF NOT EXISTS ftdp_union_manifest (raw VARIANT);
+COPY INTO ftdp_union_manifest
+  FROM @ftdp_union_stage/manifest.json
+  FILE_FORMAT = (FORMAT_NAME = ftdp_ndjson_fmt);
+
+COPY INTO ftdp_union_cohorts
+  FROM @ftdp_union_stage/data.ndjson
+  FILE_FORMAT = (FORMAT_NAME = ftdp_ndjson_fmt)
+  MATCH_BY_COLUMN_NAME = CASE_INSENSITIVE;
+
+-- Alternative CSV load:
+-- COPY INTO ftdp_union_cohorts FROM @ftdp_union_stage/data.csv FILE_FORMAT = (FORMAT_NAME = ftdp_csv_fmt);`,
+    },
+    bigquery: {
+      title: "BigQuery · LOAD DATA INTO & External Manifest Table",
+      badge: "k>=20 · zCDP DP",
+      code: `-- Load k>=20 DP-noised cohorts (pii_fields = 0) staged from /data.ndjson or POST /push
+LOAD DATA INTO analytics.ftdp_union_cohorts (
+  record_type STRING, union_id STRING, epoch_id INT64,
+  freshness_timestamp INT64, region_cohort STRING,
+  dimension STRING, bucket_key STRING, signal_count INT64,
+  share_pct FLOAT64, avg_active_read_seconds FLOAT64, contributor_count INT64,
+  k_threshold INT64, pii_fields INT64, suppressed_buckets INT64,
+  mechanism STRING, epsilon FLOAT64, delta FLOAT64,
+  consent_root STRING, schema_hash STRING
+)
+FROM FILES (
+  format = 'NEWLINE_DELIMITED_JSON',
+  uris = ['gs://your-bucket/ftdp/${selectedUnion.id}/data.ndjson']
+);
+
+CREATE OR REPLACE EXTERNAL TABLE analytics.ftdp_union_manifest_ext (
+  schemaVersion STRING, unionId STRING, consentRoot STRING,
+  schemaHash STRING, epochId INT64, kThreshold INT64, piiFields INT64
+)
+OPTIONS (
+  format = 'JSON',
+  uris = ['gs://your-bucket/ftdp/${selectedUnion.id}/manifest.json']
+);`,
+    },
+    databricks: {
+      title: "Databricks · PySpark & Auto Loader Streaming",
+      badge: "Delta Lake",
+      code: `base_uri = "s3://your-bucket/ftdp/${selectedUnion.id}"
+# Verify manifest from ${baseUrl}/v1/exports/unions/${selectedUnion.id}/manifest.json
+manifest = spark.read.option("multiline", "true").json(f"{base_uri}/manifest.json").first()
+assert manifest["piiFields"] == 0 and manifest["kThreshold"] >= 20
+
+# Batch load NDJSON into Delta Lake
+df = spark.read.json(f"{base_uri}/data.ndjson")
+df.write.format("delta").mode("append").saveAsTable("analytics.ftdp_union_cohorts")
+
+# Auto Loader hourly epoch stream
+(
+    spark.readStream.format("cloudFiles")
+    .option("cloudFiles.format", "json")
+    .option("cloudFiles.schemaLocation", "s3://your-bucket/ftdp/_schemas/${selectedUnion.id}")
+    .load(f"{base_uri}/epochs/")
+    .writeStream
+    .option("checkpointLocation", "s3://your-bucket/ftdp/_checkpoints/${selectedUnion.id}")
+    .trigger(availableNow=True)
+    .toTable("analytics.ftdp_union_cohorts_stream")
+)`,
+    },
+    pandas: {
+      title: "Python pandas · Manifest Verification + NDJSON / CSV + Optional Push",
+      badge: "requests + pandas",
+      code: `import io, os, pandas as pd, requests
+
+BASE = "${baseUrl}"
+UNION_ID = "${selectedUnion.id}"
+HEADERS = {"x-ftdp-subscription-pass": os.environ["FTDP_PASS_TOKEN"]}
+
+manifest = requests.get(f"{BASE}/v1/exports/unions/{UNION_ID}/manifest.json", headers=HEADERS, timeout=30).json()
+assert manifest["piiFields"] == 0 and manifest["kThreshold"] >= 20
+
+ndjson = requests.get(f"{BASE}/v1/exports/unions/{UNION_ID}/data.ndjson", headers=HEADERS, timeout=30)
+ndjson.raise_for_status()
+df_ndjson = pd.read_json(io.StringIO(ndjson.text), lines=True)
+
+csv = requests.get(f"{BASE}/v1/exports/unions/{UNION_ID}/data.csv", headers=HEADERS, timeout=30)
+csv.raise_for_status()
+df_csv = pd.read_csv(io.StringIO(csv.text))
+
+# Optional signed HTTPS webhook / presigned S3 push:
+# requests.post(f"{BASE}/v1/exports/unions/{UNION_ID}/push", headers=HEADERS, json={"destinationUrl": "https://...", "format": "ndjson"})`,
+    },
+  };
+
   const maxCategoryCount = Math.max(...(contextPack?.union?.topCategories?.map((c) => c.count) || [1]), 1);
   const schemaEntries = Object.entries(selectedUnion.schema || {});
 
@@ -1503,6 +1732,7 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
                       { id: "live-sample", label: "Free k>=20 Sample & Test 402" },
                       { id: "x402", label: "Pay-Per-Query (x402 USDC)" },
                       { id: "subscribe", label: "1-Click USDC Passes & Subscribe" },
+                      { id: "warehouse", label: "Load Into Your Warehouse" },
                       { id: "compute", label: "Compute-to-Data" },
                       { id: "chat", label: "Chat With This Union" },
                     ] as const
@@ -1671,6 +1901,46 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
                   </div>
                 )}
 
+                {workbenchTab === "warehouse" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                    <div style={{ padding: "12px 14px", borderRadius: 10, background: "#f0fdf4", border: "1px solid #bbf7d0", color: "#065f46", fontSize: "0.85rem", lineHeight: 1.5 }}>
+                      <strong>Warehouse-Ready Zero-PII Exports:</strong> Every snapshot enforces{" "}
+                      <code>k &gt;= 20</code>, <strong>Discrete Gaussian zCDP</strong> DP noise, and{" "}
+                      <code>piiFields === 0</code> across{" "}
+                      <code>/manifest.json</code>, <code>/data.ndjson</code>, <code>/data.csv</code>, and
+                      optional signed webhook/S3 <code>POST /push</code>.
+                    </div>
+                    <div className="v2-tab-strip" role="tablist" aria-label="Warehouse snippet platforms" style={{ margin: 0 }}>
+                      {(
+                        [
+                          { id: "snowflake", label: "Snowflake" },
+                          { id: "bigquery", label: "BigQuery" },
+                          { id: "databricks", label: "Databricks" },
+                          { id: "pandas", label: "Python pandas" },
+                        ] as const
+                      ).map((tool) => (
+                        <button
+                          key={tool.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={warehouseTool === tool.id}
+                          className={`v2-tab-pill ${warehouseTool === tool.id ? "active" : ""}`}
+                          onClick={() => setWarehouseTool(tool.id)}
+                        >
+                          {tool.label}
+                        </button>
+                      ))}
+                    </div>
+                    <CodeCard
+                      title={warehouseSnippets[warehouseTool].title}
+                      badge={warehouseSnippets[warehouseTool].badge}
+                      code={warehouseSnippets[warehouseTool].code}
+                      copyLabel={`${warehouseTool} warehouse snippet`}
+                      onCopy={handleCopy}
+                    />
+                  </div>
+                )}
+
                 {workbenchTab === "compute" && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                     <CodeCard title="Aggregate Compute-to-Data Job" badge="0 Raw Rows" code={computeSnippet} copyLabel="C2D Snippet" onCopy={handleCopy} />
@@ -1683,6 +1953,149 @@ curl -s -X POST "${baseUrl}/v1/compute/jobs" \\
                 )}
 
                 {workbenchTab === "chat" && <DataUnionChatHub nodeUrl={baseUrl} initialUnionId={selectedUnion.id} compact copyText={copyText} />}
+              </div>
+            </div>
+
+            <div className="v2-container" style={{ marginTop: 22 }}>
+              <div className="v2-card" style={{ padding: 22, border: "1px solid rgba(15, 54, 77, 0.2)", background: "#ffffff" }}>
+                <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-start", gap: 14, marginBottom: 14 }}>
+                  <div>
+                    <h3 style={{ margin: "0 0 6px", color: "var(--v2-navy)", fontSize: "1.2rem" }}>
+                      Pilot Attribution &amp; Proof-of-ROI
+                    </h3>
+                    <p style={{ margin: 0, color: "var(--v2-slate)", fontSize: "0.86rem", maxWidth: 740, lineHeight: 1.5 }}>
+                      Live measured network telemetry from <code>GET /v1/pilots/attribution</code>. We
+                      report only verified node measurements and <code>k &gt;= 20</code> pilot rows —
+                      never fabricated CTR, CVR, or CPA projections.
+                    </p>
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                    <a
+                      href={`#checkout?union=${encodeURIComponent(selectedUnion.id)}&tier=30d`}
+                      className="v2-btn v2-btn-gold v2-btn-sm"
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                        e.preventDefault();
+                        goToCheckout(selectedUnion.id, "30d");
+                      }}
+                    >
+                      Request a 30-Day Pilot →
+                    </a>
+                    <a
+                      href="https://github.com/COMMENTZRUS/fair-trade-data-protocol/issues/new?title=FTDP%2030-Day%20Enterprise%20Pilot%20Request"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="v2-btn v2-btn-outline v2-btn-sm"
+                    >
+                      Pilot Inquiry ↗
+                    </a>
+                  </div>
+                </div>
+
+                <div className="v2-grid-3" style={{ gap: 10, marginBottom: 16 }}>
+                  {[
+                    {
+                      label: "Freshness Lag",
+                      value: pilotAttribution ? formatLag(pilotAttribution.telemetry.freshnessLagSec) : "—",
+                      hint: "Seconds since latest signal",
+                    },
+                    {
+                      label: "Total Signals",
+                      value: pilotAttribution ? pilotAttribution.telemetry.totalSignals.toLocaleString() : "—",
+                      hint: "Consented zero-PII events",
+                    },
+                    {
+                      label: "Active Contributors",
+                      value: pilotAttribution ? pilotAttribution.telemetry.activeContributors.toLocaleString() : "—",
+                      hint: "Deployments & publisher seats",
+                    },
+                    {
+                      label: "k-Cleared Unions",
+                      value: pilotAttribution
+                        ? pilotAttribution.telemetry.totalUnionsEvaluated !== undefined
+                          ? `${pilotAttribution.telemetry.kClearedUnions} / ${pilotAttribution.telemetry.totalUnionsEvaluated}`
+                          : String(pilotAttribution.telemetry.kClearedUnions)
+                        : "—",
+                      hint: `Meets k >= ${pilotAttribution?.kThreshold ?? 20} distinct actors`,
+                    },
+                    {
+                      label: "PII Rejections",
+                      value: pilotAttribution ? pilotAttribution.telemetry.piiRejections.toLocaleString() : "—",
+                      hint: "Blocked fail-closed at ingest",
+                    },
+                    {
+                      label: "Bot / Rate-Limit Rejections",
+                      value: pilotAttribution ? pilotAttribution.telemetry.botOrRateLimitRejections.toLocaleString() : "—",
+                      hint: "Anti-Sybil & throttle guards",
+                    },
+                  ].map((stat) => (
+                    <div
+                      key={stat.label}
+                      style={{
+                        padding: "12px 14px",
+                        borderRadius: 10,
+                        background: "var(--v2-sand)",
+                        border: "1px solid var(--v2-border)",
+                      }}
+                    >
+                      <div style={{ fontSize: "0.7rem", fontFamily: "var(--v2-mono)", textTransform: "uppercase", color: "var(--v2-slate)" }}>
+                        {stat.label}
+                      </div>
+                      <div style={{ fontSize: "1.35rem", fontWeight: 800, color: "var(--v2-navy)", marginTop: 2 }}>
+                        {stat.value}
+                      </div>
+                      <div style={{ fontSize: "0.72rem", color: "var(--v2-slate)" }}>{stat.hint}</div>
+                    </div>
+                  ))}
+                </div>
+
+                {pilotAttribution && pilotAttribution.livePilotRows.length > 0 && pilotAttribution.dataStatus === "live_pilot_data" ? (
+                  <div style={{ overflowX: "auto", border: "1px solid var(--v2-border)", borderRadius: 10 }}>
+                    <table className="v2-table" style={{ margin: 0 }}>
+                      <thead>
+                        <tr>
+                          <th>Campaign</th>
+                          <th>Union</th>
+                          <th>Cohort Size</th>
+                          <th>CTR Δ</th>
+                          <th>CVR Δ</th>
+                          <th>CPA Δ</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {pilotAttribution.livePilotRows.map((row, idx) => (
+                          <tr key={`${row.unionId}-${idx}`}>
+                            <td><strong>{row.campaignLabel}</strong></td>
+                            <td className="mono" style={{ fontSize: "0.76rem" }}>{row.unionId}</td>
+                            <td>{row.cohortSize !== null ? row.cohortSize.toLocaleString() : "—"}</td>
+                            <td>{row.lift?.ctrDeltaPct !== null && row.lift?.ctrDeltaPct !== undefined ? `${row.lift.ctrDeltaPct}%` : "—"}</td>
+                            <td>{row.lift?.cvrDeltaPct !== null && row.lift?.cvrDeltaPct !== undefined ? `${row.lift.cvrDeltaPct}%` : "—"}</td>
+                            <td>{row.lift?.cpaDeltaPct !== null && row.lift?.cpaDeltaPct !== undefined ? `${row.lift.cpaDeltaPct}%` : "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      padding: "14px 16px",
+                      borderRadius: 10,
+                      background: "#f8fafc",
+                      border: "1px dashed #94a3b8",
+                      color: "var(--v2-navy)",
+                      fontSize: "0.86rem",
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    <strong>Awaiting First Live Pilot Observations</strong> —{" "}
+                    <span style={{ color: "var(--v2-slate)" }}>
+                      {pilotAttrLoaded
+                        ? "Live CTR, CVR, and CPA comparison rows will appear here automatically once operator-verified k >= 20 pilot observations are recorded. No synthetic benchmarks are shown."
+                        : "Checking live pilot telemetry..."}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 

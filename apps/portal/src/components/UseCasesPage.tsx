@@ -982,6 +982,55 @@ export function UseCasesPage({
               </table>
             </div>
           </div>
+
+          {/* 30-Day Enterprise Pilot CTA */}
+          <div
+            className="v2-card-dark"
+            style={{
+              marginTop: 28,
+              padding: "26px 28px",
+              borderRadius: 16,
+              background: "linear-gradient(145deg, #071e2d 0%, #0f364d 100%)",
+              border: "1px solid rgba(104, 199, 189, 0.34)",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 18,
+            }}
+          >
+            <div style={{ flex: "1 1 420px" }}>
+              <h3 style={{ margin: "0 0 8px", color: "#ffffff", fontSize: "1.3rem", fontWeight: 800 }}>
+                Ready to Benchmark Zero-PII Cohorts Against Your Baseline?
+              </h3>
+              <p style={{ margin: 0, color: "rgba(220, 238, 248, 0.86)", fontSize: "0.92rem", lineHeight: 1.55 }}>
+                Start a <strong style={{ color: "#fde09b" }}>30-day pilot</strong> with{" "}
+                <code>k ≥ 20</code> DP-noised cohorts, warehouse-ready NDJSON/CSV exports, and{" "}
+                <code>FTDP_CONSENT_V1</code> receipts. Pay with Instant USDC or request an enterprise
+                invoice — zero raw PII and zero lock-in.
+              </p>
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+              <a
+                href="#checkout?tier=30d"
+                className="v2-btn v2-btn-gold"
+                aria-label="Request a 30-day FTDP Data Union pilot"
+              >
+                Request a 30-Day Pilot →
+              </a>
+              <a
+                href="https://github.com/COMMENTZRUS/fair-trade-data-protocol/issues/new?title=FTDP%2030-Day%20Enterprise%20Pilot%20Request"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="v2-btn v2-btn-glass"
+              >
+                Enterprise Inquiry ↗
+              </a>
+              <button type="button" className="v2-btn v2-btn-glass" onClick={onOpenOnboard}>
+                Connect Your Website
+              </button>
+            </div>
+          </div>
         </div>
       </section>
     </main>

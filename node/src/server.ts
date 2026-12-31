@@ -1032,6 +1032,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
     const builtInAllowedOrigins = new Set([
       "https://fairtradedata.org",
       "https://www.fairtradedata.org",
+      "https://api.fairtradedata.org",
       "https://fairtradedata.xyz",
       "https://www.fairtradedata.xyz",
       "https://panoramaprotocol.com",
@@ -1064,7 +1065,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
       ...(isWildcardCors ? {} : { Vary: "Origin" }),
       "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
       "Access-Control-Allow-Headers":
-        "Content-Type, Authorization, Idempotency-Key, x-ftdp-api-key, x-ftdp-write-token, x-ftdp-agent-key, x-ftdp-actor-id, x-ftdp-capability, x-ftdp-context-token, x-ftdp-signature, x-ftdp-message, x-ftdp-user-vault-key, x-living-history-key, x-payment, x-payment-proof, x-x402-payment",
+        "Content-Type, Authorization, Idempotency-Key, x-ftdp-api-key, x-ftdp-write-token, x-ftdp-agent-key, x-ftdp-actor-id, x-ftdp-capability, x-ftdp-context-token, x-ftdp-signature, x-ftdp-message, x-ftdp-user-vault-key, x-ftdp-subscription-pass, x-living-history-key, x-payment, x-payment-proof, x-x402-payment",
       "Access-Control-Expose-Headers":
         "X-Payment-Requirements, X-FTDP-Consent-Proof, X-FTDP-Receipt, X-FTDP-Manifest",
       "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
@@ -1716,7 +1717,9 @@ export function createFtdpServer(options: FtdpServerOptions) {
           : hostHeader.includes("localhost") || hostHeader.startsWith("127.0.0.1")
           ? "http"
           : "https";
-      const explicitPublicApiUrl = options.publicApiBaseUrl || process.env.FTDP_PUBLIC_API_URL;
+      const explicitPublicApiUrl = (options.publicApiBaseUrl || process.env.FTDP_PUBLIC_API_URL || "")
+        .trim()
+        .replace(/\/+$/, "");
       if (!explicitPublicApiUrl && isProductionRuntime && !warnedMissingPublicApiUrl) {
         warnedMissingPublicApiUrl = true;
         console.warn("[ftdp-node] FTDP_PUBLIC_API_URL is not set in production; falling back to sanitized Host header.");

@@ -306,7 +306,7 @@ export default function App() {
         setView("onboard");
       } else if (h === "dashboard") {
         setView("dashboard");
-      } else if (h === "privacy" || h === "terms" || h === "cookies" || h === "security") {
+      } else if (h === "privacy" || h === "terms" || h === "cookies" || h === "security" || h === "dpa") {
         setLegalTopic(h as LegalTopic);
         setView("legal");
       } else if (h === "roadmap") {

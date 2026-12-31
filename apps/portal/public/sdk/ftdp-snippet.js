@@ -1,6 +1,10 @@
 /* Fair Trade Data Protocol (FTDP) Auto-Capture & Compliance Proof Browser Snippet v1.8.0 (MIT) */
 (function (global) {
   var SNIPPET_VERSION = "1.8.0";
+  // Canonical custom API domain target once Railway custom domain + DNS CNAME are live.
+  var CANONICAL_API_BASE = "https://api.fairtradedata.org";
+  // Active fallback endpoint until api.fairtradedata.org DNS cutover completes.
+  var DEFAULT_API_BASE = "https://ftdp-node-production.up.railway.app";
   var BLOCKED_FIELD_RE = /pass(word|wd)?|pwd|secret|token|csrf|cvv|cvc|ccnum|card|cc[-_]|pan|exp(ir)?|pin|otp|2fa|mfa|session|api.?key|auth|bearer|user.?id|user.?name|iban|routing|ssn|social.?sec|private.?key|mnemonic|seed.?phrase|recovery|bank.?account/i;
   var BLOCKED_AUTOCOMPLETE_RE = /^(?:cc-|current-password|new-password|one-time-code|username)/i;
   var PII_FIELD_RE = /email|e-mail|phone|mobile|tel|first.?name|last.?name|full.?name|^name$|address|street|city|zip|postal|dob|birth/i;
@@ -1960,6 +1964,8 @@
 
   var FTDP = {
     version: SNIPPET_VERSION,
+    canonicalApiBase: CANONICAL_API_BASE,
+    defaultApiBase: DEFAULT_API_BASE,
     _normalizeE164Phone: normalizeE164Phone,
     getLegalConsentText: getLegalConsentText,
     _classifyFormFields: classifyFormFields,
@@ -2391,7 +2397,7 @@
     getContextSlot: async function (opts) {
       var o = opts || {};
       var baseEndpoint = validateSnippetEndpoint(
-        o.endpoint || state.endpoint || "https://ftdp-node-production.up.railway.app",
+        o.endpoint || state.endpoint || DEFAULT_API_BASE,
         "FTDP.getContextSlot"
       );
       var ctx = extractArticleContext();

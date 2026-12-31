@@ -3,7 +3,11 @@ import { ethers } from "ethers";
 import { bls12_381 } from "@noble/curves/bls12-381";
 import { isClaimableSolanaWallet, isValidPayoutWallet, UsdcPayoutRail } from "@ftdp/sdk";
 import { FtdpStore } from "../store";
-import { meterUnionContributions, ProportionalShareEntry } from "../metering";
+import {
+  getConversionLiftScores,
+  meterUnionContributions,
+  ProportionalShareEntry,
+} from "../metering";
 import {
   ensureAgenticState,
   getOrInitEpochNoiseSecret,
@@ -801,13 +805,18 @@ export function computeLiveUnionJournal(
   }
 
   // Unify MultiSplitter proportional B2B share table into the ZK `shareWeightsRoot`
+  // Only activate quality-weighted shares when explicit conversion-lift feedback exists
+  // so default metering and existing ZK digests remain 100% unchanged.
   let shareTable: ProportionalShareEntry[] = [];
   let totalShares = "0";
   const weightEntries = new Map<string, number>();
+  const conversionLiftScores = getConversionLiftScores(store, profile.id);
+  const hasLiftTelemetry = Object.keys(conversionLiftScores).length > 0;
   if (unionRecord) {
     const metered = meterUnionContributions(store, unionRecord, {
       requiredFlags: 0n,
       weightPerRecord: 100n,
+      ...(hasLiftTelemetry ? { conversionLiftScores } : {}),
     });
     shareTable = metered.shareTable;
     totalShares = metered.totalShares;

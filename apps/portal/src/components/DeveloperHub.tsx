@@ -17,6 +17,12 @@ import { ProtocolFlowDiagram } from "./Graphics";
 
 export type { DomainRecord };
 
+const API_EXAMPLES_BASE = cleanBaseUrl(
+  (import.meta.env.VITE_FTDP_API_URL as string) || "https://api.fairtradedata.org"
+);
+
+type WarehouseTool = "snowflake" | "bigquery" | "databricks" | "pandas";
+
 interface DeveloperHubProps {
   nodeUrl: string;
   setNodeUrl: (u: string) => void;
@@ -59,6 +65,7 @@ type DocSectionId =
   | "agentic"
   | "sdk"
   | "api"
+  | "warehouse"
   | "privacy-spec"
   | "compliance"
   | "zk-validium"
@@ -85,6 +92,7 @@ const DOC_NAV_GROUPS: Array<{
       { id: "agentic", label: "Agentic Economy (x402 & MCP)", badge: "New", keywords: "x402 402 mcp agent sdk ftdp_agt llms.txt agent.json receipt consent steward kill switch kya rfd a2a webhooks zk groth16 risc0" },
       { id: "sdk", label: "TypeScript SDK (@ftdp/sdk)", badge: "Dual ESM/CJS", keywords: "solana pda anchor web3 evm client isClaimableSolanaWallet import cli vault key x-ftdp-user-vault-key arweave" },
       { id: "api", label: "REST API Reference", badge: "142 Routes", keywords: "http endpoints curl health records deployments csv analytics jwt x402 mcp kya rfd webhooks zk light node living history backfill chat arweave validium force-revoke vault key helius retargeting stripe" },
+      { id: "warehouse", label: "Load Into Your Warehouse", badge: "SQL / Python", keywords: "warehouse snowflake bigquery databricks pandas manifest.json data.ndjson data.csv push s3 webhook auto loader copy into" },
       { id: "privacy-spec", label: "Privacy Firewall & Consent", keywords: "pii vault aes-256-gcm merkle bitmask gdpr ccpa csv hashed autocomplete jwt referrer vault key x-ftdp-user-vault-key v1-client force-revoke" },
       { id: "compliance", label: "Compliance PaaS & Smart Contacts", badge: "v1.8.0", keywords: "gdpr ccpa cpra tcpa eu ai act compliance opt-in revocation smart contact list hubspot klaviyo mailchimp shopify wordpress manifest ftdp-consent.json legal-text 2026-04-v1 deletion certificate tombstone groth16 risc0 ftdp_verify_compliance_epoch" },
       { id: "zk-validium", label: "ZK-Validium, Arweave & Escape Hatch", badge: "v3.3", keywords: "zk validium arweave ans-104 turbo solana memo escape hatch force revoke revocation groth16 bls12-381 risc0 light node living history" },
@@ -291,6 +299,7 @@ export function DeveloperHub(props: DeveloperHubProps) {
   const [mobileDocsMenuOpen, setMobileDocsMenuOpen] = useState(false);
   const [sidebarQuery, setSidebarQuery] = useState("");
   const [quickstartPlatform, setQuickstartPlatform] = useState<"html" | "shopify" | "wordpress" | "nextjs">("html");
+  const [warehouseTool, setWarehouseTool] = useState<WarehouseTool>("snowflake");
   const [apiFilter, setApiFilter] = useState("ALL");
   const [healthProbe, setHealthProbe] = useState<string | null>(null);
   const [probing, setProbing] = useState(false);
@@ -326,6 +335,17 @@ export function DeveloperHub(props: DeveloperHubProps) {
 
   const snippetCode = buildSnippetCode({
     nodeUrl: cleanNodeUrl,
+    deploymentId: effectiveDepId || "YOUR_DEPLOYMENT_ID",
+    namespace: props.activeDomain?.domain || "your-site.com",
+    consentFlags: activeFlagMask,
+    payoutRail: activeDeployment?.payoutRail || "solana-usdc",
+    payoutWallet: activeDeployment?.payoutWallet || props.solanaWallet || "",
+    autoCapture: props.autoCapture,
+    includeAllowedCookies: true,
+  });
+
+  const exampleSnippetCode = buildSnippetCode({
+    nodeUrl: API_EXAMPLES_BASE,
     deploymentId: effectiveDepId || "YOUR_DEPLOYMENT_ID",
     namespace: props.activeDomain?.domain || "your-site.com",
     consentFlags: activeFlagMask,
@@ -390,18 +410,18 @@ export function DeveloperHub(props: DeveloperHubProps) {
   const quickstartSnippets: Record<"html" | "shopify" | "wordpress" | "nextjs", { title: string; code: string }> = {
     html: {
       title: "index.html (<head> tag)",
-      code: snippetCode,
+      code: exampleSnippetCode,
     },
     shopify: {
       title: "Shopify · Online Store → Themes → Edit code → layout/theme.liquid",
       code: `<!-- Paste right before </head> in layout/theme.liquid -->
-${snippetCode}`,
+${exampleSnippetCode}`,
     },
     wordpress: {
       title: "WordPress · WPCode / functions.php (wp_head hook)",
       code: `add_action('wp_head', function() {
   ?>
-  ${snippetCode.replace(/\n/g, "\n  ")}
+  ${exampleSnippetCode.replace(/\n/g, "\n  ")}
   <?php
 });`,
     },
@@ -418,7 +438,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           strategy="afterInteractive"
           onLoad={() => {
             (window as any).FTDP?.init({
-              endpoint: "${cleanNodeUrl}",
+              endpoint: "${API_EXAMPLES_BASE}",
               deploymentId: "${effectiveDepId || "YOUR_DEPLOYMENT_ID"}",
               namespace: "${props.activeDomain?.domain || "your-site.com"}",
               consentFlags: "${activeFlagMask}",
@@ -450,7 +470,7 @@ git clone --recursive ${props.githubUrl}.git`;
 } from "@ftdp/sdk";
 
 // 1. Stream consented behavioral events (PII auto-isolated in FtdpPiiVault)
-const ftdp = new FtdpClient({ baseUrl: "${cleanNodeUrl}" });
+const ftdp = new FtdpClient({ baseUrl: "${API_EXAMPLES_BASE}" });
 await ftdp.trackEvent({
   deploymentId: "${effectiveDepId || "YOUR_DEPLOYMENT_ID"}",
   namespace: "your-site.com",
@@ -480,10 +500,10 @@ const updateIxs = solUnion.buildAdminModifySharesInstructions(adminPubkey, [
 ]);`;
 
   const curlQuickstart = `# 1. Check live FTDP Node + Source Network defradb.rs status
-curl -s ${cleanNodeUrl}/health
+curl -s ${API_EXAMPLES_BASE}/health
 
 # 2. Generate a DNS TXT ownership challenge for your website
-curl -s -X POST ${cleanNodeUrl}/api/v1/deployments/${effectiveDepId || "YOUR_DEPLOYMENT_ID"}/domains \\
+curl -s -X POST ${API_EXAMPLES_BASE}/api/v1/deployments/${effectiveDepId || "YOUR_DEPLOYMENT_ID"}/domains \\
   -H "Content-Type: application/json" \\
   -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
   -d '{"domain":"your-site.com"}'
@@ -491,7 +511,7 @@ curl -s -X POST ${cleanNodeUrl}/api/v1/deployments/${effectiveDepId || "YOUR_DEP
 # 3. Ingest a consent-segregated behavioral event (0 raw PII leaves the local vault)
 # Production requires Bearer JWT, x-ftdp-api-key, or matching verified Origin header.
 # Optional: add -H "x-ftdp-user-vault-key: <single-token-32+-chars-256bit-key>" for v1-client: zero-knowledge vaulting
-curl -s -X POST ${cleanNodeUrl}/v1/records \\
+curl -s -X POST ${API_EXAMPLES_BASE}/v1/records \\
   -H "Content-Type: application/json" \\
   -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
   -d '{
@@ -509,14 +529,195 @@ curl -s -X POST ${cleanNodeUrl}/v1/records \\
   }'
 
 # 4. Inspect public zero-PII ZK-Validium receipts (Solana Memo + Arweave permanent link)
-curl -s ${cleanNodeUrl}/v1/zk/receipts
+curl -s ${API_EXAMPLES_BASE}/v1/zk/receipts
 
 # 5. Inspect public consent revocation Merkle root (Solana Force-Revoke Escape Hatch)
-curl -s ${cleanNodeUrl}/v1/consent/revocations
+curl -s ${API_EXAMPLES_BASE}/v1/consent/revocations
 
 # 6. Export Hashed-PII CSV behavioral dataset
 curl -s -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
-  "${cleanNodeUrl}/api/v1/deployments/${effectiveDepId || "YOUR_DEPLOYMENT_ID"}/export/csv"`;
+  "${API_EXAMPLES_BASE}/api/v1/deployments/${effectiveDepId || "YOUR_DEPLOYMENT_ID"}/export/csv"`;
+
+  const warehouseUnionId = targetUnionId || "ftdp-panorama-behavioral-ad-union";
+  const warehouseSnippets: Record<WarehouseTool, { title: string; code: string }> = {
+    snowflake: {
+      title: "Snowflake · CREATE STAGE / FILE FORMAT / COPY INTO (NDJSON + CSV + Manifest)",
+      code: `-- 1. Pull zero-PII exports (k>=20, Discrete Gaussian zCDP noise, piiFields === 0)
+--    curl -sH "x-ftdp-subscription-pass: ftdp_sub_..." \\
+--      "${API_EXAMPLES_BASE}/v1/exports/unions/${warehouseUnionId}/manifest.json" -o manifest.json
+--    curl -sH "x-ftdp-subscription-pass: ftdp_sub_..." \\
+--      "${API_EXAMPLES_BASE}/v1/exports/unions/${warehouseUnionId}/data.ndjson" -o data.ndjson
+--    Or push directly to a presigned S3 URL:
+--      POST ${API_EXAMPLES_BASE}/v1/exports/unions/${warehouseUnionId}/push
+
+CREATE OR REPLACE FILE FORMAT ftdp_ndjson_fmt TYPE = JSON;
+CREATE OR REPLACE FILE FORMAT ftdp_csv_fmt
+  TYPE = CSV SKIP_HEADER = 1 FIELD_OPTIONALLY_ENCLOSED_BY = '"';
+
+CREATE OR REPLACE STAGE ftdp_union_stage
+  URL = 's3://your-bucket/ftdp/${warehouseUnionId}/'
+  STORAGE_INTEGRATION = your_s3_integration;
+
+-- 2. Ingest manifest.json (verify piiFields = 0, kThreshold = 20, consentRoot)
+CREATE TABLE IF NOT EXISTS ftdp_union_manifest (raw VARIANT);
+COPY INTO ftdp_union_manifest
+  FROM @ftdp_union_stage/manifest.json
+  FILE_FORMAT = (FORMAT_NAME = ftdp_ndjson_fmt);
+
+-- 3. Ingest k>=20 DP-noised cohort rows from data.ndjson
+CREATE TABLE IF NOT EXISTS ftdp_union_cohorts (
+  record_type VARCHAR(32), union_id VARCHAR(128), epoch_id NUMBER(18,0),
+  freshness_timestamp NUMBER(18,0), region_cohort VARCHAR(16),
+  dimension VARCHAR(32), bucket_key VARCHAR(128), signal_count NUMBER(18,0),
+  share_pct FLOAT, avg_active_read_seconds FLOAT, contributor_count NUMBER(18,0),
+  k_threshold NUMBER(10,0), pii_fields NUMBER(4,0), suppressed_buckets NUMBER(10,0),
+  mechanism VARCHAR(32), epsilon FLOAT, delta FLOAT,
+  consent_root VARCHAR(66), schema_hash VARCHAR(66)
+);
+COPY INTO ftdp_union_cohorts
+  FROM @ftdp_union_stage/data.ndjson
+  FILE_FORMAT = (FORMAT_NAME = ftdp_ndjson_fmt)
+  MATCH_BY_COLUMN_NAME = CASE_INSENSITIVE;
+
+-- Alternative: load data.csv
+COPY INTO ftdp_union_cohorts
+  FROM @ftdp_union_stage/data.csv
+  FILE_FORMAT = (FORMAT_NAME = ftdp_csv_fmt);`,
+    },
+    bigquery: {
+      title: "BigQuery · LOAD DATA INTO & External Table Schema (NDJSON / CSV)",
+      code: `-- Stage manifest.json + data.ndjson (or data.csv) in GCS via curl or POST /push:
+-- curl -sH "x-ftdp-subscription-pass: ftdp_sub_..." \\
+--   "${API_EXAMPLES_BASE}/v1/exports/unions/${warehouseUnionId}/data.ndjson" \\
+--   | gsutil cp - gs://your-bucket/ftdp/${warehouseUnionId}/data.ndjson
+
+-- 1. Load k>=20 DP-noised NDJSON rows (pii_fields = 0)
+LOAD DATA INTO analytics.ftdp_union_cohorts (
+  record_type STRING, union_id STRING, epoch_id INT64,
+  freshness_timestamp INT64, region_cohort STRING,
+  dimension STRING, bucket_key STRING, signal_count INT64,
+  share_pct FLOAT64, avg_active_read_seconds FLOAT64, contributor_count INT64,
+  k_threshold INT64, pii_fields INT64, suppressed_buckets INT64,
+  mechanism STRING, epsilon FLOAT64, delta FLOAT64,
+  consent_root STRING, schema_hash STRING
+)
+FROM FILES (
+  format = 'NEWLINE_DELIMITED_JSON',
+  uris = ['gs://your-bucket/ftdp/${warehouseUnionId}/data.ndjson']
+);
+
+-- 2. External table over manifest.json (schema & consentRoot audit)
+CREATE OR REPLACE EXTERNAL TABLE analytics.ftdp_union_manifest_ext (
+  schemaVersion STRING,
+  unionId STRING,
+  consentRoot STRING,
+  schemaHash STRING,
+  epochId INT64,
+  kThreshold INT64,
+  piiFields INT64
+)
+OPTIONS (
+  format = 'JSON',
+  uris = ['gs://your-bucket/ftdp/${warehouseUnionId}/manifest.json']
+);
+
+-- Alternative: load data.csv directly
+LOAD DATA INTO analytics.ftdp_union_cohorts
+FROM FILES (
+  format = 'CSV',
+  skip_leading_rows = 1,
+  uris = ['gs://your-bucket/ftdp/${warehouseUnionId}/data.csv']
+);`,
+    },
+    databricks: {
+      title: "Databricks · spark.read.json & Auto Loader Streaming",
+      code: `# Exports enforce k >= 20, Discrete Gaussian zCDP noise, and piiFields === 0
+# Stage files from:
+#   ${API_EXAMPLES_BASE}/v1/exports/unions/${warehouseUnionId}/manifest.json
+#   ${API_EXAMPLES_BASE}/v1/exports/unions/${warehouseUnionId}/data.ndjson
+#   ${API_EXAMPLES_BASE}/v1/exports/unions/${warehouseUnionId}/data.csv
+# Or deliver via signed webhook/S3 push:
+#   POST ${API_EXAMPLES_BASE}/v1/exports/unions/${warehouseUnionId}/push
+
+base_uri = "s3://your-bucket/ftdp/${warehouseUnionId}"
+
+# 1. Verify manifest zero-PII invariants before ingestion
+manifest = spark.read.option("multiline", "true").json(f"{base_uri}/manifest.json").first()
+assert manifest["piiFields"] == 0, "Expected zero PII fields"
+assert manifest["kThreshold"] >= 20, "Expected k >= 20 anonymity floor"
+
+# 2. Batch load data.ndjson into a Delta table
+df = spark.read.json(f"{base_uri}/data.ndjson")
+df.write.format("delta").mode("append").saveAsTable("analytics.ftdp_union_cohorts")
+
+# 3. Continuous Auto Loader streaming pattern for hourly epochs
+(
+    spark.readStream.format("cloudFiles")
+    .option("cloudFiles.format", "json")
+    .option("cloudFiles.schemaLocation", "s3://your-bucket/ftdp/_schemas/${warehouseUnionId}")
+    .load(f"{base_uri}/epochs/")
+    .writeStream
+    .option("checkpointLocation", "s3://your-bucket/ftdp/_checkpoints/${warehouseUnionId}")
+    .trigger(availableNow=True)
+    .toTable("analytics.ftdp_union_cohorts_stream")
+)`,
+    },
+    pandas: {
+      title: "Python pandas · Fetch Manifest, NDJSON / CSV & Optional Signed Push",
+      code: `import io
+import os
+import pandas as pd
+import requests
+
+BASE = "${API_EXAMPLES_BASE}"
+UNION_ID = "${warehouseUnionId}"
+HEADERS = {"x-ftdp-subscription-pass": os.environ["FTDP_PASS_TOKEN"]}
+# (Or pass x-ftdp-agent-key / Authorization: Bearer <JWT>)
+
+# 1. Inspect manifest (verify k >= 20, DP noise & piiFields == 0)
+manifest = requests.get(
+    f"{BASE}/v1/exports/unions/{UNION_ID}/manifest.json",
+    headers=HEADERS,
+    timeout=30,
+).json()
+assert manifest["piiFields"] == 0
+assert manifest["kThreshold"] >= 20
+print("Epoch:", manifest["epochId"], "Consent root:", manifest["consentRoot"])
+
+# 2. Load k>=20 DP-noised rows from NDJSON
+ndjson_resp = requests.get(
+    f"{BASE}/v1/exports/unions/{UNION_ID}/data.ndjson",
+    headers=HEADERS,
+    timeout=30,
+)
+ndjson_resp.raise_for_status()
+df_ndjson = pd.read_json(io.StringIO(ndjson_resp.text), lines=True)
+
+# 3. Or load the identical schema from CSV
+csv_resp = requests.get(
+    f"{BASE}/v1/exports/unions/{UNION_ID}/data.csv",
+    headers=HEADERS,
+    timeout=30,
+)
+csv_resp.raise_for_status()
+df_csv = pd.read_csv(io.StringIO(csv_resp.text))
+print(df_ndjson.head())
+
+# 4. Optional: trigger signed HTTPS webhook / presigned S3 push
+push_resp = requests.post(
+    f"{BASE}/v1/exports/unions/{UNION_ID}/push",
+    headers={**HEADERS, "Content-Type": "application/json"},
+    json={
+        "destinationUrl": "https://your-warehouse-ingest.example.com/ftdp-hook",
+        "format": "ndjson",
+        "method": "POST",
+        "signingSecret": os.environ["FTDP_WEBHOOK_SECRET"],  # >=16 chars
+    },
+    timeout=30,
+)
+push_resp.raise_for_status()`,
+    },
+  };
 
   return (
     <main className="v2-docs-shell">
@@ -548,6 +749,9 @@ curl -s -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
                 Remote MCP (<code>/mcp</code>), verify permanent Arweave receipts, trigger Solana
                 Force-Revoke opt-outs, lock PII with client-wrapped vault keys, or run a federated
                 zero-PII replica.
+              </p>
+              <p style={{ color: "rgba(205, 230, 239, 0.78)", margin: "8px 0 0", fontSize: "0.8rem" }}>
+                Examples target <code>{API_EXAMPLES_BASE}</code>; the legacy Railway endpoint (<code>{cleanNodeUrl}</code>) remains active during DNS cutover.
               </p>
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
@@ -584,7 +788,7 @@ curl -s -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
               Docs Menu:{" "}
               {DOC_NAV_GROUPS.flatMap((g) => g.items).find((i) => i.id === section)?.label || "Quickstart"}
             </span>
-            <span>{mobileDocsMenuOpen ? "Hide ▴" : "Browse 13 Guides ▾"}</span>
+            <span>{mobileDocsMenuOpen ? "Hide ▴" : "Browse 14 Guides ▾"}</span>
           </button>
 
           {/* Sticky Searchable Sidebar */}
@@ -826,6 +1030,9 @@ window.FTDP?.trackStoryAction("story_upvote", { storyId: "tn-2026-412", section:
                   <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" onClick={() => setSection("agentic")}>
                     Agentic Economy (x402 &amp; MCP) →
                   </button>
+                  <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => setSection("warehouse")}>
+                    Load Into Your Warehouse
+                  </button>
                   <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" onClick={() => setSection("compliance")}>
                     Compliance PaaS &amp; Smart Contacts
                   </button>
@@ -994,13 +1201,13 @@ window.FTDP?.trackStoryAction("story_upvote", { storyId: "tn-2026-412", section:
                 <CodeBlock
                   title="x402 Discovery & Pay-Per-Query Challenge"
                   code={`# 1. List active zero-PII Data Unions & per-query USDC pricing
-curl -s ${cleanNodeUrl}/v1/x402/unions
+curl -s ${API_EXAMPLES_BASE}/v1/x402/unions
 
 # 2. Request a cohort (unpaid call returns HTTP 402 + base64 X-Payment-Requirements)
-curl -s -i ${cleanNodeUrl}/v1/x402/unions/du_topnews_crypto_pulse/query
+curl -s -i ${API_EXAMPLES_BASE}/v1/x402/unions/du_topnews_crypto_pulse/query
 
 # 3. Verify any FTDP_CONSENT_V1 provenance receipt publicly
-curl -s ${cleanNodeUrl}/v1/receipts/<receiptId>`}
+curl -s ${API_EXAMPLES_BASE}/v1/receipts/<receiptId>`}
                   onCopy={props.copyText}
                 />
 
@@ -1100,7 +1307,7 @@ curl -s ${cleanNodeUrl}/v1/receipts/<receiptId>`}
 } from "@ftdp/agent-sdk";
 
 const client = new FtdpAgentClient({
-  baseUrl: "${cleanNodeUrl}", // HTTPS enforced by default (localhost allowed for dev)
+  baseUrl: "${API_EXAMPLES_BASE}", // HTTPS enforced by default (localhost allowed for dev)
   agentKey: process.env.FTDP_AGENT_KEY, // ftdp_agt_...
   maxPriceUsdc: 1.00, // Hard spend guard before automatic x402 payment
   timeoutMs: 15000,
@@ -1192,7 +1399,7 @@ await ftdp.ingestV1Record(
 );
 
 // 2. Fetch public zero-PII epoch proofs (permanent Arweave URL + Solscan Memo anchor)
-const receipts = await fetch("${cleanNodeUrl}/v1/zk/receipts").then((r) => r.json());
+const receipts = await fetch("${API_EXAMPLES_BASE}/v1/zk/receipts").then((r) => r.json());
 console.log(receipts.arweaveUrl, receipts.solanaAnchor?.latestEpochAnchor?.explorerUrl);`}
                   onCopy={props.copyText}
                 />
@@ -1252,9 +1459,9 @@ console.log(receipts.arweaveUrl, receipts.solanaAnchor?.latestEpochAnchor?.explo
                 </div>
 
                 <p style={{ fontSize: "0.9rem" }}>
-                  Live Base URL: <code>{cleanNodeUrl}</code> · Authenticated owner endpoints accept{" "}
+                  Docs Base URL: <code>{API_EXAMPLES_BASE}</code> (live node: <code>{cleanNodeUrl}</code>) · Authenticated owner endpoints accept{" "}
                   <code>Authorization: Bearer &lt;jwt&gt;</code> (24h session issued via Email/Google,
-                  Solana Ed25519, or Ethereum EIP-191 sign-in).
+                  Solana Ed25519, or Ethereum EIP-191 sign-in). The legacy Railway endpoint remains active during DNS cutover.
                 </p>
 
                 {healthProbe && (
@@ -1299,6 +1506,114 @@ console.log(receipts.arweaveUrl, receipts.solanaAnchor?.latestEpochAnchor?.explo
 
                 <h3>Copyable <code>curl</code> Quickstart</h3>
                 <CodeBlock title="Terminal · curl Examples" code={curlQuickstart} onCopy={props.copyText} />
+              </>
+            )}
+
+            {/* 4B. LOAD INTO YOUR WAREHOUSE */}
+            {section === "warehouse" && (
+              <>
+                <span className="v2-pill aqua" style={{ marginBottom: 10 }}>Zero-PII Warehouse Exports</span>
+                <h2>Load Into Your Warehouse</h2>
+                <p>
+                  Ingest hourly epoch exports directly into <strong>Snowflake</strong>,{" "}
+                  <strong>BigQuery</strong>, <strong>Databricks</strong>, or{" "}
+                  <strong>Python pandas</strong> using manifest-verified NDJSON and CSV feeds.
+                  Examples target <code>{API_EXAMPLES_BASE}</code> (the legacy Railway endpoint
+                  remains active during DNS cutover).
+                </p>
+
+                <div className="v2-callout green">
+                  <strong>Privacy Guarantees Enforced on Every Export:</strong>{" "}
+                  <code>k &gt;= 20</code> minimum distinct actors per released bucket,{" "}
+                  <strong>Discrete Gaussian zCDP</strong> differential privacy noise, and{" "}
+                  <code>piiFields === 0</code> (fail-closed zero-PII schema check). Authenticate with{" "}
+                  <code>x-ftdp-subscription-pass</code>, <code>x-ftdp-agent-key</code>, or{" "}
+                  <code>Authorization: Bearer &lt;jwt&gt;</code>.
+                </div>
+
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12, margin: "14px 0" }}>
+                  <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.86rem", fontWeight: 600, color: "var(--v2-navy)" }}>
+                    Target Data Union:
+                    <select
+                      className="ftd-input"
+                      aria-label="Target Data Union for warehouse snippets"
+                      value={warehouseUnionId}
+                      onChange={(e) => setTargetUnionId(e.target.value)}
+                      style={{ minWidth: 260 }}
+                    >
+                      {(props.unions.length > 0
+                        ? props.unions
+                        : [{ id: "ftdp-panorama-behavioral-ad-union", name: "Panorama Behavioral & Shopping Intent" }]
+                      ).map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name} ({u.id})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <div style={{ overflowX: "auto", marginBottom: 16 }}>
+                  <table className="v2-table">
+                    <thead>
+                      <tr>
+                        <th>Method</th>
+                        <th>Endpoint</th>
+                        <th>Purpose</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><span className="v2-method get">GET</span></td>
+                        <td className="mono" style={{ fontSize: "0.78rem" }}>/v1/exports/unions/{warehouseUnionId}/manifest.json</td>
+                        <td>Schema commitment, <code>consentRoot</code>, <code>epochId</code>, <code>kThreshold</code> &amp; <code>piiFields: 0</code></td>
+                      </tr>
+                      <tr>
+                        <td><span className="v2-method get">GET</span></td>
+                        <td className="mono" style={{ fontSize: "0.78rem" }}>/v1/exports/unions/{warehouseUnionId}/data.ndjson</td>
+                        <td>Newline-delimited JSON cohorts (supports <code>?sinceEpoch=</code>, <code>?region=</code>, <code>?limit=</code>)</td>
+                      </tr>
+                      <tr>
+                        <td><span className="v2-method get">GET</span></td>
+                        <td className="mono" style={{ fontSize: "0.78rem" }}>/v1/exports/unions/{warehouseUnionId}/data.csv</td>
+                        <td>RFC 4180 CSV with identical 19-column schema for warehouse staging</td>
+                      </tr>
+                      <tr>
+                        <td><span className="v2-method post">POST</span></td>
+                        <td className="mono" style={{ fontSize: "0.78rem" }}>/v1/exports/unions/{warehouseUnionId}/push</td>
+                        <td>Optional SSRF-guarded HMAC-signed HTTPS webhook or presigned S3 push</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="v2-tab-strip" role="tablist" aria-label="Warehouse integration snippets">
+                  {(
+                    [
+                      { id: "snowflake", label: "Snowflake" },
+                      { id: "bigquery", label: "BigQuery" },
+                      { id: "databricks", label: "Databricks" },
+                      { id: "pandas", label: "Python pandas" },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={warehouseTool === item.id}
+                      className={`v2-tab-pill ${warehouseTool === item.id ? "active" : ""}`}
+                      onClick={() => setWarehouseTool(item.id)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+
+                <CodeBlock
+                  title={warehouseSnippets[warehouseTool].title}
+                  code={warehouseSnippets[warehouseTool].code}
+                  onCopy={props.copyText}
+                />
               </>
             )}
 
@@ -1375,7 +1690,7 @@ console.log(receipts.arweaveUrl, receipts.solanaAnchor?.latestEpochAnchor?.explo
                 <CodeBlock
                   title="Zero-Knowledge-to-Operator PII Ingestion (curl & TypeScript)"
                   code={`# curl: wrap PII with a user-only key (server returns 400 if shorter than 32 chars)
-curl -s -X POST ${cleanNodeUrl}/v1/records \\
+curl -s -X POST ${API_EXAMPLES_BASE}/v1/records \\
   -H "Authorization: Bearer <YOUR_FTDP_JWT>" \\
   -H "Content-Type: application/json" \\
   -H "x-ftdp-user-vault-key: <32+-char-user-derived-secret-never-stored-by-server>" \\
@@ -1450,7 +1765,7 @@ await ftdp.ingestV1Record(record, { "x-ftdp-user-vault-key": userVaultKey });`}
                   code={`<script src="https://fairtradedata.org/sdk/ftdp-snippet.js"></script>
 <script>
   FTDP.init({
-    endpoint: "${cleanNodeUrl}",
+    endpoint: "${API_EXAMPLES_BASE}",
     deploymentId: "${effectiveDepId || "YOUR_DEPLOYMENT_ID"}",
     compliance: {
       policyVersion: "2026-04",
@@ -1514,11 +1829,11 @@ await window.FTDP.recordRevocation({
                 <CodeBlock
                   title="Smart Contact List Pull (Bearer JWT or Scoped Agent Key)"
                   code={`# Formats: json | csv | hubspot | klaviyo | mailchimp
-curl -s "${cleanNodeUrl}/v1/compliance/deployments/${effectiveDepId || "YOUR_DEPLOYMENT_ID"}/smart-contacts?listSlug=newsletter&format=hubspot" \\
+curl -s "${API_EXAMPLES_BASE}/v1/compliance/deployments/${effectiveDepId || "YOUR_DEPLOYMENT_ID"}/smart-contacts?listSlug=newsletter&format=hubspot" \\
   -H "Authorization: Bearer <YOUR_JWT_OR_AGENT_KEY>"
 
 # Owner compliance overview (active/revoked counts, Merkle roots, recent epochs)
-curl -s "${cleanNodeUrl}/v1/compliance/deployments/${effectiveDepId || "YOUR_DEPLOYMENT_ID"}/overview" \\
+curl -s "${API_EXAMPLES_BASE}/v1/compliance/deployments/${effectiveDepId || "YOUR_DEPLOYMENT_ID"}/overview" \\
   -H "Authorization: Bearer <YOUR_JWT_OR_AGENT_KEY>"`}
                   onCopy={props.copyText}
                 />
@@ -1533,20 +1848,20 @@ curl -s "${cleanNodeUrl}/v1/compliance/deployments/${effectiveDepId || "YOUR_DEP
                 <CodeBlock
                   title="Prove Epoch, Verify Publicly & Call MCP ftdp_verify_compliance_epoch"
                   code={`# 1. Prove compliance epoch (owner auth)
-curl -s -X POST "${cleanNodeUrl}/v1/compliance/deployments/${effectiveDepId || "YOUR_DEPLOYMENT_ID"}/epochs/prove" \\
+curl -s -X POST "${API_EXAMPLES_BASE}/v1/compliance/deployments/${effectiveDepId || "YOUR_DEPLOYMENT_ID"}/epochs/prove" \\
   -H "Authorization: Bearer <YOUR_JWT_OR_AGENT_KEY>"
 
 # 2. Public regulator verification (no auth, 0 PII)
-curl -s "${cleanNodeUrl}/v1/compliance/epochs/<epochId>/verify"
-curl -s "${cleanNodeUrl}/v1/compliance/proofs/<consentProofHash>/verify"
+curl -s "${API_EXAMPLES_BASE}/v1/compliance/epochs/<epochId>/verify"
+curl -s "${API_EXAMPLES_BASE}/v1/compliance/proofs/<consentProofHash>/verify"
 
 # 3. No-login live Groth16 exclusion simulator
-curl -s -X POST "${cleanNodeUrl}/v1/compliance/simulate" \\
+curl -s -X POST "${API_EXAMPLES_BASE}/v1/compliance/simulate" \\
   -H "Content-Type: application/json" \\
   -d '{"listSlug":"newsletter","policyVersion":"2026-04","jurisdiction":"US-EU"}'
 
 # 4. Verify via hosted Remote MCP (/mcp)
-curl -s -X POST "${cleanNodeUrl}/mcp" \\
+curl -s -X POST "${API_EXAMPLES_BASE}/mcp" \\
   -H "x-ftdp-agent-key: <ftdp_agt_...>" \\
   -H "Content-Type: application/json" \\
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ftdp_verify_compliance_epoch","arguments":{"epochId":"<epochId>"}}}'`}
@@ -1566,47 +1881,47 @@ curl -s -X POST "${cleanNodeUrl}/mcp" \\
                 <CodeBlock
                   title="Regional Legal Text, Domain Padlock, Outbound Headers & Sub-Processor Acks"
                   code={`# 1. Fetch auto-detected regional consent wording (2026-04-v1)
-curl -s "${cleanNodeUrl}/v1/compliance/legal-text?jurisdiction=AUTO"
+curl -s "${API_EXAMPLES_BASE}/v1/compliance/legal-text?jurisdiction=AUTO"
 
 # 2. Verify a domain's /.well-known/ftdp-consent.json padlock manifest
-curl -s -X POST "${cleanNodeUrl}/v1/compliance/manifest/verify" \\
+curl -s -X POST "${API_EXAMPLES_BASE}/v1/compliance/manifest/verify" \\
   -H "Content-Type: application/json" \\
   -d '{"domain":"fairtradedata.org"}'
 
 # 3. Verify an outbound HTTP/SMTP consent header in one call
-curl -s "${cleanNodeUrl}/v1/compliance/headers/verify" \\
+curl -s "${API_EXAMPLES_BASE}/v1/compliance/headers/verify" \\
   -H "X-FTDP-Consent-Proof: 0x<consentProofHash>"
 
 # 4. Ack a cascading revocation & inspect the Chain-of-Custody Deletion Certificate
-curl -s -X POST "${cleanNodeUrl}/v1/compliance/revocations/<revocationProofHash>/ack" \\
+curl -s -X POST "${API_EXAMPLES_BASE}/v1/compliance/revocations/<revocationProofHash>/ack" \\
   -H "x-ftdp-write-token: <WRITE_TOKEN>" \\
   -H "Content-Type: application/json" \\
   -d '{"processorId":"hubspot","processorName":"HubSpot","status":"acked","ackHash":"0x..."}'
-curl -s "${cleanNodeUrl}/v1/compliance/revocations/<revocationProofHash>/certificate"
+curl -s "${API_EXAMPLES_BASE}/v1/compliance/revocations/<revocationProofHash>/certificate"
 
 # 5. Compliance Suite SaaS Pricing (Free $0/10k records per yr, Growth $99/mo or $1,009.80/yr [15% off], Enterprise $599/mo or $6,109.80/yr [15% off])
-curl -s "${cleanNodeUrl}/v1/compliance/tiers"
+curl -s "${API_EXAMPLES_BASE}/v1/compliance/tiers"
 
 # 6. List live Deletion Certificates for a deployment (owner / scoped key)
-curl -s "${cleanNodeUrl}/v1/compliance/deployments/<DEPLOYMENT_ID>/revocations" \\
+curl -s "${API_EXAMPLES_BASE}/v1/compliance/deployments/<DEPLOYMENT_ID>/revocations" \\
   -H "Authorization: Bearer <JWT>"
 
 # 7. Deployment-scoped CRM/Zapier HMAC webhooks (create, test ping & delete)
-curl -s -X POST "${cleanNodeUrl}/v1/compliance/deployments/<DEPLOYMENT_ID>/webhooks" \\
+curl -s -X POST "${API_EXAMPLES_BASE}/v1/compliance/deployments/<DEPLOYMENT_ID>/webhooks" \\
   -H "Authorization: Bearer <JWT>" \\
   -H "Content-Type: application/json" \\
   -d '{"url":"https://hooks.zapier.com/hooks/catch/...","events":["compliance.opt_in_recorded","compliance.revoked"]}'
-curl -s -X POST "${cleanNodeUrl}/v1/compliance/deployments/<DEPLOYMENT_ID>/webhooks/<WEBHOOK_ID>/test" \\
+curl -s -X POST "${API_EXAMPLES_BASE}/v1/compliance/deployments/<DEPLOYMENT_ID>/webhooks/<WEBHOOK_ID>/test" \\
   -H "Authorization: Bearer <JWT>"
 
 # 8. Check live plan quota & start Stripe Card checkout or Solana USDC x402 invoice (month | year)
-curl -s "${cleanNodeUrl}/v1/compliance/deployments/<DEPLOYMENT_ID>/plan" \\
+curl -s "${API_EXAMPLES_BASE}/v1/compliance/deployments/<DEPLOYMENT_ID>/plan" \\
   -H "Authorization: Bearer <JWT>"
-curl -s -X POST "${cleanNodeUrl}/v1/compliance/deployments/<DEPLOYMENT_ID>/stripe/checkout" \\
+curl -s -X POST "${API_EXAMPLES_BASE}/v1/compliance/deployments/<DEPLOYMENT_ID>/stripe/checkout" \\
   -H "Authorization: Bearer <JWT>" \\
   -H "Content-Type: application/json" \\
   -d '{"planId":"growth-usdc","billingInterval":"year"}'
-curl -s -X POST "${cleanNodeUrl}/v1/compliance/deployments/<DEPLOYMENT_ID>/subscribe" \\
+curl -s -X POST "${API_EXAMPLES_BASE}/v1/compliance/deployments/<DEPLOYMENT_ID>/subscribe" \\
   -H "Authorization: Bearer <JWT>" \\
   -H "Content-Type: application/json" \\
   -d '{"planId":"growth-usdc","billingInterval":"year"}'`}
@@ -1646,13 +1961,13 @@ curl -s -X POST "${cleanNodeUrl}/v1/compliance/deployments/<DEPLOYMENT_ID>/subsc
                 <CodeBlock
                   title="Query Public Zero-PII Receipts & Verifier Config (No Auth Required)"
                   code={`# 1. All Data Union receipts + permanent Arweave URL + Solscan Memo link
-curl -s ${cleanNodeUrl}/v1/zk/receipts
+curl -s ${API_EXAMPLES_BASE}/v1/zk/receipts
 
 # 2. Single Data Union proof, BLS12-381 Groth16 bytes & verifying key
-curl -s ${cleanNodeUrl}/v1/zk/receipts/ftdp-panorama-behavioral-ad-union
+curl -s ${API_EXAMPLES_BASE}/v1/zk/receipts/ftdp-panorama-behavioral-ad-union
 
 # 3. Pinned RISC Zero imageId, Groth16 selector & active Solana anchor wallet
-curl -s ${cleanNodeUrl}/v1/zk/config
+curl -s ${API_EXAMPLES_BASE}/v1/zk/config
 
 # Live Verified Production Proofs:
 # Arweave Permanent Receipt: ${LIVE_ZK_VALIDIUM_PROOFS.arweaveReceiptUrl}
@@ -1672,7 +1987,7 @@ curl -s ${cleanNodeUrl}/v1/zk/config
                 <CodeBlock
                   title="Force-Revoke Flow (curl + TypeScript)"
                   code={`# Step 1: Prepare a compact <=566B SPL Memo v2 template & canonical signingMessage
-curl -s -X POST ${cleanNodeUrl}/v1/consent/force-revoke/prepare \\
+curl -s -X POST ${API_EXAMPLES_BASE}/v1/consent/force-revoke/prepare \\
   -H "Content-Type: application/json" \\
   -d '{
     "unionId": "ftdp-panorama-behavioral-ad-union",
@@ -1681,7 +1996,7 @@ curl -s -X POST ${cleanNodeUrl}/v1/consent/force-revoke/prepare \\
 
 # Step 2: Sign signingMessage locally with user's Ed25519 Solana key (Phantom/Solflare/CLI)
 # Optionally submit the memo JSON on Solana Mainnet-Beta via SPL Memo v2, then ingest:
-curl -s -X POST ${cleanNodeUrl}/v1/consent/force-revoke/ingest \\
+curl -s -X POST ${API_EXAMPLES_BASE}/v1/consent/force-revoke/ingest \\
   -H "Content-Type: application/json" \\
   -d '{
     "memoPayload": {
@@ -1697,7 +2012,7 @@ curl -s -X POST ${cleanNodeUrl}/v1/consent/force-revoke/ingest \\
   }'
 
 # Step 3: Verify the updated public revocation Merkle root (raw wallets are SHA-256 hashed!)
-curl -s ${cleanNodeUrl}/v1/consent/revocations`}
+curl -s ${API_EXAMPLES_BASE}/v1/consent/revocations`}
                   onCopy={props.copyText}
                 />
 
@@ -1768,7 +2083,7 @@ const slot = await window.FTDP.getContextSlot({
 // Attention multipliers: deep=1.85x, engaged=1.35x, casual=1.0x, low_confidence=0.5x
 
 // Or call directly:
-// GET ${cleanNodeUrl}/v1/retargeting/context-slot?topic=clean-energy&dwellSeconds=220&scrollPct=85`}
+// GET ${API_EXAMPLES_BASE}/v1/retargeting/context-slot?topic=clean-energy&dwellSeconds=220&scrollPct=85`}
                   onCopy={props.copyText}
                 />
 
@@ -1786,21 +2101,21 @@ const slot = await window.FTDP.getContextSlot({
                 <CodeBlock
                   title="Query regional cohorts, free sample, lookalikes & blind suppressions"
                   code={`# 1. Verify Ed25519 Offer Catalog public key
-curl -s ${cleanNodeUrl}/v1/retargeting/config
+curl -s ${API_EXAMPLES_BASE}/v1/retargeting/config
 
 # 2. Fetch weekly k>=20 cohorts with subregion -> country auto-rollup
-curl -s "${cleanNodeUrl}/v1/retargeting/cohorts?region=US-ET"
+curl -s "${API_EXAMPLES_BASE}/v1/retargeting/cohorts?region=US-ET"
 
 # 3. Preview a free k>=20 regional x402 sample ($0.00 USDC)
-curl -s "${cleanNodeUrl}/v1/x402/unions/ftdp-panorama-behavioral-ad-union/sample?region=US-ET"
+curl -s "${API_EXAMPLES_BASE}/v1/x402/unions/ftdp-panorama-behavioral-ad-union/sample?region=US-ET"
 
 # 4. Lookalike Cohort Seed Exchange (Clean Room -> Panorama, zero raw buyer emails)
-curl -X POST ${cleanNodeUrl}/v1/retargeting/lookalikes \\
+curl -X POST ${API_EXAMPLES_BASE}/v1/retargeting/lookalikes \\
   -H "Content-Type: application/json" -H "x-ftdp-api-key: <KEY>" \\
   -d '{"seedCohorts":[{"topic":"clean-energy","weight":2,"intentStage":"comparison"}],"topK":5}'
 
 # 5. Blind "Already Bought" suppression filter (salted 0x64hex hashes only)
-curl -X POST ${cleanNodeUrl}/v1/retargeting/suppressions \\
+curl -X POST ${API_EXAMPLES_BASE}/v1/retargeting/suppressions \\
   -H "Content-Type: application/json" -H "x-ftdp-api-key: <KEY>" \\
   -d '{"offerId":"rto_example1","suppressedHashes":["0x...64hex..."],"ttlHours":720}'`}
                   onCopy={props.copyText}
