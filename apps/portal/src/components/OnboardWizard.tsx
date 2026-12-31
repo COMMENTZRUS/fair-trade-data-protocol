@@ -237,8 +237,6 @@ export function OnboardWizard(props: OnboardWizardProps) {
           </div>
         </section>
 
-        <SiteOwnerGuideBar variant="inline" />
-
         {/* Elevated 4-Step Visual Stepper */}
         <div className="ftd-wizard-stepper">
           {stepsMeta.map((s) => {
@@ -758,6 +756,10 @@ export function OnboardWizard(props: OnboardWizardProps) {
             </div>
           </div>
         )}
+
+        <div style={{ marginTop: "1.6rem" }}>
+          <SiteOwnerGuideBar variant="inline" />
+        </div>
       </div>
     </main>
   );
