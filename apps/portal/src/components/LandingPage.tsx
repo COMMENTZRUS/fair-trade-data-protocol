@@ -5,6 +5,7 @@ import { TalkToUnionsAnimatedVisual } from "./TalkToUnionsAnimatedVisual";
 import { BrowserDownloadButtons, CHROME_STORE_URL, FIREFOX_STORE_URL } from "./BrowserDownloadButtons";
 import { CompliancePricingSection } from "./CompliancePricingSection";
 import { SiteOwnerGuideBar } from "./SiteOwnerGuideBar";
+import { PanoramaMark } from "./UnionFeedIcon";
 import {
   DEFAULT_NODE_URL,
   GITHUB_URL,
@@ -1144,7 +1145,7 @@ export function LandingPage({
                 {[
                   { badge: "Online Stores", badgeClass: "v2-pill gold", title: "Online Stores", desc: "Earn from anonymous shopping trends while keeping emails and checkouts locked down." },
                   { badge: "Local News", badgeClass: "v2-pill live", title: "Local Newsrooms", desc: "Pool reader intent into one buyable co-op with zero 40–60% ad-tech middleman cut." },
-                  { badge: "Brands", badgeClass: "v2-pill", title: "Brand Campaigns", desc: "Reach real, consented audiences on Panorama with proof of zero personal tracking." },
+                  { badge: "Brands", badgeClass: "v2-pill", title: "Brand Campaigns", desc: <>Reach real, consented audiences on <PanoramaMark size={14} alt="" /> <strong>Panorama</strong> with proof of zero personal tracking.</> },
                   { badge: "AI & Research", badgeClass: "v2-pill aqua", title: "Research & AI Teams", desc: "Query free open datasets or licensed trends with verifiable training receipts." },
                 ].map((card) => (
                   <div key={card.title} className="v2-card" style={{ padding: 16 }}>

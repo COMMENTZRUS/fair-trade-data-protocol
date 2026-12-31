@@ -1,5 +1,30 @@
 import React from "react";
 
+export function PanoramaMark({
+  size = 18,
+  alt = "Panorama Protocol logo",
+}: {
+  size?: number;
+  alt?: string;
+}) {
+  return (
+    <img
+      src="/images/unions/panorama.svg"
+      alt={alt}
+      width={size}
+      height={size}
+      style={{
+        width: size,
+        height: size,
+        borderRadius: Math.max(4, Math.round(size * 0.24)),
+        display: "inline-block",
+        verticalAlign: "-0.22em",
+        flexShrink: 0,
+      }}
+    />
+  );
+}
+
 export function getUnionCoverSrc(id: string, category?: string): string {
   if (id === "ftdp-panorama-behavioral-ad-union" || id.includes("panorama") || category === "behavioral-ads") {
     return "/images/unions/panorama-cover.jpg";

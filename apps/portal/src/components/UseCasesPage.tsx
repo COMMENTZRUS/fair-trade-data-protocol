@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { SOLANA_MAINNET_PROGRAMS } from "../lib/constants";
+import { PanoramaMark } from "./UnionFeedIcon";
 
 interface UseCasesPageProps {
   onOpenOnboard: () => void;
@@ -645,8 +646,13 @@ export function UseCasesPage({
       <section className="v2-band v2-band-sand">
         <div className="v2-container">
           <div style={{ marginBottom: 22 }}>
-            <h2 className="v2-section-h2" style={{ marginBottom: 8 }}>
-              How Fair Trade Data &amp; Panorama Work Together Privately
+            <h2 className="v2-section-h2" style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <span>How Fair Trade Data &amp;</span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                <PanoramaMark size={26} alt="Panorama Protocol logo" />
+                <span>Panorama</span>
+              </span>
+              <span>Work Together Privately</span>
             </h2>
             <p className="v2-section-lead" style={{ marginBottom: 0 }}>
               Click any switch in Step 1 to see how visitor consent controls what enters the
@@ -716,8 +722,16 @@ export function UseCasesPage({
                       <div className="v2-comic-emoji-md" aria-hidden="true">🌿 📊</div>
                       <div className="v2-comic-subbox-title text-green">ANONYMOUS BOX</div>
                       <div className="v2-comic-subbox-desc">{liveAnonSample}</div>
-                      <span className="v2-comic-subpill pill-green">
-                        {activeSignals.length > 0 ? "→ Safe for Panorama!" : "⏸ Paused by You"}
+                      <span className="v2-comic-subpill pill-green" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                        {activeSignals.length > 0 ? (
+                          <>
+                            <span>→ Safe for</span>
+                            <PanoramaMark size={14} alt="" />
+                            <span>Panorama!</span>
+                          </>
+                        ) : (
+                          "⏸ Paused by You"
+                        )}
                       </span>
                     </div>
 

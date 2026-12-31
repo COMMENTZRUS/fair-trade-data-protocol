@@ -14,6 +14,7 @@ import { truncateAddress } from "../lib/format";
 import { buildSnippetCode } from "../lib/snippet";
 import { AutoCaptureConfig, DataUnion, Deployment, DomainRecord } from "../lib/types";
 import { ProtocolFlowDiagram } from "./Graphics";
+import { PanoramaMark } from "./UnionFeedIcon";
 
 export type { DomainRecord };
 
@@ -838,6 +839,7 @@ push_resp.raise_for_status()`,
                 <h2>5-Minute Publisher Integration Quickstart</h2>
                 <p>
                   Connect any website, e-commerce store, or web application to the live{" "}
+                  <PanoramaMark size={16} alt="" />{" "}
                   <strong>Panorama Behavioral Ad Data Union</strong> on Solana Mainnet-Beta. Zero
                   blockchain engineering required.
                 </p>
@@ -1162,7 +1164,8 @@ window.FTDP?.trackStoryAction("story_upvote", { storyId: "tn-2026-412", section:
                 <span className="v2-pill gold" style={{ marginBottom: 10 }}>Agentic Data Economy · Live</span>
                 <h2>HTTP 402 (<code>x402</code>), Remote MCP (<code>/mcp</code>) &amp; <code>@ftdp/agent-sdk</code></h2>
                 <p>
-                  Autonomous AI agents and sister protocol <strong>Panorama Protocol</strong> can
+                  Autonomous AI agents and sister protocol <PanoramaMark size={16} alt="" />{" "}
+                  <strong>Panorama Protocol</strong> can
                   discover, verify, license, and pay for zero-PII FTDP Data Unions programmatically
                   in canonical USDC — with signed <code>FTDP_CONSENT_V1</code> receipts, KYA trust
                   scoring, autonomous Steward Agents, A2A Request-for-Data (RFD) deal rooms, and a

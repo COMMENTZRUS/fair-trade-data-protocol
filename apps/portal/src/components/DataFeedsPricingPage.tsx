@@ -9,6 +9,7 @@ import {
   type SubscriptionPlan,
 } from "./DataUnionsPage";
 import type { CheckoutTier } from "./DataUnionCheckoutPage";
+import { PanoramaMark } from "./UnionFeedIcon";
 
 export interface DataFeedsPricingPageProps {
   nodeUrl?: string;
@@ -366,9 +367,10 @@ export function DataFeedsPricingPage({
                       }}
                     >
                       <td style={{ padding: "14px 16px", verticalAlign: "top" }}>
-                        <div style={{ fontWeight: 700, color: "var(--v2-navy)" }}>
+                        <div style={{ fontWeight: 700, color: "var(--v2-navy)", display: "flex", alignItems: "center", gap: 7 }}>
                           {selected ? "● " : ""}
-                          {u.name}
+                          {u.id.includes("panorama") && <PanoramaMark size={18} alt="" />}
+                          <span>{u.name}</span>
                         </div>
                         <div style={{ fontSize: "0.76rem", color: "var(--v2-slate)", marginTop: 3 }}>
                           <code>{u.id}</code>
@@ -435,8 +437,9 @@ export function DataFeedsPricingPage({
       <section className="v2-band v2-band-cream" style={{ paddingTop: 40, paddingBottom: 42 }}>
         <div className="v2-container">
           <div style={{ marginBottom: 18 }}>
-            <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>
-              Pass Breakdown: {activeUnion.name}
+            <h2 className="v2-section-h2" style={{ marginBottom: 6, display: "flex", alignItems: "center", gap: 9, flexWrap: "wrap" }}>
+              {activeUnion.id.includes("panorama") && <PanoramaMark size={24} alt="" />}
+              <span>Pass Breakdown: {activeUnion.name}</span>
             </h2>
             <p className="v2-section-lead" style={{ margin: "0 0 14px", maxWidth: 680 }}>
               Switch feeds below to view exact per-query and fixed-quota pass pricing. Every pass

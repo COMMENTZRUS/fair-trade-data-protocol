@@ -11,7 +11,7 @@ import { fetchWithTimeout, isSafeArweaveUrl, isSafeSolscanUrl } from "../lib/saf
 import { DataUnionChatHub } from "./DataUnionChatHub";
 import { PixelImportCard } from "./PixelImportCard";
 import { SiteOwnerGuideBar } from "./SiteOwnerGuideBar";
-import { UnionFeedCover } from "./UnionFeedIcon";
+import { PanoramaMark, UnionFeedCover } from "./UnionFeedIcon";
 
 interface DataUnionsPageProps {
   nodeUrl?: string;
@@ -1669,7 +1669,10 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
               <div className="v2-card" style={{ padding: 24 }}>
                 <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-start", gap: 14, marginBottom: 14 }}>
                   <div>
-                    <h2 className="v2-section-h2" style={{ fontSize: "clamp(1.35rem, 2.4vw, 1.85rem)", marginBottom: 4 }}>{selectedUnion.name}</h2>
+                    <h2 className="v2-section-h2" style={{ fontSize: "clamp(1.35rem, 2.4vw, 1.85rem)", marginBottom: 4, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                      {selectedUnion.id.includes("panorama") && <PanoramaMark size={26} alt="" />}
+                      <span>{selectedUnion.name}</span>
+                    </h2>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", fontSize: "0.82rem", color: "var(--v2-slate)" }}>
                       <code style={{ fontFamily: "var(--v2-mono)", background: "var(--v2-sand)", padding: "2px 7px", borderRadius: 6 }}>{selectedUnion.id}</code>
                       <strong style={{ color: "var(--v2-navy)" }}>{formatUsdc(selectedUnion.pricePerQueryUsdc)} USDC / query</strong>

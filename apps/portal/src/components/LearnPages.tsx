@@ -12,6 +12,7 @@ import {
   SOLANA_MAINNET_PROGRAMS,
 } from "../lib/constants";
 import { LightNodeProgramPage } from "./LightNodeProgramPage";
+import { PanoramaMark } from "./UnionFeedIcon";
 
 export type LearnTopic =
   | "how-it-works"
@@ -832,58 +833,305 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
           </div>
         )}
 
-        {/* ==================== 4. ECOSYSTEM & COMMENT PROTOCOL ==================== */}
+        {/* ==================== 4. ECOSYSTEM & 8 LIVE VERIFIED SITES ==================== */}
         {topic === "ecosystem" && (
           <div>
-            <span className="ftd-badge">OPEN ECOSYSTEM • LAYER 1 &amp; LAYER 2 APPS</span>
+            <span className="ftd-badge live">OPEN ECOSYSTEM • 8 LIVE VERIFIED WEBSITES</span>
             <h1 className="ftd-section-title" style={{ marginTop: "0.35em" }}>
-              Community Marketplaces Built on Fair Trade Data
+              Live Websites &amp; Marketplaces Built on Fair Trade Data
             </h1>
-            <p style={{ fontSize: "1.12rem", maxWidth: 840 }}>
+            <p style={{ fontSize: "1.08rem", maxWidth: 840 }}>
               FTDP is an open base layer anyone can plug into. Apps keep their own brand, UI, and
-              proprietary business logic while connecting to shared Data Unions and portable
-              reputation through the public <code>@ftdp/sdk</code>.
+              proprietary business logic while connecting to shared zero-PII Data Unions and
+              portable reputation through the public <code>@ftdp/sdk</code>.
             </p>
 
-            <div className="ftd-market-grid" style={{ marginTop: "1.5em" }}>
-              <div className="ftd-card-box">
-                <div className="ftd-market-img-wrap" style={{ marginBottom: "0.8em" }}>
-                  <img src="/images/features-servers.png" alt="Panorama Protocol Privacy-Safe Behavioral Ad Network" className="ftd-market-img" />
+            {/* Featured Core Platforms (2-card highlight row) */}
+            <div className="ftd-grid-2" style={{ marginTop: "1.5em", gap: "1.25em" }}>
+              <div className="ftd-card-box" style={{ padding: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}>
+                <div style={{ position: "relative", height: 148, overflow: "hidden", background: "#061522" }}>
+                  <img
+                    src="/images/unions/panorama-cover.jpg"
+                    alt=""
+                    aria-hidden="true"
+                    style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                  />
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      background: "linear-gradient(180deg, rgba(6,21,34,0.22) 0%, rgba(6,21,34,0.72) 100%)",
+                    }}
+                  />
+                  <div
+                    style={{
+                      position: "absolute",
+                      bottom: 12,
+                      left: 16,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 9,
+                      background: "rgba(6,18,30,0.68)",
+                      backdropFilter: "blur(8px)",
+                      border: "1px solid rgba(255,255,255,0.2)",
+                      borderRadius: 10,
+                      padding: "6px 12px 6px 8px",
+                    }}
+                  >
+                    <PanoramaMark size={26} alt="Panorama Protocol logo" />
+                    <span style={{ fontFamily: "var(--v2-mono)", fontSize: "0.74rem", fontWeight: 700, letterSpacing: "0.08em", color: "#ffffff" }}>
+                      PANORAMAPROTOCOL.COM
+                    </span>
+                  </div>
                 </div>
-                <span className="ftd-badge" style={{ marginBottom: "0.5em" }}>B2B Behavioral Ad &amp; Agent Union</span>
-                <h4>Panorama Protocol Privacy-Safe Behavioral Ad &amp; AI Agent Union</h4>
-                <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)", marginBottom: 0 }}>
-                  E-commerce stores and publishers stream anonymized behavioral cohorts while keeping
-                  visitor PII encrypted locally. Panorama Protocol advertisers and autonomous AI
-                  agents (via HTTP 402 <code>x402</code> &amp; <code>/mcp</code>) settle in USDC and
-                  route 96.5% directly back to participating websites.
-                </p>
+                <div style={{ padding: "1.15em 1.25em 1.25em", display: "flex", flexDirection: "column", gap: "0.45em", flex: 1 }}>
+                  <span className="ftd-badge live" style={{ alignSelf: "flex-start" }}>Ethical Ad Network &amp; Click Bounties</span>
+                  <h4 style={{ margin: "0.15em 0 0", display: "flex", alignItems: "center", gap: 8 }}>
+                    <PanoramaMark size={20} alt="" />
+                    Panorama Protocol
+                  </h4>
+                  <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)", margin: 0, lineHeight: 1.52 }}>
+                    Privacy-safe behavioral ad network and AI agent demand layer. Advertisers settle
+                    in USDC over <code>x402</code> &amp; <code>/mcp</code> and route 96.5% straight
+                    back to verified publishers with zero personal tracking.
+                  </p>
+                  <div style={{ marginTop: "auto", paddingTop: "0.5em", display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                    <span style={{ fontSize: "0.76rem", fontFamily: "var(--v2-mono)", color: "#156d65", fontWeight: 600 }}>
+                      4 Data Unions
+                    </span>
+                    <a href="https://panoramaprotocol.com" target="_blank" rel="noopener noreferrer" style={{ fontSize: "0.84rem", fontWeight: 700, color: "var(--v2-navy)" }}>
+                      Visit panoramaprotocol.com ↗
+                    </a>
+                  </div>
+                </div>
               </div>
 
-              <div className="ftd-card-box">
-                <div className="ftd-market-img-wrap" style={{ marginBottom: "0.8em" }}>
-                  <img src="/images/market-streamy.webp" alt="Streamy" className="ftd-market-img" />
+              <div className="ftd-card-box" style={{ padding: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}>
+                <div style={{ position: "relative", height: 148, overflow: "hidden", background: "#071825" }}>
+                  <img
+                    src="/images/unions/news-crypto-cover.jpg"
+                    alt=""
+                    aria-hidden="true"
+                    style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                  />
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      background: "linear-gradient(180deg, rgba(6,21,34,0.22) 0%, rgba(6,21,34,0.72) 100%)",
+                    }}
+                  />
+                  <div
+                    style={{
+                      position: "absolute",
+                      bottom: 12,
+                      left: 16,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 9,
+                      background: "rgba(6,18,30,0.68)",
+                      backdropFilter: "blur(8px)",
+                      border: "1px solid rgba(255,255,255,0.2)",
+                      borderRadius: 10,
+                      padding: "6px 12px 6px 8px",
+                    }}
+                  >
+                    <img src="/images/hero-logo.png" alt="Fair Trade Data logo" width={26} height={26} style={{ width: 26, height: 26, borderRadius: 6, display: "block" }} />
+                    <span style={{ fontFamily: "var(--v2-mono)", fontSize: "0.74rem", fontWeight: 700, letterSpacing: "0.08em", color: "#ffffff" }}>
+                      FAIRTRADEDATA.ORG
+                    </span>
+                  </div>
                 </div>
-                <span className="ftd-badge" style={{ marginBottom: "0.5em" }}>Video + Ethical Ad Network</span>
-                <h4>Fair Trade Data Ad Network + Video Streaming via Decentralized Storage</h4>
-                <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)", marginBottom: 0 }}>
-                  Video files stay fast on CDN/IPFS while consented view receipts (<code>streamy://&lt;cid&gt;</code>)
-                  and ad preferences stream through FTDP — rewarding both creators and opted-in viewers.
-                </p>
+                <div style={{ padding: "1.15em 1.25em 1.25em", display: "flex", flexDirection: "column", gap: "0.45em", flex: 1 }}>
+                  <span className="ftd-badge live" style={{ alignSelf: "flex-start" }}>Protocol Hub &amp; Compliance Suite</span>
+                  <h4 style={{ margin: "0.15em 0 0" }}>Fair Trade Data Protocol</h4>
+                  <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)", margin: 0, lineHeight: 1.52 }}>
+                    Open-source base layer, GDPR/CCPA/TCPA compliance suite (free up to 10k
+                    records/yr), Live Data Unions marketplace, and the Living History browser light
+                    node extension.
+                  </p>
+                  <div style={{ marginTop: "auto", paddingTop: "0.5em", display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                    <span style={{ fontSize: "0.76rem", fontFamily: "var(--v2-mono)", color: "#156d65", fontWeight: 600 }}>
+                      3 Data Unions
+                    </span>
+                    <a href="https://fairtradedata.org" target="_blank" rel="noopener noreferrer" style={{ fontSize: "0.84rem", fontWeight: 700, color: "var(--v2-navy)" }}>
+                      Visit fairtradedata.org ↗
+                    </a>
+                  </div>
+                </div>
               </div>
+            </div>
 
-              <div className="ftd-card-box">
-                <div className="ftd-market-img-wrap" style={{ marginBottom: "0.8em" }}>
-                  <img src="/images/market-ttn.png" alt="TTN Discussion Boards" className="ftd-market-img" />
+            {/* Remaining 6 Live Verified Websites */}
+            <h2 style={{ fontSize: "1.4em", color: "var(--ftd-heading-light)", margin: "1.6em 0 0.7em" }}>
+              All 8 Live Verified Ecosystem Websites
+            </h2>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))",
+                gap: "1.1em",
+              }}
+            >
+              {[
+                {
+                  name: "Fair Trade Data",
+                  domain: "fairtradedata.org",
+                  url: "https://fairtradedata.org",
+                  badge: "Core Protocol",
+                  cover: "/images/unions/news-crypto-cover.jpg",
+                  unions: "Panorama · AI Training · News",
+                  desc: "Compliance suite, Living History light node, Data Clean Rooms, and x402/MCP gateway.",
+                },
+                {
+                  name: "Panorama Protocol",
+                  domain: "panoramaprotocol.com",
+                  url: "https://panoramaprotocol.com",
+                  badge: "Ad Network",
+                  cover: "/images/unions/panorama-cover.jpg",
+                  isPanorama: true,
+                  unions: "Panorama · AI · News · E-Commerce",
+                  desc: "Zero-tracking behavioral ad network, click bounties, and USDC publisher payouts.",
+                },
+                {
+                  name: "Comment Protocol",
+                  domain: "commentprotocol.com",
+                  url: "https://commentprotocol.com",
+                  badge: "Discussion Layer",
+                  cover: "/images/unions/ai-training-cover.jpg",
+                  unions: "Panorama · AI Training · Creator",
+                  desc: "Reusable discussion threads, star ratings, and portable cross-app user karma.",
+                },
+                {
+                  name: "Top News Network",
+                  domain: "topnews.network",
+                  url: "https://topnews.network",
+                  badge: "News & Media",
+                  cover: "/images/market-ttn.png",
+                  unions: "Panorama · AI Training · News",
+                  desc: "Independent newsroom & crypto pulse aggregator streaming consented reading signals.",
+                },
+                {
+                  name: "Streamy",
+                  domain: "streamy.rocks",
+                  url: "https://streamy.rocks",
+                  badge: "Video Streaming",
+                  cover: "/images/market-streamy.webp",
+                  unions: "Panorama · AI Training · Creator",
+                  desc: "Decentralized video streaming (streamy://<cid>) paired with ethical viewer rewards.",
+                },
+                {
+                  name: "RateMyVideo",
+                  domain: "ratemyvideo.xyz",
+                  url: "https://ratemyvideo.xyz",
+                  badge: "Video Discovery",
+                  cover: "/images/unions/ugc-creator-cover.jpg",
+                  unions: "Panorama · AI Training · Creator",
+                  desc: "Community video ratings, creator discovery, and zero-PII momentum signals.",
+                },
+                {
+                  name: "RateMyMusic",
+                  domain: "ratemy.music",
+                  url: "https://ratemy.music",
+                  badge: "Music Reviews",
+                  cover: "/images/unions/ugc-creator-cover.jpg",
+                  unions: "Panorama · AI Training · Creator",
+                  desc: "Listener ratings, track discussion threads, and aggregate music trend cohorts.",
+                },
+                {
+                  name: "Unstoppable Code",
+                  domain: "unstoppablecode.com",
+                  url: "https://unstoppablecode.com",
+                  badge: "Dev Shop & E-Books",
+                  cover: "/images/unions/ecommerce-cover.jpg",
+                  unions: "Panorama · AI · News · E-Commerce",
+                  desc: "Developer guides, digital e-books, and apparel store feeding zero-PII shopping intent.",
+                },
+              ].map((site) => (
+                <div
+                  key={site.domain}
+                  className="ftd-card-box"
+                  style={{ padding: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}
+                >
+                  <div style={{ position: "relative", height: 96, overflow: "hidden", background: "#0b1a27" }}>
+                    <img
+                      src={site.cover}
+                      alt=""
+                      aria-hidden="true"
+                      loading="lazy"
+                      style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                    />
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        position: "absolute",
+                        inset: 0,
+                        background: "linear-gradient(180deg, rgba(6,21,34,0.2) 0%, rgba(6,21,34,0.62) 100%)",
+                      }}
+                    />
+                    <span
+                      style={{
+                        position: "absolute",
+                        top: 9,
+                        left: 10,
+                        fontFamily: "var(--v2-mono)",
+                        fontSize: "0.62rem",
+                        fontWeight: 700,
+                        letterSpacing: "0.06em",
+                        textTransform: "uppercase",
+                        color: "#ecfeff",
+                        background: "rgba(6,23,36,0.66)",
+                        border: "1px solid rgba(255,255,255,0.2)",
+                        borderRadius: 999,
+                        padding: "3px 8px",
+                      }}
+                    >
+                      {site.badge}
+                    </span>
+                    <span
+                      style={{
+                        position: "absolute",
+                        bottom: 8,
+                        right: 10,
+                        fontFamily: "var(--v2-mono)",
+                        fontSize: "0.62rem",
+                        fontWeight: 700,
+                        color: "#86efac",
+                        background: "rgba(6,23,36,0.7)",
+                        borderRadius: 999,
+                        padding: "2px 8px",
+                      }}
+                    >
+                      ● Live
+                    </span>
+                  </div>
+                  <div style={{ padding: "0.95em 1.05em 1.05em", display: "flex", flexDirection: "column", gap: "0.35em", flex: 1 }}>
+                    <h4 style={{ margin: 0, fontSize: "1.02rem", display: "flex", alignItems: "center", gap: 7 }}>
+                      {site.isPanorama && <PanoramaMark size={18} alt="" />}
+                      {site.name}
+                    </h4>
+                    <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.72rem", color: "#156d65", fontWeight: 600 }}>
+                      {site.domain}
+                    </div>
+                    <p style={{ fontSize: "0.84rem", color: "var(--ftd-text-light-muted)", margin: "0.15em 0 0", lineHeight: 1.48 }}>
+                      {site.desc}
+                    </p>
+                    <div style={{ marginTop: "auto", paddingTop: "0.55em", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <span style={{ fontSize: "0.7rem", color: "var(--ftd-text-light-muted)" }}>{site.unions}</span>
+                      <a
+                        href={site.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ fontSize: "0.8rem", fontWeight: 700, color: "var(--v2-navy)" }}
+                      >
+                        Visit ↗
+                      </a>
+                    </div>
+                  </div>
                 </div>
-                <span className="ftd-badge" style={{ marginBottom: "0.5em" }}>Comment Protocol v1</span>
-                <h4>Web 3 Native Discussion Boards for zk Voting + User Karma Data Unions via TTN</h4>
-                <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)", marginBottom: 0 }}>
-                  Reusable discussion threads, star ratings, and upvotes anchored by universal{" "}
-                  <code>targetUri</code> links (<code>news://</code>, <code>streamy://</code>) with
-                  portable cross-app user karma.
-                </p>
-              </div>
+              ))}
             </div>
 
             <div className="ftd-btn-group" style={{ marginTop: "1.8em" }}>
@@ -895,7 +1143,9 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                 href="https://panoramaprotocol.com"
                 target="_blank"
                 rel="noopener noreferrer"
+                style={{ display: "inline-flex", alignItems: "center", gap: 7 }}
               >
+                <PanoramaMark size={16} alt="" />
                 Explore Panorama Protocol Ads →
               </a>
             </div>
