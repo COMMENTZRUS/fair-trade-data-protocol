@@ -290,15 +290,6 @@ export function Navbar({
             </div>
 
             <a
-              href="/data-attacks"
-              className={`v2-nav-item ${view === "anti-reconstruction" ? "active" : ""}`}
-              aria-current={view === "anti-reconstruction" ? "page" : undefined}
-              onClick={handleNavAnchorClick(onOpenAntiReconstruction)}
-            >
-              Data Attacks
-            </a>
-
-            <a
               href="/use-cases"
               className={`v2-nav-item ${view === "use-cases" ? "active" : ""}`}
               aria-current={view === "use-cases" ? "page" : undefined}
@@ -308,12 +299,12 @@ export function Navbar({
             </a>
 
             <a
-              href="/developers"
-              className={`v2-nav-item ${view === "developers" ? "active" : ""}`}
-              aria-current={view === "developers" ? "page" : undefined}
-              onClick={handleNavAnchorClick(onOpenDevelopers)}
+              href="/data-attacks"
+              className={`v2-nav-item ${view === "anti-reconstruction" ? "active" : ""}`}
+              aria-current={view === "anti-reconstruction" ? "page" : undefined}
+              onClick={handleNavAnchorClick(onOpenAntiReconstruction)}
             >
-              Developers
+              Data Attacks
             </a>
 
             <div className="ftd-dropdown" ref={howItWorksRef}>
@@ -345,6 +336,15 @@ export function Navbar({
                 </div>
               )}
             </div>
+
+            <a
+              href="/developers"
+              className={`v2-nav-item ${view === "developers" ? "active" : ""}`}
+              aria-current={view === "developers" ? "page" : undefined}
+              onClick={handleNavAnchorClick(onOpenDevelopers)}
+            >
+              Developers
+            </a>
           </nav>
 
           <div className="v2-nav-cta-group">
@@ -498,14 +498,6 @@ export function Navbar({
           </a>
 
           <a
-            href="/data-attacks"
-            aria-current={view === "anti-reconstruction" ? "page" : undefined}
-            className={`ftd-mobile-link ${view === "anti-reconstruction" ? "active" : ""}`}
-            onClick={handleNavAnchorClick(onOpenAntiReconstruction)}
-          >
-            Data Attacks
-          </a>
-          <a
             href="/use-cases"
             aria-current={view === "use-cases" ? "page" : undefined}
             className={`ftd-mobile-link ${view === "use-cases" ? "active" : ""}`}
@@ -513,14 +505,13 @@ export function Navbar({
           >
             Use Cases &amp; Earnings Calculator
           </a>
-
           <a
-            href="/developers"
-            aria-current={view === "developers" ? "page" : undefined}
-            className={`ftd-mobile-link ${view === "developers" ? "active" : ""}`}
-            onClick={handleNavAnchorClick(onOpenDevelopers)}
+            href="/data-attacks"
+            aria-current={view === "anti-reconstruction" ? "page" : undefined}
+            className={`ftd-mobile-link ${view === "anti-reconstruction" ? "active" : ""}`}
+            onClick={handleNavAnchorClick(onOpenAntiReconstruction)}
           >
-            Developers
+            Data Attacks
           </a>
 
           <div className="ftd-mobile-section-label">How It Works</div>
@@ -535,6 +526,15 @@ export function Navbar({
               {item.mobileLabel}
             </a>
           ))}
+
+          <a
+            href="/developers"
+            aria-current={view === "developers" ? "page" : undefined}
+            className={`ftd-mobile-link ${view === "developers" ? "active" : ""}`}
+            onClick={handleNavAnchorClick(onOpenDevelopers)}
+          >
+            Developers
+          </a>
 
           <div style={{ marginTop: "12px", display: "flex", gap: "8px", flexWrap: "wrap" }}>
             <a
