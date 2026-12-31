@@ -561,8 +561,6 @@ export function DataUnionsPage({
   const [unions, setUnions] = useState<LiveUnionItem[]>(FALLBACK_UNIONS);
   const [liveSource, setLiveSource] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
-  const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
-  const [lastSyncedAt, setLastSyncedAt] = useState<string>("");
   const pollInFlightRef = useRef<boolean>(false);
 
   const [zkMap, setZkMap] = useState<Record<string, ZkReceiptItem>>({});
@@ -678,9 +676,6 @@ export function DataUnionsPage({
     [copyText, notify]
   );
 
-  const formatSyncClock = () =>
-    new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-
   const refreshUnionMetricsOnly = useCallback(async () => {
     if (pollInFlightRef.current) return;
     pollInFlightRef.current = true;
@@ -692,7 +687,6 @@ export function DataUnionsPage({
         if (liveList.length > 0) {
           setUnions(liveList);
           setLiveSource(true);
-          setLastSyncedAt(formatSyncClock());
           setSelectedUnionId((prev) => (liveList.some((u) => u.id === prev) ? prev : liveList[0].id));
         }
       }
@@ -725,7 +719,6 @@ export function DataUnionsPage({
         if (liveList.length > 0) {
           setUnions(liveList);
           setLiveSource(true);
-          setLastSyncedAt(formatSyncClock());
           setSelectedUnionId((prev) => (liveList.some((u) => u.id === prev) ? prev : liveList[0].id));
         } else if (!opts?.silent) {
           setLiveSource(false);
@@ -812,7 +805,6 @@ export function DataUnionsPage({
 
   // Real-time auto-polling: refresh union metrics every 15s (4 req/min) + full quiet sync on tab focus
   useEffect(() => {
-    if (!autoRefresh) return;
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void refreshUnionMetricsOnly();
@@ -828,7 +820,7 @@ export function DataUnionsPage({
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [autoRefresh, refreshUnionMetricsOnly, loadLiveUnions]);
+  }, [refreshUnionMetricsOnly, loadLiveUnions]);
 
   useEffect(() => {
     void loadMyPasses();
@@ -1453,41 +1445,16 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
       {/* ==================== HERO ==================== */}
       <section className="v2-docs-banner">
         <div className="v2-container">
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 14 }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontFamily: "var(--v2-mono)", fontSize: "0.75rem", fontWeight: 600, letterSpacing: "0.04em", textTransform: "uppercase", color: "#cde6ef" }}>
-              <span
-                className="v2-live-dot"
-                style={{
-                  background: !liveSource ? "#fbbf24" : autoRefresh ? "#4ade80" : "#94a3b8",
-                  animation: liveSource && autoRefresh ? undefined : "none",
-                }}
-              />
-              {liveSource
-                ? `${autoRefresh ? "Live · Updates every 15s" : "Live (paused)"}${lastSyncedAt ? ` · ${lastSyncedAt}` : ""}`
-                : loading
-                ? "Syncing Live Data Unions..."
-                : "Cached Catalog (node unreachable)"}
-            </span>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-              <button
-                type="button"
-                className="v2-btn v2-btn-glass v2-btn-sm"
-                aria-pressed={autoRefresh}
-                onClick={() => setAutoRefresh((prev) => !prev)}
-                title={autoRefresh ? "Pause 15-second auto-refresh" : "Resume 15-second auto-refresh"}
-              >
-                {autoRefresh ? "⏸ Pause Live" : "▶ Resume Live"}
-              </button>
-              <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={() => void loadLiveUnions()} disabled={loading}>
-                {loading ? "Refreshing..." : "↻ Refresh Live Data"}
-              </button>
-              <a className="v2-btn v2-btn-glass v2-btn-sm" href={verifiedArweaveHref} target="_blank" rel="noopener noreferrer">
-                {hasLiveProofLinks ? "Live Arweave Proof ↗" : "Latest Arweave Proof ↗"}
-              </a>
-              <a className="v2-btn v2-btn-glass v2-btn-sm" href={verifiedSolanaHref} target="_blank" rel="noopener noreferrer">
-                {hasLiveProofLinks ? "Live Solscan Memo ↗" : "Solscan Anchor Memo ↗"}
-              </a>
-            </div>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 8, marginBottom: 14 }}>
+            <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={() => void loadLiveUnions()} disabled={loading}>
+              {loading ? "Refreshing..." : "↻ Refresh Live Data"}
+            </button>
+            <a className="v2-btn v2-btn-glass v2-btn-sm" href={verifiedArweaveHref} target="_blank" rel="noopener noreferrer">
+              {hasLiveProofLinks ? "Live Arweave Proof ↗" : "Latest Arweave Proof ↗"}
+            </a>
+            <a className="v2-btn v2-btn-glass v2-btn-sm" href={verifiedSolanaHref} target="_blank" rel="noopener noreferrer">
+              {hasLiveProofLinks ? "Live Solscan Memo ↗" : "Solscan Anchor Memo ↗"}
+            </a>
           </div>
 
           <h1 className="v2-hero-title" style={{ fontSize: "clamp(1.95rem, 3.6vw, 2.85rem)", marginBottom: 12 }}>
