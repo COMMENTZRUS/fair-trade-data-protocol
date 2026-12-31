@@ -23,6 +23,10 @@ import {
   EPHEMERAL_EPOCH_HOURS,
 } from "./edgePrivacy.js";
 import {
+  buildInstallPingPayload,
+  detectExtensionPlatform,
+} from "./installMetrics.js";
+import {
   buildContextMcpConfig,
   buildLocalTraitCandidate,
   buildPortableContextSummary,
@@ -788,6 +792,7 @@ async function ensureAlarms(settings) {
   const api = getBrowserApi();
   api.alarms.create("lh-tab-heartbeat", { periodInMinutes: 1 });
   api.alarms.create("lh-edge-batch", { periodInMinutes: 15 });
+  api.alarms.create("lh-daily-install-ping", { periodInMinutes: 360 });
   if (shouldRunRetargetingSync(settings)) {
     api.alarms.create("lh-retargeting-sync", { periodInMinutes: 30 });
   } else {
@@ -1441,11 +1446,50 @@ browserApi.action?.onClicked?.addListener(async (tab) => {
   }
 });
 
-browserApi.runtime.onInstalled.addListener(async () => {
+async function sendInstallMetricsPing(isInstallEvent = false) {
+  const api = getBrowserApi();
+  try {
+    const stored = await api.storage.local.get(["installMetricsState"]).catch(() => ({}));
+    const localState = stored?.installMetricsState || {};
+    const isBrave = Boolean(
+      typeof navigator !== "undefined" &&
+        navigator.brave &&
+        typeof navigator.brave.isBrave === "function" &&
+        (await navigator.brave.isBrave().catch(() => false))
+    );
+    const platform = detectExtensionPlatform({
+      userAgent: typeof navigator !== "undefined" ? navigator.userAgent : "",
+      isBrave,
+    });
+    const { payload, nextLocalState } = buildInstallPingPayload({
+      localState,
+      isInstallEvent,
+      nowMs: Date.now(),
+      platform,
+      version: EXTENSION_VERSION,
+    });
+    if (!payload) return;
+    const nodeBase = DEFAULT_NODE_URL.replace(/\/+$/, "");
+    const res = await fetch(`${nodeBase}/v1/passport/install-ping`, {
+      ...SAFE_FETCH_OPTS,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (res.ok) {
+      await api.storage.local.set({ installMetricsState: nextLocalState }).catch(() => {});
+    }
+  } catch {
+    // Non-fatal: retry automatically on next startup or 6-hour alarm
+  }
+}
+
+browserApi.runtime.onInstalled.addListener(async (details) => {
   configureSidePanelBehavior();
   const { settings } = await getState();
   await syncIdleBadge(settings);
   await ensureAlarms(settings);
+  await sendInstallMetricsPing(details?.reason === "install");
   if (settings.lightNodeEnabled) {
     await runLightNodeWitnessCycle(false);
   }
@@ -1456,6 +1500,7 @@ browserApi.runtime.onStartup?.addListener(async () => {
   const { settings } = await getState();
   await syncIdleBadge(settings);
   await ensureAlarms(settings);
+  await sendInstallMetricsPing(false);
   try {
     const tabs = await browserApi.tabs.query({ active: true, currentWindow: true });
     if (tabs?.[0]) await trackActiveTab(tabs[0]);
@@ -1465,6 +1510,10 @@ browserApi.runtime.onStartup?.addListener(async () => {
 });
 
 browserApi.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === "lh-daily-install-ping") {
+    await sendInstallMetricsPing(false);
+    return;
+  }
   if (alarm.name === "lh-oauth-close-tab") {
     const area = getSessionStorageArea();
     const data = await area.get(["oauthTabToClose"]).catch(() => ({}));

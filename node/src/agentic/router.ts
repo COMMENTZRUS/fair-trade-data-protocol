@@ -259,6 +259,11 @@ import {
   buildPilotAttributionSummary,
   recordPilotObservation,
 } from "./pilotAttribution";
+import {
+  buildInstallMetricsSummary,
+  recordDownloadClick,
+  recordInstallPing,
+} from "./installMetrics";
 
 export interface AgenticRouterContext {
   store: FtdpStore;
@@ -837,6 +842,31 @@ export async function tryHandleAgenticRoute(
       },
       { "Cache-Control": "public, max-age=30" }
     );
+  }
+
+  // Zero-ID, client-deduplicated (Brave P3A-style) human install & download metrics
+  if (method === "POST" && pathname === "/v1/passport/install-ping") {
+    if (!consumeIpRouteLimit("install_ping", clientIp, 6, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limit_exceeded", message: "Too many install pings from this IP" });
+    }
+    const ua = typeof headers["user-agent"] === "string" ? headers["user-agent"] : undefined;
+    const result = recordInstallPing({ store, rawBody: parseBody(), userAgent: ua, nowSec });
+    return jsonReply(result.status, result.payload);
+  }
+
+  if (method === "POST" && pathname === "/v1/metrics/install-intent") {
+    if (!consumeIpRouteLimit("install_intent", clientIp, 20, 60_000, nowSec)) {
+      return jsonReply(429, { error: "rate_limit_exceeded", message: "Too many download-click pings from this IP" });
+    }
+    const ua = typeof headers["user-agent"] === "string" ? headers["user-agent"] : undefined;
+    const result = recordDownloadClick({ store, rawBody: parseBody(), userAgent: ua, nowSec });
+    return jsonReply(result.status, result.payload);
+  }
+
+  if (method === "GET" && (pathname === "/v1/passport/install-metrics" || pathname === "/v1/metrics/installs")) {
+    return jsonReply(200, buildInstallMetricsSummary(store, nowSec), {
+      "Cache-Control": "public, max-age=30",
+    });
   }
 
   // ==================== 4A-DAILY. DAILY 03:00 AM ET SNAPSHOTS & PROPORTIONAL SHARES ====================

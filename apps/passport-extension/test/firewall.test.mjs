@@ -2959,3 +2959,33 @@ test("Dec 30 Audit Hardening: Arweave DA strictness, watchtower captive-portal r
   assert.ok(!/Math\.random\s*\(/.test(sessionSrc));
   assert.ok(sessionSrc.includes("crypto.getRandomValues"));
 });
+
+test("Zero-ID Brave-P3A-style install & retention pings deduplicate locally with zero user identifiers", async () => {
+  const { buildInstallPingPayload, detectExtensionPlatform } = await import("../src/installMetrics.js");
+
+  assert.equal(detectExtensionPlatform({ userAgent: "Mozilla/5.0 Chrome/134.0", isBrave: true }), "brave");
+  assert.equal(detectExtensionPlatform({ userAgent: "Mozilla/5.0 Firefox/142.0 Android 14" }), "firefox-android");
+  assert.equal(detectExtensionPlatform({ userAgent: "Mozilla/5.0 Firefox/135.0" }), "firefox");
+  assert.equal(detectExtensionPlatform({ userAgent: "Mozilla/5.0 Edg/134.0" }), "edge");
+  assert.equal(detectExtensionPlatform({ userAgent: "Mozilla/5.0 Chrome/134.0" }), "chrome");
+
+  const day1 = Date.UTC(2026, 11, 31, 13, 0, 0);
+  const first = buildInstallPingPayload({ localState: {}, isInstallEvent: true, nowMs: day1, platform: "chrome", version: "3.14.0" });
+  assert.equal(first.payload.event, "first_install");
+  assert.equal(first.payload.isFirstToday, true);
+  assert.equal(first.payload.isFirst7d, true);
+  assert.equal(first.payload.isFirst30d, true);
+  assert.equal("nodeId" in first.payload, false);
+  assert.equal("userId" in first.payload, false);
+
+  // Same day reload emits null (no duplicate DAU)
+  const sameDay = buildInstallPingPayload({ localState: first.nextLocalState, isInstallEvent: true, nowMs: day1 + 3600_000, platform: "chrome", version: "3.14.0" });
+  assert.equal(sameDay.payload, null);
+
+  // Next day (still same week/month? 2027-01-01 is still ISO week 2026-W53, new month 2027-01!)
+  const nextDay = buildInstallPingPayload({ localState: first.nextLocalState, isInstallEvent: false, nowMs: Date.UTC(2027, 0, 1, 13, 0, 0), platform: "chrome", version: "3.14.0" });
+  assert.equal(nextDay.payload.event, "active_ping");
+  assert.equal(nextDay.payload.isFirstToday, true);
+  assert.equal(nextDay.payload.isFirst7d, false);
+  assert.equal(nextDay.payload.isFirst30d, true);
+});

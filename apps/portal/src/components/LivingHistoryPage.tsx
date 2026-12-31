@@ -344,6 +344,13 @@ export function LivingHistoryPage({
     groth16PairingVerifiedAttestations: number;
     activeLightNodes: number;
   } | null>(null);
+  const [installMetrics, setInstallMetrics] = useState<{
+    totalFirstInstalls: number;
+    activeHumans24h: number;
+    activeHumans7d: number;
+    activeHumans30d: number;
+    downloadClicksTotal: number;
+  } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -408,6 +415,27 @@ export function LivingHistoryPage({
         setNetworkZkState("ready");
       } catch {
         if (!cancelled) setNetworkZkState("error");
+      }
+    })();
+    (async () => {
+      try {
+        const res = await safeNodeFetch(apiBase, "/v1/passport/install-metrics", { timeoutMs: 8_000 });
+        if (!res.ok) return;
+        const json = (await res.json()) as Record<string, unknown>;
+        const clicksObj =
+          json.downloadClicks && typeof json.downloadClicks === "object"
+            ? (json.downloadClicks as Record<string, unknown>)
+            : null;
+        if (cancelled) return;
+        setInstallMetrics({
+          totalFirstInstalls: toNonNegInt(json.totalFirstInstalls),
+          activeHumans24h: toNonNegInt(json.activeHumans24h),
+          activeHumans7d: toNonNegInt(json.activeHumans7d),
+          activeHumans30d: toNonNegInt(json.activeHumans30d),
+          downloadClicksTotal: toNonNegInt(clicksObj?.total),
+        });
+      } catch {
+        // Leave install metrics blank if unavailable
       }
     })();
     return () => {
@@ -1436,6 +1464,49 @@ export function LivingHistoryPage({
                 </div>
               </div>
             </div>
+            {installMetrics && (
+              <div
+                style={{
+                  marginTop: 12,
+                  paddingTop: 12,
+                  borderTop: "1px solid #e2e8f0",
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(135px, 1fr))",
+                  gap: 10,
+                }}
+              >
+                <div style={{ padding: "9px 12px", borderRadius: 10, background: "#ecfdf5", border: "1px solid #99f6e4" }}>
+                  <div style={{ fontSize: "0.68rem", fontWeight: 700, color: "#0f766e", textTransform: "uppercase" }}>Zero-ID Installs</div>
+                  <div style={{ marginTop: 2, fontSize: "0.9rem", fontWeight: 800, color: "#0b2538" }}>
+                    {installMetrics.totalFirstInstalls.toLocaleString()}
+                  </div>
+                </div>
+                <div style={{ padding: "9px 12px", borderRadius: 10, background: "#f8fafc", border: "1px solid #e2e8f0" }}>
+                  <div style={{ fontSize: "0.68rem", fontWeight: 700, color: "#475569", textTransform: "uppercase" }}>Humans · 24h</div>
+                  <div style={{ marginTop: 2, fontSize: "0.9rem", fontWeight: 800, color: "#0b2538" }}>
+                    {installMetrics.activeHumans24h.toLocaleString()}
+                  </div>
+                </div>
+                <div style={{ padding: "9px 12px", borderRadius: 10, background: "#f8fafc", border: "1px solid #e2e8f0" }}>
+                  <div style={{ fontSize: "0.68rem", fontWeight: 700, color: "#475569", textTransform: "uppercase" }}>Humans · 7d</div>
+                  <div style={{ marginTop: 2, fontSize: "0.9rem", fontWeight: 800, color: "#0b2538" }}>
+                    {installMetrics.activeHumans7d.toLocaleString()}
+                  </div>
+                </div>
+                <div style={{ padding: "9px 12px", borderRadius: 10, background: "#f8fafc", border: "1px solid #e2e8f0" }}>
+                  <div style={{ fontSize: "0.68rem", fontWeight: 700, color: "#475569", textTransform: "uppercase" }}>Humans · 30d</div>
+                  <div style={{ marginTop: 2, fontSize: "0.9rem", fontWeight: 800, color: "#0b2538" }}>
+                    {installMetrics.activeHumans30d.toLocaleString()}
+                  </div>
+                </div>
+                <div style={{ padding: "9px 12px", borderRadius: 10, background: "#f8fafc", border: "1px solid #e2e8f0" }}>
+                  <div style={{ fontSize: "0.68rem", fontWeight: 700, color: "#475569", textTransform: "uppercase" }}>Download Clicks</div>
+                  <div style={{ marginTop: 2, fontSize: "0.9rem", fontWeight: 800, color: "#0b2538" }}>
+                    {installMetrics.downloadClicksTotal.toLocaleString()}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </section>

@@ -1,4 +1,28 @@
 import React from "react";
+import { DEFAULT_NODE_URL } from "../lib/constants";
+import { EXTENSION_VERSION } from "../lib/snippet";
+
+function trackInstallIntent(
+  channel: "chrome-store" | "firefox-amo" | "brave-store" | "zip-chrome" | "zip-firefox"
+) {
+  try {
+    const endpoint = `${DEFAULT_NODE_URL.replace(/\/+$/, "")}/v1/metrics/install-intent`;
+    const body = JSON.stringify({ channel, version: EXTENSION_VERSION });
+    if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+      const blob = new Blob([body], { type: "application/json" });
+      if (navigator.sendBeacon(endpoint, blob)) return;
+    }
+    void fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+      keepalive: true,
+      credentials: "omit",
+    }).catch(() => {});
+  } catch {
+    // Non-blocking best-effort counter
+  }
+}
 
 /** Official self-hosted full-color browser logo SVGs (zero gradient-ID collisions) */
 function ChromeLogo({ size = 22 }: { size?: number }) {
@@ -176,6 +200,11 @@ export function BrowserDownloadButtons({
               download={!external ? download : undefined}
               target={external ? "_blank" : undefined}
               rel={external ? "noopener noreferrer" : undefined}
+              onClick={() =>
+                trackInstallIntent(
+                  id === "chrome" ? "chrome-store" : id === "firefox" ? "firefox-amo" : "brave-store"
+                )
+              }
               onMouseEnter={() => setHoveredId(id)}
               onMouseLeave={() => setHoveredId(null)}
               style={{
@@ -290,6 +319,7 @@ export function BrowserDownloadButtons({
           <a
             href="/downloads/living-history-app-v3.14.0-chrome-brave.zip"
             download="living-history-app-v3.14.0-chrome-brave.zip"
+            onClick={() => trackInstallIntent("zip-chrome")}
             style={{ color: "#9ae8df", textDecoration: "underline" }}
           >
             Chrome/Brave ZIP (v3.14.0)
@@ -301,6 +331,7 @@ export function BrowserDownloadButtons({
           <a
             href="/downloads/living-history-app-v3.14.0-firefox.zip"
             download="living-history-app-v3.14.0-firefox.zip"
+            onClick={() => trackInstallIntent("zip-firefox")}
             style={{ color: "#9ae8df", textDecoration: "underline" }}
           >
             Firefox ZIP (v3.14.0)
