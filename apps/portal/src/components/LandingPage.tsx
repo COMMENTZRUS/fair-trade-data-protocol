@@ -375,7 +375,7 @@ export function LandingPage({
             <p
               className="v2-hero-sub"
               style={{
-                maxWidth: 680,
+                maxWidth: 760,
                 margin: "0 auto",
                 fontSize: "clamp(0.98rem, 1.35vw, 1.08rem)",
                 lineHeight: 1.56,
@@ -383,7 +383,7 @@ export function LandingPage({
               }}
             >
               Replace hidden trackers with browser-verified consent, private browsing memory,
-              and clean anonymous intent feeds that pay websites{" "}
+              and cooperative Data Unions that pool anonymous intent feeds and pay websites{" "}
               <strong style={{ color: "#fde09b" }}>96.5% of every dollar</strong>.
             </p>
           </div>
