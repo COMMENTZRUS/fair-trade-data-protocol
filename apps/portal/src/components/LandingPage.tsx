@@ -703,8 +703,6 @@ export function LandingPage({
         </div>
       </section>
 
-      <SiteOwnerGuideBar />
-
       {/* ==================== BAND 2: WHY FAIR TRADE DATA? ==================== */}
       <section className="v2-band v2-band-cream">
         <div className="v2-container">
@@ -1368,6 +1366,8 @@ export function LandingPage({
           />
         </div>
       </section>
+
+      <SiteOwnerGuideBar />
 
       {/* ==================== BAND 7: FOUR SIMPLE SAFEGUARDS & OPEN PROOF ==================== */}
       <section className="v2-band v2-band-cream">
