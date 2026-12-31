@@ -487,19 +487,16 @@ export function LandingPage({
                       <path d="m9 12 2 2 4-4" />
                     </svg>
                   </span>
-                  <span style={{ fontFamily: "var(--v2-mono)", fontSize: "0.7rem", fontWeight: 700, letterSpacing: "0.09em", textTransform: "uppercase", color: "#fde09b" }}>
-                    01 · Site Owners
-                  </span>
+                  <h2 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.16rem", fontWeight: 700, letterSpacing: "-0.015em", color: "#ffffff", margin: 0, lineHeight: 1.15 }}>
+                    For Site Owners
+                  </h2>
                 </div>
                 <span style={{ fontFamily: "var(--v2-mono)", fontSize: "0.66rem", fontWeight: 700, color: "#fde09b", background: "rgba(228,156,48,0.16)", border: "1px solid rgba(253,224,155,0.28)", borderRadius: 999, padding: "3px 8px", whiteSpace: "nowrap" }}>
                   96.5% Split
                 </span>
               </div>
 
-              <h2 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.3rem", fontWeight: 700, letterSpacing: "-0.015em", color: "#ffffff", margin: "2px 0 0", lineHeight: 1.2 }}>
-                For Site Owners
-              </h2>
-              <p style={{ fontSize: "0.9rem", lineHeight: 1.52, color: "rgba(218, 234, 244, 0.9)", margin: 0 }}>
+              <p style={{ fontSize: "0.9rem", lineHeight: 1.52, color: "rgba(218, 234, 244, 0.9)", margin: "2px 0 0" }}>
                 Free GDPR, CCPA &amp; TCPA compliance tag that stops tracker leaks — plus{" "}
                 <strong style={{ color: "#fde09b" }}>96.5%</strong> of ad and data revenue.
               </p>
@@ -562,19 +559,16 @@ export function LandingPage({
                       <line x1="12" y1="14" x2="17" y2="14" />
                     </svg>
                   </span>
-                  <span style={{ fontFamily: "var(--v2-mono)", fontSize: "0.7rem", fontWeight: 700, letterSpacing: "0.09em", textTransform: "uppercase", color: "#5eead4" }}>
-                    02 · Consumers
-                  </span>
+                  <h2 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.16rem", fontWeight: 700, letterSpacing: "-0.015em", color: "#ffffff", margin: 0, lineHeight: 1.15 }}>
+                    For Consumers
+                  </h2>
                 </div>
                 <span style={{ fontFamily: "var(--v2-mono)", fontSize: "0.66rem", fontWeight: 700, color: "#99f6e4", background: "rgba(20,184,166,0.16)", border: "1px solid rgba(94,234,212,0.28)", borderRadius: 999, padding: "3px 8px", whiteSpace: "nowrap" }}>
                   Free · Local
                 </span>
               </div>
 
-              <h2 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.3rem", fontWeight: 700, letterSpacing: "-0.015em", color: "#ffffff", margin: "2px 0 0", lineHeight: 1.2 }}>
-                For Consumers
-              </h2>
-              <p style={{ fontSize: "0.9rem", lineHeight: 1.52, color: "rgba(218, 234, 244, 0.9)", margin: 0 }}>
+              <p style={{ fontSize: "0.9rem", lineHeight: 1.52, color: "rgba(218, 234, 244, 0.9)", margin: "2px 0 0" }}>
                 Living History private browser memory that stays on your device — paired with quiet
                 OfferBox perks.
               </p>
@@ -638,19 +632,16 @@ export function LandingPage({
                       <path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6" />
                     </svg>
                   </span>
-                  <span style={{ fontFamily: "var(--v2-mono)", fontSize: "0.7rem", fontWeight: 700, letterSpacing: "0.09em", textTransform: "uppercase", color: "#93c5fd" }}>
-                    03 · Data &amp; AI Buyers
-                  </span>
+                  <h2 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.14rem", fontWeight: 700, letterSpacing: "-0.015em", color: "#ffffff", margin: 0, lineHeight: 1.15 }}>
+                    For Data &amp; AI Buyers
+                  </h2>
                 </div>
                 <span style={{ fontFamily: "var(--v2-mono)", fontSize: "0.66rem", fontWeight: 700, color: "#bae6fd", background: "rgba(56,189,248,0.16)", border: "1px solid rgba(125,211,252,0.28)", borderRadius: 999, padding: "3px 8px", whiteSpace: "nowrap" }}>
                   API · MCP
                 </span>
               </div>
 
-              <h2 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.3rem", fontWeight: 700, letterSpacing: "-0.015em", color: "#ffffff", margin: "2px 0 0", lineHeight: 1.2 }}>
-                For Data &amp; AI Buyers
-              </h2>
-              <p style={{ fontSize: "0.9rem", lineHeight: 1.52, color: "rgba(218, 234, 244, 0.9)", margin: 0 }}>
+              <p style={{ fontSize: "0.9rem", lineHeight: 1.52, color: "rgba(218, 234, 244, 0.9)", margin: "2px 0 0" }}>
                 Live zero-PII intent feeds for ads, Snowflake &amp; BigQuery pipelines, and AI
                 agents via API or MCP.
               </p>
