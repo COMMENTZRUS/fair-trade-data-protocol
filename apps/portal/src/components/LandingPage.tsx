@@ -388,105 +388,147 @@ export function LandingPage({
             </p>
           </div>
 
-          {/* 3 Clear Doors */}
+          {/* 3 Clear Doors — Dark Frosted-Glass Hero Cards */}
+          <style>{`
+            .ftd-door-card {
+              position: relative;
+              overflow: hidden;
+              border-radius: 18px;
+              padding: 22px 22px 19px;
+              display: flex;
+              flex-direction: column;
+              gap: 11px;
+              backdrop-filter: blur(14px);
+              -webkit-backdrop-filter: blur(14px);
+              box-shadow: 0 24px 48px -22px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+              transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+            }
+            .ftd-door-card:hover {
+              transform: translateY(-4px);
+            }
+            .ftd-door-gold {
+              background:
+                radial-gradient(240px 140px at 14% 0%, rgba(228, 156, 48, 0.22), transparent 72%),
+                linear-gradient(168deg, rgba(16, 45, 64, 0.84) 0%, rgba(6, 21, 33, 0.92) 100%);
+              border: 1px solid rgba(244, 193, 98, 0.34);
+            }
+            .ftd-door-gold:hover {
+              border-color: rgba(244, 193, 98, 0.72);
+              box-shadow: 0 28px 54px -22px rgba(228, 156, 48, 0.35), inset 0 1px 0 rgba(255, 232, 180, 0.28);
+            }
+            .ftd-door-teal {
+              background:
+                radial-gradient(240px 140px at 14% 0%, rgba(20, 184, 166, 0.24), transparent 72%),
+                linear-gradient(168deg, rgba(13, 47, 62, 0.84) 0%, rgba(6, 21, 33, 0.92) 100%);
+              border: 1px solid rgba(94, 234, 212, 0.32);
+            }
+            .ftd-door-teal:hover {
+              border-color: rgba(94, 234, 212, 0.72);
+              box-shadow: 0 28px 54px -22px rgba(20, 184, 166, 0.34), inset 0 1px 0 rgba(153, 246, 228, 0.28);
+            }
+            .ftd-door-blue {
+              background:
+                radial-gradient(240px 140px at 14% 0%, rgba(56, 189, 248, 0.22), transparent 72%),
+                linear-gradient(168deg, rgba(15, 44, 68, 0.84) 0%, rgba(6, 21, 33, 0.92) 100%);
+              border: 1px solid rgba(125, 211, 252, 0.32);
+            }
+            .ftd-door-blue:hover {
+              border-color: rgba(125, 211, 252, 0.72);
+              box-shadow: 0 28px 54px -22px rgba(56, 189, 248, 0.34), inset 0 1px 0 rgba(186, 230, 253, 0.28);
+            }
+            .ftd-door-cta-teal {
+              background: linear-gradient(135deg, #14b8a6 0%, #0f766e 100%);
+              color: #ffffff;
+              border: 1px solid rgba(153, 246, 228, 0.36);
+              box-shadow: 0 10px 22px -12px rgba(20, 184, 166, 0.7);
+            }
+            .ftd-door-cta-teal:hover {
+              filter: brightness(1.07);
+              color: #ffffff;
+            }
+            .ftd-door-cta-blue {
+              background: linear-gradient(135deg, #0284c7 0%, #124e73 100%);
+              color: #ffffff;
+              border: 1px solid rgba(186, 230, 253, 0.34);
+              box-shadow: 0 10px 22px -12px rgba(14, 165, 233, 0.65);
+            }
+            .ftd-door-cta-blue:hover {
+              filter: brightness(1.08);
+              color: #ffffff;
+            }
+          `}</style>
+
           <div
             className="v2-grid-3"
             aria-label="Choose your starting point"
             style={{ alignItems: "stretch", gap: 18 }}
           >
             {/* Door 1: Site Owners */}
-            <article
-              style={{
-                background: "#ffffff",
-                color: "#0f293b",
-                borderRadius: 16,
-                borderTop: "4px solid #e49c30",
-                padding: "22px 22px 20px",
-                boxShadow: "0 22px 46px -20px rgba(0, 0, 0, 0.48)",
-                display: "flex",
-                flexDirection: "column",
-                gap: 11,
-              }}
-            >
-              <div
-                style={{
-                  fontFamily: "var(--v2-mono)",
-                  fontSize: "0.7rem",
-                  fontWeight: 700,
-                  letterSpacing: "0.08em",
-                  textTransform: "uppercase",
-                  color: "#7c4700",
-                }}
-              >
-                01 · Site Owners
+            <article className="ftd-door-card ftd-door-gold">
+              <div style={{ height: 3, position: "absolute", top: 0, left: 0, right: 0, background: "linear-gradient(90deg, #e49c30, #fde09b, rgba(228,156,48,0.18))" }} aria-hidden="true" />
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: 38,
+                      height: 38,
+                      borderRadius: 10,
+                      background: "rgba(228, 156, 48, 0.16)",
+                      border: "1px solid rgba(253, 224, 155, 0.38)",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fde09b" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                      <path d="m9 12 2 2 4-4" />
+                    </svg>
+                  </span>
+                  <span style={{ fontFamily: "var(--v2-mono)", fontSize: "0.7rem", fontWeight: 700, letterSpacing: "0.09em", textTransform: "uppercase", color: "#fde09b" }}>
+                    01 · Site Owners
+                  </span>
+                </div>
+                <span style={{ fontFamily: "var(--v2-mono)", fontSize: "0.66rem", fontWeight: 700, color: "#fde09b", background: "rgba(228,156,48,0.16)", border: "1px solid rgba(253,224,155,0.28)", borderRadius: 999, padding: "3px 8px", whiteSpace: "nowrap" }}>
+                  96.5% Split
+                </span>
               </div>
-              <h2
-                style={{
-                  fontFamily: "var(--ftd-font-display)",
-                  fontSize: "1.28rem",
-                  fontWeight: 700,
-                  letterSpacing: "-0.015em",
-                  color: "#0c1d2a",
-                  margin: 0,
-                  lineHeight: 1.2,
-                }}
-              >
+
+              <h2 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.3rem", fontWeight: 700, letterSpacing: "-0.015em", color: "#ffffff", margin: "2px 0 0", lineHeight: 1.2 }}>
                 For Site Owners
               </h2>
-              <p
-                style={{
-                  fontSize: "0.9rem",
-                  lineHeight: 1.52,
-                  color: "#2b4150",
-                  margin: 0,
-                }}
-              >
+              <p style={{ fontSize: "0.9rem", lineHeight: 1.52, color: "rgba(218, 234, 244, 0.9)", margin: 0 }}>
                 Free GDPR, CCPA &amp; TCPA compliance tag that stops tracker leaks — plus{" "}
-                <strong style={{ color: "#0c1d2a" }}>96.5%</strong> of ad and data revenue.
+                <strong style={{ color: "#fde09b" }}>96.5%</strong> of ad and data revenue.
               </p>
-              <ul
-                style={{
-                  listStyle: "none",
-                  padding: 0,
-                  margin: "2px 0 6px",
-                  display: "grid",
-                  gap: 6,
-                  fontSize: "0.84rem",
-                  color: "#1e3646",
-                }}
-              >
+              <ul style={{ listStyle: "none", padding: 0, margin: "4px 0 8px", display: "grid", gap: 7, fontSize: "0.84rem", color: "#e6f2f8" }}>
                 <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-                  <span style={{ color: "#15803d", fontWeight: 800 }} aria-hidden="true">✓</span>
+                  <span style={{ color: "#fde09b", fontWeight: 800 }} aria-hidden="true">✓</span>
                   <span>Free up to 10,000 consent records/year</span>
                 </li>
                 <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-                  <span style={{ color: "#15803d", fontWeight: 800 }} aria-hidden="true">✓</span>
+                  <span style={{ color: "#fde09b", fontWeight: 800 }} aria-hidden="true">✓</span>
                   <span>Works on WordPress, Shopify &amp; custom sites</span>
                 </li>
                 <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-                  <span style={{ color: "#15803d", fontWeight: 800 }} aria-hidden="true">✓</span>
+                  <span style={{ color: "#fde09b", fontWeight: 800 }} aria-hidden="true">✓</span>
                   <span>Keep 96.5% of every ad &amp; data payout</span>
                 </li>
               </ul>
-              <div style={{ marginTop: "auto", paddingTop: 6, display: "flex", flexDirection: "column", gap: 8 }}>
+              <div style={{ marginTop: "auto", paddingTop: 4, display: "flex", flexDirection: "column", gap: 9 }}>
                 <a
                   href="#onboard"
                   className="v2-btn v2-btn-gold"
-                  style={{ width: "100%", minHeight: 42 }}
+                  style={{ width: "100%", minHeight: 43, fontWeight: 800 }}
                   onClick={handleRouteClick(onOpenOnboard)}
                 >
                   Install in 5 Min →
                 </a>
                 <a
                   href="#compliance"
-                  style={{
-                    textAlign: "center",
-                    fontSize: "0.8rem",
-                    fontWeight: 600,
-                    color: "#124e73",
-                    textDecoration: "underline",
-                    textUnderlineOffset: 3,
-                  }}
+                  style={{ textAlign: "center", fontSize: "0.8rem", fontWeight: 600, color: "#fde09b", textDecoration: "underline", textUnderlineOffset: 3 }}
                   onClick={handleRouteClick(onOpenComplianceProofs || onOpenOnboard)}
                 >
                   See Compliance Plans
@@ -495,84 +537,66 @@ export function LandingPage({
             </article>
 
             {/* Door 2: Consumers */}
-            <article
-              style={{
-                background: "#ffffff",
-                color: "#0f293b",
-                borderRadius: 16,
-                borderTop: "4px solid #0f766e",
-                padding: "22px 22px 20px",
-                boxShadow: "0 22px 46px -20px rgba(0, 0, 0, 0.48)",
-                display: "flex",
-                flexDirection: "column",
-                gap: 11,
-              }}
-            >
-              <div
-                style={{
-                  fontFamily: "var(--v2-mono)",
-                  fontSize: "0.7rem",
-                  fontWeight: 700,
-                  letterSpacing: "0.08em",
-                  textTransform: "uppercase",
-                  color: "#0b544d",
-                }}
-              >
-                02 · Consumers
+            <article className="ftd-door-card ftd-door-teal">
+              <div style={{ height: 3, position: "absolute", top: 0, left: 0, right: 0, background: "linear-gradient(90deg, #14b8a6, #5eead4, rgba(20,184,166,0.18))" }} aria-hidden="true" />
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: 38,
+                      height: 38,
+                      borderRadius: 10,
+                      background: "rgba(20, 184, 166, 0.16)",
+                      border: "1px solid rgba(94, 234, 212, 0.36)",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#5eead4" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="3" y="4" width="18" height="16" rx="3" />
+                      <line x1="3" y1="9" x2="21" y2="9" />
+                      <circle cx="8" cy="14" r="1.5" />
+                      <line x1="12" y1="14" x2="17" y2="14" />
+                    </svg>
+                  </span>
+                  <span style={{ fontFamily: "var(--v2-mono)", fontSize: "0.7rem", fontWeight: 700, letterSpacing: "0.09em", textTransform: "uppercase", color: "#5eead4" }}>
+                    02 · Consumers
+                  </span>
+                </div>
+                <span style={{ fontFamily: "var(--v2-mono)", fontSize: "0.66rem", fontWeight: 700, color: "#99f6e4", background: "rgba(20,184,166,0.16)", border: "1px solid rgba(94,234,212,0.28)", borderRadius: 999, padding: "3px 8px", whiteSpace: "nowrap" }}>
+                  Free · Local
+                </span>
               </div>
-              <h2
-                style={{
-                  fontFamily: "var(--ftd-font-display)",
-                  fontSize: "1.28rem",
-                  fontWeight: 700,
-                  letterSpacing: "-0.015em",
-                  color: "#0c1d2a",
-                  margin: 0,
-                  lineHeight: 1.2,
-                }}
-              >
+
+              <h2 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.3rem", fontWeight: 700, letterSpacing: "-0.015em", color: "#ffffff", margin: "2px 0 0", lineHeight: 1.2 }}>
                 For Consumers
               </h2>
-              <p
-                style={{
-                  fontSize: "0.9rem",
-                  lineHeight: 1.52,
-                  color: "#2b4150",
-                  margin: 0,
-                }}
-              >
-                Living History private browser memory that stays on your device — paired with
-                quiet OfferBox perks.
+              <p style={{ fontSize: "0.9rem", lineHeight: 1.52, color: "rgba(218, 234, 244, 0.9)", margin: 0 }}>
+                Living History private browser memory that stays on your device — paired with quiet
+                OfferBox perks.
               </p>
-              <ul
-                style={{
-                  listStyle: "none",
-                  padding: 0,
-                  margin: "2px 0 6px",
-                  display: "grid",
-                  gap: 6,
-                  fontSize: "0.84rem",
-                  color: "#1e3646",
-                }}
-              >
+              <ul style={{ listStyle: "none", padding: 0, margin: "4px 0 8px", display: "grid", gap: 7, fontSize: "0.84rem", color: "#e6f2f8" }}>
                 <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-                  <span style={{ color: "#15803d", fontWeight: 800 }} aria-hidden="true">✓</span>
+                  <span style={{ color: "#5eead4", fontWeight: 800 }} aria-hidden="true">✓</span>
                   <span>Search &amp; chat with past research locally</span>
                 </li>
                 <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-                  <span style={{ color: "#15803d", fontWeight: 800 }} aria-hidden="true">✓</span>
+                  <span style={{ color: "#5eead4", fontWeight: 800 }} aria-hidden="true">✓</span>
                   <span>Quiet OfferBox perks — zero pop-ups or spam</span>
                 </li>
                 <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-                  <span style={{ color: "#15803d", fontWeight: 800 }} aria-hidden="true">✓</span>
+                  <span style={{ color: "#5eead4", fontWeight: 800 }} aria-hidden="true">✓</span>
                   <span>Free sidebar with no account required</span>
                 </li>
               </ul>
-              <div style={{ marginTop: "auto", paddingTop: 6, display: "flex", flexDirection: "column", gap: 8 }}>
+              <div style={{ marginTop: "auto", paddingTop: 4, display: "flex", flexDirection: "column", gap: 9 }}>
                 <a
                   href="#living-history"
-                  className="v2-btn v2-btn-primary"
-                  style={{ width: "100%", minHeight: 42 }}
+                  className="v2-btn ftd-door-cta-teal"
+                  style={{ width: "100%", minHeight: 43, fontWeight: 800 }}
                   onClick={handleRouteClick(
                     onOpenLivingHistory || (() => scrollToSection("fair-trade-data-passport"))
                   )}
@@ -581,14 +605,7 @@ export function LandingPage({
                 </a>
                 <a
                   href="#fair-trade-data-passport"
-                  style={{
-                    textAlign: "center",
-                    fontSize: "0.8rem",
-                    fontWeight: 600,
-                    color: "#0b544d",
-                    textDecoration: "underline",
-                    textUnderlineOffset: 3,
-                  }}
+                  style={{ textAlign: "center", fontSize: "0.8rem", fontWeight: 600, color: "#99f6e4", textDecoration: "underline", textUnderlineOffset: 3 }}
                   onClick={handleRouteClick(() => scrollToSection("fair-trade-data-passport"))}
                 >
                   Preview Living History ↓
@@ -597,84 +614,65 @@ export function LandingPage({
             </article>
 
             {/* Door 3: Data & AI Buyers */}
-            <article
-              style={{
-                background: "#ffffff",
-                color: "#0f293b",
-                borderRadius: 16,
-                borderTop: "4px solid #124e73",
-                padding: "22px 22px 20px",
-                boxShadow: "0 22px 46px -20px rgba(0, 0, 0, 0.48)",
-                display: "flex",
-                flexDirection: "column",
-                gap: 11,
-              }}
-            >
-              <div
-                style={{
-                  fontFamily: "var(--v2-mono)",
-                  fontSize: "0.7rem",
-                  fontWeight: 700,
-                  letterSpacing: "0.08em",
-                  textTransform: "uppercase",
-                  color: "#124e73",
-                }}
-              >
-                03 · Data &amp; AI Buyers
+            <article className="ftd-door-card ftd-door-blue">
+              <div style={{ height: 3, position: "absolute", top: 0, left: 0, right: 0, background: "linear-gradient(90deg, #0284c7, #7dd3fc, rgba(56,189,248,0.18))" }} aria-hidden="true" />
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: 38,
+                      height: 38,
+                      borderRadius: 10,
+                      background: "rgba(56, 189, 248, 0.16)",
+                      border: "1px solid rgba(125, 211, 252, 0.36)",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#7dd3fc" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <ellipse cx="12" cy="5" rx="8" ry="3" />
+                      <path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
+                      <path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6" />
+                    </svg>
+                  </span>
+                  <span style={{ fontFamily: "var(--v2-mono)", fontSize: "0.7rem", fontWeight: 700, letterSpacing: "0.09em", textTransform: "uppercase", color: "#93c5fd" }}>
+                    03 · Data &amp; AI Buyers
+                  </span>
+                </div>
+                <span style={{ fontFamily: "var(--v2-mono)", fontSize: "0.66rem", fontWeight: 700, color: "#bae6fd", background: "rgba(56,189,248,0.16)", border: "1px solid rgba(125,211,252,0.28)", borderRadius: 999, padding: "3px 8px", whiteSpace: "nowrap" }}>
+                  API · MCP
+                </span>
               </div>
-              <h2
-                style={{
-                  fontFamily: "var(--ftd-font-display)",
-                  fontSize: "1.28rem",
-                  fontWeight: 700,
-                  letterSpacing: "-0.015em",
-                  color: "#0c1d2a",
-                  margin: 0,
-                  lineHeight: 1.2,
-                }}
-              >
+
+              <h2 style={{ fontFamily: "var(--ftd-font-display)", fontSize: "1.3rem", fontWeight: 700, letterSpacing: "-0.015em", color: "#ffffff", margin: "2px 0 0", lineHeight: 1.2 }}>
                 For Data &amp; AI Buyers
               </h2>
-              <p
-                style={{
-                  fontSize: "0.9rem",
-                  lineHeight: 1.52,
-                  color: "#2b4150",
-                  margin: 0,
-                }}
-              >
+              <p style={{ fontSize: "0.9rem", lineHeight: 1.52, color: "rgba(218, 234, 244, 0.9)", margin: 0 }}>
                 Live zero-PII intent feeds for ads, Snowflake &amp; BigQuery pipelines, and AI
                 agents via API or MCP.
               </p>
-              <ul
-                style={{
-                  listStyle: "none",
-                  padding: 0,
-                  margin: "2px 0 6px",
-                  display: "grid",
-                  gap: 6,
-                  fontSize: "0.84rem",
-                  color: "#1e3646",
-                }}
-              >
+              <ul style={{ listStyle: "none", padding: 0, margin: "4px 0 8px", display: "grid", gap: 7, fontSize: "0.84rem", color: "#e6f2f8" }}>
                 <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-                  <span style={{ color: "#15803d", fontWeight: 800 }} aria-hidden="true">✓</span>
+                  <span style={{ color: "#7dd3fc", fontWeight: 800 }} aria-hidden="true">✓</span>
                   <span>Verified consent with zero personal info</span>
                 </li>
                 <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-                  <span style={{ color: "#15803d", fontWeight: 800 }} aria-hidden="true">✓</span>
+                  <span style={{ color: "#7dd3fc", fontWeight: 800 }} aria-hidden="true">✓</span>
                   <span>Built for ads, Snowflake &amp; BigQuery</span>
                 </li>
                 <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-                  <span style={{ color: "#15803d", fontWeight: 800 }} aria-hidden="true">✓</span>
+                  <span style={{ color: "#7dd3fc", fontWeight: 800 }} aria-hidden="true">✓</span>
                   <span>Direct access via REST API or remote MCP</span>
                 </li>
               </ul>
-              <div style={{ marginTop: "auto", paddingTop: 6, display: "flex", flexDirection: "column", gap: 8 }}>
+              <div style={{ marginTop: "auto", paddingTop: 4, display: "flex", flexDirection: "column", gap: 9 }}>
                 <a
                   href="#data-unions"
-                  className="v2-btn v2-btn-primary"
-                  style={{ width: "100%", minHeight: 42 }}
+                  className="v2-btn ftd-door-cta-blue"
+                  style={{ width: "100%", minHeight: 43, fontWeight: 800 }}
                   onClick={handleRouteClick(
                     onOpenDataUnions || (() => scrollToSection("talk-to-your-data-unions"))
                   )}
@@ -683,14 +681,7 @@ export function LandingPage({
                 </a>
                 <a
                   href="#developers"
-                  style={{
-                    textAlign: "center",
-                    fontSize: "0.8rem",
-                    fontWeight: 600,
-                    color: "#124e73",
-                    textDecoration: "underline",
-                    textUnderlineOffset: 3,
-                  }}
+                  style={{ textAlign: "center", fontSize: "0.8rem", fontWeight: 600, color: "#bae6fd", textDecoration: "underline", textUnderlineOffset: 3 }}
                   onClick={handleRouteClick(onOpenDevelopers)}
                 >
                   API &amp; MCP Docs
@@ -703,8 +694,12 @@ export function LandingPage({
             className="v2-hero-trust-row"
             style={{
               justifyContent: "center",
-              marginTop: 20,
-              color: "rgba(235, 245, 250, 0.88)",
+              marginTop: 22,
+              padding: "10px 18px",
+              borderRadius: 999,
+              background: "rgba(6, 22, 34, 0.56)",
+              border: "1px solid rgba(148, 200, 220, 0.2)",
+              color: "rgba(235, 245, 250, 0.9)",
             }}
           >
             <span className="v2-hero-trust-item">✓ 96.5% to Websites · 3.5% Foundation</span>
