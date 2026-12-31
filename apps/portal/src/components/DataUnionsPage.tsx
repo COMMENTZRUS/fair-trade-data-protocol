@@ -11,6 +11,7 @@ import { fetchWithTimeout, isSafeArweaveUrl, isSafeSolscanUrl } from "../lib/saf
 import { DataUnionChatHub } from "./DataUnionChatHub";
 import { PixelImportCard } from "./PixelImportCard";
 import { SiteOwnerGuideBar } from "./SiteOwnerGuideBar";
+import { UnionFeedIcon } from "./UnionFeedIcon";
 
 interface DataUnionsPageProps {
   nodeUrl?: string;
@@ -1597,11 +1598,14 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
                         </span>
                       </div>
 
-                      <div>
-                        <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.18rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 4px" }}>{u.name}</h3>
-                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                          <code style={{ fontFamily: "var(--v2-mono)", fontSize: "0.73rem", color: "var(--v2-slate)", background: "var(--v2-sand)", padding: "2px 7px", borderRadius: 6 }}>{u.id}</code>
-                          <button type="button" onClick={() => handleCopy("Union ID", u.id)} style={{ background: "none", border: "none", padding: 0, cursor: "pointer", fontSize: "0.73rem", fontWeight: 700, color: "#156d65" }}>Copy ID</button>
+                      <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
+                        <UnionFeedIcon id={u.id} category={u.category} name={u.name} size={46} />
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.14rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 5px", lineHeight: 1.25 }}>{u.name}</h3>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                            <code style={{ fontFamily: "var(--v2-mono)", fontSize: "0.73rem", color: "var(--v2-slate)", background: "var(--v2-sand)", padding: "2px 7px", borderRadius: 6 }}>{u.id}</code>
+                            <button type="button" onClick={() => handleCopy("Union ID", u.id)} style={{ background: "none", border: "none", padding: 0, cursor: "pointer", fontSize: "0.73rem", fontWeight: 700, color: "#156d65" }}>Copy ID</button>
+                          </div>
                         </div>
                       </div>
 
@@ -1662,12 +1666,15 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
             <div className="v2-container">
               <div className="v2-card" style={{ padding: 24 }}>
                 <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-start", gap: 14, marginBottom: 14 }}>
-                  <div>
-                    <h2 className="v2-section-h2" style={{ fontSize: "clamp(1.35rem, 2.4vw, 1.85rem)", marginBottom: 4 }}>{selectedUnion.name}</h2>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", fontSize: "0.82rem", color: "var(--v2-slate)" }}>
-                      <code style={{ fontFamily: "var(--v2-mono)", background: "var(--v2-sand)", padding: "2px 7px", borderRadius: 6 }}>{selectedUnion.id}</code>
-                      <strong style={{ color: "var(--v2-navy)" }}>{formatUsdc(selectedUnion.pricePerQueryUsdc)} USDC / query</strong>
-                      {selectedUnion.qualitySla && <span className="v2-pill gold">Quality SLA {selectedUnion.qualitySla.score}/100 ({selectedUnion.qualitySla.grade})</span>}
+                  <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                    <UnionFeedIcon id={selectedUnion.id} category={selectedUnion.category} name={selectedUnion.name} size={44} />
+                    <div>
+                      <h2 className="v2-section-h2" style={{ fontSize: "clamp(1.35rem, 2.4vw, 1.85rem)", marginBottom: 4 }}>{selectedUnion.name}</h2>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", fontSize: "0.82rem", color: "var(--v2-slate)" }}>
+                        <code style={{ fontFamily: "var(--v2-mono)", background: "var(--v2-sand)", padding: "2px 7px", borderRadius: 6 }}>{selectedUnion.id}</code>
+                        <strong style={{ color: "var(--v2-navy)" }}>{formatUsdc(selectedUnion.pricePerQueryUsdc)} USDC / query</strong>
+                        {selectedUnion.qualitySla && <span className="v2-pill gold">Quality SLA {selectedUnion.qualitySla.score}/100 ({selectedUnion.qualitySla.grade})</span>}
+                      </div>
                     </div>
                   </div>
                   <select
