@@ -41,6 +41,12 @@ const LEARN_DROPDOWN_ITEMS: Array<{ topic: LearnTopic; title: string; subtitle: 
     mobileLabel: "How It Works",
   },
   {
+    topic: "light-nodes",
+    title: "Light Node Program",
+    subtitle: "How everyday browsers verify zero-PII proofs in real time",
+    mobileLabel: "Light Node Program",
+  },
+  {
     topic: "data-unions",
     title: "Data Unions & Payouts",
     subtitle: "How websites pool safe trends & split US Dollars",

@@ -314,6 +314,9 @@ export default function App() {
         setView("learn");
       } else if (h === "developers" || h === "api" || h === "docs") {
         setView("developers");
+      } else if (h === "light-nodes" || h === "light-node-program") {
+        setLearnTopic("light-nodes");
+        setView("learn");
       } else if (
         h === "how-it-works" ||
         h === "user-journey" ||

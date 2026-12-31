@@ -11,9 +11,11 @@ import {
   SOLANA_DEVNET_PROGRAMS,
   SOLANA_MAINNET_PROGRAMS,
 } from "../lib/constants";
+import { LightNodeProgramPage } from "./LightNodeProgramPage";
 
 export type LearnTopic =
   | "how-it-works"
+  | "light-nodes"
   | "user-journey"
   | "data-unions"
   | "privacy-defradb"
@@ -28,6 +30,7 @@ interface LearnProps {
 
 const LEARN_TABS: Array<{ id: LearnTopic; label: string }> = [
   { id: "how-it-works", label: "How It Works" },
+  { id: "light-nodes", label: "Light Node Program" },
   { id: "user-journey", label: "User Journey" },
   { id: "data-unions", label: "Data Unions & Splits" },
   { id: "privacy-defradb", label: "Privacy & Source DefraDB" },
@@ -1159,6 +1162,14 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
               </a>
             </div>
           </div>
+        )}
+
+        {/* ==================== 6. LIGHT NODE PROGRAM (VISUAL EXPLAINER) ==================== */}
+        {topic === "light-nodes" && (
+          <LightNodeProgramPage
+            onOpenOnboard={onOpenOnboard}
+            onSelectRoadmap={() => onSelectTopic("roadmap")}
+          />
         )}
       </div>
     </main>
