@@ -358,7 +358,7 @@ export function LandingPage({
       {/* ==================== BAND 1: HERO + 3 CLEAR BUYER DOORS ==================== */}
       <section className="v2-hero" style={{ padding: "34px 0 28px" }}>
         <div className="v2-container" style={{ position: "relative", zIndex: 2 }}>
-          <div style={{ maxWidth: 800, margin: "0 auto 26px", textAlign: "center" }}>
+          <div style={{ maxWidth: 920, margin: "0 auto 26px", textAlign: "center" }}>
             <h1
               className="v2-hero-title"
               style={{
@@ -367,8 +367,9 @@ export function LandingPage({
                 marginBottom: 12,
               }}
             >
-              Keep Data Private.{" "}
-              <span className="v2-gradient-text">Get Paid Fairly.</span>
+              A Privacy-First{" "}
+              <span className="v2-gradient-text">Behavioral Data Layer</span>{" "}
+              for the Open Web.
             </h1>
 
             <p
