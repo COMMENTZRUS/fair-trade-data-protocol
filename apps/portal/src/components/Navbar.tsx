@@ -348,15 +348,6 @@ export function Navbar({
           </nav>
 
           <div className="v2-nav-cta-group">
-            <a
-              href="/onboard"
-              aria-current={view === "onboard" ? "page" : undefined}
-              className="v2-btn v2-btn-outline v2-btn-sm"
-              onClick={handleNavAnchorClick(onOpenOnboard)}
-            >
-              Connect Site
-            </a>
-
             {isSignedIn ? (
               <>
                 <a
@@ -364,28 +355,37 @@ export function Navbar({
                   aria-current={view === "dashboard" ? "page" : undefined}
                   className="v2-btn v2-btn-primary v2-btn-sm"
                   onClick={handleNavAnchorClick(onOpenDashboard)}
-                  title="Open your Live Data Union Dashboard"
+                  title={`Open Dashboard (${accountLabel})`}
                 >
-                  {accountLabel}
+                  Dashboard
                 </a>
                 <button
                   type="button"
-                  className="v2-nav-item"
-                  style={{ fontSize: "0.78rem", padding: "6px 8px" }}
+                  className="v2-btn v2-btn-outline v2-btn-sm"
                   onClick={() => { closeAllMenus(); onSignOut(); }}
                 >
                   Sign Out
                 </button>
               </>
             ) : (
-              <button
-                type="button"
-                className="v2-btn v2-btn-primary v2-btn-sm"
-                onClick={() => { closeAllMenus(); onSignIn(); }}
-                data-testid="navbar-privy-login"
-              >
-                {privyEnabled ? "Log In" : "Connect Wallet"}
-              </button>
+              <>
+                <a
+                  href="/onboard"
+                  aria-current={view === "onboard" ? "page" : undefined}
+                  className="v2-btn v2-btn-outline v2-btn-sm"
+                  onClick={handleNavAnchorClick(onOpenOnboard)}
+                >
+                  Connect Site
+                </a>
+                <button
+                  type="button"
+                  className="v2-btn v2-btn-primary v2-btn-sm"
+                  onClick={() => { closeAllMenus(); onSignIn(); }}
+                  data-testid="navbar-privy-login"
+                >
+                  {privyEnabled ? "Sign In" : "Connect Wallet"}
+                </button>
+              </>
             )}
           </div>
 
@@ -406,7 +406,7 @@ export function Navbar({
                 onClick={() => { closeAllMenus(); onSignIn(); }}
                 data-testid="mobile-privy-login"
               >
-                {privyEnabled ? "Log In" : "Connect"}
+                {privyEnabled ? "Sign In" : "Connect"}
               </button>
             )}
 
@@ -537,33 +537,47 @@ export function Navbar({
           </a>
 
           <div style={{ marginTop: "12px", display: "flex", gap: "8px", flexWrap: "wrap" }}>
-            <a
-              href="/onboard"
-              aria-current={view === "onboard" ? "page" : undefined}
-              className="v2-btn v2-btn-gold v2-btn-sm"
-              style={{ flex: 1 }}
-              onClick={handleNavAnchorClick(onOpenOnboard)}
-            >
-              Connect Site
-            </a>
             {isSignedIn ? (
-              <button
-                type="button"
-                className="v2-btn v2-btn-outline v2-btn-sm"
-                style={{ flex: 1 }}
-                onClick={() => { closeAllMenus(); onSignOut(); }}
-              >
-                Sign Out
-              </button>
+              <>
+                <a
+                  href="/dashboard"
+                  aria-current={view === "dashboard" ? "page" : undefined}
+                  className="v2-btn v2-btn-primary v2-btn-sm"
+                  style={{ flex: 1 }}
+                  onClick={handleNavAnchorClick(onOpenDashboard)}
+                  title={`Open Dashboard (${accountLabel})`}
+                >
+                  Dashboard
+                </a>
+                <button
+                  type="button"
+                  className="v2-btn v2-btn-outline v2-btn-sm"
+                  style={{ flex: 1 }}
+                  onClick={() => { closeAllMenus(); onSignOut(); }}
+                >
+                  Sign Out
+                </button>
+              </>
             ) : (
-              <button
-                type="button"
-                className="v2-btn v2-btn-primary v2-btn-sm"
-                style={{ flex: 1 }}
-                onClick={() => { closeAllMenus(); onSignIn(); }}
-              >
-                {privyEnabled ? "Log In" : "Connect Wallet"}
-              </button>
+              <>
+                <a
+                  href="/onboard"
+                  aria-current={view === "onboard" ? "page" : undefined}
+                  className="v2-btn v2-btn-gold v2-btn-sm"
+                  style={{ flex: 1 }}
+                  onClick={handleNavAnchorClick(onOpenOnboard)}
+                >
+                  Connect Site
+                </a>
+                <button
+                  type="button"
+                  className="v2-btn v2-btn-primary v2-btn-sm"
+                  style={{ flex: 1 }}
+                  onClick={() => { closeAllMenus(); onSignIn(); }}
+                >
+                  {privyEnabled ? "Sign In" : "Connect Wallet"}
+                </button>
+              </>
             )}
           </div>
         </div>
