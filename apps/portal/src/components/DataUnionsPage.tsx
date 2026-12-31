@@ -1524,8 +1524,6 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
         </div>
       </section>
 
-      <SiteOwnerGuideBar />
-
       {/* ==================== SECTION 1: LIVE DATA UNIONS ==================== */}
       {activeSection === "unions" && (
         <>
@@ -2064,6 +2062,10 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
                   </div>
                 )}
               </div>
+            </div>
+
+            <div className="v2-container" style={{ marginTop: 22 }}>
+              <SiteOwnerGuideBar variant="inline" />
             </div>
 
             <div className="v2-container" style={{ marginTop: 22 }}>
