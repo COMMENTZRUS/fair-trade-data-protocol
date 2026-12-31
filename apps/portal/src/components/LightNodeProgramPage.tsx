@@ -197,7 +197,7 @@ function FirewallSvg() {
       <g>
         {/* Sensitive cards/envelopes bouncing down into safe */}
         <path
-          d="M 180 96 C 280 90, 390 100, 415 112 C 365 130, 315 148, 302 162"
+          d="M 180 96 C 280 90, 390 100, 415 112 C 365 130, 315 144, 302 158"
           fill="none"
           stroke="#c2410c"
           strokeWidth="2.5"
@@ -214,13 +214,13 @@ function FirewallSvg() {
       </g>
 
       {/* Rebound chute to Local Safe */}
-      <g transform="translate(230,158)">
-        <rect x="0" y="0" width="144" height="66" rx="10" fill="#334155" stroke="#0f293b" strokeWidth="2" />
-        <circle cx="34" cy="33" r="16" fill="#475569" stroke="#cbd5e1" strokeWidth="2" />
-        <text x="90" y="29" textAnchor="middle" fill="#fde09b" fontSize="11.5" fontWeight="700">
+      <g transform="translate(210,158)">
+        <rect x="0" y="0" width="184" height="66" rx="10" fill="#334155" stroke="#0f293b" strokeWidth="2" />
+        <circle cx="32" cy="33" r="15" fill="#475569" stroke="#cbd5e1" strokeWidth="2" />
+        <text x="114" y="29" textAnchor="middle" fill="#fde09b" fontSize="11.5" fontWeight="700">
           FtdpPiiVault
         </text>
-        <text x="90" y="45" textAnchor="middle" fill="#e2e8f0" fontSize="10">
+        <text x="114" y="46" textAnchor="middle" fill="#e2e8f0" fontSize="10">
           AES-256-GCM · Local
         </text>
       </g>
