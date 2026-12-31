@@ -1765,36 +1765,10 @@ export function LandingPage({
         </div>
       </section>
 
-      {/* ==================== BAND 8: TOP 5 FAQs & FINAL CTA ==================== */}
+      {/* ==================== BAND 8: CTA & TOP 5 FAQs ==================== */}
       <section className="v2-band v2-band-sand">
         <div className="v2-container">
-          <div style={{ maxWidth: 820, margin: "0 auto" }}>
-            <div style={{ textAlign: "center", marginBottom: 24 }}>
-              <h2 className="v2-section-h2">Frequently Asked Questions</h2>
-            </div>
-
-            {FAQ_ITEMS.map((item, idx) => {
-              const isOpen = openFaq === idx;
-              return (
-                <div key={item.q} className="v2-faq-item">
-                  <button
-                    type="button"
-                    className="v2-faq-trigger"
-                    aria-expanded={isOpen}
-                    onClick={() => setOpenFaq(isOpen ? -1 : idx)}
-                  >
-                    <span>{item.q}</span>
-                    <span style={{ fontSize: "1.2rem", color: "var(--v2-gold)", fontWeight: 700 }}>
-                      {isOpen ? "−" : "+"}
-                    </span>
-                  </button>
-                  {isOpen && <div className="v2-faq-body">{item.a}</div>}
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="v2-band-dark v2-cta-banner">
+          <div className="v2-band-dark v2-cta-banner" style={{ marginTop: 0, marginBottom: 48 }}>
             <div style={{ maxWidth: 620 }}>
               <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 8 }}>
                 Protect Visitor Privacy — Keep 96.5% of Every Payout
@@ -1839,6 +1813,32 @@ export function LandingPage({
                 Firefox ↗
               </a>
             </div>
+          </div>
+
+          <div style={{ maxWidth: 820, margin: "0 auto" }}>
+            <div style={{ textAlign: "center", marginBottom: 24 }}>
+              <h2 className="v2-section-h2">Frequently Asked Questions</h2>
+            </div>
+
+            {FAQ_ITEMS.map((item, idx) => {
+              const isOpen = openFaq === idx;
+              return (
+                <div key={item.q} className="v2-faq-item">
+                  <button
+                    type="button"
+                    className="v2-faq-trigger"
+                    aria-expanded={isOpen}
+                    onClick={() => setOpenFaq(isOpen ? -1 : idx)}
+                  >
+                    <span>{item.q}</span>
+                    <span style={{ fontSize: "1.2rem", color: "var(--v2-gold)", fontWeight: 700 }}>
+                      {isOpen ? "−" : "+"}
+                    </span>
+                  </button>
+                  {isOpen && <div className="v2-faq-body">{item.a}</div>}
+                </div>
+              );
+            })}
           </div>
         </div>
       </section>
