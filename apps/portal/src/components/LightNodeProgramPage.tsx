@@ -1,5 +1,6 @@
 import React from "react";
 import { GITHUB_URL, LIVE_ZK_VALIDIUM_PROOFS } from "../lib/constants";
+import { LightNodeGuideBar } from "./LightNodeGuideBar";
 
 interface LightNodeProgramPageProps {
   onOpenOnboard: () => void;
@@ -714,6 +715,8 @@ export function LightNodeProgramPage({
           </nav>
         </div>
       </section>
+
+      <LightNodeGuideBar variant="inline" />
 
       {/* ==================== SECTION 01: CLIENT-SIDE PRIVACY FIREWALL ==================== */}
       <section
