@@ -1446,18 +1446,6 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
       {/* ==================== HERO ==================== */}
       <section className="v2-docs-banner">
         <div className="v2-container">
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 8, marginBottom: 14 }}>
-            <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={() => void loadLiveUnions()} disabled={loading}>
-              {loading ? "Refreshing..." : "↻ Refresh Live Data"}
-            </button>
-            <a className="v2-btn v2-btn-glass v2-btn-sm" href={verifiedArweaveHref} target="_blank" rel="noopener noreferrer">
-              {hasLiveProofLinks ? "Live Arweave Proof ↗" : "Latest Arweave Proof ↗"}
-            </a>
-            <a className="v2-btn v2-btn-glass v2-btn-sm" href={verifiedSolanaHref} target="_blank" rel="noopener noreferrer">
-              {hasLiveProofLinks ? "Live Solscan Memo ↗" : "Solscan Anchor Memo ↗"}
-            </a>
-          </div>
-
           <h1 className="v2-hero-title" style={{ fontSize: "clamp(1.95rem, 3.6vw, 2.85rem)", marginBottom: 12 }}>
             Live Fair Trade Data Unions
           </h1>
@@ -1499,28 +1487,41 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
             </div>
           </div>
 
-          {/* 5-Mode Data Unions Switcher */}
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }} role="tablist" aria-label="Data Unions sections">
-            {(
-              [
-                { id: "unions", label: "Live Data Unions" },
-                { id: "passes", label: "USDC Passes (24h / 30d / Annual)" },
-                { id: "algorithms", label: "Run Algorithms on Data" },
-                { id: "bounties", label: "Data Bounties" },
-                { id: "public-goods", label: "Free Open Data & AI Lineage" },
-              ] as const
-            ).map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                role="tab"
-                aria-selected={activeSection === m.id}
-                className={`v2-btn v2-btn-sm ${activeSection === m.id ? "v2-btn-gold" : "v2-btn-glass"}`}
-                onClick={() => setActiveSection(m.id)}
-              >
-                {m.label}
+          {/* 5-Mode Data Unions Switcher + Live Utility/Proof Actions */}
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }} role="tablist" aria-label="Data Unions sections">
+              {(
+                [
+                  { id: "unions", label: "Live Data Unions" },
+                  { id: "passes", label: "USDC Passes (24h / 30d / Annual)" },
+                  { id: "algorithms", label: "Run Algorithms on Data" },
+                  { id: "bounties", label: "Data Bounties" },
+                  { id: "public-goods", label: "Free Open Data & AI Lineage" },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeSection === m.id}
+                  className={`v2-btn v2-btn-sm ${activeSection === m.id ? "v2-btn-gold" : "v2-btn-glass"}`}
+                  onClick={() => setActiveSection(m.id)}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={() => void loadLiveUnions()} disabled={loading}>
+                {loading ? "Refreshing..." : "↻ Refresh Live Data"}
               </button>
-            ))}
+              <a className="v2-btn v2-btn-glass v2-btn-sm" href={verifiedArweaveHref} target="_blank" rel="noopener noreferrer">
+                {hasLiveProofLinks ? "Live Arweave Proof ↗" : "Latest Arweave Proof ↗"}
+              </a>
+              <a className="v2-btn v2-btn-glass v2-btn-sm" href={verifiedSolanaHref} target="_blank" rel="noopener noreferrer">
+                {hasLiveProofLinks ? "Live Solscan Memo ↗" : "Solscan Anchor Memo ↗"}
+              </a>
+            </div>
           </div>
         </div>
       </section>
