@@ -1875,6 +1875,12 @@ const res = await sendSmsWithFtdpGate({
         </div>
       </section>
 
+      <section className="v2-band v2-band-sand" style={{ paddingTop: 36, paddingBottom: 32 }}>
+        <div className="v2-container">
+          {billingPanel}
+        </div>
+      </section>
+
       <SiteOwnerGuideBar />
 
       {/* ==================== POST-SSL DATA TRANSPORT DIAGRAM ==================== */}
@@ -3076,7 +3082,7 @@ X-FTDP-Manifest: 0x8a3f9d2c...
             </div>
           </div>
 
-          {activeTab !== "billing" && billingPanel}
+          {embedded && activeTab !== "billing" && billingPanel}
 
           {/* Regional Legal Consent Wording Snapshot Viewer */}
           <div className="v2-card" style={{ padding: 22 }}>
