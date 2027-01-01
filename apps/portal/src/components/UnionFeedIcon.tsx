@@ -67,10 +67,10 @@ export function UnionFeedCover({
       style={{
         position: "relative",
         width: "100%",
-        height: 164,
+        height: 196,
         overflow: "hidden",
-        background: "#071825",
-        borderBottom: "1px solid rgba(15, 23, 42, 0.12)",
+        background: "#f8f4ea",
+        borderBottom: "1px solid rgba(15, 44, 64, 0.12)",
       }}
     >
       <img
@@ -82,19 +82,11 @@ export function UnionFeedCover({
         style={{
           width: "100%",
           height: "100%",
-          objectFit: "cover",
-          objectPosition: "center 44%",
+          objectFit: "contain",
+          objectPosition: "center 62%",
           display: "block",
-        }}
-      />
-      <div
-        aria-hidden="true"
-        style={{
-          position: "absolute",
-          inset: 0,
-          background:
-            "linear-gradient(180deg, rgba(4, 16, 26, 0.42) 0%, rgba(4, 16, 26, 0.08) 45%, rgba(4, 16, 26, 0.56) 100%)",
-          pointerEvents: "none",
+          padding: "22px 6px 2px",
+          boxSizing: "border-box",
         }}
       />
 
@@ -102,9 +94,9 @@ export function UnionFeedCover({
       <div
         style={{
           position: "absolute",
-          top: 12,
-          left: 14,
-          right: 14,
+          top: 10,
+          left: 12,
+          right: 12,
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
@@ -114,17 +106,16 @@ export function UnionFeedCover({
         <span
           style={{
             fontFamily: "var(--v2-mono)",
-            fontSize: "0.66rem",
+            fontSize: "0.64rem",
             fontWeight: 700,
             letterSpacing: "0.06em",
             textTransform: "uppercase",
-            color: "#e6f6fa",
-            background: "rgba(6, 23, 36, 0.62)",
-            backdropFilter: "blur(8px)",
-            WebkitBackdropFilter: "blur(8px)",
-            border: "1px solid rgba(190, 232, 242, 0.24)",
+            color: "#f8fafc",
+            background: "rgba(11, 35, 52, 0.9)",
+            border: "1px solid rgba(15, 44, 64, 0.18)",
             borderRadius: 999,
-            padding: "4px 10px",
+            padding: "3.5px 9px",
+            boxShadow: "0 4px 10px -6px rgba(15, 44, 64, 0.45)",
           }}
         >
           {categoryLabel}
@@ -133,15 +124,13 @@ export function UnionFeedCover({
           <span
             style={{
               fontFamily: "var(--v2-mono)",
-              fontSize: "0.66rem",
+              fontSize: "0.64rem",
               fontWeight: 600,
-              color: "#e2f1f6",
-              background: "rgba(6, 23, 36, 0.58)",
-              backdropFilter: "blur(8px)",
-              WebkitBackdropFilter: "blur(8px)",
-              border: "1px solid rgba(190, 232, 242, 0.18)",
+              color: "#0f2c40",
+              background: "rgba(255, 255, 255, 0.9)",
+              border: "1px solid rgba(15, 44, 64, 0.14)",
               borderRadius: 999,
-              padding: "4px 9px",
+              padding: "3px 9px",
             }}
           >
             {freshnessLabel}
@@ -149,41 +138,39 @@ export function UnionFeedCover({
         )}
       </div>
 
-      {/* Prominent official Panorama Protocol logo overlay on the Panorama feed cover */}
+      {/* Crisp compact official Panorama Protocol badge tucked in the clean bottom-left margin */}
       {isPanorama && (
         <div
           style={{
             position: "absolute",
-            bottom: 16,
-            left: 18,
+            bottom: 8,
+            left: 10,
             display: "inline-flex",
             alignItems: "center",
-            gap: 11,
-            background: "rgba(6, 18, 30, 0.68)",
-            backdropFilter: "blur(10px)",
-            WebkitBackdropFilter: "blur(10px)",
-            border: "1px solid rgba(255, 255, 255, 0.22)",
-            borderRadius: 12,
-            padding: "8px 14px 8px 9px",
-            boxShadow: "0 10px 24px -10px rgba(0, 0, 0, 0.65)",
+            gap: 7,
+            background: "rgba(11, 35, 52, 0.92)",
+            border: "1px solid rgba(255, 255, 255, 0.18)",
+            borderRadius: 10,
+            padding: "4px 9px 4px 5px",
+            boxShadow: "0 8px 18px -8px rgba(15, 44, 64, 0.5)",
           }}
         >
           <img
             src="/images/unions/panorama.svg"
             alt={`${name} logo`}
-            width={34}
-            height={34}
-            style={{ width: 34, height: 34, borderRadius: 8, display: "block" }}
+            width={24}
+            height={24}
+            style={{ width: 24, height: 24, borderRadius: 6, display: "block" }}
           />
-          <div style={{ display: "grid", gap: 1 }}>
+          <div style={{ display: "grid", gap: 0.5 }}>
             <span
               style={{
                 fontFamily: "var(--v2-mono)",
-                fontSize: "0.78rem",
+                fontSize: "0.65rem",
                 fontWeight: 800,
-                letterSpacing: "0.1em",
+                letterSpacing: "0.09em",
                 color: "#ffffff",
-                lineHeight: 1.1,
+                lineHeight: 1.05,
               }}
             >
               PANORAMA
@@ -191,11 +178,11 @@ export function UnionFeedCover({
             <span
               style={{
                 fontFamily: "var(--v2-mono)",
-                fontSize: "0.6rem",
+                fontSize: "0.52rem",
                 fontWeight: 600,
                 letterSpacing: "0.08em",
                 color: "#99f6e4",
-                lineHeight: 1.1,
+                lineHeight: 1.05,
               }}
             >
               PROTOCOL

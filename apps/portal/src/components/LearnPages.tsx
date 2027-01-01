@@ -849,34 +849,25 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
             {/* Featured Core Platforms (2-card highlight row) */}
             <div className="ftd-grid-2" style={{ marginTop: "1.5em", gap: "1.25em" }}>
               <div className="ftd-card-box" style={{ padding: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}>
-                <div style={{ position: "relative", height: 148, overflow: "hidden", background: "#061522" }}>
+                <div style={{ position: "relative", height: 172, overflow: "hidden", background: "#f8f4ea", borderBottom: "1px solid rgba(15, 44, 64, 0.1)" }}>
                   <img
                     src="/images/unions/panorama-cover.jpg"
                     alt=""
                     aria-hidden="true"
-                    style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                  />
-                  <div
-                    aria-hidden="true"
-                    style={{
-                      position: "absolute",
-                      inset: 0,
-                      background: "linear-gradient(180deg, rgba(6,21,34,0.22) 0%, rgba(6,21,34,0.72) 100%)",
-                    }}
+                    style={{ width: "100%", height: "100%", objectFit: "contain", objectPosition: "center", padding: "8px 6px 14px", boxSizing: "border-box", display: "block" }}
                   />
                   <div
                     style={{
                       position: "absolute",
-                      bottom: 12,
-                      left: 16,
+                      bottom: 10,
+                      left: 12,
                       display: "inline-flex",
                       alignItems: "center",
                       gap: 9,
-                      background: "rgba(6,18,30,0.68)",
-                      backdropFilter: "blur(8px)",
-                      border: "1px solid rgba(255,255,255,0.2)",
+                      background: "rgba(11,35,52,0.92)",
+                      border: "1px solid rgba(255,255,255,0.18)",
                       borderRadius: 10,
-                      padding: "6px 12px 6px 8px",
+                      padding: "5px 11px 5px 7px",
                     }}
                   >
                     <PanoramaMark size={26} alt="Panorama Protocol logo" />
@@ -908,34 +899,25 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
               </div>
 
               <div className="ftd-card-box" style={{ padding: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}>
-                <div style={{ position: "relative", height: 148, overflow: "hidden", background: "#071825" }}>
+                <div style={{ position: "relative", height: 172, overflow: "hidden", background: "#f8f4ea", borderBottom: "1px solid rgba(15, 44, 64, 0.1)" }}>
                   <img
                     src="/images/unions/news-crypto-cover.jpg"
                     alt=""
                     aria-hidden="true"
-                    style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                  />
-                  <div
-                    aria-hidden="true"
-                    style={{
-                      position: "absolute",
-                      inset: 0,
-                      background: "linear-gradient(180deg, rgba(6,21,34,0.22) 0%, rgba(6,21,34,0.72) 100%)",
-                    }}
+                    style={{ width: "100%", height: "100%", objectFit: "contain", objectPosition: "center", padding: "8px 6px 14px", boxSizing: "border-box", display: "block" }}
                   />
                   <div
                     style={{
                       position: "absolute",
-                      bottom: 12,
-                      left: 16,
+                      bottom: 10,
+                      left: 12,
                       display: "inline-flex",
                       alignItems: "center",
                       gap: 9,
-                      background: "rgba(6,18,30,0.68)",
-                      backdropFilter: "blur(8px)",
-                      border: "1px solid rgba(255,255,255,0.2)",
+                      background: "rgba(11,35,52,0.92)",
+                      border: "1px solid rgba(255,255,255,0.18)",
                       borderRadius: 10,
-                      padding: "6px 12px 6px 8px",
+                      padding: "5px 11px 5px 7px",
                     }}
                   >
                     <img src="/images/hero-logo.png" alt="Fair Trade Data logo" width={26} height={26} style={{ width: 26, height: 26, borderRadius: 6, display: "block" }} />
@@ -1055,35 +1037,27 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                   className="ftd-card-box"
                   style={{ padding: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}
                 >
-                  <div style={{ position: "relative", height: 96, overflow: "hidden", background: "#0b1a27" }}>
+                  <div style={{ position: "relative", height: 118, overflow: "hidden", background: "#f8f4ea", borderBottom: "1px solid rgba(15, 44, 64, 0.1)" }}>
                     <img
                       src={site.cover}
                       alt=""
                       aria-hidden="true"
                       loading="lazy"
-                      style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                    />
-                    <div
-                      aria-hidden="true"
-                      style={{
-                        position: "absolute",
-                        inset: 0,
-                        background: "linear-gradient(180deg, rgba(6,21,34,0.2) 0%, rgba(6,21,34,0.62) 100%)",
-                      }}
+                      style={{ width: "100%", height: "100%", objectFit: "contain", objectPosition: "center", padding: "10px 4px 6px", boxSizing: "border-box", display: "block" }}
                     />
                     <span
                       style={{
                         position: "absolute",
-                        top: 9,
-                        left: 10,
+                        top: 8,
+                        left: 9,
                         fontFamily: "var(--v2-mono)",
                         fontSize: "0.62rem",
                         fontWeight: 700,
                         letterSpacing: "0.06em",
                         textTransform: "uppercase",
                         color: "#ecfeff",
-                        background: "rgba(6,23,36,0.66)",
-                        border: "1px solid rgba(255,255,255,0.2)",
+                        background: "rgba(11,35,52,0.92)",
+                        border: "1px solid rgba(255,255,255,0.18)",
                         borderRadius: 999,
                         padding: "3px 8px",
                       }}
