@@ -264,6 +264,20 @@ import {
   recordDownloadClick,
   recordInstallPing,
 } from "./installMetrics";
+import {
+  buildIntegrationsCatalog,
+  buildShopifyInstallRedirect,
+  buildZapierManifest,
+  createWordPressPairCode,
+  deleteDeploymentConnection,
+  exchangeWordPressPairCode,
+  handleHostedShopifyProxyOptIn,
+  handleHostedShopifyWebhook,
+  listDeploymentConnections,
+  runHostedSendGateDispatch,
+  runManagedProviderSync,
+  upsertDeploymentConnection,
+} from "./integrationsGateway";
 
 export interface AgenticRouterContext {
   store: FtdpStore;
@@ -4550,6 +4564,176 @@ export async function tryHandleAgenticRoute(
     const unionId = url.searchParams.get("unionId") || undefined;
     const report = detectMeteringAnomalies(store, { unionId, nowSec });
     return jsonReply(200, report, { "Cache-Control": "no-store" });
+  }
+
+  // ==================== 20. HOSTED ONE-CLICK INTEGRATIONS GATEWAY ====================
+  if (pathname === "/v1/integrations/catalog" && method === "GET") {
+    return jsonReply(200, buildIntegrationsCatalog(apiBaseUrl), { "Cache-Control": "public, max-age=60" });
+  }
+
+  if (pathname === "/v1/integrations/zapier/manifest.json" && method === "GET") {
+    return jsonReply(200, buildZapierManifest(apiBaseUrl), { "Cache-Control": "public, max-age=300" });
+  }
+
+  if (pathname === "/v1/integrations/shopify/install" && method === "GET") {
+    if (!consumeIpRouteLimit("shopify-install", clientIp, 30, 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for Shopify install starter." });
+    }
+    const shop = url.searchParams.get("shop") || "";
+    const depId = url.searchParams.get("deploymentId") || "";
+    const res = buildShopifyInstallRedirect({
+      store,
+      shop,
+      deploymentId: depId,
+      apiBaseUrl,
+      signingSecret,
+    });
+    if (!res.ok) {
+      return jsonReply(res.status, {
+        error: res.error,
+        ...(res.requiredEnvVars ? { requiredEnvVars: res.requiredEnvVars } : {}),
+      });
+    }
+    return jsonReply(200, res, { "Cache-Control": "no-store" });
+  }
+
+  const shopifyWebhookMatch = pathname.match(/^\/v1\/integrations\/shopify\/webhooks\/([^/]+)$/);
+  if (shopifyWebhookMatch && method === "POST") {
+    if (!consumeIpRouteLimit("shopify-webhook", clientIp, 240, 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for Shopify webhooks." });
+    }
+    const depId = safeDecode(shopifyWebhookMatch[1]);
+    const res = await handleHostedShopifyWebhook({
+      store,
+      piiCrypto,
+      defraClient: ctx.defraClient,
+      deploymentId: depId,
+      rawBody: typeof rawBody === "string" ? rawBody : "",
+      headers,
+      nowSec,
+      apiBaseUrl,
+    });
+    return jsonReply(res.status, res.body, { "Cache-Control": "no-store" });
+  }
+
+  const shopifyProxyOptInMatch = pathname.match(/^\/v1\/integrations\/shopify\/proxy\/([^/]+)\/opt-in$/);
+  if (shopifyProxyOptInMatch && method === "POST") {
+    if (!consumeIpRouteLimit("shopify-proxy", clientIp, 120, 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for Shopify App Proxy." });
+    }
+    const depId = safeDecode(shopifyProxyOptInMatch[1]);
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = await handleHostedShopifyProxyOptIn({
+      store,
+      piiCrypto,
+      defraClient: ctx.defraClient,
+      deploymentId: depId,
+      search: url.search,
+      rawBody: parsed.body,
+      headers,
+      nowSec,
+      apiBaseUrl,
+    });
+    return jsonReply(res.status, res.body, { "Cache-Control": "no-store" });
+  }
+
+  if (pathname === "/v1/integrations/wordpress/pair-code" && method === "POST") {
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const depId = typeof parsed.body.deploymentId === "string" ? parsed.body.deploymentId.trim() : "";
+    const siteUrl = typeof parsed.body.siteUrl === "string" ? parsed.body.siteUrl.trim() : "";
+    const authz = canAccessComplianceDeployment(depId, "manage:union");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    const res = createWordPressPairCode({ store, deploymentId: depId, siteUrl, nowSec });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(res.status, res, { "Cache-Control": "no-store" });
+  }
+
+  if (pathname === "/v1/integrations/wordpress/exchange" && method === "POST") {
+    if (!consumeIpRouteLimit("wp-pair-exchange", clientIp, 30, 5 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for WordPress pairing exchange." });
+    }
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = exchangeWordPressPairCode({
+      store,
+      pairCode: typeof parsed.body.pairCode === "string" ? parsed.body.pairCode : "",
+      siteUrl: typeof parsed.body.siteUrl === "string" ? parsed.body.siteUrl : "",
+      apiBaseUrl,
+      nowSec,
+    });
+    if (!res.ok) return jsonReply(res.status, { error: res.error });
+    return jsonReply(res.status, res, { "Cache-Control": "no-store" });
+  }
+
+  const intConnsMatch = pathname.match(/^\/v1\/integrations\/deployments\/([^/]+)\/connections$/);
+  if (intConnsMatch) {
+    const depId = safeDecode(intConnsMatch[1]);
+    if (method === "GET") {
+      const authz = canAccessComplianceDeployment(depId, "read:catalog");
+      if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+      return jsonReply(200, { deploymentId: depId, connections: listDeploymentConnections(store, depId) }, { "Cache-Control": "no-store" });
+    }
+    if (method === "POST") {
+      const authz = canAccessComplianceDeployment(depId, "manage:union");
+      if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+      const parsed = parsePlainObjectBody(parseBody);
+      if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+      const res = upsertDeploymentConnection({ store, piiCrypto, deploymentId: depId, rawBody: parsed.body, nowSec });
+      if (!res.ok) return jsonReply(res.status, { error: res.error });
+      return jsonReply(res.status, res, { "Cache-Control": "no-store" });
+    }
+  }
+
+  const intConnDelMatch = pathname.match(/^\/v1\/integrations\/deployments\/([^/]+)\/connections\/([^/]+)$/);
+  if (intConnDelMatch && method === "DELETE") {
+    const depId = safeDecode(intConnDelMatch[1]);
+    const provider = safeDecode(intConnDelMatch[2]);
+    const authz = canAccessComplianceDeployment(depId, "manage:union");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    const deleted = deleteDeploymentConnection(store, depId, provider);
+    if (!deleted) return jsonReply(404, { error: "Integration connection not found." });
+    return jsonReply(200, { deleted: true, deploymentId: depId, provider }, { "Cache-Control": "no-store" });
+  }
+
+  const intSyncMatch = pathname.match(/^\/v1\/integrations\/deployments\/([^/]+)\/sync\/([^/]+)$/);
+  if (intSyncMatch && method === "POST") {
+    const depId = safeDecode(intSyncMatch[1]);
+    const provider = safeDecode(intSyncMatch[2]);
+    const authz = canAccessComplianceDeployment(depId, "export:contacts");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    const res = await runManagedProviderSync({
+      store,
+      piiCrypto,
+      deploymentId: depId,
+      provider,
+      apiBaseUrl,
+      nowSec,
+      fetchOpts: ctx.outboundFetchOpts,
+    });
+    return jsonReply(res.status, res.body, { "Cache-Control": "no-store" });
+  }
+
+  const intSendGateMatch = pathname.match(/^\/v1\/integrations\/deployments\/([^/]+)\/send-gate\/([^/]+)$/);
+  if (intSendGateMatch && method === "POST") {
+    const depId = safeDecode(intSendGateMatch[1]);
+    const provider = safeDecode(intSendGateMatch[2]);
+    const authz = canAccessComplianceDeployment(depId, "manage:union");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const res = await runHostedSendGateDispatch({
+      store,
+      piiCrypto,
+      deploymentId: depId,
+      provider,
+      rawBody: parsed.body,
+      apiBaseUrl,
+      nowSec,
+      fetchOpts: ctx.outboundFetchOpts,
+    });
+    return jsonReply(res.status, res.body, { "Cache-Control": "no-store" });
   }
 
   return null;

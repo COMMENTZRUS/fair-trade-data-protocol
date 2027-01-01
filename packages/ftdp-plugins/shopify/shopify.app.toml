@@ -1,7 +1,9 @@
 # Learn more about configuring your Shopify app at https://shopify.dev/docs/apps/tools/cli/configuration
+# Replace client_id and {deploymentId} with your Shopify Partners App ID & FTDP Deployment ID.
+# Hosted multi-tenant gateway eliminates self-hosting app/server.mjs!
 name = "ftdp-compliance"
 client_id = "REPLACE_WITH_SHOPIFY_PARTNERS_CLIENT_ID"
-application_url = "https://your-ftdp-shopify-app.example.com"
+application_url = "https://fairtradedata.org/compliance"
 embedded = false
 handle = "ftdp-compliance"
 
@@ -13,13 +15,13 @@ api_version = "2025-01"
 
   [[webhooks.subscriptions]]
   topics = ["customers/create", "customers/update", "orders/paid", "products/update", "inventory_levels/update"]
-  uri = "/webhooks/shopify"
+  uri = "https://ftdp-node-production.up.railway.app/v1/integrations/shopify/webhooks/REPLACE_WITH_DEPLOYMENT_ID"
 
   [[webhooks.subscriptions]]
   compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
-  uri = "/webhooks/shopify/compliance"
+  uri = "https://ftdp-node-production.up.railway.app/v1/integrations/shopify/webhooks/REPLACE_WITH_DEPLOYMENT_ID"
 
 [app_proxy]
-url = "https://your-ftdp-shopify-app.example.com/proxy"
+url = "https://ftdp-node-production.up.railway.app/v1/integrations/shopify/proxy/REPLACE_WITH_DEPLOYMENT_ID"
 subpath = "ftdp-compliance"
 prefix = "apps"

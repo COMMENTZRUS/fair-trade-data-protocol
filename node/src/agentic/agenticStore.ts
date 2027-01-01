@@ -511,6 +511,10 @@ export interface AgenticState {
   stripeProcessedEvents?: Record<string, number>;
   /** Processed Stripe checkout/invoice references for idempotent activation */
   stripeProcessedRefs?: Record<string, number>;
+  /** Hosted multi-tenant integration connections (AES-256-GCM encrypted provider credentials) */
+  integrationConnections?: Record<string, import("./integrationsGateway").StoredIntegrationConnection>;
+  /** Single-use short-lived WordPress 1-click pairing codes (SHA-256 hashed) */
+  wpPairCodes?: Record<string, import("./integrationsGateway").StoredWpPairCode>;
 }
 
 export interface DatasetPrivacyLedgerEntry {
