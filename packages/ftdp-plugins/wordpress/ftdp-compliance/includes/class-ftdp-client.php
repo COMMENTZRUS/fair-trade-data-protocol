@@ -591,6 +591,65 @@ class FTDP_Compliance_Client {
         return json_decode((string) wp_remote_retrieve_body($resp), true);
     }
 
+    /**
+     * Fail-closed single-recipient pre-send gate for SMS/voice/email hooks.
+     * Hashes contact locally (never transmits raw email/phone) and returns
+     * ['allowed' => bool, 'decision' => 'allow'|'block', 'reason' => string, 'consentProofHash' => string, 'verifyUrl' => string].
+     */
+    public function can_send_now(array $contact, $purpose = 'marketing_sms', $timezone = '', $mode = 'whitelist') {
+        $phone = isset($contact['phone']) ? trim((string) $contact['phone']) : '';
+        $email = isset($contact['email']) ? trim((string) $contact['email']) : '';
+        $is_sms_or_voice = in_array($purpose, ['marketing_sms', 'voice_call'], true);
+        if ($is_sms_or_voice && $phone !== '') {
+            $subject_hash = $this->hash_phone($phone);
+        } elseif ($email !== '') {
+            $subject_hash = $this->hash_email($email);
+        } elseif ($phone !== '') {
+            $subject_hash = $this->hash_phone($phone);
+        } else {
+            return [
+                'allowed' => false,
+                'decision' => 'block',
+                'reason' => 'invalid_or_missing_contact',
+                'subjectHash' => '',
+                'consentProofHash' => '',
+                'verifyUrl' => '',
+            ];
+        }
+        if ($subject_hash === '') {
+            return [
+                'allowed' => false,
+                'decision' => 'block',
+                'reason' => 'invalid_phone_format',
+                'subjectHash' => '',
+                'consentProofHash' => '',
+                'verifyUrl' => '',
+            ];
+        }
+
+        $res = $this->check_send_gate([$subject_hash], $mode, $purpose, $timezone);
+        if (is_wp_error($res) || !is_array($res) || empty($res['results'][0]) || !is_array($res['results'][0])) {
+            return [
+                'allowed' => false,
+                'decision' => 'block',
+                'reason' => is_wp_error($res) ? $res->get_error_code() : 'gate_unreachable_fail_closed',
+                'subjectHash' => $subject_hash,
+                'consentProofHash' => '',
+                'verifyUrl' => '',
+            ];
+        }
+        $row = $res['results'][0];
+        $allowed = (($row['decision'] ?? 'block') === 'allow');
+        return [
+            'allowed' => $allowed,
+            'decision' => $allowed ? 'allow' : 'block',
+            'reason' => (string) ($row['reason'] ?? ($allowed ? 'verified_opt_in' : 'blocked')),
+            'subjectHash' => $subject_hash,
+            'consentProofHash' => (string) ($row['consentProofHash'] ?? ''),
+            'verifyUrl' => (string) ($row['verifyUrl'] ?? ''),
+        ];
+    }
+
     public function pull_smart_contacts($format = 'json', $list_slug = '') {
         if (!$this->is_configured()) {
             return new WP_Error('ftdp_unconfigured', 'FTDP credentials missing.');

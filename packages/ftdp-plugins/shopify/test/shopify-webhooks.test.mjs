@@ -546,3 +546,91 @@ test("Multi-shop shop/redact isolates consumed revoke tokens and caches per shop
     await new Promise((resolve) => srv.close(resolve));
   }
 });
+
+
+test("POST /admin/tcpa-check fails closed without token, rejects bad token, and hashes contacts locally", async () => {
+  const { hashSubject } = await import("../scripts/check-tcpa.mjs");
+  assert.equal(hashSubject(DEP_ID, "(415) 555-0100"), hashPhone(DEP_ID, "+14155550100"));
+  assert.equal(hashSubject(DEP_ID, "Blocked@Shop.Example"), hashEmail(DEP_ID, "blocked@shop.example"));
+
+  const upstreamCalls = [];
+  const baseCfg = {
+    shopifyApiSecret: SECRET,
+    endpoint: "https://ftdp.example",
+    deploymentId: DEP_ID,
+    writeToken: "wt_test",
+    fetchImpl: async (url, init) => {
+      upstreamCalls.push({ url, body: JSON.parse(init.body) });
+      return new Response(
+        JSON.stringify({
+          allowedCount: 1,
+          blockedCount: 1,
+          results: [
+            { subjectHash: hashPhone(DEP_ID, "+14155550100"), decision: "allow", reason: "verified_opt_in" },
+            { subjectHash: hashEmail(DEP_ID, "blocked@shop.example"), decision: "block", reason: "revoked_opt_out" },
+          ],
+        }),
+        { status: 200 }
+      );
+    },
+  };
+
+  // 1. Fails closed with 503 when adminToken is unset
+  const srvNoAuth = createShopifyComplianceServer(baseCfg);
+  await new Promise((resolve) => srvNoAuth.listen(0, "127.0.0.1", resolve));
+  try {
+    const port = srvNoAuth.address().port;
+    const res = await fetch(`http://127.0.0.1:${port}/admin/tcpa-check`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ phones: ["+14155550100"] }),
+    });
+    assert.equal(res.status, 503);
+    assert.equal(upstreamCalls.length, 0);
+  } finally {
+    await new Promise((resolve) => srvNoAuth.close(resolve));
+  }
+
+  // 2. Rejects bad token (401) and accepts valid token while never sending raw phone/email upstream
+  const srv = createShopifyComplianceServer({ ...baseCfg, adminToken: "adm_secret_token_987654" });
+  await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  try {
+    const port = srv.address().port;
+    const bad = await fetch(`http://127.0.0.1:${port}/admin/tcpa-check`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-FTDP-Admin-Token": "wrong" },
+      body: JSON.stringify({ phones: ["+14155550100"] }),
+    });
+    assert.equal(bad.status, 401);
+    assert.equal(upstreamCalls.length, 0);
+
+    const okRes = await fetch(`http://127.0.0.1:${port}/admin/tcpa-check`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-FTDP-Admin-Token": "adm_secret_token_987654" },
+      body: JSON.stringify({
+        phones: ["(415) 555-0100"],
+        emails: ["Blocked@Shop.Example"],
+        purpose: "marketing_sms",
+        mode: "whitelist",
+        quietHoursTimezone: "America/Los_Angeles",
+      }),
+    });
+    assert.equal(okRes.status, 200);
+    const json = await okRes.json();
+    assert.equal(json.ok, true);
+    assert.equal(json.zeroPiiTransmitted, true);
+    assert.equal(json.checkedCount, 2);
+    assert.equal(upstreamCalls.length, 1);
+    assert.ok(upstreamCalls[0].url.endsWith("/v1/compliance/check"));
+    const serialized = JSON.stringify(upstreamCalls[0].body);
+    assert.ok(!serialized.includes("4155550100"));
+    assert.ok(!serialized.includes("blocked@shop.example"));
+    assert.deepEqual(upstreamCalls[0].body.subjectHashes, [
+      hashPhone(DEP_ID, "+14155550100"),
+      hashEmail(DEP_ID, "blocked@shop.example"),
+    ]);
+    assert.equal(upstreamCalls[0].body.quietHoursTimezone, "America/Los_Angeles");
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+  }
+});

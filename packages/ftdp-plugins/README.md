@@ -1,4 +1,4 @@
-# FTDP Compliance Merchant Plugins (`v2.0.0`)
+# FTDP Compliance Merchant Plugins (`v2.1.0`)
 
 Installable, zero-dependency plugins turning **Fair Trade Data Protocol** into your **Post-SSL Data Transport Layer** (*"SSL locks the pipe; FTDP locks the permission"*).
 

@@ -10,6 +10,52 @@ class FTDP_Compliance_Admin {
         add_action('admin_menu', [__CLASS__, 'add_menu']);
         add_action('admin_init', [__CLASS__, 'register_settings']);
         add_action('admin_post_ftdp_export_list', [__CLASS__, 'handle_export']);
+        add_action('admin_post_ftdp_export_audit_csv', [__CLASS__, 'handle_audit_csv_export']);
+    }
+
+    /**
+     * Neutralize spreadsheet formula injection (`=`, `+`, `-`, `@`, `\t`, `\r`) in CSV cells.
+     */
+    private static function csv_safe_cell($value) {
+        $str = (string) $value;
+        if ($str !== '' && strpos("=+-@\t\r", $str[0]) !== false) {
+            return "'" . $str;
+        }
+        return $str;
+    }
+
+    public static function handle_audit_csv_export() {
+        if (!current_user_can('manage_options')) {
+            wp_die('Forbidden', 'Forbidden', ['response' => 403]);
+        }
+        check_admin_referer('ftdp_export_audit_csv');
+        global $wpdb;
+        $table = $wpdb->prefix . FTDP_COMPLIANCE_TABLE;
+        $rows = $wpdb->get_results(
+            "SELECT status, channel, list_slug, purposes, jurisdiction, source_hook, subject_hash, consent_proof_hash, revocation_proof_hash, created_at, revoked_at FROM {$table} ORDER BY id DESC LIMIT 10000",
+            ARRAY_A
+        );
+        nocache_headers();
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="ftdp-tcpa-audit-evidence-' . gmdate('Y-m-d') . '.csv"');
+        $out = fopen('php://output', 'w');
+        $cols = [
+            'status', 'channel', 'list_slug', 'purposes', 'jurisdiction',
+            'source_hook', 'subject_hash', 'consent_proof_hash',
+            'revocation_proof_hash', 'created_at', 'revoked_at',
+        ];
+        fputcsv($out, $cols);
+        if (is_array($rows)) {
+            foreach ($rows as $row) {
+                $safe = [];
+                foreach ($cols as $c) {
+                    $safe[] = self::csv_safe_cell($row[$c] ?? '');
+                }
+                fputcsv($out, $safe);
+            }
+        }
+        fclose($out);
+        exit;
     }
 
     public static function add_menu() {
@@ -110,6 +156,22 @@ class FTDP_Compliance_Admin {
             $client = new FTDP_Compliance_Client();
             $verify_result = $client->verify_public_proof(sanitize_text_field((string) $_POST['ftdp_verify_query']));
         }
+        $tcpa_result = null;
+        if ($tab === 'tcpa' && isset($_POST['ftdp_tcpa_check_submit']) && check_admin_referer('ftdp_tcpa_check')) {
+            $contact_val = sanitize_text_field((string) ($_POST['ftdp_tcpa_contact'] ?? ''));
+            $purpose_val = sanitize_key((string) ($_POST['ftdp_tcpa_purpose'] ?? 'marketing_sms'));
+            $allowed_purposes = ['marketing_sms', 'voice_call', 'marketing_email'];
+            if (!in_array($purpose_val, $allowed_purposes, true)) {
+                $purpose_val = 'marketing_sms';
+            }
+            $mode_val = (($_POST['ftdp_tcpa_mode'] ?? 'whitelist') === 'blacklist') ? 'blacklist' : 'whitelist';
+            $tz_val = sanitize_text_field((string) ($_POST['ftdp_tcpa_timezone'] ?? ''));
+            $contact_arr = strpos($contact_val, '@') !== false
+                ? ['email' => $contact_val]
+                : ['phone' => $contact_val];
+            $client = new FTDP_Compliance_Client();
+            $tcpa_result = $client->can_send_now($contact_arr, $purpose_val, $tz_val, $mode_val);
+        }
         ?>
         <div class="wrap">
             <h1>FTDP Compliance — Smart Contact Lists &amp; Consent Proofs (v<?php echo esc_html(FTDP_COMPLIANCE_VERSION); ?>)</h1>
@@ -118,6 +180,7 @@ class FTDP_Compliance_Admin {
             <nav class="nav-tab-wrapper" style="margin-bottom: 18px;">
                 <a href="<?php echo esc_url(admin_url('options-general.php?page=ftdp-compliance&tab=connection')); ?>" class="nav-tab <?php echo $tab === 'connection' ? 'nav-tab-active' : ''; ?>">Connection &amp; Defaults</a>
                 <a href="<?php echo esc_url(admin_url('options-general.php?page=ftdp-compliance&tab=lists')); ?>" class="nav-tab <?php echo $tab === 'lists' ? 'nav-tab-active' : ''; ?>">Smart Contact Lists</a>
+                <a href="<?php echo esc_url(admin_url('options-general.php?page=ftdp-compliance&tab=tcpa')); ?>" class="nav-tab <?php echo $tab === 'tcpa' ? 'nav-tab-active' : ''; ?>">TCPA Send-Gate</a>
                 <a href="<?php echo esc_url(admin_url('options-general.php?page=ftdp-compliance&tab=integrations')); ?>" class="nav-tab <?php echo $tab === 'integrations' ? 'nav-tab-active' : ''; ?>">WooCommerce &amp; Forms</a>
                 <a href="<?php echo esc_url(admin_url('options-general.php?page=ftdp-compliance&tab=verifier')); ?>" class="nav-tab <?php echo $tab === 'verifier' ? 'nav-tab-active' : ''; ?>">Proof Verifier</a>
             </nav>
@@ -233,6 +296,11 @@ class FTDP_Compliance_Admin {
                             <button type="submit" class="button <?php echo $fmt === 'suppression' ? '' : 'button-primary'; ?>"><?php echo esc_html($label); ?></button>
                         </form>
                     <?php endforeach; ?>
+                    <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" style="display:inline;">
+                        <input type="hidden" name="action" value="ftdp_export_audit_csv" />
+                        <?php wp_nonce_field('ftdp_export_audit_csv'); ?>
+                        <button type="submit" class="button">Audit Evidence CSV (Local 0-PII)</button>
+                    </form>
                 </div>
 
                 <h3>Recent Local Proof Receipts (0 Bytes Raw PII)</h3>
@@ -257,6 +325,78 @@ class FTDP_Compliance_Admin {
                         <?php endforeach; endif; ?>
                     </tbody>
                 </table>
+
+            <?php elseif ($tab === 'tcpa') : ?>
+                <h2>Pre-Send TCPA &amp; Consent Proof Gate</h2>
+                <p>Check any phone number or email <strong>before</strong> sending a marketing SMS, voice call, or email. Contact values are SHA-256 hashed locally inside PHP and never transmitted or stored raw. Fails closed if quiet hours (8 AM–9 PM local), opt-in proof, or revocation checks cannot pass.</p>
+                <form method="post">
+                    <?php wp_nonce_field('ftdp_tcpa_check'); ?>
+                    <input type="hidden" name="ftdp_tcpa_check_submit" value="1" />
+                    <table class="form-table">
+                        <tr>
+                            <th>Phone (E.164) or Email</th>
+                            <td><input type="text" name="ftdp_tcpa_contact" class="regular-text" placeholder="+14155550100 or buyer@example.com" required autocomplete="off" /></td>
+                        </tr>
+                        <tr>
+                            <th>Channel / Purpose</th>
+                            <td>
+                                <select name="ftdp_tcpa_purpose">
+                                    <option value="marketing_sms">Marketing SMS (TCPA 8 AM–9 PM)</option>
+                                    <option value="voice_call">Voice Call (TCPA 8 AM–9 PM)</option>
+                                    <option value="marketing_email">Marketing Email (GDPR/CCPA)</option>
+                                </select>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th>Gate Mode</th>
+                            <td>
+                                <select name="ftdp_tcpa_mode">
+                                    <option value="whitelist">Whitelist (require verified opt-in proof)</option>
+                                    <option value="blacklist">Blacklist (block revocations &amp; quiet hours)</option>
+                                </select>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th>Recipient IANA Timezone</th>
+                            <td>
+                                <input type="text" name="ftdp_tcpa_timezone" class="regular-text" placeholder="America/New_York" autocomplete="off" />
+                                <p class="description">Required for SMS/Voice if no timezone was stored with the original opt-in receipt (server fails closed otherwise).</p>
+                            </td>
+                        </tr>
+                    </table>
+                    <?php submit_button('Run Live Send-Gate Check'); ?>
+                </form>
+
+                <?php if ($tcpa_result !== null) : ?>
+                    <?php $is_allowed = !empty($tcpa_result['allowed']); ?>
+                    <div style="margin-top:16px;padding:16px;border-radius:8px;border:1px solid <?php echo $is_allowed ? '#15803d' : '#b91c1c'; ?>;background:<?php echo $is_allowed ? '#f0fdf4' : '#fef2f2'; ?>;max-width:700px;">
+                        <p style="margin:0 0 8px;font-size:16px;">
+                            <strong>Decision: <?php echo $is_allowed ? 'ALLOW' : 'BLOCK'; ?></strong>
+                            &nbsp;&mdash;&nbsp;<code><?php echo esc_html((string) ($tcpa_result['reason'] ?? '')); ?></code>
+                        </p>
+                        <?php if (!empty($tcpa_result['subjectHash'])) : ?>
+                            <p style="margin:4px 0;">Subject Hash: <code><?php echo esc_html((string) $tcpa_result['subjectHash']); ?></code></p>
+                        <?php endif; ?>
+                        <?php if (!empty($tcpa_result['consentProofHash'])) : ?>
+                            <p style="margin:4px 0;">Consent Proof Hash: <code><?php echo esc_html((string) $tcpa_result['consentProofHash']); ?></code></p>
+                        <?php endif; ?>
+                        <?php if (!empty($tcpa_result['verifyUrl'])) : ?>
+                            <p style="margin:6px 0 0;"><a href="<?php echo esc_url((string) $tcpa_result['verifyUrl']); ?>" target="_blank" rel="noopener noreferrer">Verify Proof Receipt &rarr;</a></p>
+                        <?php endif; ?>
+                    </div>
+                <?php endif; ?>
+
+                <hr style="margin:24px 0;" />
+                <h3>TCPA Audit Evidence Export &amp; PHP Developer Hook</h3>
+                <p>Export your complete local zero-PII receipt &amp; revocation log (CSV-formula safe) for counsel or carrier disputes:</p>
+                <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
+                    <input type="hidden" name="action" value="ftdp_export_audit_csv" />
+                    <?php wp_nonce_field('ftdp_export_audit_csv'); ?>
+                    <button type="submit" class="button button-secondary">Download Audit Evidence CSV (0 PII)</button>
+                </form>
+                <p style="margin-top:14px;">Gate any custom WooCommerce SMS or email sender in PHP:</p>
+                <pre style="background:#061b29;color:#86efac;padding:12px;border-radius:8px;overflow:auto;max-width:760px;">$gate = (new FTDP_Compliance_Client())->can_send_now(['phone' => $phone], 'marketing_sms', $tz);
+if (!$gate['allowed']) { /* block send &amp; log $gate['reason'] */ return; }</pre>
 
             <?php elseif ($tab === 'integrations') : ?>
                 <form method="post" action="options.php">

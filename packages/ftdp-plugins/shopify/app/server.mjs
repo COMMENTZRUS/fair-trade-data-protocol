@@ -809,6 +809,67 @@ export function createShopifyComplianceServer(config) {
         return sendJson(res, 200, { ok: true, topic, handled: true });
       }
 
+      if (req.method === "POST" && url.pathname === "/admin/tcpa-check") {
+        const expectedToken = String(config.adminToken || "").trim();
+        if (!expectedToken) {
+          return sendJson(res, 503, { error: "FTDP_ADMIN_TOKEN is not configured on this server" });
+        }
+        const providedToken = String(req.headers["x-ftdp-admin-token"] || "").trim();
+        const a = Buffer.from(providedToken, "utf8");
+        const b = Buffer.from(expectedToken, "utf8");
+        if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+          return sendJson(res, 401, { error: "Invalid X-FTDP-Admin-Token" });
+        }
+        const raw = await readRawBody(req);
+        const parsedBody = parseJsonBody(raw);
+        if (!parsedBody.ok || !parsedBody.value || typeof parsedBody.value !== "object" || Array.isArray(parsedBody.value)) {
+          return sendJson(res, 400, { error: "Invalid JSON payload" });
+        }
+        const body = parsedBody.value;
+        const allowedPurposes = new Set(["marketing_sms", "voice_call", "marketing_email"]);
+        const purpose = allowedPurposes.has(String(body.purpose || "")) ? String(body.purpose) : "marketing_sms";
+        const mode = body.mode === "blacklist" ? "blacklist" : "whitelist";
+        const quietHoursTimezone = typeof body.quietHoursTimezone === "string" ? body.quietHoursTimezone.trim().slice(0, 64) : "";
+        const rawPhones = Array.isArray(body.phones) ? body.phones : [];
+        const rawEmails = Array.isArray(body.emails) ? body.emails : [];
+        const subjectHashes = [];
+        const invalidCount = { phones: 0, emails: 0 };
+        for (const p of rawPhones) {
+          const ph = hashPhone(config.deploymentId, p);
+          if (ph) subjectHashes.push(ph);
+          else invalidCount.phones += 1;
+        }
+        for (const e of rawEmails) {
+          const em = String(e || "").trim();
+          if (em && em.includes("@")) subjectHashes.push(hashEmail(config.deploymentId, em));
+          else invalidCount.emails += 1;
+        }
+        if (subjectHashes.length === 0) {
+          return sendJson(res, 400, { error: "Provide at least one valid E.164 phone or email in phones[]/emails[]", invalidCount });
+        }
+        if (subjectHashes.length > 500) {
+          return sendJson(res, 400, { error: "Maximum 500 contacts per TCPA check batch" });
+        }
+        const uniqueHashes = Array.from(new Set(subjectHashes));
+        const out = await ftdpPost(config, "/v1/compliance/check", {
+          deploymentId: config.deploymentId,
+          mode,
+          purpose,
+          subjectHashes: uniqueHashes,
+          ...(quietHoursTimezone ? { quietHoursTimezone } : {}),
+        });
+        if (!out.ok) return sendJson(res, out.status || 502, out.data);
+        return sendJson(res, 200, {
+          ok: true,
+          mode,
+          purpose,
+          checkedCount: uniqueHashes.length,
+          invalidCount,
+          zeroPiiTransmitted: true,
+          ...out.data,
+        });
+      }
+
       if (req.method === "POST" && url.pathname.startsWith("/proxy/")) {
         if (!verifyShopifyAppProxySignature(url.search, config.shopifyApiSecret, { nowSec: config.nowSec })) {
           return sendJson(res, 401, { error: "Invalid Shopify App Proxy signature" });
@@ -1018,6 +1079,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
     deploymentId: process.env.FTDP_DEPLOYMENT_ID || "",
     writeToken: process.env.FTDP_WRITE_TOKEN || "",
     agentKey: process.env.FTDP_AGENT_KEY || "",
+    adminToken: process.env.FTDP_ADMIN_TOKEN || "",
     policyVersion: process.env.FTDP_POLICY_VERSION || "2026-04",
     defaultListSlug: process.env.FTDP_DEFAULT_LIST_SLUG || "shopify-buyers",
     defaultJurisdiction: process.env.FTDP_DEFAULT_JURISDICTION || "AUTO",

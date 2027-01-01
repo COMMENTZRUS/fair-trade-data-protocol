@@ -1,9 +1,9 @@
 <?php
 /**
  * Plugin Name: FTDP Compliance — Smart Contact Lists & Consent Proofs
- * Plugin URI: https://fairtradedata.org/#compliance
- * Description: Full-featured GDPR, CCPA, TCPA & EU AI Act Post-SSL consent layer for WordPress and WooCommerce. Captures timestamped consent receipts, enforces SMS/Voice quiet hours, syncs HubSpot/Klaviyo/Mailchimp/Zapier Smart Contact Lists, and handles zero-PII revocations & webhooks.
- * Version: 2.0.0
+ * Plugin URI: https://fairtradedata.org/compliance
+ * Description: Full-featured GDPR, CCPA, TCPA & EU AI Act Post-SSL consent layer for WordPress and WooCommerce. Captures timestamped consent receipts, enforces SMS/Voice quiet hours, adds an admin TCPA Send-Gate & audit CSV export, syncs HubSpot/Klaviyo/Mailchimp/Zapier Smart Contact Lists, and handles zero-PII revocations & webhooks.
+ * Version: 2.1.0
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Author: Fair Trade Data Foundation
@@ -14,7 +14,7 @@
 
 defined('ABSPATH') || exit;
 
-define('FTDP_COMPLIANCE_VERSION', '2.0.0');
+define('FTDP_COMPLIANCE_VERSION', '2.1.0');
 define('FTDP_COMPLIANCE_DIR', plugin_dir_path(__FILE__));
 define('FTDP_COMPLIANCE_URL', plugin_dir_url(__FILE__));
 define('FTDP_COMPLIANCE_TABLE', 'ftdp_consent_log');
