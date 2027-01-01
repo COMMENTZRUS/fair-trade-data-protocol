@@ -561,7 +561,6 @@ export function DataUnionsPage({
   }, [initialSection]);
   const [unions, setUnions] = useState<LiveUnionItem[]>(FALLBACK_UNIONS);
   const [liveSource, setLiveSource] = useState<boolean>(false);
-  const [loading, setLoading] = useState<boolean>(true);
   const pollInFlightRef = useRef<boolean>(false);
 
   const [zkMap, setZkMap] = useState<Record<string, ZkReceiptItem>>({});
@@ -701,7 +700,6 @@ export function DataUnionsPage({
   const loadLiveUnions = useCallback(async (opts?: { silent?: boolean }) => {
     if (opts?.silent && pollInFlightRef.current) return;
     pollInFlightRef.current = true;
-    if (!opts?.silent) setLoading(true);
     try {
       const [unionsRes, zkRes, dailyRes, algRes, bountyRes, pgRes, linRes, pilotRes] = await Promise.allSettled([
         fetchWithTimeout(`${baseUrl}/v1/x402/unions`),
@@ -776,7 +774,6 @@ export function DataUnionsPage({
       if (!opts?.silent) setLiveSource(false);
     } finally {
       pollInFlightRef.current = false;
-      if (!opts?.silent) setLoading(false);
     }
   }, [baseUrl]);
 
@@ -1487,13 +1484,12 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
             </div>
           </div>
 
-          {/* 5-Mode Data Unions Switcher + Live Utility/Proof Actions */}
+          {/* 4-Mode Data Unions Switcher + Live Proof Actions */}
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }} role="tablist" aria-label="Data Unions sections">
               {(
                 [
                   { id: "unions", label: "Live Data Unions" },
-                  { id: "passes", label: "USDC Passes (24h / 30d / Annual)" },
                   { id: "algorithms", label: "Run Algorithms on Data" },
                   { id: "bounties", label: "Data Bounties" },
                   { id: "public-goods", label: "Free Open Data & AI Lineage" },
@@ -1512,9 +1508,6 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
               ))}
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-              <button type="button" className="v2-btn v2-btn-glass v2-btn-sm" onClick={() => void loadLiveUnions()} disabled={loading}>
-                {loading ? "Refreshing..." : "↻ Refresh Live Data"}
-              </button>
               <a className="v2-btn v2-btn-glass v2-btn-sm" href={verifiedArweaveHref} target="_blank" rel="noopener noreferrer">
                 {hasLiveProofLinks ? "Live Arweave Proof ↗" : "Latest Arweave Proof ↗"}
               </a>
