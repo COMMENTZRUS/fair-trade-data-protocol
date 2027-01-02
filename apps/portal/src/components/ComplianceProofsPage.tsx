@@ -1379,8 +1379,8 @@ curl "${apiBase}/v1/compliance/deployments/${selectedDepId || "YOUR_DEPLOYMENT_I
       name: "Shopify",
       badge: "App + Theme + Web Pixel",
       ctaLabel: "Download App .zip",
-      downloadUrl: "/downloads/ftdp-shopify-app.zip",
-      downloadFilename: "ftdp-shopify-app.zip",
+      downloadUrl: "/downloads/ftdp-shopify-app-v2.1.0.zip",
+      downloadFilename: "ftdp-shopify-app-v2.1.0.zip",
       sourceUrl: `${GH_PLUGINS}/shopify`,
       tagline: "Hosted multi-tenant Shopify gateway + Theme App Extension, privacy-gated Web Pixel, TCPA pre-send CLI & HMAC-verified GDPR/CCPA/TCPA webhooks.",
       modeLabel: "Hosted Gateway + App v2.1.0",
@@ -1406,8 +1406,8 @@ npm test && npm start
       name: "WordPress",
       badge: "WooCommerce + Forms",
       ctaLabel: "Download Plugin .zip",
-      downloadUrl: "/downloads/ftdp-wordpress-plugin.zip",
-      downloadFilename: "ftdp-wordpress-plugin.zip",
+      downloadUrl: "/downloads/ftdp-wordpress-plugin-v2.1.0.zip",
+      downloadFilename: "ftdp-wordpress-plugin-v2.1.0.zip",
       sourceUrl: `${GH_PLUGINS}/wordpress/ftdp-compliance`,
       tagline: "Upload-and-activate WordPress plugin with a dedicated TCPA Send-Gate tab, Audit Evidence CSV export, WooCommerce checkboxes, CF7 & WPForms hooks, WP Eraser & cron sync.",
       modeLabel: "Installable WP Plugin v2.1.0",
@@ -1433,8 +1433,8 @@ npm test && npm start
       name: "HubSpot",
       badge: "CRM & Marketing Hub",
       ctaLabel: "Get Connector .zip",
-      downloadUrl: "/downloads/ftdp-hubspot-connector.zip",
-      downloadFilename: "ftdp-hubspot-connector.zip",
+      downloadUrl: "/downloads/ftdp-hubspot-connector-v2.1.0.zip",
+      downloadFilename: "ftdp-hubspot-connector-v2.1.0.zip",
       sourceUrl: `${GH_PLUGINS}/connectors/hubspot`,
       tagline: "Keep HubSpot lists 100% opt-in verified automatically — unsubscribes and Solana Force-Revokes sync in seconds with batch upsert.",
       modeLabel: "Hosted Sync + Closed-Loop Whitelist",
@@ -1456,8 +1456,8 @@ node connectors/hubspot/ftdp-hubspot-sync.mjs`,
       name: "Klaviyo",
       badge: "Email & SMS Flows",
       ctaLabel: "Get Connector .zip",
-      downloadUrl: "/downloads/ftdp-klaviyo-connector.zip",
-      downloadFilename: "ftdp-klaviyo-connector.zip",
+      downloadUrl: "/downloads/ftdp-klaviyo-connector-v2.1.0.zip",
+      downloadFilename: "ftdp-klaviyo-connector-v2.1.0.zip",
       sourceUrl: `${GH_PLUGINS}/connectors/klaviyo`,
       tagline: "Feed Klaviyo with proof-backed email & TCPA SMS profiles via FTDP's hosted encrypted sync gateway or standalone connector.",
       modeLabel: "Hosted Sync + Closed-Loop TCPA",
@@ -1480,8 +1480,8 @@ node connectors/klaviyo/ftdp-klaviyo-sync.mjs`,
       name: "Mailchimp",
       badge: "Newsletters & Audiences",
       ctaLabel: "Get Connector .zip",
-      downloadUrl: "/downloads/ftdp-mailchimp-connector.zip",
-      downloadFilename: "ftdp-mailchimp-connector.zip",
+      downloadUrl: "/downloads/ftdp-mailchimp-connector-v2.1.0.zip",
+      downloadFilename: "ftdp-mailchimp-connector-v2.1.0.zip",
       sourceUrl: `${GH_PLUGINS}/connectors/mailchimp`,
       tagline: "Only email subscribers who actually checked the box — with a permanent timestamped receipt attached to every member.",
       modeLabel: "Closed-Loop Whitelist + Tags",
@@ -1504,8 +1504,8 @@ node connectors/mailchimp/ftdp-mailchimp-sync.mjs`,
       name: "Zapier",
       badge: "No-Code · 7,000+ Apps",
       ctaLabel: "Get Blueprint .zip",
-      downloadUrl: "/downloads/ftdp-zapier-blueprint.zip",
-      downloadFilename: "ftdp-zapier-blueprint.zip",
+      downloadUrl: "/downloads/ftdp-zapier-blueprint-v2.1.0.zip",
+      downloadFilename: "ftdp-zapier-blueprint-v2.1.0.zip",
       sourceUrl: `${GH_PLUGINS}/zapier`,
       tagline: "Zero engineering needed. Connect FTDP Smart Contact Lists, instant revocations, and pre-send gates to 7,000+ apps in 5 minutes.",
       modeLabel: "Catch Hook + Hourly Sync + Gate",
@@ -1530,8 +1530,8 @@ node connectors/mailchimp/ftdp-mailchimp-sync.mjs`,
       name: "SendGrid",
       badge: "Open-Loop Suppression",
       ctaLabel: "Get Gate Helper .zip",
-      downloadUrl: "/downloads/ftdp-sendgrid-connector.zip",
-      downloadFilename: "ftdp-sendgrid-connector.zip",
+      downloadUrl: "/downloads/ftdp-sendgrid-connector-v2.1.0.zip",
+      downloadFilename: "ftdp-sendgrid-connector-v2.1.0.zip",
       sourceUrl: `${GH_PLUGINS}/connectors/sendgrid`,
       tagline: "Keep sending with SendGrid without replacing your database — block revoked & Solana Force-Revoked contacts and attach X-FTDP-Consent-Proof headers.",
       modeLabel: "Open-Loop Blacklist + Header Proof",
@@ -1561,8 +1561,8 @@ const res = await sendWithFtdpGate({
       name: "Twilio",
       badge: "TCPA SMS & Voice Gate",
       ctaLabel: "Get SMS Gate .zip",
-      downloadUrl: "/downloads/ftdp-twilio-connector.zip",
-      downloadFilename: "ftdp-twilio-connector.zip",
+      downloadUrl: "/downloads/ftdp-twilio-connector-v2.1.0.zip",
+      downloadFilename: "ftdp-twilio-connector-v2.1.0.zip",
       sourceUrl: `${GH_PLUGINS}/connectors/twilio`,
       tagline: "Protect every text and phone call against $500–$1,500 TCPA penalties: blocks quiet hours (9 PM–8 AM local) and reassigned numbers automatically.",
       modeLabel: "Closed-Loop TCPA Send-Gate",
@@ -1947,28 +1947,28 @@ const res = await sendSmsWithFtdpGate({
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <a
-                href="/downloads/ftdp-wordpress-plugin.zip"
-                download="ftdp-wordpress-plugin.zip"
+                href="/downloads/ftdp-wordpress-plugin-v2.1.0.zip"
+                download="ftdp-wordpress-plugin-v2.1.0.zip"
                 className="v2-btn v2-btn-primary v2-btn-sm"
                 style={{ textDecoration: "none" }}
               >
-                ↓ WordPress .zip
+                ↓ WordPress v2.1.0 .zip
               </a>
               <a
-                href="/downloads/ftdp-shopify-app.zip"
-                download="ftdp-shopify-app.zip"
+                href="/downloads/ftdp-shopify-app-v2.1.0.zip"
+                download="ftdp-shopify-app-v2.1.0.zip"
                 className="v2-btn v2-btn-primary v2-btn-sm"
                 style={{ textDecoration: "none" }}
               >
-                ↓ Shopify .zip
+                ↓ Shopify v2.1.0 .zip
               </a>
               <a
-                href="/downloads/ftdp-marketing-connectors.zip"
-                download="ftdp-marketing-connectors.zip"
+                href="/downloads/ftdp-marketing-connectors-v2.1.0.zip"
+                download="ftdp-marketing-connectors-v2.1.0.zip"
                 className="v2-btn v2-btn-outline v2-btn-sm"
                 style={{ textDecoration: "none" }}
               >
-                ↓ All 6 Connectors .zip
+                ↓ All 6 Connectors v2.1.0 .zip
               </a>
             </div>
           </div>

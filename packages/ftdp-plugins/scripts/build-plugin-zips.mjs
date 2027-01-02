@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pluginsRoot = path.resolve(__dirname, "..");
 const outDir = path.resolve(pluginsRoot, "..", "..", "apps", "portal", "public", "downloads");
+const PLUGIN_VERSION = "2.1.0";
 fs.mkdirSync(outDir, { recursive: true });
 
 function makeZip(zipName, srcDir, wrapFolder = "") {
@@ -63,8 +64,11 @@ $zip.Dispose()
   }
 
   fs.rmSync(stageDir, { recursive: true, force: true });
+  const versionedName = zipName.replace(/\.zip$/i, `-v${PLUGIN_VERSION}.zip`);
+  const versionedPath = path.join(outDir, versionedName);
+  fs.copyFileSync(zipPath, versionedPath);
   const stat = fs.statSync(zipPath);
-  console.log(`Built ${zipName} (${stat.size} bytes) -> ${zipPath}`);
+  console.log(`Built ${zipName} + ${versionedName} (${stat.size} bytes) -> ${outDir}`);
 }
 
 makeZip("ftdp-wordpress-plugin.zip", path.join(pluginsRoot, "wordpress", "ftdp-compliance"), "ftdp-compliance");
