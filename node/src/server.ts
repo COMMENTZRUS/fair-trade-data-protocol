@@ -58,8 +58,12 @@ import {
 import {
   createDeterministicByteStream,
   DEFAULT_DP_DELTA,
+  deriveRegionCohortFromHeaders,
+  describeSubregionCohort,
   epsilonDeltaToRho,
+  getRegionParentCountry,
   isAntiReconstructionStrict,
+  resolveEnrichedRegionCohort,
   rhoToSigmaSquared,
   sampleDiscreteGaussian,
 } from "./agentic/privacyMath";
@@ -1320,6 +1324,14 @@ export function createFtdpServer(options: FtdpServerOptions) {
       const validated = validateFtdpRecord(rawPayload, expectedDeploymentId);
       if (!validated.ok) return reply(400, { error: validated.error });
       const rec = validated.record;
+      const edgeRegion = deriveRegionCohortFromHeaders(headers);
+      if (edgeRegion) {
+        const enriched = resolveEnrichedRegionCohort(rec.anon.region, edgeRegion);
+        if (enriched && enriched !== rec.anon.region) {
+          rec.anon.region = enriched;
+          rec.anon.regionSource = "edge_cdn";
+        }
+      }
 
       // Extra defense-in-depth on unauthenticated public webSdk telemetry:
       // ensure zero PII and prevent redirecting payout credit away from dep.payoutWallet.
@@ -1536,6 +1548,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
       const results: Array<{ index: number; recordId?: string; status: "accepted" | "duplicate" | "invalid"; error?: string }> = [];
       let invalidCount = 0;
 
+      const batchEdgeRegion = deriveRegionCohortFromHeaders(headers);
       for (let i = 0; i < rawList.length; i += 1) {
         const validated = validateFtdpRecord(rawList[i], bodyDepId);
         if (!validated.ok) {
@@ -1544,6 +1557,13 @@ export function createFtdpServer(options: FtdpServerOptions) {
           continue;
         }
         const rec = validated.record;
+        if (batchEdgeRegion) {
+          const enriched = resolveEnrichedRegionCohort(rec.anon.region, batchEdgeRegion);
+          if (enriched && enriched !== rec.anon.region) {
+            rec.anon.region = enriched;
+            rec.anon.regionSource = "edge_cdn";
+          }
+        }
         if (
           seenBatchIds.has(rec.meta.recordId) ||
           (await store.hasRecordIdAsync(rec.meta.deploymentId, rec.meta.recordId))
@@ -2303,6 +2323,17 @@ export function createFtdpServer(options: FtdpServerOptions) {
           night: 0,
         };
         const regionCounts = new Map<string, { code: string; label: string; count: number; sessions: Set<string> }>();
+        const subregionCounts = new Map<
+          string,
+          {
+            code: string;
+            parentCountry: string;
+            label: string;
+            kind: "state" | "province" | "timezone" | "subregion";
+            count: number;
+            sessions: Set<string>;
+          }
+        >();
         const outboundHostCounts = new Map<string, number>();
         const searchTermCounts = new Map<string, number>();
 
@@ -2371,7 +2402,11 @@ export function createFtdpServer(options: FtdpServerOptions) {
         };
         const resolvePrivacySafeRegion = (anon: Record<string, unknown>): { code: string; label: string } | null => {
           const explicit = typeof anon.region === "string" ? anon.region.trim().toUpperCase() : "";
-          if (explicit && LOCALE_TO_REGION[explicit]) return LOCALE_TO_REGION[explicit];
+          if (explicit) {
+            if (LOCALE_TO_REGION[explicit]) return LOCALE_TO_REGION[explicit];
+            const parent = getRegionParentCountry(explicit);
+            if (parent && LOCALE_TO_REGION[parent]) return LOCALE_TO_REGION[parent];
+          }
           const langRaw = typeof anon.language === "string" ? anon.language.trim() : "";
           if (!langRaw) return null;
           const parts = langRaw.replace("_", "-").split("-");
@@ -2440,6 +2475,23 @@ export function createFtdpServer(options: FtdpServerOptions) {
             entry.count += 1;
             entry.sessions.add(r.meta.uidHash);
             regionCounts.set(reg.code, entry);
+          }
+
+          if (typeof r.anon.region === "string" && r.anon.region.includes("-")) {
+            const subMeta = describeSubregionCohort(
+              r.anon.region,
+              typeof r.anon.regionSource === "string" ? r.anon.regionSource : undefined
+            );
+            if (subMeta) {
+              const sEntry = subregionCounts.get(subMeta.code) || {
+                ...subMeta,
+                count: 0,
+                sessions: new Set<string>(),
+              };
+              sEntry.count += 1;
+              sEntry.sessions.add(r.meta.uidHash);
+              subregionCounts.set(subMeta.code, sEntry);
+            }
           }
 
           if (ev === "outbound_click") {
@@ -2515,6 +2567,20 @@ export function createFtdpServer(options: FtdpServerOptions) {
             events: reg.count,
             sessions: reg.sessions.size,
             pct: totalRegionEvents > 0 ? Math.round((reg.count / totalRegionEvents) * 100) : 0,
+          }));
+
+        const totalSubregionEvents = Array.from(subregionCounts.values()).reduce((a, b) => a + b.count, 0);
+        const bySubregion = Array.from(subregionCounts.values())
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 60)
+          .map((s) => ({
+            code: s.code,
+            parentCountry: s.parentCountry,
+            label: s.label,
+            kind: s.kind,
+            events: s.count,
+            sessions: s.sessions.size,
+            pct: totalSubregionEvents > 0 ? Math.round((s.count / totalSubregionEvents) * 100) : 0,
           }));
 
         const topOutboundHosts = Array.from(outboundHostCounts.entries())
@@ -2662,6 +2728,7 @@ export function createFtdpServer(options: FtdpServerOptions) {
           byDeviceClass,
           byTimeOfDay,
           byRegion,
+          bySubregion,
           topOutboundHosts,
           topSearchTerms,
           recentEvents,

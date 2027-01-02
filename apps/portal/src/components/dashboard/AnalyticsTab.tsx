@@ -217,7 +217,11 @@ export function AnalyticsTab({
       </section>
 
       {/* Flagship Global Privacy-Safe 3D Audience World Map */}
-      <AudienceWorldMap3D regions={analytics?.byRegion || []} totalEvents={totals.totalEvents} />
+      <AudienceWorldMap3D
+        regions={analytics?.byRegion || []}
+        subregions={analytics?.bySubregion || []}
+        totalEvents={totals.totalEvents}
+      />
 
       {/* 3D Velocity + 3D Signal Mix Ring */}
       <section className="ftd-charts-grid">

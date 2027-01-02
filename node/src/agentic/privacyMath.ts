@@ -98,6 +98,137 @@ export function regionMatchesFilter(signalRegion: string | undefined, targetRegi
   return sig === tgt || sig.startsWith(`${tgt}-`);
 }
 
+const US_SUBDIVISION_LABELS: Readonly<Record<string, string>> = {
+  AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California",
+  CO: "Colorado", CT: "Connecticut", DE: "Delaware", DC: "District of Columbia",
+  FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois",
+  IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana",
+  ME: "Maine", MD: "Maryland", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota",
+  MS: "Mississippi", MO: "Missouri", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire",
+  NJ: "New Jersey", NM: "New Mexico", NY: "New York", NC: "North Carolina",
+  ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania",
+  PR: "Puerto Rico", RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota",
+  TN: "Tennessee", TX: "Texas", UT: "Utah", VT: "Vermont", VA: "Virginia",
+  WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming",
+  GU: "Guam", VI: "U.S. Virgin Islands", AS: "American Samoa", MP: "Northern Mariana Islands",
+  ET: "Eastern Time (US)", MT: "Mountain Time (US)", PT: "Pacific Time (US)", AT: "Atlantic Time (US)",
+};
+
+const CA_SUBDIVISION_LABELS: Readonly<Record<string, string>> = {
+  AB: "Alberta", BC: "British Columbia", MB: "Manitoba", NB: "New Brunswick",
+  NL: "Newfoundland & Labrador", NS: "Nova Scotia", NU: "Nunavut", ON: "Ontario",
+  PE: "Prince Edward Island", QC: "Quebec", SK: "Saskatchewan", YT: "Yukon",
+  ET: "Eastern Time (CA)", CT: "Central Time (CA)", MT: "Mountain Time (CA)",
+  PT: "Pacific Time (CA)", AT: "Atlantic Time (CA)", NT: "North Time (CA)",
+};
+
+const TIMEZONE_SUBDIVISIONS = new Set(["ET", "CT", "MT", "PT", "AT", "CET", "EET", "WET", "CEST", "EEST", "WEST"]);
+
+function readEdgeHeader(headers: Record<string, string | string[] | undefined> | undefined, name: string): string {
+  if (!headers) return "";
+  const raw = headers[name.toLowerCase()] ?? headers[name];
+  if (typeof raw === "string") return raw.trim();
+  if (Array.isArray(raw) && typeof raw[0] === "string") return raw[0].trim();
+  return "";
+}
+
+/**
+ * Derives a coarse validated ISO-2 or country-subdivision cohort (e.g. "US-TX", "US-CA", "CA-ON", "GB")
+ * in memory from edge CDN geo headers. Never reads, logs, or stores any IP address.
+ */
+export function deriveRegionCohortFromHeaders(
+  headers?: Record<string, string | string[] | undefined>
+): string | undefined {
+  if (!headers) return undefined;
+  const country = (
+    readEdgeHeader(headers, "cf-ipcountry") ||
+    readEdgeHeader(headers, "x-vercel-ip-country") ||
+    readEdgeHeader(headers, "cloudfront-viewer-country") ||
+    readEdgeHeader(headers, "x-geo-country") ||
+    ""
+  ).toUpperCase();
+  if (!country) return undefined;
+
+  const sub = (
+    readEdgeHeader(headers, "x-vercel-ip-country-region") ||
+    readEdgeHeader(headers, "cf-region-code") ||
+    readEdgeHeader(headers, "cloudfront-viewer-country-region") ||
+    readEdgeHeader(headers, "x-geo-region") ||
+    ""
+  ).toUpperCase();
+
+  if (sub) {
+    const withSub = normalizeRegionCohort(`${country}-${sub}`);
+    if (withSub) return withSub;
+  }
+  const bareCountry = normalizeRegionCohort(country);
+  return bareCountry || undefined;
+}
+
+/**
+ * Chooses the best privacy-safe region cohort without overwriting an explicit subregion/timezone tag.
+ * If the client sent only a bare country (e.g. "US") and the edge header knows "US-FL", upgrades to "US-FL".
+ */
+export function resolveEnrichedRegionCohort(
+  existingRegion: unknown,
+  edgeRegion: string | undefined
+): string | undefined {
+  const existingNorm = normalizeRegionCohort(existingRegion);
+  if (existingNorm && existingNorm.includes("-")) return existingNorm;
+  if (existingNorm && edgeRegion && edgeRegion.includes("-") && getRegionParentCountry(edgeRegion) === existingNorm) {
+    return edgeRegion;
+  }
+  return existingNorm || edgeRegion || undefined;
+}
+
+/**
+ * Formats an approved country-subdivision cohort into display metadata for Site Owner Dashboards.
+ * Note: "US-CT" can represent either Connecticut (edge CDN state code) or Central Time (legacy browser tz);
+ * pass `source: "edge"` or check `US_SUBDIVISION_LABELS`.
+ */
+export function describeSubregionCohort(code: string, source?: string): {
+  code: string;
+  parentCountry: string;
+  label: string;
+  kind: "state" | "province" | "timezone" | "subregion";
+} | null {
+  const norm = normalizeRegionCohort(code);
+  if (!norm || !norm.includes("-")) return null;
+  const [country, sub] = norm.split("-");
+  if (country === "US") {
+    if (sub === "CT" && source !== "edge_cdn") {
+      return {
+        code: norm,
+        parentCountry: "US",
+        label: "Central Time (US) / CT",
+        kind: "timezone",
+      };
+    }
+    const isTz = sub === "ET" || sub === "MT" || sub === "PT" || sub === "AT";
+    return {
+      code: norm,
+      parentCountry: "US",
+      label: US_SUBDIVISION_LABELS[sub] || norm,
+      kind: isTz ? "timezone" : "state",
+    };
+  }
+  if (country === "CA") {
+    const isTz = TIMEZONE_SUBDIVISIONS.has(sub);
+    return {
+      code: norm,
+      parentCountry: "CA",
+      label: CA_SUBDIVISION_LABELS[sub] || norm,
+      kind: isTz ? "timezone" : "province",
+    };
+  }
+  return {
+    code: norm,
+    parentCountry: country,
+    label: norm,
+    kind: TIMEZONE_SUBDIVISIONS.has(sub) ? "timezone" : "subregion",
+  };
+}
+
 export interface DeterministicByteStream {
   nextBytes(count: number): Uint8Array;
   nextUInt32(): number;

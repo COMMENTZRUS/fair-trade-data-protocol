@@ -589,16 +589,93 @@ export function SignalMix3DDonut({
   );
 }
 
-// ==================== 3. GLOBAL PRIVACY-SAFE 3D AUDIENCE WORLD MAP ====================
+// ==================== 3. GLOBAL & US STATE-BY-STATE PRIVACY-SAFE AUDIENCE MAP ====================
+// Standard 12x8 US tile-grid coordinates (col, row) for all 50 states + DC.
+const US_STATE_TILES: ReadonlyArray<{ abbr: string; name: string; col: number; row: number }> = [
+  { abbr: "AK", name: "Alaska", col: 0, row: 0 },
+  { abbr: "ME", name: "Maine", col: 11, row: 0 },
+  { abbr: "VT", name: "Vermont", col: 10, row: 1 },
+  { abbr: "NH", name: "New Hampshire", col: 11, row: 1 },
+  { abbr: "WA", name: "Washington", col: 1, row: 2 },
+  { abbr: "ID", name: "Idaho", col: 2, row: 2 },
+  { abbr: "MT", name: "Montana", col: 3, row: 2 },
+  { abbr: "ND", name: "North Dakota", col: 4, row: 2 },
+  { abbr: "MN", name: "Minnesota", col: 5, row: 2 },
+  { abbr: "IL", name: "Illinois", col: 6, row: 2 },
+  { abbr: "WI", name: "Wisconsin", col: 7, row: 2 },
+  { abbr: "MI", name: "Michigan", col: 8, row: 2 },
+  { abbr: "NY", name: "New York", col: 9, row: 2 },
+  { abbr: "RI", name: "Rhode Island", col: 10, row: 2 },
+  { abbr: "MA", name: "Massachusetts", col: 11, row: 2 },
+  { abbr: "OR", name: "Oregon", col: 1, row: 3 },
+  { abbr: "NV", name: "Nevada", col: 2, row: 3 },
+  { abbr: "WY", name: "Wyoming", col: 3, row: 3 },
+  { abbr: "SD", name: "South Dakota", col: 4, row: 3 },
+  { abbr: "IA", name: "Iowa", col: 5, row: 3 },
+  { abbr: "IN", name: "Indiana", col: 6, row: 3 },
+  { abbr: "OH", name: "Ohio", col: 7, row: 3 },
+  { abbr: "PA", name: "Pennsylvania", col: 8, row: 3 },
+  { abbr: "NJ", name: "New Jersey", col: 9, row: 3 },
+  { abbr: "CT", name: "Connecticut", col: 10, row: 3 },
+  { abbr: "CA", name: "California", col: 1, row: 4 },
+  { abbr: "UT", name: "Utah", col: 2, row: 4 },
+  { abbr: "CO", name: "Colorado", col: 3, row: 4 },
+  { abbr: "NE", name: "Nebraska", col: 4, row: 4 },
+  { abbr: "MO", name: "Missouri", col: 5, row: 4 },
+  { abbr: "KY", name: "Kentucky", col: 6, row: 4 },
+  { abbr: "WV", name: "West Virginia", col: 7, row: 4 },
+  { abbr: "VA", name: "Virginia", col: 8, row: 4 },
+  { abbr: "MD", name: "Maryland", col: 9, row: 4 },
+  { abbr: "DE", name: "Delaware", col: 10, row: 4 },
+  { abbr: "AZ", name: "Arizona", col: 2, row: 5 },
+  { abbr: "NM", name: "New Mexico", col: 3, row: 5 },
+  { abbr: "KS", name: "Kansas", col: 4, row: 5 },
+  { abbr: "AR", name: "Arkansas", col: 5, row: 5 },
+  { abbr: "TN", name: "Tennessee", col: 6, row: 5 },
+  { abbr: "NC", name: "North Carolina", col: 7, row: 5 },
+  { abbr: "SC", name: "South Carolina", col: 8, row: 5 },
+  { abbr: "DC", name: "District of Columbia", col: 9, row: 5 },
+  { abbr: "OK", name: "Oklahoma", col: 4, row: 6 },
+  { abbr: "LA", name: "Louisiana", col: 5, row: 6 },
+  { abbr: "MS", name: "Mississippi", col: 6, row: 6 },
+  { abbr: "AL", name: "Alabama", col: 7, row: 6 },
+  { abbr: "GA", name: "Georgia", col: 8, row: 6 },
+  { abbr: "HI", name: "Hawaii", col: 0, row: 7 },
+  { abbr: "TX", name: "Texas", col: 4, row: 7 },
+  { abbr: "FL", name: "Florida", col: 9, row: 7 },
+];
+
 export function AudienceWorldMap3D({
   regions,
+  subregions = [],
   totalEvents,
 }: {
   regions: NonNullable<AnalyticsPayload["byRegion"]>;
+  subregions?: NonNullable<AnalyticsPayload["bySubregion"]>;
   totalEvents: number;
 }) {
+  const [mapScope, setMapScope] = useState<"world" | "us-states">("world");
   const [is3dTilt, setIs3dTilt] = useState(true);
   const [hoveredCode, setHoveredCode] = useState<string | null>(null);
+  const [hoveredState, setHoveredState] = useState<string | null>(null);
+
+  const usStateRows = useMemo(
+    () => subregions.filter((s) => s.parentCountry === "US" && s.kind === "state"),
+    [subregions]
+  );
+  const usTzRows = useMemo(
+    () => subregions.filter((s) => s.parentCountry === "US" && s.kind === "timezone"),
+    [subregions]
+  );
+  const usStateMap = useMemo(() => {
+    const m = new Map<string, NonNullable<AnalyticsPayload["bySubregion"]>[number]>();
+    for (const s of usStateRows) {
+      const abbr = s.code.split("-")[1];
+      if (abbr) m.set(abbr, s);
+    }
+    return m;
+  }, [usStateRows]);
+  const maxStateEvents = Math.max(...usStateRows.map((s) => s.events), 1);
 
   const hub = { x: 215, y: 158, label: "Solana Mainnet USDC Hub" };
   const maxEvents = Math.max(...regions.map((r) => r.events), 1);
@@ -617,32 +694,230 @@ export function AudienceWorldMap3D({
 
   const activeSet = useMemo(() => new Set(activeMarkers.map((m) => m.code)), [activeMarkers]);
   const hoveredMarker = activeMarkers.find((m) => m.code === hoveredCode) || activeMarkers[0] || null;
+  const activeStateTile =
+    (hoveredState && US_STATE_TILES.find((t) => t.abbr === hoveredState)) ||
+    (usStateRows[0] && US_STATE_TILES.find((t) => t.abbr === usStateRows[0].code.split("-")[1])) ||
+    null;
+  const activeStateData = activeStateTile ? usStateMap.get(activeStateTile.abbr) || null : null;
 
   return (
     <section className="ftd-viz3d-card ftd-viz3d-map-card" style={{ marginBottom: "1.35em" }}>
       <div className="ftd-row ftd-between" style={{ marginBottom: "0.9em", gap: "0.75em", flexWrap: "wrap" }}>
         <div>
-          <div className="ftd-viz3d-eyebrow">GLOBAL AUDIENCE COHORTS · ZERO IP TRACKING</div>
-          <h3 className="ftd-viz3d-title">Privacy-Safe World Audience Map</h3>
+          <div className="ftd-viz3d-eyebrow">
+            {mapScope === "us-states" ? "US STATE & TIMEZONE COHORTS · ZERO IP STORED" : "GLOBAL AUDIENCE COHORTS · ZERO IP STORED"}
+          </div>
+          <h3 className="ftd-viz3d-title">
+            {mapScope === "us-states" ? "Privacy-Safe US State Audience Map" : "Privacy-Safe World Audience Map"}
+          </h3>
           <div className="ftd-viz3d-sub">
-            Derived strictly from anonymous browser locale cohorts (e.g. <code>en-US</code>, <code>en-GB</code>, <code>de-DE</code>) — 0 raw IP addresses ever stored
+            Derived in memory from edge CDN state headers (<code>cf-region-code</code> / <code>x-vercel-ip-country-region</code>) &amp; coarse browser locale/timezone — 0 raw IP addresses ever stored. Public Data Unions auto-rollup states below <code>k=20</code> to <code>US</code>.
           </div>
         </div>
-        <div className="ftd-row" style={{ gap: "0.6em", alignItems: "center" }}>
+        <div className="ftd-row" style={{ gap: "0.5em", alignItems: "center", flexWrap: "wrap" }}>
           <span className="ftd-dash-pill-dark live" style={{ fontSize: "0.72rem" }}>
             <span className="ftd-dash-live-dot" />
-            {activeMarkers.length > 0 ? `${activeMarkers.length} Active Regions` : "Standby · Ready"}
+            {mapScope === "us-states"
+              ? usStateRows.length > 0
+                ? `${usStateRows.length} Active US States`
+                : "Standby · Ready"
+              : activeMarkers.length > 0
+                ? `${activeMarkers.length} Active Regions`
+                : "Standby · Ready"}
           </span>
           <div className="ftd-viz3d-toggle">
-            <button type="button" className={is3dTilt ? "active" : ""} onClick={() => setIs3dTilt(true)}>
-              3D Tilt
+            <button type="button" className={mapScope === "world" ? "active" : ""} onClick={() => setMapScope("world")}>
+              World
             </button>
-            <button type="button" className={!is3dTilt ? "active" : ""} onClick={() => setIs3dTilt(false)}>
-              Flat Atlas
+            <button type="button" className={mapScope === "us-states" ? "active" : ""} onClick={() => setMapScope("us-states")}>
+              US States{usStateRows.length > 0 ? ` (${usStateRows.length})` : ""}
             </button>
           </div>
+          {mapScope === "world" && (
+            <div className="ftd-viz3d-toggle">
+              <button type="button" className={is3dTilt ? "active" : ""} onClick={() => setIs3dTilt(true)}>
+                3D Tilt
+              </button>
+              <button type="button" className={!is3dTilt ? "active" : ""} onClick={() => setIs3dTilt(false)}>
+                Flat Atlas
+              </button>
+            </div>
+          )}
         </div>
       </div>
+
+      {mapScope === "us-states" ? (
+        <div className="ftd-map-layout">
+          <div className="ftd-map-stage">
+            <div className="ftd-map-plane">
+              <svg
+                viewBox="0 0 660 440"
+                role="img"
+                aria-label="US state-by-state privacy-safe audience tile map"
+                style={{ width: "100%", height: "auto", display: "block" }}
+              >
+                <rect x="0" y="0" width="660" height="440" rx="14" fill="rgba(10, 26, 38, 0.55)" />
+                {US_STATE_TILES.map((tile) => {
+                  const row = usStateMap.get(tile.abbr);
+                  const ratio = row ? Math.max(0.22, Math.min(1, row.events / maxStateEvents)) : 0;
+                  const isHot = hoveredState === tile.abbr;
+                  const x = 18 + tile.col * 52;
+                  const y = 16 + tile.row * 51;
+                  const fill = row
+                    ? ratio > 0.66
+                      ? "#14B8A6"
+                      : ratio > 0.36
+                        ? "#0EA5E9"
+                        : "#2563EB"
+                    : "rgba(38, 72, 98, 0.55)";
+                  return (
+                    <g
+                      key={tile.abbr}
+                      onMouseEnter={() => setHoveredState(tile.abbr)}
+                      onMouseLeave={() => setHoveredState(null)}
+                      style={{ cursor: "pointer" }}
+                    >
+                      <rect
+                        x={x}
+                        y={y}
+                        width={46}
+                        height={45}
+                        rx={8}
+                        fill={fill}
+                        fillOpacity={row ? 0.35 + ratio * 0.6 : 0.72}
+                        stroke={isHot ? "#FCD34D" : row ? "#7CE5DA" : "rgba(146, 186, 211, 0.22)"}
+                        strokeWidth={isHot ? 2 : row ? 1.3 : 0.9}
+                      />
+                      <text
+                        x={x + 23}
+                        y={row ? y + 20 : y + 27}
+                        textAnchor="middle"
+                        fontSize="12"
+                        fontWeight="700"
+                        fill={row ? "#FFFFFF" : "rgba(210, 230, 244, 0.72)"}
+                      >
+                        {tile.abbr}
+                      </text>
+                      {row && (
+                        <text
+                          x={x + 23}
+                          y={y + 35}
+                          textAnchor="middle"
+                          fontSize="9.5"
+                          fontWeight="600"
+                          fill="#E2FBF7"
+                        >
+                          {row.events}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+
+            {usTzRows.length > 0 && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+                {usTzRows.map((tz) => (
+                  <span
+                    key={tz.code}
+                    style={{
+                      fontFamily: "var(--v2-mono)",
+                      fontSize: "0.7rem",
+                      color: "#99F6E4",
+                      background: "rgba(20, 184, 166, 0.14)",
+                      border: "1px solid rgba(124, 229, 218, 0.28)",
+                      borderRadius: 999,
+                      padding: "3px 9px",
+                    }}
+                  >
+                    {tz.code}: {tz.events} ({tz.pct}%)
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="ftd-map-hud-bar">
+              {activeStateTile ? (
+                <>
+                  <span style={{ color: "#7CE5DA", fontWeight: 700 }}>
+                    ● {activeStateTile.name} (US-{activeStateTile.abbr})
+                  </span>
+                  {activeStateData ? (
+                    <>
+                      <span>{activeStateData.events.toLocaleString()} events</span>
+                      <span>{activeStateData.sessions.toLocaleString()} anon visitors</span>
+                      <span style={{ color: "#FCD34D", fontWeight: 700 }}>{activeStateData.pct}% share</span>
+                    </>
+                  ) : (
+                    <span style={{ color: "rgba(200, 224, 240, 0.75)" }}>No edge-tagged events yet for this state</span>
+                  )}
+                </>
+              ) : (
+                <span style={{ color: "rgba(200, 224, 240, 0.76)" }}>
+                  Hover any state tile — live edge state cohorts appear automatically as traffic arrives behind Cloudflare/Vercel (0 IPs stored).
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="ftd-map-sidebar">
+            <div className="ftd-viz3d-eyebrow" style={{ marginBottom: "0.65em" }}>
+              TOP US STATES
+            </div>
+            {usStateRows.length === 0 ? (
+              <div style={{ fontSize: "0.82rem", color: "rgba(200, 224, 240, 0.72)", lineHeight: 1.55 }}>
+                State-by-state counts populate automatically for every new website visit carrying{" "}
+                <code>cf-region-code</code> or <code>x-vercel-ip-country-region</code> headers — with{" "}
+                <strong>0 IP addresses stored</strong>. Public Data Unions roll up any state under{" "}
+                <code>k=20</code> back into <code>US</code>.
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.55em" }}>
+                {usStateRows.slice(0, 10).map((s, idx) => {
+                  const abbr = s.code.split("-")[1] || "";
+                  const pal = PALETTE_3D[idx % PALETTE_3D.length];
+                  return (
+                    <div
+                      key={s.code}
+                      onMouseEnter={() => setHoveredState(abbr)}
+                      onMouseLeave={() => setHoveredState(null)}
+                      style={{
+                        padding: "0.46em 0.6em",
+                        borderRadius: 8,
+                        background: hoveredState === abbr ? "rgba(255,255,255,0.09)" : "rgba(255,255,255,0.03)",
+                        border: "1px solid rgba(146,186,211,0.15)",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.8rem", marginBottom: "0.26em" }}>
+                        <span style={{ color: "#FFFFFF", fontWeight: 600 }}>
+                          <span style={{ color: pal.top, marginRight: 6 }}>{abbr}</span>
+                          {s.label}
+                        </span>
+                        <strong style={{ color: pal.top }}>{s.pct}%</strong>
+                      </div>
+                      <div style={{ height: 5, background: "rgba(255,255,255,0.08)", borderRadius: 999, overflow: "hidden" }}>
+                        <div
+                          style={{
+                            width: `${Math.max(6, s.pct)}%`,
+                            height: "100%",
+                            background: `linear-gradient(90deg, ${pal.front}, ${pal.top})`,
+                            borderRadius: 999,
+                          }}
+                        />
+                      </div>
+                      <div style={{ fontSize: "0.7rem", color: "rgba(182, 212, 230, 0.68)", marginTop: "0.22em" }}>
+                        {s.events} events · {s.sessions} anon sessions
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
 
       <div className="ftd-map-layout">
         {/* Interactive 3D Map Stage */}
@@ -876,6 +1151,7 @@ export function AudienceWorldMap3D({
           )}
         </div>
       </div>
+      )}
     </section>
   );
 }

@@ -133,6 +133,15 @@ export interface AnalyticsPayload {
   byDeviceClass?: Array<{ device: string; count: number; pct: number }>;
   byTimeOfDay?: Array<{ bucket: "morning" | "afternoon" | "evening" | "night"; count: number }>;
   byRegion?: Array<{ code: string; label: string; events: number; sessions: number; pct: number }>;
+  bySubregion?: Array<{
+    code: string;
+    parentCountry: string;
+    label: string;
+    kind: "state" | "province" | "timezone" | "subregion";
+    events: number;
+    sessions: number;
+    pct: number;
+  }>;
   topOutboundHosts?: Array<{ host: string; count: number }>;
   topSearchTerms?: Array<{ query: string; count: number }>;
   recentEvents: Array<{
