@@ -19,8 +19,9 @@ import {
 import {
   COMPLIANCE_SAAS_PLANS,
   consumeComplianceReceiptQuota,
-  FREE_MONTHLY_CONSENT_RECORDS,
+  FREE_LIFETIME_CONSENT_RECORDS,
   getComplianceCreditBalance,
+  getComplianceLifetimeIssued,
   getCompliancePlanStatus,
   mintOrChallengeComplianceCreditPack,
   PAYG_MAX_MONTHLY_CONSENT_RECORDS,
@@ -34,8 +35,8 @@ function makeSubjectHash(depId: string, email: string): string {
 test("compliance_consents uses indexed SQLite table, strips kv_meta, migrates legacy rows, and enforces Pay-As-You-Go credit billing", async () => {
   assert.ok(MAX_COMPLIANCE_CONSENTS >= 10_000_000, "Global cap must no longer be 10,000");
   assert.equal(COMPLIANCE_SAAS_PLANS["free-community"].quotaPeriod, "month");
-  assert.equal(COMPLIANCE_SAAS_PLANS["free-community"].receiptsIncluded, 20_000);
-  assert.equal(FREE_MONTHLY_CONSENT_RECORDS, 20_000);
+  assert.equal(COMPLIANCE_SAAS_PLANS["free-community"].receiptsIncluded, 50_000);
+  assert.equal(FREE_LIFETIME_CONSENT_RECORDS, 50_000);
   assert.equal(PAYG_MAX_MONTHLY_CONSENT_RECORDS, 150_000);
   assert.equal(COMPLIANCE_SAAS_PLANS["growth-usdc"].receiptsIncluded, 100_000);
   assert.equal(COMPLIANCE_SAAS_PLANS["enterprise-usdc"].receiptsIncluded, 1_000_000);
@@ -139,7 +140,7 @@ test("compliance_consents uses indexed SQLite table, strips kv_meta, migrates le
       const afterDel = await reopened.listComplianceConsentsByDeploymentAsync(depId);
       assert.equal(afterDel.length, 0);
 
-      // Verify Pay-As-You-Go quota: 20,000 free -> 402 without credits -> $200 USDC pack -> deduct 1 credit -> 402 Enterprise at 150k
+      // Verify Pay-As-You-Go quota: 50,000 one-time free (across months!) -> 402 without credits -> $200 USDC pack -> deduct 1 credit -> 402 Enterprise at 150k/mo
       reopened.state.deployments[depId] = {
         id: depId,
         organizationId: "org-sql",
@@ -152,7 +153,10 @@ test("compliance_consents uses indexed SQLite table, strips kv_meta, migrates le
       };
       const monthKey = new Date(nowSec * 1000).toISOString().slice(0, 7);
       const agPayg = ensureAgenticState(reopened);
-      agPayg.complianceUsage = { [`${depId}:${monthKey}`]: { receiptsIssued: 20_000, blindEmailsSent: 0, updatedAt: nowSec } };
+      // Simulate 50,000 used in a PRIOR month — one-time free allowance stays exhausted even in a fresh month!
+      if (agPayg.complianceLifetimeUsage) delete agPayg.complianceLifetimeUsage[depId];
+      agPayg.complianceUsage = { [`${depId}:2026-12`]: { receiptsIssued: 50_000, blindEmailsSent: 0, updatedAt: nowSec - 86_400 } };
+      assert.equal(getComplianceLifetimeIssued(reopened, depId), 50_000);
       const blockedNoCredits = consumeComplianceReceiptQuota(reopened, depId, nowSec);
       assert.equal(blockedNoCredits.ok, false);
       if (!blockedNoCredits.ok) {
@@ -187,7 +191,7 @@ test("compliance_consents uses indexed SQLite table, strips kv_meta, migrates le
       assert.equal(bought.status, 201);
       assert.equal(bought.body.balanceRecords, 20_000);
 
-      // Record #20,001 succeeds and deducts exactly 1 credit
+      // Record #50,001 succeeds and deducts exactly 1 credit
       const paidOne = consumeComplianceReceiptQuota(reopened, depId, nowSec);
       assert.equal(paidOne.ok, true);
       if (paidOne.ok) {
@@ -224,7 +228,7 @@ test("compliance_consents uses indexed SQLite table, strips kv_meta, migrates le
       }
 
       // At 150,000 monthly records -> require Enterprise custom pricing
-      agPayg.complianceUsage[`${depId}:${monthKey}`].receiptsIssued = 150_000;
+      agPayg.complianceUsage[`${depId}:${monthKey}`] = { receiptsIssued: 150_000, blindEmailsSent: 0, updatedAt: nowSec };
       const blockedEnt = consumeComplianceReceiptQuota(reopened, depId, nowSec);
       assert.equal(blockedEnt.ok, false);
       if (!blockedEnt.ok) {

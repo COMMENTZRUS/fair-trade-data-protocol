@@ -75,13 +75,13 @@ const VALID_ROLES = new Set<string>([
 ]);
 
 /**
- * Two-plan Compliance Suite pricing: Pay-As-You-Go ($0.01/record, first 20k/mo free) + Enterprise (150k+/mo custom).
+ * Two-plan Compliance Suite pricing: Pay-As-You-Go (first 50k records free, then $0.01/record) + Enterprise (150k+/mo custom).
  */
 export function getComplianceTiers() {
   return {
     currency: "USDC",
     zeroUtilityTokens: true,
-    freeMonthlyRecords: 20_000,
+    freeLifetimeRecords: 50_000,
     paygMaxMonthlyRecords: 150_000,
     pricePerRecordUsd: 0.01,
     enterpriseContactEmail: "unstoppablecodeventurestudio@gmail.com",
@@ -90,7 +90,7 @@ export function getComplianceTiers() {
       { id: "pack-2000", amountUsd: 2_000, recordsIncluded: 200_000, pricePerRecordUsd: 0.01, expires: false },
     ],
     philosophy:
-      "First 20,000 consent records every month are free forever — then $0.01/record via prepaid $200 or $2,000 USDC/Stripe credit packs (never expire). Over 150,000 records/mo? Contact us for custom Enterprise pricing.",
+      "First 50,000 consent records are free (one-time) — then $0.01/record via prepaid $200 or $2,000 USDC/Stripe credit packs (never expire). Over 150,000 records/mo? Contact us for custom Enterprise pricing.",
     tiers: [
       {
         id: "payg-consent",
@@ -98,19 +98,18 @@ export function getComplianceTiers() {
         name: "Pay-As-You-Go",
         priceMonthlyUsdc: 0,
         pricePerRecordUsd: 0.01,
-        foreverFree: true,
-        freeMonthlyRecords: 20_000,
+        foreverFree: false,
+        freeLifetimeRecords: 50_000,
         maxMonthlyRecords: 150_000,
-        monthlyReceiptsIncluded: 20_000,
-        annualReceiptsIncluded: 240_000,
+        monthlyReceiptsIncluded: 50_000,
         quotaPeriod: "month",
         creditPacks: [
           { id: "pack-200", amountUsd: 200, recordsIncluded: 20_000 },
           { id: "pack-2000", amountUsd: 2_000, recordsIncluded: 200_000 },
         ],
         features: [
-          "First 20,000 opt-ins / month free forever",
-          "$0.01 per additional record (20,001–150,000 / month)",
+          "First 50,000 records free (one-time starter allowance)",
+          "$0.01 per additional record (up to 150,000 / month)",
           "Prepaid $200 (20k) or $2,000 (200k) USDC or Stripe credit packs — never expire",
           "/.well-known/ftdp-consent.json manifest generator & verifier",
           "Open-Loop Suppression feed (?format=suppression) & real-time Send-Gate",

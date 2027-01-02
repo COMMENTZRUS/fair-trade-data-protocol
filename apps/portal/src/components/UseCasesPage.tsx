@@ -545,7 +545,7 @@ export function UseCasesPage({
                     Start Free With the Compliance Suite (5,000 Opt-Ins / Month)
                   </strong>
                   <span style={{ fontSize: "0.86rem", color: "var(--v2-slate)" }}>
-                    Copy the 3-line <code>v1.8.0</code> form snippet, grab WordPress/Shopify plugins, edit your <code>/.well-known/ftdp-consent.json</code> manifest, connect Zapier/HubSpot webhooks, and inspect live Deletion Certificates. First 20,000/mo free · $0.01/record up to 150k/mo · Enterprise custom.
+                    Copy the 3-line <code>v1.8.0</code> form snippet, grab WordPress/Shopify plugins, edit your <code>/.well-known/ftdp-consent.json</code> manifest, connect Zapier/HubSpot webhooks, and inspect live Deletion Certificates. First 50,000 records free · $0.01/record after · Enterprise 150k+/mo custom.
                   </span>
                 </div>
                 <button type="button" className="v2-btn v2-btn-primary" onClick={onOpenComplianceProofs}>

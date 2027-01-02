@@ -505,7 +505,7 @@ export function LandingPage({
               <ul style={{ listStyle: "none", padding: 0, margin: "4px 0 8px", display: "grid", gap: 7, fontSize: "0.84rem", color: "#e6f2f8" }}>
                 <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
                   <span style={{ color: "#fde09b", fontWeight: 800 }} aria-hidden="true">✓</span>
-                  <span>Free up to 20,000 opt-ins/month</span>
+                  <span>First 50,000 records free</span>
                 </li>
                 <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
                   <span style={{ color: "#fde09b", fontWeight: 800 }} aria-hidden="true">✓</span>
@@ -1086,7 +1086,7 @@ export function LandingPage({
                   <code>/.well-known/ftdp-consent.json</code> manifest, connect signed{" "}
                   <strong>HubSpot, Klaviyo, Mailchimp &amp; Zapier</strong> webhooks, inspect live{" "}
                   <strong>Chain-of-Custody Deletion Certificates</strong>, and run Blind Email / OfferBox campaigns —
-                  <strong>free up to 20,000 opt-ins/month</strong> ($0.01/record up to 150k · Enterprise custom · Card or USDC).
+                  <strong>first 50,000 records free</strong> ($0.01/record after · Enterprise 150k+/mo custom · Card or USDC).
                 </p>
               </div>
               {onOpenComplianceProofs && (

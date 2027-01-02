@@ -194,7 +194,7 @@
     "complianceBilling": {
       "paymentRails": ["stripe-card", "solana-usdc-x402"],
       "model": "pay-as-you-go-and-enterprise",
-      "freeMonthlyRecords": 20000,
+      "freeLifetimeRecords": 50000,
       "paygMaxMonthlyRecords": 150000,
       "pricePerRecordUsd": 0.01,
       "creditPacks": [
@@ -202,7 +202,7 @@
         { "id": "pack-2000", "amountUsd": 2000, "recordsIncluded": 200000, "expires": false }
       ],
       "tiers": {
-        "payg": { "freeRecordsPerMonth": 20000, "pricePerRecordUsd": 0.01, "maxRecordsPerMonth": 150000 },
+        "payg": { "firstFreeRecords": 50000, "pricePerRecordUsd": 0.01, "maxRecordsPerMonth": 150000 },
         "enterprise": { "minRecordsPerMonth": 150001, "customPricing": true, "contactEmail": "unstoppablecodeventurestudio@gmail.com" }
       }
     },

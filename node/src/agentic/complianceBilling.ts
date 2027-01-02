@@ -24,7 +24,7 @@ export type ComplianceCreditPackId = "pack-200" | "pack-2000";
 export type BillingInterval = "month" | "year";
 
 export const ANNUAL_DISCOUNT_PCT = 15;
-export const FREE_MONTHLY_CONSENT_RECORDS = 20_000;
+export const FREE_LIFETIME_CONSENT_RECORDS = 50_000;
 export const PAYG_MAX_MONTHLY_CONSENT_RECORDS = 150_000;
 export const PAYG_PRICE_PER_RECORD_USD = 0.01;
 export const ENTERPRISE_CONTACT_EMAIL = "unstoppablecodeventurestudio@gmail.com";
@@ -173,15 +173,15 @@ export const COMPLIANCE_SAAS_PLANS: Record<CompliancePlanId, CompliancePlanSpec>
     annualDiscountPct: 0,
     durationSec: PLAN_DURATION_SEC,
     annualDurationSec: ANNUAL_DURATION_SEC,
-    foreverFree: true,
+    foreverFree: false,
     quotaPeriod: "month",
-    receiptsIncluded: FREE_MONTHLY_CONSENT_RECORDS,
-    monthlyReceiptsIncluded: FREE_MONTHLY_CONSENT_RECORDS,
+    receiptsIncluded: FREE_LIFETIME_CONSENT_RECORDS,
+    monthlyReceiptsIncluded: FREE_LIFETIME_CONSENT_RECORDS,
     maxSubProcessors: 10,
     monthlyBlindEmailsIncluded: 0,
     features: [
-      "First 20,000 opt-ins / month free forever",
-      "$0.01 per additional record (20,001–150,000 / month)",
+      "First 50,000 records free (one-time)",
+      "$0.01 per additional record (up to 150,000 / month)",
       "Prepaid $200 (20k) or $2,000 (200k) USDC or Stripe credit packs — never expire",
       "/.well-known/ftdp-consent.json manifest & verifier",
       "Open-Loop Suppression feed (?format=suppression)",
@@ -383,6 +383,23 @@ export function getActiveComplianceSubscription(
   return subs[0];
 }
 
+export function getComplianceLifetimeIssued(store: FtdpStore, deploymentId: string): number {
+  const ag = ensureAgenticState(store);
+  if (ag.complianceLifetimeUsage && Object.hasOwn(ag.complianceLifetimeUsage, deploymentId)) {
+    const raw = ag.complianceLifetimeUsage[deploymentId];
+    return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
+  }
+  // Seed seamlessly from any existing monthly buckets for legacy deployments
+  let sum = 0;
+  const prefix = `${deploymentId}:`;
+  for (const [key, bucket] of Object.entries(ag.complianceUsage || {})) {
+    if (key.startsWith(prefix) && bucket && typeof bucket.receiptsIssued === "number" && Number.isFinite(bucket.receiptsIssued)) {
+      sum += Math.max(0, Math.floor(bucket.receiptsIssued));
+    }
+  }
+  return sum;
+}
+
 export function getComplianceCreditBalance(store: FtdpStore, deploymentId: string): number {
   const ag = ensureAgenticState(store);
   const raw =
@@ -470,16 +487,17 @@ export function getCompliancePlanStatus(store: FtdpStore, deploymentId: string, 
       ? ag.complianceUsage[emailKey]
       : { receiptsIssued: 0, blindEmailsSent: 0, updatedAt: 0 };
   const creditBalanceRecords = getComplianceCreditBalance(store, deploymentId);
-  const freeRemaining = Math.max(0, FREE_MONTHLY_CONSENT_RECORDS - receiptUsage.receiptsIssued);
-  const paygHeadroom = Math.max(0, PAYG_MAX_MONTHLY_CONSENT_RECORDS - Math.max(receiptUsage.receiptsIssued, FREE_MONTHLY_CONSENT_RECORDS));
+  const lifetimeIssued = getComplianceLifetimeIssued(store, deploymentId);
+  const freeRemaining = Math.max(0, FREE_LIFETIME_CONSENT_RECORDS - lifetimeIssued);
+  const paygHeadroom = Math.max(0, PAYG_MAX_MONTHLY_CONSENT_RECORDS - receiptUsage.receiptsIssued);
   const effectiveReceiptsRemaining = activeSub
     ? Math.max(0, plan.receiptsIncluded - receiptUsage.receiptsIssued)
-    : freeRemaining + Math.min(creditBalanceRecords, paygHeadroom);
+    : Math.min(paygHeadroom, freeRemaining + creditBalanceRecords);
   const effectiveReceiptsLimit = activeSub
     ? plan.receiptsIncluded
-    : creditBalanceRecords > 0
+    : creditBalanceRecords > 0 || lifetimeIssued >= FREE_LIFETIME_CONSENT_RECORDS
     ? PAYG_MAX_MONTHLY_CONSENT_RECORDS
-    : FREE_MONTHLY_CONSENT_RECORDS;
+    : FREE_LIFETIME_CONSENT_RECORDS;
 
   return {
     deploymentId,
@@ -487,7 +505,8 @@ export function getCompliancePlanStatus(store: FtdpStore, deploymentId: string, 
     receiptPeriod,
     quotaPeriod: plan.quotaPeriod,
     activePlan: plan,
-    freeMonthlyRecords: FREE_MONTHLY_CONSENT_RECORDS,
+    freeLifetimeRecords: FREE_LIFETIME_CONSENT_RECORDS,
+    lifetimeReceiptsIssued: lifetimeIssued,
     paygMaxMonthlyRecords: PAYG_MAX_MONTHLY_CONSENT_RECORDS,
     pricePerRecordUsd: PAYG_PRICE_PER_RECORD_USD,
     enterpriseContactEmail: ENTERPRISE_CONTACT_EMAIL,
@@ -515,11 +534,12 @@ export function getCompliancePlanStatus(store: FtdpStore, deploymentId: string, 
       : null,
     usage: {
       receiptsIssued: receiptUsage.receiptsIssued,
+      lifetimeReceiptsIssued: lifetimeIssued,
       receiptsRemaining: effectiveReceiptsRemaining,
       receiptsLimit: effectiveReceiptsLimit,
-      freeUsed: Math.min(receiptUsage.receiptsIssued, FREE_MONTHLY_CONSENT_RECORDS),
+      freeUsed: Math.min(lifetimeIssued, FREE_LIFETIME_CONSENT_RECORDS),
       freeRemaining,
-      billableUsed: Math.max(0, receiptUsage.receiptsIssued - FREE_MONTHLY_CONSENT_RECORDS),
+      billableUsed: Math.max(0, lifetimeIssued - FREE_LIFETIME_CONSENT_RECORDS),
       receiptPeriod: plan.quotaPeriod,
       blindEmailsSent: emailUsage.blindEmailsSent,
       blindEmailsRemaining: Math.max(0, plan.monthlyBlindEmailsIncluded - emailUsage.blindEmailsSent),
@@ -588,8 +608,23 @@ export function consumeComplianceReceiptQuota(
     };
   }
 
-  // Pay-As-You-Go: first 20,000 opt-ins/month free, then $0.01/record up to 150,000/month.
-  if (bucket.receiptsIssued < FREE_MONTHLY_CONSENT_RECORDS) {
+  // Pay-As-You-Go: first 50,000 records free (one-time), then $0.01/record up to 150,000/month.
+  if (bucket.receiptsIssued >= PAYG_MAX_MONTHLY_CONSENT_RECORDS) {
+    return {
+      ok: false,
+      status: 402,
+      error: "enterprise_volume_required",
+      message: `Monthly Pay-As-You-Go cap reached (${bucket.receiptsIssued.toLocaleString("en-US")}/${PAYG_MAX_MONTHLY_CONSENT_RECORDS.toLocaleString("en-US")}). For over 150,000 records/month, contact ${ENTERPRISE_CONTACT_EMAIL} for custom Enterprise pricing.`,
+      planId: "free-community",
+      receiptsIssued: bucket.receiptsIssued,
+      receiptsLimit: PAYG_MAX_MONTHLY_CONSENT_RECORDS,
+    };
+  }
+
+  const lifetimeIssued = getComplianceLifetimeIssued(store, deploymentId);
+  if (!ag.complianceLifetimeUsage) ag.complianceLifetimeUsage = {};
+  if (lifetimeIssued < FREE_LIFETIME_CONSENT_RECORDS) {
+    ag.complianceLifetimeUsage[deploymentId] = lifetimeIssued + 1;
     bucket.receiptsIssued += 1;
     bucket.updatedAt = nowSec;
     ag.complianceUsage[usageKey] = bucket;
@@ -604,33 +639,22 @@ export function consumeComplianceReceiptQuota(
     };
   }
 
-  if (bucket.receiptsIssued >= PAYG_MAX_MONTHLY_CONSENT_RECORDS) {
-    return {
-      ok: false,
-      status: 402,
-      error: "enterprise_volume_required",
-      message: `Monthly Pay-As-You-Go cap reached (${bucket.receiptsIssued.toLocaleString("en-US")}/${PAYG_MAX_MONTHLY_CONSENT_RECORDS.toLocaleString("en-US")}). For over 150,000 records/month, contact ${ENTERPRISE_CONTACT_EMAIL} for custom Enterprise pricing.`,
-      planId: "free-community",
-      receiptsIssued: bucket.receiptsIssued,
-      receiptsLimit: PAYG_MAX_MONTHLY_CONSENT_RECORDS,
-    };
-  }
-
   const credits = getComplianceCreditBalance(store, deploymentId);
   if (credits <= 0) {
     return {
       ok: false,
       status: 402,
       error: "compliance_credits_required",
-      message: `Free monthly allowance reached (${FREE_MONTHLY_CONSENT_RECORDS.toLocaleString("en-US")} records). Records 20,001–150,000 cost $0.01 each. Top up a $200 (20,000 records) or $2,000 (200,000 records) credit pack in Solana USDC or Stripe Card.`,
+      message: `One-time free allowance reached (${FREE_LIFETIME_CONSENT_RECORDS.toLocaleString("en-US")} records). Additional records cost $0.01 each. Top up a $200 (20,000 records) or $2,000 (200,000 records) credit pack in Solana USDC or Stripe Card.`,
       planId: "free-community",
       receiptsIssued: bucket.receiptsIssued,
-      receiptsLimit: FREE_MONTHLY_CONSENT_RECORDS,
+      receiptsLimit: FREE_LIFETIME_CONSENT_RECORDS,
     };
   }
 
   if (!ag.complianceCreditBalances) ag.complianceCreditBalances = {};
   ag.complianceCreditBalances[deploymentId] = credits - 1;
+  ag.complianceLifetimeUsage[deploymentId] = lifetimeIssued + 1;
   bucket.receiptsIssued += 1;
   bucket.updatedAt = nowSec;
   ag.complianceUsage[usageKey] = bucket;
@@ -957,7 +981,7 @@ export async function mintOrChallengeCompliancePlan(params: {
 
 /**
  * Purchases a prepaid Compliance record credit pack ($200 = 20,000 records, $2,000 = 200,000 records)
- * using Solana USDC over HTTP x402. Credits never expire and apply only after the 20,000/mo free tier.
+ * using Solana USDC over HTTP x402. Credits never expire and apply only after the first 50,000 free records.
  */
 export async function mintOrChallengeComplianceCreditPack(params: {
   store: FtdpStore;

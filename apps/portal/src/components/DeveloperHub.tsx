@@ -127,7 +127,7 @@ const API_ENDPOINTS = [
   { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/deployments/:id/epochs/prove", desc: "Generate 196B BLS12-381 Groth16 + RISC Zero exclusion proof over active & revocation Merkle roots" },
   { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/epochs/:epochId/verify", desc: "Public zero-PII regulator verification for compliance audit epochs" },
   { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/proofs/:consentProofHash/verify", desc: "Public zero-PII single opt-in proof verifier with Merkle inclusion path" },
-  { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/tiers", desc: "Pay-As-You-Go consent pricing (first 20,000/mo free, $0.01/record via $200 or $2,000 credit packs up to 150k/mo) & Enterprise custom pricing (150k+/mo)" },
+  { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/tiers", desc: "Pay-As-You-Go consent pricing (first 50,000 records free, then $0.01/record via $200 or $2,000 credit packs up to 150k/mo) & Enterprise custom pricing (150k+/mo)" },
   { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/subscriptions", desc: "List active & historical Compliance Suite subscriptions for the authenticated owner" },
   { group: "Compliance PaaS", method: "GET", path: "/v1/compliance/legal-text", desc: "Fetch versioned 2026-04-v1 regional opt-in/opt-out legal wording & SHA-256 hashes (?jurisdiction=AUTO)" },
   { group: "Compliance PaaS", method: "POST", path: "/v1/compliance/manifest/verify", desc: "Verify a domain's /.well-known/ftdp-consent.json padlock manifest" },
@@ -1902,7 +1902,7 @@ curl -s -X POST "${API_EXAMPLES_BASE}/v1/compliance/revocations/<revocationProof
   -d '{"processorId":"hubspot","processorName":"HubSpot","status":"acked","ackHash":"0x..."}'
 curl -s "${API_EXAMPLES_BASE}/v1/compliance/revocations/<revocationProofHash>/certificate"
 
-# 5. Consent Pricing (Pay-As-You-Go: first 20,000/mo free, $0.01/record up to 150k via $200/$2,000 credit packs; Enterprise 150k+/mo custom)
+# 5. Consent Pricing (Pay-As-You-Go: first 50,000 records free, then $0.01/record up to 150k/mo via $200/$2,000 credit packs; Enterprise 150k+/mo custom)
 curl -s "${API_EXAMPLES_BASE}/v1/compliance/tiers"
 
 # 6. List live Deletion Certificates for a deployment (owner / scoped key)

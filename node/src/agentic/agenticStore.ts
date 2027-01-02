@@ -505,7 +505,9 @@ export interface AgenticState {
   complianceSubscriptions?: Record<string, import("./complianceBilling").ComplianceSubscriptionRecord>;
   /** Per-deployment monthly/annual compliance receipt & managed blind email usage counters */
   complianceUsage?: Record<string, import("./complianceBilling").ComplianceUsageBucket>;
-  /** Per-deployment prepaid compliance record credit balance (1 credit = 1 record above 20k/mo free, never expires) */
+  /** Per-deployment lifetime consent records issued (tracks one-time 50,000 free starter records) */
+  complianceLifetimeUsage?: Record<string, number>;
+  /** Per-deployment prepaid compliance record credit balance (1 credit = 1 record after first 50,000 free, never expires) */
   complianceCreditBalances?: Record<string, number>;
   /** Audit log of prepaid compliance credit pack purchases (capped) */
   complianceCreditLedger?: Array<import("./complianceBilling").ComplianceCreditLedgerEntry>;

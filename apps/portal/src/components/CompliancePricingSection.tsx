@@ -3,7 +3,7 @@ import { ENTERPRISE_CONSENT_MAILTO, ENTERPRISE_CONTACT_EMAIL } from "../lib/cons
 
 export type ComplianceCreditPackId = "pack-200" | "pack-2000";
 
-export const FREE_MONTHLY_RECORDS = 20_000;
+export const FREE_LIFETIME_RECORDS = 50_000;
 export const PAYG_MAX_MONTHLY_RECORDS = 150_000;
 export const PAYG_PRICE_PER_RECORD_USD = 0.01;
 
@@ -64,8 +64,9 @@ export function CompliancePricingSection({
   const [estimatedRecords, setEstimatedRecords] = useState(40_000);
   const [copiedEmail, setCopiedEmail] = useState(false);
 
-  const billableRecords = Math.max(0, estimatedRecords - FREE_MONTHLY_RECORDS);
-  const estimatedMonthlyUsd = billableRecords * PAYG_PRICE_PER_RECORD_USD;
+  const estimatedOngoingUsd = estimatedRecords * PAYG_PRICE_PER_RECORD_USD;
+  const starterBillable = Math.max(0, estimatedRecords - FREE_LIFETIME_RECORDS);
+  const estimatedStarterUsd = starterBillable * PAYG_PRICE_PER_RECORD_USD;
 
   const handleCopyEmail = () => {
     if (onCopyEmail) {
@@ -94,7 +95,7 @@ export function CompliancePricingSection({
             Simple Usage-Based Consent Pricing
           </h2>
           <p className="v2-section-lead" style={{ margin: 0 }}>
-            First <strong>20,000 consent records every month are free</strong>. Beyond that, pay just{" "}
+            <strong>First 50,000 records free</strong>. Beyond that, pay just{" "}
             <strong>$0.01 per record</strong> using prepaid{" "}
             <strong>$200 (20,000 records)</strong> or <strong>$2,000 (200,000 records)</strong> packs
             {stripeEnabled ? " in Card (Stripe) or Solana USDC" : " in Solana USDC (or Card once enabled)"}.
@@ -103,7 +104,7 @@ export function CompliancePricingSection({
         </div>
       </div>
 
-      {/* Live Monthly Estimator */}
+      {/* Live Cost Estimator */}
       <div
         className="v2-card"
         style={{
@@ -125,21 +126,21 @@ export function CompliancePricingSection({
         >
           <div>
             <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "var(--v2-slate)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-              Monthly Cost Estimator
+              Usage Cost Estimator
             </div>
             <div style={{ fontSize: "1.02rem", fontWeight: 700, color: "var(--v2-navy)" }}>
-              {estimatedRecords.toLocaleString("en-US")} opt-ins / month
+              {estimatedRecords.toLocaleString("en-US")} records / month
             </div>
           </div>
           <div style={{ textAlign: "right" }}>
-            <div style={{ fontSize: "1.45rem", fontWeight: 800, color: estimatedMonthlyUsd === 0 ? "#059669" : "var(--v2-navy)", lineHeight: 1.1 }}>
-              {fmtUsd(estimatedMonthlyUsd)}
-              <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}> / mo</span>
+            <div style={{ fontSize: "1.45rem", fontWeight: 800, color: estimatedOngoingUsd === 0 ? "#059669" : "var(--v2-navy)", lineHeight: 1.1 }}>
+              {fmtUsd(estimatedOngoingUsd)}
+              <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}> / mo ongoing</span>
             </div>
-            <div style={{ fontSize: "0.75rem", color: "var(--v2-slate)" }}>
-              {billableRecords === 0
-                ? "Covered completely by your 20,000 free records"
-                : `${FREE_MONTHLY_RECORDS.toLocaleString("en-US")} free + ${billableRecords.toLocaleString("en-US")} × $0.01`}
+            <div style={{ fontSize: "0.75rem", color: "#059669", fontWeight: 600 }}>
+              {starterBillable === 0
+                ? "Starter allowance: $0 (covered by first 50,000 free records)"
+                : `After 50,000 one-time free records: ${fmtUsd(estimatedStarterUsd)} first batch`}
             </div>
           </div>
         </div>
@@ -155,9 +156,9 @@ export function CompliancePricingSection({
         />
         <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.72rem", color: "var(--v2-slate)", marginTop: 2 }}>
           <span>0</span>
-          <span>20k (Free)</span>
-          <span>75k ($550)</span>
-          <span>150k ($1,300 · Max PAYG)</span>
+          <span>50k (Starter Free)</span>
+          <span>100k ($1,000/mo)</span>
+          <span>150k ($1,500/mo · Max PAYG)</span>
         </div>
       </div>
 
@@ -177,24 +178,27 @@ export function CompliancePricingSection({
         >
           <div>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
-              <span className="v2-pill live">First 20,000 / mo Free</span>
+              <span className="v2-pill live">First 50,000 Records Free</span>
               <span className="v2-pill aqua">Credits Never Expire</span>
             </div>
             <h3 style={{ margin: "0 0 6px", color: "var(--v2-navy)", fontSize: "1.28rem" }}>
               Pay-As-You-Go
             </h3>
-            <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 6 }}>
+            <div style={{ display: "flex", alignItems: "baseline", gap: 6, marginBottom: 4 }}>
               <span style={{ fontSize: "2rem", fontWeight: 800, color: "#059669", lineHeight: 1.05 }}>
                 $0.01
               </span>
-              <span style={{ fontSize: "0.9rem", fontWeight: 600, color: "var(--v2-slate)" }}>
-                / record after 20,000 free / mo
+              <span style={{ fontSize: "0.95rem", fontWeight: 600, color: "var(--v2-slate)" }}>
+                / record
               </span>
+            </div>
+            <div style={{ fontSize: "0.88rem", fontWeight: 700, color: "#059669", marginBottom: 10 }}>
+              First 50,000 records free
             </div>
             <p style={{ margin: "0 0 14px", fontSize: "0.84rem", color: "var(--v2-slate)", lineHeight: 1.5 }}>
               Built for growing Shopify, WordPress, and web apps up to{" "}
-              <strong>150,000 opt-ins/month</strong>. No monthly minimum — top up only when you cross
-              20,000 records/mo.
+              <strong>150,000 opt-ins/month</strong>. No monthly minimum — top up only after your
+              first 50,000 free records.
             </p>
 
             {typeof freeUsed === "number" && (
@@ -214,7 +218,7 @@ export function CompliancePricingSection({
                 }}
               >
                 <span>
-                  Free this month: <strong>{Math.min(freeUsed, FREE_MONTHLY_RECORDS).toLocaleString("en-US")} / 20,000</strong>
+                  Starter free used: <strong>{Math.min(freeUsed, FREE_LIFETIME_RECORDS).toLocaleString("en-US")} / 50,000</strong>
                 </span>
                 <span>
                   Credit balance:{" "}
@@ -226,8 +230,8 @@ export function CompliancePricingSection({
             )}
 
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.85rem", color: "var(--v2-slate)", lineHeight: 1.7 }}>
-              <li>First <strong>20,000 opt-ins / month</strong> completely free</li>
-              <li>Records <strong>20,001–150,000 / mo</strong> billed at $0.01 each</li>
+              <li><strong>First 50,000 records free</strong> (one-time starter allowance)</li>
+              <li><strong>$0.01 per record</strong> after that (up to 150,000 / month)</li>
               <li>
                 Prepaid chunks: <strong>$200 (20k records)</strong> or <strong>$2,000 (200k records)</strong>
               </li>
@@ -246,10 +250,10 @@ export function CompliancePricingSection({
               onClick={onSelectFree}
             >
               {isPreview
-                ? "Start Free (First 20,000 / mo) →"
+                ? "Start Free (First 50,000 Records) →"
                 : isSignedIn
-                ? "Open Studio (20,000 Free / mo) →"
-                : "Start Free (First 20,000 / mo) →"}
+                ? "Open Studio (50,000 Free Records) →"
+                : "Start Free (First 50,000 Records) →"}
             </button>
 
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 8 }}>

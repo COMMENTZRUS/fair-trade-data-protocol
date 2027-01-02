@@ -214,7 +214,7 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       complianceBilling: {
         paymentRails: ["stripe-card", "solana-usdc-x402"],
         model: "pay-as-you-go-and-enterprise",
-        freeMonthlyRecords: 20000,
+        freeLifetimeRecords: 50000,
         paygMaxMonthlyRecords: 150000,
         pricePerRecordUsd: 0.01,
         creditPacks: [
@@ -222,7 +222,7 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
           { id: "pack-2000", amountUsd: 2000, recordsIncluded: 200000, expires: false },
         ],
         tiers: {
-          payg: { freeRecordsPerMonth: 20000, pricePerRecordUsd: 0.01, maxRecordsPerMonth: 150000 },
+          payg: { firstFreeRecords: 50000, pricePerRecordUsd: 0.01, maxRecordsPerMonth: 150000 },
           enterprise: { minRecordsPerMonth: 150001, customPricing: true, contactEmail: "unstoppablecodeventurestudio@gmail.com" },
         },
       },
@@ -396,7 +396,7 @@ ${MCP_TOOL_NAMES.map((t) => `- ${t}`).join("\n")}
 - Prove Audit Epoch (owner / scoped key): POST ${cleanApi}/v1/compliance/deployments/:id/epochs/prove (196B BLS12-381 Groth16 + RISC Zero ReceiptClaim, piiFields: 0)
 - Public Regulator Verification (no auth, 0 PII): GET ${cleanApi}/v1/compliance/epochs/:epochId/verify | GET ${cleanApi}/v1/compliance/proofs/:consentProofHash/verify
 - Post-SSL Protocol (Domain Manifests, Headers, Deletion Certs & Scoped Webhooks): GET/PUT ${cleanApi}/v1/compliance/deployments/:id/manifest | POST ${cleanApi}/v1/compliance/manifest/verify | GET ${cleanApi}/v1/compliance/headers/verify | GET ${cleanApi}/v1/compliance/deployments/:id/revocations | POST ${cleanApi}/v1/compliance/revocations/:hash/ack | GET ${cleanApi}/v1/compliance/revocations/:hash/certificate | GET/POST ${cleanApi}/v1/compliance/deployments/:id/webhooks | DELETE ${cleanApi}/v1/compliance/deployments/:id/webhooks/:webhookId | POST ${cleanApi}/v1/compliance/deployments/:id/webhooks/:webhookId/test
-- Compliance Suite Billing (Pay-As-You-Go: first 20,000 opt-ins/mo free, $0.01/record up to 150,000/mo via $200 or $2,000 Stripe/USDC credit packs | Enterprise 150,000+/mo custom via unstoppablecodeventurestudio@gmail.com): GET ${cleanApi}/v1/compliance/legal-text | GET ${cleanApi}/v1/compliance/tiers | GET ${cleanApi}/v1/compliance/subscriptions | GET ${cleanApi}/v1/compliance/deployments/:id/plan | POST ${cleanApi}/v1/compliance/deployments/:id/credits/purchase | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/credit-checkout | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/credit-confirm | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/portal | POST ${cleanApi}/v1/compliance/stripe/webhook
+- Compliance Suite Billing (Pay-As-You-Go: first 50,000 records free, then $0.01/record up to 150,000/mo via $200 or $2,000 Stripe/USDC credit packs | Enterprise 150,000+/mo custom via unstoppablecodeventurestudio@gmail.com): GET ${cleanApi}/v1/compliance/legal-text | GET ${cleanApi}/v1/compliance/tiers | GET ${cleanApi}/v1/compliance/subscriptions | GET ${cleanApi}/v1/compliance/deployments/:id/plan | POST ${cleanApi}/v1/compliance/deployments/:id/credits/purchase | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/credit-checkout | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/credit-confirm | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/portal | POST ${cleanApi}/v1/compliance/stripe/webhook
 - MCP Tools: \`ftdp_verify_compliance_epoch\` & \`ftdp_read_user_context\` (BYOC AI Memory Vaults, Living History v3.13.0)
 
 ## Zero-Cookie / Zero-Pixel Web3 Retargeting Suite (Ed25519 Offers, k>=20 Cohorts & ZK Nullifier Caps)
@@ -1083,7 +1083,7 @@ export function buildOpenApiJson(apiBaseUrl: string) {
         get: { summary: "Get jurisdiction-aware regional consent disclosure legal copy (GDPR, CCPA, TCPA, EU_AI_ACT, GLOBAL)", responses: { "200": { description: "Legal disclosure templates" } } },
       },
       "/v1/compliance/tiers": {
-        get: { summary: "List Pay-As-You-Go consent pricing (first 20k/mo free, $0.01/record via $200/$2,000 credit packs) & Enterprise custom pricing", responses: { "200": { description: "OK" } } },
+        get: { summary: "List Pay-As-You-Go consent pricing (first 50k records free, then $0.01/record via $200/$2,000 credit packs) & Enterprise custom pricing", responses: { "200": { description: "OK" } } },
       },
       "/v1/compliance/subscriptions": {
         get: { summary: "List caller's Compliance Suite SaaS subscriptions (owner or operator)", security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" } } },

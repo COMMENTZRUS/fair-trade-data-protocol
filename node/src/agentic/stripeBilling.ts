@@ -1687,7 +1687,7 @@ export async function createStripeCreditCheckoutSession(params: {
   form.set("line_items[0][price_data][product_data][name]", `FTDP Compliance — ${pack.label}`);
   form.set(
     "line_items[0][price_data][product_data][description]",
-    `${pack.recordsIncluded.toLocaleString("en-US")} prepaid consent records ($0.01/record). Applies after your 20,000/mo free allowance and never expires.`
+    `${pack.recordsIncluded.toLocaleString("en-US")} prepaid consent records ($0.01/record). Applies after your first 50,000 free records and never expires.`
   );
   if (buyerEmail && EMAIL_RE.test(buyerEmail.trim().toLowerCase())) {
     form.set("customer_email", buyerEmail.trim().toLowerCase());
