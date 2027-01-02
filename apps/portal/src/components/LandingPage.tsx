@@ -933,7 +933,7 @@ export function LandingPage({
         <div className="v2-container">
           <div style={{ marginBottom: 20 }}>
             <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>
-              Everything You Need — Organized Simply
+              All Your Data Needs — Organized Simply
             </h2>
             <p className="v2-section-lead" style={{ maxWidth: 780, marginBottom: 0 }}>
               Fair Trade Data combines open Data Unions, enterprise clean rooms, automatic compliance proofs, and
