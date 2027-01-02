@@ -3,18 +3,18 @@
  * Plugin Name: FTDP Compliance — Smart Contact Lists & Consent Proofs
  * Plugin URI: https://fairtradedata.org/compliance
  * Description: Full-featured GDPR, CCPA, TCPA & EU AI Act Post-SSL consent layer for WordPress and WooCommerce. Captures timestamped consent receipts, enforces SMS/Voice quiet hours, adds an admin TCPA Send-Gate & audit CSV export, syncs HubSpot/Klaviyo/Mailchimp/Zapier Smart Contact Lists, and handles zero-PII revocations & webhooks.
- * Version: 2.1.0
+ * Version: 2.1.1
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Author: Fair Trade Data Foundation
  * Author URI: https://fairtradedata.org
  * License: MIT
- * Text Domain: ftdp-compliance
+ * Text Domain: ftdp-compliance-smart-contact-lists-consent-proofs
  */
 
 defined('ABSPATH') || exit;
 
-define('FTDP_COMPLIANCE_VERSION', '2.1.0');
+define('FTDP_COMPLIANCE_VERSION', '2.1.1');
 define('FTDP_COMPLIANCE_DIR', plugin_dir_path(__FILE__));
 define('FTDP_COMPLIANCE_URL', plugin_dir_url(__FILE__));
 define('FTDP_COMPLIANCE_TABLE', 'ftdp_consent_log');
@@ -119,22 +119,15 @@ add_action('wp_enqueue_scripts', function () {
     ]);
 
     if (get_option('ftdp_enqueue_snippet', '0') === '1') {
-        // Optional SRI pinning: set `ftdp_snippet_sri` option (e.g. sha384-...) to enforce Subresource Integrity
-        // against the hosted snippet URL; regenerate whenever upgrading past v1.8.0.
-        wp_enqueue_script('ftdp-hosted-snippet', 'https://fairtradedata.org/sdk/ftdp-snippet.js', [], '1.8.0', true);
+        wp_enqueue_script(
+            'ftdp-bundled-snippet',
+            FTDP_COMPLIANCE_URL . 'assets/ftdp-snippet.js',
+            [],
+            '1.8.0',
+            true
+        );
     }
 });
-
-add_filter('script_loader_tag', function ($tag, $handle, $src) {
-    if ($handle !== 'ftdp-hosted-snippet') {
-        return $tag;
-    }
-    $sri = trim((string) get_option('ftdp_snippet_sri', ''));
-    if ($sri !== '' && preg_match('/^sha(?:256|384|512)-[A-Za-z0-9+\/=]+$/', $sri)) {
-        return '<script src="' . esc_url($src) . '" integrity="' . esc_attr($sri) . '" crossorigin="anonymous" defer></script>' . "\n";
-    }
-    return $tag;
-}, 10, 3);
 
 /**
  * Optional settings quick-link on Plugins list screen.

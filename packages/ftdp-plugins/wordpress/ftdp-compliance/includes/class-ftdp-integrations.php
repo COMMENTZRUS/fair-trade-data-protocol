@@ -528,6 +528,7 @@ class FTDP_Compliance_Integrations {
         if ($site_key === '') {
             return;
         }
+        // phpcs:ignore PluginCheck.CodeAnalysis.Offloading.OffloadedContent, PluginCheck.CodeAnalysis.EnqueuedResourceOffloading.OffloadedContent -- Optional user-configured Cloudflare Turnstile CAPTCHA service; Cloudflare requires loading api.js from challenges.cloudflare.com. Enqueued only when admin sets ftdp_turnstile_site_key (documented under External services in readme.txt).
         wp_enqueue_script('cloudflare-turnstile', 'https://challenges.cloudflare.com/turnstile/v0/api.js', [], null, true);
         echo '<div class="cf-turnstile" data-sitekey="' . esc_attr($site_key) . '" style="margin:8px 0;"></div>';
     }

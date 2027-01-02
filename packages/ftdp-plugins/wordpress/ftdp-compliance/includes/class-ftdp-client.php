@@ -39,7 +39,7 @@ class FTDP_Compliance_Client {
         if ($url === '') {
             return false;
         }
-        $parts = function_exists('wp_parse_url') ? wp_parse_url($url) : parse_url($url);
+        $parts = wp_parse_url($url);
         if (!is_array($parts)) {
             return false;
         }

@@ -1406,11 +1406,11 @@ npm test && npm start
       name: "WordPress",
       badge: "WooCommerce + Forms",
       ctaLabel: "Download Plugin .zip",
-      downloadUrl: "/downloads/ftdp-wordpress-plugin-v2.1.0.zip",
-      downloadFilename: "ftdp-wordpress-plugin-v2.1.0.zip",
+      downloadUrl: "/downloads/ftdp-wordpress-plugin-v2.1.1.zip",
+      downloadFilename: "ftdp-wordpress-plugin-v2.1.1.zip",
       sourceUrl: `${GH_PLUGINS}/wordpress/ftdp-compliance`,
       tagline: "Upload-and-activate WordPress plugin with a dedicated TCPA Send-Gate tab, Audit Evidence CSV export, WooCommerce checkboxes, CF7 & WPForms hooks, WP Eraser & cron sync.",
-      modeLabel: "Installable WP Plugin v2.1.0",
+      modeLabel: "Installable WP Plugin v2.1.1",
       steps: [
         "Download ftdp-wordpress-plugin.zip and upload via WP Admin -> Plugins -> Add New -> Upload Plugin, then click Activate.",
         "Open Settings -> FTDP Compliance and enter your Deployment ID, Write Token, and optional Scoped Agent Key (stored strictly inside PHP/wp_options).",
@@ -1947,12 +1947,12 @@ const res = await sendSmsWithFtdpGate({
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <a
-                href="/downloads/ftdp-wordpress-plugin-v2.1.0.zip"
-                download="ftdp-wordpress-plugin-v2.1.0.zip"
+                href="/downloads/ftdp-wordpress-plugin-v2.1.1.zip"
+                download="ftdp-wordpress-plugin-v2.1.1.zip"
                 className="v2-btn v2-btn-primary v2-btn-sm"
                 style={{ textDecoration: "none" }}
               >
-                ↓ WordPress v2.1.0 .zip
+                ↓ WordPress v2.1.1 .zip
               </a>
               <a
                 href="/downloads/ftdp-shopify-app-v2.1.0.zip"

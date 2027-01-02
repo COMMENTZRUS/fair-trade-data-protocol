@@ -24,6 +24,58 @@ class FTDP_Compliance_Admin {
         return $str;
     }
 
+    /**
+     * Format one row as RFC-4180 CSV with spreadsheet formula-injection neutralization.
+     */
+    private static function format_csv_row(array $fields) {
+        $cells = [];
+        foreach ($fields as $field) {
+            $cell = self::csv_safe_cell($field);
+            $cells[] = '"' . str_replace('"', '""', $cell) . '"';
+        }
+        return implode(',', $cells) . "\r\n";
+    }
+
+    /**
+     * Re-encode an upstream CSV string row-by-row with quote-aware splitting and formula neutralization.
+     */
+    private static function sanitize_csv_document($raw_csv) {
+        $raw = str_replace(["\r\n", "\r"], "\n", (string) $raw_csv);
+        $len = strlen($raw);
+        $lines = [];
+        $buf = '';
+        $in_quotes = false;
+        for ($i = 0; $i < $len; $i++) {
+            $ch = $raw[$i];
+            if ($ch === '"') {
+                if ($in_quotes && ($i + 1) < $len && $raw[$i + 1] === '"') {
+                    $buf .= '""';
+                    $i++;
+                    continue;
+                }
+                $in_quotes = !$in_quotes;
+                $buf .= $ch;
+            } elseif ($ch === "\n" && !$in_quotes) {
+                $lines[] = $buf;
+                $buf = '';
+            } else {
+                $buf .= $ch;
+            }
+        }
+        if ($buf !== '') {
+            $lines[] = $buf;
+        }
+        $out = '';
+        foreach ($lines as $line) {
+            if ($line === '') {
+                continue;
+            }
+            $cells = str_getcsv($line, ',', '"', '');
+            $out .= self::format_csv_row(is_array($cells) ? $cells : [$line]);
+        }
+        return $out;
+    }
+
     public static function handle_audit_csv_export() {
         if (!current_user_can('manage_options')) {
             wp_die('Forbidden', 'Forbidden', ['response' => 403]);
@@ -38,23 +90,24 @@ class FTDP_Compliance_Admin {
         nocache_headers();
         header('Content-Type: text/csv; charset=utf-8');
         header('Content-Disposition: attachment; filename="ftdp-tcpa-audit-evidence-' . gmdate('Y-m-d') . '.csv"');
-        $out = fopen('php://output', 'w');
+        header('X-Content-Type-Options: nosniff');
         $cols = [
             'status', 'channel', 'list_slug', 'purposes', 'jurisdiction',
             'source_hook', 'subject_hash', 'consent_proof_hash',
             'revocation_proof_hash', 'created_at', 'revoked_at',
         ];
-        fputcsv($out, $cols);
+        $csv = self::format_csv_row($cols);
         if (is_array($rows)) {
             foreach ($rows as $row) {
                 $safe = [];
                 foreach ($cols as $c) {
-                    $safe[] = self::csv_safe_cell($row[$c] ?? '');
+                    $safe[] = $row[$c] ?? '';
                 }
-                fputcsv($out, $safe);
+                $csv .= self::format_csv_row($safe);
             }
         }
-        fclose($out);
+        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Plain text CSV attachment download (nosniff); every cell is formula-neutralized and RFC-4180 quoted.
+        echo $csv;
         exit;
     }
 
@@ -139,9 +192,17 @@ class FTDP_Compliance_Admin {
         }
         $ext = $format === 'csv' ? 'csv' : 'json';
         $mime = $format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8';
+        nocache_headers();
         header('Content-Type: ' . $mime);
         header('Content-Disposition: attachment; filename="ftdp-smart-contacts-' . $format . '-' . gmdate('Y-m-d') . '.' . $ext . '"');
-        echo $format === 'csv' ? $res : wp_json_encode($res, JSON_PRETTY_PRINT);
+        header('X-Content-Type-Options: nosniff');
+        if ($format === 'csv') {
+            $csv_out = self::sanitize_csv_document((string) $res);
+            // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Plain text CSV attachment download (nosniff); every cell is formula-neutralized and RFC-4180 quoted.
+            echo $csv_out;
+        } else {
+            echo wp_json_encode($res, JSON_PRETTY_PRINT);
+        }
         exit;
     }
 
@@ -269,7 +330,7 @@ class FTDP_Compliance_Admin {
                         <tr>
                             <th>Global Snippet &amp; Sync</th>
                             <td>
-                                <label><input type="checkbox" name="ftdp_enqueue_snippet" value="1" <?php checked(get_option('ftdp_enqueue_snippet', '0'), '1'); ?> /> Auto-load hosted <code>ftdp-snippet.js v1.8.0</code> on public pages</label><br/>
+                                <label><input type="checkbox" name="ftdp_enqueue_snippet" value="1" <?php checked(get_option('ftdp_enqueue_snippet', '0'), '1'); ?> /> Auto-load bundled <code>ftdp-snippet.js v1.8.0</code> on public pages</label><br/>
                                 <label><input type="checkbox" name="ftdp_enable_cron_sync" value="1" <?php checked(get_option('ftdp_enable_cron_sync', '0'), '1'); ?> /> Hourly WP-Cron Open-Loop Suppression sync</label><br/>
                                 <label><input type="checkbox" name="ftdp_purge_on_uninstall" value="1" <?php checked(get_option('ftdp_purge_on_uninstall', '0'), '1'); ?> /> Purge local zero-PII proof table if plugin is uninstalled</label>
                             </td>

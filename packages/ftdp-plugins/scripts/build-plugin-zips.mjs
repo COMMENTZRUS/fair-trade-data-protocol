@@ -20,9 +20,17 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pluginsRoot = path.resolve(__dirname, "..");
 const outDir = path.resolve(pluginsRoot, "..", "..", "apps", "portal", "public", "downloads");
 const PLUGIN_VERSION = "2.1.0";
+const WP_PLUGIN_VERSION = "2.1.1";
 fs.mkdirSync(outDir, { recursive: true });
 
-function makeZip(zipName, srcDir, wrapFolder = "") {
+// Keep bundled local copy of ftdp-snippet.js in sync for WordPress.org (no remote offloading)
+const sdkSnippetSrc = path.resolve(pluginsRoot, "..", "..", "apps", "portal", "public", "sdk", "ftdp-snippet.js");
+const wpSnippetDst = path.join(pluginsRoot, "wordpress", "ftdp-compliance", "assets", "ftdp-snippet.js");
+if (fs.existsSync(sdkSnippetSrc)) {
+  fs.copyFileSync(sdkSnippetSrc, wpSnippetDst);
+}
+
+function makeZip(zipName, srcDir, wrapFolder = "", version = PLUGIN_VERSION) {
   const stageDir = path.join(pluginsRoot, ".tmp-zip-" + zipName.replace(/[^a-z0-9]/gi, ""));
   fs.rmSync(stageDir, { recursive: true, force: true });
   const targetDir = wrapFolder ? path.join(stageDir, wrapFolder) : stageDir;
@@ -64,14 +72,14 @@ $zip.Dispose()
   }
 
   fs.rmSync(stageDir, { recursive: true, force: true });
-  const versionedName = zipName.replace(/\.zip$/i, `-v${PLUGIN_VERSION}.zip`);
+  const versionedName = zipName.replace(/\.zip$/i, `-v${version}.zip`);
   const versionedPath = path.join(outDir, versionedName);
   fs.copyFileSync(zipPath, versionedPath);
   const stat = fs.statSync(zipPath);
   console.log(`Built ${zipName} + ${versionedName} (${stat.size} bytes) -> ${outDir}`);
 }
 
-makeZip("ftdp-wordpress-plugin.zip", path.join(pluginsRoot, "wordpress", "ftdp-compliance"), "ftdp-compliance");
+makeZip("ftdp-wordpress-plugin.zip", path.join(pluginsRoot, "wordpress", "ftdp-compliance"), "ftdp-compliance", WP_PLUGIN_VERSION);
 makeZip("ftdp-shopify-app.zip", path.join(pluginsRoot, "shopify"), "ftdp-shopify-compliance");
 
 // Build individual standalone plugin ZIPs so each download is named after the actual plugin
