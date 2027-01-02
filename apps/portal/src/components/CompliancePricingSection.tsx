@@ -249,11 +249,7 @@ export function CompliancePricingSection({
               style={{ width: "100%" }}
               onClick={onSelectFree}
             >
-              {isPreview
-                ? "Start Free (First 50,000 Records) →"
-                : isSignedIn
-                ? "Open Studio (50,000 Free Records) →"
-                : "Start Free (First 50,000 Records) →"}
+              Install Consent Snippet →
             </button>
           </div>
         </div>
