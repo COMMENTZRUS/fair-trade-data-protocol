@@ -37,6 +37,10 @@ body {
   max-width: 100%;
 }
 
+body {
+  padding-top: 54px;
+}
+
 code,
 pre,
 .mono {
@@ -56,11 +60,13 @@ pre code {
 
 /* ==================== STICKY GLASSMORPHIC NAVBAR ==================== */
 .v2-navbar {
-  position: sticky;
+  position: fixed;
   top: 0;
-  z-index: 60;
+  left: 0;
+  right: 0;
+  z-index: 120;
   height: 54px;
-  background: rgba(255, 252, 245, 0.9);
+  background: rgba(255, 252, 245, 0.94);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border-bottom: 1px solid rgba(43, 65, 80, 0.1);
@@ -1603,7 +1609,41 @@ pre code {
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 960px) and (min-width: 760px) {
+  .v2-navbar-inner {
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .v2-brand {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .v2-brand-logo {
+    width: 28px;
+    height: 28px;
+  }
+  .v2-brand-title {
+    font-size: 0.88rem;
+    white-space: nowrap;
+  }
+  .v2-nav-links {
+    gap: 2px;
+  }
+  .v2-nav-item {
+    padding: 5px 6px;
+    font-size: 0.78rem;
+  }
+  .v2-nav-cta-group {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .v2-nav-cta-group .v2-btn-sm {
+    padding: 5px 9px;
+    font-size: 0.76rem;
+  }
+}
+
+@media (max-width: 759px) {
   .v2-nav-links,
   .v2-nav-cta-group {
     display: none !important;
@@ -1616,11 +1656,11 @@ pre code {
   }
   .ftd-mobile-drawer {
     position: fixed !important;
-    top: 72px;
+    top: 54px;
     left: 0;
     right: 0;
-    z-index: 59;
-    max-height: calc(100dvh - 72px);
+    z-index: 119;
+    max-height: calc(100dvh - 54px);
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
   }
@@ -1661,6 +1701,9 @@ pre code {
 }
 
 @media (max-width: 600px) {
+  body {
+    padding-top: 64px;
+  }
   .v2-navbar {
     height: 64px;
   }

@@ -63,7 +63,7 @@ body {
   color: var(--ftd-text-light);
   background-color: var(--ftd-bg-light);
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 h1,
