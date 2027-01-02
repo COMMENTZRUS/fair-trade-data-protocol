@@ -662,7 +662,7 @@ export function checkAndReserveBlindEmailQuota(
       ok: false,
       status: 402,
       error: "compliance_relay_quota_exceeded",
-      message: `Managed Blind Email Relay requires Growth ($99 USDC/mo, 5k/mo) or Enterprise ($599 USDC/mo, 100k/mo). Remaining this month: ${remaining}.`,
+      message: `Managed Blind Email Relay requires an active Enterprise agreement (contact ${ENTERPRISE_CONTACT_EMAIL}) or legacy paid plan. Remaining this month: ${remaining}.`,
       planId: status.activePlan.id,
       remaining,
     };
@@ -835,7 +835,7 @@ export async function mintOrChallengeCompliancePlan(params: {
     return { status: 402, body: { error: "nonce_expired", message: "Invoice expired (15-min TTL); generate a new invoice" } };
   }
 
-  // Enforce daily spend ceiling only for autonomous agent keys — never block a human owner paying $99 Growth or $599 Enterprise on-chain
+  // Enforce daily spend ceiling only for autonomous agent keys — never block a human owner paying on-chain
   let reservedCeiling = false;
   if (enforceAgentCeiling) {
     const ceiling = checkAndConsumeTenantCeiling(store, {

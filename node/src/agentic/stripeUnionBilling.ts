@@ -249,7 +249,7 @@ function getStripeErrorMessage(json: Record<string, unknown>, fallback: string):
 }
 
 /**
- * Creates a Stripe Checkout session for a Data Union pass (24h / 30d / annual / enterprise-invoice).
+ * Creates a Stripe Checkout session for an Enterprise Custom Invoice (fixed 24h / 30d / annual passes retired).
  * Fails closed with 503 if STRIPE_SECRET_KEY or STRIPE_WEBHOOK_SECRET is missing.
  */
 export async function createUnionStripeCheckout(params: {

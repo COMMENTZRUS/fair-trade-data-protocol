@@ -193,11 +193,17 @@
     },
     "complianceBilling": {
       "paymentRails": ["stripe-card", "solana-usdc-x402"],
-      "annualDiscountPct": 15,
+      "model": "pay-as-you-go-and-enterprise",
+      "freeMonthlyRecords": 20000,
+      "paygMaxMonthlyRecords": 150000,
+      "pricePerRecordUsd": 0.01,
+      "creditPacks": [
+        { "id": "pack-200", "amountUsd": 200, "recordsIncluded": 20000, "expires": false },
+        { "id": "pack-2000", "amountUsd": 2000, "recordsIncluded": 200000, "expires": false }
+      ],
       "tiers": {
-        "free": { "monthlyUsd": 0, "annualUsd": 0, "recordsPerYear": 10000 },
-        "growth": { "monthlyUsd": 99, "annualUsd": 1009.8 },
-        "enterprise": { "monthlyUsd": 599, "annualUsd": 6109.8 }
+        "payg": { "freeRecordsPerMonth": 20000, "pricePerRecordUsd": 0.01, "maxRecordsPerMonth": 150000 },
+        "enterprise": { "minRecordsPerMonth": 150001, "customPricing": true, "contactEmail": "unstoppablecodeventurestudio@gmail.com" }
       }
     },
     "retargeting": {

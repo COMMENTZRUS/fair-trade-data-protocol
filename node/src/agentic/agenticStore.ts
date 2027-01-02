@@ -471,7 +471,7 @@ export interface AgenticState {
   complianceManifests?: Record<string, import("./postSsl").StoredManifestConfig>;
   /** revocationProofHash => Cascading sub-processor deletion certificate */
   revocationChains?: Record<string, import("./postSsl").StoredRevocationChain>;
-  /** 1-click prepaid USDC subscription passes (24h / 30d / annual, zero utility tokens) */
+  /** Existing pre-retirement prepaid USDC subscription passes (new fixed passes retired; pay-per-query x402 + Enterprise Invoice only) */
   subscriptionPasses?: Record<string, import("./marketplace").SubscriptionPassRecord>;
   /** Compute-to-Data pinned-SHA-256 WASM/Docker algorithm marketplace */
   computeAlgorithms?: Record<string, import("./marketplace").ComputeAlgorithmRecord>;

@@ -1251,7 +1251,7 @@ curl -i "${baseUrl}/v1/x402/unions/${selectedUnion.id}/query"
 curl -s "${baseUrl}/v1/x402/unions/${selectedUnion.id}/query" \\
   -H 'X-Payment: {"nonce":"<NONCE_FROM_402>","txSignature":"<SOLANA_TX_SIG>"}'
 
-# Or query with a 1-click USDC Subscription Pass (24h / 30d / Annual):
+# Or query with a pre-existing legacy pass token (new fixed passes retired; use Pay-Per-Query x402 or Enterprise Invoice):
 curl -s "${baseUrl}/v1/x402/unions/${selectedUnion.id}/query" \\
   -H "x-ftdp-subscription-pass: ftdp_sub_<YOUR_PASS_TOKEN>"`;
 
@@ -2080,7 +2080,7 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
         <section className="v2-band v2-band-cream">
           <div className="v2-container" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <div>
-              <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>1-Click USDC Passes (24h, 30d &amp; Annual)</h2>
+              <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>Pay-Per-Query (x402) &amp; Enterprise Invoices</h2>
               <p style={{ color: "var(--v2-slate)", maxWidth: 740, margin: 0 }}>
                 Fixed-duration passes have been retired in favor of simple usage-based{" "}
                 <strong>Pay-Per-Query (HTTP x402 USDC)</strong> and custom{" "}

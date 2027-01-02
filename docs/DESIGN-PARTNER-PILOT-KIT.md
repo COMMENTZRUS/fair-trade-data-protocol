@@ -42,7 +42,7 @@ A practical, procurement-ready kit for onboarding our **first 1–3 paying comme
 
 | Phase | Days | Milestones & Deliverables | Owner |
 | --- | --- | --- | --- |
-| **1. Onboarding & Baseline** | **Days 1–5** | Execute Pilot Order Form + counsel review of DPA/memo; select Data Union(s) & region filter; provision API key / subscription pass / MCP endpoint / warehouse schema; capture **pre-pilot blind contextual baseline**; verify `FTDP_CONSENT_V1` receipt & `pii_fields = 0` on sample export. | FTDP Solutions + Buyer Engineering & Legal |
+| **1. Onboarding & Baseline** | **Days 1–5** | Execute Pilot Order Form + counsel review of DPA/memo; select Data Union(s) & region filter; provision API key / Enterprise Invoice / MCP endpoint / warehouse schema; capture **pre-pilot blind contextual baseline**; verify `FTDP_CONSENT_V1` receipt & `pii_fields = 0` on sample export. | FTDP Solutions + Buyer Engineering & Legal |
 | **2. Live Run & Monitoring** | **Days 6–25** | Run controlled A/B or holdout campaign (FTDP behavioral cohorts vs. blind contextual baseline); ingest hourly UTC epochs; monitor cohort freshness, `k >= 20` suppression rates, and bot/PII rejection logs; hold Day 12 & Day 19 check-ins. | Buyer Growth/Data Team + FTDP Ops |
 | **3. ROI Readout & Decision** | **Days 26–30** | Freeze measurement window; compute CTR, CVR, and CPA delta vs. baseline; review privacy/compliance receipt audit trail; deliver Day 30 Readout Report; decide: convert to annual (apply 100% pilot credit), extend 30 days, or clean exit; optionally approve anonymized/named case study. | Executive Sponsors + FTDP |
 
@@ -81,7 +81,7 @@ Keep **protocol-guaranteed technical invariants** clearly separated from **campa
 > **Hosted API Base URL:** Currently `https://ftdp-node-production.up.railway.app`. Transition to `https://api.fairtradedata.org` is pending Railway custom domain CNAME and `VITE_FTDP_NODE_URL` cutover.
 
 ### Path A — REST / x402 API (Fastest Start: ~15 Minutes)
-1. Provision a scoped buyer API key (`read:catalog`, `query:union`) or Stripe/USDC subscription pass.
+1. Provision a scoped buyer API key (`read:catalog`, `query:union`), pay-per-query x402 USDC client, or Enterprise Invoice (`unstoppablecodeventurestudio@gmail.com`).
 2. Discover live unions and schemas via `GET /.well-known/agent.json` or `GET /llms.txt`.
 3. Pull zero-PII cohorts via the Data Union x402/API query routes and archive each returned **`FTDP_CONSENT_V1`** receipt alongside your campaign log.
 4. For card/invoice onboarding without a crypto wallet, check `GET /v1/billing/stripe/status?unionId=<unionId>`.

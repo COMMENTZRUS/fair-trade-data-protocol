@@ -178,11 +178,11 @@ const API_ENDPOINTS = [
   { group: "Data Unions", method: "POST", path: "/api/v1/unions/:id/meter", desc: "Compute deterministic publisher share weights (Solana modify_shares & EVM EIP-712)" },
   { group: "Discovery", method: "GET", path: "/.well-known/agent.json", desc: "Machine-readable FTDP Agent Discovery descriptor (Data Unions, SLS v2, x402, MCP)" },
   { group: "Discovery", method: "GET", path: "/llms.txt & /openapi.json", desc: "Plaintext LLM guide and OpenAPI 3.1 schema for autonomous agent onboarding" },
-  { group: "x402 Licensing", method: "GET", path: "/v1/x402/unions", desc: "Public catalog of active Data Unions with schema, Quality SLA score (0-100), subscription plans & USDC price" },
+  { group: "x402 Licensing", method: "GET", path: "/v1/x402/unions", desc: "Public catalog of active Data Unions with schema, Quality SLA score (0-100) & flat per-query USDC price" },
   { group: "x402 Licensing", method: "GET", path: "/v1/x402/unions/:id/sample", desc: "Free ($0.00) k>=20 zero-PII sample preview (optional ?region= with auto-rollup) + Quality SLA score (0-100)" },
-  { group: "x402 Licensing", method: "GET", path: "/v1/x402/unions/:id/query", desc: "HTTP 402 pay-per-query USDC (or x-ftdp-subscription-pass) returning zero-PII cohorts + FTDP_CONSENT_V1 receipt" },
-  { group: "Marketplace (USDC)", method: "GET", path: "/v1/subscriptions/plans", desc: "24h / 30d / Annual canonical USDC subscription plans (zero utility tokens, zero staking)" },
-  { group: "Marketplace (USDC)", method: "POST", path: "/v1/subscriptions/passes", desc: "Mint 1-click USDC subscription pass (402 invoice -> 201 ftdp_sub_...; GET to list, DELETE /:id to revoke)" },
+  { group: "x402 Licensing", method: "GET", path: "/v1/x402/unions/:id/query", desc: "HTTP 402 pay-per-query USDC returning zero-PII cohorts + FTDP_CONSENT_V1 receipt (legacy passes still accepted)" },
+  { group: "Marketplace (USDC)", method: "GET", path: "/v1/subscriptions/plans", desc: "Pricing metadata (fixed 24h / 30d / Annual passes retired; use Pay-Per-Query x402 or Enterprise Invoice)" },
+  { group: "Marketplace (USDC)", method: "POST", path: "/v1/subscriptions/passes", desc: "Retired (returns 410 fixed_passes_retired; GET still lists existing passes, DELETE /:id revokes)" },
   { group: "Marketplace (USDC)", method: "GET", path: "/v1/subscriptions/passes/:id/feed", desc: "Pull subscription JSON or finite SSE feed snapshot (?format=sse)" },
   { group: "Marketplace (USDC)", method: "GET/POST", path: "/v1/compute/algorithms", desc: "List or publish pinned-SHA-256 V8-WASM C2D algorithms (9 verified built-in kernels incl. DP Sentiment Pulse; 85% data / 10% author / 5% FTDF)" },
   { group: "Marketplace (USDC)", method: "GET", path: "/v1/compute/sandbox/status", desc: "Inspect isolated V8 WASM sandbox runtime status, memory limits, and verified built-in modules" },
@@ -1917,17 +1917,17 @@ curl -s -X POST "${API_EXAMPLES_BASE}/v1/compliance/deployments/<DEPLOYMENT_ID>/
 curl -s -X POST "${API_EXAMPLES_BASE}/v1/compliance/deployments/<DEPLOYMENT_ID>/webhooks/<WEBHOOK_ID>/test" \\
   -H "Authorization: Bearer <JWT>"
 
-# 8. Check live plan quota & start Stripe Card checkout or Solana USDC x402 invoice (month | year)
+# 8. Check live usage/credit balance & buy a prepaid $200 (20k) or $2,000 (200k) record pack (pack-200 | pack-2000)
 curl -s "${API_EXAMPLES_BASE}/v1/compliance/deployments/<DEPLOYMENT_ID>/plan" \\
   -H "Authorization: Bearer <JWT>"
-curl -s -X POST "${API_EXAMPLES_BASE}/v1/compliance/deployments/<DEPLOYMENT_ID>/stripe/checkout" \\
+curl -s -X POST "${API_EXAMPLES_BASE}/v1/compliance/deployments/<DEPLOYMENT_ID>/stripe/credit-checkout" \\
   -H "Authorization: Bearer <JWT>" \\
   -H "Content-Type: application/json" \\
-  -d '{"planId":"growth-usdc","billingInterval":"year"}'
-curl -s -X POST "${API_EXAMPLES_BASE}/v1/compliance/deployments/<DEPLOYMENT_ID>/subscribe" \\
+  -d '{"packId":"pack-200"}'
+curl -s -X POST "${API_EXAMPLES_BASE}/v1/compliance/deployments/<DEPLOYMENT_ID>/credits/purchase" \\
   -H "Authorization: Bearer <JWT>" \\
   -H "Content-Type: application/json" \\
-  -d '{"planId":"growth-usdc","billingInterval":"year"}'`}
+  -d '{"packId":"pack-200"}'`}
                   onCopy={props.copyText}
                 />
               </>

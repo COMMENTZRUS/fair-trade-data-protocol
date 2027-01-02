@@ -213,11 +213,17 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
       },
       complianceBilling: {
         paymentRails: ["stripe-card", "solana-usdc-x402"],
-        annualDiscountPct: 15,
+        model: "pay-as-you-go-and-enterprise",
+        freeMonthlyRecords: 20000,
+        paygMaxMonthlyRecords: 150000,
+        pricePerRecordUsd: 0.01,
+        creditPacks: [
+          { id: "pack-200", amountUsd: 200, recordsIncluded: 20000, expires: false },
+          { id: "pack-2000", amountUsd: 2000, recordsIncluded: 200000, expires: false },
+        ],
         tiers: {
-          free: { monthlyUsd: 0, annualUsd: 0, recordsPerMonth: 5000 },
-          growth: { monthlyUsd: 99, annualUsd: 1009.8 },
-          enterprise: { monthlyUsd: 599, annualUsd: 6109.8 },
+          payg: { freeRecordsPerMonth: 20000, pricePerRecordUsd: 0.01, maxRecordsPerMonth: 150000 },
+          enterprise: { minRecordsPerMonth: 150001, customPricing: true, contactEmail: "unstoppablecodeventurestudio@gmail.com" },
         },
       },
       retargeting: {
@@ -390,7 +396,7 @@ ${MCP_TOOL_NAMES.map((t) => `- ${t}`).join("\n")}
 - Prove Audit Epoch (owner / scoped key): POST ${cleanApi}/v1/compliance/deployments/:id/epochs/prove (196B BLS12-381 Groth16 + RISC Zero ReceiptClaim, piiFields: 0)
 - Public Regulator Verification (no auth, 0 PII): GET ${cleanApi}/v1/compliance/epochs/:epochId/verify | GET ${cleanApi}/v1/compliance/proofs/:consentProofHash/verify
 - Post-SSL Protocol (Domain Manifests, Headers, Deletion Certs & Scoped Webhooks): GET/PUT ${cleanApi}/v1/compliance/deployments/:id/manifest | POST ${cleanApi}/v1/compliance/manifest/verify | GET ${cleanApi}/v1/compliance/headers/verify | GET ${cleanApi}/v1/compliance/deployments/:id/revocations | POST ${cleanApi}/v1/compliance/revocations/:hash/ack | GET ${cleanApi}/v1/compliance/revocations/:hash/certificate | GET/POST ${cleanApi}/v1/compliance/deployments/:id/webhooks | DELETE ${cleanApi}/v1/compliance/deployments/:id/webhooks/:webhookId | POST ${cleanApi}/v1/compliance/deployments/:id/webhooks/:webhookId/test
-- Compliance Suite SaaS Billing (Free $0/10k records per yr | Growth $99/mo or $1,009.80/yr [15% off] | Enterprise $599/mo or $6,109.80/yr [15% off] via Stripe Card or Solana USDC x402): GET ${cleanApi}/v1/compliance/legal-text | GET ${cleanApi}/v1/compliance/tiers | GET ${cleanApi}/v1/compliance/subscriptions | GET ${cleanApi}/v1/compliance/deployments/:id/plan | POST ${cleanApi}/v1/compliance/deployments/:id/subscribe | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/checkout | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/confirm | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/portal | POST ${cleanApi}/v1/compliance/stripe/webhook
+- Compliance Suite Billing (Pay-As-You-Go: first 20,000 opt-ins/mo free, $0.01/record up to 150,000/mo via $200 or $2,000 Stripe/USDC credit packs | Enterprise 150,000+/mo custom via unstoppablecodeventurestudio@gmail.com): GET ${cleanApi}/v1/compliance/legal-text | GET ${cleanApi}/v1/compliance/tiers | GET ${cleanApi}/v1/compliance/subscriptions | GET ${cleanApi}/v1/compliance/deployments/:id/plan | POST ${cleanApi}/v1/compliance/deployments/:id/credits/purchase | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/credit-checkout | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/credit-confirm | POST ${cleanApi}/v1/compliance/deployments/:id/stripe/portal | POST ${cleanApi}/v1/compliance/stripe/webhook
 - MCP Tools: \`ftdp_verify_compliance_epoch\` & \`ftdp_read_user_context\` (BYOC AI Memory Vaults, Living History v3.13.0)
 
 ## Zero-Cookie / Zero-Pixel Web3 Retargeting Suite (Ed25519 Offers, k>=20 Cohorts & ZK Nullifier Caps)
@@ -400,7 +406,7 @@ ${MCP_TOOL_NAMES.map((t) => `- ${t}`).join("\n")}
 
 ## USDC-Only Marketplace Upgrades (Zero Utility Tokens, Zero Staking)
 - Free k>=20 Sample & Quality SLA Score (0-100): GET ${cleanApi}/v1/x402/unions/:id/sample (?topic=&region=)
-- 1-Click USDC Subscription Passes (24h / 30d / Annual): GET ${cleanApi}/v1/subscriptions/plans | POST ${cleanApi}/v1/subscriptions/passes | GET ${cleanApi}/v1/subscriptions/passes/:id/feed?format=sse
+- Pay-Per-Query (HTTP x402 USDC) & Enterprise Custom Invoice (fixed 24h/30d/annual passes retired; existing active passes remain redeemable): GET ${cleanApi}/v1/x402/unions/:id/query | GET ${cleanApi}/v1/subscriptions/plans | POST ${cleanApi}/v1/billing/stripe/checkout (tier=enterprise-invoice)
 - Compute-to-Data Algorithm Marketplace (pinned SHA-256 V8-WASM, 9 verified built-in kernels incl. DP Sentiment & Aspect Pulse, 85% data / 10% author / 5% FTDF): GET/POST ${cleanApi}/v1/compute/algorithms | GET ${cleanApi}/v1/compute/sandbox/status | POST ${cleanApi}/v1/compute/algorithms/:id/run | POST ${cleanApi}/v1/psi/evaluate | POST ${cleanApi}/v1/sentiment/analyze
 - Public Escrowed Data Bounties Board (over A2A RFDs): GET/POST ${cleanApi}/v1/bounties | POST ${cleanApi}/v1/bounties/:id/claim | POST ${cleanApi}/v1/bounties/:id/award
 - Free Public-Goods Tier ($0.00) & EU AI Act Art. 53 Training Lineage: GET/POST ${cleanApi}/v1/public-goods/datasets | GET ${cleanApi}/v1/public-goods/datasets/:id/query | GET/POST ${cleanApi}/v1/lineage/manifests | GET ${cleanApi}/v1/lineage/manifests/:id/verify
@@ -1077,7 +1083,7 @@ export function buildOpenApiJson(apiBaseUrl: string) {
         get: { summary: "Get jurisdiction-aware regional consent disclosure legal copy (GDPR, CCPA, TCPA, EU_AI_ACT, GLOBAL)", responses: { "200": { description: "Legal disclosure templates" } } },
       },
       "/v1/compliance/tiers": {
-        get: { summary: "List Compliance Suite pricing tiers, annual 15%-off pricing, Stripe/USDC rails & relay status", responses: { "200": { description: "OK" } } },
+        get: { summary: "List Pay-As-You-Go consent pricing (first 20k/mo free, $0.01/record via $200/$2,000 credit packs) & Enterprise custom pricing", responses: { "200": { description: "OK" } } },
       },
       "/v1/compliance/subscriptions": {
         get: { summary: "List caller's Compliance Suite SaaS subscriptions (owner or operator)", security: [{ AgentKeyBearer: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" } } },
@@ -1094,11 +1100,20 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       "/v1/compliance/deployments/{deploymentId}/plan": {
         get: { summary: "Get active Compliance Suite plan, quota usage, and Stripe billing status for a deployment", parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } } },
       },
+      "/v1/compliance/deployments/{deploymentId}/credits/purchase": {
+        post: { summary: "Challenge or settle a prepaid $200 (20k) or $2,000 (200k) record credit pack via x402 Solana USDC (manage:union)", parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Credited" }, "402": { description: "Payment required" }, "429": { description: "Rate limit exceeded" } } },
+      },
+      "/v1/compliance/deployments/{deploymentId}/stripe/credit-checkout": {
+        post: { summary: "Create a Stripe Checkout session for a prepaid $200 (20k) or $2,000 (200k) record credit pack", parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Checkout URL" }, "503": { description: "Stripe unconfigured" } } },
+      },
+      "/v1/compliance/deployments/{deploymentId}/stripe/credit-confirm": {
+        post: { summary: "Confirm a completed Stripe credit-pack Checkout session after redirect (idempotent)", parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Confirmed" } } },
+      },
       "/v1/compliance/deployments/{deploymentId}/subscribe": {
-        post: { summary: "Challenge or settle a Compliance Suite subscription via x402 Solana USDC (manage:union)", parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Subscribed" }, "402": { description: "Payment required" }, "429": { description: "Rate limit exceeded" } } },
+        post: { summary: "Legacy subscription endpoint (retained for existing growth-usdc/enterprise-usdc subscribers)", parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Subscribed" }, "402": { description: "Payment required" }, "429": { description: "Rate limit exceeded" } } },
       },
       "/v1/compliance/deployments/{deploymentId}/stripe/checkout": {
-        post: { summary: "Create a Stripe Checkout session for Growth/Enterprise monthly or annual (15% off) plan", parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Checkout URL" }, "429": { description: "Rate limit exceeded" } } },
+        post: { summary: "Legacy Stripe subscription Checkout session (new sites use credit-checkout)", parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Checkout URL" }, "429": { description: "Rate limit exceeded" } } },
       },
       "/v1/compliance/deployments/{deploymentId}/stripe/confirm": {
         post: { summary: "Confirm a completed Stripe Checkout session after redirect (idempotent)", parameters: [{ name: "deploymentId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Confirmed" }, "429": { description: "Rate limit exceeded" } } },
@@ -1153,7 +1168,7 @@ export function buildOpenApiJson(apiBaseUrl: string) {
       },
       "/v1/x402/unions/{id}/sample": {
         get: {
-          summary: "Free ($0.00) k>=20 zero-PII sample preview, Data Quality/Freshness SLA score (0-100), and USDC subscription plans",
+          summary: "Free ($0.00) k>=20 zero-PII sample preview and Data Quality/Freshness SLA score (0-100)",
           parameters: [
             { name: "id", in: "path", required: true, schema: { type: "string" } },
             { name: "topic", in: "query", required: false, schema: { type: "string" } },
@@ -1163,11 +1178,11 @@ export function buildOpenApiJson(apiBaseUrl: string) {
         },
       },
       "/v1/subscriptions/plans": {
-        get: { summary: "List 24h / 30d / Annual canonical USDC subscription plans (zero utility tokens)", responses: { "200": { description: "OK" } } },
+        get: { summary: "Pricing metadata (fixed 24h/30d/annual passes retired; use Pay-Per-Query x402 or Enterprise Invoice)", responses: { "200": { description: "OK" } } },
       },
       "/v1/subscriptions/passes": {
-        get: { summary: "List caller's USDC subscription passes", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "OK" } } },
-        post: { summary: "Mint a 1-click USDC subscription pass (returns 402 invoice or 201 passToken)", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Minted" }, "402": { description: "Payment required" } } },
+        get: { summary: "List caller's existing pre-retirement USDC subscription passes", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "OK" } } },
+        post: { summary: "Retired (returns 410 fixed_passes_retired; use x402 pay-per-query or Enterprise Invoice)", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "410": { description: "Fixed passes retired" } } },
       },
       "/v1/subscriptions/passes/{passId}": {
         delete: { summary: "Revoke a USDC subscription pass and linked capabilities (owner/operator; manage:union)", parameters: [{ name: "passId", in: "path", required: true, schema: { type: "string" } }], security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "200": { description: "Revoked" }, "403": { description: "Forbidden" } } },
@@ -1176,7 +1191,7 @@ export function buildOpenApiJson(apiBaseUrl: string) {
         get: { summary: "Fetch subscription JSON or finite SSE feed snapshot (pass token or query:union owner)", parameters: [{ name: "passId", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" } } },
       },
       "/v1/compute/algorithms": {
-        get: { summary: "List pinned-SHA-256 WASM/Docker C2D algorithms (85/11.5/3.5 USDC split)", responses: { "200": { description: "OK" } } },
+        get: { summary: "List pinned-SHA-256 WASM/Docker C2D algorithms (85/10/5 USDC split)", responses: { "200": { description: "OK" } } },
         post: { summary: "Publish a pinned-SHA-256 C2D algorithm (manage:union)", security: [{ AgentKeyBearer: [] }, { AgentKeyHeader: [] }, { ApiKeyAuth: [] }], responses: { "201": { description: "Published" } } },
       },
       "/v1/compute/algorithms/{id}": {
