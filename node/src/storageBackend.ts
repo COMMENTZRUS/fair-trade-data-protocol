@@ -6,6 +6,20 @@ import { isValidSolanaPubkey, type DataUnionRecord, type DeploymentConfig, type 
 import type { DomainVerificationRecord } from "./domains";
 import { scanForRawPii } from "./agentic/piiGuard";
 import type { NodeSnapshot, OrganizationRecord, PiiSnapshot, StoredAnonRecord, StoredPiiRecord } from "./store";
+import type { StoredComplianceConsent } from "./agentic/complianceProofs";
+
+/**
+ * Strips `complianceConsents` from the `agentic` control-plane blob before persisting to `kv_meta`,
+ * keeping `kv_meta` tiny forever while consent rows live in the indexed `compliance_consents` SQL table.
+ */
+function stripComplianceConsentsFromKvValue(key: string, val: unknown): unknown {
+  if (key !== "agentic" || !val || typeof val !== "object" || Array.isArray(val)) return val;
+  const obj = val as Record<string, unknown>;
+  if (!Object.prototype.hasOwnProperty.call(obj, "complianceConsents")) return val;
+  const copy: Record<string, unknown> = { ...obj };
+  delete copy.complianceConsents;
+  return copy;
+}
 
 export type StorageDriver = "sqlite" | "postgres" | "defradb" | "file" | "memory";
 
@@ -388,6 +402,20 @@ export interface StorageBackend {
   getDefraOutboxDepthAsync?(): Promise<number>;
   getDefraOutboxDeadLetterDepth?(): number;
   getDefraOutboxDeadLetterDepthAsync?(): Promise<number>;
+  upsertComplianceConsent?(rec: StoredComplianceConsent): void;
+  upsertComplianceConsentAsync?(rec: StoredComplianceConsent): Promise<void>;
+  listComplianceConsentsByDeployment?(deploymentId: string): StoredComplianceConsent[];
+  listComplianceConsentsByDeploymentAsync?(deploymentId: string): Promise<StoredComplianceConsent[]>;
+  listComplianceConsentsByDeploymentAndSubject?(deploymentId: string, subjectHash: string): StoredComplianceConsent[];
+  listComplianceConsentsByDeploymentAndSubjectAsync?(deploymentId: string, subjectHash: string): Promise<StoredComplianceConsent[]>;
+  listComplianceConsentsBySubjectHashes?(subjectHashes: string[]): StoredComplianceConsent[];
+  listComplianceConsentsBySubjectHashesAsync?(subjectHashes: string[]): Promise<StoredComplianceConsent[]>;
+  findComplianceConsentByProofHash?(proofOrId: string): StoredComplianceConsent | null;
+  findComplianceConsentByProofHashAsync?(proofOrId: string): Promise<StoredComplianceConsent | null>;
+  countActiveComplianceConsents?(): number;
+  countActiveComplianceConsentsAsync?(): Promise<number>;
+  pruneRevokedComplianceConsentsBefore?(cutoffSec: number, limit: number): number;
+  pruneRevokedComplianceConsentsBeforeAsync?(cutoffSec: number, limit: number): Promise<number>;
   refreshUserFlagsAsync?(): Promise<Record<string, Record<string, string>>>;
   getLastWritePromise?(): Promise<void> | null;
   hasAsyncWrites?: boolean;
@@ -464,6 +492,14 @@ export class SqliteStorageBackend implements StorageBackend {
     countDefraOutbox: SqliteStatementLike;
     countDefraOutboxDeadLetter: SqliteStatementLike;
     delDefraOutboxByDep: SqliteStatementLike;
+    upsertComplianceConsent: SqliteStatementLike;
+    delComplianceByDep: SqliteStatementLike;
+    listComplianceByDep: SqliteStatementLike;
+    listComplianceByDepSubject: SqliteStatementLike;
+    listComplianceBySubject: SqliteStatementLike;
+    findComplianceByProof: SqliteStatementLike;
+    countActiveCompliance: SqliteStatementLike;
+    pruneRevokedComplianceBefore: SqliteStatementLike;
   };
   private closed = false;
 
@@ -543,6 +579,23 @@ export class SqliteStorageBackend implements StorageBackend {
         dead_letter INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS idx_defra_outbox_due ON defra_outbox (dead_letter, next_attempt_at, created_at);
+      CREATE TABLE IF NOT EXISTS compliance_consents (
+        consent_id TEXT PRIMARY KEY,
+        deployment_id TEXT NOT NULL,
+        subject_hash TEXT NOT NULL,
+        consent_proof_hash TEXT NOT NULL,
+        revocation_proof_hash TEXT,
+        status TEXT NOT NULL,
+        is_tombstone INTEGER NOT NULL DEFAULT 0,
+        consent_ts_sec INTEGER NOT NULL,
+        revoked_at INTEGER,
+        record_json TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_cc_dep ON compliance_consents (deployment_id, consent_ts_sec DESC);
+      CREATE INDEX IF NOT EXISTS idx_cc_dep_subject ON compliance_consents (deployment_id, subject_hash);
+      CREATE INDEX IF NOT EXISTS idx_cc_subject ON compliance_consents (subject_hash);
+      CREATE INDEX IF NOT EXISTS idx_cc_proof ON compliance_consents (consent_proof_hash);
+      CREATE INDEX IF NOT EXISTS idx_cc_dep_status ON compliance_consents (deployment_id, status, is_tombstone);
     `);
 
     // Idempotent column migration for existing SQLite databases created before pii_clean / wallet index / outbox DLQ columns
@@ -765,6 +818,44 @@ export class SqliteStorageBackend implements StorageBackend {
       countDefraOutbox: this.mainDb.prepare(`SELECT COUNT(*) AS cnt FROM defra_outbox WHERE dead_letter = 0`),
       countDefraOutboxDeadLetter: this.mainDb.prepare(`SELECT COUNT(*) AS cnt FROM defra_outbox WHERE dead_letter = 1`),
       delDefraOutboxByDep: this.mainDb.prepare(`DELETE FROM defra_outbox WHERE deployment_id = ?`),
+      upsertComplianceConsent: this.mainDb.prepare(
+        `INSERT INTO compliance_consents
+          (consent_id, deployment_id, subject_hash, consent_proof_hash, revocation_proof_hash, status, is_tombstone, consent_ts_sec, revoked_at, record_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(consent_id) DO UPDATE SET
+           deployment_id = excluded.deployment_id,
+           subject_hash = excluded.subject_hash,
+           consent_proof_hash = excluded.consent_proof_hash,
+           revocation_proof_hash = excluded.revocation_proof_hash,
+           status = excluded.status,
+           is_tombstone = excluded.is_tombstone,
+           consent_ts_sec = excluded.consent_ts_sec,
+           revoked_at = excluded.revoked_at,
+           record_json = excluded.record_json`
+      ),
+      delComplianceByDep: this.mainDb.prepare(`DELETE FROM compliance_consents WHERE deployment_id = ?`),
+      listComplianceByDep: this.mainDb.prepare(
+        `SELECT record_json FROM compliance_consents WHERE deployment_id = ? ORDER BY consent_ts_sec DESC`
+      ),
+      listComplianceByDepSubject: this.mainDb.prepare(
+        `SELECT record_json FROM compliance_consents WHERE deployment_id = ? AND subject_hash = ? ORDER BY consent_ts_sec DESC`
+      ),
+      listComplianceBySubject: this.mainDb.prepare(
+        `SELECT record_json FROM compliance_consents WHERE subject_hash = ? ORDER BY consent_ts_sec DESC`
+      ),
+      findComplianceByProof: this.mainDb.prepare(
+        `SELECT record_json FROM compliance_consents WHERE is_tombstone = 0 AND (consent_proof_hash = ? OR consent_id = ?) LIMIT 1`
+      ),
+      countActiveCompliance: this.mainDb.prepare(
+        `SELECT COUNT(*) AS cnt FROM compliance_consents WHERE status = 'active' AND is_tombstone = 0`
+      ),
+      pruneRevokedComplianceBefore: this.mainDb.prepare(
+        `DELETE FROM compliance_consents WHERE consent_id IN (
+           SELECT consent_id FROM compliance_consents
+           WHERE status = 'revoked' AND COALESCE(revoked_at, consent_ts_sec) < ?
+           ORDER BY COALESCE(revoked_at, consent_ts_sec) ASC LIMIT ?
+         )`
+      ),
     };
   }
 
@@ -812,6 +903,31 @@ export class SqliteStorageBackend implements StorageBackend {
       else if (k === "acpGrants") state.acpGrants = val as NodeSnapshot["acpGrants"];
       else if (k === "meteringDigests") state.meteringDigests = val as NodeSnapshot["meteringDigests"];
       else if (k === "agentic") state.agentic = val as Record<string, unknown>;
+    }
+
+    // Auto-migrate any legacy in-memory `agentic.complianceConsents` into indexed SQLite table and strip from kv_meta
+    if (state.agentic && typeof state.agentic === "object" && !Array.isArray(state.agentic)) {
+      const legacyMap = (state.agentic as Record<string, unknown>).complianceConsents as
+        | Record<string, StoredComplianceConsent>
+        | undefined;
+      if (legacyMap && typeof legacyMap === "object") {
+        const entries = Object.values(legacyMap).filter((c) => c && typeof c.consentId === "string");
+        if (entries.length > 0) {
+          this.mainDb.exec("BEGIN IMMEDIATE");
+          try {
+            for (const c of entries) {
+              this.upsertComplianceConsentRaw(c);
+            }
+            const stripped = stripComplianceConsentsFromKvValue("agentic", state.agentic);
+            this.stmts.upsertKv.run("agentic", JSON.stringify(stripped), Math.floor(Date.now() / 1000));
+            this.mainDb.exec("COMMIT");
+          } catch (err) {
+            this.mainDb.exec("ROLLBACK");
+            throw err;
+          }
+        }
+        delete (state.agentic as Record<string, unknown>).complianceConsents;
+      }
     }
 
     // Hydrate user_flags (compact map needed for Merkle tree root computation)
@@ -1038,7 +1154,7 @@ export class SqliteStorageBackend implements StorageBackend {
 
   saveKvMeta(key: string, value: unknown): void {
     if (this.closed) return;
-    this.stmts.upsertKv.run(key, JSON.stringify(value), Math.floor(Date.now() / 1000));
+    this.stmts.upsertKv.run(key, JSON.stringify(stripComplianceConsentsFromKvValue(key, value)), Math.floor(Date.now() / 1000));
   }
 
   setUserFlag(deploymentId: string, uidHash: string, flags: string): void {
@@ -1082,7 +1198,8 @@ export class SqliteStorageBackend implements StorageBackend {
       for (const key of CONTROL_PLANE_KV_KEYS) {
         const val = state[key];
         if (val !== undefined) {
-          this.stmts.upsertKv.run(key, JSON.stringify(val), nowSec);
+          const toStore = stripComplianceConsentsFromKvValue(key, val);
+          this.stmts.upsertKv.run(key, JSON.stringify(toStore), nowSec);
         }
       }
       this.mainDb.exec("COMMIT");
@@ -1100,6 +1217,7 @@ export class SqliteStorageBackend implements StorageBackend {
       this.stmts.delAnonCountRow.run(deploymentId);
       this.stmts.delFlagsByDep.run(deploymentId);
       this.stmts.delDefraOutboxByDep.run(deploymentId);
+      this.stmts.delComplianceByDep.run(deploymentId);
       this.stmts.deleteDep.run(deploymentId);
       this.mainDb.exec("COMMIT");
     } catch (err) {
@@ -1193,6 +1311,112 @@ export class SqliteStorageBackend implements StorageBackend {
     if (this.closed) return 0;
     const row = this.stmts.countDefraOutboxDeadLetter.get();
     return Number(row?.cnt ?? 0);
+  }
+
+  private upsertComplianceConsentRaw(rec: StoredComplianceConsent): void {
+    this.stmts.upsertComplianceConsent.run(
+      rec.consentId,
+      rec.deploymentId,
+      rec.subjectHash.toLowerCase(),
+      rec.consentProofHash.toLowerCase(),
+      rec.revocationProofHash ? rec.revocationProofHash.toLowerCase() : null,
+      rec.status,
+      rec.isTombstone ? 1 : 0,
+      Number(rec.consentTimestampSec || 0),
+      rec.revokedAt !== undefined && rec.revokedAt !== null ? Number(rec.revokedAt) : null,
+      JSON.stringify(rec)
+    );
+  }
+
+  upsertComplianceConsent(rec: StoredComplianceConsent): void {
+    if (this.closed) return;
+    this.upsertComplianceConsentRaw(rec);
+  }
+
+  async upsertComplianceConsentAsync(rec: StoredComplianceConsent): Promise<void> {
+    this.upsertComplianceConsent(rec);
+  }
+
+  listComplianceConsentsByDeployment(deploymentId: string): StoredComplianceConsent[] {
+    if (this.closed) return [];
+    const rows = this.stmts.listComplianceByDep.all(deploymentId);
+    return rows.map((r) => JSON.parse(String(r.record_json)) as StoredComplianceConsent);
+  }
+
+  async listComplianceConsentsByDeploymentAsync(deploymentId: string): Promise<StoredComplianceConsent[]> {
+    return this.listComplianceConsentsByDeployment(deploymentId);
+  }
+
+  listComplianceConsentsByDeploymentAndSubject(deploymentId: string, subjectHash: string): StoredComplianceConsent[] {
+    if (this.closed) return [];
+    const rows = this.stmts.listComplianceByDepSubject.all(deploymentId, subjectHash.toLowerCase());
+    return rows.map((r) => JSON.parse(String(r.record_json)) as StoredComplianceConsent);
+  }
+
+  async listComplianceConsentsByDeploymentAndSubjectAsync(
+    deploymentId: string,
+    subjectHash: string
+  ): Promise<StoredComplianceConsent[]> {
+    return this.listComplianceConsentsByDeploymentAndSubject(deploymentId, subjectHash);
+  }
+
+  listComplianceConsentsBySubjectHashes(subjectHashes: string[]): StoredComplianceConsent[] {
+    if (this.closed || subjectHashes.length === 0) return [];
+    const seen = new Set<string>();
+    const out: StoredComplianceConsent[] = [];
+    for (const raw of subjectHashes) {
+      const sh = String(raw || "").trim().toLowerCase();
+      if (!sh) continue;
+      const rows = this.stmts.listComplianceBySubject.all(sh);
+      for (const r of rows) {
+        const rec = JSON.parse(String(r.record_json)) as StoredComplianceConsent;
+        if (!seen.has(rec.consentId)) {
+          seen.add(rec.consentId);
+          out.push(rec);
+        }
+      }
+    }
+    return out;
+  }
+
+  async listComplianceConsentsBySubjectHashesAsync(subjectHashes: string[]): Promise<StoredComplianceConsent[]> {
+    return this.listComplianceConsentsBySubjectHashes(subjectHashes);
+  }
+
+  findComplianceConsentByProofHash(proofOrId: string): StoredComplianceConsent | null {
+    if (this.closed) return null;
+    const raw = String(proofOrId || "").trim();
+    if (!raw) return null;
+    const row = this.stmts.findComplianceByProof.get(raw.toLowerCase(), raw);
+    if (!row) return null;
+    return JSON.parse(String(row.record_json)) as StoredComplianceConsent;
+  }
+
+  async findComplianceConsentByProofHashAsync(proofOrId: string): Promise<StoredComplianceConsent | null> {
+    return this.findComplianceConsentByProofHash(proofOrId);
+  }
+
+  countActiveComplianceConsents(): number {
+    if (this.closed) return 0;
+    const row = this.stmts.countActiveCompliance.get();
+    return Number(row?.cnt ?? 0);
+  }
+
+  async countActiveComplianceConsentsAsync(): Promise<number> {
+    return this.countActiveComplianceConsents();
+  }
+
+  pruneRevokedComplianceConsentsBefore(cutoffSec: number, limit: number): number {
+    if (this.closed) return 0;
+    const safeLimit = Math.max(1, Math.min(5000, Math.floor(limit)));
+    const info = this.stmts.pruneRevokedComplianceBefore.run(Math.floor(cutoffSec), safeLimit) as
+      | { changes?: number | bigint }
+      | undefined;
+    return Number(info?.changes ?? 0);
+  }
+
+  async pruneRevokedComplianceConsentsBeforeAsync(cutoffSec: number, limit: number): Promise<number> {
+    return this.pruneRevokedComplianceConsentsBefore(cutoffSec, limit);
   }
 
   queryCommentThread(targetUri: string, opts?: CommentQueryOptions): CommentThreadResult | null {
@@ -1749,6 +1973,23 @@ export class PostgresStorageBackend implements StorageBackend {
       ALTER TABLE defra_outbox ADD COLUMN IF NOT EXISTS lease_until BIGINT NOT NULL DEFAULT 0;
       ALTER TABLE defra_outbox ADD COLUMN IF NOT EXISTS dead_letter INTEGER NOT NULL DEFAULT 0;
       CREATE INDEX IF NOT EXISTS idx_defra_outbox_due ON defra_outbox (dead_letter, next_attempt_at, created_at);
+      CREATE TABLE IF NOT EXISTS compliance_consents (
+        consent_id TEXT PRIMARY KEY,
+        deployment_id TEXT NOT NULL,
+        subject_hash TEXT NOT NULL,
+        consent_proof_hash TEXT NOT NULL,
+        revocation_proof_hash TEXT,
+        status TEXT NOT NULL,
+        is_tombstone INTEGER NOT NULL DEFAULT 0,
+        consent_ts_sec BIGINT NOT NULL,
+        revoked_at BIGINT,
+        record_json JSONB NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_cc_dep ON compliance_consents (deployment_id, consent_ts_sec DESC);
+      CREATE INDEX IF NOT EXISTS idx_cc_dep_subject ON compliance_consents (deployment_id, subject_hash);
+      CREATE INDEX IF NOT EXISTS idx_cc_subject ON compliance_consents (subject_hash);
+      CREATE INDEX IF NOT EXISTS idx_cc_proof ON compliance_consents (consent_proof_hash);
+      CREATE INDEX IF NOT EXISTS idx_cc_dep_status ON compliance_consents (deployment_id, status, is_tombstone);
     `);
 
     await this.piiPool.query(`
@@ -1820,6 +2061,46 @@ export class PostgresStorageBackend implements StorageBackend {
       else if (k === "acpGrants") state.acpGrants = r.value_json as NodeSnapshot["acpGrants"];
       else if (k === "meteringDigests") state.meteringDigests = r.value_json as NodeSnapshot["meteringDigests"];
       else if (k === "agentic") state.agentic = r.value_json as Record<string, unknown>;
+    }
+    // Auto-migrate any legacy in-memory `agentic.complianceConsents` into indexed Postgres table and strip from kv_meta
+    if (state.agentic && typeof state.agentic === "object" && !Array.isArray(state.agentic)) {
+      const legacyMap = (state.agentic as Record<string, unknown>).complianceConsents as
+        | Record<string, StoredComplianceConsent>
+        | undefined;
+      if (legacyMap && typeof legacyMap === "object") {
+        const entries = Object.values(legacyMap).filter((c) => c && typeof c.consentId === "string");
+        if (entries.length > 0) {
+          const stripped = stripComplianceConsentsFromKvValue("agentic", state.agentic);
+          await runInPgTransaction(this.mainPool, async (q) => {
+            for (const rec of entries) {
+              await q(
+                `INSERT INTO compliance_consents
+                  (consent_id, deployment_id, subject_hash, consent_proof_hash, revocation_proof_hash, status, is_tombstone, consent_ts_sec, revoked_at, record_json)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
+                 ON CONFLICT (consent_id) DO NOTHING`,
+                [
+                  rec.consentId,
+                  rec.deploymentId,
+                  rec.subjectHash.toLowerCase(),
+                  rec.consentProofHash.toLowerCase(),
+                  rec.revocationProofHash ? rec.revocationProofHash.toLowerCase() : null,
+                  rec.status,
+                  rec.isTombstone ? 1 : 0,
+                  Number(rec.consentTimestampSec || 0),
+                  rec.revokedAt !== undefined && rec.revokedAt !== null ? Number(rec.revokedAt) : null,
+                  JSON.stringify(rec),
+                ]
+              );
+            }
+            await q(
+              `INSERT INTO kv_meta (key, value_json, updated_at) VALUES ('agentic', $1::jsonb, $2)
+               ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = EXCLUDED.updated_at`,
+              [JSON.stringify(stripped), Math.floor(Date.now() / 1000)]
+            );
+          });
+        }
+        delete (state.agentic as Record<string, unknown>).complianceConsents;
+      }
     }
     state.userFlags = {};
     for (const r of flagsRes.rows) {
@@ -2565,7 +2846,7 @@ export class PostgresStorageBackend implements StorageBackend {
   }
 
   saveKvMeta(key: string, value: unknown): void {
-    const json = JSON.stringify(value);
+    const json = JSON.stringify(stripComplianceConsentsFromKvValue(key, value));
     const nowSec = Math.floor(Date.now() / 1000);
     void this.track("saveKvMeta", async () => {
       await this.mainPool.query(
@@ -2595,7 +2876,7 @@ export class PostgresStorageBackend implements StorageBackend {
     const kvEntries: Array<[string, string]> = [];
     for (const key of CONTROL_PLANE_KV_KEYS) {
       const val = state[key];
-      if (val !== undefined) kvEntries.push([key, JSON.stringify(val)]);
+      if (val !== undefined) kvEntries.push([key, JSON.stringify(stripComplianceConsentsFromKvValue(key, val))]);
     }
     const nowSec = Math.floor(Date.now() / 1000);
     // Row-level upserts only (never table-wide DELETE ... WHERE NOT id = ANY(...))
@@ -2645,6 +2926,7 @@ export class PostgresStorageBackend implements StorageBackend {
         await q(`DELETE FROM deployment_counts WHERE deployment_id = $1`, [deploymentId]);
         await q(`DELETE FROM user_flags WHERE deployment_id = $1`, [deploymentId]);
         await q(`DELETE FROM defra_outbox WHERE deployment_id = $1`, [deploymentId]);
+        await q(`DELETE FROM compliance_consents WHERE deployment_id = $1`, [deploymentId]);
         await q(`DELETE FROM deployments WHERE id = $1`, [deploymentId]);
       });
       await this.piiPool.query(`DELETE FROM pii_records WHERE deployment_id = $1`, [deploymentId]);
@@ -2736,6 +3018,109 @@ export class PostgresStorageBackend implements StorageBackend {
     if (this.closed) return 0;
     const res = await this.mainPool.query(`SELECT COUNT(*)::bigint AS cnt FROM defra_outbox WHERE dead_letter = 1`);
     return Number(res.rows[0]?.cnt ?? 0);
+  }
+
+  upsertComplianceConsent(rec: StoredComplianceConsent): void {
+    if (this.closed) return;
+    void this.track("upsertComplianceConsent", () => this.upsertComplianceConsentAsync(rec));
+  }
+
+  async upsertComplianceConsentAsync(rec: StoredComplianceConsent): Promise<void> {
+    if (this.closed) return;
+    await this.mainPool.query(
+      `INSERT INTO compliance_consents
+        (consent_id, deployment_id, subject_hash, consent_proof_hash, revocation_proof_hash, status, is_tombstone, consent_ts_sec, revoked_at, record_json)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
+       ON CONFLICT (consent_id) DO UPDATE SET
+         deployment_id = EXCLUDED.deployment_id,
+         subject_hash = EXCLUDED.subject_hash,
+         consent_proof_hash = EXCLUDED.consent_proof_hash,
+         revocation_proof_hash = EXCLUDED.revocation_proof_hash,
+         status = EXCLUDED.status,
+         is_tombstone = EXCLUDED.is_tombstone,
+         consent_ts_sec = EXCLUDED.consent_ts_sec,
+         revoked_at = EXCLUDED.revoked_at,
+         record_json = EXCLUDED.record_json`,
+      [
+        rec.consentId,
+        rec.deploymentId,
+        rec.subjectHash.toLowerCase(),
+        rec.consentProofHash.toLowerCase(),
+        rec.revocationProofHash ? rec.revocationProofHash.toLowerCase() : null,
+        rec.status,
+        rec.isTombstone ? 1 : 0,
+        Number(rec.consentTimestampSec || 0),
+        rec.revokedAt !== undefined && rec.revokedAt !== null ? Number(rec.revokedAt) : null,
+        JSON.stringify(rec),
+      ]
+    );
+  }
+
+  async listComplianceConsentsByDeploymentAsync(deploymentId: string): Promise<StoredComplianceConsent[]> {
+    if (this.closed) return [];
+    const res = await this.mainPool.query(
+      `SELECT record_json FROM compliance_consents WHERE deployment_id = $1 ORDER BY consent_ts_sec DESC`,
+      [deploymentId]
+    );
+    return res.rows.map((r) => r.record_json as StoredComplianceConsent);
+  }
+
+  async listComplianceConsentsByDeploymentAndSubjectAsync(
+    deploymentId: string,
+    subjectHash: string
+  ): Promise<StoredComplianceConsent[]> {
+    if (this.closed) return [];
+    const res = await this.mainPool.query(
+      `SELECT record_json FROM compliance_consents WHERE deployment_id = $1 AND subject_hash = $2 ORDER BY consent_ts_sec DESC`,
+      [deploymentId, subjectHash.toLowerCase()]
+    );
+    return res.rows.map((r) => r.record_json as StoredComplianceConsent);
+  }
+
+  async listComplianceConsentsBySubjectHashesAsync(subjectHashes: string[]): Promise<StoredComplianceConsent[]> {
+    if (this.closed || subjectHashes.length === 0) return [];
+    const clean = Array.from(
+      new Set(subjectHashes.map((h) => String(h || "").trim().toLowerCase()).filter(Boolean))
+    );
+    if (clean.length === 0) return [];
+    const res = await this.mainPool.query(
+      `SELECT record_json FROM compliance_consents WHERE subject_hash = ANY($1::text[]) ORDER BY consent_ts_sec DESC`,
+      [clean]
+    );
+    return res.rows.map((r) => r.record_json as StoredComplianceConsent);
+  }
+
+  async findComplianceConsentByProofHashAsync(proofOrId: string): Promise<StoredComplianceConsent | null> {
+    if (this.closed) return null;
+    const raw = String(proofOrId || "").trim();
+    if (!raw) return null;
+    const res = await this.mainPool.query(
+      `SELECT record_json FROM compliance_consents WHERE is_tombstone = 0 AND (consent_proof_hash = $1 OR consent_id = $2) LIMIT 1`,
+      [raw.toLowerCase(), raw]
+    );
+    return res.rows[0] ? (res.rows[0].record_json as StoredComplianceConsent) : null;
+  }
+
+  async countActiveComplianceConsentsAsync(): Promise<number> {
+    if (this.closed) return 0;
+    const res = await this.mainPool.query(
+      `SELECT COUNT(*)::bigint AS cnt FROM compliance_consents WHERE status = 'active' AND is_tombstone = 0`
+    );
+    return Number(res.rows[0]?.cnt ?? 0);
+  }
+
+  async pruneRevokedComplianceConsentsBeforeAsync(cutoffSec: number, limit: number): Promise<number> {
+    if (this.closed) return 0;
+    const safeLimit = Math.max(1, Math.min(5000, Math.floor(limit)));
+    const res = await this.mainPool.query(
+      `DELETE FROM compliance_consents WHERE consent_id IN (
+         SELECT consent_id FROM compliance_consents
+         WHERE status = 'revoked' AND COALESCE(revoked_at, consent_ts_sec) < $1
+         ORDER BY COALESCE(revoked_at, consent_ts_sec) ASC LIMIT $2
+       ) RETURNING consent_id`,
+      [Math.floor(cutoffSec), safeLimit]
+    );
+    return res.rows.length;
   }
 
   async flush(): Promise<void> {

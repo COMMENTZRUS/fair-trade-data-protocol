@@ -9,7 +9,7 @@ import {
 } from "./complianceBilling";
 import {
   CompliancePurpose,
-  getActiveConsentsForBlindRelay,
+  getActiveConsentsForBlindRelayAsync,
   VALID_COMPLIANCE_PURPOSES,
 } from "./complianceProofs";
 import { isConsentRevoked } from "./forceRevoke";
@@ -164,7 +164,7 @@ export async function createBlindCampaign(params: {
       ? Math.min(1000, Math.floor(obj.maxRecipients))
       : 1000;
 
-  const matched = getActiveConsentsForBlindRelay({
+  const matched = await getActiveConsentsForBlindRelayAsync({
     store,
     piiCrypto,
     deploymentId,
@@ -341,7 +341,24 @@ export function listBlindCampaignsForDeployment(store: FtdpStore, deploymentId: 
     .map(({ recipientSubjectHashes: _h, ...pub }) => pub);
 }
 
-export function listOfferBoxForSubjectHashes(store: FtdpStore, subjectHashes: string[]) {
+export async function listOfferBoxForSubjectHashesAsync(store: FtdpStore, subjectHashes: string[]) {
+  const cleanHashes = Array.from(
+    new Set(
+      subjectHashes
+        .map((h) => String(h || "").trim().toLowerCase())
+        .filter((h) => HEX32_RE.test(h))
+    )
+  );
+  if (cleanHashes.length === 0) return [];
+  const preloaded = await store.listComplianceConsentsBySubjectHashesAsync(cleanHashes);
+  return listOfferBoxForSubjectHashes(store, cleanHashes, preloaded);
+}
+
+export function listOfferBoxForSubjectHashes(
+  store: FtdpStore,
+  subjectHashes: string[],
+  preloadedConsents?: Array<{ deploymentId: string; subjectHash: string; status: string }>
+) {
   const cleanHashes = new Set(
     subjectHashes
       .map((h) => String(h || "").trim().toLowerCase())
@@ -359,9 +376,11 @@ export function listOfferBoxForSubjectHashes(store: FtdpStore, subjectHashes: st
   }
 
   const revokedByDepAndHash = new Set<string>();
-  for (const rec of Object.values(ag.complianceConsents || {})) {
-    if (rec.status === "revoked" && cleanHashes.has(rec.subjectHash)) {
-      revokedByDepAndHash.add(`${rec.deploymentId}:${rec.subjectHash}`);
+  const consentRows =
+    preloadedConsents ?? store.listComplianceConsentsBySubjectHashes(Array.from(cleanHashes));
+  for (const rec of consentRows) {
+    if (rec.status === "revoked" && cleanHashes.has(rec.subjectHash.toLowerCase())) {
+      revokedByDepAndHash.add(`${rec.deploymentId}:${rec.subjectHash.toLowerCase()}`);
     }
   }
 

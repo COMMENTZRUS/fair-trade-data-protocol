@@ -215,7 +215,7 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
         paymentRails: ["stripe-card", "solana-usdc-x402"],
         annualDiscountPct: 15,
         tiers: {
-          free: { monthlyUsd: 0, annualUsd: 0, recordsPerYear: 10000 },
+          free: { monthlyUsd: 0, annualUsd: 0, recordsPerMonth: 5000 },
           growth: { monthlyUsd: 99, annualUsd: 1009.8 },
           enterprise: { monthlyUsd: 599, annualUsd: 6109.8 },
         },

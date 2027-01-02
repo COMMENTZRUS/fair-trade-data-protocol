@@ -2506,7 +2506,7 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
               <span className="v2-pill gold" style={{ marginBottom: 10 }}>Compliance Suite SaaS · Free Tier</span>
               <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.14rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 6px" }}>Auto-Compliant Contact Lists &amp; Audits</h3>
               <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", lineHeight: 1.5, marginBottom: 12 }}>
-                Free up to <strong>10,000 consent records/year</strong> with HubSpot, Klaviyo, Mailchimp, Zapier &amp; live Deletion Certificates. Growth $99/mo · Enterprise $599/mo (15% off annual).
+                Free up to <strong>5,000 opt-ins/month</strong> with HubSpot, Klaviyo, Mailchimp, Zapier &amp; live Deletion Certificates. Growth $99/mo · Enterprise $599/mo (15% off annual).
               </p>
               <button type="button" className="v2-btn v2-btn-gold v2-btn-sm" onClick={onOpenOnboard}>Free Compliance Suite →</button>
             </div>

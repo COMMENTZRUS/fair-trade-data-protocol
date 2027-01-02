@@ -178,11 +178,11 @@ export function CompliancePricingSection({
             <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "#059669", marginBottom: 10 }}>
               $0{" "}
               <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>
-                / year
+                / month
               </span>
             </div>
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.65 }}>
-              <li>Up to 10,000 consent records / year (enforced)</li>
+              <li>Up to 5,000 opt-ins / month (enforced)</li>
               <li>
                 <code>/.well-known/ftdp-consent.json</code> manifest
               </li>
@@ -240,7 +240,7 @@ export function CompliancePricingSection({
               )}
             </div>
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.65 }}>
-              <li>500,000 timestamped records / mo</li>
+              <li>Up to 100,000 opt-ins / month</li>
               <li>Real-time Send-Gate &amp; quiet-hours API</li>
               <li>BYO carrier / FCC RND timestamp gating</li>
               <li>Deletion Certificates (up to 10 processors)</li>
@@ -337,7 +337,7 @@ export function CompliancePricingSection({
               )}
             </div>
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.65 }}>
-              <li>5,000,000 timestamped records / mo</li>
+              <li>100,001+ opt-ins / mo (1M included, custom available)</li>
               <li>100,000 Blind Email Relay sends / mo</li>
               <li>Deletion Certificates (up to 50 processors)</li>
               <li>Groth16 + Arweave + Solana audits</li>

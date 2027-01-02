@@ -59,24 +59,24 @@ import {
 } from "./contextVault";
 import {
   buildCompliancePluginTemplates,
-  checkSendGate,
-  exportSmartContactList,
-  getComplianceDeploymentOverview,
-  lookupCrossSiteOptIns,
+  checkSendGateAsync,
+  exportSmartContactListAsync,
+  getComplianceDeploymentOverviewAsync,
+  lookupCrossSiteOptInsAsync,
   proveComplianceEpoch,
   recordComplianceOptIn,
-  recordComplianceRevocation,
+  recordComplianceRevocationAsync,
   simulateComplianceProof,
   SmartContactExportFormat,
   verifyComplianceEpochPublic,
   verifyComplianceWriteAuth,
-  verifyConsentProofPublic,
+  verifyConsentProofPublicAsync,
 } from "./complianceProofs";
 import {
   createBlindCampaign,
   dismissOfferBoxItem,
   listBlindCampaignsForDeployment,
-  listOfferBoxForSubjectHashes,
+  listOfferBoxForSubjectHashesAsync,
 } from "./blindRelay";
 import { emitSignedWebhookEvent } from "./webhooks";
 import {
@@ -2347,7 +2347,7 @@ export async function tryHandleAgenticRoute(
 
   const cmpProofVerifyMatch = pathname.match(/^\/v1\/compliance\/proofs\/([^/]+)\/verify$/);
   if (cmpProofVerifyMatch && method === "GET") {
-    const res = verifyConsentProofPublic(store, safeDecode(cmpProofVerifyMatch[1]));
+    const res = await verifyConsentProofPublicAsync(store, safeDecode(cmpProofVerifyMatch[1]));
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(200, res.result, { "Cache-Control": "public, max-age=60" });
   }
@@ -2495,7 +2495,7 @@ export async function tryHandleAgenticRoute(
     if (!writeAuth.ok) {
       return jsonReply(writeAuth.status, { error: writeAuth.error });
     }
-    const res = recordComplianceRevocation({ store, rawBody: parsed.body, headers, nowSec });
+    const res = await recordComplianceRevocationAsync({ store, rawBody: parsed.body, headers, nowSec });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     initRevocationChain({
       store,
@@ -2749,7 +2749,7 @@ export async function tryHandleAgenticRoute(
     if (!proofHeader) {
       return jsonReply(400, { error: "Provide X-FTDP-Consent-Proof header or ?consentProofHash=0x..." });
     }
-    const checked = verifyConsentProofPublic(store, proofHeader);
+    const checked = await verifyConsentProofPublicAsync(store, proofHeader);
     if (!checked.ok) return jsonReply(checked.status, { error: checked.error });
     return jsonReply(200, { headerVerified: true, ...checked.result }, {
       "Cache-Control": "public, max-age=30",
@@ -2998,7 +2998,7 @@ export async function tryHandleAgenticRoute(
     if (!writeAuth.ok) {
       return jsonReply(writeAuth.status, { error: writeAuth.error });
     }
-    const res = checkSendGate({ store, rawBody: parsed.body, nowSec, apiBaseUrl });
+    const res = await checkSendGateAsync({ store, rawBody: parsed.body, nowSec, apiBaseUrl });
     if (!res.ok) return jsonReply(res.status, { error: res.error });
     return jsonReply(res.status, res, { "Cache-Control": "no-store" });
   }
@@ -3008,7 +3008,7 @@ export async function tryHandleAgenticRoute(
     const depId = safeDecode(cmpOverviewMatch[1]);
     const authz = canAccessComplianceDeployment(depId, "read:catalog");
     if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
-    return jsonReply(200, getComplianceDeploymentOverview(store, depId, apiBaseUrl), { "Cache-Control": "no-store" });
+    return jsonReply(200, await getComplianceDeploymentOverviewAsync(store, depId, apiBaseUrl), { "Cache-Control": "no-store" });
   }
 
   const cmpPluginsMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/plugins$/);
@@ -3052,7 +3052,7 @@ export async function tryHandleAgenticRoute(
       const authz = canAccessComplianceDeployment(depId, requiredExportScope);
       if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
     }
-    const exported = exportSmartContactList({
+    const exported = await exportSmartContactListAsync({
       store,
       piiCrypto,
       deploymentId: depId,
@@ -3127,7 +3127,7 @@ export async function tryHandleAgenticRoute(
     );
   }
 
-  const isCallerAuthorizedForSubjectHash = (subjectHashRaw: string): boolean => {
+  const isCallerAuthorizedForSubjectHash = async (subjectHashRaw: string): Promise<boolean> => {
     const sh = subjectHashRaw.trim().toLowerCase();
     if (!/^0x[0-9a-f]{64}$/.test(sh)) return false;
     if (isNodeOperator) return true;
@@ -3138,7 +3138,8 @@ export async function tryHandleAgenticRoute(
         : "";
     const callerWallet = typeof session?.verifiedWallet === "string" ? session.verifiedWallet.trim().toLowerCase() : "";
     // Check ownership of any matching compliance consent deployment OR hash matching caller's verified identity
-    for (const rec of Object.values(ag.complianceConsents || {})) {
+    const matchingConsents = await store.listComplianceConsentsBySubjectHashesAsync([sh]);
+    for (const rec of matchingConsents) {
       if (rec.subjectHash.toLowerCase() !== sh) continue;
       if (canAccessComplianceDeployment(rec.deploymentId, "manage:union").ok) return true;
       if (callerEmail) {
@@ -3169,11 +3170,14 @@ export async function tryHandleAgenticRoute(
       });
     }
     const rawHashes = (url.searchParams.get("subjectHashes") || "").split(",").slice(0, 50);
-    const authorizedHashes = rawHashes.filter((h) => isCallerAuthorizedForSubjectHash(h));
+    const authorizedHashes: string[] = [];
+    for (const h of rawHashes) {
+      if (await isCallerAuthorizedForSubjectHash(h)) authorizedHashes.push(h);
+    }
     if (rawHashes.some((h) => h.trim()) && authorizedHashes.length === 0 && !isNodeOperator) {
       return jsonReply(403, { error: "Forbidden: caller is not authorized for the requested subjectHashes" });
     }
-    const items = lookupCrossSiteOptIns({ store, subjectHashes: authorizedHashes, apiBaseUrl });
+    const items = await lookupCrossSiteOptInsAsync({ store, subjectHashes: authorizedHashes, apiBaseUrl });
     return jsonReply(200, { count: items.length, piiFields: 0, items }, { "Cache-Control": "no-store" });
   }
 
@@ -3189,11 +3193,14 @@ export async function tryHandleAgenticRoute(
       });
     }
     const rawHashes = (url.searchParams.get("subjectHashes") || "").split(",").slice(0, 50);
-    const authorizedHashes = rawHashes.filter((h) => isCallerAuthorizedForSubjectHash(h));
+    const authorizedHashes: string[] = [];
+    for (const h of rawHashes) {
+      if (await isCallerAuthorizedForSubjectHash(h)) authorizedHashes.push(h);
+    }
     if (rawHashes.some((h) => h.trim()) && authorizedHashes.length === 0 && !isNodeOperator) {
       return jsonReply(403, { error: "Forbidden: caller is not authorized for the requested subjectHashes" });
     }
-    const offers = listOfferBoxForSubjectHashes(store, authorizedHashes);
+    const offers = await listOfferBoxForSubjectHashesAsync(store, authorizedHashes);
     return jsonReply(200, { count: offers.length, senderSawYourEmail: false, offers }, { "Cache-Control": "no-store" });
   }
 
@@ -3210,7 +3217,7 @@ export async function tryHandleAgenticRoute(
     const parsed = parsePlainObjectBody(parseBody);
     if (!parsed.ok) return jsonReply(400, { error: parsed.error });
     const subjectHash = typeof parsed.body.subjectHash === "string" ? parsed.body.subjectHash : "";
-    if (!isCallerAuthorizedForSubjectHash(subjectHash)) {
+    if (!(await isCallerAuthorizedForSubjectHash(subjectHash))) {
       return jsonReply(403, { error: "Forbidden: caller is not authorized for this subjectHash" });
     }
     const res = dismissOfferBoxItem({

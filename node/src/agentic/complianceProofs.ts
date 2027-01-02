@@ -26,7 +26,11 @@ import { attachGroth16EpochToRevocationChains } from "./postSsl";
 import { consumeComplianceReceiptQuota } from "./complianceBilling";
 import { resolveConsentDisclosure } from "./regionalConsentText";
 
-export const MAX_COMPLIANCE_CONSENTS = 10_000;
+const ENV_MAX_COMPLIANCE_CONSENTS = Number(process.env.FTDP_MAX_COMPLIANCE_CONSENTS || "10000000");
+export const MAX_COMPLIANCE_CONSENTS =
+  Number.isFinite(ENV_MAX_COMPLIANCE_CONSENTS) && ENV_MAX_COMPLIANCE_CONSENTS >= 10_000
+    ? Math.floor(ENV_MAX_COMPLIANCE_CONSENTS)
+    : 10_000_000;
 export const MAX_COMPLIANCE_EPOCHS = 500;
 
 export const VALID_COMPLIANCE_PURPOSES = [
@@ -518,13 +522,24 @@ export async function recordComplianceOptIn(params: {
   }
 
   const ag = ensureAgenticState(store);
-  if (!ag.complianceConsents) ag.complianceConsents = {};
-  if (!pruneRevokedComplianceConsents(ag.complianceConsents, MAX_COMPLIANCE_CONSENTS)) {
-    return {
-      ok: false,
-      status: 429,
-      error: "Compliance consent registry capacity reached; archive old revoked records before adding new consents",
-    };
+  if (store.usesSqlComplianceConsents()) {
+    const activeCount = await store.countActiveComplianceConsentsAsync();
+    if (activeCount >= MAX_COMPLIANCE_CONSENTS) {
+      return {
+        ok: false,
+        status: 429,
+        error: "Compliance consent registry capacity reached; archive old revoked records before adding new consents",
+      };
+    }
+  } else {
+    if (!ag.complianceConsents) ag.complianceConsents = {};
+    if (!pruneRevokedComplianceConsents(ag.complianceConsents, MAX_COMPLIANCE_CONSENTS)) {
+      return {
+        ok: false,
+        status: 429,
+        error: "Compliance consent registry capacity reached; archive old revoked records before adding new consents",
+      };
+    }
   }
   const quota = consumeComplianceReceiptQuota(store, deploymentId, nowSec);
   if (!quota.ok) {
@@ -589,7 +604,7 @@ export async function recordComplianceOptIn(params: {
     createdAt: nowSec,
   };
 
-  ag.complianceConsents[consentId] = record;
+  await store.upsertComplianceConsentAsync(record);
   store.persist();
 
   const { contactEnvelope: _hidden, ...safe } = record;
@@ -662,22 +677,87 @@ export function recordComplianceRevocation(params: {
     `ftdp:compliance-revoke:v1|${deploymentId}|${subjectHash}|${jurisdiction}|${revokedTimestampIso}|${revDisclosure.optOutTextHash}`
   );
 
-  const ag = ensureAgenticState(store);
-  if (!ag.complianceConsents) ag.complianceConsents = {};
+  const existingMatches = store.listComplianceConsentsByDeploymentAndSubject(deploymentId, subjectHash);
+  const { modified, tombstone, response } = computeComplianceRevocation({
+    deploymentId,
+    subjectHash,
+    jurisdiction,
+    reason,
+    revokedTimestampIso,
+    revocationProofHash,
+    revDisclosure,
+    nowSec,
+    matches: existingMatches,
+  });
+  for (const c of modified) {
+    store.upsertComplianceConsent(c);
+  }
+  if (tombstone) {
+    if (!store.usesSqlComplianceConsents()) {
+      const ag = ensureAgenticState(store);
+      if (!ag.complianceConsents) ag.complianceConsents = {};
+      if (!pruneRevokedComplianceConsents(ag.complianceConsents, MAX_COMPLIANCE_CONSENTS)) {
+        return {
+          ok: false,
+          status: 429,
+          error: "Compliance consent registry capacity reached",
+        };
+      }
+    }
+    store.upsertComplianceConsent(tombstone);
+  }
+  if (!store.usesSqlComplianceConsents()) {
+    store.persist();
+  }
+  // Return uniform response (no erasedEnvelopes / revokedCount membership oracle!)
+  return response;
+}
 
+function computeComplianceRevocation(params: {
+  deploymentId: string;
+  subjectHash: string;
+  jurisdiction: ComplianceJurisdiction;
+  reason: string;
+  revokedTimestampIso: string;
+  revocationProofHash: string;
+  revDisclosure: {
+    version: string;
+    optOutText: string;
+    optOutTextHash: string;
+    statutoryReferences: string[];
+  };
+  nowSec: number;
+  matches: StoredComplianceConsent[];
+}) {
+  const {
+    deploymentId,
+    subjectHash,
+    jurisdiction,
+    reason,
+    revokedTimestampIso,
+    revocationProofHash,
+    revDisclosure,
+    nowSec,
+    matches,
+  } = params;
   let matchedCount = 0;
   let newlyRevokedCount = 0;
   let existingRevoked: StoredComplianceConsent | null = null;
-  for (const c of Object.values(ag.complianceConsents)) {
-    if (c.deploymentId !== deploymentId || c.subjectHash !== subjectHash) continue;
+  const modified: StoredComplianceConsent[] = [];
+
+  for (const c of matches) {
+    if (c.deploymentId !== deploymentId || c.subjectHash.toLowerCase() !== subjectHash) continue;
     matchedCount += 1;
+    let dirty = false;
     if (c.contactEnvelope) {
       delete c.contactEnvelope; // GDPR Art. 17 cryptographic erasure
+      dirty = true;
     }
     if (c.status === "revoked" && c.revocationProofHash && c.revokedTimestampIso) {
       if (!existingRevoked || (c.revokedAt || 0) < (existingRevoked.revokedAt || Number.MAX_SAFE_INTEGER)) {
         existingRevoked = c;
       }
+      if (dirty) modified.push(c);
       continue; // Idempotent: preserve original revocation timestamp + hash pair
     }
     c.status = "revoked";
@@ -689,6 +769,7 @@ export function recordComplianceRevocation(params: {
     c.revocationTextSnapshot = revDisclosure.optOutText;
     c.revocationTextHash = revDisclosure.optOutTextHash;
     newlyRevokedCount += 1;
+    modified.push(c);
   }
 
   let effectiveJurisdiction = jurisdiction;
@@ -710,17 +791,11 @@ export function recordComplianceRevocation(params: {
     effectiveStatutoryRefs = existingRevoked.statutoryReferences || revDisclosure.statutoryReferences;
   }
 
+  let tombstone: StoredComplianceConsent | null = null;
   // Insert zero-PII tombstone revocation if subject had no prior opt-in record (pre-emptive opt-out / Do-Not-Sell)
   if (matchedCount === 0) {
-    if (!pruneRevokedComplianceConsents(ag.complianceConsents, MAX_COMPLIANCE_CONSENTS)) {
-      return {
-        ok: false,
-        status: 429,
-        error: "Compliance consent registry capacity reached",
-      };
-    }
     const tombId = `rev_${crypto.randomBytes(8).toString("hex")}`;
-    ag.complianceConsents[tombId] = {
+    tombstone = {
       consentId: tombId,
       deploymentId,
       subjectHash,
@@ -751,27 +826,106 @@ export function recordComplianceRevocation(params: {
     };
   }
 
-  store.persist();
-  // Return uniform response (no erasedEnvelopes / revokedCount membership oracle!)
   return {
-    ok: true,
-    status: 200,
-    deploymentId,
-    subjectHash,
-    jurisdiction: effectiveJurisdiction,
-    revocationRecorded: true,
-    revocationProofHash: effectiveProofHash,
-    revokedTimestampIso: effectiveTimestampIso,
-    revocationTextVersion: effectiveTextVersion,
-    revocationTextSnapshot: effectiveTextSnapshot,
-    revocationTextHash: effectiveTextHash,
-    statutoryReferences: effectiveStatutoryRefs,
+    modified,
+    tombstone,
+    response: {
+      ok: true as const,
+      status: 200 as const,
+      deploymentId,
+      subjectHash,
+      jurisdiction: effectiveJurisdiction,
+      revocationRecorded: true as const,
+      revocationProofHash: effectiveProofHash,
+      revokedTimestampIso: effectiveTimestampIso,
+      revocationTextVersion: effectiveTextVersion,
+      revocationTextSnapshot: effectiveTextSnapshot,
+      revocationTextHash: effectiveTextHash,
+      statutoryReferences: effectiveStatutoryRefs,
+    },
   };
 }
 
+export async function recordComplianceRevocationAsync(params: {
+  store: FtdpStore;
+  rawBody: unknown;
+  headers?: Record<string, string | string[] | undefined>;
+  nowSec: number;
+}): Promise<ReturnType<typeof recordComplianceRevocation>> {
+  const { store, rawBody, nowSec } = params;
+  const obj = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+    ? (rawBody as Record<string, unknown>)
+    : {};
+  const deploymentId = typeof obj.deploymentId === "string" ? obj.deploymentId.trim() : "";
+  if (!deploymentId || !Object.hasOwn(store.state.deployments, deploymentId)) {
+    return { ok: false, status: 404, error: "Deployment not found" };
+  }
+  let subjectHash = typeof obj.subjectHash === "string" ? obj.subjectHash.trim().toLowerCase() : "";
+  if (!HEX32_RE.test(subjectHash) && typeof obj.email === "string" && EMAIL_BASIC_RE.test(obj.email.trim())) {
+    subjectHash = formatComplianceContactHash(deploymentId, obj.email);
+  }
+  if (!HEX32_RE.test(subjectHash) && typeof obj.phone === "string" && obj.phone.trim()) {
+    const e164 = normalizeE164Phone(obj.phone);
+    if (e164) subjectHash = formatCompliancePhoneHash(deploymentId, e164);
+  }
+  if (!HEX32_RE.test(subjectHash)) {
+    return { ok: false, status: 400, error: "subjectHash (0x + 64 hex), valid email, or E.164 phone is required" };
+  }
+  const rawChannelPre = typeof obj.channel === "string" ? obj.channel.trim().toLowerCase() : "";
+  const revDisclosure = resolveConsentDisclosure({
+    explicitJurisdiction: typeof obj.jurisdiction === "string" ? obj.jurisdiction : undefined,
+    headers: params.headers,
+    channel: rawChannelPre,
+    customOptOutText: typeof obj.revocationTextSnapshot === "string" ? obj.revocationTextSnapshot : undefined,
+    customTextVersion: typeof obj.revocationTextVersion === "string" ? obj.revocationTextVersion : undefined,
+  });
+  if (!revDisclosure.ok) return revDisclosure;
+  const jurisdiction: ComplianceJurisdiction = revDisclosure.jurisdiction;
+  const reason = scrubSensitiveText(typeof obj.reason === "string" ? obj.reason : "user_opt_out", 120) || "user_opt_out";
+  const revokedTimestampIso = new Date(nowSec * 1000).toISOString();
+  const revocationProofHash = sha256HexPrefixed(
+    `ftdp:compliance-revoke:v1|${deploymentId}|${subjectHash}|${jurisdiction}|${revokedTimestampIso}|${revDisclosure.optOutTextHash}`
+  );
+  const existingMatches = await store.listComplianceConsentsByDeploymentAndSubjectAsync(deploymentId, subjectHash);
+  const { modified, tombstone, response } = computeComplianceRevocation({
+    deploymentId,
+    subjectHash,
+    jurisdiction,
+    reason,
+    revokedTimestampIso,
+    revocationProofHash,
+    revDisclosure,
+    nowSec,
+    matches: existingMatches,
+  });
+  for (const c of modified) {
+    await store.upsertComplianceConsentAsync(c);
+  }
+  if (tombstone) {
+    if (!store.usesSqlComplianceConsents()) {
+      const ag = ensureAgenticState(store);
+      if (!ag.complianceConsents) ag.complianceConsents = {};
+      if (!pruneRevokedComplianceConsents(ag.complianceConsents, MAX_COMPLIANCE_CONSENTS)) {
+        return { ok: false, status: 429, error: "Compliance consent registry capacity reached" };
+      }
+    }
+    await store.upsertComplianceConsentAsync(tombstone);
+  }
+  if (!store.usesSqlComplianceConsents()) {
+    store.persist();
+  }
+  return response;
+}
+
 function getDeploymentConsentRecords(store: FtdpStore, deploymentId: string): StoredComplianceConsent[] {
-  const ag = ensureAgenticState(store);
-  return Object.values(ag.complianceConsents || {}).filter((c) => c.deploymentId === deploymentId);
+  return store.listComplianceConsentsByDeployment(deploymentId);
+}
+
+async function getDeploymentConsentRecordsAsync(
+  store: FtdpStore,
+  deploymentId: string
+): Promise<StoredComplianceConsent[]> {
+  return store.listComplianceConsentsByDeploymentAsync(deploymentId);
 }
 
 function getLatestEpochForDeployment(store: FtdpStore, deploymentId: string): StoredComplianceEpoch | null {
@@ -782,8 +936,13 @@ function getLatestEpochForDeployment(store: FtdpStore, deploymentId: string): St
   return matching[0] || null;
 }
 
-export function getComplianceDeploymentOverview(store: FtdpStore, deploymentId: string, apiBaseUrl: string) {
-  const all = getDeploymentConsentRecords(store, deploymentId);
+export function getComplianceDeploymentOverview(
+  store: FtdpStore,
+  deploymentId: string,
+  apiBaseUrl: string,
+  preloadedRecords?: StoredComplianceConsent[]
+) {
+  const all = preloadedRecords ?? getDeploymentConsentRecords(store, deploymentId);
   const active = all.filter((c) => !c.isTombstone && !isConsentEffectivelyRevoked(store, c));
   const revoked = all.filter((c) => isConsentEffectivelyRevoked(store, c));
 
@@ -867,10 +1026,11 @@ export function exportSmartContactList(params: {
   jurisdiction?: string;
   format?: SmartContactExportFormat;
   apiBaseUrl: string;
+  preloadedRecords?: StoredComplianceConsent[];
 }) {
-  const { store, piiCrypto, deploymentId, listSlug, purpose, jurisdiction, format = "json", apiBaseUrl } = params;
+  const { store, piiCrypto, deploymentId, listSlug, purpose, jurisdiction, format = "json", apiBaseUrl, preloadedRecords } = params;
   const cleanApi = apiBaseUrl.replace(/\/+$/, "");
-  const all = getDeploymentConsentRecords(store, deploymentId);
+  const all = preloadedRecords ?? getDeploymentConsentRecords(store, deploymentId);
   const latestEpoch = getLatestEpochForDeployment(store, deploymentId);
 
   const filterList = (listSlug || "").trim().toLowerCase();
@@ -1116,7 +1276,7 @@ export async function proveComplianceEpoch(params: {
     fetchImpl,
     allowBypassCooldown = false,
   } = params;
-  const all = getDeploymentConsentRecords(store, deploymentId);
+  const all = await getDeploymentConsentRecordsAsync(store, deploymentId);
   const active = all.filter((c) => !c.isTombstone && !isConsentEffectivelyRevoked(store, c));
   const revoked = all.filter((c) => isConsentEffectivelyRevoked(store, c));
 
@@ -1418,12 +1578,16 @@ export function verifyComplianceEpochPublic(store: FtdpStore, epochId: string) {
   };
 }
 
-export function verifyConsentProofPublic(store: FtdpStore, consentProofHash: string) {
+export function verifyConsentProofPublic(
+  store: FtdpStore,
+  consentProofHash: string,
+  preloaded?: StoredComplianceConsent | null
+) {
   const cleanHash = consentProofHash.trim().toLowerCase();
-  const ag = ensureAgenticState(store);
-  const found = Object.values(ag.complianceConsents || {}).find(
-    (c) => !c.isTombstone && (c.consentProofHash.toLowerCase() === cleanHash || c.consentId === consentProofHash)
-  );
+  const found =
+    preloaded !== undefined
+      ? preloaded
+      : store.findComplianceConsentByProofHash(cleanHash === consentProofHash ? consentProofHash : consentProofHash.trim());
   if (!found) {
     return { ok: false as const, status: 404, error: "Consent proof hash not found" };
   }
@@ -1563,9 +1727,10 @@ export function getActiveConsentsForBlindRelay(params: {
   listSlug?: string;
   purpose: CompliancePurpose;
   maxRecipients?: number;
+  preloadedRecords?: StoredComplianceConsent[];
 }): Array<{ subjectHash: string; consentProofHash: string; email?: string }> {
-  const { store, piiCrypto, deploymentId, listSlug, purpose, maxRecipients = 1000 } = params;
-  const all = getDeploymentConsentRecords(store, deploymentId);
+  const { store, piiCrypto, deploymentId, listSlug, purpose, maxRecipients = 1000, preloadedRecords } = params;
+  const all = preloadedRecords ?? getDeploymentConsentRecords(store, deploymentId);
   const filterList = (listSlug || "").trim().toLowerCase();
   const seen = new Set<string>();
   const out: Array<{ subjectHash: string; consentProofHash: string; email?: string }> = [];
@@ -1625,6 +1790,7 @@ export function checkSendGate(params: {
   rawBody: unknown;
   nowSec: number;
   apiBaseUrl: string;
+  preloadedRecords?: StoredComplianceConsent[];
 }):
   | {
       ok: true;
@@ -1708,7 +1874,9 @@ export function checkSendGate(params: {
     requestRecipientHour = parsedHr;
   }
 
-  const records = getDeploymentConsentRecords(store, deploymentId);
+  const records =
+    params.preloadedRecords ??
+    store.listComplianceConsentsBySubjectHashes(hashes).filter((c) => c.deploymentId === deploymentId);
   const byHash = new Map<string, StoredComplianceConsent[]>();
   for (const c of records) {
     const bucket = byHash.get(c.subjectHash) || [];
@@ -1896,6 +2064,7 @@ export function lookupCrossSiteOptIns(params: {
   store: FtdpStore;
   subjectHashes: string[];
   apiBaseUrl: string;
+  preloadedRecords?: StoredComplianceConsent[];
 }) {
   const cleanApi = params.apiBaseUrl.replace(/\/+$/, "");
   const cleanHashes = new Set(
@@ -1904,10 +2073,11 @@ export function lookupCrossSiteOptIns(params: {
       .filter((h) => HEX32_RE.test(h))
   );
   if (cleanHashes.size === 0) return [];
-  const ag = ensureAgenticState(params.store);
+  const matched =
+    params.preloadedRecords ?? params.store.listComplianceConsentsBySubjectHashes(Array.from(cleanHashes));
   const items: Array<Record<string, unknown>> = [];
-  for (const c of Object.values(ag.complianceConsents || {})) {
-    if (c.isTombstone || !cleanHashes.has(c.subjectHash)) continue;
+  for (const c of matched) {
+    if (c.isTombstone || !cleanHashes.has(c.subjectHash.toLowerCase())) continue;
     const dep = Object.hasOwn(params.store.state.deployments, c.deploymentId)
       ? params.store.state.deployments[c.deploymentId]
       : undefined;
@@ -1930,4 +2100,71 @@ export function lookupCrossSiteOptIns(params: {
   return items.sort((a, b) =>
     String(b.consentTimestampIso || "").localeCompare(String(a.consentTimestampIso || ""))
   );
+}
+
+export async function getComplianceDeploymentOverviewAsync(
+  store: FtdpStore,
+  deploymentId: string,
+  apiBaseUrl: string
+) {
+  const all = await getDeploymentConsentRecordsAsync(store, deploymentId);
+  return getComplianceDeploymentOverview(store, deploymentId, apiBaseUrl, all);
+}
+
+export async function exportSmartContactListAsync(
+  params: Parameters<typeof exportSmartContactList>[0]
+) {
+  const all = await getDeploymentConsentRecordsAsync(params.store, params.deploymentId);
+  return exportSmartContactList({ ...params, preloadedRecords: all });
+}
+
+export async function verifyConsentProofPublicAsync(store: FtdpStore, consentProofHash: string) {
+  const found = await store.findComplianceConsentByProofHashAsync(consentProofHash.trim());
+  return verifyConsentProofPublic(store, consentProofHash, found);
+}
+
+export async function getActiveConsentsForBlindRelayAsync(
+  params: Parameters<typeof getActiveConsentsForBlindRelay>[0]
+) {
+  const all = await getDeploymentConsentRecordsAsync(params.store, params.deploymentId);
+  return getActiveConsentsForBlindRelay({ ...params, preloadedRecords: all });
+}
+
+export async function checkSendGateAsync(params: Parameters<typeof checkSendGate>[0]) {
+  const obj =
+    params.rawBody && typeof params.rawBody === "object" && !Array.isArray(params.rawBody)
+      ? (params.rawBody as Record<string, unknown>)
+      : {};
+  const deploymentId = typeof obj.deploymentId === "string" ? obj.deploymentId.trim() : "";
+  const rawList: unknown[] = Array.isArray(obj.subjectHashes)
+    ? obj.subjectHashes
+    : typeof obj.subjectHash === "string"
+    ? [obj.subjectHash]
+    : [];
+  const hashes = rawList
+    .map((h) => String(h || "").trim().toLowerCase())
+    .filter((h) => HEX32_RE.test(h))
+    .slice(0, 500);
+  if (deploymentId && hashes.length > 0) {
+    const preloaded = (await params.store.listComplianceConsentsBySubjectHashesAsync(hashes)).filter(
+      (c) => c.deploymentId === deploymentId
+    );
+    return checkSendGate({ ...params, preloadedRecords: preloaded });
+  }
+  return checkSendGate(params);
+}
+
+export async function lookupCrossSiteOptInsAsync(
+  params: Parameters<typeof lookupCrossSiteOptIns>[0]
+) {
+  const cleanHashes = Array.from(
+    new Set(
+      params.subjectHashes
+        .map((h) => String(h || "").trim().toLowerCase())
+        .filter((h) => HEX32_RE.test(h))
+    )
+  );
+  if (cleanHashes.length === 0) return [];
+  const preloaded = await params.store.listComplianceConsentsBySubjectHashesAsync(cleanHashes);
+  return lookupCrossSiteOptIns({ ...params, preloadedRecords: preloaded });
 }

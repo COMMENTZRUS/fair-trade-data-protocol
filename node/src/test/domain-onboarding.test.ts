@@ -101,7 +101,7 @@ test("DNS TXT domain verification & Origin spoof enforcement protect website sni
     assert.equal(okBody.matchedHost, "_ftdp-verify.example.com");
     assert.equal(okBody.complianceSuite?.enrolled, true);
     assert.equal(okBody.complianceSuite?.planId, "free-community");
-    assert.equal(okBody.complianceSuite?.receiptsLimit, 10000);
+    assert.equal(okBody.complianceSuite?.receiptsLimit, 5000);
     assert.equal(okBody.complianceSuite?.manifestUrl, "https://example.com/.well-known/ftdp-consent.json");
 
     // 6. Register second domain and verify via apex <domain> TXT fallback

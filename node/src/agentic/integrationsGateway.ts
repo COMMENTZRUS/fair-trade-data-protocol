@@ -12,10 +12,10 @@ import { EncryptedPiiEnvelope, PiiEnvelopeCrypto } from "../piiCrypto";
 import { DefraClient } from "../defraClient";
 import { ensureAgenticState } from "./agenticStore";
 import {
-  checkSendGate,
-  exportSmartContactList,
+  checkSendGateAsync,
+  exportSmartContactListAsync,
   recordComplianceOptIn,
-  recordComplianceRevocation,
+  recordComplianceRevocationAsync,
 } from "./complianceProofs";
 import { assertSafeExternalUrl, SafeFetchOptions } from "./ssrfGuard";
 
@@ -445,7 +445,7 @@ export async function handleHostedShopifyWebhook(params: {
       actions.push({ channel: "email", action: "opt_in", ok: res.ok, subjectHash });
     } else if (email && (emailConsent === "unsubscribed" || emailConsent === "redacted")) {
       const subjectHash = hashEmailForDeployment(params.deploymentId, email);
-      const res = recordComplianceRevocation({
+      const res = await recordComplianceRevocationAsync({
         store: params.store,
         headers: params.headers,
         nowSec: params.nowSec,
@@ -483,7 +483,7 @@ export async function handleHostedShopifyWebhook(params: {
       actions.push({ channel: "sms", action: "opt_in", ok: res.ok, subjectHash });
     } else if (phone && (smsConsent === "unsubscribed" || smsConsent === "redacted")) {
       const subjectHash = hashPhoneForDeployment(params.deploymentId, phone);
-      const res = recordComplianceRevocation({
+      const res = await recordComplianceRevocationAsync({
         store: params.store,
         headers: params.headers,
         nowSec: params.nowSec,
@@ -507,7 +507,7 @@ export async function handleHostedShopifyWebhook(params: {
       : payload) as Record<string, unknown>;
     if (typeof cust.email === "string" && cust.email.trim()) {
       const subjectHash = hashEmailForDeployment(params.deploymentId, cust.email);
-      const res = recordComplianceRevocation({
+      const res = await recordComplianceRevocationAsync({
         store: params.store,
         headers: params.headers,
         nowSec: params.nowSec,
@@ -521,7 +521,7 @@ export async function handleHostedShopifyWebhook(params: {
     }
     const phoneHash = hashPhoneForDeployment(params.deploymentId, cust.phone);
     if (phoneHash) {
-      const res = recordComplianceRevocation({
+      const res = await recordComplianceRevocationAsync({
         store: params.store,
         headers: params.headers,
         nowSec: params.nowSec,
@@ -803,7 +803,7 @@ export async function runManagedProviderSync(params: {
     `${INTEGRATION_AAD_PREFIX}${provider}`
   );
   const apiKey = String(creds.apiKey || "");
-  const exported = exportSmartContactList({
+  const exported = await exportSmartContactListAsync({
     store: params.store,
     piiCrypto: params.piiCrypto,
     deploymentId: params.deploymentId,
@@ -917,7 +917,7 @@ export async function runHostedSendGateDispatch(params: {
     };
   }
 
-  const gate = checkSendGate({
+  const gate = await checkSendGateAsync({
     store: params.store,
     nowSec: params.nowSec,
     apiBaseUrl: params.apiBaseUrl,

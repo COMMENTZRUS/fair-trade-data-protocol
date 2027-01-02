@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import { Worker } from "node:worker_threads";
 import { ConsentMerkleTree, DataUnionRecord, DeploymentConfig, FtdpRecord, MarketOfferSummary } from "@ftdp/sdk";
+import type { StoredComplianceConsent } from "./agentic/complianceProofs";
 import { DomainVerificationRecord } from "./domains";
 import {
   AnonQueryOptions,
@@ -634,6 +635,154 @@ export class FtdpStore {
       return this.backend.queryMeteringTalliesAsync(deploymentId);
     }
     return this.queryMeteringTallies(deploymentId);
+  }
+
+  /**
+   * True when `compliance_consents` is backed by an indexed SQL table (SQLite or Postgres),
+   * keeping `kv_meta.agentic` tiny and removing the legacy 10k global in-memory cap.
+   */
+  public usesSqlComplianceConsents(): boolean {
+    return Boolean(this.backend && (this.backend.driver === "sqlite" || this.backend.driver === "postgres"));
+  }
+
+  upsertComplianceConsent(rec: StoredComplianceConsent): void {
+    if (this.usesSqlComplianceConsents() && this.backend?.upsertComplianceConsent) {
+      this.backend.upsertComplianceConsent(rec);
+      return;
+    }
+    const ag = (this.state.agentic || (this.state.agentic = {})) as Record<string, unknown>;
+    const map = (ag.complianceConsents || (ag.complianceConsents = {})) as Record<string, StoredComplianceConsent>;
+    map[rec.consentId] = rec;
+  }
+
+  async upsertComplianceConsentAsync(rec: StoredComplianceConsent): Promise<void> {
+    if (this.usesSqlComplianceConsents() && this.backend?.upsertComplianceConsentAsync) {
+      await this.backend.upsertComplianceConsentAsync(rec);
+      return;
+    }
+    this.upsertComplianceConsent(rec);
+  }
+
+  listComplianceConsentsByDeployment(deploymentId: string): StoredComplianceConsent[] {
+    if (this.usesSqlComplianceConsents() && this.backend?.listComplianceConsentsByDeployment) {
+      return this.backend.listComplianceConsentsByDeployment(deploymentId);
+    }
+    const ag = (this.state.agentic || {}) as Record<string, unknown>;
+    const map = (ag.complianceConsents || {}) as Record<string, StoredComplianceConsent>;
+    return Object.values(map).filter((c) => c && c.deploymentId === deploymentId);
+  }
+
+  async listComplianceConsentsByDeploymentAsync(deploymentId: string): Promise<StoredComplianceConsent[]> {
+    if (this.usesSqlComplianceConsents() && this.backend?.listComplianceConsentsByDeploymentAsync) {
+      return this.backend.listComplianceConsentsByDeploymentAsync(deploymentId);
+    }
+    return this.listComplianceConsentsByDeployment(deploymentId);
+  }
+
+  listComplianceConsentsByDeploymentAndSubject(
+    deploymentId: string,
+    subjectHash: string
+  ): StoredComplianceConsent[] {
+    const sh = subjectHash.trim().toLowerCase();
+    if (this.usesSqlComplianceConsents() && this.backend?.listComplianceConsentsByDeploymentAndSubject) {
+      return this.backend.listComplianceConsentsByDeploymentAndSubject(deploymentId, sh);
+    }
+    const ag = (this.state.agentic || {}) as Record<string, unknown>;
+    const map = (ag.complianceConsents || {}) as Record<string, StoredComplianceConsent>;
+    return Object.values(map).filter((c) => c && c.deploymentId === deploymentId && c.subjectHash.toLowerCase() === sh);
+  }
+
+  async listComplianceConsentsByDeploymentAndSubjectAsync(
+    deploymentId: string,
+    subjectHash: string
+  ): Promise<StoredComplianceConsent[]> {
+    const sh = subjectHash.trim().toLowerCase();
+    if (this.usesSqlComplianceConsents() && this.backend?.listComplianceConsentsByDeploymentAndSubjectAsync) {
+      return this.backend.listComplianceConsentsByDeploymentAndSubjectAsync(deploymentId, sh);
+    }
+    return this.listComplianceConsentsByDeploymentAndSubject(deploymentId, sh);
+  }
+
+  listComplianceConsentsBySubjectHashes(subjectHashes: string[]): StoredComplianceConsent[] {
+    const clean = new Set(subjectHashes.map((h) => String(h || "").trim().toLowerCase()).filter(Boolean));
+    if (clean.size === 0) return [];
+    if (this.usesSqlComplianceConsents() && this.backend?.listComplianceConsentsBySubjectHashes) {
+      return this.backend.listComplianceConsentsBySubjectHashes(Array.from(clean));
+    }
+    const ag = (this.state.agentic || {}) as Record<string, unknown>;
+    const map = (ag.complianceConsents || {}) as Record<string, StoredComplianceConsent>;
+    return Object.values(map).filter((c) => c && clean.has(c.subjectHash.toLowerCase()));
+  }
+
+  async listComplianceConsentsBySubjectHashesAsync(subjectHashes: string[]): Promise<StoredComplianceConsent[]> {
+    const clean = Array.from(
+      new Set(subjectHashes.map((h) => String(h || "").trim().toLowerCase()).filter(Boolean))
+    );
+    if (clean.length === 0) return [];
+    if (this.usesSqlComplianceConsents() && this.backend?.listComplianceConsentsBySubjectHashesAsync) {
+      return this.backend.listComplianceConsentsBySubjectHashesAsync(clean);
+    }
+    return this.listComplianceConsentsBySubjectHashes(clean);
+  }
+
+  findComplianceConsentByProofHash(proofOrId: string): StoredComplianceConsent | null {
+    const raw = String(proofOrId || "").trim();
+    if (!raw) return null;
+    if (this.usesSqlComplianceConsents() && this.backend?.findComplianceConsentByProofHash) {
+      return this.backend.findComplianceConsentByProofHash(raw);
+    }
+    const lower = raw.toLowerCase();
+    const ag = (this.state.agentic || {}) as Record<string, unknown>;
+    const map = (ag.complianceConsents || {}) as Record<string, StoredComplianceConsent>;
+    return (
+      Object.values(map).find(
+        (c) => c && !c.isTombstone && (c.consentProofHash.toLowerCase() === lower || c.consentId === raw)
+      ) || null
+    );
+  }
+
+  async findComplianceConsentByProofHashAsync(proofOrId: string): Promise<StoredComplianceConsent | null> {
+    const raw = String(proofOrId || "").trim();
+    if (!raw) return null;
+    if (this.usesSqlComplianceConsents() && this.backend?.findComplianceConsentByProofHashAsync) {
+      return this.backend.findComplianceConsentByProofHashAsync(raw);
+    }
+    return this.findComplianceConsentByProofHash(raw);
+  }
+
+  countActiveComplianceConsents(): number {
+    if (this.usesSqlComplianceConsents() && this.backend?.countActiveComplianceConsents) {
+      return this.backend.countActiveComplianceConsents();
+    }
+    const ag = (this.state.agentic || {}) as Record<string, unknown>;
+    const map = (ag.complianceConsents || {}) as Record<string, StoredComplianceConsent>;
+    return Object.values(map).filter((c) => c && c.status === "active" && !c.isTombstone).length;
+  }
+
+  async countActiveComplianceConsentsAsync(): Promise<number> {
+    if (this.usesSqlComplianceConsents() && this.backend?.countActiveComplianceConsentsAsync) {
+      return this.backend.countActiveComplianceConsentsAsync();
+    }
+    return this.countActiveComplianceConsents();
+  }
+
+  async pruneRevokedComplianceConsentsBeforeAsync(cutoffSec: number, limit = 1000): Promise<number> {
+    if (this.usesSqlComplianceConsents() && this.backend?.pruneRevokedComplianceConsentsBeforeAsync) {
+      return this.backend.pruneRevokedComplianceConsentsBeforeAsync(cutoffSec, limit);
+    }
+    const ag = (this.state.agentic || {}) as Record<string, unknown>;
+    const map = ag.complianceConsents as Record<string, StoredComplianceConsent> | undefined;
+    if (!map) return 0;
+    let removed = 0;
+    for (const [k, c] of Object.entries(map)) {
+      if (removed >= limit) break;
+      const ts = c?.revokedAt ?? c?.consentTimestampSec ?? 0;
+      if (c && c.status === "revoked" && ts < cutoffSec) {
+        delete map[k];
+        removed += 1;
+      }
+    }
+    return removed;
   }
 
   queryAnonCandidates(params: AnonQueryOptions): StoredAnonRecord[] {

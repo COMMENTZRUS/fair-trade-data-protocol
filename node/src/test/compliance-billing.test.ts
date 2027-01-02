@@ -97,20 +97,20 @@ test("Compliance SaaS USDC x402 checkout, monthly receipt quota, renewal stackin
   assert.equal(tiersJson.plans.length, 3);
   assert.equal(tiersJson.relayProvider, "offerbox-only");
 
-  // 2. Default plan is free-community with 10k annual record limit and 0 managed email relay sends
+  // 2. Default plan is free-community with 5k monthly opt-in limit and 0 managed email relay sends
   const plan0Res = await call("GET", `/v1/compliance/deployments/${depId}/plan`, { Authorization: `Bearer ${ownerJwt}` });
   assert.equal(plan0Res.status, 200);
   const plan0 = JSON.parse(plan0Res.body);
   assert.equal(plan0.activePlan.id, "free-community");
-  assert.equal(plan0.usage.receiptsLimit, 10_000);
-  assert.equal(plan0.usage.receiptPeriod, "year");
+  assert.equal(plan0.usage.receiptsLimit, 5_000);
+  assert.equal(plan0.usage.receiptPeriod, "month");
   assert.equal(plan0.usage.blindEmailsLimit, 0);
 
-  // 3. Enforce 10,000/yr free-tier record quota (HTTP 402)
+  // 3. Enforce 5,000/mo free-tier record quota (HTTP 402)
   const ag = ensureAgenticState(store);
-  const yearKey = new Date(nowSec * 1000).toISOString().slice(0, 4);
+  const monthKey = new Date(nowSec * 1000).toISOString().slice(0, 7);
   ag.complianceUsage = {
-    [`${depId}:${yearKey}`]: { receiptsIssued: 10_000, blindEmailsSent: 0, updatedAt: nowSec },
+    [`${depId}:${monthKey}`]: { receiptsIssued: 5_000, blindEmailsSent: 0, updatedAt: nowSec },
   };
   const blockedOptIn = await call("POST", "/v1/compliance/opt-ins", { Authorization: `Bearer ${ownerJwt}` }, {
     deploymentId: depId,
@@ -120,7 +120,7 @@ test("Compliance SaaS USDC x402 checkout, monthly receipt quota, renewal stackin
     jurisdiction: "GDPR",
   });
   assert.equal(blockedOptIn.status, 402);
-  assert.match(blockedOptIn.body, /Annual record quota reached/);
+  assert.match(blockedOptIn.body, /Monthly record quota reached/);
 
   // 4. Request real x402 Solana USDC invoice for Growth ($99 USDC / 30d)
   const invRes = await call(
@@ -162,7 +162,7 @@ test("Compliance SaaS USDC x402 checkout, monthly receipt quota, renewal stackin
   const okData = JSON.parse(okPay.body);
   assert.equal(okData.activated, true);
   assert.equal(okData.planStatus.activePlan.id, "growth-usdc");
-  assert.equal(okData.planStatus.usage.receiptsLimit, 500_000);
+  assert.equal(okData.planStatus.usage.receiptsLimit, 100_000);
   assert.equal(okData.planStatus.usage.blindEmailsLimit, 5_000);
 
   // Replay rejected with 409

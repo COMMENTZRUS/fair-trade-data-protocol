@@ -13,7 +13,7 @@ import {
 import { MCP_TOOL_NAMES } from "./discovery";
 import { computeSchemaHash, issueConsentReceipt, verifyConsentReceipt } from "./receipts";
 import { readContextWithGrant } from "./contextVault";
-import { verifyComplianceEpochPublic, verifyConsentProofPublic } from "./complianceProofs";
+import { verifyComplianceEpochPublic, verifyConsentProofPublicAsync } from "./complianceProofs";
 import { buildFreeUnionSample, verifyModelLineageManifestPublic } from "./marketplace";
 import { verifyCapabilityFromApi } from "./accessControl";
 import { CapabilityAction } from "@ftdp/sdk";
@@ -514,7 +514,7 @@ export async function handleMcpPost(params: {
           return wrapToolResult(check.result);
         }
         if (consentProofHash) {
-          const check = verifyConsentProofPublic(store, consentProofHash);
+          const check = await verifyConsentProofPublicAsync(store, consentProofHash);
           if (!check.ok) return wrapToolResult({ error: check.error, status: check.status }, true);
           return wrapToolResult(check.result);
         }

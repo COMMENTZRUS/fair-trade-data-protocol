@@ -146,7 +146,7 @@ test("Compliance PaaS: opt-in encryption, Smart Contact Lists, IDOR, GDPR erasur
   assert.equal(r3.status, 201);
 
   // Plaintext emails MUST NEVER appear anywhere in persisted compliance state
-  const rawState = JSON.stringify(ensureAgenticState(store).complianceConsents);
+  const rawState = JSON.stringify(store.listComplianceConsentsByDeployment(depId));
   assert.ok(!rawState.includes("alice@example.org"));
   assert.ok(!rawState.includes("bob@example.org"));
   assert.ok(!rawState.includes("carla@example.org"));
@@ -219,7 +219,7 @@ test("Compliance PaaS: opt-in encryption, Smart Contact Lists, IDOR, GDPR erasur
   assert.equal("erasedEnvelopes" in revJson, false, "Revocation response must not leak membership oracle count");
   assert.equal(revJson.revocationRecorded, true);
   assert.equal(
-    Object.values(ensureAgenticState(store).complianceConsents || {}).some((c) => c.subjectHash === bobSub && c.contactEnvelope),
+    store.listComplianceConsentsByDeployment(depId).some((c) => c.subjectHash === bobSub && c.contactEnvelope),
     false,
     "Bob's encrypted contactEnvelope must be erased on revocation"
   );
