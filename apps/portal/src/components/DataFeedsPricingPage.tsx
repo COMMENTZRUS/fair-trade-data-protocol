@@ -1,12 +1,10 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { cleanBaseUrl, safeNodeFetch } from "../lib/api";
-import { DEFAULT_NODE_URL } from "../lib/constants";
+import { DEFAULT_NODE_URL, ENTERPRISE_CONTACT_EMAIL, ENTERPRISE_DATA_UNION_MAILTO } from "../lib/constants";
 import { fetchWithTimeout } from "../lib/safeUrls";
 import {
-  defaultPlans,
   FALLBACK_UNIONS,
   type LiveUnionItem,
-  type SubscriptionPlan,
 } from "./DataUnionsPage";
 import type { CheckoutTier } from "./DataUnionCheckoutPage";
 import { PanoramaMark } from "./UnionFeedIcon";
@@ -46,24 +44,6 @@ const CATEGORY_BADGES: Record<string, string> = {
 function formatUsdc(val: number | undefined): string {
   if (typeof val !== "number" || !Number.isFinite(val)) return "$0.00";
   return Number.isInteger(val) ? `$${val.toLocaleString("en-US")}` : `$${val.toFixed(2)}`;
-}
-
-function formatPlanDuration(durationSec: number): string {
-  if (durationSec <= 86_400) return "24 hours";
-  if (durationSec <= 86_400 * 31) return "30 days";
-  return "365 days";
-}
-
-function getUnionPlans(union: LiveUnionItem): SubscriptionPlan[] {
-  if (Array.isArray(union.subscriptionPlans) && union.subscriptionPlans.length >= 3) {
-    return union.subscriptionPlans;
-  }
-  return defaultPlans(union.pricePerQueryUsdc || 0.25);
-}
-
-function planForTier(union: LiveUnionItem, tier: CheckoutTier): SubscriptionPlan {
-  const plans = getUnionPlans(union);
-  return plans.find((p) => p.tier === tier) || defaultPlans(union.pricePerQueryUsdc || 0.25).find((p) => p.tier === tier)!;
 }
 
 function handleAnchorNav(cb: () => void) {
@@ -162,8 +142,6 @@ export function DataFeedsPricingPage({
     [unions, selectedUnionId]
   );
 
-  const activePlans = useMemo(() => getUnionPlans(activeUnion), [activeUnion]);
-
   const totalSignals = useMemo(
     () => unions.reduce((sum, u) => sum + (u.stats?.signalCount || 0), 0),
     [unions]
@@ -239,9 +217,9 @@ export function DataFeedsPricingPage({
               }}
             >
               Buy verified, anonymous web intent feeds for ads, Snowflake/BigQuery pipelines, and AI
-              agents. Pay per query over HTTP x402 or grab a fixed-quota pass —{" "}
-              <strong style={{ color: "#fde09b" }}>95%</strong> flows directly to participating
-              websites in USDC.
+              agents. Simple flat pricing: pay strictly per query over HTTP x402 or request a custom
+              Enterprise Invoice — <strong style={{ color: "#fde09b" }}>95%</strong> flows directly to
+              participating websites in USDC.
             </p>
 
             <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
@@ -343,19 +321,16 @@ export function DataFeedsPricingPage({
                 <tr style={{ background: "#0b2232", color: "#e6f2f8", textAlign: "left" }}>
                   <th style={{ padding: "14px 16px" }}>Data Feed</th>
                   <th style={{ padding: "14px 12px" }}>Category</th>
-                  <th style={{ padding: "14px 12px" }}>Per Query</th>
-                  <th style={{ padding: "14px 12px" }}>24h Pass (100q)</th>
-                  <th style={{ padding: "14px 12px" }}>30d Pass (1,500q)</th>
-                  <th style={{ padding: "14px 12px" }}>Annual (25,000q)</th>
+                  <th style={{ padding: "14px 12px" }}>Per Query (x402)</th>
+                  <th style={{ padding: "14px 12px" }}>1,000 Queries Est.</th>
+                  <th style={{ padding: "14px 12px" }}>Enterprise Volume</th>
                   <th style={{ padding: "14px 16px", textAlign: "right" }}>Action</th>
                 </tr>
               </thead>
               <tbody>
                 {unions.map((u, idx) => {
-                  const p24 = planForTier(u, "24h");
-                  const p30 = planForTier(u, "30d");
-                  const pYear = planForTier(u, "annual");
                   const selected = u.id === activeUnion.id;
+                  const est1k = (u.pricePerQueryUsdc || 0.25) * 1_000;
                   return (
                     <tr
                       key={u.id}
@@ -391,18 +366,15 @@ export function DataFeedsPricingPage({
                       <td style={{ padding: "14px 12px", fontFamily: "var(--v2-mono)", fontWeight: 700, color: "var(--v2-navy)", whiteSpace: "nowrap" }}>
                         {formatUsdc(u.pricePerQueryUsdc)}
                       </td>
-                      <td style={{ padding: "14px 12px", fontFamily: "var(--v2-mono)", color: "var(--v2-navy)", whiteSpace: "nowrap" }}>
-                        {formatUsdc(p24.priceUsdc)}
-                      </td>
                       <td style={{ padding: "14px 12px", fontFamily: "var(--v2-mono)", fontWeight: 700, color: "#0369a1", whiteSpace: "nowrap" }}>
-                        {formatUsdc(p30.priceUsdc)}
+                        {formatUsdc(est1k)}
                       </td>
-                      <td style={{ padding: "14px 12px", fontFamily: "var(--v2-mono)", color: "#0f766e", fontWeight: 700, whiteSpace: "nowrap" }}>
-                        {formatUsdc(pYear.priceUsdc)}
+                      <td style={{ padding: "14px 12px", color: "#0f766e", fontWeight: 700, whiteSpace: "nowrap" }}>
+                        Custom Invoice
                       </td>
                       <td style={{ padding: "14px 16px", textAlign: "right", whiteSpace: "nowrap" }}>
                         <a
-                          href={`/union-checkout?union=${encodeURIComponent(u.id)}&tier=30d`}
+                          href={`/union-checkout?union=${encodeURIComponent(u.id)}`}
                           className="v2-btn v2-btn-primary v2-btn-sm"
                           onClick={(e) => {
                             e.stopPropagation();
@@ -411,7 +383,7 @@ export function DataFeedsPricingPage({
                             onOpenCheckout(u.id, "30d");
                           }}
                         >
-                          Checkout →
+                          Query / Invoice →
                         </a>
                       </td>
                     </tr>
@@ -485,130 +457,101 @@ export function DataFeedsPricingPage({
             </div>
           </div>
 
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(235px, 1fr))",
-              gap: 16,
-            }}
-          >
+          <div className="v2-grid-2" style={{ gap: 16 }}>
             {/* Pay-Per-Query card */}
             <article
               className="v2-card"
               style={{
-                padding: 22,
+                padding: 24,
                 display: "flex",
                 flexDirection: "column",
-                borderTop: "4px solid #64748b",
+                borderTop: "4px solid #0284c7",
+                background: "#f4faff",
               }}
             >
-              <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.72rem", fontWeight: 700, color: "#475569", marginBottom: 6 }}>
-                HTTP X402 · ON-DEMAND
+              <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.72rem", fontWeight: 700, color: "#0369a1", marginBottom: 6 }}>
+                HTTP X402 · USAGE-BASED
               </div>
-              <h3 style={{ margin: "0 0 6px", color: "var(--v2-navy)", fontSize: "1.18rem" }}>
+              <h3 style={{ margin: "0 0 6px", color: "var(--v2-navy)", fontSize: "1.25rem" }}>
                 Pay-Per-Query
               </h3>
               <div style={{ fontSize: "2rem", fontWeight: 800, color: "var(--v2-navy)", lineHeight: 1.1 }}>
                 {formatUsdc(activeUnion.pricePerQueryUsdc)}
                 <span style={{ fontSize: "0.86rem", fontWeight: 600, color: "var(--v2-slate)" }}> / query</span>
               </div>
-              <p style={{ fontSize: "0.85rem", color: "var(--v2-slate)", lineHeight: 1.5, margin: "10px 0 14px" }}>
-                Ideal for autonomous AI agents and bursty workloads. No account or recurring commitment.
+              <p style={{ fontSize: "0.86rem", color: "var(--v2-slate)", lineHeight: 1.55, margin: "10px 0 14px" }}>
+                No expiring passes or monthly minimums. Ideal for AI agents, live ad optimization, and
+                on-demand API calls.
               </p>
-              <ul style={{ listStyle: "none", padding: 0, margin: "0 0 18px", display: "grid", gap: 7, fontSize: "0.84rem", color: "var(--v2-navy)" }}>
+              <ul style={{ listStyle: "none", padding: 0, margin: "0 0 18px", display: "grid", gap: 7, fontSize: "0.85rem", color: "var(--v2-navy)" }}>
                 <li>✓ Instant USDC settlement on Solana</li>
                 <li>✓ Cryptographic <code>FTDP_CONSENT_V1</code> receipt</li>
-                <li>✓ Zero PII, <code>k≥20</code> enforced</li>
+                <li>✓ REST API &amp; remote MCP tool access</li>
+                <li>✓ Zero PII, <code>k≥20</code> &amp; DP enforced</li>
               </ul>
-              <div style={{ marginTop: "auto" }}>
+              <div style={{ marginTop: "auto", display: "flex", flexWrap: "wrap", gap: 8 }}>
+                <a
+                  href={`/union-checkout?union=${encodeURIComponent(activeUnion.id)}`}
+                  className="v2-btn v2-btn-primary"
+                  style={{ flex: "1 1 160px", textAlign: "center" }}
+                  onClick={handleAnchorNav(() => onOpenCheckout(activeUnion.id, "30d"))}
+                >
+                  Open x402 Quickstart →
+                </a>
                 <a
                   href="/developers"
                   className="v2-btn v2-btn-outline"
-                  style={{ width: "100%", textAlign: "center" }}
                   onClick={handleAnchorNav(onOpenDevelopers)}
                 >
-                  View x402 API Docs
+                  API Docs
                 </a>
               </div>
             </article>
 
-            {/* 24h / 30d / Annual Pass cards */}
-            {activePlans.map((plan) => {
-              const isPro = plan.tier === "30d";
-              const perQuery = plan.queryQuota > 0 ? plan.priceUsdc / plan.queryQuota : 0;
-              return (
-                <article
-                  key={plan.tier}
-                  className="v2-card"
-                  style={{
-                    padding: 22,
-                    display: "flex",
-                    flexDirection: "column",
-                    border: isPro ? "2px solid #0284c7" : undefined,
-                    borderTop: isPro
-                      ? "4px solid #0284c7"
-                      : plan.tier === "annual"
-                      ? "4px solid #0f766e"
-                      : "4px solid #e49c30",
-                    background: isPro ? "#f4faff" : "#ffffff",
-                  }}
+            {/* Enterprise Custom Invoice card */}
+            <article
+              className="v2-card"
+              style={{
+                padding: 24,
+                display: "flex",
+                flexDirection: "column",
+                borderTop: "4px solid #e49c30",
+                background: "#fffdf8",
+              }}
+            >
+              <div style={{ fontFamily: "var(--v2-mono)", fontSize: "0.72rem", fontWeight: 700, color: "#9a6308", marginBottom: 6 }}>
+                HIGH VOLUME · NET-30 / ACH / WIRE
+              </div>
+              <h3 style={{ margin: "0 0 6px", color: "var(--v2-navy)", fontSize: "1.25rem" }}>
+                Enterprise Custom Invoice
+              </h3>
+              <div style={{ fontSize: "2rem", fontWeight: 800, color: "var(--v2-navy)", lineHeight: 1.1 }}>
+                Custom
+                <span style={{ fontSize: "0.86rem", fontWeight: 600, color: "var(--v2-slate)" }}> volume pricing</span>
+              </div>
+              <p style={{ fontSize: "0.86rem", color: "var(--v2-slate)", lineHeight: 1.55, margin: "10px 0 14px" }}>
+                Tailored volume pricing, dedicated SLA, Snowflake/BigQuery warehouse pipelines, and
+                {stripeCardLive ? " Stripe invoice / ACH / Wire / USDC settlement." : " ACH / Wire / USDC invoicing."}
+              </p>
+              <ul style={{ listStyle: "none", padding: 0, margin: "0 0 18px", display: "grid", gap: 7, fontSize: "0.85rem", color: "var(--v2-navy)" }}>
+                <li>✓ Net-30 invoicing &amp; enterprise DPA</li>
+                <li>✓ Warehouse exports (Snowflake, BigQuery, Databricks, S3)</li>
+                <li>✓ 95% split to participating publishers</li>
+                <li>✓ Direct engineering onboarding</li>
+              </ul>
+              <div style={{ marginTop: "auto", display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                <a
+                  href={ENTERPRISE_DATA_UNION_MAILTO}
+                  className="v2-btn v2-btn-gold"
+                  style={{ flex: "1 1 180px", textAlign: "center", fontWeight: 700 }}
                 >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 6 }}>
-                    <span
-                      style={{
-                        fontFamily: "var(--v2-mono)",
-                        fontSize: "0.72rem",
-                        fontWeight: 700,
-                        color: isPro ? "#0369a1" : plan.tier === "annual" ? "#0f766e" : "#9a6308",
-                      }}
-                    >
-                      {formatPlanDuration(plan.durationSec).toUpperCase()}
-                    </span>
-                    {isPro && (
-                      <span
-                        style={{
-                          fontFamily: "var(--v2-mono)",
-                          fontSize: "0.66rem",
-                          fontWeight: 700,
-                          color: "#ffffff",
-                          background: "#0284c7",
-                          borderRadius: 999,
-                          padding: "2px 8px",
-                        }}
-                      >
-                        MOST POPULAR
-                      </span>
-                    )}
-                  </div>
-                  <h3 style={{ margin: "0 0 6px", color: "var(--v2-navy)", fontSize: "1.18rem" }}>
-                    {plan.label}
-                  </h3>
-                  <div style={{ fontSize: "2rem", fontWeight: 800, color: "var(--v2-navy)", lineHeight: 1.1 }}>
-                    {formatUsdc(plan.priceUsdc)}
-                    <span style={{ fontSize: "0.86rem", fontWeight: 600, color: "var(--v2-slate)" }}> USDC</span>
-                  </div>
-                  <div style={{ fontSize: "0.8rem", color: "#0f766e", fontWeight: 700, marginTop: 4 }}>
-                    ~{formatUsdc(perQuery)} effective per query
-                  </div>
-                  <ul style={{ listStyle: "none", padding: 0, margin: "14px 0 18px", display: "grid", gap: 7, fontSize: "0.84rem", color: "var(--v2-navy)" }}>
-                    <li>✓ <strong>{plan.queryQuota.toLocaleString("en-US")}</strong> included queries</li>
-                    <li>✓ REST API, remote MCP &amp; warehouse exports</li>
-                    <li>✓ 95% split to participating publishers</li>
-                    <li>✓ {stripeCardLive ? "USDC or Card / ACH / Invoice" : "Instant USDC checkout"}</li>
-                  </ul>
-                  <div style={{ marginTop: "auto" }}>
-                    <a
-                      href={`/union-checkout?union=${encodeURIComponent(activeUnion.id)}&tier=${plan.tier}`}
-                      className={isPro ? "v2-btn v2-btn-primary" : "v2-btn v2-btn-gold"}
-                      style={{ width: "100%", textAlign: "center", fontWeight: 700 }}
-                      onClick={handleAnchorNav(() => onOpenCheckout(activeUnion.id, plan.tier))}
-                    >
-                      Select {plan.label} →
-                    </a>
-                  </div>
-                </article>
-              );
-            })}
+                  Contact Us →
+                </a>
+                <span style={{ fontSize: "0.76rem", color: "var(--v2-slate)" }}>
+                  <code>{ENTERPRISE_CONTACT_EMAIL}</code>
+                </span>
+              </div>
+            </article>
           </div>
         </div>
       </section>

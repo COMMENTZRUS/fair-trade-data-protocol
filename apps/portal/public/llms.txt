@@ -121,10 +121,10 @@
   - GET https://ftdp-node-production.up.railway.app/v1/compliance/headers/verify
   - GET https://ftdp-node-production.up.railway.app/v1/compliance/deployments/:id/revocations | POST https://ftdp-node-production.up.railway.app/v1/compliance/revocations/:hash/ack | GET https://ftdp-node-production.up.railway.app/v1/compliance/revocations/:hash/certificate
   - GET/POST https://ftdp-node-production.up.railway.app/v1/compliance/deployments/:id/webhooks | DELETE https://ftdp-node-production.up.railway.app/v1/compliance/deployments/:id/webhooks/:webhookId | POST https://ftdp-node-production.up.railway.app/v1/compliance/deployments/:id/webhooks/:webhookId/test
-- Compliance Suite SaaS Billing (Free $0/10k records per yr | Growth $99/mo or $1,009.80/yr [15% off] | Enterprise $599/mo or $6,109.80/yr [15% off] via Stripe Card or Solana USDC x402):
+- Compliance Suite Billing (Pay-As-You-Go: first 20,000 opt-ins/mo free, $0.01/record up to 150,000/mo via $200 or $2,000 Stripe/USDC credit packs | Enterprise 150,000+/mo custom via unstoppablecodeventurestudio@gmail.com):
   - GET https://ftdp-node-production.up.railway.app/v1/compliance/tiers | GET https://ftdp-node-production.up.railway.app/v1/compliance/subscriptions
-  - GET https://ftdp-node-production.up.railway.app/v1/compliance/deployments/:id/plan | POST https://ftdp-node-production.up.railway.app/v1/compliance/deployments/:id/subscribe
-  - POST https://ftdp-node-production.up.railway.app/v1/compliance/deployments/:id/stripe/checkout | POST https://ftdp-node-production.up.railway.app/v1/compliance/deployments/:id/stripe/confirm | POST https://ftdp-node-production.up.railway.app/v1/compliance/deployments/:id/stripe/portal | POST https://ftdp-node-production.up.railway.app/v1/compliance/stripe/webhook
+  - GET https://ftdp-node-production.up.railway.app/v1/compliance/deployments/:id/plan | POST https://ftdp-node-production.up.railway.app/v1/compliance/deployments/:id/credits/purchase
+  - POST https://ftdp-node-production.up.railway.app/v1/compliance/deployments/:id/stripe/credit-checkout | POST https://ftdp-node-production.up.railway.app/v1/compliance/deployments/:id/stripe/credit-confirm | POST https://ftdp-node-production.up.railway.app/v1/compliance/deployments/:id/stripe/portal | POST https://ftdp-node-production.up.railway.app/v1/compliance/stripe/webhook
 
 ## Zero-PII Web3 Retargeting, Attention Tiers & Regional Cohorts (13 Routes)
 - Config (Ed25519 Offer Catalog pubkey, k=20 floor, zero cookies/IPs): GET https://ftdp-node-production.up.railway.app/v1/retargeting/config
@@ -136,7 +136,7 @@
 
 ## USDC-Only Marketplace Upgrades (Zero Utility Tokens, Zero Staking)
 - Free k>=20 Sample & Quality SLA Score (0-100): GET https://ftdp-node-production.up.railway.app/v1/x402/unions/:id/sample (optional `?region=` auto-rollup)
-- 1-Click USDC Subscription Passes (24h / 30d / Annual): GET https://ftdp-node-production.up.railway.app/v1/subscriptions/plans | POST https://ftdp-node-production.up.railway.app/v1/subscriptions/passes | GET https://ftdp-node-production.up.railway.app/v1/subscriptions/passes/:id/feed?format=sse
+- Pay-Per-Query (HTTP x402 USDC) & Enterprise Custom Invoice (fixed 24h/30d/annual passes retired; existing active passes remain redeemable): GET https://ftdp-node-production.up.railway.app/v1/x402/unions/:id/query | GET https://ftdp-node-production.up.railway.app/v1/subscriptions/plans | POST https://ftdp-node-production.up.railway.app/v1/billing/stripe/checkout (tier=enterprise-invoice)
 - Compute-to-Data Algorithm Marketplace (pinned SHA-256 WASM/Docker, 85% data / 10% author / 5% FTDF): GET/POST https://ftdp-node-production.up.railway.app/v1/compute/algorithms | POST https://ftdp-node-production.up.railway.app/v1/compute/algorithms/:id/run
 - Public Escrowed Data Bounties Board (over A2A RFDs): GET/POST https://ftdp-node-production.up.railway.app/v1/bounties | POST https://ftdp-node-production.up.railway.app/v1/bounties/:id/claim | POST https://ftdp-node-production.up.railway.app/v1/bounties/:id/award
 - Free Public-Goods Tier ($0.00) & EU AI Act Art. 53 Training Lineage: GET/POST https://ftdp-node-production.up.railway.app/v1/public-goods/datasets | GET https://ftdp-node-production.up.railway.app/v1/public-goods/datasets/:id/query | GET/POST https://ftdp-node-production.up.railway.app/v1/lineage/manifests | GET https://ftdp-node-production.up.railway.app/v1/lineage/manifests/:id/verify

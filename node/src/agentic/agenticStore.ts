@@ -505,6 +505,10 @@ export interface AgenticState {
   complianceSubscriptions?: Record<string, import("./complianceBilling").ComplianceSubscriptionRecord>;
   /** Per-deployment monthly/annual compliance receipt & managed blind email usage counters */
   complianceUsage?: Record<string, import("./complianceBilling").ComplianceUsageBucket>;
+  /** Per-deployment prepaid compliance record credit balance (1 credit = 1 record above 20k/mo free, never expires) */
+  complianceCreditBalances?: Record<string, number>;
+  /** Audit log of prepaid compliance credit pack purchases (capped) */
+  complianceCreditLedger?: Array<import("./complianceBilling").ComplianceCreditLedgerEntry>;
   /** Deployment ID -> Stripe Customer ID mapping for recurring billing & Billing Portal */
   stripeCustomerIds?: Record<string, string>;
   /** Processed Stripe webhook event IDs for replay protection */

@@ -220,7 +220,7 @@ export function OnboardWizard(props: OnboardWizardProps) {
               </h1>
               <p className="ftd-dash-hero-sub">
                 Verifying your DNS TXT record and pasting this 1 snippet automatically enrolls your site
-                in the <strong>Free Compliance Suite</strong> (up to 5,000 opt-ins/month,
+                in the <strong>Free Compliance Suite</strong> (first 20,000 opt-ins/month free, then $0.01/record,
                 <code> /.well-known/ftdp-consent.json</code> manifest &amp; Open-Loop Suppression — zero card
                 required) plus optional USDC Data Union streaming.
               </p>
@@ -619,7 +619,7 @@ export function OnboardWizard(props: OnboardWizardProps) {
             </h2>
             <p style={{ fontSize: "0.94rem", color: "var(--ftd-text-light-muted)" }}>
               Your snippet is pre-configured with your deployment ID,{" "}
-              <strong>Free Compliance Suite</strong> (<code>free-community</code>, up to 5,000 opt-ins/month,{" "}
+              <strong>Pay-As-You-Go Compliance</strong> (first 20,000 opt-ins/month free, then $0.01/record,{" "}
               <code>jurisdiction: "AUTO"</code>), and{" "}
               <strong>{payoutRail === "solana-usdc" ? "Solana USDC" : "Ethereum USDC"}</strong>{" "}
               payout address. Passwords, credit cards, and auth cookies are hard-blocked inside the

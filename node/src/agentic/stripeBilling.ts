@@ -8,11 +8,15 @@ import {
 } from "./agenticStore";
 import {
   BillingInterval,
+  COMPLIANCE_CREDIT_PACKS,
   COMPLIANCE_SAAS_PLANS,
+  ComplianceCreditPackId,
   CompliancePlanId,
   ComplianceSubscriptionRecord,
   computeCompliancePlanPricing,
+  getComplianceCreditBalance,
   getCompliancePlanStatus,
+  grantComplianceCredits,
   parseBillingInterval,
   pruneComplianceSubscriptions,
 } from "./complianceBilling";
@@ -1308,6 +1312,31 @@ export function handleStripeWebhookEvent(params: {
     const depId = typeof metadata.deploymentId === "string" ? metadata.deploymentId.trim() : "";
     const planId = typeof metadata.planId === "string" ? metadata.planId.trim().toLowerCase() : "";
     if (
+      mode === "payment" &&
+      paymentStatus === "paid" &&
+      metadata.product === "ftdp_compliance_credits" &&
+      depId &&
+      Object.hasOwn(store.state.deployments, depId)
+    ) {
+      const packIdRaw = typeof metadata.packId === "string" ? metadata.packId.trim().toLowerCase() : "";
+      const sessionId = typeof obj.id === "string" ? obj.id.trim() : "";
+      if ((packIdRaw === "pack-200" || packIdRaw === "pack-2000") && sessionId) {
+        activateCreditsFromStripe({
+          store,
+          deploymentId: depId,
+          packId: packIdRaw as ComplianceCreditPackId,
+          stripeSessionId: sessionId,
+          stripeCustomerId: CUSTOMER_ID_RE.test(extractStringId(obj.customer)) ? extractStringId(obj.customer) : undefined,
+          actorId: typeof metadata.buyerActorId === "string" && metadata.buyerActorId ? metadata.buyerActorId : `stripe:${depId}`,
+          amountUsd:
+            typeof obj.amount_total === "number" && obj.amount_total >= 0
+              ? Number((obj.amount_total / 100).toFixed(2))
+              : COMPLIANCE_CREDIT_PACKS[packIdRaw as ComplianceCreditPackId].amountUsd,
+          nowSec,
+          signingSecret,
+        });
+      }
+    } else if (
       mode === "subscription" &&
       (paymentStatus === "paid" || paymentStatus === "no_payment_required") &&
       depId &&
@@ -1505,4 +1534,303 @@ export function handleStripeWebhookEvent(params: {
   store.persist();
 
   return { status: 200, body: { received: true, eventId, type: eventType } };
+}
+
+function activateCreditsFromStripe(params: {
+  store: FtdpStore;
+  deploymentId: string;
+  packId: ComplianceCreditPackId;
+  stripeSessionId: string;
+  stripeCustomerId?: string;
+  actorId: string;
+  amountUsd: number;
+  nowSec: number;
+  signingSecret: string;
+}): { credited: boolean; duplicate: boolean; balanceRecords: number; creditsAdded: number } {
+  const { store, deploymentId, packId, stripeSessionId, stripeCustomerId, actorId, amountUsd, nowSec, signingSecret } = params;
+  const ag = ensureAgenticState(store);
+  if (!ag.stripeProcessedRefs) ag.stripeProcessedRefs = {};
+  const txRef = `stripe:credit:cs:${stripeSessionId}`;
+  if (Object.hasOwn(ag.stripeProcessedRefs, txRef)) {
+    return {
+      credited: true,
+      duplicate: true,
+      balanceRecords: getComplianceCreditBalance(store, deploymentId),
+      creditsAdded: 0,
+    };
+  }
+  const pack = COMPLIANCE_CREDIT_PACKS[packId];
+  if (stripeCustomerId && CUSTOMER_ID_RE.test(stripeCustomerId)) {
+    if (!ag.stripeCustomerIds) ag.stripeCustomerIds = {};
+    ag.stripeCustomerIds[deploymentId] = stripeCustomerId;
+    pruneAgenticMap(ag.stripeCustomerIds, MAX_STRIPE_CUSTOMERS, () => nowSec);
+  }
+  const receipt = issueConsentReceipt({
+    unionId: `compliance-credits:${deploymentId}`,
+    contributorCount: 1,
+    consentRoot: `0x${crypto.createHash("sha256").update(`ftdp:ccrd:stripe:${deploymentId}:${packId}:${txRef}`).digest("hex")}`,
+    schemaHash: computeSchemaHash({
+      packId,
+      deploymentId,
+      paymentRail: "stripe",
+      creditsIncluded: String(pack.recordsIncluded),
+      amountUsd: String(amountUsd),
+    }),
+    timestamp: nowSec,
+    licenseType: "x402_query",
+    signingSecret,
+    buyerActorId: actorId,
+    amountUsdc: amountUsd,
+  });
+  ag.receipts[receipt.receiptId] = receipt;
+
+  const granted = grantComplianceCredits({
+    store,
+    deploymentId,
+    packId,
+    credits: pack.recordsIncluded,
+    amountUsd,
+    paymentRail: "stripe",
+    txRef,
+    actorId,
+    nowSec,
+    receiptId: receipt.receiptId,
+  });
+  ag.stripeProcessedRefs[txRef] = nowSec;
+  pruneAgenticMap(ag.stripeProcessedRefs, MAX_STRIPE_REFS, (ts) => ts);
+
+  recordKyaEvent(store, actorId, { settledQueries: 1, settledUsdc: amountUsd }, nowSec);
+  appendLedger(store, {
+    timestamp: nowSec,
+    kind: "compliance_plan_activated",
+    unionId: "compliance-saas",
+    actorId,
+    amountUsdc: amountUsd,
+    publisherShareUsdc: 0,
+    protocolFeeUsdc: amountUsd,
+    receiptId: receipt.receiptId,
+    txSignature: txRef,
+    summary: `Purchased ${pack.label} on ${deploymentId} (+${pack.recordsIncluded.toLocaleString("en-US")} records via Stripe)`,
+  });
+  store.persist();
+  return {
+    credited: true,
+    duplicate: false,
+    balanceRecords: granted.balanceRecords,
+    creditsAdded: pack.recordsIncluded,
+  };
+}
+
+/**
+ * Creates a one-time Stripe Checkout session for a prepaid compliance record credit pack
+ * ($200 = 20,000 records or $2,000 = 200,000 records). Fails closed with 503 if Stripe is unconfigured.
+ */
+export async function createStripeCreditCheckoutSession(params: {
+  store: FtdpStore;
+  deploymentId: string;
+  input: Record<string, unknown>;
+  headers: Record<string, string | string[] | undefined>;
+  actorId: string;
+  tenantId: string;
+  buyerEmail?: string;
+  nowSec?: number;
+  fetchImpl?: StripeFetchLike;
+}): Promise<{ status: number; body: Record<string, unknown> }> {
+  const { store, deploymentId, input, headers, actorId, tenantId, buyerEmail, fetchImpl } = params;
+  const nowSec = params.nowSec ?? Math.floor(Date.now() / 1000);
+  if (!isStripeConfigured()) {
+    return {
+      status: 503,
+      body: { error: "stripe_not_configured", message: "Card checkout is currently unavailable on this node." },
+    };
+  }
+  if (!isStripeWebhookConfigured()) {
+    return {
+      status: 503,
+      body: {
+        error: "stripe_webhook_not_configured",
+        message: "Card checkout is temporarily unavailable while payment webhooks are being configured.",
+      },
+    };
+  }
+  if (!deploymentId || !Object.hasOwn(store.state.deployments, deploymentId)) {
+    return { status: 404, body: { error: "Deployment not found" } };
+  }
+  const ag = ensureAgenticState(store);
+  if (ag.killSwitch.active) {
+    return {
+      status: 503,
+      body: { error: "agentic_kill_switch_active", message: "Compliance credit checkout paused by operator kill switch" },
+    };
+  }
+  const packIdRaw = typeof input.packId === "string" ? input.packId.trim().toLowerCase() : "";
+  if (packIdRaw !== "pack-200" && packIdRaw !== "pack-2000") {
+    return {
+      status: 400,
+      body: { error: "invalid_pack", message: "packId must be one of: pack-200 ($200 / 20k records), pack-2000 ($2,000 / 200k records)" },
+    };
+  }
+  const packId = packIdRaw as ComplianceCreditPackId;
+  const pack = COMPLIANCE_CREDIT_PACKS[packId];
+  const baseUrl = resolveSafePortalBaseUrl(normalizeHeaderValue(headers["origin"]));
+  const successUrl = `${baseUrl}/compliance-proofs?stripe_credit_session_id={CHECKOUT_SESSION_ID}`;
+  const cancelUrl = `${baseUrl}/compliance-proofs?stripe_canceled=1`;
+
+  const form = new URLSearchParams();
+  form.set("mode", "payment");
+  form.set("success_url", successUrl);
+  form.set("cancel_url", cancelUrl);
+  form.set("client_reference_id", `${deploymentId}:${packId}`);
+  form.set("line_items[0][quantity]", "1");
+  form.set("line_items[0][price_data][currency]", "usd");
+  form.set("line_items[0][price_data][unit_amount]", String(pack.amountCents));
+  form.set("line_items[0][price_data][product_data][name]", `FTDP Compliance — ${pack.label}`);
+  form.set(
+    "line_items[0][price_data][product_data][description]",
+    `${pack.recordsIncluded.toLocaleString("en-US")} prepaid consent records ($0.01/record). Applies after your 20,000/mo free allowance and never expires.`
+  );
+  if (buyerEmail && EMAIL_RE.test(buyerEmail.trim().toLowerCase())) {
+    form.set("customer_email", buyerEmail.trim().toLowerCase());
+  }
+  form.set("metadata[product]", "ftdp_compliance_credits");
+  form.set("metadata[deploymentId]", deploymentId);
+  form.set("metadata[packId]", packId);
+  form.set("metadata[creditsIncluded]", String(pack.recordsIncluded));
+  form.set("metadata[buyerActorId]", actorId);
+  form.set("metadata[tenantId]", tenantId);
+
+  const idempotencyKey = crypto
+    .createHash("sha256")
+    .update(`ftdp-cmp-credit:${deploymentId}:${packId}:${actorId}:${Math.floor(nowSec / 60)}`, "utf8")
+    .digest("hex");
+
+  try {
+    const res = await stripeRequest({
+      path: "/checkout/sessions",
+      method: "POST",
+      body: form,
+      idempotencyKey,
+      fetchImpl,
+    });
+    if (!res.ok) {
+      return {
+        status: 502,
+        body: {
+          error: "stripe_checkout_failed",
+          message: getStripeErrorMessage(res.json, `Stripe returned HTTP ${res.status}`),
+        },
+      };
+    }
+    const sessionId = typeof res.json.id === "string" ? res.json.id : "";
+    const checkoutUrl = typeof res.json.url === "string" ? res.json.url : "";
+    if (!sessionId || !isSafeStripeHostUrl(checkoutUrl)) {
+      return {
+        status: 502,
+        body: { error: "stripe_checkout_invalid_response", message: "Stripe did not return a valid checkout URL" },
+      };
+    }
+    return {
+      status: 200,
+      body: {
+        sessionId,
+        checkoutUrl,
+        deploymentId,
+        packId,
+        amountUsd: pack.amountUsd,
+        recordsIncluded: pack.recordsIncluded,
+        paymentRail: "stripe",
+      },
+    };
+  } catch (err) {
+    return {
+      status: 502,
+      body: {
+        error: "stripe_network_error",
+        message: err instanceof Error ? err.message : "Failed to reach Stripe API",
+      },
+    };
+  }
+}
+
+export async function confirmStripeCreditCheckoutSession(params: {
+  store: FtdpStore;
+  deploymentId: string;
+  input: Record<string, unknown>;
+  actorId: string;
+  nowSec: number;
+  signingSecret: string;
+  fetchImpl?: StripeFetchLike;
+}): Promise<{ status: number; body: Record<string, unknown> }> {
+  const { store, deploymentId, input, actorId, nowSec, signingSecret, fetchImpl } = params;
+  if (!isStripeConfigured()) {
+    return { status: 503, body: { error: "stripe_not_configured" } };
+  }
+  if (!deploymentId || !Object.hasOwn(store.state.deployments, deploymentId)) {
+    return { status: 404, body: { error: "Deployment not found" } };
+  }
+  const sessionId = typeof input.sessionId === "string" ? input.sessionId.trim() : "";
+  if (!SESSION_ID_RE.test(sessionId)) {
+    return { status: 400, body: { error: "invalid_session_id", message: "Expected a valid Stripe Checkout sessionId (cs_...)" } };
+  }
+  try {
+    const res = await stripeRequest({
+      path: `/checkout/sessions/${encodeURIComponent(sessionId)}`,
+      method: "GET",
+      fetchImpl,
+    });
+    if (!res.ok) {
+      return {
+        status: 502,
+        body: {
+          error: "stripe_lookup_failed",
+          message: getStripeErrorMessage(res.json, `Stripe returned HTTP ${res.status}`),
+        },
+      };
+    }
+    const metadata = res.json.metadata && typeof res.json.metadata === "object"
+      ? (res.json.metadata as Record<string, unknown>)
+      : {};
+    if (metadata.product !== "ftdp_compliance_credits" || metadata.deploymentId !== deploymentId) {
+      return { status: 403, body: { error: "stripe_deployment_mismatch" } };
+    }
+    const packIdRaw = typeof metadata.packId === "string" ? metadata.packId.trim().toLowerCase() : "";
+    if (packIdRaw !== "pack-200" && packIdRaw !== "pack-2000") {
+      return { status: 400, body: { error: "stripe_invalid_pack" } };
+    }
+    if (res.json.mode !== "payment" || res.json.status !== "complete" || res.json.payment_status !== "paid") {
+      return { status: 400, body: { error: "stripe_payment_incomplete" } };
+    }
+    const pack = COMPLIANCE_CREDIT_PACKS[packIdRaw as ComplianceCreditPackId];
+    const amountUsd =
+      typeof res.json.amount_total === "number" && res.json.amount_total >= 0
+        ? Number((res.json.amount_total / 100).toFixed(2))
+        : pack.amountUsd;
+    const customerId = extractStringId(res.json.customer);
+    const out = activateCreditsFromStripe({
+      store,
+      deploymentId,
+      packId: packIdRaw as ComplianceCreditPackId,
+      stripeSessionId: sessionId,
+      stripeCustomerId: CUSTOMER_ID_RE.test(customerId) ? customerId : undefined,
+      actorId,
+      amountUsd,
+      nowSec,
+      signingSecret,
+    });
+    return {
+      status: 200,
+      body: {
+        ...out,
+        planStatus: getCompliancePlanStatus(store, deploymentId, nowSec),
+      },
+    };
+  } catch (err) {
+    return {
+      status: 502,
+      body: {
+        error: "stripe_network_error",
+        message: err instanceof Error ? err.message : "Failed to verify Stripe credit session",
+      },
+    };
+  }
 }

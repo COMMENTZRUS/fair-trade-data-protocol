@@ -226,12 +226,11 @@ test("Warehouse exports: fail-closed auth gating (401/403 vs active pass & query
   assert.equal(manifest.kThreshold, 20);
   assert.equal(manifest.unionId, UNION_ID);
 
-  // Mint an active subscription pass for tenant-ro -> read:catalog key matching active pass succeeds!
+  // Verify new fixed pass mint returns 410, while a pre-existing active pass still authenticates exports!
   const ag = ensureAgenticState(store);
-  const plan = buildSubscriptionPlansForUnion(ag.unionCatalog[UNION_ID])[0];
-  const challengeRes = await mintOrChallengeSubscriptionPass({
+  const retiredCheck = await mintOrChallengeSubscriptionPass({
     store,
-    input: { unionId: UNION_ID, tier: plan.tier },
+    input: { unionId: UNION_ID, tier: "24h" },
     headers: {},
     actorId: "tenant-ro",
     tenantId: "tenant-ro",
@@ -239,20 +238,33 @@ test("Warehouse exports: fail-closed auth gating (401/403 vs active pass & query
     signingSecret: jwtSecret,
     paymentVerifier: async () => ({ verified: true }),
   });
-  assert.equal(challengeRes.status, 402);
-  const reqs = challengeRes.body.paymentRequirements as { nonce: string };
-  const mintRes = await mintOrChallengeSubscriptionPass({
-    store,
-    input: { unionId: UNION_ID, tier: plan.tier },
-    headers: { "x-payment": JSON.stringify({ nonce: reqs.nonce, txSignature: "sig_pass_export_test_1" }) },
-    actorId: "tenant-ro",
+  assert.equal(retiredCheck.status, 410);
+  assert.equal(retiredCheck.body.error, "fixed_passes_retired");
+
+  const passToken = "ftdp_sub_legacy_warehouse_test_token_001";
+  const tokenHash = crypto.createHash("sha256").update(passToken, "utf8").digest("hex");
+  if (!ag.subscriptionPasses) ag.subscriptionPasses = {};
+  ag.subscriptionPasses["sub_legacy_wh_1"] = {
+    passId: "sub_legacy_wh_1",
+    tokenHash,
+    tokenPrefix: passToken.slice(0, 16),
+    unionId: UNION_ID,
+    tier: "24h",
+    buyerActorId: "tenant-ro",
     tenantId: "tenant-ro",
-    nowSec,
-    signingSecret: jwtSecret,
-    paymentVerifier: async () => ({ verified: true }),
-  });
-  assert.equal(mintRes.status, 201);
-  const passToken = mintRes.body.passToken as string;
+    priceUsdc: 20,
+    publisherShareUsdc: 19,
+    protocolFeeUsdc: 1,
+    txSignature: "sig_legacy_pass_wh_1",
+    receiptId: "rcpt_legacy_wh_1",
+    accessPermissionGrantId: "0x" + "aa".repeat(32),
+    queryQuota: 100,
+    queriesUsed: 0,
+    status: "active",
+    createdAt: nowSec,
+    expiresAt: nowSec + 86_400,
+  };
+  store.persist();
 
   const rPassOk = await srv.handleRequest(
     "GET",

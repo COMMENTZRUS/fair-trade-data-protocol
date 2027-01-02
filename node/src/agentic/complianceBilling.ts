@@ -20,9 +20,65 @@ import {
 } from "./x402";
 
 export type CompliancePlanId = "free-community" | "growth-usdc" | "enterprise-usdc";
+export type ComplianceCreditPackId = "pack-200" | "pack-2000";
 export type BillingInterval = "month" | "year";
 
 export const ANNUAL_DISCOUNT_PCT = 15;
+export const FREE_MONTHLY_CONSENT_RECORDS = 20_000;
+export const PAYG_MAX_MONTHLY_CONSENT_RECORDS = 150_000;
+export const PAYG_PRICE_PER_RECORD_USD = 0.01;
+export const ENTERPRISE_CONTACT_EMAIL = "unstoppablecodeventurestudio@gmail.com";
+export const ENTERPRISE_CONSENT_MAILTO =
+  "mailto:unstoppablecodeventurestudio@gmail.com?subject=FTDP%20Enterprise%20Consent%20(150%2C000%2B%20records%2Fmo)";
+
+export interface ComplianceCreditPackSpec {
+  id: ComplianceCreditPackId;
+  label: string;
+  amountUsd: number;
+  amountCents: number;
+  recordsIncluded: number;
+  pricePerRecordUsd: number;
+  currency: "USD";
+  expires: false;
+}
+
+export const COMPLIANCE_CREDIT_PACKS: Record<ComplianceCreditPackId, ComplianceCreditPackSpec> = {
+  "pack-200": {
+    id: "pack-200",
+    label: "$200 Record Credit Pack (20,000 records)",
+    amountUsd: 200,
+    amountCents: 20_000,
+    recordsIncluded: 20_000,
+    pricePerRecordUsd: PAYG_PRICE_PER_RECORD_USD,
+    currency: "USD",
+    expires: false,
+  },
+  "pack-2000": {
+    id: "pack-2000",
+    label: "$2,000 Record Credit Pack (200,000 records)",
+    amountUsd: 2_000,
+    amountCents: 200_000,
+    recordsIncluded: 200_000,
+    pricePerRecordUsd: PAYG_PRICE_PER_RECORD_USD,
+    currency: "USD",
+    expires: false,
+  },
+};
+
+export interface ComplianceCreditLedgerEntry {
+  id: string;
+  timestamp: number;
+  deploymentId: string;
+  packId: ComplianceCreditPackId;
+  creditsAdded: number;
+  amountUsd: number;
+  paymentRail: "usdc" | "stripe";
+  txRef: string;
+  actorId: string;
+  receiptId?: string;
+}
+
+const MAX_CREDIT_LEDGER_ENTRIES = 5_000;
 const PLAN_DURATION_SEC = 30 * 86_400;
 const ANNUAL_DURATION_SEC = 365 * 86_400;
 
@@ -109,7 +165,7 @@ const MAX_X402_CHALLENGES = 5_000;
 export const COMPLIANCE_SAAS_PLANS: Record<CompliancePlanId, CompliancePlanSpec> = {
   "free-community": {
     id: "free-community",
-    name: "Community Free (Let's Encrypt Tier)",
+    name: "Pay-As-You-Go Consent",
     priceMonthlyUsdc: 0,
     priceAnnualUsdc: 0,
     monthlyEquivalentAnnualUsdc: 0,
@@ -119,21 +175,23 @@ export const COMPLIANCE_SAAS_PLANS: Record<CompliancePlanId, CompliancePlanSpec>
     annualDurationSec: ANNUAL_DURATION_SEC,
     foreverFree: true,
     quotaPeriod: "month",
-    receiptsIncluded: 5_000,
-    monthlyReceiptsIncluded: 5_000,
-    maxSubProcessors: 3,
+    receiptsIncluded: FREE_MONTHLY_CONSENT_RECORDS,
+    monthlyReceiptsIncluded: FREE_MONTHLY_CONSENT_RECORDS,
+    maxSubProcessors: 10,
     monthlyBlindEmailsIncluded: 0,
     features: [
-      "Up to 5,000 opt-ins / month",
+      "First 20,000 opt-ins / month free forever",
+      "$0.01 per additional record (20,001–150,000 / month)",
+      "Prepaid $200 (20k) or $2,000 (200k) USDC or Stripe credit packs — never expire",
       "/.well-known/ftdp-consent.json manifest & verifier",
       "Open-Loop Suppression feed (?format=suppression)",
-      "All 8 merchant plugins & snippet v1.7.0",
+      "All 8 merchant plugins & snippet v1.8.0",
       "Zero-email Quiet OfferBox campaigns",
     ],
   },
   "growth-usdc": {
     id: "growth-usdc",
-    name: "Growth Compliance",
+    name: "Growth Compliance (Legacy)",
     priceMonthlyUsdc: 99,
     priceAnnualUsdc: 1009.8,
     monthlyEquivalentAnnualUsdc: 84.15,
@@ -158,7 +216,7 @@ export const COMPLIANCE_SAAS_PLANS: Record<CompliancePlanId, CompliancePlanSpec>
   },
   "enterprise-usdc": {
     id: "enterprise-usdc",
-    name: "Enterprise & Regulatory",
+    name: "Enterprise & Regulatory (150,000+ / mo)",
     priceMonthlyUsdc: 599,
     priceAnnualUsdc: 6109.8,
     monthlyEquivalentAnnualUsdc: 509.15,
@@ -173,7 +231,7 @@ export const COMPLIANCE_SAAS_PLANS: Record<CompliancePlanId, CompliancePlanSpec>
     maxSubProcessors: 50,
     monthlyBlindEmailsIncluded: 100_000,
     features: [
-      "100,001+ opt-ins / month (1M included, custom available)",
+      "Over 150,000 opt-ins / month — custom volume pricing",
       "100,000 managed Blind Email Relay sends / mo",
       "Deletion Certificates (up to 50 sub-processors)",
       "Groth16 + Arweave Turbo + Solana Memo audit packs",
@@ -325,6 +383,54 @@ export function getActiveComplianceSubscription(
   return subs[0];
 }
 
+export function getComplianceCreditBalance(store: FtdpStore, deploymentId: string): number {
+  const ag = ensureAgenticState(store);
+  const raw =
+    ag.complianceCreditBalances && Object.hasOwn(ag.complianceCreditBalances, deploymentId)
+      ? ag.complianceCreditBalances[deploymentId]
+      : 0;
+  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
+}
+
+export function grantComplianceCredits(params: {
+  store: FtdpStore;
+  deploymentId: string;
+  packId: ComplianceCreditPackId;
+  credits: number;
+  amountUsd: number;
+  paymentRail: "usdc" | "stripe";
+  txRef: string;
+  actorId: string;
+  nowSec: number;
+  receiptId?: string;
+}): { balanceRecords: number; entry: ComplianceCreditLedgerEntry } {
+  const { store, deploymentId, packId, credits, amountUsd, paymentRail, txRef, actorId, nowSec, receiptId } = params;
+  const qty = Math.max(0, Math.floor(credits));
+  const ag = ensureAgenticState(store);
+  if (!ag.complianceCreditBalances) ag.complianceCreditBalances = {};
+  if (!Array.isArray(ag.complianceCreditLedger)) ag.complianceCreditLedger = [];
+  const prev = getComplianceCreditBalance(store, deploymentId);
+  const next = prev + qty;
+  ag.complianceCreditBalances[deploymentId] = next;
+  const entry: ComplianceCreditLedgerEntry = {
+    id: `ccrd_${crypto.randomBytes(8).toString("hex")}`,
+    timestamp: nowSec,
+    deploymentId,
+    packId,
+    creditsAdded: qty,
+    amountUsd,
+    paymentRail,
+    txRef,
+    actorId,
+    ...(receiptId ? { receiptId } : {}),
+  };
+  ag.complianceCreditLedger.unshift(entry);
+  if (ag.complianceCreditLedger.length > MAX_CREDIT_LEDGER_ENTRIES) {
+    ag.complianceCreditLedger.length = MAX_CREDIT_LEDGER_ENTRIES;
+  }
+  return { balanceRecords: next, entry };
+}
+
 export function getCompliancePlanStatus(store: FtdpStore, deploymentId: string, nowSec: number) {
   const ag = ensureAgenticState(store);
   const allDepSubs = Object.values(ag.complianceSubscriptions || {}).filter(
@@ -363,6 +469,17 @@ export function getCompliancePlanStatus(store: FtdpStore, deploymentId: string, 
     ag.complianceUsage && Object.hasOwn(ag.complianceUsage, emailKey)
       ? ag.complianceUsage[emailKey]
       : { receiptsIssued: 0, blindEmailsSent: 0, updatedAt: 0 };
+  const creditBalanceRecords = getComplianceCreditBalance(store, deploymentId);
+  const freeRemaining = Math.max(0, FREE_MONTHLY_CONSENT_RECORDS - receiptUsage.receiptsIssued);
+  const paygHeadroom = Math.max(0, PAYG_MAX_MONTHLY_CONSENT_RECORDS - Math.max(receiptUsage.receiptsIssued, FREE_MONTHLY_CONSENT_RECORDS));
+  const effectiveReceiptsRemaining = activeSub
+    ? Math.max(0, plan.receiptsIncluded - receiptUsage.receiptsIssued)
+    : freeRemaining + Math.min(creditBalanceRecords, paygHeadroom);
+  const effectiveReceiptsLimit = activeSub
+    ? plan.receiptsIncluded
+    : creditBalanceRecords > 0
+    ? PAYG_MAX_MONTHLY_CONSENT_RECORDS
+    : FREE_MONTHLY_CONSENT_RECORDS;
 
   return {
     deploymentId,
@@ -370,6 +487,13 @@ export function getCompliancePlanStatus(store: FtdpStore, deploymentId: string, 
     receiptPeriod,
     quotaPeriod: plan.quotaPeriod,
     activePlan: plan,
+    freeMonthlyRecords: FREE_MONTHLY_CONSENT_RECORDS,
+    paygMaxMonthlyRecords: PAYG_MAX_MONTHLY_CONSENT_RECORDS,
+    pricePerRecordUsd: PAYG_PRICE_PER_RECORD_USD,
+    enterpriseContactEmail: ENTERPRISE_CONTACT_EMAIL,
+    creditBalanceRecords,
+    creditBalanceUsd: Number((creditBalanceRecords * PAYG_PRICE_PER_RECORD_USD).toFixed(2)),
+    creditPacks: Object.values(COMPLIANCE_CREDIT_PACKS),
     hasActiveStripeSubscription,
     hasStripeCustomer,
     stripeSubscriptionStatus: activeOrRecoverableStripeSub?.stripeStatus || activeOrRecoverableStripeSub?.status || null,
@@ -391,8 +515,11 @@ export function getCompliancePlanStatus(store: FtdpStore, deploymentId: string, 
       : null,
     usage: {
       receiptsIssued: receiptUsage.receiptsIssued,
-      receiptsRemaining: Math.max(0, plan.receiptsIncluded - receiptUsage.receiptsIssued),
-      receiptsLimit: plan.receiptsIncluded,
+      receiptsRemaining: effectiveReceiptsRemaining,
+      receiptsLimit: effectiveReceiptsLimit,
+      freeUsed: Math.min(receiptUsage.receiptsIssued, FREE_MONTHLY_CONSENT_RECORDS),
+      freeRemaining,
+      billableUsed: Math.max(0, receiptUsage.receiptsIssued - FREE_MONTHLY_CONSENT_RECORDS),
       receiptPeriod: plan.quotaPeriod,
       blindEmailsSent: emailUsage.blindEmailsSent,
       blindEmailsRemaining: Math.max(0, plan.monthlyBlindEmailsIncluded - emailUsage.blindEmailsSent),
@@ -410,36 +537,111 @@ export function consumeComplianceReceiptQuota(
   deploymentId: string,
   nowSec: number
 ):
-  | { ok: true; planId: CompliancePlanId; receiptsIssued: number; receiptsLimit: number }
-  | { ok: false; status: 402; error: string; message: string; planId: CompliancePlanId; receiptsIssued: number; receiptsLimit: number } {
+  | {
+      ok: true;
+      planId: CompliancePlanId;
+      receiptsIssued: number;
+      receiptsLimit: number;
+      creditDeducted?: boolean;
+      creditsRemaining?: number;
+    }
+  | {
+      ok: false;
+      status: 402;
+      error: string;
+      message: string;
+      planId: CompliancePlanId;
+      receiptsIssued: number;
+      receiptsLimit: number;
+    } {
   const status = getCompliancePlanStatus(store, deploymentId, nowSec);
   const periodLabel = status.quotaPeriod === "year" ? "Annual" : "Monthly";
-  if (status.usage.receiptsIssued >= status.activePlan.receiptsIncluded) {
-    return {
-      ok: false,
-      status: 402,
-      error: "compliance_quota_exceeded",
-      message: `${periodLabel} record quota reached (${status.usage.receiptsIssued}/${status.activePlan.receiptsIncluded}) on ${status.activePlan.name}. Upgrade to Growth ($99 USDC/mo) or Enterprise ($599 USDC/mo).`,
-      planId: status.activePlan.id,
-      receiptsIssued: status.usage.receiptsIssued,
-      receiptsLimit: status.activePlan.receiptsIncluded,
-    };
-  }
   const ag = ensureAgenticState(store);
   if (!ag.complianceUsage) ag.complianceUsage = {};
   const usageKey = `${deploymentId}:${status.receiptPeriod}`;
   const bucket = Object.hasOwn(ag.complianceUsage, usageKey)
     ? ag.complianceUsage[usageKey]
     : { receiptsIssued: 0, blindEmailsSent: 0, updatedAt: nowSec };
+
+  // Legacy active Growth / Enterprise subscriptions preserve their fixed included monthly quota.
+  if (status.subscription) {
+    if (bucket.receiptsIssued >= status.activePlan.receiptsIncluded) {
+      return {
+        ok: false,
+        status: 402,
+        error: "compliance_quota_exceeded",
+        message: `${periodLabel} record quota reached (${bucket.receiptsIssued}/${status.activePlan.receiptsIncluded}) on ${status.activePlan.name}. Contact ${ENTERPRISE_CONTACT_EMAIL} for custom Enterprise volume.`,
+        planId: status.activePlan.id,
+        receiptsIssued: bucket.receiptsIssued,
+        receiptsLimit: status.activePlan.receiptsIncluded,
+      };
+    }
+    bucket.receiptsIssued += 1;
+    bucket.updatedAt = nowSec;
+    ag.complianceUsage[usageKey] = bucket;
+    pruneComplianceUsageBuckets(ag.complianceUsage, MAX_USAGE_BUCKETS, nowSec);
+    return {
+      ok: true,
+      planId: status.activePlan.id,
+      receiptsIssued: bucket.receiptsIssued,
+      receiptsLimit: status.activePlan.receiptsIncluded,
+    };
+  }
+
+  // Pay-As-You-Go: first 20,000 opt-ins/month free, then $0.01/record up to 150,000/month.
+  if (bucket.receiptsIssued < FREE_MONTHLY_CONSENT_RECORDS) {
+    bucket.receiptsIssued += 1;
+    bucket.updatedAt = nowSec;
+    ag.complianceUsage[usageKey] = bucket;
+    pruneComplianceUsageBuckets(ag.complianceUsage, MAX_USAGE_BUCKETS, nowSec);
+    return {
+      ok: true,
+      planId: "free-community",
+      receiptsIssued: bucket.receiptsIssued,
+      receiptsLimit: PAYG_MAX_MONTHLY_CONSENT_RECORDS,
+      creditDeducted: false,
+      creditsRemaining: getComplianceCreditBalance(store, deploymentId),
+    };
+  }
+
+  if (bucket.receiptsIssued >= PAYG_MAX_MONTHLY_CONSENT_RECORDS) {
+    return {
+      ok: false,
+      status: 402,
+      error: "enterprise_volume_required",
+      message: `Monthly Pay-As-You-Go cap reached (${bucket.receiptsIssued.toLocaleString("en-US")}/${PAYG_MAX_MONTHLY_CONSENT_RECORDS.toLocaleString("en-US")}). For over 150,000 records/month, contact ${ENTERPRISE_CONTACT_EMAIL} for custom Enterprise pricing.`,
+      planId: "free-community",
+      receiptsIssued: bucket.receiptsIssued,
+      receiptsLimit: PAYG_MAX_MONTHLY_CONSENT_RECORDS,
+    };
+  }
+
+  const credits = getComplianceCreditBalance(store, deploymentId);
+  if (credits <= 0) {
+    return {
+      ok: false,
+      status: 402,
+      error: "compliance_credits_required",
+      message: `Free monthly allowance reached (${FREE_MONTHLY_CONSENT_RECORDS.toLocaleString("en-US")} records). Records 20,001–150,000 cost $0.01 each. Top up a $200 (20,000 records) or $2,000 (200,000 records) credit pack in Solana USDC or Stripe Card.`,
+      planId: "free-community",
+      receiptsIssued: bucket.receiptsIssued,
+      receiptsLimit: FREE_MONTHLY_CONSENT_RECORDS,
+    };
+  }
+
+  if (!ag.complianceCreditBalances) ag.complianceCreditBalances = {};
+  ag.complianceCreditBalances[deploymentId] = credits - 1;
   bucket.receiptsIssued += 1;
   bucket.updatedAt = nowSec;
   ag.complianceUsage[usageKey] = bucket;
   pruneComplianceUsageBuckets(ag.complianceUsage, MAX_USAGE_BUCKETS, nowSec);
   return {
     ok: true,
-    planId: status.activePlan.id,
+    planId: "free-community",
     receiptsIssued: bucket.receiptsIssued,
-    receiptsLimit: status.activePlan.receiptsIncluded,
+    receiptsLimit: PAYG_MAX_MONTHLY_CONSENT_RECORDS,
+    creditDeducted: true,
+    creditsRemaining: credits - 1,
   };
 }
 
@@ -747,6 +949,246 @@ export async function mintOrChallengeCompliancePlan(params: {
     body: {
       activated: true,
       subscription: subRecord,
+      planStatus: getCompliancePlanStatus(store, deploymentId, nowSec),
+      receipt,
+    },
+  };
+}
+
+/**
+ * Purchases a prepaid Compliance record credit pack ($200 = 20,000 records, $2,000 = 200,000 records)
+ * using Solana USDC over HTTP x402. Credits never expire and apply only after the 20,000/mo free tier.
+ */
+export async function mintOrChallengeComplianceCreditPack(params: {
+  store: FtdpStore;
+  deploymentId: string;
+  input: Record<string, unknown>;
+  headers: Record<string, string | string[] | undefined>;
+  actorId: string;
+  tenantId: string;
+  nowSec: number;
+  signingSecret: string;
+  paymentVerifier?: X402PaymentVerifier;
+  enforceAgentCeiling?: boolean;
+}): Promise<{ status: number; extraHeaders?: Record<string, string>; body: Record<string, unknown> }> {
+  const { store, deploymentId, input, headers, actorId, tenantId, nowSec, signingSecret, paymentVerifier, enforceAgentCeiling } = params;
+  if (!deploymentId || !Object.hasOwn(store.state.deployments, deploymentId)) {
+    return { status: 404, body: { error: "Deployment not found" } };
+  }
+  const ag = ensureAgenticState(store);
+  if (ag.killSwitch.active) {
+    return {
+      status: 503,
+      body: { error: "agentic_kill_switch_active", message: "Compliance credit checkout paused by operator kill switch" },
+    };
+  }
+
+  const packIdRaw = typeof input.packId === "string" ? input.packId.trim().toLowerCase() : "";
+  if (packIdRaw !== "pack-200" && packIdRaw !== "pack-2000") {
+    return {
+      status: 400,
+      body: { error: "invalid_pack", message: "packId must be one of: pack-200 ($200 / 20k records), pack-2000 ($2,000 / 200k records)" },
+    };
+  }
+  const packId = packIdRaw as ComplianceCreditPackId;
+  const pack = COMPLIANCE_CREDIT_PACKS[packId];
+  const resourceId = `${deploymentId}:${packId}`;
+
+  const rawBodyProof =
+    typeof input.paymentProof === "string"
+      ? input.paymentProof.trim()
+      : input.paymentProof && typeof input.paymentProof === "object"
+      ? JSON.stringify(input.paymentProof)
+      : "";
+  const proof =
+    parseX402PaymentHeader(headers) ||
+    (rawBodyProof ? parseX402PaymentHeader({ "x-payment-proof": rawBodyProof }) : null);
+
+  const nowMs = nowSec * 1000;
+  if (!proof) {
+    const nonce = `ccrd_${crypto.randomBytes(8).toString("hex")}`;
+    const recipient = resolveComplianceTreasuryRecipient(store);
+    const mint = resolveUsdcMint();
+    const amountBaseUnits = usdcToBaseUnits(pack.amountUsd);
+    const memo = `ftdp:ccrd:${nonce}`;
+    const expiresAtMs = nowMs + X402_NONCE_TTL_MS;
+
+    ag.x402Challenges[nonce] = {
+      nonce,
+      unionId: "compliance-saas",
+      recipient,
+      mint,
+      amountUsdc: pack.amountUsd,
+      amountBaseUnits,
+      memo,
+      expiresAtMs,
+      createdAtMs: nowMs,
+      buyerActorId: actorId,
+      resourceKind: "compliance_plan",
+      resourceId,
+    };
+    pruneExpiredX402Challenges(ag.x402Challenges, nowMs);
+    store.persist();
+
+    const requirements: X402PaymentRequirements = {
+      scheme: "exact-solana-spl",
+      network: "solana:mainnet-beta",
+      mint,
+      recipient,
+      amountUsdc: pack.amountUsd,
+      amountRaw: amountBaseUnits,
+      amountBaseUnits,
+      nonce,
+      memo,
+      expiresAt: new Date(expiresAtMs).toISOString(),
+      revenueSplit: { publishersPct: 0, protocolPct: 100 },
+    };
+    return {
+      status: 402,
+      extraHeaders: { "X-Payment-Requirements": encodePaymentRequirementsHeader(requirements) },
+      body: {
+        error: "payment_required",
+        protocol: "x402",
+        currency: "USDC",
+        zeroTokensRequired: true,
+        deploymentId,
+        pack,
+        paymentRequirements: requirements,
+      },
+    };
+  }
+
+  const challenge = Object.hasOwn(ag.x402Challenges, proof.nonce) ? ag.x402Challenges[proof.nonce] : undefined;
+  const expectedBaseUnits = BigInt(usdcToBaseUnits(pack.amountUsd));
+  if (
+    !challenge ||
+    challenge.unionId !== "compliance-saas" ||
+    !challenge.memo.startsWith("ftdp:ccrd:") ||
+    challenge.resourceKind !== "compliance_plan" ||
+    challenge.resourceId !== resourceId ||
+    BigInt(challenge.amountBaseUnits) < expectedBaseUnits
+  ) {
+    recordKyaEvent(store, actorId, { policyViolations: 1 }, nowSec);
+    store.persist();
+    return {
+      status: 402,
+      body: { error: "invalid_payment_nonce", message: "Unknown, underpaid, or mismatched compliance credit pack nonce" },
+    };
+  }
+  if (challenge.buyerActorId && challenge.buyerActorId !== actorId) {
+    return { status: 403, body: { error: "challenge_actor_mismatch" } };
+  }
+  if (challenge.consumedAtMs || Object.hasOwn(ag.x402ConsumedTxs, proof.txSignature)) {
+    return { status: 409, body: { error: "tx_already_consumed", message: "Payment replay rejected" } };
+  }
+  if (nowMs > challenge.expiresAtMs) {
+    return { status: 402, body: { error: "nonce_expired", message: "Invoice expired (15-min TTL); generate a new invoice" } };
+  }
+
+  let reservedCeiling = false;
+  if (enforceAgentCeiling) {
+    const ceiling = checkAndConsumeTenantCeiling(store, {
+      tenantId,
+      spendUsdc: challenge.amountUsdc,
+      queriesDelta: 1,
+      nowSec,
+      dryRun: false,
+    });
+    if (!ceiling.allowed) {
+      return {
+        status: 429,
+        body: {
+          error: "daily_ceiling_exceeded",
+          message: ceiling.reason,
+          remainingSpendUsdc: ceiling.remainingSpendUsdc,
+          remainingQueries: ceiling.remainingQueries,
+        },
+      };
+    }
+    reservedCeiling = true;
+  }
+  const refundCeiling = () => {
+    if (!reservedCeiling) return;
+    const rec = Object.hasOwn(ag.tenantCeilings, tenantId) ? ag.tenantCeilings[tenantId] : undefined;
+    const dayKey = new Date(nowSec * 1000).toISOString().slice(0, 10);
+    const usage = rec?.dailyUsage && Object.hasOwn(rec.dailyUsage, dayKey) ? rec.dailyUsage[dayKey] : undefined;
+    if (usage) {
+      usage.spendUsdc = Math.max(0, Number((usage.spendUsdc - challenge.amountUsdc).toFixed(6)));
+      usage.queries = Math.max(0, usage.queries - 1);
+    }
+  };
+
+  const verified = paymentVerifier
+    ? await paymentVerifier({ challenge, proof })
+    : await verifySolanaSplX402Payment({ challenge, proof, signingSecret });
+  if (!verified.verified) {
+    refundCeiling();
+    return {
+      status: 402,
+      body: { error: "payment_verification_failed", message: verified.reason || "Solana USDC payment verification failed" },
+    };
+  }
+  if (challenge.consumedAtMs || Object.hasOwn(ag.x402ConsumedTxs, proof.txSignature)) {
+    refundCeiling();
+    return { status: 409, body: { error: "replay_detected" } };
+  }
+  challenge.consumedAtMs = nowMs;
+  challenge.txSignature = proof.txSignature;
+  ag.x402ConsumedTxs[proof.txSignature] = nowSec;
+
+  const receipt = issueConsentReceipt({
+    unionId: `compliance-credits:${deploymentId}`,
+    contributorCount: 1,
+    consentRoot: `0x${crypto.createHash("sha256").update(`ftdp:ccrd:${deploymentId}:${packId}:${proof.txSignature}`).digest("hex")}`,
+    schemaHash: computeSchemaHash({
+      packId,
+      deploymentId,
+      creditsIncluded: String(pack.recordsIncluded),
+      amountUsdc: String(pack.amountUsd),
+    }),
+    timestamp: nowSec,
+    licenseType: "x402_query",
+    signingSecret,
+    buyerActorId: actorId,
+    amountUsdc: challenge.amountUsdc,
+  });
+  ag.receipts[receipt.receiptId] = receipt;
+
+  const granted = grantComplianceCredits({
+    store,
+    deploymentId,
+    packId,
+    credits: pack.recordsIncluded,
+    amountUsd: challenge.amountUsdc,
+    paymentRail: "usdc",
+    txRef: proof.txSignature,
+    actorId,
+    nowSec,
+    receiptId: receipt.receiptId,
+  });
+
+  recordKyaEvent(store, actorId, { settledQueries: 1, settledUsdc: challenge.amountUsdc }, nowSec);
+  appendLedger(store, {
+    timestamp: nowSec,
+    kind: "compliance_plan_activated",
+    unionId: "compliance-saas",
+    actorId,
+    amountUsdc: challenge.amountUsdc,
+    publisherShareUsdc: 0,
+    protocolFeeUsdc: challenge.amountUsdc,
+    receiptId: receipt.receiptId,
+    txSignature: proof.txSignature,
+    summary: `Purchased ${pack.label} on ${deploymentId} (+${pack.recordsIncluded.toLocaleString("en-US")} records via USDC)`,
+  });
+  store.persist();
+
+  return {
+    status: 201,
+    body: {
+      credited: true,
+      pack,
+      creditsAdded: pack.recordsIncluded,
+      balanceRecords: granted.balanceRecords,
       planStatus: getCompliancePlanStatus(store, deploymentId, nowSec),
       receipt,
     },

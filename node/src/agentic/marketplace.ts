@@ -548,10 +548,17 @@ export function buildFreeUnionSample(params: {
 }
 
 // =========================================================================
-// (1) 1-CLICK USDC SUBSCRIPTION PASSES (24h / 30d / ANNUAL — ZERO TOKENS)
+// (1) FIXED SUBSCRIPTION PASSES RETIRED — PAY-PER-QUERY (x402) + ENTERPRISE
 // =========================================================================
 
-export function buildSubscriptionPlansForUnion(profile: UnionCatalogProfile): SubscriptionPlanOption[] {
+export const FIXED_PASSES_RETIRED = true;
+export const UNION_ENTERPRISE_CONTACT_EMAIL = "unstoppablecodeventurestudio@gmail.com";
+
+/**
+ * Legacy schedule retained internally only for fulfilling in-flight Stripe checkout
+ * sessions and validating existing already-minted passes. Not offered for new sales.
+ */
+export function buildLegacySubscriptionPlansForUnion(profile: UnionCatalogProfile): SubscriptionPlanOption[] {
   const base = Number(profile.pricePerQueryUsdc || 0.25);
   return [
     {
@@ -587,6 +594,10 @@ export function buildSubscriptionPlansForUnion(profile: UnionCatalogProfile): Su
   ];
 }
 
+export function buildSubscriptionPlansForUnion(_profile: UnionCatalogProfile): SubscriptionPlanOption[] {
+  return [];
+}
+
 export function sanitizeSubscriptionPass(pass: SubscriptionPassRecord) {
   const { tokenHash: _th, ...pub } = pass;
   return {
@@ -620,6 +631,19 @@ export async function mintOrChallengeSubscriptionPass(params: {
   const profile = ag.unionCatalog[unionId];
   if (!profile) return { status: 404, body: { error: "Data Union not found", unionId } };
 
+  if (FIXED_PASSES_RETIRED) {
+    return {
+      status: 410,
+      body: {
+        error: "fixed_passes_retired",
+        message: `Fixed-duration passes (24h, 30d, annual) have been retired. Use Pay-Per-Query (HTTP x402, $${profile.pricePerQueryUsdc} USDC/query) or contact ${UNION_ENTERPRISE_CONTACT_EMAIL} for an Enterprise Invoice.`,
+        unionId,
+        pricePerQueryUsdc: profile.pricePerQueryUsdc,
+        enterpriseContactEmail: UNION_ENTERPRISE_CONTACT_EMAIL,
+      },
+    };
+  }
+
   const tier = typeof input.tier === "string" ? (input.tier.trim().toLowerCase() as SubscriptionTier) : "30d";
   if (!VALID_TIERS.has(tier)) {
     return { status: 400, body: { error: "tier must be one of: 24h, 30d, annual" } };
@@ -643,7 +667,7 @@ export async function mintOrChallengeSubscriptionPass(params: {
     return { status: 403, body: { error: "kya_blocked", message: "Actor blocked due to low KYA trust score" } };
   }
 
-  const plans = buildSubscriptionPlansForUnion(profile);
+  const plans = buildLegacySubscriptionPlansForUnion(profile);
   const plan = plans.find((p) => p.tier === tier)!;
   const proof = parseX402PaymentHeader(
     headers,

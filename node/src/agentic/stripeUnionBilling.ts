@@ -9,10 +9,11 @@ import {
   resolveCanonicalUnionId,
 } from "./agenticStore";
 import {
-  buildSubscriptionPlansForUnion,
+  buildLegacySubscriptionPlansForUnion,
   MAX_SUBSCRIPTION_PASSES,
   SubscriptionPassRecord,
   SubscriptionTier,
+  UNION_ENTERPRISE_CONTACT_EMAIL,
 } from "./marketplace";
 import { mintNodeCapabilityForGrant } from "./accessControl";
 import { computeSchemaHash, issueConsentReceipt } from "./receipts";
@@ -175,24 +176,14 @@ export function buildUnionStripePlans(store: FtdpStore, rawUnionId?: string) {
     Object.values(ag.unionCatalog)[0];
   if (!profile) return { unionId: canonical, plans: [] };
 
-  const basePlans = buildSubscriptionPlansForUnion(profile);
+  const basePlans = buildLegacySubscriptionPlansForUnion(profile);
   const annualPlan = basePlans.find((p) => p.tier === "annual");
   return {
     unionId: profile.id,
     plans: [
-      ...basePlans.map((p) => ({
-        tier: p.tier as UnionStripeTier,
-        label: p.label,
-        durationSec: p.durationSec,
-        amountUsd: p.priceUsdc,
-        priceUsdc: p.priceUsdc,
-        queryQuota: p.queryQuota,
-        mode: "payment" as const,
-        splitBps: { ...UNION_FIAT_SPLIT_BPS },
-      })),
       {
         tier: "enterprise-invoice" as UnionStripeTier,
-        label: "Enterprise Annual Invoice",
+        label: "Enterprise Custom Invoice",
         durationSec: annualPlan?.durationSec ?? 86_400 * 365,
         amountUsd: annualPlan?.priceUsdc ?? 2_250,
         priceUsdc: annualPlan?.priceUsdc ?? 2_250,
@@ -217,7 +208,10 @@ export function getUnionStripeStatus(store: FtdpStore, rawUnionId?: string) {
   return {
     stripeEnabled,
     stripeWebhookConfigured,
-    paymentRails: ready ? ["stripe-card", "stripe-invoice", "x402-usdc"] : ["x402-usdc"],
+    fixedPassesRetired: true,
+    pricingModel: "pay-per-query-and-enterprise",
+    enterpriseContactEmail: UNION_ENTERPRISE_CONTACT_EMAIL,
+    paymentRails: ready ? ["stripe-invoice", "x402-usdc"] : ["x402-usdc"],
     splitBps: { ...UNION_FIAT_SPLIT_BPS },
     unionId: planBundle.unionId,
     plans: planBundle.plans,
@@ -302,12 +296,22 @@ export async function createUnionStripeCheckout(params: {
   }
 
   const tierRaw = typeof input.tier === "string" ? input.tier.trim().toLowerCase() : "";
-  if (!VALID_UNION_STRIPE_TIERS.has(tierRaw as UnionStripeTier)) {
+  if (tierRaw === "24h" || tierRaw === "30d" || tierRaw === "annual") {
+    return {
+      status: 410,
+      body: {
+        error: "fixed_passes_retired",
+        message: `Fixed-duration passes (24h, 30d, annual) have been retired. Use Pay-Per-Query (HTTP x402, $${profile.pricePerQueryUsdc} USDC/query) or select enterprise-invoice / contact ${UNION_ENTERPRISE_CONTACT_EMAIL}.`,
+        enterpriseContactEmail: UNION_ENTERPRISE_CONTACT_EMAIL,
+      },
+    };
+  }
+  if (tierRaw !== "enterprise-invoice") {
     return {
       status: 400,
       body: {
         error: "invalid_plan",
-        message: "tier must be one of: 24h, 30d, annual, enterprise-invoice",
+        message: "tier must be enterprise-invoice (fixed passes have been retired; use x402 pay-per-query for on-demand access)",
       },
     };
   }
@@ -561,7 +565,7 @@ export function handleUnionStripeWebhookEvent(params: {
 
       const tier = tierRaw as UnionStripeTier;
       const passTier: SubscriptionTier = tier === "enterprise-invoice" ? "annual" : tier;
-      const plan = buildSubscriptionPlansForUnion(profile).find((p) => p.tier === passTier)!;
+      const plan = buildLegacySubscriptionPlansForUnion(profile).find((p) => p.tier === passTier)!;
       const paidUsd =
         typeof obj.amount_total === "number" && Number.isFinite(obj.amount_total) && obj.amount_total >= 0
           ? Number((obj.amount_total / 100).toFixed(2))

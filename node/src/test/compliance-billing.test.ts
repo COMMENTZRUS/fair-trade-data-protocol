@@ -97,20 +97,20 @@ test("Compliance SaaS USDC x402 checkout, monthly receipt quota, renewal stackin
   assert.equal(tiersJson.plans.length, 3);
   assert.equal(tiersJson.relayProvider, "offerbox-only");
 
-  // 2. Default plan is free-community with 5k monthly opt-in limit and 0 managed email relay sends
+  // 2. Default plan is Pay-As-You-Go (free-community) with 20k/mo free allowance and 0 managed email relay sends
   const plan0Res = await call("GET", `/v1/compliance/deployments/${depId}/plan`, { Authorization: `Bearer ${ownerJwt}` });
   assert.equal(plan0Res.status, 200);
   const plan0 = JSON.parse(plan0Res.body);
   assert.equal(plan0.activePlan.id, "free-community");
-  assert.equal(plan0.usage.receiptsLimit, 5_000);
+  assert.equal(plan0.usage.receiptsLimit, 20_000);
   assert.equal(plan0.usage.receiptPeriod, "month");
   assert.equal(plan0.usage.blindEmailsLimit, 0);
 
-  // 3. Enforce 5,000/mo free-tier record quota (HTTP 402)
+  // 3. Enforce 20,000/mo free-tier allowance (HTTP 402 requiring $200 / $2,000 credit pack)
   const ag = ensureAgenticState(store);
   const monthKey = new Date(nowSec * 1000).toISOString().slice(0, 7);
   ag.complianceUsage = {
-    [`${depId}:${monthKey}`]: { receiptsIssued: 5_000, blindEmailsSent: 0, updatedAt: nowSec },
+    [`${depId}:${monthKey}`]: { receiptsIssued: 20_000, blindEmailsSent: 0, updatedAt: nowSec },
   };
   const blockedOptIn = await call("POST", "/v1/compliance/opt-ins", { Authorization: `Bearer ${ownerJwt}` }, {
     deploymentId: depId,
@@ -120,7 +120,7 @@ test("Compliance SaaS USDC x402 checkout, monthly receipt quota, renewal stackin
     jurisdiction: "GDPR",
   });
   assert.equal(blockedOptIn.status, 402);
-  assert.match(blockedOptIn.body, /Monthly record quota reached/);
+  assert.match(blockedOptIn.body, /Free monthly allowance reached/);
 
   // 4. Request real x402 Solana USDC invoice for Growth ($99 USDC / 30d)
   const invRes = await call(

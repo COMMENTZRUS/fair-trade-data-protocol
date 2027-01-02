@@ -1,22 +1,21 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
+import { ENTERPRISE_CONSENT_MAILTO, ENTERPRISE_CONTACT_EMAIL } from "../lib/constants";
 
-export type CompliancePaidPlanId = "growth-usdc" | "enterprise-usdc";
-export type ComplianceBillingInterval = "month" | "year";
+export type ComplianceCreditPackId = "pack-200" | "pack-2000";
 
-const PLAN_PRICING = {
-  "growth-usdc": {
-    monthly: 99,
-    annualTotal: 1009.8,
-    annualMonthlyEquiv: 84.15,
-    annualSavings: 178.2,
-  },
-  "enterprise-usdc": {
-    monthly: 599,
-    annualTotal: 6109.8,
-    annualMonthlyEquiv: 509.15,
-    annualSavings: 1078.2,
-  },
-} as const;
+export const FREE_MONTHLY_RECORDS = 20_000;
+export const PAYG_MAX_MONTHLY_RECORDS = 150_000;
+export const PAYG_PRICE_PER_RECORD_USD = 0.01;
+
+const CREDIT_PACKS: Array<{
+  id: ComplianceCreditPackId;
+  amountUsd: number;
+  records: number;
+  label: string;
+}> = [
+  { id: "pack-200", amountUsd: 200, records: 20_000, label: "$200 Pack" },
+  { id: "pack-2000", amountUsd: 2_000, records: 200_000, label: "$2,000 Pack" },
+];
 
 function fmtUsd(amount: number): string {
   return Number.isInteger(amount)
@@ -31,40 +30,52 @@ interface CompliancePricingSectionProps {
   stripeEnabled?: boolean;
   isSignedIn?: boolean;
   checkoutBusy?: boolean;
-  checkoutPlanId?: string | null;
+  checkoutPackId?: ComplianceCreditPackId | null;
   checkoutRail?: "stripe" | "usdc" | null;
+  creditBalanceRecords?: number;
+  freeUsed?: number;
   marginBottom?: number;
-  defaultInterval?: ComplianceBillingInterval;
   onSelectFree: () => void;
-  onSelectPaid: (planId: CompliancePaidPlanId, billingInterval: ComplianceBillingInterval) => void;
-  onSelectCard?: (planId: CompliancePaidPlanId, billingInterval: ComplianceBillingInterval) => void;
+  onBuyCreditsUsdc?: (packId: ComplianceCreditPackId) => void;
+  onBuyCreditsCard?: (packId: ComplianceCreditPackId) => void;
+  onCopyEmail?: (email: string) => void;
+  /** @deprecated Kept optional for untouched LandingPage.legacy.tsx compatibility */
+  onSelectPaid?: (...args: unknown[]) => void;
 }
 
 export function CompliancePricingSection({
   mode = "checkout",
   gridId = "pricing",
-  activePlanId,
   stripeEnabled = false,
   isSignedIn = false,
   checkoutBusy = false,
-  checkoutPlanId = null,
+  checkoutPackId = null,
   checkoutRail = null,
+  creditBalanceRecords,
+  freeUsed,
   marginBottom = 0,
-  defaultInterval = "month",
   onSelectFree,
-  onSelectPaid,
-  onSelectCard,
+  onBuyCreditsUsdc,
+  onBuyCreditsCard,
+  onCopyEmail,
 }: CompliancePricingSectionProps) {
-  const [interval, setInterval] = useState<ComplianceBillingInterval>(defaultInterval);
-  useEffect(() => {
-    setInterval(defaultInterval);
-  }, [defaultInterval]);
-  const isAnnual = interval === "year";
   const isPreview = mode === "preview";
-  const showCardOption = stripeEnabled && (isPreview || Boolean(onSelectCard));
+  const showCardOption = stripeEnabled && (isPreview || Boolean(onBuyCreditsCard));
+  const [estimatedRecords, setEstimatedRecords] = useState(40_000);
+  const [copiedEmail, setCopiedEmail] = useState(false);
 
-  const growth = PLAN_PRICING["growth-usdc"];
-  const enterprise = PLAN_PRICING["enterprise-usdc"];
+  const billableRecords = Math.max(0, estimatedRecords - FREE_MONTHLY_RECORDS);
+  const estimatedMonthlyUsd = billableRecords * PAYG_PRICE_PER_RECORD_USD;
+
+  const handleCopyEmail = () => {
+    if (onCopyEmail) {
+      onCopyEmail(ENTERPRISE_CONTACT_EMAIL);
+    } else if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(ENTERPRISE_CONTACT_EMAIL).catch(() => {});
+    }
+    setCopiedEmail(true);
+    window.setTimeout(() => setCopiedEmail(false), 1800);
+  };
 
   return (
     <div>
@@ -75,328 +86,309 @@ export function CompliancePricingSection({
           justifyContent: "space-between",
           alignItems: "flex-end",
           gap: 14,
-          marginBottom: 16,
+          marginBottom: 18,
         }}
       >
-        <div style={{ maxWidth: 680 }}>
+        <div style={{ maxWidth: 740 }}>
           <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>
-            Free &ldquo;Let&rsquo;s Encrypt&rdquo; Tier for Every Website
+            Simple Usage-Based Consent Pricing
           </h2>
           <p className="v2-section-lead" style={{ margin: 0 }}>
-            Basic consent receipts, domain manifests, and suppression lists are free forever so privacy
-            becomes the web default.{" "}
-            {stripeEnabled
-              ? "Paid tiers settle in US Dollars (Card via Stripe or USDC on Solana)."
-              : "Paid tiers settle strictly in US Dollars (USDC)."}
+            First <strong>20,000 consent records every month are free</strong>. Beyond that, pay just{" "}
+            <strong>$0.01 per record</strong> using prepaid{" "}
+            <strong>$200 (20,000 records)</strong> or <strong>$2,000 (200,000 records)</strong> packs
+            {stripeEnabled ? " in Card (Stripe) or Solana USDC" : " in Solana USDC (or Card once enabled)"}.
+            Credits never expire.
           </p>
-        </div>
-
-        <div
-          role="group"
-          aria-label="Billing interval"
-          style={{
-            display: "inline-flex",
-            padding: 4,
-            borderRadius: 999,
-            background: "rgba(18, 78, 115, 0.08)",
-            border: "1px solid rgba(18, 78, 115, 0.16)",
-            gap: 4,
-          }}
-        >
-          <button
-            type="button"
-            aria-pressed={!isAnnual}
-            onClick={() => setInterval("month")}
-            style={{
-              border: "none",
-              cursor: "pointer",
-              borderRadius: 999,
-              padding: "6px 14px",
-              fontSize: "0.78rem",
-              fontWeight: 700,
-              background: !isAnnual ? "#ffffff" : "transparent",
-              color: !isAnnual ? "var(--v2-navy)" : "var(--v2-slate)",
-              boxShadow: !isAnnual ? "0 1px 4px rgba(15, 23, 42, 0.12)" : "none",
-            }}
-          >
-            Monthly
-          </button>
-          <button
-            type="button"
-            aria-pressed={isAnnual}
-            onClick={() => setInterval("year")}
-            style={{
-              border: "none",
-              cursor: "pointer",
-              borderRadius: 999,
-              padding: "6px 14px",
-              fontSize: "0.78rem",
-              fontWeight: 700,
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6,
-              background: isAnnual ? "#0f766e" : "transparent",
-              color: isAnnual ? "#ffffff" : "var(--v2-slate)",
-              boxShadow: isAnnual ? "0 1px 4px rgba(15, 118, 110, 0.25)" : "none",
-            }}
-          >
-            <span>Annual</span>
-            <span
-              style={{
-                fontSize: "0.66rem",
-                fontWeight: 800,
-                padding: "2px 6px",
-                borderRadius: 999,
-                background: isAnnual ? "rgba(255,255,255,0.22)" : "rgba(16,185,129,0.16)",
-                color: isAnnual ? "#ffffff" : "#047857",
-              }}
-            >
-              Save 15%
-            </span>
-          </button>
         </div>
       </div>
 
-      <div id={gridId} className="v2-grid-3" style={{ gap: 14, marginBottom }}>
+      {/* Live Monthly Estimator */}
+      <div
+        className="v2-card"
+        style={{
+          padding: "16px 20px",
+          marginBottom: 16,
+          background: "#ffffff",
+          border: "1px solid rgba(18, 78, 115, 0.16)",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 12,
+            marginBottom: 8,
+          }}
+        >
+          <div>
+            <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "var(--v2-slate)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+              Monthly Cost Estimator
+            </div>
+            <div style={{ fontSize: "1.02rem", fontWeight: 700, color: "var(--v2-navy)" }}>
+              {estimatedRecords.toLocaleString("en-US")} opt-ins / month
+            </div>
+          </div>
+          <div style={{ textAlign: "right" }}>
+            <div style={{ fontSize: "1.45rem", fontWeight: 800, color: estimatedMonthlyUsd === 0 ? "#059669" : "var(--v2-navy)", lineHeight: 1.1 }}>
+              {fmtUsd(estimatedMonthlyUsd)}
+              <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}> / mo</span>
+            </div>
+            <div style={{ fontSize: "0.75rem", color: "var(--v2-slate)" }}>
+              {billableRecords === 0
+                ? "Covered completely by your 20,000 free records"
+                : `${FREE_MONTHLY_RECORDS.toLocaleString("en-US")} free + ${billableRecords.toLocaleString("en-US")} × $0.01`}
+            </div>
+          </div>
+        </div>
+        <input
+          type="range"
+          min={0}
+          max={PAYG_MAX_MONTHLY_RECORDS}
+          step={5_000}
+          value={estimatedRecords}
+          aria-label="Estimate monthly consent records"
+          onChange={(e) => setEstimatedRecords(Number(e.target.value))}
+          style={{ width: "100%", accentColor: "#0f766e", cursor: "pointer" }}
+        />
+        <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.72rem", color: "var(--v2-slate)", marginTop: 2 }}>
+          <span>0</span>
+          <span>20k (Free)</span>
+          <span>75k ($550)</span>
+          <span>150k ($1,300 · Max PAYG)</span>
+        </div>
+      </div>
+
+      {/* 2-Plan Grid */}
+      <div id={gridId} className="v2-grid-2" style={{ gap: 16, marginBottom }}>
+        {/* Plan 1: Pay-As-You-Go */}
         <div
           className="v2-card"
           style={{
-            padding: 20,
+            padding: 24,
             borderTop: "4px solid #10b981",
             display: "flex",
             flexDirection: "column",
             justifyContent: "space-between",
-            gap: 14,
+            gap: 16,
           }}
         >
           <div>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
-              <span className="v2-pill live">Forever Free</span>
-              {activePlanId === "free-community" && <span className="v2-pill aqua">Active Plan</span>}
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
+              <span className="v2-pill live">First 20,000 / mo Free</span>
+              <span className="v2-pill aqua">Credits Never Expire</span>
             </div>
-            <h3 style={{ margin: "0 0 4px", color: "var(--v2-navy)" }}>Community Free</h3>
-            <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "#059669", marginBottom: 10 }}>
-              $0{" "}
-              <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>
-                / month
+            <h3 style={{ margin: "0 0 6px", color: "var(--v2-navy)", fontSize: "1.28rem" }}>
+              Pay-As-You-Go
+            </h3>
+            <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 6 }}>
+              <span style={{ fontSize: "2rem", fontWeight: 800, color: "#059669", lineHeight: 1.05 }}>
+                $0.01
+              </span>
+              <span style={{ fontSize: "0.9rem", fontWeight: 600, color: "var(--v2-slate)" }}>
+                / record after 20,000 free / mo
               </span>
             </div>
-            <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.65 }}>
-              <li>Up to 5,000 opt-ins / month (enforced)</li>
-              <li>
-                <code>/.well-known/ftdp-consent.json</code> manifest
-              </li>
-              <li>Open-Loop Suppression blacklist feed</li>
-              <li>All 8 merchant plugins &amp; snippet v1.8.0</li>
-              <li>Zero-email Quiet OfferBox campaigns</li>
-            </ul>
-          </div>
-          <button
-            type="button"
-            className="v2-btn v2-btn-outline v2-btn-sm"
-            style={{ width: "100%" }}
-            onClick={onSelectFree}
-          >
-            {isPreview
-              ? "Start Free Today →"
-              : isSignedIn
-              ? "Open Studio (Free Tier) →"
-              : "Start Free Today →"}
-          </button>
-        </div>
+            <p style={{ margin: "0 0 14px", fontSize: "0.84rem", color: "var(--v2-slate)", lineHeight: 1.5 }}>
+              Built for growing Shopify, WordPress, and web apps up to{" "}
+              <strong>150,000 opt-ins/month</strong>. No monthly minimum — top up only when you cross
+              20,000 records/mo.
+            </p>
 
-        <div
-          className="v2-card"
-          style={{
-            padding: 20,
-            borderTop: "4px solid #0ea5e9",
-            display: "flex",
-            flexDirection: "column",
-            justifyContent: "space-between",
-            gap: 14,
-          }}
-        >
-          <div>
-            {activePlanId === "growth-usdc" && (
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
-                <span className="v2-pill live">Active Plan</span>
-              </div>
-            )}
-            <h3 style={{ margin: "0 0 4px", color: "var(--v2-navy)" }}>Growth Compliance</h3>
-            <div style={{ marginBottom: 10 }}>
-              <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "var(--v2-navy)" }}>
-                {isAnnual ? fmtUsd(growth.annualMonthlyEquiv) : fmtUsd(growth.monthly)}{" "}
-                <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>
-                  {stripeEnabled ? (isAnnual ? "USD / mo equiv" : "USD / mo") : isAnnual ? "USDC / mo equiv" : "USDC / 30d"}
+            {typeof freeUsed === "number" && (
+              <div
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: 10,
+                  background: "#ecfdf5",
+                  border: "1px solid #a7f3d0",
+                  fontSize: "0.8rem",
+                  color: "#065f46",
+                  marginBottom: 12,
+                  display: "flex",
+                  flexWrap: "wrap",
+                  justifyContent: "space-between",
+                  gap: 6,
+                }}
+              >
+                <span>
+                  Free this month: <strong>{Math.min(freeUsed, FREE_MONTHLY_RECORDS).toLocaleString("en-US")} / 20,000</strong>
+                </span>
+                <span>
+                  Credit balance:{" "}
+                  <strong>
+                    {(creditBalanceRecords || 0).toLocaleString("en-US")} records ({fmtUsd((creditBalanceRecords || 0) * PAYG_PRICE_PER_RECORD_USD)})
+                  </strong>
                 </span>
               </div>
-              {isAnnual && (
-                <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "#059669", marginTop: 2 }}>
-                  <span style={{ textDecoration: "line-through", color: "var(--v2-slate)", marginRight: 6 }}>
-                    {fmtUsd(growth.monthly)}/mo
-                  </span>
-                  Billed {fmtUsd(growth.annualTotal)}/yr · Save {fmtUsd(growth.annualSavings)}
-                </div>
-              )}
-            </div>
-            <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.65 }}>
-              <li>Up to 100,000 opt-ins / month</li>
-              <li>Real-time Send-Gate &amp; quiet-hours API</li>
-              <li>BYO carrier / FCC RND timestamp gating</li>
-              <li>Deletion Certificates (up to 10 processors)</li>
-              <li>5,000 Blind Email Relay sends / mo</li>
+            )}
+
+            <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.85rem", color: "var(--v2-slate)", lineHeight: 1.7 }}>
+              <li>First <strong>20,000 opt-ins / month</strong> completely free</li>
+              <li>Records <strong>20,001–150,000 / mo</strong> billed at $0.01 each</li>
+              <li>
+                Prepaid chunks: <strong>$200 (20k records)</strong> or <strong>$2,000 (200k records)</strong>
+              </li>
+              <li>
+                <code>/.well-known/ftdp-consent.json</code> manifest &amp; Open-Loop Suppression
+              </li>
+              <li>All 8 merchant plugins, Send-Gate API &amp; Quiet OfferBox</li>
             </ul>
           </div>
-          <div style={{ display: "grid", gap: 6 }}>
-            {showCardOption && (
-              <button
-                type="button"
-                className="v2-btn v2-btn-primary v2-btn-sm"
-                style={{ width: "100%" }}
-                disabled={!isPreview && checkoutBusy}
-                onClick={() => (isPreview ? onSelectPaid("growth-usdc", interval) : onSelectCard?.("growth-usdc", interval))}
-              >
-                {isPreview
-                  ? isAnnual
-                    ? `Get Growth — ${fmtUsd(growth.annualTotal)}/yr →`
-                    : "Get Growth — $99/mo →"
-                  : checkoutBusy && checkoutPlanId === "growth-usdc" && checkoutRail === "stripe"
-                  ? "Opening Stripe Checkout..."
-                  : isSignedIn
-                  ? isAnnual
-                    ? `Pay with Card — ${fmtUsd(growth.annualTotal)}/yr →`
-                    : "Pay with Card — $99/mo →"
-                  : isAnnual
-                  ? `Sign In to Buy (${fmtUsd(growth.annualTotal)}/yr) →`
-                  : "Sign In to Buy ($99/mo) →"}
-              </button>
-            )}
+
+          <div style={{ display: "grid", gap: 10 }}>
             <button
               type="button"
-              className={`v2-btn ${showCardOption ? "v2-btn-outline" : "v2-btn-primary"} v2-btn-sm`}
+              className="v2-btn v2-btn-primary"
               style={{ width: "100%" }}
-              disabled={!isPreview && checkoutBusy}
-              onClick={() => onSelectPaid("growth-usdc", interval)}
+              onClick={onSelectFree}
             >
               {isPreview
-                ? showCardOption
-                  ? `Or pay with Solana USDC (${isAnnual ? `${fmtUsd(growth.annualTotal)}/yr` : "$99"}) →`
-                  : isAnnual
-                  ? `Get Growth — ${fmtUsd(growth.annualTotal)} USDC/yr →`
-                  : "Get Growth — $99 USDC →"
-                : checkoutBusy && checkoutPlanId === "growth-usdc" && checkoutRail === "usdc"
-                ? "Creating Invoice..."
-                : activePlanId === "growth-usdc"
-                ? isAnnual
-                  ? `Renew +365 Days (${fmtUsd(growth.annualTotal)} USDC) →`
-                  : "Renew +30 Days ($99 USDC) →"
-                : showCardOption
-                ? `Or pay with Solana USDC (${isAnnual ? `${fmtUsd(growth.annualTotal)}/yr` : "$99"}) →`
+                ? "Start Free (First 20,000 / mo) →"
                 : isSignedIn
-                ? isAnnual
-                  ? `Buy Growth — ${fmtUsd(growth.annualTotal)} USDC/yr →`
-                  : "Buy Growth — $99 USDC →"
-                : isAnnual
-                ? `Sign In to Buy (${fmtUsd(growth.annualTotal)} USDC/yr) →`
-                : "Sign In to Buy ($99 USDC) →"}
+                ? "Open Studio (20,000 Free / mo) →"
+                : "Start Free (First 20,000 / mo) →"}
             </button>
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 8 }}>
+              {CREDIT_PACKS.map((pack) => {
+                const isThisBusy = !isPreview && checkoutBusy && checkoutPackId === pack.id;
+                return (
+                  <div
+                    key={pack.id}
+                    style={{
+                      padding: 10,
+                      borderRadius: 10,
+                      background: "var(--v2-sand)",
+                      border: "1px solid var(--v2-border)",
+                      display: "grid",
+                      gap: 6,
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 4 }}>
+                      <strong style={{ fontSize: "0.95rem", color: "var(--v2-navy)" }}>
+                        {pack.label}
+                      </strong>
+                      <span style={{ fontSize: "0.72rem", color: "#0f766e", fontWeight: 700 }}>
+                        {pack.records.toLocaleString("en-US")} rec
+                      </span>
+                    </div>
+                    {showCardOption && (
+                      <button
+                        type="button"
+                        className="v2-btn v2-btn-outline v2-btn-sm"
+                        style={{ width: "100%" }}
+                        disabled={!isPreview && checkoutBusy}
+                        onClick={() =>
+                          isPreview ? onSelectFree() : onBuyCreditsCard?.(pack.id)
+                        }
+                      >
+                        {isThisBusy && checkoutRail === "stripe"
+                          ? "Opening Stripe..."
+                          : `Card — ${fmtUsd(pack.amountUsd)}`}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="v2-btn v2-btn-outline v2-btn-sm"
+                      style={{ width: "100%" }}
+                      disabled={!isPreview && checkoutBusy}
+                      onClick={() =>
+                        isPreview
+                          ? (onBuyCreditsUsdc ? onBuyCreditsUsdc(pack.id) : onSelectFree())
+                          : onBuyCreditsUsdc?.(pack.id)
+                      }
+                    >
+                      {isThisBusy && checkoutRail === "usdc"
+                        ? "Creating Invoice..."
+                        : isSignedIn || isPreview
+                        ? `USDC — ${fmtUsd(pack.amountUsd)}`
+                        : `Sign In (${fmtUsd(pack.amountUsd)} USDC)`}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            <div style={{ fontSize: "0.74rem", color: "var(--v2-slate)", textAlign: "center" }}>
+              Credits roll over month-to-month and never expire. Both Solana USDC and Stripe Card buy the exact same $0.01/record balance.
+            </div>
           </div>
         </div>
 
+        {/* Plan 2: Enterprise */}
         <div
           className="v2-card"
           style={{
-            padding: 20,
+            padding: 24,
             borderTop: "4px solid #f59e0b",
             display: "flex",
             flexDirection: "column",
             justifyContent: "space-between",
-            gap: 14,
+            gap: 16,
+            background: "linear-gradient(180deg, #fffdf8 0%, #ffffff 100%)",
           }}
         >
           <div>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
-              <span className="v2-pill gold">{stripeEnabled ? "Card or Solana USDC" : "Solana USDC · x402"}</span>
-              {activePlanId === "enterprise-usdc" && <span className="v2-pill live">Active Plan</span>}
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
+              <span className="v2-pill gold">150,000+ records / mo</span>
+              <span className="v2-pill aqua">Custom SLA &amp; Invoicing</span>
             </div>
-            <h3 style={{ margin: "0 0 4px", color: "var(--v2-navy)" }}>Enterprise &amp; Regulatory</h3>
-            <div style={{ marginBottom: 10 }}>
-              <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "var(--v2-navy)" }}>
-                {isAnnual ? fmtUsd(enterprise.annualMonthlyEquiv) : fmtUsd(enterprise.monthly)}{" "}
-                <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--v2-slate)" }}>
-                  {stripeEnabled ? (isAnnual ? "USD / mo equiv" : "USD / mo") : isAnnual ? "USDC / mo equiv" : "USDC / 30d"}
-                </span>
-              </div>
-              {isAnnual && (
-                <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "#059669", marginTop: 2 }}>
-                  <span style={{ textDecoration: "line-through", color: "var(--v2-slate)", marginRight: 6 }}>
-                    {fmtUsd(enterprise.monthly)}/mo
-                  </span>
-                  Billed {fmtUsd(enterprise.annualTotal)}/yr · Save {fmtUsd(enterprise.annualSavings)}
-                </div>
-              )}
+            <h3 style={{ margin: "0 0 6px", color: "var(--v2-navy)", fontSize: "1.28rem" }}>
+              Enterprise
+            </h3>
+            <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 6 }}>
+              <span style={{ fontSize: "2rem", fontWeight: 800, color: "var(--v2-navy)", lineHeight: 1.05 }}>
+                Custom Pricing
+              </span>
             </div>
-            <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.83rem", color: "var(--v2-slate)", lineHeight: 1.65 }}>
-              <li>100,001+ opt-ins / mo (1M included, custom available)</li>
-              <li>100,000 Blind Email Relay sends / mo</li>
-              <li>Deletion Certificates (up to 50 processors)</li>
-              <li>Groth16 + Arweave + Solana audits</li>
-              <li>EU AI Act Art. 53 training lineage certs</li>
+            <p style={{ margin: "0 0 14px", fontSize: "0.84rem", color: "var(--v2-slate)", lineHeight: 1.5 }}>
+              For high-volume brands, agencies, and platforms processing over{" "}
+              <strong>150,000 consent records per month</strong> with dedicated compliance and audit
+              requirements.
+            </p>
+            <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.85rem", color: "var(--v2-slate)", lineHeight: 1.7 }}>
+              <li>
+                <strong>150,000+ opt-ins / month</strong> with volume discounts
+              </li>
+              <li>Custom ACH / Wire / Card / USDC invoicing (Net-30 available)</li>
+              <li>Managed Blind Email Relay &amp; up to 50 sub-processor Deletion Certificates</li>
+              <li>Dedicated Groth16 + Arweave + Solana Memo audit packs</li>
+              <li>EU AI Act Art. 53 training lineage certificates</li>
+              <li>Federated DefraDB read/verify replica &amp; priority engineering SLA</li>
             </ul>
           </div>
-          <div style={{ display: "grid", gap: 6 }}>
-            {showCardOption && (
+
+          <div style={{ display: "grid", gap: 8 }}>
+            <a
+              href={ENTERPRISE_CONSENT_MAILTO}
+              className="v2-btn v2-btn-gold"
+              style={{ width: "100%", textAlign: "center", fontWeight: 700 }}
+            >
+              Contact Us for Custom Pricing →
+            </a>
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                justifyContent: "center",
+                alignItems: "center",
+                gap: 8,
+                fontSize: "0.78rem",
+                color: "var(--v2-slate)",
+              }}
+            >
+              <code>{ENTERPRISE_CONTACT_EMAIL}</code>
               <button
                 type="button"
-                className="v2-btn v2-btn-gold v2-btn-sm"
-                style={{ width: "100%" }}
-                disabled={!isPreview && checkoutBusy}
-                onClick={() => (isPreview ? onSelectPaid("enterprise-usdc", interval) : onSelectCard?.("enterprise-usdc", interval))}
+                className="v2-btn v2-btn-outline v2-btn-sm"
+                style={{ padding: "2px 8px", fontSize: "0.72rem" }}
+                onClick={handleCopyEmail}
               >
-                {isPreview
-                  ? isAnnual
-                    ? `Get Enterprise — ${fmtUsd(enterprise.annualTotal)}/yr →`
-                    : "Get Enterprise — $599/mo →"
-                  : checkoutBusy && checkoutPlanId === "enterprise-usdc" && checkoutRail === "stripe"
-                  ? "Opening Stripe Checkout..."
-                  : isSignedIn
-                  ? isAnnual
-                    ? `Pay with Card — ${fmtUsd(enterprise.annualTotal)}/yr →`
-                    : "Pay with Card — $599/mo →"
-                  : isAnnual
-                  ? `Sign In to Buy (${fmtUsd(enterprise.annualTotal)}/yr) →`
-                  : "Sign In to Buy ($599/mo) →"}
+                {copiedEmail ? "Copied" : "Copy"}
               </button>
-            )}
-            <button
-              type="button"
-              className={`v2-btn ${showCardOption ? "v2-btn-outline" : "v2-btn-gold"} v2-btn-sm`}
-              style={{ width: "100%" }}
-              disabled={!isPreview && checkoutBusy}
-              onClick={() => onSelectPaid("enterprise-usdc", interval)}
-            >
-              {isPreview
-                ? showCardOption
-                  ? `Or pay with Solana USDC (${isAnnual ? `${fmtUsd(enterprise.annualTotal)}/yr` : "$599"}) →`
-                  : isAnnual
-                  ? `Get Enterprise — ${fmtUsd(enterprise.annualTotal)} USDC/yr →`
-                  : "Get Enterprise — $599 USDC →"
-                : checkoutBusy && checkoutPlanId === "enterprise-usdc" && checkoutRail === "usdc"
-                ? "Creating Invoice..."
-                : activePlanId === "enterprise-usdc"
-                ? isAnnual
-                  ? `Renew +365 Days (${fmtUsd(enterprise.annualTotal)} USDC) →`
-                  : "Renew +30 Days ($599 USDC) →"
-                : showCardOption
-                ? `Or pay with Solana USDC (${isAnnual ? `${fmtUsd(enterprise.annualTotal)}/yr` : "$599"}) →`
-                : isSignedIn
-                ? isAnnual
-                  ? `Buy Enterprise — ${fmtUsd(enterprise.annualTotal)} USDC/yr →`
-                  : "Buy Enterprise — $599 USDC →"
-                : isAnnual
-                ? `Sign In to Buy (${fmtUsd(enterprise.annualTotal)} USDC/yr) →`
-                : "Sign In to Buy ($599 USDC) →"}
-            </button>
+            </div>
           </div>
         </div>
       </div>

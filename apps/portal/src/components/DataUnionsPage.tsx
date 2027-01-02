@@ -440,39 +440,8 @@ const CATEGORY_LABELS: Record<string, string> = {
   "ugc-creator": "Creators & UGC",
 };
 
-export function defaultPlans(basePrice: number): SubscriptionPlan[] {
-  return [
-    {
-      tier: "24h",
-      label: "24-Hour Day Pass",
-      durationSec: 86_400,
-      priceUsdc: Math.max(5, Math.round(basePrice * 80)),
-      queryQuota: 100,
-      currency: "USDC",
-      zeroTokensRequired: true,
-      splitBps: { publishers: 9500, protocol: 500 },
-    },
-    {
-      tier: "30d",
-      label: "30-Day Pro Pass",
-      durationSec: 86_400 * 30,
-      priceUsdc: Math.max(49, Math.round(basePrice * 900)),
-      queryQuota: 1_500,
-      currency: "USDC",
-      zeroTokensRequired: true,
-      splitBps: { publishers: 9500, protocol: 500 },
-    },
-    {
-      tier: "annual",
-      label: "Annual Enterprise Pass",
-      durationSec: 86_400 * 365,
-      priceUsdc: Math.max(490, Math.round(basePrice * 9_000)),
-      queryQuota: 25_000,
-      currency: "USDC",
-      zeroTokensRequired: true,
-      splitBps: { publishers: 9500, protocol: 500 },
-    },
-  ];
+export function defaultPlans(_basePrice: number): SubscriptionPlan[] {
+  return [];
 }
 
 function formatUsdc(val: number | undefined): string {
@@ -2113,35 +2082,37 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
             <div>
               <h2 className="v2-section-h2" style={{ marginBottom: 6 }}>1-Click USDC Passes (24h, 30d &amp; Annual)</h2>
               <p style={{ color: "var(--v2-slate)", maxWidth: 740, margin: 0 }}>
-                Skip monthly contract back-and-forth with simple prepaid passes paid in US Dollars (USDC) — no special tokens
-                or staking. Pull fresh anonymous trends on demand or stream snapshots automatically (canonical mint{" "}
-                <code>{truncateAddress(SOLANA_MAINNET_USDC_MINT, 6, 4)}</code> · header <code>x-ftdp-subscription-pass</code> ·{" "}
-                <code>?format=sse</code>).
+                Fixed-duration passes have been retired in favor of simple usage-based{" "}
+                <strong>Pay-Per-Query (HTTP x402 USDC)</strong> and custom{" "}
+                <strong>Enterprise Invoices</strong> — no special tokens or staking (canonical mint{" "}
+                <code>{truncateAddress(SOLANA_MAINNET_USDC_MINT, 6, 4)}</code>). Any existing active passes
+                remain redeemable below until exhausted or expired.
               </p>
             </div>
 
             <div className="v2-grid-2" style={{ gap: 16 }}>
               {unions.map((u) => {
-                const plans = u.subscriptionPlans || defaultPlans(u.pricePerQueryUsdc);
                 return (
-                  <div key={u.id} className="v2-card" style={{ padding: 20 }}>
-                    <h3 style={{ margin: "0 0 4px", color: "var(--v2-navy)", fontSize: "1.1rem" }}>{u.name}</h3>
-                    <div style={{ fontSize: "0.75rem", fontFamily: "var(--v2-mono)", color: "var(--v2-slate)", marginBottom: 12 }}>{u.id}</div>
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
-                      {plans.map((p) => {
-                        const savingsHint = p.tier === "24h" ? "Save 20% vs PAYG" : p.tier === "30d" ? "Save 40% vs PAYG" : "2 mos free · ~64% off";
-                        return (
-                          <div key={p.tier} style={{ padding: 10, borderRadius: 9, background: "var(--v2-sand)", border: "1px solid var(--v2-border)", display: "flex", flexDirection: "column", gap: 6 }}>
-                            <span style={{ fontSize: "0.68rem", fontWeight: 700, color: "#156d65", textTransform: "uppercase" }}>{p.tier}</span>
-                            <strong style={{ fontSize: "1.05rem", color: "var(--v2-navy)" }}>{formatWholeOrCents(p.priceUsdc)}</strong>
-                            <span style={{ fontSize: "0.68rem", color: "var(--v2-slate)" }}>{p.queryQuota.toLocaleString()} queries</span>
-                            <span style={{ fontSize: "0.64rem", color: "#156d65", fontWeight: 600 }}>{savingsHint}</span>
-                            <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" style={{ padding: "4px 6px", fontSize: "0.7rem", marginTop: "auto" }} disabled={passBusy} onClick={() => goToCheckout(u.id, p.tier)}>
-                              Checkout →
-                            </button>
-                          </div>
-                        );
-                      })}
+                  <div key={u.id} className="v2-card" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 10 }}>
+                    <h3 style={{ margin: 0, color: "var(--v2-navy)", fontSize: "1.1rem" }}>{u.name}</h3>
+                    <div style={{ fontSize: "0.75rem", fontFamily: "var(--v2-mono)", color: "var(--v2-slate)" }}>{u.id}</div>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
+                      <div style={{ padding: 12, borderRadius: 9, background: "var(--v2-sand)", border: "1px solid var(--v2-border)", display: "flex", flexDirection: "column", gap: 6 }}>
+                        <span style={{ fontSize: "0.68rem", fontWeight: 700, color: "#156d65", textTransform: "uppercase" }}>Pay-Per-Query (x402)</span>
+                        <strong style={{ fontSize: "1.12rem", color: "var(--v2-navy)" }}>{formatUsdc(u.pricePerQueryUsdc)} / query</strong>
+                        <span style={{ fontSize: "0.72rem", color: "var(--v2-slate)" }}>Instant Solana USDC · zero minimums</span>
+                        <button type="button" className="v2-btn v2-btn-outline v2-btn-sm" style={{ padding: "5px 8px", fontSize: "0.72rem", marginTop: "auto" }} onClick={() => goToCheckout(u.id, "30d")}>
+                          Query Guide →
+                        </button>
+                      </div>
+                      <div style={{ padding: 12, borderRadius: 9, background: "#fffdf5", border: "1px solid rgba(245, 158, 11, 0.35)", display: "flex", flexDirection: "column", gap: 6 }}>
+                        <span style={{ fontSize: "0.68rem", fontWeight: 700, color: "#92400e", textTransform: "uppercase" }}>Enterprise Invoice</span>
+                        <strong style={{ fontSize: "1.12rem", color: "var(--v2-navy)" }}>Custom Volume</strong>
+                        <span style={{ fontSize: "0.72rem", color: "var(--v2-slate)" }}>ACH / Wire / Card / Net-30 SLA</span>
+                        <a href="mailto:unstoppablecodeventurestudio@gmail.com?subject=FTDP%20Enterprise%20Data%20Union%20Invoice" className="v2-btn v2-btn-gold v2-btn-sm" style={{ padding: "5px 8px", fontSize: "0.72rem", marginTop: "auto", textAlign: "center" }}>
+                          Contact Us →
+                        </a>
+                      </div>
                     </div>
                   </div>
                 );
@@ -2506,7 +2477,7 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
               <span className="v2-pill gold" style={{ marginBottom: 10 }}>Compliance Suite SaaS · Free Tier</span>
               <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.14rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 6px" }}>Auto-Compliant Contact Lists &amp; Audits</h3>
               <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", lineHeight: 1.5, marginBottom: 12 }}>
-                Free up to <strong>5,000 opt-ins/month</strong> with HubSpot, Klaviyo, Mailchimp, Zapier &amp; live Deletion Certificates. Growth $99/mo · Enterprise $599/mo (15% off annual).
+                Free up to <strong>20,000 opt-ins/month</strong>, then <strong>$0.01/record</strong> (up to 150k/mo via $200 or $2,000 credit packs). Over 150k/mo? Contact us for custom Enterprise pricing.
               </p>
               <button type="button" className="v2-btn v2-btn-gold v2-btn-sm" onClick={onOpenOnboard}>Free Compliance Suite →</button>
             </div>

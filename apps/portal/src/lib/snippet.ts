@@ -64,7 +64,7 @@ export function buildSnippetCode(opts: SnippetOptions): string {
   const includeCompliance = opts.includeCompliance !== false;
   const comp = opts.compliance || {};
   const complianceLine = includeCompliance
-    ? `,\n    compliance: {\n      plan: ${JSON.stringify(comp.plan || "free-community")}, // DNS verify + snippet auto-enrolls Free Compliance Suite (5,000 opt-ins/mo)\n      policyVersion: ${JSON.stringify(comp.policyVersion || "2026-04")},\n      jurisdiction: ${JSON.stringify(comp.jurisdiction || "AUTO")},\n      defaultListSlug: ${JSON.stringify(comp.defaultListSlug || "default-contacts")}\n    }`
+    ? `,\n    compliance: {\n      plan: ${JSON.stringify(comp.plan || "free-community")}, // DNS verify + snippet auto-enrolls Pay-As-You-Go (20,000 opt-ins/mo free, then $0.01/record)\n      policyVersion: ${JSON.stringify(comp.policyVersion || "2026-04")},\n      jurisdiction: ${JSON.stringify(comp.jurisdiction || "AUTO")},\n      defaultListSlug: ${JSON.stringify(comp.defaultListSlug || "default-contacts")}\n    }`
     : "";
 
   return `${headerComment}

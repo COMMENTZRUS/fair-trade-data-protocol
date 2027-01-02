@@ -4,7 +4,7 @@ import { createFtdpServer } from "../server";
 import { FtdpStore } from "../store";
 import { signJwt } from "../auth";
 import { ensureAgenticState, issueScopedAgentKey } from "../agentic/agenticStore";
-import { buildSubscriptionPlansForUnion, ensureDefaultComputeAlgorithms } from "../agentic/marketplace";
+import { buildLegacySubscriptionPlansForUnion, buildSubscriptionPlansForUnion, ensureDefaultComputeAlgorithms } from "../agentic/marketplace";
 import { PiiEnvelopeCrypto } from "../piiCrypto";
 
 function createTestMarketplaceServer() {
@@ -84,7 +84,7 @@ test("Ocean-Inspired USDC Marketplace: free k>=10 sample, SLA score, 1-click USD
   const sla = target.qualitySla as { score: number; grade: string; breakdown: Record<string, number> };
   assert.ok(sla && sla.score >= 0 && sla.score <= 100);
   assert.equal(sla.breakdown.zeroPiiIntegrity, 25);
-  assert.ok(Array.isArray(target.subscriptionPlans) && (target.subscriptionPlans as unknown[]).length === 3);
+  assert.ok(Array.isArray(target.subscriptionPlans) && (target.subscriptionPlans as unknown[]).length === 0);
 
   // 2. Free k>=20 sample endpoint ($0.00, zero PII, strict anti-reconstruction)
   const sampleRes = await call("GET", `/v1/x402/unions/${unionId}/sample`);
@@ -94,71 +94,22 @@ test("Ocean-Inspired USDC Marketplace: free k>=10 sample, SLA score, 1-click USD
   assert.equal(sampleRes.json.sampleMode, "k_anon_preview");
   assert.equal((sampleRes.json.privacyGuarantees as Record<string, unknown>).kThreshold, 20);
 
-  // 3. 1-Click USDC Subscription Pass lifecycle (402 -> 201 -> query -> SSE feed -> revoke -> 403)
+  // 3. Fixed subscription passes are retired (410 Gone); use Pay-Per-Query (x402) or Enterprise Invoice.
+  // Existing already-minted passes remain redeemable + SSE-streamable + revocable.
   const plansRes = await call("GET", "/v1/subscriptions/plans");
   assert.equal(plansRes.status, 200);
   assert.equal(plansRes.json.currency, "USDC");
   assert.equal(plansRes.json.zeroTokensRequired, true);
+  assert.equal(plansRes.json.fixedPassesRetired, true);
 
-  const challengeRes = await call(
+  const retiredRes = await call(
     "POST",
     "/v1/subscriptions/passes",
     { unionId, tier: "24h" },
     { Authorization: `Bearer ${buyerJwt}` }
   );
-  assert.equal(challengeRes.status, 402);
-  const req = challengeRes.json.paymentRequirements as { nonce: string; memo: string; amountUsdc: number };
-  assert.ok(req.memo.startsWith("ftdp:sub:"));
-
-  const mintRes = await call(
-    "POST",
-    "/v1/subscriptions/passes",
-    {
-      unionId,
-      tier: "24h",
-      paymentProof: { nonce: req.nonce, txSignature: "valid-sig-sub-pass-001" },
-    },
-    { Authorization: `Bearer ${buyerJwt}` }
-  );
-  assert.equal(mintRes.status, 201);
-  const passToken = mintRes.json.passToken as string;
-  const pass = mintRes.json.pass as { passId: string; remainingQueries: number; queryQuota: number };
-  assert.ok(passToken.startsWith("ftdp_sub_"));
-
-  // Use prepaid pass token directly on x402 query endpoint
-  const passQueryRes = await call(
-    "GET",
-    `/v1/x402/unions/${unionId}/query`,
-    undefined,
-    { "x-ftdp-subscription-pass": passToken }
-  );
-  assert.equal(passQueryRes.status, 200);
-  assert.equal(passQueryRes.json.protocol, "subscription-pass");
-
-  // Finite SSE snapshot feed
-  const sseRes = await call(
-    "GET",
-    `/v1/subscriptions/passes/${pass.passId}/feed?format=sse`,
-    undefined,
-    { "x-ftdp-subscription-pass": passToken }
-  );
-  assert.equal(sseRes.status, 200);
-  assert.match(sseRes.headers.get("content-type") || "", /text\/event-stream/);
-  assert.match(sseRes.text, /event: cohort_snapshot/);
-  assert.match(sseRes.text, /event: complete/);
-
-  // Revoke pass -> reuse blocked
-  const revRes = await call("DELETE", `/v1/subscriptions/passes/${pass.passId}`, undefined, {
-    Authorization: `Bearer ${buyerJwt}`,
-  });
-  assert.equal(revRes.status, 200);
-  const blockedRes = await call(
-    "GET",
-    `/v1/x402/unions/${unionId}/query`,
-    undefined,
-    { "x-ftdp-subscription-pass": passToken }
-  );
-  assert.equal(blockedRes.status, 403);
+  assert.equal(retiredRes.status, 410);
+  assert.equal(retiredRes.json.error, "fixed_passes_retired");
 
   // 4. Compute-to-Data Algorithm Marketplace (reject bad SHA/PII, publish, dry-run, paid 85/11.5/3.5 split)
   const badAlgRes = await call(
@@ -444,7 +395,8 @@ test("Pricing ladder & idempotent legacy default price migration preserve custom
   for (const [id, perQuery, [p24h, p30d, pAnnual]] of expected) {
     const u = freshAg.unionCatalog[id];
     assert.equal(u.pricePerQueryUsdc, perQuery);
-    const plans = buildSubscriptionPlansForUnion(u);
+    assert.deepEqual(buildSubscriptionPlansForUnion(u), []);
+    const plans = buildLegacySubscriptionPlansForUnion(u);
     assert.deepEqual(
       plans.map((p) => p.priceUsdc),
       [p24h, p30d, pAnnual]

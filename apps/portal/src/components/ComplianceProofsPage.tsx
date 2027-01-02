@@ -4,7 +4,7 @@ import { DEFAULT_NODE_URL } from "../lib/constants";
 import { isSafeArweaveUrl, isSafeSolscanUrl } from "../lib/safeUrls";
 import { Deployment } from "../lib/types";
 import { CompliancePluginId, PluginLogo } from "./PluginLogos";
-import { CompliancePricingSection } from "./CompliancePricingSection";
+import { CompliancePricingSection, type ComplianceCreditPackId } from "./CompliancePricingSection";
 import { ComplianceManifestPanel } from "./ComplianceManifestPanel";
 import { ComplianceWebhooksPanel } from "./ComplianceWebhooksPanel";
 import { SiteOwnerGuideBar } from "./SiteOwnerGuideBar";
@@ -319,8 +319,8 @@ export function ComplianceProofsPage({
     }>
   >([]);
 
-  // Live Compliance SaaS USDC Checkout State
-  const [checkoutPlanId, setCheckoutPlanId] = useState<"growth-usdc" | "enterprise-usdc" | null>(null);
+  // Live Compliance SaaS Credit Pack & Legacy Checkout State
+  const [checkoutPackId, setCheckoutPackId] = useState<ComplianceCreditPackId | null>(null);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [checkoutRail, setCheckoutRail] = useState<"stripe" | "usdc" | null>(null);
   const [stripeEnabled, setStripeEnabled] = useState(false);
@@ -328,9 +328,17 @@ export function ComplianceProofsPage({
   const [stripePortalBusy, setStripePortalBusy] = useState(false);
   const [pendingStripeSessionId, setPendingStripeSessionId] = useState<string | null>(() => {
     try {
-      return new URLSearchParams(window.location.search).get("stripe_session_id");
+      const sp = new URLSearchParams(window.location.search);
+      return sp.get("stripe_credit_session_id") || sp.get("stripe_session_id");
     } catch {
       return null;
+    }
+  });
+  const [pendingStripeIsCredit] = useState<boolean>(() => {
+    try {
+      return Boolean(new URLSearchParams(window.location.search).get("stripe_credit_session_id"));
+    } catch {
+      return false;
     }
   });
   const [stripeCanceledNotice, setStripeCanceledNotice] = useState<boolean>(() => {
@@ -343,13 +351,12 @@ export function ComplianceProofsPage({
   });
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [stripe503Fallback, setStripe503Fallback] = useState<{
-    planId: "growth-usdc" | "enterprise-usdc";
-    billingInterval: "month" | "year";
+    packId: ComplianceCreditPackId;
   } | null>(null);
   const [checkoutInvoice, setCheckoutInvoice] = useState<{
     deploymentId: string;
-    planId: "growth-usdc" | "enterprise-usdc";
-    billingInterval: "month" | "year";
+    packId: ComplianceCreditPackId;
+    recordsIncluded: number;
     amountUsdc: number;
     amountBaseUnits: string;
     recipient: string;
@@ -366,6 +373,8 @@ export function ComplianceProofsPage({
     expiresAtIso: string;
     txSignature: string;
     paymentRail?: "usdc" | "stripe";
+    creditsAdded?: number;
+    balanceRecords?: number;
   } | null>(null);
   const [relayProvider, setRelayProvider] = useState<string>("");
   const [planStatus, setPlanStatus] = useState<{
@@ -373,11 +382,18 @@ export function ComplianceProofsPage({
     hasActiveStripeSubscription?: boolean;
     hasStripeCustomer?: boolean;
     stripeSubscriptionStatus?: string | null;
+    creditBalanceRecords?: number;
+    creditBalanceUsd?: number;
+    freeMonthlyRecords?: number;
+    paygMaxMonthlyRecords?: number;
     activePlan: { id: string; name: string; priceMonthlyUsdc: number };
     subscription: { expiresAtIso: string; txSignature: string; paymentRail?: "usdc" | "stripe"; stripeManaged?: boolean } | null;
     usage: {
       receiptsIssued: number;
       receiptsLimit: number;
+      freeUsed?: number;
+      freeRemaining?: number;
+      billableUsed?: number;
       receiptPeriod?: "year" | "month";
       blindEmailsSent: number;
       blindEmailsLimit: number;
@@ -547,19 +563,21 @@ export function ComplianceProofsPage({
     (async () => {
       let shouldClear = false;
       try {
-        const res = await safeNodeFetch(
-          apiBase,
-          `/v1/compliance/deployments/${encodeURIComponent(depId)}/stripe/confirm`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            bearerToken: effectiveAuthJwt,
-            allowCustomOriginJwt,
-            body: JSON.stringify({ sessionId: pendingStripeSessionId }),
-          }
-        );
+        const endpoint = pendingStripeIsCredit
+          ? `/v1/compliance/deployments/${encodeURIComponent(depId)}/stripe/credit-confirm`
+          : `/v1/compliance/deployments/${encodeURIComponent(depId)}/stripe/confirm`;
+        const res = await safeNodeFetch(apiBase, endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          bearerToken: effectiveAuthJwt,
+          allowCustomOriginJwt,
+          body: JSON.stringify({ sessionId: pendingStripeSessionId }),
+        });
         const json = (await res.json().catch(() => ({}))) as {
           activated?: boolean;
+          credited?: boolean;
+          creditsAdded?: number;
+          balanceRecords?: number;
           error?: string;
           message?: string;
           subscription?: {
@@ -571,7 +589,24 @@ export function ComplianceProofsPage({
           };
         };
         if (!active) return;
-        if (res.ok && json.activated && json.subscription) {
+        if (res.ok && json.credited) {
+          confirmedStripeSessionRef.current = pendingStripeSessionId;
+          shouldClear = true;
+          setCheckoutActivated({
+            subscriptionId: `credits:${json.balanceRecords ?? 0}`,
+            planId: "payg-credits",
+            expiresAtIso: "",
+            txSignature: `stripe:credit:cs:${pendingStripeSessionId}`,
+            paymentRail: "stripe",
+            creditsAdded: json.creditsAdded,
+            balanceRecords: json.balanceRecords,
+          });
+          setStripeCanceledNotice(false);
+          setCheckoutInvoice(null);
+          setStripe503Fallback(null);
+          notifyRef.current?.(`Added ${(json.creditsAdded || 0).toLocaleString("en-US")} consent record credits via Stripe!`);
+          await fetchPlanStatusRef.current(depId);
+        } else if (res.ok && json.activated && json.subscription) {
           confirmedStripeSessionRef.current = pendingStripeSessionId;
           shouldClear = true;
           setCheckoutActivated({
@@ -633,7 +668,7 @@ export function ComplianceProofsPage({
     };
   }, [pendingStripeSessionId, effectiveAuthJwt, allowCustomOriginJwt, selectedDepId, setSelectedDepId, myDeployments, apiBase, stripeConfirmRetryCount]);
 
-  const startStripeCheckout = async (planId: "growth-usdc" | "enterprise-usdc", billingInterval: "month" | "year" = "month") => {
+  const startStripeCreditCheckout = async (packId: ComplianceCreditPackId) => {
     if (!isSignedIn || !effectiveAuthJwt) {
       onSignIn();
       return;
@@ -643,7 +678,7 @@ export function ComplianceProofsPage({
       return;
     }
     const targetDepId = selectedDepId;
-    setCheckoutPlanId(planId);
+    setCheckoutPackId(packId);
     setCheckoutRail("stripe");
     setCheckoutBusy(true);
     setCheckoutError(null);
@@ -654,13 +689,13 @@ export function ComplianceProofsPage({
     try {
       const res = await safeNodeFetch(
         apiBase,
-        `/v1/compliance/deployments/${encodeURIComponent(targetDepId)}/stripe/checkout`,
+        `/v1/compliance/deployments/${encodeURIComponent(targetDepId)}/stripe/credit-checkout`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           bearerToken: effectiveAuthJwt,
           allowCustomOriginJwt,
-          body: JSON.stringify({ planId, billingInterval }),
+          body: JSON.stringify({ packId }),
         }
       );
       const json = (await res.json().catch(() => ({}))) as {
@@ -681,10 +716,10 @@ export function ComplianceProofsPage({
         }
         window.location.assign(json.checkoutUrl);
       } else if (res.status === 503) {
-        setStripe503Fallback({ planId, billingInterval });
+        setStripe503Fallback({ packId });
         setCheckoutError(
           json.message ||
-            "Stripe card checkout is temporarily unavailable (HTTP 503). You can switch directly to Solana USDC below."
+            "Stripe card checkout is temporarily unavailable (HTTP 503). You can pay with Solana USDC below."
         );
       } else {
         setCheckoutError(json.message || json.error || `Could not open Stripe Checkout (HTTP ${res.status}).`);
@@ -738,7 +773,7 @@ export function ComplianceProofsPage({
     }
   };
 
-  const requestComplianceInvoice = async (planId: "growth-usdc" | "enterprise-usdc", billingInterval: "month" | "year" = "month") => {
+  const requestComplianceCreditInvoice = async (packId: ComplianceCreditPackId) => {
     if (!isSignedIn || !effectiveAuthJwt) {
       onSignIn();
       return;
@@ -748,7 +783,7 @@ export function ComplianceProofsPage({
       return;
     }
     const targetDepId = selectedDepId;
-    setCheckoutPlanId(planId);
+    setCheckoutPackId(packId);
     setCheckoutRail("usdc");
     setCheckoutBusy(true);
     setCheckoutError(null);
@@ -759,18 +794,19 @@ export function ComplianceProofsPage({
     try {
       const res = await safeNodeFetch(
         apiBase,
-        `/v1/compliance/deployments/${encodeURIComponent(targetDepId)}/subscribe`,
+        `/v1/compliance/deployments/${encodeURIComponent(targetDepId)}/credits/purchase`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           bearerToken: effectiveAuthJwt,
           allowCustomOriginJwt,
-          body: JSON.stringify({ planId, billingInterval }),
+          body: JSON.stringify({ packId }),
         }
       );
       const json = (await res.json().catch(() => ({}))) as {
         error?: string;
         message?: string;
+        pack?: { recordsIncluded?: number };
         paymentRequirements?: {
           amountUsdc: number;
           amountBaseUnits: string;
@@ -786,8 +822,8 @@ export function ComplianceProofsPage({
       if (res.status === 402 && json.paymentRequirements) {
         setCheckoutInvoice({
           deploymentId: targetDepId,
-          planId,
-          billingInterval,
+          packId,
+          recordsIncluded: json.pack?.recordsIncluded || (packId === "pack-2000" ? 200_000 : 20_000),
           ...json.paymentRequirements,
         });
       } else {
@@ -816,15 +852,14 @@ export function ComplianceProofsPage({
     try {
       const res = await safeNodeFetch(
         apiBase,
-        `/v1/compliance/deployments/${encodeURIComponent(invoiceDepId)}/subscribe`,
+        `/v1/compliance/deployments/${encodeURIComponent(invoiceDepId)}/credits/purchase`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           bearerToken: effectiveAuthJwt,
           allowCustomOriginJwt,
           body: JSON.stringify({
-            planId: checkoutInvoice.planId,
-            billingInterval: checkoutInvoice.billingInterval,
+            packId: checkoutInvoice.packId,
             paymentProof: {
               nonce: checkoutInvoice.nonce,
               txSignature,
@@ -833,17 +868,26 @@ export function ComplianceProofsPage({
         }
       );
       const json = (await res.json().catch(() => ({}))) as {
-        activated?: boolean;
+        credited?: boolean;
+        creditsAdded?: number;
+        balanceRecords?: number;
         error?: string;
         message?: string;
-        subscription?: { subscriptionId: string; planId: string; expiresAtIso: string; txSignature: string };
       };
       if (selectedDepIdRef.current !== invoiceDepId) return;
-      if (res.ok && json.activated && json.subscription) {
-        setCheckoutActivated(json.subscription);
+      if (res.ok && json.credited) {
+        setCheckoutActivated({
+          subscriptionId: `credits:${json.balanceRecords ?? 0}`,
+          planId: "payg-credits",
+          expiresAtIso: "",
+          txSignature,
+          paymentRail: "usdc",
+          creditsAdded: json.creditsAdded,
+          balanceRecords: json.balanceRecords,
+        });
         setCheckoutInvoice(null);
         setCheckoutTxSig("");
-        notify?.(`Activated ${json.subscription.planId} for ${checkoutInvoice.billingInterval === "year" ? "365" : "30"} days!`);
+        notify?.(`Added ${(json.creditsAdded || 0).toLocaleString("en-US")} consent record credits via Solana USDC!`);
         await fetchPlanStatus(invoiceDepId);
       } else {
         setCheckoutError(json.message || json.error || `Payment verification failed (HTTP ${res.status}).`);
@@ -1637,15 +1681,18 @@ const res = await sendSmsWithFtdpGate({
         stripeEnabled={stripeCheckoutEnabled}
         isSignedIn={isSignedIn}
         checkoutBusy={checkoutBusy}
-        checkoutPlanId={checkoutPlanId}
+        checkoutPackId={checkoutPackId}
         checkoutRail={checkoutRail}
+        creditBalanceRecords={planStatus?.creditBalanceRecords}
+        freeUsed={planStatus?.usage?.freeUsed ?? planStatus?.usage?.receiptsIssued}
         marginBottom={18}
         onSelectFree={() => {
           if (!isSignedIn) onSignIn();
           else setActiveTab("studio");
         }}
-        onSelectCard={(planId, billingInterval) => void startStripeCheckout(planId, billingInterval)}
-        onSelectPaid={(planId, billingInterval) => void requestComplianceInvoice(planId, billingInterval)}
+        onBuyCreditsCard={(packId) => void startStripeCreditCheckout(packId)}
+        onBuyCreditsUsdc={(packId) => void requestComplianceCreditInvoice(packId)}
+        onCopyEmail={(email) => handleCopy("Enterprise Contact Email", email)}
       />
 
       {(planStatus || relayProvider || stripeCanceledNotice || (pendingStripeSessionId && !isSignedIn) || checkoutError || checkoutInvoice || checkoutActivated) && (
@@ -1728,7 +1775,7 @@ const res = await sendSmsWithFtdpGate({
                     type="button"
                     className="v2-btn v2-btn-primary v2-btn-sm"
                     disabled={checkoutBusy}
-                    onClick={() => void requestComplianceInvoice(stripe503Fallback.planId, stripe503Fallback.billingInterval)}
+                    onClick={() => void requestComplianceCreditInvoice(stripe503Fallback.packId)}
                   >
                     Pay with Solana USDC instead →
                   </button>
@@ -1749,8 +1796,20 @@ const res = await sendSmsWithFtdpGate({
 
           {checkoutActivated && (
             <div style={{ padding: 12, borderRadius: 8, background: "#ecfdf5", border: "1px solid #a7f3d0", color: "#065f46", fontSize: "0.84rem", marginBottom: 10 }}>
-              <strong>Plan Activated!</strong> Subscription <code>{checkoutActivated.subscriptionId}</code> ({checkoutActivated.planId}) is active through{" "}
-              <strong>{new Date(checkoutActivated.expiresAtIso).toLocaleDateString()}</strong>.{" "}
+              {checkoutActivated.creditsAdded ? (
+                <>
+                  <strong>Credits Added!</strong> +{checkoutActivated.creditsAdded.toLocaleString("en-US")} consent records credited (new balance:{" "}
+                  <strong>{(checkoutActivated.balanceRecords ?? 0).toLocaleString("en-US")} records</strong>, never expires).{" "}
+                </>
+              ) : (
+                <>
+                  <strong>Plan Activated!</strong> Subscription <code>{checkoutActivated.subscriptionId}</code> ({checkoutActivated.planId}) is active
+                  {checkoutActivated.expiresAtIso ? (
+                    <> through <strong>{new Date(checkoutActivated.expiresAtIso).toLocaleDateString()}</strong></>
+                  ) : null}
+                  .{" "}
+                </>
+              )}
               {checkoutActivated.paymentRail === "stripe" || checkoutActivated.txSignature.startsWith("stripe:") ? (
                 <span>Managed via Stripe Billing.</span>
               ) : (
@@ -1765,7 +1824,7 @@ const res = await sendSmsWithFtdpGate({
             <div style={{ padding: 14, borderRadius: 10, background: "#0b2232", color: "#e2f1f8", fontSize: "0.82rem", display: "grid", gap: 8 }}>
               <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
                 <strong style={{ color: "#fde68a" }}>
-                  Step 1: Send exactly ${checkoutInvoice.amountUsdc} USDC on Solana Mainnet-Beta ({checkoutInvoice.billingInterval === "year" ? "Annual · 15% off" : "30 days"})
+                  Step 1: Send exactly ${checkoutInvoice.amountUsdc.toLocaleString("en-US")} USDC on Solana Mainnet-Beta ({checkoutInvoice.recordsIncluded.toLocaleString("en-US")} record credits)
                 </strong>
                 <span style={{ color: "#94b8cc", fontSize: "0.75rem" }}>
                   Expires {new Date(checkoutInvoice.expiresAt).toLocaleTimeString()}
@@ -1803,9 +1862,7 @@ const res = await sendSmsWithFtdpGate({
                 >
                   {checkoutBusy
                     ? "Verifying On-Chain..."
-                    : checkoutInvoice.billingInterval === "year"
-                    ? "Verify & Activate 365 Days →"
-                    : "Verify & Activate 30 Days →"}
+                    : `Verify & Add ${checkoutInvoice.recordsIncluded.toLocaleString("en-US")} Credits →`}
                 </button>
                 <button
                   type="button"

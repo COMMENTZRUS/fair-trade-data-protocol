@@ -90,9 +90,11 @@ test("Post-SSL Protocol: domain manifest, outbound headers, cascading deletion c
   };
   assert.equal(tiersJson.currency, "USDC");
   assert.equal(tiersJson.zeroUtilityTokens, true);
-  assert.equal(tiersJson.tiers[0].id, "free-community");
+  assert.equal(tiersJson.tiers.length, 2);
+  assert.equal(tiersJson.tiers[0].id, "payg-consent");
   assert.equal(tiersJson.tiers[0].priceMonthlyUsdc, 0);
   assert.equal(tiersJson.tiers[0].foreverFree, true);
+  assert.equal(tiersJson.tiers[1].id, "enterprise-custom");
 
   // 2. Domain-Level Consent Manifest (/.well-known/ftdp-consent.json)
   const putManRes = await srv.fetchImpl(

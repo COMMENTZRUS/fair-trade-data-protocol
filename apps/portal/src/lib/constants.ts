@@ -6,6 +6,12 @@ export const ETH_MAINNET_USDC_ADDRESS = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606e
 export const CANONICAL_API_DOMAIN_URL = "https://api.fairtradedata.org";
 export const LEGACY_RAILWAY_NODE_URL = "https://ftdp-node-production.up.railway.app";
 
+export const ENTERPRISE_CONTACT_EMAIL = "unstoppablecodeventurestudio@gmail.com";
+export const ENTERPRISE_CONSENT_MAILTO =
+  "mailto:unstoppablecodeventurestudio@gmail.com?subject=FTDP%20Enterprise%20Consent%20(150%2C000%2B%20records%2Fmo)";
+export const ENTERPRISE_DATA_UNION_MAILTO =
+  "mailto:unstoppablecodeventurestudio@gmail.com?subject=FTDP%20Enterprise%20Data%20Union%20Invoice";
+
 export const DEFAULT_NODE_URL =
   (import.meta.env.VITE_FTDP_API_URL as string) ||
   (import.meta.env.VITE_FTDP_NODE_URL as string) ||

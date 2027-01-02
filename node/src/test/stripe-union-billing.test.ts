@@ -5,7 +5,7 @@ import { createFtdpServer } from "../server";
 import { FtdpStore } from "../store";
 import { ensureAgenticState } from "../agentic/agenticStore";
 import { signJwt } from "../auth";
-import { buildSubscriptionPlansForUnion } from "../agentic/marketplace";
+import { buildLegacySubscriptionPlansForUnion } from "../agentic/marketplace";
 import { FiatRevenueLedgerEntry } from "../agentic/stripeUnionBilling";
 
 const UNION_ID = "ftdp-panorama-behavioral-ad-union";
@@ -35,10 +35,8 @@ test("Stripe union billing fails closed with 503 when unconfigured", async () =>
     assert.equal(statusJson.stripeEnabled, false);
     assert.equal(statusJson.stripeWebhookConfigured, false);
     assert.deepEqual(statusJson.paymentRails, ["x402-usdc"]);
-    assert.ok(statusJson.plans.some((p) => p.tier === "24h"));
-    assert.ok(statusJson.plans.some((p) => p.tier === "30d"));
-    assert.ok(statusJson.plans.some((p) => p.tier === "annual"));
-    assert.ok(statusJson.plans.some((p) => p.tier === "enterprise-invoice"));
+    assert.equal(statusJson.plans.length, 1);
+    assert.equal(statusJson.plans[0].tier, "enterprise-invoice");
 
     const checkoutRes = await srv.handleRequest(
       "POST",
@@ -87,7 +85,8 @@ test("Stripe union billing: checkout validation, HMAC verification, idempotency,
       { sub: buyerPrivyId, privyUserId: buyerPrivyId, authProvider: "privy", iat: nowSec, exp: nowSec + 3600 },
       jwtSecret
     );
-    const expected30d = buildSubscriptionPlansForUnion(ag.unionCatalog[UNION_ID]).find((p) => p.tier === "30d")!;
+    const expected30d = buildLegacySubscriptionPlansForUnion(ag.unionCatalog[UNION_ID]).find((p) => p.tier === "30d")!;
+    const expectedAnnual = buildLegacySubscriptionPlansForUnion(ag.unionCatalog[UNION_ID]).find((p) => p.tier === "annual")!;
 
     let lastStripeBody = "";
     const srv = createFtdpServer({
@@ -120,11 +119,22 @@ test("Stripe union billing: checkout validation, HMAC verification, idempotency,
     );
     assert.equal(badPlan.status, 400);
 
+    // Retired fixed passes return 410 Gone on checkout
+    const retiredPlan = await srv.handleRequest(
+      "POST",
+      "/v1/billing/stripe/checkout",
+      { "content-type": "application/json", authorization: `Bearer ${buyerJwt}` },
+      JSON.stringify({ unionId: UNION_ID, tier: "30d", customerEmail: "buyer@example.com" }),
+      "127.0.0.1"
+    );
+    assert.equal(retiredPlan.status, 410);
+    assert.equal(JSON.parse(retiredPlan.body).error, "fixed_passes_retired");
+
     const badUrl = await srv.handleRequest(
       "POST",
       "/v1/billing/stripe/checkout",
       { "content-type": "application/json", authorization: `Bearer ${buyerJwt}` },
-      JSON.stringify({ unionId: UNION_ID, tier: "30d", successUrl: "https://evil.example/steal" }),
+      JSON.stringify({ unionId: UNION_ID, tier: "enterprise-invoice", customerEmail: "buyer@example.com", successUrl: "https://evil.example/steal" }),
       "127.0.0.1"
     );
     assert.equal(badUrl.status, 400);
@@ -134,7 +144,7 @@ test("Stripe union billing: checkout validation, HMAC verification, idempotency,
       "POST",
       "/v1/billing/stripe/checkout",
       { "content-type": "application/json" },
-      JSON.stringify({ unionId: UNION_ID, tier: "30d", customerEmail: "not-an-email" }),
+      JSON.stringify({ unionId: UNION_ID, tier: "enterprise-invoice", customerEmail: "not-an-email" }),
       "127.0.0.1"
     );
     assert.equal(badEmail.status, 400);
@@ -143,7 +153,7 @@ test("Stripe union billing: checkout validation, HMAC verification, idempotency,
       "POST",
       "/v1/billing/stripe/checkout",
       { "content-type": "application/json" },
-      JSON.stringify({ unionId: UNION_ID, tier: "30d" }),
+      JSON.stringify({ unionId: UNION_ID, tier: "enterprise-invoice" }),
       "127.0.0.1"
     );
     assert.equal(noIdentity.status, 400);
@@ -157,14 +167,14 @@ test("Stripe union billing: checkout validation, HMAC verification, idempotency,
     );
     assert.equal(invoiceNoEmail.status, 400);
 
-    // Valid checkout creation (exact response shape)
+    // Valid checkout creation (enterprise-invoice)
     const okCheckout = await srv.handleRequest(
       "POST",
       "/v1/billing/stripe/checkout",
       { "content-type": "application/json", authorization: `Bearer ${buyerJwt}` },
       JSON.stringify({
         unionId: UNION_ID,
-        tier: "30d",
+        tier: "enterprise-invoice",
         customerEmail: "buyer@example.com",
         successUrl: "https://fairtradedata.org/#unions?ok=1",
         cancelUrl: "https://fairtradedata.org/#unions?cancel=1",
@@ -182,13 +192,13 @@ test("Stripe union billing: checkout validation, HMAC verification, idempotency,
     };
     assert.equal(checkoutJson.checkoutUrl, "https://checkout.stripe.com/c/pay/cs_test_union_001");
     assert.equal(checkoutJson.sessionId, "cs_test_union_001");
-    assert.equal(checkoutJson.tier, "30d");
+    assert.equal(checkoutJson.tier, "enterprise-invoice");
     assert.equal(checkoutJson.unionId, UNION_ID);
-    assert.equal(checkoutJson.amountUsd, expected30d.priceUsdc);
-    assert.equal(checkoutJson.mode, "payment");
+    assert.equal(checkoutJson.amountUsd, expectedAnnual.priceUsdc);
+    assert.equal(checkoutJson.mode, "enterprise-invoice");
     assert.equal(
       new URLSearchParams(lastStripeBody).get("line_items[0][price_data][unit_amount]"),
-      String(expected30d.priceUsdc * 100)
+      String(expectedAnnual.priceUsdc * 100)
     );
 
     // Webhook rejects bad HMAC & stale timestamp

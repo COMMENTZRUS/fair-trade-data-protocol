@@ -90,16 +90,24 @@ import {
   verifyRemoteOrInlineManifest,
 } from "./postSsl";
 import {
+  COMPLIANCE_CREDIT_PACKS,
   COMPLIANCE_SAAS_PLANS,
   detectConfiguredRelayProvider,
+  ENTERPRISE_CONTACT_EMAIL,
+  FREE_MONTHLY_CONSENT_RECORDS,
   getCompliancePlanStatus,
+  mintOrChallengeComplianceCreditPack,
   mintOrChallengeCompliancePlan,
+  PAYG_MAX_MONTHLY_CONSENT_RECORDS,
+  PAYG_PRICE_PER_RECORD_USD,
   resolveComplianceTreasuryRecipient,
 } from "./complianceBilling";
 import {
   confirmStripeCheckoutSession,
+  confirmStripeCreditCheckoutSession,
   createStripeBillingPortalSession,
   createStripeCheckoutSession,
+  createStripeCreditCheckoutSession,
   handleStripeWebhookEvent,
   isStripeConfigured,
   isStripeWebhookConfigured,
@@ -2595,10 +2603,95 @@ export async function tryHandleAgenticRoute(
         network: "solana:mainnet-beta",
         treasuryRecipient: resolveComplianceTreasuryRecipient(store),
         relayProvider: detectConfiguredRelayProvider(),
+        freeMonthlyRecords: FREE_MONTHLY_CONSENT_RECORDS,
+        paygMaxMonthlyRecords: PAYG_MAX_MONTHLY_CONSENT_RECORDS,
+        pricePerRecordUsd: PAYG_PRICE_PER_RECORD_USD,
+        enterpriseContactEmail: ENTERPRISE_CONTACT_EMAIL,
+        creditPacks: Object.values(COMPLIANCE_CREDIT_PACKS),
         plans: Object.values(COMPLIANCE_SAAS_PLANS),
       },
       { "Cache-Control": "public, max-age=60" }
     );
+  }
+
+  const cmpCreditsPurchaseMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/credits\/purchase$/);
+  if (cmpCreditsPurchaseMatch && method === "POST") {
+    if (!consumeIpRouteLimit("compliance-billing", clientIp, 20, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for compliance billing requests." });
+    }
+    const depId = safeDecode(cmpCreditsPurchaseMatch[1]);
+    const authz = canAccessComplianceDeployment(depId, "manage:union");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const subActorId = isNodeOperator ? "operator" : session ? session.subject : actorId;
+    const subTenantId = agentKey?.tenantId || subActorId;
+    const res = await mintOrChallengeComplianceCreditPack({
+      store,
+      deploymentId: depId,
+      input: parsed.body,
+      headers,
+      actorId: subActorId,
+      tenantId: subTenantId,
+      nowSec,
+      signingSecret,
+      paymentVerifier: ctx.paymentVerifier,
+      enforceAgentCeiling: Boolean(agentKey && !isNodeOperator && !session),
+    });
+    return jsonReply(res.status, res.body, res.extraHeaders);
+  }
+
+  const cmpStripeCreditCheckoutMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/stripe\/credit-checkout$/);
+  if (cmpStripeCreditCheckoutMatch && method === "POST") {
+    if (!consumeIpRouteLimit("compliance-billing", clientIp, 20, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for compliance billing requests." });
+    }
+    const depId = safeDecode(cmpStripeCreditCheckoutMatch[1]);
+    const authz = canAccessComplianceDeployment(depId, "manage:union");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const subActorId = isNodeOperator ? "operator" : session ? session.subject : actorId;
+    const subTenantId = agentKey?.tenantId || subActorId;
+    const depRecord = store.state.deployments[depId];
+    const buyerEmail =
+      (typeof parsed.body.email === "string" && parsed.body.email.trim()) ||
+      (typeof depRecord?.ownerEmail === "string" ? depRecord.ownerEmail.trim() : "");
+    const res = await createStripeCreditCheckoutSession({
+      store,
+      deploymentId: depId,
+      input: parsed.body,
+      headers,
+      actorId: subActorId,
+      tenantId: subTenantId,
+      buyerEmail: buyerEmail || undefined,
+      nowSec,
+      fetchImpl: ctx.outboundFetchOpts?.fetchImpl,
+    });
+    return jsonReply(res.status, res.body);
+  }
+
+  const cmpStripeCreditConfirmMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/stripe\/credit-confirm$/);
+  if (cmpStripeCreditConfirmMatch && method === "POST") {
+    if (!consumeIpRouteLimit("compliance-billing", clientIp, 20, 15 * 60 * 1000, nowSec)) {
+      return jsonReply(429, { error: "Rate limit exceeded for compliance billing requests." });
+    }
+    const depId = safeDecode(cmpStripeCreditConfirmMatch[1]);
+    const authz = canAccessComplianceDeployment(depId, "manage:union");
+    if (!authz.ok) return jsonReply(authz.status, { error: authz.error });
+    const parsed = parsePlainObjectBody(parseBody);
+    if (!parsed.ok) return jsonReply(400, { error: parsed.error });
+    const subActorId = isNodeOperator ? "operator" : session ? session.subject : actorId;
+    const res = await confirmStripeCreditCheckoutSession({
+      store,
+      deploymentId: depId,
+      input: parsed.body,
+      actorId: subActorId,
+      nowSec,
+      signingSecret,
+      fetchImpl: ctx.outboundFetchOpts?.fetchImpl,
+    });
+    return jsonReply(res.status, res.body);
   }
 
   const cmpPlanStatusMatch = pathname.match(/^\/v1\/compliance\/deployments\/([^/]+)\/plan$/);
@@ -3256,7 +3349,7 @@ export async function tryHandleAgenticRoute(
   }
 
   // ==================== 13. OCEAN-INSPIRED USDC-ONLY MARKETPLACE UPGRADES ====================
-  // 13A. 1-Click USDC Subscription Passes (24h / 30d / Annual — zero utility tokens)
+  // 13A. Fixed passes retired — Pay-Per-Query (x402 USDC) + Enterprise Invoice only
   if (pathname === "/v1/subscriptions/plans" && method === "GET") {
     const ag = ensureAgenticState(store);
     const plans = Object.values(ag.unionCatalog).map((u) => ({
@@ -3266,7 +3359,18 @@ export async function tryHandleAgenticRoute(
       pricePerQueryUsdc: u.pricePerQueryUsdc,
       plans: buildSubscriptionPlansForUnion(u),
     }));
-    return jsonReply(200, { currency: "USDC", zeroTokensRequired: true, data: plans }, { "Cache-Control": "public, max-age=60" });
+    return jsonReply(
+      200,
+      {
+        currency: "USDC",
+        zeroTokensRequired: true,
+        pricingModel: "pay-per-query-and-enterprise",
+        fixedPassesRetired: true,
+        enterpriseContactEmail: ENTERPRISE_CONTACT_EMAIL,
+        data: plans,
+      },
+      { "Cache-Control": "public, max-age=60" }
+    );
   }
 
   if (pathname === "/v1/subscriptions/passes" && method === "GET") {
