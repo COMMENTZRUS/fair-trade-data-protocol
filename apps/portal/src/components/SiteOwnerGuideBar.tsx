@@ -37,7 +37,7 @@ export function SiteOwnerGuideBar({ variant = "band" }: SiteOwnerGuideBarProps) 
         <p className="v2-guide-showcase-desc">
           Our illustrated, plain-English guide shows any site owner how to go live in 5 minutes,
           automate GDPR/CCPA/SMS protection, keep ad pixels privacy-safe, and earn{" "}
-          <strong>96.5%</strong> in digital US dollars.
+          earn direct payouts in digital US dollars.
         </p>
 
         <div className="v2-guide-showcase-perks" aria-label="Guide highlights">

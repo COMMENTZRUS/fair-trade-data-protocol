@@ -184,7 +184,7 @@ const API_ENDPOINTS = [
   { group: "Marketplace (USDC)", method: "GET", path: "/v1/subscriptions/plans", desc: "24h / 30d / Annual canonical USDC subscription plans (zero utility tokens, zero staking)" },
   { group: "Marketplace (USDC)", method: "POST", path: "/v1/subscriptions/passes", desc: "Mint 1-click USDC subscription pass (402 invoice -> 201 ftdp_sub_...; GET to list, DELETE /:id to revoke)" },
   { group: "Marketplace (USDC)", method: "GET", path: "/v1/subscriptions/passes/:id/feed", desc: "Pull subscription JSON or finite SSE feed snapshot (?format=sse)" },
-  { group: "Marketplace (USDC)", method: "GET/POST", path: "/v1/compute/algorithms", desc: "List or publish pinned-SHA-256 V8-WASM C2D algorithms (9 verified built-in kernels incl. DP Sentiment Pulse; 85% data / 11.5% author / 3.5% FTDF)" },
+  { group: "Marketplace (USDC)", method: "GET/POST", path: "/v1/compute/algorithms", desc: "List or publish pinned-SHA-256 V8-WASM C2D algorithms (9 verified built-in kernels incl. DP Sentiment Pulse; 85% data / 10% author / 5% FTDF)" },
   { group: "Marketplace (USDC)", method: "GET", path: "/v1/compute/sandbox/status", desc: "Inspect isolated V8 WASM sandbox runtime status, memory limits, and verified built-in modules" },
   { group: "Marketplace (USDC)", method: "POST", path: "/v1/compute/algorithms/:id/run", desc: "Execute C2D algorithm (dryRun: true free, or paid x402 USDC with k>=20 zCDP privacy)" },
   { group: "Marketplace (USDC)", method: "POST", path: "/v1/sentiment/analyze", desc: "Ephemeral zero-PII batch sentiment scoring (polarity, Net Sentiment Score, 8 aspects & 6 emotions; zero raw text stored or returned)" },
@@ -213,7 +213,7 @@ const API_ENDPOINTS = [
   { group: "Living History", method: "POST", path: "/v1/living-history/sessions", desc: "Optional AES-256-GCM cloud session sync (GET to list, DELETE /:id to erase; Sync Key or Bearer JWT)" },
   { group: "Steward & Safety", method: "PUT", path: "/v1/agents/stewards/:unionId", desc: "Configure autonomous Steward Agent (quant rules or AES-256-GCM BYO LLM); POST /:unionId/run executes epoch (operator or write:pricing)" },
   { group: "Steward & Safety", method: "PUT", path: "/v1/agents/ceilings", desc: "Configure per-tenant daily USDC spend & query ceilings (GET to inspect live usage; tenant-scoped)" },
-  { group: "Steward & Safety", method: "GET", path: "/v1/agents/ledger", desc: "Unified live licensing, Steward epoch, RFD settlement & 96.5/3.5 USDC payout ledger (operator auth)" },
+  { group: "Steward & Safety", method: "GET", path: "/v1/agents/ledger", desc: "Unified live licensing, Steward epoch, RFD settlement & 95/5 USDC payout ledger (operator auth)" },
   { group: "Steward & Safety", method: "POST", path: "/v1/agents/kill-switch", desc: "1-click Emergency Kill Switch immediately freezing autonomous pricing & licensing actions (operator auth)" },
   { group: "KYA & A2A RFD", method: "GET", path: "/v1/kya/:actorId", desc: "Deterministic 0–100 Know Your Agent (KYA) trust score, tier, discount & rate limit" },
   { group: "KYA & A2A RFD", method: "POST", path: "/v1/a2a/rfds", desc: "Open an authenticated A2A Request-for-Data deal; POST /:id/quotes to bid (write:pricing); POST /:id/clear for atomic SLS v2 license" },
@@ -848,7 +848,7 @@ push_resp.raise_for_status()`,
                   <strong>Recommended Mainnet Pool:</strong> Select{" "}
                   <code>Panorama Behavioral Ad Data Union (Solana Mainnet-Beta — USDC MultiSplitter)</code>{" "}
                   when onboarding a production website. Campaign revenue settles 100% in canonical USDC
-                  (96.5% Publishers / 3.5% Foundation).
+                  (95% Publishers / 5% Foundation).
                 </div>
 
                 <h3>Step 1: Verify Domain Ownership (DNS TXT or HTML Meta Tag)</h3>
@@ -1199,7 +1199,7 @@ window.FTDP?.trackStoryAction("story_upvote", { storyId: "tn-2026-412", section:
                   <code>Access-Control-Expose-Headers</code>), a 15-minute expiry, atomic single-use
                   nonce, and <code>ftdp:x402:&lt;nonce&gt;</code> memo. Verified Solana USDC payments
                   deliver aggregated zero-PII cohorts, attach a signed <code>FTDP_CONSENT_V1</code>{" "}
-                  receipt, and credit the <strong>96.5% Publishers / 3.5% Foundation</strong> split.
+                  receipt, and credit the <strong>95% Publishers / 5% Foundation</strong> split.
                 </p>
                 <CodeBlock
                   title="x402 Discovery & Pay-Per-Query Challenge"
@@ -1254,7 +1254,7 @@ curl -s ${API_EXAMPLES_BASE}/v1/receipts/<receiptId>`}
                       <tr>
                         <td className="mono">ftdp_get_contributor_stats</td>
                         <td><span className="v2-pill aqua">read:catalog</span></td>
-                        <td>Inspect publisher velocity, Sybil flags, and 96.5/3.5 USDC splits</td>
+                        <td>Inspect publisher velocity, Sybil flags, and 95/5 USDC splits</td>
                       </tr>
                       <tr>
                         <td className="mono">ftdp_get_kya_reputation</td>
@@ -2073,7 +2073,7 @@ curl -s ${API_EXAMPLES_BASE}/v1/consent/revocations`}
 
                 <h3>1. First-Party Context-Slot Auctions &amp; Verified Attention Tiers</h3>
                 <CodeBlock
-                  title="Snippet helper + REST endpoint (cookieUsed: false, 96.5% / 3.5% USDC split)"
+                  title="Snippet helper + REST endpoint (cookieUsed: false, USDC split settlement)"
                   code={`// From ftdp-snippet.js (no cookies, no user IDs)
 const slot = await window.FTDP.getContextSlot({
   topic: "clean-energy",

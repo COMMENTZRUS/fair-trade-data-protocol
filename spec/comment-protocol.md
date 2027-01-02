@@ -36,8 +36,8 @@ Required consent bitmask for shared Karma & Social Data Unions:
 ## 4. 3-Tier Cascading Revenue Flow (`AutoPullSplitter`)
 
 ```text
-Tier-1: FTDP Media & Social Root Data Union (Market.sol Beneficiary · 100% USDC, 96.5% / 3.5% split)
- ├── FTDF Protocol Treasury (3.5%)
+Tier-1: FTDP Media & Social Root Data Union (Market.sol Beneficiary · 100% USDC, 95% / 5% split)
+ ├── FTDF Protocol Treasury (5%)
  ├── Panorama Sub-Splitter (e.g. 36.5%)
  ├── Streamy Sub-Splitter (e.g. 30%)
  └── Tier-2: Comment Protocol AutoPull Sub-Splitter (e.g. 30%)

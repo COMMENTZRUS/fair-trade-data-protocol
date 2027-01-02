@@ -26,7 +26,7 @@ Enterprise procurement teams rightly scrutinize any external behavioral data sou
 | **Optional First-Party PII** | Commingled with ad-broker identity graph | Physically separated in local-only **`FtdpPiiVault`** (AES-256-GCM per `(deploymentId, kmsKeyVersion)` with `deploymentId` AAD; optional client-wrapped `v1-client:` key); blocked from DefraDB P2P replication & buyer queries |
 | **Revocation & Deletion** | Slow manual opt-out portals; downstream copies persist | Local-hash `FTDP.recordRevocation()` (zero plaintext email transmitted) + permanent erasure + irreversible tombstone + permissionless **Solana L1 Force-Revoke Escape Hatch** + `ftdp-deletion-certificate.v1` |
 | **AI / Regulatory Lineage** | Rarely disclosed | Optional **EU AI Act Article 53** signed training lineage manifests (`/v1/lineage/manifests`, `/v1/lineage/manifests/:id/verify`) |
-| **Revenue & Incentives** | Broker captures margin; source websites often receive $0 | Non-custodial USDC settlement split: **96.5% to participating B2B websites / 3.5% Foundation**; zero utility tokens |
+| **Revenue & Incentives** | Broker captures margin; source websites often receive $0 | Non-custodial USDC settlement split: **95% to participating B2B websites / 5% Foundation**; zero utility tokens |
 | **Auditability** | Black-box proprietary pipeline | Open-source **MIT / Apache-2.0** repository, verifiable zero-PII Arweave/Solana receipts, fail-closed `scanForRawPii` checks |
 
 ---

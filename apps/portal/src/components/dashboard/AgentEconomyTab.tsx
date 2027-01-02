@@ -402,7 +402,7 @@ export function AgentEconomyTab({ api, nodeUrl, defaultUnionId, copyText, notify
               Agentic Data Economy Endpoints (x402 + Hosted Remote MCP + Panorama Interop)
             </h3>
             <div style={{ fontSize: "0.8rem", color: "rgba(255,255,255,0.72)" }}>
-              Zero-PII guaranteed (<code>piiFields: 0</code>) · Verifiable <code>FTDP_CONSENT_V1</code> receipts · 96.5% Websites / 3.5% FTDF
+              Zero-PII guaranteed (<code>piiFields: 0</code>) · Verifiable <code>FTDP_CONSENT_V1</code> receipts · 95% Websites / 5% FTDF
             </div>
           </div>
           <span className="ftd-dash-pill-dark live">
@@ -702,7 +702,7 @@ export function AgentEconomyTab({ api, nodeUrl, defaultUnionId, copyText, notify
             </div>
           </div>
           <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "#15803D" }}>
-            96.5% Publishers: ${ledgerTotals.publisherShareUsdc.toFixed(4)} USDC · 3.5% FTDF: ${ledgerTotals.protocolFeeUsdc.toFixed(4)} USDC
+            95% Publishers: ${ledgerTotals.publisherShareUsdc.toFixed(4)} USDC · 5% FTDF: ${ledgerTotals.protocolFeeUsdc.toFixed(4)} USDC
           </div>
         </div>
 

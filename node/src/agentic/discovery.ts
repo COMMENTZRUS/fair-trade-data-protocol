@@ -207,7 +207,7 @@ export function buildAgentDiscoveryJson(store: FtdpStore, apiBaseUrl: string) {
         nonceExpirySeconds: 900,
         kThreshold: 20,
         supportsRegionFilter: true,
-        revenueSplit: { publishersPct: 96.5, protocolPct: 3.5 },
+        revenueSplit: { publishersPct: 95, protocolPct: 5 },
         unionsEndpoint: `${cleanApi}/v1/x402/unions`,
         queryTemplate: `${cleanApi}/v1/x402/unions/{id}/query`,
       },
@@ -289,13 +289,13 @@ export function buildLlmsTxt(store: FtdpStore, apiBaseUrl: string): string {
   const unionLines = Object.values(ag.unionCatalog)
     .map(
       (u) =>
-        `- ${u.id} (${u.category}): $${u.pricePerQueryUsdc} USDC/query | 96.5% publishers / 3.5% protocol | zero PII (piiFields: 0) | GET ${cleanApi}/v1/x402/unions/${u.id}/query`
+        `- ${u.id} (${u.category}): $${u.pricePerQueryUsdc} USDC/query | 95% publishers / 5% protocol | zero PII (piiFields: 0) | GET ${cleanApi}/v1/x402/unions/${u.id}/query`
     )
     .join("\n");
 
   return `# Fair Trade Data Protocol (FTDP) — Agentic Data Economy
 
-> Privacy-first B2B behavioral Data Union network settling 100% in USDC (96.5% participating websites / 3.5% Fair Trade Data Foundation). Every licensed payload contains zero raw PII (piiFields: 0) and carries a cryptographically verifiable FTDP_CONSENT_V1 provenance receipt.
+> Privacy-first B2B behavioral Data Union network settling 100% in USDC (95% participating websites / 5% Fair Trade Data Foundation). Every licensed payload contains zero raw PII (piiFields: 0) and carries a cryptographically verifiable FTDP_CONSENT_V1 provenance receipt.
 
 ## Canonical Discovery
 - Web Portal: ${webBase}
@@ -401,7 +401,7 @@ ${MCP_TOOL_NAMES.map((t) => `- ${t}`).join("\n")}
 ## USDC-Only Marketplace Upgrades (Zero Utility Tokens, Zero Staking)
 - Free k>=20 Sample & Quality SLA Score (0-100): GET ${cleanApi}/v1/x402/unions/:id/sample (?topic=&region=)
 - 1-Click USDC Subscription Passes (24h / 30d / Annual): GET ${cleanApi}/v1/subscriptions/plans | POST ${cleanApi}/v1/subscriptions/passes | GET ${cleanApi}/v1/subscriptions/passes/:id/feed?format=sse
-- Compute-to-Data Algorithm Marketplace (pinned SHA-256 V8-WASM, 9 verified built-in kernels incl. DP Sentiment & Aspect Pulse, 85% data / 11.5% author / 3.5% FTDF): GET/POST ${cleanApi}/v1/compute/algorithms | GET ${cleanApi}/v1/compute/sandbox/status | POST ${cleanApi}/v1/compute/algorithms/:id/run | POST ${cleanApi}/v1/psi/evaluate | POST ${cleanApi}/v1/sentiment/analyze
+- Compute-to-Data Algorithm Marketplace (pinned SHA-256 V8-WASM, 9 verified built-in kernels incl. DP Sentiment & Aspect Pulse, 85% data / 10% author / 5% FTDF): GET/POST ${cleanApi}/v1/compute/algorithms | GET ${cleanApi}/v1/compute/sandbox/status | POST ${cleanApi}/v1/compute/algorithms/:id/run | POST ${cleanApi}/v1/psi/evaluate | POST ${cleanApi}/v1/sentiment/analyze
 - Public Escrowed Data Bounties Board (over A2A RFDs): GET/POST ${cleanApi}/v1/bounties | POST ${cleanApi}/v1/bounties/:id/claim | POST ${cleanApi}/v1/bounties/:id/award
 - Free Public-Goods Tier ($0.00) & EU AI Act Art. 53 Training Lineage: GET/POST ${cleanApi}/v1/public-goods/datasets | GET ${cleanApi}/v1/public-goods/datasets/:id/query | GET/POST ${cleanApi}/v1/lineage/manifests | GET ${cleanApi}/v1/lineage/manifests/:id/verify
 

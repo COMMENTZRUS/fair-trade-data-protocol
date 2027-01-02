@@ -23,7 +23,7 @@ test("@ftdp/agent-sdk decodes x402 headers, handles automatic 402->pay->retry, a
     nonce: "du_abcdef1234567890",
     memo: "ftdp:x402:du_abcdef1234567890",
     expiresAt: new Date(Date.now() + 900_000).toISOString(),
-    revenueSplit: { publishersPct: 96.5, protocolPct: 3.5 },
+    revenueSplit: { publishersPct: 95, protocolPct: 5 },
   };
   const encoded = Buffer.from(JSON.stringify(sampleReq), "utf8").toString("base64");
   const decoded = decodeX402Header(encoded);
@@ -156,7 +156,7 @@ test("H14: FtdpAgentClient.queryUnion rejects tampered amountBaseUnits/amountRaw
     nonce: "du_h14_test",
     memo: "ftdp:x402:du_h14_test",
     expiresAt: new Date(Date.now() + 60_000).toISOString(),
-    revenueSplit: { publishersPct: 96.5, protocolPct: 3.5 },
+    revenueSplit: { publishersPct: 95, protocolPct: 5 },
   };
 
   // Inflated amountBaseUnits ($100 while amountUsdc says $0.29)

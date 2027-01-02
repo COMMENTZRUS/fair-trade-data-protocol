@@ -346,7 +346,7 @@ test("Web3 Retargeting Suite: signed Ed25519 offers, k>=20 cohorts, ZK nullifier
   assert.equal(slot.cohortPassAccepted, true);
   assert.equal(slot.attentionTier, "deep");
   assert.equal(slot.attentionMultiplier, 1.85);
-  assert.equal(slot.publisherSplitBps, 9650);
+  assert.equal(slot.publisherSplitBps, 9500);
   assert.ok(slot.suggestedCpmFloorUsdc > 1.5);
   assert.equal(slot.topOfferPreview.offerId, offer.offerId);
 });

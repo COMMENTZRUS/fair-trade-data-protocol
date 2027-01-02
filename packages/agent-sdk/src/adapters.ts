@@ -17,7 +17,7 @@ function buildCoreToolSpecs(client: FtdpAgentClient): ToolSpec[] {
     },
     {
       name: "ftdp_list_unions",
-      description: "List active zero-PII FTDP Data Unions with per-query USDC pricing and 96.5%/3.5% split metadata.",
+      description: "List active zero-PII FTDP Data Unions with per-query USDC pricing and 95%/5% split metadata.",
       jsonSchema: { type: "object", properties: {}, additionalProperties: false },
       run: () => client.listUnions(),
     },

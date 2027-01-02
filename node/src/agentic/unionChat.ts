@@ -438,7 +438,7 @@ export function buildUnionContextPack(
   };
 
   const capabilities = [
-    `Pay-per-query zero-PII cohort licensing via HTTP 402 (x402) in Solana USDC ($${profile.pricePerQueryUsdc} USDC/query; 96.5% publishers / 3.5% FTDF).`,
+    `Pay-per-query zero-PII cohort licensing via HTTP 402 (x402) in Solana USDC ($${profile.pricePerQueryUsdc} USDC/query; 95% publishers / 5% FTDF).`,
     "Live AI agent tool integration via Streamable-HTTP Remote MCP (/mcp) and @ftdp/agent-sdk (Vercel AI SDK, OpenAI Agents SDK, LangGraph).",
     "Privacy-safe behavioral ad targeting & audience segmentation on sister protocol Panorama Protocol with zero raw PII custody.",
     "Audit-grade compliance proof: every licensed response carries a signed FTDP_CONSENT_V1 provenance receipt verifiable at GET /v1/receipts/:id.",

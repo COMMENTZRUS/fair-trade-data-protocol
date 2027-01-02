@@ -92,13 +92,13 @@ async function main() {
   ).wait();
   const topNewsSubAddr = await factory.allUnions(2);
 
-  // Configure Tier-1 splits: 3.5% FTDF Treasury, 55.87% Panorama Sub-Splitter, 40.63% Top News Sub-Splitter
+  // Configure Tier-1 splits: 5% FTDF Treasury, 55% Panorama Sub-Splitter, 40% Top News Sub-Splitter
   const rootUnion = await ethers.getContractAt("FtdpAdminSplitter", rootUnionAddr);
   await (
     await rootUnion.setSharesMulti([
-      { shareholder: ftdfTreasury.address, shares: 350 },
-      { shareholder: panoramaSubAddr, shares: 5587 },
-      { shareholder: topNewsSubAddr, shares: 4063 },
+      { shareholder: ftdfTreasury.address, shares: 500 },
+      { shareholder: panoramaSubAddr, shares: 5500 },
+      { shareholder: topNewsSubAddr, shares: 4000 },
     ])
   ).wait();
 

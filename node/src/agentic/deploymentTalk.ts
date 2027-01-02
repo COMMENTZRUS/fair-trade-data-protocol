@@ -415,8 +415,8 @@ export function buildDeploymentOwnerSnapshot(
         name: u.name,
         pricePerQueryUsdc: cat?.pricePerQueryUsdc ?? 0.25,
         splitPct: {
-          publishers: (cat?.splitBps.publishers ?? 9650) / 100,
-          protocol: (cat?.splitBps.protocol ?? 350) / 100,
+          publishers: (cat?.splitBps.publishers ?? 9500) / 100,
+          protocol: (cat?.splitBps.protocol ?? 500) / 100,
         },
         unionTotalEvents,
         siteEventsInUnion: total,
@@ -783,7 +783,7 @@ function buildOwnerGroundedReply(pack: DeploymentOwnerContextPack, userMessage: 
     `- **Reader Actions:** ${m.outboundClicks} outbound curated clicks · ${m.searchQueriesCount} sanitized on-site searches.`,
     primaryU
       ? `- **Data Union Position:** **${primaryU.name}** — est. **${primaryU.estimatedSharePct}%** share weight (${primaryU.siteEventsInUnion}/${primaryU.unionTotalEvents} events), priced at **$${primaryU.pricePerQueryUsdc} USDC/query** (**${primaryU.splitPct.publishers}%** to publishers).`
-      : "- **Data Union Position:** Enroll in a Data Union to start earning 96.5% USDC payouts.",
+      : "- **Data Union Position:** Enroll in a Data Union to start earning 95% USDC payouts.",
     `- **Compliance:** ${s.verifiedDomains.length} verified domain(s) · \`rawPiiShared: 0\` · ${s.encryptedPiiVaultEntries} local encrypted vault entry(ies).`,
     `\nAsk me about your **top topics & pages**, **outbound clicks & searches**, **audience breakdown**, **how to grow USDC revenue**, or **portfolio comparison** — or copy your **Private Owner Context Pack** on the right into Claude or ChatGPT.`,
   ].join("\n");

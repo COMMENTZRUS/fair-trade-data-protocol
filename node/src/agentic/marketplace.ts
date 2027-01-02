@@ -358,7 +358,7 @@ function issueX402Challenge(params: {
     memo,
     expiresAt: new Date(expiresAtMs).toISOString(),
     revenueSplit: {
-      publishersPct: params.publishersPct ?? 96.5,
+      publishersPct: params.publishersPct ?? 95,
       ...(params.algorithmAuthorPct !== undefined ? { algorithmAuthorPct: params.algorithmAuthorPct } : {}),
       protocolPct: params.protocolPct ?? 3.5,
     },
@@ -839,7 +839,7 @@ export async function mintOrChallengeSubscriptionPass(params: {
     protocolFeeUsdc,
     receiptId: receipt.receiptId,
     txSignature: proof.txSignature,
-    summary: `Minted ${tier} USDC Subscription Pass ${passId} on ${unionId} ($${challenge.amountUsdc} USDC -> 96.5% sites / 3.5% FTDF)`,
+    summary: `Minted ${tier} USDC Subscription Pass ${passId} on ${unionId} ($${challenge.amountUsdc} USDC -> 95% sites / 5% FTDF)`,
   });
   store.persist();
 
@@ -1019,7 +1019,7 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     artifactSha256: wasmPin("alg_ftdp_roas_lift_v1", "0x8a9c4d12e5f07b63a1d4c9e2f8b0a37c51d9e4f2a6b8c0d1e2f3a4b5c6d7e801").sha256,
     baseComputeKind: "conversion_attribution",
     pricePerRunUsdc: 5.0,
-    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
+    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1000, protocol: 500 },
     minKFloor: X402_K_THRESHOLD,
     maxEpsilonPerRun: 1.0,
     status: "active",
@@ -1040,7 +1040,7 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     artifactSha256: wasmPin("alg_ftdp_rag_quality_v1", "0x3f2e1d0c9b8a76543210fedcba9876543210abcdef0123456789abcdef012302").sha256,
     baseComputeKind: "ai_rag_feature_summary",
     pricePerRunUsdc: 2.5,
-    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
+    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1000, protocol: 500 },
     minKFloor: X402_K_THRESHOLD,
     maxEpsilonPerRun: 1.0,
     status: "active",
@@ -1061,7 +1061,7 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     artifactSha256: wasmPin("alg_ftdp_cohort_scorer_v1", "0x11223344556677889900aabbccddeeff00112233445566778899aabbccddee03").sha256,
     baseComputeKind: "cohort_trend_scorer",
     pricePerRunUsdc: 0,
-    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
+    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1000, protocol: 500 },
     minKFloor: X402_K_THRESHOLD,
     maxEpsilonPerRun: 1.0,
     status: "active",
@@ -1082,7 +1082,7 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     artifactSha256: wasmPin("alg_ftdp_dp_synthetic_v1", "0x99887766554433221100ffeeddccbbaa99887766554433221100ffeeddccbb04").sha256,
     baseComputeKind: "dp_synthetic_export",
     pricePerRunUsdc: 10.0,
-    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
+    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1000, protocol: 500 },
     minKFloor: X402_K_THRESHOLD,
     maxEpsilonPerRun: 1.0,
     status: "active",
@@ -1103,7 +1103,7 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     artifactSha256: wasmPin("alg_ftdp_audience_overlap_v1", "0x0000").sha256,
     baseComputeKind: "audience_overlap",
     pricePerRunUsdc: 3.5,
-    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
+    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1000, protocol: 500 },
     minKFloor: X402_K_THRESHOLD,
     maxEpsilonPerRun: 1.0,
     status: "active",
@@ -1124,7 +1124,7 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     artifactSha256: wasmPin("alg_ftdp_topic_affinity_v1", "0x0000").sha256,
     baseComputeKind: "topic_affinity_lift",
     pricePerRunUsdc: 2.0,
-    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
+    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1000, protocol: 500 },
     minKFloor: X402_K_THRESHOLD,
     maxEpsilonPerRun: 1.5,
     status: "active",
@@ -1145,7 +1145,7 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     artifactSha256: wasmPin("alg_ftdp_engagement_bench_v1", "0x0000").sha256,
     baseComputeKind: "engagement_benchmark",
     pricePerRunUsdc: 1.5,
-    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
+    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1000, protocol: 500 },
     minKFloor: X402_K_THRESHOLD,
     maxEpsilonPerRun: 1.5,
     status: "active",
@@ -1166,7 +1166,7 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     artifactSha256: wasmPin("alg_ftdp_psi_match_v1", "0x0000").sha256,
     baseComputeKind: "psi_conversion_match",
     pricePerRunUsdc: 4.0,
-    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
+    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1000, protocol: 500 },
     minKFloor: X402_K_THRESHOLD,
     maxEpsilonPerRun: 1.0,
     status: "active",
@@ -1187,7 +1187,7 @@ const DEFAULT_COMPUTE_ALGORITHMS: Omit<ComputeAlgorithmRecord, "runCount" | "tot
     artifactSha256: wasmPin("alg_ftdp_sentiment_pulse_v1", "0x0000").sha256,
     baseComputeKind: "sentiment_analysis",
     pricePerRunUsdc: 2.5,
-    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
+    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1000, protocol: 500 },
     minKFloor: X402_K_THRESHOLD,
     maxEpsilonPerRun: 1.5,
     status: "active",
@@ -1299,6 +1299,13 @@ export function ensureDefaultComputeAlgorithms(store: FtdpStore): Record<string,
       }
       if (typeof existing.minKFloor !== "number" || existing.minKFloor < X402_K_THRESHOLD) {
         existing.minKFloor = X402_K_THRESHOLD;
+      }
+      if (
+        existing.revenueSplitBps?.dataOwners === 8500 &&
+        existing.revenueSplitBps?.algorithmAuthor === 1150 &&
+        existing.revenueSplitBps?.protocol === 350
+      ) {
+        existing.revenueSplitBps = { dataOwners: 8500, algorithmAuthor: 1000, protocol: 500 };
       }
       if (typeof existing.description === "string" && existing.description.includes("k>=10")) {
         existing.description = existing.description.replace(/k>=10/g, `k>=${X402_K_THRESHOLD}`);
@@ -1445,7 +1452,7 @@ export async function publishComputeAlgorithm(params: {
     artifactSha256,
     baseComputeKind,
     pricePerRunUsdc,
-    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1150, protocol: 350 },
+    revenueSplitBps: { dataOwners: 8500, algorithmAuthor: 1000, protocol: 500 },
     minKFloor,
     maxEpsilonPerRun,
     runCount: 0,
@@ -2186,7 +2193,7 @@ export async function executeComputeAlgorithm(params: {
       protocolFeeUsdc,
       receiptId: receipt.receiptId,
       txSignature,
-      summary: `Executed C2D algorithm ${alg.slug} (${alg.runtime}) on ${unionId} ($${settledAmountUsdc} USDC -> 85% data / 11.5% author / 3.5% FTDF)`,
+      summary: `Executed C2D algorithm ${alg.slug} (${alg.runtime}) on ${unionId} ($${settledAmountUsdc} USDC -> 85% data / 10% author / 5% FTDF)`,
     });
     store.persist();
   }

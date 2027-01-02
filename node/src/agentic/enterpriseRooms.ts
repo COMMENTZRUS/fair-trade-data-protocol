@@ -735,8 +735,8 @@ export function createPrivateUnion(
   }
   const pricePerQueryUsdc = Number(rawPrice.toFixed(4));
 
-  const rawSplit = Number(body.publisherSplitBps ?? 9650);
-  const publisherSplitBps = Number.isFinite(rawSplit) ? Math.min(9900, Math.max(5000, Math.round(rawSplit))) : 9650;
+  const rawSplit = Number(body.publisherSplitBps ?? 9500);
+  const publisherSplitBps = Number.isFinite(rawSplit) ? Math.min(9900, Math.max(5000, Math.round(rawSplit))) : 9500;
   const protocolFeeBps = 10000 - publisherSplitBps;
   if (complianceProfile === "HIPAA-DeID" && body.differentialPrivacyEnabled === false) {
     return {
@@ -947,8 +947,8 @@ export function ensureDeploymentPrivateUnion(
   const settlementRail: SettlementRail =
     dep.payoutRail === "ethereum-usdc" ? "ethereum-usdc" : "solana-usdc";
   const pricePerQueryUsdc = 5;
-  const publisherSplitBps = 9650;
-  const protocolFeeBps = 350;
+  const publisherSplitBps = 9500;
+  const protocolFeeBps = 500;
   const nowSec = opts.nowSec ?? Math.floor(Date.now() / 1000);
 
   const salt = ethers.hexlify(crypto.randomBytes(32)).toLowerCase();
@@ -1828,7 +1828,7 @@ export interface CleanRoomComputeOutput {
     quotedPriceUsdc?: number;
     quotedPublisherPoolUsdc?: number;
     quotedFoundationFeeUsdc?: number;
-    splitRatio: "96.5% Partners / 3.5% Foundation";
+    splitRatio: "95% Partners / 5% Foundation";
   };
   attestation: {
     datasetsRoot: string;
@@ -2130,7 +2130,7 @@ export function executeCleanRoomAlgorithm(params: {
     ? 0
     : Number(((Math.min(displayedOverlap, addNoise(totalReturningN)) / Math.max(1, displayedOverlap)) * 100).toFixed(1));
 
-  const publisherPoolUsdc = Number(((priceUsdc * 9650) / 10000).toFixed(4));
+  const publisherPoolUsdc = Number(((priceUsdc * 9500) / 10000).toFixed(4));
   const foundationFeeUsdc = Number((priceUsdc - publisherPoolUsdc).toFixed(4));
 
   // Derive partner share & payout strictly from post-processed noisy totals (zero exact record leakage)
@@ -2227,7 +2227,7 @@ export function executeCleanRoomAlgorithm(params: {
       quotedPriceUsdc: priceUsdc,
       quotedPublisherPoolUsdc: publisherPoolUsdc,
       quotedFoundationFeeUsdc: foundationFeeUsdc,
-      splitRatio: "96.5% Partners / 3.5% Foundation",
+      splitRatio: "95% Partners / 5% Foundation",
     },
     attestation: {
       datasetsRoot,

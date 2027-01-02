@@ -32,7 +32,7 @@ A practical, procurement-ready kit for onboarding our **first 1–3 paying comme
 | **Growth Pilot** | **$1,500 / mo** | Up to 2 Data Unions · REST API + Streamable-HTTP MCP + Snowflake/BigQuery/Databricks export manifest · signed webhook push · dedicated Slack/email channel | **100% credited** toward a signed 12-month annual plan within 30 days of readout |
 | **Enterprise Pilot** | **$2,500 / mo** | Up to 3 Data Unions + optional private/clean-room scoping · full warehouse push + EU AI Act Art. 53 lineage manifest walkthrough · counsel review call on DPA/broker memo · co-authored case study option | **100% credited** toward a signed 12-month annual plan within 30 days of readout |
 
-- **Payment Rails:** Stripe card / invoice (`/v1/billing/stripe/*`) or USDC (`solana-usdc` / `ethereum-usdc`; protocol Data Union split is **96.5% participating B2B websites / 3.5% FTDF**).
+- **Payment Rails:** Stripe card / invoice (`/v1/billing/stripe/*`) or USDC (`solana-usdc` / `ethereum-usdc`; protocol Data Union split is **95% participating B2B websites / 5% FTDF**).
 - **No Auto-Lock-In:** Pilot terminates cleanly at Day 30 unless converted to a monthly or annual Order Form.
 - **Commercial Terms Placeholder:** `[TO BE CONFIRMED BY SALES / LEGAL — exact query quota, SLA remedies, tax handling, and annual commitment floor]`.
 
@@ -145,7 +145,7 @@ FTDP natively ships the **`ftdp-warehouse-export.v1`** schema with explicit colu
 | **Qualified Clicks / Leads** | `[MEASURE — DO NOT FABRICATE]` | `[MEASURE — DO NOT FABRICATE]` | `[MEASURE — DO NOT FABRICATE]` |
 | **Epoch Freshness (Median / P95)** | N/A | `[MEASURE — DO NOT FABRICATE]` | — |
 | **Bot / Invalid / PII Rejections** | `[MEASURE — DO NOT FABRICATE]` | `[MEASURE — DO NOT FABRICATE]` | — |
-| **USDC Settled to Publishers (96.5% share)** | N/A | `[MEASURE — DO NOT FABRICATE]` | — |
+| **USDC Settled to Publishers (95% share)** | N/A | `[MEASURE — DO NOT FABRICATE]` | — |
 
 ### 4. Customer & Publisher Quotes (Optional)
 > `"[REAL APPROVED QUOTE FROM BUYER — DO NOT FABRICATE]"`

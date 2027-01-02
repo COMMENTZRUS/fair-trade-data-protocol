@@ -19,7 +19,7 @@ Data Unions compose via `AutoPullSplitter`:
 ```text
 FTDP Market.purchase() / Direct Buyer Payment (USDC; optional legacy EVM FTD / native token reference only)
  └── Tier-1: Root Data Union Splitter (e.g. "News & Curation Data Union")
-      ├── FTDF Protocol Treasury (3.5% shares — canonical 96.5% / 3.5% split)
+      ├── FTDF Protocol Treasury (5% shares — canonical 95% / 5% split)
       ├── Tier-2: Panorama Sub-Splitter (AutoPull, e.g. 56.5% shares)
       │    ├── Panorama Operator Share (e.g. 30%)
       │    └── Opted-In Panorama Users & Mobile Nodes (70%, weighted by verified contribution)

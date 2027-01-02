@@ -331,9 +331,9 @@ export const FALLBACK_UNIONS: LiveUnionItem[] = [
     name: "Panorama Behavioral & Shopping Intent",
     category: "behavioral-ads",
     description:
-      "Flagship zero-PII B2B Data Union pooling open-web shopping intent, product research, browsing cohorts, and CTR/engagement benchmarks settled 96.5% to verified websites in USDC.",
+      "Flagship zero-PII B2B Data Union pooling open-web shopping intent, product research, browsing cohorts, and CTR/engagement benchmarks settled directly to verified websites in USDC.",
     pricePerQueryUsdc: 0.25,
-    splitBps: { publishers: 9650, protocol: 350 },
+    splitBps: { publishers: 9500, protocol: 500 },
     zeroPiiGuaranteed: true,
     piiFields: 0,
     contributorCount: 0,
@@ -352,9 +352,9 @@ export const FALLBACK_UNIONS: LiveUnionItem[] = [
     name: "E-Commerce & Shopping Intent",
     category: "ecommerce-shopping",
     description:
-      "Pure retail & D2C shopping intent co-op pooling zero-PII product research, comparison stages, category-level cart abandonment velocity, device mix, and coarse regional demand — settled 96.5% to verified merchants & sites in USDC.",
+      "Pure retail & D2C shopping intent co-op pooling zero-PII product research, comparison stages, category-level cart abandonment velocity, device mix, and coarse regional demand — settled directly to verified merchants & sites in USDC.",
     pricePerQueryUsdc: 0.35,
-    splitBps: { publishers: 9650, protocol: 350 },
+    splitBps: { publishers: 9500, protocol: 500 },
     zeroPiiGuaranteed: true,
     piiFields: 0,
     contributorCount: 0,
@@ -376,7 +376,7 @@ export const FALLBACK_UNIONS: LiveUnionItem[] = [
     description:
       "Ethically consented, zero-PII human reading-depth, scroll completion, topic taxonomy, and curated open-web signals licensed for LLM training, RLHF quality weighting, and real-time RAG grounding — backed by FTDP_CONSENT_V1 receipts.",
     pricePerQueryUsdc: 0.5,
-    splitBps: { publishers: 9650, protocol: 350 },
+    splitBps: { publishers: 9500, protocol: 500 },
     zeroPiiGuaranteed: true,
     piiFields: 0,
     contributorCount: 0,
@@ -398,7 +398,7 @@ export const FALLBACK_UNIONS: LiveUnionItem[] = [
     description:
       "Local Journalism & Independent Publisher Syndication Co-op — hundreds of local newsrooms, niche blogs & Top News-style aggregators pooling zero-PII breaking news velocity, editorial dwell time & curation signals for 1-click national ad buys, proved daily at 3 AM ET with RISC Zero and settled dynamically via Solana MultiSplitter USDC without 40–60% ad-tech cuts.",
     pricePerQueryUsdc: 0.15,
-    splitBps: { publishers: 9650, protocol: 350 },
+    splitBps: { publishers: 9500, protocol: 500 },
     zeroPiiGuaranteed: true,
     piiFields: 0,
     contributorCount: 0,
@@ -418,7 +418,7 @@ export const FALLBACK_UNIONS: LiveUnionItem[] = [
     description:
       "Aggregated video engagement, forum discussion velocity, category ratings, and portable non-PII creator/community momentum cohorts.",
     pricePerQueryUsdc: 0.2,
-    splitBps: { publishers: 9650, protocol: 350 },
+    splitBps: { publishers: 9500, protocol: 500 },
     zeroPiiGuaranteed: true,
     piiFields: 0,
     contributorCount: 0,
@@ -450,7 +450,7 @@ export function defaultPlans(basePrice: number): SubscriptionPlan[] {
       queryQuota: 100,
       currency: "USDC",
       zeroTokensRequired: true,
-      splitBps: { publishers: 9650, protocol: 350 },
+      splitBps: { publishers: 9500, protocol: 500 },
     },
     {
       tier: "30d",
@@ -460,7 +460,7 @@ export function defaultPlans(basePrice: number): SubscriptionPlan[] {
       queryQuota: 1_500,
       currency: "USDC",
       zeroTokensRequired: true,
-      splitBps: { publishers: 9650, protocol: 350 },
+      splitBps: { publishers: 9500, protocol: 500 },
     },
     {
       tier: "annual",
@@ -470,7 +470,7 @@ export function defaultPlans(basePrice: number): SubscriptionPlan[] {
       queryQuota: 25_000,
       currency: "USDC",
       zeroTokensRequired: true,
-      splitBps: { publishers: 9650, protocol: 350 },
+      splitBps: { publishers: 9500, protocol: 500 },
     },
   ];
 }
@@ -1834,7 +1834,7 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
                             ${plan.priceUsdc} <span style={{ fontSize: "0.78rem", color: "var(--v2-slate)", fontWeight: 600 }}>USDC</span>
                           </div>
                           <div style={{ fontSize: "0.8rem", color: "var(--v2-slate)" }}>
-                            {plan.queryQuota.toLocaleString()} queries · 96.5% sites / 3.5% FTDF · Zero tokens
+                            {plan.queryQuota.toLocaleString()} queries · 95% sites / 5% FTDF · Zero tokens
                           </div>
                           <button type="button" className="v2-btn v2-btn-primary v2-btn-sm" disabled={passBusy} onClick={() => goToCheckout(selectedUnion.id, plan.tier)}>
                             {`Subscribe (${plan.tier.toUpperCase()}) →`}
@@ -2192,7 +2192,7 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
               <p style={{ color: "var(--v2-slate)", maxWidth: 760, margin: 0 }}>
                 Instead of downloading raw data, bring verified analytics programs directly to the data. Every run stays
                 strictly anonymous (10+ person groups) and automatically splits each US Dollar payment:{" "}
-                <strong>85% to participating websites, 11.5% to the algorithm creator, and 3.5% to the Fair Trade Data Foundation</strong>.
+                <strong>85% to participating websites, 10% to the algorithm creator, and 5% to the Fair Trade Data Foundation</strong>.
               </p>
             </div>
 
@@ -2332,7 +2332,7 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
             </div>
 
             <form className="v2-card" style={{ padding: 22 }} onSubmit={(e) => void handlePublishAlgorithm(e)}>
-              <h3 style={{ margin: "0 0 12px", color: "var(--v2-navy)" }}>Publish Your Pinned-SHA-256 Algorithm (Earn 11.5% USDC Per Run)</h3>
+              <h3 style={{ margin: "0 0 12px", color: "var(--v2-navy)" }}>Publish Your Pinned-SHA-256 Algorithm (Earn 10% USDC Per Run)</h3>
               <div className="v2-grid-2" style={{ gap: 12, marginBottom: 12 }}>
                 <input required placeholder="Algorithm Name" value={newAlgName} onChange={(e) => setNewAlgName(e.target.value)} style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }} />
                 <select value={newAlgRuntime} onChange={(e) => setNewAlgRuntime(e.target.value as "wasm" | "docker")} style={{ padding: "9px 12px", borderRadius: 8, border: "1px solid var(--v2-border)" }}>
@@ -2495,7 +2495,7 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
           <div className="v2-grid-3" style={{ gap: 18, marginBottom: 18 }}>
             <div className="v2-card" style={{ padding: 22 }}>
               <span className="v2-pill live" style={{ marginBottom: 10 }}>For Websites &amp; Publishers</span>
-              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.14rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 6px" }}>Pool Safe Trends &amp; Keep 96.5% in US Dollars</h3>
+              <h3 style={{ fontFamily: "var(--ftd-font-body)", fontSize: "1.14rem", fontWeight: 700, color: "var(--v2-navy)", margin: "0 0 6px" }}>Pool Safe Trends &amp; Earn Direct US Dollar Payouts</h3>
               <p style={{ fontSize: "0.88rem", color: "var(--v2-slate)", lineHeight: 1.5, marginBottom: 12 }}>
                 Add one lightweight tag to your site. Every day at <strong>3:00 AM ET</strong>, shares update automatically
                 to match your contribution — paid directly in digital US Dollars (USDC).
@@ -2526,7 +2526,7 @@ df_csv = pd.read_csv(io.StringIO(csv.text))
               { title: "100% Digital US Dollars", sub: `No special tokens or staking required (${SOLANA_MAINNET_PROGRAMS.adminUnion.programId.slice(0, 6)}...${SOLANA_MAINNET_PROGRAMS.adminUnion.programId.slice(-4)}).` },
               { title: "AI-Agent Ready", sub: "Pay-per-query USDC billing plus 13 ready-made MCP tools." },
               { title: "Verifiable Receipts", sub: "Permanent zero-PII proof receipts & EU AI Act training lineage." },
-              { title: "Bring-Your-Code Analytics", sub: "85% websites / 11.5% algorithm creator / 3.5% Foundation." },
+              { title: "Bring-Your-Code Analytics", sub: "Automatic USDC payouts to websites, authors & Foundation." },
             ].map((item) => (
               <div key={item.title} className="v2-card" style={{ padding: 14, background: "#ffffff" }}>
                 <div style={{ fontWeight: 700, fontSize: "0.85rem", color: "var(--v2-navy)", marginBottom: 4 }}>✓ {item.title}</div>

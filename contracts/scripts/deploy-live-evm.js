@@ -147,7 +147,7 @@ async function main() {
     console.log("  5. DataUnionFactory (tracked tokens: [ETH, USDC] or [ETH, USDC, FTD] when FTD token configured)");
     console.log("  6. ComputeToDataEscrow + PrivateDataUnionRegistry + DataCleanRoomEscrow (+ optional FtdAccessStaking if DEPLOY_LEGACY_FTD_TOKEN=true)");
     if (opts.with3TierUnion) {
-      console.log("  7. 3-Tier Cascading Data Union: Tier-1 Root -> FTDF(3.5%) + Panorama(35.55%) + Streamy(25.4%) + Tier-2 Comment(35.55%) -> Tier-3 Top News(55%) & RateMyVideo(45%)");
+      console.log("  7. 3-Tier Cascading Data Union: Tier-1 Root -> FTDF(5%) + Panorama(35%) + Streamy(25%) + Tier-2 Comment(35%) -> Tier-3 Top News(55%) & RateMyVideo(45%)");
     }
     console.log("  8. Ownership handover to FTDF_MULTISIG_ADDRESS + write contracts/deployments/" + net.name + ".json");
     console.log("  Note: RiscZeroUnionSettlement is deployed separately per union once verifier & pinned imageId are ready.");
@@ -281,10 +281,10 @@ async function main() {
     const rootContract = new ethers.Contract(rootAddr, splitterAbi, wallet);
     await (
       await rootContract.setSharesMulti([
-        { shareholder: multisig, shares: 350n },
-        { shareholder: panoramaSub, shares: 3555n },
-        { shareholder: streamySub, shares: 2540n },
-        { shareholder: commentSub, shares: 3555n },
+        { shareholder: multisig, shares: 500n },
+        { shareholder: panoramaSub, shares: 3500n },
+        { shareholder: streamySub, shares: 2500n },
+        { shareholder: commentSub, shares: 3500n },
       ])
     ).wait();
 

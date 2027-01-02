@@ -185,8 +185,8 @@
       "kThreshold": 20,
       "supportsRegionFilter": true,
       "revenueSplit": {
-        "publishersPct": 96.5,
-        "protocolPct": 3.5
+        "publishersPct": 95,
+        "protocolPct": 5
       },
       "unionsEndpoint": "https://ftdp-node-production.up.railway.app/v1/x402/unions",
       "queryTemplate": "https://ftdp-node-production.up.railway.app/v1/x402/unions/{id}/query"
@@ -265,7 +265,7 @@
       "name": "Panorama Behavioral & Shopping Intent",
       "category": "behavioral-ads",
       "pricePerQueryUsdc": 0.25,
-      "splitBps": { "publishers": 9650, "protocol": 350 },
+      "splitBps": { "publishers": 9500, "protocol": 500 },
       "zeroPiiGuaranteed": true,
       "queryUrl": "https://ftdp-node-production.up.railway.app/v1/x402/unions/ftdp-panorama-behavioral-ad-union/query"
     },
@@ -274,7 +274,7 @@
       "name": "E-Commerce & Shopping Intent",
       "category": "ecommerce-shopping",
       "pricePerQueryUsdc": 0.35,
-      "splitBps": { "publishers": 9650, "protocol": 350 },
+      "splitBps": { "publishers": 9500, "protocol": 500 },
       "zeroPiiGuaranteed": true,
       "queryUrl": "https://ftdp-node-production.up.railway.app/v1/x402/unions/du_ecommerce_shopping_intent/query"
     },
@@ -283,7 +283,7 @@
       "name": "Verified AI Training & RAG",
       "category": "ai-training-rag",
       "pricePerQueryUsdc": 0.5,
-      "splitBps": { "publishers": 9650, "protocol": 350 },
+      "splitBps": { "publishers": 9500, "protocol": 500 },
       "zeroPiiGuaranteed": true,
       "queryUrl": "https://ftdp-node-production.up.railway.app/v1/x402/unions/du_ai_training_verified/query"
     },
@@ -292,7 +292,7 @@
       "name": "News, Media & Crypto Pulse",
       "category": "crypto-news",
       "pricePerQueryUsdc": 0.15,
-      "splitBps": { "publishers": 9650, "protocol": 350 },
+      "splitBps": { "publishers": 9500, "protocol": 500 },
       "zeroPiiGuaranteed": true,
       "queryUrl": "https://ftdp-node-production.up.railway.app/v1/x402/unions/du_topnews_crypto_pulse/query"
     },
@@ -301,7 +301,7 @@
       "name": "Creator & Community Trends",
       "category": "ugc-creator",
       "pricePerQueryUsdc": 0.2,
-      "splitBps": { "publishers": 9650, "protocol": 350 },
+      "splitBps": { "publishers": 9500, "protocol": 500 },
       "zeroPiiGuaranteed": true,
       "queryUrl": "https://ftdp-node-production.up.railway.app/v1/x402/unions/du_ugc_creator_trends/query"
     }

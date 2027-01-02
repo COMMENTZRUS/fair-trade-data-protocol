@@ -12,7 +12,7 @@ Your private, searchable **Living History** inside Chrome, Brave, and Firefox �
   - *Save-on-submit profile entries:* passive `submit`-only capture of allowlisted non-sensitive fields (`email`, `name`, `phone`, `postal-code`, `address`, `organization`); hard-blocks `password`, `hidden`, `cc-*`, `one-time-code`, SSNs, health/tax/banking fields, and auth/checkout forms.
   - *Coarse location & traits:* optional local city/ZIP3 override + user-entered traits stored inside the encrypted vault (`PBKDF2-SHA256 600,000 iter + AES-256-GCM` with `RSA-OAEP-2048` sealed inbox when locked under a passphrase).
   - *FHE-ready export:* exports a typed plain schema (`tfhe` | `bfv` | `ckks`). Note: AES-256-GCM ciphertexts are **not** directly FHE-computable and must be re-encrypted under the target FHE scheme's public key on-device before any external compute.
-- **Pure B2B Revenue Split:** Zero wallet setup and zero individual consumer payouts — **96.5%** of Data Union USDC revenue supports verified websites & publishers (**3.5%** sustains the Fair Trade Data Foundation).
+- **Pure B2B Revenue Split:** Zero wallet setup and zero individual consumer payouts — **95%** of Data Union USDC revenue supports verified websites & publishers (**5%** sustains the Fair Trade Data Foundation).
 
 ## Build & Test
 ```bash

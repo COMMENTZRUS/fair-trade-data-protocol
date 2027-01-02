@@ -41,7 +41,7 @@ export interface FiatRevenueLedgerEntry {
   receiptId: string;
   currency: "USD";
   grossAmountUsd: number;
-  splitBps: { publishers: 9650; protocol: 350 };
+  splitBps: { publishers: 9500; protocol: 500 };
   publishersShareUsd: number;
   protocolShareUsd: number;
   settlementStatus: "pending_batch_usdc" | "settled_usdc" | "refunded" | "disputed";
@@ -63,7 +63,7 @@ const MAX_FIAT_LEDGER_ENTRIES = 5_000;
 const MAX_RECEIPTS = 5_000;
 const DEFAULT_UNION_ID = "ftdp-panorama-behavioral-ad-union";
 
-export const UNION_FIAT_SPLIT_BPS = { publishers: 9650 as const, protocol: 350 as const };
+export const UNION_FIAT_SPLIT_BPS = { publishers: 9500 as const, protocol: 500 as const };
 
 function getStripeSecretKey(): string {
   return (process.env.STRIPE_SECRET_KEY || "").trim();
@@ -379,7 +379,7 @@ export async function createUnionStripeCheckout(params: {
   form.set("line_items[0][price_data][product_data][name]", `FTDP ${profile.name} — ${selectedPlan.label}`);
   form.set(
     "line_items[0][price_data][product_data][description]",
-    `Zero-PII Data Union pass (${selectedPlan.queryQuota.toLocaleString("en-US")} queries) · 96.5% publishers / 3.5% protocol`
+    `Zero-PII Data Union pass (${selectedPlan.queryQuota.toLocaleString("en-US")} queries) · 95% publishers / 5% protocol`
   );
   if (tier === "enterprise-invoice") {
     form.set("invoice_creation[enabled]", "true");
@@ -470,7 +470,7 @@ function extractStringId(value: unknown): string {
 /**
  * Verifies Stripe-Signature HMAC-SHA256 on raw webhook body, prevents replay,
  * idempotently provisions a Data Union pass with parity to x402 USDC passes,
- * and logs fiat revenue separately in `agentic.fiatRevenueLedger` (96.5% / 3.5% split).
+ * and logs fiat revenue separately in `agentic.fiatRevenueLedger` (95% / 5% split).
  */
 export function handleUnionStripeWebhookEvent(params: {
   store: FtdpStore;
@@ -676,7 +676,7 @@ export function handleUnionStripeWebhookEvent(params: {
         protocolFeeUsdc: 0,
         receiptId: receipt.receiptId,
         txSignature: txRef,
-        summary: `Provisioned ${tier} Stripe pass ${passId} on ${unionId} ($${paidUsd} USD fiat recorded separately: 96.5% publishers / 3.5% protocol pending batch USDC settlement)`,
+        summary: `Provisioned ${tier} Stripe pass ${passId} on ${unionId} ($${paidUsd} USD fiat recorded separately: 95% publishers / 5% protocol pending batch USDC settlement)`,
       });
 
       processedEvents[eventId] = nowSec;

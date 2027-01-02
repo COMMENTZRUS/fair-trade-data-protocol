@@ -240,7 +240,7 @@ export function DataFeedsPricingPage({
             >
               Buy verified, anonymous web intent feeds for ads, Snowflake/BigQuery pipelines, and AI
               agents. Pay per query over HTTP x402 or grab a fixed-quota pass —{" "}
-              <strong style={{ color: "#fde09b" }}>96.5%</strong> flows directly to participating
+              <strong style={{ color: "#fde09b" }}>95%</strong> flows directly to participating
               websites in USDC.
             </p>
 
@@ -287,7 +287,7 @@ export function DataFeedsPricingPage({
               { label: "Personal Info Shared", value: "0 Bytes", sub: "k≥20 + Discrete Gaussian DP" },
               {
                 label: "Revenue Split",
-                value: "96.5% / 3.5%",
+                value: "95% / 5%",
                 sub: stripeCardLive ? "USDC (x402) · Card / Invoice" : "USDC (x402) · Enterprise Invoice",
               },
             ].map((stat) => (
@@ -593,7 +593,7 @@ export function DataFeedsPricingPage({
                   <ul style={{ listStyle: "none", padding: 0, margin: "14px 0 18px", display: "grid", gap: 7, fontSize: "0.84rem", color: "var(--v2-navy)" }}>
                     <li>✓ <strong>{plan.queryQuota.toLocaleString("en-US")}</strong> included queries</li>
                     <li>✓ REST API, remote MCP &amp; warehouse exports</li>
-                    <li>✓ 96.5% split to participating publishers</li>
+                    <li>✓ 95% split to participating publishers</li>
                     <li>✓ {stripeCardLive ? "USDC or Card / ACH / Invoice" : "Instant USDC checkout"}</li>
                   </ul>
                   <div style={{ marginTop: "auto" }}>

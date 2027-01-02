@@ -967,7 +967,7 @@ export function HistoricalImportTab(props: HistoricalImportTabProps) {
               device so you can search and chat with past research, while its built-in{" "}
               <strong>RISC Zero Light Verification Node</strong> verifies zero-PII Data Union integrity proofs
               every 10 minutes. All Data Union USDC licensing revenue goes strictly to verified B2B websites
-              &amp; publishers (<strong>96.5% Websites / 3.5% Foundation</strong>).
+              &amp; publishers (<strong>95% Websites / 5% Foundation</strong>).
             </p>
           </div>
         </div>

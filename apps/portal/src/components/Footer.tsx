@@ -79,7 +79,7 @@ export function Footer({
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
               <span className="v2-pill dark-live">● Live Today</span>
               <span className="v2-pill" style={{ background: "rgba(228, 156, 48, 0.16)", color: "#fde68a", borderColor: "rgba(228, 156, 48, 0.35)" }}>
-                96.5% Websites / 3.5% Foundation
+                Direct USDC Payouts
               </span>
             </div>
           </div>

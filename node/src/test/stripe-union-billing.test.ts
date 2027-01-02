@@ -268,11 +268,11 @@ test("Stripe union billing: checkout validation, HMAC verification, idempotency,
     assert.equal(whDupSess.status, 200);
     assert.equal(JSON.parse(whDupSess.body).duplicate, true);
 
-    // Check fiat ledger separation & exact 96.5% / 3.5% split
+    // Check fiat ledger separation & exact 95% / 5% split
     const fiatLedger = (ag as unknown as { fiatRevenueLedger: FiatRevenueLedgerEntry[] }).fiatRevenueLedger;
     assert.equal(fiatLedger.length, 1);
     assert.equal(fiatLedger[0].grossAmountUsd, expected30d.priceUsdc);
-    assert.deepEqual(fiatLedger[0].splitBps, { publishers: 9650, protocol: 350 });
+    assert.deepEqual(fiatLedger[0].splitBps, { publishers: 9500, protocol: 500 });
     assert.equal(
       Number((fiatLedger[0].publishersShareUsd + fiatLedger[0].protocolShareUsd).toFixed(6)),
       expected30d.priceUsdc

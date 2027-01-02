@@ -557,11 +557,11 @@ const DEFAULT_UNION_PROFILES: UnionCatalogProfile[] = [
     name: "Panorama Behavioral & Shopping Intent",
     category: "behavioral-ads",
     description:
-      "Flagship zero-PII B2B Data Union pooling open-web shopping intent, product research, browsing cohorts, and CTR/engagement benchmarks settled 96.5% to verified websites in USDC.",
+      "Flagship zero-PII B2B Data Union pooling open-web shopping intent, product research, browsing cohorts, and CTR/engagement benchmarks settled 95% to verified websites in USDC.",
     pricePerQueryUsdc: 0.25,
     minPriceUsdc: 0.05,
     maxPriceUsdc: 10.0,
-    splitBps: { publishers: 9650, protocol: 350 },
+    splitBps: { publishers: 9500, protocol: 500 },
     zeroPiiGuaranteed: true,
     schema: {
       topic: "string",
@@ -579,11 +579,11 @@ const DEFAULT_UNION_PROFILES: UnionCatalogProfile[] = [
     name: "E-Commerce & Shopping Intent",
     category: "ecommerce-shopping",
     description:
-      "Pure retail & D2C shopping intent co-op pooling zero-PII product research, price/spec comparison stages, category-level cart abandonment velocity, device mix, and coarse regional demand — settled 96.5% to verified merchants & sites in USDC.",
+      "Pure retail & D2C shopping intent co-op pooling zero-PII product research, price/spec comparison stages, category-level cart abandonment velocity, device mix, and coarse regional demand — settled 95% to verified merchants & sites in USDC.",
     pricePerQueryUsdc: 0.35,
     minPriceUsdc: 0.1,
     maxPriceUsdc: 15.0,
-    splitBps: { publishers: 9650, protocol: 350 },
+    splitBps: { publishers: 9500, protocol: 500 },
     zeroPiiGuaranteed: true,
     schema: {
       topic: "string (product category / vertical slug — zero SKUs, zero order IDs)",
@@ -606,7 +606,7 @@ const DEFAULT_UNION_PROFILES: UnionCatalogProfile[] = [
     pricePerQueryUsdc: 0.5,
     minPriceUsdc: 0.1,
     maxPriceUsdc: 20.0,
-    splitBps: { publishers: 9650, protocol: 350 },
+    splitBps: { publishers: 9500, protocol: 500 },
     zeroPiiGuaranteed: true,
     schema: {
       topic: "string (verified editorial / open-web taxonomy slug)",
@@ -629,7 +629,7 @@ const DEFAULT_UNION_PROFILES: UnionCatalogProfile[] = [
     pricePerQueryUsdc: 0.15,
     minPriceUsdc: 0.05,
     maxPriceUsdc: 5.0,
-    splitBps: { publishers: 9650, protocol: 350 },
+    splitBps: { publishers: 9500, protocol: 500 },
     zeroPiiGuaranteed: true,
     schema: {
       topic: "string (normalized editorial category slug)",
@@ -650,7 +650,7 @@ const DEFAULT_UNION_PROFILES: UnionCatalogProfile[] = [
     pricePerQueryUsdc: 0.2,
     minPriceUsdc: 0.05,
     maxPriceUsdc: 5.0,
-    splitBps: { publishers: 9650, protocol: 350 },
+    splitBps: { publishers: 9500, protocol: 500 },
     zeroPiiGuaranteed: true,
     schema: {
       category: "string",
@@ -784,6 +784,21 @@ export function ensureAgenticState(store: FtdpStore): AgenticState {
         ag.unionCatalog[def.id].minPriceUsdc = def.minPriceUsdc;
         ag.unionCatalog[def.id].maxPriceUsdc = def.maxPriceUsdc;
       }
+      if (
+        ag.unionCatalog[def.id].splitBps?.publishers === 9650 &&
+        ag.unionCatalog[def.id].splitBps?.protocol === 350
+      ) {
+        ag.unionCatalog[def.id].splitBps = { publishers: 9500, protocol: 500 };
+      }
+    }
+  }
+  // Migrate any other persisted union carrying the legacy 96.5% / 3.5% default split
+  for (const profile of Object.values(ag.unionCatalog)) {
+    if (profile.splitBps?.publishers === 9650 && profile.splitBps?.protocol === 350) {
+      profile.splitBps = { publishers: 9500, protocol: 500 };
+    }
+    if (typeof profile.description === "string" && profile.description.includes("96.5%")) {
+      profile.description = profile.description.replaceAll("96.5%", "95%");
     }
   }
 
@@ -874,11 +889,11 @@ export function ensureAgenticState(store: FtdpStore): AgenticState {
         id: union.id,
         name: union.name,
         category: "data-union",
-        description: `Zero-PII Fair Trade Data Union (${union.id}) settling 96.5% to contributing websites in USDC.`,
+        description: `Zero-PII Fair Trade Data Union (${union.id}) settling 95% to contributing websites in USDC.`,
         pricePerQueryUsdc: 0.25,
         minPriceUsdc: 0.05,
         maxPriceUsdc: 10.0,
-        splitBps: { publishers: 9650, protocol: 350 },
+        splitBps: { publishers: 9500, protocol: 500 },
         zeroPiiGuaranteed: true,
         schema: {
           topic: "string",

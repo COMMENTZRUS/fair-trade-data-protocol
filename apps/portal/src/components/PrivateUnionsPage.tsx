@@ -111,7 +111,7 @@ export function PrivateUnionsPage({
   const [complianceProfile, setComplianceProfile] = useState("US-CCPA");
   const [settlementRail, setSettlementRail] = useState<"solana-usdc" | "ethereum-usdc" | "dual">("solana-usdc");
   const [priceUsdc, setPriceUsdc] = useState("15");
-  const [publisherSplitPct, setPublisherSplitPct] = useState(96.5);
+  const [publisherSplitPct, setPublisherSplitPct] = useState(95);
   const [requireMemberApproval, setRequireMemberApproval] = useState(true);
   const [requireBuyerApproval, setRequireBuyerApproval] = useState(true);
   const [creating, setCreating] = useState(false);
@@ -498,7 +498,7 @@ PrivateDataUnionRegistry.registerPrivateUnion(
                   ["Access Control", "Strict Member & Buyer Allowlists", "Open B2B co-op", "Primarily permissionless", "Closed middleman deals"],
                   ["Setup Complexity", "2-min No-Code Studio", "2-min Connect Site wizard", "Complex CLI / token pools", "Months of legal redline"],
                   ["Personal Data (PII)", "0 Bytes (locked in browser/vault)", "0 Bytes (ZK-verified)", "Varies by publisher", "Often trades raw IDs"],
-                  ["Revenue Split", "Custom (default 96.5% / 3.5%)", "96.5% Sites / 3.5% Foundation", "Pool/marketplace fees", "Middlemen take 40–70%"],
+                  ["Revenue Split", "Custom (default 95% / 5%)", "95% Sites / 5% Foundation", "Pool/marketplace fees", "Middlemen take 40–70%"],
                   ["AI Agent Support", "Native x402, MCP & Receipts", "Native x402, MCP & Receipts", "Limited / manual scripts", "None (PDFs & SFTP)"],
                   ["Compliance Profile", "US-CCPA, SOC 2, HIPAA-DeID", "GDPR / CCPA zero-PII", "Token compliance risk", "High breach liability"],
                 ].map(([cap, priv, pub, ocean, broker], idx) => (

@@ -36,7 +36,7 @@ export function LightNodeGuideBar({ variant = "inline" }: LightNodeGuideBarProps
 
         <p className="v2-guide-showcase-desc">
           A clear, illustrated walkthrough of client-side privacy firewalls, cooperative zero-PII
-          Data Unions, constant-time <strong>96.5%</strong> USDC splitting, 196-byte Groth16 proofs,
+          Data Unions, constant-time USDC splitting, 196-byte Groth16 proofs,
           and 1-of-N browser verification.
         </p>
 

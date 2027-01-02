@@ -60,10 +60,10 @@ const FALLBACK_UNIONS: X402UnionItem[] = [
     id: "ftdp-panorama-behavioral-ad-union",
     name: "Panorama Behavioral & Shopping Intent",
     category: "behavioral-ads",
-    description: "Flagship zero-PII B2B Data Union pooling open-web shopping intent, product research, browsing cohorts, and CTR benchmarks settled 96.5% to verified websites.",
+    description: "Flagship zero-PII B2B Data Union pooling open-web shopping intent, product research, browsing cohorts, and CTR benchmarks settled directly to verified websites in USDC.",
     pricePerQueryUsdc: 0.25,
     contributorCount: 1,
-    splitBps: { publishers: 9650, protocol: 350 },
+    splitBps: { publishers: 9500, protocol: 500 },
   },
   {
     id: "du_ecommerce_shopping_intent",
@@ -72,7 +72,7 @@ const FALLBACK_UNIONS: X402UnionItem[] = [
     description: "Pure retail & D2C shopping intent co-op pooling zero-PII product research, comparison stages, and category-level cart demand (zero SKUs, zero PII).",
     pricePerQueryUsdc: 0.35,
     contributorCount: 1,
-    splitBps: { publishers: 9650, protocol: 350 },
+    splitBps: { publishers: 9500, protocol: 500 },
   },
   {
     id: "du_ai_training_verified",
@@ -81,7 +81,7 @@ const FALLBACK_UNIONS: X402UnionItem[] = [
     description: "Ethically consented, zero-PII human reading depth, scroll completion, and topic taxonomy corpora for LLM training, RLHF, and real-time RAG.",
     pricePerQueryUsdc: 0.5,
     contributorCount: 1,
-    splitBps: { publishers: 9650, protocol: 350 },
+    splitBps: { publishers: 9500, protocol: 500 },
   },
   {
     id: "du_topnews_crypto_pulse",
@@ -90,7 +90,7 @@ const FALLBACK_UNIONS: X402UnionItem[] = [
     description: "Local Journalism & Independent Publisher Syndication Co-op — hundreds of local newsrooms, niche blogs & Top News-style aggregators pooling zero-PII breaking news velocity, editorial dwell time & curation signals for 1-click national ad buys, proved daily at 3 AM ET with RISC Zero and settled dynamically via Solana MultiSplitter USDC without 40–60% ad-tech cuts.",
     pricePerQueryUsdc: 0.15,
     contributorCount: 1,
-    splitBps: { publishers: 9650, protocol: 350 },
+    splitBps: { publishers: 9500, protocol: 500 },
   },
   {
     id: "du_ugc_creator_trends",
@@ -99,7 +99,7 @@ const FALLBACK_UNIONS: X402UnionItem[] = [
     description: "Aggregated video engagement, forum discussion velocity, and creator/community momentum cohorts.",
     pricePerQueryUsdc: 0.2,
     contributorCount: 1,
-    splitBps: { publishers: 9650, protocol: 350 },
+    splitBps: { publishers: 9500, protocol: 500 },
   },
 ];
 

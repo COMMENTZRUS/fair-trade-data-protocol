@@ -1866,7 +1866,7 @@ export async function handleX402UnionQuery(params: {
   challenge.txSignature = proof.txSignature;
   ag.x402ConsumedTxs[proof.txSignature] = nowSec;
 
-  // Credit 96.5% contributors / 3.5% protocol fair-trade split
+  // Credit 95% contributors / 5% protocol fair-trade split
   const publisherShareUsdc = Number(((challenge.amountUsdc * profile.splitBps.publishers) / 10_000).toFixed(6));
   const protocolFeeUsdc = Number((challenge.amountUsdc - publisherShareUsdc).toFixed(6));
   profile.stats.queriesCount += 1;
@@ -1905,7 +1905,7 @@ export async function handleX402UnionQuery(params: {
     protocolFeeUsdc,
     receiptId: receipt.receiptId,
     txSignature: proof.txSignature,
-    summary: `Settled x402 query on ${unionId} ($${challenge.amountUsdc} USDC -> 96.5% publishers / 3.5% protocol)`,
+    summary: `Settled x402 query on ${unionId} ($${challenge.amountUsdc} USDC -> 95% publishers / 5% protocol)`,
   });
   store.persist();
 

@@ -280,7 +280,7 @@ function MultiSplitterSvg() {
     <svg
       viewBox="0 0 920 246"
       role="img"
-      aria-label="Independent websites stream anonymous tiles into a cooperative Data Union and O(1) MultiSplitter that returns 96.5% of AI licensing USDC to websites and 3.5% to FTDF."
+      aria-label="Independent websites stream anonymous tiles into a cooperative Data Union and O(1) MultiSplitter that returns USDC revenue to websites and FTDF."
       style={{ width: "100%", height: "auto", display: "block" }}
     >
       <rect x="0" y="0" width="920" height="246" rx="14" fill="#f8fafc" stroke="#e2e8f0" />
@@ -297,7 +297,7 @@ function MultiSplitterSvg() {
             {p.name}
           </text>
           <text x="78" y="41" textAnchor="middle" fill="#0f766e" fontSize="10.5" fontFamily="monospace">
-            96.5% USDC back
+            USDC to sites
           </text>
         </g>
       ))}
@@ -328,7 +328,7 @@ function MultiSplitterSvg() {
         <rect x="26" y="76" width="149" height="14" rx="7" fill="#14b8a6" />
         <rect x="175" y="76" width="9" height="14" rx="4" fill="#e49c30" />
         <text x="105" y="112" textAnchor="middle" fill="#fde09b" fontSize="11.5" fontWeight="700">
-          96.5% Sites · 3.5% FTDF
+          Sites · FTDF
         </text>
       </g>
 
@@ -599,7 +599,7 @@ export function LightNodeProgramPage({
             >
               {[
                 { k: "PRIVACY", v: "piiFields: 0", color: ACCENTS.navy },
-                { k: "REVENUE", v: "96.5% / 3.5%", color: ACCENTS.navy },
+                { k: "REVENUE", v: "95% / 5%", color: ACCENTS.navy },
                 { k: "ZK PROOF", v: "196 Bytes", color: ACCENTS.navy },
                 { k: "AUDITING", v: "1-of-N", color: ACCENTS.red },
               ].map((row, idx) => (
@@ -870,7 +870,7 @@ export function LightNodeProgramPage({
         >
           <span>
             <strong>FIG. 02</strong> Independent creators pool zero-PII trends; AI buyers pay USDC
-            into an O(1) MultiSplitter returning 96.5% to websites and 3.5% to FTDF.
+            into an O(1) MultiSplitter returning 95% to websites and 5% to FTDF.
           </span>
           <span className="mono" style={{ fontWeight: 600 }}>Solana + EVM</span>
         </div>
@@ -892,12 +892,12 @@ export function LightNodeProgramPage({
                 marginBottom: 6,
               }}
             >
-              <span style={{ color: ACCENTS.teal }}>96.5% Websites &amp; Publishers</span>
-              <span style={{ color: "#b45309" }}>3.5% FTDF</span>
+              <span style={{ color: ACCENTS.teal }}>95% Websites &amp; Publishers</span>
+              <span style={{ color: "#b45309" }}>5% FTDF</span>
             </div>
             <div style={{ display: "flex", height: 12, borderRadius: 999, overflow: "hidden", marginBottom: "0.95rem" }}>
-              <div style={{ width: "96.5%", background: ACCENTS.teal }} />
-              <div style={{ width: "3.5%", background: ACCENTS.gold }} />
+              <div style={{ width: "95%", background: ACCENTS.teal }} />
+              <div style={{ width: "5%", background: ACCENTS.gold }} />
             </div>
             <p style={{ margin: "0 0 0.7rem", fontSize: "0.91rem", color: ACCENTS.slate, lineHeight: 1.52 }}>
               Settled 100% in canonical USDC with zero consumer wallet setup. Hardened contracts run
@@ -1439,7 +1439,7 @@ export function LightNodeProgramPage({
                 MultiSplitter (Solana &amp; EVM)
               </strong>
               <div style={{ fontSize: "0.84rem", color: ACCENTS.muted }}>
-                AI licensing revenue → 96.5% Websites / 3.5% FTDF · Constant-time claims for
+                AI licensing revenue → Websites &amp; FTDF MultiSplitter · Constant-time claims for
                 unlimited shareholders
               </div>
             </div>
@@ -1492,7 +1492,7 @@ export function LightNodeProgramPage({
                   layer: "USDC Settlement",
                   metric: "Solana & EVM Consensus",
                   color: ACCENTS.blue,
-                  desc: "Inherits L1 Nakamoto security; hardened O(1) MultiSplitters lock in the transparent 96.5% / 3.5% split on-chain.",
+                  desc: "Inherits L1 Nakamoto security; hardened O(1) MultiSplitters enforce revenue splits on-chain.",
                 },
                 {
                   layer: "Receipts & Opt-Out",

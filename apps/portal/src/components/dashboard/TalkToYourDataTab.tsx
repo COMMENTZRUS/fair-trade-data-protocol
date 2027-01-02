@@ -432,7 +432,7 @@ export function TalkToYourDataTab({
               <div style={{ fontSize: "1.06rem", fontWeight: 700, color: "#86efac", marginTop: 2 }}>
                 {snap?.enrolledUnions[0]?.estimatedSharePct ?? 0}%{" "}
                 <span style={{ fontSize: "0.74rem", color: "#cde4f0", fontWeight: 500 }}>
-                  (96.5% pool)
+                  (95% pool)
                 </span>
               </div>
             </div>

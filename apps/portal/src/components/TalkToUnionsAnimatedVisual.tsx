@@ -20,7 +20,7 @@ const SCENARIOS: ChatScenario[] = [
       { bold: "Top Topics:", text: "AI News (38%), Finance (29%), Clean Tech (21%)" },
       { bold: "Engagement:", text: "64s Avg Read Time · 78% Returning Readers" },
       { bold: "Use Cases:", text: "Ethical Panorama Ads & AI Agent Queries" },
-      { bold: "Fair Split:", text: "$0.15 USDC/query · 96.5% Paid to Websites" },
+      { bold: "Fair Split:", text: "$0.15 USDC/query · Direct to Websites" },
     ],
     ctaLabel: "Copy to Your AI Agent",
     exportedBadge: "Markdown · JSON · MCP",

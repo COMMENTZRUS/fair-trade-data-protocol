@@ -268,8 +268,8 @@ test("2, 4, 5 & 7. x402 HTTP 402 pay-per-query, atomic single-use nonce/tx repla
     revenueSplit: { publishersPct: number; protocolPct: number };
   };
   assert.equal(decodedReq.memo, `ftdp:x402:${decodedReq.nonce}`);
-  assert.equal(decodedReq.revenueSplit.publishersPct, 96.5);
-  assert.equal(decodedReq.revenueSplit.protocolPct, 3.5);
+  assert.equal(decodedReq.revenueSplit.publishersPct, 95);
+  assert.equal(decodedReq.revenueSplit.protocolPct, 5);
 
   // 2b. Paid x402 query settles, returns zero-PII cohort + FTDP_CONSENT_V1 receipt + emits signed HMAC webhook
   const paid = await callApi("/v1/x402/unions/du_topnews_crypto_pulse/query", {
@@ -288,8 +288,8 @@ test("2, 4, 5 & 7. x402 HTTP 402 pay-per-query, atomic single-use nonce/tx repla
   assert.equal(paidJson.settled, true);
   assert.equal(paidJson.data.piiFields, 0);
   assert.equal(paidJson.data.totalConsentedSignals, 2);
-  assert.equal(paidJson.payment.publisherShareUsdc, 0.14475);
-  assert.equal(paidJson.payment.protocolFeeUsdc, 0.00525);
+  assert.equal(paidJson.payment.publisherShareUsdc, 0.1425);
+  assert.equal(paidJson.payment.protocolFeeUsdc, 0.0075);
   assert.equal(paidJson.receipt.format, "FTDP_CONSENT_V1");
 
   // 5. Public receipt verifier confirms cryptographic signature
@@ -608,8 +608,8 @@ test("6 & 8. Steward Agent AES-256-GCM BYO LLM key clearing, SSRF guard, Kill Sw
   };
   assert.equal(cleared.cleared, true);
   assert.equal(cleared.data.status, "cleared");
-  assert.equal(cleared.data.cleared.publisherShareUsdc, 9.65);
-  assert.equal(cleared.data.cleared.protocolFeeUsdc, 0.35);
+  assert.equal(cleared.data.cleared.publisherShareUsdc, 9.5);
+  assert.equal(cleared.data.cleared.protocolFeeUsdc, 0.5);
   assert.equal(cleared.receipt.format, "FTDP_CONSENT_V1");
   assert.ok(webhookDeliveries.some((d) => d.headers["X-FTDP-Event"] === "rfd.cleared"));
 
@@ -669,7 +669,7 @@ test("Agentic: Data Union Context Pack (zero-PII) + Direct Union Chat (hosted LL
               {
                 message: {
                   content:
-                    "This union tracks real-time AI and macro-news cohorts with piiFields: 0 and settles 96.5% in USDC.",
+                    "This union tracks real-time AI and macro-news cohorts with piiFields: 0 and settles 95% in USDC.",
                 },
               },
             ],
@@ -755,7 +755,7 @@ test("Agentic: Data Union Context Pack (zero-PII) + Direct Union Chat (hosted LL
   assert.equal(chat1Json.piiFields, 0);
   assert.ok(capturedLlmUrl.includes("generativelanguage.googleapis.com"));
   assert.ok(capturedSystemPrompt.includes("ai-infrastructure"));
-  assert.ok(chat1Json.reply.includes("96.5%"));
+  assert.ok(chat1Json.reply.includes("95%"));
 
   // 4. Rate limit kicks in after chatMaxPerWindow (3) requests from same IP
   const chat2 = await callApi("/v1/unions/du_topnews_crypto_pulse/chat", {
@@ -1326,14 +1326,14 @@ test("Fair Trade Data Passport Extension API enforces zero-PII coarse topics, bl
   assert.equal(ok2.status, 201);
   assert.equal(ok2.headers["Access-Control-Allow-Origin"], "moz-extension://1234-5678-90ab");
 
-  // 3. Stats endpoint returns real live contributor totals & 96.5% / 3.5% split (redacts topTopics/lastSignalAt when unauthenticated)
+  // 3. Stats endpoint returns real live contributor totals & 95% / 5% split (redacts topTopics/lastSignalAt when unauthenticated)
   const statsRes = await callPassport("GET", `/v1/passport/stats?wallet=${encodeURIComponent(userSolWallet)}`);
   assert.equal(statsRes.status, 200);
   const stats = statsRes.json();
   assert.equal(stats.signalsContributed, 2);
   assert.equal(stats.shareUnits, 200);
-  assert.equal(stats.revenueSplit.contributorsPct, 96.5);
-  assert.equal(stats.revenueSplit.protocolPct, 3.5);
+  assert.equal(stats.revenueSplit.contributorsPct, 95);
+  assert.equal(stats.revenueSplit.protocolPct, 5);
   assert.equal(stats.piiFields, 0);
   assert.equal(stats.detailsRedacted, true);
   assert.equal(stats.topTopics.length, 0);

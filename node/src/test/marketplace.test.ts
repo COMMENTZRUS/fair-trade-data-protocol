@@ -232,8 +232,8 @@ test("Ocean-Inspired USDC Marketplace: free k>=10 sample, SLA score, 1-click USD
   assert.equal(algPaid.status, 200);
   const split = algPaid.json.revenueSplitUsdc as { dataOwnersUsdc: number; algorithmAuthorUsdc: number; protocolFeeUsdc: number };
   assert.equal(split.dataOwnersUsdc, 0.85);
-  assert.equal(split.algorithmAuthorUsdc, 0.115);
-  assert.equal(split.protocolFeeUsdc, 0.035);
+  assert.equal(split.algorithmAuthorUsdc, 0.1);
+  assert.equal(split.protocolFeeUsdc, 0.05);
 
   // 5. Public Escrowed Data Bounties Board (unfunded award rejected C6 -> escrow -> claim -> award)
   // Stay within the default $50/day tenant ceiling ($40 pass + $1 C2D algo + $5 bounty = $46)

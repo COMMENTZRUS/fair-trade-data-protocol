@@ -86,7 +86,7 @@ export function PrivateUnionsDashboardTab({
   const [complianceProfile, setComplianceProfile] = useState("US-CCPA");
   const [settlementRail, setSettlementRail] = useState<"solana-usdc" | "ethereum-usdc" | "dual">("solana-usdc");
   const [priceUsdc, setPriceUsdc] = useState("15");
-  const [splitPct, setSplitPct] = useState(96.5);
+  const [splitPct, setSplitPct] = useState(95);
   const [requireMemberApproval, setRequireMemberApproval] = useState(true);
   const [requireBuyerApproval, setRequireBuyerApproval] = useState(true);
 

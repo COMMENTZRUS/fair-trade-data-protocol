@@ -172,7 +172,7 @@ export function PrivateUnionVault3D({
   const buyerCount = finiteOr(union?.buyerCount, 0);
   const depCount = finiteOr(union?.deploymentCount, 0);
   const paused = Boolean(union?.paused);
-  const pubPct = union ? Math.min(100, Math.max(0, Number((finiteOr(union.publisherSplitBps, 9650) / 100).toFixed(1)))) : 96.5;
+  const pubPct = union ? Math.min(100, Math.max(0, Number((finiteOr(union.publisherSplitBps, 9500) / 100).toFixed(1)))) : 95;
   const protoPct = Math.max(0, Number((100 - pubPct).toFixed(1)));
   const railLabel =
     union?.settlementRail === "ethereum-usdc"
@@ -724,7 +724,7 @@ export function PrivacyBudget3DGauge({
   const totalPartnerPct = useMemo(() => {
     if (partners.length === 0) return 0;
     const raw = partners.reduce((acc, p) => acc + Math.max(0, finiteOr(p.sharePct, 0)), 0);
-    return Number(Math.min(100, (raw / 100) * 96.5).toFixed(1));
+    return Number(Math.min(100, (raw / 100) * 95).toFixed(1));
   }, [partners]);
 
   const payoutSlices = useMemo(() => {
@@ -732,7 +732,7 @@ export function PrivacyBudget3DGauge({
       ...partners.map((p, idx) => ({
         key: `${idx}-${p.partnerLabel}`,
         label: p.partnerLabel.length > 14 ? `${p.partnerLabel.slice(0, 13)}…` : p.partnerLabel,
-        pct: Math.max(0, (Math.max(0, finiteOr(p.sharePct, 0)) / 100) * 96.5),
+        pct: Math.max(0, (Math.max(0, finiteOr(p.sharePct, 0)) / 100) * 95),
         usdc: Math.max(0, finiteOr(p.payoutUsdc, 0)),
         pal: PALETTE_3D[idx % 2],
       })),
@@ -757,7 +757,7 @@ export function PrivacyBudget3DGauge({
         <div className="ftd-viz3d-eyebrow">3D PRIVACY &amp; PAYOUT RINGS</div>
         <h3 className="ftd-viz3d-title">ε-DP Budget &amp; Partner Split</h3>
         <div className="ftd-viz3d-sub" style={{ marginBottom: "0.9em" }}>
-          Hard mathematical privacy ceiling + automatic 96.5% / 3.5% USDC escrow split
+          Hard mathematical privacy ceiling + automatic 95% / 5% USDC escrow split
         </div>
       </div>
 

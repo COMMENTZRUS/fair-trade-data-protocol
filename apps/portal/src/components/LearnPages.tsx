@@ -105,7 +105,7 @@ const JOURNEY_STEPS = [
       domainAndCors: "Merkle Consent Root & Access Grant Verified ✓",
       unionShares: "1,400 publisher shares locked at pre-deposit RPS",
       b2bRevenue: "$3,377.50 USDC accrued (14% of $24,125 publisher pool)",
-      privacyGuarantee: "96.5% ($24,125) goes to participating websites; 3.5% ($875) funds FTDF public goods.",
+      privacyGuarantee: "95% ($23,750) goes to participating websites; 5% ($1,250) funds FTDF public goods.",
     },
   },
   {
@@ -395,11 +395,11 @@ function MultiSplitterSimulator() {
   const [ftdfTreasury, setFtdfTreasury] = useState(0);
   const [claimedTotal, setClaimedTotal] = useState(0);
   const [log, setLog] = useState<string[]>([
-    "Data Union initialized with ApexSportsNews.com (500 shares), TechPulseDaily.io (300 shares), and 3.5% FTDF public-goods treasury.",
+    "Data Union initialized with ApexSportsNews.com (500 shares), TechPulseDaily.io (300 shares), and 5% FTDF public-goods treasury.",
   ]);
 
   function dropPayment(amount: number) {
-    const treasuryCut = amount * 0.035;
+    const treasuryCut = amount * 0.05;
     const distributable = amount - treasuryCut;
     const totalShares = apexShares + techShares + (travelJoined ? 200 : 0);
     if (totalShares <= 0) return;
@@ -527,7 +527,7 @@ function MultiSplitterSimulator() {
             <strong className="mono">${poolRevenue.toLocaleString()} USDC</strong>
           </div>
           <div className="ftd-row ftd-between" style={{ marginBottom: "0.4em", fontSize: "0.9rem" }}>
-            <span>3.5% FTDF Public Goods Treasury</span>
+            <span>5% FTDF Public Goods Treasury</span>
             <strong className="mono">${ftdfTreasury.toFixed(2)} USDC</strong>
           </div>
           <div className="ftd-row ftd-between" style={{ marginBottom: "0.8em", fontSize: "0.9rem" }}>
@@ -629,7 +629,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                 <ul style={{ paddingLeft: "1.2em", marginBottom: 0 }}>
                   <li>Granular opt-in consent flags committed to a cryptographic Merkle root.</li>
                   <li>Strict PII separation: passwords/CVV dropped at browser; email/name encrypted in a private vault.</li>
-                  <li>Buyers pay directly into a Solana Data Union — 96.5% goes to contributors &amp; publishers.</li>
+                  <li>Buyers pay directly into a Solana Data Union — proceeds split straight to contributors &amp; publishers.</li>
                   <li>Tiny zero-PII math proofs are timestamped on Solana and saved permanently on Arweave — never raw user data.</li>
                   <li>Time-bounded access grants auto-expire, and anyone can hit the 1-click Solana Force-Revoke Escape Hatch to opt out even if a server goes offline.</li>
                 </ul>
@@ -884,7 +884,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                   </h4>
                   <p style={{ fontSize: "0.9rem", color: "var(--ftd-text-light-muted)", margin: 0, lineHeight: 1.52 }}>
                     Privacy-safe behavioral ad network and AI agent demand layer. Advertisers settle
-                    in USDC over <code>x402</code> &amp; <code>/mcp</code> and route 96.5% straight
+                    in USDC over <code>x402</code> &amp; <code>/mcp</code> and route proceeds straight
                     back to verified publishers with zero personal tracking.
                   </p>
                   <div style={{ marginTop: "auto", paddingTop: "0.5em", display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
@@ -1359,7 +1359,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                 {
                   tag: "UPGRADE 8 · FOUNDATION GOVERNANCE",
                   title: "Squads v4 Multisig → Timelocked FTDF Decentralized Governance",
-                  desc: "Progressive handover from guarded-beta single-signer custody to FTDF Squads v4 Multisig with public on-chain timelocks, transparent 3.5% public-goods treasury accounting, open grants for independent Data Union & prover builders, and community-governed protocol parameters & circuit upgrades.",
+                  desc: "Progressive handover from guarded-beta single-signer custody to FTDF Squads v4 Multisig with public on-chain timelocks, transparent 5% public-goods treasury accounting, open grants for independent Data Union & prover builders, and community-governed protocol parameters & circuit upgrades.",
                 },
               ].map((u) => (
                 <div key={u.title} className="ftd-card-box">

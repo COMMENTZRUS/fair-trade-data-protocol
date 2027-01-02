@@ -179,7 +179,7 @@ test("Synthetic sample previews (all 5 unions) & k>=20 fail-closed paid dp_synth
     const challenge = JSON.parse(unpaid.body).accepts?.[0] || JSON.parse(unpaid.body).paymentRequirements;
     assert.equal(challenge.amountUsdc, 10);
 
-    // 5. Paid run with verified mock payment settles 85% / 11.5% / 3.5% split & persists receipt
+    // 5. Paid run with verified mock payment settles 85% / 10% / 5% split & persists receipt
     const paid = await srv.handleRequest(
       "POST",
       "/v1/compute/algorithms/alg_ftdp_dp_synthetic_v1/run",
@@ -195,8 +195,8 @@ test("Synthetic sample previews (all 5 unions) & k>=20 fail-closed paid dp_synth
     assert.equal(pj.receiptPersisted, true);
     assert.equal(pj.revenueSplitUsdc.grossUsdc, 10);
     assert.equal(pj.revenueSplitUsdc.dataOwnersUsdc, 8.5);
-    assert.equal(pj.revenueSplitUsdc.algorithmAuthorUsdc, 1.15);
-    assert.equal(pj.revenueSplitUsdc.protocolFeeUsdc, 0.35);
+    assert.equal(pj.revenueSplitUsdc.algorithmAuthorUsdc, 1);
+    assert.equal(pj.revenueSplitUsdc.protocolFeeUsdc, 0.5);
     assert.equal(pj.output.provenance.dataOrigin, "dp_synthetic");
   } finally {
     if (prevFoundationWallet === undefined) delete process.env.FTDP_FOUNDATION_WALLET;

@@ -222,7 +222,7 @@ export function OnboardWizard(props: OnboardWizardProps) {
                 Verifying your DNS TXT record and pasting this 1 snippet automatically enrolls your site
                 in the <strong>Free Compliance Suite</strong> (up to 10,000 consent records/year,
                 <code> /.well-known/ftdp-consent.json</code> manifest &amp; Open-Loop Suppression — zero card
-                required) plus optional 96.5% USDC Data Union streaming.
+                required) plus optional USDC Data Union streaming.
               </p>
             </div>
             {isSignedIn && (

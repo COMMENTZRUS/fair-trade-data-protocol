@@ -61,10 +61,10 @@ const WHY_BENEFITS = [
     desc: "When personal info is never sold or passed around, GDPR, CCPA, and breach risks shrink dramatically — and every opt-in or opt-out is backed by tamper-proof math.",
   },
   {
-    badge: "Keep 96.5% of Revenue",
+    badge: "Direct Website Payouts",
     badgeClass: "v2-pill gold",
     title: "Stop Giving Away the Value",
-    desc: "Instead of handing audience insights to ad middlemen for pennies, pool safe anonymous trends with other websites and receive 96.5% of every payout in digital US Dollars (USDC).",
+    desc: "Instead of handing audience insights to ad middlemen for pennies, pool safe anonymous trends with other websites and receive direct payouts in digital US Dollars (USDC).",
   },
 ];
 
@@ -147,9 +147,9 @@ type FtdpPiiVault {
     num: "04",
     tag: "Direct Payouts",
     title: "Automatic US Dollar (USDC) Payouts",
-    subtitle: "Revenue splits automatically — 96.5% straight to websites with no special tokens.",
+    subtitle: "Revenue splits automatically — 95% straight to websites with no special tokens.",
     guarantees: [
-      "96.5% of every ad campaign or data query goes to participating websites; 3.5% supports the open-source foundation",
+      "95% of every ad campaign or data query goes to participating websites; 5% supports the open-source foundation",
       "Automated on-chain math guarantees every website gets its exact fair share with zero missing pennies",
       "Low network fees (under $0.001) make instant payouts practical for small blogs and huge media networks alike",
       "Withdraw digital US Dollars (USDC) to your Solana or Ethereum wallet whenever you want",
@@ -158,7 +158,7 @@ type FtdpPiiVault {
     code: `ADMIN_UNION_PROGRAM = "${SOLANA_MAINNET_PROGRAMS.adminUnion.programId}"
 SPL_UNION_PROGRAM   = "${SOLANA_MAINNET_PROGRAMS.splUnion.programId}"
 CANONICAL_USDC_MINT = "${SOLANA_MAINNET_USDC_MINT}"
-SPLIT_RATIO         = "96.5% Publishers / 3.5% Foundation"`,
+SPLIT_RATIO         = "95% Publishers / 5% Foundation"`,
   },
 ];
 
@@ -204,8 +204,8 @@ const { data, receipt } = await agent.queryUnion("du_topnews_crypto_pulse");
 {
   "buyer": "Panorama Campaign #412 / AI Agent Query",
   "grossSettlement": "10,000.00 USDC",
-  "websitesKeep (96.5%)": "9,650.00 USDC",
-  "foundationGoods (3.5%)": "350.00 USDC",
+  "websitesKeep (95%)": "9,500.00 USDC",
+  "foundationGoods (5%)": "500.00 USDC",
   "payoutRails": ["Solana USDC (<$0.001)", "Ethereum USDC"],
   "receipt": "FTDP_CONSENT_V1 (piiFields: 0)"
 }`,
@@ -227,7 +227,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "How do websites actually earn money — from advertisers and AI tools?",
-    a: "Websites pool anonymous topic trends (like 'high interest in trail running shoes') into a Data Union. Ethical advertisers on Panorama Protocol and AI apps pay in digital US Dollars (USDC) to reach or query those anonymous groups — either per query, via 1-click passes, or through data bounties — and 96.5% splits automatically to participating websites. Owners also get spend bounds and a 1-click pause switch.",
+    a: "Websites pool anonymous topic trends (like 'high interest in trail running shoes') into a Data Union. Ethical advertisers on Panorama Protocol and AI apps pay in digital US Dollars (USDC) to reach or query those anonymous groups — either per query, via 1-click passes, or through data bounties — and 95% splits automatically to participating websites. Owners also get spend bounds and a 1-click pause switch.",
   },
   {
     q: "Can websites and brands measure sentiment without exposing raw comments or customer PII?",
@@ -386,8 +386,8 @@ export function LandingPage({
               }}
             >
               Replace hidden trackers with browser-verified consent, private browsing memory,
-              and cooperative Data Unions that pool anonymous intent feeds and pay websites{" "}
-              <strong style={{ color: "#fde09b" }}>96.5% of every dollar</strong>.
+              and cooperative Data Unions that pool anonymous intent feeds and pay websites directly in{" "}
+              <strong style={{ color: "#fde09b" }}>digital US Dollars</strong>.
             </p>
           </div>
 
@@ -495,13 +495,12 @@ export function LandingPage({
                   </h2>
                 </div>
                 <span style={{ fontFamily: "var(--v2-mono)", fontSize: "0.66rem", fontWeight: 700, color: "#fde09b", background: "rgba(228,156,48,0.16)", border: "1px solid rgba(253,224,155,0.28)", borderRadius: 999, padding: "3px 8px", whiteSpace: "nowrap" }}>
-                  96.5% Split
+                  95% Split
                 </span>
               </div>
 
               <p style={{ fontSize: "0.9rem", lineHeight: 1.52, color: "rgba(218, 234, 244, 0.9)", margin: "2px 0 0" }}>
-                Free GDPR, CCPA &amp; TCPA compliance tag that stops tracker leaks — plus{" "}
-                <strong style={{ color: "#fde09b" }}>96.5%</strong> of ad and data revenue.
+                Free GDPR, CCPA &amp; TCPA compliance tag that stops tracker leaks — plus automatic ad and data payouts in USDC.
               </p>
               <ul style={{ listStyle: "none", padding: 0, margin: "4px 0 8px", display: "grid", gap: 7, fontSize: "0.84rem", color: "#e6f2f8" }}>
                 <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
@@ -514,7 +513,7 @@ export function LandingPage({
                 </li>
                 <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
                   <span style={{ color: "#fde09b", fontWeight: 800 }} aria-hidden="true">✓</span>
-                  <span>Keep 96.5% of every ad &amp; data payout</span>
+                  <span>Direct ad &amp; data payouts in digital US Dollars</span>
                 </li>
               </ul>
               <div style={{ marginTop: "auto", paddingTop: 4, display: "flex", flexDirection: "column", gap: 9 }}>
@@ -696,7 +695,7 @@ export function LandingPage({
               color: "rgba(235, 245, 250, 0.9)",
             }}
           >
-            <span className="v2-hero-trust-item">✓ 96.5% to Websites · 3.5% Foundation</span>
+            <span className="v2-hero-trust-item">✓ Direct USDC Payouts · Zero Tokens</span>
             <span className="v2-hero-trust-item">✓ 0 Bytes of Personal Info Shared</span>
             <span className="v2-hero-trust-item">✓ Chrome, Brave &amp; Firefox</span>
             <span className="v2-hero-trust-item">
@@ -730,7 +729,7 @@ export function LandingPage({
           >
             <img
               src="/images/what-does-a-data-union-look-like.jpg"
-              alt="Diagram showing how websites send privacy-filtered trends through a Privacy Shield into a Data Union for advertisers while 96.5% of USDC revenue flows back to websites and 3.5% supports the Fair Trade Data Foundation."
+              alt="Diagram showing how websites send privacy-filtered trends through a Privacy Shield into a Data Union for advertisers while 95% of USDC revenue flows back to websites and 5% supports the Fair Trade Data Foundation."
               loading="lazy"
               style={{ width: "100%", height: "auto", display: "block" }}
             />
@@ -779,7 +778,7 @@ export function LandingPage({
                 <li>Tamper-proof &ldquo;yes / no&rdquo; receipt for every form &amp; signup</li>
                 <li>One-click opt-out updates your connected email &amp; SMS tools</li>
                 <li>
-                  You earn <strong>96.5%</strong> of Data Union sales in US dollars (USDC)
+                  You earn Data Union revenue directly in US dollars (USDC)
                 </li>
                 <li>Optional marketing pixels wait politely for visitor permission</li>
               </ul>
@@ -1774,7 +1773,7 @@ export function LandingPage({
           <div className="v2-band-dark v2-cta-banner" style={{ marginTop: 0, marginBottom: 48 }}>
             <div style={{ maxWidth: 620 }}>
               <h2 className="v2-section-h2" style={{ color: "#ffffff", marginBottom: 8 }}>
-                Protect Visitor Privacy — Keep 96.5% of Every Payout
+                Protect Visitor Privacy — Get Paid Fairly for Your Audience
               </h2>
               <p style={{ color: "rgba(235, 245, 250, 0.82)", marginBottom: 0 }}>
                 Connect your website in minutes, browse live Data Unions for clean insights, or install the free Living

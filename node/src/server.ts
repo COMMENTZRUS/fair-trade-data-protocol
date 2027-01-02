@@ -2681,14 +2681,14 @@ export function createFtdpServer(options: FtdpServerOptions) {
           vaultBalanceUsdc = liveVault.balanceUsdc;
           onChainVerified = liveVault.verified;
           if (vaultBalanceUsdc > 0 && unionShareUnits > 0) {
-            // Sum total metered units across all deployments in this union to compute exact real 96.5% proportional share
+            // Sum total metered units across all deployments in this union to compute exact real 95% proportional share
             let totalUnionEvents = 0;
             for (const did of primarySolanaUnion.deploymentIds) {
               totalUnionEvents += await store.getRecordCountAsync(did);
             }
             const totalUnionUnits = totalUnionEvents * 100;
             if (totalUnionUnits > 0) {
-              claimableUsdc = Number(((vaultBalanceUsdc * 0.965 * unionShareUnits) / totalUnionUnits).toFixed(2));
+              claimableUsdc = Number(((vaultBalanceUsdc * 0.95 * unionShareUnits) / totalUnionUnits).toFixed(2));
             }
           }
         }

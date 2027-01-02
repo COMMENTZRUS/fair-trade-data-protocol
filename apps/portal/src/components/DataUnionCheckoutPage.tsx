@@ -1163,7 +1163,7 @@ export function DataUnionCheckoutPage({
                             : "Continue to Card Checkout →"}
                         </button>
                         <span style={{ fontSize: "0.76rem", color: "var(--v2-slate)" }}>
-                          Hosted HTTPS Stripe Checkout · Same 96.5% publisher / 3.5% Foundation split
+                          Hosted HTTPS Stripe Checkout · Same 95% publisher / 5% Foundation split
                         </span>
                       </div>
                     </form>

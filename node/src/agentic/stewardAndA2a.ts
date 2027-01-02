@@ -578,7 +578,7 @@ export function submitA2aRfdQuote(params: {
 /**
  * A2A Deal Room: Atomically clears an accepted quote into:
  * - an FTDP SLS v2 `Market` offer & `AccessPermissions` grant reference
- * - a 96.5% / 3.5% contributor revenue split credit
+ * - a 95% / 5% contributor revenue split credit
  * - a signed `FTDP_CONSENT_V1` provenance receipt
  * - a Live Ledger entry + signed `rfd.cleared` HMAC webhook
  */
@@ -643,7 +643,7 @@ export async function clearA2aRfd(params: {
   }
 
   const profile = ag.unionCatalog[quote.unionId];
-  const pubBps = profile ? profile.splitBps.publishers : 9650;
+  const pubBps = profile ? profile.splitBps.publishers : 9500;
   const publisherShareUsdc = Number(((quote.priceUsdc * pubBps) / 10_000).toFixed(6));
   const protocolFeeUsdc = Number((quote.priceUsdc - publisherShareUsdc).toFixed(6));
 
@@ -673,7 +673,7 @@ export async function clearA2aRfd(params: {
     deploymentId: firstDep,
     dataId,
     title: `A2A RFD License: ${rfd.topic} (${quote.unionId})`,
-    description: `Atomically cleared zero-PII A2A data license for buyer ${rfd.buyerActorId} (96.5% publishers / 3.5% FTDF).`,
+    description: `Atomically cleared zero-PII A2A data license for buyer ${rfd.buyerActorId} (95% publishers / 5% FTDF).`,
     paymentToken: ETH_MAINNET_USDC_ADDRESS,
     pricePerSecond: String(Math.max(1, Math.round((quote.priceUsdc * 1_000_000) / Math.max(1, rfd.durationSec)))),
     minDuration: rfd.durationSec,

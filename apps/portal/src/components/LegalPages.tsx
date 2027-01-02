@@ -176,7 +176,7 @@ const ENTERPRISE_SECURITY_QA: SecurityQaItem[] = [
     question: "Are FTDP smart contracts custodial or dependent on a utility token?",
     status: "Live",
     answer:
-      "No. Solana MultiSplitter programs are non-custodial and settle 100% in USDC (96.5% Websites / 3.5% Foundation) with optional Stripe card/invoice billing. Zero utility tokens or staking are required (legacy EVM token contracts are opt-in reference only).",
+      "No. Solana MultiSplitter programs are non-custodial and settle 100% in USDC (95% Websites / 5% Foundation) with optional Stripe card/invoice billing. Zero utility tokens or staking are required (legacy EVM token contracts are opt-in reference only).",
   },
   {
     id: "Q20",
@@ -407,7 +407,7 @@ export function LegalPages({ topic, onSelectTopic, githubUrl }: LegalPagesProps)
                 while one or more Data Unions are checked in Settings does the extension send
                 15-minute rolled-up anonymous topic counts (strictly to the official FTDP node) with
                 zero raw URLs and zero personal identifiers. All Data Union USDC licensing revenue
-                goes strictly to verified B2B websites &amp; publishers (96.5% Websites / 3.5%
+                goes strictly to verified B2B websites &amp; publishers (95% Websites / 5%
                 Foundation) — there are no individual consumer payouts.
               </li>
               <li>

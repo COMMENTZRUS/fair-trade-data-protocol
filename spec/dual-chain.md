@@ -52,4 +52,4 @@ A Data Union registered in `ftdp-node` declares `chainMode: "evm" | "solana" | "
 - Calling `POST /api/v1/unions/:id/meter` returns:
   - `updates`: EVM `HolderAndShares[]` ready for `AdminControlledSplitter.setSharesMultiMeta()` (EIP-712 gasless relay).
   - `solanaUpdates`: Solana `{ shareholder, shares }[]` ready for `admin-union::modify_shares` or `spl-union` Token-2022 share distribution.
-- **No cross-chain bridge required**: Canonical FTDP settles 100% in **USDC** (`96.5%` contributors / `3.5%` FTDF treasury). EVM buyers pay USDC into the EVM MultiSplitter (legacy EVM `FTD`/ETH is optional reference only), Solana buyers pay USDC into the Solana MultiSplitter (optional SPL/SOL mints supported), and contributors claim natively on whichever chain(s) they participate on.
+- **No cross-chain bridge required**: Canonical FTDP settles 100% in **USDC** (`95%` contributors / `5%` FTDF treasury). EVM buyers pay USDC into the EVM MultiSplitter (legacy EVM `FTD`/ETH is optional reference only), Solana buyers pay USDC into the Solana MultiSplitter (optional SPL/SOL mints supported), and contributors claim natively on whichever chain(s) they participate on.

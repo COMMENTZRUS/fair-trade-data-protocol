@@ -644,7 +644,7 @@ export function CleanRoomsPage({
             </div>
             <div className="v2-metric-tile">
               <div className="v2-metric-label">Partner Settlement</div>
-              <div className="v2-metric-value">96.5% USDC</div>
+              <div className="v2-metric-value">95% USDC</div>
               <div className="v2-metric-sub">Auto-Split via Escrow</div>
             </div>
             <div className="v2-metric-tile">
@@ -927,7 +927,7 @@ export function CleanRoomsPage({
                   <strong style={{ color: "#8ee0d6" }}>Attestation Hash:</strong>{" "}
                   <code style={{ color: "#ffffff" }}>{simResult.attestation.attestationHash.slice(0, 26)}...</code>{" "}
                   · <strong style={{ color: "#fde09b" }}>Partner Split:</strong>{" "}
-                  {simResult.partners.map((p) => `${p.partnerLabel.split(" ")[0]} $${p.payoutUsdc}`).join(" / ")} (96.5% / 3.5%)
+                  {simResult.partners.map((p) => `${p.partnerLabel.split(" ")[0]} $${p.payoutUsdc}`).join(" / ")} (95% / 5%)
                 </div>
                 <button
                   type="button"

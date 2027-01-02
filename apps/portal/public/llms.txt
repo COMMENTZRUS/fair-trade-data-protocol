@@ -1,6 +1,6 @@
 # Fair Trade Data Protocol (FTDP) — Agentic Data Economy
 
-> Privacy-first B2B behavioral Data Union network settling 100% in USDC (96.5% participating websites / 3.5% Fair Trade Data Foundation). Every licensed payload enforces zero raw PII (piiFields: 0), k>=20 public cohort anonymity (with automatic region rollup), and carries a cryptographically signed FTDP_CONSENT_V1 provenance receipt.
+> Privacy-first B2B behavioral Data Union network settling 100% in USDC (95% participating websites / 5% Fair Trade Data Foundation). Every licensed payload enforces zero raw PII (piiFields: 0), k>=20 public cohort anonymity (with automatic region rollup), and carries a cryptographically signed FTDP_CONSENT_V1 provenance receipt.
 
 ## Machine-Readable Discovery
 - Web Portal: https://fairtradedata.org
@@ -21,14 +21,14 @@
 - Query: GET https://ftdp-node-production.up.railway.app/v1/x402/unions/:id/query (optional `?region=` with auto-rollup)
 - Unpaid requests return HTTP 402 Payment Required with base64 JSON in `X-Payment-Requirements`, 15-minute expiry, atomic single-use nonce, and `ftdp:x402:<nonce>` memo.
 - Network: solana:mainnet-beta | Asset: USDC (EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v)
-- Revenue Split: 96.5% participating websites / 3.5% Fair Trade Data Foundation
+- Revenue Split: 95% participating websites / 5% Fair Trade Data Foundation
 
 ## Active Data Unions
-- ftdp-panorama-behavioral-ad-union (behavioral-ads): $0.25 USDC/query | 96.5% publishers / 3.5% protocol | zero PII (piiFields: 0) | GET https://ftdp-node-production.up.railway.app/v1/x402/unions/ftdp-panorama-behavioral-ad-union/query
-- du_ecommerce_shopping_intent (ecommerce-shopping): $0.35 USDC/query | 96.5% publishers / 3.5% protocol | zero PII (piiFields: 0) | GET https://ftdp-node-production.up.railway.app/v1/x402/unions/du_ecommerce_shopping_intent/query
-- du_ai_training_verified (ai-training-rag): $0.5 USDC/query | 96.5% publishers / 3.5% protocol | zero PII (piiFields: 0) | GET https://ftdp-node-production.up.railway.app/v1/x402/unions/du_ai_training_verified/query
-- du_topnews_crypto_pulse (crypto-news): $0.15 USDC/query | 96.5% publishers / 3.5% protocol | zero PII (piiFields: 0) | GET https://ftdp-node-production.up.railway.app/v1/x402/unions/du_topnews_crypto_pulse/query
-- du_ugc_creator_trends (ugc-creator): $0.2 USDC/query | 96.5% publishers / 3.5% protocol | zero PII (piiFields: 0) | GET https://ftdp-node-production.up.railway.app/v1/x402/unions/du_ugc_creator_trends/query
+- ftdp-panorama-behavioral-ad-union (behavioral-ads): $0.25 USDC/query | 95% publishers / 5% protocol | zero PII (piiFields: 0) | GET https://ftdp-node-production.up.railway.app/v1/x402/unions/ftdp-panorama-behavioral-ad-union/query
+- du_ecommerce_shopping_intent (ecommerce-shopping): $0.35 USDC/query | 95% publishers / 5% protocol | zero PII (piiFields: 0) | GET https://ftdp-node-production.up.railway.app/v1/x402/unions/du_ecommerce_shopping_intent/query
+- du_ai_training_verified (ai-training-rag): $0.5 USDC/query | 95% publishers / 5% protocol | zero PII (piiFields: 0) | GET https://ftdp-node-production.up.railway.app/v1/x402/unions/du_ai_training_verified/query
+- du_topnews_crypto_pulse (crypto-news): $0.15 USDC/query | 95% publishers / 5% protocol | zero PII (piiFields: 0) | GET https://ftdp-node-production.up.railway.app/v1/x402/unions/du_topnews_crypto_pulse/query
+- du_ugc_creator_trends (ugc-creator): $0.2 USDC/query | 95% publishers / 5% protocol | zero PII (piiFields: 0) | GET https://ftdp-node-production.up.railway.app/v1/x402/unions/du_ugc_creator_trends/query
 
 ## Hosted MCP Tools (13 Total · Scoped `ftdp_agt_...` Keys)
 - ftdp_whoami
@@ -137,7 +137,7 @@
 ## USDC-Only Marketplace Upgrades (Zero Utility Tokens, Zero Staking)
 - Free k>=20 Sample & Quality SLA Score (0-100): GET https://ftdp-node-production.up.railway.app/v1/x402/unions/:id/sample (optional `?region=` auto-rollup)
 - 1-Click USDC Subscription Passes (24h / 30d / Annual): GET https://ftdp-node-production.up.railway.app/v1/subscriptions/plans | POST https://ftdp-node-production.up.railway.app/v1/subscriptions/passes | GET https://ftdp-node-production.up.railway.app/v1/subscriptions/passes/:id/feed?format=sse
-- Compute-to-Data Algorithm Marketplace (pinned SHA-256 WASM/Docker, 85% data / 11.5% author / 3.5% FTDF): GET/POST https://ftdp-node-production.up.railway.app/v1/compute/algorithms | POST https://ftdp-node-production.up.railway.app/v1/compute/algorithms/:id/run
+- Compute-to-Data Algorithm Marketplace (pinned SHA-256 WASM/Docker, 85% data / 10% author / 5% FTDF): GET/POST https://ftdp-node-production.up.railway.app/v1/compute/algorithms | POST https://ftdp-node-production.up.railway.app/v1/compute/algorithms/:id/run
 - Public Escrowed Data Bounties Board (over A2A RFDs): GET/POST https://ftdp-node-production.up.railway.app/v1/bounties | POST https://ftdp-node-production.up.railway.app/v1/bounties/:id/claim | POST https://ftdp-node-production.up.railway.app/v1/bounties/:id/award
 - Free Public-Goods Tier ($0.00) & EU AI Act Art. 53 Training Lineage: GET/POST https://ftdp-node-production.up.railway.app/v1/public-goods/datasets | GET https://ftdp-node-production.up.railway.app/v1/public-goods/datasets/:id/query | GET/POST https://ftdp-node-production.up.railway.app/v1/lineage/manifests | GET https://ftdp-node-production.up.railway.app/v1/lineage/manifests/:id/verify
 

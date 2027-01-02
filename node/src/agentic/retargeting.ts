@@ -1426,8 +1426,8 @@ export function computeAttentionTierAndMultiplier(params: {
 }): {
   attentionTier: AttentionTier;
   attentionMultiplier: number;
-  publisherSplitBps: 9650;
-  protocolFeeBps: 350;
+  publisherSplitBps: 9500;
+  protocolFeeBps: 500;
   biometricsUsed: false;
   captchaRequired: false;
 } {
@@ -1445,8 +1445,8 @@ export function computeAttentionTierAndMultiplier(params: {
   return {
     attentionTier,
     attentionMultiplier: ATTENTION_TIERS[attentionTier],
-    publisherSplitBps: 9650,
-    protocolFeeBps: 350,
+    publisherSplitBps: 9500,
+    protocolFeeBps: 500,
     biometricsUsed: false,
     captchaRequired: false,
   };
@@ -1996,8 +1996,8 @@ export function evaluateContextSlotAuction(params: {
   attentionMultiplier: number;
   attentionVerified: false;
   suggestedCpmFloorUsdc: number;
-  publisherSplitBps: 9650;
-  protocolFeeBps: 350;
+  publisherSplitBps: 9500;
+  protocolFeeBps: 500;
   cookieUsed: false;
   zeroPii: true;
   topOfferPreview: {
@@ -2085,8 +2085,8 @@ export function evaluateContextSlotAuction(params: {
     attentionMultiplier: attention.attentionMultiplier,
     attentionVerified: false,
     suggestedCpmFloorUsdc,
-    publisherSplitBps: 9650,
-    protocolFeeBps: 350,
+    publisherSplitBps: 9500,
+    protocolFeeBps: 500,
     cookieUsed: false,
     zeroPii: true,
     topOfferPreview: top

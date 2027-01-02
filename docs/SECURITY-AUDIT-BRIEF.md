@@ -14,7 +14,7 @@ This document prepares the **Fair Trade Data Protocol (`fair-trade-data-protocol
 3. **v2 Settlement & Privacy Contracts (`v2/`)**:
    - `RiscZeroUnionSettlement.sol`, `ComputeToDataEscrow.sol`, `DataCleanRoomEscrow.sol`, `PrivateDataUnionRegistry.sol`
 4. **Optional Legacy Reference Contracts (`v2/`, opt-in only — not required by canonical USDC-only FTDP)**:
-   - `FtdToken.sol`, `FtdAccessStaking.sol`, `DataUnionGovernor.sol` (canonical FTDP settles 100% in USDC at `96.5% / 3.5%` with zero utility tokens or staking required)
+   - `FtdToken.sol`, `FtdAccessStaking.sol`, `DataUnionGovernor.sol` (canonical FTDP settles 100% in USDC at `95% / 5%` with zero utility tokens or staking required)
 
 ### Standalone Solana Anchor Programs (`contracts-solana/`)
 1. `contracts-solana/admin-union/` — Admin-controlled O(1) native **USDC / SPL Token** (and legacy SOL) splitter (`sBPFv3`), upgraded with checked **`u128` ceiling-accounted RPS**, `unallocated` parking + `release_unallocated` (FTDP-M1), self-signed withdraw guard (FTDP-L2), `shares > 0` guard, non-zero owner guard, SPL token account verification, and rent-exempt reserve guard.
