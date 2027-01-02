@@ -851,7 +851,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
               <div className="ftd-card-box" style={{ padding: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}>
                 <div style={{ position: "relative", height: 172, overflow: "hidden", background: "#f8f4ea", borderBottom: "1px solid rgba(15, 44, 64, 0.1)" }}>
                   <img
-                    src="/images/unions/panorama-cover.jpg"
+                    src="/images/unions/panorama-cover.jpg?v=2"
                     alt=""
                     aria-hidden="true"
                     style={{ width: "100%", height: "100%", objectFit: "contain", objectPosition: "center", padding: "8px 6px 14px", boxSizing: "border-box", display: "block" }}
@@ -864,8 +864,8 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                       display: "inline-flex",
                       alignItems: "center",
                       gap: 9,
-                      background: "rgba(11,35,52,0.92)",
-                      border: "1px solid rgba(255,255,255,0.18)",
+                      background: "linear-gradient(135deg, rgba(46, 16, 101, 0.94), rgba(15, 5, 43, 0.94))",
+                      border: "1px solid rgba(196, 181, 253, 0.42)",
                       borderRadius: 10,
                       padding: "5px 11px 5px 7px",
                     }}
@@ -901,7 +901,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
               <div className="ftd-card-box" style={{ padding: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}>
                 <div style={{ position: "relative", height: 172, overflow: "hidden", background: "#f8f4ea", borderBottom: "1px solid rgba(15, 44, 64, 0.1)" }}>
                   <img
-                    src="/images/unions/news-crypto-cover.jpg"
+                    src="/images/unions/news-crypto-cover.jpg?v=2"
                     alt=""
                     aria-hidden="true"
                     style={{ width: "100%", height: "100%", objectFit: "contain", objectPosition: "center", padding: "8px 6px 14px", boxSizing: "border-box", display: "block" }}
@@ -972,7 +972,7 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                   domain: "panoramaprotocol.com",
                   url: "https://panoramaprotocol.com",
                   badge: "Ad Network",
-                  cover: "/images/unions/panorama-cover.jpg",
+                  cover: "/images/unions/panorama-cover.jpg?v=2",
                   isPanorama: true,
                   unions: "Panorama · AI · News · E-Commerce",
                   desc: "Zero-tracking behavioral ad network, click bounties, and USDC publisher payouts.",
@@ -1381,7 +1381,9 @@ export function LearnPages({ topic, onSelectTopic, onOpenOnboard }: LearnProps) 
                 href="https://panoramaprotocol.com"
                 target="_blank"
                 rel="noopener noreferrer"
+                style={{ display: "inline-flex", alignItems: "center", gap: 7 }}
               >
+                <PanoramaMark size={16} alt="" />
                 Explore Panorama Protocol Ads →
               </a>
             </div>

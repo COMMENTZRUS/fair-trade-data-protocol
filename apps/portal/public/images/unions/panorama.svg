@@ -1,11 +1,53 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="-8 -2 152 152">
-  <rect x="-8" y="-2" width="152" height="152" rx="28" fill="#0B1220"/>
-  <g fill="none" stroke="#FFFFFF" stroke-width="6.5" stroke-linejoin="round" stroke-linecap="round">
-    <path d="M60 10c22 12 44 16 64 18v32c0 36-28 58-64 70C24 118-4 96-4 60V28C16 26 38 22 60 10z" transform="translate(8,8)"/>
-    <ellipse cx="68" cy="44" rx="30" ry="12"/>
-    <rect x="38" y="44" width="60" height="34" rx="6"/>
-    <ellipse cx="68" cy="78" rx="30" ry="12"/>
-    <rect x="58" y="50" width="20" height="18" rx="3" fill="#FFFFFF" stroke="none"/>
-    <path d="M63 50v-6c0-6 5-11 11-11s11 5 11 11v6"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="12%" y1="0%" x2="88%" y2="100%">
+      <stop offset="0%" stop-color="#2e1065" />
+      <stop offset="52%" stop-color="#1b0947" />
+      <stop offset="100%" stop-color="#0f052b" />
+    </linearGradient>
+    <radialGradient id="glowViolet" cx="32%" cy="24%" r="62%">
+      <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.58" />
+      <stop offset="60%" stop-color="#6d28d9" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#6d28d9" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="glowMint" cx="84%" cy="84%" r="54%">
+      <stop offset="0%" stop-color="#34d399" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="rim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#c4b5fd" stop-opacity="0.72" />
+      <stop offset="55%" stop-color="#8b5cf6" stop-opacity="0.4" />
+      <stop offset="100%" stop-color="#6ee7b7" stop-opacity="0.68" />
+    </linearGradient>
+    <linearGradient id="stemGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#ddd6fe" />
+    </linearGradient>
+    <linearGradient id="crownGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#34d399" />
+      <stop offset="55%" stop-color="#6ee7b7" />
+      <stop offset="100%" stop-color="#e0f2fe" />
+    </linearGradient>
+    <linearGradient id="wingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="55%" stop-color="#d8b4fe" />
+      <stop offset="100%" stop-color="#a78bfa" />
+    </linearGradient>
+  </defs>
+
+  <!-- Squircle container -->
+  <rect x="2" y="2" width="124" height="124" rx="30" fill="url(#bg)" />
+  <rect x="2" y="2" width="124" height="124" rx="30" fill="url(#glowViolet)" />
+  <rect x="2" y="2" width="124" height="124" rx="30" fill="url(#glowMint)" />
+  <rect x="3.5" y="3.5" width="121" height="121" rx="28.5" fill="none" stroke="url(#rim)" stroke-width="3" />
+
+  <!-- Authentic Panorama Protocol geometric prism mark, centered & crisp at 16px-256px -->
+  <g transform="translate(64 64) scale(0.55) rotate(90) translate(-88 -88)">
+    <!-- Sweeping right ribbon facet -->
+    <path d="M28 35 L78 35 L120 108 L104 134 L62 63 L12 63 Z" fill="url(#wingGrad)" />
+    <!-- Vertical left stem -->
+    <path d="M77 107 L160 107 L175 134 L62 134 L45 104 Z" fill="url(#stemGrad)" />
+    <!-- Luminous emerald-mint upper prism crown -->
+    <path d="M30 63 L46 91 L17 141 L1 112 Z" fill="url(#crownGrad)" />
   </g>
 </svg>

@@ -9,7 +9,7 @@ export function PanoramaMark({
 }) {
   return (
     <img
-      src="/images/unions/panorama.svg"
+      src="/images/unions/panorama.svg?v=2"
       alt={alt}
       width={size}
       height={size}
@@ -27,21 +27,21 @@ export function PanoramaMark({
 
 export function getUnionCoverSrc(id: string, category?: string): string {
   if (id === "ftdp-panorama-behavioral-ad-union" || id.includes("panorama") || category === "behavioral-ads") {
-    return "/images/unions/panorama-cover.jpg";
+    return "/images/unions/panorama-cover.jpg?v=2";
   }
   if (id === "du_ecommerce_shopping_intent" || category === "ecommerce-shopping") {
     return "/images/unions/ecommerce-cover.jpg";
   }
   if (id === "du_ai_training_verified" || category === "ai-training-rag") {
-    return "/images/unions/ai-training-cover.jpg";
+    return "/images/unions/ai-training-cover.jpg?v=2";
   }
   if (id === "du_topnews_crypto_pulse" || category === "crypto-news") {
-    return "/images/unions/news-crypto-cover.jpg";
+    return "/images/unions/news-crypto-cover.jpg?v=2";
   }
   if (id === "du_ugc_creator_trends" || category === "ugc-creator") {
     return "/images/unions/ugc-creator-cover.jpg";
   }
-  return "/images/unions/panorama-cover.jpg";
+  return "/images/unions/panorama-cover.jpg?v=2";
 }
 
 interface UnionFeedCoverProps {
@@ -148,15 +148,15 @@ export function UnionFeedCover({
             display: "inline-flex",
             alignItems: "center",
             gap: 7,
-            background: "rgba(11, 35, 52, 0.92)",
-            border: "1px solid rgba(255, 255, 255, 0.18)",
+            background: "linear-gradient(135deg, rgba(46, 16, 101, 0.94), rgba(15, 5, 43, 0.94))",
+            border: "1px solid rgba(196, 181, 253, 0.42)",
             borderRadius: 10,
             padding: "4px 9px 4px 5px",
-            boxShadow: "0 8px 18px -8px rgba(15, 44, 64, 0.5)",
+            boxShadow: "0 8px 18px -8px rgba(46, 16, 101, 0.55)",
           }}
         >
           <img
-            src="/images/unions/panorama.svg"
+            src="/images/unions/panorama.svg?v=2"
             alt={`${name} logo`}
             width={24}
             height={24}
@@ -181,7 +181,7 @@ export function UnionFeedCover({
                 fontSize: "0.52rem",
                 fontWeight: 600,
                 letterSpacing: "0.08em",
-                color: "#99f6e4",
+                color: "#6ee7b7",
                 lineHeight: 1.05,
               }}
             >
