@@ -163,7 +163,7 @@ export function CompliancePricingSection({
       </div>
 
       {/* 2-Plan Grid */}
-      <div id={gridId} className="v2-grid-2" style={{ gap: 16, marginBottom }}>
+      <div id={gridId} className="v2-grid-2" style={{ gap: 16, marginBottom: isPreview ? marginBottom : 0 }}>
         {/* Plan 1: Pay-As-You-Go */}
         <div
           className="v2-card"
@@ -255,69 +255,6 @@ export function CompliancePricingSection({
                 ? "Open Studio (50,000 Free Records) →"
                 : "Start Free (First 50,000 Records) →"}
             </button>
-
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 8 }}>
-              {CREDIT_PACKS.map((pack) => {
-                const isThisBusy = !isPreview && checkoutBusy && checkoutPackId === pack.id;
-                return (
-                  <div
-                    key={pack.id}
-                    style={{
-                      padding: 10,
-                      borderRadius: 10,
-                      background: "var(--v2-sand)",
-                      border: "1px solid var(--v2-border)",
-                      display: "grid",
-                      gap: 6,
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 4 }}>
-                      <strong style={{ fontSize: "0.95rem", color: "var(--v2-navy)" }}>
-                        {pack.label}
-                      </strong>
-                      <span style={{ fontSize: "0.72rem", color: "#0f766e", fontWeight: 700 }}>
-                        {pack.records.toLocaleString("en-US")} rec
-                      </span>
-                    </div>
-                    {showCardOption && (
-                      <button
-                        type="button"
-                        className="v2-btn v2-btn-outline v2-btn-sm"
-                        style={{ width: "100%" }}
-                        disabled={!isPreview && checkoutBusy}
-                        onClick={() =>
-                          isPreview ? onSelectFree() : onBuyCreditsCard?.(pack.id)
-                        }
-                      >
-                        {isThisBusy && checkoutRail === "stripe"
-                          ? "Opening Stripe..."
-                          : `Card — ${fmtUsd(pack.amountUsd)}`}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="v2-btn v2-btn-outline v2-btn-sm"
-                      style={{ width: "100%" }}
-                      disabled={!isPreview && checkoutBusy}
-                      onClick={() =>
-                        isPreview
-                          ? (onBuyCreditsUsdc ? onBuyCreditsUsdc(pack.id) : onSelectFree())
-                          : onBuyCreditsUsdc?.(pack.id)
-                      }
-                    >
-                      {isThisBusy && checkoutRail === "usdc"
-                        ? "Creating Invoice..."
-                        : isSignedIn || isPreview
-                        ? `USDC — ${fmtUsd(pack.amountUsd)}`
-                        : `Sign In (${fmtUsd(pack.amountUsd)} USDC)`}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-            <div style={{ fontSize: "0.74rem", color: "var(--v2-slate)", textAlign: "center" }}>
-              Credits roll over month-to-month and never expire. Both Solana USDC and Stripe Card buy the exact same $0.01/record balance.
-            </div>
           </div>
         </div>
 
@@ -396,6 +333,64 @@ export function CompliancePricingSection({
           </div>
         </div>
       </div>
+
+      {!isPreview && (
+        <div
+          className="v2-card"
+          style={{
+            marginTop: 14,
+            marginBottom,
+            padding: "16px 20px",
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+          }}
+        >
+          <div>
+            <div style={{ fontWeight: 700, color: "var(--v2-navy)", fontSize: "0.94rem" }}>
+              Prepaid Record Credit Packs
+            </div>
+            <div style={{ fontSize: "0.8rem", color: "var(--v2-slate)" }}>
+              Credits apply after your first 50,000 free records and never expire.
+            </div>
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            {CREDIT_PACKS.map((pack) => {
+              const isThisBusy = checkoutBusy && checkoutPackId === pack.id;
+              return (
+                <div key={pack.id} style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
+                  {showCardOption && (
+                    <button
+                      type="button"
+                      className="v2-btn v2-btn-outline v2-btn-sm"
+                      disabled={checkoutBusy}
+                      onClick={() => onBuyCreditsCard?.(pack.id)}
+                    >
+                      {isThisBusy && checkoutRail === "stripe"
+                        ? "Opening Stripe..."
+                        : `Card — ${fmtUsd(pack.amountUsd)} (${pack.records.toLocaleString("en-US")} rec)`}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="v2-btn v2-btn-outline v2-btn-sm"
+                    disabled={checkoutBusy}
+                    onClick={() => onBuyCreditsUsdc?.(pack.id)}
+                  >
+                    {isThisBusy && checkoutRail === "usdc"
+                      ? "Creating Invoice..."
+                      : isSignedIn
+                      ? `USDC — ${fmtUsd(pack.amountUsd)} (${pack.records.toLocaleString("en-US")} rec)`
+                      : `Sign In (${fmtUsd(pack.amountUsd)} USDC)`}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
